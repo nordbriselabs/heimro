@@ -1,0 +1,39 @@
+name: Idee für Wallory
+description: Eine Idee, wie Wallory aussehen oder was es können soll. Das Team schreibt daraus einen Spec-PR, den du mergst.
+title: 'wallory: Idee – '
+labels:
+  - idea
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Das Team macht aus deiner Idee einen Spec-PR für `docs/specs/heimro/`. Offene Punkte kommen
+        als Frage zurück. Dein Merge ist das Ja: Danach wird die Arbeit eingeplant, sobald ihr
+        Meilenstein dran ist. Schließt du den PR, ist das dein Nein – schließ dann auch die Idee.
+
+        **Nach dem Absenden:** Kommentiere das Issue mit `Idee freigegeben` als erster Zeile und
+        dem Text der Idee darunter. Erst dann greift der Autopilot die Idee auf, und er arbeitet
+        mit diesem Kommentar, nicht mit dem Formular – im Formular reicht ein Stichwort, die
+        ganze Idee gehört unter `Idee freigegeben`. Bearbeite den Kommentar nicht – schreib für
+        Änderungen einen neuen.
+  - type: textarea
+    id: idee
+    attributes:
+      label: Was soll Wallory können oder wie soll es aussehen?
+      description: So konkret wie möglich – Bildschirm, Situation, was du siehst oder tust.
+    validations:
+      required: true
+  - type: textarea
+    id: warum
+    attributes:
+      label: Warum? Welches Problem löst das?
+      description: Für wen, in welcher Situation, was ist heute schlecht daran.
+    validations:
+      required: true
+  - type: textarea
+    id: beispiele
+    attributes:
+      label: Skizzen, Bilder, Beispiele
+      description: Optional – Skizzen, andere Apps, die das gut machen. Keine echten Fotos oder Rechnungen aus deinem Zuhause, keine Screenshots mit echten Daten aus der App; Standortdaten aus Fotos entfernen.
+    validations:
+      required: false

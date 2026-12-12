@@ -1,0 +1,648 @@
+/**
+ * Support data (ADR-0012 §6, §7, §9; #162): the way out of a dead end, so the user can always get
+ * photos and invoices out. A ZIP of stored entries written by home-core's STORE-only writer: a
+ * small `manifest.json` first, then the known layout of every data folder found
+ * (`support-data-sources.ts`). It is no backup – its `format` is `nordbrise-home-support-data`, so
+ * the restore rejects it as `backup-not-recognized` (R1) – and not part of format v1.
+ *
+ * `writeSupportData` runs its steps in a fixed order, all under the data lock with every write
+ * blocked (§6), so neither a backup, restore or housekeeping nor a repository write changes the
+ * data while it is read – `home.db` and `home.db-wal` are copied as raw bytes:
+ * 1. delete the previous support data (a new one replaces it); an entry support data never
+ *    writes is left as it is and does not block the new one;
+ * 2. find the files and check the space: archive size plus the 200 MB reserve, before anything is
+ *    written;
+ * 3. read every file once for its CRC-32, each size compared with what `lstat` reported;
+ * 4. write `<cache>/support/<random 128-bit name>/<name>.zip.partial`, each file read again and
+ *    checked against step 3, then rename it to `<name>.zip`.
+ *
+ * On any failure everything support data wrote under `<cache>/support/` is deleted again. The data
+ * folders are only read.
+ *
+ * Deleting never goes through a link: `fileStat.lstat` decides (a link is never a folder or a file
+ * to it), and `<cache>/support` must resolve to itself. That holds for every removal – before a
+ * write, when the user leaves the screen and at app start, where the start cleanup run calls
+ * `removeSupportData` under the data lock (ADR-0025 §1). It deletes only files named after
+ * `SUPPORT_FILE_BASE_NAMES`, so every file support data ever wrote is found. Errors and their
+ * messages hold codes only, never a path or a file name (ADR-0012 §11).
+ */
+import {
+  crc32,
+  planStoredZip,
+  STORAGE_RESERVE_BYTES,
+  storedZipCentralHeader,
+  storedZipEndRecords,
+  storedZipLocalHeader,
+  type StoredZipEntry,
+  type StoredZipPlan,
+} from '@nordbrise/home-core';
+
+import type { EntryKind } from '../database/data-folder';
+import { joinPath } from '../database/paths';
+import type { DataLock } from './data-lock';
+import { FileTruncatedError, readFileChunks, type ReadableFileHandle } from './file-digest';
+import { checkedFreeStorage } from './snapshot-files';
+import {
+  findSupportDataSources,
+  SupportDataSourceOutsideError,
+  type SupportDataSource,
+  type SupportDataSourceFiles,
+} from './support-data-sources';
+
+/** `<cache>/support/`: the one folder support data lives in. */
+export const SUPPORT_FOLDER = 'support';
+
+/** The `format` of the support data manifest; anything but `nordbrise-home-backup` (R1). */
+export const SUPPORT_DATA_FORMAT = 'nordbrise-home-support-data';
+
+/** The `format_version` of the support data manifest. */
+export const SUPPORT_DATA_FORMAT_VERSION = 1;
+
+/** The first entry, as in a backup, so a reader finds the `format` where it looks first. */
+const MANIFEST_ENTRY = 'manifest.json';
+
+/** Bytes of the random folder name: 128 bits (ADR-0012 §6). */
+const RANDOM_NAME_BYTES = 16;
+
+/** The random folder name: 32 lower-case hex characters. */
+const RANDOM_FOLDER_NAME = /^[0-9a-f]{32}$/;
+
+/**
+ * Every base name support data has ever been written under (`<name>.zip`, `<name>.zip.partial`),
+ * one per UI text `supportData.fileName` of any locale and app version. Append-only: never
+ * remove or change a name, or support data written under it would no longer be deleted on start
+ * and would stay as an unencrypted full copy in the cache (ADR-0012 §6). A name must be plain
+ * ASCII (`[A-Za-z0-9][A-Za-z0-9._-]*`) and must never match a backup's name, so deleting by it can
+ * never delete a backup. `support-data.test.ts` checks every locale's `supportData.fileName`
+ * against this list, so renaming the text fails CI until the new name is appended here.
+ */
+export const SUPPORT_FILE_BASE_NAMES: readonly string[] = Object.freeze([
+  'Wallory-Supportdaten-kein-Backup',
+  'Heimro-Supportdaten-kein-Backup',
+]);
+
+const ZIP_SUFFIX = '.zip';
+const PARTIAL_SUFFIX = '.partial';
+const SEPARATOR = '/';
+
+/** The names support data may leave in its folder: a finished or a partial ZIP. */
+const SUPPORT_FILE_NAMES: ReadonlySet<string> = new Set(
+  SUPPORT_FILE_BASE_NAMES.flatMap((baseName) => [
+    `${baseName}${ZIP_SUFFIX}`,
+    `${baseName}${ZIP_SUFFIX}${PARTIAL_SUFFIX}`,
+  ]),
+);
+
+/**
+ * The dead ends of ADR-0012 §9 that offer support data, in the order of the list in ADR-0019 §2
+ * (which also takes in ADR-0014 §7.11 and ADR-0017 §3.3), plus `restore-staging-failed` of
+ * ADR-0030 §5; the manifest's `state`. It says which `state` support data may carry, not when the
+ * screen offers it: that follows each code's next step. `backup-too-large` is one for every cap, because while a cap of format v1 is in the way
+ * no backup can be made and support data is the only way to get photos and invoices out.
+ */
+export const SUPPORT_DATA_STATES = [
+  'restore-recovery-failed',
+  'snapshot-damaged',
+  'snapshot-failed',
+  'restore-check-failed',
+  'archive-failed',
+  'backup-too-large',
+  'restore-staging-failed',
+] as const;
+
+/** The dead end support data is written for (ADR-0012 §9). */
+export type SupportDataState = (typeof SUPPORT_DATA_STATES)[number];
+
+/** `app.id` and `app.version`: plain ASCII, as the backup manifest writes them. */
+const APP_FIELD = /^[0-9A-Za-z][0-9A-Za-z._+-]{0,254}$/;
+
+/** The CRC-32 the space check plans with: the archive's size does not depend on it. */
+const UNKNOWN_CRC32 = 0;
+
+/** A file opened for reading; closed on every path. */
+export type ReadableFile = ReadableFileHandle & { close(): void };
+
+/** The partial file, created new and opened for writing; closed on every path. */
+export interface WritableFile {
+  /** Writes `bytes` at the current offset and moves it on. */
+  writeBytes(bytes: Uint8Array): Promise<void>;
+  close(): void;
+}
+
+/**
+ * Adapter: the file access of support data, over expo-file-system on the device and an in-memory
+ * fake in tests. Paths are plain absolute paths; each call throws if it fails.
+ */
+export interface SupportDataFiles extends SupportDataSourceFiles {
+  /** The app's cache directory, a plain absolute path without trailing `/`. */
+  readonly cacheDirectory: string;
+  /** Deletes the regular file `path`. */
+  removeFile(path: string): void;
+  /** Deletes the empty folder `path`. */
+  removeEmptyDirectory(path: string): void;
+  /** Creates the folder `path`, whose parent exists; throws if anything sits at `path`. */
+  createDirectory(path: string): void;
+  /** The free bytes on the volume (`Paths.availableDiskSpace`); null if unknown. */
+  availableDiskSpace(): number | null;
+  /** Opens the regular file at `path` read-only. */
+  openForReading(path: string): ReadableFile;
+  /** Creates the file at `path` new – never over an existing entry – and opens it for writing. */
+  createNew(path: string): WritableFile;
+  /** Renames a file within its folder; throws if anything sits at `to`. */
+  rename(from: string, to: string): void;
+}
+
+/** The `app` fields of the manifest (`BACKUP_APP` in the app). */
+export interface SupportDataApp {
+  readonly id: string;
+  readonly version: string;
+}
+
+/** What `writeSupportData` needs. */
+export interface WriteSupportDataOptions {
+  /** The app's document directory, a plain absolute path without trailing `/`. */
+  readonly documentDirectory: string;
+  readonly files: SupportDataFiles;
+  /** The app-wide data lock (ADR-0012 B1): no data operation runs while support data is read. */
+  readonly lock: DataLock;
+  /** The clock, in ms UTC, for `created_at`. */
+  readonly now: () => number;
+  /** Fills the array with cryptographically random bytes in place (`Crypto.getRandomValues`). */
+  readonly randomValues: (array: Uint8Array) => void;
+  readonly app: SupportDataApp;
+  /** The dead end the user is in (ADR-0012 §9). */
+  readonly state: SupportDataState;
+  /**
+   * The file name without `.zip`, from i18n; it says that this is no backup (ADR-0012 §6). Must
+   * be one of `SUPPORT_FILE_BASE_NAMES`, so the start can delete it again.
+   */
+  readonly fileBaseName: string;
+}
+
+/** A finished support data file, ready for `shareAsync`. */
+export interface WrittenSupportData {
+  /** The plain absolute path of the `.zip`. */
+  readonly path: string;
+  /** Its size in bytes. */
+  readonly size: number;
+}
+
+/** Why no support data was written, discriminated by `code`. */
+export type SupportDataFailure =
+  /**
+   * Too little free storage for the archive plus the reserve (ADR-0012 §7). The app offers
+   * "Speicher verwalten" only, never to delete a backup: in a dead end a backup may be the only
+   * restorable copy.
+   */
+  | {
+      readonly code: 'insufficient-storage';
+      readonly bytesNeeded: number;
+      readonly bytesAvailable: number;
+    }
+  | {
+      readonly code: 'support-data-failed';
+      /**
+       * `file-changed`: a file's size or content changed while it was read; trying again can
+       * help. `error`: any other failure – an I/O error, a broken port, a bug.
+       */
+      readonly reason: 'file-changed' | 'error';
+    };
+
+/**
+ * The only error `writeSupportData` rejects with. The error that caused it is the hidden `cause`
+ * (dev logs only, never in a report or on screen: it can name a path).
+ */
+export class SupportDataError extends Error {
+  override readonly name = 'SupportDataError';
+  readonly detail: SupportDataFailure;
+
+  constructor(detail: SupportDataFailure, cause?: unknown) {
+    super(detail.code);
+    this.detail = detail;
+    // Non-enumerable, so serialising the error leaves the cause out.
+    if (cause !== undefined) {
+      Object.defineProperty(this, 'cause', { value: cause, writable: true, configurable: true });
+    }
+  }
+}
+
+/**
+ * `<cache>/support` is not what support data writes, and the unexpected entry was left as it is.
+ * `not-a-folder`: `<cache>/support` itself is no folder, or not the folder it names (a link);
+ * nothing was deleted. `unknown-entry`: it holds an entry of another name or type, or a link;
+ * every known entry was deleted all the same. `message` holds no path.
+ */
+export class SupportFolderUnexpectedError extends Error {
+  override readonly name = 'SupportFolderUnexpectedError';
+  readonly code = 'supportFolderUnexpected';
+  readonly reason: 'not-a-folder' | 'unknown-entry';
+
+  constructor(reason: SupportFolderUnexpectedError['reason']) {
+    super(`the support data folder is unexpected: ${reason}`);
+    this.reason = reason;
+  }
+}
+
+/**
+ * A file's size or content differed between `lstat`, the CRC-32 pass and the write. Internal;
+ * mapped to `support-data-failed` `file-changed`.
+ */
+class SupportFileChangedError extends Error {
+  override readonly name = 'SupportFileChangedError';
+
+  constructor() {
+    super('a support data file changed while it was read');
+  }
+}
+
+/**
+ * The archive written differs from the one planned. A bug; mapped to `support-data-failed`
+ * `error`.
+ */
+class SupportArchiveMismatchError extends Error {
+  override readonly name = 'SupportArchiveMismatchError';
+
+  constructor() {
+    super('the support data archive differs from its plan');
+  }
+}
+
+/**
+ * The bytes of `manifest.json`: `format`, `format_version`, `app`, `created_at` (ms UTC) and
+ * `state` – no entry list (the central directory has it), so it stays small and R1 always reads
+ * it as `backup-not-recognized`, never as too large. ASCII only.
+ *
+ * @throws {RangeError} if `createdAt` is no safe integer ≥ 0, or `state` or an `app` field is not
+ *   of its form.
+ */
+export function encodeSupportDataManifest(input: {
+  readonly app: SupportDataApp;
+  readonly createdAt: number;
+  readonly state: SupportDataState;
+}): Uint8Array {
+  const { app, createdAt, state } = input;
+  if (!Number.isSafeInteger(createdAt) || createdAt < 0) {
+    throw new RangeError('created_at must be a non-negative safe integer');
+  }
+  // Checked at runtime too: the type is erased, and the manifest must never hold anything else.
+  if (!SUPPORT_DATA_STATES.includes(state)) {
+    throw new RangeError('state must be a dead end of ADR-0012 §9');
+  }
+  if (!APP_FIELD.test(app.id) || !APP_FIELD.test(app.version)) {
+    throw new RangeError('app.id and app.version must be plain ASCII');
+  }
+  const json = JSON.stringify({
+    format: SUPPORT_DATA_FORMAT,
+    format_version: SUPPORT_DATA_FORMAT_VERSION,
+    app: { id: app.id, version: app.version },
+    created_at: createdAt,
+    state,
+  });
+  // Every character is ASCII (checked above), so one character is one UTF-8 byte.
+  return Uint8Array.from(json, (character) => character.charCodeAt(0));
+}
+
+/** Writing support data copies the database as raw bytes: a write in between would tear it. */
+const BLOCKS_WRITES = { blocksWrites: true } as const;
+
+/** Deleting support data touches only `<cache>/support/`, never the data a write changes. */
+const LETS_WRITES_THROUGH = { blocksWrites: false } as const;
+
+/**
+ * Writes new support data and returns where it lies. Runs under `options.lock` and blocks every
+ * write until it settles (ADR-0012 §6); the previous support data is deleted first.
+ *
+ * @throws {SupportDataError} only: `insufficient-storage`, or `support-data-failed` with reason
+ *   `file-changed` or `error`. What it wrote under `<cache>/support/` is deleted before it
+ *   rejects; if that fails too, the next start deletes it.
+ */
+export function writeSupportData(options: WriteSupportDataOptions): Promise<WrittenSupportData> {
+  return options.lock.runExclusive(async () => {
+    try {
+      return await writeSteps(options);
+    } catch (error) {
+      throw toSupportDataError(error, () => removeSupportData(options.files));
+    }
+  }, BLOCKS_WRITES);
+}
+
+/**
+ * Deletes every support data file and folder under `<cache>/support/`, under `lock`, so it never
+ * runs in the middle of a write and a write that started before it is deleted too. For leaving
+ * the screen. Decides with `fileStat` like `removeSupportData`.
+ *
+ * @throws {SupportFolderUnexpectedError} as `removeSupportData` does.
+ * @throws whatever the file operations throw.
+ */
+export function discardSupportData(files: SupportDataFiles, lock: DataLock): Promise<void> {
+  return lock.runExclusive(async () => {
+    removeSupportData(files);
+  }, LETS_WRITES_THROUGH);
+}
+
+/**
+ * Deletes every support data file and folder under `<cache>/support/`, then the folder itself;
+ * nothing else, and never through a link. Every entry is checked with `fileStat.lstat`, which
+ * never follows a link: only a 32-hex `directory` is entered, only a `file` of a support data name
+ * is deleted, and `<cache>/support` must have the real path `realpath(<cache>)/support`. A link
+ * anywhere is left as it is, and nothing behind it is deleted. Call it under the data lock.
+ *
+ * @throws {SupportFolderUnexpectedError} `not-a-folder` (nothing deleted) or `unknown-entry`
+ *   (every known entry deleted).
+ * @throws whatever the file operations throw.
+ */
+export function removeSupportData(files: SupportDataFiles): void {
+  const supportPath = joinPath(files.cacheDirectory, SUPPORT_FOLDER);
+  const supportType = lstatType(files.fileStat, supportPath);
+  if (supportType === 'missing') return;
+  if (supportType !== 'directory') throw new SupportFolderUnexpectedError('not-a-folder');
+  confirmSupportFolder(files, supportPath);
+  let unexpected = false;
+  for (const name of files.list(supportPath)) {
+    const folderPath = joinPath(supportPath, name);
+    if (!RANDOM_FOLDER_NAME.test(name) || lstatType(files.fileStat, folderPath) !== 'directory') {
+      unexpected = true;
+      continue;
+    }
+    if (!removeSupportFolder(files, folderPath)) unexpected = true;
+  }
+  if (unexpected) throw new SupportFolderUnexpectedError('unknown-entry');
+  files.removeEmptyDirectory(supportPath);
+}
+
+/** What an entry is to the removal; `other` is a link or another type, never entered or deleted. */
+type SupportEntryType = EntryKind | 'other';
+
+/**
+ * Throws if `<cache>/support`, which `lstat` saw as a folder, is not the folder it names: its real
+ * path must be `realpath(<cache>)/support`, so a link in a parent folder is refused too.
+ */
+function confirmSupportFolder(files: SupportDataFiles, supportPath: string): void {
+  const { fileStat } = files;
+  const expected = joinPath(fileStat.realpath(files.cacheDirectory), SUPPORT_FOLDER);
+  if (fileStat.realpath(supportPath) !== expected) {
+    throw new SupportFolderUnexpectedError('not-a-folder');
+  }
+}
+
+/** Deletes the known files of one random folder and, if that empties it, the folder. */
+function removeSupportFolder(files: SupportDataFiles, folderPath: string): boolean {
+  let unexpected = false;
+  for (const name of files.list(folderPath)) {
+    const filePath = joinPath(folderPath, name);
+    if (!SUPPORT_FILE_NAMES.has(name) || lstatType(files.fileStat, filePath) !== 'file') {
+      unexpected = true;
+      continue;
+    }
+    files.removeFile(filePath);
+  }
+  if (unexpected) return false;
+  files.removeEmptyDirectory(folderPath);
+  return true;
+}
+
+/** What `lstat` says, never following a link: a link or another type is `other`. */
+function lstatType(fileStat: SupportDataFiles['fileStat'], path: string): SupportEntryType {
+  const entry = fileStat.lstat(path);
+  if (entry === null) return 'missing';
+  return entry.type === 'directory' || entry.type === 'file' ? entry.type : 'other';
+}
+
+/**
+ * Step 1: deletes the previous support data. An entry support data never wrote stays and does not
+ * block the new file (its folder name is random, 128 bits); only a `<cache>/support` that is no
+ * folder of its own ends the write.
+ */
+function removePreviousSupportData(files: SupportDataFiles): void {
+  try {
+    removeSupportData(files);
+  } catch (error) {
+    if (error instanceof SupportFolderUnexpectedError && error.reason === 'unknown-entry') return;
+    throw error;
+  }
+}
+
+/** The write only uses a name the start knows, so the file never outlives the next start. */
+function assertKnownFileBaseName(fileBaseName: string): void {
+  if (!SUPPORT_FILE_BASE_NAMES.includes(fileBaseName)) {
+    throw new RangeError('the support data file name is not in SUPPORT_FILE_BASE_NAMES');
+  }
+}
+
+/** One packed file after the CRC-32 pass. */
+interface CheckedSource extends SupportDataSource {
+  readonly crc32: number;
+}
+
+/** Steps 1–4 of the module comment. */
+async function writeSteps(options: WriteSupportDataOptions): Promise<WrittenSupportData> {
+  const { files } = options;
+  assertKnownFileBaseName(options.fileBaseName);
+  removePreviousSupportData(files);
+
+  const manifest = encodeSupportDataManifest({
+    app: options.app,
+    createdAt: options.now(),
+    state: options.state,
+  });
+  const sources = findSupportDataSources(options.documentDirectory, files);
+  const checkedSize = checkSpace(manifest, sources, files);
+  const checked = await checksumSources(sources, files);
+  const plan = planStoredZip(zipEntries(manifest, checked));
+  if (plan.archiveSize !== checkedSize) throw new SupportArchiveMismatchError();
+
+  const supportPath = joinPath(files.cacheDirectory, SUPPORT_FOLDER);
+  const folderPath = joinPath(supportPath, randomFolderName(options.randomValues));
+  // Kept if step 1 left an unknown entry in it; step 1 checked that it is a folder of its own.
+  if (files.fileStat.lstat(supportPath) === null) files.createDirectory(supportPath);
+  files.createDirectory(folderPath);
+  const finalPath = joinPath(folderPath, `${options.fileBaseName}${ZIP_SUFFIX}`);
+  const partialPath = `${finalPath}${PARTIAL_SUFFIX}`;
+  await writeArchive({ plan, manifest, sources: checked, files, partialPath });
+  files.rename(partialPath, finalPath);
+  return { path: finalPath, size: plan.archiveSize };
+}
+
+/** The archive size, checked against the free storage with the reserve (ADR-0012 §7). */
+function checkSpace(
+  manifest: Uint8Array,
+  sources: readonly SupportDataSource[],
+  files: SupportDataFiles,
+): number {
+  const unknownChecksums = sources.map((source) => ({ ...source, crc32: UNKNOWN_CRC32 }));
+  const { archiveSize } = planStoredZip(zipEntries(manifest, unknownChecksums));
+  const bytesNeeded = Math.min(archiveSize + STORAGE_RESERVE_BYTES, Number.MAX_SAFE_INTEGER);
+  const bytesAvailable = checkedFreeStorage(files.availableDiskSpace());
+  if (bytesAvailable < bytesNeeded) {
+    throw new SupportDataError({ code: 'insufficient-storage', bytesNeeded, bytesAvailable });
+  }
+  return archiveSize;
+}
+
+/** The archive's entries: the manifest, then every source in order. */
+function zipEntries(
+  manifest: Uint8Array,
+  sources: readonly CheckedSource[],
+): readonly StoredZipEntry[] {
+  return [
+    { name: MANIFEST_ENTRY, size: manifest.length, crc32: crc32(manifest) },
+    ...sources.map(({ name, size, crc32: checksum }) => ({ name, size, crc32: checksum })),
+  ];
+}
+
+/** Step 3: one read per file for its CRC-32; a size other than `lstat`'s is a changed file. */
+async function checksumSources(
+  sources: readonly SupportDataSource[],
+  files: SupportDataFiles,
+): Promise<CheckedSource[]> {
+  const checked: CheckedSource[] = [];
+  for (const source of sources) {
+    let checksum = 0;
+    const size = await readingSource(files, source, (handle) =>
+      readFileChunks(handle, (chunk) => {
+        checksum = crc32(chunk, checksum);
+      }),
+    );
+    if (size !== source.size) throw new SupportFileChangedError();
+    checked.push({ ...source, crc32: checksum });
+  }
+  return checked;
+}
+
+/** What step 4 writes. */
+interface ArchiveToWrite {
+  readonly plan: StoredZipPlan;
+  readonly manifest: Uint8Array;
+  readonly sources: readonly CheckedSource[];
+  readonly files: SupportDataFiles;
+  readonly partialPath: string;
+}
+
+/**
+ * Step 4: creates the partial file and writes each entry's local header and data, the central
+ * directory and the end records. Each file is read again and must give step 3's size and CRC-32.
+ */
+async function writeArchive(archive: ArchiveToWrite): Promise<void> {
+  const { plan, files } = archive;
+  const target = files.createNew(archive.partialPath);
+  let written = 0;
+  const write = async (bytes: Uint8Array): Promise<void> => {
+    await target.writeBytes(bytes);
+    written += bytes.length;
+  };
+  try {
+    for (const [index, planned] of plan.entries.entries()) {
+      await write(storedZipLocalHeader(planned));
+      // The manifest comes first; planned entry i + 1 is source i.
+      if (index === 0) await write(archive.manifest);
+      else await copySource(archive.sources[index - 1], files, write);
+    }
+    for (const planned of plan.entries) await write(storedZipCentralHeader(planned));
+    await write(storedZipEndRecords(plan));
+    if (written !== plan.archiveSize) throw new SupportArchiveMismatchError();
+  } catch (error) {
+    throw closeAfterFailure(target, error);
+  }
+  target.close();
+}
+
+/** Copies one file into the archive, checking it against step 3 while it streams. */
+async function copySource(
+  source: CheckedSource | undefined,
+  files: SupportDataFiles,
+  write: (bytes: Uint8Array) => Promise<void>,
+): Promise<void> {
+  if (source === undefined) throw new SupportArchiveMismatchError();
+  await readingSource(files, source, async (handle) => {
+    // A file that grew would otherwise be written past its planned size before it is noticed.
+    if (handle.size !== source.size) throw new SupportFileChangedError();
+    let checksum = 0;
+    const copied = await readFileChunks(handle, async (chunk) => {
+      checksum = crc32(chunk, checksum);
+      await write(chunk);
+    });
+    if (copied !== source.size || checksum !== source.crc32) throw new SupportFileChangedError();
+  });
+}
+
+/**
+ * Opens the source, checks again that it lies inside its data folder (a link swapped in since
+ * `findSupportDataSources` would show here), runs `read` on it and closes it, also on failure.
+ */
+async function readingSource<T>(
+  files: SupportDataFiles,
+  source: SupportDataSource,
+  read: (handle: ReadableFile) => Promise<T>,
+): Promise<T> {
+  const handle = files.openForReading(source.path);
+  let result: T;
+  try {
+    if (!files.fileStat.realpath(source.path).startsWith(`${source.folderRealPath}${SEPARATOR}`)) {
+      throw new SupportDataSourceOutsideError();
+    }
+    result = await read(handle);
+  } catch (error) {
+    throw closeAfterFailure(handle, error);
+  }
+  handle.close();
+  return result;
+}
+
+/**
+ * Closes `handle` after `failure` and returns what to throw: the failure itself, or, if closing
+ * failed too, both together, so neither is lost and the failure still decides the mapping.
+ */
+function closeAfterFailure(handle: { close(): void }, failure: unknown): unknown {
+  try {
+    handle.close();
+  } catch (closeError) {
+    return new FollowUpFailedError(failure, closeError);
+  }
+  return failure;
+}
+
+/**
+ * A failure, and a second error from cleaning up after it (closing a handle, deleting the partial
+ * output). Internal; the first failure decides the mapping, the second stays for dev logs.
+ */
+class FollowUpFailedError extends Error {
+  override readonly name = 'FollowUpFailedError';
+
+  constructor(
+    readonly failure: unknown,
+    readonly followUpError: unknown,
+  ) {
+    super('cleaning up after a support data failure failed too');
+  }
+}
+
+/** 32 lower-case hex characters from 128 random bits. */
+function randomFolderName(randomValues: (array: Uint8Array) => void): string {
+  const bytes = new Uint8Array(RANDOM_NAME_BYTES);
+  randomValues(bytes);
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * Maps any failure to `SupportDataError` after running `cleanUp`. The first failure decides the
+ * code; a failed close or clean-up stays in the hidden cause, never in its place.
+ */
+function toSupportDataError(error: unknown, cleanUp: () => void): SupportDataError {
+  let cause: unknown = error;
+  try {
+    cleanUp();
+  } catch (cleanupError) {
+    cause = new FollowUpFailedError(error, cleanupError);
+  }
+  let failure = error;
+  while (failure instanceof FollowUpFailedError) failure = failure.failure;
+  if (failure instanceof SupportDataError) {
+    return cause === failure ? failure : new SupportDataError(failure.detail, cause);
+  }
+  const changed =
+    failure instanceof SupportFileChangedError || failure instanceof FileTruncatedError;
+  return new SupportDataError(
+    { code: 'support-data-failed', reason: changed ? 'file-changed' : 'error' },
+    cause,
+  );
+}

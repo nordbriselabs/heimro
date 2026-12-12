@@ -1,0 +1,323 @@
+import { describe, expect, it, jest } from '@jest/globals';
+
+import { i18n } from '../../../i18n';
+import { createDataLock } from '../../../services/backup/data-lock';
+import {
+  blockedMessageKeys,
+  runDataOperation,
+  type DataOperationKind,
+} from '../../../services/backup/data-operation';
+import {
+  EntryNotAFileError,
+  LeftoverCleanupFailedError,
+} from '../../../services/backup/leftover-cleanup';
+import { START_CLEANUP_GUARD_FILE } from '../../../services/backup/start-cleanup-guard';
+import {
+  createFakeLeftoverFiles,
+  FAKE_DOCUMENT_DIRECTORY,
+  type FakeLeftoverFiles,
+} from '../../../test-support/fake-leftover-files';
+
+const PENDING_ZIP = `${FAKE_DOCUMENT_DIRECTORY}/backups/safety/pending.zip`;
+const GUARD_FILE = `${FAKE_DOCUMENT_DIRECTORY}/${START_CLEANUP_GUARD_FILE}`;
+/** Stands in for the guard's JSON record; its bytes only show whether the file was kept. */
+const GUARD_RECORD = new Uint8Array([123, 125]);
+
+function optionsFor(files: FakeLeftoverFiles, kind: DataOperationKind = 'backup') {
+  return {
+    kind,
+    lock: createDataLock(),
+    cleanup: {
+      files,
+      now: () => 1_000,
+      reportError: () => undefined,
+      snapshotWritesSettled: () => true,
+    },
+  };
+}
+
+describe('runDataOperation', () => {
+  it('runs the operation after the leftover cleanup', async () => {
+    const files = createFakeLeftoverFiles();
+    files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/backup-work/database.sqlite`);
+    let seen: readonly string[] = [];
+
+    const outcome = await runDataOperation(optionsFor(files), async () => {
+      seen = files.entries();
+      return 'backed up';
+    });
+
+    expect(outcome).toEqual({ status: 'done', value: 'backed up' });
+    expect(seen).toEqual([]);
+  });
+
+  it.each(['restore.json', 'restore-rollback.json'])(
+    'starts nothing while %s exists and keeps pending.zip',
+    async (marker) => {
+      const files = createFakeLeftoverFiles();
+      files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/${marker}`);
+      files.addFile(PENDING_ZIP, new Uint8Array([9]));
+      const operation = jest.fn(async () => 'backed up');
+
+      const outcome = await runDataOperation(optionsFor(files), operation);
+
+      expect(outcome).toEqual({ status: 'restart-required' });
+      expect(operation).not.toHaveBeenCalled();
+      expect(files.bytesOf(PENDING_ZIP)).toEqual(new Uint8Array([9]));
+    },
+  );
+
+  it('starts nothing when the cleanup fails', async () => {
+    const files = createFakeLeftoverFiles();
+    files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/backup-work/database.sqlite`);
+    files.failOn('removeDirectory', `${FAKE_DOCUMENT_DIRECTORY}/backup-work`);
+    const operation = jest.fn(async () => 'backed up');
+
+    const outcome = await runDataOperation(optionsFor(files), operation);
+
+    expect(outcome).toEqual({
+      status: 'cleanup-failed',
+      code: 'leftoverCleanupFailed',
+      failedSteps: ['backup-work'],
+    });
+    expect(operation).not.toHaveBeenCalled();
+  });
+
+  it('runs the backup when an orphaned snapshot partial cannot be removed, and reports it', async () => {
+    const files = createFakeLeftoverFiles();
+    const partial = `${FAKE_DOCUMENT_DIRECTORY}/snapshots/pre-migration-1-2-1000.db.partial`;
+    files.addFile(partial);
+    files.failOn('removeFile', partial);
+    const reported: unknown[] = [];
+    const options = optionsFor(files);
+
+    const outcome = await runDataOperation(
+      { ...options, cleanup: { ...options.cleanup, reportError: (error) => reported.push(error) } },
+      async () => 'backed up',
+    );
+
+    expect(outcome).toEqual({ status: 'done', value: 'backed up' });
+    expect(reported).toEqual([expect.objectContaining({ step: 'snapshot-partial' })]);
+    expect((reported[0] as Error).message).not.toContain('/');
+  });
+
+  it('passes every cleanup error on to the caller’s reportError', async () => {
+    const files = createFakeLeftoverFiles();
+    files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/backup-work/database.sqlite`);
+    files.failOn('removeDirectory', `${FAKE_DOCUMENT_DIRECTORY}/backup-work`);
+    const reported: unknown[] = [];
+    const options = optionsFor(files);
+
+    await runDataOperation(
+      { ...options, cleanup: { ...options.cleanup, reportError: (error) => reported.push(error) } },
+      async () => 'backed up',
+    );
+
+    expect(reported).toEqual([expect.any(LeftoverCleanupFailedError)]);
+  });
+
+  it('holds the lock until the operation has settled', async () => {
+    const files = createFakeLeftoverFiles();
+    const options = optionsFor(files);
+    let release: () => void = () => undefined;
+    const running = runDataOperation(
+      options,
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+    await Promise.resolve();
+
+    expect(options.lock.isBusy()).toBe(true);
+    release();
+    await running;
+    expect(options.lock.isBusy()).toBe(false);
+  });
+
+  it('blocks writes while a restore runs, from the leftover cleanup on, and frees them after (R0)', async () => {
+    const files = createFakeLeftoverFiles();
+    const options = optionsFor(files, 'restore');
+    let blockedDuringCleanup = false;
+    const blockedDuringOperation: boolean[] = [];
+
+    const outcome = await runDataOperation(
+      {
+        ...options,
+        cleanup: {
+          ...options.cleanup,
+          snapshotWritesSettled: () => {
+            blockedDuringCleanup = options.lock.writesBlocked();
+            return true;
+          },
+        },
+      },
+      async () => {
+        blockedDuringOperation.push(options.lock.writesBlocked());
+        return 'restored';
+      },
+    );
+
+    expect(outcome).toEqual({ status: 'done', value: 'restored' });
+    expect(blockedDuringCleanup).toBe(true);
+    expect(blockedDuringOperation).toEqual([true]);
+    expect(options.lock.writesBlocked()).toBe(false);
+  });
+
+  it('never blocks writes during a backup', async () => {
+    const options = optionsFor(createFakeLeftoverFiles(), 'backup');
+    const blockedDuringOperation: boolean[] = [];
+
+    await runDataOperation(options, async () => {
+      blockedDuringOperation.push(options.lock.writesBlocked());
+    });
+
+    expect(blockedDuringOperation).toEqual([false]);
+  });
+
+  it('passes an error of the operation on and releases the lock', async () => {
+    const options = optionsFor(createFakeLeftoverFiles());
+    const error = new Error('write failed');
+
+    await expect(runDataOperation(options, () => Promise.reject(error))).rejects.toBe(error);
+    expect(options.lock.isBusy()).toBe(false);
+  });
+});
+
+describe('runDataOperation and the start cleanup guard (ADR-0025 §5)', () => {
+  /** Runs a backup that records which entries it saw and what was reported. */
+  async function runRecording(files: FakeLeftoverFiles) {
+    const reported: LeftoverCleanupFailedError[] = [];
+    const options = optionsFor(files);
+    let seen: readonly string[] | null = null;
+    const outcome = await runDataOperation(
+      { ...options, cleanup: { ...options.cleanup, reportError: (error) => reported.push(error) } },
+      async () => {
+        seen = files.entries();
+        return 'backed up';
+      },
+    );
+    return { outcome, reported, seen };
+  }
+
+  it.each(['backup', 'restore'] as const)(
+    'deletes the guard file after a done cleanup, before the %s runs',
+    async (kind) => {
+      const files = createFakeLeftoverFiles();
+      files.addFile(GUARD_FILE, GUARD_RECORD);
+      let seen: readonly string[] = [];
+
+      const outcome = await runDataOperation(optionsFor(files, kind), async () => {
+        seen = files.entries();
+        return kind;
+      });
+
+      expect(outcome).toEqual({ status: 'done', value: kind });
+      expect(seen).toEqual([]);
+    },
+  );
+
+  it('deletes the guard file when the cleanup only reported an error', async () => {
+    const files = createFakeLeftoverFiles();
+    const partial = `${FAKE_DOCUMENT_DIRECTORY}/snapshots/pre-migration-1-2-1000.db.partial`;
+    files.addFile(partial);
+    files.failOn('removeFile', partial);
+    files.addFile(GUARD_FILE, GUARD_RECORD);
+
+    const { outcome, reported, seen } = await runRecording(files);
+
+    expect(outcome).toEqual({ status: 'done', value: 'backed up' });
+    expect(reported.map((error) => error.step)).toEqual(['snapshot-partial']);
+    expect(seen).not.toContain(START_CLEANUP_GUARD_FILE);
+  });
+
+  it('keeps the guard file when a restore marker exists', async () => {
+    const files = createFakeLeftoverFiles();
+    files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/restore.json`);
+    files.addFile(GUARD_FILE, GUARD_RECORD);
+
+    const outcome = await runDataOperation(optionsFor(files), async () => 'backed up');
+
+    expect(outcome).toEqual({ status: 'restart-required' });
+    expect(files.bytesOf(GUARD_FILE)).toEqual(GUARD_RECORD);
+  });
+
+  it('keeps the guard file when the cleanup fails', async () => {
+    const files = createFakeLeftoverFiles();
+    files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/backup-work/database.sqlite`);
+    files.failOn('removeDirectory', `${FAKE_DOCUMENT_DIRECTORY}/backup-work`);
+    files.addFile(GUARD_FILE, GUARD_RECORD);
+
+    const outcome = await runDataOperation(optionsFor(files), async () => 'backed up');
+
+    expect(outcome).toMatchObject({ status: 'cleanup-failed', failedSteps: ['backup-work'] });
+    expect(files.bytesOf(GUARD_FILE)).toEqual(GUARD_RECORD);
+  });
+
+  it('runs the operation and reports nothing when there is no guard file', async () => {
+    const { outcome, reported } = await runRecording(createFakeLeftoverFiles());
+
+    expect(outcome).toEqual({ status: 'done', value: 'backed up' });
+    expect(reported).toEqual([]);
+  });
+
+  it('never deletes a folder at the guard name, reports it and still runs the operation', async () => {
+    const files = createFakeLeftoverFiles();
+    files.addFile(`${GUARD_FILE}/kept.txt`, new Uint8Array([7]));
+
+    const { outcome, reported, seen } = await runRecording(files);
+
+    expect(outcome).toEqual({ status: 'done', value: 'backed up' });
+    expect(seen).toEqual([START_CLEANUP_GUARD_FILE, `${START_CLEANUP_GUARD_FILE}/kept.txt`]);
+    expect(reported).toEqual([expect.objectContaining({ step: 'start-cleanup-guard' })]);
+    expect(reported[0]?.cause).toBeInstanceOf(EntryNotAFileError);
+  });
+
+  it.each(['kind', 'removeFile'] as const)(
+    'keeps the guard file when %s fails, reports it and still runs the operation',
+    async (operation) => {
+      const files = createFakeLeftoverFiles();
+      files.addFile(GUARD_FILE, GUARD_RECORD);
+      files.failOn(operation, GUARD_FILE);
+
+      const { outcome, reported } = await runRecording(files);
+
+      expect(outcome).toEqual({ status: 'done', value: 'backed up' });
+      expect(files.bytesOf(GUARD_FILE)).toEqual(GUARD_RECORD);
+      expect(reported).toEqual([expect.objectContaining({ step: 'start-cleanup-guard' })]);
+      expect(reported[0]?.message).not.toContain('/');
+    },
+  );
+});
+
+describe('blockedMessageKeys', () => {
+  it('asks for a restart without a retry while a restore marker exists', () => {
+    const keys = blockedMessageKeys('restart-required', 'restore');
+
+    expect(keys.retry).toBeNull();
+    expect(keys.support).toBeNull();
+    expect(i18n.t(keys.title)).toBe('Bitte Heimro neu starten');
+    expect(i18n.t(keys.message)).toContain('Die Daten sind sicher.');
+    expect(i18n.t(keys.message)).toContain(
+      'die App-Übersicht öffnen und Heimro nach oben wegwischen',
+    );
+  });
+
+  it.each([
+    ['backup', 'Backup nicht gestartet'],
+    ['restore', 'Wiederherstellung nicht gestartet'],
+  ] as const)('names the %s that did not start after a failed cleanup', (operation, title) => {
+    expect(i18n.t(blockedMessageKeys('cleanup-failed', operation).title)).toBe(title);
+  });
+
+  it('offers to try again and then support after a failed cleanup', () => {
+    const keys = blockedMessageKeys('cleanup-failed', 'backup');
+
+    expect(i18n.t(keys.message)).toContain('Die Daten sind unverändert.');
+    expect(i18n.t(keys.message)).toContain('Hilft auch das nicht, den Support kontaktieren.');
+    expect(keys.retry).toBe('dataOperation.cleanupFailed.retry');
+    expect(i18n.t('dataOperation.cleanupFailed.retry')).toBe('Erneut versuchen');
+    expect(keys.support).toBe('dataOperation.cleanupFailed.support');
+    expect(i18n.t('dataOperation.cleanupFailed.support')).toBe('Support kontaktieren');
+  });
+});

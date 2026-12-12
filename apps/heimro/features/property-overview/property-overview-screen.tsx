@@ -1,0 +1,272 @@
+/**
+ * The property overview, the content of the Home tab (spec "Screens and navigation", F1): the
+ * property's name and address with the way to edit them, then each floor as a section with its
+ * rooms as tiles. A tile opens the room detail; each section offers to create a room on its floor,
+ * also when it has rooms already. Below the floors are the ways to create another floor and to
+ * sort and rename them. Without a property it shows the onboarding's form to create one. Every
+ * state that shows no rooms explains why and offers the next step where there is one
+ * (`apps/heimro/CLAUDE.md` → "Error messages"). Coming back to the tab reads the overview again.
+ */
+import type { Property, Room } from '@nordbrise/home-core';
+import type { ParseKeys } from 'i18next';
+import { router } from 'expo-router';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+
+import { useDataAccess } from '../../services/data-access/data-access-context';
+import { repositoryErrorKeys } from '../../services/data-access/repository-error-message';
+import {
+  CreatePropertyForm,
+  EMPTY_CREATE_PROPERTY_DRAFT,
+  type CreatePropertyDraft,
+} from '../onboarding/create-property-form';
+import { useReloadOnReturn } from '../navigation/use-reload-on-return';
+import { ActionButton } from '../ui/action-button';
+import { loadPropertyOverview, type FloorSection } from './property-overview';
+
+/** The route of "Zuhause bearbeiten"; `propertyId` is filled in. */
+const EDIT_PROPERTY_ROUTE = '/property/edit';
+
+/** The route of "Geschoss anlegen"; `propertyId` is filled in. */
+const CREATE_FLOOR_ROUTE = '/floor/new';
+
+/** The route of "Geschosse bearbeiten"; `propertyId` is filled in. */
+const EDIT_FLOORS_ROUTE = '/floor/edit';
+
+/** The route of the room detail; `roomId` is filled in per tile. */
+const ROOM_ROUTE = '/room/[roomId]';
+
+/** The route of "Raum anlegen"; `floorId` is filled in per section. */
+const CREATE_ROOM_ROUTE = '/room/new';
+
+/** Android's minimum touch target, as in `ActionButton`. */
+const MIN_TOUCH_TARGET = 48;
+
+/**
+ * A key the message view shows: the overview's own texts, a repository error's or safe mode's.
+ * Without `createRoomOn`, the only one that takes a value: the view passes none.
+ */
+type MessageKey = Exclude<
+  Extract<
+    ParseKeys,
+    | `propertyOverview.${string}`
+    | `dataAccess.error.${string}`
+    | 'routeEntity.dataUnavailableTitle'
+    | 'routeEntity.dataUnavailable'
+  >,
+  'propertyOverview.createRoomOn'
+>;
+
+/** Shows the overview of the property, or why it cannot, with a next step. */
+export function PropertyOverviewScreen() {
+  const access = useDataAccess();
+  // A retry, a saved property or a return to the tab bumps `attempt`; being a dependency, it makes
+  // the memo read the overview again.
+  const [attempt, setAttempt] = useState(0);
+  const overview = useMemo(
+    () => loadPropertyOverview(access),
+    // `attempt` is not read inside on purpose: it is only the retry trigger.
+    [access, attempt],
+  );
+  const retry = useCallback(() => setAttempt((previous) => previous + 1), []);
+  // Back from editing the property or creating a room, or from another tab: show what was saved
+  // there.
+  useReloadOnReturn(retry);
+  // The onboarding's inputs and IDs: kept here, as a failed read in between unmounts the form.
+  const createPropertyDraft = useRef<CreatePropertyDraft>(EMPTY_CREATE_PROPERTY_DRAFT);
+
+  switch (overview.kind) {
+    case 'ready':
+      return <Overview property={overview.property} sections={overview.sections} />;
+    case 'no-property':
+      // The onboarding: once the property is saved, reading again shows it here.
+      return (
+        <CreatePropertyForm
+          access={overview.access}
+          draft={createPropertyDraft}
+          reloadOverview={retry}
+        />
+      );
+    case 'data-unavailable':
+      return (
+        <MessageView
+          title="routeEntity.dataUnavailableTitle"
+          message="routeEntity.dataUnavailable"
+        />
+      );
+    case 'failed':
+      return <ReadFailure error={overview.error} onRetry={retry} />;
+  }
+}
+
+/** The property's name and its floors; with no floor yet, the way to create the first one. */
+function Overview({
+  property,
+  sections,
+}: {
+  readonly property: Property;
+  readonly sections: readonly FloorSection[];
+}) {
+  const { t } = useTranslation();
+  const params = { propertyId: property.id };
+  const createFloor = () => router.push({ pathname: CREATE_FLOOR_ROUTE, params });
+  if (sections.length === 0) {
+    return (
+      <View style={styles.noFloors}>
+        <PropertyHeader property={property} />
+        <MessageView
+          title="propertyOverview.noFloorsTitle"
+          message="propertyOverview.noFloors"
+          action={{
+            label: 'propertyOverview.createFloor',
+            onPress: createFloor,
+          }}
+        />
+      </View>
+    );
+  }
+  return (
+    <ScrollView contentContainerStyle={styles.overview}>
+      <PropertyHeader property={property} />
+      {sections.map((section) => (
+        <View key={section.floor.id} style={styles.section}>
+          <Text accessibilityRole="header" style={styles.floorName}>
+            {section.floor.name}
+          </Text>
+          {section.rooms.length === 0 ? (
+            <Text style={styles.noRooms}>{t('propertyOverview.noRooms')}</Text>
+          ) : (
+            <View style={styles.tiles}>
+              {section.rooms.map((room) => (
+                <RoomTile key={room.id} room={room} />
+              ))}
+            </View>
+          )}
+          <ActionButton
+            label={t('propertyOverview.createRoom')}
+            // Every section has this button: the label for screen readers names the floor.
+            accessibilityLabel={t('propertyOverview.createRoomOn', { floor: section.floor.name })}
+            onPress={() =>
+              router.push({ pathname: CREATE_ROOM_ROUTE, params: { floorId: section.floor.id } })
+            }
+          />
+        </View>
+      ))}
+      <View style={styles.floorActions}>
+        <ActionButton label={t('propertyOverview.createFloor')} onPress={createFloor} />
+        <ActionButton
+          label={t('propertyOverview.editFloors')}
+          onPress={() => router.push({ pathname: EDIT_FLOORS_ROUTE, params })}
+        />
+      </View>
+    </ScrollView>
+  );
+}
+
+/**
+ * The property's name, its address below when there is one, and the way to change both – so a
+ * saved address shows up here, too.
+ */
+function PropertyHeader({ property }: { readonly property: Property }) {
+  const { t } = useTranslation();
+  return (
+    <View style={styles.header}>
+      <View>
+        <Text accessibilityRole="header" style={styles.propertyName}>
+          {property.name}
+        </Text>
+        {property.address === null ? null : (
+          <Text style={styles.propertyAddress}>{property.address}</Text>
+        )}
+      </View>
+      <ActionButton
+        label={t('propertyOverview.editProperty')}
+        onPress={() =>
+          router.push({ pathname: EDIT_PROPERTY_ROUTE, params: { propertyId: property.id } })
+        }
+      />
+    </View>
+  );
+}
+
+/** A room as a tile; tapping it opens the room detail. */
+function RoomTile({ room }: { readonly room: Room }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={() => router.push({ pathname: ROOM_ROUTE, params: { roomId: room.id } })}
+      style={({ pressed }) => [styles.tile, pressed ? styles.tilePressed : null]}
+    >
+      <Text style={styles.tileName}>{room.name}</Text>
+    </Pressable>
+  );
+}
+
+/** The message for an error the repository threw, with a retry where reading again can help. */
+function ReadFailure({
+  error,
+  onRetry,
+}: {
+  readonly error: unknown;
+  readonly onRetry: () => void;
+}) {
+  const { title, message, action } = repositoryErrorKeys(error);
+  // A read never fails for lack of storage (only a write maps to `manage-storage`); should it
+  // anyhow, reading again is no fix, so the screen offers no button.
+  const retry =
+    action !== null && action.kind !== 'manage-storage'
+      ? { label: action.label, onPress: onRetry }
+      : null;
+  return <MessageView title={title} message={message} action={retry} />;
+}
+
+interface MessageViewProps {
+  readonly title: MessageKey;
+  readonly message: MessageKey;
+  readonly action?: { readonly label: MessageKey; readonly onPress: () => void } | null;
+}
+
+/** A state without rooms: title, message and an optional button with the next step. */
+function MessageView({ title, message, action = null }: MessageViewProps) {
+  const { t } = useTranslation();
+  return (
+    <View style={styles.message}>
+      <Text accessibilityRole="header" style={styles.messageTitle}>
+        {t(title)}
+      </Text>
+      <Text style={styles.messageText}>{t(message)}</Text>
+      {action === null ? null : <ActionButton label={t(action.label)} onPress={action.onPress} />}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  overview: { padding: 16, gap: 24 },
+  noFloors: { flex: 1, padding: 16 },
+  header: { gap: 12 },
+  propertyName: { fontSize: 24, fontWeight: 'bold' },
+  // Quieter than the name; 7.4:1 on white, as the other secondary texts here.
+  propertyAddress: { fontSize: 16, color: '#555555' },
+  section: { gap: 12 },
+  floorActions: { gap: 12 },
+  floorName: { fontSize: 18, fontWeight: '600' },
+  noRooms: { color: '#555555' },
+  tiles: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
+  tile: {
+    minHeight: 2 * MIN_TOUCH_TARGET,
+    // Two tiles per row, the gap between them included, on every phone width.
+    width: '47%',
+    justifyContent: 'center',
+    padding: 12,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#B0B7C3',
+    backgroundColor: '#F4F6FA',
+  },
+  tilePressed: { backgroundColor: '#DDE3EE' },
+  tileName: { fontSize: 16, fontWeight: '500', color: '#1A1A1A' },
+  message: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24 },
+  messageTitle: { fontSize: 20, fontWeight: 'bold', textAlign: 'center' },
+  messageText: { textAlign: 'center' },
+});

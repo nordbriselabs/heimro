@@ -1,0 +1,243 @@
+# Wallory
+
+Digital home record for private home and apartment owners (iOS + Android, Expo).
+
+Expo app (SDK 58, TypeScript, Expo Router) with the tab bar of the spec and a placeholder Home
+screen that shows today's date from `@nordbrise/home-core`. Real screens follow from the spec.
+
+## Running the app
+
+Run from the repo root after `pnpm install`:
+
+| Task                                           | Command                                     |
+| ---------------------------------------------- | ------------------------------------------- |
+| Start the dev server for the development build | `pnpm --filter @nordbrise/heimro start`     |
+| Start the dev server for Expo Go               | `pnpm --filter @nordbrise/heimro start:go`  |
+| Typecheck                                      | `pnpm --filter @nordbrise/heimro typecheck` |
+| Tests (Jest with `jest-expo`)                  | `pnpm --filter @nordbrise/heimro test`      |
+
+- `start` opens the development build (see "Building with EAS"). Until you have one, use
+  `start:go` or press `s` to switch to Expo Go.
+- With `start:go`, scan the QR code with **Expo Go built for SDK 58**. An Expo Go for another SDK
+  reports the project as incompatible – update Expo Go instead of downgrading the app.
+- Tests live in `__tests__/`, never in `app/`: Expo Router treats every file in `app/` as a route.
+- No `metro.config.js` is needed: with `node-linker=hoisted` (root `.npmrc`) Metro detects the
+  pnpm workspace by itself (checked against SDK 58 in #13).
+
+## Internationalisation
+
+All UI texts go through **i18next** with **react-i18next**; German is the only language at launch
+(ADR-0005). Dates, numbers and money are formatted with `Intl` for German plus the device region
+(`de-DE`, `de-AT`, `de-CH`, otherwise `de`; ADR-0009), which **expo-localization** reports. Chosen
+in M0 (#14), as ADR-0005 asks.
+
+Why i18next with react-i18next: widely used with React Native, plain JavaScript (no native code,
+no build step), typed keys and `{{variables}}`, plurals built in, MIT. Cost: about 16 kB gzipped.
+Alternatives considered:
+
+- **Lingui** – smaller runtime, but needs a Babel macro plugin and an extract/compile step
+  (`@lingui/cli`) in the Expo build.
+- **Own dictionary** – no dependency, but plurals, interpolation, typed keys and the missing-key
+  check would be ours to write and maintain.
+
+Easy to reverse: the texts are a plain object and every use is a `t('key')` call, so no ADR.
+
+**Where texts live**
+
+- `i18n/de.ts` – all German texts, nested by screen (`home.placeholder.title`). It is the source of
+  truth for the keys.
+- `i18n/index.ts` – sets up i18next synchronously; `app/_layout.tsx` imports it before any screen.
+- `i18n/format.ts` – the formatters for dates, numbers and money.
+
+Texts used on more than one screen live under `common.*` (`common.actions.retry`). Error texts
+live under `errors.<code>.{what,why,fix}` – the three questions in `CLAUDE.md` → "Error messages" –
+so each `ValidationIssue` code from `home-core` maps one-to-one to a key. The variables in these
+texts are display values, not raw issue fields: the app first converts the issue data, numbers
+with `format.number`.
+
+- `required` – no variables.
+- `tooLong` – `{{max}}`, `{{actual}}`.
+- `invalidCharacters` – `{{characters}}`, built from the issue's `codePoints`: visible characters
+  quoted, invisible ones named in words ("Zeilenumbruch", "Tabulator", "unsichtbares
+  Steuerzeichen", "unvollständiges Emoji"). Never the code point numbers themselves.
+- `notInteger` – no variables.
+- `outOfRange` – `{{min}}`, `{{max}}`.
+
+A field that needs its own wording overrides this with `errors.<code>.<field>.*`, e.g. the
+"Garantieende" example in `CLAUDE.md`.
+
+To add a text: add the key and the German text to `i18n/de.ts`, then use
+`const { t } = useTranslation();` and `t('screen.part.key')` in the component. Variables go into
+the text as `{{name}}` and into the call as `t('screen.part.key', { name })`.
+
+**Checks**
+
+- `i18n/i18next.d.ts` types `t()` from `de.ts`: an unknown key or a missing `{{variable}}` fails
+  `pnpm typecheck`.
+- `jest.setup.ts` fails every test that renders a key missing from `de.ts` (what the types cannot
+  see, e.g. casts). In the app a missing key shows the key itself.
+
+**Formatting rules**
+
+- Format only with `format` from `i18n/format.ts` (`dateLong`, `date`, `number`, `money`). Never
+  `toLocaleString()` or `Intl` with `undefined`: on iOS, Hermes' default locale follows the app's
+  own localizations, not the device, and would likely show English month names.
+- Pass formatted values into texts as variables:
+  `t('home.placeholder.today', { date: format.dateLong(now) })`. Do not use i18next's
+  `{{x, datetime}}` or `{{x, number}}` – they format for the UI language, not the format locale
+  from `i18n/format.ts`.
+- Formatted strings are for display only: never compare, store or parse them. Timestamps stay ms
+  (ADR-0007), money stays integer cents, always EUR in v1.0 (spec → "Field types").
+- Hermes has no `Intl.PluralRules`; i18next then uses "one"/"other", which is right for German and
+  English. `Intl.DateTimeFormat` and `Intl.NumberFormat` (also `style: 'currency'`) work; avoid
+  `signDisplay`, compact notation and `formatToParts`.
+
+**Revisit** when a second language comes (language setting, native `supportedLocales`, and a
+region rule per language for the format locale, ADR-0009), when a language needs more plural forms
+than "one"/"other", or when start-up time or bundle size matter.
+
+## Database start
+
+`app/_layout.tsx` calls `liveDataAccess()` (`services/data-access/`), which runs
+`startLiveDatabase()` (`services/database/`), before any screen renders (ADR-0011, amended by
+ADR-0012):
+
+1. Check the document directory (ADR-0012 §5). A document path with `%`, `#` or `?` fails as
+   `unexpected`, since expo-sqlite would misread it on Android. `data/` is created only on a
+   first start. A normal start needs `data/` without `data.previous/` or `data.failed/` next to
+   it; `data.discard/` and `data.damaged-<ms>/` may stay (the leftover cleanup of #59 handles
+   them). A restore marker or any other state ends in `failed` with `data-folder-unexpected`, and
+   nothing is touched (recovery: #59). Checked before the open, because expo-sqlite creates a
+   missing folder itself.
+2. Open `data/home.db` with `openDatabaseSync`, wrap it with `drizzle()`, then home-core's
+   `setUpConnection`, `runMigrations` (a `VACUUM INTO` copy into `snapshots/` first) and
+   `ensureDeviceId`.
+3. The status (`ready` or `failed` with a reason, `restartRequired` and `storageFull`) stays in a
+   `globalThis` slot, so Fast Refresh never opens `home.db` twice. The messages for a failure
+   come with the safe-mode screen.
+
+Android needs API 26 (8.0) or newer: `expo-build-properties` sets `minSdkVersion` 26 in
+`app.json`, because below it expo-file-system renames a file by copying and deleting, which could
+leave a half-written copy under its final name (ADR-0012 §5).
+
+`startDatabase` is pure over its dependencies, so the tests run it with fakes
+(`test-support/fake-database-files.ts`) and never load a native module.
+
+## Data access for screens
+
+Screens get their data only through `useDataAccess()` (`services/data-access/`), which the root
+layout provides:
+
+- `ready`: the Property, Floor, Room, Wall and Photo repositories of home-core over the started
+  database, plus `newId` for the ID of a new entity (create it before the first try, reuse it on
+  a retry).
+- `unavailable`: the start failed (safe mode); there are no repositories, only the reason.
+- While a restore (ADR-0012 R0–R12) or the writing of support data (§6) holds the data lock,
+  every write throws `WritesBlockedError` before it reaches the database; reads keep working. A
+  restore takes the lock with `runDataOperation({ kind: 'restore', … })`, support data with
+  `writeSupportData`; both block writes. Every `runExclusive` call states `blocksWrites`.
+- `repositoryErrorKeys(error)` maps what a repository call threw to the i18n keys of its message
+  (title, message, button), never to raw error text.
+
+## Navigation
+
+Expo Router, the routes in `app/` (spec → "Screens and navigation", #305):
+
+- `app/_layout.tsx`: the root, a plain slot that starts the database and provides the data access.
+- `app/(tabs)/_layout.tsx`: the four tabs of the spec, in its order – Home, Suche, Dokumente,
+  Mehr. Home is the first tab, so the app opens on it. Tabs whose area is not built yet show a
+  placeholder that says it comes later (`features/navigation/`; founder decision Q1 (b) on
+  #204). No icons yet.
+- `app/(tabs)/(home)/`: the stack of the Home tab – `index` (property overview),
+  `property/edit?propertyId=…` (`features/property-edit/`), `floor/new?propertyId=…`,
+  `floor/edit?propertyId=…` (sorting with up and down buttons, so a screen reader can do it) and
+  `floor/rename?floorId=…` (`features/floors/`), `room/new?floorId=…` and `room/rename?roomId=…`
+  (`features/rooms/`), `room/[roomId]` and `wall/[wallId]`. The static `room/new` and
+  `room/rename` win over `room/[roomId]`. Its `unstable_settings.anchor` keeps the overview below a
+  screen opened by a direct link, so back leads to Home. A route with an ID renders through
+  `RouteEntityScreen` (`features/objects/`): an unknown, empty or repeated ID, safe mode or a
+  failed read shows an error with the way back to Home ("Zu Home"), and a retry where reading
+  again can help. The overview and every `RouteEntityScreen` read again when the user comes back
+  to them (`useReloadOnReturn`), so a change saved on a screen above shows at once – except the
+  forms `property/edit`, `room/new`, `room/rename`, `floor/new` and `floor/rename`
+  (`reloadOnReturn={false}`): a failed read there would replace the form and lose its input.
+  `floor/edit` switches it off too and reads its list again itself, so a failed read keeps the
+  lock after an uncertain or broken save.
+- `features/ui/action-button.tsx`: the app's button (touch target of at least 48, AA contrast),
+  used instead of React Native's `Button`, which is smaller and misses AA on Android.
+- `__tests__/app/navigation.test.tsx` renders the real routes with `expo-router/testing-library`.
+
+## Building with EAS
+
+iOS and Android builds run on EAS (ADR-0002); there is no Mac. The profiles live in `eas.json`:
+
+| Profile       | What it builds                                                                    |
+| ------------- | --------------------------------------------------------------------------------- |
+| `development` | Development client (`expo-dev-client`) for internal installs; loads JS from Metro |
+| `preview`     | Release build for internal installs (testers), no dev tools                       |
+| `production`  | Store build; `autoIncrement` raises the build number                              |
+
+**First development build (Android)**
+
+1. From `apps/heimro`, run `npx eas-cli@latest build --profile development --platform android`.
+   If you are not logged in, run `npx eas-cli@latest login` first. The first build asks "Generate
+   a new Android Keystore?" – answer Yes; EAS keeps the key.
+2. Open the link EAS shows on the phone and install the APK. Android asks you to allow "install
+   unknown apps" for the browser once.
+3. Put the phone and the PC on the same Wi-Fi. Start Metro from the repo root with
+   `pnpm --filter @nordbrise/heimro start`, then scan the QR code with the phone camera, or pick
+   the server in the development build's launcher.
+
+**Rules**
+
+- Signing credentials are EAS-managed and stay on EAS, never in the repo. `credentials.json`
+  (local credentials) is gitignored.
+- The identifier `de.nordbriselabs.wallory` (iOS bundle identifier and Android package) is fixed:
+  it decides the app's data sandbox, so changing it would leave every user's data behind
+  (ADR-0010). `__tests__/config/app-config.test.ts` guards it.
+- Android Auto Backup is off (`allowBackup: false`, ADR-0010); our own backup is the restore path.
+- Build numbers are managed by EAS (`appVersionSource: remote`); the user-facing `version` stays
+  in `app.json`. So `app.json` has no `buildNumber` or `versionCode`.
+- EAS builds only from committed files (`requireCommit: true`), so local files such as test
+  photos or invoices are never uploaded.
+
+**Check the permissions** on a release variant: build a preview APK
+(`npx eas-cli@latest build --profile preview --platform android`) and run
+`aapt2 dump permissions <apk>`. Expect `INTERNET`, `VIBRATE` and what React Native and Expo core
+merge in – no storage permissions. A permission we do not need belongs in
+`android.blockedPermissions` in `app.json`. Do not check the development APK: the dev launcher's
+debug-only manifests add `CHANGE_WIFI_MULTICAST_STATE`, `ACCESS_NETWORK_STATE` and
+`SYSTEM_ALERT_WINDOW`. That is expected there and no reason to change `blockedPermissions`.
+
+## Device self-test of `stored-file-stat`
+
+The device checks of ADR-0015 §6 (#115) run as a self-test in the development build (#205), on
+iOS and on Android:
+
+1. Install a development build (`--profile development`) and connect it to Metro as above.
+2. Open the dev menu (shake the device, or press `m` in the Metro terminal) and tap
+   **Self-test: stored-file-stat**.
+3. Read the report in the Metro terminal: a summary line, then `PASS` or `FAIL` per check, with a
+   detail such as `diagnostic:EACCES`. It holds no paths.
+
+- The Debug-only native code (`ios/StoredFileStatSelfTest.swift` inside `#if DEBUG`,
+  `android/src/debug/`) creates links, a link loop, a folder without search permission and a
+  mode-`000` file in `<cache>/stored-file-stat-self-test/`, never in `data/` or `snapshots/`. The
+  self-test restores the modes and deletes that folder in a `finally` block after every run.
+- Release builds hold none of it: the Swift functions are inside `#if DEBUG`, Android release
+  builds get the empty stub in `android/src/release/`, and `app/_layout.tsx` requires the menu
+  item only under `__DEV__`, so Metro leaves it out of release bundles. An Android
+  `debugOptimized` build uses the release variant of the module and logs "not in this build".
+- `realpath-data-folder` only reads `data/`. On iOS it passes only if the canonical path starts
+  with `/private/var/`.
+
+## M0 – Creating the app (task for the agent team)
+
+1. ~~Create the Expo app in this directory (TypeScript template, Expo Router), package name `@nordbrise/wallory`.~~ Done in #13.
+2. ~~Check the Metro configuration against the current Expo monorepo docs and add `@nordbrise/home-core` as a dependency (`workspace:*`).~~ Done in #13.
+3. ~~Let `tsconfig.json` extend `@nordbrise/config/tsconfig.base.json`.~~ Done in #13.
+4. ~~Add `typecheck` (`tsc --noEmit`) and `test` scripts so Turbo and CI pick them up.~~ Done in #13.
+5. ~~Set up the i18n skeleton with German as the only language (ADR-0005).~~ Done in #14.
+6. ~~Create the EAS project (`eas.json` with `development`, `preview`, `production`) – iOS builds run via EAS because there is no Mac (ADR-0002).~~ Done in #15.
+
+Requirements: `docs/specs/heimro/`.

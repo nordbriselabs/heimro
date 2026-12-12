@@ -1,0 +1,64 @@
+name: project-sync
+
+# Mirrors the GitHub state of the issues into the fields of the project board (GitHub Project #1
+# of nordbriselabs). Agents never write the board; this job does. Each run is a full sync, so the
+# events only say "something changed" and the schedule repairs anything an event missed.
+# Setup and fields: docs/agent-team.md → "Project board".
+#
+# Why `pull_request_target` is safe here – and must stay so:
+# - `pull_request_target` runs this file as it is on `main`, never the version in a pull request.
+#   (`pull_request` would run the PR's version of the workflow with PROJECT_TOKEN for branches of
+#   this repository, so a PR could change the workflow and read the secret.)
+# - The job never checks out, installs or runs code from a pull request: it checks out `main`
+#   (`ref: main`, without stored credentials), uses no cache, and runs only
+#   `scripts/project-sync/sync.mjs` from `main`, which has no dependencies.
+# - No event data reaches a shell: the script reads everything from the GraphQL API itself.
+# - PROJECT_TOKEN is a secret of the environment `project-board`, whose deployment branches are
+#   limited to `main`, never a repository secret: a repository secret is readable by any workflow
+#   pushed on any branch, so anyone with write access could run their own code with it. Runs of
+#   `pull_request_target` (base `main`), `issues` and `schedule` have the ref `main` and get it.
+# - The actions are pinned to full commit SHAs (the tag they had is in the comment), so a moved
+#   tag cannot change what runs with the token.
+# Do not add a checkout of the PR's ref or head SHA, an expression with `github.event` in a
+# `run:`, a dependency install or a cache to this workflow, keep the token in the environment, and
+# keep the actions pinned to commit SHAs.
+
+on:
+  issues:
+    types: [opened, edited, closed, reopened, labeled, unlabeled, milestoned, demilestoned]
+  pull_request_target:
+    types: [opened, reopened, closed, edited, ready_for_review, converted_to_draft]
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+# The GITHUB_TOKEN only reads; the board is written with PROJECT_TOKEN.
+permissions:
+  contents: read
+
+# A newer run syncs everything an older one would have.
+concurrency:
+  group: project-sync
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    # Only runs on `main` may use the environment; skip the others (for example a pull request
+    # into another branch) instead of failing on its branch rule.
+    if: github.repository == 'nordbriselabs/heimro' && github.ref == 'refs/heads/main'
+    environment: project-board
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version-file: .nvmrc
+
+      - run: node scripts/project-sync/sync.mjs
+        env:
+          PROJECT_TOKEN: ${{ secrets.PROJECT_TOKEN }}

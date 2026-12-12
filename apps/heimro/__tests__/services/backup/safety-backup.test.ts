@@ -1,0 +1,671 @@
+import { describe, expect, it } from '@jest/globals';
+import { DatabaseError, type BackupSnapshot, type DatabaseErrorDetail } from '@nordbrise/home-core';
+
+import {
+  BackupArchiveError,
+  type WrittenBackupArchive,
+} from '../../../services/backup/backup-archive';
+import type {
+  BackupReport,
+  BackupStepFiles,
+  BackupSteps,
+  CancelSignal,
+} from '../../../services/backup/backup-service';
+import {
+  runSafetyBackup,
+  type SafetyBackupOptions,
+  type SafetyBackupSource,
+} from '../../../services/backup/safety-backup';
+import {
+  createFakeLeftoverFiles,
+  FAKE_DOCUMENT_DIRECTORY,
+  type FakeLeftoverFiles,
+} from '../../../test-support/fake-leftover-files';
+
+// Synthetic data only. B2–B8 are fakes here, as in backup-service.test.ts: home-core's snapshot,
+// the archive writer and the read-back have their own tests. These tests cover R8 around them
+// (ADR-0012 R8, ADR-0013 §6): the target `pending.zip`, the rerun after damage, the outcome that
+// offers the folder fallback, and that `data/`, `safety.zip` and the manual backup stay as they
+// were on every path.
+
+const DOCUMENTS = FAKE_DOCUMENT_DIRECTORY;
+const NOW = 1_798_761_600_000;
+const BACKUPS = `${DOCUMENTS}/backups`;
+const SAFETY = `${BACKUPS}/safety`;
+const PENDING_ZIP = `${SAFETY}/pending.zip`;
+const PENDING_PARTIAL = `${PENDING_ZIP}.partial`;
+const SAFETY_ZIP = `${SAFETY}/safety.zip`;
+const MANUAL_ZIP = `${BACKUPS}/manual/1796083200000/Wallory-Backup-2026-12-01.zip`;
+const BACKUP_WORK = `${DOCUMENTS}/backup-work`;
+const WORKING_COPY = `${BACKUP_WORK}/database.sqlite`;
+const LIVE_DATABASE = `${DOCUMENTS}/data/home.db`;
+const LIVE_PHOTO = `${DOCUMENTS}/data/files/photo/0194f3a2-7c1e-7abc-8def-0123456789ab.jpg`;
+const LIVE_BYTES = Uint8Array.from([83, 81, 76, 105, 116, 101, 1, 2, 3]);
+const PHOTO_BYTES = Uint8Array.from([255, 216, 255, 224]);
+const OLD_SAFETY_BYTES = Uint8Array.from([80, 75, 5, 6, 1]);
+const MANUAL_BYTES = Uint8Array.from([80, 75, 5, 6, 2]);
+const ARCHIVE_BYTES = Uint8Array.from([80, 75, 3, 4, 9, 9]);
+
+const SNAPSHOT: BackupSnapshot = Object.freeze({
+  databasePath: WORKING_COPY,
+  createdAt: NOW,
+  schemaVersion: 3,
+  checks: 'full',
+  files: [],
+  missingFiles: ['photo/0194f3a2-7c1e-7abc-8def-0123456789ac.jpg'],
+});
+
+const DAMAGED: DatabaseErrorDetail = {
+  code: 'snapshot-damaged',
+  check: 'integrity',
+  table: null,
+  column: null,
+  count: null,
+};
+
+/** What a test can change about the fake files beyond `failOn`. */
+interface FileHooks {
+  /** Paths whose `createDirectory` throws. */
+  readonly failCreateDirectory: Set<string>;
+  /** Paths whose `rename` target makes it throw. */
+  readonly failRenameTo: Set<string>;
+}
+
+type FakeFiles = FakeLeftoverFiles & BackupStepFiles & { readonly hooks: FileHooks };
+
+/** The fake leftover files plus `createDirectory`, with the live data, a safety and a manual ZIP. */
+function safetyFiles(): FakeFiles {
+  const fake = createFakeLeftoverFiles();
+  fake.addFile(LIVE_DATABASE, LIVE_BYTES);
+  fake.addFile(LIVE_PHOTO, PHOTO_BYTES);
+  const hooks: FileHooks = { failCreateDirectory: new Set(), failRenameTo: new Set() };
+  return {
+    ...fake,
+    hooks,
+    createDirectory: (path) => {
+      if (hooks.failCreateDirectory.has(path)) throw new Error('fake: createDirectory failed');
+      if (fake.kind(path.slice(0, path.lastIndexOf('/'))) !== 'directory') {
+        throw new Error('fake: no parent folder');
+      }
+      if (fake.kind(path) !== 'missing') throw new Error('fake: entry exists');
+      fake.addDirectory(path);
+    },
+    rename: (from, to) => {
+      if (hooks.failRenameTo.has(to)) throw new Error('fake: rename failed');
+      if (fake.kind(to) !== 'missing') throw new Error('fake: target exists');
+      fake.rename(from, to);
+    },
+  };
+}
+
+/** The earlier backups a restore must keep: the old `safety.zip` and the manual backup. */
+function withEarlierBackups(files: FakeFiles): void {
+  files.addFile(SAFETY_ZIP, OLD_SAFETY_BYTES);
+  files.addFile(MANUAL_ZIP, MANUAL_BYTES);
+}
+
+/** Fake steps B2–B8 over `files`, recording their calls. */
+interface FakeSteps extends BackupSteps {
+  readonly calls: string[];
+}
+
+/** What a step of the fake does instead of succeeding, per call of `createSnapshot`. */
+type SnapshotScript = readonly (DatabaseErrorDetail | 'ok')[];
+
+function fakeSteps(
+  files: FakeFiles,
+  options: { readonly snapshots?: SnapshotScript; readonly overrides?: Partial<BackupSteps> } = {},
+): FakeSteps {
+  const calls: string[] = [];
+  const script = options.snapshots ?? ['ok'];
+  let snapshotCalls = 0;
+  const steps: BackupSteps = {
+    createSnapshot: (snapshotPath) => {
+      const step = script[snapshotCalls] ?? 'ok';
+      snapshotCalls += 1;
+      // What the working folder holds when B2 starts: a fresh copy must find it empty.
+      calls.push(`B2-B4 backup-work:[${files.list(BACKUP_WORK).join(',')}]`);
+      // Like `VACUUM INTO`: reads the live database and writes the copy.
+      files.addFile(snapshotPath, Uint8Array.from(files.bytesOf(LIVE_DATABASE) ?? []));
+      if (step === 'ok') return Promise.resolve(SNAPSHOT);
+      return Promise.reject(new DatabaseError(step, { cause: new Error('fake driver error') }));
+    },
+    writeArchive: (_snapshot, partialPath) => {
+      calls.push('B5-B7');
+      files.addFile(partialPath, ARCHIVE_BYTES);
+      const archive: WrittenBackupArchive = {
+        partialPath,
+        entries: [],
+        archiveSize: ARCHIVE_BYTES.length,
+      };
+      return Promise.resolve(archive);
+    },
+    readBack: (_snapshot, archive) => {
+      calls.push(`B8 ${files.kind(archive.partialPath)} ${files.kind(PENDING_ZIP)}`);
+      return Promise.resolve();
+    },
+  };
+  return { ...steps, ...options.overrides, calls };
+}
+
+/** What a resolved promise can be waited for with: a macrotask, after every microtask. */
+const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+/** A promise the test rejects. */
+function rejectable<T>(): { readonly promise: Promise<T>; reject(error: unknown): void } {
+  let settle: ((error: unknown) => void) | null = null;
+  const promise = new Promise<T>((_resolve, reject) => {
+    settle = reject;
+  });
+  return {
+    promise,
+    reject: (error) => {
+      if (settle === null) throw new Error('rejectable: not set up');
+      settle(error);
+    },
+  };
+}
+
+interface Run {
+  readonly options: SafetyBackupOptions;
+  readonly reports: BackupReport[];
+}
+
+function safetyOptions(
+  files: FakeFiles,
+  source: SafetyBackupSource,
+  signal: CancelSignal = { aborted: false },
+): Run {
+  const reports: BackupReport[] = [];
+  return {
+    options: { files, source, signal, report: (report) => reports.push(report) },
+    reports,
+  };
+}
+
+const withHandle = (steps: BackupSteps): SafetyBackupSource => ({ kind: 'handle', steps });
+
+/** The entries outside `data/`, relative to the document directory. */
+function backupEntries(files: FakeLeftoverFiles): readonly string[] {
+  return files.entries().filter((entry) => entry !== 'data' && !entry.startsWith('data/'));
+}
+
+const relative = (path: string): string => path.slice(DOCUMENTS.length + 1);
+
+/** `data/`, `safety.zip` and the manual backup are byte for byte as before. */
+function expectEarlierDataKept(files: FakeFiles): void {
+  expect(files.bytesOf(LIVE_DATABASE)).toEqual(LIVE_BYTES);
+  expect(files.bytesOf(LIVE_PHOTO)).toEqual(PHOTO_BYTES);
+  expect(files.bytesOf(SAFETY_ZIP)).toEqual(OLD_SAFETY_BYTES);
+  expect(files.bytesOf(MANUAL_ZIP)).toEqual(MANUAL_BYTES);
+}
+
+/** The entries after a run that left only the earlier backups. */
+const EARLIER_BACKUPS = [
+  'backups',
+  'backups/manual',
+  relative(`${BACKUPS}/manual/1796083200000`),
+  relative(MANUAL_ZIP),
+  'backups/safety',
+  relative(SAFETY_ZIP),
+];
+
+/** The entries after a run that wrote `pending.zip` next to the earlier backups. */
+const WITH_PENDING = [...EARLIER_BACKUPS.slice(0, 5), relative(PENDING_ZIP), relative(SAFETY_ZIP)];
+
+describe('runSafetyBackup with a handle', () => {
+  it('writes the verified safety backup to backups/safety/pending.zip and keeps safety.zip', async () => {
+    const files = safetyFiles();
+    withEarlierBackups(files);
+    const steps = fakeSteps(files);
+    const { options, reports } = safetyOptions(files, withHandle(steps));
+
+    const outcome = await runSafetyBackup(options);
+
+    expect(outcome).toEqual({
+      status: 'done',
+      zipPath: PENDING_ZIP,
+      missingFiles: 1,
+      warnings: [],
+    });
+    // The read-back saw the partial file before pending.zip existed; B9 removed backup-work/.
+    expect(steps.calls).toEqual(['B2-B4 backup-work:[]', 'B5-B7', 'B8 file missing']);
+    expect(files.bytesOf(PENDING_ZIP)).toEqual(ARCHIVE_BYTES);
+    expect(backupEntries(files)).toEqual(WITH_PENDING);
+    expectEarlierDataKept(files);
+    expect(reports).toEqual([]);
+  });
+
+  it('creates backups/ and backups/safety/ on a device without earlier backups', async () => {
+    const files = safetyFiles();
+    const { options } = safetyOptions(files, withHandle(fakeSteps(files)));
+
+    const outcome = await runSafetyBackup(options);
+
+    expect(outcome.status).toBe('done');
+    expect(backupEntries(files)).toEqual(['backups', 'backups/safety', relative(PENDING_ZIP)]);
+  });
+
+  it('refuses an entry at pending.zip without running a step or deleting it', async () => {
+    const files = safetyFiles();
+    withEarlierBackups(files);
+    const stale = Uint8Array.from([1, 2, 3]);
+    files.addFile(PENDING_ZIP, stale);
+    const steps = fakeSteps(files);
+    const { options, reports } = safetyOptions(files, withHandle(steps));
+
+    const outcome = await runSafetyBackup(options);
+
+    expect(outcome).toEqual({
+      status: 'failed',
+      failure: { code: 'snapshot-failed', step: 'B2', reason: 'target-exists' },
+    });
+    expect(steps.calls).toEqual([]);
+    expect(files.bytesOf(PENDING_ZIP)).toEqual(stale);
+    expectEarlierDataKept(files);
+    expect(reports).toEqual([{ name: 'SafetyBackupFailure', code: 'snapshot-failed', step: 'B2' }]);
+  });
+
+  it.each([
+    ['backups/', BACKUPS],
+    ['backups/safety/', SAFETY],
+  ])('ends with snapshot-failed B2 error when creating %s fails', async (_name, folder) => {
+    const files = safetyFiles();
+    files.hooks.failCreateDirectory.add(folder);
+    const steps = fakeSteps(files);
+    const { options, reports } = safetyOptions(files, withHandle(steps));
+
+    const outcome = await runSafetyBackup(options);
+
+    expect(outcome).toEqual({
+      status: 'failed',
+      failure: { code: 'snapshot-failed', step: 'B2', reason: 'error', resultCode: null },
+    });
+    expect(steps.calls).toEqual([]);
+    expect(reports).toEqual([{ name: 'Error', code: 'snapshot-failed', step: 'B2' }]);
+  });
+
+  it('reports only the type of a folder failure that is no Error', async () => {
+    const files = safetyFiles();
+    files.createDirectory = () => {
+      throw 'fake: a thrown string';
+    };
+    const { options, reports } = safetyOptions(files, withHandle(fakeSteps(files)));
+
+    expect((await runSafetyBackup(options)).status).toBe('failed');
+    expect(reports).toEqual([{ name: 'string', code: 'snapshot-failed', step: 'B2' }]);
+  });
+
+  it('ends with snapshot-failed B2 error when it cannot tell what sits at pending.zip', async () => {
+    const files = safetyFiles();
+    withEarlierBackups(files);
+    files.failOn('kind', PENDING_ZIP);
+    const steps = fakeSteps(files);
+    const { options } = safetyOptions(files, withHandle(steps));
+
+    const outcome = await runSafetyBackup(options);
+
+    expect(outcome).toEqual({
+      status: 'failed',
+      failure: { code: 'snapshot-failed', step: 'B2', reason: 'error', resultCode: null },
+    });
+    expect(steps.calls).toEqual([]);
+    expectEarlierDataKept(files);
+  });
+
+  it('ends cancelled before anything is written when the user cancelled first', async () => {
+    const files = safetyFiles();
+    withEarlierBackups(files);
+    const steps = fakeSteps(files);
+    const { options } = safetyOptions(files, withHandle(steps), { aborted: true });
+
+    expect(await runSafetyBackup(options)).toEqual({ status: 'cancelled' });
+    expect(steps.calls).toEqual([]);
+    expect(backupEntries(files)).toEqual(EARLIER_BACKUPS);
+  });
+
+  it('deletes the partial output and keeps safety.zip when the read-back fails', async () => {
+    const files = safetyFiles();
+    withEarlierBackups(files);
+    const steps = fakeSteps(files, {
+      overrides: {
+        readBack: () =>
+          Promise.reject(
+            new BackupArchiveError({ code: 'archive-failed', step: 'B8', reason: 'error' }),
+          ),
+      },
+    });
+    const { options } = safetyOptions(files, withHandle(steps));
+
+    const outcome = await runSafetyBackup(options);
+
+    expect(outcome).toEqual({
+      status: 'failed',
+      failure: { code: 'archive-failed', step: 'B8', reason: 'error' },
+    });
+    expect(files.kind(PENDING_PARTIAL)).toBe('missing');
+    expect(backupEntries(files)).toEqual(EARLIER_BACKUPS);
+    expectEarlierDataKept(files);
+  });
+
+  it('keeps safety.zip when the rename to pending.zip fails', async () => {
+    const files = safetyFiles();
+    withEarlierBackups(files);
+    files.hooks.failRenameTo.add(PENDING_ZIP);
+    const { options } = safetyOptions(files, withHandle(fakeSteps(files)));
+
+    const outcome = await runSafetyBackup(options);
+
+    expect(outcome).toEqual({
+      status: 'failed',
+      failure: { code: 'archive-failed', step: 'B8', reason: 'error' },
+    });
+    expect(backupEntries(files)).toEqual(EARLIER_BACKUPS);
+    expectEarlierDataKept(files);
+  });
+
+  it('stops on lack of space in B5 with insufficient-storage, never with a fallback', async () => {
+    const files = safetyFiles();
+    const storage = { code: 'insufficient-storage', bytesNeeded: 9, bytesAvailable: 1 } as const;
+    const steps = fakeSteps(files, {
+      overrides: { writeArchive: () => Promise.reject(new BackupArchiveError(storage)) },
+    });
+    const { options } = safetyOptions(files, withHandle(steps));
+
+    expect(await runSafetyBackup(options)).toEqual({ status: 'failed', failure: storage });
+  });
+});
+
+describe('runSafetyBackup after snapshot-damaged (ADR-0013 §6)', () => {
+  it('reruns B2–B4 once on a fresh copy and goes on with B5–B9 when that passes', async () => {
+    const files = safetyFiles();
+    withEarlierBackups(files);
+    const steps = fakeSteps(files, { snapshots: [DAMAGED, 'ok'] });
+    const { options, reports } = safetyOptions(files, withHandle(steps));
+
+    const outcome = await runSafetyBackup(options);
+
+    expect(outcome).toEqual({
+      status: 'done',
+      zipPath: PENDING_ZIP,
+      missingFiles: 1,
+      warnings: [],
+    });
+    // The rerun found backup-work/ empty: the first copy was deleted before it started.
+    expect(steps.calls).toEqual([
+      'B2-B4 backup-work:[]',
+      'B2-B4 backup-work:[]',
+      'B5-B7',
+      'B8 file missing',
+    ]);
+    expect(reports).toEqual([
+      { name: 'DatabaseError', code: 'snapshot-damaged', step: 'R8-rerun' },
+    ]);
+    expect(backupEntries(files)).toEqual(WITH_PENDING);
+    expectEarlierDataKept(files);
+  });
+
+  it('starts the rerun only after the first call has settled', async () => {
+    const files = safetyFiles();
+    const order: string[] = [];
+    const first = rejectable<BackupSnapshot>();
+    let calls = 0;
+    const steps = fakeSteps(files, {
+      overrides: {
+        createSnapshot: (snapshotPath) => {
+          calls += 1;
+          files.addFile(snapshotPath, LIVE_BYTES);
+          order.push(calls === 1 ? 'first' : 'rerun');
+          return calls === 1 ? first.promise : Promise.resolve(SNAPSHOT);
+        },
+      },
+    });
+    const { options } = safetyOptions(files, withHandle(steps));
+
+    const running = runSafetyBackup(options);
+    await flush();
+    expect(order).toEqual(['first']);
+    order.push('first settled');
+    first.reject(new DatabaseError(DAMAGED));
+
+    expect((await running).status).toBe('done');
+    expect(order).toEqual(['first', 'first settled', 'rerun']);
+  });
+
+  it('creates backup-work/ for the rerun even if the first copy left none', async () => {
+    const files = safetyFiles();
+    let calls = 0;
+    const steps = fakeSteps(files, {
+      overrides: {
+        createSnapshot: () => {
+          calls += 1;
+          if (calls > 1) {
+            files.addFile(WORKING_COPY, LIVE_BYTES);
+            return Promise.resolve(SNAPSHOT);
+          }
+          files.removeDirectory(BACKUP_WORK);
+          return Promise.reject(new DatabaseError(DAMAGED));
+        },
+      },
+    });
+    const { options } = safetyOptions(files, withHandle(steps));
+
+    expect((await runSafetyBackup(options)).status).toBe('done');
+    expect(calls).toBe(2);
+    expect(files.kind(BACKUP_WORK)).toBe('missing');
+  });
+
+  it('stops with snapshot-damaged when the damage comes back on the fresh copy', async () => {
+    // ADR-0013 "Work": no folder fallback after damage until #115 showed B2 and B3 pass on
+    // intact data on iOS and Android; the restore stops with the ways out instead.
+    const files = safetyFiles();
+    withEarlierBackups(files);
+    const again = { ...DAMAGED, check: 'foreign-key', table: 'room', count: 2 } as const;
+    const steps = fakeSteps(files, { snapshots: [DAMAGED, again] });
+    const { options } = safetyOptions(files, withHandle(steps));
+
+    const outcome = await runSafetyBackup(options);
+
+    expect(outcome).toEqual({ status: 'failed', failure: again });
+    expect(steps.calls).toHaveLength(2);
+    expect(backupEntries(files)).toEqual(EARLIER_BACKUPS);
+    expectEarlierDataKept(files);
+  });
+
+  it.each<[string, DatabaseErrorDetail]>([
+    [
+      'storage-full',
+      { code: 'snapshot-failed', step: 'B2', reason: 'storage-full', bytesNeeded: 9 },
+    ],
+    ['timeout', { code: 'snapshot-failed', step: 'B3', reason: 'timeout' }],
+    ['not-closed', { code: 'snapshot-failed', step: 'B4', reason: 'not-closed' }],
+    [
+      'error with SQLITE_CORRUPT',
+      { code: 'snapshot-failed', step: 'B3', reason: 'error', resultCode: 'SQLITE_CORRUPT' },
+    ],
+  ])(
+    'stops with the rerun’s snapshot-failed (%s), never offering the fallback',
+    async (_n, rerun) => {
+      const files = safetyFiles();
+      const steps = fakeSteps(files, { snapshots: [DAMAGED, rerun] });
+      const { options } = safetyOptions(files, withHandle(steps));
+
+      expect(await runSafetyBackup(options)).toEqual({ status: 'failed', failure: rerun });
+      expect(steps.calls).toHaveLength(2);
+    },
+  );
+
+  it.each<[string, DatabaseErrorDetail]>([
+    [
+      'storage-full',
+      { code: 'snapshot-failed', step: 'B2', reason: 'storage-full', bytesNeeded: 9 },
+    ],
+    ['timeout', { code: 'snapshot-failed', step: 'B3', reason: 'timeout' }],
+    [
+      'error with SQLITE_NOTADB',
+      { code: 'snapshot-failed', step: 'B2', reason: 'error', resultCode: 'SQLITE_NOTADB' },
+    ],
+  ])('does not rerun after snapshot-failed (%s) on the first copy', async (_n, first) => {
+    const files = safetyFiles();
+    withEarlierBackups(files);
+    const steps = fakeSteps(files, { snapshots: [first] });
+    const { options } = safetyOptions(files, withHandle(steps));
+
+    expect(await runSafetyBackup(options)).toEqual({ status: 'failed', failure: first });
+    expect(steps.calls).toHaveLength(1);
+    expect(backupEntries(files)).toEqual(EARLIER_BACKUPS);
+  });
+
+  it('ends cancelled without a rerun when the user cancelled during the first copy', async () => {
+    const files = safetyFiles();
+    withEarlierBackups(files);
+    const signal = { aborted: false };
+    const steps = fakeSteps(files, {
+      overrides: {
+        createSnapshot: (snapshotPath) => {
+          files.addFile(snapshotPath, LIVE_BYTES);
+          signal.aborted = true;
+          return Promise.reject(new DatabaseError(DAMAGED));
+        },
+      },
+    });
+    const { options, reports } = safetyOptions(files, withHandle(steps), signal);
+
+    expect(await runSafetyBackup(options)).toEqual({ status: 'cancelled' });
+    expect(reports).toEqual([]);
+    expect(backupEntries(files)).toEqual(EARLIER_BACKUPS);
+  });
+
+  it.each([
+    ['deleting', 'removeDirectory'],
+    ['creating', 'createDirectory'],
+  ] as const)(
+    'stops with snapshot-failed B2 error, not as damage twice, when %s backup-work/ fails',
+    async (_n, operation) => {
+      const files = safetyFiles();
+      withEarlierBackups(files);
+      const steps = fakeSteps(files, { snapshots: [DAMAGED, 'ok'] });
+      if (operation === 'removeDirectory') files.failOn('removeDirectory', BACKUP_WORK);
+      else {
+        // The first create (by runBackupSteps) passes; the one before the rerun fails.
+        const create = files.createDirectory;
+        let creates = 0;
+        files.createDirectory = (path) => {
+          if (path === BACKUP_WORK) creates += 1;
+          if (path === BACKUP_WORK && creates === 2)
+            throw new Error('fake: createDirectory failed');
+          create(path);
+        };
+      }
+      const { options, reports } = safetyOptions(files, withHandle(steps));
+
+      const outcome = await runSafetyBackup(options);
+
+      expect(outcome).toEqual({
+        status: 'failed',
+        failure: { code: 'snapshot-failed', step: 'B2', reason: 'error', resultCode: null },
+      });
+      expect(steps.calls).toHaveLength(1);
+      expect(reports).toContainEqual({
+        name: 'DatabaseError',
+        code: 'snapshot-failed',
+        step: 'B2',
+      });
+      expectEarlierDataKept(files);
+      expect(files.kind(PENDING_ZIP)).toBe('missing');
+    },
+  );
+});
+
+describe('runSafetyBackup without a handle (ADR-0013 §6, point 0)', () => {
+  it('opens data/home.db once more and backs it up when that gives a handle', async () => {
+    const files = safetyFiles();
+    withEarlierBackups(files);
+    const steps = fakeSteps(files);
+    let reopened = 0;
+    const source: SafetyBackupSource = {
+      kind: 'no-handle',
+      reopen: () => {
+        reopened += 1;
+        return Promise.resolve(steps);
+      },
+    };
+    const { options } = safetyOptions(files, source);
+
+    const outcome = await runSafetyBackup(options);
+
+    expect(outcome.status).toBe('done');
+    expect(reopened).toBe(1);
+    expect(files.bytesOf(PENDING_ZIP)).toEqual(ARCHIVE_BYTES);
+    expectEarlierDataKept(files);
+  });
+
+  it('offers the folder fallback and writes nothing when there is still no handle', async () => {
+    const files = safetyFiles();
+    withEarlierBackups(files);
+    const { options, reports } = safetyOptions(files, {
+      kind: 'no-handle',
+      reopen: () => Promise.resolve(null),
+    });
+
+    const outcome = await runSafetyBackup(options);
+
+    expect(outcome).toEqual({ status: 'folder-fallback-offered', reason: 'no-handle' });
+    expect(backupEntries(files)).toEqual(EARLIER_BACKUPS);
+    expectEarlierDataKept(files);
+    expect(reports).toEqual([]);
+  });
+
+  it('passes on a rejected reopen, a bug, instead of offering the fallback', async () => {
+    const files = safetyFiles();
+    withEarlierBackups(files);
+    const bug = new TypeError('fake: wiring bug');
+    const { options } = safetyOptions(files, {
+      kind: 'no-handle',
+      reopen: () => Promise.reject(bug),
+    });
+
+    await expect(runSafetyBackup(options)).rejects.toBe(bug);
+    expect(backupEntries(files)).toEqual(EARLIER_BACKUPS);
+  });
+
+  it('ends cancelled, without reopening, when the user cancelled first', async () => {
+    const files = safetyFiles();
+    let reopened = 0;
+    const { options } = safetyOptions(
+      files,
+      {
+        kind: 'no-handle',
+        reopen: () => {
+          reopened += 1;
+          return Promise.resolve(null);
+        },
+      },
+      { aborted: true },
+    );
+
+    expect(await runSafetyBackup(options)).toEqual({ status: 'cancelled' });
+    expect(reopened).toBe(0);
+  });
+
+  it('ends cancelled, writing nothing, when the user cancelled while it reopened', async () => {
+    const files = safetyFiles();
+    const signal = { aborted: false };
+    const steps = fakeSteps(files);
+    const { options } = safetyOptions(
+      files,
+      {
+        kind: 'no-handle',
+        reopen: () => {
+          signal.aborted = true;
+          return Promise.resolve(steps);
+        },
+      },
+      signal,
+    );
+
+    expect(await runSafetyBackup(options)).toEqual({ status: 'cancelled' });
+    expect(steps.calls).toEqual([]);
+    expect(backupEntries(files)).toEqual([]);
+  });
+});

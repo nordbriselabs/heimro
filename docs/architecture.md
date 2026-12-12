@@ -1,0 +1,80 @@
+# Architecture overview
+
+```
+┌───────────────────────────── apps/heimro (Expo) ───────────────────────────────┐
+│  Screens (Expo Router) · Components · i18n · Photo annotation · PDF export     │
+│                                  │                                             │
+│    opens data/home.db, injects the Drizzle database, clock and UUID            │
+│                                  ▼                                             │
+│  ┌──────────────────── @nordbrise/home-core ────────────────────┐              │
+│  │  Data model (property → floor → room → wall, device, …)      │              │
+│  │  Drizzle schema · migrations · repositories · sync fields    │              │
+│  └──────────────────────────────────────────────────────────────┘              │
+│                                  │                                             │
+│                                  ▼                                             │
+│    SQLite (expo-sqlite): data/home.db   +   files: data/files/                 │
+└────────────────────────────────────────────────────────────────────────────────┘
+        (sharing with a partner directly between devices nearby, no server – ADR-0022)
+```
+
+## Principles
+
+1. **Offline-first, no account, no server** – ADR-0003, ADR-0022
+2. **Sync-ready from the start** – ADR-0004, field formats in ADR-0007
+3. **One data model for the product family** – `home-core`, ADR-0001
+4. **One codebase for iOS and Android** – Expo/EAS, ADR-0002
+5. **German first, i18n from the start** – ADR-0005
+6. **Consumer apps only, no servers** – apps for private households only; no contractor tool, no
+   account, no cloud sync – ADR-0022 (supersedes ADR-0008)
+
+## Data access and storage
+
+Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR-0015:
+
+- **Data folder:** `<document directory>/data/` holds `home.db` and `files/`. Stored file paths
+  are relative to `files/`. Copies taken before migrations go to `snapshots/`, outside the folder.
+- **Database:** the app opens `home.db` with expo-sqlite, wraps it with `drizzle-orm/expo-sqlite`
+  and injects it. `home-core` is typed against Drizzle's synchronous SQLite type and never imports
+  Expo code. Tests use better-sqlite3; a stand-in on `node:sqlite` keeps statements active the
+  way expo-sqlite does (#127).
+- **Start:** `home-core` sets up the connection (`foreign_keys` on, WAL, `synchronous` FULL), then
+  its own runner applies all pending migrations in one transaction, after a `VACUUM INTO` copy.
+  Repositories only get a database that is fully migrated; otherwise safe mode offers only backup,
+  restore and, where it can help, retry.
+- **Schema changes:** merged tables change only additively. Enum values are checked in
+  `home-core`, not by CHECK constraints (D1, option (b)).
+- **Backup and restore (ADR-0012):** format v1 is a ZIP of stored entries – `manifest.json` first,
+  a `VACUUM INTO` snapshot, every referenced file. Format, ZIP container, path rule and the checks
+  of a staged backup live in `packages/home-core/src/backup`; file access, hashing, staging, the
+  folder swap and start-up recovery in `apps/heimro/services/backup`. A restore replaces `data/`
+  by renames behind one commit point, after a verified safety backup. Only the schema load of a
+  staged copy runs off the JS thread with a timeout; the checks after it run synchronously, a
+  residual risk with a device threshold of 5 s that applies only to that block (R4 (b)–R7) and to
+  B3, not to other synchronous calls (ADR-0018).
+- **File facts (ADR-0015):** `lstat` without following links and `realpath` come from the local
+  Expo module `apps/heimro/modules/stored-file-stat/`, because expo-file-system follows links and
+  reports errors as "missing". Adapters get it injected as the `FileStat` interface
+  (`apps/heimro/services/files/file-stat.ts`). At app start it is loaded only lazily inside the
+  start cleanup run, which nothing waits for, with a guard against a native crash (ADR-0025).
+- **Photos (ADR-0027):** camera (`expo-camera`) and gallery (`expo-image-picker`) images go
+  through `expo-image-manipulator` (upright, long edge ≤ 3000 px, JPEG 0.85), then a pure
+  TypeScript step in `apps/heimro/domain/photos/` keeps only the JFIF, ICC and Adobe segments,
+  allows only 8-bit baseline or progressive JPEGs with 1 or 3 components and verifies that no EXIF
+  or GPS is left; only its `VerifiedJpeg` goes to `data/files/`. The path is data of the row, laid
+  out by the file service; readers never derive anything from it. Temporary files live in the
+  cache folder `photo-pipeline/`; `manipulate` gets only local file URIs there. A capture holds the
+  capture lock in two short phases (processing, then saving after the user's confirmation), never
+  across user input, and step 1a of the start cleanup run (ADR-0025) empties the folder with `FileStat`
+  under that lock. The camera is the only permission, with
+  the same German purpose text in both config plugins; microphone and photo library stay off on
+  iOS and Android. The original is not kept in v1.0.
+
+## Where things belong
+
+| I want to …                     | Location                      |
+| ------------------------------- | ----------------------------- |
+| add a new entity or table       | `packages/home-core`          |
+| build a screen or a component   | `apps/heimro`                 |
+| record an architecture decision | `docs/adr/` (template `0000`) |
+| describe requirements           | `docs/specs/<produkt>/`       |
+| change TS or Prettier settings  | `packages/config`             |

@@ -1,0 +1,10 @@
+node_modules
+dist
+coverage
+.turbo
+.expo
+pnpm-lock.yaml
+# Written by drizzle-kit; it rewrites meta/ on every generate (packages/home-core/drizzle.config.ts)
+packages/home-core/drizzle
+# Written by packages/home-core/scripts/bundle-migrations.mjs; the bundle test compares it byte by byte
+packages/home-core/src/migrations/bundle.generated.ts

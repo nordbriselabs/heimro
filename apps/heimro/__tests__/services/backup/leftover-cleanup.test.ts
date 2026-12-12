@@ -1,0 +1,642 @@
+import { describe, expect, it } from '@jest/globals';
+import {
+  EntryNotAFileError,
+  LeftoverCleanupFailedError,
+  runLeftoverCleanup,
+  type LeftoverCleanupStep,
+} from '../../../services/backup/leftover-cleanup';
+import {
+  createFakeLeftoverFiles,
+  FAKE_DOCUMENT_DIRECTORY,
+  type FakeLeftoverFiles,
+} from '../../../test-support/fake-leftover-files';
+import { storedZip } from '../../../test-support/stored-zip';
+
+const NOW = 1_764_201_600_000;
+const SAFETY_ZIP = `${FAKE_DOCUMENT_DIRECTORY}/backups/safety/safety.zip`;
+const PENDING_ZIP = `${FAKE_DOCUMENT_DIRECTORY}/backups/safety/pending.zip`;
+const MANUAL = `${FAKE_DOCUMENT_DIRECTORY}/backups/manual`;
+const SNAPSHOTS = `${FAKE_DOCUMENT_DIRECTORY}/snapshots`;
+const STAGING = `${FAKE_DOCUMENT_DIRECTORY}/restore-staging`;
+const NOTICED = `${FAKE_DOCUMENT_DIRECTORY}/restore-interrupted.noticed`;
+
+/** The live data, which every test checks is left as it was. */
+function withLiveData(files: FakeLeftoverFiles): void {
+  files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/data/home.db`, new Uint8Array([1, 2, 3]));
+  files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/data/files/photo/a.jpg`);
+  files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/data/home.db.partial`);
+}
+
+const LIVE_DATA = [
+  'data',
+  'data/files',
+  'data/files/photo',
+  'data/files/photo/a.jpg',
+  'data/home.db',
+  'data/home.db.partial',
+];
+
+function run(
+  files: FakeLeftoverFiles,
+  snapshotWritesSettled = true,
+): {
+  result: ReturnType<typeof runLeftoverCleanup>;
+  errors: unknown[];
+} {
+  const errors: unknown[] = [];
+  const result = runLeftoverCleanup({
+    files,
+    now: () => NOW,
+    reportError: (error) => errors.push(error),
+    snapshotWritesSettled: () => snapshotWritesSettled,
+  });
+  return { result, errors };
+}
+
+function stepsOf(errors: readonly unknown[]): LeftoverCleanupStep[] {
+  return errors.map((error) => {
+    if (!(error instanceof LeftoverCleanupFailedError)) throw new Error('unexpected error type');
+    return error.step;
+  });
+}
+
+describe('runLeftoverCleanup', () => {
+  it('removes every leftover of an interrupted backup or restore and keeps data/', () => {
+    const files = createFakeLeftoverFiles();
+    withLiveData(files);
+    files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/restore-staging/home.db`);
+    files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/backup-work/database.sqlite`);
+    files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/restore-check.started`);
+    files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/restore.json.partial`);
+    files.addFile(PENDING_ZIP);
+    files.addFile(`${PENDING_ZIP}.partial`);
+    files.addFile(SAFETY_ZIP, storedZip());
+
+    const { result, errors } = run(files);
+
+    expect(result).toBe('done');
+    expect(errors).toEqual([]);
+    expect(files.entries()).toEqual([
+      'backups',
+      'backups/safety',
+      'backups/safety/safety.zip',
+      ...LIVE_DATA,
+    ]);
+  });
+
+  it('is done with nothing to clean up', () => {
+    const files = createFakeLeftoverFiles();
+    withLiveData(files);
+
+    expect(run(files)).toEqual({ result: 'done', errors: [] });
+    expect(files.entries()).toEqual(LIVE_DATA);
+  });
+
+  it.each(['restore.json', 'restore-rollback.json'])(
+    'touches nothing while %s exists and asks for a restart',
+    (marker) => {
+      const files = createFakeLeftoverFiles();
+      withLiveData(files);
+      files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/${marker}`);
+      files.addFile(PENDING_ZIP, new Uint8Array([7]));
+      files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/restore-staging/home.db`);
+      files.addDirectory(`${FAKE_DOCUMENT_DIRECTORY}/data.discard`);
+      const before = files.entries();
+
+      expect(run(files)).toEqual({ result: 'restart-required', errors: [] });
+      expect(files.entries()).toEqual(before);
+      expect(files.bytesOf(PENDING_ZIP)).toEqual(new Uint8Array([7]));
+    },
+  );
+
+  it('fails and touches nothing if the document directory cannot be listed', () => {
+    const files = createFakeLeftoverFiles();
+    files.addFile(PENDING_ZIP);
+    files.failOn('list', FAKE_DOCUMENT_DIRECTORY);
+
+    const { result, errors } = run(files);
+
+    expect(result).toBe('failed');
+    expect(stepsOf(errors)).toEqual(['list-documents']);
+    expect(files.entries()).toContain('backups/safety/pending.zip');
+  });
+
+  it('removes a leftover that is a file where a folder belongs', () => {
+    const files = createFakeLeftoverFiles();
+    files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/backup-work`);
+
+    expect(run(files).result).toBe('done');
+    expect(files.entries()).toEqual([]);
+  });
+
+  it('keeps a folder whose name only ends in .partial: partial outputs are files', () => {
+    const files = createFakeLeftoverFiles();
+    files.addDirectory(`${FAKE_DOCUMENT_DIRECTORY}/notes.partial`);
+    files.addDirectory(`${FAKE_DOCUMENT_DIRECTORY}/backups/safety/x.partial`);
+
+    expect(run(files).result).toBe('done');
+    expect(files.entries()).toEqual([
+      'backups',
+      'backups/safety',
+      'backups/safety/x.partial',
+      'notes.partial',
+    ]);
+  });
+
+  describe('the notice file of an interrupted restore (ADR-0025 §4)', () => {
+    it('deletes it after restore-staging/ is gone, so a later restore gets its own notice', () => {
+      const files = createFakeLeftoverFiles();
+      withLiveData(files);
+      files.addFile(`${STAGING}/home.db`);
+      files.addFile(NOTICED);
+
+      const { result, errors } = run(files);
+
+      expect(result).toBe('done');
+      expect(errors).toEqual([]);
+      expect(files.entries()).toEqual(LIVE_DATA);
+    });
+
+    it('deletes it when restore-staging/ is absent', () => {
+      const files = createFakeLeftoverFiles();
+      withLiveData(files);
+      files.addFile(NOTICED);
+
+      expect(run(files).result).toBe('done');
+
+      expect(files.entries()).toEqual(LIVE_DATA);
+    });
+
+    it('keeps it while restore-staging/ cannot be removed, so the notice does not repeat', () => {
+      const files = createFakeLeftoverFiles();
+      withLiveData(files);
+      files.addFile(`${STAGING}/home.db`);
+      files.addFile(NOTICED);
+      files.failOn('removeDirectory', STAGING);
+
+      const { result, errors } = run(files);
+
+      expect(result).toBe('failed');
+      expect(stepsOf(errors)).toEqual(['restore-staging']);
+      expect(files.entries()).toContain('restore-interrupted.noticed');
+    });
+
+    it('refuses a folder at its name: deletes nothing there and fails the step', () => {
+      const files = createFakeLeftoverFiles();
+      withLiveData(files);
+      files.addFile(`${NOTICED}/kept.txt`);
+
+      const { result, errors } = run(files);
+
+      expect(result).toBe('failed');
+      expect(stepsOf(errors)).toEqual(['restore-staging']);
+      expect((errors[0] as Error).cause).toBeInstanceOf(EntryNotAFileError);
+      expect((errors[0] as Error).cause).toMatchObject({ code: 'entryNotAFile' });
+      expect(files.entries()).toEqual([
+        ...LIVE_DATA,
+        'restore-interrupted.noticed',
+        'restore-interrupted.noticed/kept.txt',
+      ]);
+    });
+
+    it('reports a failed delete of the file under the restore-staging step', () => {
+      const files = createFakeLeftoverFiles();
+      withLiveData(files);
+      files.addFile(NOTICED);
+      files.failOn('removeFile', NOTICED);
+
+      const { result, errors } = run(files);
+
+      expect(result).toBe('failed');
+      expect(stepsOf(errors)).toEqual(['restore-staging']);
+      expect(files.entries()).toContain('restore-interrupted.noticed');
+    });
+  });
+
+  it('runs every other step when one fails, and reports it', () => {
+    const files = createFakeLeftoverFiles();
+    withLiveData(files);
+    files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/restore-staging/home.db`);
+    files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/backup-work/database.sqlite`);
+    files.addFile(PENDING_ZIP);
+    files.failOn('removeDirectory', `${FAKE_DOCUMENT_DIRECTORY}/restore-staging`);
+
+    const { result, errors } = run(files);
+
+    expect(result).toBe('failed');
+    expect(stepsOf(errors)).toEqual(['restore-staging']);
+    expect(errors[0]).toMatchObject({ code: 'leftoverCleanupFailed' });
+    expect((errors[0] as Error).cause).toBeInstanceOf(Error);
+    expect((errors[0] as Error).message).not.toContain('/');
+    expect(files.entries()).toEqual([
+      'backups',
+      'backups/safety',
+      ...LIVE_DATA,
+      'restore-staging',
+      'restore-staging/home.db',
+    ]);
+  });
+
+  it.each<[LeftoverCleanupStep, 'removeFile' | 'list', string]>([
+    ['partial', 'removeFile', `${FAKE_DOCUMENT_DIRECTORY}/restore.json.partial`],
+    ['pending-zip', 'removeFile', PENDING_ZIP],
+    ['partial', 'list', `${FAKE_DOCUMENT_DIRECTORY}/backups/safety`],
+    ['restore-check-started', 'removeFile', `${FAKE_DOCUMENT_DIRECTORY}/restore-check.started`],
+  ])('reports a failed %s step', (step, operation, path) => {
+    const files = createFakeLeftoverFiles();
+    files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/restore.json.partial`);
+    files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/restore-check.started`);
+    files.addFile(PENDING_ZIP);
+    files.failOn(operation, path);
+
+    const { result, errors } = run(files);
+
+    expect(result).toBe('failed');
+    expect(stepsOf(errors)).toEqual([step]);
+  });
+
+  describe('manual backups', () => {
+    it('keeps only the newest folder with an intact ZIP, without its partial files', () => {
+      const files = createFakeLeftoverFiles();
+      files.addFile(`${MANUAL}/1000/Wallory-Backup.zip`, storedZip());
+      files.addFile(`${MANUAL}/3000/Wallory-Backup.zip`, storedZip());
+      files.addFile(`${MANUAL}/3000/Wallory-Backup-2.zip.partial`);
+      files.addFile(`${MANUAL}/20000/Wallory-Backup.zip.partial`);
+      files.addDirectory(`${MANUAL}/4000`);
+      // A folder named `*.zip` is no finished backup.
+      files.addDirectory(`${MANUAL}/5000/Wallory-Backup.zip`);
+      // Ordered as numbers, not as text: 20000 is no finished backup, 3000 beats 1000 and 900.
+      files.addFile(`${MANUAL}/900/Wallory-Backup.zip`, storedZip());
+
+      expect(run(files)).toEqual({ result: 'done', errors: [] });
+      expect(files.entries()).toEqual([
+        'backups',
+        'backups/manual',
+        'backups/manual/3000',
+        'backups/manual/3000/Wallory-Backup.zip',
+      ]);
+    });
+
+    it('keeps a newer cut-short ZIP and the older intact one, without partial files', () => {
+      const files = createFakeLeftoverFiles();
+      files.addFile(`${MANUAL}/1000/Wallory-Backup.zip`, storedZip());
+      files.addFile(`${MANUAL}/2000/Wallory-Backup.zip`, storedZip().slice(0, -1));
+      files.addFile(`${MANUAL}/2000/Wallory-Backup.zip.partial`);
+
+      expect(run(files)).toEqual({ result: 'done', errors: [] });
+      expect(files.entries()).toEqual([
+        'backups',
+        'backups/manual',
+        'backups/manual/1000',
+        'backups/manual/1000/Wallory-Backup.zip',
+        'backups/manual/2000',
+        'backups/manual/2000/Wallory-Backup.zip',
+      ]);
+    });
+
+    it('counts a ZIP that cannot be read as not intact, keeps both and reports it', () => {
+      const files = createFakeLeftoverFiles();
+      files.addFile(`${MANUAL}/1000/Wallory-Backup.zip`, storedZip());
+      files.addFile(`${MANUAL}/2000/Wallory-Backup.zip`, storedZip());
+      files.failOn('readEnd', `${MANUAL}/2000/Wallory-Backup.zip`);
+      const before = files.entries();
+
+      const { result, errors } = run(files);
+
+      expect(result).toBe('done');
+      expect(stepsOf(errors)).toEqual(['manual-backup-check']);
+      expect(files.entries()).toEqual(before);
+    });
+
+    it('deletes a cut-short ZIP that is older than the intact one', () => {
+      const files = createFakeLeftoverFiles();
+      files.addFile(`${MANUAL}/1000/Wallory-Backup.zip`, storedZip().slice(0, -1));
+      files.addFile(`${MANUAL}/2000/Wallory-Backup.zip`, storedZip());
+
+      expect(run(files)).toEqual({ result: 'done', errors: [] });
+      expect(files.entries()).toEqual([
+        'backups',
+        'backups/manual',
+        'backups/manual/2000',
+        'backups/manual/2000/Wallory-Backup.zip',
+      ]);
+    });
+
+    it('counts a folder as intact if any of its ZIPs is', () => {
+      const files = createFakeLeftoverFiles();
+      files.addFile(`${MANUAL}/1000/Wallory-Backup.zip`, storedZip());
+      files.addFile(`${MANUAL}/2000/Wallory-Backup.zip`, storedZip().slice(0, -1));
+      files.addFile(`${MANUAL}/2000/Wallory-Backup-2.zip`, storedZip());
+
+      expect(run(files)).toEqual({ result: 'done', errors: [] });
+      expect(files.entries()).toEqual([
+        'backups',
+        'backups/manual',
+        'backups/manual/2000',
+        'backups/manual/2000/Wallory-Backup-2.zip',
+        'backups/manual/2000/Wallory-Backup.zip',
+      ]);
+    });
+
+    it('keeps only the not-intact folder, without partial files, when no ZIP is intact', () => {
+      const files = createFakeLeftoverFiles();
+      files.addFile(`${MANUAL}/1000/Wallory-Backup.zip.partial`);
+      files.addFile(`${MANUAL}/2000/Wallory-Backup.zip`, storedZip().slice(0, -1));
+      files.addFile(`${MANUAL}/2000/Wallory-Backup-2.zip.partial`);
+
+      expect(run(files)).toEqual({ result: 'done', errors: [] });
+      expect(files.entries()).toEqual([
+        'backups',
+        'backups/manual',
+        'backups/manual/2000',
+        'backups/manual/2000/Wallory-Backup.zip',
+      ]);
+    });
+
+    it('keeps every final-named ZIP and deletes unfinished folders when no ZIP is intact', () => {
+      const files = createFakeLeftoverFiles();
+      files.addFile(`${MANUAL}/1000/Wallory-Backup.zip`, storedZip().slice(0, -1));
+      files.addFile(`${MANUAL}/2000/Wallory-Backup.zip`, storedZip());
+      files.failOn('readEnd', `${MANUAL}/2000/Wallory-Backup.zip`);
+      files.addDirectory(`${MANUAL}/3000/Wallory-Backup.zip`);
+      files.addDirectory(`${MANUAL}/4000`);
+
+      const { result, errors } = run(files);
+
+      expect(result).toBe('done');
+      expect(stepsOf(errors)).toEqual(['manual-backup-check']);
+      expect(files.entries()).toEqual([
+        'backups',
+        'backups/manual',
+        'backups/manual/1000',
+        'backups/manual/1000/Wallory-Backup.zip',
+        'backups/manual/2000',
+        'backups/manual/2000/Wallory-Backup.zip',
+      ]);
+    });
+
+    it('leaves entries alone whose name is no <ms>', () => {
+      const files = createFakeLeftoverFiles();
+      files.addFile(`${MANUAL}/0100/Wallory-Backup.zip.partial`);
+      files.addFile(`${MANUAL}/notes/a.txt`);
+      files.addFile(`${MANUAL}/99999999999999999/Wallory-Backup.zip.partial`);
+      files.addFile(`${MANUAL}/5`);
+
+      expect(run(files).result).toBe('done');
+      expect(files.entries()).toEqual([
+        'backups',
+        'backups/manual',
+        'backups/manual/0100',
+        'backups/manual/0100/Wallory-Backup.zip.partial',
+        'backups/manual/5',
+        'backups/manual/99999999999999999',
+        'backups/manual/99999999999999999/Wallory-Backup.zip.partial',
+        'backups/manual/notes',
+        'backups/manual/notes/a.txt',
+      ]);
+    });
+
+    it('deletes no backup if one folder cannot be listed', () => {
+      const files = createFakeLeftoverFiles();
+      files.addFile(`${MANUAL}/1000/Wallory-Backup.zip`);
+      files.addFile(`${MANUAL}/3000/Wallory-Backup.zip`);
+      files.failOn('list', `${MANUAL}/3000`);
+      const before = files.entries();
+
+      const { result, errors } = run(files);
+
+      expect(result).toBe('failed');
+      expect(stepsOf(errors)).toEqual(['manual-backups']);
+      expect(files.entries()).toEqual(before);
+    });
+  });
+
+  describe('snapshots/', () => {
+    const PARTIAL = `${SNAPSHOTS}/pre-migration-1-2-${NOW}.db.partial`;
+
+    it('removes an orphaned partial copy and keeps finished copies and unknown files', () => {
+      const files = createFakeLeftoverFiles();
+      withLiveData(files);
+      files.addFile(PARTIAL);
+      files.addFile(`${SNAPSHOTS}/pre-migration-0-1-1000.db.partial`);
+      files.addFile(`${SNAPSHOTS}/pre-migration-0-1-1000.db`, new Uint8Array([4]));
+      files.addFile(`${SNAPSHOTS}/pre-migration-1-2-2000.db`, new Uint8Array([5]));
+      files.addFile(`${SNAPSHOTS}/pre-migration-1-2-2000.db-wal`);
+      files.addFile(`${SNAPSHOTS}/notes.partial`);
+      files.addFile(`${SNAPSHOTS}/pre-migration-2-1-3000.db.partial`);
+      files.addFile(`${SNAPSHOTS}/pre-migration-1-2-0100.db.partial`);
+      files.addDirectory(`${SNAPSHOTS}/pre-migration-2-3-4000.db.partial`);
+
+      expect(run(files)).toEqual({ result: 'done', errors: [] });
+      expect(files.entries()).toEqual([
+        ...LIVE_DATA,
+        'snapshots',
+        'snapshots/notes.partial',
+        'snapshots/pre-migration-0-1-1000.db',
+        'snapshots/pre-migration-1-2-0100.db.partial',
+        'snapshots/pre-migration-1-2-2000.db',
+        'snapshots/pre-migration-1-2-2000.db-wal',
+        'snapshots/pre-migration-2-1-3000.db.partial',
+        'snapshots/pre-migration-2-3-4000.db.partial',
+      ]);
+      expect(files.bytesOf(`${SNAPSHOTS}/pre-migration-0-1-1000.db`)).toEqual(new Uint8Array([4]));
+      expect(files.bytesOf(`${SNAPSHOTS}/pre-migration-1-2-2000.db`)).toEqual(new Uint8Array([5]));
+    });
+
+    it('never removes a partial copy while a copy before migrating may still be written', () => {
+      const files = createFakeLeftoverFiles();
+      files.addFile(PARTIAL, new Uint8Array([6]));
+      files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/backup-work/database.sqlite`);
+
+      expect(run(files, false)).toEqual({ result: 'done', errors: [] });
+      expect(files.bytesOf(PARTIAL)).toEqual(new Uint8Array([6]));
+      expect(files.entries()).not.toContain('backup-work');
+    });
+
+    it('is done without a snapshots/ folder, or with a file in its place', () => {
+      const files = createFakeLeftoverFiles();
+      expect(run(files)).toEqual({ result: 'done', errors: [] });
+
+      files.addFile(SNAPSHOTS);
+      expect(run(files)).toEqual({ result: 'done', errors: [] });
+      expect(files.entries()).toEqual(['snapshots']);
+    });
+
+    it.each<['kind' | 'list', string]>([
+      ['kind', SNAPSHOTS],
+      ['list', SNAPSHOTS],
+    ])(
+      'reports a failed %s of snapshots/ without failing or deleting anything',
+      (operation, path) => {
+        const files = createFakeLeftoverFiles();
+        files.addFile(PARTIAL);
+        files.failOn(operation, path);
+
+        const { result, errors } = run(files);
+
+        expect(result).toBe('done');
+        expect(stepsOf(errors)).toEqual(['snapshot-partial']);
+        expect(files.entries()).toContain('snapshots/pre-migration-1-2-1764201600000.db.partial');
+      },
+    );
+
+    it('reports a failed removal without a path, without failing, and removes the others', () => {
+      const files = createFakeLeftoverFiles();
+      const other = `${SNAPSHOTS}/pre-migration-2-3-${NOW}.db.partial`;
+      files.addFile(PARTIAL);
+      files.addFile(other);
+      files.failOn('removeFile', PARTIAL);
+
+      const { result, errors } = run(files);
+
+      expect(result).toBe('done');
+      expect(stepsOf(errors)).toEqual(['snapshot-partial']);
+      expect((errors[0] as Error).message).not.toContain('/');
+      expect((errors[0] as Error).cause).toBeInstanceOf(Error);
+      expect(files.bytesOf(other)).toBeUndefined();
+      expect(files.entries()).toContain('snapshots/pre-migration-1-2-1764201600000.db.partial');
+    });
+
+    it('touches nothing in snapshots/ while a restore marker exists', () => {
+      const files = createFakeLeftoverFiles();
+      files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/restore.json`);
+      files.addFile(PARTIAL);
+
+      expect(run(files)).toEqual({ result: 'restart-required', errors: [] });
+      expect(files.entries()).toContain('snapshots/pre-migration-1-2-1764201600000.db.partial');
+    });
+  });
+
+  describe('data.discard/', () => {
+    const DISCARD = `${FAKE_DOCUMENT_DIRECTORY}/data.discard`;
+
+    function withDiscard(files: FakeLeftoverFiles): void {
+      withLiveData(files);
+      files.addFile(`${DISCARD}/home.db`);
+      files.addFile(`${DISCARD}/files/photo/old.jpg`);
+    }
+
+    const DAMAGED = [
+      `data.damaged-${NOW}`,
+      `data.damaged-${NOW}/files`,
+      `data.damaged-${NOW}/files/photo`,
+      `data.damaged-${NOW}/files/photo/old.jpg`,
+      `data.damaged-${NOW}/home.db`,
+    ];
+
+    it('is deleted when the end record of safety.zip is intact', () => {
+      const files = createFakeLeftoverFiles();
+      withDiscard(files);
+      files.addFile(SAFETY_ZIP, storedZip());
+
+      expect(run(files)).toEqual({ result: 'done', errors: [] });
+      expect(files.entries()).toEqual([
+        'backups',
+        'backups/safety',
+        'backups/safety/safety.zip',
+        ...LIVE_DATA,
+      ]);
+    });
+
+    it('is kept as data.damaged-<ms>/ when safety.zip was cut short', () => {
+      const files = createFakeLeftoverFiles();
+      withDiscard(files);
+      files.addFile(SAFETY_ZIP, storedZip().slice(0, -1));
+
+      expect(run(files)).toEqual({ result: 'done', errors: [] });
+      expect(files.entries()).toEqual(
+        ['backups', 'backups/safety', 'backups/safety/safety.zip', ...LIVE_DATA, ...DAMAGED].sort(),
+      );
+    });
+
+    it.each<[string, (files: FakeLeftoverFiles) => void]>([
+      ['data/ is missing', () => undefined],
+      ['data/ is a file', (files) => files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/data`)],
+    ])('is kept as data.damaged-<ms>/ when %s', (_case, addData) => {
+      const files = createFakeLeftoverFiles();
+      addData(files);
+      files.addFile(`${DISCARD}/home.db`);
+      files.addFile(`${DISCARD}/files/photo/old.jpg`);
+      files.addFile(SAFETY_ZIP, storedZip());
+      const others = files.entries().filter((entry) => !entry.startsWith('data.discard'));
+
+      expect(run(files)).toEqual({ result: 'done', errors: [] });
+      expect(files.entries()).toEqual([...others, ...DAMAGED].sort());
+    });
+
+    it.each(['data.previous', 'data.failed'])(
+      'is kept as data.damaged-<ms>/ while %s/ exists',
+      (swapFolder) => {
+        const files = createFakeLeftoverFiles();
+        withDiscard(files);
+        files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/${swapFolder}/home.db`);
+        files.addFile(SAFETY_ZIP, storedZip());
+
+        expect(run(files)).toEqual({ result: 'done', errors: [] });
+        expect(files.entries()).toEqual(
+          [
+            'backups',
+            'backups/safety',
+            'backups/safety/safety.zip',
+            ...LIVE_DATA,
+            ...DAMAGED,
+            swapFolder,
+            `${swapFolder}/home.db`,
+          ].sort(),
+        );
+      },
+    );
+
+    it('is kept as data.damaged-<ms>/ when safety.zip is a folder', () => {
+      const files = createFakeLeftoverFiles();
+      withDiscard(files);
+      files.addDirectory(SAFETY_ZIP);
+
+      expect(run(files)).toEqual({ result: 'done', errors: [] });
+      expect(files.entries()).toEqual(
+        ['backups', 'backups/safety', 'backups/safety/safety.zip', ...LIVE_DATA, ...DAMAGED].sort(),
+      );
+    });
+
+    it('is kept as data.damaged-<ms>/ when safety.zip cannot be read, and reports it', () => {
+      const files = createFakeLeftoverFiles();
+      withDiscard(files);
+      files.addFile(SAFETY_ZIP, storedZip());
+      files.failOn('readEnd', SAFETY_ZIP);
+
+      const { result, errors } = run(files);
+
+      expect(result).toBe('done');
+      expect(stepsOf(errors)).toEqual(['safety-zip-check']);
+      expect(files.entries()).toEqual(
+        ['backups', 'backups/safety', 'backups/safety/safety.zip', ...LIVE_DATA, ...DAMAGED].sort(),
+      );
+    });
+
+    it('stays where it is when the rename fails, and the cleanup fails', () => {
+      const files = createFakeLeftoverFiles();
+      withDiscard(files);
+      files.addDirectory(`${FAKE_DOCUMENT_DIRECTORY}/data.damaged-${NOW}`);
+      const before = files.entries();
+
+      const { result, errors } = run(files);
+
+      expect(result).toBe('failed');
+      expect(stepsOf(errors)).toEqual(['data-discard']);
+      expect(files.entries()).toEqual(before);
+    });
+
+    it('stays where it is when deleting it fails', () => {
+      const files = createFakeLeftoverFiles();
+      withDiscard(files);
+      files.addFile(SAFETY_ZIP, storedZip());
+      files.failOn('removeDirectory', DISCARD);
+
+      const { result, errors } = run(files);
+
+      expect(result).toBe('failed');
+      expect(stepsOf(errors)).toEqual(['data-discard']);
+      expect(files.entries()).toContain('data.discard/home.db');
+    });
+  });
+});

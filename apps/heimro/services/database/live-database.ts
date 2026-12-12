@@ -1,0 +1,121 @@
+/**
+ * Facade: the real wiring of the database start on the device. Opens `data/home.db` with
+ * expo-sqlite, wraps it with Drizzle and runs `startDatabase` once per runtime, and again only
+ * through the retry of safe mode.
+ */
+import {
+  createUuidV7Generator,
+  DatabaseError,
+  systemClock,
+  type MigratedDatabase,
+  type SyncDeps,
+} from '@nordbrise/home-core';
+import { drizzle } from 'drizzle-orm/expo-sqlite';
+import * as Crypto from 'expo-crypto';
+import { openDatabaseSync } from 'expo-sqlite';
+
+import { closeAfterRollbackFailed } from './close-after-rollback-failed';
+import { createExpoDatabaseFiles } from './expo-database-files';
+import { startDatabaseOnce } from './live-database-slot';
+import { DATABASE_FILE } from './paths';
+import {
+  createDatabaseStartRetry,
+  type DatabaseStartRetry,
+  type DatabaseStartRetryDeps,
+} from './retry-database-start';
+import {
+  startDatabase,
+  type DatabaseStatus,
+  type OpenedDatabase,
+  type StartedDatabase,
+} from './start-database';
+
+/**
+ * Clock and ID generator of the app (`SyncDeps`, ADR-0004/0007): the system clock and UUID v7
+ * from expo-crypto's `getRandomValues`, which fills the array in place as home-core requires.
+ */
+export const liveSyncDeps: SyncDeps = {
+  clock: systemClock,
+  newId: createUuidV7Generator({ clock: systemClock, randomValues: Crypto.getRandomValues }),
+};
+
+/**
+ * Opens the database once and returns its status. Safe to call again, also after Fast Refresh:
+ * it returns the held status without opening `home.db` a second time (ADR-0012, amendment 1).
+ */
+export function startLiveDatabase(): DatabaseStatus {
+  return startDatabaseOnce(startHomeDatabase).status;
+}
+
+/**
+ * The retry of safe mode over the real start and `lock`, the app's data lock
+ * (`retry-database-start.ts`). It closes the held connection before it opens `home.db` again.
+ */
+export function createLiveDatabaseStartRetry(
+  lock: DatabaseStartRetryDeps['lock'],
+): DatabaseStartRetry {
+  return createDatabaseStartRetry({
+    start: startHomeDatabase,
+    lock,
+    reportError: reportInDevelopment,
+  });
+}
+
+/**
+ * Closes the live connection after a repository call on `database` threw `rollback-failed` and
+ * marks the slot, so only a full restart opens `home.db` again (`close-after-rollback-failed.ts`).
+ */
+export function closeLiveDatabaseAfterRollbackFailed(database: MigratedDatabase): void {
+  closeAfterRollbackFailed(database, { reportError: reportCloseFailureInDevelopment });
+}
+
+/** One run of the database start on the device; callers keep its result in the slot. */
+function startHomeDatabase(): StartedDatabase {
+  return startDatabase({
+    open: openHomeDatabase,
+    files: createExpoDatabaseFiles(),
+    syncDeps: liveSyncDeps,
+    reportError: reportInDevelopment,
+  });
+}
+
+/**
+ * `home.db` in `directory`, a plain path, which expo-sqlite joins with the name. Default options:
+ * no `useNewConnection`, and the `enableFTS` default of the config plugin stays (ADR-0011).
+ */
+function openHomeDatabase(directory: string): OpenedDatabase {
+  const client = openDatabaseSync(DATABASE_FILE, undefined, directory);
+  return { database: drizzle(client), close: () => client.closeSync() };
+}
+
+/**
+ * Logs the kind of an error the start reports (a failure, or an old copy it could not delete) in
+ * development builds only, never its message: a driver message can name stored values (ADR-0012,
+ * section 11). Logs `name`, plus `code` and `reason` of a home-core `DatabaseError`. Development
+ * builds must never run on real user data all the same.
+ */
+function reportInDevelopment(error: unknown): void {
+  if (__DEV__) console.error('Database start reported an error', describeError(error));
+}
+
+/**
+ * Like `reportInDevelopment`, for a close after `rollback-failed` that threw: its own message, so
+ * the log does not blame the start.
+ */
+function reportCloseFailureInDevelopment(error: unknown): void {
+  if (__DEV__) {
+    console.error('Closing the database after a failed rollback failed', describeError(error));
+  }
+}
+
+/** The loggable kind of `error`: its name and, for a `DatabaseError`, its code and reason. */
+export function describeError(error: unknown): Readonly<Record<string, string>> {
+  if (error instanceof DatabaseError) {
+    const { detail } = error;
+    const reason = 'reason' in detail ? detail.reason : undefined;
+    const kind = { name: error.name, code: detail.code };
+    return reason === undefined ? kind : { ...kind, reason };
+  }
+  if (error instanceof Error) return { name: error.name };
+  return { name: typeof error };
+}

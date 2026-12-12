@@ -1,0 +1,28 @@
+{
+  "name": "heimro",
+  "private": true,
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=22.16.0"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test && pnpm run test:guard && pnpm run test:project-sync",
+    "test:guard": "node --test \"scripts/guard/*.test.mjs\"",
+    "test:project-sync": "node --test \"scripts/project-sync/*.test.mjs\"",
+    "guard": "node scripts/guard/cli.mjs guardrails",
+    "guard:adr": "node scripts/guard/cli.mjs adr",
+    "guard:founder-paths": "node scripts/guard/cli.mjs founder-paths",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "prettier": "@nordbrise/config/prettier",
+  "devDependencies": {
+    "@nordbrise/config": "workspace:*",
+    "prettier": "^3",
+    "turbo": "^2",
+    "typescript": "^5"
+  }
+}

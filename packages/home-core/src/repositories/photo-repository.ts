@@ -1,0 +1,232 @@
+import { asc, eq } from 'drizzle-orm';
+import {
+  checkPhotoInput,
+  checkPhotoPatch,
+  PHOTO_STAGES,
+  type Photo,
+  type PhotoInput,
+  type PhotoPatch,
+} from '../entities/photo';
+import type { Property } from '../entities/property';
+import type { Result, ValidationError } from '../entities/validation';
+import { photo, property } from '../schema/tables';
+import {
+  insertEntity,
+  readActiveRow,
+  refuseNonStringId,
+  updateEntity,
+} from '../store/entity-writes';
+import { readEnumValue } from '../store/enum-value';
+import type { SyncedRow } from '../store/synced-tables';
+import { writeTransaction } from '../store/transaction';
+import type { EntityId } from '../sync';
+import { assignmentMismatch, requireActiveAssignment, requireActiveProperty } from './chain';
+import type { RepositoryContext } from './context';
+import { entityColumns, readRows, whereActive } from './reads';
+
+/** The order of every list: oldest moment first, equal ones by creation and then by ID. */
+const LIST_ORDER = [asc(photo.takenAt), asc(photo.createdAt), asc(photo.id)];
+
+/** A parent column a list filters by. */
+type ParentColumn = typeof photo.propertyId | typeof photo.roomId | typeof photo.wallId;
+
+/**
+ * Stores and reads the Photos of a Property, its Rooms and their Walls (spec F2, "Data model").
+ * Every read sees active rows only; a Photo in the trash counts as not there. A create checks
+ * first, in its transaction, that the chain of its parents is active and agrees with the IDs the
+ * Photo copies (`requireActiveAssignment`). A Photo never changes its parents or its file.
+ * It also sets and clears the cover photo of a Property (`setCoverPhoto`). Deleting and restoring
+ * come with the soft-delete cascade (#55), the files themselves with the photo file service (M2).
+ *
+ * Every Photo returned has its stored `stage` checked (ADR-0011, point 10): a value this version
+ * does not know fails the read with `unknown-enum-value` instead of being mapped to another one.
+ * Every read refuses an ID that is no string before any SQL (`invalidId`, a programmer error).
+ */
+export interface PhotoRepository {
+  /**
+   * Checks `input` (D4, #40) and stores the Photo under `id`, with its `change_log` entry, in one
+   * transaction. Left-out `roomId`, `wallId` and `note` are stored as `null`. A wall photo names
+   * its wall's room as `roomId`, and a room or wall photo the room's Property as `propertyId`.
+   *
+   * `id` is a lowercase UUID v7 (ADR-0007) from the caller's `IdGenerator`, created before the
+   * first try; a retry after a failed write passes the same one. The file is written before the
+   * row (ADR-0011, point 8); how the photo file service names it is #129's. Any other `id` is a
+   * programmer error that `insertEntity` refuses inside the transaction, after the chain check:
+   * another string is `invalidId`, a value that is no string `wrongValueType`, a missing one
+   * `missingField`. The transaction rolls back and nothing is written. So does a `filePath` that
+   * breaks the path rule of ADR-0012 §1 (`invalidFilePath`).
+   *
+   * @returns The stored Photo, or every invalid field; then nothing is read or written.
+   * @throws {DatabaseError} `entity-not-found` or `entity-deleted` naming the first row of the
+   *   chain that is missing or in the trash, from the most specific parent up: the `wall`, the
+   *   `room`, its `floor`, the `property`. `assignment-mismatch` (`photo`, `room_id` or
+   *   `property_id`) if a copied ID disagrees with the stored chain. Nothing is written after
+   *   either. `entity-exists` if `id` is stored already: after a retry, the first try landed.
+   *   `write-failed` or `rollback-failed` from the write transaction.
+   */
+  create(id: EntityId, input: PhotoInput): Result<Photo, ValidationError<keyof PhotoInput>>;
+
+  /**
+   * The active Photo `id`; null if there is none or it is in the trash.
+   *
+   * @throws {DatabaseError} `read-failed` if the driver throws; `unknown-enum-value` for a stored
+   *   `stage` this version does not know.
+   */
+  findById(id: EntityId): Photo | null;
+
+  /**
+   * Every active Photo of the Property `propertyId`, at every level: its own, its Rooms' and
+   * their Walls'. Ordered by `takenAt`, then `createdAt`, then `id`, each ascending. Empty if there
+   * is none or the Property is missing; the Property itself is not checked.
+   *
+   * @throws {DatabaseError} as `findById`.
+   */
+  listByProperty(propertyId: EntityId): readonly Photo[];
+
+  /**
+   * Every active Photo of the Room `roomId`: its own and its Walls' (a wall photo carries its
+   * room's ID). The Room's own are those with `wallId` null. Order and errors as `listByProperty`.
+   */
+  listByRoom(roomId: EntityId): readonly Photo[];
+
+  /** Every active Photo of the Wall `wallId`. Order and errors as `listByProperty`. */
+  listByWall(wallId: EntityId): readonly Photo[];
+
+  /**
+   * Checks the given fields of `patch` with the rules of `create` and changes them in one
+   * transaction, with an `update` entry naming the changed columns. Only `stage`, `takenAt` and
+   * `note` change; other keys are dropped, so the Photo keeps its parents and its file. A patch
+   * that changes no value writes nothing. Like every `update`, it checks only the row itself, not
+   * its parents.
+   *
+   * @returns The stored Photo, or every invalid field; then nothing is written.
+   * @throws {DatabaseError} `entity-not-found` or `entity-deleted` if `id` is missing or in the
+   *   trash; `unknown-enum-value` if the stored `stage` is one this version does not know, even if
+   *   `patch` sets a known one. Nothing is written after either. `write-failed` or
+   *   `rollback-failed` from the write transaction.
+   */
+  update(id: EntityId, patch: PhotoPatch): Result<Photo, ValidationError<keyof PhotoPatch>>;
+
+  /**
+   * Sets the Photo `photoId` as the cover photo of the Property `propertyId`, or clears it with
+   * `null`, in one transaction (`Property.coverPhotoId`). A change writes exactly one `update`
+   * entry for the `property`, naming `cover_photo_id`; the Photo row is not written. The value it
+   * already has writes nothing.
+   *
+   * Checked first, in this order, also for `null`: the Property is active. Then, unless `photoId`
+   * is `null`: the Photo is active, its `property_id` is `propertyId` (the database does not
+   * enforce it: the foreign key only says the Photo exists), and its stored chain is active and
+   * consistent (`requireActiveAssignment`). The Photo may belong to the Property, a Room or a
+   * Wall. Only `null` clears the cover: `undefined` from an untyped caller is refused as
+   * `invalidId` like any ID that is no string. The stored Photo is neither written nor returned,
+   * so its `stage` is not checked: a Photo whose stored stage this version does not know can be
+   * the cover.
+   *
+   * @returns The stored Property. No `Result`, since there is no input to validate.
+   * @throws {EntityWriteRejectedError} `invalidId` (`property` or `photo`, `id`) for an ID that is
+   *   no string, before its SQL. Nothing is written.
+   * @throws {DatabaseError} `entity-not-found` or `entity-deleted` naming the `property`, the
+   *   `photo` or the first row of the Photo's chain that is missing or in the trash (`wall`,
+   *   `room`, `floor`, `property`). `assignment-mismatch` (`property`, `cover_photo_id`) for a
+   *   Photo of another Property; (`photo`, `room_id` or `property_id`) for a Photo whose stored
+   *   chain is inconsistent. Nothing is written after either. `write-failed` or `rollback-failed`
+   *   from the write transaction.
+   */
+  setCoverPhoto(propertyId: EntityId, photoId: EntityId | null): Property;
+}
+
+/**
+ * Facade: the Photo repository over the write path of #47, the chain checks and the central
+ * reads. Its one write of another table is `property.cover_photo_id` (`setCoverPhoto`).
+ */
+export function createPhotoRepository(context: RepositoryContext): PhotoRepository {
+  /** The active Photos whose `parentColumn` is `parentId`, in `LIST_ORDER`. */
+  const listUnder = (parentColumn: ParentColumn, parentId: EntityId): readonly Photo[] => {
+    refuseNonStringId('photo', parentColumn.name, parentId);
+    const rows = readRows('photo', () =>
+      context.db
+        .select(entityColumns(photo))
+        .from(photo)
+        .where(whereActive(photo, eq(parentColumn, parentId)))
+        .orderBy(...LIST_ORDER)
+        .all(),
+    );
+    return rows.map(toPhoto);
+  };
+
+  return {
+    create(id, input) {
+      const checked = checkPhotoInput(input);
+      if (!checked.ok) return checked;
+      const fields = checked.value;
+      const stored = writeTransaction(context, (writer) => {
+        requireActiveAssignment(writer, 'photo', fields);
+        return toPhoto(insertEntity(writer, 'photo', { id, ...fields }));
+      });
+      return { ok: true, value: stored };
+    },
+
+    findById(id) {
+      refuseNonStringId('photo', photo.id.name, id);
+      const [row] = readRows('photo', () =>
+        context.db
+          .select(entityColumns(photo))
+          .from(photo)
+          .where(whereActive(photo, eq(photo.id, id)))
+          .limit(1)
+          .all(),
+      );
+      return row === undefined ? null : toPhoto(row);
+    },
+
+    listByProperty: (propertyId) => listUnder(photo.propertyId, propertyId),
+
+    listByRoom: (roomId) => listUnder(photo.roomId, roomId),
+
+    listByWall: (wallId) => listUnder(photo.wallId, wallId),
+
+    update(id, patch) {
+      const checked = checkPhotoPatch(patch);
+      if (!checked.ok) return checked;
+      const stored = writeTransaction(context, (writer) => {
+        // First, so a Photo whose stored stage this version does not know is never changed.
+        toPhoto(readActiveRow(writer, 'photo', id));
+        return toPhoto(updateEntity(writer, 'photo', id, checked.value).row);
+      });
+      return { ok: true, value: stored };
+    },
+
+    setCoverPhoto(propertyId, photoId) {
+      return writeTransaction(context, (writer) => {
+        // The Property first, so a Property in the trash refuses clearing too.
+        requireActiveProperty(writer, propertyId);
+        // Strictly `null`: `undefined` reaches `readActiveRow` and is refused as `invalidId`.
+        if (photoId !== null) {
+          const stored = readActiveRow(writer, 'photo', photoId);
+          if (stored.propertyId !== propertyId) {
+            throw assignmentMismatch('property', property.coverPhotoId.name);
+          }
+          requireActiveAssignment(writer, 'photo', stored);
+        }
+        return updateEntity(writer, 'property', propertyId, { coverPhotoId: photoId }).row;
+      });
+    },
+  };
+}
+
+/**
+ * The stored row as a Photo, its `stage` checked against `PHOTO_STAGES` (ADR-0011, point 10).
+ * Called outside `readRows`, which would turn `unknown-enum-value` into `read-failed`.
+ *
+ * @throws {DatabaseError} `unknown-enum-value` naming the table, the row's ID and `stage`.
+ */
+function toPhoto(row: SyncedRow<'photo'>): Photo {
+  const stage = readEnumValue({
+    table: 'photo',
+    id: row.id,
+    column: photo.stage.name,
+    value: row.stage,
+    values: PHOTO_STAGES,
+  });
+  return { ...row, stage };
+}

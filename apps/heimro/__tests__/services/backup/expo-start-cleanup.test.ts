@@ -1,0 +1,763 @@
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import Constants from 'expo-constants';
+
+import { loadStoredFileStat } from '../../../modules/stored-file-stat';
+import {
+  createExpoGuardFile,
+  installedBuild,
+  markFirstScreenShown,
+  onInterruptedRestoreNotice,
+  requestStartCleanup,
+} from '../../../services/backup/expo-start-cleanup';
+import { holdDatabase } from '../../../services/database/live-database-slot';
+import { pathToFileUri } from '../../../services/database/paths';
+import type { DataFolderCheck } from '../../../services/database/data-folder';
+import type { StartCleanupOutcome } from '../../../services/backup/start-cleanup';
+import { createFakeFileStat, type FakeFileStat } from '../../../test-support/fake-file-stat';
+
+/** The in-memory stand-in for expo-file-system, keyed by `file://` URI. */
+interface FakeFileSystem {
+  /** A folder is `'directory'`; a file holds its text. */
+  readonly tree: Map<string, string>;
+  documentUri: string;
+  cacheUri: string;
+  readonly calls: string[];
+}
+
+// No native module in Jest: expo-file-system is replaced by a fake of the classes the wiring
+// uses. It does not model links; the fake `FileStat` does, and the tests set up both.
+jest.mock('expo-file-system', () => {
+  const fake: FakeFileSystem = { tree: new Map(), documentUri: '', cacheUri: '', calls: [] };
+  const below = (uri: string): string[] =>
+    [...fake.tree.keys()].filter((entry) => entry === uri || entry.startsWith(`${uri}/`));
+  // `new File(directory, name)` or `new Directory(uri)`, as the code under test calls them.
+  const join = (parts: readonly (string | { uri: string })[]): string =>
+    parts
+      .map((part) => (typeof part === 'string' ? part : part.uri))
+      .join('/')
+      .replace(/\/+$/, '');
+  class Entry {
+    readonly uri: string;
+    constructor(...parts: (string | { uri: string })[]) {
+      this.uri = join(parts);
+    }
+    get name(): string {
+      return decodeURIComponent(this.uri.slice(this.uri.lastIndexOf('/') + 1));
+    }
+    rename(name: string): void {
+      fake.calls.push(`${this.constructor.name}.rename ${this.uri} -> ${name}`);
+      const target = `${this.uri.slice(0, this.uri.lastIndexOf('/'))}/${name}`;
+      for (const entry of below(this.uri)) {
+        const value = fake.tree.get(entry) ?? '';
+        fake.tree.delete(entry);
+        fake.tree.set(`${target}${entry.slice(this.uri.length)}`, value);
+      }
+    }
+    delete(): void {
+      fake.calls.push(`${this.constructor.name}.delete ${this.uri}`);
+      if (!fake.tree.has(this.uri)) throw new Error('fake: nothing to delete');
+      for (const entry of below(this.uri)) fake.tree.delete(entry);
+    }
+  }
+  class File extends Entry {
+    // Like expo-file-system's: false for a folder.
+    get exists(): boolean {
+      const value = fake.tree.get(this.uri);
+      return value !== undefined && value !== 'directory';
+    }
+    textSync(): string {
+      const text = fake.tree.get(this.uri);
+      if (text === undefined || text === 'directory') throw new Error('fake: no file');
+      return text;
+    }
+    create(): void {
+      fake.calls.push(`File.create ${this.uri}`);
+      if (fake.tree.has(this.uri)) throw new Error('fake: exists');
+      fake.tree.set(this.uri, '');
+    }
+    writeSync(text: string): void {
+      fake.calls.push(`File.writeSync ${this.uri}`);
+      fake.tree.set(this.uri, text);
+    }
+  }
+  class Directory extends Entry {
+    list(): Entry[] {
+      return [...fake.tree.keys()]
+        .filter(
+          (uri) => uri.startsWith(`${this.uri}/`) && !uri.slice(this.uri.length + 1).includes('/'),
+        )
+        .map((uri) => new Entry(uri));
+    }
+  }
+  const Paths = {
+    get document(): Directory {
+      return new Directory(fake.documentUri);
+    },
+    get cache(): Directory {
+      return new Directory(fake.cacheUri);
+    },
+    // Follows links like expo-file-system's, which this fake does by not modelling them.
+    info: (uri: string) => {
+      const value = fake.tree.get(uri);
+      if (value === undefined) return { exists: false, isDirectory: null };
+      return { exists: true, isDirectory: value === 'directory' };
+    },
+  };
+  return { File, Directory, Paths, FileMode: { ReadOnly: 'r' }, __fake: fake };
+});
+jest.mock('expo-constants', () => ({
+  __esModule: true,
+  default: { expoConfig: { version: '1.4.0' } },
+}));
+// The real loader needs the native module; the fake `FileStat` stands in for it.
+jest.mock('../../../modules/stored-file-stat', () => ({ loadStoredFileStat: jest.fn() }));
+
+const fake = jest.requireMock<{ __fake: FakeFileSystem }>('expo-file-system').__fake;
+const mockedLoad = jest.mocked(loadStoredFileStat);
+const constants = Constants as unknown as {
+  expoConfig: { version: string } | null;
+  platform?: { ios?: { buildNumber: string | null } };
+};
+
+const DOCUMENTS = '/var/mobile/Documents';
+const DOCS = 'file:///var/mobile/Documents';
+const DATA = `${DOCUMENTS}/data`;
+const GUARD_URI = `${DOCS}/start-cleanup.started`;
+const NOTICED_URI = `${DOCS}/restore-interrupted.noticed`;
+const CACHES = '/var/mobile/Caches';
+const SUPPORT = `${CACHES}/support`;
+const SUPPORT_ZIP_NAME = 'Heimro-Supportdaten-kein-Backup.zip';
+/** Support data an earlier run left behind, in its random 32-hex folder. */
+const LEFT_SUPPORT_ZIP = `${SUPPORT}/${'a'.repeat(32)}/${SUPPORT_ZIP_NAME}`;
+
+let stat: FakeFileStat;
+
+/** Sets `value` at `path` in the expo fake, with every missing folder above it. */
+function setInExpo(path: string, value: string): void {
+  const segments = path.split('/');
+  for (let end = 2; end < segments.length; end += 1) {
+    const folder = pathToFileUri(segments.slice(0, end).join('/'));
+    if (!fake.tree.has(folder)) fake.tree.set(folder, 'directory');
+  }
+  fake.tree.set(pathToFileUri(path), value);
+}
+
+function addFile(path: string): void {
+  setInExpo(path, 'bytes');
+  stat.addFile(path, 5);
+}
+
+/** expo-file-system follows the link and lists it like its target folder; `lstat` sees the link. */
+function addSymlink(path: string, target: string): void {
+  setInExpo(path, 'directory');
+  stat.addSymlink(path, target);
+}
+
+/** expo-file-system follows the link and sees a file; `lstat` sees the link. */
+function addFileSymlink(path: string, target: string): void {
+  setInExpo(path, 'bytes');
+  stat.addSymlink(path, target);
+}
+
+/** Holds a started database whose data-folder check returned `dataFolder`. */
+function holdStart(dataFolder: DataFolderCheck | null): void {
+  holdDatabase({
+    status: {
+      kind: 'failed',
+      reason: 'unexpected',
+      restartRequired: false,
+      storageFull: false,
+      bytesNeeded: null,
+    },
+    connection: null,
+    dataFolder,
+  });
+}
+
+/** Every entry of the expo fake below `path`. */
+function entriesBelow(path: string): string[] {
+  const uri = pathToFileUri(path);
+  return [...fake.tree.keys()].filter((key) => key === uri || key.startsWith(`${uri}/`)).sort();
+}
+
+/** The deletes of the run, without those of its own guard file. */
+function leftoverDeletes(): string[] {
+  return fake.calls.filter((call) => call.includes('.delete ') && !call.endsWith(GUARD_URI));
+}
+
+describe('requestStartCleanup', () => {
+  let consoleError: jest.SpiedFunction<typeof console.error>;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    fake.tree.clear();
+    fake.calls.length = 0;
+    fake.documentUri = DOCS;
+    fake.cacheUri = pathToFileUri(CACHES);
+    stat = createFakeFileStat();
+    mockedLoad.mockImplementation(() => stat);
+    constants.expoConfig = { version: '1.4.0' };
+    delete constants.platform;
+    addFile(`${DATA}/home.db`);
+    setInExpo(CACHES, 'directory');
+    stat.addDirectory(CACHES);
+    consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    delete globalThis.__nordbriseHeimroStartCleanup;
+    delete globalThis.__nordbriseHeimroRestoreNotice;
+    delete globalThis.__nordbriseWalloryDataLock;
+    delete globalThis.__nordbriseWalloryCaptureLock;
+    delete globalThis.__nordbriseWalloryLiveDatabase;
+    consoleError.mockRestore();
+  });
+
+  it('removes leftovers with the link-safe adapter after the first screen, on a normal start', async () => {
+    holdStart('ready');
+    addFile(`${DOCUMENTS}/restore-staging/manifest.json`);
+
+    const run = requestStartCleanup();
+    await Promise.resolve();
+    expect(mockedLoad).not.toHaveBeenCalled();
+
+    markFirstScreenShown();
+
+    await expect(run).resolves.toBe('done');
+    // Once by the support data removal, step 1a and the leftover cleanup, each on first use.
+    expect(mockedLoad).toHaveBeenCalledTimes(3);
+    expect(entriesBelow(`${DOCUMENTS}/restore-staging`)).toEqual([]);
+    expect(fake.tree.has(GUARD_URI)).toBe(false);
+    expect(entriesBelow(DATA)).toEqual([`${DOCS}/data`, `${DOCS}/data/home.db`]);
+  });
+
+  it('starts one run per runtime', async () => {
+    holdStart('ready');
+    markFirstScreenShown();
+
+    const first = requestStartCleanup();
+
+    expect(requestStartCleanup()).toBe(first);
+    await first;
+    expect(mockedLoad).toHaveBeenCalledTimes(3);
+  });
+
+  it('never follows a link from a leftover into data/', async () => {
+    holdStart('ready');
+    addFile(`${DOCUMENTS}/restore-staging/manifest.json`);
+    addSymlink(`${DOCUMENTS}/restore-staging/data`, DATA);
+    const dataBefore = entriesBelow(DATA);
+    markFirstScreenShown();
+
+    await expect(requestStartCleanup()).resolves.toBe('failed');
+
+    expect(entriesBelow(DATA)).toEqual(dataBefore);
+    expect(leftoverDeletes()).toEqual([]);
+    expect(stat.lstat(`${DOCUMENTS}/restore-staging/data`)).toEqual({ type: 'symlink' });
+  });
+
+  it('deletes and renames nothing and ends as failed when FileStat cannot be loaded', async () => {
+    holdStart('ready');
+    addFile(`${DOCUMENTS}/restore-staging/manifest.json`);
+    addFile(LEFT_SUPPORT_ZIP);
+    const before = [...fake.tree.keys()].sort();
+    mockedLoad.mockImplementation(() => {
+      throw Object.assign(new Error(`${DOCUMENTS}: module missing`), { code: 'ERR_X' });
+    });
+    markFirstScreenShown();
+
+    await expect(requestStartCleanup()).resolves.toBe('failed');
+
+    expect(leftoverDeletes()).toEqual([]);
+    expect(fake.calls.filter((call) => call.includes('rename'))).toEqual([]);
+    expect([...fake.tree.keys()].sort()).toEqual(before);
+    expect(consoleError).toHaveBeenCalledWith('Start cleanup reported an error', {
+      name: 'SupportDataAtStartError',
+      code: 'supportDataAtStartFailed',
+      step: 'support-data',
+    });
+  });
+
+  it.each<[string, DataFolderCheck | null | undefined]>([
+    ['unexpected (e.g. a restore marker)', 'unexpected'],
+    ['a start that ended before the check', null],
+    ['no database start at all', undefined],
+  ])(
+    'touches no leftover but still removes the support data when the data-folder check was %s',
+    async (_label, dataFolder) => {
+      if (dataFolder !== undefined) holdStart(dataFolder);
+      addFile(`${DOCUMENTS}/restore.json`);
+      addFile(`${DOCUMENTS}/restore-staging/manifest.json`);
+      addFile(LEFT_SUPPORT_ZIP);
+      markFirstScreenShown();
+
+      await expect(requestStartCleanup()).resolves.toBe('not-a-normal-start');
+
+      expect(entriesBelow(SUPPORT)).toEqual([]);
+      expect(leftoverDeletes().filter((call) => call.includes('/Documents/'))).toEqual([]);
+      expect(entriesBelow(`${DOCUMENTS}/restore-staging`)).toHaveLength(2);
+      expect(fake.tree.has(`${DOCS}/restore.json`)).toBe(true);
+    },
+  );
+
+  describe('the support data in <cache>/support/ (#250, ADR-0025 §1, step 1)', () => {
+    it('is removed on a normal start, with the leftovers', async () => {
+      holdStart('ready');
+      addFile(LEFT_SUPPORT_ZIP);
+      addFile(`${SUPPORT}/${'b'.repeat(32)}/${SUPPORT_ZIP_NAME}.partial`);
+      markFirstScreenShown();
+
+      await expect(requestStartCleanup()).resolves.toBe('done');
+
+      expect(entriesBelow(SUPPORT)).toEqual([]);
+      expect(consoleError).not.toHaveBeenCalled();
+    });
+
+    it('is never deleted through a link, and the leftover cleanup still runs', async () => {
+      holdStart('ready');
+      addFile(`${DOCUMENTS}/restore-staging/manifest.json`);
+      // A file elsewhere named like the support data ZIP, and an empty folder elsewhere.
+      const namedLikeSupport = `${DATA}/files/document/${SUPPORT_ZIP_NAME}`;
+      const emptyFolder = `${DATA}/files/photo`;
+      addFile(namedLikeSupport);
+      setInExpo(emptyFolder, 'directory');
+      stat.addDirectory(emptyFolder);
+      const fileLink = `${SUPPORT}/${'c'.repeat(32)}/${SUPPORT_ZIP_NAME}`;
+      const folderLink = `${SUPPORT}/${'d'.repeat(32)}`;
+      addFileSymlink(fileLink, namedLikeSupport);
+      addSymlink(folderLink, emptyFolder);
+      addFile(LEFT_SUPPORT_ZIP);
+      const targetsBefore = [...entriesBelow(namedLikeSupport), ...entriesBelow(emptyFolder)];
+      markFirstScreenShown();
+
+      await expect(requestStartCleanup()).resolves.toBe('done');
+
+      expect([...entriesBelow(namedLikeSupport), ...entriesBelow(emptyFolder)]).toEqual(
+        targetsBefore,
+      );
+      expect(stat.lstat(namedLikeSupport)).toEqual({ type: 'file', size: 5 });
+      expect(stat.lstat(emptyFolder)).toEqual({ type: 'directory' });
+      const supportDeletes = fake.calls.filter((call) => call.includes('/Caches/'));
+      expect(supportDeletes.some((call) => call.includes('c'.repeat(32)))).toBe(false);
+      expect(supportDeletes.some((call) => call.includes('d'.repeat(32)))).toBe(false);
+      // The support data of its own name next to the links is gone all the same.
+      expect(fake.tree.has(pathToFileUri(LEFT_SUPPORT_ZIP))).toBe(false);
+      // Step 2 ran although step 1 reported an error.
+      expect(entriesBelow(`${DOCUMENTS}/restore-staging`)).toEqual([]);
+      expect(consoleError).toHaveBeenCalledWith('Start cleanup reported an error', {
+        name: 'SupportDataAtStartError',
+        code: 'supportDataAtStartFailed',
+        step: 'support-data',
+      });
+      for (const call of consoleError.mock.calls) {
+        expect(JSON.stringify(call)).not.toMatch(/\/var|cause|stack|unknown-entry/);
+      }
+    });
+
+    it('is left in place when <cache>/support itself is a link', async () => {
+      holdStart('ready');
+      const elsewhere = `${DATA}/files/other`;
+      addFile(`${elsewhere}/${'e'.repeat(32)}/${SUPPORT_ZIP_NAME}`);
+      addSymlink(SUPPORT, elsewhere);
+      setInExpo(`${SUPPORT}/${'e'.repeat(32)}/${SUPPORT_ZIP_NAME}`, 'bytes');
+      markFirstScreenShown();
+
+      await expect(requestStartCleanup()).resolves.toBe('done');
+
+      expect(fake.calls.filter((call) => call.includes('/Caches/'))).toEqual([]);
+      expect(
+        fake.tree.has(pathToFileUri(`${elsewhere}/${'e'.repeat(32)}/${SUPPORT_ZIP_NAME}`)),
+      ).toBe(true);
+    });
+  });
+
+  describe('the photo pipeline files in <cache>/photo-pipeline/ (ADR-0027 §8, step 1a)', () => {
+    const PIPELINE = `${CACHES}/photo-pipeline`;
+    const CRASH_ORIGINAL = `${PIPELINE}/3b241101-e2bb-4255-8caf-4136c566a962.heic`;
+    const CRASH_OUTPUT = `${PIPELINE}/9f1c2d3e-4a5b-4c6d-8e7f-0123456789ab.jpg`;
+
+    it.each<[string, DataFolderCheck]>([
+      ['a normal start', 'ready'],
+      ['a start that is not a normal start', 'unexpected'],
+    ])('are deleted with their folder on %s, under the capture lock', async (_label, folder) => {
+      holdStart(folder);
+      addFile(CRASH_ORIGINAL);
+      addFile(CRASH_OUTPUT);
+      markFirstScreenShown();
+
+      await requestStartCleanup();
+
+      expect(entriesBelow(PIPELINE)).toEqual([]);
+      expect(entriesBelow(DATA)).toEqual([`${DOCS}/data`, `${DOCS}/data/home.db`]);
+      expect(consoleError).not.toHaveBeenCalled();
+      expect(globalThis.__nordbriseWalloryCaptureLock?.isBusy()).toBe(false);
+    });
+
+    it('are never deleted through a link at the folder name', async () => {
+      holdStart('ready');
+      const elsewhere = `${DATA}/files/photo`;
+      const target = `${elsewhere}/3b241101-e2bb-4255-8caf-4136c566a962.heic`;
+      addFile(target);
+      addSymlink(PIPELINE, elsewhere);
+      setInExpo(CRASH_ORIGINAL, 'bytes');
+      markFirstScreenShown();
+
+      await expect(requestStartCleanup()).resolves.toBe('done');
+
+      expect(fake.tree.has(pathToFileUri(target))).toBe(true);
+      expect(fake.calls.filter((call) => call.includes('/photo'))).toEqual([]);
+      expect(consoleError).toHaveBeenCalledWith('Start cleanup reported an error', {
+        name: 'PhotoPipelineCleanupFailedError',
+        code: 'photoPipelineCleanupFailed',
+        step: 'photo-pipeline',
+      });
+      for (const call of consoleError.mock.calls) {
+        expect(JSON.stringify(call)).not.toMatch(/\/var|photo-pipeline\/|heic|cause|stack/);
+      }
+    });
+
+    it('are kept when FileStat cannot be loaded, and the error names no path', async () => {
+      holdStart('ready');
+      addFile(CRASH_ORIGINAL);
+      mockedLoad.mockImplementation(() => {
+        throw new Error(`${CRASH_ORIGINAL}: module missing`);
+      });
+      markFirstScreenShown();
+
+      await requestStartCleanup();
+
+      expect(fake.tree.has(pathToFileUri(CRASH_ORIGINAL))).toBe(true);
+      expect(consoleError).toHaveBeenCalledWith('Start cleanup reported an error', {
+        name: 'PhotoPipelineCleanupFailedError',
+        code: 'photoPipelineCleanupFailed',
+        step: 'photo-pipeline',
+      });
+      for (const call of consoleError.mock.calls) {
+        expect(JSON.stringify(call)).not.toMatch(/\/var|heic|module missing/);
+      }
+    });
+
+    it('are kept when the crash guard skips the run', async () => {
+      holdStart('ready');
+      addFile(CRASH_ORIGINAL);
+      fake.tree.set(GUARD_URI, JSON.stringify({ build: '1.4.0', attempts: 2 }));
+      markFirstScreenShown();
+
+      await expect(requestStartCleanup()).resolves.toBe('skipped-by-guard');
+
+      expect(fake.tree.has(pathToFileUri(CRASH_ORIGINAL))).toBe(true);
+    });
+  });
+
+  it('skips the run without loading FileStat after two unfinished runs of this build', async () => {
+    holdStart('ready');
+    fake.tree.set(GUARD_URI, JSON.stringify({ build: '1.4.0', attempts: 2 }));
+    markFirstScreenShown();
+
+    await expect(requestStartCleanup()).resolves.toBe('skipped-by-guard');
+
+    expect(mockedLoad).not.toHaveBeenCalled();
+    expect(fake.tree.get(GUARD_URI)).toBe(JSON.stringify({ build: '1.4.0', attempts: 2 }));
+  });
+
+  it('counts a new iOS build of the same version as a new build for the guard', async () => {
+    constants.platform = { ios: { buildNumber: '8' } };
+    fake.tree.set(GUARD_URI, JSON.stringify({ build: '1.4.0+7', attempts: 2 }));
+    holdStart('ready');
+    markFirstScreenShown();
+
+    await expect(requestStartCleanup()).resolves.toBe('done');
+
+    expect(mockedLoad).toHaveBeenCalledTimes(3);
+    expect(fake.tree.has(GUARD_URI)).toBe(false);
+  });
+
+  it('names a data.discard it cannot confirm as old data with the current time', async () => {
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1_765_000_000_000);
+    try {
+      holdStart('ready');
+      addFile(`${DOCUMENTS}/data.discard/home.db`);
+      markFirstScreenShown();
+
+      await expect(requestStartCleanup()).resolves.toBe('done');
+
+      expect(fake.calls).toContain(
+        `Directory.rename ${DOCS}/data.discard -> data.damaged-1765000000000`,
+      );
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it('logs only fixed identifiers in development builds, never a path, cause or message', async () => {
+    holdStart('ready');
+    addFile(`${DOCUMENTS}/restore-staging/manifest.json`);
+    stat.failOn('lstat', `${DOCUMENTS}/restore-staging`, new Error(`EIO ${DOCUMENTS}`));
+    markFirstScreenShown();
+
+    await expect(requestStartCleanup()).resolves.toBe('failed');
+
+    expect(consoleError).toHaveBeenCalledWith('Start cleanup reported an error', {
+      name: 'LeftoverCleanupFailedError',
+      code: 'leftoverCleanupFailed',
+      step: 'restore-staging',
+    });
+    for (const call of consoleError.mock.calls) {
+      expect(JSON.stringify(call)).not.toMatch(/\/var|EIO|cause|stack/);
+    }
+  });
+
+  describe('the notice about an interrupted restore (ADR-0025 §4)', () => {
+    /** A fresh runtime, as after the app was closed and opened again; the files stay. */
+    function restartApp(): void {
+      delete globalThis.__nordbriseHeimroStartCleanup;
+      delete globalThis.__nordbriseHeimroRestoreNotice;
+      delete globalThis.__nordbriseWalloryDataLock;
+      delete globalThis.__nordbriseWalloryLiveDatabase;
+      fake.calls.length = 0;
+    }
+
+    /**
+     * Rebuilds the fake `FileStat` from the expo fake, so it no longer shows what the last run
+     * deleted through expo-file-system. Only for trees without links, which the expo fake lacks.
+     */
+    function forgetWhatTheExpoFakeDeleted(): void {
+      stat = createFakeFileStat();
+      for (const [uri, value] of fake.tree) {
+        const path = decodeURIComponent(uri.slice('file://'.length));
+        if (value === 'directory') stat.addDirectory(path);
+        else stat.addFile(path, value.length);
+      }
+    }
+
+    // The expo fake and the fake `FileStat` are separate; a file the wiring creates through
+    // expo-file-system has to show in `lstat` too, as it does on a device.
+    const setInTree = fake.tree.set.bind(fake.tree);
+    beforeEach(() => {
+      jest.spyOn(fake.tree, 'set').mockImplementation((uri, value) => {
+        if (uri === NOTICED_URI) stat.addFile(`${DOCUMENTS}/restore-interrupted.noticed`, 0);
+        return setInTree(uri, value);
+      });
+    });
+
+    afterEach(() => {
+      jest.mocked(fake.tree.set).mockRestore();
+    });
+
+    /** Starts the app: a normal start whose root layout subscribes once it is shown. */
+    async function startApp(show: () => void): Promise<StartCleanupOutcome> {
+      holdStart('ready');
+      const run = requestStartCleanup();
+      markFirstScreenShown();
+      const unsubscribe = onInterruptedRestoreNotice(show);
+      try {
+        return await run;
+      } finally {
+        unsubscribe();
+      }
+    }
+
+    it('is shown once, and its file is created only after it was shown', async () => {
+      addFile(`${DOCUMENTS}/restore-staging/manifest.json`);
+      // The cleanup cannot remove restore-staging/, so it is still there at the next start.
+      addSymlink(`${DOCUMENTS}/restore-staging/data`, DATA);
+      const seenFileWhenShown: boolean[] = [];
+      const show = jest.fn(() => {
+        seenFileWhenShown.push(fake.tree.has(NOTICED_URI));
+      });
+
+      await expect(startApp(show)).resolves.toBe('failed');
+
+      expect(show).toHaveBeenCalledTimes(1);
+      expect(seenFileWhenShown).toEqual([false]);
+      expect(fake.tree.get(NOTICED_URI)).toBe('');
+
+      restartApp();
+      await expect(startApp(show)).resolves.toBe('failed');
+
+      expect(show).toHaveBeenCalledTimes(1);
+    });
+
+    it('is shown again for a new interrupted restore once the cleanup removed the old one', async () => {
+      const show = jest.fn();
+      addFile(`${DOCUMENTS}/restore-staging/manifest.json`);
+
+      await expect(startApp(show)).resolves.toBe('done');
+
+      expect(show).toHaveBeenCalledTimes(1);
+      // The cleanup removed restore-staging/ and the file with it.
+      expect(entriesBelow(`${DOCUMENTS}/restore-staging`)).toEqual([]);
+      expect(fake.tree.has(NOTICED_URI)).toBe(false);
+
+      restartApp();
+      addFile(`${DOCUMENTS}/restore-staging/manifest.json`);
+      await startApp(show);
+
+      expect(show).toHaveBeenCalledTimes(2);
+    });
+
+    it('is shown when the layout subscribes only after the run, and the next cleanup deletes the file', async () => {
+      addFile(`${DOCUMENTS}/restore-staging/manifest.json`);
+      holdStart('ready');
+      markFirstScreenShown();
+      await expect(requestStartCleanup()).resolves.toBe('done');
+      const show = jest.fn();
+
+      onInterruptedRestoreNotice(show)();
+
+      expect(show).toHaveBeenCalledTimes(1);
+      expect(fake.tree.get(NOTICED_URI)).toBe('');
+
+      restartApp();
+      forgetWhatTheExpoFakeDeleted();
+      await expect(startApp(show)).resolves.toBe('done');
+
+      expect(show).toHaveBeenCalledTimes(1);
+      expect(fake.tree.has(NOTICED_URI)).toBe(false);
+    });
+
+    it('is not shown when only its file is there without restore-staging/, and the cleanup deletes the file', async () => {
+      addFile(`${DOCUMENTS}/restore-interrupted.noticed`);
+      const show = jest.fn();
+
+      await expect(startApp(show)).resolves.toBe('done');
+
+      expect(show).not.toHaveBeenCalled();
+      expect(fake.tree.has(NOTICED_URI)).toBe(false);
+      expect(fake.calls).toContain(`File.delete ${NOTICED_URI}`);
+    });
+
+    it('is not shown on a start that is not a normal start', async () => {
+      addFile(`${DOCUMENTS}/restore-staging/manifest.json`);
+      const show = jest.fn();
+      holdStart('unexpected');
+      markFirstScreenShown();
+      onInterruptedRestoreNotice(show);
+
+      await expect(requestStartCleanup()).resolves.toBe('not-a-normal-start');
+
+      expect(show).not.toHaveBeenCalled();
+    });
+
+    it('reports a file it cannot create with fixed identifiers only, and still shows the notice', async () => {
+      addFile(`${DOCUMENTS}/restore-staging/manifest.json`);
+      const show = jest.fn();
+      holdStart('ready');
+      markFirstScreenShown();
+      await requestStartCleanup();
+      // A folder at the name makes `create` fail, as it does on a device.
+      setInTree(NOTICED_URI, 'directory');
+
+      onInterruptedRestoreNotice(show)();
+
+      expect(show).toHaveBeenCalledTimes(1);
+      expect(fake.tree.get(NOTICED_URI)).toBe('directory');
+      expect(consoleError).toHaveBeenCalledWith('Start cleanup reported an error', {
+        name: 'Error',
+      });
+      for (const call of consoleError.mock.calls) {
+        expect(JSON.stringify(call)).not.toMatch(/\/var|exists|noticed|cause|stack/);
+      }
+    });
+  });
+
+  it('logs nothing in a release build', async () => {
+    const scope = globalThis as unknown as { __DEV__: boolean };
+    const wasDevelopment = scope.__DEV__;
+    scope.__DEV__ = false;
+    try {
+      holdStart('ready');
+      mockedLoad.mockImplementation(() => {
+        throw new Error('module missing');
+      });
+      addFile(`${DOCUMENTS}/restore-staging/manifest.json`);
+      markFirstScreenShown();
+
+      await expect(requestStartCleanup()).resolves.toBe('failed');
+
+      expect(consoleError).not.toHaveBeenCalled();
+    } finally {
+      scope.__DEV__ = wasDevelopment;
+    }
+  });
+});
+
+describe('installedBuild', () => {
+  beforeEach(() => {
+    delete constants.platform;
+  });
+
+  it('is the app version of the embedded app config on Android, which has no build number', () => {
+    constants.expoConfig = { version: '2.0.1' };
+    constants.platform = {};
+
+    expect(installedBuild()).toBe('2.0.1');
+  });
+
+  it('is the app version plus the native build number on iOS', () => {
+    constants.expoConfig = { version: '2.0.1' };
+    constants.platform = { ios: { buildNumber: '37' } };
+
+    expect(installedBuild()).toBe('2.0.1+37');
+  });
+
+  it.each([null, ''])('is the app version alone when iOS gives no build number (%p)', (number) => {
+    constants.expoConfig = { version: '2.0.1' };
+    constants.platform = { ios: { buildNumber: number } };
+
+    expect(installedBuild()).toBe('2.0.1');
+  });
+
+  it('is a fixed placeholder without an app config', () => {
+    constants.expoConfig = null;
+
+    expect(installedBuild()).toBe('unknown');
+  });
+});
+
+describe('createExpoGuardFile', () => {
+  beforeEach(() => {
+    fake.tree.clear();
+    fake.calls.length = 0;
+    fake.documentUri = DOCS;
+  });
+
+  it('reads null while no file is there, and the text once created', () => {
+    const guard = createExpoGuardFile();
+
+    expect(guard.read()).toBeNull();
+    guard.create('{"build":"1.4.0","attempts":1}');
+
+    expect(guard.read()).toBe('{"build":"1.4.0","attempts":1}');
+    expect(fake.calls).toEqual([`File.create ${GUARD_URI}`, `File.writeSync ${GUARD_URI}`]);
+  });
+
+  it('never creates over an existing entry', () => {
+    fake.tree.set(GUARD_URI, 'old');
+
+    expect(() => createExpoGuardFile().create('new')).toThrow();
+    expect(fake.tree.get(GUARD_URI)).toBe('old');
+  });
+
+  it('deletes only its own single file, and nothing when it is absent', () => {
+    const guard = createExpoGuardFile();
+    fake.tree.set(GUARD_URI, 'x');
+    fake.tree.set(`${DOCS}/other`, 'y');
+
+    guard.remove();
+    guard.remove();
+
+    expect(fake.calls).toEqual([`File.delete ${GUARD_URI}`]);
+    expect([...fake.tree.keys()]).toEqual([`${DOCS}/other`]);
+  });
+
+  it('reads a folder at its name as absent, whose create then fails, so the run is skipped', () => {
+    fake.tree.set(GUARD_URI, 'directory');
+    const guard = createExpoGuardFile();
+
+    expect(guard.read()).toBeNull();
+    expect(() => guard.create('{}')).toThrow();
+    guard.remove();
+    expect(fake.tree.get(GUARD_URI)).toBe('directory');
+  });
+});
