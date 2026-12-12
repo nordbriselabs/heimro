@@ -1,12 +1,14 @@
 # Founder paths: a PR that touches one of them needs the review of the code owner.
 #
-# The data-critical paths (migrations, the backup format, ADRs) join this list at the beta switch,
-# when the first build goes to external testers.
+# The founder keeps five topics (ADR-0033 "Reduce founder gates to five topics"); the paths here
+# are the team's rules, the license files, the app identity and the plan. The data-critical paths
+# (migrations, the backup format) join this list at the beta switch, when the first build goes to
+# external testers.
 #
 # CODEOWNERS is case-sensitive; the founder gate of the merge guard (scripts/guard/gate.mjs) is
 # not. Keep both lists in step and write the paths exactly as they are on disk.
 
-# Agent rules (a change also needs a live session with the founder)
+# Agent rules
 .claude/ @Waschndolos
 .claude @Waschndolos
 /scripts/guard/ @Waschndolos
@@ -20,14 +22,14 @@ pnpm-workspace.yaml @Waschndolos
 /patches/ @Waschndolos
 patches/ @Waschndolos
 
-# Quality gates
-/packages/config/ @Waschndolos
-turbo.json @Waschndolos
-.prettierignore @Waschndolos
-tsconfig*.json @Waschndolos
-vitest.config.* @Waschndolos
-jest.config.* @Waschndolos
-jest.setup.* @Waschndolos
+# License and contribution terms. License files count at any depth, in both spellings; the gate
+# also matches other letter cases, which CODEOWNERS cannot.
+/LICENSE @Waschndolos
+LICENSE @Waschndolos
+LICENSE.* @Waschndolos
+LICENCE @Waschndolos
+LICENCE.* @Waschndolos
+/CONTRIBUTING.md @Waschndolos
 
 # App identity
 /apps/heimro/app.json @Waschndolos

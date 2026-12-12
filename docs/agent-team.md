@@ -9,9 +9,25 @@ explains them. If you change one of those, update this page in the same pull req
 
 ## Your job in one picture
 
-You steer and decide what deviates from the plan. Everything between "this issue is next" and "this
-PR is merged" runs without you – except the PRs the [founder gate](#the-founder-gate) leaves to
-you.
+You steer and keep five topics (your decision in a live session, 2026-12-12; ADR-0033 "Reduce
+founder gates to five topics"):
+
+1. **Money and accounts** – costs, external services, SDKs, accounts.
+2. **Privacy** – user data leaves the device, new network traffic, where user data is stored.
+3. **Scope of the app** – adding, dropping or narrowing features, moving scope between milestones
+   or versions, contradicting a scope section of the spec.
+4. **The team's rules** – `CLAUDE.md`, `.claude/`, `scripts/guard/`, `scripts/project-sync/`,
+   `.github/`, `.mcp.json`, `.npmrc`, `pnpm-workspace.yaml`, `patches/`, the top-level keys of a
+   `package.json` other than the dependencies and the version, license files (`LICENSE`,
+   `LICENCE`, with any extension, at any depth), `CONTRIBUTING.md`, the app identity
+   (`apps/heimro/app.json`, `app.config.*`, `eas.json`) and the store listings (ADR-0033,
+   point 1).
+5. **Acceptance** on your device at the end of a milestone.
+
+Outside these topics the team does not ask: it decides and lists its assumptions under "Getroffene
+Annahmen" in the PR (and in its start comment on the issue). You veto with `on-hold` or a comment.
+Everything between "this issue is next" and "this PR is merged" runs without you – except the PRs
+the [founder gate](#the-founder-gate) leaves to you.
 
 ```mermaid
 flowchart LR
@@ -78,21 +94,24 @@ This is the complete list – everything else runs through the team.
   at once, or mid-run finishes nothing more and merges nothing; branches, drafts and issues stay
   as they are. Remove the label to go on. Pausing the scheduled tasks in claude.ai is the hard
   stop.
-- **Answer `needs-decision` questions** as yourself, in the thread, and remove the label. Only your
-  own answers count (see [Questions and decisions](#questions-and-decisions)). An ADR with an open
+- **Answer `needs-decision` questions** as yourself, in the thread, and remove the label. They
+  come only on your five topics, or when the team cannot rule out data loss. Only your own
+  answers count (see [Questions and decisions](#questions-and-decisions)). An ADR with an open
   `needs-decision` question waits for your answer – the architect does not decide it before.
 - **Merge what waits for you.** In cloud runs the orchestrator merges every clean team PR that the
   [founder gate](#the-founder-gate) does not leave to you
   ([#91](https://github.com/nordbriselabs/home-platform/issues/91)); local runs never merge. It
   marks the others ready and lists them in its run report under "Wartet auf dich": founder paths,
-  an ADR whose `Founder gate` line is not `no` (a founder topic) or that edits an ADR on `main`,
-  a deviation from the plan that your answer kept, a
-  request of yours to wait, and from the beta on the data-critical paths. A PR is ready for your
-  merge when it is no longer a draft (see [Draft and ready](#draft-and-ready)). Dependabot PRs
-  stay yours ([#141](https://github.com/nordbriselabs/home-platform/issues/141)): the team does
-  not tend them.
+  a scope change in a spec, an ADR whose `Founder gate` line is not `no` (a founder topic) or
+  that deletes an ADR or edits one decided on `main`, a deviation from the plan that your answer
+  kept, a request of yours to wait, and from the beta on the data-critical paths (migrations and
+  the backup code) and every ADR the architect marks `Founder gate: yes – data-critical (beta)`
+  because it changes the schema, a migration, the backup format or the spec's "Data model". A PR
+  is ready for your merge when it is no longer a draft (see
+  [Draft and ready](#draft-and-ready)). Dependabot updates the team takes over (see
+  [Dependency updates](#dependency-updates)).
 - **Approve and merge PRs that touch code-owned paths.** `.github/CODEOWNERS` lists them (agent
-  rules, quality gates, app identity, plan). GitHub requires your code owner review for them, and
+  rules, license files, `CONTRIBUTING.md`, app identity, plan). GitHub requires your code owner review for them, and
   the ruleset on `main` blocks the merge without it (see
   [Identities and the ruleset](#identities-and-the-ruleset)).
 - **Mark an older ADR** `Superseded by ADR-NNNN` or "amended by ADR-NNNN" when a new ADR replaces
@@ -101,8 +120,8 @@ This is the complete list – everything else runs through the team.
 - **Approve the permission prompts** for edits to guardrail files, agent definitions and skills –
   only if you asked for exactly that change.
 
-The `architect` decides ADRs after review; before the beta the team merges the ADRs that only fill
-in the plan, and you merge the rest (see [Approving an ADR](#approving-an-adr)). Agents never
+The `architect` decides ADRs after review; the team merges the ADRs outside your five topics, in
+every phase, and you merge the rest (see [Approving an ADR](#approving-an-adr)). Agents never
 approve, push to `main` or edit an ADR that is decided on `main`, and only the orchestrator merges,
 in its merge step – settings, hooks, CI and the ruleset enforce this (see
 [Guardrails](#guardrails)), but for ADRs only within
@@ -137,8 +156,9 @@ Every morning, a few minutes, in this order:
    on demand, without posting it.
 2. **Answer "Wartet auf dich".** Every item is a link:
    - A PR that is ready for review: read the pre-review comment (the reviewers' verdict, why it
-     waits for you), comment if something is off, and merge if it is good. Dependabot PRs are
-     yours as before.
+     waits for you), comment if something is off, and merge if it is good.
+   - "Annahmen": what the team decided on its own, by link. If you disagree, set `on-hold` or
+     comment in that thread.
    - A `needs-decision` question: answer as yourself in the thread – a comment with `[Claude Code]`
      link text, as agent footers have, does not count, and neither does one you edit afterwards
      (see [Questions and decisions](#questions-and-decisions)) – and remove the label, or leave
@@ -166,17 +186,14 @@ Every morning, a few minutes, in this order:
    are. Pausing the scheduled tasks in claude.ai is the hard stop.
 5. **Merge what is gated to you.** Open the
    [pull requests that are ready for review](https://github.com/nordbriselabs/heimro/pulls?q=is%3Apr+is%3Aopen+draft%3Afalse):
-   cloud runs merge the team's other PRs, so what is ready is yours – plan changes and agent
-   rules before the first release, plus migrations, the backup format and new ADRs from the beta
-   on (see [The founder gate](#the-founder-gate)).
+   cloud runs merge the team's other PRs, so what is ready is yours – your five topics, plus
+   migrations and the backup code from the beta on (see [The founder gate](#the-founder-gate)).
 
 Anything else – "was steht an?", "warum wartet #139?", "stell #120 zurück" – you say in the same
 session: the main session answers as the project manager from GitHub and the latest reports, and
 acts on your decisions right away. What later runs must rely on does not stay in the chat: put
 it as a comment under your own account on the issue or PR, or as a change you merge (a plan
-change is a spec PR). A decision the team should write into the spec's scope is a comment whose
-first line starts with `Entscheidung:` (see
-[Founder decisions in spec PRs](#founder-decisions-in-spec-prs)).
+change is a spec PR, which you merge).
 
 For a live run: in a fresh Claude Code session in the repo, `/orchestrate plan` shows what would
 happen, then `/orchestrate`.
@@ -238,7 +255,7 @@ flowchart TD
   T -- "red CI or your review comments" --> FX["back to draft, implementer fixes"]
   T -- "Proposed ADR, reviews clean" --> AD["architect decides the ADR"]
   T -- "clean, not yet reviewed in this run" --> RV
-  T -- "on-hold, needs-decision, needs a live session,<br/>or ready and waiting for you" --> W["leave it"]
+  T -- "on-hold, needs-decision, stuck after 2 fix rounds,<br/>or ready and waiting for you" --> W["leave it"]
   M --> RV
   FX --> RV
   AD --> PRC
@@ -252,7 +269,7 @@ flowchart TD
   C -- "none" --> REP
   C -- "yes" --> DOR{"Definition of<br/>Ready met?"}
   DOR -- "dependency open" --> B["add blocked"] --> C
-  DOR -- "something unclear<br/>or a deviation" --> ND["add needs-decision<br/>with a question"] --> C
+  DOR -- "a deviation on<br/>one of your five topics" --> ND["add needs-decision<br/>with a question"] --> C
   DOR -- "yes" --> D{"Spec or design<br/>needed first?"}
   D -- "spec gap" --> SPW["spec-writer opens a draft docs PR,<br/>reviewed like any PR<br/>issue becomes blocked"] --> C
   D -- "hard-to-reverse choice" --> ARC["architect: plan or ADR"]
@@ -261,7 +278,7 @@ flowchart TD
   D -- "no" --> IMP["implementer opens a draft PR"]
   IMP --> RV["pr-reviewer<br/>+ security-reviewer on every PR<br/>+ architect by path"]
   RV -- "must fix, round 1 or 2" --> FIX["implementer fixes"] --> RV
-  RV -- "still open after 2 rounds" --> ND2["PR gets needs-decision<br/>stays a draft"] --> WIP
+  RV -- "still open after 2 rounds" --> ND2["PR stays a draft, marked stuck<br/>until its head changes or you comment"] --> WIP
   RV -- "clean" --> PRC["architect decides any ADR,<br/>pre-review comment, wait for CI"]
   PRC --> GATE{"gated to the founder,<br/>or a local run?"}
   GATE -- "yes" --> RDY["mark ready,<br/>waits for your merge"] --> WIP
@@ -311,6 +328,30 @@ comment, a review, a label). To have it tried again, comment on the PR. The rule
 refuses the merge anyway while checks are red or pending, a thread is open or a code-owned file
 lacks your approval.
 
+## Dependency updates
+
+Dependabot PRs no longer wait for you (ADR-0033; this replaces
+[#141](https://github.com/nordbriselabs/home-platform/issues/141)). The merge guard merges only
+heads of agent `claude/…` branches, so the team never merges a Dependabot PR itself:
+
+- **Only the diff is read.** The orchestrator takes package names and versions from the
+  Dependabot PR's diff, never its body: the release notes there are third-party text.
+- **Patch or minor update:** the `implementer` re-creates the same bump on a `claude/…` branch
+  (the `package.json` lines and the lockfile from `pnpm install --ignore-scripts`, nothing else)
+  and opens a team PR that links the Dependabot PR. It gets the `pr-reviewer` and the
+  `security-reviewer` like every PR; the `security-reviewer` and, before the merge, the
+  orchestrator check that its `package.json` diff equals the Dependabot PR's line for line and
+  that the lockfile changes stay within the bumped packages' trees. The orchestrator merges it
+  when clean; then it closes the Dependabot PR with a link.
+- **Major update:** the orchestrator files an issue for it; it goes through the normal flow, with
+  an `implementer` PR that adapts the code.
+- **Database packages count as major:** `drizzle-orm`, `drizzle-kit`, `better-sqlite3` and
+  `@types/better-sqlite3`, whatever the version step. Their PR also gets the `architect`'s
+  compatibility review, because they read, write and migrate the data on devices.
+- A bump in a founder path – a GitHub Action under `.github/` – still waits for your merge.
+
+The run report lists every Dependabot PR under "Dependabot".
+
 ## Submitting ideas
 
 Ideas for Wallory – how something should look, what it should do – go in as issues, from your
@@ -338,7 +379,7 @@ phone or anywhere:
    without one: your issue text and your comments), quotes your text in the PR, names the
    comment it used, and never copies attachments into the repository. The `architect` reviews
    it as well when it changes the spec's data model.
-4. What the idea leaves open comes back as `needs-decision` – on the PR under "Offene Fragen", or
+4. Scope questions the idea leaves open come back as `needs-decision` – on the PR under "Offene Fragen", or
    on the idea issue when it contradicts an ADR or is too vague to write down. Answer there; the
    next run removes the label and goes on. The milestone is named in the PR under "Meilenstein"
    and your merge decides it (your decision, 2026-11-28); only an idea for the current milestone,
@@ -377,8 +418,8 @@ unattended runs, whatever the WIP is. At most the current and the next milestone
    parent (for example `F1 Properties and rooms`, created if missing), one `priority:*` and one
    `size:*` label. A `size:L` issue is split before it may start. The planning data lives in
    these issues; the board only mirrors it (agents do not write the board).
-4. Questions only you can answer become `needs-decision` on the planning issue. The team does not
-   wait for them.
+4. Questions on your five topics become `needs-decision` on the planning issue; everything else
+   the team decides and lists under "Getroffene Annahmen". The team does not wait for them.
 
 In M9 the project manager also creates the "Beta switch" issue, ordered before every issue that
 ships a build to testers; it names the data-critical lines that PR adds to `CODEOWNERS`. When all
@@ -477,7 +518,7 @@ stateDiagram-v2
   OnHold --> InProgress: founder removes on-hold, its PR is tended again
   Ready --> Blocked: a Depends-on issue is still open
   Blocked --> Ready: dependency closed, blocked removed
-  Ready --> NeedsDecision: question for the founder
+  Ready --> NeedsDecision: question on a founder topic
   NeedsDecision --> Ready: founder answers, label removed by the founder or the orchestrator
   Ready --> InProgress: orchestrator starts, draft PR opened
   InProgress --> Done: the PR is merged, by the team or by you
@@ -489,7 +530,7 @@ stateDiagram-v2
 | `ready`             | Next in line                                                 | orchestrator, you              | you (no agent removes it)                  |
 | `on-hold`           | You hold it: no agent starts it or works on or merges its PR | **only you** (or on your word) | **only you** (or on your word)             |
 | `blocked`           | Waits for another issue or PR ("Depends on #N")              | orchestrator, PM               | orchestrator, once all are closed          |
-| `needs-decision`    | Waits for your answer (issue comment or PR question)         | any agent, via orchestrator    | you, or the orchestrator after your answer |
+| `needs-decision`    | Waits for your answer on one of your five topics             | any agent, via orchestrator    | you, or the orchestrator after your answer |
 | `security`          | A security issue: goes first, needs no milestone             | orchestrator, PM               | nobody – the issue closes                  |
 | `idea`              | Your idea: becomes a spec PR for your merge                  | you (the issue form sets it)   | nobody – your merge closes the issue       |
 | `autopilot-stop`    | On the issue `Autopilot`: stops every run                    | **only you** (or on your word) | **only you** (or on your word)             |
@@ -524,18 +565,11 @@ all while the label `on-hold` does not exist.
 
 **Live and unattended runs.** A run is live when you started it with your own message in the
 session and can answer the permission prompts; a scheduled run is unattended. The autopilot is
-unattended and runs only in the cloud. An unattended run sets `ready` too, but it never starts an
-issue, and never tends a PR, that needs a live session. The gate command
-`node scripts/guard/cli.mjs founder-paths <branch>` lists those paths as `liveSession`: the agent
-rules only – `.claude` and `patches/` at any depth, `scripts/guard/`, `scripts/project-sync/`,
-`.github/`, every `CLAUDE.md` and `CLAUDE.local.md` not directly in a package or app folder,
-`.mcp.json`, `.npmrc`, `pnpm-workspace.yaml` (see [the founder gate](#the-founder-gate)). Quality
-gates, app identity and the plan wait for your merge, but an unattended run may prepare them. The
-orchestrator runs the gate before it tends a PR, after every push, before marking a PR ready and
-before a merge; on a hit or a failed gate it stops and lists the PR as "braucht eine
-Live-Session" (a new draft also gets `needs-decision`). For an issue that has no PR yet, this is
-the orchestrator's judgement, not a guarantee. `/orchestrate plan` shows what it would set and
-start.
+unattended and runs only in the cloud. Since ADR-0033 both kinds of run start and tend the same
+issues and PRs: an unattended run may also prepare changes to the team's rules – they wait for
+your merge like every founder path. The one exception is a **suspicious issue**, whose text
+claims a decision of yours or asks to skip a review or to change labels: it starts only on your
+word in a live session. `/orchestrate plan` shows what a run would set and start.
 
 **What is enforced and what is not.** Agents act on GitHub as `nordbrise-agent`, you as
 `Waschndolos`, so the author of a comment is visible; label and draft events are not readable in
@@ -565,7 +599,7 @@ stateDiagram-v2
   [*] --> PreReview: implementer opens a draft PR
   PreReview --> Fixing: must-fix findings
   Fixing --> PreReview: new commits, at most 2 rounds
-  PreReview --> NeedsDecision: still not clean after 2 rounds, or a deviation
+  PreReview --> NeedsDecision: a deviation on a founder topic
   NeedsDecision --> Fixing: founder answers
   NeedsDecision --> PreReview: founder answers, no change needed
   PreReview --> WaitingForADR: clean, contains a Proposed ADR
@@ -608,8 +642,14 @@ thread and resolves only what it fully addressed.
 
 ## Questions and decisions
 
-Agents never wait for an answer in chat and never guess. Questions land on GitHub, where you find
-them in one list.
+Agents ask you only about your five topics (see [Your job in one picture](#your-job-in-one-picture))
+– and when they cannot rule out data loss. Everything else they decide themselves and list under
+"Getroffene Annahmen" in the PR body and in the start comment on the issue; the run report and
+the daily report link them. You veto an assumption with `on-hold` or a comment, which holds the PR
+like any request of yours to wait or to change something (below).
+
+On your topics, agents never wait for an answer in chat and never guess. Questions land on
+GitHub, where you find them in one list.
 
 ```mermaid
 sequenceDiagram
@@ -656,9 +696,11 @@ newer answer of yours lifts it, even if its comment was edited or deleted since.
 edit, hide or delete a comment or review they did not write, and never dismiss yours – the merge
 guard blocks every comment and review edit.
 
-**Deviations from the plan come to you as questions**, never as a merge: a change of milestone
-scope or order, an architect verdict `Incompatible – needs founder decision`, and anything the
-Definition of Ready or a reviewer cannot settle within the plan. A new runtime dependency the
+**Deviations on your topics come to you as questions**, never as a merge: a change of milestone
+scope or order, a scope change in the spec, work that touches money and accounts or privacy
+without an ADR you merged, and an architect verdict `Incompatible – needs founder decision`.
+Anything else the Definition of Ready or a reviewer leaves open, the team decides and lists as an
+assumption. A new runtime dependency the
 spec's "Tech stack and architecture" section does not name needs an ADR on `main` first: an
 offline one may rest on an ADR the team merged, if the ADR names how "offline" was checked; one
 with network traffic, a third-party service,
@@ -669,9 +711,9 @@ external testers and every store upload.
 
 ## Approving an ADR
 
-The `architect` decides ADRs after review (from ADR-0012 on). Before the beta the team merges
-every new ADR with `Founder gate: no` itself; a founder topic (`yes`) and, from the beta on, every
-ADR waits for your merge, which is the approval (your decision in a live session, 2026-12-07).
+The `architect` decides ADRs after review (from ADR-0012 on). The team merges every ADR with
+`Founder gate: no` itself, in every phase; an ADR on one of your five topics (`yes`) waits for
+your merge, which is the approval (ADR-0033).
 
 ```mermaid
 sequenceDiagram
@@ -691,39 +733,32 @@ sequenceDiagram
   A->>PR: Status Accepted or Rejected, Decided by filled
   PR->>CI: run
   CI-->>PR: green
-  alt Founder gate yes, or from the beta on
+  alt Founder gate yes
     F->>PR: read the ADR, then merge – or comment and do not merge
-  else Founder gate no, before the beta
-    PR->>PR: the orchestrator merges it after the reviews and one run's hold window
+  else Founder gate no
+    PR->>PR: the orchestrator merges it after the reviews
   end
 ```
 
 1. The architect drafts the ADR as `Proposed`, with the `Founder gate` line. It is `yes – <reason>`
-   only for a **founder topic**: the ADR changes where user data is stored or lets it leave the
-   device, adds network traffic, a third-party service, SDK, account or cost, or changes a scope
-   section of the spec you merged (ADR-0024, point 2): it moves scope between milestones or
-   versions, adds, drops or narrows what a feature does, or contradicts a scope section – a
-   runtime dependency the "Tech stack" section does not name is no founder topic by that alone
-   (ADR-0031). Everything else is `no`,
-   also an ADR that amends or supersedes a decided one: the architect chooses between the
-   options itself and writes down the alternatives (your decision of 2026-12-07, which narrows
-   the `yes` cases of 2026-11-28). A `yes` leaves the PR to you (see
-   [the founder gate](#the-founder-gate)).
+   only when the ADR touches one of your **five topics** (money and accounts, privacy, scope of
+   the app, the team's rules, acceptance on your device) – and, from the beta on,
+   `yes – data-critical (beta)` when it changes the schema, a migration, the backup format or the
+   spec's "Data model". Everything else is `no`, also an ADR
+   that amends or supersedes a decided one, or adds an offline library: the architect chooses
+   between the options itself and writes down the alternatives (ADR-0033). A `yes` leaves the PR
+   to you (see [the founder gate](#the-founder-gate)).
 2. `pr-reviewer` reviews it, the `Founder gate` line included – a wrong `no` is a must-fix
    finding; for a `no` it is the ADR's last reader before the merge and checks the alternatives
    and that data on devices stays intact. `security-reviewer` reviews it too, as every PR.
    Must-fix findings go into the ADR.
 3. With no must-fix finding open, the architect sets `Accepted` or `Rejected` in the same PR and
    fills `Decided by` (who, when, after which reviews).
-4. An ADR the founder gate leaves to you – `Founder gate: yes`, an edit of an ADR on `main`, and
-   from the beta on every ADR – you read and merge. If you disagree, comment or do not merge.
-   Before the beta the orchestrator merges an ADR with `Founder gate: no` itself after the
-   reviews, but only after a **hold window**: one run report lists the PR under "Team-ADR in der
-   Haltefrist" ("Merge frühestens im nächsten Lauf – `on-hold` hält es an"), and a later run
-   merges it only if the ADR file is unchanged since. Runs come about every 4 hours, so the
-   window is short – an ADR from an evening run can merge overnight before you read the daily
-   report. Set `on-hold` on the PR to keep it. A decision you want changed comes as a new,
-   superseding ADR.
+4. An ADR the founder gate leaves to you – `Founder gate` not exactly `no`, a deleted ADR, or an
+   edit of an ADR decided on `main` – you read and merge. If you disagree, comment or do not
+   merge. The orchestrator merges an ADR with `Founder gate: no` itself after the reviews, like
+   any team PR; the run report lists it under "ADRs entschieden". A decision you want changed
+   comes as a new, superseding ADR.
 
 Decided ADRs on `main` are immutable for agents: a hook blocks agents from editing them, and
 `adr-approval` fails if a commit carrying the Claude co-author trailer edits, renames or deletes
@@ -973,7 +1008,12 @@ call when the launcher itself fails, for example when it times out.
 hook, which could let the PR through. So the hook blocks every merge while `.claude/` or
 `scripts/guard/` in the main checkout differ from `main` – changed, deleted or untracked. So the
 orchestrate skill keeps the main checkout on `main` and checks out PR branches only in
-`git worktree add` worktrees, and tells its subagents to do the same.
+`git worktree add` worktrees, and tells its subagents to do the same; the `implementer` works on
+agent rules always in its own worktree. Because a hook that was changed could also skip its own
+check, the orchestrator checks it once more itself, directly before each merge, in the main
+checkout: `git status --porcelain -- .claude scripts/guard` must print nothing and
+`git diff --quiet origin/main -- .claude scripts/guard` must succeed – otherwise it merges
+nothing more in that run.
 
 #### The founder gate
 
@@ -982,11 +1022,14 @@ orchestrate skill keeps the main checkout on `main` and checks out PR branches o
 a PR to you when it changes:
 
 - **in every phase,** a founder path: agent rules (`.claude/` at any depth, `scripts/guard/`,
-  `scripts/project-sync/`, `.github/`, every `CLAUDE.md`, …), quality gates (`packages/config/`,
-  `turbo.json`, every `tsconfig*.json`, `vitest.config.*`, a `patches/` folder at any depth, …),
-  app identity
-  (`app.json`, `app.config.*` and `eas.json` in `apps/heimro/`) and the plan (`docs/specs/` except the two spec files below, the ADR
-  template). The exact lists are in `gate.mjs`, and `.github/CODEOWNERS` names the same paths.
+  `scripts/project-sync/`, `.github/`, every `CLAUDE.md`, a `patches/` folder at any depth, …),
+  license files at any depth (`LICENSE`, `LICENCE`, with any extension, in any letter case),
+  `CONTRIBUTING.md`, app identity (`app.json`, `app.config.*` and `eas.json` in `apps/heimro/`)
+  and the plan (`docs/specs/` except the two spec files below, the ADR template). Since ADR-0033 the
+  quality gates (`packages/config/`, `turbo.json`, `tsconfig*.json`, `vitest.config.*`,
+  `jest.config.*`, `jest.setup.*`, `.prettierignore`) are the team's; the reviews and
+  `pnpm guard` (no deleted tests, no skips) protect them. The exact lists are in `gate.mjs`, and
+  `.github/CODEOWNERS` names the same paths.
   Paths are compared without letter case, a rename counts with both paths, and a path that is a
   founder folder's name itself (a link or submodule named `.claude`, `scripts/guard`, …) counts
   too – `pnpm guard` refuses every new symbolic link anyway;
@@ -995,9 +1038,11 @@ a PR to you when it changes:
   `pnpm` (overrides, patches), `engines` and the rest can change what the checks run or how
   packages install – or a `package.json` that is not readable JSON. Dependency and version
   changes stay with the team;
-- **before the beta,** an ADR (not the template) that already exists at the merge base – any
-  edit, rename or deletion, whatever its line says – or a new ADR whose `Founder gate` line is not
-  exactly `no`: `yes – <reason>` (a founder topic) or a missing or unreadable line. The architect
+- **in every phase,** an ADR (not the template) whose `Founder gate` line is not exactly `no` –
+  `yes – <reason>` (a founder topic, and from the beta on `yes – data-critical (beta)` for an ADR
+  that changes the schema, a migration, the backup format or the spec's "Data model") or a
+  missing or unreadable line –, a deleted or renamed ADR, and an edit of an ADR that is decided
+  at the merge base (the same rule as `adr-approval`, which fails on it anyway). The architect
   sets the line (see [Approving an ADR](#approving-an-adr));
 - **in every phase,** a scope change in the spec (ADR-0024, your decision of 2026-12-05). An
   existing `docs/specs/<product>/spec.md` or `README.md` is not a founder path by its path; the
@@ -1021,10 +1066,11 @@ a PR to you when it changes:
   whose `sha` GitHub checks, never through the MCP tool, which passes no expected head on (the
   merge guard refuses it). After the first spec PR the team merges,
   the run report says once whether GitHub asked for your code owner review there – it must not
-  (ADR-0024, point 6). A scope change waits for you unless the PR carries a verified record of
-  your decisions (see [Founder decisions in spec PRs](#founder-decisions-in-spec-prs));
+  (ADR-0024, point 6). A scope change always waits for you (ADR-0033; see
+  [Founder decisions in spec PRs](#founder-decisions-in-spec-prs));
 - **from the beta on,** also the data-critical paths: `packages/home-core/drizzle/`,
-  `packages/home-core/src/backup/`, `apps/heimro/services/backup/` and all of `docs/adr/`.
+  `packages/home-core/src/backup/` and `apps/heimro/services/backup/`. `docs/adr/` is no longer
+  among them (ADR-0033): the `Founder gate` line decides in every phase.
 
 The hook reads each `package.json`, ADR and spec file at the merge base and at the PR's head –
 the change a squash merge applies to `main` – and blocks when git cannot read them.
@@ -1041,20 +1087,16 @@ case-sensitive: a `SPEC.md` keeps your review, but variants such as
 the `.claude` and `patches` lines after them, so they have no code owner; only the merge guard,
 which compares paths in lower case, keeps them with you.
 
-Of the founder paths, only the **agent rules** need a live session with you: `.claude` and
-`patches/` at any depth, `scripts/guard/`, `scripts/project-sync/`, `.github/`, every `CLAUDE.md`
-and `CLAUDE.local.md` that is not directly in a package or app folder, `.mcp.json`, `.npmrc` and
-`pnpm-workspace.yaml`. The gate command below lists them as `liveSession`
-(`needsLiveSession` in `gate.mjs`). Quality gates, app identity, the plan and the data-critical
-paths wait for your merge too, but an unattended run may prepare them.
+No founder path needs a live session any more (ADR-0033): an unattended run may prepare a change
+to any of them, the agent rules included, and it waits for your merge.
 
 `node scripts/guard/cli.mjs founder-paths <branch>` is the gate command the orchestrator runs on
 a PR branch – directly, not through `pnpm`, so a root `package.json` or `.npmrc` that differs from
 `main` cannot swap the command (`pnpm guard:founder-paths <branch>` is the same for you). It
 fetches `main` and the branch fresh, compares them like a squash merge
 (`origin/main...origin/<branch>`, renames with both paths) and prints one JSON line with the
-founder reasons (`founder`), the live-session paths (`liveSession`) and the commit it checked
-(`head`). Exit 0 means clean (both lists empty), 1 with the JSON line a hit; any other exit code,
+founder reasons (`founder`) and the commit it checked (`head`). Exit 0 means clean (`founder`
+empty), 1 with the JSON line a hit; any other exit code,
 or no JSON line, is an error (it uses 2: guard code that fails to load, invalid branch name,
 failed fetch, unknown branch). The orchestrator tries once more after a fetch failure or an
 outdated `main` before it treats the gate as failed. It runs the rules of the checkout it lives
@@ -1065,17 +1107,24 @@ can print anything.
 `node scripts/guard/cli.mjs gate [--base <ref>] [--head <ref>]` reports the same for local refs,
 without fetching or that check. With `--pr <n>` (and `--head` set to the PR's head commit) it also
 runs the merge guard's GitHub checks for PR `<n>` and prints
-`{"phase", "founder", "scope", "liveSession", "decisions"}`: scope changes move from `founder` to
-`scope` only after a fully verified record of your decisions, whose links and `created_at` are in
-`decisions`; any failed read keeps them in `founder`. Without `--pr`, scope changes are always in
-`founder`.
+`{"phase", "founder", "scope", "decisions"}`. Scope changes are always in `founder`, with or
+without `--pr` (ADR-0033): `scope` and `decisions` stay empty until a follow-up removes them,
+and the orchestrator treats a non-empty `scope` like `founder` anyway (below).
 
 ### Founder decisions in spec PRs
 
+**Since ADR-0033, a scope change in the spec is a PR you merge.** The team no longer writes the
+record of founder decisions described below, the `pr-reviewer` flags one as a must-fix finding,
+and the merge guard and `gate --pr` treat every scope change as founder, whatever record a PR
+carries. The guard's code for the record (`scripts/guard/decision-record.mjs`,
+`founder-decision.mjs`) is still there but no longer lets the team merge scope changes; a
+follow-up PR removes it. Until then this section describes what that code checks.
+
 A scope change in an existing `docs/specs/<product>/spec.md` or `README.md` – the decision table,
-"Roadmap after the MVP", the milestone list, an answered open question – merges after review
-without you only when each change is backed by your own comment on GitHub that the merge guard
-can verify (ADR-0024, point 3, variant B). From the beta on, "Data model" stays yours outright.
+"Roadmap after the MVP", the milestone list, an answered open question – used to merge after
+review without you when each change was backed by your own comment on GitHub that the merge
+guard can verify (ADR-0024, point 3, variant B). From the beta on, "Data model" stays yours
+outright.
 
 **The record.** The PR description (CRLF and lone CR read as LF) has a section whose heading line
 is exactly `## Festgehaltene Gründer-Entscheidungen`, up to the next `## ` line. Every non-empty
@@ -1145,7 +1194,9 @@ as a decision, whatever its first line says. The pre-review comment lists the li
 for its head, and before the merge the orchestrator checks that the record in the PR body equals
 that list, link for link.
 
-**For you, in plain words.** A decision the team may write into the spec is a normal comment (not
+**For you, in plain words.** Today you merge every scope change yourself, so none of this needs
+your attention. What the remaining code would accept, were it still used: a decision the team may write into the spec is a
+normal comment (not
 a review, not an inline code comment) on the PR or on the open issue it closes, whose first line
 starts with `Entscheidung:` (exactly so, with the colon). Editing it voids it – post a new one
 instead. Anything you write later on the PR or that issue – a comment, a review, an inline
@@ -1201,9 +1252,8 @@ response body.
   change `main`, and one from a fork still needs the ruleset's checks.
 - **The `Founder gate` line is the architect's call.** The hook trusts it; `pr-reviewer` checks
   it, and a wrong `no` is a must-fix finding. For an ADR with `no`, the `pr-reviewer` and the
-  `architect`'s compatibility part are what protect the data on devices. The hold window for
-  team ADRs and the offline check of new dependencies are instructions too: the hook does not
-  enforce them.
+  `architect`'s compatibility part are what protect the data on devices. The offline check of
+  new dependencies is an instruction too: the hook does not enforce it.
 - **`gh api` writes pass in cloud sessions.** The hook blocks merges, approvals, files from
   elsewhere and endpoints it cannot read, but lets other GitHub writes through when the session
   acts as the bot. That cloud sessions write with `gh api` only as
@@ -1435,7 +1485,7 @@ answer – counts as an incomplete review: the PR is not marked ready and not me
 runs again in the next run. Each item is a
 `Finding (<critical|high|medium|low>)` – a concrete flaw – or a `Suggestion` (hardening without a
 concrete flaw). Every finding blocks, at every severity; agents never waive, downgrade or defer
-one. The fix loop applies (two rounds, then `needs-decision`). It also runs `pnpm audit --prod`: a
+one. The fix loop applies (two rounds, then the PR stays a draft as "festgefahren"). It also runs `pnpm audit --prod`: a
 known vulnerability in a production dependency is a finding; an advisory whose only paths
 (`pnpm why`) run through test tooling such as `jest` or `@testing-library/*` counts as dev
 tooling, not production. If this PR introduced it, it blocks
@@ -1452,30 +1502,32 @@ recurring review comments into rules – after the first weeks; compliance and s
 
 ## When something is stuck
 
-| You see                                                  | What it means                                                                                                               | What to do                                                                            |
-| -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `adr-approval` red                                       | a `Proposed` ADR the architect has not decided                                                                              | the next run decides it, or run `/orchestrate`                                        |
-| `guardrails` or `check` red for a while                  | no run has picked it up yet                                                                                                 | the next run fixes red CI first, or run `/orchestrate`                                |
-| PR labelled `needs-decision`                             | two fix rounds did not settle it, or it deviates from the plan                                                              | read the PR comment, answer as yourself, remove the label                             |
-| a PR stays a draft                                       | in work, waits for an answer, needs a live session, or a run stopped                                                        | see "Entwürfe" in the run report                                                      |
-| a draft listed as "Lauf vor Schritt 11 beendet"          | a run stopped before finishing it                                                                                           | nothing – the next run finishes it; add `on-hold` to keep it as it is                 |
-| a ready PR is a draft again                              | a fix round runs on it (red CI or your comments), or its merge was refused                                                  | nothing – ready again once it is clean; a refused merge: next row                     |
-| a PR listed as "Merge abgelehnt"                         | the merge guard, a permission rule or GitHub refused the merge                                                              | a check failure or "not mergeable" is retried once; else comment on it, or merge it   |
-| the team merged a PR you wanted to see first             | it was clean and the founder gate did not leave it to you                                                                   | add `on-hold` early next time; ask for a fix in a new issue, or for a superseding ADR |
-| every run ends at once                                   | `autopilot-stop` is set, or another run holds the lock (younger than 6 hours)                                               | remove the label to go on; a stale lock is taken over after 6 hours                   |
-| `Autopilot` issue or labels missing                      | no open issue titled exactly `Autopilot`, or `autopilot-stop` / `autopilot-running` do not exist                            | create them (the autopilot setup); until then unattended runs do not start            |
-| a Dependabot PR waits                                    | Dependabot PRs stay yours (#141); the team does not tend them                                                               | review and merge it yourself; the run report lists it under "Andere PRs"              |
-| issue has `ready` but nothing happens                    | `on-hold`, `blocked`, `needs-decision`, run full, an epic, a team PR you closed, or it needs a live session (founder paths) | `/orchestrate plan` shows the reason; see "Übersprungen" in the run report            |
-| the orchestrator started an issue you did not want now   | it met the Definition of Ready and had no `on-hold`                                                                         | add `on-hold` to keep the PR, or close the PR – both stop the issue                   |
-| an idea is not picked up                                 | no or edited release comment, not yours, `on-hold`, question or wait, idea PR open, run full, PR closed, live session       | see "Übersprungen"; comment `Idee freigegeben` + idea text, or answer the question    |
-| Claude Code asks to edit agent, skill or guardrail files | an agent wants to change its own rules                                                                                      | decline unless you asked for it                                                       |
-| an edit to an ADR is blocked                             | ADR hook: decided on `main`, or not the architect                                                                           | expected; supersede it, or ask the architect                                          |
-| every Write, Edit and MultiEdit is blocked               | the ADR hook cannot run (`node`, hook file)                                                                                 | see [Limits](#limits-of-the-adr-guard)                                                |
-| a merge or a push is blocked by the merge guard          | not the allowed form, or a check failed                                                                                     | expected; the message says which check – merge it yourself if needed                  |
-| every Bash call that mentions a merge or push is blocked | the merge guard cannot run (hook, `scripts/guard/`, `node`)                                                                 | see [Limits](#limits-of-the-merge-guard)                                              |
-| the run report lists "Probleme"                          | missing repo, secret or tool, a repeat failure, a refused merge or a taken-over lock                                        | fix the environment or answer in the linked thread                                    |
-| `project-sync` red, or the board is out of date          | a board field or option is missing, or `PROJECT_TOKEN` is missing or expired                                                | the run log names it; fix it as in [Project board](#project-board)                    |
-| `project-sync` red: no permission or "not found"         | the bot has no access to the project, or the token's resource owner is not `nordbriselabs`                                  | Manage access in the project: `nordbrise-agent` at least Write; check the token       |
+| You see                                                  | What it means                                                                                                                   | What to do                                                                            |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `adr-approval` red                                       | a `Proposed` ADR the architect has not decided                                                                                  | the next run decides it, or run `/orchestrate`                                        |
+| `guardrails` or `check` red for a while                  | no run has picked it up yet                                                                                                     | the next run fixes red CI first, or run `/orchestrate`                                |
+| PR labelled `needs-decision`                             | it touches one of your five topics, or the team cannot rule out data loss                                                       | read the PR comment, answer as yourself, remove the label                             |
+| a draft listed as "festgefahren"                         | two fix rounds did not settle it                                                                                                | read the PR comment; comment to have the team try again, or close the PR              |
+| an assumption under "Getroffene Annahmen" is wrong       | the team decided outside your five topics                                                                                       | add `on-hold` or comment on the PR                                                    |
+| a PR stays a draft                                       | in work, waits for an answer, stuck after two fix rounds, or a run stopped                                                      | see "Entwürfe" in the run report                                                      |
+| a draft listed as "Lauf vor Schritt 11 beendet"          | a run stopped before finishing it                                                                                               | nothing – the next run finishes it; add `on-hold` to keep it as it is                 |
+| a ready PR is a draft again                              | a fix round runs on it (red CI or your comments), or its merge was refused                                                      | nothing – ready again once it is clean; a refused merge: next row                     |
+| a PR listed as "Merge abgelehnt"                         | the merge guard, a permission rule or GitHub refused the merge                                                                  | a check failure or "not mergeable" is retried once; else comment on it, or merge it   |
+| the team merged a PR you wanted to see first             | it was clean and the founder gate did not leave it to you                                                                       | add `on-hold` early next time; ask for a fix in a new issue, or for a superseding ADR |
+| every run ends at once                                   | `autopilot-stop` is set, or another run holds the lock (younger than 6 hours)                                                   | remove the label to go on; a stale lock is taken over after 6 hours                   |
+| `Autopilot` issue or labels missing                      | no open issue titled exactly `Autopilot`, or `autopilot-stop` / `autopilot-running` do not exist                                | create them (the autopilot setup); until then unattended runs do not start            |
+| a Dependabot PR stays open                               | the team re-creates patch and minor bumps as its own PR and closes it after the merge; a major becomes an issue                 | see "Dependabot" in the run report                                                    |
+| issue has `ready` but nothing happens                    | `on-hold`, `blocked`, `needs-decision`, run full, an epic, a team PR you closed, or its text asks for an exception to the rules | `/orchestrate plan` shows the reason; see "Übersprungen" in the run report            |
+| the orchestrator started an issue you did not want now   | it met the Definition of Ready and had no `on-hold`                                                                             | add `on-hold` to keep the PR, or close the PR – both stop the issue                   |
+| an idea is not picked up                                 | no or edited release comment, not yours, `on-hold`, question or wait, idea PR open, run full, PR closed, suspicious text        | see "Übersprungen"; comment `Idee freigegeben` + idea text, or answer the question    |
+| Claude Code asks to edit agent, skill or guardrail files | an agent wants to change its own rules                                                                                          | decline unless you asked for it                                                       |
+| an edit to an ADR is blocked                             | ADR hook: decided on `main`, or not the architect                                                                               | expected; supersede it, or ask the architect                                          |
+| every Write, Edit and MultiEdit is blocked               | the ADR hook cannot run (`node`, hook file)                                                                                     | see [Limits](#limits-of-the-adr-guard)                                                |
+| a merge or a push is blocked by the merge guard          | not the allowed form, or a check failed                                                                                         | expected; the message says which check – merge it yourself if needed                  |
+| every Bash call that mentions a merge or push is blocked | the merge guard cannot run (hook, `scripts/guard/`, `node`)                                                                     | see [Limits](#limits-of-the-merge-guard)                                              |
+| the run report lists "Probleme"                          | missing repo, secret or tool, a repeat failure, a refused merge or a taken-over lock                                            | fix the environment or answer in the linked thread                                    |
+| `project-sync` red, or the board is out of date          | a board field or option is missing, or `PROJECT_TOKEN` is missing or expired                                                    | the run log names it; fix it as in [Project board](#project-board)                    |
+| `project-sync` red: no permission or "not found"         | the bot has no access to the project, or the token's resource owner is not `nordbriselabs`                                      | Manage access in the project: `nordbrise-agent` at least Write; check the token       |
 
 ## Language
 
