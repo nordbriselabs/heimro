@@ -7,9 +7,8 @@ All architecture decisions of Nordbrise Labs live here – for all products and 
 - File name: `NNNN-short-title.md`, numbered consecutively, template: `0000-template.md`.
 - The **Scope** field says what the ADR applies to: `org`, `home-core` or a product name such as `wallory`.
 - Status: `Proposed` → `Accepted` → possibly `Superseded by ADR-NNNN` or `Rejected`.
-- The `architect` drafts an ADR as `Proposed`. Once the reviews (`pr-reviewer`; `security-reviewer`
-  too for data storage, export or sharing, files and photos, permissions, dependencies or network)
-  have no open must-fix findings, it sets `Accepted` or `Rejected` in the same pull request and
+- The `architect` drafts an ADR as `Proposed`. Once the reviews (`pr-reviewer` and
+  `security-reviewer` – an ADR is never review tier `docs`, ADR-0038) have no open must-fix findings, it sets `Accepted` or `Rejected` in the same pull request and
   fills **Decided by**. The founder's gate is the merge. This applies from ADR-0012 on; ADR-0001
   to ADR-0011 were decided by the founder. From ADR-0012 on, CI fails if a decided ADR has no
   filled **Decided by** line.
@@ -57,3 +56,4 @@ All architecture decisions of Nordbrise Labs live here – for all products and 
 | 0031 | [The team merges ADRs outside the founder topics](0031-team-merges-adrs-outside-founder-topics.md)                              | org       | Accepted |
 | 0032 | [License Heimro under PolyForm Noncommercial 1.0.0 in a new repository without history](0032-polyform-noncommercial-license.md) | org       | Accepted |
 | 0033 | [Reduce founder gates to five topics](0033-reduce-founder-gates-to-five-topics.md)                                              | org       | Accepted |
+| 0038 | [Review tiers and leaner ADRs](0038-review-tiers-and-leaner-adrs.md)                                                            | org       | Accepted |

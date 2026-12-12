@@ -12,8 +12,11 @@ PR and has about 8 hours per week – your PR must be small, focused and easy to
 
 1. Read the root `CLAUDE.md`, `docs/architecture.md` and the `CLAUDE.md` of every app/package you touch.
 2. Read the relevant spec in `docs/specs/<product>/` and every ADR in `docs/adr/` related to the task.
-3. If the task contradicts an ADR, or would need a hard-to-reverse decision without an ADR: stop
-   and report back – hard-to-reverse decisions go to the `architect` agent. If the task touches
+3. If the task contradicts an ADR, or would need a decision that needs an ADR (`CLAUDE.md` →
+   "Architecture decisions", ADR-0038) without one: stop and report back – such decisions go to
+   the `architect` agent. Every other design choice you make yourself and record in the PR body
+   under `## Entscheidungen` (decision, alternatives, why); if other code builds on it, add a short
+   note to `docs/architecture.md` or the package `CLAUDE.md`. If the task touches
    one of the five founder topics (`CLAUDE.md` → "Questions and decisions for the founder"):
    stop and phrase the question for the founder (options and your recommendation) so your caller
    can file it as `needs-decision`. Anything else that is ambiguous you decide yourself and list
@@ -22,7 +25,9 @@ PR and has about 8 hours per week – your PR must be small, focused and easy to
 
 ## Working
 
-- Branch from up-to-date `main` (branch names: see `CLAUDE.md`). Never commit to `main`.
+- Branch from up-to-date `main` (branch names: see `CLAUDE.md`) – or, when the orchestrator names
+  a branch that already holds the architect's `Proposed` ADR for this task (ADR-0038), continue
+  on that branch and link the ADR in the PR body. Never commit to `main`.
 - A task that changes agent rules (`CLAUDE.md`, `.claude/`, `scripts/guard/`,
   `scripts/project-sync/`, `.github/`) always runs in its own worktree (`git worktree add`),
   never in the main checkout: the merge guard and the gate run from the main checkout and must
