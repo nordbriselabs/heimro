@@ -1,0 +1,7 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Sicherheitslücke melden
+    url: https://github.com/nordbriselabs/heimro/security/advisories/new
+    about: >-
+      Bitte privat melden, nicht als öffentliches Issue (siehe SECURITY.md). Keine persönlichen
+      Daten posten – keine echten Fotos, Rechnungen, Adressen oder Screenshots mit echten Daten.
