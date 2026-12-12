@@ -10,7 +10,7 @@
 //   `unlink`, throws `ERR_FILE_STAT`.
 // - No error holds the path: JDK exceptions carry it as their message, so the only exception
 //   thrown is `FileStatException`, with a fixed message, the exception's class name as diagnostic
-//   and no cause.
+//   (for an `ErrnoException` of `Os.unlink` the errno name, such as `EISDIR`) and no cause.
 package expo.modules.storedfilestat
 
 import android.system.ErrnoException
@@ -29,8 +29,11 @@ import java.nio.file.attribute.BasicFileAttributes
 /** The code of every error this module throws; `index.ts` reads it. */
 private const val ERROR_CODE = "ERR_FILE_STAT"
 
-/** The diagnostic for a listed folder that `lstat` does not report as a folder (a link included). */
+/** The diagnostic for a listed folder that `lstat` does not report as a folder, a link included. */
 private const val NOT_A_DIRECTORY_DIAGNOSTIC = "ENOTDIR"
+
+/** The largest magnitude a JS number holds exactly (2^53). */
+private const val MAX_EXACT_JS_INTEGER = 1L shl 53
 
 /** The diagnostic for a class without a simple name (an anonymous class). */
 private const val ANONYMOUS_DIAGNOSTIC = "AnonymousThrowable"
@@ -113,13 +116,15 @@ private fun lstatEntry(path: String): Map<String, Any>? {
     }
   val type = entryType(attributes)
   if (type != "file") return mapOf("type" to type)
-  // A JS number holds every size and time up to 2^53 exactly; anything else is refused in JS.
-  return mapOf(
-    "type" to type,
-    "size" to attributes.size().toDouble(),
-    // Whole milliseconds since the epoch, floored, as ADR-0026 point 5 asks.
-    "mtimeMs" to attributes.lastModifiedTime().toMillis().toDouble(),
-  )
+  // A JS number holds every size up to 2^53 exactly; home-core rejects anything else.
+  val file = mutableMapOf<String, Any>("type" to type, "size" to attributes.size().toDouble())
+  // Whole milliseconds since the epoch (ADR-0026 point 5); `toMillis()` truncates toward zero, so
+  // a time before 1970 is rounded up by less than a millisecond. Left out when a JS number cannot
+  // hold it exactly: the caller then keeps the file (ADR-0026 D5), and the backup keeps working.
+  val mtimeMs = attributes.lastModifiedTime().toMillis()
+  // A range, not `abs`: `toMillis()` saturates at `Long.MIN_VALUE`, whose `abs` stays negative.
+  if (mtimeMs in -MAX_EXACT_JS_INTEGER..MAX_EXACT_JS_INTEGER) file["mtimeMs"] = mtimeMs.toDouble()
+  return file
 }
 
 /** The attributes of the entry at [path] itself, never following a link. */
@@ -153,8 +158,8 @@ private fun listEntries(path: String): List<Map<String, String>> {
 }
 
 /**
- * Removes the entry at [path] with `unlink(2)`: a file, or a link itself, never its target. A folder
- * fails (`EISDIR`) and stays; nothing recurses. Every error throws.
+ * Removes the entry at [path] with `unlink(2)`: a file, or a link itself, never its target. A
+ * folder fails (`EISDIR`) and stays; nothing recurses. Every error throws.
  */
 private fun unlinkEntry(path: String) {
   refuseNul(path)

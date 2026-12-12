@@ -37,6 +37,12 @@ const NATIVE_DIAGNOSTIC = /\[diagnostic: ([A-Za-z][A-Za-z0-9_]{0,63})\]/;
 
 const SEPARATOR = '/';
 const NUL = '\0';
+/**
+ * What Android puts in a name whose bytes are no valid UTF-8. iOS throws `EILSEQ` for such a name;
+ * refusing it here makes `list` throw on both platforms instead of returning a name that is not
+ * the one on disk.
+ */
+const REPLACEMENT_CHARACTER = '\uFFFD';
 const REFUSED_SEGMENTS: ReadonlySet<string> = new Set(['', '.', '..']);
 const ENTRY_TYPES: ReadonlySet<string> = new Set<EntryType>([
   'file',
@@ -200,15 +206,18 @@ function toEntryStat(result: unknown): EntryStat | null {
 }
 
 /**
- * The `mtimeMs` of a native `file` result as an optional field. A native module built before
- * ADR-0026 point 5 sends none, and then the file has none, so `lstat` keeps working for the
- * backup; a value that is no whole number of milliseconds throws.
+ * The `mtimeMs` of a native `file` result as an optional field. It is left out when the native
+ * code sends none (a build from before ADR-0026 point 5, or a time it cannot represent) and when it
+ * is a whole number beyond the safe integers, which a JS number no longer holds exactly: a caller
+ * then keeps the file (ADR-0026 D5), and `lstat` keeps working for the backup, which needs no time.
+ * A value that is no whole number at all throws.
  */
 function toModificationTime(result: object): { mtimeMs?: number } {
   if (!('mtimeMs' in result) || result.mtimeMs === undefined) return {};
-  if (typeof result.mtimeMs !== 'number' || !Number.isSafeInteger(result.mtimeMs)) {
+  if (typeof result.mtimeMs !== 'number' || !Number.isInteger(result.mtimeMs)) {
     throw new FileStatFailedError('lstat', null);
   }
+  if (!Number.isSafeInteger(result.mtimeMs)) return {};
   return { mtimeMs: result.mtimeMs };
 }
 
@@ -220,7 +229,7 @@ function toListedEntries(result: unknown): readonly ListedEntry[] {
 
 /**
  * Checks one entry of a native `list` result: a name that is a single path segment (never empty,
- * `.` or `..`, no `/` or NUL), so joining it to the folder can never leave the folder, and an
+ * `.` or `..`, no `/`, NUL or U+FFFD), so joining it to the folder can never leave the folder, and an
  * `lstat` type.
  */
 function toListedEntry(entry: unknown): ListedEntry {
@@ -235,7 +244,8 @@ function isEntryName(name: unknown): name is string {
     typeof name === 'string' &&
     !REFUSED_SEGMENTS.has(name) &&
     !name.includes(SEPARATOR) &&
-    !name.includes(NUL)
+    !name.includes(NUL) &&
+    !name.includes(REPLACEMENT_CHARACTER)
   );
 }
 

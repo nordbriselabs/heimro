@@ -1,6 +1,7 @@
 // The native side of the `FileTree` port on iOS (ADR-0015, sections 2 and 3; ADR-0026 point 5):
-// `lstat(2)` without following links, `realpath(3)`, a folder listing over `readdir` with `lstat(2)`
-// per entry, and `unlink(2)`, as synchronous functions over plain absolute paths.
+// `lstat(2)` without following links, `realpath(3)`, a folder listing over `readdir` with a
+// non-following `fstatat` per entry, and `unlink(2)`, as synchronous functions over plain absolute
+// paths.
 //
 // - No `FileManager` and no `fileSystemRepresentation`: the first turns errors into booleans, the
 //   second raises an Objective-C exception on a path it cannot represent, which Swift cannot catch.
@@ -24,9 +25,9 @@ internal final class FileStatException: GenericException<String>, @unchecked Sen
   }
 }
 
-/// The local Expo module `StoredFileStat` (ADR-0015, extended by ADR-0026 point 5). Four synchronous
-/// functions, nothing else; Debug builds add the two functions of the device self-test (ADR-0015 §7,
-/// #205).
+/// The local Expo module `StoredFileStat` (ADR-0015, extended by ADR-0026 point 5). Four
+/// synchronous functions, nothing else; Debug builds add the two functions of the device self-test
+/// (ADR-0015 §7, #205).
 public final class StoredFileStatModule: Module {
   public func definition() -> ModuleDefinition {
     Name("StoredFileStat")
@@ -80,8 +81,8 @@ private func refuseNul(_ path: String) throws {
   }
 }
 
-/// The entry at `path` itself as `{ type, size?, mtimeMs? }` (size and time only for a file), or nil
-/// only for `ENOENT`.
+/// The entry at `path` itself as `{ type, size?, mtimeMs? }` (size and time only for a file), or
+/// nil only for `ENOENT`.
 private func lstatEntry(_ path: String) throws -> [String: Any]? {
   try refuseNul(path)
   var info = stat()
@@ -97,8 +98,13 @@ private func lstatEntry(_ path: String) throws -> [String: Any]? {
   }
   let type = entryType(info)
   if type == "file" {
-    let mtimeMs = try modificationTimeMs(info)
-    return ["type": type, "size": Int(info.st_size), "mtimeMs": mtimeMs]
+    var file: [String: Any] = ["type": type, "size": Int(info.st_size)]
+    // Left out when it cannot be represented: the caller then keeps the file (ADR-0026 D5), and
+    // the backup, which needs no time, keeps working.
+    if let mtimeMs = modificationTimeMs(info) {
+      file["mtimeMs"] = mtimeMs
+    }
+    return file
   }
   return ["type": type]
 }
@@ -117,43 +123,37 @@ private func entryType(_ info: stat) -> String {
   }
 }
 
-/// The modification time in whole milliseconds since the epoch (ADR-0026 point 5). `tv_nsec` is
-/// never negative, so the integer division floors a time before 1970 too. Swift traps on overflow,
-/// which would crash the app; an absurd time throws `EOVERFLOW` instead.
-private func modificationTimeMs(_ info: stat) throws -> Int {
+/// The largest magnitude a JS number holds exactly (2^53).
+private let maxExactJsInteger = 1 << 53
+
+/// The modification time in whole milliseconds since the epoch (ADR-0026 point 5), or nil if it
+/// cannot be represented. `tv_nsec` is never negative, so the integer division floors a time before
+/// 1970 too. Swift traps on overflow, which would crash the app, so an absurd time is checked with
+/// the overflow-reporting operations; beyond 2^53 a JS number would no longer hold it exactly.
+private func modificationTimeMs(_ info: stat) -> Int? {
   let (secondsMs, overflow) = Int(info.st_mtimespec.tv_sec).multipliedReportingOverflow(by: 1_000)
   let (total, sumOverflow) = secondsMs.addingReportingOverflow(
     Int(info.st_mtimespec.tv_nsec) / 1_000_000)
-  if overflow || sumOverflow {
-    throw FileStatException(errnoName(EOVERFLOW))
+  if overflow || sumOverflow || total > maxExactJsInteger || total < -maxExactJsInteger {
+    return nil
   }
   return total
-}
-
-/// The `lstat` of an entry that must exist; any error, `ENOENT` included, throws.
-private func lstatExisting(_ path: String) throws -> stat {
-  var info = stat()
-  let failure: Int32? = path.withCString { cPath in
-    lstat(cPath, &info) == 0 ? nil : errno
-  }
-  if let failure {
-    throw FileStatException(errnoName(failure))
-  }
-  return info
 }
 
 /// The entries of the folder at `path` with their `lstat` types, without `.` and `..`
 /// (ADR-0026 point 5). The folder is opened with `O_NOFOLLOW | O_DIRECTORY`, so a link in its place
 /// throws (`ELOOP`) instead of being followed, and a file throws `ENOTDIR`; each entry is typed by
-/// `lstat(2)`, which never follows it. Every error, `ENOENT` included, throws.
+/// `fstatat` with `AT_SYMLINK_NOFOLLOW` (the `lstat(2)` of the entry relative to the opened
+/// folder), which never follows it. Every error, `ENOENT` included, throws.
 private func listEntries(_ path: String) throws -> [[String: String]] {
   try refuseNul(path)
-  let descriptor: Int32 = path.withCString { cPath in
-    open(cPath, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+  // errno is read inside the closure, right after the failing call, before anything can change it.
+  let (descriptor, openFailure): (Int32, Int32) = path.withCString { cPath in
+    let opened = open(cPath, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+    return (opened, opened < 0 ? errno : 0)
   }
   if descriptor < 0 {
-    let failure = errno
-    throw FileStatException(errnoName(failure))
+    throw FileStatException(errnoName(openFailure))
   }
   guard let directory = fdopendir(descriptor) else {
     let failure = errno
@@ -177,9 +177,23 @@ private func listEntries(_ path: String) throws -> [[String: String]] {
     if name == "." || name == ".." {
       continue
     }
-    let info = try lstatExisting(path == "/" ? "/\(name)" : "\(path)/\(name)")
+    let info = try lstatInFolder(directory, name)
     entries.append(["name": name, "type": entryType(info)])
   }
+}
+
+/// The `lstat` of the entry `name` inside the opened `directory`, never following it; any error,
+/// `ENOENT` included, throws.
+private func lstatInFolder(_ directory: UnsafeMutablePointer<DIR>, _ name: String) throws -> stat {
+  var info = stat()
+  let folder = dirfd(directory)
+  let failure: Int32? = name.withCString { cName in
+    fstatat(folder, cName, &info, AT_SYMLINK_NOFOLLOW) == 0 ? nil : errno
+  }
+  if let failure {
+    throw FileStatException(errnoName(failure))
+  }
+  return info
 }
 
 /// The name of a `readdir` entry. A name that is no valid UTF-8 throws rather than being repaired
@@ -227,7 +241,8 @@ private func canonicalPath(_ path: String) throws -> String {
 
 /// The symbolic name of an errno value, the only diagnostic an error carries. Darwin has no
 /// function for it (`strerror` gives a sentence), so the values `lstat`, `realpath`, `open`,
-/// `readdir` and `unlink` document are named here; any other is `ERRNO_<n>`. Internal, not private: the Debug-only self-test uses it.
+/// `readdir`, `fstatat` and `unlink` document are named here; any other is `ERRNO_<n>`. Internal,
+/// not private: the Debug-only self-test uses it.
 internal func errnoName(_ value: Int32) -> String {
   switch value {
   case EACCES: return "EACCES"

@@ -191,6 +191,31 @@ describe('lstat', () => {
     expect(entry).not.toHaveProperty('mtimeMs');
   });
 
+  it.each([
+    ['above', 2 ** 53],
+    ['below', -(2 ** 53)],
+  ])(
+    'leaves out a whole modification time %s the safe integers, without throwing',
+    (_name, mtimeMs) => {
+      fake.lstatResult = { type: 'file', size: 1, mtimeMs };
+
+      const entry = loadStoredFileStat().lstat(SECRET_PATH);
+
+      expect(entry).toEqual({ type: 'file', size: 1 });
+      expect(entry).not.toHaveProperty('mtimeMs');
+    },
+  );
+
+  it('keeps the largest safe modification time', () => {
+    fake.lstatResult = { type: 'file', size: 1, mtimeMs: Number.MAX_SAFE_INTEGER };
+
+    expect(loadStoredFileStat().lstat(SECRET_PATH)).toEqual({
+      type: 'file',
+      size: 1,
+      mtimeMs: Number.MAX_SAFE_INTEGER,
+    });
+  });
+
   it.each(['directory', 'symlink', 'other'] as const)(
     'returns a %s without a size or modification time',
     (type) => {
@@ -211,7 +236,7 @@ describe('lstat', () => {
     ['a file with a null modification time', { type: 'file', size: 1, mtimeMs: null }],
     ['a file with a fractional modification time', { type: 'file', size: 1, mtimeMs: 1.5 }],
     ['a file with a NaN modification time', { type: 'file', size: 1, mtimeMs: Number.NaN }],
-    ['a file with an unsafe modification time', { type: 'file', size: 1, mtimeMs: 2 ** 53 }],
+    ['a file with an infinite modification time', { type: 'file', size: 1, mtimeMs: Infinity }],
   ])('throws when the native result is %s', (_name, result) => {
     fake.lstatResult = result;
 
@@ -307,6 +332,7 @@ describe('list', () => {
     ['the name ..', [{ name: '..', type: 'directory' }]],
     ['a name with a slash', [{ name: '../secret.jpg', type: 'file' }]],
     ['a name with a NUL', [{ name: 'a\0.jpg', type: 'file' }]],
+    ['a name Android decoded from invalid UTF-8', [{ name: 'a\uFFFD.jpg', type: 'file' }]],
     ['an unknown type', [{ name: 'a.jpg', type: 'socket' }]],
     ['a type that is no string', [{ name: 'a.jpg', type: 1 }]],
     [
