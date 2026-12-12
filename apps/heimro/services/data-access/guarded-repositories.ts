@@ -1,0 +1,227 @@
+/**
+ * The repositories the screens use (spec F1): those of `home-core` over the started database,
+ * each write first asking the data lock whether a restore or the writing of support data blocks
+ * writes (ADR-0012 R0: "every write is blocked (repositories and file service refuse)"; §6). Reads
+ * never wait for the data lock: they change nothing, and a restore swaps the database only after
+ * its commit point. After a `rollback-failed` every call is refused until a restart (#403).
+ */
+import {
+  createFloorRepository,
+  createPhotoRepository,
+  createPropertyRepository,
+  createRoomRepository,
+  createWallRepository,
+  DatabaseError,
+  type FloorRepository,
+  type PhotoRepository,
+  type PropertyRepository,
+  type RepositoryContext,
+  type RoomRepository,
+  type WallRepository,
+} from '@nordbrise/home-core';
+
+import type { DataLock } from '../backup/data-lock';
+
+/** Every repository a screen may use, one per entity of F1 and F2. */
+export interface Repositories {
+  readonly property: PropertyRepository;
+  readonly floor: FloorRepository;
+  readonly room: RoomRepository;
+  readonly wall: WallRepository;
+  readonly photo: PhotoRepository;
+}
+
+/** What the guard asks before every write: the app's data lock (`data-lock.ts`). */
+export type WriteGate = Pick<DataLock, 'writesBlocked'>;
+
+/**
+ * A write was refused because an operation that blocks writes holds the data lock: a restore
+ * (ADR-0012 R0–R12) or the writing of support data (§6). Thrown before the repository is called,
+ * so nothing was written and no transaction was opened. The app maps it with
+ * `repositoryErrorKeys` to a message that says to wait for that operation and save again.
+ */
+export class WritesBlockedError extends Error {
+  override readonly name = 'WritesBlockedError';
+  readonly code = 'writesBlocked';
+
+  constructor() {
+    super('an operation that blocks writes holds the data lock; writes are refused until it ends');
+  }
+}
+
+/**
+ * Every repository call after a `rollback-failed` was refused: the connection may still be inside
+ * the transaction whose ROLLBACK failed, so the database may hold part of it, and home-core asks
+ * the app to close the connection, never write on it again and ask for a full restart
+ * (`DatabaseErrorDetail` `rollback-failed`). Reads are refused too: the closed connection cannot
+ * read, and before the close a read on it would show the half-written transaction as if it were
+ * saved. Thrown before the repository is called, so the database is not touched. The app maps it
+ * with `repositoryErrorKeys` to the restart message, without a button.
+ */
+export class RestartRequiredError extends Error {
+  override readonly name = 'RestartRequiredError';
+  readonly code = 'restartRequired';
+
+  constructor() {
+    super('a ROLLBACK failed on this connection; every call is refused until the app restarts');
+  }
+}
+
+/** What the guard needs besides the repositories. */
+export interface RepositoryGuards {
+  /** Asked before every write: refuses it while a restore or support data writing runs. */
+  readonly gate: WriteGate;
+  /**
+   * Called once, when a call threw `rollback-failed`, before that error reaches the caller: closes
+   * the connection (home-core: "The app closes this connection"). Must not throw; if it does, the
+   * guard drops that error and still throws `rollback-failed`, and it refuses every later call
+   * whether the close worked or not.
+   */
+  readonly onRollbackFailed: () => void;
+}
+
+/** The repositories of `home-core` over `context`, every call guarded by `guards`. */
+export function createGuardedRepositories(
+  context: RepositoryContext,
+  guards: RepositoryGuards,
+): Repositories {
+  return guardRepositories(
+    {
+      property: createPropertyRepository(context),
+      floor: createFloorRepository(context),
+      room: createRoomRepository(context),
+      wall: createWallRepository(context),
+      photo: createPhotoRepository(context),
+    },
+    guards,
+  );
+}
+
+/**
+ * Proxy: `repositories` with every write refused while `guards.gate` blocks writes, and every call
+ * refused once any call threw `rollback-failed` – app-wide, since all screens share these
+ * repositories, until a new start builds new ones over a new connection. Each repository is
+ * wrapped method by method in an object typed as its interface, so a method that `home-core` adds
+ * later fails the type check here until it is sorted into read or write.
+ */
+export function guardRepositories(
+  repositories: Repositories,
+  guards: RepositoryGuards,
+): Repositories {
+  const guard = createCallGuard(guards);
+  return {
+    property: guardProperty(repositories.property, guard),
+    floor: guardFloor(repositories.floor, guard),
+    room: guardRoom(repositories.room, guard),
+    wall: guardWall(repositories.wall, guard),
+    photo: guardPhoto(repositories.photo, guard),
+  };
+}
+
+/** Runs a repository call through the guard's checks; see `createCallGuard`. */
+interface CallGuard {
+  /** Runs `call` unless a `rollback-failed` stopped the connection. */
+  read<T>(call: () => T): T;
+  /** Like `read`, and refuses while the data lock blocks writes. */
+  write<T>(call: () => T): T;
+}
+
+/**
+ * The guard's state: whether a call threw `rollback-failed`. Checked first, so a restart request
+ * wins over a waiting restore. Set before `onRollbackFailed` runs, so even a call made from it is
+ * refused.
+ */
+function createCallGuard({ gate, onRollbackFailed }: RepositoryGuards): CallGuard {
+  let rollbackFailed = false;
+  const run = <T>(call: () => T): T => {
+    if (rollbackFailed) throw new RestartRequiredError();
+    try {
+      return call();
+    } catch (error: unknown) {
+      if (isRollbackFailed(error)) {
+        rollbackFailed = true;
+        runHandlerKeepingError(onRollbackFailed);
+      }
+      throw error;
+    }
+  };
+  return {
+    read: run,
+    write: (call) =>
+      run(() => {
+        if (gate.writesBlocked()) throw new WritesBlockedError();
+        return call();
+      }),
+  };
+}
+
+/**
+ * Runs `onRollbackFailed` so that a handler that throws, against its contract, can never replace
+ * the `rollback-failed` error: the caller must still see that error and show the restart message.
+ * What the handler throws is dropped on purpose – the guard is already closed, so nothing reads or
+ * writes on the connection, and the handler reports its own failures (`closeAfterRollbackFailed`).
+ */
+function runHandlerKeepingError(onRollbackFailed: () => void): void {
+  try {
+    onRollbackFailed();
+  } catch {
+    // Dropped on purpose (see above): the original error is the one the caller needs.
+  }
+}
+
+function isRollbackFailed(error: unknown): boolean {
+  return error instanceof DatabaseError && error.detail.code === 'rollback-failed';
+}
+
+function guardProperty(repository: PropertyRepository, guard: CallGuard): PropertyRepository {
+  return {
+    findById: (id) => guard.read(() => repository.findById(id)),
+    list: () => guard.read(() => repository.list()),
+    create: (id, input) => guard.write(() => repository.create(id, input)),
+    createWithFloors: (id, input) => guard.write(() => repository.createWithFloors(id, input)),
+    update: (id, patch) => guard.write(() => repository.update(id, patch)),
+  };
+}
+
+function guardFloor(repository: FloorRepository, guard: CallGuard): FloorRepository {
+  return {
+    findById: (id) => guard.read(() => repository.findById(id)),
+    listByProperty: (propertyId) => guard.read(() => repository.listByProperty(propertyId)),
+    create: (id, input) => guard.write(() => repository.create(id, input)),
+    update: (id, patch) => guard.write(() => repository.update(id, patch)),
+    reorder: (propertyId, floorIds) => guard.write(() => repository.reorder(propertyId, floorIds)),
+  };
+}
+
+function guardRoom(repository: RoomRepository, guard: CallGuard): RoomRepository {
+  return {
+    findById: (id) => guard.read(() => repository.findById(id)),
+    listByFloor: (floorId) => guard.read(() => repository.listByFloor(floorId)),
+    create: (id, input) => guard.write(() => repository.create(id, input)),
+    update: (id, patch) => guard.write(() => repository.update(id, patch)),
+    reorder: (floorId, roomIds) => guard.write(() => repository.reorder(floorId, roomIds)),
+  };
+}
+
+function guardWall(repository: WallRepository, guard: CallGuard): WallRepository {
+  return {
+    findById: (id) => guard.read(() => repository.findById(id)),
+    listByRoom: (roomId) => guard.read(() => repository.listByRoom(roomId)),
+    findLastUsed: () => guard.read(() => repository.findLastUsed()),
+    create: (id, input) => guard.write(() => repository.create(id, input)),
+    update: (id, patch) => guard.write(() => repository.update(id, patch)),
+  };
+}
+
+function guardPhoto(repository: PhotoRepository, guard: CallGuard): PhotoRepository {
+  return {
+    findById: (id) => guard.read(() => repository.findById(id)),
+    listByProperty: (propertyId) => guard.read(() => repository.listByProperty(propertyId)),
+    listByRoom: (roomId) => guard.read(() => repository.listByRoom(roomId)),
+    listByWall: (wallId) => guard.read(() => repository.listByWall(wallId)),
+    create: (id, input) => guard.write(() => repository.create(id, input)),
+    update: (id, patch) => guard.write(() => repository.update(id, patch)),
+    setCoverPhoto: (propertyId, photoId) =>
+      guard.write(() => repository.setCoverPhoto(propertyId, photoId)),
+  };
+}

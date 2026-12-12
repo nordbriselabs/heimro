@@ -1,0 +1,168 @@
+/**
+ * Wiring: the start cleanup run on the device (ADR-0025), over the app's data lock and capture
+ * lock, the held database start, expo-file-system, expo-constants, the link-safe support data
+ * removal (#250), the link-safe emptying of `<cache>/photo-pipeline/` (ADR-0027 §8) and the
+ * link-safe leftover adapter (#175). The
+ * root layout calls `requestStartCleanup` at module scope, directly after the database start, and
+ * `markFirstScreenShown` from its mount effect.
+ *
+ * The native `FileStat` module is loaded only by the first `FileStat` call inside the run, through
+ * the lazy loaders of `createExpoSupportDataFiles` and `createExpoLeftoverFiles`; importing this
+ * file loads nothing (ADR-0025 §2).
+ */
+import Constants from 'expo-constants';
+import { File, Paths } from 'expo-file-system';
+
+import { loadStoredFileStat } from '../../modules/stored-file-stat';
+import { heldDatabase } from '../database/live-database-slot';
+import { appCaptureLock } from '../photos/capture-lock';
+import { emptyPhotoPipelineFolder } from '../photos/photo-pipeline-cleanup';
+import { RESTORE_INTERRUPTED_NOTICED_FILE } from './backup-layout';
+import { appDataLock } from './data-lock';
+import { createExpoLeftoverFiles } from './expo-leftover-files';
+import { createExpoSupportDataFiles, discardSupportDataAtStart } from './expo-support-data';
+import { runLeftoverCleanup } from './leftover-cleanup';
+import { raiseInterruptedRestoreNotice, showInterruptedRestoreNotice } from './restore-notice';
+import {
+  describeStartCleanupError,
+  firstScreenSignal,
+  runStartCleanup,
+  startCleanupOnce,
+  type StartCleanupOutcome,
+} from './start-cleanup';
+import { START_CLEANUP_GUARD_FILE, type GuardFile } from './start-cleanup-guard';
+
+/**
+ * The build identifier of the guard when expo-constants has no app config. Every start then
+ * counts as the same build: the bound of two unfinished runs still holds.
+ */
+const UNKNOWN_BUILD = 'unknown';
+
+/**
+ * Requests the start cleanup run once per runtime; a Fast Refresh re-run of the root layout gets
+ * the same run. Never throws, and the returned promise never rejects; nothing at start needs to
+ * wait for it.
+ */
+export function requestStartCleanup(): Promise<StartCleanupOutcome> {
+  return startCleanupOnce((firstScreen) =>
+    runStartCleanup({
+      lock: appDataLock(),
+      firstScreenShown: firstScreen.shown,
+      normalStart: () => heldDatabase()?.dataFolder === 'ready',
+      guardFile: createExpoGuardFile(),
+      build: installedBuild,
+      documentNames: () => Paths.document.list().map((entry) => entry.name),
+      raiseRestoreNotice: () => raiseInterruptedRestoreNotice(),
+      removeSupportData: discardSupportDataAtStart,
+      captureLock: appCaptureLock(),
+      // The support data adapter has exactly the cache access step 1a needs: the cache directory,
+      // a lazily loaded `FileStat`, `list`, the single-file delete and the empty-folder delete.
+      emptyPhotoPipeline: () => emptyPhotoPipelineFolder(createExpoSupportDataFiles()),
+      runLeftoverCleanup: (reportError) =>
+        runLeftoverCleanup({
+          files: createExpoLeftoverFiles(loadStoredFileStat),
+          now: () => Date.now(),
+          // The run's own wrapper of `reportInDevelopment`, which never throws, so a broken logger
+          // cannot cut the cleanup short after its first reported error.
+          reportError,
+          // The database start, the only writer of `snapshots/*.partial`, has run by now.
+          snapshotWritesSettled: () => heldDatabase() !== undefined,
+        }),
+      reportError: reportInDevelopment,
+    }),
+  );
+}
+
+/**
+ * Subscribes the root layout to the notice about an interrupted restore (ADR-0025 §4): calls
+ * `show` once the start cleanup run raised it, and only after `show` returned creates
+ * `restore-interrupted.noticed`, so it is never recorded before it was shown.
+ *
+ * @returns the unsubscribe function.
+ */
+export function onInterruptedRestoreNotice(show: () => void): () => void {
+  return showInterruptedRestoreNotice({ show, recordShown: recordRestoreNoticeShown });
+}
+
+/**
+ * Creates `restore-interrupted.noticed` as a single empty file with expo-file-system's `File`,
+ * `create` without `overwrite` (ADR-0025 §5). Never throws: if it fails – an entry is already at
+ * the name, or the write fails – the error is reported, and the notice may come again on the next
+ * start, which is the safe side.
+ */
+function recordRestoreNoticeShown(): void {
+  try {
+    new File(Paths.document, RESTORE_INTERRUPTED_NOTICED_FILE).create();
+  } catch (error) {
+    reportInDevelopment(error);
+  }
+}
+
+/** Gives the run the "first screen shown" signal. Safe to call more than once. */
+export function markFirstScreenShown(): void {
+  firstScreenSignal().markShown();
+}
+
+/** Separates the app version from the iOS build number in the build identifier. */
+const BUILD_NUMBER_SEPARATOR = '+';
+
+/**
+ * The identifier of the installed build for the crash guard (founder decision 2026-12-06): the app
+ * version from the app config embedded in the build (`expoConfig.version`), and on iOS the native
+ * build number after a `+` (`platform.ios.buildNumber`, `CFBundleVersion`), e.g. `1.4.0+12`.
+ *
+ * Android limit: expo-constants 58 gives no `versionCode` (its `platform.android` is empty), and no
+ * new dependency is added for it, so on Android the identifier is the app version only. A build
+ * that fixes a crash of the start cleanup on Android therefore needs a version bump: with the same
+ * version, a device that hit the bound keeps skipping the run.
+ * Without a build number (Android, Expo Go) the version stands alone; without an app config it is
+ * a fixed placeholder, and the bound of two unfinished runs still holds.
+ */
+export function installedBuild(): string {
+  const version = Constants.expoConfig?.version ?? UNKNOWN_BUILD;
+  const iosBuildNumber = Constants.platform?.ios?.buildNumber;
+  if (!iosBuildNumber) return version;
+  return `${version}${BUILD_NUMBER_SEPARATOR}${iosBuildNumber}`;
+}
+
+/**
+ * The guard file as a single file in the document directory, with expo-file-system's `File`:
+ * `create` without `overwrite`, `writeSync`, `textSync`, `delete` (ADR-0025 §5). The location is
+ * resolved on each call, so creating this adapter cannot throw at start.
+ *
+ * `exists` follows a link and is false for a folder, so a folder or a dangling link at the name
+ * reads as absent. A folder makes `create` fail on both platforms, which skips the run. A dangling
+ * link differs (expo-file-system 58.0.15): on iOS `create` runs `try? removeItem` and then
+ * `createFile`, so the link itself is replaced by a regular file and the run goes on with the guard
+ * as usual; on Android `createNewFile` fails on it, so `create` throws and the run is skipped.
+ */
+export function createExpoGuardFile(): GuardFile {
+  const file = (): File => new File(Paths.document, START_CLEANUP_GUARD_FILE);
+  return {
+    read: () => {
+      const guard = file();
+      return guard.exists ? guard.textSync() : null;
+    },
+    create: (text) => {
+      const guard = file();
+      guard.create();
+      guard.writeSync(text);
+    },
+    remove: () => {
+      const guard = file();
+      // This check must stay: it is what keeps `remove` to a single file. `exists` is false for a
+      // folder, and `delete` on a folder deletes it recursively (Android `deleteRecursively`, iOS
+      // `removeItem`), so without the check a folder at the name would be deleted with everything
+      // in it.
+      if (guard.exists) guard.delete();
+    },
+  };
+}
+
+/**
+ * Logs fixed identifiers of an error in development builds only (ADR-0025 §6); release builds log
+ * nothing from the run.
+ */
+function reportInDevelopment(error: unknown): void {
+  if (__DEV__) console.error('Start cleanup reported an error', describeStartCleanupError(error));
+}

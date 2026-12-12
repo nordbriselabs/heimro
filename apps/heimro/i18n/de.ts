@@ -1,0 +1,442 @@
+/**
+ * German UI texts, the source of truth for the translation keys (ADR-0005).
+ * `as const` keeps the literal strings, so `tsc` also checks the `{{variables}}` of each call.
+ */
+export const de = {
+  // The property overview on the Home tab (spec "Screens and navigation", F1).
+  // Without a property, the overview shows the onboarding's form instead (`onboarding`).
+  propertyOverview: {
+    // Opens "Zuhause bearbeiten" (`propertyEdit`) for the property shown.
+    editProperty: 'Zuhause bearbeiten',
+    noFloorsTitle: 'Noch keine Geschosse',
+    noFloors:
+      'Räume werden nach Geschossen geordnet. Zuerst ein Geschoss anlegen, zum Beispiel „Erdgeschoss“, dann darin die Räume.',
+    createFloor: 'Geschoss anlegen',
+    // Below the floors: sorting and renaming them (`floorEdit`).
+    editFloors: 'Geschosse bearbeiten',
+    noRooms: 'In diesem Geschoss gibt es noch keine Räume.',
+    // The button under each floor's rooms; screen readers hear `createRoomOn`, naming the floor.
+    createRoom: '+ Raum',
+    createRoomOn: 'Raum anlegen in {{floor}}',
+  },
+  // Creating a room on a floor (screen "Edit floor/room", F1 point 3; "Core flows" →
+  // Onboarding, step 3). A suggestion is stored as the room's name.
+  roomCreate: {
+    title: 'Raum anlegen',
+    intro:
+      'Neuer Raum in {{floor}}. Einen Vorschlag antippen, um den Raum gleich anzulegen, oder einen eigenen Namen eingeben.',
+    suggestionsLabel: 'Vorschläge',
+    suggestionHint: 'Legt den Raum mit diesem Namen an.',
+    suggestion: {
+      kitchen: 'Küche',
+      bathroom: 'Bad',
+      livingRoom: 'Wohnzimmer',
+      bedroom: 'Schlafzimmer',
+      childrensRoom: 'Kinderzimmer',
+      hallway: 'Flur',
+      guestToilet: 'Gäste-WC',
+      study: 'Arbeitszimmer',
+      diningRoom: 'Esszimmer',
+      utilityRoom: 'Hauswirtschaftsraum',
+      storageRoom: 'Abstellraum',
+    },
+    nameLabel: 'Eigener Name',
+    save: 'Raum anlegen',
+  },
+  // Renaming a room, reached from the room detail (screen "Edit floor/room", F1 point 3).
+  roomRename: {
+    title: 'Raum umbenennen',
+    intro: 'Einen neuen Namen für den Raum eingeben.',
+    nameLabel: 'Name',
+    save: 'Speichern',
+  },
+  // The texts next to a room's name field (`roomCreate`, `roomRename`): why the name was refused,
+  // or that it was not saved.
+  roomName: {
+    issue: {
+      required: 'Der Name fehlt. Einen Namen eingeben, zum Beispiel „Küche“.',
+      tooLong:
+        'Der Name ist {{actual}} Zeichen lang, erlaubt sind höchstens {{max}}. Den Namen kürzen.',
+      invalidCharacters:
+        'Der Name enthält unsichtbare Steuerzeichen, die Heimro nicht speichern kann, zum Beispiel aus einem kopierten Text. Den Namen neu eintippen.',
+      invalid: 'Heimro kann diesen Namen nicht speichern. Den Namen ändern und erneut versuchen.',
+    },
+    // After "Neu laden" found that an uncertain save did not land; saving is open again. `save`
+    // is the label of the form's save button. `notSaved` for a rename, `notCreated` for a new
+    // Room.
+    notSaved:
+      'Nicht gespeichert. Heimro hat nachgesehen: Der Name ist noch nicht übernommen. Erneut „{{save}}“ tippen.',
+    notCreated:
+      'Nicht gespeichert. Heimro hat nachgesehen: Der Raum ist noch nicht angelegt. Erneut „{{save}}“ tippen.',
+  },
+  // The walls of the room detail (screen "Room detail", F1 point 4); each wall opens its detail.
+  roomDetail: {
+    wallsTitle: 'Wände',
+    noWalls: 'In diesem Raum gibt es noch keine Wände. Mit „Wand anlegen“ die erste anlegen.',
+    createWall: 'Wand anlegen',
+  },
+  // Creating a wall in a room with a free name (F1 point 4), reached from the room detail. A
+  // suggestion is stored as the wall's name; the suggestions are the ones the room does not have
+  // yet, and without one left, `intro` stands alone.
+  wallCreate: {
+    title: 'Wand anlegen',
+    intro: 'Neue Wand in {{room}}. Einen Namen eingeben, zum Beispiel „Wand mit Tür“.',
+    introWithSuggestions:
+      'Neue Wand in {{room}}. Einen Vorschlag antippen, um die Wand gleich anzulegen, oder einen eigenen Namen eingeben, zum Beispiel „Wand mit Tür“.',
+    suggestionHint: 'Legt die Wand mit diesem Namen an.',
+    suggestion: {
+      north: 'Nordwand',
+      east: 'Ostwand',
+      south: 'Südwand',
+      west: 'Westwand',
+    },
+    nameLabel: 'Name',
+    save: 'Wand anlegen',
+  },
+  // The text next to a wall's name field when the name is missing (`wallCreate`); every other
+  // issue of a name reads as the room's (`roomName.issue`).
+  wallName: {
+    issue: {
+      required: 'Der Name fehlt. Einen Namen eingeben, zum Beispiel „Nordwand“.',
+    },
+  },
+  // Creating the property with a template (spec "Core flows" → Onboarding, step 2). The UI calls
+  // a Property "Zuhause", as the overview does. The floor names are stored as the floors' names.
+  onboarding: {
+    title: 'Zuhause anlegen',
+    intro:
+      'Heimro kennt noch kein Haus und keine Wohnung. Einen Namen eingeben und eine Vorlage wählen. Mit einer Vorlage legt Heimro die Geschosse gleich mit an.',
+    nameLabel: 'Name',
+    namePlaceholder: 'zum Beispiel „Unser Haus“',
+    templateLabel: 'Vorlage',
+    template: {
+      detachedHouse: 'Einfamilienhaus',
+      apartment: 'Wohnung',
+      empty: 'Leer',
+    },
+    // The floors a template creates, as the line under its label.
+    templateFloors: 'Geschosse: {{names}}',
+    emptyTemplateFloors: 'Ohne Geschosse. Sie lassen sich danach einzeln anlegen.',
+    floorName: {
+      basement: 'Keller',
+      groundFloor: 'Erdgeschoss',
+      upperFloor: 'Obergeschoss',
+      attic: 'Dachgeschoss',
+      apartment: 'Wohnung',
+    },
+    create: 'Zuhause anlegen',
+    nameIssue: {
+      required: 'Der Name fehlt. Einen Namen eingeben, zum Beispiel „Unser Haus“.',
+      tooLong:
+        'Der Name ist {{actual}} Zeichen lang, erlaubt sind höchstens {{max}}. Den Namen kürzen.',
+      invalidCharacters:
+        'Der Name enthält unsichtbare Steuerzeichen, die Heimro nicht speichern kann, zum Beispiel aus einem kopierten Text. Den Namen neu eintippen.',
+      invalid: 'Heimro kann diesen Namen nicht speichern. Den Namen ändern und erneut versuchen.',
+    },
+  },
+  // Changing name and address of the property (F1 point 1, #317), reached from the overview.
+  // The name is a property's name as in the onboarding, so its issues use `onboarding.nameIssue`.
+  propertyEdit: {
+    title: 'Zuhause bearbeiten',
+    intro: 'Name und Adresse ändern. Ein leeres Adressfeld entfernt die Adresse.',
+    nameLabel: 'Name',
+    addressLabel: 'Adresse (freiwillig)',
+    save: 'Speichern',
+    // After "Neu laden" found that an uncertain save did not land; saving is open again.
+    notSaved:
+      'Nicht gespeichert. Heimro hat nachgesehen: Die Änderungen sind noch nicht übernommen. Erneut „Speichern“ tippen.',
+    addressIssue: {
+      tooLong:
+        'Die Adresse ist {{actual}} Zeichen lang, erlaubt sind höchstens {{max}}. Die Adresse kürzen.',
+      invalidCharacters:
+        'Die Adresse enthält unsichtbare Steuerzeichen, die Heimro nicht speichern kann, zum Beispiel aus einem kopierten Text. Die Adresse neu eintippen.',
+      invalid:
+        'Heimro kann diese Adresse nicht speichern. Die Adresse ändern und erneut versuchen.',
+    },
+  },
+  // Creating a floor of the property (screen "Edit floor/room", F1 point 2). It goes to the end.
+  // The suggestions are the onboarding's floor names the property does not have yet; without
+  // one left, `intro` stands alone.
+  floorCreate: {
+    title: 'Geschoss anlegen',
+    intro:
+      'Neues Geschoss in {{property}}. Es kommt ans Ende; die Reihenfolge lässt sich unter „Geschosse bearbeiten“ ändern.',
+    introWithSuggestions:
+      'Neues Geschoss in {{property}}. Einen Vorschlag antippen, um das Geschoss gleich anzulegen, oder einen eigenen Namen eingeben. Es kommt ans Ende; die Reihenfolge lässt sich unter „Geschosse bearbeiten“ ändern.',
+    suggestionHint: 'Legt das Geschoss mit diesem Namen an.',
+    nameLabel: 'Name',
+    save: 'Geschoss anlegen',
+  },
+  // Renaming a floor, reached from "Geschosse bearbeiten" (F1 point 2).
+  floorRename: {
+    title: 'Geschoss umbenennen',
+    intro: 'Neuer Name für „{{floor}}“.',
+    nameLabel: 'Name',
+    save: 'Speichern',
+  },
+  // The text next to a floor's name field when the name is missing (`floorCreate`,
+  // `floorRename`); every other issue of a name reads as the room's (`roomName.issue`).
+  floorName: {
+    issue: {
+      required: 'Der Name fehlt. Einen Namen eingeben, zum Beispiel „Erdgeschoss“.',
+    },
+  },
+  // Sorting and renaming the floors (screen "Edit floor/room", F1 point 2). Each floor has its
+  // own buttons, so a screen reader can move it without dragging; their labels for screen
+  // readers (`…Of`) name the floor. `moved` is read out after each move.
+  floorEdit: {
+    title: 'Geschosse bearbeiten',
+    intro: 'In dieser Reihenfolge stehen die Geschosse auf „Home“.',
+    noFloors: 'Noch keine Geschosse. Mit „Geschoss anlegen“ das erste anlegen.',
+    moveUp: 'Nach oben',
+    moveUpOf: '{{floor}} nach oben verschieben',
+    moveDown: 'Nach unten',
+    moveDownOf: '{{floor}} nach unten verschieben',
+    rename: 'Umbenennen',
+    renameOf: '{{floor}} umbenennen',
+    moved: '{{floor}} steht jetzt an Stelle {{position}} von {{total}}.',
+    create: 'Geschoss anlegen',
+  },
+  // The four tabs of the spec ("Screens and navigation"), in their order. A tab whose area is
+  // not built yet shows its `comingLater` text instead of content (founder decision Q1 (b), #204).
+  tabs: {
+    home: { title: 'Home' },
+    search: {
+      title: 'Suche',
+      comingLater: 'Die Suche ist noch in Arbeit und kommt mit einem der nächsten Updates.',
+    },
+    documents: {
+      title: 'Dokumente',
+      comingLater:
+        'Dokumente, Geräte und Kontakte sind noch in Arbeit und kommen mit einem der nächsten Updates.',
+    },
+    more: {
+      title: 'Mehr',
+      comingLater:
+        'Weitere Funktionen wie Einstellungen, Backup und Export sind noch in Arbeit und kommen mit einem der nächsten Updates.',
+    },
+  },
+  // The screens below Home that a route opens with an ID (`room/[roomId]`, `wall/[wallId]`, the
+  // floor of `room/new` and `floor/rename`, the room of `room/rename` and `wall/new`, the property
+  // of `property/edit`, `floor/new` and `floor/edit`).
+  routeEntity: {
+    property: {
+      notFoundTitle: 'Zuhause nicht gefunden',
+      notFound:
+        'Dieses Zuhause gibt es nicht mehr, zum Beispiel weil es gelöscht wurde. Zu „Home“ wechseln und dort neu beginnen.',
+    },
+    floor: {
+      notFoundTitle: 'Geschoss nicht gefunden',
+      notFound:
+        'Dieses Geschoss gibt es nicht mehr, zum Beispiel weil es gelöscht wurde. Zu „Home“ wechseln und das Geschoss dort auswählen.',
+    },
+    room: {
+      title: 'Raum',
+      rename: 'Umbenennen',
+      notFoundTitle: 'Raum nicht gefunden',
+      notFound:
+        'Diesen Raum gibt es nicht mehr, zum Beispiel weil er gelöscht wurde. Zu „Home“ wechseln und den Raum dort auswählen.',
+    },
+    wall: {
+      title: 'Wand',
+      notFoundTitle: 'Wand nicht gefunden',
+      notFound:
+        'Diese Wand gibt es nicht mehr, zum Beispiel weil sie gelöscht wurde. Zu „Home“ wechseln und die Wand dort auswählen.',
+    },
+    dataUnavailableTitle: 'Daten nicht geladen',
+    dataUnavailable:
+      'Heimro konnte die Daten beim Start nicht öffnen und zeigt deshalb nichts an. Die Daten sind unverändert. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen.',
+    toHome: 'Zu Home',
+  },
+  supportData: {
+    // The file name of the support data ZIP, without `.zip`. It says that the file is no backup
+    // (ADR-0012 §6). Renaming it: append the new name to `SUPPORT_FILE_BASE_NAMES` in
+    // `services/backup/support-data.ts` and never remove the old one, or the start stops deleting
+    // support data written under it. Plain ASCII, and never a name a backup could have.
+    fileName: 'Heimro-Supportdaten-kein-Backup',
+  },
+  // The email draft of "Support kontaktieren" (#351, ADR-0012 §9). Fixed text only: the draft
+  // adds error codes and counts below `diagnosisHeading`, never content (no names, addresses,
+  // notes, values or file names).
+  supportContact: {
+    mailSubject: 'Heimro: Bitte um Hilfe',
+    mailBody:
+      'Hallo Heimro-Support,\n\nbitte hier beschreiben, was passiert ist und was zuletzt in Heimro getan wurde:\n\n',
+    diagnosisHeading:
+      'Technische Angaben für den Support (nur Fehlercodes und Anzahlen, keine Inhalte):',
+    noMailApp: {
+      title: 'E-Mail nicht geöffnet',
+      message:
+        'Heimro konnte keinen E-Mail-Entwurf öffnen, weil auf diesem Gerät keine E-Mail-App eingerichtet ist. Eine E-Mail-App einrichten und erneut versuchen. Oder von einem anderen Gerät eine E-Mail an {{address}} schreiben.',
+      retry: 'Erneut versuchen',
+      close: 'Schließen',
+    },
+  },
+  dataOperation: {
+    restartRequired: {
+      title: 'Bitte Heimro neu starten',
+      message:
+        'Backup und Wiederherstellung sind gerade nicht möglich. Eine Wiederherstellung ist noch nicht abgeschlossen, Heimro schließt sie beim nächsten Start ab. Die Daten sind sicher. Heimro dazu ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen.',
+    },
+    cleanupFailed: {
+      backupTitle: 'Backup nicht gestartet',
+      restoreTitle: 'Wiederherstellung nicht gestartet',
+      message:
+        'Reste eines früheren Backups oder einer Wiederherstellung ließen sich nicht entfernen. Die Daten sind unverändert. Erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Hilft auch das nicht, den Support kontaktieren.',
+      retry: 'Erneut versuchen',
+      support: 'Support kontaktieren',
+    },
+  },
+  dataAccess: {
+    error: {
+      notSavedTitle: 'Nicht gespeichert',
+      maybeSavedTitle: 'Speichern nicht bestätigt',
+      alreadySavedTitle: 'Bereits gespeichert',
+      notLoadedTitle: 'Daten nicht geladen',
+      restartRequiredTitle: 'Bitte Heimro neu starten',
+      unreadableTitle: 'Eintrag nicht lesbar',
+      unexpectedTitle: 'Etwas ist schiefgelaufen',
+      writesBlocked:
+        'Gerade stellt Heimro Daten aus einem Backup wieder her oder schreibt die Daten für den Support. Solange das läuft, ändert Heimro keine Daten. Es wurde nichts geändert. Warten, bis der Vorgang abgeschlossen ist, dann erneut speichern.',
+      storageFull:
+        'Auf dem Gerät ist kein Speicher mehr frei. Es wurde nichts geändert. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut versuchen.',
+      writeFailed:
+        'Beim Speichern hat das Gerät einen Fehler gemeldet. Es wurde nichts geändert. Erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen und wieder öffnen.',
+      commitUncertain:
+        'Beim Abschließen des Speicherns hat das Gerät einen Fehler gemeldet. Die Änderung ist vielleicht trotzdem gespeichert. Neu laden und prüfen, ob sie da ist. Fehlt sie, erneut speichern.',
+      entityNotFound:
+        'Der Eintrag ist nicht mehr vorhanden. Es wurde nichts geändert. Neu laden, um den aktuellen Stand zu sehen.',
+      entityDeleted:
+        'Der Eintrag, zu dem die Änderung gehört, liegt im Papierkorb. Es wurde nichts geändert. Den Eintrag zuerst aus dem Papierkorb wiederherstellen, dann erneut speichern.',
+      entityExists:
+        'Die Änderung war schon beim vorigen Versuch gespeichert worden. Neu laden, um sie zu sehen.',
+      orderMismatch:
+        'Die Liste hat sich inzwischen geändert, deshalb wurde die neue Reihenfolge nicht gespeichert. Neu laden und erneut sortieren.',
+      assignmentMismatch:
+        'Die gewählte Zuordnung passt nicht zu den gespeicherten Daten, zum Beispiel gehört die Wand zu einem anderen Raum. Es wurde nichts geändert. Neu laden und die Zuordnung neu wählen.',
+      readFailed:
+        'Beim Lesen der Daten hat das Gerät einen Fehler gemeldet. Die Daten sind unverändert. Erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen und wieder öffnen.',
+      rollbackFailed:
+        'Beim Speichern ist ein Fehler aufgetreten, und Heimro konnte den Vorgang nicht sauber abbrechen. Damit nichts Halbfertiges weitergeschrieben wird, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen.',
+      restartRequired:
+        'Ein früherer Speichervorgang konnte nicht sauber abgebrochen werden. Bisher Gespeichertes bleibt erhalten; Eingaben in diesem Fenster gehen beim Neustart verloren. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen.',
+      storedValueUnreadable:
+        'Ein gespeicherter Eintrag hat ein Format, das diese Version von Heimro nicht kennt. Heimro hat ihn nicht verändert. Heimro aktualisieren. Hilft das nicht, den Support kontaktieren.',
+      unexpected:
+        'Beim Laden oder Speichern ist ein unerwarteter Fehler aufgetreten. Erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen und wieder öffnen.',
+      action: {
+        retry: 'Erneut versuchen',
+        reload: 'Neu laden',
+        manageStorage: 'Speicher verwalten',
+      },
+    },
+  },
+  // Safe mode after a failed database start (ADR-0011 point 7, ADR-0012 amendment 4).
+  safeMode: {
+    title: {
+      cannotOpen: 'Daten können nicht geöffnet werden',
+      updateApp: 'Bitte Heimro aktualisieren',
+      storageFull: 'Zu wenig Speicher frei',
+      restartRequired: 'Bitte Heimro neu starten',
+    },
+    message: {
+      databaseNewerThanApp:
+        'Die Daten auf diesem Gerät stammen von einer neueren Version von Heimro. Diese Version kann sie nicht öffnen und hat sie nicht verändert. Heimro aktualisieren und wieder öffnen. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren. Ein Backup, das jetzt erstellt wird, lässt sich erst nach dem Update wiederherstellen und ersetzt ein früheres Backup auf diesem Gerät. Ein älteres Backup wiederherzustellen ersetzt die neueren Daten auf diesem Gerät.',
+      migrationHistoryMismatch:
+        'Die Daten auf diesem Gerät passen nicht zu dieser Version von Heimro. Heimro hat sie deshalb nicht geöffnet und nicht verändert. Heimro aktualisieren und wieder öffnen. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren. Ein Backup, das jetzt erstellt wird, lässt sich mit dieser Version nicht wiederherstellen und ersetzt ein früheres Backup auf diesem Gerät, das sich vielleicht noch wiederherstellen lässt.',
+      migrationFailed:
+        'Heimro konnte die Daten nicht auf den Stand dieser Version bringen und hat den Vorgang abgebrochen. Die Daten sind sicher. Erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Erscheint diese Meldung wieder, Heimro aktualisieren. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren. Ein Backup, das jetzt erstellt wird, lässt sich mit dieser Version vielleicht nicht wiederherstellen und ersetzt ein früheres Backup auf diesem Gerät.',
+      snapshotFailed:
+        'Bevor Heimro die Daten auf den Stand dieser Version bringt, legt es eine Kopie der Daten an. Das ist nicht gelungen, deshalb hat Heimro die Daten nicht verändert. Erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Erscheint diese Meldung wieder, Heimro aktualisieren. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren. Ein Backup, das jetzt erstellt wird, ersetzt ein früheres Backup auf diesem Gerät.',
+      storageFull:
+        'Auf dem Gerät ist zu wenig Speicher frei, deshalb konnte Heimro die Daten nicht öffnen. Die Daten sind sicher. Nicht mehr benötigte Dateien oder Apps löschen und erneut versuchen. Heimro selbst und die Daten von Heimro dabei nicht löschen, sonst gehen die Daten verloren.',
+      storageFullAtLeast:
+        'Auf dem Gerät ist zu wenig Speicher frei, deshalb konnte Heimro die Daten nicht öffnen. Die Daten sind sicher. Zum Öffnen müssen mindestens {{megabytes}} MB frei sein. Nicht mehr benötigte Dateien oder Apps löschen und erneut versuchen. Heimro selbst und die Daten von Heimro dabei nicht löschen, sonst gehen die Daten verloren.',
+      restartRequired:
+        'Beim Öffnen der Daten ist ein Fehler aufgetreten, und Heimro konnte den Vorgang nicht sauber abbrechen. Die Daten sind sicher. Damit nichts Halbfertiges weitergeschrieben wird, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen.',
+      dataFolderUnexpected:
+        'Heimro hat Reste einer unterbrochenen Wiederherstellung gefunden, oder die Daten liegen nicht so, wie Heimro sie erwartet. Damit nichts verloren geht, hat Heimro die Daten weder geöffnet noch verändert. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Erscheint diese Meldung nach dem Neustart wieder, Heimro aktualisieren. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
+      unexpected:
+        'Beim Öffnen der Daten ist ein unerwarteter Fehler aufgetreten. Heimro zeigt deshalb keine Daten an und verändert nichts an ihnen. Erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Erscheint diese Meldung wieder, Heimro aktualisieren. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren. Ein Backup, das jetzt erstellt wird, ersetzt ein früheres Backup auf diesem Gerät.',
+    },
+    action: {
+      manageStorage: 'Speicher verwalten',
+      retry: 'Erneut versuchen',
+      createBackup: 'Backup erstellen',
+      restoreBackup: 'Backup wiederherstellen',
+    },
+  },
+  // Asked before a manual backup in safe mode when a previous one may be on the device (#355,
+  // ADR-0012 §6 and B8): the new backup replaces it, and this version may not restore the new one.
+  safeModeBackupConfirmation: {
+    title: 'Vorheriges Backup ersetzen?',
+    message: {
+      shareable:
+        'Auf diesem Gerät liegt ein Backup vom {{date}}. Ein neues Backup löscht es. Diese Version von Heimro kann das neue Backup vielleicht nicht wiederherstellen, das vorherige vielleicht schon. Das vorherige deshalb zuerst teilen und sicher ablegen, zum Beispiel auf einem Computer.',
+      notShareable:
+        'Auf diesem Gerät liegt ein Backup vom {{date}}. Ein neues Backup löscht es. Diese Version von Heimro kann das neue Backup vielleicht nicht wiederherstellen, das vorherige vielleicht schon. Heimro kann das vorherige gerade nicht lesen und deshalb nicht zum Teilen anbieten. Um es zu behalten, abbrechen und Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und das Backup erneut starten.',
+      unknown:
+        'Heimro konnte nicht prüfen, ob auf diesem Gerät schon ein Backup liegt. Ein neues Backup löscht ein vorheriges. Diese Version von Heimro kann das neue Backup vielleicht nicht wiederherstellen. Um ein vorheriges Backup zu behalten, abbrechen und Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und das Backup erneut starten.',
+    },
+    // After sharing returned: on Android that also happens when the chooser was closed without
+    // an app, so the text asks instead of confirming.
+    afterShare: {
+      title: 'Vorheriges Backup sicher abgelegt?',
+      message:
+        'Ist das Backup vom {{date}} sicher abgelegt, zum Beispiel auf einem Computer? Erst dann das neue Backup erstellen. Es löscht das vorherige auf diesem Gerät.',
+    },
+    action: {
+      sharePrevious: 'Vorheriges teilen',
+      shareAgain: 'Erneut teilen',
+      createBackup: 'Neues Backup erstellen',
+      cancel: 'Abbrechen',
+      back: 'Zurück',
+    },
+    shareFailed: {
+      title: 'Backup nicht geteilt',
+      message:
+        'Heimro konnte das Teilen auf diesem Gerät nicht öffnen. Das vorherige Backup liegt unverändert auf dem Gerät. Erneut teilen. Klappt es wieder nicht, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen.',
+    },
+  },
+  // Shown once at a normal start after a restore was interrupted (ADR-0012 §5, ADR-0025 §4).
+  restoreInterrupted: {
+    title: 'Wiederherstellung wurde unterbrochen',
+    message:
+      'Die letzte Wiederherstellung aus einem Backup wurde nicht abgeschlossen, zum Beispiel weil Heimro beendet wurde. Die Daten sind unverändert: Es gilt der Stand von vor der Wiederherstellung. Um das Backup doch zu übernehmen, die Wiederherstellung erneut starten.',
+    ok: 'OK',
+  },
+  backupFailure: {
+    notCreatedTitle: 'Backup nicht erstellt',
+    failedTitle: 'Backup fehlgeschlagen',
+    storageWithPreviousBackup:
+      'Auf dem Gerät ist zu wenig Speicher frei. Für das Backup müssen mindestens {{megabytes}} MB frei sein. Fotos in der Galerie oder nicht mehr benötigte Apps löschen oder das vorherige Backup löschen und erneut versuchen.',
+    storageWithoutPreviousBackup:
+      'Auf dem Gerät ist zu wenig Speicher frei. Für das Backup müssen mindestens {{megabytes}} MB frei sein. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut versuchen.',
+    tooManyFiles:
+      'Heimro hat {{files}} Fotos und Dokumente gespeichert, den Papierkorb eingeschlossen. Ein Backup fasst höchstens {{limit}}. Den Papierkorb leeren und erneut versuchen. Hilft das nicht, den Support kontaktieren.',
+    tooManyMissingFiles:
+      '{{missing}} Fotos und Dokumente fehlen auf dem Gerät. Ein Backup kann höchstens {{limit}} fehlende aufführen. Den Papierkorb leeren und erneut versuchen. Hilft das nicht, den Support kontaktieren.',
+    listTooLarge:
+      'Es sind zu viele Fotos und Dokumente gespeichert, um sie in einem Backup zusammenzufassen. Den Papierkorb leeren und erneut versuchen. Hilft das nicht, den Support kontaktieren.',
+    fileChanged:
+      'Eine Datei hat sich während des Backups geändert. Es wurde kein Backup gespeichert, die Daten sind unverändert. Erneut versuchen.',
+    failed:
+      'Beim Erstellen des Backups ist ein unerwarteter Fehler aufgetreten. Es wurde kein Backup gespeichert, die Daten sind unverändert. Erneut versuchen. Klappt es wieder nicht, den Support kontaktieren.',
+    snapshotError:
+      'Heimro konnte die Daten für das Backup nicht vorbereiten, weil das Gerät oder die App einen Fehler gemeldet hat. Es wurde kein Backup gespeichert, die Daten sind unverändert. Erneut versuchen. Klappt es wieder nicht, den Support kontaktieren.',
+    snapshotTargetExists:
+      'Heimro konnte die Daten für das Backup nicht vorbereiten, weil von einem früheren Backup noch Reste übrig waren. Es wurde kein Backup gespeichert, die Daten sind unverändert. Erneut versuchen. Klappt es wieder nicht, den Support kontaktieren.',
+    snapshotNotClosed:
+      'Heimro konnte die vorbereitete Kopie der Daten nicht abschließen. Es wurde kein Backup gespeichert, die Daten sind unverändert. Erneut versuchen. Klappt es wieder nicht, den Support kontaktieren.',
+    snapshotTimeout:
+      'Das Prüfen der Daten für das Backup hat zu lange gedauert. Es wurde kein Backup gespeichert, die Daten sind unverändert. Erneut versuchen.',
+    snapshotDamaged:
+      'Bei der Prüfung der Daten für das Backup sind Fehler aufgefallen. Die gespeicherten Daten könnten beschädigt sein, oder der Gerätespeicher hat sie kurzzeitig falsch gelesen. Es wurde kein Backup gespeichert, Heimro hat an den Daten nichts verändert. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren. Erneut versuchen. Klappt es wieder nicht, den Support kontaktieren.',
+    action: {
+      retry: 'Erneut versuchen',
+      manageStorage: 'Speicher verwalten',
+      deletePreviousBackup: 'Vorheriges Backup löschen',
+      emptyTrash: 'Papierkorb leeren',
+    },
+  },
+} as const;

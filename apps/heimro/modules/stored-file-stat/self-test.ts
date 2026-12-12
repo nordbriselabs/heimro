@@ -1,0 +1,421 @@
+/**
+ * The device self-test of `stored-file-stat` (ADR-0015 §6 and §7, #205): runs every device check
+ * of §6 against cases the Debug-only native code creates in a scratch folder, so the checks need
+ * neither a Mac nor a shell on the device.
+ *
+ * - The native functions `createSelfTestFixture` and `removeSelfTestFixture` exist in Debug builds
+ *   only (iOS `#if DEBUG`, Android `src/debug/`). This file only reads and checks.
+ * - The checks go through the same `FileStat` the backup uses (`loadStoredFileStat`), and through
+ *   the raw native module where the native error itself is the subject.
+ * - `removeSelfTestFixture` runs in a `finally` block after every run, a failed one included.
+ * - Every result is a check name, passed or not, and a detail built from fixed words, entry types,
+ *   sizes, error names and diagnostics – never a path.
+ *
+ * Pure over its dependencies, so Jest runs it with fakes; `self-test-menu.ts` wires the device.
+ */
+import type { EntryStat, FileStat } from '../../services/files/file-stat';
+import { FileStatFailedError, FileStatPathRefusedError, nativeDiagnostic } from './index';
+
+/** The platforms the self-test knows the expected diagnostics of. */
+export type SelfTestPlatform = 'ios' | 'android';
+
+/** The paths and sizes of the cases, as the Debug-only `createSelfTestFixture` returns them. */
+export interface SelfTestFixture {
+  /** The scratch folder that holds every case. */
+  readonly root: string;
+  /** A regular file of `fileSize` bytes inside `folder`. */
+  readonly file: string;
+  readonly fileSize: number;
+  readonly folder: string;
+  /** A link to `file`. */
+  readonly link: string;
+  /** A link to a path that does not exist. */
+  readonly danglingLink: string;
+  /** One of two links that point at each other. */
+  readonly loop: string;
+  /** A path with nothing at it. */
+  readonly missing: string;
+  /** A file inside a folder without search (`x`) permission. */
+  readonly unsearchableEntry: string;
+  /** A file of `unreadableFileSize` bytes with mode `000`. */
+  readonly unreadableFile: string;
+  readonly unreadableFileSize: number;
+}
+
+/**
+ * The raw native module in a Debug build: the two functions of the port and the two of the
+ * self-test. Results are `unknown`: they cross the JS–native border.
+ */
+export interface SelfTestNative {
+  lstat(path: string): unknown;
+  realpath(path: string): unknown;
+  createSelfTestFixture(): unknown;
+  removeSelfTestFixture(): unknown;
+}
+
+/** What the self-test runs on. Platform things are injected, so Jest runs it with fakes. */
+export interface SelfTestDeps {
+  readonly native: SelfTestNative;
+  /** The port over `native`, as the backup uses it (`loadStoredFileStat`). */
+  readonly fileStat: FileStat;
+  readonly platform: SelfTestPlatform;
+  /** The app's cache directory, as a plain absolute path. */
+  readonly cacheDirectory: string;
+  /** The data folder `<document>/data`, as a plain absolute path. Only read, never written. */
+  readonly dataDirectory: string;
+  /** Opens `path` for reading as B6 does, and closes it again; throws if it cannot be opened. */
+  openForReading(path: string): void;
+}
+
+/** The checks, in the order they run. `setup` and `cleanup` frame the checks of ADR-0015 §6. */
+export type SelfTestCheck =
+  | 'setup'
+  | 'scratch-in-cache'
+  | 'lstat-file'
+  | 'lstat-directory'
+  | 'lstat-symlink'
+  | 'lstat-dangling-symlink'
+  | 'lstat-missing'
+  | 'lstat-unsearchable'
+  | 'realpath-unsearchable'
+  | 'realpath-loop'
+  | 'lstat-unreadable-file'
+  | 'read-unreadable-file'
+  | 'trailing-slash-refused'
+  | 'realpath-data-folder'
+  | 'native-error-without-path'
+  | 'cleanup';
+
+/** The outcome of one check. `detail` never holds a path. */
+export interface SelfTestResult {
+  readonly check: SelfTestCheck;
+  readonly passed: boolean;
+  readonly detail: string;
+}
+
+/** The fixture the native code returned has not the expected shape. */
+export class InvalidSelfTestFixtureError extends Error {
+  override readonly name = 'InvalidSelfTestFixtureError';
+
+  constructor() {
+    super('the self-test fixture has not the expected shape');
+  }
+}
+
+/** The diagnostics ADR-0015 §6 expects: errno names on iOS, exception class names on Android. */
+const EXPECTED_DIAGNOSTICS: Readonly<
+  Record<SelfTestPlatform, { readonly noSearchPermission: string; readonly linkLoop: string }>
+> = {
+  ios: { noSearchPermission: 'EACCES', linkLoop: 'ELOOP' },
+  android: { noSearchPermission: 'AccessDeniedException', linkLoop: 'FileSystemException' },
+};
+
+/** Where iOS keeps the app container once `/var` is resolved (ADR-0015 §6). */
+const IOS_CANONICAL_PREFIX = '/private/var/';
+
+const SEPARATOR = '/';
+const FIXTURE_PATH_KEYS = [
+  'root',
+  'file',
+  'folder',
+  'link',
+  'danglingLink',
+  'loop',
+  'missing',
+  'unsearchableEntry',
+  'unreadableFile',
+] as const;
+const FIXTURE_SIZE_KEYS = ['fileSize', 'unreadableFileSize'] as const;
+
+/** An error name that can go into a detail: an identifier, so no part of a path comes through. */
+const PRINTABLE_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+const UNPRINTABLE_NAME = 'Unnamed';
+
+/** What a check found. */
+interface Outcome {
+  readonly passed: boolean;
+  readonly detail: string;
+}
+
+const PASSED: Outcome = { passed: true, detail: 'ok' };
+
+/** A check of ADR-0015 §6 over the cases. */
+interface CaseCheck {
+  readonly check: SelfTestCheck;
+  run(fixture: SelfTestFixture, deps: SelfTestDeps): Outcome;
+}
+
+const CASE_CHECKS: readonly CaseCheck[] = [
+  { check: 'scratch-in-cache', run: checkScratchInCache },
+  {
+    check: 'lstat-file',
+    run: (fixture, { fileStat }) =>
+      expectEntry(fileStat.lstat(fixture.file), { type: 'file', size: fixture.fileSize }),
+  },
+  {
+    check: 'lstat-directory',
+    run: (fixture, { fileStat }) =>
+      expectEntry(fileStat.lstat(fixture.folder), { type: 'directory' }),
+  },
+  {
+    check: 'lstat-symlink',
+    run: (fixture, { fileStat }) => expectEntry(fileStat.lstat(fixture.link), { type: 'symlink' }),
+  },
+  {
+    check: 'lstat-dangling-symlink',
+    run: (fixture, { fileStat }) =>
+      expectEntry(fileStat.lstat(fixture.danglingLink), { type: 'symlink' }),
+  },
+  {
+    check: 'lstat-missing',
+    run: (fixture, { fileStat }) => expectEntry(fileStat.lstat(fixture.missing), null),
+  },
+  {
+    check: 'lstat-unsearchable',
+    run: (fixture, { fileStat, platform }) =>
+      expectFailure(
+        () => fileStat.lstat(fixture.unsearchableEntry),
+        EXPECTED_DIAGNOSTICS[platform].noSearchPermission,
+      ),
+  },
+  {
+    check: 'realpath-unsearchable',
+    run: (fixture, { fileStat, platform }) =>
+      expectFailure(
+        () => fileStat.realpath(fixture.unsearchableEntry),
+        EXPECTED_DIAGNOSTICS[platform].noSearchPermission,
+      ),
+  },
+  {
+    check: 'realpath-loop',
+    run: (fixture, { fileStat, platform }) =>
+      expectFailure(() => fileStat.realpath(fixture.loop), EXPECTED_DIAGNOSTICS[platform].linkLoop),
+  },
+  {
+    check: 'lstat-unreadable-file',
+    run: (fixture, { fileStat }) =>
+      expectEntry(fileStat.lstat(fixture.unreadableFile), {
+        type: 'file',
+        size: fixture.unreadableFileSize,
+      }),
+  },
+  { check: 'read-unreadable-file', run: checkReadFails },
+  {
+    check: 'trailing-slash-refused',
+    run: (fixture, { fileStat }) =>
+      allOf([
+        expectRefused(() => fileStat.lstat(fixture.folder + SEPARATOR)),
+        expectRefused(() => fileStat.realpath(fixture.folder + SEPARATOR)),
+      ]),
+  },
+  { check: 'realpath-data-folder', run: checkDataFolderResolved },
+  {
+    check: 'native-error-without-path',
+    run: (fixture, { native }) =>
+      allOf([
+        expectPathFreeError(
+          () => native.lstat(fixture.unsearchableEntry),
+          fixture,
+          'unsearchableEntry',
+        ),
+        expectPathFreeError(() => native.realpath(fixture.loop), fixture, 'loop'),
+      ]),
+  },
+];
+
+/**
+ * Runs the self-test: creates the cases, runs every check of ADR-0015 §6 on them and removes them
+ * again in a `finally` block, whatever happened before.
+ *
+ * @returns one result per check, `setup` only if creating the cases failed, `cleanup` last.
+ */
+export function runStoredFileStatSelfTest(deps: SelfTestDeps): readonly SelfTestResult[] {
+  const results: SelfTestResult[] = [];
+  let root: string | null = null;
+  try {
+    const fixture = toFixture(deps.native.createSelfTestFixture());
+    root = fixture.root;
+    results.push(...CASE_CHECKS.map(({ check, run }) => result(check, () => run(fixture, deps))));
+  } catch (error: unknown) {
+    results.push({ check: 'setup', passed: false, detail: describeThrown(error) });
+  } finally {
+    results.push(cleanUp(deps, root));
+  }
+  return results;
+}
+
+/**
+ * The results as log lines: a summary, then one line per check. Holds no path, as the results
+ * hold none.
+ */
+export function formatSelfTestReport(
+  platform: SelfTestPlatform,
+  results: readonly SelfTestResult[],
+): string {
+  const passed = results.filter((entry) => entry.passed).length;
+  const summary = `stored-file-stat self-test (${platform}): ${passed} of ${results.length} passed`;
+  const lines = results.map(
+    (entry) => `${entry.passed ? 'PASS' : 'FAIL'} ${entry.check} (${entry.detail})`,
+  );
+  return [summary, ...lines].join('\n');
+}
+
+/** Runs one check; an error it did not expect fails the check instead of ending the run. */
+function result(check: SelfTestCheck, run: () => Outcome): SelfTestResult {
+  try {
+    return { check, ...run() };
+  } catch (error: unknown) {
+    return { check, passed: false, detail: describeThrown(error) };
+  }
+}
+
+/** Removes the cases and checks that the scratch folder is gone, if its path is known. */
+function cleanUp(deps: SelfTestDeps, root: string | null): SelfTestResult {
+  return result('cleanup', () => {
+    deps.native.removeSelfTestFixture();
+    if (root === null) return PASSED;
+    return deps.fileStat.lstat(root) === null ? PASSED : failed('scratch-left');
+  });
+}
+
+/** The cases lie in one scratch folder below the cache directory (#205 AC 3). */
+function checkScratchInCache(fixture: SelfTestFixture, deps: SelfTestDeps): Outcome {
+  if (!isInside(fixture.root, deps.cacheDirectory)) return failed('scratch-outside-cache');
+  const outside = FIXTURE_PATH_KEYS.filter(
+    (key) => key !== 'root' && !isInside(fixture[key], fixture.root),
+  );
+  return outside.length === 0 ? PASSED : failed('case-outside-scratch');
+}
+
+/** A mode-`000` file fails when it is opened for reading, as in B6 (ADR-0015 §3). */
+function checkReadFails(fixture: SelfTestFixture, deps: SelfTestDeps): Outcome {
+  try {
+    deps.openForReading(fixture.unreadableFile);
+  } catch (error: unknown) {
+    return { passed: true, detail: `threw:${errorName(error)}` };
+  }
+  return failed('opened');
+}
+
+/**
+ * `realpath` of the data folder gives its canonical path: `/var` resolved to `/private/var` on
+ * iOS, `/data/user/0` to the folder it stands for on Android. Canonical means `realpath` keeps it
+ * as it is and it is a folder; whether the path changed is in the detail.
+ */
+function checkDataFolderResolved(_fixture: SelfTestFixture, deps: SelfTestDeps): Outcome {
+  const { fileStat, dataDirectory, platform } = deps;
+  const canonical = fileStat.realpath(dataDirectory);
+  if (fileStat.realpath(canonical) !== canonical) return failed('not-canonical');
+  if (fileStat.lstat(canonical)?.type !== 'directory') return failed('not-a-directory');
+  if (platform === 'ios' && !canonical.startsWith(IOS_CANONICAL_PREFIX)) {
+    return failed('not-under-private-var');
+  }
+  return { passed: true, detail: canonical === dataDirectory ? 'unchanged' : 'resolved' };
+}
+
+/** `actual` is the entry expected; the detail names what came instead. */
+function expectEntry(actual: EntryStat | null, expected: EntryStat | null): Outcome {
+  const found = describeEntry(actual);
+  return found === describeEntry(expected) ? PASSED : failed(`got:${found}`);
+}
+
+/** `call` throws the port's `FileStatFailedError` with `diagnostic`. */
+function expectFailure(call: () => unknown, diagnostic: string): Outcome {
+  try {
+    call();
+  } catch (error: unknown) {
+    if (!(error instanceof FileStatFailedError)) return failed(describeThrown(error));
+    return error.diagnostic === diagnostic
+      ? PASSED
+      : failed(`diagnostic:${error.diagnostic ?? 'none'}`);
+  }
+  return failed('no-error');
+}
+
+/** `call` is refused before any native call (ADR-0015 §1). */
+function expectRefused(call: () => unknown): Outcome {
+  try {
+    call();
+  } catch (error: unknown) {
+    return error instanceof FileStatPathRefusedError ? PASSED : failed(describeThrown(error));
+  }
+  return failed('not-refused');
+}
+
+/**
+ * The raw native `call` throws an `ERR_FILE_STAT` error whose message names neither the scratch
+ * folder nor the case (ADR-0015 §3). The stack is not checked: it holds the JS frames of the
+ * caller, which say nothing about the native message.
+ */
+function expectPathFreeError(
+  call: () => unknown,
+  fixture: SelfTestFixture,
+  key: (typeof FIXTURE_PATH_KEYS)[number],
+): Outcome {
+  try {
+    call();
+  } catch (error: unknown) {
+    if (nativeDiagnostic(error) === null) return failed(`not-file-stat-error:${errorName(error)}`);
+    const fragments = [lastSegment(fixture.root), lastSegment(fixture[key])];
+    const text = errorMessage(error);
+    return fragments.some((fragment) => text.includes(fragment)) ? failed('path-in-error') : PASSED;
+  }
+  return failed('no-error');
+}
+
+/** The first failed outcome, or passed if all passed. */
+function allOf(outcomes: readonly Outcome[]): Outcome {
+  return outcomes.find((outcome) => !outcome.passed) ?? PASSED;
+}
+
+function failed(detail: string): Outcome {
+  return { passed: false, detail };
+}
+
+/** Checks what the native code returned; anything but absolute paths and numeric sizes throws. */
+function toFixture(value: unknown): SelfTestFixture {
+  if (typeof value !== 'object' || value === null) throw new InvalidSelfTestFixtureError();
+  const record = value as Readonly<Record<string, unknown>>;
+  const pathsValid = FIXTURE_PATH_KEYS.every((key) => isAbsolutePath(record[key]));
+  const sizesValid = FIXTURE_SIZE_KEYS.every((key) => typeof record[key] === 'number');
+  if (!pathsValid || !sizesValid) throw new InvalidSelfTestFixtureError();
+  return value as SelfTestFixture;
+}
+
+function isAbsolutePath(value: unknown): value is string {
+  return typeof value === 'string' && value.startsWith(SEPARATOR);
+}
+
+/** True if `path` lies below `folder`; compared with a separator, so `cache-old` is not inside. */
+function isInside(path: string, folder: string): boolean {
+  return path.startsWith(folder + SEPARATOR);
+}
+
+function lastSegment(path: string): string {
+  return path.slice(path.lastIndexOf(SEPARATOR) + SEPARATOR.length);
+}
+
+/** `null`, a type, or `file:<size>` – never a path. */
+function describeEntry(entry: EntryStat | null): string {
+  if (entry === null) return 'null';
+  return entry.type === 'file' ? `file:${entry.size}` : entry.type;
+}
+
+/** An error's name and, for the port's error, its operation and diagnostic – never its message. */
+function describeThrown(error: unknown): string {
+  if (error instanceof FileStatFailedError) {
+    return `threw:${error.name}:${error.operation}:${error.diagnostic ?? 'none'}`;
+  }
+  const diagnostic = nativeDiagnostic(error);
+  return `threw:${errorName(error)}${diagnostic === null ? '' : `:${diagnostic}`}`;
+}
+
+function errorName(error: unknown): string {
+  const name = error instanceof Error ? error.name : typeof error;
+  return PRINTABLE_NAME.test(name) ? name : UNPRINTABLE_NAME;
+}
+
+/** The message of a thrown value, or its text if it is no Error. */
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}

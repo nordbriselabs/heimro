@@ -1,0 +1,19 @@
+ALTER TABLE `annotation` ADD `trash_group_id` text;--> statement-breakpoint
+ALTER TABLE `calibration` ADD `trash_group_id` text;--> statement-breakpoint
+ALTER TABLE `contact` ADD `trash_group_id` text;--> statement-breakpoint
+ALTER TABLE `device` ADD `trash_group_id` text;--> statement-breakpoint
+ALTER TABLE `document` ADD `trash_group_id` text;--> statement-breakpoint
+ALTER TABLE `event` ADD `trash_group_id` text;--> statement-breakpoint
+ALTER TABLE `event_document` ADD `trash_group_id` text;--> statement-breakpoint
+ALTER TABLE `event_material` ADD `trash_group_id` text;--> statement-breakpoint
+ALTER TABLE `event_photo` ADD `trash_group_id` text;--> statement-breakpoint
+ALTER TABLE `floor` ADD `trash_group_id` text;--> statement-breakpoint
+ALTER TABLE `material` ADD `trash_group_id` text;--> statement-breakpoint
+ALTER TABLE `measurement` ADD `trash_group_id` text;--> statement-breakpoint
+ALTER TABLE `photo` ADD `trash_group_id` text;--> statement-breakpoint
+ALTER TABLE `photo_alignment` ADD `trash_group_id` text;--> statement-breakpoint
+ALTER TABLE `property` ADD `trash_group_id` text;--> statement-breakpoint
+ALTER TABLE `reminder` ADD `trash_group_id` text;--> statement-breakpoint
+ALTER TABLE `room` ADD `trash_group_id` text;--> statement-breakpoint
+ALTER TABLE `setting` ADD `trash_group_id` text;--> statement-breakpoint
+ALTER TABLE `wall` ADD `trash_group_id` text;

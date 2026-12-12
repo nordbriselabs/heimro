@@ -1,0 +1,631 @@
+/**
+ * The backup service (ADR-0012 §3 as amended by ADR-0017 and ADR-0020): B1–B9 of a manual backup
+ * into `backups/manual/<ms>/<name>.zip`, and B2–B9 on their own for the safety backup a restore
+ * makes in R8 (#59).
+ *
+ * Template Method: `runBackupSteps` runs the steps in their fixed order – the working folder,
+ * B2–B4 (`BackupSteps.createSnapshot`), B5–B7 (`writeArchive`), B8's read-back (`readBack`), the
+ * rename to the final name, the caller's steps after the rename, B9. Each step starts only after
+ * the one before has settled, so a cancel never cuts a running call short: it is honoured once
+ * that call has returned (B2 waits for `VACUUM INTO` and the check copy's close, ADR-0012 B2).
+ *
+ * The rename is the line ADR-0020 draws:
+ * - **Before it**, a failure ends the backup with the code of its step and a cancel ends it
+ *   without one; B9 then deletes the partial outputs (`<name>.zip.partial`, `backup-work/`), never
+ *   a final-named ZIP. A cancel wins over a failure that settles after it.
+ * - **After it**, the backup is done and verified. Each later step still runs, in order, and a
+ *   failure there is only a warning; a cancel no longer undoes anything.
+ *
+ * Failures are mapped by `code` alone: home-core's `snapshot-failed` and `snapshot-damaged` (B2–B4,
+ * ADR-0013 §5) and the app's `BackupArchiveError` (B5–B8, ADR-0017, ADR-0020) pass on as their
+ * detail; a `resultCode` on a cause chain never changes the outcome. Nothing here reads or sets the
+ * database's start status, so no backup failure ever leads into safe mode.
+ *
+ * Logs: only `name`, `code` and `step` of a failure or warning, through `report`; never a `cause`,
+ * a `message`, a path or a file name (ADR-0012 §11, ADR-0020 §1).
+ */
+import {
+  DatabaseError,
+  END_RECORDS_MAX_LENGTH,
+  hasIntactEndRecord,
+  type BackupSnapshot,
+  type DatabaseErrorDetail,
+} from '@nordbrise/home-core';
+
+import { joinPath, nameOf } from '../database/paths';
+import {
+  BackupArchiveError,
+  type BackupArchiveFailure,
+  type WrittenBackupArchive,
+} from './backup-archive';
+import {
+  BACKUP_WORK_FOLDER,
+  BACKUPS_FOLDER,
+  MANUAL_BACKUPS_FOLDER,
+  PARTIAL_SUFFIX,
+  WORKING_COPY_FILE,
+  ZIP_SUFFIX,
+} from './backup-layout';
+import { runDataOperation, type DataOperationOutcome } from './data-operation';
+import type { DataLock } from './data-lock';
+import type { LeftoverCleanupOptions, LeftoverFiles } from './leftover-cleanup';
+import { isManualBackupFolderName } from './manual-backup-folders';
+
+/**
+ * Adapter: the file operations of the backup service. The leftover cleanup's (`LeftoverFiles`,
+ * which never touch `data/` on the device) plus creating a folder. Paths are plain absolute paths;
+ * each call throws if it fails.
+ */
+export interface BackupStepFiles extends LeftoverFiles {
+  /** Creates the directory `path`, whose parent exists; throws if anything sits at `path`. */
+  createDirectory(path: string): void;
+}
+
+/**
+ * The steps that read the data and write the archive, bound to the live database and the device
+ * by the wiring. Each rejects only with the errors named, or the backup rejects with what it got.
+ */
+export interface BackupSteps {
+  /**
+   * B2–B4: home-core's `createBackupSnapshot` on the live database, into `snapshotPath`.
+   * Rejects only with a `DatabaseError` `snapshot-failed` (with a step) or `snapshot-damaged`.
+   */
+  createSnapshot(snapshotPath: string): Promise<BackupSnapshot>;
+  /** B5–B7: `writeBackupArchive`. Rejects only with a `BackupArchiveError`. */
+  writeArchive(snapshot: BackupSnapshot, partialPath: string): Promise<WrittenBackupArchive>;
+  /** B8's read-back: `readBackBackupArchive`. Rejects only with a `BackupArchiveError`. */
+  readBack(snapshot: BackupSnapshot, archive: WrittenBackupArchive): Promise<void>;
+}
+
+/** Whether the user asked to cancel; an `AbortSignal` fits. Read between steps only. */
+export interface CancelSignal {
+  readonly aborted: boolean;
+}
+
+/** B2–B4's failure, as home-core's `DatabaseError` carries it (ADR-0013 §5). */
+export type SnapshotStepFailure =
+  | Extract<DatabaseErrorDetail, { readonly code: 'snapshot-failed'; readonly step: unknown }>
+  | Extract<DatabaseErrorDetail, { readonly code: 'snapshot-damaged' }>;
+
+/** Why a backup ended without a verified ZIP under its final name, discriminated by `code`. */
+export type BackupStepsFailure = SnapshotStepFailure | BackupArchiveFailure;
+
+/** A step after the rename (ADR-0020 §3). */
+export type AfterRenameStep =
+  /** Deleting the previous manual backup's folder. */
+  | 'previous-backup'
+  /** Writing `last_backup_at`. */
+  | 'last-backup-at'
+  /** Deleting `backup-work/`. */
+  | 'B9';
+
+/**
+ * A step after the rename that did not do its work: a warning, never a failure of the backup.
+ * In memory only, for tests and dev logs: no text, no i18n key, no support data (ADR-0020 §3).
+ */
+export interface BackupWarning {
+  readonly step: AfterRenameStep;
+  /**
+   * `end-record-not-intact`: the new ZIP's end record did not read back intact, so the previous
+   * manual backup was kept. `error`: the step threw.
+   */
+  readonly code: 'end-record-not-intact' | 'error';
+}
+
+/** How the backup steps ended. */
+export type BackupStepsOutcome =
+  /** The ZIP is verified under its final name; `warnings` lists the steps after it that failed. */
+  | {
+      readonly status: 'done';
+      readonly zipPath: string;
+      /** How many referenced files were missing (B4); the user is told how many. */
+      readonly missingFiles: number;
+      readonly warnings: readonly BackupWarning[];
+    }
+  /** The user cancelled before the rename; the partial outputs are deleted. */
+  | { readonly status: 'cancelled' }
+  /** A step up to and including the rename failed; the partial outputs are deleted. */
+  | { readonly status: 'failed'; readonly failure: BackupStepsFailure };
+
+/**
+ * What a dev log may hold of a failure or warning: the error's `name` (or its type), a code and
+ * the step. Never a `cause`, a `message`, a path or a file name.
+ */
+export interface BackupReport {
+  readonly name: string;
+  readonly code: string;
+  readonly step: string;
+}
+
+/** Receives every failure and warning of a backup, for dev logs. */
+export type ReportBackup = (report: BackupReport) => void;
+
+/** A step the caller runs after the rename, before B9. */
+export interface AfterRenameAction {
+  readonly step: AfterRenameStep;
+  /** Does the step's work; returns a warning code if it chose not to, and throws if it failed. */
+  run(): 'end-record-not-intact' | null;
+}
+
+/** What `runBackupSteps` needs. */
+export interface BackupStepsOptions {
+  readonly files: BackupStepFiles;
+  readonly steps: BackupSteps;
+  /**
+   * The final path of the ZIP, in a folder that exists. B7 writes `<zipPath>.partial` beside it;
+   * B8 renames that to `zipPath`.
+   */
+  readonly zipPath: string;
+  /** The caller's steps after the rename, in order; B9 follows them. */
+  readonly afterRename: readonly AfterRenameAction[];
+  readonly signal: CancelSignal;
+  readonly report: ReportBackup;
+}
+
+/** The paths of one run. */
+interface WorkPaths {
+  readonly backupWork: string;
+  readonly snapshotPath: string;
+  readonly partialPath: string;
+}
+
+/** How the steps up to the rename ended. */
+type UpToRename =
+  | { readonly status: 'renamed'; readonly snapshot: BackupSnapshot }
+  | Extract<BackupStepsOutcome, { readonly status: 'cancelled' | 'failed' }>;
+
+/** A backup the user cancelled before the rename; shared with R8 (`safety-backup.ts`). */
+export const CANCELLED = Object.freeze({ status: 'cancelled' } as const);
+
+/**
+ * Creating a folder for B2's working copy failed. It prepares B2's `VACUUM INTO`, so it ends the
+ * backup as B2 does with any cause but storage or damage (ADR-0012 B2, ADR-0013 §5): a retry and
+ * the ways out. Shared with R8 (`safety-backup.ts`).
+ */
+export const FOLDER_FAILURE: SnapshotStepFailure = Object.freeze({
+  code: 'snapshot-failed',
+  step: 'B2',
+  reason: 'error',
+  resultCode: null,
+});
+
+/** The `name` reported for a warning that no error caused. */
+const WARNING_WITHOUT_ERROR = 'BackupWarning';
+
+/** The rename at the end of B8 failed (ADR-0020 §1). */
+const RENAME_FAILURE: BackupArchiveFailure = Object.freeze({
+  code: 'archive-failed',
+  step: 'B8',
+  reason: 'error',
+});
+
+/**
+ * B2–B9 into `options.zipPath` (Template Method, see the module comment). The caller holds the
+ * data lock: R8 calls this inside the restore's lock, never through `runDataOperation`, which is
+ * not re-entrant (`data-lock.ts`).
+ *
+ * @throws whatever a step of `options.steps` throws besides the errors its contract names, after
+ *   B9 deleted the partial outputs: a bug in a port, never a mapped failure.
+ */
+export async function runBackupSteps(options: BackupStepsOptions): Promise<BackupStepsOutcome> {
+  const work = workPaths(options);
+  let upToRename: UpToRename;
+  try {
+    upToRename = await stepsUpToRename(options, work);
+  } catch (error) {
+    deletePartialOutputs(options, work);
+    throw error;
+  }
+  if (upToRename.status !== 'renamed') {
+    deletePartialOutputs(options, work);
+    return upToRename;
+  }
+  return {
+    status: 'done',
+    zipPath: options.zipPath,
+    missingFiles: upToRename.snapshot.missingFiles.length,
+    warnings: stepsAfterRename(options, work),
+  };
+}
+
+function workPaths(options: BackupStepsOptions): WorkPaths {
+  const backupWork = joinPath(options.files.documentDirectory, BACKUP_WORK_FOLDER);
+  return {
+    backupWork,
+    snapshotPath: joinPath(backupWork, WORKING_COPY_FILE),
+    partialPath: `${options.zipPath}${PARTIAL_SUFFIX}`,
+  };
+}
+
+/** The working folder, B2–B8 and the rename; cancels are checked between them. */
+async function stepsUpToRename(options: BackupStepsOptions, work: WorkPaths): Promise<UpToRename> {
+  const { files, steps, signal } = options;
+  if (signal.aborted) return CANCELLED;
+  try {
+    files.createDirectory(work.backupWork);
+  } catch (error) {
+    return failed(options, { failure: FOLDER_FAILURE, error, phase: 'B2' });
+  }
+
+  const snapshot = await settle(() => steps.createSnapshot(work.snapshotPath));
+  if (signal.aborted) return CANCELLED;
+  if (!snapshot.ok) {
+    const { error } = snapshot;
+    return failed(options, { failure: snapshotFailureOf(error), error, phase: 'B2-B4' });
+  }
+
+  const archive = await settle(() => steps.writeArchive(snapshot.value, work.partialPath));
+  if (signal.aborted) return CANCELLED;
+  if (!archive.ok) {
+    const { error } = archive;
+    return failed(options, { failure: archiveFailureOf(error), error, phase: 'B5-B7' });
+  }
+
+  const readBack = await settle(() => steps.readBack(snapshot.value, archive.value));
+  if (signal.aborted) return CANCELLED;
+  if (!readBack.ok) {
+    const { error } = readBack;
+    return failed(options, { failure: archiveFailureOf(error), error, phase: 'B8' });
+  }
+
+  try {
+    files.rename(work.partialPath, options.zipPath);
+  } catch (error) {
+    // A cancel that came while the rename ran counts as before it, since the rename did not land.
+    if (signal.aborted) return CANCELLED;
+    return failed(options, { failure: RENAME_FAILURE, error, phase: 'B8' });
+  }
+  return { status: 'renamed', snapshot: snapshot.value };
+}
+
+/** How a call settled: its value, or the error it threw or rejected with. */
+type Settled<T> =
+  { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: unknown };
+
+/** Runs `call` and waits until it has settled; the returned promise never rejects. */
+async function settle<T>(call: () => Promise<T>): Promise<Settled<T>> {
+  try {
+    return { ok: true, value: await call() };
+  } catch (error) {
+    return { ok: false, error };
+  }
+}
+
+/**
+ * The detail of B2–B4's error, by its code. Any other error breaks `createSnapshot`'s contract
+ * (ADR-0013 §5) and is thrown on.
+ */
+function snapshotFailureOf(error: unknown): SnapshotStepFailure {
+  if (error instanceof DatabaseError) {
+    const { detail } = error;
+    if (detail.code === 'snapshot-damaged') return detail;
+    if (detail.code === 'snapshot-failed' && detail.step !== undefined) return detail;
+  }
+  throw error;
+}
+
+/** The detail of B5–B8's error. Any other error breaks the port's contract and is thrown on. */
+function archiveFailureOf(error: unknown): BackupArchiveFailure {
+  if (error instanceof BackupArchiveError) return error.detail;
+  throw error;
+}
+
+/** A failure, the error behind it and the steps that were running. */
+export interface StepFailure {
+  readonly failure: BackupStepsFailure;
+  readonly error: unknown;
+  /** The step reported when `failure` names none (`snapshot-damaged`, B5's storage and caps). */
+  readonly phase: 'B2' | 'B2-B4' | 'B5-B7' | 'B8';
+}
+
+/** Reports the failure and returns it as the outcome; shared with R8 (`safety-backup.ts`). */
+export function failed(
+  options: { readonly report: ReportBackup },
+  { failure, error, phase }: StepFailure,
+): Extract<BackupStepsOutcome, { readonly status: 'failed' }> {
+  options.report({
+    name: nameOfError(error),
+    code: failure.code,
+    step: 'step' in failure ? failure.step : phase,
+  });
+  return { status: 'failed', failure };
+}
+
+/**
+ * B9 after a failure or cancel: deletes `<name>.zip.partial` and `backup-work/`, never the final
+ * name, which a rename that reported a failure may still have reached (ADR-0020 §2). A failed
+ * deletion is reported only; the next leftover cleanup removes what is left.
+ */
+function deletePartialOutputs(options: BackupStepsOptions, work: WorkPaths): void {
+  const { files } = options;
+  attemptB9(options, () => {
+    if (files.kind(work.partialPath) === 'file') files.removeFile(work.partialPath);
+  });
+  attemptB9(options, () => removeBackupWork(files, work));
+}
+
+/** Runs one deletion of B9; a failure is reported, never thrown. */
+function attemptB9(options: { readonly report: ReportBackup }, action: () => void): void {
+  try {
+    action();
+  } catch (error) {
+    options.report({ name: nameOfError(error), code: 'error', step: 'B9' });
+  }
+}
+
+function removeBackupWork(files: BackupStepFiles, work: WorkPaths): void {
+  if (files.kind(work.backupWork) === 'directory') files.removeDirectory(work.backupWork);
+}
+
+/**
+ * The caller's steps after the rename, then B9. Each runs even if one before it failed; a failure
+ * is a warning (ADR-0020 §3).
+ */
+function stepsAfterRename(options: BackupStepsOptions, work: WorkPaths): BackupWarning[] {
+  const b9: AfterRenameAction = {
+    step: 'B9',
+    run: () => {
+      removeBackupWork(options.files, work);
+      return null;
+    },
+  };
+  const warnings: BackupWarning[] = [];
+  for (const action of [...options.afterRename, b9]) {
+    const warning = runAfterRename(action, options.report);
+    if (warning !== null) warnings.push(warning);
+  }
+  return warnings;
+}
+
+/** Runs one step after the rename; its failure becomes a reported warning, never an error. */
+function runAfterRename(action: AfterRenameAction, report: ReportBackup): BackupWarning | null {
+  let warning: BackupWarning;
+  let name: string;
+  try {
+    const code = action.run();
+    if (code === null) return null;
+    warning = { step: action.step, code };
+    name = WARNING_WITHOUT_ERROR;
+  } catch (error) {
+    warning = { step: action.step, code: 'error' };
+    name = nameOfError(error);
+  }
+  report({ name, code: warning.code, step: warning.step });
+  return warning;
+}
+
+/**
+ * The loggable kind of `error`: its `name`, never its `message`, which can name a path. Shared
+ * with R8 (`safety-backup.ts`).
+ */
+export function nameOfError(error: unknown): string {
+  return error instanceof Error ? error.name : typeof error;
+}
+
+/**
+ * Whether the live database may be written. In safe mode it never is (ADR-0011 points 4 and 7,
+ * ADR-0012 B8), so that mode has no write to offer.
+ */
+export type LiveDataMode =
+  | {
+      readonly kind: 'normal';
+      /** Stores `last_backup_at` (home-core's `recordLastBackupAt` on the live database). */
+      recordLastBackupAt(backedUpAt: number): void;
+    }
+  | { readonly kind: 'safe' };
+
+/** What `runManualBackup` needs. */
+export interface ManualBackupOptions {
+  readonly lock: DataLock;
+  /** The leftover cleanup of B1; it runs on `files`. */
+  readonly cleanup: Omit<LeftoverCleanupOptions, 'files'>;
+  readonly files: BackupStepFiles;
+  readonly steps: BackupSteps;
+  /** The clock in ms UTC, read once after B1: the `<ms>` of the folder and `last_backup_at`. */
+  readonly now: () => number;
+  /**
+   * The ZIP's name, ending in `.zip`: from i18n plus the date, never a property name or address
+   * (ADR-0012 §6). Plain ASCII letters, digits, `.`, `_` and `-`, starting with a letter or digit.
+   */
+  readonly fileName: string;
+  readonly mode: LiveDataMode;
+  readonly signal: CancelSignal;
+  readonly report: ReportBackup;
+}
+
+/** The longest `fileName` without `.zip`, so the partial file's name stays short. */
+const FILE_NAME_BASE_MAX_LENGTH = 96;
+
+const FILE_NAME_BASE = new RegExp(
+  `^[A-Za-z0-9][A-Za-z0-9._-]{0,${FILE_NAME_BASE_MAX_LENGTH - 1}}$`,
+);
+
+/** `fileName` breaks the rule of `ManualBackupOptions.fileName`. A wiring error; no name in it. */
+export class InvalidBackupFileNameError extends Error {
+  override readonly name = 'InvalidBackupFileNameError';
+  readonly code = 'invalidBackupFileName';
+
+  constructor() {
+    super('the backup file name is no plain ASCII name ending in .zip');
+  }
+}
+
+/** The clock gave no time that names a manual-backup folder. Mapped like a failed folder. */
+class InvalidBackupTimeError extends Error {
+  override readonly name = 'InvalidBackupTimeError';
+  readonly code = 'invalidBackupTime';
+
+  constructor() {
+    super('the clock gave no safe integer of ms for the backup folder');
+  }
+}
+
+/**
+ * Facade: a manual backup, B1–B9. B1 is `runDataOperation`: the data lock and the leftover
+ * cleanup; a restore marker or a failed cleanup starts nothing. Then the folder
+ * `backups/manual/<ms>/` and `runBackupSteps` into `<ms>/<fileName>`. After the rename, if the new
+ * ZIP's end record reads back intact (`hasIntactEndRecord`), every other `<ms>` folder in
+ * `backups/manual/` is deleted, so exactly one manual backup stays (ADR-0012 §6); outside safe mode
+ * `last_backup_at` is set to `<ms>`, so the reminder and the backup screen share one date; then
+ * B9. A backup that does not end `done` also deletes its `<ms>/` folder, if it is empty.
+ *
+ * The lock is released when the backup settles, also after a warning or an error. The UI shows
+ * that a backup waits for the lock with `lock.isBusy()`.
+ *
+ * @throws {InvalidBackupFileNameError} before the lock is taken, if `fileName` breaks its rule.
+ * @throws what `runBackupSteps` throws, after the lock is released.
+ */
+export async function runManualBackup(
+  options: ManualBackupOptions,
+): Promise<DataOperationOutcome<BackupStepsOutcome>> {
+  if (!isBackupFileName(options.fileName)) throw new InvalidBackupFileNameError();
+  return runDataOperation(
+    { kind: 'backup', lock: options.lock, cleanup: { ...options.cleanup, files: options.files } },
+    () => backUpManually(options),
+  );
+}
+
+function isBackupFileName(fileName: string): boolean {
+  return (
+    fileName.endsWith(ZIP_SUFFIX) && FILE_NAME_BASE.test(fileName.slice(0, -ZIP_SUFFIX.length))
+  );
+}
+
+/** The paths of one manual backup. */
+interface ManualBackupPaths {
+  /** `backups/manual/`. */
+  readonly manual: string;
+  /** `backups/manual/<ms>/`. */
+  readonly folder: string;
+  readonly zipPath: string;
+  readonly takenAt: number;
+}
+
+/** B2–B9 of a manual backup, under the lock and after the cleanup. */
+async function backUpManually(options: ManualBackupOptions): Promise<BackupStepsOutcome> {
+  if (options.signal.aborted) return CANCELLED;
+  const takenAt = options.now();
+  const manual = joinPath(
+    joinPath(options.files.documentDirectory, BACKUPS_FOLDER),
+    MANUAL_BACKUPS_FOLDER,
+  );
+  const folder = joinPath(manual, String(takenAt));
+  const paths: ManualBackupPaths = {
+    manual,
+    folder,
+    zipPath: joinPath(folder, options.fileName),
+    takenAt,
+  };
+  try {
+    createManualBackupFolder(options.files, paths);
+  } catch (error) {
+    return failed(options, { failure: FOLDER_FAILURE, error, phase: 'B2' });
+  }
+
+  let outcome: BackupStepsOutcome;
+  try {
+    outcome = await runBackupSteps({
+      files: options.files,
+      steps: options.steps,
+      zipPath: paths.zipPath,
+      afterRename: manualStepsAfterRename(options, paths),
+      signal: options.signal,
+      report: options.report,
+    });
+  } catch (error) {
+    removeEmptyFolder(options, folder);
+    throw error;
+  }
+  if (outcome.status !== 'done') removeEmptyFolder(options, folder);
+  return outcome;
+}
+
+/**
+ * Creates `backups/` and `backups/manual/` if missing, then `<ms>/`, which must be new: a folder
+ * that is there already belongs to another backup.
+ *
+ * @throws {InvalidBackupTimeError} if `<ms>` is no manual-backup folder name.
+ * @throws whatever `createDirectory` throws.
+ */
+function createManualBackupFolder(files: BackupStepFiles, paths: ManualBackupPaths): void {
+  if (!isManualBackupFolderName(nameOf(paths.folder))) throw new InvalidBackupTimeError();
+  ensureFolders(files, [joinPath(files.documentDirectory, BACKUPS_FOLDER), paths.manual]);
+  files.createDirectory(paths.folder);
+}
+
+/**
+ * Creates each of `folders` that is not a folder yet, in the given order (parents first). Shared
+ * with R8 (`safety-backup.ts`).
+ *
+ * @throws whatever `kind` or `createDirectory` throws; the folders before it stay.
+ */
+export function ensureFolders(files: BackupStepFiles, folders: readonly string[]): void {
+  for (const folder of folders) {
+    if (files.kind(folder) !== 'directory') files.createDirectory(folder);
+  }
+}
+
+/** Deleting the previous backup, then – outside safe mode – `last_backup_at` (ADR-0012 B8). */
+function manualStepsAfterRename(
+  options: ManualBackupOptions,
+  paths: ManualBackupPaths,
+): AfterRenameAction[] {
+  const previousBackup: AfterRenameAction = {
+    step: 'previous-backup',
+    run: () => deletePreviousBackups(options.files, paths),
+  };
+  const { mode } = options;
+  if (mode.kind === 'safe') return [previousBackup];
+  return [
+    previousBackup,
+    {
+      step: 'last-backup-at',
+      run: () => {
+        mode.recordLastBackupAt(paths.takenAt);
+        return null;
+      },
+    },
+  ];
+}
+
+/**
+ * Deletes every `<ms>` folder in `backups/manual/` but the new one, only once the new ZIP's end
+ * record reads back intact: without `fsync` a final name alone does not prove the file is whole
+ * (ADR-0012 §5). Entries with other names are not the app's and stay.
+ */
+function deletePreviousBackups(
+  files: BackupStepFiles,
+  paths: ManualBackupPaths,
+): 'end-record-not-intact' | null {
+  const { size, tail } = files.readEnd(paths.zipPath, END_RECORDS_MAX_LENGTH);
+  if (!hasIntactEndRecord(tail, size)) return 'end-record-not-intact';
+  const newFolder = nameOf(paths.folder);
+  const previous = files
+    .list(paths.manual)
+    .filter((name) => name !== newFolder && isManualBackupFolderName(name))
+    .map((name) => joinPath(paths.manual, name))
+    .filter((path) => files.kind(path) === 'directory');
+  for (const path of previous) files.removeDirectory(path);
+  return null;
+}
+
+/**
+ * B9 of a manual backup that did not end `done`: deletes its `<ms>/` folder if nothing is in it.
+ * A ZIP that a failed rename still moved there stays (ADR-0020 §2); the cleanup judges it.
+ */
+function removeEmptyFolder(options: ManualBackupOptions, folder: string): void {
+  attemptB9(options, () => {
+    const { files } = options;
+    if (files.kind(folder) === 'directory' && files.list(folder).length === 0) {
+      files.removeDirectory(folder);
+    }
+  });
+}
+
+/**
+ * The `ReportBackup` of the app: logs a report in development builds only. A report holds no
+ * cause, message or path, so nothing else could leak; release builds log nothing all the same.
+ */
+export function reportBackupInDevelopment(report: BackupReport): void {
+  if (__DEV__) console.warn('Backup step reported', report);
+}

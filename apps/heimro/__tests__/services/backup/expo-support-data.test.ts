@@ -1,0 +1,306 @@
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+
+import { BACKUP_APP } from '../../../services/backup/backup-app';
+import {
+  createExpoSupportDataFiles,
+  DirectoryNotEmptyError,
+  discardLiveSupportData,
+  discardSupportDataAtStart,
+  writeLiveSupportData,
+} from '../../../services/backup/expo-support-data';
+import {
+  SupportDataError,
+  SupportFolderUnexpectedError,
+} from '../../../services/backup/support-data';
+
+/** The in-memory stand-in for expo-file-system and the native module, keyed by plain path. */
+interface FakePlatform {
+  readonly tree: Map<string, 'directory' | Uint8Array>;
+  readonly calls: string[];
+  availableDiskSpace: number | null;
+}
+
+// No native modules in Jest: `expo` hands out a stand-in for `StoredFileStat` over the same tree,
+// expo-file-system a stand-in for `File`, `Directory` and `Paths`, and expo-crypto fixed bytes.
+jest.mock('expo', () => {
+  const fake: FakePlatform = { tree: new Map(), calls: [], availableDiskSpace: null };
+  return {
+    requireNativeModule: (name: string) => {
+      fake.calls.push(`requireNativeModule ${name}`);
+      return {
+        lstat: (path: string) => {
+          const entry = fake.tree.get(path);
+          if (entry === undefined) return null;
+          return entry === 'directory'
+            ? { type: 'directory' }
+            : { type: 'file', size: entry.length };
+        },
+        realpath: (path: string) => path,
+      };
+    },
+    __fake: fake,
+  };
+});
+
+jest.mock('expo-file-system', () => {
+  const { __fake: fake } = jest.requireMock<{ __fake: FakePlatform }>('expo');
+  const pathOf = (uri: string): string => decodeURIComponent(uri.replace(/^file:\/\//, ''));
+  const parentOf = (path: string): string => path.slice(0, path.lastIndexOf('/'));
+  class Entry {
+    readonly path: string;
+    constructor(uri: string) {
+      this.path = pathOf(uri);
+    }
+    get name(): string {
+      return this.path.slice(this.path.lastIndexOf('/') + 1);
+    }
+  }
+  class File extends Entry {
+    create(): void {
+      fake.calls.push(`File.create ${this.path}`);
+      if (fake.tree.has(this.path)) throw new Error('fake: exists');
+      fake.tree.set(this.path, new Uint8Array());
+    }
+    delete(): void {
+      fake.calls.push(`File.delete ${this.path}`);
+      fake.tree.delete(this.path);
+    }
+    rename(name: string): void {
+      const data = fake.tree.get(this.path);
+      if (data === undefined) throw new Error('fake: missing');
+      fake.tree.delete(this.path);
+      fake.tree.set(`${parentOf(this.path)}/${name}`, data);
+    }
+    open(mode: string) {
+      fake.calls.push(`File.open ${this.path} ${mode}`);
+      const path = this.path;
+      const current = (): Uint8Array => {
+        const data = fake.tree.get(path);
+        if (!(data instanceof Uint8Array)) throw new Error('fake: no file');
+        return data;
+      };
+      const handle = {
+        offset: 0,
+        get size(): number {
+          return current().length;
+        },
+        readBytes: (length: number) => {
+          const chunk = current().slice(handle.offset, handle.offset + length);
+          handle.offset += chunk.length;
+          return Promise.resolve(chunk);
+        },
+        writeBytes: (bytes: Uint8Array) => {
+          const data = current();
+          const next = new Uint8Array(data.length + bytes.length);
+          next.set(data);
+          next.set(bytes, data.length);
+          fake.tree.set(path, next);
+          return Promise.resolve();
+        },
+        close: () => undefined,
+      };
+      return handle;
+    }
+  }
+  class Directory extends Entry {
+    list(): Entry[] {
+      return [...fake.tree.keys()]
+        .filter((key) => parentOf(key) === this.path)
+        .map((key) => new Entry(`file://${key}`));
+    }
+    create(): void {
+      fake.calls.push(`Directory.create ${this.path}`);
+      if (fake.tree.has(this.path)) throw new Error('fake: exists');
+      fake.tree.set(this.path, 'directory');
+    }
+    delete(): void {
+      fake.calls.push(`Directory.delete ${this.path}`);
+      for (const key of [...fake.tree.keys()]) {
+        if (key === this.path || key.startsWith(`${this.path}/`)) fake.tree.delete(key);
+      }
+    }
+  }
+  const Paths = {
+    document: { uri: 'file:///app/Documents/' },
+    cache: { uri: 'file:///app/Caches/' },
+    get availableDiskSpace(): number | null {
+      return fake.availableDiskSpace;
+    },
+    info: (uri: string) => {
+      const entry = fake.tree.get(pathOf(uri));
+      if (entry === undefined) return { exists: false, isDirectory: null };
+      return { exists: true, isDirectory: entry === 'directory' };
+    },
+  };
+  return { File, Directory, Paths, FileMode: { ReadOnly: 'r', WriteOnly: 'w' } };
+});
+
+jest.mock('expo-crypto', () => ({
+  getRandomValues: (array: Uint8Array) => array.fill(0x5a),
+}));
+
+const fake = jest.requireMock<{ __fake: FakePlatform }>('expo').__fake;
+
+const SUPPORT = '/app/Caches/support';
+const FOLDER = `${SUPPORT}/${'5a'.repeat(16)}`;
+const ZIP = `${FOLDER}/Heimro-Supportdaten-kein-Backup.zip`;
+
+const bytes = (text: string): Uint8Array => Uint8Array.from(text, (c) => c.charCodeAt(0));
+
+beforeEach(() => {
+  fake.tree.clear();
+  fake.calls.length = 0;
+  fake.availableDiskSpace = 1_000_000_000;
+  for (const folder of ['/app', '/app/Documents', '/app/Documents/data', '/app/Caches']) {
+    fake.tree.set(folder, 'directory');
+  }
+  fake.tree.set('/app/Documents/data/home.db', bytes('database'));
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
+describe('writeLiveSupportData', () => {
+  it('writes the ZIP under the cache with the German file name and the build values', async () => {
+    const written = await writeLiveSupportData('snapshot-damaged');
+
+    expect(written.path).toBe(ZIP);
+    const zip = fake.tree.get(ZIP);
+    if (!(zip instanceof Uint8Array)) throw new Error('no ZIP written');
+    expect(written.size).toBe(zip.length);
+    const text = String.fromCharCode(...zip);
+    expect(text).toContain(`"app":{"id":"${BACKUP_APP.id}","version":"${BACKUP_APP.version}"}`);
+    expect(text).toContain('"state":"snapshot-damaged"');
+    expect(text).toContain('data/home.db');
+    expect(fake.calls).toContain(`File.open ${ZIP}.partial w`);
+    expect(fake.calls).toContain('File.open /app/Documents/data/home.db r');
+    expect(fake.calls).toContain('requireNativeModule StoredFileStat');
+  });
+
+  it('rejects with insufficient-storage and leaves nothing in the cache', async () => {
+    fake.availableDiskSpace = 1_000;
+
+    const error = await writeLiveSupportData('snapshot-damaged').catch((reason: unknown) => reason);
+
+    expect(error).toBeInstanceOf(SupportDataError);
+    expect((error as SupportDataError).detail.code).toBe('insufficient-storage');
+    expect([...fake.tree.keys()].filter((key) => key.startsWith(SUPPORT))).toEqual([]);
+  });
+});
+
+describe('discardLiveSupportData', () => {
+  it('deletes the support data', async () => {
+    await writeLiveSupportData('snapshot-damaged');
+
+    await discardLiveSupportData();
+
+    expect([...fake.tree.keys()].filter((key) => key.startsWith(SUPPORT))).toEqual([]);
+  });
+
+  it('never rejects, and logs only the error name', async () => {
+    fake.tree.set(SUPPORT, bytes('a file'));
+    const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    await expect(discardLiveSupportData()).resolves.toBeUndefined();
+
+    expect(log).toHaveBeenCalledWith('Support data could not be deleted', {
+      name: 'SupportFolderUnexpectedError',
+    });
+  });
+
+  it('logs a thrown non-error by its type', async () => {
+    const { Paths } = jest.requireMock<{ Paths: { info: (uri: string) => unknown } }>(
+      'expo-file-system',
+    );
+    jest.spyOn(Paths, 'info').mockImplementation(() => {
+      throw 'a string, not an error';
+    });
+    fake.tree.set(SUPPORT, 'directory');
+    fake.tree.set(FOLDER, 'directory');
+    fake.tree.set(ZIP, bytes('zip'));
+    const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    await expect(discardLiveSupportData()).resolves.toBeUndefined();
+
+    expect(log).toHaveBeenCalledWith('Support data could not be deleted', { name: 'string' });
+  });
+
+  it('logs nothing in a release build', async () => {
+    const scope = globalThis as unknown as { __DEV__: boolean };
+    const wasDevelopment = scope.__DEV__;
+    scope.__DEV__ = false;
+    try {
+      fake.tree.set(SUPPORT, bytes('a file'));
+      const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      await expect(discardLiveSupportData()).resolves.toBeUndefined();
+
+      expect(log).not.toHaveBeenCalled();
+    } finally {
+      scope.__DEV__ = wasDevelopment;
+    }
+  });
+});
+
+describe('discardSupportDataAtStart', () => {
+  it('deletes support data left from an earlier run, deciding with the native module', () => {
+    fake.tree.set(SUPPORT, 'directory');
+    fake.tree.set(FOLDER, 'directory');
+    fake.tree.set(`${ZIP}.partial`, bytes('cut'));
+
+    discardSupportDataAtStart();
+
+    expect([...fake.tree.keys()].filter((key) => key.startsWith(SUPPORT))).toEqual([]);
+    expect(fake.calls).toContain('requireNativeModule StoredFileStat');
+  });
+
+  it('throws for the start cleanup run to report, and leaves an unknown entry', () => {
+    fake.tree.set(SUPPORT, 'directory');
+    fake.tree.set(`${SUPPORT}/unexpected`, 'directory');
+
+    expect(() => discardSupportDataAtStart()).toThrow(SupportFolderUnexpectedError);
+
+    expect(fake.tree.has(`${SUPPORT}/unexpected`)).toBe(true);
+  });
+});
+
+describe('createExpoSupportDataFiles', () => {
+  it('takes the cache directory from Paths.cache and loads FileStat on first use only', () => {
+    const load = jest.fn(() => ({ lstat: () => null, realpath: (path: string) => path }));
+
+    const files = createExpoSupportDataFiles(load);
+
+    expect(files.cacheDirectory).toBe('/app/Caches');
+    expect(load).not.toHaveBeenCalled();
+    expect(files.fileStat.lstat('/app')).toBeNull();
+    expect(files.fileStat.lstat('/app')).toBeNull();
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it('deletes only an empty folder', () => {
+    fake.tree.set(SUPPORT, 'directory');
+    fake.tree.set(FOLDER, 'directory');
+    const files = createExpoSupportDataFiles();
+
+    expect(() => files.removeEmptyDirectory(SUPPORT)).toThrow(DirectoryNotEmptyError);
+    expect(fake.tree.has(FOLDER)).toBe(true);
+
+    files.removeEmptyDirectory(FOLDER);
+    expect(fake.tree.has(FOLDER)).toBe(false);
+  });
+
+  it('creates a new file only where nothing is', () => {
+    fake.tree.set(ZIP, bytes('old'));
+    const files = createExpoSupportDataFiles();
+
+    expect(() => files.createNew(ZIP)).toThrow();
+    expect(fake.tree.get(ZIP)).toEqual(bytes('old'));
+  });
+
+  it('reports the free storage from Paths', () => {
+    fake.availableDiskSpace = 42;
+
+    expect(createExpoSupportDataFiles().availableDiskSpace()).toBe(42);
+  });
+});

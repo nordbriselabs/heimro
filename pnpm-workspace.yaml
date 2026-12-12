@@ -1,0 +1,59 @@
+packages:
+  - 'apps/*'
+  - 'packages/*'
+
+# One exact version per dependency for every package that uses it (ADR-0011, point 1). Exact pins
+# because generated SQL ends up in stored data; an upgrade is its own PR. A package references an
+# entry with `"<name>": "catalog:"`.
+catalog:
+  '@types/better-sqlite3': 9.6.0
+  better-sqlite3: 13.2.0
+  drizzle-kit: 0.31.11
+  drizzle-orm: 0.45.4
+  zod: 4.6.7
+
+# Install scripts of dependencies, reviewed: none of them needs to run. A key is a package name and
+# covers every version of it. `false` runs no script and silences pnpm's "Ignored build scripts"
+# notice; an unlisted package with a script fails the install once pnpm 11 makes that strict.
+allowBuilds:
+  # Its prebuilt binary loads without a build; pnpm reports a script because the package contains
+  # a `binding.gyp`. `true` would run `node-gyp rebuild`, which needs a C++ toolchain, and the
+  # self-built binary in `build/` would then take precedence over the prebuilt one (issue #44).
+  better-sqlite3: false
+  # Each version (from vite, tsx and drizzle-kit) gets its platform binary as an optional
+  # dependency; the script only checks or optimises that binary.
+  esbuild: false
+  # Its prebuilt binary comes as an optional dependency; the script builds only on request
+  # (`npm_config_build_from_source`).
+  '@parcel/watcher': false
+
+# Security overrides for transitive dependencies. Each entry names its advisories and when to
+# remove it.
+overrides:
+  # GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4 (#229, #234): the minimatch that expo's
+  # @expo/fingerprint brings is vulnerable; 11.0.8 fixes both. Remove once @expo/fingerprint itself
+  # requires minimatch >=11.0.8. The jest path has its own entries below (#280).
+  '@expo/fingerprint>minimatch': ^11.0.8
+  # GHSA-3g3m-2fjr-6pw4, GHSA-qxr8-q827-836c and GHSA-c6wh-w8c3-cv3g (#280): jest 30.5 brings
+  # glob 13 (@jest/reporters, jest-config, jest-runtime) and, through babel-plugin-istanbul,
+  # test-exclude 7 with glob 10; glob 14.0.6 fixes all three. Jest calls only `glob.sync(pattern,
+  # { windowsPathsNoEscape })`, and test-exclude only `glob()`/`glob.sync()` with cwd, nodir, dot,
+  # posix and ignore: unchanged in glob 14. `test-exclude@7` leaves the glob 7 of
+  # @react-native/jest-preset's test-exclude 6 alone; glob 14 would break its callback API.
+  # Remove each entry once its parent itself requires glob >=14.0.6.
+  '@jest/reporters>glob': ^14.0.6
+  jest-config>glob: ^14.0.6
+  jest-runtime>glob: ^14.0.6
+  test-exclude@7>glob: ^14.0.6
+  # GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4 via jest (#280): minimatch 11.0.8 fixes both.
+  # test-exclude 7 calls only `minimatch(path, pattern, { dot })`, unchanged in minimatch 11; glob
+  # 14 asks for ^11.0.5, so the floor keeps it on a fixed version. Remove once test-exclude and
+  # glob 14 themselves require minimatch >=11.0.8.
+  test-exclude@7>minimatch: ^11.0.8
+  glob@14>minimatch: ^11.0.8
+  # GHSA-67mh-4wv8-2f99 (#297): drizzle-kit 0.31.11 (latest stable) still declares
+  # @esbuild-kit/esm-loader, whose @esbuild-kit/core-utils pins esbuild 0.18.20; 0.25.0 fixes it.
+  # drizzle-kit never loads @esbuild-kit (it uses tsx and its own esbuild ^0.25.4), and core-utils
+  # calls only `transform`/`transformSync` with options esbuild 0.25 still accepts. Dev tooling
+  # only. Remove once drizzle-kit drops @esbuild-kit or core-utils requires esbuild >=0.25.0.
+  '@esbuild-kit/core-utils>esbuild': ^0.25.12

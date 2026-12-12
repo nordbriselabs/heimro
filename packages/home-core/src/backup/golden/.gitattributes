@@ -1,0 +1,2 @@
+# Golden backups are binary and checked byte for byte: no line-ending or text conversion.
+*.zip binary

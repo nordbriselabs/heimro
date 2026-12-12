@@ -1,0 +1,105 @@
+import { describe, expect, it } from '@jest/globals';
+
+import { createFormatters, format, resolveFormatLocale } from '../../i18n/format';
+
+// Intl separates amount and currency sign with a no-break space, not a plain one.
+const NBSP = '\u00A0';
+// No offset means local time (ECMAScript), so this is midday on 22 November in whatever time
+// zone the tests run, and the formatted day never shifts.
+const sunday = new Date('2026-11-22T12:00:00');
+
+describe('resolveFormatLocale (ADR-0009)', () => {
+  it('maps the regions DE, AT and CH to German for that region', () => {
+    expect(resolveFormatLocale([{ regionCode: 'DE' }])).toBe('de-DE');
+    expect(resolveFormatLocale([{ regionCode: 'AT' }])).toBe('de-AT');
+    expect(resolveFormatLocale([{ regionCode: 'CH' }])).toBe('de-CH');
+  });
+
+  it('accepts a lower-case region', () => {
+    expect(resolveFormatLocale([{ regionCode: 'at' }])).toBe('de-AT');
+  });
+
+  it('uses plain German for any other region', () => {
+    expect(resolveFormatLocale([{ regionCode: 'US' }])).toBe('de');
+    expect(resolveFormatLocale([{ regionCode: 'ES' }])).toBe('de');
+    expect(resolveFormatLocale([{ regionCode: 'LI' }])).toBe('de');
+  });
+
+  it('uses plain German when the device reports no region', () => {
+    expect(resolveFormatLocale([{ regionCode: null }])).toBe('de');
+    expect(resolveFormatLocale([{ regionCode: '' }])).toBe('de');
+    expect(resolveFormatLocale([])).toBe('de');
+  });
+
+  it('reads only the first device locale', () => {
+    expect(resolveFormatLocale([{ regionCode: 'US' }, { regionCode: 'DE' }])).toBe('de');
+  });
+
+  it('formats in German on an English device in Germany (issue #30)', () => {
+    // A variable, not an inline literal: the device reports both fields, but only the region is read.
+    const englishInGermany = { languageTag: 'en-DE', regionCode: 'DE' };
+    const locale = resolveFormatLocale([englishInGermany]);
+    const formatters = createFormatters(locale);
+
+    expect(locale).toBe('de-DE');
+    expect(formatters.dateLong(sunday)).toBe('Sonntag, 22. November 2026');
+    expect(formatters.number(1234.5)).toBe('1.234,5');
+    expect(formatters.money(123456)).toBe(`1.234,56${NBSP}\u20AC`);
+  });
+
+  // Exact regional output comes from the CLDR data of each ICU version, so these tests check only
+  // the part the region decides.
+  it('writes the Austrian month name in de-AT', () => {
+    const at = createFormatters(resolveFormatLocale([{ regionCode: 'AT' }]));
+    expect(at.dateLong(new Date('2026-01-04T12:00:00'))).toContain('J\u00E4nner');
+  });
+
+  it('uses the Swiss decimal point in de-CH', () => {
+    const ch = createFormatters(resolveFormatLocale([{ regionCode: 'CH' }]));
+    const formatted = ch.number(1234.5);
+    expect(formatted).toContain('.5');
+    expect(formatted).not.toContain(',5');
+  });
+
+  it('formats like Germany in plain de', () => {
+    const de = createFormatters(resolveFormatLocale([{ regionCode: 'ES' }]));
+    expect(de.dateLong(new Date('2026-01-04T12:00:00'))).toContain('Januar');
+    expect(de.number(1234.5)).toBe('1.234,5');
+  });
+});
+
+describe('createFormatters', () => {
+  const de = createFormatters('de-DE');
+
+  it('formats dates from a Date or a timestamp in ms (ADR-0007)', () => {
+    expect(de.dateLong(sunday)).toBe('Sonntag, 22. November 2026');
+    expect(de.dateLong(sunday.getTime())).toBe('Sonntag, 22. November 2026');
+    expect(de.date(sunday)).toBe('22.11.2026');
+    expect(de.date(sunday.getTime())).toBe('22.11.2026');
+  });
+
+  it('formats numbers', () => {
+    expect(de.number(1234.5)).toBe('1.234,5');
+  });
+
+  it('formats integer cents as euros', () => {
+    expect(de.money(123456)).toBe(`1.234,56${NBSP}€`);
+    expect(de.money(-500)).toBe(`-5,00${NBSP}€`);
+    expect(de.money(0)).toBe(`0,00${NBSP}€`);
+  });
+
+  it('follows the given locale', () => {
+    const us = createFormatters('en-US');
+    expect(us.dateLong(sunday)).toBe('Sunday, November 22, 2026');
+    expect(us.date(sunday)).toBe('11/22/2026');
+    expect(us.number(1234.5)).toBe('1,234.5');
+    expect(us.money(123456)).toBe('€1,234.56');
+  });
+});
+
+describe('format', () => {
+  it('formats for the device region (DE in tests, see jest.setup.ts)', () => {
+    expect(format.date(sunday)).toBe('22.11.2026');
+    expect(format.money(123456)).toBe(`1.234,56${NBSP}€`);
+  });
+});
