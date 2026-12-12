@@ -96,7 +96,8 @@ sessions) if the caller explicitly asks you to, and only as a comment. Never app
     (a file outside `docs/` – a renamed file by its old or new path –, not ending in `.md`, under
     `docs/adr/`, `docs/agent-team.md`, `docs/architecture.md`, a founder path of
     `scripts/guard/gate.mjs` such as a `CLAUDE.md`, `CLAUDE.local.md` or anything under a
-    `.claude` folder, or a change to the spec's "Data model"), say so in your first finding: it needs the `security-reviewer`.
+    `.claude` folder, or a change to the spec's "Data model"), say so in your first finding: it
+    needs the `security-reviewer`.
 13. **Hygiene** – Conventional Commits, English code/docs, English PR title, German PR
     description and comments (`CLAUDE.md` → Language), PR template filled in, issue linked,
     CI green (`check`, `guardrails`). A red `adr-approval` caused only by a `Proposed` ADR is not a
