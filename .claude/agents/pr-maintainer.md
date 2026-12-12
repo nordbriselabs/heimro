@@ -78,8 +78,8 @@ Return to your caller, in English, short:
 - `Content conflict: <files>` with one line per file on what each side wants, or
 - `Not updated: <reason>` (head moved, checks failing, not a team PR).
 
-Say plainly that the new head needs its reviews again: `pr-reviewer` and `security-reviewer`
-run on every new head, and an ADR's decision stays valid only if the ADR file did not change.
+Say plainly that the new head needs its reviews again: the reviews of the PR's review tier
+(ADR-0038) run on every new head, and an ADR's decision stays valid only if the ADR file did not change.
 
 ## Never
 
