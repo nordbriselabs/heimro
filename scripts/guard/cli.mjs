@@ -10,20 +10,20 @@
  * Compares HEAD with its merge base with `--base` (default `origin/main`). Without a base only
  * the whole-tree checks run (e.g. on pushes to `main`).
  *
- * `gate` prints one JSON line `{"phase", "founder", "liveSession"}` for the change from the merge
- * base of `--base` and `--head` (default `HEAD`) to `--head`: the reasons only the founder merges
- * it – scope changes in a spec included – and the changed paths that need a live session. With
- * `--pr <n>` (`--head` then the PR's head commit) it runs the merge guard's GitHub checks for
- * pull request `<n>` (ADR-0024) and prints `{"phase", "founder", "scope", "liveSession",
- * "decisions"}`: scope reasons move to `scope` only after a fully verified record of founder
+ * `gate` prints one JSON line `{"phase", "founder"}` for the change from the merge base of
+ * `--base` and `--head` (default `HEAD`) to `--head`: the reasons only the founder merges it –
+ * scope changes in a spec included. With `--pr <n>` (`--head` then the PR's head commit) it runs
+ * the merge guard's GitHub checks for pull request `<n>` (ADR-0024) and prints
+ * `{"phase", "founder", "scope", "decisions"}`: scope reasons move to `scope` only after a fully
+ * verified record of founder
  * decisions, whose links and `created_at` are in `decisions`; any failed read leaves them in
  * `founder`. It exits 0, or 2 when git fails or `<n>` is no PR number.
  *
  * `founder-paths <branch>` (also `pnpm guard:founder-paths <branch>`) fetches `main` and
  * `<branch>` from `origin` into the repository this script lives in, refuses to run if that
  * checkout's `scripts/guard/` differs from `origin/main`, and prints one JSON line
- * `{"phase", "founder", "liveSession", "branch", "head"}` for `origin/main...origin/<branch>`.
- * It exits 0 when both lists are empty, 1 with that JSON line when either is not, and 2 without
+ * `{"phase", "founder", "branch", "head"}` for `origin/main...origin/<branch>`. It exits 0 when
+ * `founder` is empty, 1 with that JSON line when it is not, and 2 without
  * a JSON line on any error (guard code that fails to load, invalid branch name, failed fetch,
  * unknown branch, git failure).
  *

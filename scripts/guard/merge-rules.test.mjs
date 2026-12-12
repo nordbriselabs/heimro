@@ -911,12 +911,12 @@ describe('guardVerdict for a merge', () => {
   });
 
   it('checks every file with the default phase, whatever its position in the list', () => {
-    const files = ['a.ts', 'b.ts', 'c.ts', 'docs/adr/0016-x.md', 'turbo.json'];
+    const files = ['a.ts', 'b.ts', 'c.ts', 'docs/adr/0016-x.md', 'LICENSE'];
     const { fileAt } = filesAt({
       [HEAD_SHA]: { 'docs/adr/0016-x.md': '# ADR-0016\n\n- **Founder gate:** no\n' },
     });
     const verdict = bash(MERGE, { deps: deps({ pullRequestFiles: () => files, fileAt }) });
-    assertDenied(verdict, /only the founder merges: turbo\.json is a founder path\./);
+    assertDenied(verdict, /only the founder merges: LICENSE is a founder path\./);
     const allowed = bash(MERGE, {
       deps: deps({ pullRequestFiles: () => files.slice(0, 4), fileAt }),
     });
@@ -991,7 +991,7 @@ describe('guardVerdict for a merge', () => {
     assert.deepEqual(bash(MERGE, { deps: app }), { allow: true });
   });
 
-  it('lets the team merge an ADR only with "Founder gate: no" before the beta', () => {
+  it('lets the team merge an ADR only with "Founder gate: no", in both phases', () => {
     const adr = 'docs/adr/0016-x.md';
     /** @param {string | null} content */
     const withAdr = (content) =>
@@ -1000,6 +1000,8 @@ describe('guardVerdict for a merge', () => {
         fileAt: filesAt(content === null ? {} : { [HEAD_SHA]: { [adr]: content } }).fileAt,
       });
     assert.deepEqual(bash(MERGE, { deps: withAdr('- **Founder gate:** no\n') }), { allow: true });
+    const beta = { ...withAdr('- **Founder gate:** no\n'), phase: /** @type {const} */ ('beta') };
+    assert.deepEqual(bash(MERGE, { deps: beta }), { allow: true });
     assertDenied(
       bash(MERGE, { deps: withAdr('- **Founder gate:** yes – supersedes ADR-0011\n') }),
       /0016-x\.md is classified as a plan change/,
@@ -1007,12 +1009,17 @@ describe('guardVerdict for a merge', () => {
     assertDenied(bash(MERGE, { deps: withAdr('# ADR-0016\n') }), /no readable "Founder gate"/);
     assertDenied(bash(MERGE, { deps: withAdr(null) }), /0016-x\.md is deleted/);
     const line = '- **Founder gate:** no\n';
-    const edited = deps({
-      pullRequestFiles: () => [adr],
-      fileAt: filesAt({ [BASE_SHA]: { [adr]: '# ADR-0016\n' }, [HEAD_SHA]: { [adr]: line } })
-        .fileAt,
-    });
-    assertDenied(bash(MERGE, { deps: edited }), /0016-x\.md changes an existing ADR/);
+    /** @param {string} before */
+    const edited = (before) =>
+      deps({
+        pullRequestFiles: () => [adr],
+        fileAt: filesAt({ [BASE_SHA]: { [adr]: before }, [HEAD_SHA]: { [adr]: line } }).fileAt,
+      });
+    assert.deepEqual(bash(MERGE, { deps: edited('# ADR-0016\n') }), { allow: true });
+    assertDenied(
+      bash(MERGE, { deps: edited('# ADR-0016\n\n- **Status:** Accepted\n') }),
+      /0016-x\.md: editing an ADR that is Accepted at the merge base/,
+    );
   });
 
   it('blocks when git or gh fail', () => {

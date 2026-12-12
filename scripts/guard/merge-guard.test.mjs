@@ -448,10 +448,10 @@ describe('merge-guard hook: merges it checks', () => {
     );
   });
 
-  it('blocks a PR that changes an existing ADR, even with "Founder gate: no"', () => {
+  it('blocks a PR that changes a decided ADR, even with "Founder gate: no"', () => {
     assertBlocked(
       bash(mergeCommand(ADR_PR)),
-      /only the founder merges: docs\/adr\/0001-a\.md changes an existing ADR\./,
+      /only the founder merges: docs\/adr\/0001-a\.md: editing an ADR that is Accepted at the merge base\./,
     );
   });
 
@@ -575,10 +575,10 @@ describe('merge-guard hook: merges through the GitHub MCP tool', () => {
     );
   });
 
-  it('blocks a PR that changes an existing ADR or adds one without a "Founder gate" line', () => {
+  it('blocks a PR that changes a decided ADR or adds one without a "Founder gate" line', () => {
     assertBlocked(
       mcp(MERGE_TOOL, mcpMergeInput(ADR_PR)),
-      /docs\/adr\/0001-a\.md changes an existing ADR/,
+      /docs\/adr\/0001-a\.md: editing an ADR that is Accepted at the merge base/,
     );
     assertBlocked(
       mcp(MERGE_TOOL, mcpMergeInput(NEW_ADR_PR)),

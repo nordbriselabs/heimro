@@ -21,8 +21,8 @@ locally `gh api --paginate`). A read that fails or stops early counts as not rea
 or create anything for that milestone in this run, and report it under "Probleme".
 
 You (the orchestrator) decide and dispatch. The `project-manager` drafts and creates, the
-`architect` reviews. The founder answers only the `needs-decision` questions that come out of it –
-nothing here waits for them: planning goes on with the rest of the run.
+`architect` reviews. The founder answers only the `needs-decision` questions on founder topics
+that come out of it – nothing here waits for them: planning goes on with the rest of the run.
 
 ## Never
 
@@ -171,7 +171,9 @@ section, the milestone list, the existing epics and issues, and drafts the cut a
   `size:*` with a one-line reason, and the spec section;
 - the order of the issues and which are on the critical path;
 - the epics that are missing;
-- questions only the founder can answer (return them; do not guess).
+- questions on the five founder topics (`CLAUDE.md` → "Questions and decisions for the
+  founder"; return them, do not guess), and under "Getroffene Annahmen" what it decided itself
+  where the spec left a detail open.
 
 A draft comment already there without a review after it is reused – do not draft again.
 
@@ -185,8 +187,11 @@ If a hard-to-reverse choice is hidden in the cut, it names the ADR as its own fi
 questions come back to you, not into the repository.
 
 The project manager folds the review in: it updates the cut (a new comment, first line
-`<!-- plan-final -->`, listing what changed), without a second review round – an open point the
-architect and the project manager do not agree on becomes a `needs-decision` question.
+`<!-- plan-final -->`, listing what changed), without a second review round. An open point the
+architect and the project manager do not agree on: the architect's view wins on order, ADRs and
+data integrity, the project manager's on size and priority; the comment lists it under
+"Getroffene Annahmen". It becomes a `needs-decision` question only when it touches a founder
+topic.
 
 ## 6. Create the issues (project manager)
 
@@ -216,8 +221,8 @@ says, in dependency order so that every `Depends on #N` names a real number:
   founder gate"), in M9, ordered before every issue that ships a build to testers – those get
   `Depends on` it. Its body names the data-critical lines the same PR adds to
   `.github/CODEOWNERS` (`/packages/home-core/drizzle/`, `/packages/home-core/src/backup/`,
-  `/apps/heimro/services/backup/`, `/docs/adr/`, each with
-  `@Waschndolos`; the comment on
+  `/apps/heimro/services/backup/`, each with `@Waschndolos`; ADRs are no longer among them,
+  ADR-0033; the comment on
   `PHASE` in `gate.mjs` lists them). Before the beta no tester build happens.
 - **Milestone end.** When every issue of a milestone is closed and the spec scope is done, the
   project manager opens one issue for the founder's iPhone acceptance (like #115; German, with

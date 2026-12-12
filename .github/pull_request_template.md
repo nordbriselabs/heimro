@@ -9,10 +9,18 @@
 
 <!-- Tests, manuelle Schritte, Screenshots bei UI-Änderungen. -->
 
+## Getroffene Annahmen
+
+<!-- Was das Team selbst entschieden hat, wo Spec, Issue oder ADR offen waren – je Annahme ein
+     Punkt mit kurzer Begründung. Der Gründer widerspricht mit `on-hold` oder einem Kommentar.
+     Abschnitt löschen, wenn es keine gibt. -->
+
 ## Offene Fragen
 
-<!-- Entscheidungen für den Gründer: Frage, Optionen, deine Empfehlung.
-     Label `needs-decision` setzen. Abschnitt löschen, wenn es keine gibt. -->
+<!-- Nur für die fünf Gründer-Themen (CLAUDE.md → "Questions and decisions for the founder"):
+     Geld und Konten, Datenschutz, Umfang der App, Regeln des Teams, Abnahme auf dem Gerät des
+     Gründers – oder ein Datenintegritäts-Stopp. Frage, Optionen, deine Empfehlung; Label
+     `needs-decision` setzen. Abschnitt löschen, wenn es keine gibt. -->
 
 ## Checkliste
 

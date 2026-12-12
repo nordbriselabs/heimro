@@ -56,3 +56,4 @@ All architecture decisions of Nordbrise Labs live here – for all products and 
 | 0030 | [Error code `restore-staging-failed` for app failures in R1–R3](0030-restore-staging-failed-code-for-r1-r3.md)                  | heimro    | Accepted |
 | 0031 | [The team merges ADRs outside the founder topics](0031-team-merges-adrs-outside-founder-topics.md)                              | org       | Accepted |
 | 0032 | [License Heimro under PolyForm Noncommercial 1.0.0 in a new repository without history](0032-polyform-noncommercial-license.md) | org       | Proposed |
+| 0033 | [Reduce founder gates to five topics](0033-reduce-founder-gates-to-five-topics.md)                                              | org       | Proposed |

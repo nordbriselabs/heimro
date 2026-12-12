@@ -121,24 +121,18 @@ describe('founderPathsReport', () => {
     const { checkout, push } = fixture();
     const head = push('claude/clean', { 'apps/b.ts': 'b\n' });
     const result = report(checkout, 'claude/clean');
-    assert.deepEqual(result, {
-      phase: 'before-beta',
-      founder: [],
-      liveSession: [],
-      branch: 'claude/clean',
-      head,
-    });
+    assert.deepEqual(result, { phase: 'before-beta', founder: [], branch: 'claude/clean', head });
     assert.equal(founderPathsExitCode(result), FOUNDER_PATHS_EXIT.clean);
   });
 
   it('fetches fresh, so a later push is seen', () => {
     const { checkout, push } = fixture();
     push('claude/later', { 'apps/b.ts': 'b\n' });
-    assert.deepEqual(report(checkout, 'claude/later').liveSession, []);
+    assert.deepEqual(report(checkout, 'claude/later').founder, []);
     const head = push('claude/later', { '.github/workflows/x.yml': 'x\n' });
     const second = report(checkout, 'claude/later');
     assert.equal(second.head, head);
-    assert.deepEqual(second.liveSession, ['.github/workflows/x.yml']);
+    assert.deepEqual(second.founder, ['.github/workflows/x.yml is a founder path']);
     assert.equal(git(checkout, ['rev-parse', 'origin/claude/later']).trim(), head);
   });
 
@@ -147,7 +141,6 @@ describe('founderPathsReport', () => {
     const { checkout, push } = fixture({ files });
     push('claude/rename', {}, (dir) => git(dir, ['mv', '.claude/agents/a.md', 'apps/a.md']));
     const result = report(checkout, 'claude/rename');
-    assert.deepEqual(result.liveSession, ['.claude/agents/a.md']);
     assert.deepEqual(result.founder, ['.claude/agents/a.md is a founder path']);
     assert.equal(founderPathsExitCode(result), FOUNDER_PATHS_EXIT.found);
   });
@@ -156,7 +149,6 @@ describe('founderPathsReport', () => {
     const { checkout, push } = fixture();
     push('claude/umlaut', { '.claude/agents/prüfer.md': 'prüfer\n' });
     const result = report(checkout, 'claude/umlaut');
-    assert.deepEqual(result.liveSession, ['.claude/agents/prüfer.md']);
     assert.deepEqual(result.founder, ['.claude/agents/prüfer.md is a founder path']);
   });
 
@@ -165,7 +157,6 @@ describe('founderPathsReport', () => {
     const paths = ['docs/adr/.claude/settings.json', 'packages/home-core/drizzle/.claude/x.json'];
     push('claude/nested', Object.fromEntries(paths.map((path) => [path, '{}\n'])));
     const result = report(checkout, 'claude/nested');
-    assert.deepEqual(result.liveSession, paths);
     assert.deepEqual(
       result.founder,
       paths.map((path) => `${path} is a founder path`),
@@ -179,22 +170,16 @@ describe('founderPathsReport', () => {
       'packages/home-core/drizzle/0009_a.sql': 'CREATE TABLE a (id text);\n',
     });
     const result = report(checkout, 'claude/data');
-    assert.deepEqual([result.founder, result.liveSession], [[], []]);
+    assert.deepEqual(result.founder, []);
     assert.equal(founderPathsExitCode(result), FOUNDER_PATHS_EXIT.clean);
   });
 
-  it('needs no live session for a package CLAUDE.md, but one deeper down', () => {
+  it('keeps every CLAUDE.md with the founder, a package one included', () => {
     const { checkout, push } = fixture();
     push('claude/local-rules', { 'packages/home-core/CLAUDE.md': 'rules\n' });
     const local = report(checkout, 'claude/local-rules');
-    assert.deepEqual(local.liveSession, []);
-    // gate.mjs: every CLAUDE.md is a founder path, so the founder still merges it.
     assert.deepEqual(local.founder, ['packages/home-core/CLAUDE.md is a founder path']);
     assert.equal(founderPathsExitCode(local), FOUNDER_PATHS_EXIT.found);
-    push('claude/deep-rules', { 'packages/home-core/src/x/CLAUDE.md': 'rules\n' });
-    assert.deepEqual(report(checkout, 'claude/deep-rules').liveSession, [
-      'packages/home-core/src/x/CLAUDE.md',
-    ]);
   });
 
   /** The hint for a missing branch or a failed fetch, with git's own error as the cause. */
@@ -292,7 +277,6 @@ describe('cli founder-paths', () => {
     assert.deepEqual(JSON.parse(clean.stdout), {
       phase: 'before-beta',
       founder: [],
-      liveSession: [],
       branch: 'claude/clean',
       head,
     });
@@ -308,7 +292,6 @@ describe('cli founder-paths', () => {
     const permissive = [
       'export const PHASE = "before-beta";',
       'export const isFounderPath = () => false;',
-      'export const needsLiveSession = () => false;',
       'export const founderGateReasons = () => [];',
       'export const founderGateSplit = () => ({ founder: [], scope: [] });',
       'export const touchesSpecs = () => false;',
@@ -318,9 +301,9 @@ describe('cli founder-paths', () => {
     setup.push('claude/weaker', { 'scripts/guard/gate.mjs': permissive, '.claude/x.json': '{}\n' });
     const fromMain = run(setup, ['claude/weaker']);
     assert.equal(fromMain.status, 1, fromMain.stderr);
-    assert.deepEqual(JSON.parse(fromMain.stdout).liveSession, [
-      '.claude/x.json',
-      'scripts/guard/gate.mjs',
+    assert.deepEqual(JSON.parse(fromMain.stdout).founder, [
+      '.claude/x.json is a founder path',
+      'scripts/guard/gate.mjs is a founder path',
     ]);
     git(setup.checkout, ['checkout', '-q', 'claude/weaker']);
     const fromBranch = run(setup, ['claude/weaker']);

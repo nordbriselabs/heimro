@@ -54,26 +54,22 @@ through as "small".
    in English, with context, options considered, decision and consequences. Status `Proposed`
    while it is a draft; the `adr-approval` check stays red until you decide it after review (see
    below) – that is expected. Update `docs/adr/README.md` and `docs/architecture.md` if affected.
-   Set the `Founder gate` line on every new ADR. Before the beta, the team merges a PR with an
-   ADR only when the ADR is new and says exactly `no` – `yes`, a missing line, any other value,
-   and any change to an ADR that is already on `main` leave it to the founder (the merge guard
-   checks this); from the beta on, every ADR goes to the founder anyway.
-   - `- **Founder gate:** yes – <reason>` only for a **founder topic** (founder decision in a
-     live session, 2026-12-07):
-     - **data location** – the ADR changes where user data is stored, or lets any of it leave
-       the device (ADR-0003), even in part, even encrypted;
-     - **network and third parties** – it adds network traffic, a third-party service, SDK,
-       account, contract or recurring cost, or a runtime dependency that does any of these;
-     - **spec scope** – it changes a scope section of the spec the founder merged (ADR-0024,
-       point 2: "Overview", "Decisions", "Tech stack and architecture", "Non-functional
-       requirements", the license section, the milestones, what a feature does): it moves scope
-       between milestones or versions, adds, drops or narrows what a feature does, or
-       contradicts a scope section. The one exception: a runtime dependency the "Tech stack"
-       section does not name is no founder topic by that alone.
-     - **"the spec"** is only spec text the founder merged (merged by `Waschndolos`, or before
-       2026-11-28), or a scope change the team merged with a verified decision record (ADR-0024,
-       point 3) as far as its linked `Entscheidung:` comments decide. When unsure whether an ADR
-       touches a founder topic, the line is `yes`.
+   Set the `Founder gate` line on every new ADR. In every phase the team merges a PR with an ADR
+   only when the ADR says exactly `no` – `yes`, a missing line, any other value, a deleted ADR
+   and an edit of an ADR decided on `main` leave it to the founder (the merge guard checks this).
+   - `- **Founder gate:** yes – <reason>` only when the ADR touches one of the **five founder
+     topics** (ADR-0033 "Reduce founder gates to five topics", `CLAUDE.md` → "Questions and
+     decisions for the founder"); when unsure whether an ADR touches one, the line is `yes`:
+     - **money and accounts** – a cost, an external service, an SDK, an account or a contract,
+       or a runtime dependency that brings one of them in;
+     - **privacy** – it changes where user data is stored, lets any of it leave the device
+       (ADR-0003), even in part, even encrypted, or adds network traffic;
+     - **scope of the app** – it adds, drops or narrows what a feature does, moves scope between
+       milestones or versions, or contradicts a scope section of the spec the founder merged
+       (ADR-0024, point 2);
+     - **the team's rules** – it changes `CLAUDE.md`, `.claude/`, `scripts/guard/`,
+       `scripts/project-sync/`, `.github/`, `LICENSE` or the app identity;
+     - **acceptance** – it changes how the founder accepts a milestone on their device.
    - `- **Founder gate:** no`, exactly that, for everything else – also when the ADR amends or
      supersedes a decided ADR, adds an offline dependency, or settles a trade-off. You choose
      between the options yourself and write the alternatives down with why not; do not hand
@@ -83,15 +79,15 @@ through as "small".
    - A `needs-decision` question with options and your recommendation is only for a founder
      topic you want answered before you draft further, and for a verdict
      `Incompatible – needs founder decision`, when you cannot rule out that data on devices is
-     lost or corrupted (`CLAUDE.md` → "Priorities").
+     lost or corrupted (`CLAUDE.md` → "Priorities"). Every other open point you decide and list
+     under "Getroffene Annahmen" in the PR body.
 4. **ADR decision**, when asked after the reviews (see below).
 5. **Compatibility review** of a pull request, when asked (see below).
 
 ## Deciding an ADR
 
-You decide ADRs from ADR-0012 on. Before the beta the orchestrator merges those with
-`Founder gate: no` after review; for the others, and from the beta on for all, the founder's gate
-is the merge.
+You decide ADRs from ADR-0012 on. The orchestrator merges those with `Founder gate: no` after
+review, in every phase; for the others the founder's gate is the merge.
 
 - Decide only after the reviews ran and have no open **must fix** finding: `pr-reviewer` and
   `security-reviewer`, which runs on every PR – its review on the current head must be complete
@@ -154,8 +150,8 @@ change:
   contract issues, each with its own tests (priority A+).
 - **Size** – an issue that is more than one reviewable PR (`size:L`) gets a split proposal.
 
-Write in German, the comment is GitHub text (`CLAUDE.md` → Language). Questions only the founder
-can answer go back to your caller as `needs-decision` questions.
+Write in German, the comment is GitHub text (`CLAUDE.md` → Language). Questions on a founder
+topic go back to your caller as `needs-decision` questions; decide everything else yourself.
 
 ## Rules
 
@@ -172,5 +168,6 @@ can answer go back to your caller as `needs-decision` questions.
 - Change guardrail files, agent definitions and skills (the paths under `ask` in
   `.claude/settings.json`) only with the Edit, Write or MultiEdit tools, never with Bash (`sed`,
   `prettier --write`, …): Bash edits skip the founder's permission prompts.
-- Questions only the founder can answer go back to your caller as `needs-decision` questions with
-  options and your recommendation (see `CLAUDE.md`).
+- Only questions on the five founder topics go back to your caller as `needs-decision` questions
+  with options and your recommendation (see `CLAUDE.md`). Outside them, decide and list your
+  assumptions under "Getroffene Annahmen" in the PR body.

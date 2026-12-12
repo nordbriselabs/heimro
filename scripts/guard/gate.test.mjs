@@ -7,14 +7,7 @@ import { delimiter, dirname, join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { RECORD_HEADING } from './decision-record.mjs';
-import {
-  FOUNDER,
-  PHASE,
-  adrFounderGate,
-  founderGateReasons,
-  isFounderPath,
-  needsLiveSession,
-} from './gate.mjs';
+import { FOUNDER, PHASE, adrFounderGate, founderGateReasons, isFounderPath } from './gate.mjs';
 import { fileAtCommit, git } from './git.mjs';
 
 const CLI = fileURLToPath(new URL('./cli.mjs', import.meta.url));
@@ -39,8 +32,10 @@ describe('isFounderPath', () => {
       '.github/CODEOWNERS',
       'docs/specs/heimro/notes.md',
       'Docs/Specs/wallory/spec.MD.bak',
-      'packages/config/prettier.json',
-      'packages\\config\\prettier.json',
+      'docs\\specs\\heimro\\notes.md',
+      'LICENSE',
+      './License',
+      'CONTRIBUTING.md',
       'CLAUDE.md',
       'apps/heimro/CLAUDE.md',
       'apps\\heimro\\Claude.md',
@@ -51,14 +46,6 @@ describe('isFounderPath', () => {
       '.npmrc',
       'apps/heimro/.npmrc',
       'pnpm-workspace.yaml',
-      'turbo.json',
-      '.prettierignore',
-      'tsconfig.json',
-      'apps/heimro/tsconfig.json',
-      'packages/home-core/tsconfig.build.json',
-      'packages/home-core/vitest.config.ts',
-      'apps/heimro/jest.config.js',
-      'apps/heimro/jest.setup.ts',
       'apps/heimro/app.json',
       'apps/heimro/app.config.ts',
       'apps/heimro/App.Config.js',
@@ -80,11 +67,30 @@ describe('isFounderPath', () => {
       'packages/home-core/drizzle/meta/_journal.json',
       'packages/home-core/src/backup/zip.ts',
       'apps/heimro/services/backup/run.ts',
-      'docs/adr/0016-x.md',
-      'Docs/ADR/README.md',
     ]) {
       assert.equal(isFounderPath(path, 'before-beta'), false, `before-beta ${path}`);
       assert.equal(isFounderPath(path, 'beta'), true, `beta ${path}`);
+    }
+  });
+
+  it('leaves the ADRs and the quality gates to the team in both phases (ADR-0033)', () => {
+    for (const path of [
+      'docs/adr/0016-x.md',
+      'Docs/ADR/README.md',
+      'docs/adr',
+      'packages/config/prettier.json',
+      'packages/config',
+      'turbo.json',
+      '.prettierignore',
+      'tsconfig.json',
+      'apps/heimro/tsconfig.json',
+      'packages/home-core/tsconfig.build.json',
+      'packages/home-core/vitest.config.ts',
+      'apps/heimro/jest.config.js',
+      'apps/heimro/jest.setup.ts',
+    ]) {
+      assert.equal(isFounderPath(path, 'before-beta'), false, `before-beta ${path}`);
+      assert.equal(isFounderPath(path, 'beta'), false, `beta ${path}`);
     }
   });
 
@@ -98,12 +104,11 @@ describe('isFounderPath', () => {
       'scripts/project-sync',
       '.github',
       'docs/specs',
-      'packages/config',
     ]) {
       assert.equal(isFounderPath(path, 'before-beta'), true, `before-beta ${path}`);
       assert.equal(isFounderPath(path, 'beta'), true, `beta ${path}`);
     }
-    for (const path of ['docs/adr', 'packages/home-core/drizzle', 'apps/heimro/services/backup']) {
+    for (const path of ['packages/home-core/drizzle', 'apps/heimro/services/backup']) {
       assert.equal(isFounderPath(path, 'before-beta'), false, `before-beta ${path}`);
       assert.equal(isFounderPath(path, 'beta'), true, `beta ${path}`);
     }
@@ -169,6 +174,9 @@ describe('isFounderPath', () => {
       'apps/heimro/src/app.json',
       'apps/heimro/tsconfig.json.bak',
       'apps/heimro/my-jest.setup.ts',
+      'docs/LICENSE',
+      'LICENSE.bak',
+      'docs/CONTRIBUTING.md',
     ]) {
       assert.equal(isFounderPath(path, 'before-beta'), false, `before-beta ${path}`);
       assert.equal(isFounderPath(path, 'beta'), false, `beta ${path}`);
@@ -191,9 +199,6 @@ describe('isFounderPath for the app folder after the rename (ADR-0023)', () => {
       'CLAUDE.md',
       'CLAUDE.local.md',
       '.npmrc',
-      'tsconfig.json',
-      'jest.config.js',
-      'jest.setup.ts',
       'patches/expo+1.0.0.patch',
       '.claude/settings.json',
       '.claude',
@@ -218,6 +223,9 @@ describe('isFounderPath for the app folder after the rename (ADR-0023)', () => {
       `${APP_FOLDER}/src/app.config.ts`,
       `${APP_FOLDER}/eas.json.bak`,
       `${APP_FOLDER}/services/backup-notes.md`,
+      `${APP_FOLDER}/tsconfig.json`,
+      `${APP_FOLDER}/jest.config.js`,
+      `${APP_FOLDER}/jest.setup.ts`,
       'apps/other/app.json',
       'apps/heimro-old/eas.json',
     ]) {
@@ -301,69 +309,6 @@ describe('.github/CODEOWNERS and the gate', () => {
   });
 });
 
-describe('needsLiveSession', () => {
-  it('is true for the agent rules only', () => {
-    for (const path of [
-      '.claude/skills/x/SKILL.md',
-      'apps/heimro/.Claude/settings.json',
-      '.claude',
-      'CLAUDE.md',
-      'CLAUDE.local.md',
-      'docs/CLAUDE.md',
-      'apps/heimro/src/CLAUDE.md',
-      'scripts/guard/gate.mjs',
-      'scripts/guard',
-      'scripts/project-sync/sync.mjs',
-      '.github/CODEOWNERS',
-      '.github/workflows/ci.yml',
-      '.mcp.json',
-      '.npmrc',
-      'apps/heimro/.npmrc',
-      'pnpm-workspace.yaml',
-      'patches/zod@4.0.0.patch',
-      'apps/heimro/patches/x.patch',
-    ]) {
-      assert.equal(needsLiveSession(path), true, path);
-    }
-  });
-
-  it('is false for quality gates and app identity: founder-gated, prepared unattended', () => {
-    for (const path of [
-      'turbo.json',
-      '.prettierignore',
-      'tsconfig.json',
-      'apps/heimro/tsconfig.json',
-      'packages/home-core/vitest.config.ts',
-      'apps/heimro/jest.config.js',
-      'apps/heimro/jest.setup.ts',
-      'packages/config/prettier.json',
-      'apps/heimro/app.json',
-      'apps/heimro/app.config.ts',
-      'apps/heimro/eas.json',
-      'docs/adr/0000-template.md',
-    ]) {
-      assert.equal(isFounderPath(path), true, path);
-      assert.equal(needsLiveSession(path), false, path);
-    }
-  });
-
-  it('is false for the spec, the data-critical paths and a local CLAUDE.md', () => {
-    for (const path of [
-      'packages/home-core/CLAUDE.md',
-      'apps/heimro/CLAUDE.md',
-      'apps/heimro/CLAUDE.local.md',
-      'docs/specs/heimro/spec.md',
-      'docs/adr/0016-x.md',
-      'packages/home-core/drizzle/0007.sql',
-      'packages/home-core/src/backup/zip.ts',
-      'apps/heimro/services/backup/run.ts',
-      'apps/heimro/app/index.tsx',
-    ]) {
-      assert.equal(needsLiveSession(path), false, path);
-    }
-  });
-});
-
 describe('adrFounderGate', () => {
   it('reads the classification line', () => {
     assert.equal(adrFounderGate('# ADR\n\n- **Founder gate:** no\n'), 'no');
@@ -408,7 +353,7 @@ describe('founderGateReasons', () => {
   });
 
   it('gives one reason per gated file', () => {
-    const reasons = founderGateReasons(['.claude/x', 'apps/a.ts', 'turbo.json'], noRead);
+    const reasons = founderGateReasons(['.claude/x', 'apps/a.ts', 'LICENSE'], noRead);
     assert.equal(reasons.length, 2);
   });
 
@@ -479,44 +424,57 @@ describe('founderGateReasons', () => {
     );
   });
 
-  it('lets an ADR through before the beta only when it says no', () => {
-    const adr = (/** @type {string | null} */ after) =>
-      founderGateReasons(['docs/adr/0016-x.md'], versions(null, after));
-    assert.deepEqual(adr('- **Founder gate:** no\n'), []);
-    for (const after of ['- **Founder gate:** yes – reason\n', '# no line\n', '', null]) {
-      const reasons = adr(after);
-      assert.equal(reasons.length, 1, String(after));
-      assert.match(reasons[0], /docs\/adr\/0016-x\.md/);
+  it('lets an ADR through in both phases only when it says no', () => {
+    for (const phase of /** @type {const} */ (['before-beta', 'beta'])) {
+      const adr = (/** @type {string | null} */ after) =>
+        founderGateReasons(['docs/adr/0016-x.md'], versions(null, after), phase);
+      assert.deepEqual(adr('- **Founder gate:** no\n'), [], phase);
+      assert.deepEqual(adr('- **Founder gate:** yes – reason\n'), [
+        'docs/adr/0016-x.md is classified as a plan change (Founder gate: yes)',
+      ]);
+      for (const after of ['# no line\n', '']) {
+        assert.deepEqual(adr(after), ['docs/adr/0016-x.md has no readable "Founder gate" line']);
+      }
+      assert.deepEqual(adr(null), ['docs/adr/0016-x.md is deleted'], phase);
     }
   });
 
-  it('gates every change to an ADR that exists at the merge base, whatever its line says', () => {
-    const existing = '# ADR-0012\n\n- **Status:** Accepted\n';
-    for (const after of [
-      `${existing}- **Founder gate:** no\n`,
-      `${existing}- **Founder gate:** yes – x\n`,
-      `${existing}More.\n`,
-    ]) {
-      const reasons = founderGateReasons(['docs/adr/0012-x.md'], versions(existing, after));
-      assert.deepEqual(reasons, ['docs/adr/0012-x.md changes an existing ADR'], after);
+  it('gates every change to an ADR that is decided at the merge base, whatever its line says', () => {
+    const decided = '# ADR-0012\n\n- **Status:** Accepted\n- **Founder gate:** no\n';
+    for (const after of [`${decided}More.\n`, decided.replace('Accepted', 'Rejected')]) {
+      assert.deepEqual(founderGateReasons(['docs/adr/0012-x.md'], versions(decided, after)), [
+        'docs/adr/0012-x.md: editing an ADR that is Accepted at the merge base',
+      ]);
     }
-    const proposed = '- **Status:** Proposed\n- **Founder gate:** no\n';
-    assert.deepEqual(founderGateReasons(['docs/adr/0016-x.md'], versions(proposed, proposed)), [
-      'docs/adr/0016-x.md changes an existing ADR',
-    ]);
+    assert.deepEqual(founderGateReasons(['docs/adr/0012-x.md'], versions(decided, decided)), []);
+  });
+
+  it('judges a changed undecided ADR by its line after the change', () => {
+    const existing = '# ADR-0012\n\n- **Status:** Proposed\n';
+    assert.deepEqual(
+      founderGateReasons(
+        ['docs/adr/0012-x.md'],
+        versions(existing, `${existing}- **Founder gate:** no\n`),
+      ),
+      [],
+    );
+    assert.deepEqual(
+      founderGateReasons(
+        ['docs/adr/0012-x.md'],
+        versions(`${existing}- **Founder gate:** no\n`, `${existing}- **Founder gate:** yes – x\n`),
+      ),
+      ['docs/adr/0012-x.md is classified as a plan change (Founder gate: yes)'],
+    );
     assert.deepEqual(founderGateReasons(['docs/adr/0001-x.md'], versions(existing, null)), [
       'docs/adr/0001-x.md is deleted',
     ]);
   });
 
   it('does not classify the README and the template as ADRs', () => {
-    assert.deepEqual(founderGateReasons(['docs/adr/README.md'], noRead), []);
-    assert.equal(founderGateReasons(['docs/adr/0000-template.md'], noRead).length, 1);
-  });
-
-  it('gates every ADR from the beta on without reading it', () => {
-    assert.equal(founderGateReasons(['docs/adr/0016-x.md'], noRead, 'beta').length, 1);
-    assert.equal(founderGateReasons(['docs/adr/README.md'], noRead, 'beta').length, 1);
+    for (const phase of /** @type {const} */ (['before-beta', 'beta'])) {
+      assert.deepEqual(founderGateReasons(['docs/adr/README.md'], noRead, phase), [], phase);
+      assert.equal(founderGateReasons(['docs/adr/0000-template.md'], noRead, phase).length, 1);
+    }
   });
 });
 
@@ -596,7 +554,7 @@ function runGate(cwd, args = []) {
 }
 
 describe('cli gate', () => {
-  it('reports founder reasons and live-session paths of a branch', () => {
+  it('reports the founder reasons of a branch', () => {
     const { dir } = checkout();
     git(dir, ['checkout', '-q', '-b', 'feature']);
     commit(dir, {
@@ -609,13 +567,12 @@ describe('cli gate', () => {
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout.trim().split('\n').length, 1);
     const report = JSON.parse(result.stdout);
-    assert.deepEqual(Object.keys(report), ['phase', 'founder', 'liveSession']);
+    assert.deepEqual(Object.keys(report), ['phase', 'founder']);
     assert.equal(report.phase, 'before-beta');
     assert.equal(report.founder.length, 3);
     assert.match(report.founder.join('\n'), /docs\/specs\/a\.md/);
     assert.match(report.founder.join('\n'), /\.claude\/x/);
     assert.match(report.founder.join('\n'), /package\.json/);
-    assert.deepEqual(report.liveSession, ['.claude/x']);
   });
 
   it('reports empty lists for a clean branch, and takes --base and --head', () => {
@@ -623,11 +580,7 @@ describe('cli gate', () => {
     git(dir, ['checkout', '-q', '-b', 'feature']);
     commit(dir, { 'apps/b.ts': 'b\n' });
     const clean = runGate(dir);
-    assert.deepEqual(JSON.parse(clean.stdout), {
-      phase: 'before-beta',
-      founder: [],
-      liveSession: [],
-    });
+    assert.deepEqual(JSON.parse(clean.stdout), { phase: 'before-beta', founder: [] });
     commit(dir, { '.github/x.yml': 'x\n' });
     const head = git(dir, ['rev-parse', 'HEAD']).trim();
     const second = runGate(dir, ['--base', initial, '--head', head]);
@@ -746,7 +699,7 @@ describe('cli gate --pr (ADR-0024)', () => {
   it('keeps scope reasons in founder without --pr', () => {
     const { run } = prSetup(scope, verified);
     const report = JSON.parse(run([]).stdout);
-    assert.deepEqual(report, { phase: 'before-beta', founder: [scopeReason], liveSession: [] });
+    assert.deepEqual(report, { phase: 'before-beta', founder: [scopeReason] });
   });
 
   it('moves scope reasons to scope with --pr and a verified record, with its links', () => {
@@ -757,7 +710,6 @@ describe('cli gate --pr (ADR-0024)', () => {
       phase: 'before-beta',
       founder: [],
       scope: [scopeReason],
-      liveSession: [],
       decisions: [{ url: DECISION_URL, createdAt: '2026-12-05T10:00:00Z' }],
     });
   });
@@ -796,7 +748,6 @@ describe('cli gate --pr (ADR-0024)', () => {
       phase: 'before-beta',
       founder: [],
       scope: [],
-      liveSession: [],
       decisions: [],
     });
   });

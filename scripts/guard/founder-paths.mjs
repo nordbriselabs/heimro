@@ -1,23 +1,16 @@
 // @ts-check
 /**
  * `node scripts/guard/cli.mjs founder-paths <branch>`: whether a branch on `origin` changes
- * founder paths or paths that need a live session, so unattended orchestrator runs decide it with
- * a tested command instead of judgement (#118).
+ * founder paths, so orchestrator runs decide it with a tested command instead of judgement (#118).
  *
- * The rules are those of `gate.mjs` (`founderGateReasons`, `needsLiveSession`), read from the
+ * The rules are those of `gate.mjs` (`founderGateReasons`), read from the
  * checkout that runs the command. That checkout's `scripts/guard/` must match `main` as just
  * fetched, so a branch can never bring its own, weaker rules to its own check.
  *
  * Also the reports of `cli.mjs gate`: {@link gateReport} offline, and
  * {@link pullRequestGateReport} for `gate --pr <n>` with the merge guard's GitHub checks.
  */
-import {
-  PHASE,
-  founderGateReasons,
-  founderGateSplit,
-  needsLiveSession,
-  touchesSpecs,
-} from './gate.mjs';
+import { PHASE, founderGateReasons, founderGateSplit, touchesSpecs } from './gate.mjs';
 import {
   changedGuardFiles,
   fetchMainAndBranch,
@@ -35,9 +28,8 @@ export const FOUNDER_PATHS_EXIT = Object.freeze({ clean: 0, found: 1, failed: 2 
 const GUARD_CODE_PATHSPECS = [':(top,icase)scripts/guard'];
 
 /**
- * What the founder gate says about a change: the reasons only the founder merges it, and the
- * changed paths that need a live session.
- * @typedef {{ phase: import('./gate.mjs').Phase, founder: string[], liveSession: string[] }} GateReport
+ * What the founder gate says about a change: the reasons only the founder merges it.
+ * @typedef {{ phase: import('./gate.mjs').Phase, founder: string[] }} GateReport
  */
 
 /**
@@ -48,7 +40,6 @@ const GUARD_CODE_PATHSPECS = [':(top,icase)scripts/guard'];
  *   phase: import('./gate.mjs').Phase,
  *   founder: string[],
  *   scope: string[],
- *   liveSession: string[],
  *   decisions: import('./founder-decision.mjs').VerifiedDecision[],
  * }} PullRequestGateReport
  * @typedef {(
@@ -85,11 +76,7 @@ function changeOf(dir, main, head) {
  */
 export function gateReport(dir, main, head) {
   const { files, read } = changeOf(dir, main, head);
-  return {
-    phase: PHASE,
-    founder: founderGateReasons(files, read),
-    liveSession: files.filter(needsLiveSession),
-  };
+  return { phase: PHASE, founder: founderGateReasons(files, read) };
 }
 
 /**
@@ -105,19 +92,12 @@ export function gateReport(dir, main, head) {
 export function pullRequestGateReport(dir, { main, head, pullNumber, check }) {
   const { files, read, headCommit } = changeOf(dir, main, head);
   const { founder, scope } = founderGateSplit(files, read);
-  const liveSession = files.filter(needsLiveSession);
   /** @param {string[]} reasons */
-  const toFounder = (reasons) => ({
-    phase: PHASE,
-    founder: reasons,
-    scope: [],
-    liveSession,
-    decisions: [],
-  });
+  const toFounder = (reasons) => ({ phase: PHASE, founder: reasons, scope: [], decisions: [] });
   if (founder.length > 0 || !files.some(touchesSpecs)) return toFounder([...founder, ...scope]);
   const result = check(pullNumber, { head: headCommit, scopeChanges: scope.length > 0 });
   if (result.reason !== null) return toFounder([...scope, `PR #${pullNumber}: ${result.reason}`]);
-  return { phase: PHASE, founder: [], scope, liveSession, decisions: result.decisions };
+  return { phase: PHASE, founder: [], scope, decisions: result.decisions };
 }
 
 /** ASCII only, so a look-alike (Cyrillic `а`, full-width `／`) cannot pass for another name. */
@@ -188,10 +168,8 @@ export function founderPathsReport({ dir, branch }) {
 }
 
 /**
- * The exit code for a report: `clean` only when both lists are empty.
+ * The exit code for a report: `clean` only when it has no founder reason.
  * @param {GateReport} report
  */
 export const founderPathsExitCode = (report) =>
-  report.founder.length === 0 && report.liveSession.length === 0
-    ? FOUNDER_PATHS_EXIT.clean
-    : FOUNDER_PATHS_EXIT.found;
+  report.founder.length === 0 ? FOUNDER_PATHS_EXIT.clean : FOUNDER_PATHS_EXIT.found;
