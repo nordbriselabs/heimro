@@ -31,8 +31,9 @@ You do not edit files, commit or push. Read-only commands only (`git diff`, `git
 
 On every pull request outside review tier `docs` (ADR-0038; `CLAUDE.md` → "Security"), and
 again on every new push: the review counts for the head that is marked ready or merged. Tier
-`docs` – only Markdown under `docs/`, not `docs/adr/`, `docs/agent-team.md`, a `CLAUDE.md` or the
-spec's "Data model" – gets no security review; ADRs and agent rules always do. When the
+`docs` – only Markdown under `docs/` (a renamed file counts by its old and new path), not
+`docs/adr/`, `docs/agent-team.md`, `docs/architecture.md`, a `CLAUDE.md` or the spec's
+"Data model" – gets no security review; ADRs and agent rules always do. When the
 orchestrator dispatches you, review the PR fully, whatever its tier.
 
 ## Finding or suggestion

@@ -1482,11 +1482,11 @@ the format of anything stored or exported (files, backup, PDF export, `change_lo
 The orchestrator picks the reviews by the files a PR changes at its current head – again on every
 new head, and the higher tier when unsure:
 
-| Tier       | When                                                                                                                | Reviews                                                                                          |
-| ---------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `docs`     | Only Markdown under `docs/` – not `docs/adr/`, `docs/agent-team.md`, a `CLAUDE.md` or the spec's "Data model"       | `pr-reviewer` alone (Sonnet, except for spec PRs), which also checks for secrets and user data   |
-| `standard` | Everything that is neither `docs` nor `full` – app code, ADRs, `.claude/`, scripts, CI, dependencies                | `pr-reviewer` and `security-reviewer`, in parallel                                               |
-| `full`     | What needs the architect's compatibility review – `home-core`, migrations, stored or exported formats, "Data model" | `architect` and `security-reviewer` in parallel, then `pr-reviewer` with the architect's verdict |
+| Tier       | When                                                                                                                                                                | Reviews                                                                                          |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `docs`     | Only Markdown under `docs/` (renames by old and new path) – not `docs/adr/`, `docs/agent-team.md`, `docs/architecture.md`, a `CLAUDE.md` or the spec's "Data model" | `pr-reviewer` alone (Sonnet, except for spec PRs), which also checks for secrets and user data   |
+| `standard` | Everything that is neither `docs` nor `full` – app code, ADRs, `.claude/`, scripts, CI, dependencies                                                                | `pr-reviewer` and `security-reviewer`, in parallel                                               |
+| `full`     | What needs the architect's compatibility review – `home-core`, migrations, stored or exported formats, "Data model"                                                 | `architect` and `security-reviewer` in parallel, then `pr-reviewer` with the architect's verdict |
 
 Outside tier `docs`, the security-reviewer runs on every PR and again after every push.
 
