@@ -6,8 +6,9 @@
 - **Decided by:** pending
 - **Founder gate:** yes – the team's rules (CLAUDE.md, .claude/)
 - **Amends:** [ADR-0033](0033-reduce-founder-gates-to-five-topics.md) point 3, bullet "Security"
-  (every PR gets a `security-reviewer` review), and the rule in `CLAUDE.md` → "Architecture
-  decisions" on when an ADR is needed. The rest of ADR-0033 stays in force, including the
+  (every PR gets a `security-reviewer` review), and the mitigation "the `security-reviewer`
+  reviews every PR" under "Residual risk – a wrong classification" in its Consequences; and the
+  rule in `CLAUDE.md` → "Architecture decisions" on when an ADR is needed. The rest of ADR-0033 stays in force, including the
   "Offline dependencies" rule. Marking ADR-0033 "amended by ADR-0038" is a founder edit.
 - **Related:** founder decision in a live session, 2026-12-12;
   [ADR-0024](0024-spec-scope-stays-with-founder.md),
@@ -35,13 +36,17 @@ The orchestrator classifies every PR by the files changed at its current head, a
 new head. When unsure, it picks the higher tier (`docs` < `standard` < `full`).
 
 - **`full`** – the diff hits anything that triggers the architect's compatibility review today
-  (orchestrate step 6.1): `packages/home-core/src/`, the format of anything stored or exported
-  (backup, `change_log`, files in app storage, PDF export), the spec's "Data model", or the
-  version of `drizzle-orm`, `drizzle-kit`, `better-sqlite3` or `@types/better-sqlite3`.
+  (orchestrate step 6.1): any file under `packages/home-core/src/` (`src/backup/` included),
+  `packages/home-core/drizzle/` (migrations and `drizzle/meta/`), `apps/heimro/services/backup/`
+  or another directory in `BETA_DIRECTORIES` of `scripts/guard/gate.mjs`; the format of anything
+  stored or exported (backup, `change_log`, files in app storage, PDF export); the spec's "Data
+  model"; or the version of `drizzle-orm`, `drizzle-kit`, `better-sqlite3` or
+  `@types/better-sqlite3`.
   Reviews: `architect` (compatibility) and `security-reviewer` in parallel, then `pr-reviewer`
   with the architect's verdict.
 - **`docs`** – every changed file is Markdown under `docs/`, except `docs/adr/`,
-  `docs/agent-team.md` and any `CLAUDE.md`, and the diff does not hit `full`. Reviews:
+  `docs/agent-team.md`, `docs/architecture.md` (agents read it before every task) and any
+  `CLAUDE.md`, and the diff does not hit `full`. Reviews:
   `pr-reviewer` only, on the Sonnet model – PRs touching `docs/specs/` keep the agent's default
   model. No `security-reviewer`.
 - **`standard`** – everything else: ADRs, `.claude/`, scripts, CI, app code, dependencies.
@@ -49,6 +54,9 @@ new head. When unsure, it picks the higher tier (`docs` < `standard` < `full`).
 
 Further rules:
 
+- The changed files are read with `git diff --name-only --no-renames` against the merge base: a
+  renamed or moved file counts by its old and its new path. Paths are compared
+  case-insensitively.
 - A change to the spec's "Data model" is always `full`, never `docs`.
 - In tier `docs` the `pr-reviewer` also checks the basics the `security-reviewer` would: no
   secret or key, no real user data (photos, invoices, personal data), and no text addressed to
@@ -76,15 +84,24 @@ An ADR is required only when a decision
 
 Every other decision – tooling, dev dependencies, test infrastructure, internal structure,
 error-code mappings that change neither stored or exported data nor what is kept on failure,
-trade-offs – goes into a section
-`## Entscheidungen` of the PR body: the decision, the alternatives and why. If other code builds
-on it, the PR also adds a short note to `docs/architecture.md` or the package's `CLAUDE.md`.
-Existing ADRs stay as they are.
+platform choices (a local native module, an Expo SDK major, a minimum OS version), trade-offs –
+goes into a section `## Entscheidungen` of the PR body: the decision, the alternatives and why.
+A platform choice needs an ADR only when (a)–(d) applies. If other code builds on a decision, the
+PR also adds a short note to `docs/architecture.md` or the package's `CLAUDE.md`.
+
+A choice that is costly to undo or that other code builds on and that is missing from
+`## Entscheidungen` is a must-fix finding of the `pr-reviewer`; any other missing entry is a
+nice-to-have.
+
+Existing ADRs stay as they are. Open ADR PRs that no longer need an ADR under this section (for
+example #72, ADR-0036, where the Maestro flows run) may be closed by the team, with their
+decision moved to the `## Entscheidungen` of the PR that does the work, or decided as they are.
 
 ### 3. ADR in the same PR as its implementation
 
 - When the architect's ADR has `Founder gate: no` and brings in no new runtime dependency, the
-  architect commits it as `Proposed` on the issue's `claude/…` branch and the implementer builds on it in the same PR. The reviews of the
+  architect commits it as `Proposed` on the issue's `claude/…` branch and the implementer builds
+  on it in the same PR. The reviews of the
   PR's tier cover both; the architect decides the ADR after them (orchestrate step 8, unchanged).
   The Definition of Ready accepts an ADR that is `Proposed` in the same PR. `adr-approval` stays
   red until the decision, so no PR merges on an undecided ADR.
@@ -94,8 +111,12 @@ Existing ADRs stay as they are.
   `Founder gate: no`: the founder decision of 2026-12-07 ("New runtime dependencies" in the
   orchestrate skill, ADR-0033 point 3 "Offline dependencies") requires that ADR on `main` before
   the code that uses the dependency. This ADR does not change that rule.
-- If the architect rejects the ADR, the code built on it is removed from the PR or the PR is
-  closed; a `Rejected` ADR never merges together with an implementation of it.
+- If the architect rejects an ADR in a PR that also changes other files, the PR goes back to the
+  implementer to remove the code built on it, or the PR is closed. The orchestrator never merges
+  a PR that holds a `Rejected` ADR and changes files outside `docs/adr/`.
+- The architect pushes the branch with the `Proposed` ADR. If the run ends before the
+  implementer opens the PR, the next run resumes the work from the issue's start comment, which
+  names the branch.
 
 ## Alternatives
 
@@ -118,9 +139,17 @@ Existing ADRs stay as they are.
 - **Faster:** docs PRs need one review on a cheaper model; the other tiers run their reviews in
   parallel. Fewer ADRs, and a team ADR no longer blocks its issue for a separate PR.
 - **Data integrity unchanged:** every diff that touches stored or exported data, the schema, a
-  migration, the backup or the Drizzle versions is tier `full` and gets the architect's
+  migration, the backup (every path in `BETA_DIRECTORIES`, also when only renamed or moved) or
+  the Drizzle versions is tier `full` and gets the architect's
   compatibility review; such decisions still need an ADR (2 (b)); the migration and snapshot
   guardrails stay. Nothing in this ADR changes a stored format, so no migration is involved.
+- **Replaces a mitigation of ADR-0033:** for tier `docs` the `security-reviewer` no longer
+  reviews every PR. In its place for spec PRs: the `pr-reviewer` (with the security basics of
+  point 1), and the merge guard's fail-closed scope check of `spec.md` at the pinned head
+  (ADR-0024), which leaves every scope change to the founder.
+- **Same-PR ADRs, before the beta:** the architect reviews the compatibility of code that
+  implements its own ADR, without a separate ADR review first. The `pr-reviewer` and the
+  `security-reviewer` still review both the ADR and the code.
 - **Harder:** a must-fix finding on an ADR in the same PR can cause rework of code already built
   on it. The classification is an instruction, not enforced by the guard; "when unsure, the
   higher tier" is its safety margin.

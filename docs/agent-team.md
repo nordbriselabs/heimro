@@ -272,7 +272,7 @@ flowchart TD
   DOR -- "a deviation on<br/>one of your five topics" --> ND["add needs-decision<br/>with a question"] --> C
   DOR -- "yes" --> D{"Spec or design<br/>needed first?"}
   D -- "spec gap" --> SPW["spec-writer opens a draft docs PR,<br/>reviewed like any PR<br/>issue becomes blocked"] --> C
-  D -- "hard-to-reverse choice" --> ARC["architect: plan or ADR"]
+  D -- "a choice that needs an ADR<br/>or a plan" --> ARC["architect: plan or ADR"]
   ARC -- "ADR gated to you or for a new runtime dependency:<br/>own ADR PR, issue blocked until merged" --> C
   ARC -- "plan, or an ADR with Founder gate no<br/>in the same branch" --> IMP
   D -- "no" --> IMP["implementer opens a draft PR"]
@@ -1473,8 +1473,8 @@ terminal gets its credential from your own `gh` login after step 3. The autopilo
 | `/autopilot`        | Your handle: "Stopp", "Weiter", status, the daily report, talking to PM  | GitHub only    | session |
 | `project-manager`   | Plans milestones into issues, labels, board data, ready queue            | GitHub only    | sonnet  |
 
-The architect reviews compatibility automatically when a PR touches `packages/home-core/src/` or
-the format of anything stored or exported (files, backup, PDF export, `change_log`). Its verdict
+The architect reviews compatibility automatically when a PR touches `packages/home-core/src/`,
+`packages/home-core/drizzle/`, `apps/heimro/services/backup/` or the format of anything stored or exported (files, backup, PDF export, `change_log`). Its verdict
 `Incompatible – needs founder decision` lands with you as `needs-decision`.
 
 ### Review tiers (ADR-0038)
@@ -1482,11 +1482,11 @@ the format of anything stored or exported (files, backup, PDF export, `change_lo
 The orchestrator picks the reviews by the files a PR changes at its current head – again on every
 new head, and the higher tier when unsure:
 
-| Tier       | When                                                                                                                                                                | Reviews                                                                                          |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `docs`     | Only Markdown under `docs/` (renames by old and new path) – not `docs/adr/`, `docs/agent-team.md`, `docs/architecture.md`, a `CLAUDE.md` or the spec's "Data model" | `pr-reviewer` alone (Sonnet, except for spec PRs), which also checks for secrets and user data   |
-| `standard` | Everything that is neither `docs` nor `full` – app code, ADRs, `.claude/`, scripts, CI, dependencies                                                                | `pr-reviewer` and `security-reviewer`, in parallel                                               |
-| `full`     | What needs the architect's compatibility review – `home-core`, migrations, stored or exported formats, "Data model"                                                 | `architect` and `security-reviewer` in parallel, then `pr-reviewer` with the architect's verdict |
+| Tier       | When                                                                                                                                                                                 | Reviews                                                                                          |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
+| `docs`     | Only Markdown under `docs/` (renames by old and new path) – not `docs/adr/`, `docs/agent-team.md`, `docs/architecture.md`, a `CLAUDE.md` or the spec's "Data model"                  | `pr-reviewer` alone (Sonnet, except for spec PRs), which also checks for secrets and user data   |
+| `standard` | Everything that is neither `docs` nor `full` – app code, ADRs, `.claude/`, scripts, CI, dependencies                                                                                 | `pr-reviewer` and `security-reviewer`, in parallel                                               |
+| `full`     | What needs the architect's compatibility review – `packages/home-core/src/`, `packages/home-core/drizzle/`, `apps/heimro/services/backup/`, stored or exported formats, "Data model" | `architect` and `security-reviewer` in parallel, then `pr-reviewer` with the architect's verdict |
 
 Outside tier `docs`, the security-reviewer runs on every PR and again after every push.
 
