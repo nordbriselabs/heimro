@@ -1,9 +1,9 @@
 # ADR-0035: Make a stored file durable before its row is created
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-07
 - **Scope:** heimro (file service, `stored-file-stat` module)
-- **Decided by:** pending
+- **Decided by:** architect (agent), 2026-12-12, after review by pr-reviewer, security-reviewer
 - **Founder gate:** no
 - **Amends:** ADR-0011 §8 (what "write the file completely" means); ADR-0015 (a third, additive
   function in the `stored-file-stat` module, and the module is loaded on the save path). Marking
@@ -140,8 +140,9 @@ place **under the capture lock**:
     save runs, and marks itself as running in one synchronous step, before it takes the data lock
     for R0. A save that finds a restore running writes nothing (#34 AC 3) and shows the save
     error with its input in place; its text says what happened and the next step ("Gerade läuft
-    eine Wiederherstellung. Das Foto wurde nicht gespeichert. Nimm es nach der Wiederherstellung
-    erneut auf."). The restore clears its mark in a `finally` on every exit that does not end the
+    eine Wiederherstellung. Das Foto wurde nicht gespeichert. Nimm es danach erneut auf oder wähle
+    es erneut aus."). This error offers no "Erneut versuchen": after the restore the app rebuilds
+    its state (ADR-0012 R12), and a retry would save against the restored data. The restore clears its mark in a `finally` on every exit that does not end the
     app – a refusal, a failure before R0 (a failed leftover cleanup, a marker present, a second
     handle open) and every outcome of R1–R12, the errors of ADR-0012 §9 included – so a save after
     such an exit proceeds.
@@ -176,8 +177,9 @@ place **under the capture lock**:
   see or finish. What ends a save:
   - **A deliberate leave asks first.** The cancel action and back navigation (button or gesture)
     from the save screen while a save is open first ask "Foto verwerfen?". The text says that the
-    photo is not saved and has to be taken or picked again once discarded; the confirm button
-    says "Verwerfen" (not "OK"), the other one keeps the save. Only a confirmed discard ends the
+    photo is not saved and has to be taken or picked again once discarded; it promises no deletion
+    of a file already written, since such a file stays an orphan for the orphan cleanup (ADR-0026
+    D1, D4). The confirm button says "Verwerfen" (not "OK"), the other one keeps the save. Only a confirmed discard ends the
     save; declining keeps it open.
   - **A tab switch does not end it.** A tab switch or other navigation that leaves the save screen
     mounted keeps the save open with its `VerifiedJpeg` and its guard. The user can return to it,
@@ -374,6 +376,16 @@ also proves the path is no symbolic link before any native sync runs.
    "Foto verwerfen?" prompt and the refusal text belong to #35's screens as well, and so does
    the progress of a retry: a retry that waits for the capture lock shows the capture UI's
    progress indicator of ADR-0027 §8 (#40, #41) while it waits.
+4. The restore side of the open-save guard belongs to #35 too: the check "no save open, no step
+   of an ended save running" in the existing restore start (`apps/heimro/services/backup/`), the
+   refusal `photo-save-open` with its text, and the progress "Ein Foto wird noch gespeichert …"
+   on the restore screen.
+5. Documents (F5) are stored under `data/files/` with the same order (point 1) and need the same
+   open-save guard against a restore; the F5 save issue takes it over, and the guard is then an
+   open file save, not only an open photo save.
+6. Hardening idea, not part of this decision: deleting the file of a confirmed discard under the
+   capture lock, so that it does not stay as an orphan. It belongs to #35 and the orphan rules of
+   ADR-0026; until then the discard dialog promises no deletion (point 1).
 
 ## Alternatives
 
