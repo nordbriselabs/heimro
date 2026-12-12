@@ -1,0 +1,91 @@
+/**
+ * The notice about an interrupted restore (ADR-0012 §5, ADR-0025 §4), shown once per interrupted
+ * restore at a normal start. The start cleanup run decides and raises it as plain state; the root
+ * layout shows it as an i18n message and only then records it as shown. The run never renders
+ * anything itself.
+ *
+ * Observer: the run raises a flag in a `globalThis` slot and notifies the subscribed root layout,
+ * which may subscribe before or after the flag is raised.
+ */
+import { RESTORE_INTERRUPTED_NOTICED_FILE, RESTORE_STAGING_FOLDER } from './backup-layout';
+
+/**
+ * Whether a start whose document directory holds `names` owes the user the notice: a restore left
+ * `restore-staging/` behind, and its notice was not shown yet. Both are checked by name only, so
+ * the check needs no `FileStat` (ADR-0025 §4).
+ */
+export function needsInterruptedRestoreNotice(names: readonly string[]): boolean {
+  return (
+    names.includes(RESTORE_STAGING_FOLDER) && !names.includes(RESTORE_INTERRUPTED_NOTICED_FILE)
+  );
+}
+
+/** The notice state of one runtime, in a `globalThis` slot. */
+interface RestoreNoticeSlot {
+  /** Raised by the run, cleared by the one listener that shows the notice. */
+  pending: boolean;
+  readonly listeners: Set<() => void>;
+}
+
+/** The `globalThis` property of the slot. Named for the app, so no library can collide with it. */
+const SLOT_PROPERTY = '__nordbriseHeimroRestoreNotice';
+
+declare global {
+  /** The interrupted-restore notice of this JavaScript runtime; see `restore-notice.ts`. */
+  var __nordbriseHeimroRestoreNotice: RestoreNoticeSlot | undefined;
+}
+
+/** Where the slot lives: `globalThis` in the app, a plain object in tests. */
+export type RestoreNoticeScope = Partial<Pick<typeof globalThis, typeof SLOT_PROPERTY>>;
+
+/**
+ * The slot of this runtime, created on first use. In `globalThis`, like the start cleanup's own
+ * slot: Fast Refresh re-runs modules and would reset a module variable.
+ */
+function restoreNoticeSlot(scope: RestoreNoticeScope): RestoreNoticeSlot {
+  const held = scope[SLOT_PROPERTY];
+  if (held !== undefined) return held;
+  const slot: RestoreNoticeSlot = { pending: false, listeners: new Set() };
+  scope[SLOT_PROPERTY] = slot;
+  return slot;
+}
+
+/** Raises the notice and tells every subscriber. Called by the start cleanup run. */
+export function raiseInterruptedRestoreNotice(scope: RestoreNoticeScope = globalThis): void {
+  const slot = restoreNoticeSlot(scope);
+  slot.pending = true;
+  for (const listener of [...slot.listeners]) listener();
+}
+
+/** What `showInterruptedRestoreNotice` needs. */
+export interface ShowRestoreNoticeOptions {
+  /** Shows the notice to the user. If it throws, the notice is not recorded as shown. */
+  readonly show: () => void;
+  /** Records that the notice was shown (creates `restore-interrupted.noticed`). */
+  readonly recordShown: () => void;
+  readonly scope?: RestoreNoticeScope;
+}
+
+/**
+ * Subscribes the root layout: whenever the notice is raised – also if it was raised before this
+ * call – it calls `show` once and then `recordShown`. Recording only after showing means a notice
+ * is never recorded before it was shown: if the app ends before, the next start shows it again
+ * (ADR-0025 §4).
+ *
+ * @returns the unsubscribe function, for the layout's effect cleanup.
+ */
+export function showInterruptedRestoreNotice(options: ShowRestoreNoticeOptions): () => void {
+  const slot = restoreNoticeSlot(options.scope ?? globalThis);
+  const listener = (): void => {
+    if (!slot.pending) return;
+    // Cleared before showing, so a second subscriber or a re-raise cannot show it twice.
+    slot.pending = false;
+    options.show();
+    options.recordShown();
+  };
+  slot.listeners.add(listener);
+  listener();
+  return () => {
+    slot.listeners.delete(listener);
+  };
+}

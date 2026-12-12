@@ -1,0 +1,17 @@
+// The local Expo module `StoredFileStat` (ADR-0015). Autolinking finds it in `apps/heimro/modules/`.
+// `expo-module-gradle-plugin` adds Kotlin and the only dependency, expo-modules-core.
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'de.nordbriselabs.wallory'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.storedfilestat"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+  }
+}

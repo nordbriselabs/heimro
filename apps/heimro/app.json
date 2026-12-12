@@ -1,0 +1,53 @@
+{
+  "expo": {
+    "name": "Heimro",
+    "slug": "wallory",
+    "version": "0.1.0",
+    "scheme": "heimro",
+    "platforms": ["ios", "android"],
+    "ios": {
+      "bundleIdentifier": "de.nordbriselabs.wallory",
+      "privacyManifests": {
+        "NSPrivacyAccessedAPITypes": [
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryFileTimestamp",
+            "NSPrivacyAccessedAPITypeReasons": ["C617.1"]
+          }
+        ]
+      }
+    },
+    "android": {
+      "package": "de.nordbriselabs.wallory",
+      "allowBackup": false,
+      "blockedPermissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-router",
+        {
+          "sitemap": false
+        }
+      ],
+      "expo-localization",
+      "expo-sqlite",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "minSdkVersion": 26
+          }
+        }
+      ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "e91a57db-7131-4c94-ab59-40895094ef28"
+      }
+    },
+    "owner": "waschndolos"
+  }
+}

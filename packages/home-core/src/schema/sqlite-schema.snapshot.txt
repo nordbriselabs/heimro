@@ -1,0 +1,608 @@
+-- index annotation_photo_id_active_idx on annotation
+CREATE INDEX `annotation_photo_id_active_idx` ON `annotation` (`photo_id`) WHERE "annotation"."deleted_at" is null
+
+-- index annotation_photo_id_idx on annotation
+CREATE INDEX `annotation_photo_id_idx` ON `annotation` (`photo_id`)
+
+-- index annotation_source_annotation_id_idx on annotation
+CREATE INDEX `annotation_source_annotation_id_idx` ON `annotation` (`source_annotation_id`)
+
+-- index annotation_updated_at_idx on annotation
+CREATE INDEX `annotation_updated_at_idx` ON `annotation` (`updated_at`)
+
+-- index calibration_photo_id_active_unique_idx on calibration
+CREATE UNIQUE INDEX `calibration_photo_id_active_unique_idx` ON `calibration` (`photo_id`) WHERE "calibration"."deleted_at" is null
+
+-- index calibration_photo_id_idx on calibration
+CREATE INDEX `calibration_photo_id_idx` ON `calibration` (`photo_id`)
+
+-- index calibration_updated_at_idx on calibration
+CREATE INDEX `calibration_updated_at_idx` ON `calibration` (`updated_at`)
+
+-- index change_log_changed_at_idx on change_log
+CREATE INDEX `change_log_changed_at_idx` ON `change_log` (`changed_at`)
+
+-- index contact_property_id_idx on contact
+CREATE INDEX `contact_property_id_idx` ON `contact` (`property_id`)
+
+-- index contact_updated_at_idx on contact
+CREATE INDEX `contact_updated_at_idx` ON `contact` (`updated_at`)
+
+-- index device_contact_id_idx on device
+CREATE INDEX `device_contact_id_idx` ON `device` (`contact_id`)
+
+-- index device_property_id_active_idx on device
+CREATE INDEX `device_property_id_active_idx` ON `device` (`property_id`) WHERE "device"."deleted_at" is null
+
+-- index device_property_id_idx on device
+CREATE INDEX `device_property_id_idx` ON `device` (`property_id`)
+
+-- index device_room_id_active_idx on device
+CREATE INDEX `device_room_id_active_idx` ON `device` (`room_id`) WHERE "device"."deleted_at" is null
+
+-- index device_room_id_idx on device
+CREATE INDEX `device_room_id_idx` ON `device` (`room_id`)
+
+-- index device_updated_at_idx on device
+CREATE INDEX `device_updated_at_idx` ON `device` (`updated_at`)
+
+-- index document_contact_id_idx on document
+CREATE INDEX `document_contact_id_idx` ON `document` (`contact_id`)
+
+-- index document_device_id_idx on document
+CREATE INDEX `document_device_id_idx` ON `document` (`device_id`)
+
+-- index document_property_id_date_active_idx on document
+CREATE INDEX `document_property_id_date_active_idx` ON `document` (`property_id`,`date`) WHERE "document"."deleted_at" is null
+
+-- index document_property_id_idx on document
+CREATE INDEX `document_property_id_idx` ON `document` (`property_id`)
+
+-- index document_room_id_date_active_idx on document
+CREATE INDEX `document_room_id_date_active_idx` ON `document` (`room_id`,`date`) WHERE "document"."deleted_at" is null
+
+-- index document_room_id_idx on document
+CREATE INDEX `document_room_id_idx` ON `document` (`room_id`)
+
+-- index document_updated_at_idx on document
+CREATE INDEX `document_updated_at_idx` ON `document` (`updated_at`)
+
+-- index event_contact_id_idx on event
+CREATE INDEX `event_contact_id_idx` ON `event` (`contact_id`)
+
+-- index event_document_document_id_idx on event_document
+CREATE INDEX `event_document_document_id_idx` ON `event_document` (`document_id`)
+
+-- index event_document_event_id_document_id_active_unique_idx on event_document
+CREATE UNIQUE INDEX `event_document_event_id_document_id_active_unique_idx` ON `event_document` (`event_id`,`document_id`) WHERE "event_document"."deleted_at" is null
+
+-- index event_document_event_id_idx on event_document
+CREATE INDEX `event_document_event_id_idx` ON `event_document` (`event_id`)
+
+-- index event_document_updated_at_idx on event_document
+CREATE INDEX `event_document_updated_at_idx` ON `event_document` (`updated_at`)
+
+-- index event_material_event_id_idx on event_material
+CREATE INDEX `event_material_event_id_idx` ON `event_material` (`event_id`)
+
+-- index event_material_event_id_material_id_active_unique_idx on event_material
+CREATE UNIQUE INDEX `event_material_event_id_material_id_active_unique_idx` ON `event_material` (`event_id`,`material_id`) WHERE "event_material"."deleted_at" is null
+
+-- index event_material_material_id_idx on event_material
+CREATE INDEX `event_material_material_id_idx` ON `event_material` (`material_id`)
+
+-- index event_material_updated_at_idx on event_material
+CREATE INDEX `event_material_updated_at_idx` ON `event_material` (`updated_at`)
+
+-- index event_photo_event_id_idx on event_photo
+CREATE INDEX `event_photo_event_id_idx` ON `event_photo` (`event_id`)
+
+-- index event_photo_event_id_photo_id_active_unique_idx on event_photo
+CREATE UNIQUE INDEX `event_photo_event_id_photo_id_active_unique_idx` ON `event_photo` (`event_id`,`photo_id`) WHERE "event_photo"."deleted_at" is null
+
+-- index event_photo_photo_id_idx on event_photo
+CREATE INDEX `event_photo_photo_id_idx` ON `event_photo` (`photo_id`)
+
+-- index event_photo_updated_at_idx on event_photo
+CREATE INDEX `event_photo_updated_at_idx` ON `event_photo` (`updated_at`)
+
+-- index event_property_id_idx on event
+CREATE INDEX `event_property_id_idx` ON `event` (`property_id`)
+
+-- index event_property_id_started_on_active_idx on event
+CREATE INDEX `event_property_id_started_on_active_idx` ON `event` (`property_id`,`started_on`) WHERE "event"."deleted_at" is null
+
+-- index event_room_id_idx on event
+CREATE INDEX `event_room_id_idx` ON `event` (`room_id`)
+
+-- index event_room_id_started_on_active_idx on event
+CREATE INDEX `event_room_id_started_on_active_idx` ON `event` (`room_id`,`started_on`) WHERE "event"."deleted_at" is null
+
+-- index event_updated_at_idx on event
+CREATE INDEX `event_updated_at_idx` ON `event` (`updated_at`)
+
+-- index event_wall_id_idx on event
+CREATE INDEX `event_wall_id_idx` ON `event` (`wall_id`)
+
+-- index floor_property_id_idx on floor
+CREATE INDEX `floor_property_id_idx` ON `floor` (`property_id`)
+
+-- index floor_property_id_sort_order_active_idx on floor
+CREATE INDEX `floor_property_id_sort_order_active_idx` ON `floor` (`property_id`,`sort_order`) WHERE "floor"."deleted_at" is null
+
+-- index floor_updated_at_idx on floor
+CREATE INDEX `floor_updated_at_idx` ON `floor` (`updated_at`)
+
+-- index material_label_photo_id_idx on material
+CREATE INDEX `material_label_photo_id_idx` ON `material` (`label_photo_id`)
+
+-- index material_room_id_active_idx on material
+CREATE INDEX `material_room_id_active_idx` ON `material` (`room_id`) WHERE "material"."deleted_at" is null
+
+-- index material_room_id_idx on material
+CREATE INDEX `material_room_id_idx` ON `material` (`room_id`)
+
+-- index material_updated_at_idx on material
+CREATE INDEX `material_updated_at_idx` ON `material` (`updated_at`)
+
+-- index material_wall_id_idx on material
+CREATE INDEX `material_wall_id_idx` ON `material` (`wall_id`)
+
+-- index measurement_annotation_id_active_idx on measurement
+CREATE INDEX `measurement_annotation_id_active_idx` ON `measurement` (`annotation_id`) WHERE "measurement"."deleted_at" is null
+
+-- index measurement_annotation_id_idx on measurement
+CREATE INDEX `measurement_annotation_id_idx` ON `measurement` (`annotation_id`)
+
+-- index measurement_updated_at_idx on measurement
+CREATE INDEX `measurement_updated_at_idx` ON `measurement` (`updated_at`)
+
+-- index photo_alignment_base_photo_id_idx on photo_alignment
+CREATE INDEX `photo_alignment_base_photo_id_idx` ON `photo_alignment` (`base_photo_id`)
+
+-- index photo_alignment_base_photo_id_overlay_photo_id_active_unique_idx on photo_alignment
+CREATE UNIQUE INDEX `photo_alignment_base_photo_id_overlay_photo_id_active_unique_idx` ON `photo_alignment` (`base_photo_id`,`overlay_photo_id`) WHERE "photo_alignment"."deleted_at" is null
+
+-- index photo_alignment_overlay_photo_id_idx on photo_alignment
+CREATE INDEX `photo_alignment_overlay_photo_id_idx` ON `photo_alignment` (`overlay_photo_id`)
+
+-- index photo_alignment_updated_at_idx on photo_alignment
+CREATE INDEX `photo_alignment_updated_at_idx` ON `photo_alignment` (`updated_at`)
+
+-- index photo_property_id_idx on photo
+CREATE INDEX `photo_property_id_idx` ON `photo` (`property_id`)
+
+-- index photo_room_id_idx on photo
+CREATE INDEX `photo_room_id_idx` ON `photo` (`room_id`)
+
+-- index photo_room_id_taken_at_active_idx on photo
+CREATE INDEX `photo_room_id_taken_at_active_idx` ON `photo` (`room_id`,`taken_at`) WHERE "photo"."deleted_at" is null
+
+-- index photo_updated_at_idx on photo
+CREATE INDEX `photo_updated_at_idx` ON `photo` (`updated_at`)
+
+-- index photo_wall_id_idx on photo
+CREATE INDEX `photo_wall_id_idx` ON `photo` (`wall_id`)
+
+-- index photo_wall_id_taken_at_active_idx on photo
+CREATE INDEX `photo_wall_id_taken_at_active_idx` ON `photo` (`wall_id`,`taken_at`) WHERE "photo"."deleted_at" is null
+
+-- index property_cover_photo_id_idx on property
+CREATE INDEX `property_cover_photo_id_idx` ON `property` (`cover_photo_id`)
+
+-- index property_updated_at_idx on property
+CREATE INDEX `property_updated_at_idx` ON `property` (`updated_at`)
+
+-- index reminder_document_id_active_unique_idx on reminder
+CREATE UNIQUE INDEX `reminder_document_id_active_unique_idx` ON `reminder` (`document_id`) WHERE "reminder"."deleted_at" is null
+
+-- index reminder_document_id_idx on reminder
+CREATE INDEX `reminder_document_id_idx` ON `reminder` (`document_id`)
+
+-- index reminder_remind_at_active_idx on reminder
+CREATE INDEX `reminder_remind_at_active_idx` ON `reminder` (`remind_at`) WHERE "reminder"."deleted_at" is null
+
+-- index reminder_updated_at_idx on reminder
+CREATE INDEX `reminder_updated_at_idx` ON `reminder` (`updated_at`)
+
+-- index room_floor_id_idx on room
+CREATE INDEX `room_floor_id_idx` ON `room` (`floor_id`)
+
+-- index room_floor_id_sort_order_active_idx on room
+CREATE INDEX `room_floor_id_sort_order_active_idx` ON `room` (`floor_id`,`sort_order`) WHERE "room"."deleted_at" is null
+
+-- index room_updated_at_idx on room
+CREATE INDEX `room_updated_at_idx` ON `room` (`updated_at`)
+
+-- index setting_key_active_unique_idx on setting
+CREATE UNIQUE INDEX `setting_key_active_unique_idx` ON `setting` (`key`) WHERE "setting"."deleted_at" is null
+
+-- index setting_updated_at_idx on setting
+CREATE INDEX `setting_updated_at_idx` ON `setting` (`updated_at`)
+
+-- index sqlite_autoindex_annotation_1 on annotation
+(no sql)
+
+-- index sqlite_autoindex_calibration_1 on calibration
+(no sql)
+
+-- index sqlite_autoindex_contact_1 on contact
+(no sql)
+
+-- index sqlite_autoindex_device_1 on device
+(no sql)
+
+-- index sqlite_autoindex_device_local_1 on device_local
+(no sql)
+
+-- index sqlite_autoindex_document_1 on document
+(no sql)
+
+-- index sqlite_autoindex_event_1 on event
+(no sql)
+
+-- index sqlite_autoindex_event_document_1 on event_document
+(no sql)
+
+-- index sqlite_autoindex_event_material_1 on event_material
+(no sql)
+
+-- index sqlite_autoindex_event_photo_1 on event_photo
+(no sql)
+
+-- index sqlite_autoindex_floor_1 on floor
+(no sql)
+
+-- index sqlite_autoindex_material_1 on material
+(no sql)
+
+-- index sqlite_autoindex_measurement_1 on measurement
+(no sql)
+
+-- index sqlite_autoindex_photo_1 on photo
+(no sql)
+
+-- index sqlite_autoindex_photo_alignment_1 on photo_alignment
+(no sql)
+
+-- index sqlite_autoindex_property_1 on property
+(no sql)
+
+-- index sqlite_autoindex_reminder_1 on reminder
+(no sql)
+
+-- index sqlite_autoindex_room_1 on room
+(no sql)
+
+-- index sqlite_autoindex_setting_1 on setting
+(no sql)
+
+-- index sqlite_autoindex_wall_1 on wall
+(no sql)
+
+-- index wall_room_id_active_idx on wall
+CREATE INDEX `wall_room_id_active_idx` ON `wall` (`room_id`) WHERE "wall"."deleted_at" is null
+
+-- index wall_room_id_idx on wall
+CREATE INDEX `wall_room_id_idx` ON `wall` (`room_id`)
+
+-- index wall_updated_at_idx on wall
+CREATE INDEX `wall_updated_at_idx` ON `wall` (`updated_at`)
+
+-- table annotation on annotation
+CREATE TABLE `annotation` (
+	`id` text PRIMARY KEY NOT NULL,
+	`photo_id` text NOT NULL,
+	`kind` text NOT NULL,
+	`utility_type` text NOT NULL,
+	`points` text NOT NULL,
+	`label` text,
+	`note` text,
+	`source_annotation_id` text,
+	`is_transferred` integer DEFAULT 0 NOT NULL,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	`deleted_at` integer, `trash_group_id` text,
+	FOREIGN KEY (`photo_id`) REFERENCES `photo`(`id`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`source_annotation_id`) REFERENCES `annotation`(`id`) ON UPDATE no action ON DELETE no action
+)
+
+-- table calibration on calibration
+CREATE TABLE `calibration` (
+	`id` text PRIMARY KEY NOT NULL,
+	`photo_id` text NOT NULL,
+	`point_a` text NOT NULL,
+	`point_b` text NOT NULL,
+	`real_length_cm` real NOT NULL,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	`deleted_at` integer, `trash_group_id` text,
+	FOREIGN KEY (`photo_id`) REFERENCES `photo`(`id`) ON UPDATE no action ON DELETE no action
+)
+
+-- table change_log on change_log
+CREATE TABLE `change_log` (
+	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
+	`entity` text NOT NULL,
+	`entity_id` text NOT NULL,
+	`op` text NOT NULL,
+	`changed_fields` text,
+	`changed_at` integer NOT NULL,
+	`device_id` text NOT NULL,
+	`synced_at` integer
+)
+
+-- table contact on contact
+CREATE TABLE `contact` (
+	`id` text PRIMARY KEY NOT NULL,
+	`property_id` text,
+	`name` text NOT NULL,
+	`company` text,
+	`trade` text NOT NULL,
+	`phone` text,
+	`email` text,
+	`website` text,
+	`note` text,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	`deleted_at` integer, `trash_group_id` text,
+	FOREIGN KEY (`property_id`) REFERENCES `property`(`id`) ON UPDATE no action ON DELETE no action
+)
+
+-- table device on device
+CREATE TABLE `device` (
+	`id` text PRIMARY KEY NOT NULL,
+	`property_id` text NOT NULL,
+	`room_id` text,
+	`contact_id` text,
+	`name` text NOT NULL,
+	`manufacturer` text,
+	`model` text,
+	`serial_number` text,
+	`installed_at` text,
+	`note` text,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	`deleted_at` integer, `trash_group_id` text,
+	FOREIGN KEY (`property_id`) REFERENCES `property`(`id`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`room_id`) REFERENCES `room`(`id`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`contact_id`) REFERENCES `contact`(`id`) ON UPDATE no action ON DELETE no action
+)
+
+-- table device_local on device_local
+CREATE TABLE `device_local` (
+	`key` text PRIMARY KEY NOT NULL,
+	`value` text NOT NULL
+)
+
+-- table document on document
+CREATE TABLE `document` (
+	`id` text PRIMARY KEY NOT NULL,
+	`property_id` text NOT NULL,
+	`room_id` text,
+	`device_id` text,
+	`contact_id` text,
+	`title` text NOT NULL,
+	`vendor` text,
+	`date` text,
+	`amount_cents` integer,
+	`currency` text DEFAULT 'EUR' NOT NULL,
+	`warranty_until` text,
+	`file_path` text NOT NULL,
+	`file_type` text NOT NULL,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	`deleted_at` integer, `trash_group_id` text,
+	FOREIGN KEY (`property_id`) REFERENCES `property`(`id`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`room_id`) REFERENCES `room`(`id`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`device_id`) REFERENCES `device`(`id`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`contact_id`) REFERENCES `contact`(`id`) ON UPDATE no action ON DELETE no action
+)
+
+-- table event on event
+CREATE TABLE `event` (
+	`id` text PRIMARY KEY NOT NULL,
+	`property_id` text NOT NULL,
+	`room_id` text,
+	`wall_id` text,
+	`title` text NOT NULL,
+	`kind` text NOT NULL,
+	`started_on` text NOT NULL,
+	`ended_on` text,
+	`cost_cents` integer,
+	`currency` text DEFAULT 'EUR' NOT NULL,
+	`contact_id` text,
+	`note` text,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	`deleted_at` integer, `trash_group_id` text,
+	FOREIGN KEY (`property_id`) REFERENCES `property`(`id`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`room_id`) REFERENCES `room`(`id`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`wall_id`) REFERENCES `wall`(`id`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`contact_id`) REFERENCES `contact`(`id`) ON UPDATE no action ON DELETE no action
+)
+
+-- table event_document on event_document
+CREATE TABLE `event_document` (
+	`id` text PRIMARY KEY NOT NULL,
+	`event_id` text NOT NULL,
+	`document_id` text NOT NULL,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	`deleted_at` integer, `trash_group_id` text,
+	FOREIGN KEY (`event_id`) REFERENCES `event`(`id`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`document_id`) REFERENCES `document`(`id`) ON UPDATE no action ON DELETE no action
+)
+
+-- table event_material on event_material
+CREATE TABLE `event_material` (
+	`id` text PRIMARY KEY NOT NULL,
+	`event_id` text NOT NULL,
+	`material_id` text NOT NULL,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	`deleted_at` integer, `trash_group_id` text,
+	FOREIGN KEY (`event_id`) REFERENCES `event`(`id`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`material_id`) REFERENCES `material`(`id`) ON UPDATE no action ON DELETE no action
+)
+
+-- table event_photo on event_photo
+CREATE TABLE `event_photo` (
+	`id` text PRIMARY KEY NOT NULL,
+	`event_id` text NOT NULL,
+	`photo_id` text NOT NULL,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	`deleted_at` integer, `trash_group_id` text,
+	FOREIGN KEY (`event_id`) REFERENCES `event`(`id`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`photo_id`) REFERENCES `photo`(`id`) ON UPDATE no action ON DELETE no action
+)
+
+-- table floor on floor
+CREATE TABLE `floor` (
+	`id` text PRIMARY KEY NOT NULL,
+	`property_id` text NOT NULL,
+	`name` text NOT NULL,
+	`sort_order` integer NOT NULL,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	`deleted_at` integer, `trash_group_id` text,
+	FOREIGN KEY (`property_id`) REFERENCES `property`(`id`) ON UPDATE no action ON DELETE no action
+)
+
+-- table material on material
+CREATE TABLE `material` (
+	`id` text PRIMARY KEY NOT NULL,
+	`room_id` text NOT NULL,
+	`wall_id` text,
+	`category` text NOT NULL,
+	`manufacturer` text,
+	`product` text,
+	`color_code` text,
+	`batch` text,
+	`quantity` real,
+	`unit` text,
+	`shop` text,
+	`purchased_at` text,
+	`label_photo_id` text,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	`deleted_at` integer, `trash_group_id` text,
+	FOREIGN KEY (`room_id`) REFERENCES `room`(`id`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`wall_id`) REFERENCES `wall`(`id`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`label_photo_id`) REFERENCES `photo`(`id`) ON UPDATE no action ON DELETE no action
+)
+
+-- table measurement on measurement
+CREATE TABLE `measurement` (
+	`id` text PRIMARY KEY NOT NULL,
+	`annotation_id` text NOT NULL,
+	`reference` text NOT NULL,
+	`distance_cm` real NOT NULL,
+	`is_estimated` integer DEFAULT 0 NOT NULL,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	`deleted_at` integer, `trash_group_id` text,
+	FOREIGN KEY (`annotation_id`) REFERENCES `annotation`(`id`) ON UPDATE no action ON DELETE no action
+)
+
+-- table photo on photo
+CREATE TABLE `photo` (
+	`id` text PRIMARY KEY NOT NULL,
+	`property_id` text NOT NULL,
+	`room_id` text,
+	`wall_id` text,
+	`file_path` text NOT NULL,
+	`width_px` integer NOT NULL,
+	`height_px` integer NOT NULL,
+	`stage` text NOT NULL,
+	`taken_at` integer NOT NULL,
+	`note` text,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	`deleted_at` integer, `trash_group_id` text,
+	FOREIGN KEY (`property_id`) REFERENCES `property`(`id`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`room_id`) REFERENCES `room`(`id`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`wall_id`) REFERENCES `wall`(`id`) ON UPDATE no action ON DELETE no action
+)
+
+-- table photo_alignment on photo_alignment
+CREATE TABLE `photo_alignment` (
+	`id` text PRIMARY KEY NOT NULL,
+	`base_photo_id` text NOT NULL,
+	`overlay_photo_id` text NOT NULL,
+	`transform` text NOT NULL,
+	`control_points` text NOT NULL,
+	`error_px` real NOT NULL,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	`deleted_at` integer, `trash_group_id` text,
+	FOREIGN KEY (`base_photo_id`) REFERENCES `photo`(`id`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`overlay_photo_id`) REFERENCES `photo`(`id`) ON UPDATE no action ON DELETE no action
+)
+
+-- table property on property
+CREATE TABLE `property` (
+	`id` text PRIMARY KEY NOT NULL,
+	`name` text NOT NULL,
+	`address` text,
+	`cover_photo_id` text,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	`deleted_at` integer, `trash_group_id` text,
+	FOREIGN KEY (`cover_photo_id`) REFERENCES `photo`(`id`) ON UPDATE no action ON DELETE no action
+)
+
+-- table reminder on reminder
+CREATE TABLE `reminder` (
+	`id` text PRIMARY KEY NOT NULL,
+	`document_id` text NOT NULL,
+	`remind_at` text NOT NULL,
+	`done` integer DEFAULT 0 NOT NULL,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	`deleted_at` integer, `trash_group_id` text,
+	FOREIGN KEY (`document_id`) REFERENCES `document`(`id`) ON UPDATE no action ON DELETE no action
+)
+
+-- table room on room
+CREATE TABLE `room` (
+	`id` text PRIMARY KEY NOT NULL,
+	`floor_id` text NOT NULL,
+	`name` text NOT NULL,
+	`notes` text,
+	`sort_order` integer NOT NULL,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	`deleted_at` integer, `trash_group_id` text,
+	FOREIGN KEY (`floor_id`) REFERENCES `floor`(`id`) ON UPDATE no action ON DELETE no action
+)
+
+-- table schema_migration on schema_migration
+CREATE TABLE schema_migration (version INTEGER PRIMARY KEY, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at INTEGER NOT NULL)
+
+-- table setting on setting
+CREATE TABLE `setting` (
+	`id` text PRIMARY KEY NOT NULL,
+	`key` text NOT NULL,
+	`value` text NOT NULL,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	`deleted_at` integer
+, `trash_group_id` text)
+
+-- table sqlite_sequence on sqlite_sequence
+CREATE TABLE sqlite_sequence(name,seq)
+
+-- table wall on wall
+CREATE TABLE `wall` (
+	`id` text PRIMARY KEY NOT NULL,
+	`room_id` text NOT NULL,
+	`name` text NOT NULL,
+	`width_cm` integer,
+	`height_cm` integer,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	`deleted_at` integer, `trash_group_id` text,
+	FOREIGN KEY (`room_id`) REFERENCES `room`(`id`) ON UPDATE no action ON DELETE no action
+)

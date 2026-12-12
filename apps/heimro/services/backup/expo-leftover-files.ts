@@ -1,0 +1,289 @@
+/**
+ * Adapter: `LeftoverFiles` over expo-file-system's `File`, `Directory` and `Paths`, deciding with
+ * the injected `FileStat` (ADR-0015), which never follows a symbolic link.
+ *
+ * It never deletes or renames anything in `data/` (ADR-0012 section 5), not even through a link
+ * (#175). expo-file-system's `Directory.delete()` follows links on Android
+ * (`JavaFile.deleteRecursively`), so a link from `data.discard/` into `data/` would delete live
+ * data. Three checks keep that out:
+ * - The path itself is refused if it names `data/` or anything inside it.
+ * - Every decision comes from `lstat`: a `symlink` or `other` entry at the path, or anywhere in a
+ *   tree to delete, fails the call before anything is deleted (`EntryTypeRefusedError`). The link
+ *   stays, and the cleanup step fails, so no backup or restore starts.
+ * - Before deleting or renaming, `realpath` of the entry must be exactly the path it names below
+ *   `realpath(documentDirectory)` (no link on the way; links above it, as `/var` → `/private/var`
+ *   on iOS, are fine) and never `realpath(data/)` or inside it.
+ *
+ * A folder is deleted bottom-up: the whole tree is `lstat`ed first, then every file is deleted one
+ * by one, and each folder only once it is empty, so `Directory.delete()` never has anything to
+ * recurse into. Right before each delete, the entry is `lstat`ed and its `realpath` confirmed
+ * again, so an entry swapped for a link after the plan fails the call instead of being followed.
+ *
+ * The native `FileStat` module is loaded on the first call that needs it, never when the adapter
+ * is created, so a load error (`FileStatUnavailableError`) fails a cleanup step like any other
+ * error (ADR-0015 section 4). The wiring creates this adapter on the backup and restore path and,
+ * at app start, only inside the start cleanup run (ADR-0025, `expo-start-cleanup.ts`).
+ *
+ * Limits of expo-file-system 58.0.14, to be checked on a device (PR description):
+ * - `list` uses `Directory.list()`, which follows a link at `path`. It only reads names; every
+ *   entry it returns is `lstat`ed again before anything acts on it.
+ * - `rename` checks that the target is absent first, like `expo-database-files.ts`; iOS
+ *   `moveItem` and Android `Path.moveTo` refuse an existing target anyway.
+ */
+import { Directory, File, FileMode, Paths } from 'expo-file-system';
+
+import type { EntryKind } from '../database/data-folder';
+import { RenameAcrossFoldersError, RenameTargetExistsError } from '../database/expo-database-files';
+import {
+  DATA_FOLDER,
+  fileUriToPath,
+  joinPath,
+  nameOf,
+  parentOf,
+  pathToFileUri,
+} from '../database/paths';
+import type { FileStat } from '../files/file-stat';
+import { EntryTypeRefusedError, PathRedirectedError } from './entry-errors';
+import type { FileEnd, LeftoverFiles } from './leftover-cleanup';
+import { confirmBelowDocumentDirectory, namedRealPath } from './named-entry';
+
+// Callers have always imported the link-check errors from here; they now live in the Expo-free
+// `entry-errors.ts`, so `named-entry.ts` can throw them without loading expo-file-system.
+export { EntryTypeRefusedError, PathRedirectedError };
+
+/** An operation named `data/` or a path inside it, or one that leads there. `message` holds no path. */
+export class DataFolderProtectedError extends Error {
+  override readonly name = 'DataFolderProtectedError';
+  readonly code = 'dataFolderProtected';
+
+  constructor() {
+    super('the leftover cleanup never touches the data folder');
+  }
+}
+
+/** The kind an operation expected was not at the path, and nothing was changed. */
+export class UnexpectedEntryKindError extends Error {
+  override readonly name = 'UnexpectedEntryKindError';
+  readonly code = 'unexpectedEntryKind';
+
+  constructor(expected: Exclude<EntryKind, 'missing'>) {
+    super(`expected a ${expected}`);
+  }
+}
+
+/** A folder still held entries when it was about to be deleted, so it was kept. */
+export class DirectoryNotEmptyError extends Error {
+  override readonly name = 'DirectoryNotEmptyError';
+  readonly code = 'directoryNotEmpty';
+
+  constructor() {
+    super('the folder is not empty');
+  }
+}
+
+/** The end of a file could not be read: its size was unknown, or it ended before that size. */
+export class FileEndUnreadableError extends Error {
+  override readonly name = 'FileEndUnreadableError';
+  readonly code = 'fileEndUnreadable';
+
+  constructor() {
+    super('the end of the file could not be read');
+  }
+}
+
+/**
+ * The file operations of the leftover cleanup on the device.
+ *
+ * @param loadFileStat loads the `FileStat` the adapter decides with; called on first use, once it
+ *   succeeds (the app passes `loadStoredFileStat` on the backup and restore path and in the start
+ *   cleanup run).
+ * @throws {InvalidFileUriError} if the document directory is no `file://` URI.
+ */
+export function createExpoLeftoverFiles(loadFileStat: () => FileStat): LeftoverFiles {
+  const documentDirectory = fileUriToPath(Paths.document.uri);
+  const dataDirectory = joinPath(documentDirectory, DATA_FOLDER);
+  let loaded: FileStat | null = null;
+  const fileStat = (): FileStat => {
+    loaded ??= loadFileStat();
+    return loaded;
+  };
+  const guard = (path: string): string => {
+    if (path === dataDirectory || path.startsWith(`${dataDirectory}/`)) {
+      throw new DataFolderProtectedError();
+    }
+    return path;
+  };
+  const kind = (path: string): EntryKind => entryKind(fileStat(), path);
+  const confirmRealPath = (path: string): void =>
+    confirmNamedRealPath({ fileStat: fileStat(), documentDirectory, dataDirectory, path });
+  const confirmEntry: ConfirmEntry = (path, expected) => {
+    if (kind(guard(path)) !== expected) throw new UnexpectedEntryKindError(expected);
+    confirmRealPath(path);
+  };
+
+  return {
+    documentDirectory,
+    kind,
+    list: listNames,
+    removeFile: (path) => {
+      confirmEntry(path, 'file');
+      new File(pathToFileUri(path)).delete();
+    },
+    removeDirectory: (path) => {
+      confirmEntry(path, 'directory');
+      removeTreeBottomUp(planRemoval(fileStat(), path), confirmEntry);
+    },
+    rename: (from, to) => {
+      guard(from);
+      guard(to);
+      if (parentOf(from) !== parentOf(to)) throw new RenameAcrossFoldersError();
+      if (kind(to) !== 'missing') throw new RenameTargetExistsError();
+      const fromKind = kind(from);
+      if (fromKind === 'missing') throw new UnexpectedEntryKindError('file');
+      // `to` shares the folder of `from`, so this also confirms the folder `to` lands in.
+      confirmRealPath(from);
+      const entry =
+        fromKind === 'directory'
+          ? new Directory(pathToFileUri(from))
+          : new File(pathToFileUri(from));
+      entry.rename(nameOf(to));
+    },
+    readEnd,
+  };
+}
+
+/**
+ * The kind of the entry at `path` itself, by `lstat`.
+ *
+ * @throws {EntryTypeRefusedError} for a link or another entry type: no cleanup step acts on it.
+ */
+function entryKind(fileStat: FileStat, path: string): EntryKind {
+  const entry = fileStat.lstat(path);
+  if (entry === null) return 'missing';
+  if (entry.type === 'symlink' || entry.type === 'other') throw new EntryTypeRefusedError();
+  return entry.type;
+}
+
+function listNames(path: string): readonly string[] {
+  return new Directory(pathToFileUri(path)).list().map((entry) => entry.name);
+}
+
+/**
+ * Throws unless the entry at `path` is, by `lstat`, of the `expected` kind, outside `data/`, and
+ * reached without a link (`confirmNamedRealPath`).
+ */
+type ConfirmEntry = (path: string, expected: Exclude<EntryKind, 'missing'>) => void;
+
+/** What `confirmNamedRealPath` compares. */
+interface RealPathCheck {
+  readonly fileStat: FileStat;
+  readonly documentDirectory: string;
+  readonly dataDirectory: string;
+  /** An entry below `documentDirectory` that `lstat` just reported as a file or folder. */
+  readonly path: string;
+}
+
+/**
+ * Throws unless `realpath(path)` is exactly `path` re-rooted on `realpath(documentDirectory)` and
+ * lies neither at nor inside `realpath(data/)`. A missing `data/` has nothing to protect.
+ *
+ * @throws {PathRedirectedError} if `path` is not below `documentDirectory`, or a link sits on the
+ *   way to it.
+ * @throws {DataFolderProtectedError} if the entry is `data/` or inside it after every link.
+ */
+function confirmNamedRealPath({
+  fileStat,
+  documentDirectory,
+  dataDirectory,
+  path,
+}: RealPathCheck): void {
+  confirmBelowDocumentDirectory(documentDirectory, path);
+  const realPath = fileStat.realpath(path);
+  if (fileStat.lstat(dataDirectory) !== null) {
+    // No kind check here on purpose: if `data/` is a link, its target holds the live data and is
+    // protected as well, so `realpath` follows it. Nothing here deletes `data/` or its target.
+    const realData = fileStat.realpath(dataDirectory);
+    if (realPath === realData || realPath.startsWith(`${realData}/`)) {
+      throw new DataFolderProtectedError();
+    }
+  }
+  if (realPath !== namedRealPath({ fileStat, documentDirectory, path })) {
+    throw new PathRedirectedError();
+  }
+}
+
+/** What deleting a folder removes, in the order it is removed. */
+interface RemovalPlan {
+  /** Every regular file in the tree. */
+  readonly files: readonly string[];
+  /** Every folder in the tree, the deepest first and the root last. */
+  readonly directories: readonly string[];
+}
+
+/**
+ * `lstat`s every entry below the folder `root` before anything is deleted.
+ *
+ * @throws {EntryTypeRefusedError} for a link or another entry type anywhere in the tree.
+ */
+function planRemoval(fileStat: FileStat, root: string): RemovalPlan {
+  const files: string[] = [];
+  const directories: string[] = [];
+  const visit = (directory: string): void => {
+    for (const name of listNames(directory)) {
+      const path = joinPath(directory, name);
+      const kind = entryKind(fileStat, path);
+      if (kind === 'file') files.push(path);
+      // `missing` is a race (an entry gone since the listing): nothing left to delete there.
+      if (kind === 'directory') visit(path);
+    }
+    directories.push(directory);
+  };
+  visit(root);
+  return { files, directories };
+}
+
+/**
+ * Deletes the files, then each folder once it is empty. Each entry is confirmed again right before
+ * its delete, so one swapped for a link since the plan is never followed. A folder that gained an
+ * entry since the plan is kept, so `Directory.delete()` never recurses into anything unchecked.
+ *
+ * @throws {DirectoryNotEmptyError} if a folder is not empty when its turn comes.
+ * @throws whatever `confirmEntry` throws, before the entry concerned is deleted.
+ */
+function removeTreeBottomUp(plan: RemovalPlan, confirmEntry: ConfirmEntry): void {
+  for (const path of plan.files) {
+    confirmEntry(path, 'file');
+    new File(pathToFileUri(path)).delete();
+  }
+  for (const path of plan.directories) {
+    const directory = new Directory(pathToFileUri(path));
+    if (directory.list().length > 0) throw new DirectoryNotEmptyError();
+    // After the listing, which follows a link, so the check sits as close to the delete as it can.
+    confirmEntry(path, 'directory');
+    directory.delete();
+  }
+}
+
+/** Reads the last bytes through a read-only handle, closed in every case. */
+function readEnd(path: string, maxLength: number): FileEnd {
+  const handle = new File(pathToFileUri(path)).open(FileMode.ReadOnly);
+  try {
+    const size = handle.size;
+    if (size === null) throw new FileEndUnreadableError();
+    const length = Math.min(size, maxLength);
+    const tail = new Uint8Array(length);
+    handle.offset = size - length;
+    let filled = 0;
+    while (filled < length) {
+      const chunk = handle.readBytesSync(length - filled);
+      // An empty read before `length` means the file is shorter than its size said; without
+      // this check the loop would never end.
+      if (chunk.length === 0) throw new FileEndUnreadableError();
+      tail.set(chunk, filled);
+      filled += chunk.length;
+    }
+    return { size, tail };
+  } finally {
+    handle.close();
+  }
+}

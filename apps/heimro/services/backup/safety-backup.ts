@@ -1,0 +1,260 @@
+/**
+ * R8 of a restore: the safety backup of the current data into `backups/safety/pending.zip`
+ * (ADR-0012 R8 and §6, as replaced by ADR-0013 §6). It runs B2–B9 through `runBackupSteps`, the
+ * same pipeline as the manual backup, and adds what ADR-0013 §6 asks of a restore:
+ *
+ * 0. **No handle on `data/home.db`** (R0 lets a restore start then): `reopen` opens it once more,
+ *    with ADR-0011's connection setup and no migration. Still no handle: nothing can be backed up,
+ *    so the outcome offers the folder fallback, which the app confirms a second time.
+ * 1. B2–B9 into `pending.zip`. No step after the rename: the old `safety.zip` is never deleted or
+ *    overwritten here (P2 replaces it once the restore passed), and `last_backup_at` is a manual
+ *    backup's.
+ * 2. **`snapshot-damaged` on the first copy:** wait until `createBackupSnapshot` settled (its copy's
+ *    connection is closed), delete `backup-work/`, and call it once more on a fresh copy
+ *    (`rerunningOnDamage`). A rerun that passes goes on with B5–B9 as usual.
+ * 3. **Damage on both copies** ends as `failed` with `snapshot-damaged`. ADR-0013 ("Work") allows
+ *    the folder fallback after damage only once #127 is fixed and a device test on iOS and Android
+ *    showed that B2 and B3 pass on intact data (#115, open). Until then a restore never sets data
+ *    aside after damage; it stops with the ways out. Issue #368 (Depends on #115) is where the
+ *    fallback after damage gets turned on.
+ * 4. Every other failure, of the first copy or the rerun, ends as `failed`: the restore stops
+ *    with a retry. Lack of space and a B3 timeout among them, so neither ever leads to the folder
+ *    fallback.
+ *
+ * Crash safety. R8 only writes `backups/`, `backups/safety/`, `backup-work/` and
+ * `pending.zip(.partial)`; `data/` is only read, under the restore's data lock. `pending.zip`
+ * appears only by B8's rename after the read-back, so its name always means complete and
+ * verified. Every leftover of a crash or failure (`backup-work/`, `*.partial`, `pending.zip`) is
+ * one the leftover cleanup of the next start or R0 deletes; `safety.zip` and the manual backup
+ * stay. Until R9 writes the marker, a crash anywhere leaves `data/` as it was.
+ *
+ * The caller holds the data lock and ran R0–R7; it writes the marker (R9) with `safety` `zip` after
+ * `done`, or `folder` after a confirmed fallback, and deletes `pending.zip` if the restore ends
+ * before R9 (ADR-0012 R9). Not wired yet: the restore service does that (#59).
+ *
+ * Logs: only `name`, `code` and `step` through `report`, as `runBackupSteps` does.
+ */
+import { DatabaseError } from '@nordbrise/home-core';
+
+import { joinPath } from '../database/paths';
+import {
+  BACKUP_WORK_FOLDER,
+  BACKUPS_FOLDER,
+  PENDING_ZIP,
+  SAFETY_BACKUPS_FOLDER,
+} from './backup-layout';
+import {
+  CANCELLED,
+  ensureFolders,
+  failed,
+  FOLDER_FAILURE,
+  runBackupSteps,
+  type BackupStepFiles,
+  type BackupSteps,
+  type BackupStepsFailure,
+  type BackupWarning,
+  type CancelSignal,
+  type ReportBackup,
+  type SnapshotStepFailure,
+} from './backup-service';
+
+/**
+ * How R8 reaches the live database. Its steps are bound to it by the wiring, as for the manual
+ * backup (`BackupSteps`).
+ */
+export type SafetyBackupSource =
+  /** The restore holds the app's one handle on `data/home.db`. */
+  | { readonly kind: 'handle'; readonly steps: BackupSteps }
+  /** The restore started without a handle, because opening the database failed (R0). */
+  | {
+      readonly kind: 'no-handle';
+      /**
+       * Opens `data/home.db` once more through ADR-0011 point 5, without a migration, and returns
+       * the steps bound to it; null if it cannot be opened. Rejects only for a bug, which ends R8
+       * with it.
+       *
+       * The handle it opens belongs to the caller (the restore service); `runSafetyBackup` never
+       * closes it. It is never given to repositories and does not count as a second handle for
+       * R0: the app stays in its no-handle start state. If R8 ends `done`, the restore closes it
+       * in R10 like a live handle. If R8 ends any other way – `cancelled` included, also a cancel
+       * right after `reopen`, where this module drops the steps unused – or the restore ends
+       * before R10, the caller closes it.
+       */
+      reopen(): Promise<BackupSteps | null>;
+    };
+
+/** What `runSafetyBackup` needs. */
+export interface SafetyBackupOptions {
+  readonly files: BackupStepFiles;
+  readonly source: SafetyBackupSource;
+  readonly signal: CancelSignal;
+  readonly report: ReportBackup;
+}
+
+/** How R8 ended. */
+export type SafetyBackupOutcome =
+  /** `pending.zip` is complete and verified; the marker gets `safety` `zip`. */
+  | {
+      readonly status: 'done';
+      readonly zipPath: string;
+      /** How many referenced files were missing (B4); the user is told how many. */
+      readonly missingFiles: number;
+      /** Steps after the rename (only B9 here) that did not do their work. */
+      readonly warnings: readonly BackupWarning[];
+    }
+  /**
+   * No handle on `data/home.db`, even after `reopen`: nothing was written. The app asks a second
+   * time; if confirmed, the marker gets `safety` `folder` and P1 keeps the old data as
+   * `data.damaged-<created_at>/` (ADR-0013 §6, point 0). Otherwise the restore ends.
+   */
+  | { readonly status: 'folder-fallback-offered'; readonly reason: 'no-handle' }
+  /** The user cancelled before the rename; the partial outputs are deleted. */
+  | { readonly status: 'cancelled' }
+  /**
+   * The safety backup failed; the restore stops with a retry (ADR-0013 §6, point 4). A
+   * `snapshot-damaged` here means the damage came back on the fresh copy (point 3).
+   */
+  | { readonly status: 'failed'; readonly failure: BackupStepsFailure };
+
+/** A failure of R8 before B2 starts: always `snapshot-failed` in step B2. */
+type PreparationFailure = Extract<SnapshotStepFailure, { readonly code: 'snapshot-failed' }>;
+
+const NO_HANDLE = Object.freeze({
+  status: 'folder-fallback-offered',
+  reason: 'no-handle',
+} as const);
+
+/**
+ * Something already sits at `pending.zip`. R0's leftover cleanup deletes it, so it can only be a
+ * bug; R8 neither runs a backup that the final rename would refuse nor deletes what it did not
+ * write.
+ *
+ * `target-exists` is reused here although home-core describes it for B2's working copy path
+ * (`DatabaseErrorDetail`): the meaning – an entry sits where the backup must write, nothing was
+ * written – is the same, and it maps to the same message and retry. No new code is stored or
+ * exported for it; it lives only in this outcome. A retry works, because the restore's R0 cleanup
+ * clears `pending.zip` first.
+ */
+const PENDING_EXISTS_FAILURE: PreparationFailure = Object.freeze({
+  code: 'snapshot-failed',
+  step: 'B2',
+  reason: 'target-exists',
+});
+
+/** The `name` reported for the refused `pending.zip`, which no error caused. */
+const FAILURE_NAME = 'SafetyBackupFailure';
+
+/** The step reported for the first copy's damage and for clearing `backup-work/` before a rerun. */
+const RERUN_STEP = 'R8-rerun';
+
+/**
+ * Facade: R8, the safety backup of a restore (see the module comment for the steps).
+ *
+ * @throws what `runBackupSteps` throws (a step that broke its contract), what `reopen` rejects
+ *   with, and what `report` throws; after `runBackupSteps` deleted its partial outputs.
+ */
+export async function runSafetyBackup(options: SafetyBackupOptions): Promise<SafetyBackupOutcome> {
+  if (options.signal.aborted) return CANCELLED;
+  const steps = await stepsOf(options.source);
+  // A handle `reopen` opened stays the caller's to close (`SafetyBackupSource`), so dropping the
+  // steps here leaves nothing open that the caller does not know about.
+  if (options.signal.aborted) return CANCELLED;
+  if (steps === null) return NO_HANDLE;
+
+  const zipPath = pendingZipPath(options.files.documentDirectory);
+  const prepared = prepareSafetyFolder(options, zipPath);
+  if (prepared !== null) return prepared;
+
+  return runBackupSteps({
+    files: options.files,
+    steps: rerunningOnDamage(steps, options),
+    zipPath,
+    afterRename: [],
+    signal: options.signal,
+    report: options.report,
+  });
+}
+
+/** The live database's steps: given, or from opening `data/home.db` once more (point 0). */
+async function stepsOf(source: SafetyBackupSource): Promise<BackupSteps | null> {
+  if (source.kind === 'handle') return source.steps;
+  return source.reopen();
+}
+
+/** `<document>/backups/safety/pending.zip`. */
+function pendingZipPath(documentDirectory: string): string {
+  return joinPath(safetyFolderPath(documentDirectory), PENDING_ZIP);
+}
+
+function safetyFolderPath(documentDirectory: string): string {
+  return joinPath(joinPath(documentDirectory, BACKUPS_FOLDER), SAFETY_BACKUPS_FOLDER);
+}
+
+/**
+ * Creates `backups/` and `backups/safety/` if missing and refuses an entry at `pending.zip`.
+ * Returns the failure, or null when R8 may write. Never touches `safety.zip`.
+ */
+function prepareSafetyFolder(
+  options: SafetyBackupOptions,
+  zipPath: string,
+): Extract<SafetyBackupOutcome, { readonly status: 'failed' }> | null {
+  const { files } = options;
+  const backups = joinPath(files.documentDirectory, BACKUPS_FOLDER);
+  let pendingIsFree: boolean;
+  try {
+    ensureFolders(files, [backups, safetyFolderPath(files.documentDirectory)]);
+    pendingIsFree = files.kind(zipPath) === 'missing';
+  } catch (error) {
+    return failed(options, { failure: FOLDER_FAILURE, error, phase: 'B2' });
+  }
+  if (pendingIsFree) return null;
+  // Reported like a step's failure, with a name of its own, since no error caused it.
+  const { code, step } = PENDING_EXISTS_FAILURE;
+  options.report({ name: FAILURE_NAME, code, step });
+  return { status: 'failed', failure: PENDING_EXISTS_FAILURE };
+}
+
+/**
+ * Decorator: `steps` whose `createSnapshot` runs once more on a fresh copy after
+ * `snapshot-damaged` (ADR-0013 §6, point 2). The first call has settled before anything else
+ * happens, so its copy's connection is closed; then `backup-work/` is deleted and created anew
+ * (B9), and the second call's result, whatever it is, is what `runBackupSteps` maps. A cancel
+ * before the rerun ends R8 without it; any other failure of the first call passes on unchanged.
+ */
+function rerunningOnDamage(steps: BackupSteps, options: SafetyBackupOptions): BackupSteps {
+  return {
+    ...steps,
+    createSnapshot: async (snapshotPath) => {
+      try {
+        return await steps.createSnapshot(snapshotPath);
+      } catch (error) {
+        if (!isSnapshotDamaged(error) || options.signal.aborted) throw error;
+        options.report({ name: error.name, code: error.detail.code, step: RERUN_STEP });
+        freshBackupWork(options);
+        return steps.createSnapshot(snapshotPath);
+      }
+    },
+  };
+}
+
+function isSnapshotDamaged(error: unknown): error is DatabaseError {
+  return error instanceof DatabaseError && error.detail.code === 'snapshot-damaged';
+}
+
+/**
+ * Deletes `backup-work/` with the first copy and creates it empty again for the rerun.
+ *
+ * @throws {DatabaseError} `snapshot-failed` with step `B2` and reason `error`, the file error as
+ *   hidden `cause`, if that fails: the rerun cannot start, and the first damage must not pass on
+ *   as if the fresh copy had shown it too.
+ */
+function freshBackupWork(options: SafetyBackupOptions): void {
+  const { files } = options;
+  const backupWork = joinPath(files.documentDirectory, BACKUP_WORK_FOLDER);
+  try {
+    if (files.kind(backupWork) === 'directory') files.removeDirectory(backupWork);
+    files.createDirectory(backupWork);
+  } catch (error) {
+    throw new DatabaseError(FOLDER_FAILURE, { cause: error });
+  }
+}

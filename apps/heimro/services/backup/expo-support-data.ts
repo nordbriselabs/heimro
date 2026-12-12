@@ -1,0 +1,134 @@
+/**
+ * Wiring: support data on the device (ADR-0012 §6, #162), over expo-file-system, the `FileStat`
+ * module, expo-crypto and the app's data lock. The screen with the ways out (#61) calls
+ * `writeLiveSupportData` and hands the path to `shareAsync`, and calls `discardLiveSupportData`
+ * when the user leaves it; the start cleanup run (`expo-start-cleanup.ts`) calls
+ * `discardSupportDataAtStart` on every start.
+ *
+ * Every delete decides with the native `FileStat` module, loaded on its first use, so nothing is
+ * deleted through a link: at app start only inside the start cleanup run (ADR-0025 §2).
+ */
+import * as Crypto from 'expo-crypto';
+import { Directory, File, FileMode, Paths } from 'expo-file-system';
+
+import { i18n } from '../../i18n';
+import { loadStoredFileStat } from '../../modules/stored-file-stat';
+import { createExpoDatabaseFiles } from '../database/expo-database-files';
+import { fileUriToPath, pathToFileUri } from '../database/paths';
+import type { FileStat } from '../files/file-stat';
+import { BACKUP_APP } from './backup-app';
+import { appDataLock } from './data-lock';
+import {
+  discardSupportData,
+  removeSupportData,
+  writeSupportData,
+  type SupportDataFiles,
+  type SupportDataState,
+  type WrittenSupportData,
+} from './support-data';
+
+/**
+ * The file access of support data on the device. `list`, `rename` and the one-file delete are
+ * those of the database start (`expo-database-files.ts`, with the limits documented there).
+ * `fileStat` loads the native module on first use.
+ *
+ * @throws {InvalidFileUriError} if the document or cache directory is no `file://` URI.
+ */
+export function createExpoSupportDataFiles(
+  loadFileStat: () => FileStat = loadStoredFileStat,
+): SupportDataFiles {
+  const databaseFiles = createExpoDatabaseFiles();
+  let fileStat: FileStat | null = null;
+  return {
+    cacheDirectory: fileUriToPath(Paths.cache.uri),
+    get fileStat() {
+      fileStat ??= loadFileStat();
+      return fileStat;
+    },
+    list: (path) => databaseFiles.list(path),
+    removeFile: (path) => databaseFiles.remove(path),
+    removeEmptyDirectory: (path) => {
+      // Only an empty folder: `Directory.delete()` deletes recursively, and on Android it would
+      // follow a link inside (see `expo-leftover-files.ts`).
+      const directory = new Directory(pathToFileUri(path));
+      if (directory.list().length > 0) throw new DirectoryNotEmptyError();
+      directory.delete();
+    },
+    createDirectory: (path) => databaseFiles.createDirectory(path),
+    availableDiskSpace: () => Paths.availableDiskSpace,
+    openForReading: (path) => new File(pathToFileUri(path)).open(FileMode.ReadOnly),
+    createNew: (path) => {
+      const file = new File(pathToFileUri(path));
+      // Without `overwrite`, `create` throws if an entry is there.
+      file.create();
+      return file.open(FileMode.WriteOnly);
+    },
+    rename: (from, to) => databaseFiles.rename(from, to),
+  };
+}
+
+/** `removeEmptyDirectory` found entries in the folder and deleted nothing. */
+export class DirectoryNotEmptyError extends Error {
+  override readonly name = 'DirectoryNotEmptyError';
+  readonly code = 'directoryNotEmpty';
+
+  constructor() {
+    super('the folder is not empty');
+  }
+}
+
+/**
+ * Writes new support data for the dead end `state` (ADR-0012 §9) and
+ * returns the finished ZIP. The previous one is deleted first.
+ *
+ * @throws {SupportDataError} as `writeSupportData` does.
+ */
+export function writeLiveSupportData(state: SupportDataState): Promise<WrittenSupportData> {
+  return writeSupportData({
+    documentDirectory: fileUriToPath(Paths.document.uri),
+    files: createExpoSupportDataFiles(),
+    lock: appDataLock(),
+    now: () => Date.now(),
+    randomValues: (array) => {
+      Crypto.getRandomValues(array);
+    },
+    app: BACKUP_APP,
+    state,
+    fileBaseName: i18n.t('supportData.fileName'),
+  });
+}
+
+/**
+ * Deletes the support data when the user leaves the screen, after a write still running. Loads
+ * `FileStat`, so nothing is deleted through a link (`removeSupportData`). Never rejects: a
+ * failure is logged in development builds, and the next start tries again.
+ */
+export async function discardLiveSupportData(): Promise<void> {
+  try {
+    await discardSupportData(createExpoSupportDataFiles(), appDataLock());
+  } catch (error) {
+    reportInDevelopment(error);
+  }
+}
+
+/**
+ * Deletes support data left from an earlier run with `removeSupportData`, which loads `FileStat`
+ * on its first use and never deletes through a link. Step 1 of the start cleanup run (ADR-0025
+ * §1), on every start, a restore marker or not; the run already holds the data lock, so this
+ * does not take it again.
+ *
+ * @throws {SupportFolderUnexpectedError} as `removeSupportData` does; the run reports it.
+ * @throws whatever loading `FileStat` or the file operations throw.
+ */
+export function discardSupportDataAtStart(): void {
+  removeSupportData(createExpoSupportDataFiles());
+}
+
+/** Logs only the error's name, never its message: it could name a path (ADR-0012 §11). */
+function reportInDevelopment(error: unknown): void {
+  if (__DEV__) {
+    console.error('Support data could not be deleted', {
+      name: error instanceof Error ? error.name : typeof error,
+    });
+  }
+}

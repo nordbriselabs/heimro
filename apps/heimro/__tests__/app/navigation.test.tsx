@@ -1,0 +1,351 @@
+// Lives outside `app/` on purpose: Expo Router treats every file in `app/` as a route.
+// The routes of `app/` with their real screens, rendered by Expo Router's test navigator: which
+// screen opens at start, the four tabs of the spec, the room and wall routes with an ID, and the
+// floor and room screens below the overview.
+import { describe, expect, it, jest } from '@jest/globals';
+import { router } from 'expo-router';
+import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-library';
+
+import RootLayout from '../../app/_layout';
+import TabLayout from '../../app/(tabs)/_layout';
+import DocumentsTab from '../../app/(tabs)/documents';
+import MoreTab from '../../app/(tabs)/more';
+import SearchTab from '../../app/(tabs)/search';
+import * as HomeStackLayout from '../../app/(tabs)/(home)/_layout';
+import EditFloorsRoute from '../../app/(tabs)/(home)/floor/edit';
+import CreateFloorRoute from '../../app/(tabs)/(home)/floor/new';
+import RenameFloorRoute from '../../app/(tabs)/(home)/floor/rename';
+import HomeScreen from '../../app/(tabs)/(home)/index';
+import EditPropertyRoute from '../../app/(tabs)/(home)/property/edit';
+import CreateRoomRoute from '../../app/(tabs)/(home)/room/new';
+import RenameRoomRoute from '../../app/(tabs)/(home)/room/rename';
+import RoomDetailScreen from '../../app/(tabs)/(home)/room/[roomId]';
+import CreateWallRoute from '../../app/(tabs)/(home)/wall/new';
+import WallDetailScreen from '../../app/(tabs)/(home)/wall/[wallId]';
+
+// The IDs of the synthetic room and wall in the start below.
+const KITCHEN_ID = '01900000-0000-7000-8000-000000000001';
+const NORTH_WALL_ID = '01900000-0000-7000-8000-000000000002';
+const GUEST_ROOM_ID = '01900000-0000-7000-8000-000000000003';
+const GROUND_FLOOR_ID = '01900000-0000-7000-8000-0000000000b1';
+const MISSING_ID = '01900000-0000-7000-8000-0000000000ff';
+
+// The real start opens native modules (tested in live-data-access.test.ts); here the start is
+// ready with one synthetic property, floor, two rooms and a wall. Rooms can be created and
+// renamed in memory (`fake-room-store.ts`), walls created (`fake-wall-store.ts`), floors created,
+// renamed and sorted (`fake-floor-store.ts`), the property edited (`fake-property-edit-store.ts`);
+// the root layout reads the access once per file, so what one test saves is there in the later
+// ones – the test that edits the property runs last. The factory runs before the imports above, so it builds its
+// value through a require of its own.
+jest.mock('../../services/data-access/live-data-access', () => {
+  const fakes = jest.requireActual<typeof import('../../test-support/fake-read-access')>(
+    '../../test-support/fake-read-access',
+  );
+  const roomFakes = jest.requireActual<typeof import('../../test-support/fake-room-store')>(
+    '../../test-support/fake-room-store',
+  );
+  const floorFakes = jest.requireActual<typeof import('../../test-support/fake-floor-store')>(
+    '../../test-support/fake-floor-store',
+  );
+  const wallFakes = jest.requireActual<typeof import('../../test-support/fake-wall-store')>(
+    '../../test-support/fake-wall-store',
+  );
+  const editFakes = jest.requireActual<
+    typeof import('../../test-support/fake-property-edit-store')
+  >('../../test-support/fake-property-edit-store');
+  const houseId = '01900000-0000-7000-8000-0000000000a1';
+  const groundId = '01900000-0000-7000-8000-0000000000b1';
+  const properties = [fakes.syntheticProperty(houseId, 'Haus Muster')];
+  const floors = [fakes.syntheticFloor(groundId, houseId, 'Erdgeschoss', 0)];
+  const walls = [
+    fakes.syntheticWall(
+      '01900000-0000-7000-8000-000000000002',
+      '01900000-0000-7000-8000-000000000001',
+      'Nordwand',
+    ),
+  ];
+  const rooms = [
+    fakes.syntheticRoom('01900000-0000-7000-8000-000000000001', 'Küche', groundId),
+    fakes.syntheticRoom('01900000-0000-7000-8000-000000000003', 'Gästezimmer', groundId),
+  ];
+  return {
+    liveDataAccess: jest.fn(() => {
+      const store = roomFakes.fakeRoomStore({ properties, floors, rooms });
+      const wallStore = wallFakes.fakeWallStore({ rooms, walls });
+      const floorStore = floorFakes.fakeFloorStore({ properties, floors });
+      const propertyStore = editFakes.fakePropertyEditStore({ properties });
+      return {
+        ...store.access,
+        repositories: {
+          ...store.access.repositories,
+          property: propertyStore.access.repositories.property,
+          floor: floorStore.access.repositories.floor,
+          wall: wallStore.access.repositories.wall,
+        },
+      };
+    }),
+  };
+});
+// As in layout.test.tsx: the start cleanup and the dev-menu item are tested on their own.
+jest.mock('../../services/backup/expo-start-cleanup', () => ({
+  requestStartCleanup: jest.fn(() => Promise.resolve('done')),
+  markFirstScreenShown: jest.fn(),
+  onInterruptedRestoreNotice: jest.fn(() => () => undefined),
+}));
+jest.mock('../../modules/stored-file-stat/self-test-menu', () => ({
+  registerStoredFileStatSelfTest: jest.fn(),
+}));
+
+/**
+ * The route files of `app/`, keyed as Expo Router names them. The Home stack is passed as its
+ * whole module, so Expo Router also reads its `unstable_settings`.
+ */
+const ROUTES = {
+  _layout: RootLayout,
+  '(tabs)/_layout': TabLayout,
+  '(tabs)/(home)/_layout': HomeStackLayout,
+  '(tabs)/(home)/index': HomeScreen,
+  '(tabs)/(home)/property/edit': EditPropertyRoute,
+  '(tabs)/(home)/floor/edit': EditFloorsRoute,
+  '(tabs)/(home)/floor/new': CreateFloorRoute,
+  '(tabs)/(home)/floor/rename': RenameFloorRoute,
+  '(tabs)/(home)/room/new': CreateRoomRoute,
+  '(tabs)/(home)/room/rename': RenameRoomRoute,
+  '(tabs)/(home)/room/[roomId]': RoomDetailScreen,
+  '(tabs)/(home)/wall/new': CreateWallRoute,
+  '(tabs)/(home)/wall/[wallId]': WallDetailScreen,
+  '(tabs)/search': SearchTab,
+  '(tabs)/documents': DocumentsTab,
+  '(tabs)/more': MoreTab,
+};
+
+describe('navigation', () => {
+  it('opens Home at start, with the four tabs of the spec in their order', async () => {
+    const router = await renderRouter(ROUTES);
+
+    expect(router.getPathname()).toBe('/');
+    expect(screen.getByRole('header', { name: 'Haus Muster' })).toBeOnTheScreen();
+    // The German title is the whole accessibility label: no English "tab, 1 of 4" for screen
+    // readers. The only other button with a label of its own is the overview's "+ Raum".
+    const labels = screen
+      .getAllByRole('button')
+      .map((button) => button.props.accessibilityLabel)
+      .filter((label) => label !== undefined);
+    expect(labels).toEqual(['Raum anlegen in Erdgeschoss', 'Home', 'Suche', 'Dokumente', 'Mehr']);
+  });
+
+  it.each([
+    ['Suche', 'Die Suche ist noch in Arbeit und kommt mit einem der nächsten Updates.'],
+    [
+      'Dokumente',
+      'Dokumente, Geräte und Kontakte sind noch in Arbeit und kommen mit einem der nächsten Updates.',
+    ],
+    [
+      'Mehr',
+      'Weitere Funktionen wie Einstellungen, Backup und Export sind noch in Arbeit und kommen mit einem der nächsten Updates.',
+    ],
+  ])('shows the tab %s as a placeholder that says the area comes later', async (tab, text) => {
+    await renderRouter(ROUTES);
+
+    await fireEvent.press(screen.getByLabelText(tab));
+
+    expect(screen.getByRole('header', { name: tab })).toBeOnTheScreen();
+    expect(screen.getByText(text)).toBeOnTheScreen();
+  });
+
+  it('opens the room detail for a known room ID', async () => {
+    const router = await renderRouter(ROUTES, { initialUrl: `/room/${KITCHEN_ID}` });
+
+    expect(router.getPathname()).toBe(`/room/${KITCHEN_ID}`);
+    expect(screen.getByRole('header', { name: 'Küche' })).toBeOnTheScreen();
+  });
+
+  it('keeps the overview below a room opened by a direct link, so back leads to Home', async () => {
+    const renderedRouter = await renderRouter(ROUTES, { initialUrl: `/room/${KITCHEN_ID}` });
+
+    expect(router.canGoBack()).toBe(true);
+
+    await act(() => router.back());
+
+    expect(renderedRouter.getPathname()).toBe('/');
+    expect(screen.getByRole('header', { name: 'Haus Muster' })).toBeOnTheScreen();
+  });
+
+  it('opens the room detail from its tile in the overview, and back leads to the overview', async () => {
+    const renderedRouter = await renderRouter(ROUTES);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Küche' }));
+
+    expect(renderedRouter.getPathname()).toBe(`/room/${KITCHEN_ID}`);
+    expect(screen.getByRole('header', { name: 'Küche' })).toBeOnTheScreen();
+
+    await act(() => router.back());
+
+    expect(renderedRouter.getPathname()).toBe('/');
+  });
+
+  it('opens the wall detail for a known wall ID', async () => {
+    await renderRouter(ROUTES, { initialUrl: `/wall/${NORTH_WALL_ID}` });
+
+    expect(screen.getByRole('header', { name: 'Nordwand' })).toBeOnTheScreen();
+  });
+
+  it.each([
+    ['room', 'Raum nicht gefunden'],
+    ['wall', 'Wand nicht gefunden'],
+  ])('shows an error for an unknown %s ID, and "Zu Home" leads to Home', async (route, title) => {
+    const router = await renderRouter(ROUTES, { initialUrl: `/${route}/${MISSING_ID}` });
+
+    expect(screen.getByRole('header', { name: title })).toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Zu Home' }));
+
+    expect(router.getPathname()).toBe('/');
+    expect(screen.getByRole('header', { name: 'Haus Muster' })).toBeOnTheScreen();
+  });
+  it('opens "Raum anlegen" for a floor ID, not the room detail of an ID "new"', async () => {
+    const renderedRouter = await renderRouter(ROUTES, {
+      initialUrl: `/room/new?floorId=${GROUND_FLOOR_ID}`,
+    });
+
+    expect(renderedRouter.getPathname()).toBe('/room/new');
+    expect(screen.getByText(/^Neuer Raum in Erdgeschoss\./)).toBeOnTheScreen();
+    expect(router.canGoBack()).toBe(true);
+  });
+
+  it('creates a room with one tap on a suggestion and shows it in the overview at once', async () => {
+    const renderedRouter = await renderRouter(ROUTES);
+    expect(screen.queryByRole('button', { name: 'Bad' })).toBeNull();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Raum anlegen in Erdgeschoss' }));
+    expect(renderedRouter.getPathname()).toBe('/room/new');
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Bad' }));
+
+    // Back on the overview, which read again on its return: no restart needed.
+    expect(renderedRouter.getPathname()).toBe('/');
+    expect(await screen.findByRole('button', { name: 'Bad' })).toBeOnTheScreen();
+  });
+
+  it('renames a room from its detail, which then shows the new name', async () => {
+    const renderedRouter = await renderRouter(ROUTES, { initialUrl: `/room/${GUEST_ROOM_ID}` });
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Umbenennen' }));
+    expect(renderedRouter.getPathname()).toBe('/room/rename');
+    expect(screen.getByLabelText('Name').props.value).toBe('Gästezimmer');
+
+    await fireEvent.changeText(screen.getByLabelText('Name'), 'Büro');
+    await fireEvent.press(screen.getByRole('button', { name: 'Speichern' }));
+
+    expect(renderedRouter.getPathname()).toBe(`/room/${GUEST_ROOM_ID}`);
+    expect(await screen.findByRole('header', { name: 'Büro' })).toBeOnTheScreen();
+  });
+
+  it('creates the wall "Nordwand" from the room detail, which shows it at once (acceptance 1)', async () => {
+    const renderedRouter = await renderRouter(ROUTES, { initialUrl: `/room/${GUEST_ROOM_ID}` });
+    expect(screen.queryByRole('button', { name: 'Nordwand' })).toBeNull();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Wand anlegen' }));
+    expect(renderedRouter.getPathname()).toBe('/wall/new');
+    expect(screen.getByText(/^Neue Wand in /)).toBeOnTheScreen();
+
+    await fireEvent.changeText(screen.getByLabelText('Name'), 'Nordwand');
+    await fireEvent.press(screen.getByRole('button', { name: 'Wand anlegen' }));
+
+    // Back on the room detail, which read again on its return: no restart needed.
+    expect(renderedRouter.getPathname()).toBe(`/room/${GUEST_ROOM_ID}`);
+    await fireEvent.press(await screen.findByRole('button', { name: 'Nordwand' }));
+    // The new wall's detail, not the kitchen's "Nordwand": the same name, another wall.
+    expect(renderedRouter.getPathname()).toMatch(/^\/wall\/[0-9a-f-]{36}$/);
+    expect(renderedRouter.getPathname()).not.toBe(`/wall/${NORTH_WALL_ID}`);
+    expect(screen.getByRole('header', { name: 'Nordwand' })).toBeOnTheScreen();
+  });
+
+  it('opens "Wand anlegen" for a room ID, not the wall detail of an ID "new"', async () => {
+    const renderedRouter = await renderRouter(ROUTES, {
+      initialUrl: `/wall/new?roomId=${KITCHEN_ID}`,
+    });
+
+    expect(renderedRouter.getPathname()).toBe('/wall/new');
+    expect(screen.getByText(/^Neue Wand in Küche\./)).toBeOnTheScreen();
+    expect(router.canGoBack()).toBe(true);
+  });
+
+  it('creates a floor from the overview, which shows it at the end at once', async () => {
+    const renderedRouter = await renderRouter(ROUTES);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Geschoss anlegen' }));
+    expect(renderedRouter.getPathname()).toBe('/floor/new');
+    expect(screen.getByText(/^Neues Geschoss in Haus Muster\./)).toBeOnTheScreen();
+
+    await fireEvent.changeText(screen.getByLabelText('Name'), 'Keller');
+    await fireEvent.press(screen.getByRole('button', { name: 'Geschoss anlegen' }));
+
+    // Back on the overview, which read again on its return: no restart needed.
+    expect(renderedRouter.getPathname()).toBe('/');
+    expect(await screen.findByRole('header', { name: 'Keller' })).toBeOnTheScreen();
+    expect(screen.getAllByRole('header').map((header) => header.props.children)).toEqual([
+      'Haus Muster',
+      'Erdgeschoss',
+      'Keller',
+    ]);
+  });
+
+  it('sorts and renames floors in "Geschosse bearbeiten", and the overview shows the result', async () => {
+    const renderedRouter = await renderRouter(ROUTES);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Geschosse bearbeiten' }));
+    expect(renderedRouter.getPathname()).toBe('/floor/edit');
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Keller nach oben verschieben' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Keller umbenennen' }));
+    expect(renderedRouter.getPathname()).toBe('/floor/rename');
+    expect(screen.getByLabelText('Name').props.value).toBe('Keller');
+
+    await fireEvent.changeText(screen.getByLabelText('Name'), 'Untergeschoss');
+    await fireEvent.press(screen.getByRole('button', { name: 'Speichern' }));
+
+    // Back on "Geschosse bearbeiten", which read again on its return.
+    expect(renderedRouter.getPathname()).toBe('/floor/edit');
+    expect(await screen.findByRole('header', { name: 'Untergeschoss' })).toBeOnTheScreen();
+
+    await act(() => router.back());
+
+    expect(renderedRouter.getPathname()).toBe('/');
+    expect(await screen.findByRole('header', { name: 'Untergeschoss' })).toBeOnTheScreen();
+    expect(screen.getAllByRole('header').map((header) => header.props.children)).toEqual([
+      'Haus Muster',
+      'Untergeschoss',
+      'Erdgeschoss',
+    ]);
+  });
+
+  it('shows an error for an unknown property ID, and "Zu Home" leads to Home', async () => {
+    const renderedRouter = await renderRouter(ROUTES, {
+      initialUrl: `/property/edit?propertyId=${MISSING_ID}`,
+    });
+
+    expect(screen.getByRole('header', { name: 'Zuhause nicht gefunden' })).toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Zu Home' }));
+
+    expect(renderedRouter.getPathname()).toBe('/');
+    expect(screen.getByRole('header', { name: 'Haus Muster' })).toBeOnTheScreen();
+  });
+
+  // Last: it changes the stored name for the rest of the file.
+  it('edits the property from the overview, which then shows the new name without a restart', async () => {
+    const renderedRouter = await renderRouter(ROUTES);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Zuhause bearbeiten' }));
+    expect(renderedRouter.getPathname()).toBe('/property/edit');
+    expect(screen.getByLabelText('Name').props.value).toBe('Haus Muster');
+
+    await fireEvent.changeText(screen.getByLabelText('Name'), 'Haus am See');
+    await fireEvent.press(screen.getByRole('button', { name: 'Speichern' }));
+
+    // Back on the overview, which read again on its return.
+    expect(renderedRouter.getPathname()).toBe('/');
+    expect(await screen.findByRole('header', { name: 'Haus am See' })).toBeOnTheScreen();
+  });
+});

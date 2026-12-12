@@ -1,0 +1,387 @@
+/**
+ * The leftover cleanup of ADR-0012 section 5, run by the normal start, before a backup (B1) and
+ * before a restore (R0). It removes what an interrupted backup or restore left behind, so no
+ * leftover blocks the next run: renames and `VACUUM INTO` never overwrite.
+ *
+ * It never runs with a restore marker, and it never touches `data/`: every path it names is a
+ * fixed name next to `data/` or below `backups/`. `data.discard/` (the old data after a passed
+ * restore) is deleted only if `data/` is in place and `safety.zip` still ends intact; otherwise
+ * it is kept as `data.damaged-<ms>/`, since a power loss may have cut the safety backup short.
+ * Likewise a manual backup counts as finished only if its ZIP's end record is intact (founder
+ * decision on PR #172): without `fsync`, a power loss right after B8's rename can cut it short.
+ *
+ * It also removes the `snapshots/<copy name>.partial` a crash during the `VACUUM INTO` of a copy
+ * before migrating leaves behind (#173): home-core removes such a file only when the same path is
+ * tried again, which never happens, since the name holds the `<ms>`. That step only reports its
+ * errors and never fails the cleanup: a leftover in `snapshots/` blocks no backup or restore.
+ */
+import { END_RECORDS_MAX_LENGTH, hasIntactEndRecord } from '@nordbrise/home-core';
+
+import { RESTORE_MARKERS, SWAP_FOLDERS, type EntryKind } from '../database/data-folder';
+import { DATA_FOLDER, joinPath, parseSnapshotName, SNAPSHOTS_FOLDER } from '../database/paths';
+import {
+  BACKUP_WORK_FOLDER,
+  BACKUPS_FOLDER,
+  DATA_DAMAGED_PREFIX,
+  DATA_DISCARD_FOLDER,
+  MANUAL_BACKUPS_FOLDER,
+  PARTIAL_SUFFIX,
+  PENDING_ZIP,
+  RESTORE_CHECK_STARTED,
+  RESTORE_INTERRUPTED_NOTICED_FILE,
+  RESTORE_STAGING_FOLDER,
+  SAFETY_BACKUPS_FOLDER,
+  SAFETY_ZIP,
+} from './backup-layout';
+import { judgeManualBackupFolders, type ManualBackupFolder } from './manual-backup-folders';
+
+/** The size of a file and its last bytes. */
+export interface FileEnd {
+  /** Size of the file in bytes. */
+  readonly size: number;
+  /** The last `min(size, maxLength)` bytes. */
+  readonly tail: Uint8Array;
+}
+
+/**
+ * Adapter: the file operations of the leftover cleanup, over expo-file-system in the app and an
+ * in-memory fake in tests. Paths are plain absolute paths. Each call throws if it fails.
+ */
+export interface LeftoverFiles {
+  /** The app's document directory, as a plain absolute path. */
+  readonly documentDirectory: string;
+  /**
+   * What sits at `path` itself, never following a link. Throws for a symbolic link or another
+   * entry type, so no step acts on one (#175).
+   */
+  kind(path: string): EntryKind;
+  /** The names of the entries directly inside the directory `path`. */
+  list(path: string): readonly string[];
+  /** Deletes the regular file `path`, never through a link. */
+  removeFile(path: string): void;
+  /**
+   * Deletes the directory `path` with everything inside it, never through a link: a link or
+   * another entry type anywhere inside makes it throw before anything is deleted.
+   */
+  removeDirectory(path: string): void;
+  /** Renames a file or directory within its folder; throws if anything sits at `to`. */
+  rename(from: string, to: string): void;
+  /** The size and last `maxLength` bytes (or all, if shorter) of the regular file `path`. */
+  readEnd(path: string, maxLength: number): FileEnd;
+}
+
+/** What the cleanup needs. */
+export interface LeftoverCleanupOptions {
+  readonly files: LeftoverFiles;
+  /** The clock, in ms UTC, for the `<ms>` of `data.damaged-<ms>/`. */
+  readonly now: () => number;
+  /** Receives every error, for development logs. */
+  readonly reportError: ReportCleanupError;
+  /**
+   * True once no copy before migrating can still be written in this runtime, so every
+   * `snapshots/*.partial` is orphaned. The database start is the only writer of such a file. It
+   * runs once per runtime (`startDatabaseOnce`) and again only in the retry of safe mode
+   * (`retry-database-start.ts`), which empties the slot, starts and holds the new start in one
+   * synchronous step under the data lock that the start cleanup holds too. So the app passes
+   * `() => heldDatabase() !== undefined` (`live-database-slot.ts`). While it is false, the
+   * cleanup leaves `snapshots/` alone.
+   */
+  readonly snapshotWritesSettled: () => boolean;
+}
+
+/** Receives an error of the cleanup; the cleanup reports nothing else. */
+export type ReportCleanupError = (error: LeftoverCleanupFailedError) => void;
+
+/**
+ * How the cleanup ended.
+ * - `done`: every leftover is gone (or kept as `data.damaged-<ms>/`). A `snapshots/*.partial`
+ *   that could not be removed was reported but does not count as failed.
+ * - `restart-required`: a restore marker exists, so nothing was touched; start-up recovery must
+ *   finish that restore first, and the app asks the user to restart.
+ * - `failed`: at least one step failed. Every other step still ran; nothing under `data/` was
+ *   touched. A backup or restore must not start (R0).
+ */
+export type LeftoverCleanupResult = 'done' | 'restart-required' | 'failed';
+
+/** The step of the cleanup that failed, for development logs. */
+export type LeftoverCleanupStep =
+  | 'list-documents'
+  | 'restore-staging'
+  | 'backup-work'
+  | 'restore-check-started'
+  | 'partial'
+  | 'snapshot-partial'
+  | 'pending-zip'
+  | 'manual-backups'
+  | 'manual-backup-check'
+  | 'data-discard'
+  | 'safety-zip-check'
+  /**
+   * Deleting the start cleanup's guard file after a cleanup that ended `done` (`runDataOperation`,
+   * ADR-0025 §5). Reported only: it never fails the cleanup or stops the operation.
+   */
+  | 'start-cleanup-guard';
+
+/**
+ * A step of the leftover cleanup failed. `message` is fixed and holds no path; the original error
+ * is the `cause`.
+ */
+export class LeftoverCleanupFailedError extends Error {
+  override readonly name = 'LeftoverCleanupFailedError';
+  readonly code = 'leftoverCleanupFailed';
+
+  constructor(
+    readonly step: LeftoverCleanupStep,
+    cause: unknown,
+  ) {
+    super(`leftover cleanup step failed: ${step}`, { cause });
+  }
+}
+
+/**
+ * Whether `name` is the partial file of a copy before migrating: a name `parseSnapshotName`
+ * accepts, plus `.partial` (home-core's `writeSnapshot` writes `<path>.partial`). Strict on
+ * purpose, like the retention: no other file in `snapshots/` is ever deleted.
+ */
+export function isSnapshotPartialName(name: string): boolean {
+  if (!name.endsWith(PARTIAL_SUFFIX)) return false;
+  return parseSnapshotName(name.slice(0, -PARTIAL_SUFFIX.length)) !== null;
+}
+
+/**
+ * Runs the leftover cleanup in the document directory. Never throws: each step that fails is
+ * reported and the others go on, and the result is `failed`.
+ *
+ * Removes `restore-staging/` and then `restore-interrupted.noticed` (a single regular file only),
+ * `backup-work/`, `restore-check.started`, every `*.partial` file directly in the document
+ * directory and in `backups/safety/`, `backups/safety/pending.zip`,
+ * and the manual-backup folders that `cleanManualBackups` lets go. If `snapshotWritesSettled`,
+ * every regular file in `snapshots/` that `isSnapshotPartialName` accepts; a failure there is
+ * reported only (`snapshot-partial`). Finished copies stay: their retention runs after a
+ * migration (`snapshot-retention.ts`), never here. Then `data.discard/`: deleted
+ * if `data/` is a directory, neither `data.previous/` nor `data.failed/` exists and the end
+ * record of `safety.zip` is intact; otherwise renamed to `data.damaged-<ms>/`. A failed check
+ * counts as not intact.
+ */
+export function runLeftoverCleanup(options: LeftoverCleanupOptions): LeftoverCleanupResult {
+  const { files, reportError } = options;
+  const documents = files.documentDirectory;
+  let failed = false;
+  const report: AttemptStep = (step, action) => {
+    try {
+      action();
+      return true;
+    } catch (error) {
+      reportError(new LeftoverCleanupFailedError(step, error));
+      return false;
+    }
+  };
+  const attempt = (step: LeftoverCleanupStep, action: () => void): void => {
+    if (!report(step, action)) failed = true;
+  };
+
+  let names: readonly string[] = [];
+  attempt('list-documents', () => {
+    names = files.list(documents);
+  });
+  if (failed) return 'failed';
+  if (names.some((name) => RESTORE_MARKERS.includes(name))) return 'restart-required';
+
+  const inDocuments = (name: string): string => joinPath(documents, name);
+  attempt('restore-staging', () => {
+    removeEntry(files, inDocuments(RESTORE_STAGING_FOLDER));
+    // Only once `restore-staging/` is gone (or was never there): a later interrupted restore then
+    // gets its own notice (ADR-0025 §4). A failed delete above keeps the file, so the notice
+    // about the staging that is still there does not repeat.
+    removeSingleFile(files, inDocuments(RESTORE_INTERRUPTED_NOTICED_FILE));
+  });
+  attempt('backup-work', () => removeEntry(files, inDocuments(BACKUP_WORK_FOLDER)));
+  attempt('restore-check-started', () => removeEntry(files, inDocuments(RESTORE_CHECK_STARTED)));
+  for (const name of names.filter(isPartial)) {
+    attempt('partial', () => removePartialFile(files, inDocuments(name)));
+  }
+
+  const backups = inDocuments(BACKUPS_FOLDER);
+  const safety = joinPath(backups, SAFETY_BACKUPS_FOLDER);
+  attempt('pending-zip', () => removeEntry(files, joinPath(safety, PENDING_ZIP)));
+  attempt('partial', () => removePartialFiles(files, safety));
+  attempt('manual-backups', () =>
+    cleanManualBackups(files, joinPath(backups, MANUAL_BACKUPS_FOLDER), reportError),
+  );
+  if (options.snapshotWritesSettled()) {
+    cleanSnapshotPartials(files, inDocuments(SNAPSHOTS_FOLDER), report);
+  }
+
+  attempt('data-discard', () => {
+    const discard = inDocuments(DATA_DISCARD_FOLDER);
+    if (files.kind(discard) === 'missing') return;
+    const safetyZip = joinPath(safety, SAFETY_ZIP);
+    if (
+      liveDataIsInPlace(files, documents) &&
+      zipIsIntact({ files, path: safetyZip, step: 'safety-zip-check', reportError })
+    ) {
+      removeEntry(files, discard);
+    } else {
+      files.rename(discard, inDocuments(`${DATA_DAMAGED_PREFIX}${options.now()}`));
+    }
+  });
+
+  return failed ? 'failed' : 'done';
+}
+
+/** Deletes whatever sits at `path`, if anything. */
+function removeEntry(files: LeftoverFiles, path: string): void {
+  const kind = files.kind(path);
+  if (kind === 'file') files.removeFile(path);
+  if (kind === 'directory') files.removeDirectory(path);
+}
+
+/** Something other than a regular file sits where the cleanup deletes only a single file. */
+export class EntryNotAFileError extends Error {
+  override readonly name = 'EntryNotAFileError';
+  readonly code = 'entryNotAFile';
+
+  constructor() {
+    super('the entry is not a regular file; nothing was deleted');
+  }
+}
+
+/**
+ * Deletes `path` if it is a regular file: for the names that are only ever single files
+ * (`restore-interrupted.noticed`, and `start-cleanup.started` in `start-cleanup-guard.ts`;
+ * ADR-0025 §5). A folder there is refused, and a link or another entry type is refused by `kind`
+ * (#175), so neither is deleted or followed. Nothing at `path` is fine.
+ *
+ * @throws {EntryNotAFileError} if a folder sits at `path`.
+ * @throws whatever `files` throws, before or instead of the delete.
+ */
+export function removeSingleFile(files: LeftoverFiles, path: string): void {
+  const kind = files.kind(path);
+  if (kind === 'missing') return;
+  if (kind !== 'file') throw new EntryNotAFileError();
+  files.removeFile(path);
+}
+
+function isPartial(name: string): boolean {
+  return name.endsWith(PARTIAL_SUFFIX);
+}
+
+/** Deletes `path` if it is a regular file: partial outputs are files, never folders. */
+function removePartialFile(files: LeftoverFiles, path: string): void {
+  if (files.kind(path) === 'file') files.removeFile(path);
+}
+
+/** Runs one step; reports its error and returns false if it throws. */
+type AttemptStep = (step: LeftoverCleanupStep, action: () => void) => boolean;
+
+/**
+ * Deletes every regular file directly in `snapshots` that `isSnapshotPartialName` accepts. Each
+ * failure, of the listing or of one deletion, goes to `report`; the other files are still tried.
+ */
+function cleanSnapshotPartials(files: LeftoverFiles, snapshots: string, report: AttemptStep): void {
+  let names: readonly string[] = [];
+  // A failed listing leaves `names` empty, so nothing is deleted.
+  report('snapshot-partial', () => {
+    if (files.kind(snapshots) === 'directory') names = files.list(snapshots);
+  });
+  for (const name of names.filter(isSnapshotPartialName)) {
+    report('snapshot-partial', () => removePartialFile(files, joinPath(snapshots, name)));
+  }
+}
+
+/** Deletes every `*.partial` file directly in `directory`, if it exists. */
+function removePartialFiles(files: LeftoverFiles, directory: string): void {
+  if (files.kind(directory) !== 'directory') return;
+  for (const name of files.list(directory).filter(isPartial)) {
+    removePartialFile(files, joinPath(directory, name));
+  }
+}
+
+/**
+ * Keeps the newest manual backup whose ZIP is intact (ADR-0012 section 6: exactly one) and
+ * deletes the other folders, with one exception: a folder whose ZIP has its final name but is not
+ * intact stays if it is newer than the newest intact one, or if no folder holds an intact ZIP (a
+ * final-named ZIP is never deleted while no intact backup exists). A folder without a final-named
+ * ZIP (`unfinished`) is always deleted: a `*.partial` is never a usable backup, and keeping it
+ * would fill the storage with every aborted attempt (ADR-0012 section 5). Every kept folder loses
+ * its `*.partial` files.
+ *
+ * "Newest" is the largest `<ms>` in the folder name, the clock at B1 (as in
+ * `snapshot-retention.ts`). If the clock ran ahead when an older backup was taken, that one
+ * counts as newer, and the later backup is deleted; both are intact, so the user keeps one.
+ *
+ * Entries whose name is no `<ms>` are not the app's and stay. Every folder is listed and read
+ * before anything is deleted, so a failed listing deletes nothing and can never make an older
+ * backup look like the newest one.
+ */
+function cleanManualBackups(
+  files: LeftoverFiles,
+  manual: string,
+  reportError: ReportCleanupError,
+): void {
+  const folders = judgeManualBackupFolders({
+    files,
+    manualFolder: manual,
+    reportReadError: (error) =>
+      reportError(new LeftoverCleanupFailedError('manual-backup-check', error)),
+  });
+  const newestIntact = folders
+    .filter((folder) => folder.state.kind === 'intact')
+    .reduce<ManualBackupFolder | null>(
+      (newest, folder) => (newest === null || folder.takenAt > newest.takenAt ? folder : newest),
+      null,
+    );
+  for (const folder of folders) {
+    if (keepsManualBackup(folder, newestIntact)) {
+      removePartialFiles(files, folder.path);
+    } else {
+      files.removeDirectory(folder.path);
+    }
+  }
+}
+
+/**
+ * Whether `cleanManualBackups` keeps `folder`: the newest intact one, and a not-intact one (cut
+ * short, or it could not be read) that is newer than it or has no intact one to stand in for it.
+ */
+function keepsManualBackup(
+  folder: ManualBackupFolder,
+  newestIntact: ManualBackupFolder | null,
+): boolean {
+  if (folder.state.kind === 'unfinished') return false;
+  if (newestIntact === null) return true;
+  if (folder.state.kind === 'intact') return folder === newestIntact;
+  return folder.takenAt > newestIntact.takenAt;
+}
+
+/**
+ * Whether `data/` is a directory and neither `data.previous/` nor `data.failed/` sits next to it.
+ * Only then is `data.discard/` surely the old data of a passed restore and not the last copy.
+ */
+function liveDataIsInPlace(files: LeftoverFiles, documents: string): boolean {
+  if (files.kind(joinPath(documents, DATA_FOLDER)) !== 'directory') return false;
+  return SWAP_FOLDERS.every((name) => files.kind(joinPath(documents, name)) === 'missing');
+}
+
+/** What `zipIsIntact` checks, and the step it reports a failed read under. */
+interface ZipCheck {
+  readonly files: LeftoverFiles;
+  readonly path: string;
+  readonly step: LeftoverCleanupStep;
+  readonly reportError: ReportCleanupError;
+}
+
+/**
+ * Whether `path` is a regular file whose end record is intact. A failed read is reported and
+ * counts as not intact, so whatever depends on the ZIP is kept rather than deleted.
+ */
+function zipIsIntact({ files, path, step, reportError }: ZipCheck): boolean {
+  try {
+    if (files.kind(path) !== 'file') return false;
+    const { size, tail } = files.readEnd(path, END_RECORDS_MAX_LENGTH);
+    return hasIntactEndRecord(tail, size);
+  } catch (error) {
+    reportError(new LeftoverCleanupFailedError(step, error));
+    return false;
+  }
+}

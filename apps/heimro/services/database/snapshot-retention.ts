@@ -1,0 +1,113 @@
+/**
+ * The retention of the copies taken before migrating (ADR-0011 point 6, as amended by ADR-0012
+ * amendment 3): after a successful migration of the live database the app keeps the newest three
+ * copies and deletes older ones, and also any copy older than 180 days except the newest.
+ *
+ * "Newest" and "age" come from the `<ms>` in the file name, never from the file's modification
+ * time, and the reference time is the `<ms>` of the copy just taken. Only names that
+ * `parseSnapshotName` accepts are ever deleted: deleting the wrong file cannot be undone.
+ */
+import type { DatabaseFiles } from './data-folder';
+import { joinPath, nameOf, parentOf, parseSnapshotName, type SnapshotName } from './paths';
+
+/** How many copies stay after a migration, the one just taken included. */
+export const SNAPSHOTS_KEPT = 3;
+
+/** How much older than the copy just taken another copy may be and still stay: 180 days. */
+export const SNAPSHOT_MAX_AGE_MS = 180 * 86_400_000;
+
+/** What the retention needs from the file system: listing `snapshots/` and deleting a file. */
+export type SnapshotRetentionFiles = Pick<DatabaseFiles, 'list' | 'remove'>;
+
+interface Candidate extends SnapshotName {
+  readonly name: string;
+}
+
+/**
+ * The names in `names` to delete, given that `newestName` is the copy just taken. Pure.
+ *
+ * The copy just taken always stays and counts as the newest, whatever its `<ms>` (the clock may
+ * have gone backwards). Of the other copies, sorted by `<ms>` descending and ties by name
+ * descending, at most two stay, and of those only the ones at most 180 days older than the copy
+ * just taken (exactly 180 days stays). A copy dated after the new one has a negative age: it is
+ * never too old and counts among the three. Names `parseSnapshotName` rejects are never returned.
+ *
+ * Returns nothing if `newestName` is no copy name or is missing from `names`: without a known
+ * newest copy the retention cannot tell what to keep.
+ */
+export function snapshotsToDelete(names: readonly string[], newestName: string): readonly string[] {
+  const newest = parseSnapshotName(newestName);
+  if (newest === null || !names.includes(newestName)) return [];
+  const others = names
+    .filter((name) => name !== newestName)
+    .flatMap((name): Candidate[] => {
+      const parsed = parseSnapshotName(name);
+      return parsed === null ? [] : [{ ...parsed, name }];
+    })
+    .sort(newestFirst);
+  const isRecentEnough = (candidate: Candidate): boolean =>
+    newest.takenAt - candidate.takenAt <= SNAPSHOT_MAX_AGE_MS;
+  const kept = new Set(
+    others
+      .slice(0, SNAPSHOTS_KEPT - 1)
+      .filter(isRecentEnough)
+      .map((candidate) => candidate.name),
+  );
+  return others.map((candidate) => candidate.name).filter((name) => !kept.has(name));
+}
+
+function newestFirst(a: Candidate, b: Candidate): number {
+  if (a.takenAt !== b.takenAt) return b.takenAt - a.takenAt;
+  if (a.name === b.name) return 0;
+  return a.name < b.name ? 1 : -1;
+}
+
+/**
+ * Deletes the copies in `snapshotsDirectory` that `snapshotsToDelete` names, with `newestPath` as
+ * the copy just taken. Never throws: a failed listing deletes nothing, a failed deletion is
+ * reported and the others go on; every error reaches `reportError` as a
+ * `SnapshotRemovalFailedError`. Deletes nothing if `newestPath` does not lie directly in
+ * `snapshotsDirectory` (reported only if it is malformed).
+ *
+ * Call it only after a successful migration of the live database that took a copy. Never from the
+ * restore path (#59), whose staged copy gets no retention, and never to free storage (ADR-0012
+ * section 7): the copies are the only way back from a broken migration.
+ */
+export function pruneSnapshots(
+  files: SnapshotRetentionFiles,
+  snapshotsDirectory: string,
+  newestPath: string,
+  reportError: (error: unknown) => void,
+): void {
+  let newestName: string;
+  let names: readonly string[];
+  try {
+    if (parentOf(newestPath) !== snapshotsDirectory) return;
+    newestName = nameOf(newestPath);
+    names = files.list(snapshotsDirectory);
+  } catch (error) {
+    reportError(new SnapshotRemovalFailedError(error));
+    return;
+  }
+  for (const name of snapshotsToDelete(names, newestName)) {
+    try {
+      files.remove(joinPath(snapshotsDirectory, name));
+    } catch (error) {
+      reportError(new SnapshotRemovalFailedError(error));
+    }
+  }
+}
+
+/**
+ * Listing `snapshots/` or deleting an old copy failed after a successful migration (or the path
+ * of the copy just taken was malformed, a wiring error). Reported for development logs only; the
+ * start stays `ready`. `message` is fixed and holds no path; the original error is the `cause`.
+ */
+export class SnapshotRemovalFailedError extends Error {
+  override readonly name = 'SnapshotRemovalFailedError';
+  readonly code = 'snapshotRemovalFailed';
+
+  constructor(cause: unknown) {
+    super('an old copy before migrating could not be deleted', { cause });
+  }
+}

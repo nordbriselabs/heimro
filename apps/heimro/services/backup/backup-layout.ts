@@ -1,0 +1,69 @@
+/**
+ * The names of the backup and restore entries in the document directory (ADR-0012, section 6).
+ * Permanent: devices keep these names across app versions, and the leftover cleanup finds its
+ * leftovers by them.
+ */
+
+/** `backups/`, which holds `manual/` and `safety/`. */
+export const BACKUPS_FOLDER = 'backups';
+
+/** `backups/manual/`: one `<ms>/` folder per manual backup. */
+export const MANUAL_BACKUPS_FOLDER = 'manual';
+
+/** `backups/safety/`: `safety.zip`, and `pending.zip` during a restore. */
+export const SAFETY_BACKUPS_FOLDER = 'safety';
+
+/** The safety backup of the last completed restore. */
+export const SAFETY_ZIP = 'safety.zip';
+
+/** The safety backup a running restore writes (R8); it becomes `safety.zip` in P2. */
+export const PENDING_ZIP = 'pending.zip';
+
+/** The snapshot while a backup runs (B2–B9). */
+export const BACKUP_WORK_FOLDER = 'backup-work';
+
+/** The working copy inside `backup-work/`, written by B2's `VACUUM INTO`. */
+export const WORKING_COPY_FILE = 'database.sqlite';
+
+/** The backup being restored (R2). */
+export const RESTORE_STAGING_FOLDER = 'restore-staging';
+
+/**
+ * Empty file: the notice about an interrupted restore was shown for the `restore-staging/` that is
+ * still there (ADR-0025 §4). Created only after the root layout showed the notice; deleted by every
+ * leftover cleanup in its `restore-staging` step. Not a restore marker.
+ */
+export const RESTORE_INTERRUPTED_NOTICED_FILE = 'restore-interrupted.noticed';
+
+/** The old data between R11's first rename and P1, or until a failed R12 check is rolled back. */
+export const DATA_PREVIOUS_FOLDER = 'data.previous';
+
+/** The restored data after a failed R12 check, between the rollback's renames and its delete. */
+export const DATA_FAILED_FOLDER = 'data.failed';
+
+/** The old data after a passed restore (P1), deleted by the next leftover cleanup. */
+export const DATA_DISCARD_FOLDER = 'data.discard';
+
+/** Old data kept by the folder fallback; only the user deletes it. */
+export const DATA_DAMAGED_PREFIX = 'data.damaged-';
+
+/**
+ * The commit point of a restore (R9): written once as `restore.json.partial`, then renamed; never
+ * rewritten (`restore-marker.ts`).
+ */
+export const RESTORE_MARKER_FILE = 'restore.json';
+
+/**
+ * `restore.json` after a failed R12 check, renamed exactly once; never read, its name is enough
+ * (ADR-0012 §5).
+ */
+export const RESTORE_ROLLBACK_MARKER_FILE = 'restore-rollback.json';
+
+/** The marker of a running restore check (R12). */
+export const RESTORE_CHECK_STARTED = 'restore-check.started';
+
+/** A file being written; only the final name means complete (B7, R9). */
+export const PARTIAL_SUFFIX = '.partial';
+
+/** The extension of a finished backup. */
+export const ZIP_SUFFIX = '.zip';
