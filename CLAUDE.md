@@ -347,8 +347,10 @@ These rules are enforced, not only written down:
   dependency advisory already on `main`, which is tracked in its own `security` issue and blocks
   only the PRs that introduce it. Reviews follow the PR's review tier, set by the files changed at
   its current head, a renamed file by its old and new path (ADR-0038; when unsure, the higher
-  tier): `docs` – only Markdown under `docs/`, not `docs/adr/`, `docs/agent-team.md`,
-  `docs/architecture.md`, a `CLAUDE.md` or a change to the spec's "Data model" –
+  tier): `docs` – only `.md` files under `docs/`, not `docs/adr/`, `docs/agent-team.md`,
+  `docs/architecture.md`, no founder path of `scripts/guard/gate.mjs` (such as a `CLAUDE.md`,
+  `CLAUDE.local.md` or anything under a `.claude` folder) and no change to the spec's
+  "Data model" –
   gets the `pr-reviewer` alone; `full` – what needs the `architect`'s compatibility review, at
   least `packages/home-core/src/`, `packages/home-core/drizzle/` and `apps/heimro/services/backup/`
   – gets
