@@ -624,7 +624,8 @@ For the next candidate issue:
    - goal and acceptance criteria are in the issue or in the spec section it links;
    - every issue named in "Depends on #N" / "Blocked by #N" is closed;
    - every ADR the work relies on is `Accepted` – or has `Founder gate: no`, brings in no new
-     runtime dependency and will be `Proposed` in the same PR (step 4, ADR-0038);
+     runtime dependency and will be `Proposed` in the same PR – unless step 4 produces an ADR
+     gated to the founder or one for a new runtime dependency (step 4, ADR-0038);
    - the work fits one small PR.
 
    If dependencies are open: add `blocked` and comment which ones. If the issue deviates from the
@@ -651,8 +652,14 @@ For the next candidate issue:
    cases of `CLAUDE.md` → "Architecture decisions" (ADR-0038); every other decision it hands to
    the implementer for the PR body's "Entscheidungen". When it writes an ADR:
    - **`Founder gate: no`** – the architect commits the ADR as `Proposed` on the issue's new
-     `claude/…` branch and opens no PR; the implementer (step 5) builds on it in the same branch
-     and PR. Steps 6–12 then cover both; step 8 decides the ADR.
+     `claude/…` branch, pushes it and opens no PR. Right after the push, comment on the issue
+     with the first line `<!-- adr-branch <branch> -->` and the ADR's path. The implementer
+     (step 5) builds on it in the same branch and PR. Steps 6–12 then cover both; step 8 decides
+     the ADR.
+   - **Resuming:** before you run the architect, look for an `<!-- adr-branch <branch> -->`
+     comment by `nordbrise-agent` on the issue. If that branch exists on `origin`, holds a
+     `Proposed` ADR and no PR has it as head, skip the architect and hand that branch to the
+     implementer (step 5). If the branch is gone or already has a PR, ignore the comment.
    - **Any other founder gate, or an ADR for a new runtime dependency** (that one has to be on
      `main` first, "New runtime dependencies") – the ADR is its own PR and runs through steps 6–12 (reviews,
      fixes, the architect's decision, pre-review comment, CI, then ready for the founder or
@@ -721,7 +728,10 @@ For the next candidate issue:
 
 7. **Fix loop**: if a reviewer reports **must fix** findings (from the architect:
    `Incompatible – must fix`), run `implementer` in fix mode with them (`architect` for findings
-   on an ADR), then review again.
+   on an ADR), then review again. If a finding shows that an ADR in the same PR as its code
+   needs a `Founder gate` other than `no`, or brings in a new runtime dependency, the `architect`
+   moves the ADR into its own PR; the code PR stays a draft and its issue gets `blocked` by the
+   ADR PR (step 4).
    **Security findings:** every `Finding` from the `security-reviewer` is a must-fix, at every
    severity (critical, high, medium, low). You never waive, downgrade or defer one, and never turn
    one into a suggestion; after the fix, the `security-reviewer` runs again on the new head.
