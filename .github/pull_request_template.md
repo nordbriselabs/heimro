@@ -1,5 +1,6 @@
 <!-- Titel: englischer Conventional Commit, z. B. `feat(home-core): …` (wird beim Squash-Merge
-     zur Commit-Message). Beschreibung auf Deutsch (CLAUDE.md → Language).
+     zur Commit-Message). Beschreibung auf Deutsch (CLAUDE.md → Language); Beiträge von außen
+     dürfen auch auf Englisch sein.
      Keine persönlichen Daten: keine echten Fotos, Rechnungen, Adressen oder Screenshots mit
      echten Daten – nur synthetische Testdaten. Beiträge von außen: siehe CONTRIBUTING.md
      (MIT-Eingangslizenz, jeder Commit mit `Signed-off-by:`). -->

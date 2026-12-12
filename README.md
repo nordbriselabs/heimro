@@ -32,7 +32,8 @@ as a PDF.
 - Materials, colors and devices per room
 - Invoices, warranties and reminders
 - Contacts, a timeline of work done and a maintenance plan
-- Search across everything, PDF export of the home record, backup and restore
+- Search across rooms, materials, documents and notes, PDF export of the home record, backup and
+  restore
 
 The full specification is in [`docs/specs/heimro/spec.md`](docs/specs/heimro/spec.md).
 

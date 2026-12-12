@@ -19,4 +19,5 @@ Only the latest state of `main` and the latest released app version get security
 ## Scope
 
 In scope: the code in this repository – the app, `home-core`, the backup and export formats, and
-the build and CI configuration. Out of scope: third-party services and the devices themselves.
+the build and CI configuration. Out of scope: vulnerabilities in third-party dependencies –
+please report those upstream, and tell us if Heimro is affected – and the devices themselves.
