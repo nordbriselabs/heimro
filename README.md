@@ -42,5 +42,6 @@ use, change and pass on the code for any noncommercial purpose; commercial use i
 code is source-available, not open source in the OSI sense. The license covers the code only, not
 the names "Heimro" (formerly "Wallory") and "Nordbrise Labs", the logo or other brand assets.
 
-Issue and pull request numbers (#N) in files from before 2026-12-12 refer to the private archive
-`nordbriselabs/home-platform`, not to this repository.
+Issue and pull request numbers (#N) in files imported from `nordbriselabs/home-platform` (commit
+e9d042e), and archive references left in them, refer to that private archive, not to this
+repository.
