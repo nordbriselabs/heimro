@@ -395,7 +395,7 @@ const REASONS = {
     'gh fills its placeholders (`{owner}`, `{repo}`, `{branch}`, `:owner`, …) into the endpoint ' +
     'and into `-F` values after the merge guard has read them, from values it does not check, so ' +
     'the guard cannot tell what the call sends. Write the values out, e.g. ' +
-    '`repos/nordbriselabs/home-platform/…`, or pass text with `-f`.',
+    '`repos/nordbriselabs/heimro/…`, or pass text with `-f`.',
   apiFileUnreadable:
     'the file gh reads into this request (`-F key=@…` or `--input …`) is missing or only known at ' +
     'run time, so the merge guard cannot check it. Write the path out, e.g. ' +
@@ -1824,7 +1824,7 @@ function founderGateVerdict(pullNumber, { main, head }, deps, { headCheckedByGit
     return deny(
       `${pr} changes docs/specs/, and \`merge_pull_request\` does not let GitHub check that the ` +
         'head is still the one the guard checked. Merge a spec PR only with exactly ' +
-        `\`gh api -X PUT repos/nordbriselabs/home-platform/pulls/${pullNumber}/merge ` +
+        `\`gh api -X PUT repos/nordbriselabs/heimro/pulls/${pullNumber}/merge ` +
         `-f merge_method=squash -f sha=${head}\` as a command of its own.`,
     );
   }

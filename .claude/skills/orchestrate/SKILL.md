@@ -93,7 +93,7 @@ who converted a PR to draft, so the founder holds a PR with `on-hold` on the PR 
 
 The open issue titled exactly `Autopilot` (pinned) holds the stop label, the run lock and the run
 reports. Find it by search, in every session (gh may search in cloud sessions too):
-`gh api -X GET search/issues -f q='repo:nordbriselabs/home-platform is:issue is:open in:title Autopilot'`
+`gh api -X GET search/issues -f q='repo:nordbriselabs/heimro is:issue is:open in:title Autopilot'`
 (or `mcp__github__search_issues` with the same query), and keep only the results whose title is
 exactly `Autopilot` – the search also finds titles that merely contain the word. Read its labels
 and all its comments, by the rule "Reading comments and reviews" below: the issue gains several
@@ -161,7 +161,7 @@ and `<!-- idea-release-stale <id> -->` markers and step 12: read every page. In 
 call `mcp__github__issue_read` with `method: "get_comments"`, and on a PR also `mcp__github__pull_request_read` with
 `method: "get_reviews"` and `"get_review_comments"`, each with `perPage: 100` and `page` 1, 2, …
 until a page holds fewer than 100 items. Locally use `gh api --paginate`
-(`repos/nordbriselabs/home-platform/issues/<n>/comments`, `…/pulls/<n>/reviews`,
+(`repos/nordbriselabs/heimro/issues/<n>/comments`, `…/pulls/<n>/reviews`,
 `…/pulls/<n>/comments`). Founder signals – change requests, waits, answers – need every page. A
 read that fails or stops before the last page counts as not read: in this run, merge nothing and
 lift no block on that issue or PR – no `needs-decision` removed, no wait lifted, no `blocked`
@@ -753,7 +753,7 @@ For the next candidate issue:
        founder acted after it: a comment or review by `Waschndolos` newer than it, or labels that
        differ from the ones it records;
     5. `mcp__github__pull_request_read` shows author `nordbrise-agent`, base `main`, head
-       repository `nordbriselabs/home-platform` (not a fork) and no merge conflict;
+       repository `nordbriselabs/heimro` (not a fork) and no merge conflict;
     6. the gate, run again on that head SHA, shows empty `founder` and `liveSession`; the
        dependency check of "The founder gate" ("New runtime dependencies") runs again on that
        same head SHA (`git diff origin/main...<head SHA> -- '*package.json'`) and finds every
@@ -792,20 +792,20 @@ For the next candidate issue:
     the body changes, never a decision. Post it before every merge attempt. If posting it fails,
     there is no merge in this run: list the PR under "Probleme" with the reason.
     Then, at once: mark it ready (`mcp__github__update_pull_request` with `draft: false`) and merge
-    it with `mcp__github__merge_pull_request` – `owner: "nordbriselabs"`, `repo: "home-platform"`,
+    it with `mcp__github__merge_pull_request` – `owner: "nordbriselabs"`, `repo: "heimro"`,
     `pullNumber: <n>` and `merge_method: "squash"`. A PR that changes `docs/specs/` never merges
     through the MCP tool (it passes no expected head on, and the merge guard refuses it): merge it
     with the `gh api` form below, also in a session with the MCP tools. In a session without the
-    MCP tools, mark it ready with `gh api -X POST repos/nordbriselabs/home-platform/pulls/<n>/ccr/ready_for_review`
+    MCP tools, mark it ready with `gh api -X POST repos/nordbriselabs/heimro/pulls/<n>/ccr/ready_for_review`
     and merge it with exactly
-    `gh api -X PUT repos/nordbriselabs/home-platform/pulls/<n>/merge -f merge_method=squash -f sha=<head SHA>`
+    `gh api -X PUT repos/nordbriselabs/heimro/pulls/<n>/merge -f merge_method=squash -f sha=<head SHA>`
     as a command of its own, `<head SHA>` the head checked in condition 9. No other form: the merge guard blocks every
     other one, `.claude/settings.json` denies every `gh pr merge`, and auto-merge stays off. The
     ruleset on `main` is the real boundary – GitHub refuses the merge with red or pending checks,
     unresolved threads, or a code-owned file without the founder's approval.
     If the merge is refused – by the merge guard, a permission rule or GitHub – convert the PR back
     to draft (`mcp__github__update_pull_request` with `draft: true`, or
-    `gh api -X POST repos/nordbriselabs/home-platform/pulls/<n>/ccr/convert_to_draft`) and post a PR comment whose
+    `gh api -X POST repos/nordbriselabs/heimro/pulls/<n>/ccr/convert_to_draft`) and post a PR comment whose
     first line is `<!-- merge-refused <head SHA> <kind> -->`, then the reason (German) and the
     PR's labels at that moment. The kind is `retry` when the refusal says that the merge guard
     could not check the PR ("could not check …"), that `.claude/` or `scripts/guard/` in the main
@@ -883,7 +883,7 @@ Team-ADR in der Haltefrist: jeder PR mit einem neuen ADR mit `Founder gate: no`,
   `on-hold` hält es an"; "keine", wenn keiner
 Spec-Code-Owner (einmalig, ADR-0024 Punkt 6): beim ersten vom Team gemergten Spec-PR, ob er ein
   Code-Owner-Review angefordert hat (vor dem Merge
-  `gh api repos/nordbriselabs/home-platform/pulls/<n>/requested_reviewers`) – "keins angefordert"
+  `gh api repos/nordbriselabs/heimro/pulls/<n>/requested_reviewers`) – "keins angefordert"
   oder "angefordert – Lücke, ADR-0024 wird neu geöffnet, keine weiteren Spec-PRs mergen"; danach
   entfällt die Zeile
 Deine ADR-Änderungen: ADR-NNNN → neue Statuszeile, für entschiedene ADRs, die ein neues ADR

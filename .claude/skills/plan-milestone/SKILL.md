@@ -68,7 +68,7 @@ has no scope left without issues. Never more than these two.
 One planning issue per milestone, titled exactly `<milestone> – Planung` – the milestone's M-number as
 the spec writes it, an en dash (for example `M2 – Planung`). Find it by search, as the
 orchestrator finds the `Autopilot` issue:
-`gh api -X GET search/issues -f q='repo:nordbriselabs/home-platform is:issue is:open in:title <milestone> Planung'`
+`gh api -X GET search/issues -f q='repo:nordbriselabs/heimro is:issue is:open in:title <milestone> Planung'`
 (or `mcp__github__search_issues` with the same query), and keep only the result whose title is
 exactly that title – the search also finds titles that merely contain the words. If it does not
 exist,
@@ -90,7 +90,7 @@ it under "Probleme".
 
 Target date: derive it from the spec's gates (`docs/specs/heimro/spec.md` → "Versions and
 gates": the beta in April 2027) and the team's pace – issues closed in the last 14 days, per day:
-`gh api -X GET search/issues -f q='repo:nordbriselabs/home-platform is:issue is:closed closed:>=<date> milestone:"<title>"'`,
+`gh api -X GET search/issues -f q='repo:nordbriselabs/heimro is:issue is:closed closed:>=<date> milestone:"<title>"'`,
 its `total_count` (leave out `milestone:` for the whole repository). Date = today + (open issues of this and all earlier milestones, plus
 the planned ones) ÷ pace. Without pace data, work back from the beta date by milestone order and
 say so. If the date falls after a gate, say that too. Changing a milestone's scope later is a
@@ -104,11 +104,11 @@ in planning, and in step P3 of `orchestrate`. Milestone reads and writes use `gh
 sessions too (`CLAUDE.md` → "Where agents run"), always with the endpoint written out in full –
 the merge guard blocks endpoints built at run time:
 
-- read: `gh api -X GET repos/nordbriselabs/home-platform/milestones -f state=all -f per_page=100`
-- create: `gh api -X POST repos/nordbriselabs/home-platform/milestones -f title='<name>' -f description='<spec line>' -f due_on='<date>T12:00:00Z'`
-- rename: `gh api -X PATCH repos/nordbriselabs/home-platform/milestones/<number> -f title='<name>'`
-- date: `gh api -X PATCH repos/nordbriselabs/home-platform/milestones/<number> -f due_on='<date>T12:00:00Z'`
-- close: `gh api -X PATCH repos/nordbriselabs/home-platform/milestones/<number> -f state=closed`
+- read: `gh api -X GET repos/nordbriselabs/heimro/milestones -f state=all -f per_page=100`
+- create: `gh api -X POST repos/nordbriselabs/heimro/milestones -f title='<name>' -f description='<spec line>' -f due_on='<date>T12:00:00Z'`
+- rename: `gh api -X PATCH repos/nordbriselabs/heimro/milestones/<number> -f title='<name>'`
+- date: `gh api -X PATCH repos/nordbriselabs/heimro/milestones/<number> -f due_on='<date>T12:00:00Z'`
+- close: `gh api -X PATCH repos/nordbriselabs/heimro/milestones/<number> -f state=closed`
 
 Before every write, re-read the labels of the `Autopilot` issue: once `autopilot-stop` is set,
 write nothing more (`orchestrate` → "Stop and lock", step 4).

@@ -136,7 +136,7 @@ const LOCAL_CLAUDE_MD = /^(?:packages|apps)\/[^/]+\/claude(?:\.local)?\.md$/;
  * `https`, with or without `www.`, or `www.` without a scheme; owner and name in any case.
  */
 const ISSUE_REFERENCE =
-  /(?:#|\bgh-)(\d+)|(?:https?:\/\/(?:www\.)?|www\.)github\.com\/nordbriselabs\/home-platform\/(?:issues|pull)\/(\d+)/gi;
+  /(?:#|\bgh-)(\d+)|(?:https?:\/\/(?:www\.)?|www\.)github\.com\/nordbriselabs\/heimro\/(?:issues|pull)\/(\d+)/gi;
 const LEADING_ZEROS = /^0+(?=\d)/;
 
 /** @param {string} path */

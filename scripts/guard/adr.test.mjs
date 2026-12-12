@@ -24,7 +24,7 @@ const adrDecidedBy = (status, decidedBy) =>
 describe('adrNumber', () => {
   it('recognises ADR files but not the template or other files', () => {
     assert.equal(adrNumber('docs/adr/0007-zeitstempel-und-id-format.md'), '0007');
-    assert.equal(adrNumber('/home/x/home-platform/docs/adr/0012-sync.md'), '0012');
+    assert.equal(adrNumber('/home/x/heimro/docs/adr/0012-sync.md'), '0012');
     assert.equal(adrNumber('docs/adr/0000-template.md'), null);
     assert.equal(adrNumber('docs/adr/README.md'), null);
     assert.equal(adrNumber('docs/specs/heimro/spec.md'), null);

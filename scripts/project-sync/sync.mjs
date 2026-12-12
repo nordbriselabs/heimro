@@ -4,7 +4,7 @@
  * (design "Project board", docs/agent-team.md → "Project board"). Agents never write the board;
  * `.github/workflows/project-sync.yml` runs this script. Usage, with the token in the environment:
  *
- *   PROJECT_TOKEN=… GITHUB_REPOSITORY=nordbriselabs/home-platform node scripts/project-sync/sync.mjs
+ *   PROJECT_TOKEN=… GITHUB_REPOSITORY=nordbriselabs/heimro node scripts/project-sync/sync.mjs
  *
  * Each run is a full sync of all open issues and of the issues closed in the last 7 days, so a
  * cancelled or failed run is repaired by the next one. It writes a field only when its value
@@ -406,7 +406,7 @@ export async function main({ env = process.env, fetch: request = fetch, log = co
   const repo = env.GITHUB_REPOSITORY;
   if (!repo) {
     throw new Error(
-      'GITHUB_REPOSITORY is not set – GitHub Actions sets it, e.g. "nordbriselabs/home-platform".',
+      'GITHUB_REPOSITORY is not set – GitHub Actions sets it, e.g. "nordbriselabs/heimro".',
     );
   }
   const graphql = createGraphql({ token, fetch: request });

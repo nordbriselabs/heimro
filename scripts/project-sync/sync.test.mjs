@@ -167,7 +167,7 @@ const sync = (github) =>
   syncProject({
     graphql: github.graphql,
     org: 'nordbriselabs',
-    repo: 'nordbriselabs/home-platform',
+    repo: 'nordbriselabs/heimro',
     projectNumber: 1,
     now: NOW,
   });
@@ -225,8 +225,8 @@ describe('syncProject – project fields', () => {
   it('rejects a repository without its owner', async () => {
     const github = fakeGithub();
     const options = { graphql: github.graphql, org: 'nordbriselabs', projectNumber: 1, now: NOW };
-    await assert.rejects(syncProject({ ...options, repo: 'home-platform' }), {
-      message: 'Repository "home-platform" is not of the form owner/name.',
+    await assert.rejects(syncProject({ ...options, repo: 'heimro' }), {
+      message: 'Repository "heimro" is not of the form owner/name.',
     });
     assert.deepEqual(github.calls, []);
   });
@@ -242,21 +242,21 @@ describe('syncProject – reading issues', () => {
       [
         {
           owner: 'nordbriselabs',
-          name: 'home-platform',
+          name: 'heimro',
           states: ['OPEN'],
           filterBy: {},
           after: null,
         },
         {
           owner: 'nordbriselabs',
-          name: 'home-platform',
+          name: 'heimro',
           states: ['OPEN'],
           filterBy: {},
           after: '1',
         },
         {
           owner: 'nordbriselabs',
-          name: 'home-platform',
+          name: 'heimro',
           states: ['CLOSED'],
           filterBy: { since: SEVEN_DAYS_AGO },
           after: null,
@@ -519,7 +519,7 @@ describe('createGraphql', () => {
 });
 
 describe('main', () => {
-  const env = { PROJECT_TOKEN: 'test-token', GITHUB_REPOSITORY: 'nordbriselabs/home-platform' };
+  const env = { PROJECT_TOKEN: 'test-token', GITHUB_REPOSITORY: 'nordbriselabs/heimro' };
 
   it('needs PROJECT_TOKEN', async () => {
     await assert.rejects(main({ env: { GITHUB_REPOSITORY: env.GITHUB_REPOSITORY } }), {
@@ -531,7 +531,7 @@ describe('main', () => {
   it('needs GITHUB_REPOSITORY', async () => {
     await assert.rejects(main({ env: { PROJECT_TOKEN: 'test-token' } }), {
       message:
-        'GITHUB_REPOSITORY is not set – GitHub Actions sets it, e.g. "nordbriselabs/home-platform".',
+        'GITHUB_REPOSITORY is not set – GitHub Actions sets it, e.g. "nordbriselabs/heimro".',
     });
   });
 

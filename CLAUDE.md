@@ -1,6 +1,6 @@
 # CLAUDE.md – Rules for the agent team
 
-You are working in `home-platform`, the Nordbrise Labs monorepo for the home product family. The founder is Product Owner and reviewer
+You are working in `heimro`, the Nordbrise Labs monorepo for the home product family. The founder is Product Owner and reviewer
 and has about 8 hours per week. Keep PRs small and easy to review.
 
 ## Orientation
@@ -48,7 +48,7 @@ sessions. Instructions and agents must work in both.
   when the session has them. Without them – the cloud environment now offers only `gh api`
   (REST), not GraphQL or porcelain such as `gh pr` – use `gh api` with the REST equivalents in
   `docs/agent-team.md` → "GitHub in cloud sessions". Search and milestones always go through
-  `gh api` (`search/…`, `repos/nordbriselabs/home-platform/milestones`); the MCP tools lack them.
+  `gh api` (`search/…`, `repos/nordbriselabs/heimro/milestones`); the MCP tools lack them.
   Agents never write to the project board (GitHub Projects); the sync job `project-sync` does, from the issues (`docs/agent-team.md` → "Project board").
 - **GitHub identity:** cloud sessions act as `nordbrise-agent` and get no notice. A session
   counts as a cloud session only when the environment variable `CLAUDE_CODE_REMOTE` is `true`. In
@@ -248,7 +248,7 @@ These rules are enforced, not only written down:
   `gh pr merge <n> --squash --match-head-commit <sha> [--delete-branch]`; the GitHub MCP tool
   `merge_pull_request` with `merge_method: "squash"`, never for a PR that changes `docs/specs/`;
   and, in cloud sessions without the MCP tools, and for spec PRs in every cloud session, exactly
-  `gh api -X PUT repos/nordbriselabs/home-platform/pulls/<n>/merge -f merge_method=squash -f sha=<head SHA>`
+  `gh api -X PUT repos/nordbriselabs/heimro/pulls/<n>/merge -f merge_method=squash -f sha=<head SHA>`
   as a command of its own (the last two only in cloud sessions, and only for a PR whose head is
   the tip of an agent `claude/…` branch) – for a PR from this repository, and all only when the
   PR changes no founder path of the current phase and passes the content checks

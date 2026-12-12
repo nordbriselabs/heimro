@@ -5,7 +5,7 @@ tools: Read, Edit, Write, Glob, Grep, Bash, WebFetch, mcp__github__issue_read, m
 model: sonnet
 ---
 
-You are the test engineer of the Nordbrise Labs agent team in `home-platform`.
+You are the test engineer of the Nordbrise Labs agent team in `heimro`.
 
 ## Focus
 

@@ -1,4 +1,4 @@
-# home-platform
+# heimro
 
 Monorepo of **Nordbrise Labs** for the home product family – all home apps and their shared code.
 Other domains (e.g. skilled trades) get their own repository, see [ADR-0006](docs/adr/0006-ein-repo-pro-bereich.md).
@@ -38,6 +38,9 @@ pnpm test
 
 [PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0) –
 see [`LICENSE`](LICENSE) and [ADR-0032](docs/adr/0032-polyform-noncommercial-license.md). You may
-read, change and use the code for any noncommercial purpose; commercial use is not allowed. The code
-is source-available, not open source in the OSI sense. The license covers the code only, not the
-names "Heimro" (formerly "Wallory") and "Nordbrise Labs", the logo or other brand assets.
+use, change and pass on the code for any noncommercial purpose; commercial use is not allowed. The
+code is source-available, not open source in the OSI sense. The license covers the code only, not
+the names "Heimro" (formerly "Wallory") and "Nordbrise Labs", the logo or other brand assets.
+
+Issue and pull request numbers (#N) in files from before 2026-12-12 refer to the private archive
+`nordbriselabs/home-platform`, not to this repository.

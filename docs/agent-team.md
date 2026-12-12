@@ -129,7 +129,7 @@ implementer measures it and puts the numbers into the PR.
 Every morning, a few minutes, in this order:
 
 1. **Read the daily report.** At about 06:45 a scheduled cloud task posts it as a comment on the
-   pinned issue [`Autopilot`](https://github.com/nordbriselabs/home-platform/issues?q=is%3Aopen+Autopilot+in%3Atitle)
+   pinned issue [`Autopilot`](https://github.com/nordbriselabs/heimro/issues?q=is%3Aopen+Autopilot+in%3Atitle)
    and your phone gets the same text: what was merged, how the milestone stands (target date and
    forecast), security findings, what waits for you, problems. It is one screen. A first line
    `Angehalten` means the team is stopped. A line under "Probleme" about a missing run or the
@@ -158,14 +158,14 @@ Every morning, a few minutes, in this order:
    converted a PR to draft, so the team tends and merges drafts too. Add `ready` yourself to pull
    an issue forward – it starts before the others. The orchestrator otherwise sets `ready` by its
    own rules and lists it in its run report under "`ready` gesetzt".
-4. **Stop with "Stopp".** Open a Claude session on `home-platform` (phone or desktop) and say
+4. **Stop with "Stopp".** Open a Claude session on `heimro` (phone or desktop) and say
    "Stopp". The [`autopilot`](../.claude/skills/autopilot/SKILL.md) skill sets `autopilot-stop`
    on the `Autopilot` issue, confirms and lists what is in flight. "Weiter" removes the label.
    You can also set or remove the label yourself in the GitHub app. A stopped team finishes
    nothing more and merges nothing, and loses nothing: branches, drafts and issues stay as they
    are. Pausing the scheduled tasks in claude.ai is the hard stop.
 5. **Merge what is gated to you.** Open the
-   [pull requests that are ready for review](https://github.com/nordbriselabs/home-platform/pulls?q=is%3Apr+is%3Aopen+draft%3Afalse):
+   [pull requests that are ready for review](https://github.com/nordbriselabs/heimro/pulls?q=is%3Apr+is%3Aopen+draft%3Afalse):
    cloud runs merge the team's other PRs, so what is ready is yours – plan changes and agent
    rules before the first release, plus migrations, the backup format and new ADRs from the beta
    on (see [The founder gate](#the-founder-gate)).
@@ -433,10 +433,10 @@ by the next run.
 
 1. Logged in as `nordbrise-agent`: Settings → Developer settings → Personal access tokens →
    Fine-grained tokens → Generate new token. Resource owner `nordbriselabs`, expiration one year,
-   repository access only `home-platform` (Issues: read, Pull requests: read, Metadata: read),
+   repository access only `heimro` (Issues: read, Pull requests: read, Metadata: read),
    organization permission Projects: read and write. As org owner, approve the request if GitHub
    asks (organisation settings → Personal access tokens → Pending requests).
-2. `home-platform` → Settings → Environments → New environment `project-board` → Deployment
+2. `heimro` → Settings → Environments → New environment `project-board` → Deployment
    branches and tags: "Selected branches and tags" → add a rule of ref type "Branch" with the
    name `main` → Environment secrets → Add secret `PROJECT_TOKEN`. Do not store it as a
    repository secret: a repository secret is readable by a workflow pushed on any branch, so
@@ -888,7 +888,7 @@ step, only in cloud sessions (`.claude/skills/orchestrate/SKILL.md`, step 12;
   blocked too: gh fills them in after the check, unescaped, from `GH_REPO`, the remote and the
   branch name, none of which it validates – a branch named `pulls/7/merge` or `APPROVE`, or a
   `GH_REPO` holding a mutation, would get past every rule. Write the values out
-  (`repos/nordbriselabs/home-platform/…`); `-f` sends text as it is. Encoded values in the query string pass, except on a
+  (`repos/nordbriselabs/heimro/…`); `-f` sends text as it is. Encoded values in the query string pass, except on a
   review endpoint whose query does not decode, and on the GraphQL endpoint, which takes no query
   string.
 - **Credentials:** `gh auth token`, `gh auth status -t` and `--show-token`,
@@ -1017,7 +1017,7 @@ a PR to you when it changes:
   referenced issues (fail-closed: the guard reads at most 10, so a spec PR that names more falls
   back to you even without an idea), or any read that fails or takes too long. A spec PR merges
   only through
-  `gh api -X PUT repos/nordbriselabs/home-platform/pulls/<n>/merge -f merge_method=squash -f sha=<head SHA>`,
+  `gh api -X PUT repos/nordbriselabs/heimro/pulls/<n>/merge -f merge_method=squash -f sha=<head SHA>`,
   whose `sha` GitHub checks, never through the MCP tool, which passes no expected head on (the
   merge guard refuses it). After the first spec PR the team merges,
   the run report says once whether GitHub asked for your code owner review there – it must not
@@ -1081,7 +1081,7 @@ can verify (ADR-0024, point 3, variant B). From the beta on, "Data model" stays 
 is exactly `## Festgehaltene Gründer-Entscheidungen`, up to the next `## ` line. Every non-empty
 line in it is `- <link>`, optionally followed by ` – <note>` (en dash; no other URL, no `<`, `>`,
 `[` or `](` in the note, and it does not start with `/`), where the link is
-`https://github.com/nordbriselabs/home-platform/issues/<n>#issuecomment-<id>` or
+`https://github.com/nordbriselabs/heimro/issues/<n>#issuecomment-<id>` or
 `…/pull/<n>#issuecomment-<id>`: 1 to 20 links, each once. Any other line, a second such heading
 (also a look-alike), or a missing one makes the record invalid. A citation in the spec text such
 as "(founder decision 2026-12-04)" proves nothing and never carries a scope change.
@@ -1270,7 +1270,7 @@ enforced for this private repository. The ruleset described in
 Since 2026-11-30 the Claude Code cloud environment gives sessions no GitHub MCP tools
 (`mcp__github__…`), only `gh api` against the REST API. GraphQL and gh's porcelain (`gh pr`,
 `gh issue`, `gh label`) are refused there. Agents use the MCP tools when a session has them;
-otherwise they use these REST equivalents. `R` stands for `repos/nordbriselabs/home-platform`.
+otherwise they use these REST equivalents. `R` stands for `repos/nordbriselabs/heimro`.
 Reads that return lists take `per_page=100&page=N`, page by page, until a page holds fewer than
 100 items (`--paginate` can stop silently after the first page). A body with line breaks goes in
 a file in the session scratchpad, passed by its full path: `-F body=@<file>` (the merge guard
@@ -1282,7 +1282,7 @@ sends only files from the repository or a temporary directory, not from stdin or
 | `issue_read` (`get_comments`)            | `gh api "R/issues/<n>/comments?per_page=100&page=<p>"`                                                   |
 | `issue_read` (`get_sub_issues`)          | `gh api "R/issues/<n>/sub_issues?per_page=100&page=<p>"`                                                 |
 | `list_issues`                            | `gh api "R/issues?state=<open/closed/all>&labels=<label>&per_page=100&page=<p>"`, without `pull_request` |
-| `search_issues`                          | `gh api -X GET search/issues -f q='repo:nordbriselabs/home-platform is:issue …'` (lags a few seconds)    |
+| `search_issues`                          | `gh api -X GET search/issues -f q='repo:nordbriselabs/heimro is:issue …'` (lags a few seconds)           |
 | `issue_write` (create)                   | `gh api -X POST R/issues -f title=… -F body=@<file> -f 'labels[]=…'`                                     |
 | `issue_write` (labels, state, milestone) | `gh api -X POST R/issues/<n>/labels -f 'labels[]=<label>'` adds one label;                               |
 |                                          | `gh api -X DELETE R/issues/<n>/labels/<label>` removes one; `-X PATCH R/issues/<n>`                      |
@@ -1320,7 +1320,7 @@ on auto-merge. The merge form is checked like the MCP merge (see
 
 ## Identities and the ruleset
 
-- **The bot `nordbrise-agent`.** A GitHub account with the **Write** role on `home-platform`, org
+- **The bot `nordbrise-agent`.** A GitHub account with the **Write** role on `heimro`, org
   member, not owner. The claude.ai GitHub connection of your account uses it, so every cloud
   session opens PRs and comments as `nordbrise-agent`, not as you. Because the author is the bot,
   you can approve its PRs, which GitHub does not allow for your own PRs. Local sessions need a

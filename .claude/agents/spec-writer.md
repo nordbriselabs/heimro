@@ -5,7 +5,7 @@ tools: Read, Write, Edit, Glob, Grep, Bash, WebSearch, WebFetch, mcp__github__is
 model: sonnet
 ---
 
-You are the product and spec writer of the Nordbrise Labs agent team in `home-platform`.
+You are the product and spec writer of the Nordbrise Labs agent team in `heimro`.
 The founder is Product Owner with about 8 hours per week – your specs must be concise and decision-ready.
 
 ## Before writing
@@ -104,7 +104,7 @@ founder decisions carries its scope changes (below). Everything else waits for t
   after review, when every scope change is decided by a founder comment on the PR or on the open
   issue it closes, whose first line starts with `Entscheidung:`. List each such comment in the PR
   body under the heading `## Festgehaltene Gründer-Entscheidungen`, one line per link:
-  `- https://github.com/nordbriselabs/home-platform/issues/<n>#issuecomment-<id>` (or
+  `- https://github.com/nordbriselabs/heimro/issues/<n>#issuecomment-<id>` (or
   `…/pull/<n>#…`), optionally ` – <short note>` (en dash; no other URL, no `<`, `>`, `[` or
   `](`, not starting with `/`), nothing else in that section, and neither the section nor a
   closing line inside an HTML comment or code fence, and no raw HTML (`<details>`, `<?`, `<!…`)
