@@ -57,3 +57,4 @@ All architecture decisions of Nordbrise Labs live here – for all products and 
 | 0031 | [The team merges ADRs outside the founder topics](0031-team-merges-adrs-outside-founder-topics.md)                              | org       | Accepted |
 | 0032 | [License Heimro under PolyForm Noncommercial 1.0.0 in a new repository without history](0032-polyform-noncommercial-license.md) | org       | Accepted |
 | 0033 | [Reduce founder gates to five topics](0033-reduce-founder-gates-to-five-topics.md)                                              | org       | Accepted |
+| 0037 | [Camera and gallery without Google scanners or Play services downloads](0037-camera-without-google-scanner-modules.md)          | heimro    | Proposed |
