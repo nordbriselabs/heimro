@@ -19,8 +19,10 @@ import { nodeCheckCopies, type CheckCopyDriver } from './check-copy';
 import { openFileDatabase, type TestDatabase } from './file-database';
 import {
   createMeasurementBackup,
+  MAX_MEASUREMENT_SEED,
   MEASUREMENT_BACKUP_USAGE,
   measurementSummary,
+  outputProblem,
   parseMeasurementBackupArgs,
   runMeasurementBackupCommand,
   type MeasurementBackupOptions,
@@ -162,6 +164,13 @@ describe('parseMeasurementBackupArgs', () => {
     });
   });
 
+  it('accepts seeds up to 2^32 - 1, the range of the generator', () => {
+    expect(parseMeasurementBackupArgs(['--out', 'a.zip', '--seed', '4294967295'])).toEqual({
+      out: 'a.zip',
+      seed: MAX_MEASUREMENT_SEED,
+    });
+  });
+
   it.each([
     [[]],
     [['--out']],
@@ -170,6 +179,7 @@ describe('parseMeasurementBackupArgs', () => {
     [['--out', 'a.zip', '--out', 'b.zip']],
     [['--out', 'a.zip', '--seed', '-1']],
     [['--out', 'a.zip', '--seed', '1.5']],
+    [['--out', 'a.zip', '--seed', '4294967296']],
     [['--out', 'a.zip', '--seed', '99999999999999999999']],
     [['--out', 'a.zip', '--size', '1']],
   ])('refuses %j', (args) => {
@@ -195,14 +205,38 @@ describe('runMeasurementBackupCommand', () => {
     expect(measurementWorkFolders()).toEqual(workFoldersBefore);
   });
 
-  it('never overwrites an existing file', async () => {
+  it('refuses an existing file before generating, with the fix, and keeps the file', async () => {
     const out = join(folder('out'), 'measurement.zip');
     writeFileSync(out, 'kept');
+    const lines: string[] = [];
+    const workFoldersBefore = measurementWorkFolders();
 
-    await expect(
-      runMeasurementBackupCommand(['--out', out], { log: () => undefined, options: SMALL }),
-    ).rejects.toThrow(/EEXIST/);
+    const code = await runMeasurementBackupCommand(['--out', out], {
+      log: (line) => lines.push(line),
+      options: SMALL,
+    });
+
+    expect(code).toBe(1);
+    expect(lines).toEqual([
+      `${out} already exists, and the command never overwrites a file. Choose another --out path or delete the old archive.`,
+    ]);
     expect(readFileSync(out, 'utf8')).toBe('kept');
+    expect(measurementWorkFolders()).toEqual(workFoldersBefore);
+  });
+
+  it('refuses a missing folder before generating, with the fix', async () => {
+    const missing = join(folder('out'), 'missing');
+    const lines: string[] = [];
+
+    const code = await runMeasurementBackupCommand(['--out', join(missing, 'measurement.zip')], {
+      log: (line) => lines.push(line),
+      options: SMALL,
+    });
+
+    expect(code).toBe(1);
+    expect(lines).toEqual([
+      `The folder ${missing} for --out does not exist. Create it first or choose an existing folder.`,
+    ]);
   });
 
   it('prints the usage and returns 2 for wrong arguments', async () => {
@@ -214,6 +248,21 @@ describe('runMeasurementBackupCommand', () => {
 
     expect(code).toBe(2);
     expect(lines).toEqual([MEASUREMENT_BACKUP_USAGE]);
+  });
+});
+
+describe('outputProblem', () => {
+  it('accepts a new file in an existing folder', () => {
+    expect(outputProblem(join(folder('out'), 'measurement.zip'))).toBeNull();
+  });
+
+  it('refuses a path whose folder is a file', () => {
+    const file = join(folder('out'), 'file');
+    writeFileSync(file, 'kept');
+
+    expect(outputProblem(join(file, 'measurement.zip'))).toBe(
+      `The folder ${file} for --out does not exist. Create it first or choose an existing folder.`,
+    );
   });
 });
 

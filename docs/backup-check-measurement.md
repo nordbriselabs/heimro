@@ -31,9 +31,21 @@ timestamps and files, so every run measures the same data.
   `photo_alignment` (20,000) and `setting`. Their JSON columns have no schema until M3
   (drawings) and M4 or M5 (`setting.value`), and R6 rejects every row in them until then
   (`packages/home-core/CLAUDE.md`). The PR that registers a schema adds the table to the
-  generator; a measurement before that measures a backup without these rows.
+  generator (#80). Until then a measurement measures a backup without these rows: its result is
+  **preliminary and does not meet the criterion of ADR-0018 §3**, which asks for the full data
+  set. Only a measurement with all tables, after #80, counts for the threshold.
 - ADR-0018 §3 asks for a database of at least 256 MiB (`page_count` × `page_size`). The generator
   adds `change_log` entries until the database reaches it and reports how many it used.
+
+## Prerequisites
+
+Not everything the measurement needs exists yet. Until it does, only step 1 can run:
+
+| Missing                                                                                                  | Delivered by          |
+| -------------------------------------------------------------------------------------------------------- | --------------------- |
+| The measurement build's timing of R4 (d), R6 and B3 (step 2)                                             | #81                   |
+| The app's restore flow (step 3)                                                                          | #2 (service), #4 (UI) |
+| Rows for `annotation`, `measurement`, `calibration`, `photo_alignment` and `setting` (for a full result) | #80                   |
 
 ## 1. Create the backup on a computer
 
@@ -58,7 +70,7 @@ The archive is synthetic, but it is never committed and never attached to an iss
 
 - iPhone 12 and Pixel 6, each with a release build of the app.
 - On mains power; Low Power Mode (iOS) and battery saver (Android) off.
-- The measurement build logs the times taken in JavaScript around the calls: the whole
+- The measurement build (#81) logs the times taken in JavaScript around the calls: the whole
   synchronous block after R4 (a) and, within it, R4 (d) and R6 of the restore; the same for B3 of
   the backup. It logs only times, sizes and counts, never row contents, stored file paths or URIs.
 - Copy the archive to the device (iOS: the Files app; Android: `adb push` to `Download/`).
@@ -67,7 +79,7 @@ The archive is synthetic, but it is never committed and never attached to an iss
 
 Three runs per device and operation, each after a cold start of the app:
 
-1. **Restore:** restore the archive through the app's restore flow. Record the time of the whole
+1. **Restore:** restore the archive through the app's restore flow (#2, #4). Record the time of the whole
    synchronous block, of R4 (d) and of R6, and whether Android's "app not responding" dialog
    appeared.
 2. **Backup:** right after the restore the device holds the data set; start a manual backup and
@@ -80,6 +92,9 @@ The longest of the three runs counts. The threshold is met when every block is s
 ## 4. Record the result
 
 Write into the device test issue (#9): device, OS version, build, the printed lines of step 1
-(rows per table, database size), every run's times and whether the dialog appeared. If a block
+(rows per table, database size), every run's times and whether the dialog appeared. As long as
+the data set lacks the tables of #80, mark the record "preliminary, without `annotation`,
+`measurement`, `calibration`, `photo_alignment` and `setting`": it does not meet the ADR-0018 §3
+criterion, and the measurement is repeated with the full data set. If a block
 takes 5 s or longer, ADR-0018 §4 applies: the measurement does not pass, and a new issue with
 `needs-decision` and an ADR proposal follows.

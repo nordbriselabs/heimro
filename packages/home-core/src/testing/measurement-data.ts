@@ -79,6 +79,12 @@ export const REFERENCE_COUNTS: MeasurementCounts = Object.freeze({
 /** ADR-0018 §3: the database is at least 256 MiB, measured as `page_count` × `page_size`. */
 export const REFERENCE_MINIMUM_DATABASE_BYTES = 256 * 1024 * 1024;
 
+/**
+ * Phone numbers come from the Berlin block +49 30 23125 000–999, which the Bundesnetzagentur keeps
+ * for fiction, so a generated contact never dials a real person.
+ */
+const FICTIONAL_PHONE_PREFIX = '+49 30 23125 ';
+
 /** The seed of the reference data set. */
 export const REFERENCE_SEED = 1;
 
@@ -513,7 +519,7 @@ function fillRecords(generation: Generation, counts: MeasurementCounts): void {
       name: `Kontakt ${index + 1}`,
       company: random.chance(0.7) ? `Firma ${random.words(1, 3)}` : null,
       trade: random.pick(CONTACT_TRADES),
-      phone: `+49 30 ${String(1_000_000 + random.int(8_999_999))}`,
+      phone: `${FICTIONAL_PHONE_PREFIX}${String(random.int(1000)).padStart(3, '0')}`,
       email: `kontakt-${index + 1}@example.com`,
       website: random.chance(0.4) ? `https://example.com/kontakt-${index + 1}` : null,
       note: random.chance(0.4) ? random.words(5, 40) : null,

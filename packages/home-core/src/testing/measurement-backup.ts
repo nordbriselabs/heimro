@@ -11,9 +11,9 @@
  * It prints the row counts, the database size and the archive size – never row contents, stored
  * file paths or URIs (ADR-0018 §3, "What is published").
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createBackupSnapshot } from '../backup/snapshot';
 import { runMigrations } from '../migrations/runner';
@@ -85,9 +85,13 @@ export interface MeasurementBackupArgs {
   readonly seed?: number;
 }
 
+/** The largest seed: mulberry32 keeps 32 bits, so a larger one would repeat a smaller one's data. */
+export const MAX_MEASUREMENT_SEED = 2 ** 32 - 1;
+
 /** How the command is used, printed with every argument error. */
 export const MEASUREMENT_BACKUP_USAGE =
-  'usage: tsx src/testing/measurement-backup.ts --out <file.zip> [--seed <non-negative integer>]';
+  'usage: tsx src/testing/measurement-backup.ts --out <file.zip> ' +
+  `[--seed <whole number from 0 to ${String(MAX_MEASUREMENT_SEED)}>]`;
 
 /** Reads the command's arguments; null if they are not exactly `--out` and maybe `--seed`. */
 export function parseMeasurementBackupArgs(args: readonly string[]): MeasurementBackupArgs | null {
@@ -103,8 +107,9 @@ export function parseMeasurementBackupArgs(args: readonly string[]): Measurement
   const seedText = values.get('--seed');
   if (out === undefined || out === '') return null;
   if (seedText === undefined) return { out };
-  if (!/^\d+$/.test(seedText) || !Number.isSafeInteger(Number(seedText))) return null;
-  return { out, seed: Number(seedText) };
+  const seed = Number(seedText);
+  if (!/^\d+$/.test(seedText) || seed > MAX_MEASUREMENT_SEED) return null;
+  return { out, seed };
 }
 
 /** The lines the command prints: counts, sizes and the trash, nothing from the rows. */
@@ -125,6 +130,21 @@ export function measurementSummary(backup: MeasurementBackup): readonly string[]
   ];
 }
 
+/**
+ * Why the archive cannot go to `out`, as a message with the fix; null if it can. Checked before
+ * the minute of generating, so a wrong path fails at once.
+ */
+export function outputProblem(out: string): string | null {
+  if (existsSync(out)) {
+    return `${out} already exists, and the command never overwrites a file. Choose another --out path or delete the old archive.`;
+  }
+  const folder = dirname(out);
+  if (!existsSync(folder) || !statSync(folder).isDirectory()) {
+    return `The folder ${folder} for --out does not exist. Create it first or choose an existing folder.`;
+  }
+  return null;
+}
+
 /** What the command needs besides its arguments. */
 export interface MeasurementBackupCommandDeps {
   readonly log: (line: string) => void;
@@ -135,7 +155,8 @@ export interface MeasurementBackupCommandDeps {
 /**
  * The command: creates the measurement backup in a temporary work folder, writes the archive to
  * `--out` (never over an existing file), prints `measurementSummary` and deletes the work folder.
- * Returns the exit code: 0, or 2 for wrong arguments.
+ * Returns the exit code: 0, 1 when `--out` cannot be written (`outputProblem`), or 2 for wrong
+ * arguments.
  */
 export async function runMeasurementBackupCommand(
   args: readonly string[],
@@ -145,6 +166,11 @@ export async function runMeasurementBackupCommand(
   if (parsed === null) {
     deps.log(MEASUREMENT_BACKUP_USAGE);
     return 2;
+  }
+  const problem = outputProblem(parsed.out);
+  if (problem !== null) {
+    deps.log(problem);
+    return 1;
   }
   const workDir = mkdtempSync(join(tmpdir(), 'home-core-measurement-work-'));
   try {
