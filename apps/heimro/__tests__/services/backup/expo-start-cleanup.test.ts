@@ -13,6 +13,7 @@ import { holdDatabase } from '../../../services/database/live-database-slot';
 import { pathToFileUri } from '../../../services/database/paths';
 import type { DataFolderCheck } from '../../../services/database/data-folder';
 import type { StartCleanupOutcome } from '../../../services/backup/start-cleanup';
+import type { FileStat } from '../../../services/files/file-stat';
 import { createFakeFileStat, type FakeFileStat } from '../../../test-support/fake-file-stat';
 
 /** The in-memory stand-in for expo-file-system, keyed by `file://` URI. */
@@ -113,7 +114,8 @@ jest.mock('expo-constants', () => ({
 jest.mock('../../../modules/stored-file-stat', () => ({ loadStoredFileStat: jest.fn() }));
 
 const fake = jest.requireMock<{ __fake: FakeFileSystem }>('expo-file-system').__fake;
-const mockedLoad = jest.mocked(loadStoredFileStat);
+// The start cleanup uses the module only as a `FileStat`; the fake implements that much.
+const mockedLoad = jest.mocked<() => FileStat>(loadStoredFileStat);
 const constants = Constants as unknown as {
   expoConfig: { version: string } | null;
   platform?: { ios?: { buildNumber: string | null } };
