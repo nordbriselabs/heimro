@@ -346,8 +346,9 @@ These rules are enforced, not only written down:
 - No PR is marked ready or merged with an open security finding, at any severity – except a
   dependency advisory already on `main`, which is tracked in its own `security` issue and blocks
   only the PRs that introduce it. Reviews follow the PR's review tier, set by the files changed at
-  its current head (ADR-0038; when unsure, the higher tier): `docs` – only Markdown under `docs/`,
-  not `docs/adr/`, `docs/agent-team.md`, a `CLAUDE.md` or a change to the spec's "Data model" –
+  its current head, a renamed file by its old and new path (ADR-0038; when unsure, the higher
+  tier): `docs` – only Markdown under `docs/`, not `docs/adr/`, `docs/agent-team.md`,
+  `docs/architecture.md`, a `CLAUDE.md` or a change to the spec's "Data model" –
   gets the `pr-reviewer` alone; `full` – what needs the `architect`'s compatibility review – gets
   the `architect`, `pr-reviewer` and `security-reviewer`; every other PR (`standard`) gets the
   `pr-reviewer` and `security-reviewer`. Outside tier `docs` every PR gets a `security-reviewer`

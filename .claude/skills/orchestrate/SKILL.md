@@ -670,10 +670,12 @@ For the next candidate issue:
    (`needs-decision`) and move on. Run the gate after it pushes (see "The founder gate").
 
 6. **Review** by the PR's **review tier** (ADR-0038). Classify it from the files changed at the
-   current head (`git diff --name-only origin/main...<head SHA>`), again on every new head; when
-   unsure, take the higher tier:
+   current head (`git diff --name-only --no-renames origin/main...<head SHA>`, so a renamed or
+   moved file counts by its old and its new path), again on every new head; when unsure, take
+   the higher tier. Compare paths without regard to case (`docs/ADR/`, `Claude.md`, `*.MD`):
    - **`docs`** – every changed file is Markdown under `docs/`, but none is under `docs/adr/`, is
-     `docs/agent-team.md` or a `CLAUDE.md`, and the spec's "Data model" section is unchanged.
+     `docs/agent-team.md`, `docs/architecture.md` or a `CLAUDE.md`, and the spec's "Data model"
+     section is unchanged.
      Only the `pr-reviewer` (6.2) runs – dispatch it with `model: sonnet`, except for a PR that
      changes `docs/specs/`, which keeps the agent's model – and tell it the tier, so it also
      checks for secrets, keys and real user data. No `security-reviewer`; the pre-review comment
