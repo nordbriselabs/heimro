@@ -8,8 +8,8 @@
  * What only the founder merges – paths by phase and the content checks – is decided in
  * `gate.mjs` ({@link founderGateSplit}). A PR that changes `docs/specs/` and has no founder
  * finding also gets the GitHub checks of `founder-decision.mjs` (ADR-0024): binding lines and
- * `idea` issues always, and for scope changes a verified record of founder decisions with no
- * later founder activity it does not answer – only then do scope reasons drop. The guard blocks:
+ * `idea` issues. A scope change in a spec is a founder finding (ADR-0033); a record of founder
+ * decisions no longer lets the team merge it. The guard blocks:
  *
  * - every merge except three forms, and those only from the main session, while `.claude/` and
  *   `scripts/guard/` in the main checkout match `main`, for a pull request of `origin`'s
@@ -107,7 +107,8 @@ import { parseCommandLine } from './shell-words.mjs';
  *   does not have. `sessionLogin` is the GitHub login the SessionStart hook stored for a session,
  *   null if there is none. `specPullRequestReason` runs the GitHub checks of a PR that changes
  *   `docs/specs/` at `head` (`founder-decision.mjs`) and says why it waits for the founder – a
- *   failed read included – or null; with `scopeChanges` it also verifies the decision record.
+ *   failed read included – or null. The guard always passes `scopeChanges: false`: scope changes
+ *   are founder findings before this runs (ADR-0033).
  *   `phase` defaults to {@link PHASE}; tests set it.
  * @typedef {{
  *   cwd: string | null,
@@ -1785,9 +1786,9 @@ function guardFilesVerdict(main, deps) {
  * The founder gate (`gate.mjs`) for what a pull request changes: at least one file, and nothing
  * that only the founder merges in the phase. Files are read at the merge base and the head – the
  * change a squash merge applies to `main`. A founder finding denies at once, without network
- * reads, and lists the scope reasons too. Only a PR without one that changes `docs/specs/` is
- * checked on GitHub (`specPullRequestReason`): binding lines and `idea` issues, and – if it has
- * scope changes – the decision record; its scope reasons drop only when that check passes. Such
+ * reads; a scope change in a spec is such a finding (ADR-0033), whatever record of founder
+ * decisions the PR carries. Only a PR without one that changes `docs/specs/` is checked on GitHub
+ * (`specPullRequestReason`): binding lines and `idea` issues. Such
  * a PR merges only in a form whose expected head GitHub checks (`--match-head-commit`, the
  * `gh api` form with `sha`): the spec checked must be the spec merged. The MCP tool passes no
  * expected head on, so it never merges a spec PR.
@@ -1812,13 +1813,14 @@ function founderGateVerdict(pullNumber, { main, head }, deps, { headCheckedByGit
     after: fileAt(projectDir, head, path),
   });
   const { founder, scope } = founderGateSplit(files, read, deps.phase ?? PHASE);
-  if (founder.length > 0) {
+  // A scope change in a spec is founder (ADR-0033): no record of founder decisions carries it.
+  const founderReasons = [...founder, ...scope];
+  if (founderReasons.length > 0) {
     return deny(
-      `${pr} has changes that only the founder merges: ${listItems([...founder, ...scope], '; ')}. ` +
+      `${pr} has changes that only the founder merges: ${listItems(founderReasons, '; ')}. ` +
         "Leave it open and say in the pre-review comment that it waits for the founder's merge.",
     );
   }
-  // Scope reasons come only from spec files, so a PR outside docs/specs/ has none.
   if (!files.some(touchesSpecs)) return ALLOW;
   if (!headCheckedByGitHub) {
     return deny(
@@ -1828,16 +1830,9 @@ function founderGateVerdict(pullNumber, { main, head }, deps, { headCheckedByGit
         `-f merge_method=squash -f sha=${head}\` as a command of its own.`,
     );
   }
-  const why = deps.specPullRequestReason(pullNumber, { head, scopeChanges: scope.length > 0 });
+  // `scopeChanges: false`: the decision-record check no longer decides a merge (ADR-0033).
+  const why = deps.specPullRequestReason(pullNumber, { head, scopeChanges: false });
   if (why === null) return ALLOW;
-  if (scope.length > 0) {
-    return deny(
-      `${pr} changes the scope of a spec (${listItems(scope, '; ')}), and no verified record of ` +
-        `founder decisions carries it: ${why}. Leave it open and say in the pre-review comment ` +
-        "that it waits for the founder's merge or a founder decision (docs/agent-team.md → " +
-        '"Founder decisions in spec PRs").',
-    );
-  }
   return deny(
     `${pr} changes docs/specs/ and only the founder merges it: ${why}. A PR connected to an ` +
       "`idea` issue waits for the founder's merge, and so does one the guard cannot check. " +

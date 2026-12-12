@@ -6,7 +6,8 @@
  *
  * The founder keeps five topics (ADR-0033 "Reduce founder gates to five topics"): money and
  * accounts, privacy, the scope of the app, the team's rules, and the acceptance on the founder's
- * device. The paths here are the team's rules, the app identity and the plan.
+ * device. The paths here are the team's rules, license files at any depth, the app identity and
+ * the plan.
  *
  * Besides paths there are content checks (`founderGateReasons`): every top-level key of any
  * `package.json` but the dependencies and the version, every ADR whose `Founder gate` line is not
@@ -25,9 +26,9 @@ import { specFileFinding } from './spec-content.mjs';
 /** @typedef {'before-beta' | 'beta'} Phase */
 /**
  * The founder gate's verdict on a change, split (ADR-0024): `founder` only the founder merges;
- * `scope` are scope changes in a spec, which a verified record of founder decisions may carry –
- * only the merge guard and `cli.mjs gate --pr <n>` check one; without it they wait for the
- * founder as well.
+ * `scope` are scope changes in a spec. Since ADR-0033 they wait for the founder too – the merge
+ * guard and `cli.mjs gate --pr <n>` treat them as founder reasons, whatever record of founder
+ * decisions a PR carries. The split stays until a follow-up removes the decision-record code.
  * @typedef {{ founder: string[], scope: string[] }} GateSplit
  */
 
@@ -95,16 +96,21 @@ const AGENT_RULE_FILE_NAMES = [
   'pnpm-workspace.yaml',
 ];
 /**
- * Single founder-only files, lower case: the license and the contribution terms, the app identity
- * and the ADR template; `apps/heimro/app.config.*` is matched by `APP_CONFIG`.
+ * Single founder-only files, lower case: the contribution terms, the app identity and the ADR
+ * template; `apps/heimro/app.config.*` is matched by `APP_CONFIG`, license files by
+ * `LICENSE_FILE`.
  */
 const FOUNDER_FILES = [
-  'license',
   'contributing.md',
   `${APP_FOLDER}/app.json`,
   `${APP_FOLDER}/eas.json`,
   'docs/adr/0000-template.md',
 ];
+/**
+ * A license file at any depth, in either spelling, with or without an extension: `LICENSE`,
+ * `LICENCE.md`, `packages/x/license.txt`. Tested on the last path segment, lower case.
+ */
+const LICENSE_FILE = /^licen[cs]e(\.[^/]+)?$/;
 /** `app.config.*` directly in `APP_FOLDER`. */
 const APP_CONFIG = new RegExp(`^${APP_FOLDER}/app\\.config\\.[^/]+$`);
 /**
@@ -178,6 +184,7 @@ export function isFounderPath(path, phase = PHASE) {
         inDirectory(normalized, directory) && !(directory === SPECS_DIRECTORY && specFile),
     ) ||
     FOUNDER_FILES.includes(normalized) ||
+    LICENSE_FILE.test(normalized.split('/').at(-1) ?? '') ||
     APP_CONFIG.test(normalized)
   );
 }

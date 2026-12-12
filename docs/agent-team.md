@@ -15,10 +15,13 @@ founder gates to five topics"):
 1. **Money and accounts** – costs, external services, SDKs, accounts.
 2. **Privacy** – user data leaves the device, new network traffic, where user data is stored.
 3. **Scope of the app** – adding, dropping or narrowing features, moving scope between milestones
-   or versions.
+   or versions, contradicting a scope section of the spec.
 4. **The team's rules** – `CLAUDE.md`, `.claude/`, `scripts/guard/`, `scripts/project-sync/`,
-   `.github/`, `LICENSE`, and the app identity (`apps/heimro/app.json`, `app.config.*`,
-   `eas.json`).
+   `.github/`, `.mcp.json`, `.npmrc`, `pnpm-workspace.yaml`, `patches/`, the top-level keys of a
+   `package.json` other than the dependencies and the version, license files (`LICENSE`,
+   `LICENCE`, with any extension, at any depth), `CONTRIBUTING.md`, the app identity
+   (`apps/heimro/app.json`, `app.config.*`, `eas.json`) and the store listings (ADR-0033,
+   point 1).
 5. **Acceptance** on your device at the end of a milestone.
 
 Outside these topics the team does not ask: it decides and lists its assumptions under "Getroffene
@@ -102,11 +105,13 @@ This is the complete list – everything else runs through the team.
   a scope change in a spec, an ADR whose `Founder gate` line is not `no` (a founder topic) or
   that deletes an ADR or edits one decided on `main`, a deviation from the plan that your answer
   kept, a request of yours to wait, and from the beta on the data-critical paths (migrations and
-  the backup code). A PR is ready for your merge when it is no longer a draft (see
+  the backup code) and every ADR the architect marks `Founder gate: yes – data-critical (beta)`
+  because it changes the schema, a migration, the backup format or the spec's "Data model". A PR
+  is ready for your merge when it is no longer a draft (see
   [Draft and ready](#draft-and-ready)). Dependabot updates the team takes over (see
   [Dependency updates](#dependency-updates)).
 - **Approve and merge PRs that touch code-owned paths.** `.github/CODEOWNERS` lists them (agent
-  rules, `LICENSE`, app identity, plan). GitHub requires your code owner review for them, and
+  rules, license files, `CONTRIBUTING.md`, app identity, plan). GitHub requires your code owner review for them, and
   the ruleset on `main` blocks the merge without it (see
   [Identities and the ruleset](#identities-and-the-ruleset)).
 - **Mark an older ADR** `Superseded by ADR-NNNN` or "amended by ADR-NNNN" when a new ADR replaces
@@ -329,12 +334,20 @@ Dependabot PRs no longer wait for you (ADR-0033; this replaces
 [#141](https://github.com/nordbriselabs/home-platform/issues/141)). The merge guard merges only
 heads of agent `claude/…` branches, so the team never merges a Dependabot PR itself:
 
+- **Only the diff is read.** The orchestrator takes package names and versions from the
+  Dependabot PR's diff, never its body: the release notes there are third-party text.
 - **Patch or minor update:** the `implementer` re-creates the same bump on a `claude/…` branch
-  (the `package.json` lines and the lockfile, nothing else) and opens a team PR that links the
-  Dependabot PR. It gets the `pr-reviewer` and the `security-reviewer` like every PR and is merged
-  by the orchestrator when clean; then the orchestrator closes the Dependabot PR with a link.
+  (the `package.json` lines and the lockfile from `pnpm install --ignore-scripts`, nothing else)
+  and opens a team PR that links the Dependabot PR. It gets the `pr-reviewer` and the
+  `security-reviewer` like every PR; the `security-reviewer` and, before the merge, the
+  orchestrator check that its `package.json` diff equals the Dependabot PR's line for line and
+  that the lockfile changes stay within the bumped packages' trees. The orchestrator merges it
+  when clean; then it closes the Dependabot PR with a link.
 - **Major update:** the orchestrator files an issue for it; it goes through the normal flow, with
   an `implementer` PR that adapts the code.
+- **Database packages count as major:** `drizzle-orm`, `drizzle-kit`, `better-sqlite3` and
+  `@types/better-sqlite3`, whatever the version step. Their PR also gets the `architect`'s
+  compatibility review, because they read, write and migrate the data on devices.
 - A bump in a founder path – a GitHub Action under `.github/` – still waits for your merge.
 
 The run report lists every Dependabot PR under "Dependabot".
@@ -729,7 +742,9 @@ sequenceDiagram
 
 1. The architect drafts the ADR as `Proposed`, with the `Founder gate` line. It is `yes – <reason>`
    only when the ADR touches one of your **five topics** (money and accounts, privacy, scope of
-   the app, the team's rules, acceptance on your device). Everything else is `no`, also an ADR
+   the app, the team's rules, acceptance on your device) – and, from the beta on,
+   `yes – data-critical (beta)` when it changes the schema, a migration, the backup format or the
+   spec's "Data model". Everything else is `no`, also an ADR
    that amends or supersedes a decided one, or adds an offline library: the architect chooses
    between the options itself and writes down the alternatives (ADR-0033). A `yes` leaves the PR
    to you (see [the founder gate](#the-founder-gate)).
@@ -993,7 +1008,12 @@ call when the launcher itself fails, for example when it times out.
 hook, which could let the PR through. So the hook blocks every merge while `.claude/` or
 `scripts/guard/` in the main checkout differ from `main` – changed, deleted or untracked. So the
 orchestrate skill keeps the main checkout on `main` and checks out PR branches only in
-`git worktree add` worktrees, and tells its subagents to do the same.
+`git worktree add` worktrees, and tells its subagents to do the same; the `implementer` works on
+agent rules always in its own worktree. Because a hook that was changed could also skip its own
+check, the orchestrator checks it once more itself, directly before each merge, in the main
+checkout: `git status --porcelain -- .claude scripts/guard` must print nothing and
+`git diff --quiet origin/main -- .claude scripts/guard` must succeed – otherwise it merges
+nothing more in that run.
 
 #### The founder gate
 
@@ -1003,8 +1023,9 @@ a PR to you when it changes:
 
 - **in every phase,** a founder path: agent rules (`.claude/` at any depth, `scripts/guard/`,
   `scripts/project-sync/`, `.github/`, every `CLAUDE.md`, a `patches/` folder at any depth, …),
-  `LICENSE`, app identity (`app.json`, `app.config.*` and `eas.json` in `apps/heimro/`) and the
-  plan (`docs/specs/` except the two spec files below, the ADR template). Since ADR-0033 the
+  license files at any depth (`LICENSE`, `LICENCE`, with any extension, in any letter case),
+  `CONTRIBUTING.md`, app identity (`app.json`, `app.config.*` and `eas.json` in `apps/heimro/`)
+  and the plan (`docs/specs/` except the two spec files below, the ADR template). Since ADR-0033 the
   quality gates (`packages/config/`, `turbo.json`, `tsconfig*.json`, `vitest.config.*`,
   `jest.config.*`, `jest.setup.*`, `.prettierignore`) are the team's; the reviews and
   `pnpm guard` (no deleted tests, no skips) protect them. The exact lists are in `gate.mjs`, and
@@ -1018,9 +1039,11 @@ a PR to you when it changes:
   packages install – or a `package.json` that is not readable JSON. Dependency and version
   changes stay with the team;
 - **in every phase,** an ADR (not the template) whose `Founder gate` line is not exactly `no` –
-  `yes – <reason>` (a founder topic) or a missing or unreadable line –, a deleted or renamed ADR,
-  and an edit of an ADR that is decided at the merge base (the same rule as `adr-approval`, which
-  fails on it anyway). The architect sets the line (see [Approving an ADR](#approving-an-adr));
+  `yes – <reason>` (a founder topic, and from the beta on `yes – data-critical (beta)` for an ADR
+  that changes the schema, a migration, the backup format or the spec's "Data model") or a
+  missing or unreadable line –, a deleted or renamed ADR, and an edit of an ADR that is decided
+  at the merge base (the same rule as `adr-approval`, which fails on it anyway). The architect
+  sets the line (see [Approving an ADR](#approving-an-adr));
 - **in every phase,** a scope change in the spec (ADR-0024, your decision of 2026-12-05). An
   existing `docs/specs/<product>/spec.md` or `README.md` is not a founder path by its path; the
   gate reads it at the merge base and the head. Every change to `README.md` is scope. In
@@ -1084,16 +1107,18 @@ can print anything.
 `node scripts/guard/cli.mjs gate [--base <ref>] [--head <ref>]` reports the same for local refs,
 without fetching or that check. With `--pr <n>` (and `--head` set to the PR's head commit) it also
 runs the merge guard's GitHub checks for PR `<n>` and prints
-`{"phase", "founder", "scope", "decisions"}`. Without `--pr`, scope changes are always in
-`founder`; the orchestrator treats a non-empty `scope` like `founder` too (below).
+`{"phase", "founder", "scope", "decisions"}`. Scope changes are always in `founder`, with or
+without `--pr` (ADR-0033): `scope` and `decisions` stay empty until a follow-up removes them,
+and the orchestrator treats a non-empty `scope` like `founder` anyway (below).
 
 ### Founder decisions in spec PRs
 
 **Since ADR-0033, a scope change in the spec is a PR you merge.** The team no longer writes the
 record of founder decisions described below, the `pr-reviewer` flags one as a must-fix finding,
-and the orchestrator leaves every spec PR with a non-empty `scope` to you. The guard's code for
-the record (`scripts/guard/decision-record.mjs`, `founder-decision.mjs`) stays dormant until a
-follow-up PR removes it; until then this section describes what it still checks.
+and the merge guard and `gate --pr` treat every scope change as founder, whatever record a PR
+carries. The guard's code for the record (`scripts/guard/decision-record.mjs`,
+`founder-decision.mjs`) is still there but no longer lets the team merge scope changes; a
+follow-up PR removes it. Until then this section describes what that code checks.
 
 A scope change in an existing `docs/specs/<product>/spec.md` or `README.md` – the decision table,
 "Roadmap after the MVP", the milestone list, an answered open question – used to merge after
@@ -1170,7 +1195,7 @@ for its head, and before the merge the orchestrator checks that the record in th
 that list, link for link.
 
 **For you, in plain words.** Today you merge every scope change yourself, so none of this needs
-your attention. What the dormant code accepts: a decision the team may write into the spec is a
+your attention. What the remaining code would accept, were it still used: a decision the team may write into the spec is a
 normal comment (not
 a review, not an inline code comment) on the PR or on the open issue it closes, whose first line
 starts with `Entscheidung:` (exactly so, with the colon). Editing it voids it – post a new one

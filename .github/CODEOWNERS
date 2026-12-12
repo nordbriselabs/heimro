@@ -1,7 +1,7 @@
 # Founder paths: a PR that touches one of them needs the review of the code owner.
 #
 # The founder keeps five topics (ADR-0033 "Reduce founder gates to five topics"); the paths here
-# are the team's rules, the license, the app identity and the plan. The data-critical paths
+# are the team's rules, the license files, the app identity and the plan. The data-critical paths
 # (migrations, the backup format) join this list at the beta switch, when the first build goes to
 # external testers.
 #
@@ -22,8 +22,13 @@ pnpm-workspace.yaml @Waschndolos
 /patches/ @Waschndolos
 patches/ @Waschndolos
 
-# License and contribution terms
+# License and contribution terms. License files count at any depth, in both spellings; the gate
+# also matches other letter cases, which CODEOWNERS cannot.
 /LICENSE @Waschndolos
+LICENSE @Waschndolos
+LICENSE.* @Waschndolos
+LICENCE @Waschndolos
+LICENCE.* @Waschndolos
 /CONTRIBUTING.md @Waschndolos
 
 # App identity

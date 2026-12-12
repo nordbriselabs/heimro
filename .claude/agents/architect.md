@@ -68,8 +68,14 @@ through as "small".
        milestones or versions, or contradicts a scope section of the spec the founder merged
        (ADR-0024, point 2);
      - **the team's rules** – it changes `CLAUDE.md`, `.claude/`, `scripts/guard/`,
-       `scripts/project-sync/`, `.github/`, `LICENSE` or the app identity;
+       `scripts/project-sync/`, `.github/`, a license file, the app identity or another item of
+       the list in `CLAUDE.md` → "Questions and decisions for the founder" (ADR-0033, point 1);
      - **acceptance** – it changes how the founder accepts a milestone on their device.
+   - From the beta on (`PHASE` in `scripts/guard/gate.mjs` is `beta`), also
+     `- **Founder gate:** yes – data-critical (beta)` for every ADR that changes the database
+     schema, a migration, the backup format or the spec's "Data model": once external testers
+     hold data, the founder merges these (ADR-0033). Before the beta they stay `no` unless a
+     founder topic applies.
    - `- **Founder gate:** no`, exactly that, for everything else – also when the ADR amends or
      supersedes a decided ADR, adds an offline dependency, or settles a trade-off. You choose
      between the options yourself and write the alternatives down with why not; do not hand

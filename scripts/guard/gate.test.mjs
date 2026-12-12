@@ -35,6 +35,13 @@ describe('isFounderPath', () => {
       'docs\\specs\\heimro\\notes.md',
       'LICENSE',
       './License',
+      'docs/LICENSE',
+      'LICENSE.bak',
+      'LICENCE',
+      'licence.txt',
+      'LICENSE.md',
+      'packages/home-core/License.MIT',
+      'apps\\heimro\\vendor\\licence',
       'CONTRIBUTING.md',
       'CLAUDE.md',
       'apps/heimro/CLAUDE.md',
@@ -174,8 +181,10 @@ describe('isFounderPath', () => {
       'apps/heimro/src/app.json',
       'apps/heimro/tsconfig.json.bak',
       'apps/heimro/my-jest.setup.ts',
-      'docs/LICENSE',
-      'LICENSE.bak',
+      'docs/licenses.md',
+      'LICENSEE',
+      'apps/heimro/src/license-check.ts',
+      'docs/license/notes.md',
       'docs/CONTRIBUTING.md',
     ]) {
       assert.equal(isFounderPath(path, 'before-beta'), false, `before-beta ${path}`);
@@ -296,6 +305,13 @@ describe('.github/CODEOWNERS and the gate', () => {
     }
     for (const path of ['docs/specs/.claude/spec.md', 'docs/specs/patches/README.md']) {
       assert.equal(isFounderPath(path), true, path);
+    }
+  });
+
+  it('owns license files at any depth in both spellings, like the gate', () => {
+    for (const pattern of ['LICENSE', 'LICENSE.*', 'LICENCE', 'LICENCE.*']) {
+      assert.ok(patterns.includes(pattern), pattern);
+      assert.equal(isFounderPath(`packages/x/${samplePath(pattern)}`), true, pattern);
     }
   });
 
@@ -702,19 +718,19 @@ describe('cli gate --pr (ADR-0024)', () => {
     assert.deepEqual(report, { phase: 'before-beta', founder: [scopeReason] });
   });
 
-  it('moves scope reasons to scope with --pr and a verified record, with its links', () => {
+  it('keeps scope reasons in founder with --pr even with a verified record (ADR-0033)', () => {
     const { run } = prSetup(scope, verified);
     const result = run(['--pr', '12']);
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(JSON.parse(result.stdout), {
       phase: 'before-beta',
-      founder: [],
-      scope: [scopeReason],
-      decisions: [{ url: DECISION_URL, createdAt: '2026-12-05T10:00:00Z' }],
+      founder: [scopeReason],
+      scope: [],
+      decisions: [],
     });
   });
 
-  it('keeps scope reasons in founder with --pr when the check fails', () => {
+  it('keeps scope reasons in founder with --pr without reading GitHub, which would fail', () => {
     const failing = (/** @type {string} */ head) => {
       const answers = verified(head);
       delete answers[page(`${REPO}/pulls/12/reviews`)];
@@ -724,15 +740,27 @@ describe('cli gate --pr (ADR-0024)', () => {
     const report = JSON.parse(run(['--pr', '12']).stdout);
     assert.deepEqual(report.scope, []);
     assert.deepEqual(report.decisions, []);
-    assert.equal(report.founder.length, 2);
-    assert.equal(report.founder[0], scopeReason);
-    assert.match(report.founder[1], /^PR #12: the guard could not read it on GitHub .*HTTP 404/);
+    assert.deepEqual(report.founder, [scopeReason]);
   });
 
-  it('keeps scope reasons in founder when GitHub reports another head', () => {
-    const { run } = prSetup(scope, () => verified('f'.repeat(40)));
+  it('reports a failed read of a team-only spec PR as a founder reason', () => {
+    const elaboration = BEFORE.replace('Add a room.', 'Add a room, then a photo.');
+    const failing = (/** @type {string} */ head) => {
+      const answers = verified(head);
+      delete answers[page(`${REPO}/issues/12/timeline`)];
+      return answers;
+    };
+    const report = JSON.parse(prSetup(elaboration, failing).run(['--pr', '12']).stdout);
+    assert.deepEqual(report.scope, []);
+    assert.equal(report.founder.length, 1);
+    assert.match(report.founder[0], /^PR #12: the guard could not read it on GitHub .*HTTP 404/);
+  });
+
+  it('reports a team-only spec PR whose head GitHub reports differently', () => {
+    const elaboration = BEFORE.replace('Add a room.', 'Add a room, then a photo.');
+    const { run } = prSetup(elaboration, () => verified('f'.repeat(40)));
     const report = JSON.parse(run(['--pr', '12']).stdout);
-    assert.match(report.founder[1], /^PR #12: GitHub reports head f{40}, not [0-9a-f]{40}/);
+    assert.match(report.founder[0], /^PR #12: GitHub reports head f{40}, not [0-9a-f]{40}/);
   });
 
   it('reports an idea issue of a team-only spec PR, and nothing for a clean one', () => {

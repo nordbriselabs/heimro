@@ -33,9 +33,9 @@ const GUARD_CODE_PATHSPECS = [':(top,icase)scripts/guard'];
  */
 
 /**
- * What `gate --pr <n>` reports: like {@link GateReport}, with `scope` the scope reasons a verified
- * record of founder decisions carries (they stay in `founder` otherwise) and `decisions` its
- * verified links.
+ * What `gate --pr <n>` reports: like {@link GateReport}, plus `scope` and `decisions`. Since
+ * ADR-0033 a record of founder decisions no longer carries a scope change, so both stay empty and
+ * every scope reason is in `founder`; the fields stay until a follow-up removes the record code.
  * @typedef {{
  *   phase: import('./gate.mjs').Phase,
  *   founder: string[],
@@ -82,9 +82,10 @@ export function gateReport(dir, main, head) {
 /**
  * The founder gate's report for pull request `pullNumber` whose head is `head`, with the same
  * GitHub checks the merge guard runs (`check`, ADR-0024): a PR without founder findings that
- * changes `docs/specs/` is checked on GitHub, and its scope reasons move from `founder` to
- * `scope` only when the check passes. A founder finding stops before any read. Throws if git
- * fails.
+ * changes `docs/specs/` is checked on GitHub for binding lines and `idea` issues. A scope change
+ * in a spec is a founder reason like any other (ADR-0033): no record of founder decisions moves
+ * it to `scope` any more, so `scope` and `decisions` stay empty – the fields remain for callers
+ * that read them. A founder finding stops before any read. Throws if git fails.
  * @param {string} dir
  * @param {{ main: string, head: string, pullNumber: number, check: SpecCheckRunner }} options
  * @returns {PullRequestGateReport}
@@ -94,10 +95,11 @@ export function pullRequestGateReport(dir, { main, head, pullNumber, check }) {
   const { founder, scope } = founderGateSplit(files, read);
   /** @param {string[]} reasons */
   const toFounder = (reasons) => ({ phase: PHASE, founder: reasons, scope: [], decisions: [] });
-  if (founder.length > 0 || !files.some(touchesSpecs)) return toFounder([...founder, ...scope]);
-  const result = check(pullNumber, { head: headCommit, scopeChanges: scope.length > 0 });
-  if (result.reason !== null) return toFounder([...scope, `PR #${pullNumber}: ${result.reason}`]);
-  return { phase: PHASE, founder: [], scope, decisions: result.decisions };
+  const founderReasons = [...founder, ...scope];
+  if (founderReasons.length > 0 || !files.some(touchesSpecs)) return toFounder(founderReasons);
+  // `scopeChanges: false`: the decision-record check no longer decides a merge (ADR-0033).
+  const result = check(pullNumber, { head: headCommit, scopeChanges: false });
+  return toFounder(result.reason === null ? [] : [`PR #${pullNumber}: ${result.reason}`]);
 }
 
 /** ASCII only, so a look-alike (Cyrillic `а`, full-width `／`) cannot pass for another name. */

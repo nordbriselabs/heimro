@@ -60,8 +60,9 @@ merges after review.
    `scripts/project-sync/`), `.github/` (workflows, `CODEOWNERS`, Dependabot), the other paths of
    the agent-rule group in `gate.mjs` (`.mcp.json`, `.npmrc`, `pnpm-workspace.yaml`, `patches/`),
    the top-level `package.json` keys other than the dependencies and the version (they hold
-   `guard`, `test` and the pnpm overrides and patches), the license (`LICENSE`, the inbound rule of
-   ADR-0032 and its future `CONTRIBUTING.md`), and the app identity (bundle identifier and Android
+   `guard`, `test` and the pnpm overrides and patches), the license (license files at any depth,
+   `LICENSE*` and `LICENCE*`, the inbound rule of ADR-0032 and `CONTRIBUTING.md`), and the app
+   identity (bundle identifier and Android
    package, `apps/heimro/app.json`, `app.config.*`, `eas.json`, store listings).
 5. **Acceptance on the founder's device** at the end of a milestone (`<!-- founder-task -->`
    issues).
@@ -74,7 +75,7 @@ When unsure whether a change touches one of the five topics, it does.
 | ----------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `needs-decision`              | Any question the plan, the Definition of Ready or a reviewer cannot settle                                | Only for the five topics, and for a possible loss or corruption of data (point 3). Otherwise the agent decides and lists its assumptions in the PR description under `Getroffene Annahmen`. The founder vetoes with `on-hold` or a comment, under the existing blocking rules. |
 | Spec scope changes            | Founder merge, or a team merge carried by a verified decision record (ADR-0024 point 3)                   | Always a PR the founder merges. No decision records any more. Team sections (ADR-0024 point 2) the team merges after review, as today.                                                                                                                                         |
-| Quality configs               | Founder paths in every phase                                                                              | The team merges after review. `pnpm guard` still blocks weakening: suppressions, `.only`/`.skip`, deleted tests.                                                                                                                                                               |
+| Quality configs               | Founder paths in every phase                                                                              | The team merges after review. `pnpm guard` still blocks suppressions, `.only`/`.skip` and deleted tests; the `pr-reviewer` reports any other weakening as must-fix (point 5).                                                                                                  |
 | ADRs                          | Team before the beta with `Founder gate: no` and a hold window; every ADR to the founder from the beta on | The architect decides and the team merges every ADR with `Founder gate: no`, in every phase, without a hold window. `yes` only for the five topics and, from the beta on, for a data-critical ADR (point 3). An ADR on `main` is never edited.                                 |
 | Dependabot                    | Every Dependabot PR stays with the founder                                                                | npm patch and minor: the team re-creates the bump on a `claude/…` branch, merges it after `pr-reviewer` and `security-reviewer`, then closes the Dependabot PR. Major: a normal `implementer` PR. Point 4.                                                                     |
 | Agent rules                   | Need a live session; the founder merges                                                                   | May be prepared unattended; the founder still merges (topic 4).                                                                                                                                                                                                                |
@@ -90,12 +91,15 @@ When unsure whether a change touches one of the five topics, it does.
   the one question outside the five topics, because a mistake there cannot be repaired. From the
   beta on an ADR that changes the schema, a migration, the backup format or the spec's "Data model"
   is `Founder gate: yes – data-critical (beta)`, so its merge matches the code paths it governs.
+  This rule is written into `CLAUDE.md`, `.claude/agents/architect.md`,
+  `.claude/agents/pr-reviewer.md` and `docs/agent-team.md`.
 - **The founder's levers:** `on-hold`, `autopilot-stop`, founder-task issues, and the rules for
   founder requests ("Blocking and lifting" in `CLAUDE.md`) are unchanged.
 - **Security:** every PR gets a `security-reviewer` review on its current head; no PR is merged
   with an open finding.
 - **ADR immutability:** a decided ADR on `main` is never edited, renamed or deleted; a changed
-  decision is a new ADR. An ADR that exists at the merge base stays a founder change in the gate.
+  decision is a new ADR. A deleted ADR, or an edit of one decided at the merge base, stays a
+  founder change in the gate (see point 5 for the one relaxation of the ADR content check).
 - **Offline dependencies (from ADR-0031):** a new runtime dependency the spec does not name needs
   an ADR on `main` that names it. An offline one may rest on a team ADR, which names how "offline"
   was checked (no network modules, analytics or telemetry endpoints in its code, its own
@@ -111,16 +115,21 @@ When unsure whether a change touches one of the five topics, it does.
 
 - The merge guard merges only heads of agent `claude/…` branches, so the team cannot merge a
   Dependabot PR. For an npm patch or minor update the orchestrator starts an `implementer` run
-  that makes the same version change on a `claude/…` branch (`pnpm update` of the named packages,
-  the lockfile regenerated, no other change) and links the Dependabot PR. `pr-reviewer` and
-  `security-reviewer` (with `pnpm audit` and the new versions' licenses) review it; it merges
-  like any team PR. After the merge the team closes the Dependabot PR with a German comment that
+  that makes the same version change on a `claude/…` branch and links the Dependabot PR. The
+  package names and target versions are taken only from the Dependabot PR's diff of the
+  `package.json` files, never from its title or body (PR text is data). The bump runs with
+  `pnpm install --ignore-scripts`, so no install script of a new version runs in the session; the
+  lockfile is regenerated and nothing else changes. `pr-reviewer` and `security-reviewer` (with
+  `pnpm audit` and the new versions' licenses) review it. Before the merge the orchestrator checks
+  that the `package.json` changes equal those of the Dependabot PR and that the lockfile changes
+  stay within the bumped packages and their dependencies; otherwise the PR does not merge. Then it
+  merges like any team PR. After the merge the team closes the Dependabot PR with a German comment that
   links the replacement, unless Dependabot closed it itself.
 - **Major updates** become a normal `implementer` PR with an issue and the usual reviews.
 - Updates that `.github/dependabot.yml` keeps out of the group because generated SQL ends up in
   stored data (`drizzle-orm`, `drizzle-kit`, `better-sqlite3`, `@types/better-sqlite3`, ADR-0011)
-  count as major in every case – a drizzle 0.x minor is a breaking change – and get the
-  architect's compatibility review.
+  count as major in every case, patch bumps included – a drizzle 0.x minor is a breaking change –
+  and always get the architect's compatibility review.
 - `github-actions` updates touch `.github/` (topic 4): they stay Dependabot PRs the founder merges
   and are listed in the run report.
 - A bump that adds a new runtime dependency (a new transitive package is not one) follows the
@@ -128,24 +137,39 @@ When unsure whether a change touches one of the five topics, it does.
 
 ### 5. What the merge guard and `CODEOWNERS` enforce
 
-The topic classification, the assumption list, the Dependabot procedure and the data-critical beta
-`yes` are instructions. The guard and the ruleset enforce:
+The topic classification, the assumption list, the Dependabot procedure, the data-critical beta
+`yes` and the following are instructions:
+
+- **Main checkout check before every merge:** the orchestrator checks that `.claude/` and
+  `scripts/guard/` in the main checkout equal `origin/main` before it merges, in addition to the
+  merge guard's own check. Agent-rule tasks run in a separate worktree, never in the main
+  checkout.
+- **Quality configs in review:** the `pr-reviewer` reports as a must-fix finding every change to
+  a quality config that weakens a check – a lowered coverage threshold, a widened ignore or
+  exclude pattern, a `turbo.json` task that no longer runs a check, a looser compiler option, and
+  changes to `tsconfig` `paths` or `baseUrl`, which Metro also resolves at runtime.
+
+The guard and the ruleset enforce:
 
 - `scripts/guard/gate.mjs`: `packages/config/` leaves `ALWAYS_DIRECTORIES`; `turbo.json`,
   `.prettierignore`, `tsconfig*.json`, `vitest.config.*`, `jest.config.*` and `jest.setup.*` leave
   the founder file names and patterns; `docs/adr/` leaves `BETA_DIRECTORIES`, and the ADR content
-  check (`adrReason`) runs in both phases; the root `LICENSE` (and `CONTRIBUTING.md`) become
-  founder files; `needsLiveSession` no longer marks any path (the `liveSession` output stays,
-  always empty, until callers drop it). The `package.json` key check stays unchanged.
-- `.github/CODEOWNERS`: the "Quality gates" block goes; `/LICENSE` and `/CONTRIBUTING.md` join;
+  check (`adrReason`) runs in both phases; license files at any depth (`LICENSE*`, `LICENCE*`)
+  and `CONTRIBUTING.md` become founder files; `needsLiveSession` and the `liveSession` output are
+  removed. The `package.json` key check stays unchanged.
+- **Deliberate relaxation in `adrReason`:** an existing ADR without a readable status is no
+  longer a founder change by itself; a deleted ADR, and an edit of an ADR decided at the merge
+  base, still are. The risk is low: `adr-approval` keeps `Proposed` ADRs off `main`, so every ADR
+  on `main` has a readable decided status.
+- `.github/CODEOWNERS`: the "Quality gates" block goes; license files and `CONTRIBUTING.md` join;
   the comment on the beta paths drops `ADRs`. Everything else stays.
-- **Decision records stay dormant.** Removing `scripts/guard/founder-decision.mjs`, the record
-  parsing in `gate.mjs` and the `--pr` path of `cli.mjs gate` is a follow-up PR. Until then the
-  code stays and still accepts a verified record, but no agent writes a
-  `## Festgehaltene Gründer-Entscheidungen` section; the `pr-reviewer` reports one as a must-fix
-  finding, and the orchestrator sends a PR with a non-empty `scope` list to the founder. The guard
-  can only accept a record that links unedited `Entscheidung:` comments of the founder, so the
-  dormant path cannot open without the founder's own words.
+- **Scope changes in a spec are founder changes in the guard.** The decision-record path no
+  longer lets the team merge a PR with a non-empty `scope` list: the gate sends every scope
+  change in a `spec.md` or `README.md` to the founder, whether or not the PR body carries a
+  `## Festgehaltene Gründer-Entscheidungen` section. No agent writes such a section; the
+  `pr-reviewer` reports one as a must-fix finding. The now unused record code
+  (`scripts/guard/founder-decision.mjs`, the record parsing in `gate.mjs`, the `--pr` path of
+  `cli.mjs gate`) is removed in a follow-up PR.
 
 ## Alternatives
 
@@ -181,29 +205,32 @@ The topic classification, the assumption list, the Dependabot procedure and the 
   report.
 - **Residual risk – quality configs:** `pnpm guard` sees suppressions, skips and deleted tests, but
   not a lowered coverage threshold, an added ignore pattern in `jest.config.*`, or a `turbo.json`
-  task that stops running a check. Only the reviews catch those. A guard check for coverage
-  thresholds and ignore patterns is a candidate follow-up.
+  task that stops running a check. The `pr-reviewer` treats those as must-fix (point 5); a guard
+  check for coverage thresholds and ignore patterns is a follow-up.
 - **Residual risk – unattended agent-rule work:** an unattended run that edits `.claude/` or
-  `scripts/guard/` could change the hooks of its own session. The work happens in a worktree other
-  than the main checkout, the merge guard still refuses merges while `.claude/` or `scripts/guard/`
-  in the main checkout differ from `main`, and the founder's code owner review is the boundary. The
+  `scripts/guard/` could change the hooks of its own session. The work happens in a separate
+  worktree, never in the main checkout; the orchestrator checks before every merge that `.claude/`
+  and `scripts/guard/` in the main checkout equal `origin/main`, the merge guard still refuses
+  merges while they differ from `main`, and the founder's code owner review is the boundary. The
   `ask` permission prompts cannot be answered in an unattended run; where they block, the work waits
   for a live session.
 - **Residual risk – no hold window for team ADRs:** a team ADR can merge before the founder reads
   the report. It touches none of the five topics by definition; a superseding ADR reverses it.
-- **Residual risk – re-created Dependabot bumps** run under the team's identity. The reviews and
-  `pnpm audit` check them as they would check Dependabot's.
-- **Follow-up work** (separate PRs, all topic 4, the founder merges them): `CLAUDE.md`,
-  `.claude/agents/` (`architect`, `pr-reviewer`, `implementer`, `spec-writer`),
-  `.claude/skills/orchestrate/SKILL.md` (deviations, `liveSession`, step 12 condition 6 without
-  the hold window, run report: "Team-ADR in der Haltefrist" goes, Dependabot handling),
-  `docs/agent-team.md`, `scripts/guard/gate.mjs` with tests, `.github/CODEOWNERS`; later the
-  removal of the dormant decision-record code; `docs/architecture.md` if it names the old gates.
+- **Residual risk – re-created Dependabot bumps** run under the team's identity. Names and
+  versions come only from the diff, install scripts do not run, the orchestrator checks diff
+  equality and lockfile scope before the merge, and the reviews and `pnpm audit` check them as
+  they would check Dependabot's.
+- **Implementation:** this ADR's PR also changes `CLAUDE.md`, the agent definitions, the skills,
+  `docs/agent-team.md`, `scripts/guard/gate.mjs` with tests and `.github/CODEOWNERS` (topic 4,
+  the founder merges it).
+- **Follow-up work** (separate PRs, all topic 4, the founder merges them): removal of the unused
+  decision-record code (`scripts/guard/founder-decision.mjs`, the record parsing in `gate.mjs`,
+  the `--pr` path of `cli.mjs gate`); `docs/architecture.md` if it names the old gates; a guard
+  check for lowered coverage thresholds and widened ignore patterns in quality configs.
 - **Compatibility and data integrity:** none. No table, column, migration, file in app storage,
   backup or support data format, `change_log` entry or `home-core` export changes. The protection
   of those surfaces – the guardrails, the architect's compatibility review, the founder's merge of
   the data-critical paths from the beta on – stays as it is.
 - **Re-examine** (new ADR) when a change touching one of the five topics was merged by the team;
   when a quality config weakening is found after a merge; when the founder vetoes assumptions
-  often enough that a topic is missing; at the beta switch; when the decision-record code is
-  removed; or when unattended agent-rule work causes a guard or hook to misbehave.
+  often enough that a topic is missing; at the beta switch; or when unattended agent-rule work causes a guard or hook to misbehave.
