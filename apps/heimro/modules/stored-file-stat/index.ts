@@ -1,8 +1,10 @@
 /**
  * Adapter: the `FileStat` port over the local Expo module `StoredFileStat` (ADR-0015).
  *
- * The native code (`ios/`, `android/`) calls `lstat(2)` and `realpath(3)` on iOS and
- * `java.nio.file` on Android. This wrapper adds the parts that can be tested in Jest:
+ * The native code (`ios/`, `android/`) calls `lstat(2)`, `realpath(3)`, `opendir`/`readdir` and
+ * `unlink(2)` on iOS, and `java.nio.file` and `android.system.Os.unlink` on Android. `list`,
+ * `unlink` and the `mtimeMs` of a file are the additions of ADR-0026 point 5. This wrapper adds the
+ * parts that can be tested in Jest:
  * - It refuses a path before any native call unless it is absolute, holds no NUL and has no
  *   trailing `/`, no empty, `.` or `..` segment (ADR-0015, section 1).
  * - It replaces every native error with its own error that has a fixed message, no `cause` and
@@ -18,7 +20,7 @@
  */
 import { requireNativeModule } from 'expo';
 
-import type { EntryStat, FileStat } from '../../services/files/file-stat';
+import type { EntryStat, EntryType, FileTree, ListedEntry } from '../../services/files/file-stat';
 
 /** The name the Swift and Kotlin modules register under (`Name("StoredFileStat")`). */
 export const NATIVE_MODULE_NAME = 'StoredFileStat';
@@ -35,7 +37,19 @@ const NATIVE_DIAGNOSTIC = /\[diagnostic: ([A-Za-z][A-Za-z0-9_]{0,63})\]/;
 
 const SEPARATOR = '/';
 const NUL = '\0';
+/**
+ * What Android puts in a name whose bytes are no valid UTF-8. iOS throws `EILSEQ` for such a name;
+ * refusing it here makes `list` throw on both platforms instead of returning a name that is not
+ * the one on disk.
+ */
+const REPLACEMENT_CHARACTER = '\uFFFD';
 const REFUSED_SEGMENTS: ReadonlySet<string> = new Set(['', '.', '..']);
+const ENTRY_TYPES: ReadonlySet<string> = new Set<EntryType>([
+  'file',
+  'directory',
+  'symlink',
+  'other',
+]);
 
 /**
  * What the native module exposes. Results are typed `unknown` on purpose: they cross the
@@ -44,10 +58,12 @@ const REFUSED_SEGMENTS: ReadonlySet<string> = new Set(['', '.', '..']);
 interface NativeStoredFileStat {
   lstat(path: string): unknown;
   realpath(path: string): unknown;
+  list(path: string): unknown;
+  unlink(path: string): unknown;
 }
 
 /** The operation that failed, for the error. Never the path. */
-export type FileStatOperation = 'lstat' | 'realpath';
+export type FileStatOperation = 'lstat' | 'realpath' | 'list' | 'unlink';
 
 /**
  * A path was refused before any native call (ADR-0015, section 1). A wiring error, not user
@@ -63,8 +79,8 @@ export class FileStatPathRefusedError extends Error {
 }
 
 /**
- * A native `lstat` or `realpath` failed, or returned something that is no valid result. The
- * backup ends with `snapshot-failed` `error` on it. `message` holds no path, and there is no
+ * A native call failed, or returned something that is no valid result. The backup ends with
+ * `snapshot-failed` `error` on it. `message` holds no path, and there is no
  * `cause`: native messages can hold the path.
  */
 export class FileStatFailedError extends Error {
@@ -98,16 +114,22 @@ export class FileStatUnavailableError extends Error {
 }
 
 /**
- * Loads the native module and returns the `FileStat` over it. Call it on the backup path only,
- * so app start never depends on the module (ADR-0015, section 4).
+ * Loads the native module and returns the `FileTree` over it, which callers that need only file
+ * facts take as a `FileStat`. Call it on the paths that need it only, so app start never depends on
+ * the module (ADR-0015, section 4).
  *
  * @throws {FileStatUnavailableError} if the native module cannot be loaded.
  */
-export function loadStoredFileStat(): FileStat {
+export function loadStoredFileStat(): FileTree {
   const native = requireStoredFileStat();
   return {
     lstat: (path) => toEntryStat(callNative('lstat', path, native)),
     realpath: (path) => toRealpath(callNative('realpath', path, native)),
+    list: (path) => toListedEntries(callNative('list', path, native)),
+    unlink: (path) => {
+      // `unlink` reports nothing; only whether it threw counts.
+      callNative('unlink', path, native);
+    },
   };
 }
 
@@ -177,10 +199,58 @@ function toEntryStat(result: unknown): EntryStat | null {
       if (!('size' in result) || typeof result.size !== 'number') {
         throw new FileStatFailedError('lstat', null);
       }
-      return { type: 'file', size: result.size };
+      return { type: 'file', size: result.size, ...toModificationTime(result) };
     default:
       throw new FileStatFailedError('lstat', null);
   }
+}
+
+/**
+ * The `mtimeMs` of a native `file` result as an optional field. It is left out when the native
+ * code sends none (a build from before ADR-0026 point 5, or a time it cannot represent) and when it
+ * is a whole number beyond the safe integers, which a JS number no longer holds exactly: a caller
+ * then keeps the file (ADR-0026 D5), and `lstat` keeps working for the backup, which needs no time.
+ * A value that is no whole number at all throws.
+ */
+function toModificationTime(result: object): { mtimeMs?: number } {
+  if (!('mtimeMs' in result) || result.mtimeMs === undefined) return {};
+  if (typeof result.mtimeMs !== 'number' || !Number.isInteger(result.mtimeMs)) {
+    throw new FileStatFailedError('lstat', null);
+  }
+  if (!Number.isSafeInteger(result.mtimeMs)) return {};
+  return { mtimeMs: result.mtimeMs };
+}
+
+/** Checks a native `list` result; anything but an array of valid entries throws. */
+function toListedEntries(result: unknown): readonly ListedEntry[] {
+  if (!Array.isArray(result)) throw new FileStatFailedError('list', null);
+  return result.map((entry: unknown) => toListedEntry(entry));
+}
+
+/**
+ * Checks one entry of a native `list` result: a name that is a single path segment (never empty,
+ * `.` or `..`, no `/`, NUL or U+FFFD), so joining it to the folder can never leave the folder, and an
+ * `lstat` type.
+ */
+function toListedEntry(entry: unknown): ListedEntry {
+  if (typeof entry !== 'object' || entry === null) throw new FileStatFailedError('list', null);
+  if (!('name' in entry) || !isEntryName(entry.name)) throw new FileStatFailedError('list', null);
+  if (!('type' in entry) || !isEntryType(entry.type)) throw new FileStatFailedError('list', null);
+  return { name: entry.name, type: entry.type };
+}
+
+function isEntryName(name: unknown): name is string {
+  return (
+    typeof name === 'string' &&
+    !REFUSED_SEGMENTS.has(name) &&
+    !name.includes(SEPARATOR) &&
+    !name.includes(NUL) &&
+    !name.includes(REPLACEMENT_CHARACTER)
+  );
+}
+
+function isEntryType(type: unknown): type is EntryType {
+  return typeof type === 'string' && ENTRY_TYPES.has(type);
 }
 
 /** Checks a native `realpath` result; anything but an absolute path throws. */
