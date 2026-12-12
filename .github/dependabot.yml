@@ -1,0 +1,22 @@
+version: 2
+updates:
+  - package-ecosystem: npm # deckt pnpm-Workspaces mit ab
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+        # Pinned in the pnpm catalog because generated SQL ends up in stored data (ADR-0011):
+        # each upgrade gets its own PR. For drizzle 0.x a minor bump is a breaking change.
+        exclude-patterns:
+          - drizzle-orm
+          - drizzle-kit
+          - better-sqlite3
+          - '@types/better-sqlite3'
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

@@ -1,0 +1,48 @@
+# Founder paths: a PR that touches one of them needs the review of the code owner.
+#
+# The data-critical paths (migrations, the backup format, ADRs) join this list at the beta switch,
+# when the first build goes to external testers.
+#
+# CODEOWNERS is case-sensitive; the founder gate of the merge guard (scripts/guard/gate.mjs) is
+# not. Keep both lists in step and write the paths exactly as they are on disk.
+
+# Agent rules (a change also needs a live session with the founder)
+.claude/ @Waschndolos
+.claude @Waschndolos
+/scripts/guard/ @Waschndolos
+/scripts/project-sync/ @Waschndolos
+/.github/ @Waschndolos
+CLAUDE.md @Waschndolos
+CLAUDE.local.md @Waschndolos
+.mcp.json @Waschndolos
+.npmrc @Waschndolos
+pnpm-workspace.yaml @Waschndolos
+/patches/ @Waschndolos
+patches/ @Waschndolos
+
+# Quality gates
+/packages/config/ @Waschndolos
+turbo.json @Waschndolos
+.prettierignore @Waschndolos
+tsconfig*.json @Waschndolos
+vitest.config.* @Waschndolos
+jest.config.* @Waschndolos
+jest.setup.* @Waschndolos
+
+# App identity
+/apps/heimro/app.json @Waschndolos
+/apps/heimro/app.config.* @Waschndolos
+/apps/heimro/eas.json @Waschndolos
+
+# Plan
+/docs/specs/ @Waschndolos
+# A product's spec.md and README.md have no owner (ADR-0024): the last matching pattern wins, and
+# the content check of the merge guard leaves only elaborations to the team. Every other file
+# under docs/specs/ keeps the founder.
+/docs/specs/*/spec.md
+/docs/specs/*/README.md
+# Repeated after the owner-less lines, so docs/specs/.claude/spec.md and the like keep the owner.
+.claude/ @Waschndolos
+.claude @Waschndolos
+patches/ @Waschndolos
+/docs/adr/0000-template.md @Waschndolos

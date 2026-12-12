@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["StoredFileStatModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.storedfilestat.StoredFileStatModule"]
+  }
+}

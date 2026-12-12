@@ -1,0 +1,10 @@
+{
+  "extends": ["expo/tsconfig.base", "@nordbrise/config/tsconfig.base.json"],
+  "compilerOptions": {
+    // The app runs on Hermes. React Native declares the globals it provides (fetch, URL, timers);
+    // the hoisted `@types/node` and `@types/jsdom` (Jest toolchain) would add Node and DOM
+    // globals such as Buffer or document that crash on the device.
+    "types": []
+  },
+  "include": ["**/*.ts", "**/*.tsx"]
+}

@@ -1,0 +1,138 @@
+/**
+ * Facade over B1 and R0 (ADR-0012): a backup or restore runs only under the data lock and only
+ * after a successful leftover cleanup. With a restore marker nothing starts and the app asks for a
+ * restart; with a failed cleanup nothing starts either and the app offers to try again, and then
+ * to contact support. After a cleanup that ended `done`, it also deletes the crash guard of the
+ * start cleanup (ADR-0025 §5), so the next start runs the start cleanup again.
+ */
+import type { ParseKeys } from 'i18next';
+
+import type { DataLock } from './data-lock';
+import {
+  LeftoverCleanupFailedError,
+  runLeftoverCleanup,
+  type LeftoverCleanupOptions,
+  type LeftoverCleanupStep,
+} from './leftover-cleanup';
+import { removeGuardFileAfterCleanup } from './start-cleanup-guard';
+
+/** The data operations that run under the data lock after the leftover cleanup. */
+export type DataOperationKind = 'backup' | 'restore';
+
+/** How a data operation ended, or why it did not start. */
+export type DataOperationOutcome<T> =
+  /** The operation ran; `value` is its result. */
+  | { readonly status: 'done'; readonly value: T }
+  /** A restore marker exists: nothing was touched, the user has to restart the app. */
+  | { readonly status: 'restart-required' }
+  /**
+   * A leftover could not be removed: the operation did not start; nothing under `data/` changed.
+   * `code` and `failedSteps` (every step that reported an error, in order) are for the support
+   * email draft (ADR-0012 section 9). `failedSteps` also lists checks that reported an error
+   * without failing the cleanup (`manual-backup-check`, `safety-zip-check`, `snapshot-partial`),
+   * and a step can appear more than once (`partial`, `snapshot-partial`, once per failed
+   * removal).
+   */
+  | {
+      readonly status: 'cleanup-failed';
+      readonly code: LeftoverCleanupFailedError['code'];
+      readonly failedSteps: readonly LeftoverCleanupStep[];
+    };
+
+/** What `runDataOperation` needs. */
+export interface DataOperationOptions {
+  /** A `restore` blocks every write while it holds the lock (ADR-0012 R0); a `backup` does not. */
+  readonly kind: DataOperationKind;
+  readonly lock: DataLock;
+  readonly cleanup: LeftoverCleanupOptions;
+}
+
+/**
+ * Takes the data lock, runs the leftover cleanup and, only if it is done, deletes the start
+ * cleanup's guard file and runs `operation`; releases the lock when `operation` settles. A guard
+ * file that cannot be deleted is reported (step `start-cleanup-guard`) and stays; the operation
+ * still runs. A restore blocks writes from taking the lock on, cleanup
+ * included, until it settles (R0). An error of `operation` reaches the caller unchanged.
+ * `operation` must not call `runDataOperation` itself: the lock is not re-entrant (`data-lock.ts`).
+ */
+export function runDataOperation<T>(
+  options: DataOperationOptions,
+  operation: () => Promise<T>,
+): Promise<DataOperationOutcome<T>> {
+  const holding = { blocksWrites: options.kind === 'restore' };
+  return options.lock.runExclusive(async (): Promise<DataOperationOutcome<T>> => {
+    const reportedSteps: LeftoverCleanupStep[] = [];
+    const cleanup = runLeftoverCleanup({
+      ...options.cleanup,
+      reportError: (error) => {
+        reportedSteps.push(error.step);
+        options.cleanup.reportError(error);
+      },
+    });
+    if (cleanup === 'restart-required') return { status: 'restart-required' };
+    if (cleanup === 'failed') {
+      return {
+        status: 'cleanup-failed',
+        code: 'leftoverCleanupFailed',
+        failedSteps: reportedSteps,
+      };
+    }
+    resetStartCleanupGuard(options.cleanup);
+    return { status: 'done', value: await operation() };
+  }, holding);
+}
+
+/**
+ * Deletes the start cleanup's guard file (B1/R0 of ADR-0025 §5). Never throws: a failure is
+ * reported only, since a guard file that stays costs at most a skipped start cleanup, while a
+ * stopped backup or restore would cost the user their way to a copy of the data.
+ */
+function resetStartCleanupGuard({ files, reportError }: LeftoverCleanupOptions): void {
+  try {
+    removeGuardFileAfterCleanup(files);
+  } catch (error) {
+    reportError(new LeftoverCleanupFailedError('start-cleanup-guard', error));
+  }
+}
+
+/** A key of `de.ts` under `dataOperation`. */
+type DataOperationKey = Extract<ParseKeys, `dataOperation.${string}`>;
+
+/** The i18n keys of the message for an operation that did not start. */
+export interface BlockedMessageKeys {
+  readonly title: DataOperationKey;
+  readonly message: DataOperationKey;
+  /** The label of the "try again" button, or null if trying again cannot help. */
+  readonly retry: DataOperationKey | null;
+  /**
+   * The label of the "contact support" button, or null if not offered. The button calls
+   * `contactSupport` (`services/support/contact-support.ts`), which opens the email draft.
+   */
+  readonly support: DataOperationKey | null;
+}
+
+/** Maps why `operation` did not start to its message: what happened, why, and what now. */
+export function blockedMessageKeys(
+  status: Exclude<DataOperationOutcome<unknown>['status'], 'done'>,
+  operation: DataOperationKind,
+): BlockedMessageKeys {
+  if (status === 'restart-required') {
+    return {
+      title: 'dataOperation.restartRequired.title',
+      message: 'dataOperation.restartRequired.message',
+      // Only a full restart lets start-up recovery finish the restore; a retry cannot.
+      retry: null,
+      support: null,
+    };
+  }
+  return {
+    title:
+      operation === 'backup'
+        ? 'dataOperation.cleanupFailed.backupTitle'
+        : 'dataOperation.cleanupFailed.restoreTitle',
+    message: 'dataOperation.cleanupFailed.message',
+    retry: 'dataOperation.cleanupFailed.retry',
+    // Retry and restart can both fail again; support is the way out of that dead end.
+    support: 'dataOperation.cleanupFailed.support',
+  };
+}

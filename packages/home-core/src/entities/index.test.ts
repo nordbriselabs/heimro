@@ -1,0 +1,159 @@
+import { describe, expect, it } from 'vitest';
+import * as publicApi from '../index';
+import {
+  createFloor,
+  createProperty,
+  createRoom,
+  createWall,
+  type Clock,
+  type Result,
+  type SyncDeps,
+} from '../index';
+
+const NOW = Date.parse('2026-01-01T10:00:00.000Z');
+const clock: Clock = { now: () => new Date(NOW) };
+
+function sequentialIds(): SyncDeps['newId'] {
+  let next = 0;
+  return () => {
+    next += 1;
+    return `id-${next}`;
+  };
+}
+
+/** The value of a successful result; fails the test with the issues otherwise. */
+function valueOf<T, E>(result: Result<T, E>): T {
+  if (!result.ok) throw new Error(`expected success, got ${JSON.stringify(result.error)}`);
+  return result.value;
+}
+
+const freshSyncFields = (id: string) => ({ id, createdAt: NOW, updatedAt: NOW, deletedAt: null });
+
+describe('public API (src/index.ts)', () => {
+  it('creates a property with a floor, a room on it and a wall in the room', () => {
+    const deps: SyncDeps = { clock, newId: sequentialIds() };
+
+    const property = valueOf(createProperty({ name: 'Haus am See' }, deps));
+    const floor = valueOf(
+      createFloor({ propertyId: property.id, name: 'Keller', sortOrder: 0 }, deps),
+    );
+    const room = valueOf(
+      createRoom({ floorId: floor.id, name: 'Waschkeller', sortOrder: 0 }, deps),
+    );
+    const wall = valueOf(createWall({ roomId: room.id, name: 'Nordwand', widthCm: 300 }, deps));
+
+    expect(property).toStrictEqual({
+      name: 'Haus am See',
+      address: null,
+      coverPhotoId: null,
+      ...freshSyncFields('id-1'),
+    });
+    expect(floor).toStrictEqual({
+      propertyId: 'id-1',
+      name: 'Keller',
+      sortOrder: 0,
+      ...freshSyncFields('id-2'),
+    });
+    expect(room).toStrictEqual({
+      floorId: 'id-2',
+      name: 'Waschkeller',
+      notes: null,
+      sortOrder: 0,
+      ...freshSyncFields('id-3'),
+    });
+    expect(wall).toStrictEqual({
+      roomId: 'id-3',
+      name: 'Nordwand',
+      widthCm: 300,
+      heightCm: null,
+      ...freshSyncFields('id-4'),
+    });
+  });
+
+  // Every runtime export is public API (packages/home-core/CLAUDE.md). Listing them makes each
+  // addition or removal a visible change in review; the field rule helpers stay internal.
+  it('exports exactly the intended runtime values', () => {
+    expect(Object.keys(publicApi).sort()).toEqual([
+      'BackupError',
+      'CHANGE_OPERATIONS',
+      'DatabaseError',
+      'END_RECORDS_MAX_LENGTH',
+      'SQLITE_HEADER_BYTES',
+      'STORAGE_RESERVE_BYTES',
+      'SYNCED_ENTITIES',
+      'ZIP_READ_CHUNK_BYTES',
+      'checkBackupManifestCaps',
+      'checkPropertyPatch',
+      'checkRoomPatch',
+      'checkStagedBackup',
+      'copyBackupEntries',
+      'crc32',
+      'createBackupSnapshot',
+      'createEntity',
+      'createFloor',
+      'createFloorRepository',
+      'createPhotoRepository',
+      'createProperty',
+      'createPropertyRepository',
+      'createRoom',
+      'createRoomRepository',
+      'createUuidV7Generator',
+      'createWall',
+      'createWallRepository',
+      'encodeBackupManifest',
+      'ensureDeviceId',
+      'hasIntactEndRecord',
+      'isDeleted',
+      'isStoredFilePath',
+      'measureBackupManifest',
+      'planBackupZip',
+      'planStoredZip',
+      'readBackupManifest',
+      'readBackupManifestAtSchemaVersion',
+      'readBackupManifestBytes',
+      'recordLastBackupAt',
+      'runMigrations',
+      'setUpConnection',
+      'softDelete',
+      'storedZipCentralHeader',
+      'storedZipEndRecords',
+      'storedZipLocalHeader',
+      'systemClock',
+      'touch',
+    ]);
+  });
+
+  // The app compares what is stored with the cleaned input after an uncertain save, by the same
+  // rules `PropertyRepository.update` stores with (heimro, "Zuhause bearbeiten").
+  it('cleans a property patch as the repository stores it', () => {
+    expect(publicApi.checkPropertyPatch({ name: ' Haus am See\n', address: ' \n ' })).toStrictEqual(
+      { ok: true, value: { name: 'Haus am See', address: null } },
+    );
+  });
+
+  // The same for a Room's name (heimro, "Raum umbenennen").
+  it('cleans a room patch as the repository stores it', () => {
+    expect(publicApi.checkRoomPatch({ name: ' Bad\n' })).toStrictEqual({
+      ok: true,
+      value: { name: 'Bad', notes: undefined },
+    });
+    expect(publicApi.checkRoomPatch({ name: ' ' }).ok).toBe(false);
+  });
+
+  // The app reads at most 1 MiB at a time (Android reserves the requested size) and passes the
+  // last 98 bytes of a ZIP to `hasIntactEndRecord`: ZIP64 end record, locator and end record.
+  it('reads ZIPs in chunks of 1 MiB and checks their last 98 bytes', () => {
+    expect(publicApi.ZIP_READ_CHUNK_BYTES).toBe(1024 * 1024);
+    expect(publicApi.END_RECORDS_MAX_LENGTH).toBe(56 + 20 + 22);
+  });
+
+  // The app's `OpenCheckCopy` reads this many bytes of a copy before it opens it (ADR-0012 R4 (b)).
+  it('reads the 100-byte SQLite header of a check copy', () => {
+    expect(publicApi.SQLITE_HEADER_BYTES).toBe(100);
+  });
+
+  // ADR-0012 §7 and the spec's "Device storage almost full (< 200 MB)": decimal megabytes.
+  it('keeps 200 MB of storage free in a backup', () => {
+    expect(publicApi.STORAGE_RESERVE_BYTES).toBe(200 * 1000 * 1000);
+  });
+});

@@ -1,0 +1,300 @@
+/**
+ * Test-only: the synthetic data of A-Q-1 (#160) on the source device – a Property with every
+ * entity that can be stored today, trash, `change_log`, events and their links included, plus its
+ * stored files. The A-Q-1 round trip (`src/backup/round-trip.test.ts`) and the golden backups
+ * (#163, `src/testing/golden-backup.ts`) seed the same data. Synthetic data only. Runs on Node
+ * only; import it from `*.test.ts`, never from source or `src/index.ts`.
+ *
+ * Not stored today, so not part of the seed: `annotation`, `measurement`, `calibration`,
+ * `photo_alignment` and `setting`. Their JSON columns have no Zod schema until M3 (drawings) and
+ * M4 or M5 (`setting.value`), so R6 rejects every row (`packages/home-core/CLAUDE.md`). The PR
+ * that registers a schema adds its rows here. A golden backup that is checked in keeps the data it
+ * was created with; a change here reaches only the golden backups created after it.
+ *
+ * The trash group markers (`trash_group_id`, ADR-0026, point 1; schema version 4 on) are set by
+ * hand: groups of one and a cascade as the write path leaves them, and markers only foreign or
+ * damaged data holds – NULL on a trashed row, a stale one on an active row, the empty text and text
+ * that is no ID. R6 checks the marker like any nullable TEXT, so every one of them must restore.
+ */
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import type Database from 'better-sqlite3';
+import { insertRawRow, type RawRow } from './upgrade-fixtures';
+
+/** When the seeded rows were created. */
+export const CREATED_AT = Date.parse('2026-11-01T09:00:00.000Z');
+/** When the seeded rows in the trash were deleted, one minute later. */
+export const DELETED_AT = CREATED_AT + 60_000;
+
+/** The source device's `device_id` in `device_local`: the device that wrote the backup. */
+export const SOURCE_DEVICE_ID = '019a8f3c-5e2b-7d41-9c3a-0000000000a1';
+
+/**
+ * The stored files on the source device: an active and a trashed photo, a label photo, a
+ * document, and an orphan no row references. `document/missing.pdf` is referenced but missing.
+ */
+export const SOURCE_FILES: Readonly<Record<string, Uint8Array>> = {
+  'photo/wall.jpg': syntheticBytes(3_000, 1),
+  'photo/trashed.jpg': syntheticBytes(2_000, 2),
+  'photo/label.jpg': syntheticBytes(1_500, 3),
+  'document/invoice.pdf': syntheticBytes(4_000, 4),
+  'photo/orphan.jpg': syntheticBytes(500, 5),
+};
+/** The stored file of `SOURCE_FILES` that no row references, so no backup holds it. */
+export const ORPHAN_FILE = 'photo/orphan.jpg';
+/** The stored path a row references whose file is missing, so the manifest lists it (B4). */
+export const MISSING_FILE = 'document/missing.pdf';
+
+/** Every table the seed fills; the round trip checks each holds rows, so none is left out. */
+export const SEEDED_TABLES = [
+  'property',
+  'floor',
+  'room',
+  'wall',
+  'photo',
+  'material',
+  'contact',
+  'device',
+  'document',
+  'reminder',
+  'event',
+  'event_photo',
+  'event_material',
+  'event_document',
+  'change_log',
+] as const;
+
+/** Writes every file of `SOURCE_FILES` below `filesDir`, the source device's `data/files/`. */
+export function writeSourceFiles(filesDir: string): void {
+  for (const [storedPath, data] of Object.entries(SOURCE_FILES)) {
+    mkdirSync(dirname(join(filesDir, storedPath)), { recursive: true });
+    writeFileSync(join(filesDir, storedPath), data);
+  }
+}
+
+/** `size` bytes of a repeating synthetic pattern, different for each `seed`. */
+function syntheticBytes(size: number, seed: number): Uint8Array {
+  return Uint8Array.from({ length: size }, (_, index) => (index * seed + seed) % 256);
+}
+
+/** The sync fields of an active row, or of one in the trash. */
+function syncFields(id: string, trashed = false): RawRow {
+  return {
+    id,
+    created_at: CREATED_AT,
+    updated_at: trashed ? DELETED_AT : CREATED_AT,
+    deleted_at: trashed ? DELETED_AT : null,
+  };
+}
+
+/**
+ * A Property with every entity that can be stored today: hierarchy, photos (one as cover, one in
+ * the trash), material, contacts, a device, documents (one whose file is missing), reminders,
+ * events with a link of each kind (active and trashed), a trashed second Property, and a
+ * `change_log` entry of each operation.
+ */
+export function fillPropertyWithAllEntities(client: Database.Database): void {
+  insertRawRow(client, 'device_local', { key: 'device_id', value: SOURCE_DEVICE_ID });
+  fillHierarchy(client);
+  fillPhotos(client);
+  fillRecords(client);
+  fillEvents(client);
+  fillChangeLog(client);
+}
+
+function fillHierarchy(client: Database.Database): void {
+  insertRawRow(client, 'property', {
+    ...syncFields('property-1'),
+    name: 'Haus am See',
+    address: 'Musterweg 1\n12345 Köln',
+  });
+  insertRawRow(client, 'property', {
+    ...syncFields('property-trashed', true),
+    name: 'Altbau',
+    trash_group_id: 'property-trashed',
+  });
+  insertRawRow(client, 'floor', {
+    ...syncFields('floor-1'),
+    property_id: 'property-1',
+    name: 'Erdgeschoss',
+    sort_order: 0,
+  });
+  insertRawRow(client, 'room', {
+    ...syncFields('room-1'),
+    floor_id: 'floor-1',
+    name: 'Küche',
+    notes: 'Fliesen bis 1,20 m',
+    sort_order: 0,
+  });
+  insertRawRow(client, 'wall', {
+    ...syncFields('wall-1'),
+    room_id: 'room-1',
+    name: 'Nordwand',
+    width_cm: 420,
+    height_cm: null,
+  });
+}
+
+function fillPhotos(client: Database.Database): void {
+  const photo = (id: string, filePath: string, trashed = false): RawRow => ({
+    ...syncFields(id, trashed),
+    property_id: 'property-1',
+    room_id: 'room-1',
+    wall_id: 'wall-1',
+    file_path: filePath,
+    width_px: 4000,
+    height_px: 3000,
+    stage: 'before_plaster',
+    taken_at: CREATED_AT,
+  });
+  insertRawRow(client, 'photo', photo('photo-wall', 'photo/wall.jpg'));
+  insertRawRow(client, 'photo', {
+    ...photo('photo-trashed', 'photo/trashed.jpg', true),
+    trash_group_id: 'photo-trashed',
+  });
+  insertRawRow(client, 'photo', { ...photo('photo-label', 'photo/label.jpg'), wall_id: null });
+  client
+    .prepare('UPDATE "property" SET "cover_photo_id" = ? WHERE "id" = ?')
+    .run('photo-wall', 'property-1');
+}
+
+function fillRecords(client: Database.Database): void {
+  insertRawRow(client, 'material', {
+    ...syncFields('material-1'),
+    room_id: 'room-1',
+    wall_id: 'wall-1',
+    category: 'paint',
+    product: 'Innenweiß matt',
+    quantity: 2.5,
+    unit: 'l',
+    purchased_at: '2026-03-01',
+    label_photo_id: 'photo-label',
+  });
+  insertRawRow(client, 'contact', {
+    ...syncFields('contact-1'),
+    property_id: 'property-1',
+    name: 'Erika Beispiel',
+    trade: 'electrical',
+    email: 'kontakt@example.com',
+  });
+  insertRawRow(client, 'contact', {
+    ...syncFields('contact-general'),
+    property_id: null,
+    name: 'Max Mustermann',
+    trade: 'other',
+    // A stale marker on an active row: ignored by every rule (ADR-0026, point 1).
+    trash_group_id: 'property-trashed',
+  });
+  insertRawRow(client, 'device', {
+    ...syncFields('device-1'),
+    property_id: 'property-1',
+    room_id: 'room-1',
+    contact_id: 'contact-1',
+    name: 'Gastherme',
+    installed_at: '2019-05-15',
+  });
+  insertRawRow(client, 'document', {
+    ...syncFields('document-1'),
+    property_id: 'property-1',
+    device_id: 'device-1',
+    contact_id: 'contact-1',
+    title: 'Rechnung Gastherme',
+    amount_cents: Number.MAX_SAFE_INTEGER,
+    warranty_until: '2028-11-02',
+    file_path: 'document/invoice.pdf',
+    file_type: 'pdf',
+  });
+  insertRawRow(client, 'document', {
+    ...syncFields('document-missing'),
+    property_id: 'property-1',
+    title: 'Kassenbon',
+    file_path: MISSING_FILE,
+    file_type: 'pdf',
+    trash_group_id: 'Kein Schlüssel / ../ ✓',
+  });
+  insertRawRow(client, 'reminder', {
+    ...syncFields('reminder-trashed', true),
+    document_id: 'document-1',
+    remind_at: '2027-10-02',
+    done: 1,
+    trash_group_id: '',
+  });
+  insertRawRow(client, 'reminder', {
+    ...syncFields('reminder-1'),
+    document_id: 'document-1',
+    remind_at: '2028-10-02',
+    done: 0,
+  });
+}
+
+function fillEvents(client: Database.Database): void {
+  insertRawRow(client, 'event', {
+    ...syncFields('event-1'),
+    property_id: 'property-1',
+    room_id: 'room-1',
+    wall_id: 'wall-1',
+    title: 'Küche gestrichen',
+    kind: 'renovation',
+    started_on: '2026-03-02',
+    ended_on: '2026-03-03',
+    cost_cents: 34_999,
+    contact_id: 'contact-1',
+    note: 'Zwei Anstriche',
+  });
+  insertRawRow(client, 'event', {
+    ...syncFields('event-trashed', true),
+    property_id: 'property-1',
+    title: 'Wartung',
+    kind: 'maintenance',
+    started_on: '2026-04-01',
+    trash_group_id: 'event-trashed',
+  });
+  const link = (id: string, eventId: string, trashed = false): RawRow => ({
+    ...syncFields(id, trashed),
+    event_id: eventId,
+  });
+  insertRawRow(client, 'event_photo', {
+    ...link('event-photo-1', 'event-1'),
+    photo_id: 'photo-wall',
+  });
+  // A trashed row without a marker: a group of its own (ADR-0026, point 1, robust reading).
+  insertRawRow(client, 'event_photo', {
+    ...link('event-photo-trashed', 'event-1', true),
+    photo_id: 'photo-trashed',
+  });
+  insertRawRow(client, 'event_material', {
+    ...link('event-material-1', 'event-1'),
+    material_id: 'material-1',
+  });
+  insertRawRow(client, 'event_document', {
+    ...link('event-document-1', 'event-1'),
+    document_id: 'document-1',
+  });
+  // Taken to the trash by the cascade of `event-trashed`, so in its group.
+  insertRawRow(client, 'event_document', {
+    ...link('event-document-trashed', 'event-trashed', true),
+    document_id: 'document-1',
+    trash_group_id: 'event-trashed',
+  });
+}
+
+function fillChangeLog(client: Database.Database): void {
+  const change = (
+    entity: string,
+    entityId: string,
+    op: string,
+    changedFields?: string,
+  ): RawRow => ({
+    entity,
+    entity_id: entityId,
+    op,
+    changed_fields: changedFields ?? null,
+    changed_at: CREATED_AT,
+    device_id: SOURCE_DEVICE_ID,
+    synced_at: null,
+  });
+  insertRawRow(client, 'change_log', change('event', 'event-1', 'insert'));
+  insertRawRow(client, 'change_log', change('event', 'event-1', 'update', '["note"]'));
+  insertRawRow(client, 'change_log', change('event', 'event-trashed', 'delete'));
+  insertRawRow(client, 'change_log', change('document', 'document-purged', 'purge'));
+}

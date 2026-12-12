@@ -1,0 +1,64 @@
+// Initialises i18n before any screen renders.
+import '../i18n';
+
+import { Slot } from 'expo-router';
+import { useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Alert } from 'react-native';
+
+import {
+  markFirstScreenShown,
+  onInterruptedRestoreNotice,
+  requestStartCleanup,
+} from '../services/backup/expo-start-cleanup';
+import { DataAccessProvider } from '../services/data-access/data-access-context';
+import { liveDataAccess } from '../services/data-access/live-data-access';
+
+// Opens the database and runs pending migrations before any screen renders (ADR-0011). It never
+// throws; the status stays in the `globalThis` slot, so a Fast Refresh re-run of this module does
+// not open `home.db` again. The safe-mode screen that shows a failed status is a separate issue.
+// The screens get the repositories through the context below, none if the start failed.
+const dataAccess = liveDataAccess();
+
+// The start cleanup (ADR-0025): empties `<cache>/support/` on every start, so support data never
+// outlives the run that wrote it (ADR-0012 §6, #250), and runs the leftover cleanup of a normal
+// start (ADR-0012 §5), both without deleting through a link. Requests the data lock now, so
+// every backup, restore or support data write queues behind it, but does its work only after the
+// first screen (the effect below) or 5 s at the latest. Once per runtime, never throws, and
+// nothing here waits for it.
+void requestStartCleanup();
+
+// Development builds only: the dev-menu item of the `stored-file-stat` self-test (#205). A
+// `require` inside `__DEV__`, so Metro drops the self-test from release bundles. Registering
+// loads no native module of our own; only tapping the item does.
+if (__DEV__) {
+  const selfTestMenu: typeof import('../modules/stored-file-stat/self-test-menu') = require('../modules/stored-file-stat/self-test-menu');
+  selfTestMenu.registerStoredFileStatSelfTest();
+}
+
+/**
+ * Root layout. A plain slot: no navigator, so no header with untranslated text. Every screen gets
+ * the data access through `useDataAccess()`. Its mount effect gives the start cleanup the signal
+ * "first screen shown". It is the only place that shows the notice about an interrupted restore
+ * (ADR-0025 §4), once the start cleanup raised it.
+ */
+export default function RootLayout() {
+  const { t } = useTranslation();
+  useEffect(() => {
+    markFirstScreenShown();
+  }, []);
+  useEffect(
+    () =>
+      onInterruptedRestoreNotice(() => {
+        Alert.alert(t('restoreInterrupted.title'), t('restoreInterrupted.message'), [
+          { text: t('restoreInterrupted.ok') },
+        ]);
+      }),
+    [t],
+  );
+  return (
+    <DataAccessProvider value={dataAccess}>
+      <Slot />
+    </DataAccessProvider>
+  );
+}

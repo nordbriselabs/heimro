@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    // The migration bundle generator in scripts/ is plain JavaScript with JSDoc types, so it runs
+    // on Node without a build step; check it like the TypeScript around it.
+    "allowJs": true,
+    "checkJs": true
+  },
+  "include": ["src", "scripts", "vitest.config.ts", "drizzle.config.ts"],
+  "exclude": []
+}

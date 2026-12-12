@@ -1,0 +1,35 @@
+import { Stack } from 'expo-router';
+import { useTranslation } from 'react-i18next';
+
+/**
+ * Keeps the overview below every screen of the stack. A direct link (`heimro://room/<id>`, the
+ * camera button's jump into a wall) would otherwise open a stack with only that screen: no back
+ * button, and the Home tab would not lead to the overview. `anchor` is the current name of the
+ * deprecated `initialRouteName` (Expo Router docs, "Router settings").
+ */
+export const unstable_settings = { anchor: 'index' };
+
+/**
+ * The stack of the Home tab: the property overview, editing the property and creating a floor or
+ * a room from it, sorting and renaming the floors, renaming a room and creating a wall from its
+ * detail, and the path down to a wall (spec "Screens and navigation": room detail, then wall
+ * detail). Inside the tab, so the tab bar stays visible and the back button leads up the path.
+ * Every title goes through i18n, so no header shows a route name.
+ */
+export default function HomeStackLayout() {
+  const { t } = useTranslation();
+  return (
+    <Stack>
+      <Stack.Screen name="index" options={{ title: t('tabs.home.title') }} />
+      <Stack.Screen name="property/edit" options={{ title: t('propertyEdit.title') }} />
+      <Stack.Screen name="floor/edit" options={{ title: t('floorEdit.title') }} />
+      <Stack.Screen name="floor/new" options={{ title: t('floorCreate.title') }} />
+      <Stack.Screen name="floor/rename" options={{ title: t('floorRename.title') }} />
+      <Stack.Screen name="room/new" options={{ title: t('roomCreate.title') }} />
+      <Stack.Screen name="room/rename" options={{ title: t('roomRename.title') }} />
+      <Stack.Screen name="room/[roomId]" options={{ title: t('routeEntity.room.title') }} />
+      <Stack.Screen name="wall/new" options={{ title: t('wallCreate.title') }} />
+      <Stack.Screen name="wall/[wallId]" options={{ title: t('routeEntity.wall.title') }} />
+    </Stack>
+  );
+}

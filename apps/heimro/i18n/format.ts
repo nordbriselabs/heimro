@@ -1,0 +1,69 @@
+import { getLocales, type Locale } from 'expo-localization';
+
+/** Locale the app formats dates, numbers and money with (ADR-0009). */
+export type FormatLocale = 'de' | 'de-DE' | 'de-AT' | 'de-CH';
+
+/** German without a region: the UI language (ADR-0005), used for every region not listed below. */
+const UI_LANGUAGE_LOCALE: FormatLocale = 'de';
+
+/** Device regions (upper case) that get their own German format locale (ADR-0009). */
+const REGIONAL_FORMAT_LOCALES: ReadonlyMap<string, FormatLocale> = new Map([
+  ['DE', 'de-DE'],
+  ['AT', 'de-AT'],
+  ['CH', 'de-CH'],
+]);
+
+/**
+ * Locale for dates, numbers and money: German, the UI language, plus the region of the first
+ * device locale (ADR-0009). Regions DE, AT and CH give `de-DE`, `de-AT` and `de-CH`; any other or
+ * missing region gives plain `de`, so weekday and month names always match the German UI text.
+ * Only the region is read, never the device language, which may not be German.
+ */
+export function resolveFormatLocale(locales: readonly Pick<Locale, 'regionCode'>[]): FormatLocale {
+  const region = locales[0]?.regionCode?.toUpperCase();
+  if (!region) return UI_LANGUAGE_LOCALE;
+  return REGIONAL_FORMAT_LOCALES.get(region) ?? UI_LANGUAGE_LOCALE;
+}
+
+/**
+ * Formats values for display only. Never compare, store or parse the strings they return.
+ */
+export interface Formatters {
+  /** Long date with weekday, e.g. "Sonntag, 22. November 2026" in `de-DE`. */
+  dateLong(value: Date | number): string;
+  /** Short date, e.g. "22.11.2026" in `de-DE`. */
+  date(value: Date | number): string;
+  /** Number with grouping, e.g. "1.234,5" in `de-DE`. */
+  number(value: number): string;
+  /** Money stored as integer cents, always EUR in v1.0 (spec → "Field types"), e.g. "1.234,56 €". */
+  money(cents: number): string;
+}
+
+/**
+ * Formatters for one locale. A `number` passed as a date is a timestamp in ms UTC (ADR-0007).
+ */
+export function createFormatters(locale: string | undefined): Formatters {
+  // Building an Intl formatter is costly, formatting is cheap: build each one once.
+  const dateLong = new Intl.DateTimeFormat(locale, {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
+  const date = new Intl.DateTimeFormat(locale, {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  });
+  const number = new Intl.NumberFormat(locale);
+  const money = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
+  return {
+    dateLong: (value) => dateLong.format(value),
+    date: (value) => date.format(value),
+    number: (value) => number.format(value),
+    money: (cents) => money.format(cents / 100),
+  };
+}
+
+/** Formatters for the format locale (German plus the device region, ADR-0009), read once at start. */
+export const format = createFormatters(resolveFormatLocale(getLocales()));

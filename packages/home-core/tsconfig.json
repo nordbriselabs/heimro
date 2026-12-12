@@ -1,0 +1,14 @@
+{
+  "extends": "@nordbrise/config/tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    // home-core runs on Hermes on the device, where Node and DOM APIs do not exist; platform
+    // things are injected instead. `@types/node` and `@types/jsdom` sit in the hoisted
+    // node_modules for the app's toolchain and must not type the source. Tests, the test helpers
+    // in src/testing (better-sqlite3 brings Node's types) and the Vitest and drizzle-kit configs
+    // run on Node and are checked by tsconfig.test.json.
+    "types": []
+  },
+  "include": ["src"],
+  "exclude": ["src/**/*.test.ts", "src/testing"]
+}
