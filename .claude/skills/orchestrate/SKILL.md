@@ -689,7 +689,9 @@ For the next candidate issue:
    A PR that leaves tier `docs` on a new head gets every review of its new tier on that head.
    Note the head SHA each review ran on:
    1. `architect` in compatibility-review mode, if the diff touches `packages/home-core/src/`
-      (schema, migrations, sync fields, exports of `index.ts`) or the format of anything stored or
+      (schema, sync fields, exports of `index.ts`), `packages/home-core/drizzle/` (migrations),
+      `apps/heimro/services/backup/` or another of the `BETA_DIRECTORIES` in
+      `scripts/guard/gate.mjs`, or the format of anything stored or
       exported (files in app storage, backup, PDF export, `change_log`), or the "Data model"
       section of the spec (`docs/specs/heimro/spec.md`), or changes the version of `drizzle-orm`,
       `drizzle-kit`, `better-sqlite3` or `@types/better-sqlite3` ("Dependency updates"). Data
@@ -745,7 +747,10 @@ For the next candidate issue:
    subagent may do this. The ADR hook blocks Write, Edit and MultiEdit on ADRs from everyone else,
    you included; it does not see Bash or MCP file writes, so never change an ADR that way. If the
    ADR supersedes or amends a decided ADR, note the status edit the founder has to make on the old
-   one (report → "Deine ADR-Änderungen").
+   one (report → "Deine ADR-Änderungen"). If it is `Rejected` and the PR also changes files
+   outside `docs/adr/` (an ADR in the same PR as its code, step 4), the PR goes back to the
+   `implementer` to remove the code built on the ADR – a fix round – or you close it; it never
+   merges like that (step 12, condition 8).
 
 9. **Pre-review comment**: post one PR comment whose first line is exactly
    `<!-- pre-review <head SHA> -->`, with the SHA of the head the reviews ran on. It holds the
@@ -763,11 +768,11 @@ For the next candidate issue:
     (counts as a round). Red `adr-approval` because of a `Proposed` ADR: expected until step 8
     has run. Red `adr-approval` for any other reason: back to step 7 as well.
 
-11. **Ready for the founder**: once the pre-review comment is posted, the `security-reviewer`'s
-    review of the latest push – outside tier `docs` – is complete and has no open `Finding`
-    (first line exactly `Security: clean`, or `Security: <n> finding(s)` with only dependency
-    advisories `already on main`), the latest push is still tier `docs` where no security review
-    ran, and `check`, `guardrails` and `adr-approval` are green on the latest push:
+11. **Ready for the founder**: once the pre-review comment is posted; outside tier `docs`, the
+    `security-reviewer`'s review of the latest push is complete and has no open `Finding` (first
+    line exactly `Security: clean`, or `Security: <n> finding(s)` with only dependency advisories
+    `already on main`) – in tier `docs`, the latest push, classified again, is still tier `docs`;
+    and `check`, `guardrails` and `adr-approval` are green on the latest push:
     - if the PR is gated to the founder (see "The founder gate"), a founder wait holds it
       ("Founder requests on a PR"), or this run merges nothing – a local run, or "Before you
       start", step 5, or "Stop and lock", step 2 – mark it ready (`gh pr ready <n>`, or
@@ -820,7 +825,8 @@ For the next candidate issue:
        `docs` the `security-reviewer`'s review of that head is complete – first line exactly
        `Security: clean`, or `Security: <n> finding(s)` with only dependency advisories
        `already on main`. Any other first line is an incomplete review (step 6.3): no merge; the
-       review runs again in the next run;
+       review runs again in the next run. No ADR in the PR is `Rejected` while the PR also
+       changes files outside `docs/adr/` (step 8);
     9. `check`, `guardrails` and `adr-approval` are green on that same head SHA;
     10. for a PR that re-creates a dependabot bump ("Dependency updates"): its `package.json` diff
         against `origin/main` at that head SHA equals the dependabot PR's line for line, and its

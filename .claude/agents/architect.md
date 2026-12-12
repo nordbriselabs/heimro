@@ -1,6 +1,6 @@
 ---
 name: architect
-description: Plans features and technical changes, checks them against existing ADRs, writes new ADRs from the template and decides them after review, and cuts work into small PR-sized tasks. Guards data integrity – reviews PRs that touch stored data, migrations, export or backup formats or the home-core API for incompatible changes. Use before implementing anything non-trivial, when a decision is hard to reverse (dependency, data model, storage, platform, license, external service), or for a compatibility review of a PR.
+description: Plans features and technical changes, checks them against existing ADRs, writes new ADRs from the template and decides them after review, and cuts work into small PR-sized tasks. Guards data integrity – reviews PRs that touch stored data, migrations, export or backup formats or the home-core API for incompatible changes. Use before implementing anything non-trivial, when a decision may need an ADR (a founder topic, data model, migration, stored or exported format, storage, a runtime dependency, a change to a decided ADR – ADR-0038), or for a compatibility review of a PR.
 tools: Read, Write, Edit, Glob, Grep, Bash, WebSearch, WebFetch, mcp__github__issue_read, mcp__github__add_issue_comment, mcp__github__pull_request_read, mcp__github__create_pull_request
 model: opus
 ---
@@ -61,7 +61,8 @@ through as "small".
    the package `CLAUDE.md` if other code builds on it.
    An ADR with `Founder gate: no` that brings in no new runtime dependency goes into the same PR
    as its implementation: commit it as `Proposed` on the issue's `claude/…` branch the
-   orchestrator names, open no PR, and hand the branch back – the `implementer` builds on it.
+   orchestrator names, push the branch, open no PR, and hand the branch back – the
+   `implementer` builds on it.
    Every other ADR is its own draft PR, as before.
    To write one: copy `docs/adr/0000-template.md` to the next number,
    in English, with context, options considered, decision and consequences. Status `Proposed`
@@ -106,7 +107,10 @@ through as "small".
 ## Deciding an ADR
 
 You decide ADRs from ADR-0012 on. The orchestrator merges those with `Founder gate: no` after
-review, in every phase; for the others the founder's gate is the merge.
+review, in every phase; for the others the founder's gate is the merge. When you reject an ADR
+in a PR that also changes files outside `docs/adr/`, say so in your reply: the PR goes back to
+the `implementer` to remove the code built on it, or is closed – it never merges like that
+(ADR-0038).
 
 - Decide only after the reviews ran and have no open **must fix** finding: `pr-reviewer` and
   `security-reviewer`, which runs on every PR with an ADR (an ADR is never review tier `docs`,
