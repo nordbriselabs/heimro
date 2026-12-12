@@ -489,7 +489,7 @@ Finishing beats starting. For each open PR, oldest first – the first row that 
 | Unresolved review threads from the founder             | `implementer` in the same mode with those threads (`architect` for threads on an ADR). Then `pr-reviewer` again, then steps 9–12.                                                                                                                                       |
 | Founder request (see "Founder requests on a PR")       | Change request no pre-review comment lists yet: `implementer` with it (as with founder threads), then `pr-reviewer` again with it, then steps 9–12. Wait: no step 12; step 11 marks it ready for the founder.                                                           |
 | Only `adr-approval` red (a `Proposed` ADR)             | Phase 2, steps 6–12: reviews and fixes until no must-fix is open, then the `architect` decides, then step 11 or 12.                                                                                                                                                     |
-| No complete security review on the head                | `security-reviewer` (step 6.3), then steps 7–12. Never ready or merged without a complete review on its head – `Security: clean`, or only dependency advisories `already on main` (step 7).                                                                             |
+| No complete security review (not tier `docs`)          | `security-reviewer` (step 6.3), then steps 7–12. Never ready or merged without a complete review on its head – `Security: clean`, or only dependency advisories `already on main` (step 7).                                                                             |
 | Green, pre-review posted, no open threads              | Gated to the founder (see "The founder gate"), or held by a founder wait: if it is ready, it waits for the founder's merge – leave it; if it is a draft, step 11 marks it ready. Otherwise step 12.                                                                     |
 
 Red CI counts as caused by a change on `main` when the same job is green on `main`'s tip and the
@@ -623,7 +623,9 @@ For the next candidate issue:
 1. **Definition of Ready** – all must hold, otherwise do not start:
    - goal and acceptance criteria are in the issue or in the spec section it links;
    - every issue named in "Depends on #N" / "Blocked by #N" is closed;
-   - every ADR the work relies on is `Accepted`;
+   - every ADR the work relies on is `Accepted` – or has `Founder gate: no`, brings in no new
+     runtime dependency and will be `Proposed` in the same PR – unless step 4 produces an ADR
+     gated to the founder or one for a new runtime dependency (step 4, ADR-0038);
    - the work fits one small PR.
 
    If dependencies are open: add `blocked` and comment which ones. If the issue deviates from the
@@ -646,22 +648,59 @@ For the next candidate issue:
    for the founder. Mark the issue `blocked` by that PR and move on.
 
 4. **Design needed?** If the work touches the data model or migrations, adds a dependency, or picks
-   between options that are hard to reverse, run `architect` first. If it writes an ADR, that PR
-   runs through steps 6–12 (reviews, fixes, the architect's decision, pre-review comment, CI, then
-   ready for the founder or merged). Mark the issue `blocked` by the ADR PR until it is merged –
-   by you in step 12, or by the founder when the gate leaves it to them – and move on. A new
-   runtime dependency the spec does not name needs its ADR first ("New runtime dependencies"
-   under "The founder gate"). Otherwise hand the architect's plan to the implementer.
+   between options that are hard to reverse, run `architect` first. It writes an ADR only in the
+   cases of `CLAUDE.md` → "Architecture decisions" (ADR-0038); every other decision it hands to
+   the implementer for the PR body's "Entscheidungen". When it writes an ADR:
+   - **`Founder gate: no`** – the architect commits the ADR as `Proposed` on the issue's new
+     `claude/…` branch, pushes it and opens no PR. Right after the push, comment on the issue
+     with the first line `<!-- adr-branch <branch> -->` and the ADR's path. The implementer
+     (step 5) builds on it in the same branch and PR. Steps 6–12 then cover both; step 8 decides
+     the ADR.
+   - **Resuming:** before you run the architect, look for an `<!-- adr-branch <branch> -->`
+     comment by `nordbrise-agent` on the issue. If that branch exists on `origin`, holds a
+     `Proposed` ADR and no PR has it as head, skip the architect and hand that branch to the
+     implementer (step 5). If the branch is gone or already has a PR, ignore the comment.
+   - **Any other founder gate, or an ADR for a new runtime dependency** (that one has to be on
+     `main` first, "New runtime dependencies") – the ADR is its own PR and runs through steps 6–12 (reviews,
+     fixes, the architect's decision, pre-review comment, CI, then ready for the founder or
+     merged). Mark the issue `blocked` by the ADR PR until it is merged – by you in step 12, or
+     by the founder when the gate leaves it to them – and move on.
+
+   Otherwise hand the architect's plan to the implementer.
 
 5. **Implement**: run `implementer` with the issue, the spec section, the plan and, by link, every
    founder change request on the issue ("Founder requests on a PR"). Tell it to decide what is
-   open outside the founder topics and to list it under "Getroffene Annahmen" in the PR body. If
+   open outside the founder topics and to list it under "Getroffene Annahmen" in the PR body, and
+   design choices that need no ADR under "Entscheidungen" (decision, alternatives, why). With an
+   ADR from step 4 in the branch, it works on that branch and links the ADR in the PR body. If
    it reports a question on a founder topic instead of a PR, file the question
    (`needs-decision`) and move on. Run the gate after it pushes (see "The founder gate").
 
-6. **Review**, in this order. Note the head SHA each review ran on:
+6. **Review** by the PR's **review tier** (ADR-0038). Classify it from the files changed at the
+   current head (`git diff --name-only --no-renames origin/main...<head SHA>`, so a renamed or
+   moved file counts by its old and its new path), again on every new head; when unsure, take
+   the higher tier. Compare paths without regard to case (`docs/ADR/`, `Claude.md`, `*.MD`):
+   - **`docs`** – every changed file is a `.md` file under `docs/`, but none is under
+     `docs/adr/`, is `docs/agent-team.md` or `docs/architecture.md`, or is a founder path by
+     `scripts/guard/gate.mjs` (any `CLAUDE.md` or `CLAUDE.local.md`, any path with a `.claude`
+     or `patches` segment, a license or `CONTRIBUTING.md` file – the gate's `founder` list for
+     the PR is empty), and the spec's "Data model" section is unchanged.
+     Only the `pr-reviewer` (6.2) runs – dispatch it with `model: sonnet`, except for a PR that
+     changes `docs/specs/`, which keeps the agent's model – and tell it the tier, so it also
+     checks for secrets, keys and real user data. No `security-reviewer`; the pre-review comment
+     says `Security: not required (tier docs)`.
+   - **`full`** – 6.1 applies. Dispatch the `architect` (6.1) and the `security-reviewer` (6.3)
+     in the same message, so they run in parallel; then the `pr-reviewer` (6.2) with the
+     architect's verdict.
+   - **`standard`** – every other PR. Dispatch the `pr-reviewer` (6.2) and the
+     `security-reviewer` (6.3) in the same message.
+
+   A PR that leaves tier `docs` on a new head gets every review of its new tier on that head.
+   Note the head SHA each review ran on:
    1. `architect` in compatibility-review mode, if the diff touches `packages/home-core/src/`
-      (schema, migrations, sync fields, exports of `index.ts`) or the format of anything stored or
+      (schema, sync fields, exports of `index.ts`), `packages/home-core/drizzle/` (migrations),
+      `apps/heimro/services/backup/` or another of the `BETA_DIRECTORIES` in
+      `scripts/guard/gate.mjs`, or the format of anything stored or
       exported (files in app storage, backup, PDF export, `change_log`), or the "Data model"
       section of the spec (`docs/specs/heimro/spec.md`), or changes the version of `drizzle-orm`,
       `drizzle-kit`, `better-sqlite3` or `@types/better-sqlite3` ("Dependency updates"). Data
@@ -674,8 +713,8 @@ For the next candidate issue:
       request that is neither addressed on the reviewed head nor turned into a filed
       `needs-decision` question is a must-fix finding; it names each request it confirms as
       addressed on that head. It also checks the PR's "Getroffene Annahmen".
-   3. `security-reviewer` on **every** PR, whatever the diff touches (docs-only PRs included), and
-      again after every push – the review that counts is the one on the head that is marked ready
+   3. `security-reviewer` on every PR outside tier `docs` (ADRs, agent rules and spec PRs that
+      are not tier `docs` included), and again after every push – the review that counts is the one on the head that is marked ready
       or merged. Its first line is `Security: clean`, `Security: <n> finding(s)` or
       `Security: incomplete – <what was not checked>`; every item starts with
       `Finding (<critical|high|medium|low>)` or `Suggestion`. Findings about dependencies carry
@@ -689,7 +728,10 @@ For the next candidate issue:
 
 7. **Fix loop**: if a reviewer reports **must fix** findings (from the architect:
    `Incompatible – must fix`), run `implementer` in fix mode with them (`architect` for findings
-   on an ADR), then review again.
+   on an ADR), then review again. If a finding shows that an ADR in the same PR as its code
+   needs a `Founder gate` other than `no`, or brings in a new runtime dependency, the `architect`
+   moves the ADR into its own PR; the code PR stays a draft and its issue gets `blocked` by the
+   ADR PR (step 4).
    **Security findings:** every `Finding` from the `security-reviewer` is a must-fix, at every
    severity (critical, high, medium, low). You never waive, downgrade or defer one, and never turn
    one into a suggestion; after the fix, the `security-reviewer` runs again on the new head.
@@ -717,12 +759,16 @@ For the next candidate issue:
    subagent may do this. The ADR hook blocks Write, Edit and MultiEdit on ADRs from everyone else,
    you included; it does not see Bash or MCP file writes, so never change an ADR that way. If the
    ADR supersedes or amends a decided ADR, note the status edit the founder has to make on the old
-   one (report → "Deine ADR-Änderungen").
+   one (report → "Deine ADR-Änderungen"). If it is `Rejected` and the PR also changes files
+   outside `docs/adr/` (an ADR in the same PR as its code, step 4), the PR goes back to the
+   `implementer` to remove the code built on the ADR – a fix round – or you close it; it never
+   merges like that (step 12, condition 8).
 
 9. **Pre-review comment**: post one PR comment whose first line is exactly
    `<!-- pre-review <head SHA> -->`, with the SHA of the head the reviews ran on. It holds the
-   reviewers' verdicts (the security verdict as the `security-reviewer`'s first line,
-   `Security: clean` or the `already on main` findings with their issue numbers), the architect's
+   review tier, the reviewers' verdicts (the security verdict as the `security-reviewer`'s first
+   line, `Security: clean` or the `already on main` findings with their issue numbers – in tier
+   `docs` the line `Security: not required (tier docs)`), the architect's
    ADR decision if there is one, the remaining nice-to-haves – the security `Suggestion`s listed
    separately under their own heading – every question for the founder, for a PR gated to the
    founder why it is gated (the gate's reasons, the deviation), and, by link, every founder change
@@ -734,10 +780,11 @@ For the next candidate issue:
     (counts as a round). Red `adr-approval` because of a `Proposed` ADR: expected until step 8
     has run. Red `adr-approval` for any other reason: back to step 7 as well.
 
-11. **Ready for the founder**: once the pre-review comment is posted, the `security-reviewer`'s
-    review of the latest push is complete and has no open `Finding` (first line exactly
-    `Security: clean`, or `Security: <n> finding(s)` with only dependency advisories
-    `already on main`) and `check`, `guardrails` and `adr-approval` are green on the latest push:
+11. **Ready for the founder**: once the pre-review comment is posted; outside tier `docs`, the
+    `security-reviewer`'s review of the latest push is complete and has no open `Finding` (first
+    line exactly `Security: clean`, or `Security: <n> finding(s)` with only dependency advisories
+    `already on main`) – in tier `docs`, the latest push, classified again, is still tier `docs`;
+    and `check`, `guardrails` and `adr-approval` are green on the latest push:
     - if the PR is gated to the founder (see "The founder gate"), a founder wait holds it
       ("Founder requests on a PR"), or this run merges nothing – a local run, or "Before you
       start", step 5, or "Stop and lock", step 2 – mark it ready (`gh pr ready <n>`, or
@@ -783,13 +830,15 @@ For the next candidate issue:
        (ADR-0024, point 4; a failed read: no merge, it goes to the founder);
     7. no review thread is unresolved, and no question to the founder in "Offene Fragen" or in the
        pre-review comment is unanswered;
-    8. the reviews of step 6 ran in this run on that head SHA – the `pr-reviewer`, the
-       `security-reviewer`, and the `architect` where step 6.1 applies. If not, run steps 6–11 on
-       the current head first, then start this step again at condition 1. No must-fix finding is
-       open, and the `security-reviewer`'s review of that head is complete – first line exactly
+    8. the reviews of the PR's review tier (step 6), classified on that head SHA, ran in this
+       run on that head SHA – the `pr-reviewer`, the `security-reviewer` outside tier `docs`, and
+       the `architect` where step 6.1 applies. If not, run steps 6–11 on the current head first,
+       then start this step again at condition 1. No must-fix finding is open, and outside tier
+       `docs` the `security-reviewer`'s review of that head is complete – first line exactly
        `Security: clean`, or `Security: <n> finding(s)` with only dependency advisories
        `already on main`. Any other first line is an incomplete review (step 6.3): no merge; the
-       review runs again in the next run;
+       review runs again in the next run. No ADR in the PR is `Rejected` while the PR also
+       changes files outside `docs/adr/` (step 8);
     9. `check`, `guardrails` and `adr-approval` are green on that same head SHA;
     10. for a PR that re-creates a dependabot bump ("Dependency updates"): its `package.json` diff
         against `origin/main` at that head SHA equals the dependabot PR's line for line, and its

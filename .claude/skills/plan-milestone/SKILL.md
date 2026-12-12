@@ -183,7 +183,9 @@ Dispatch the `architect` (same cloud-session statement) in "Reviewing an issue c
 draft. Its comment on the planning issue starts with `<!-- plan-review -->`, then
 `Plan: ok` or `Plan: changes needed`, then findings: order and dependencies, which issues need an
 ADR first, data-integrity risks, expand → migrate → contract splits, issues that are too large.
-If a hard-to-reverse choice is hidden in the cut, it names the ADR as its own first issue. Founder
+If a choice that needs an ADR is hidden in the cut (`CLAUDE.md` → "Architecture decisions"), it
+names the ADR as its own first issue when the ADR is gated to the founder or brings in a new
+runtime dependency; otherwise the ADR goes into that issue's own PR (ADR-0038). Founder
 questions come back to you, not into the repository.
 
 The project manager folds the review in: it updates the cut (a new comment, first line
