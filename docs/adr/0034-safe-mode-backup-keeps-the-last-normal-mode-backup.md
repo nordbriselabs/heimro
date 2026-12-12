@@ -5,7 +5,8 @@
 - **Scope:** heimro (manual backups on the device: backup service B8 and B9, leftover cleanup,
   backup screen, storage-full offer), with ADR-0012 §3, §5, §6, §7, §12 and ADR-0020 §2, §3, §5
 - **Decided by:** pending
-- **Founder gate:** no
+- **Founder gate:** yes – privacy: keeps a second full copy of user data, including purged rows
+  and files, on the device and in the iOS device/iCloud backup
 - **Amends:** ADR-0012 §3 B8 (l. 159) and B9 (l. 163–164), §5 leftover cleanup (l. 296–297), §6
   layout and "Manual backup" (l. 317, l. 328–329), §7 (l. 370–371), §12 (l. 501–502); ADR-0020 §2
   (l. 99–101), §3 first bullet (l. 118–126) and §5 (l. 200–201) (section 6 below). Marking ADR-0012
@@ -13,8 +14,8 @@
 - **Related:** #55 (this ADR); nordbriselabs/home-platform#355 and PR
   nordbriselabs/home-platform#372 (confirmation before a manual backup in safe mode); PR
   nordbriselabs/home-platform#377 (`manual-backup-folders.ts`, one judgement of the manual-backup
-  folders); #4 (backup screen); ADR-0011 §7 (safe mode); ADR-0033 (founder topics, superseding
-  ADR-0031); PR nordbriselabs/home-platform#365 (ADR-0029, which also amends ADR-0012 §5, in the
+  folders, shared by B8, the leftover cleanup and the backup screen); #4 (backup screen); ADR-0011
+  §7 (safe mode); ADR-0033 (founder topics, superseding ADR-0031); PR nordbriselabs/home-platform#365 (ADR-0029, which also amends ADR-0012 §5, in the
   start table and the handling of `data.discard/`, not in the manual-backup part of the leftover
   cleanup amended here)
 
@@ -83,9 +84,10 @@ marker cannot be judged stays on its own and is reported; section 3).
 - **How it is judged.** `judgeManualBackupFolders` (`manual-backup-folders.ts`) reports per folder
   whether the marker is there: `kind` of the marker path is `file` → marked; `missing` or
   `directory` → unmarked; `kind` throws (a link or another entry type,
-  nordbriselabs/home-platform#175, or a failing `lstat`) → unjudged. The same holds for every
-  `*.zip` entry in the folder: if its `kind` throws, the
-  folder is unjudged too, whatever its marker. Both reads are caught per folder on purpose, so one
+  nordbriselabs/home-platform#175, which made the file adapter check entries with `lstat` and
+  refuse links and other entry types instead of following them, or a failing `lstat`) → unjudged.
+  The same holds for every `*.zip` entry in the folder: if its `kind` throws, the folder is
+  unjudged too, whatever its marker. Both reads are caught per folder on purpose, so one
   foreign entry never makes the whole judgement throw (section "Alternatives"). Today a throwing
   `kind` on a `*.zip` does make it throw; the follow-up changes `folderState` in
   `manual-backup-folders.ts` (the `kind` filter on the folder's `*.zip` entries) to catch it per
@@ -285,7 +287,9 @@ attempt had just verified, before the next attempt has verified its own.
   folder, so neither an update nor a downgrade to a published version deletes it. Development
   builds from before the follow-ups may delete it; they hold only synthetic data. The follow-ups
   for sections 1–3 (judgement, cleanup, B8 with the marker) block the first build that reaches
-  users' devices, the beta included, as in ADR-0028.
+  users' devices, the beta included, as in ADR-0028. So does the ADR-0012 follow-up that sets
+  `NSURLIsExcludedFromBackupKey` on `backups/`, because this ADR keeps a second full copy of user
+  data there (section 4 "Privacy text").
 - **Permanent names and meaning.** `normal-mode.mark`, its meaning (section 1) and the keep rule
   (sections 2 and 3) join the permanent names of ADR-0012 §12 (amendment 7). A later version may
   keep more, never less: it never deletes the newest marked finished folder while no newer marked
@@ -340,7 +344,7 @@ Each replaces or extends the quoted text of the accepted file (line numbers ther
    (ADR-0012 §6)": it deletes the manual-backup folders outside the kept sets of ADR-0034 §3, so of
    the manual backups at most two intact ones stay.
 6. **ADR-0020 §3**, first bullet (l. 118–126), "which keeps the newest intact one and deletes the
-   rest" and "the backup screen's delete (#61) removes every `backups/manual/<ms>/` folder, not
+   rest" and "the backup screen's delete (#61, archive numbering; now #4) removes every `backups/manual/<ms>/` folder, not
    only the one it shows, so no older backup outlives a delete … a second folder is a leftover,
    never a backup the user was shown": the cleanup keeps the kept sets of ADR-0034 §3; the screen's
    delete removes the folder of the backup it is shown for and every folder that is outside the
