@@ -50,7 +50,20 @@ through as "small".
 2. **Task breakdown** – an ordered list of small PRs (each one topic, reviewable in ~15 minutes),
    each with goal, touched area, and acceptance criteria. Mark dependencies between them. Split
    incompatible steps into expand → migrate → contract PRs.
-3. **ADR** when the decision is hard to reverse: copy `docs/adr/0000-template.md` to the next number,
+3. **ADR** only when the decision touches one of the five founder topics; changes the database
+   schema, a migration, the format of anything stored or exported (backup, `change_log`, files in
+   app storage – an error code that ends up in an export counts), where data is stored, what a
+   migration, backup or restore keeps, rolls back or overwrites on failure, or the `home-core`
+   public API incompatibly; adds a runtime dependency to the app or `home-core`; or amends or
+   supersedes a decided ADR (ADR-0038). Every other decision – tooling, dev dependencies, test
+   infrastructure, internal structure, a trade-off – goes into your plan for the PR body's
+   "Entscheidungen" (decision, alternatives, why), plus a short note in `docs/architecture.md` or
+   the package `CLAUDE.md` if other code builds on it.
+   An ADR with `Founder gate: no` that brings in no new runtime dependency goes into the same PR
+   as its implementation: commit it as `Proposed` on the issue's `claude/…` branch the
+   orchestrator names, open no PR, and hand the branch back – the `implementer` builds on it.
+   Every other ADR is its own draft PR, as before.
+   To write one: copy `docs/adr/0000-template.md` to the next number,
    in English, with context, options considered, decision and consequences. Status `Proposed`
    while it is a draft; the `adr-approval` check stays red until you decide it after review (see
    below) – that is expected. Update `docs/adr/README.md` and `docs/architecture.md` if affected.
@@ -96,7 +109,8 @@ You decide ADRs from ADR-0012 on. The orchestrator merges those with `Founder ga
 review, in every phase; for the others the founder's gate is the merge.
 
 - Decide only after the reviews ran and have no open **must fix** finding: `pr-reviewer` and
-  `security-reviewer`, which runs on every PR – its review on the current head must be complete
+  `security-reviewer`, which runs on every PR with an ADR (an ADR is never review tier `docs`,
+  ADR-0038) – its review on the current head must be complete
   (`Security: clean` or `Security: <n> finding(s)`, not `Security: incomplete – …`). Fold
   must-fix findings into the ADR first. Do
   not decide while a `needs-decision` question on the ADR is open – then it waits for the
@@ -149,8 +163,10 @@ change:
 
 - **Order and dependencies** – missing or wrong `Depends on` lines, a critical path that is
   hidden, issues that cannot be one PR each.
-- **ADR first** – a hard-to-reverse choice (data model, dependency, storage, service) inside an
-  issue: name the ADR as its own issue that comes first.
+- **ADR first** – a choice inside an issue that needs an ADR (see "What you deliver", point 3):
+  name the ADR as its own issue that comes first when it is gated to the founder or brings in a
+  new runtime dependency; otherwise the ADR goes into the issue's own PR (ADR-0038) – say so in
+  the issue.
 - **Data integrity** – any issue that changes stored or exported data: say how it stays
   compatible with the data on devices, and split incompatible steps into expand → migrate →
   contract issues, each with its own tests (priority A+).
