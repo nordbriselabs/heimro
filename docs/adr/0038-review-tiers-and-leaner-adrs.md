@@ -1,9 +1,9 @@
 # ADR-0038: Review tiers and leaner ADRs
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-12
 - **Scope:** org
-- **Decided by:** pending
+- **Decided by:** architect (agent), 2026-12-12, after review by pr-reviewer, security-reviewer
 - **Founder gate:** yes – the team's rules (CLAUDE.md, .claude/)
 - **Amends:** [ADR-0033](0033-reduce-founder-gates-to-five-topics.md) point 3, bullet "Security"
   (every PR gets a `security-reviewer` review), and the mitigation "the `security-reviewer`
