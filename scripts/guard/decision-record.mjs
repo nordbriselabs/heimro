@@ -60,12 +60,12 @@ const SECTION_END = /^## /;
  * another URL or start raw HTML, so each line carries exactly the one link the guard checks.
  */
 const RECORD_LINE =
-  /^- (https:\/\/github\.com\/nordbriselabs\/home-platform\/(issues|pull)\/(\d{1,9})#issuecomment-(\d{1,15}))(?: – ([^<>]+))?$/;
+  /^- (https:\/\/github\.com\/nordbriselabs\/heimro\/(issues|pull)\/(\d{1,9})#issuecomment-(\d{1,15}))(?: – ([^<>]+))?$/;
 /** A note may name no URL, no Markdown link and no path, so it links nothing GitHub resolves. */
 const LINK_IN_TEXT = /:\/\/|www\.|\[|\]\(|^\s*\//i;
 /** At least one and at most this many links (ADR-0024, point 3). */
 export const MAX_RECORD_LINKS = 20;
-const ISSUE_API_URL = 'https://api.github.com/repos/nordbriselabs/home-platform/issues/';
+const ISSUE_API_URL = 'https://api.github.com/repos/nordbriselabs/heimro/issues/';
 /** Agent footers in all their variants, also as the bare link of a footer. */
 const AGENT_FOOTER = /claude\s*code|claude\.ai\/code|claude\.com\/claude-code/i;
 /**

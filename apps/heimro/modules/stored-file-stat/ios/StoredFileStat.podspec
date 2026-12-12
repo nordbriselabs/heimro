@@ -6,8 +6,8 @@ Pod::Spec.new do |s|
   s.summary        = 'lstat without following links and realpath for Wallory (ADR-0015)'
   s.description    = 'Local Expo module of Wallory: lstat(2) without following links and realpath(3), every error except ENOENT thrown.'
   s.author         = 'Nordbrise Labs'
-  s.homepage       = 'https://github.com/nordbriselabs/home-platform'
-  s.license        = { :type => 'Proprietary', :text => 'Part of the Wallory app.' }
+  s.homepage       = 'https://github.com/nordbriselabs/heimro'
+  s.license        = { :type => 'PolyForm-Noncommercial-1.0.0', :file => '../../../../../LICENSE' }
   s.platforms      = {
     :ios => '16.4'
   }

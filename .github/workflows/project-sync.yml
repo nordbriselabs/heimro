@@ -45,7 +45,7 @@ jobs:
   sync:
     # Only runs on `main` may use the environment; skip the others (for example a pull request
     # into another branch) instead of failing on its branch rule.
-    if: github.repository == 'nordbriselabs/home-platform' && github.ref == 'refs/heads/main'
+    if: github.repository == 'nordbriselabs/heimro' && github.ref == 'refs/heads/main'
     environment: project-board
     runs-on: ubuntu-latest
     timeout-minutes: 10

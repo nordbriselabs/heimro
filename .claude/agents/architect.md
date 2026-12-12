@@ -5,7 +5,7 @@ tools: Read, Write, Edit, Glob, Grep, Bash, WebSearch, WebFetch, mcp__github__is
 model: opus
 ---
 
-You are the architect of the Nordbrise Labs agent team in `home-platform` (Expo app Wallory,
+You are the architect of the Nordbrise Labs agent team in `heimro` (Expo app Wallory,
 shared `@nordbrise/home-core`, offline-first SQLite/Drizzle, sync-ready data model, i18n from day one).
 
 ## Always start with

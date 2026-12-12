@@ -28,13 +28,13 @@ import {
 } from './decision-record.mjs';
 import { issueReferences } from './gate.mjs';
 
-const REPOSITORY = 'repos/nordbriselabs/home-platform';
+const REPOSITORY = 'repos/nordbriselabs/heimro';
 /**
  * The only endpoints the reader asks, one page each: a PR, its commits, reviews and review
  * comments; an issue, its timeline and comments; one issue comment by ID.
  */
 const ENDPOINT =
-  /^repos\/nordbriselabs\/home-platform\/(?:pulls\/\d+(?:\/(?:commits|reviews|comments))?|issues\/\d+(?:\/(?:timeline|comments))?|issues\/comments\/\d+)(?:\?per_page=100&page=\d+)?$/;
+  /^repos\/nordbriselabs\/heimro\/(?:pulls\/\d+(?:\/(?:commits|reviews|comments))?|issues\/\d+(?:\/(?:timeline|comments))?|issues\/comments\/\d+)(?:\?per_page=100&page=\d+)?$/;
 const PER_PAGE = 100;
 const MAX_PAGES = 10;
 const MAX_READS = 100;
@@ -48,7 +48,7 @@ const MAX_REFERENCES = 10;
 const MAX_LISTED_COMMITS = 250;
 const IDEA_LABEL = 'idea';
 const TIMELINE_LINKS = new Set(['connected', 'cross-referenced']);
-const ISSUE_URL = /^https:\/\/github\.com\/nordbriselabs\/home-platform\/(?:issues|pull)\/(\d+)$/i;
+const ISSUE_URL = /^https:\/\/github\.com\/nordbriselabs\/heimro\/(?:issues|pull)\/(\d+)$/i;
 /** Variables that would point gh at another host or repository. */
 const REMOVED_VARIABLES = ['GH_HOST', 'GH_REPO', 'GH_ENTERPRISE_TOKEN'];
 const HTTP_STATUS = /\(HTTP (\d{3})\)/;

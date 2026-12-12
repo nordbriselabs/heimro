@@ -29,7 +29,7 @@ the name is always lowercase `nordbriselabs`; respect logo clear space and minim
 
 ## Rules
 
-- Follow `home-platform` rules: components stay in the app, all strings through i18n, code in English.
+- Follow `heimro` rules: components stay in the app, all strings through i18n, code in English.
 - Do not edit `corporate-identity` unless explicitly asked; propose brand changes instead.
 - Work on a branch (see `CLAUDE.md`), Conventional Commits (`feat(wallory): …`), run `pnpm format:check`,
   `pnpm typecheck`, `pnpm test`, `pnpm guard`, open the PR as a draft (`gh pr create --draft`, or

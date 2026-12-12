@@ -9,10 +9,10 @@ import { RECORD_HEADING } from './decision-record.mjs';
 import { READ_DEADLINE_MS, createReader, specPullRequestCheck } from './founder-decision.mjs';
 import { FOUNDER, issueReferences } from './gate.mjs';
 
-const REPO = 'repos/nordbriselabs/home-platform';
-const ISSUE_URL = 'https://github.com/nordbriselabs/home-platform/issues';
-const PULL_URL = 'https://github.com/nordbriselabs/home-platform/pull';
-const API_ISSUES = 'https://api.github.com/repos/nordbriselabs/home-platform/issues';
+const REPO = 'repos/nordbriselabs/heimro';
+const ISSUE_URL = 'https://github.com/nordbriselabs/heimro/issues';
+const PULL_URL = 'https://github.com/nordbriselabs/heimro/pull';
+const API_ISSUES = 'https://api.github.com/repos/nordbriselabs/heimro/issues';
 const HEAD = 'b'.repeat(40);
 
 /**
@@ -105,7 +105,7 @@ describe('issueReferences', () => {
     assert.deepEqual(
       issueReferences([
         'Closes #5, see #05 and other/repo#6',
-        `${ISSUE_URL}/7 and https://github.com/NordbriseLabs/Home-Platform/pull/8#issuecomment-9`,
+        `${ISSUE_URL}/7 and https://github.com/NordbriseLabs/Heimro/pull/8#issuecomment-9`,
         'no reference: #, #x, issuecomment-3, https://github.com/other/repo/issues/10',
       ]),
       ['5', '6', '7', '8'],
@@ -113,11 +113,11 @@ describe('issueReferences', () => {
     assert.deepEqual(
       issueReferences([
         'GH-11, gh-12',
-        'http://github.com/nordbriselabs/home-platform/issues/13',
-        'https://www.github.com/nordbriselabs/home-platform/pull/14',
-        'HTTP://WWW.GITHUB.COM/NORDBRISELABS/HOME-PLATFORM/ISSUES/15',
-        'siehe www.github.com/nordbriselabs/home-platform/issues/16',
-        'WWW.GitHub.com/NordbriseLabs/home-platform/pull/17',
+        'http://github.com/nordbriselabs/heimro/issues/13',
+        'https://www.github.com/nordbriselabs/heimro/pull/14',
+        'HTTP://WWW.GITHUB.COM/NORDBRISELABS/HEIMRO/ISSUES/15',
+        'siehe www.github.com/nordbriselabs/heimro/issues/16',
+        'WWW.GitHub.com/NordbriseLabs/heimro/pull/17',
       ]),
       ['11', '12', '13', '14', '15', '16', '17'],
     );
@@ -206,7 +206,7 @@ describe('specPullRequestCheck: idea issues', () => {
     ]) {
       assert.match(
         check(prAnswers({ events: [event] })).reason ?? '',
-        /could not read .*event in repos\/nordbriselabs\/home-platform\/issues\/12\/timeline names no issue/,
+        /could not read .*event in repos\/nordbriselabs\/heimro\/issues\/12\/timeline names no issue/,
       );
     }
   });

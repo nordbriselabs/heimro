@@ -655,12 +655,12 @@ describe('cli gate', () => {
 describe('cli gate --pr (ADR-0024)', () => {
   const SPEC = 'docs/specs/heimro/spec.md';
   const BEFORE = '# Spec\n\n## Decisions\n\nA.\n\n## Core flows\n\nAdd a room.\n';
-  const REPO = 'repos/nordbriselabs/home-platform';
-  const DECISION_URL = 'https://github.com/nordbriselabs/home-platform/issues/5#issuecomment-101';
+  const REPO = 'repos/nordbriselabs/heimro';
+  const DECISION_URL = 'https://github.com/nordbriselabs/heimro/issues/5#issuecomment-101';
   const DECISION = {
     id: 101,
     html_url: DECISION_URL,
-    issue_url: 'https://api.github.com/repos/nordbriselabs/home-platform/issues/5',
+    issue_url: 'https://api.github.com/repos/nordbriselabs/heimro/issues/5',
     user: { id: FOUNDER.id, login: FOUNDER.login, type: 'User' },
     performed_via_github_app: null,
     created_at: '2026-12-05T10:00:00Z',

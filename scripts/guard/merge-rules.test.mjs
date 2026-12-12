@@ -13,7 +13,7 @@ import * as rules from './merge-rules.mjs';
 
 const { commandConcerns, guardVerdict } = rules;
 
-const ORIGIN = { owner: 'nordbriselabs', repo: 'home-platform' };
+const ORIGIN = { owner: 'nordbriselabs', repo: 'heimro' };
 const MAIN_SHA = 'a'.repeat(40);
 const HEAD_SHA = 'b'.repeat(40);
 const OTHER_SHA = 'c'.repeat(40);
@@ -24,7 +24,7 @@ const MIGRATION = 'packages/home-core/drizzle/0008_x.sql';
 /** The input of a squash merge of PR 12 through the GitHub MCP tool, in another letter case. */
 const MCP_MERGE = Object.freeze({
   owner: 'NordbriseLabs',
-  repo: 'Home-Platform',
+  repo: 'Heimro',
   pullNumber: 12,
   merge_method: 'squash',
 });
@@ -67,7 +67,7 @@ const deps = (overrides = {}) => ({
   agentBranchHeads: () => [OTHER_SHA, HEAD_SHA],
   changedGuardFiles: () => [],
   pullRequestInfo: () => ({
-    url: 'https://github.com/nordbriselabs/home-platform/pull/12',
+    url: 'https://github.com/nordbriselabs/heimro/pull/12',
     isCrossRepository: false,
     headRefOid: HEAD_SHA,
     baseRefName: 'main',
@@ -336,11 +336,11 @@ describe('guardVerdict for a merge through the GitHub MCP tool', () => {
       { owner: undefined },
       { repo: 42 },
     ]) {
-      assertDenied(mcpMerge({ ...MCP_MERGE, ...other }), /not of nordbriselabs\/home-platform/i);
+      assertDenied(mcpMerge({ ...MCP_MERGE, ...other }), /not of nordbriselabs\/heimro/i);
     }
     assertDenied(
       mcpMerge({ ...MCP_MERGE, owner: 'someone-else' }),
-      /a pull request of someone-else\/Home-Platform/,
+      /a pull request of someone-else\/Heimro/,
     );
     const noOrigin = deps({ originRepo: () => null });
     assertDenied(
@@ -441,14 +441,14 @@ describe('guardVerdict for a merge through the GitHub MCP tool', () => {
 
 describe('guardVerdict for a merge through gh api in a cloud session', () => {
   const API_MERGE =
-    'gh api -X PUT repos/nordbriselabs/home-platform/pulls/12/merge ' +
+    'gh api -X PUT repos/nordbriselabs/heimro/pulls/12/merge ' +
     `-f merge_method=squash -f sha=${HEAD_SHA}`;
 
   it('allows the exact form from the main session if every check passes', () => {
     assert.deepEqual(bash(API_MERGE), { allow: true });
     assert.deepEqual(bash(` ${API_MERGE}\n`), { allow: true });
     assert.deepEqual(bash(API_MERGE, { input: { agent_id: '' } }), { allow: true });
-    const upper = API_MERGE.replace('nordbriselabs/home-platform', 'NordbriseLabs/Home-Platform');
+    const upper = API_MERGE.replace('nordbriselabs/heimro', 'NordbriseLabs/Heimro');
     assert.deepEqual(bash(upper), { allow: true });
   });
 
@@ -481,11 +481,11 @@ describe('guardVerdict for a merge through gh api in a cloud session', () => {
 
   it('blocks every other form of a gh api merge, before it asks git', () => {
     for (const command of [
-      'gh api -X PUT repos/nordbriselabs/home-platform/pulls/12/merge',
-      'gh api -X PUT repos/nordbriselabs/home-platform/pulls/12/merge -f merge_method=squash',
-      `gh api -X PUT repos/nordbriselabs/home-platform/pulls/12/merge -f merge_method=merge -f sha=${HEAD_SHA}`,
-      `gh api -X PUT repos/nordbriselabs/home-platform/pulls/12/merge -f sha=${HEAD_SHA} -f merge_method=squash`,
-      `gh api --method PUT repos/nordbriselabs/home-platform/pulls/12/merge -f merge_method=squash -f sha=${HEAD_SHA}`,
+      'gh api -X PUT repos/nordbriselabs/heimro/pulls/12/merge',
+      'gh api -X PUT repos/nordbriselabs/heimro/pulls/12/merge -f merge_method=squash',
+      `gh api -X PUT repos/nordbriselabs/heimro/pulls/12/merge -f merge_method=merge -f sha=${HEAD_SHA}`,
+      `gh api -X PUT repos/nordbriselabs/heimro/pulls/12/merge -f sha=${HEAD_SHA} -f merge_method=squash`,
+      `gh api --method PUT repos/nordbriselabs/heimro/pulls/12/merge -f merge_method=squash -f sha=${HEAD_SHA}`,
       `${API_MERGE} -f commit_title=x`,
       `${API_MERGE} && echo done`,
       `cd /repo; ${API_MERGE}`,
@@ -500,8 +500,8 @@ describe('guardVerdict for a merge through gh api in a cloud session', () => {
   });
 
   it('checks the PR like the MCP merge', () => {
-    const other = API_MERGE.replace('nordbriselabs/home-platform', 'someone-else/home-platform');
-    assertDenied(bash(other), /not of nordbriselabs\/home-platform/);
+    const other = API_MERGE.replace('nordbriselabs/heimro', 'someone-else/heimro');
+    assertDenied(bash(other), /not of nordbriselabs\/heimro/);
     const moved = API_MERGE.replace(HEAD_SHA, OTHER_SHA);
     assertDenied(bash(moved), new RegExp(`head of PR #12 is ${HEAD_SHA}, not ${OTHER_SHA}`));
     const foreign = deps({ agentBranchHeads: () => [OTHER_SHA] });
@@ -868,7 +868,7 @@ describe('guardVerdict for a merge', () => {
       dir === '/repo' ? ORIGIN : { owner: 'nordbriselabs', repo: 'corporate-identity' };
     assertDenied(
       bash(MERGE, { deps: deps({ originRepo: sibling }), input: { cwd: '/sibling' } }),
-      /checkout of nordbriselabs\/corporate-identity, not of nordbriselabs\/home-platform/,
+      /checkout of nordbriselabs\/corporate-identity, not of nordbriselabs\/heimro/,
     );
     /** @param {string} dir */
     const notARepo = (dir) => (dir === '/repo' ? ORIGIN : null);
@@ -877,7 +877,7 @@ describe('guardVerdict for a merge', () => {
       /checkout of no GitHub repository/,
     );
     const otherCase = deps({
-      originRepo: () => ({ owner: 'NordbriseLabs', repo: 'Home-Platform' }),
+      originRepo: () => ({ owner: 'NordbriseLabs', repo: 'Heimro' }),
     });
     assert.deepEqual(bash(MERGE, { deps: otherCase }), { allow: true });
   });
@@ -895,7 +895,7 @@ describe('guardVerdict for a merge', () => {
     const withInfo = (changes) => deps({ pullRequestInfo: () => ({ ...info, ...changes }) });
     const otherRepo = withInfo({ url: 'https://github.com/someone/fork/pull/12' });
     assertDenied(bash(MERGE, { deps: otherRepo }), /gh repo set-default/);
-    const upperCase = withInfo({ url: 'https://github.com/NordbriseLabs/Home-Platform/pull/12' });
+    const upperCase = withInfo({ url: 'https://github.com/NordbriseLabs/Heimro/pull/12' });
     assert.deepEqual(bash(MERGE, { deps: upperCase }), { allow: true });
     assertDenied(bash(MERGE, { deps: withInfo({ isCrossRepository: true }) }), /from a fork/);
     assertDenied(bash(MERGE, { deps: withInfo({ baseRefName: 'release' }) }), /targets release/);
@@ -1744,7 +1744,7 @@ describe('guardVerdict for spec PRs (ADR-0024)', () => {
     );
 
   const apiMerge =
-    'gh api -X PUT repos/nordbriselabs/home-platform/pulls/12/merge ' +
+    'gh api -X PUT repos/nordbriselabs/heimro/pulls/12/merge ' +
     `-f merge_method=squash -f sha=${HEAD_SHA}`;
 
   it('allows a team-only spec PR without idea issues, and asks for that PR at its head', () => {
@@ -1814,7 +1814,7 @@ describe('guardVerdict for spec PRs (ADR-0024)', () => {
   it('never merges a spec PR through the MCP tool, with or without sha, before reading GitHub', () => {
     const allowed = new RegExp(
       '`merge_pull_request` does not let GitHub check .*exactly `gh api -X PUT ' +
-        'repos/nordbriselabs/home-platform/pulls/12/merge -f merge_method=squash ' +
+        'repos/nordbriselabs/heimro/pulls/12/merge -f merge_method=squash ' +
         `-f sha=${HEAD_SHA}\``,
     );
     for (const extra of [{}, { sha: HEAD_SHA }]) {
@@ -1831,15 +1831,15 @@ describe('guardVerdict for spec PRs (ADR-0024)', () => {
 describe('guardVerdict for scope changes with the GitHub check (ADR-0024, point 3)', () => {
   const SPEC = 'docs/specs/heimro/spec.md';
   const BEFORE = '# Spec\n\n## Decisions\n\nA.\n';
-  const REPO = 'repos/nordbriselabs/home-platform';
-  const DECISION_URL = 'https://github.com/nordbriselabs/home-platform/issues/5#issuecomment-101';
+  const REPO = 'repos/nordbriselabs/heimro';
+  const DECISION_URL = 'https://github.com/nordbriselabs/heimro/issues/5#issuecomment-101';
   const API_MERGE =
-    'gh api -X PUT repos/nordbriselabs/home-platform/pulls/12/merge ' +
+    'gh api -X PUT repos/nordbriselabs/heimro/pulls/12/merge ' +
     `-f merge_method=squash -f sha=${HEAD_SHA}`;
   const DECISION = {
     id: 101,
     html_url: DECISION_URL,
-    issue_url: 'https://api.github.com/repos/nordbriselabs/home-platform/issues/5',
+    issue_url: 'https://api.github.com/repos/nordbriselabs/heimro/issues/5',
     user: { id: FOUNDER.id, login: FOUNDER.login, type: 'User' },
     performed_via_github_app: null,
     created_at: '2026-12-05T10:00:00Z',

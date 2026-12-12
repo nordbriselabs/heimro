@@ -366,8 +366,8 @@ export function changedGuardFiles(dir, main, pathspecs = GUARD_PATHSPECS) {
 }
 
 /**
- * Owner and name of the repository `origin` points to, e.g. `nordbriselabs/home-platform` for
- * `https://github.com/nordbriselabs/home-platform.git` or `git@github.com:nordbriselabs/home-platform`.
+ * Owner and name of the repository `origin` points to, e.g. `nordbriselabs/heimro` for
+ * `https://github.com/nordbriselabs/heimro.git` or `git@github.com:nordbriselabs/heimro`.
  * Null if there is no `origin` or its URL has no such path. User info in the URL is ignored.
  * @param {string} dir
  * @returns {{ owner: string, repo: string } | null}

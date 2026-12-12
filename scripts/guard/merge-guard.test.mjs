@@ -58,7 +58,7 @@ const NEW_ADR_PR = 16;
 const FOUNDER_BRANCH_PR = 17;
 const MISSING_PR = 99;
 const AGENT = { agent_id: 'agent-1', agent_type: 'implementer' };
-const ORIGIN_NAME = { owner: 'nordbriselabs', repo: 'home-platform' };
+const ORIGIN_NAME = { owner: 'nordbriselabs', repo: 'heimro' };
 /** `package.json` with a test script and dependencies. */
 const packageJson = (test = 'node --test', dependencies = {}) =>
   `${JSON.stringify({ scripts: { test }, dependencies }, null, 2)}\n`;
@@ -102,16 +102,16 @@ function commit(cwd, changes) {
 }
 
 /**
- * The main checkout of `nordbriselabs/home-platform` with its `origin` and pull requests. After
+ * The main checkout of `nordbriselabs/heimro` with its `origin` and pull requests. After
  * the PRs branched, `main` itself changed CI and the `package.json` scripts – that must not count
  * against them.
  */
 function mainCheckout() {
   const root = tempDir('merge-guard-test-');
-  const origin = join(root, 'nordbriselabs', 'home-platform.git');
+  const origin = join(root, 'nordbriselabs', 'heimro.git');
   mkdirSync(origin, { recursive: true });
   git(origin, ['init', '-q', '--bare', '-b', 'main']);
-  const checkout = join(root, 'home-platform');
+  const checkout = join(root, 'heimro');
   initRepo(checkout);
   git(checkout, ['remote', 'add', 'origin', origin]);
   const initial = commit(checkout, {
@@ -210,7 +210,7 @@ before(() => {
 
 /** @param {number} number */
 const pullRequestJson = (number) => ({
-  url: `https://github.com/nordbriselabs/home-platform/pull/${number}`,
+  url: `https://github.com/nordbriselabs/heimro/pull/${number}`,
   isCrossRepository: false,
   headRefOid: fixture.heads[number],
   baseRefName: 'main',
@@ -370,8 +370,8 @@ describe('git and gh lookups of the merge guard', () => {
     const repo = tempDir('merge-guard-url-');
     initRepo(repo);
     assert.equal(originRepo(repo), null);
-    git(repo, ['remote', 'add', 'origin', 'git@github.com:Nordbrise/Home-Platform.git']);
-    assert.deepEqual(originRepo(repo), { owner: 'Nordbrise', repo: 'Home-Platform' });
+    git(repo, ['remote', 'add', 'origin', 'git@github.com:Nordbrise/Heimro.git']);
+    assert.deepEqual(originRepo(repo), { owner: 'Nordbrise', repo: 'Heimro' });
     git(repo, ['remote', 'set-url', 'origin', 'home']);
     assert.equal(originRepo(repo), null);
   });
@@ -591,7 +591,7 @@ describe('merge-guard hook: merges through the GitHub MCP tool', () => {
     const rebase = { ...mcpMergeInput(SAFE_PR), merge_method: 'rebase' };
     assertBlocked(mcp(MERGE_TOOL, rebase), /exactly `squash`/);
     const sibling = { ...mcpMergeInput(SAFE_PR), repo: 'corporate-identity' };
-    assertBlocked(mcp(MERGE_TOOL, sibling), /not of nordbriselabs\/home-platform/);
+    assertBlocked(mcp(MERGE_TOOL, sibling), /not of nordbriselabs\/heimro/);
     const stale = { ...mcpMergeInput(SAFE_PR), sha: fixture.heads[FOUNDER_PR] };
     assertBlocked(mcp(MERGE_TOOL, stale), /the PR changed after you checked it/);
     assertBlocked(mcp(MERGE_TOOL, mcpMergeInput(MISSING_PR)), /could not check PR #99/);
@@ -903,7 +903,7 @@ describe('merge-guard hook: bypasses from the security review of #68', () => {
 
   it('other merge forms: flags before the gh command', () => {
     assertAllBlocked([
-      'gh -R nordbriselabs/home-platform pr merge 7 --squash',
+      'gh -R nordbriselabs/heimro pr merge 7 --squash',
       'gh --repo=x pr merge 7',
       'gh -R o/r issue list',
     ]);
@@ -955,7 +955,7 @@ describe('merge-guard hook: bypasses from the security review of #68', () => {
 
   it('other merge forms: gh api REST and GraphQL', () => {
     assertAllBlocked([
-      'gh api -X PUT repos/nordbriselabs/home-platform/pulls/7/merge',
+      'gh api -X PUT repos/nordbriselabs/heimro/pulls/7/merge',
       'gh api repos/o/r/merges -f base=main -f head=feature',
       'gh api graphql -f query=\'mutation { mergePullRequest(input: {pullRequestId: "x"}) { clientMutationId } }\'',
       "gh api graphql -f query='mutation($id: ID!) { enablePullRequestAutoMerge(input: {pullRequestId: $id}) { clientMutationId } }' -F id=x",
@@ -968,9 +968,9 @@ describe('merge-guard hook: bypasses from the security review of #68', () => {
 
   it('comments and reviews: no edit, hide, delete or dismissal through gh', () => {
     assertAllBlocked([
-      'gh api -X PATCH repos/nordbriselabs/home-platform/issues/comments/1 -f body=x',
-      'gh api --method DELETE repos/nordbriselabs/home-platform/pulls/comments/2',
-      'gh api -X PUT repos/nordbriselabs/home-platform/pulls/7/reviews/3/dismissals -f message=x',
+      'gh api -X PATCH repos/nordbriselabs/heimro/issues/comments/1 -f body=x',
+      'gh api --method DELETE repos/nordbriselabs/heimro/pulls/comments/2',
+      'gh api -X PUT repos/nordbriselabs/heimro/pulls/7/reviews/3/dismissals -f message=x',
       "gh api graphql -f query='mutation { minimizeComment(input: {}) { clientMutationId } }'",
       'gh pr comment 7 --edit-last --body x',
     ]);

@@ -16,8 +16,8 @@ import {
 } from './decision-record.mjs';
 import { DECISION_CUTOFF, FOUNDER } from './gate.mjs';
 
-const SITE = 'https://github.com/nordbriselabs/home-platform';
-const API = 'https://api.github.com/repos/nordbriselabs/home-platform';
+const SITE = 'https://github.com/nordbriselabs/heimro';
+const API = 'https://api.github.com/repos/nordbriselabs/heimro';
 /** @param {number} thread @param {number} id */
 const issueLink = (thread, id) => `${SITE}/issues/${thread}#issuecomment-${id}`;
 /** @param {number} thread @param {number} id */
@@ -57,15 +57,15 @@ describe('bindingIssues', () => {
   it('leaves every other closing form to the founder', () => {
     for (const line of [
       `Closes ${SITE}/issues/5`,
-      'Closes nordbriselabs/home-platform#5',
+      'Closes nordbriselabs/heimro#5',
       'Closes: #5',
       'Das hier closes #5 nebenbei.',
       ' Closes #5',
       'Closes  #5',
       'Closes #5, #6',
       '**Closes** #5',
-      'fixes www.github.com/nordbriselabs/home-platform/issues/5',
-      'fixes github.com/nordbriselabs/home-platform/issues/5',
+      'fixes www.github.com/nordbriselabs/heimro/issues/5',
+      'fixes github.com/nordbriselabs/heimro/issues/5',
       'Fixes GH-9',
       'closes gh-282',
       'fixes: GH-7',
@@ -73,7 +73,7 @@ describe('bindingIssues', () => {
       'fixes:\n#7',
       'Closes\n  - #7',
       'Resolves\nGH-7',
-      'Fixes\nnordbriselabs/home-platform#7',
+      'Fixes\nnordbriselabs/heimro#7',
     ]) {
       const result = bindingIssues(`Text\n${line}\n`);
       assert.ok('reason' in result, line);
@@ -130,9 +130,9 @@ describe('unboundClosingProblem', () => {
       'Resolved #12',
       'Closes #10, #12',
       'Closes #10 and fixes #12',
-      'Closes nordbriselabs/home-platform#10',
+      'Closes nordbriselabs/heimro#10',
       `Closes ${SITE}/issues/10`,
-      'fixes www.github.com/nordbriselabs/home-platform/issues/10',
+      'fixes www.github.com/nordbriselabs/heimro/issues/10',
       'Fixes GH-9',
       'closes gh-282',
       'fixes: GH-7',
@@ -324,7 +324,7 @@ describe('parseDecisionRecord', () => {
     for (const line of [
       'Ein Satz.',
       `- https://github.com/other/repo/issues/5#issuecomment-1`,
-      `- http://github.com/nordbriselabs/home-platform/issues/5#issuecomment-1`,
+      `- http://github.com/nordbriselabs/heimro/issues/5#issuecomment-1`,
       `- ${SITE}/issues/x5#issuecomment-1`,
       `- ${SITE}/issues/5#issuecomment-1a`,
       `- ${SITE}/issues/5#issue-1`,
@@ -341,7 +341,7 @@ describe('parseDecisionRecord', () => {
       `- [Link](${issueLink(5, 1)})`,
       `- ${issueLink(5, 1)} – siehe [Ticket]`,
       `- ${issueLink(5, 1)} – siehe ](#5)`,
-      `- ${issueLink(5, 1)} – /nordbriselabs/home-platform/issues/6`,
+      `- ${issueLink(5, 1)} – /nordbriselabs/heimro/issues/6`,
       `- ${issueLink(5, 1)} –  /issues/6`,
       '### Unterpunkt',
       '   ',
