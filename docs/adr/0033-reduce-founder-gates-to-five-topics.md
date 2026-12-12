@@ -1,9 +1,9 @@
 # ADR-0033: Reduce founder gates to five topics
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-12
 - **Scope:** org (founder gate, merge guard, `CODEOWNERS`, agent rules)
-- **Decided by:** pending
+- **Decided by:** architect (agent), 2026-12-12, after review by pr-reviewer, security-reviewer
 - **Founder gate:** yes – it changes the team's rules: which changes the founder merges and which
   questions the founder answers (`CLAUDE.md`, `.claude/`, `scripts/guard/`, `.github/CODEOWNERS`)
 - **Supersedes:** [ADR-0031](0031-team-merges-adrs-outside-founder-topics.md) (founder topics,
@@ -61,7 +61,7 @@ merges after review.
    the agent-rule group in `gate.mjs` (`.mcp.json`, `.npmrc`, `pnpm-workspace.yaml`, `patches/`),
    the top-level `package.json` keys other than the dependencies and the version (they hold
    `guard`, `test` and the pnpm overrides and patches), the license (license files at any depth,
-   `LICENSE*` and `LICENCE*`, the inbound rule of ADR-0032 and `CONTRIBUTING.md`), and the app
+   `LICENSE`/`LICENCE`, with or without an extension, the inbound rule of ADR-0032 and `CONTRIBUTING.md`), and the app
    identity (bundle identifier and Android
    package, `apps/heimro/app.json`, `app.config.*`, `eas.json`, store listings).
 5. **Acceptance on the founder's device** at the end of a milestone (`<!-- founder-task -->`
@@ -154,7 +154,7 @@ The guard and the ruleset enforce:
 - `scripts/guard/gate.mjs`: `packages/config/` leaves `ALWAYS_DIRECTORIES`; `turbo.json`,
   `.prettierignore`, `tsconfig*.json`, `vitest.config.*`, `jest.config.*` and `jest.setup.*` leave
   the founder file names and patterns; `docs/adr/` leaves `BETA_DIRECTORIES`, and the ADR content
-  check (`adrReason`) runs in both phases; license files at any depth (`LICENSE*`, `LICENCE*`)
+  check (`adrReason`) runs in both phases; license files at any depth (`LICENSE`/`LICENCE`, with or without an extension)
   and `CONTRIBUTING.md` become founder files; `needsLiveSession` and the `liveSession` output are
   removed. The `package.json` key check stays unchanged.
 - **Deliberate relaxation in `adrReason`:** an existing ADR without a readable status is no
