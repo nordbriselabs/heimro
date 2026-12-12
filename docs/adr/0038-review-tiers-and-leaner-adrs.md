@@ -44,9 +44,11 @@ new head. When unsure, it picks the higher tier (`docs` < `standard` < `full`).
   `@types/better-sqlite3`.
   Reviews: `architect` (compatibility) and `security-reviewer` in parallel, then `pr-reviewer`
   with the architect's verdict.
-- **`docs`** – every changed file is Markdown under `docs/`, except `docs/adr/`,
+- **`docs`** – every changed file is a `.md` file (any case) under `docs/`, except `docs/adr/`,
   `docs/agent-team.md`, `docs/architecture.md` (agents read it before every task) and any
-  `CLAUDE.md`, and the diff does not hit `full`. Reviews:
+  founder path of `scripts/guard/gate.mjs` (any `CLAUDE.md` or `CLAUDE.local.md`, any path with a
+  `.claude` or `patches` segment, license and `CONTRIBUTING.md` files), and the diff does not hit
+  `full`. `.mdx` and other formats fall to `standard`. Reviews:
   `pr-reviewer` only, on the Sonnet model – PRs touching `docs/specs/` keep the agent's default
   model. No `security-reviewer`.
 - **`standard`** – everything else: ADRs, `.claude/`, scripts, CI, app code, dependencies.
