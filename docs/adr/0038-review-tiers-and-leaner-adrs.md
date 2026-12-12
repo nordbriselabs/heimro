@@ -116,9 +116,13 @@ decision moved to the `## Entscheidungen` of the PR that does the work, or decid
 - If the architect rejects an ADR in a PR that also changes other files, the PR goes back to the
   implementer to remove the code built on it, or the PR is closed. The orchestrator never merges
   a PR that holds a `Rejected` ADR and changes files outside `docs/adr/`.
-- The architect pushes the branch with the `Proposed` ADR. If the run ends before the
-  implementer opens the PR, the next run resumes the work from the issue's start comment, which
-  names the branch.
+- The architect pushes the branch with the `Proposed` ADR, and the orchestrator comments on the
+  issue with the first line `<!-- adr-branch <branch> -->`. If the run ends before the
+  implementer opens the PR, the next run resumes it from the issue comment that names the
+  branch: when it finds that comment, the branch with the `Proposed` ADR and no PR for it, it
+  hands the branch to the implementer instead of running the architect again.
+- If a review shows that a same-PR ADR's `Founder gate` must be other than `no`, the ADR moves
+  to its own PR, the code PR stays a draft, and the issue is `blocked` by the ADR PR.
 
 ## Alternatives
 
@@ -148,7 +152,9 @@ decision moved to the `## Entscheidungen` of the PR that does the work, or decid
 - **Replaces a mitigation of ADR-0033:** for tier `docs` the `security-reviewer` no longer
   reviews every PR. In its place for spec PRs: the `pr-reviewer` (with the security basics of
   point 1), and the merge guard's fail-closed scope check of `spec.md` at the pinned head
-  (ADR-0024), which leaves every scope change to the founder.
+  (ADR-0024), which leaves every scope change to the founder. ADR-0031's mitigation "the
+  `security-reviewer` reviews every PR" still holds for ADRs, as a PR with an ADR is never tier
+  `docs`.
 - **Same-PR ADRs, before the beta:** the architect reviews the compatibility of code that
   implements its own ADR, without a separate ADR review first. The `pr-reviewer` and the
   `security-reviewer` still review both the ADR and the code.

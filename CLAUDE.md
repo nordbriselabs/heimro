@@ -350,11 +350,10 @@ These rules are enforced, not only written down:
   tier): `docs` – only `.md` files under `docs/`, not `docs/adr/`, `docs/agent-team.md`,
   `docs/architecture.md`, no founder path of `scripts/guard/gate.mjs` (such as a `CLAUDE.md`,
   `CLAUDE.local.md` or anything under a `.claude` folder) and no change to the spec's
-  "Data model" –
-  gets the `pr-reviewer` alone; `full` – what needs the `architect`'s compatibility review, at
-  least `packages/home-core/src/`, `packages/home-core/drizzle/` and `apps/heimro/services/backup/`
-  – gets
-  the `architect`, `pr-reviewer` and `security-reviewer`; every other PR (`standard`) gets the
+  "Data model" – gets the `pr-reviewer` alone; `full` – what needs the `architect`'s
+  compatibility review, at least `packages/home-core/src/`, `packages/home-core/drizzle/`,
+  `apps/heimro/services/backup/` and a Drizzle version bump – gets the `architect`,
+  `pr-reviewer` and `security-reviewer`; every other PR (`standard`) gets the
   `pr-reviewer` and `security-reviewer`. Outside tier `docs` every PR gets a `security-reviewer`
   review on its current head (`.claude/agents/security-reviewer.md`); agents never waive,
   downgrade or defer a finding. A
