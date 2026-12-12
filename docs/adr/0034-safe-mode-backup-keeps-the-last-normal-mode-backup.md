@@ -1,10 +1,10 @@
 # ADR-0034: Safe-mode backups keep the last normal-mode backup
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-07
 - **Scope:** heimro (manual backups on the device: backup service B8 and B9, leftover cleanup,
   backup screen, storage-full offer), with ADR-0012 §3, §5, §6, §7, §12 and ADR-0020 §2, §3, §5
-- **Decided by:** pending
+- **Decided by:** architect (agent), 2026-12-12, after review by pr-reviewer, security-reviewer
 - **Founder gate:** yes – privacy: keeps a second full copy of user data, including purged rows
   and files, on the device and in the iOS device/iCloud backup
 - **Amends:** ADR-0012 §3 B8 (l. 159) and B9 (l. 163–164), §5 leftover cleanup (l. 296–297), §6
@@ -15,9 +15,10 @@
   nordbriselabs/home-platform#372 (confirmation before a manual backup in safe mode); PR
   nordbriselabs/home-platform#377 (`manual-backup-folders.ts`, one judgement of the manual-backup
   folders, shared by B8, the leftover cleanup and the backup screen); #4 (backup screen); ADR-0011
-  §7 (safe mode); ADR-0033 (founder topics, superseding ADR-0031); PR nordbriselabs/home-platform#365 (ADR-0029, which also amends ADR-0012 §5, in the
-  start table and the handling of `data.discard/`, not in the manual-backup part of the leftover
-  cleanup amended here)
+  §7 (safe mode); ADR-0033 (founder topics, superseding ADR-0031); PR
+  nordbriselabs/home-platform#365 (ADR-0029, which also amends ADR-0012 §5, in the start table
+  and the handling of `data.discard/`, not in the manual-backup part of the leftover cleanup
+  amended here)
 
 ## Context
 
@@ -254,8 +255,8 @@ attempt had just verified, before the next attempt has verified its own.
   a ZIP still stays after any delete (its removal threw), the screen keeps showing it, says that it
   could not be deleted and offers "Erneut versuchen". Only if that fails again it names the last
   resort with the same warning as above: uninstalling the app removes it, but also deletes all data
-  in the app for good, so the user first shares a backup or exports the data. During a short `lstat` failure
-  the screen may show only one backup and a further copy where it showed two; #4 words that state
+  in the app for good, so the user first shares a backup or exports the data. During a short
+  `lstat` failure the screen may show only one backup and a further copy where it showed two; #4 words that state
   without alarm. Such a failure can also make a whole-folder `kind` of a `<ms>` entry throw for a
   moment; that entry is then skipped and not shown (section 1) until the screen reads again – the
   one case in which a ZIP the app keeps is not shown, and it does not outlast the failure.
@@ -344,9 +345,10 @@ Each replaces or extends the quoted text of the accepted file (line numbers ther
    (ADR-0012 §6)": it deletes the manual-backup folders outside the kept sets of ADR-0034 §3, so of
    the manual backups at most two intact ones stay.
 6. **ADR-0020 §3**, first bullet (l. 118–126), "which keeps the newest intact one and deletes the
-   rest" and "the backup screen's delete (#61, archive numbering; now #4) removes every `backups/manual/<ms>/` folder, not
-   only the one it shows, so no older backup outlives a delete … a second folder is a leftover,
-   never a backup the user was shown": the cleanup keeps the kept sets of ADR-0034 §3; the screen's
+   rest" and "the backup screen's delete (#61, archive numbering; now #4) removes every
+   `backups/manual/<ms>/` folder, not only the one it shows, so no older backup outlives a
+   delete … a second folder is a leftover, never a backup the user was shown": the cleanup keeps
+   the kept sets of ADR-0034 §3; the screen's
    delete removes the folder of the backup it is shown for and every folder that is outside the
    kept sets of a judgement under the lock and was not shown, or, if that judgement throws, only
    the chosen folder (ADR-0034 §4). The delete's confirmation (l. 125, "Its confirmation says that
@@ -396,7 +398,8 @@ Each replaces or extends the quoted text of the accepted file (line numbers ther
 - **Older copies of purged data:** the kept older normal-mode backup still holds the rows and
   files purged after it was taken; restoring it brings them back (ADR-0026, "Residual risk – older
   copies"; as ADR-0029 says for a kept `data.damaged-*` folder). This ADR keeps such a copy longer
-  while the app is in safe mode, on iOS also in the device and iCloud backup (ADR-0010). The privacy text says so (section 4), and the user can delete it on the screen.
+  while the app is in safe mode, on iOS also in the device and iCloud backup (ADR-0010). The
+  privacy text says so (section 4), and the user can delete it on the screen.
 - **The user's choice holds:** the screen's delete re-judges under the lock but acts only on what
   its confirmation showed, so a marker that cannot be judged for a moment never costs the backup
   the user chose to keep.
