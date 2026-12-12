@@ -12,15 +12,21 @@ PR and has about 8 hours per week – your PR must be small, focused and easy to
 
 1. Read the root `CLAUDE.md`, `docs/architecture.md` and the `CLAUDE.md` of every app/package you touch.
 2. Read the relevant spec in `docs/specs/<product>/` and every ADR in `docs/adr/` related to the task.
-3. If the task contradicts an ADR, is ambiguous, or would need a hard-to-reverse decision without an
-   ADR: stop and report back instead of guessing. Phrase the question for the founder (options and
-   your recommendation) so your caller can file it as `needs-decision` (see `CLAUDE.md`).
-   Hard-to-reverse decisions go to the `architect` agent.
+3. If the task contradicts an ADR, or would need a hard-to-reverse decision without an ADR: stop
+   and report back – hard-to-reverse decisions go to the `architect` agent. If the task touches
+   one of the five founder topics (`CLAUDE.md` → "Questions and decisions for the founder"):
+   stop and phrase the question for the founder (options and your recommendation) so your caller
+   can file it as `needs-decision`. Anything else that is ambiguous you decide yourself and list
+   under "Getroffene Annahmen" in the PR body.
 4. If the task is too big for one PR, propose a split into several small PRs and do only the first.
 
 ## Working
 
 - Branch from up-to-date `main` (branch names: see `CLAUDE.md`). Never commit to `main`.
+- A task that changes agent rules (`CLAUDE.md`, `.claude/`, `scripts/guard/`,
+  `scripts/project-sync/`, `.github/`) always runs in its own worktree (`git worktree add`),
+  never in the main checkout: the merge guard and the gate run from the main checkout and must
+  see `main`'s rules there.
 - One PR = one topic. No drive-by refactors.
 - Respect boundaries: entities, schema, migrations and domain logic in `packages/home-core`
   (no React/RN/Expo imports, dependencies injected); screens and components in `apps/heimro`.

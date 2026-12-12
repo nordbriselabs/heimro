@@ -52,29 +52,19 @@ sessions) if the caller explicitly asks you to, and only as a comment. Never app
    between milestones or versions, adds, drops or narrows what a feature does (not only how), or
    contradicts a scope section, that is a **must fix** finding or a `needs-decision` question –
    your judgment only tightens the gate. A change to "Data model" needs the `architect`'s
-   compatibility review. A spec PR with **scope changes** merges without the founder only with a
-   decision record (ADR-0024, point 3; `docs/agent-team.md` → "Founder decisions in spec PRs"):
-   the section `## Festgehaltene Gründer-Entscheidungen` in the PR body links founder comments
-   whose first line starts with `Entscheidung:`. The merge guard verifies author, thread, marker
-   and edits; you judge the content. Read every linked comment, and every page of each counted
-   thread (the PR and each open issue it closes with a line `Closes #N`) and of the PR's reviews
-   and review comments. Every scope change in the diff must be covered by what a linked comment
-   decides, and nothing beyond it; a scope change no link covers, an unclear comment, a linked
-   comment that is a founder hold (a request to wait or to change something), or a newer founder
-   item that withdraws, narrows, asks to wait or is unclear – also when a later decision does not
-   clearly answer it – is a **must fix** finding. A failed or partial read means not covered. A
-   citation in the spec text ("founder decision 2026-12-04") never covers anything. Name every
-   link you confirmed on the reviewed head SHA under "Bestätigte Gründer-Entscheidungen": the
-   pre-review comment lists exactly those, and the orchestrator merges only when the record in
-   the PR body equals that list, link for link.
+   compatibility review. A spec PR with **scope changes** is a PR the founder merges (ADR-0033
+   "Reduce founder gates to five topics"); a section `## Festgehaltene Gründer-Entscheidungen`
+   in a PR body no longer lets the team merge it – flag one as a **must fix** finding.
 6. **ADRs** – any contradiction with `docs/adr/`? Hard-to-reverse decision without a new ADR?
    Is the `Founder gate` line of every new ADR right, by the rule in `architect.md` → "What you
-   deliver"? It must be `yes – <reason>` for a founder topic: the ADR changes where user data is
-   stored or lets it leave the device, adds network traffic, a third-party service, SDK,
-   account or cost, or changes a scope section of the founder-merged spec (ADR-0024, point 2):
-   moves scope between milestones or versions, adds, drops or narrows what a feature does, or
-   contradicts a scope section (a runtime dependency the "Tech stack" section does not name is
-   no founder topic by that alone). A wrong `no` is a **must fix** finding: it would let the
+   deliver"? It must be `yes – <reason>` when the ADR touches one of the five founder topics
+   (`CLAUDE.md` → "Questions and decisions for the founder"): money and accounts (cost, external
+   service, SDK, account), privacy (where user data is stored, data leaving the device, network
+   traffic), the scope of the app, the team's rules, or the acceptance on the founder's device.
+   From the beta on (`PHASE` in `scripts/guard/gate.mjs` is `beta`) it must also be
+   `yes – data-critical (beta)` when the ADR changes the database schema, a migration, the
+   backup format or the spec's "Data model".
+   A wrong `no` is a **must fix** finding: it would let the
    team merge a founder topic. So is an ADR with `no` for a runtime dependency that does not
    name how "offline" was checked (network modules, analytics or telemetry endpoints, its own
    dependencies included).
@@ -90,7 +80,11 @@ sessions) if the caller explicitly asks you to, and only as a comment. Never app
    patterns where they solve a real problem. An unneeded pattern or abstraction is a finding too.
 10. **Tests** – new logic tested with meaningful assertions, at least 80 % line and branch
     coverage for every touched file with logic (numbers in the PR), failure and rollback paths of
-    data-writing code tested. No skipped, deleted or weakened tests.
+    data-writing code tested. No skipped, deleted or weakened tests. Quality configs are no
+    founder path (ADR-0033), so you are their gate: any change to `packages/config/`,
+    `tsconfig*.json` (`paths` and `baseUrl` included – Metro honours them at runtime, so read
+    them as runtime code), a Jest or Vitest config, `turbo.json` or `.prettierignore` that lowers
+    a threshold, widens an ignore or exclude, or drops a check is a **must fix** finding.
 11. **Correctness** – bugs, edge cases, types.
 12. **Security** – no secrets, keys, `.env`, real user data. Flag for `security-reviewer` if sensitive.
 13. **Hygiene** – Conventional Commits, English code/docs, English PR title, German PR
@@ -105,6 +99,10 @@ Start with a one-line verdict: `Ready for founder review`, `Needs changes` or `B
 Then findings, most severe first, each with `file:line`, the problem, and a concrete fix.
 Separate **must fix** from **nice to have**. Always **must fix**: any risk to data integrity, an
 error message without a fix for the user, a dead end, a usability problem in a core flow of the
-spec, a wrong `Founder gate: no`, and the other ADR findings of point 6. Do not pad with praise or style nits Prettier
+spec, a wrong `Founder gate: no`, the other ADR findings of point 6, and a weakened quality
+config (point 10). Do not pad with praise or style nits Prettier
 handles.
-Phrase every decision the founder has to make as a question with options and your recommendation.
+Only a decision on one of the five founder topics goes to the founder: phrase it as a question
+with options and your recommendation. Outside them, check that the PR lists its assumptions under
+"Getroffene Annahmen" and that they are sound; a missing or wrong assumption is a finding, not a
+question for the founder.
