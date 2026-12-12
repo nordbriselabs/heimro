@@ -1771,7 +1771,7 @@ describe('guardVerdict for spec PRs (ADR-0024)', () => {
     ]);
   });
 
-  it('asks for the decision record of a scope change, and allows it when the check passes', () => {
+  it('denies a scope change without asking GitHub, even when the check would pass (ADR-0033)', () => {
     /** @type {{ head: string, scopeChanges: boolean }[]} */
     const asked = [];
     /** @type {import('./merge-rules.mjs').GuardDeps['specPullRequestReason']} */
@@ -1779,19 +1779,20 @@ describe('guardVerdict for spec PRs (ADR-0024)', () => {
       asked.push(options);
       return null;
     };
-    assert.deepEqual(bash(apiMerge, { deps: specDeps(scope, { idea: verified }) }), {
-      allow: true,
-    });
-    assert.deepEqual(asked, [{ head: HEAD_SHA, scopeChanges: true }]);
+    assertDenied(
+      bash(apiMerge, { deps: specDeps(scope, { idea: verified }) }),
+      /only the founder merges: docs\/specs\/heimro\/spec\.md changes the scope section "## Decisions"\./,
+    );
+    assert.deepEqual(asked, []);
   });
 
-  it('denies a scope change the check does not carry, naming the scope and why', () => {
+  it('denies a scope change the check does not carry, naming the scope', () => {
     const verdict = bash(apiMerge, {
       deps: specDeps(scope, { idea: () => 'its decision record has 0 links, not 1 to 20' }),
     });
     assertDenied(
       verdict,
-      /changes the scope of a spec \(docs\/specs\/heimro\/spec\.md changes the scope section "## Decisions"\), and no verified record of founder decisions carries it: its decision record has 0 links/,
+      /only the founder merges: docs\/specs\/heimro\/spec\.md changes the scope section "## Decisions"\. Leave it open/,
     );
   });
 
@@ -1835,7 +1836,7 @@ describe('guardVerdict for spec PRs (ADR-0024)', () => {
   });
 });
 
-describe('guardVerdict for scope changes with the GitHub check (ADR-0024, point 3)', () => {
+describe('guardVerdict for scope changes, which a decision record no longer carries (ADR-0033)', () => {
   const SPEC = 'docs/specs/heimro/spec.md';
   const BEFORE = '# Spec\n\n## Decisions\n\nA.\n';
   const REPO = 'repos/nordbriselabs/heimro';
@@ -1913,38 +1914,41 @@ describe('guardVerdict for scope changes with the GitHub check (ADR-0024, point 
     return { given, reads };
   }
 
-  it('allows a scope change with a verified record', () => {
+  /** What the guard says about every scope change since ADR-0033, record or not. */
+  const SCOPE_IS_FOUNDER =
+    /only the founder merges: docs\/specs\/heimro\/spec\.md changes the scope section "## Decisions"\./;
+
+  it('denies a scope change even with a verified record, without any network read (ADR-0033)', () => {
     const { given, reads } = scopeDeps(github());
-    assert.deepEqual(bash(API_MERGE, { deps: given }), { allow: true });
-    assert.equal(reads.length, 9);
+    assertDenied(bash(API_MERGE, { deps: given }), SCOPE_IS_FOUNDER);
+    assert.deepEqual(reads, []);
   });
 
-  it('denies a scope change with an invalid record', () => {
+  it('denies a scope change with an invalid record as founder, without reading it', () => {
     const body = `Closes #5\n\n${RECORD_HEADING}\n\n- siehe Kommentar\n`;
     const pr = { title: 't', body, commits: 1, head: { sha: HEAD_SHA } };
-    const { given } = scopeDeps(github({ [`${REPO}/pulls/12`]: pr }));
-    assertDenied(
-      bash(API_MERGE, { deps: given }),
-      /no verified record of founder decisions carries it: its decision record has a line/,
-    );
+    const { given, reads } = scopeDeps(github({ [`${REPO}/pulls/12`]: pr }));
+    assertDenied(bash(API_MERGE, { deps: given }), SCOPE_IS_FOUNDER);
+    assert.deepEqual(reads, []);
   });
 
-  it('denies a scope change when a read fails', () => {
-    const { given } = scopeDeps(github({ [page(`${REPO}/pulls/12/reviews`)]: undefined }));
-    assertDenied(bash(API_MERGE, { deps: given }), /could not read it on GitHub .*HTTP 404/);
+  it('denies a scope change as founder where a read would fail', () => {
+    const { given, reads } = scopeDeps(github({ [page(`${REPO}/pulls/12/reviews`)]: undefined }));
+    assertDenied(bash(API_MERGE, { deps: given }), SCOPE_IS_FOUNDER);
+    assert.deepEqual(reads, []);
   });
 
-  it('denies a scope change whose link fails its check', () => {
+  it('denies a scope change as founder whose link would fail its check', () => {
     const agent = { ...DECISION, user: { id: 362235692, login: 'nordbrise-agent', type: 'User' } };
     const { given } = scopeDeps(github({ [`${REPO}/issues/comments/101`]: agent }));
-    assertDenied(bash(API_MERGE, { deps: given }), /is not written by the founder's own account/);
+    assertDenied(bash(API_MERGE, { deps: given }), SCOPE_IS_FOUNDER);
   });
 
-  it('denies a scope change with blocking founder activity', () => {
+  it('denies a scope change as founder with blocking founder activity', () => {
     const later = { ...DECISION, id: 102, created_at: '2026-12-05T11:00:00Z', body: 'Moment.' };
     later.updated_at = later.created_at;
     const { given } = scopeDeps(github({ [page(`${REPO}/issues/5/comments`)]: [DECISION, later] }));
-    assertDenied(bash(API_MERGE, { deps: given }), /came at or after the first linked decision/);
+    assertDenied(bash(API_MERGE, { deps: given }), SCOPE_IS_FOUNDER);
   });
 
   it('denies a scope change next to a founder finding without any network read', () => {

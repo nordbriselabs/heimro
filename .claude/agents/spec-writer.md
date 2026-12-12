@@ -103,7 +103,7 @@ founder (`CLAUDE.md` → "Guardrails").
   with `Closes #N`.
 - **Scope changes** are PRs the founder merges (ADR-0033 "Reduce founder gates to five
   topics"). Do not write a section `## Festgehaltene Gründer-Entscheidungen`: the guard's code
-  for such a record stays dormant until a follow-up removes it.
+  for such a record no longer lets the team merge scope changes, and a follow-up removes it.
 - Never cite a founder decision in the spec text ("founder decision of …") without a link the
   founder can check; a citation proves nothing to the gate.
 

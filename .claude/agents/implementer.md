@@ -23,6 +23,10 @@ PR and has about 8 hours per week – your PR must be small, focused and easy to
 ## Working
 
 - Branch from up-to-date `main` (branch names: see `CLAUDE.md`). Never commit to `main`.
+- A task that changes agent rules (`CLAUDE.md`, `.claude/`, `scripts/guard/`,
+  `scripts/project-sync/`, `.github/`) always runs in its own worktree (`git worktree add`),
+  never in the main checkout: the merge guard and the gate run from the main checkout and must
+  see `main`'s rules there.
 - One PR = one topic. No drive-by refactors.
 - Respect boundaries: entities, schema, migrations and domain logic in `packages/home-core`
   (no React/RN/Expo imports, dependencies injected); screens and components in `apps/heimro`.

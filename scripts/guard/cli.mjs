@@ -14,10 +14,10 @@
  * `--base` and `--head` (default `HEAD`) to `--head`: the reasons only the founder merges it –
  * scope changes in a spec included. With `--pr <n>` (`--head` then the PR's head commit) it runs
  * the merge guard's GitHub checks for pull request `<n>` (ADR-0024) and prints
- * `{"phase", "founder", "scope", "decisions"}`: scope reasons move to `scope` only after a fully
- * verified record of founder
- * decisions, whose links and `created_at` are in `decisions`; any failed read leaves them in
- * `founder`. It exits 0, or 2 when git fails or `<n>` is no PR number.
+ * `{"phase", "founder", "scope", "decisions"}`. Scope changes in a spec stay in `founder`: since
+ * ADR-0033 no record of founder decisions carries them, so `scope` and `decisions` are always
+ * empty; a failed read is a `founder` reason too. It exits 0, or 2 when git fails or `<n>` is no
+ * PR number.
  *
  * `founder-paths <branch>` (also `pnpm guard:founder-paths <branch>`) fetches `main` and
  * `<branch>` from `origin` into the repository this script lives in, refuses to run if that

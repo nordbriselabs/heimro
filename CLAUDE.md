@@ -89,8 +89,10 @@ sessions. Instructions and agents must work in both.
      a dependency, an amendment or supersession of a decided ADR, a trade-off – and records the
      alternatives (ADR-0033 "Reduce founder gates to five topics").
   4. The `Founder gate` line (`.claude/agents/architect.md`) is `yes` only when the ADR touches
-     one of the five founder topics; everything else is `no`. An offline library without an
-     account, a cost or network traffic is no founder topic.
+     one of the five founder topics, and – from the beta on – `yes – data-critical (beta)` when
+     it changes the database schema, a migration, the backup format or the spec's "Data model";
+     everything else is `no`. An offline library without an account, a cost or network traffic
+     is no founder topic.
   5. The founder merges an ADR whose `Founder gate` is not exactly `no`, and a PR that deletes
      an ADR or edits one decided at the merge base (`scripts/guard/gate.mjs`); that merge is the
      founder's gate. The orchestrator merges every other ADR after review, like any team PR.
@@ -110,10 +112,12 @@ sessions. Instructions and agents must work in both.
   1. **Money and accounts** – costs, external services, SDKs, accounts.
   2. **Privacy** – user data leaves the device, new network traffic, where user data is stored.
   3. **Scope of the app** – adding, dropping or narrowing features, moving scope between
-     milestones or versions.
+     milestones or versions, contradicting a scope section of the spec.
   4. **The team's rules** – `CLAUDE.md`, `.claude/`, `scripts/guard/`, `scripts/project-sync/`,
-     `.github/`, `LICENSE`, and the app identity (`apps/heimro/app.json`, `app.config.*`,
-     `eas.json`).
+     `.github/`, `.mcp.json`, `.npmrc`, `pnpm-workspace.yaml`, `patches/`, the top-level keys of
+     a `package.json` other than the dependencies and the version, license files, `CONTRIBUTING.md`,
+     the app identity (`apps/heimro/app.json`, `app.config.*`, `eas.json`) and the store
+     listings. The full list is ADR-0033, point 1; the gate is `scripts/guard/gate.mjs`.
   5. **Acceptance** on the founder's device at the end of a milestone.
 - Outside these topics agents do not ask. They decide, and list every assumption they made under
   "Getroffene Annahmen" in the PR body – and in the issue comment when they start the issue. The
@@ -200,8 +204,11 @@ sessions. Instructions and agents must work in both.
   update. It re-creates the bump on a `claude/…` branch – the merge guard merges only agent
   `claude/…` heads – runs the reviews (`pr-reviewer`, `security-reviewer`), merges it like any
   team PR and closes the dependabot PR with a link to it. A major update becomes a normal
-  `implementer` PR. A bump in a founder path (such as a GitHub Action under `.github/`) still
-  waits for the founder's merge.
+  `implementer` PR. `drizzle-orm`, `drizzle-kit`, `better-sqlite3` and `@types/better-sqlite3`
+  always count as major and get the `architect`'s compatibility review: they read, write and
+  migrate the user's database. A bump in a founder path (such as a GitHub Action under
+  `.github/`) still waits for the founder's merge. Details, including what agents may read of a
+  dependabot PR: the orchestrate skill → "Dependency updates".
 - The `pr-maintainer` (`.claude/agents/pr-maintainer.md`) keeps the team's PRs mergeable: it
   merges `main` into a PR branch and resolves mechanical conflicts. A content conflict goes back
   to the `implementer` (to the `architect` in an ADR). Every new head gets its reviews again.
@@ -299,10 +306,11 @@ These rules are enforced, not only written down:
   change is a PR the founder merges (ADR-0033). A "Data model" change always gets the
   `architect`'s compatibility review. The merge guard and
   `node scripts/guard/cli.mjs gate --pr <n>` check this on GitHub at the pinned head,
-  fail-closed. Their code for a record of founder
-  decisions (`## Festgehaltene Gründer-Entscheidungen`, ADR-0024, point 3) stays dormant until a
-  follow-up PR removes it: agents no longer write such a record. `spec.md` and `README.md` have
-  no code owner, so only the merge guard and the reviews protect their scope.
+  fail-closed, and treat every scope change as founder. Their code for a record of founder
+  decisions (`## Festgehaltene Gründer-Entscheidungen`, ADR-0024, point 3) no longer lets the
+  team merge scope changes; a follow-up PR removes it, and agents no longer write such a record.
+  `spec.md` and `README.md` have no code owner, so only the merge guard and the reviews protect
+  their scope.
 - Instruction only – not enforced: change guardrail files, agent definitions and skills (the paths
   under `ask` in `.claude/settings.json`) only with the Edit, Write or MultiEdit tools, never with
   Bash (`sed`, `prettier --write`, …). Bash edits skip the founder's permission prompts. The stop
