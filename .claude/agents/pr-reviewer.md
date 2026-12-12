@@ -57,7 +57,8 @@ sessions) if the caller explicitly asks you to, and only as a comment. Never app
    in a PR body no longer lets the team merge it – flag one as a **must fix** finding.
 6. **ADRs** – any contradiction with `docs/adr/`? A decision that needs an ADR (`CLAUDE.md` →
    "Architecture decisions", ADR-0038) without one? Every other design choice belongs under
-   "Entscheidungen" in the PR body; a missing entry is a nice-to-have, not a must-fix.
+   "Entscheidungen" in the PR body. A missing entry is a must-fix finding when the choice is
+   costly to undo or other code builds on it; otherwise it is a nice-to-have.
    Is the `Founder gate` line of every new ADR right, by the rule in `architect.md` → "What you
    deliver"? It must be `yes – <reason>` when the ADR touches one of the five founder topics
    (`CLAUDE.md` → "Questions and decisions for the founder"): money and accounts (cost, external
