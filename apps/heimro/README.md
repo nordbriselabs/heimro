@@ -231,6 +231,21 @@ iOS and on Android:
 - `realpath-data-folder` only reads `data/`. On iOS it passes only if the canonical path starts
   with `/private/var/`.
 
+### Device checks of `list`, `unlink` and `mtimeMs` (ADR-0026 point 5, #48)
+
+The self-test does not cover these yet; until it does, run them by hand on iOS and Android in a
+development build, in a scratch folder under the cache directory, never in `data/`:
+
+1. `list` of a folder holding a file, a folder, a link to a file and a link to a folder reports
+   the links as `symlink` and lists nothing from inside the linked folder.
+2. `list` of a link to a folder throws `ERR_FILE_STAT` (iOS `ELOOP`, Android `ENOTDIR`) instead of
+   listing the target; `list` of a file and of a missing path throws too.
+3. `lstat` reports `mtimeMs` (whole milliseconds, close to the time the file was written) on a
+   `file` only, never on a folder, link or other entry.
+4. `unlink` of an empty folder throws (iOS `EPERM`, Android `EISDIR`) and the folder still exists;
+   `unlink` of a link removes the link and leaves its target; `unlink` of a missing path throws.
+5. No error message or diagnostic holds a path.
+
 ## M0 – Creating the app (task for the agent team)
 
 1. ~~Create the Expo app in this directory (TypeScript template, Expo Router), package name `@nordbrise/wallory`.~~ Done in #13.

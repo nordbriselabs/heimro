@@ -1,27 +1,36 @@
-// The native side of the `FileStat` port on Android (ADR-0015, sections 2 and 3): `lstat` without
-// following links and `realpath`, as synchronous functions over plain absolute paths.
+// The native side of the `FileTree` port on Android (ADR-0015, sections 2 and 3; ADR-0026 point 5):
+// `lstat` without following links, `realpath`, a folder listing with a non-following `lstat` per
+// entry, and `unlink`, as synchronous functions over plain absolute paths.
 //
-// - java.nio.file only (API 26+, `minSdkVersion` 26): no `java.io.File`, which turns errors into
-//   booleans.
+// - java.nio.file (API 26+, `minSdkVersion` 26) and, for `unlink`, `android.system.Os.unlink`: no
+//   `java.io.File`, which turns errors into booleans, and no `Files.delete`, `Files.deleteIfExists`
+//   or `File.delete`, which also remove an empty folder.
 // - "No entry" is only `NoSuchFileException` (the JDK maps exactly ENOENT to it), and only `lstat`
-//   returns null for it. Every other exception, and every exception of `realpath`, throws
-//   `ERR_FILE_STAT`.
+//   returns null for it. Every other exception, and every exception of `realpath`, `list` and
+//   `unlink`, throws `ERR_FILE_STAT`.
 // - No error holds the path: JDK exceptions carry it as their message, so the only exception
 //   thrown is `FileStatException`, with a fixed message, the exception's class name as diagnostic
 //   and no cause.
 package expo.modules.storedfilestat
 
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
+import java.nio.file.Path
 import java.nio.file.Paths
 import java.nio.file.attribute.BasicFileAttributes
 
 /** The code of every error this module throws; `index.ts` reads it. */
 private const val ERROR_CODE = "ERR_FILE_STAT"
+
+/** The diagnostic for a listed folder that `lstat` does not report as a folder (a link included). */
+private const val NOT_A_DIRECTORY_DIAGNOSTIC = "ENOTDIR"
 
 /** The diagnostic for a class without a simple name (an anonymous class). */
 private const val ANONYMOUS_DIAGNOSTIC = "AnonymousThrowable"
@@ -34,8 +43,9 @@ internal class FileStatException(diagnostic: String) :
   CodedException(ERROR_CODE, "file stat failed [diagnostic: $diagnostic]", null)
 
 /**
- * The local Expo module `StoredFileStat` (ADR-0015). Two synchronous functions, nothing else; debug
- * builds add the two functions of the device self-test (ADR-0015 §7, #205).
+ * The local Expo module `StoredFileStat` (ADR-0015, extended by ADR-0026 point 5). Four synchronous
+ * functions, nothing else; debug builds add the two functions of the device self-test (ADR-0015 §7,
+ * #205).
  */
 class StoredFileStatModule : Module() {
   override fun definition() = ModuleDefinition {
@@ -47,6 +57,14 @@ class StoredFileStatModule : Module() {
 
     Function("realpath") { path: String ->
       guarded { canonicalPath(path) }
+    }
+
+    Function("list") { path: String ->
+      guarded { listEntries(path) }
+    }
+
+    Function("unlink") { path: String ->
+      guarded { unlinkEntry(path) }
     }
 
     // The device self-test's cases: `src/debug/` defines them, the empty stub in `src/release/`
@@ -65,6 +83,10 @@ internal fun <T> guarded(block: () -> T): T =
     block()
   } catch (error: FileStatException) {
     throw error
+  } catch (error: ErrnoException) {
+    // `ErrnoException` names only the call and the errno, but its class name would hide which
+    // errno it was; the errno name (`EISDIR`) is the diagnostic instead, as on iOS.
+    throw FileStatException(errnoDiagnostic(error.errno))
   } catch (error: Throwable) {
     throw FileStatException(error.javaClass.simpleName.ifEmpty { ANONYMOUS_DIAGNOSTIC })
   }
@@ -74,26 +96,69 @@ private fun refuseNul(path: String) {
   if (path.contains('\u0000')) throw FileStatException("NUL")
 }
 
-/** The entry at [path] itself as `{ type, size? }`, or null only for `NoSuchFileException`. */
+/** The errno name of [errno] (`EISDIR`), or `ERRNO_<n>` if Android has none for it. */
+private fun errnoDiagnostic(errno: Int): String = OsConstants.errnoName(errno) ?: "ERRNO_$errno"
+
+/**
+ * The entry at [path] itself as `{ type, size?, mtimeMs? }` (size and time only for a file), or
+ * null only for `NoSuchFileException`.
+ */
 private fun lstatEntry(path: String): Map<String, Any>? {
   refuseNul(path)
   val attributes =
     try {
-      Files.readAttributes(
-        Paths.get(path),
-        BasicFileAttributes::class.java,
-        LinkOption.NOFOLLOW_LINKS,
-      )
+      lstatAttributes(Paths.get(path))
     } catch (error: NoSuchFileException) {
       return null
     }
-  return when {
-    // A JS number holds every size up to 2^53 exactly; home-core rejects anything else.
-    attributes.isRegularFile -> mapOf("type" to "file", "size" to attributes.size().toDouble())
-    attributes.isDirectory -> mapOf("type" to "directory")
-    attributes.isSymbolicLink -> mapOf("type" to "symlink")
-    else -> mapOf("type" to "other")
+  val type = entryType(attributes)
+  if (type != "file") return mapOf("type" to type)
+  // A JS number holds every size and time up to 2^53 exactly; anything else is refused in JS.
+  return mapOf(
+    "type" to type,
+    "size" to attributes.size().toDouble(),
+    // Whole milliseconds since the epoch, floored, as ADR-0026 point 5 asks.
+    "mtimeMs" to attributes.lastModifiedTime().toMillis().toDouble(),
+  )
+}
+
+/** The attributes of the entry at [path] itself, never following a link. */
+private fun lstatAttributes(path: Path): BasicFileAttributes =
+  Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+
+/** The `lstat` type name of an entry, as `index.ts` expects it. */
+private fun entryType(attributes: BasicFileAttributes): String =
+  when {
+    attributes.isRegularFile -> "file"
+    attributes.isDirectory -> "directory"
+    attributes.isSymbolicLink -> "symlink"
+    else -> "other"
   }
+
+/**
+ * The entries of the folder at [path] with their `lstat` types (ADR-0026 point 5). The folder
+ * itself must be a folder by a non-following `lstat`, so a link in its place throws instead of
+ * being followed by `Files.newDirectoryStream`; each entry is typed with `NOFOLLOW_LINKS`. The
+ * stream never returns `.` or `..`. Every exception, `NoSuchFileException` included, throws.
+ */
+private fun listEntries(path: String): List<Map<String, String>> {
+  refuseNul(path)
+  val folder = Paths.get(path)
+  if (!lstatAttributes(folder).isDirectory) throw FileStatException(NOT_A_DIRECTORY_DIAGNOSTIC)
+  return Files.newDirectoryStream(folder).use { stream ->
+    stream.map { entry ->
+      mapOf("name" to entry.fileName.toString(), "type" to entryType(lstatAttributes(entry)))
+    }
+  }
+}
+
+/**
+ * Removes the entry at [path] with `unlink(2)`: a file, or a link itself, never its target. A folder
+ * fails (`EISDIR`) and stays; nothing recurses. Every error throws.
+ */
+private fun unlinkEntry(path: String) {
+  refuseNul(path)
+  Os.unlink(path)
 }
 
 /** The canonical absolute path of [path], every link resolved. Throws on every error. */

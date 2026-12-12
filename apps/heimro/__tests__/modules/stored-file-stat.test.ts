@@ -14,7 +14,9 @@ interface FakeNative {
   loadError: Error | null;
   lstatResult: unknown;
   realpathResult: unknown;
-  /** If set, both native functions throw its `thrown`, which may be any value, null included. */
+  listResult: unknown;
+  unlinkResult: unknown;
+  /** If set, every native function throws its `thrown`, which may be any value, null included. */
   callError: { readonly thrown: unknown } | null;
 }
 
@@ -26,6 +28,8 @@ jest.mock('expo', () => {
     loadError: null,
     lstatResult: null,
     realpathResult: '/',
+    listResult: [],
+    unlinkResult: undefined,
     callError: null,
   };
   const native = {
@@ -38,6 +42,16 @@ jest.mock('expo', () => {
       fake.calls.push(`realpath ${path}`);
       if (fake.callError !== null) throw fake.callError.thrown;
       return fake.realpathResult;
+    },
+    list(path: string): unknown {
+      fake.calls.push(`list ${path}`);
+      if (fake.callError !== null) throw fake.callError.thrown;
+      return fake.listResult;
+    },
+    unlink(path: string): unknown {
+      fake.calls.push(`unlink ${path}`);
+      if (fake.callError !== null) throw fake.callError.thrown;
+      return fake.unlinkResult;
     },
   };
   return {
@@ -88,6 +102,8 @@ beforeEach(() => {
   fake.loadError = null;
   fake.lstatResult = null;
   fake.realpathResult = '/';
+  fake.listResult = [];
+  fake.unlinkResult = undefined;
   fake.callError = null;
 });
 
@@ -149,11 +165,40 @@ describe('lstat', () => {
     expect(loadStoredFileStat().lstat(SECRET_PATH)).toEqual({ type: 'file', size: 4096 });
   });
 
-  it.each(['directory', 'symlink', 'other'] as const)('returns a %s without a size', (type) => {
-    fake.lstatResult = { type, size: 96 };
+  it('returns a file with its size and modification time', () => {
+    fake.lstatResult = { type: 'file', size: 4096, mtimeMs: 1_765_500_000_123 };
 
-    expect(loadStoredFileStat().lstat(SECRET_PATH)).toEqual({ type });
+    expect(loadStoredFileStat().lstat(SECRET_PATH)).toEqual({
+      type: 'file',
+      size: 4096,
+      mtimeMs: 1_765_500_000_123,
+    });
   });
+
+  it('keeps a modification time before 1970', () => {
+    fake.lstatResult = { type: 'file', size: 1, mtimeMs: -1 };
+
+    expect(loadStoredFileStat().lstat(SECRET_PATH)).toEqual({ type: 'file', size: 1, mtimeMs: -1 });
+  });
+
+  it('returns a file without modification time when the native code sends none', () => {
+    // A native build from before ADR-0026 point 5: the backup's `lstat` keeps working.
+    fake.lstatResult = { type: 'file', size: 4096, mtimeMs: undefined };
+
+    const entry = loadStoredFileStat().lstat(SECRET_PATH);
+
+    expect(entry).toEqual({ type: 'file', size: 4096 });
+    expect(entry).not.toHaveProperty('mtimeMs');
+  });
+
+  it.each(['directory', 'symlink', 'other'] as const)(
+    'returns a %s without a size or modification time',
+    (type) => {
+      fake.lstatResult = { type, size: 96, mtimeMs: 1_765_500_000_123 };
+
+      expect(loadStoredFileStat().lstat(SECRET_PATH)).toEqual({ type });
+    },
+  );
 
   it.each([
     ['undefined', undefined],
@@ -162,6 +207,11 @@ describe('lstat', () => {
     ['an unknown type', { type: 'socket' }],
     ['a file without size', { type: 'file' }],
     ['a file with a string size', { type: 'file', size: '1' }],
+    ['a file with a string modification time', { type: 'file', size: 1, mtimeMs: '1' }],
+    ['a file with a null modification time', { type: 'file', size: 1, mtimeMs: null }],
+    ['a file with a fractional modification time', { type: 'file', size: 1, mtimeMs: 1.5 }],
+    ['a file with a NaN modification time', { type: 'file', size: 1, mtimeMs: Number.NaN }],
+    ['a file with an unsafe modification time', { type: 'file', size: 1, mtimeMs: 2 ** 53 }],
   ])('throws when the native result is %s', (_name, result) => {
     fake.lstatResult = result;
 
@@ -206,7 +256,107 @@ describe('realpath', () => {
   });
 });
 
-describe.each(['lstat', 'realpath'] as const)('%s refuses a path before any native call', (op) => {
+describe('list', () => {
+  it('passes the path unchanged and returns every entry with its type', () => {
+    fake.listResult = [
+      { name: 'a.jpg', type: 'file' },
+      { name: 'photos', type: 'directory' },
+      { name: 'link', type: 'symlink' },
+      { name: 'socket', type: 'other' },
+      { name: '.hidden', type: 'file' },
+      { name: '..x', type: 'file' },
+      { name: 'Küche Ost.jpg', type: 'file' },
+    ];
+
+    const entries = loadStoredFileStat().list('/data/files');
+
+    expect(entries).toEqual([
+      { name: 'a.jpg', type: 'file' },
+      { name: 'photos', type: 'directory' },
+      { name: 'link', type: 'symlink' },
+      { name: 'socket', type: 'other' },
+      { name: '.hidden', type: 'file' },
+      { name: '..x', type: 'file' },
+      { name: 'Küche Ost.jpg', type: 'file' },
+    ]);
+    expect(fake.calls).toEqual(['require StoredFileStat', 'list /data/files']);
+  });
+
+  it('returns no entries for an empty folder', () => {
+    fake.listResult = [];
+
+    expect(loadStoredFileStat().list('/')).toEqual([]);
+  });
+
+  it('keeps only the name and type of an entry', () => {
+    fake.listResult = [{ name: 'a.jpg', type: 'file', size: 3, path: SECRET_PATH }];
+
+    expect(loadStoredFileStat().list('/data/files')).toEqual([{ name: 'a.jpg', type: 'file' }]);
+  });
+
+  it.each([
+    ['not an array', { name: 'a.jpg', type: 'file' }],
+    ['null', null],
+    ['an entry that is null', [null]],
+    ['an entry that is a string', ['a.jpg']],
+    ['an entry without name', [{ type: 'file' }]],
+    ['an entry without type', [{ name: 'a.jpg' }]],
+    ['a name that is no string', [{ name: 1, type: 'file' }]],
+    ['an empty name', [{ name: '', type: 'file' }]],
+    ['the name .', [{ name: '.', type: 'directory' }]],
+    ['the name ..', [{ name: '..', type: 'directory' }]],
+    ['a name with a slash', [{ name: '../secret.jpg', type: 'file' }]],
+    ['a name with a NUL', [{ name: 'a\0.jpg', type: 'file' }]],
+    ['an unknown type', [{ name: 'a.jpg', type: 'socket' }]],
+    ['a type that is no string', [{ name: 'a.jpg', type: 1 }]],
+    [
+      'one bad entry among good ones',
+      [
+        { name: 'a.jpg', type: 'file' },
+        { name: '', type: 'file' },
+      ],
+    ],
+  ])('throws when the native result is %s', (_name, result) => {
+    fake.listResult = result;
+
+    const error = thrownBy(() => loadStoredFileStat().list('/data/files'));
+
+    expect(error).toBeInstanceOf(FileStatFailedError);
+    expect(error).toMatchObject({ operation: 'list', diagnostic: null });
+    expectNothingNative(error);
+  });
+});
+
+describe('unlink', () => {
+  it('passes the path unchanged to the native call and returns nothing', () => {
+    const result: unknown = loadStoredFileStat().unlink(SECRET_PATH);
+
+    expect(result).toBeUndefined();
+    expect(fake.calls).toEqual(['require StoredFileStat', `unlink ${SECRET_PATH}`]);
+  });
+
+  it('ignores whatever the native call returns', () => {
+    fake.unlinkResult = null;
+
+    expect(() => loadStoredFileStat().unlink(SECRET_PATH)).not.toThrow();
+  });
+
+  it('throws when the native code refuses a folder, with the errno name only', () => {
+    fake.callError = {
+      thrown: nativeError(`unlink ${SECRET_PATH} failed [diagnostic: EISDIR]`),
+    };
+
+    const error = thrownBy(() => loadStoredFileStat().unlink('/data/files/photos'));
+
+    expect(error).toBeInstanceOf(FileStatFailedError);
+    expect(error).toMatchObject({ operation: 'unlink', diagnostic: 'EISDIR' });
+    expectNothingNative(error);
+  });
+});
+
+const OPERATIONS = ['lstat', 'realpath', 'list', 'unlink'] as const;
+
+describe.each(OPERATIONS)('%s refuses a path before any native call', (op) => {
   it.each([
     ['an empty path', ''],
     ['a relative path', 'data/files/a.jpg'],
@@ -233,7 +383,7 @@ describe.each(['lstat', 'realpath'] as const)('%s refuses a path before any nati
   });
 });
 
-describe.each(['lstat', 'realpath'] as const)('%s replaces a native error', (op) => {
+describe.each(OPERATIONS)('%s replaces a native error', (op) => {
   it('keeps only the diagnostic, never the native message, stack or the path', () => {
     fake.callError = {
       thrown: nativeError(

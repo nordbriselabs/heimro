@@ -58,6 +58,9 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   reports errors as "missing". Adapters get it injected as the `FileStat` interface
   (`apps/heimro/services/files/file-stat.ts`). At app start it is loaded only lazily inside the
   start cleanup run, which nothing waits for, with a guard against a native crash (ADR-0025).
+  ADR-0026 point 5 adds `mtimeMs` on `file` entries, `list` (never follows a link) and `unlink`
+  (never removes a folder); they sit in `FileTree`, which extends `FileStat`, so adapters that
+  only read file facts keep taking a `FileStat`.
   Its asynchronous `syncToStorage` (`fsync` of a stored file and its folders up to `data/`) is
   injected as the separate `FileSync` interface (`apps/heimro/services/files/file-sync.ts`); the
   save path loads the module on its first save, and a load failure fails that save (ADR-0035).
