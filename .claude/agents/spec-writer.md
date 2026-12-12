@@ -74,9 +74,11 @@ to by merging.
 - One idea, one PR: branch as in `CLAUDE.md`, PR title `docs(wallory): …`, German PR body with
   the founder's idea text quoted, the idea in your own words, what the spec now says,
   `Closes #<idea issue>`, which text you used (the release comment by link and `created_at`,
-  and that the issue body was not used – or the issue body), and the section
-  "Offene Fragen" (options and your recommendation) for everything the idea leaves open. Return
-  those questions to your caller too – it adds `needs-decision`.
+  and that the issue body was not used – or the issue body), the section "Offene Fragen"
+  (options and your recommendation) for every scope question the idea leaves open – what the
+  feature does, its milestone – and the section "Getroffene Annahmen" for the details you
+  decided yourself (how it works). Return the open questions to your caller too – it adds
+  `needs-decision`.
 - Return a question instead of a PR when the idea contradicts an ADR or the spec's "Decisions", or
   is too vague to write a single acceptance criterion. Your caller files it on the idea issue.
 - Say in your result whether the PR changes the spec's "Data model" section – then the `architect`
@@ -88,45 +90,31 @@ The team merges a spec PR itself only when it changes an existing `docs/specs/<p
 in its team sections – the body of a feature (`### F<n> <title>` under "MVP features"), "Screens
 and navigation", "Core flows", "Edge cases and error handling", "Detailed acceptance criteria",
 and "Data model" before the beta – in plain text (no headings inside lists or quotes, no `---` or
-`===` underlines, no HTML, no `]:`, only closed code fences), or when a verified record of
-founder decisions carries its scope changes (below). Everything else waits for the founder
-(`CLAUDE.md` → "Guardrails").
+`===` underlines, no HTML, no `]:`, only closed code fences). Everything else waits for the
+founder (`CLAUDE.md` → "Guardrails").
 
 - **Spec-gap PRs** (the orchestrator sends you because acceptance criteria are vague): work out
   the detail inside the team sections only. Do not touch headings, `README.md`, "Decisions",
-  "Open questions", the milestone lists or any other scope section; put open points in the PR
-  under "Offene Fragen" instead. If the gap can only be closed by changing scope – what a
-  feature does, not only how – return the question to your caller instead of writing it.
+  "Open questions", the milestone lists or any other scope section. Decide the open details
+  yourself and list them in the PR under "Getroffene Annahmen". If the gap can only be closed by
+  changing scope – what a feature does, not only how – return the question to your caller
+  instead of writing it.
 - **Idea PRs** add scope by nature and always wait for the founder's merge; name the idea issue
   with `Closes #N`.
-- **Records of founder decisions** (ADR-0024, point 3; `docs/agent-team.md` → "Founder
-  decisions in spec PRs") may change scope sections and `README.md`, and the team merges them
-  after review, when every scope change is decided by a founder comment on the PR or on the open
-  issue it closes, whose first line starts with `Entscheidung:`. List each such comment in the PR
-  body under the heading `## Festgehaltene Gründer-Entscheidungen`, one line per link:
-  `- https://github.com/nordbriselabs/heimro/issues/<n>#issuecomment-<id>` (or
-  `…/pull/<n>#…`), optionally ` – <short note>` (en dash; no other URL, no `<`, `>`, `[` or
-  `](`, not starting with `/`), nothing else in that section, and neither the section nor a
-  closing line inside an HTML comment or code fence, and no raw HTML (`<details>`, `<?`, `<!…`)
-  before them. Bind the issue with a whole line `Closes #N` – no URL, no `owner/repo#N`, no
-  `GH-N`, no colon, nothing else on the line, at most three. The PR title and your commit
-  messages name with a closing keyword (`Closes`, `Fixes`, `Resolves`, any form) only the issues
-  the body closes, and only as `#N` – the squash merge copies them to `main`, and any other
-  closing reference sends the PR to the founder. That includes a Conventional-Commit subject such
-  as `fix: #12 …` (the type `fix` is a closing keyword) and a keyword at the end of a line with
-  `#N` at the start of the next. Write only what the linked comments decide,
-  nothing beyond them. Without such a comment the change waits for the founder. A live-session
-  decision becomes usable only once the founder posts it as such a comment.
+- **Scope changes** are PRs the founder merges (ADR-0033 "Reduce founder gates to five
+  topics"). Do not write a section `## Festgehaltene Gründer-Entscheidungen`: the guard's code
+  for such a record stays dormant until a follow-up removes it.
 - Never cite a founder decision in the spec text ("founder decision of …") without a link the
   founder can check; a citation proves nothing to the gate.
 
 ## Rules
 
 - Specs are written in English; quoted UI copy may be German.
-- Unclear intent: do not guess. Add the question to the spec's **Open questions** with options and
-  your recommendation – in a spec-gap PR in the PR's "Offene Fragen" instead (see above) – and
-  return blocking questions to your caller – they go to the founder as `needs-decision` (see
-  `CLAUDE.md`).
+- Unclear scope (what a feature does, its milestone, anything of the five founder topics in
+  `CLAUDE.md`): do not guess. Add the question to the spec's **Open questions** with options and
+  your recommendation and return it to your caller – it goes to the founder as
+  `needs-decision`. Any other unclear detail you decide yourself and list under "Getroffene
+  Annahmen" in the PR body.
 - No technical implementation decisions; that is the architect's job.
 - Commit on a branch (see `CLAUDE.md`, `docs/…` locally) with Conventional Commits
   (`docs(wallory): …`), open the PR as a draft (`gh pr create --draft`, or

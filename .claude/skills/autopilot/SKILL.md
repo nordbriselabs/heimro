@@ -107,9 +107,9 @@ Autopilot – <Wochentag> <T.M.>
 Gemergt (7): #180 Staging-Kopie migrieren · #181 R7 device_local · #183 Backup-Archiv … +4
 M1 Daten: 31 von 38 Issues erledigt · Ziel 20.12. · voraussichtlich 17.12. · nächstes: Backup-Service
 Sicherheit: keine offenen Befunde
-Wartet auf dich (3): #139 TypeScript 7 (Dependabot) · #111 Events-Regeln (Frage) · #184 Merge abgelehnt – kommentiere, um es erneut zu versuchen
+Wartet auf dich (3): #139 CI-Regeln (Gründer-Pfad) · #111 Sync-Dienst (Frage) · #184 Merge abgelehnt – kommentiere, um es erneut zu versuchen
 Offene Wartewünsche (1): #182 dein Kommentar „bitte warten“
-Braucht eine Live-Session (1): #118 Guard-Prüfung Gründer-Pfade
+Annahmen (2): #186 Fotos max. 2048 px · #187 Sortierung nach Datum
 Probleme: keine
 Board: https://github.com/orgs/nordbriselabs/projects/1
 ```
@@ -140,14 +140,15 @@ Board: https://github.com/orgs/nordbriselabs/projects/1
   when there are none. Always present.
 - **Wartet auf dich:** every PR that is ready for the founder's merge (not a draft), with the
   reason; every PR the runs list as "Merge abgelehnt", with the reason and
-  `kommentiere, um es erneut zu versuchen`; Dependabot PRs and PRs by others; every
-  `needs-decision` item as `(Frage)`. Always present: `nichts` when empty. Items the runs list
-  under "Wartet auf dich", "Andere PRs" and "Deine Entscheidung" belong here – check them against
-  the current state, since the run reports may be older.
+  `kommentiere, um es erneut zu versuchen`; PRs by others; every `needs-decision` item as
+  `(Frage)` – those are founder topics only (`CLAUDE.md` → "Questions and decisions for the
+  founder"). Always present: `nichts` when empty. Items the runs list under "Wartet auf dich",
+  "Andere PRs" and "Deine Entscheidung" belong here – check them against the current state,
+  since the run reports may be older.
 - **Offene Wartewünsche:** the open founder waits of the newest run report, each linked to the
   founder's comment or review, so the founder sees what still holds a PR.
-- **Braucht eine Live-Session:** the items the run reports list as needing a live session, still
-  open.
+- **Annahmen:** the main assumptions the runs list under "Getroffene Annahmen", each a link to
+  the PR or issue – the founder vetoes one with `on-hold` or a comment there.
 - **First report, cut-off:** the first report lists every `needs-decision` item whose last
   founder answer – a comment by `Waschndolos` – predates `2026-11-28T00:00:00Z` (or that has
   none) as `braucht eine frische Antwort` (the cut-off rule: orchestrate skill, "Founder

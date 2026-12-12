@@ -4,17 +4,22 @@
  * before the first beta build the team merges data-critical paths itself, from the beta on the
  * founder does. `.github/CODEOWNERS` lists the same always-founder paths; keep both in step.
  *
+ * The founder keeps five topics (ADR-0033 "Reduce founder gates to five topics"): money and
+ * accounts, privacy, the scope of the app, the team's rules, and the acceptance on the founder's
+ * device. The paths here are the team's rules, the app identity and the plan.
+ *
  * Besides paths there are content checks (`founderGateReasons`): every top-level key of any
- * `package.json` but the dependencies and the version, before the beta every ADR that exists
- * at the merge base or whose `Founder gate` line is not `no`, and every scope change in an
- * existing `docs/specs/<product>/spec.md` or `README.md` (ADR-0024, `spec-content.mjs`). Like the
- * merge guard, they protect against accidents: the boundary is the ruleset on `main` and
+ * `package.json` but the dependencies and the version, every ADR whose `Founder gate` line is not
+ * exactly `no`, that is deleted or that is decided at the merge base (`adr.mjs`), and every scope
+ * change in an existing `docs/specs/<product>/spec.md` or `README.md` (ADR-0024,
+ * `spec-content.mjs`). Like the merge guard, the content checks protect against accidents: the
+ * boundary is the ruleset on `main` and
  * `CODEOWNERS`, which know only paths – and leave those two spec files without an owner.
  *
- * Of the founder paths only the agent rules need a live session (`needsLiveSession`); quality
- * gates, app identity and the plan wait for the founder's merge but may be prepared unattended.
+ * Every founder path may be prepared in an unattended run; only its merge waits for the founder.
  */
 import { isDeepStrictEqual } from 'node:util';
+import { protectedChange } from './adr.mjs';
 import { specFileFinding } from './spec-content.mjs';
 
 /** @typedef {'before-beta' | 'beta'} Phase */
@@ -34,7 +39,6 @@ import { specFileFinding } from './spec-content.mjs';
  * /packages/home-core/drizzle/ @Waschndolos
  * /packages/home-core/src/backup/ @Waschndolos
  * /apps/heimro/services/backup/ @Waschndolos
- * /docs/adr/ @Waschndolos
  * ```
  */
 export const PHASE = /** @type {Phase} */ ('before-beta');
@@ -52,7 +56,7 @@ export const DECISION_CUTOFF = '2026-11-28T00:00:00Z';
 /** The app folder whose founder paths the gate protects (named `apps/wallory` before ADR-0023). */
 const APP_FOLDER = 'apps/heimro';
 
-/** Agent-rule directories: founder-only in every phase, and a change needs a live session. */
+/** Agent-rule directories: founder-only in every phase. */
 const AGENT_RULE_DIRECTORIES = ['scripts/guard/', 'scripts/project-sync/', '.github/'];
 /** The product specs: founder, except the files {@link SPEC_FILE} matches (ADR-0024). */
 const SPECS_DIRECTORY = 'docs/specs/';
@@ -61,14 +65,16 @@ const SPECS_DIRECTORY = 'docs/specs/';
  * path alone, the content check decides. `.github/CODEOWNERS` leaves them without an owner.
  */
 const SPEC_FILE = /^docs\/specs\/[^/]+\/(spec|readme)\.md$/;
-/** Directories whose files only the founder merges, in every phase: agent rules, spec, config. */
-const ALWAYS_DIRECTORIES = [...AGENT_RULE_DIRECTORIES, SPECS_DIRECTORY, 'packages/config/'];
-/** Directories that only the founder merges from the beta on; see `PHASE` for CODEOWNERS. */
+/** Directories whose files only the founder merges, in every phase: agent rules and the spec. */
+const ALWAYS_DIRECTORIES = [...AGENT_RULE_DIRECTORIES, SPECS_DIRECTORY];
+/**
+ * Data-critical directories that only the founder merges from the beta on; see `PHASE` for
+ * CODEOWNERS. ADRs are no longer among them: their `Founder gate` line decides in every phase.
+ */
 const BETA_DIRECTORIES = [
   'packages/home-core/drizzle/',
   'packages/home-core/src/backup/',
   `${APP_FOLDER}/services/backup/`,
-  'docs/adr/',
 ];
 /**
  * A path segment with this name is founder-only at any depth, the last one included: Claude Code
@@ -88,16 +94,13 @@ const AGENT_RULE_FILE_NAMES = [
   '.npmrc',
   'pnpm-workspace.yaml',
 ];
-/** File names that are founder-only in every directory: the agent rules and two quality gates. */
-const FOUNDER_FILE_NAMES = [...AGENT_RULE_FILE_NAMES, 'turbo.json', '.prettierignore'];
-/** File name patterns that are founder-only in every directory. */
-const FOUNDER_FILE_PATTERNS = [
-  /^tsconfig[^/]*\.json$/,
-  /^(vitest|jest)\.config\.[^/]+$/,
-  /^jest\.setup\.[^/]+$/,
-];
-/** Single founder-only files; `apps/heimro/app.config.*` is matched by `APP_CONFIG`. */
+/**
+ * Single founder-only files, lower case: the license and the contribution terms, the app identity
+ * and the ADR template; `apps/heimro/app.config.*` is matched by `APP_CONFIG`.
+ */
 const FOUNDER_FILES = [
+  'license',
+  'contributing.md',
   `${APP_FOLDER}/app.json`,
   `${APP_FOLDER}/eas.json`,
   'docs/adr/0000-template.md',
@@ -126,11 +129,6 @@ const ADR_FOUNDER_GATE = /^- \*\*Founder gate:\*\*(.*)$/im;
  */
 const GATE_NO = /^no$/i;
 const GATE_YES = /^yes\b/i;
-/**
- * `CLAUDE.md` or `CLAUDE.local.md` directly in `packages/<name>/` or `apps/<name>/`: local rules
- * that change in routine work, so an unattended run may prepare them.
- */
-const LOCAL_CLAUDE_MD = /^(?:packages|apps)\/[^/]+\/claude(?:\.local)?\.md$/;
 /**
  * `#<n>`, `GH-<n>`, or the URL of an issue or pull request of this repository – `http` or
  * `https`, with or without `www.`, or `www.` without a scheme; owner and name in any case.
@@ -170,7 +168,6 @@ export function isFounderPath(path, phase = PHASE) {
     throw new TypeError(`Unknown phase: ${String(phase)}`);
   }
   const normalized = normalize(path);
-  const name = normalized.split('/').at(-1) ?? '';
   const directories =
     phase === 'beta' ? [...ALWAYS_DIRECTORIES, ...BETA_DIRECTORIES] : ALWAYS_DIRECTORIES;
   const specFile = SPEC_FILE.test(normalized);
@@ -180,8 +177,6 @@ export function isFounderPath(path, phase = PHASE) {
       (directory) =>
         inDirectory(normalized, directory) && !(directory === SPECS_DIRECTORY && specFile),
     ) ||
-    FOUNDER_FILE_NAMES.includes(name) ||
-    FOUNDER_FILE_PATTERNS.some((pattern) => pattern.test(name)) ||
     FOUNDER_FILES.includes(normalized) ||
     APP_CONFIG.test(normalized)
   );
@@ -201,19 +196,6 @@ function isAgentRule(normalized) {
     segments.includes(PATCHES_DIRECTORY) ||
     AGENT_RULE_FILE_NAMES.includes(segments.at(-1) ?? '')
   );
-}
-
-/**
- * Whether a change to `path` needs a live session with the founder: an unattended run does not
- * start or tend a PR that touches it. That is the agent-rule group, in every phase, except a
- * `CLAUDE.md` or `CLAUDE.local.md` directly in a package or app folder. The other founder paths
- * – quality gates, app identity, the plan, the data-critical paths – wait for the founder's merge
- * but may be prepared unattended.
- * @param {string} path
- */
-export function needsLiveSession(path) {
-  const normalized = normalize(path);
-  return isAgentRule(normalized) && !LOCAL_CLAUDE_MD.test(normalized);
 }
 
 /**
@@ -270,16 +252,18 @@ function packageJsonReason(path, { before, after }) {
 }
 
 /**
- * Before the beta the team merges only new ADRs that say `Founder gate: no`. An ADR that exists
- * at the merge base – decided or not – changes only through the founder: a decided one is
- * immutable for agents, and an edit could turn its line to `no` after the founder saw `yes`.
+ * The team merges an ADR, in every phase, only when its `Founder gate` line says exactly `no`
+ * (ADR-0033). A deleted ADR, and an edit of one that is decided at the merge base, stay with the
+ * founder – the same rule as the ADR check of the CI job `adr-approval` (`protectedChange`), as a
+ * second layer.
  * @param {string} path
  * @param {{ before: string | null, after: string | null }} versions
  * @returns {string | null} why only the founder merges this ADR
  */
 function adrReason(path, { before, after }) {
   if (after === null) return `${path} is deleted`;
-  if (before !== null) return `${path} changes an existing ADR`;
+  const decided = protectedChange(before, after, { where: 'at the merge base' });
+  if (decided !== null) return `${path}: ${decided.message}`;
   const gate = adrFounderGate(after);
   if (gate === 'no') return null;
   return gate === 'yes'
@@ -329,7 +313,7 @@ function fileFinding(path, read, phase) {
   if (normalized.split('/').at(-1) === 'package.json') {
     return founder(packageJsonReason(path, read(path)));
   }
-  const adr = phase === 'before-beta' ? ADR_FILE.exec(normalized) : null;
+  const adr = ADR_FILE.exec(normalized);
   return adr && adr[1] !== '0000' ? founder(adrReason(path, read(path))) : null;
 }
 

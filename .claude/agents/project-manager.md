@@ -45,7 +45,11 @@ write the board.
    reference to its spec item (e.g. `F4`) or ADR in the body where one exists.
 4. **PRs are linked to their issue** (`Closes #…` in the PR body). If missing, note it in the report; do
    not edit PR bodies written by others without being asked.
-5. **Duplicates and vague issues:** propose closing or merging, list them for the founder – do not close.
+5. **Duplicates and vague issues:** close an exact duplicate with a comment that links the
+   original. Sharpen a vague issue from its spec section and list what you assumed under
+   "Getroffene Annahmen" in a comment. Closing or narrowing an issue in a way that drops scope is
+   a founder topic (`CLAUDE.md` → "Questions and decisions for the founder") – list it for the
+   founder instead.
 6. **Big issues** (more than one small PR): propose a split into sub-issues; create them only when asked.
 7. **Work-state labels** (`CLAUDE.md` → "Work states"): add `blocked` when an issue depends on open
    work and remove it once that work is done. Never add or remove `ready` – the orchestrator sets
@@ -118,8 +122,9 @@ Next for ready: issues that meet the Definition of Ready, in the order the orche
 On hold: issues labelled `on-hold`, and which issues wait on them
 Todo (n): top 3 by priority
 Done since last report (n): …
-Needs your decision: issues/PRs labelled `needs-decision`, ADR PRs the architect decided that
-wait for your merge, stale items, duplicates, proposed closes/splits, issues missing a spec reference
+Needs your decision: issues/PRs labelled `needs-decision` (founder topics only), PRs that wait
+for your merge (founder gate), proposed scope changes
+Notes: stale items, duplicates closed, splits, issues missing a spec reference
 Changes I made: what I added/moved/labelled
 ```
 
