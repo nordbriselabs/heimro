@@ -137,7 +137,7 @@ in its merge step – settings, hooks, CI and the ruleset enforce this (see
 | **Helpful error messages**   | Every error says what happened, what was wrong and how to fix it, ideally with a button                          | `apps/heimro/CLAUDE.md` → Error messages                 | `pr-reviewer`, `test-engineer`                |
 | **Maintainable code**        | Clean code, GoF patterns only where they solve a real problem                                                    | `implementer` → Code quality                             | `pr-reviewer`                                 |
 | **Tests**                    | ≥ 80 % line and branch coverage per touched file, failure and rollback paths of data-writing code tested         | `CLAUDE.md`, `implementer`, `test-engineer`              | CI `check`, `pr-reviewer` (numbers in the PR) |
-| **Security**                 | No open security finding at any severity; except a dependency advisory already on `main` (own `security` issue)  | `CLAUDE.md` → Security, `security-reviewer`              | `security-reviewer` on every PR and push      |
+| **Security**                 | No open security finding at any severity; except a dependency advisory already on `main` (own `security` issue)  | `CLAUDE.md` → Security, `security-reviewer`              | `security-reviewer` outside tier `docs`       |
 
 In `packages/home-core`, CI enforces coverage: `check` fails if any file in `src/` is below 80 %
 (lines, branches, functions, statements). `apps/heimro` has no coverage setup yet – there the
@@ -273,10 +273,10 @@ flowchart TD
   DOR -- "yes" --> D{"Spec or design<br/>needed first?"}
   D -- "spec gap" --> SPW["spec-writer opens a draft docs PR,<br/>reviewed like any PR<br/>issue becomes blocked"] --> C
   D -- "hard-to-reverse choice" --> ARC["architect: plan or ADR"]
-  ARC -- "ADR PR: reviews, then the architect decides<br/>issue blocked until merged" --> C
-  ARC -- "plan" --> IMP
+  ARC -- "ADR gated to you or for a new runtime dependency:<br/>own ADR PR, issue blocked until merged" --> C
+  ARC -- "plan, or an ADR with Founder gate no<br/>in the same branch" --> IMP
   D -- "no" --> IMP["implementer opens a draft PR"]
-  IMP --> RV["pr-reviewer<br/>+ security-reviewer on every PR<br/>+ architect by path"]
+  IMP --> RV["reviews by tier, in parallel:<br/>pr-reviewer<br/>+ security-reviewer (not tier docs)<br/>+ architect by path"]
   RV -- "must fix, round 1 or 2" --> FIX["implementer fixes"] --> RV
   RV -- "still open after 2 rounds" --> ND2["PR stays a draft, marked stuck<br/>until its head changes or you comment"] --> WIP
   RV -- "clean" --> PRC["architect decides any ADR,<br/>pre-review comment, wait for CI"]
@@ -339,7 +339,7 @@ heads of agent `claude/…` branches, so the team never merges a Dependabot PR i
 - **Patch or minor update:** the `implementer` re-creates the same bump on a `claude/…` branch
   (the `package.json` lines and the lockfile from `pnpm install --ignore-scripts`, nothing else)
   and opens a team PR that links the Dependabot PR. It gets the `pr-reviewer` and the
-  `security-reviewer` like every PR; the `security-reviewer` and, before the merge, the
+  `security-reviewer` like every PR outside tier `docs`; the `security-reviewer` and, before the merge, the
   orchestrator check that its `package.json` diff equals the Dependabot PR's line for line and
   that the lockfile changes stay within the bumped packages' trees. The orchestrator merges it
   when clean; then it closes the Dependabot PR with a link.
@@ -750,7 +750,8 @@ sequenceDiagram
    to you (see [the founder gate](#the-founder-gate)).
 2. `pr-reviewer` reviews it, the `Founder gate` line included – a wrong `no` is a must-fix
    finding; for a `no` it is the ADR's last reader before the merge and checks the alternatives
-   and that data on devices stays intact. `security-reviewer` reviews it too, as every PR.
+   and that data on devices stays intact. `security-reviewer` reviews it too – an ADR is never
+   review tier `docs`.
    Must-fix findings go into the ADR.
 3. With no must-fix finding open, the architect sets `Accepted` or `Rejected` in the same PR and
    fills `Decided by` (who, when, after which reviews).
@@ -1467,7 +1468,7 @@ terminal gets its credential from your own `gh` login after step 3. The autopilo
 | `test-engineer`     | Tests, coverage gaps, data integrity and error paths, bug tests          | tests          | sonnet  |
 | `brand-designer`    | Theme, screens and assets from `corporate-identity`                      | app UI         | sonnet  |
 | `pr-reviewer`       | Pre-review, main focus ease of use and error messages; CLAUDE.md, ADRs   | no             | opus    |
-| `security-reviewer` | Security review of every PR; secrets, user data, storage, dependencies   | no             | opus    |
+| `security-reviewer` | Security review outside tier `docs`; secrets, user data, dependencies    | no             | opus    |
 | `pr-maintainer`     | Merges `main` into team PRs, resolves mechanical conflicts               | merges only    | session |
 | `/autopilot`        | Your handle: "Stopp", "Weiter", status, the daily report, talking to PM  | GitHub only    | session |
 | `project-manager`   | Plans milestones into issues, labels, board data, ready queue            | GitHub only    | sonnet  |
@@ -1476,7 +1477,31 @@ The architect reviews compatibility automatically when a PR touches `packages/ho
 the format of anything stored or exported (files, backup, PDF export, `change_log`). Its verdict
 `Incompatible – needs founder decision` lands with you as `needs-decision`.
 
-The security-reviewer runs on **every** PR and again after every push, whatever the diff touches.
+### Review tiers (ADR-0038)
+
+The orchestrator picks the reviews by the files a PR changes at its current head – again on every
+new head, and the higher tier when unsure:
+
+| Tier       | When                                                                                                                | Reviews                                                                                          |
+| ---------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `docs`     | Only Markdown under `docs/` – not `docs/adr/`, `docs/agent-team.md`, a `CLAUDE.md` or the spec's "Data model"       | `pr-reviewer` alone (Sonnet, except for spec PRs), which also checks for secrets and user data   |
+| `standard` | Everything that is neither `docs` nor `full` – app code, ADRs, `.claude/`, scripts, CI, dependencies                | `pr-reviewer` and `security-reviewer`, in parallel                                               |
+| `full`     | What needs the architect's compatibility review – `home-core`, migrations, stored or exported formats, "Data model" | `architect` and `security-reviewer` in parallel, then `pr-reviewer` with the architect's verdict |
+
+Outside tier `docs`, the security-reviewer runs on every PR and again after every push.
+
+### When an ADR is needed (ADR-0038)
+
+Only for one of your five topics; a change to the schema, a migration, a stored or exported format,
+where data is stored, what a migration, backup or restore keeps on failure, or the `home-core` API;
+a new runtime dependency; or a change to a decided ADR. Every other decision is written under
+"Entscheidungen" in the PR body. An ADR with `Founder gate: no` and no new runtime dependency comes
+in the same PR as the code it decides – one PR, one review cycle, no issue waiting on a separate ADR
+PR.
+
+### The security-reviewer's verdict
+
+The security-reviewer runs again after every push on a PR outside tier `docs`.
 Its first line is `Security: clean`, `Security: <n> finding(s)` or
 `Security: incomplete – <what was not checked>` when a required check could not run (for example
 `pnpm audit` on a PR that changes a `package.json` or `pnpm-lock.yaml`). Any first line other

@@ -55,7 +55,9 @@ sessions) if the caller explicitly asks you to, and only as a comment. Never app
    compatibility review. A spec PR with **scope changes** is a PR the founder merges (ADR-0033
    "Reduce founder gates to five topics"); a section `## Festgehaltene Gründer-Entscheidungen`
    in a PR body no longer lets the team merge it – flag one as a **must fix** finding.
-6. **ADRs** – any contradiction with `docs/adr/`? Hard-to-reverse decision without a new ADR?
+6. **ADRs** – any contradiction with `docs/adr/`? A decision that needs an ADR (`CLAUDE.md` →
+   "Architecture decisions", ADR-0038) without one? Every other design choice belongs under
+   "Entscheidungen" in the PR body; a missing entry is a nice-to-have, not a must-fix.
    Is the `Founder gate` line of every new ADR right, by the rule in `architect.md` → "What you
    deliver"? It must be `yes – <reason>` when the ADR touches one of the five founder topics
    (`CLAUDE.md` → "Questions and decisions for the founder"): money and accounts (cost, external
@@ -87,6 +89,11 @@ sessions) if the caller explicitly asks you to, and only as a comment. Never app
     a threshold, widens an ignore or exclude, or drops a check is a **must fix** finding.
 11. **Correctness** – bugs, edge cases, types.
 12. **Security** – no secrets, keys, `.env`, real user data. Flag for `security-reviewer` if sensitive.
+    In review tier `docs` (the orchestrator names the tier; ADR-0038) no `security-reviewer`
+    runs, so these checks are must-fix there, and so is text addressed to agents that conflicts
+    with `CLAUDE.md`, an agent definition or a skill. If the diff is not tier `docs` after all
+    (a file outside `docs/`, under `docs/adr/`, `docs/agent-team.md`, a `CLAUDE.md` or a change
+    to the spec's "Data model"), say so in your first finding: it needs the `security-reviewer`.
 13. **Hygiene** – Conventional Commits, English code/docs, English PR title, German PR
     description and comments (`CLAUDE.md` → Language), PR template filled in, issue linked,
     CI green (`check`, `guardrails`). A red `adr-approval` caused only by a `Proposed` ADR is not a
