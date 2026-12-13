@@ -33,6 +33,7 @@ import {
   SAFETY_BACKUPS_FOLDER,
   SAFETY_ZIP,
 } from './backup-layout';
+import { EntryTypeRefusedError } from './entry-errors';
 import { judgeManualBackupFolders, keptManualBackupFolders } from './manual-backup-folders';
 
 /** The size of a file and its last bytes. */
@@ -125,7 +126,9 @@ export type ReportCleanupError = (error: LeftoverCleanupFailedError) => void;
 /**
  * How the cleanup ended.
  * - `done`: every leftover is gone (or kept as `data.damaged-<ms>/`). A `snapshots/*.partial`
- *   that could not be removed was reported but does not count as failed.
+ *   that could not be removed was reported but does not count as failed. Neither does a
+ *   manual-backup folder the cleanup could not delete or clear, nor a `*.partial` in a kept one
+ *   (ADR-0034 §3): they are reported, and none of them blocks a backup or a restore.
  * - `restart-required`: a restore marker exists, so nothing was touched; start-up recovery must
  *   finish that restore first, and the app asks the user to restart.
  * - `failed`: at least one step failed. Every other step still ran; nothing under `data/` was
@@ -337,6 +340,13 @@ function removePartialFiles(files: LeftoverFiles, directory: string): void {
  * Entries whose name is no `<ms>`, and `<ms>` entries whose kind cannot be checked, are not
  * judged and stay. Every folder is listed and read before anything is deleted, so a failed
  * listing deletes nothing and can never make an older backup look like the newest one.
+ *
+ * After the judgement, each folder is handled on its own (ADR-0034 §3): a failure on one folder
+ * or one `*.partial` is reported under `manual-backups` and the loop goes on, and none of them
+ * fails the step. A folder that stays costs only storage, never a backup: each new backup gets a
+ * folder of its own `<ms>`.
+ *
+ * @throws whatever the judgement throws (`judgeManualBackupFolders`); nothing is deleted then.
  */
 function cleanManualBackups(
   files: LeftoverFiles,
@@ -350,12 +360,76 @@ function cleanManualBackups(
       reportError(new LeftoverCleanupFailedError('manual-backup-check', error)),
   });
   const keptPaths = new Set(keptManualBackupFolders(folders).kept.map((folder) => folder.path));
+  const report: ReportFolderError = (error) =>
+    reportError(new LeftoverCleanupFailedError('manual-backups', error));
   for (const folder of folders) {
     if (keptPaths.has(folder.path)) {
-      removePartialFiles(files, folder.path);
+      removeKeptPartialFiles(files, folder.path, report);
     } else {
-      files.removeDirectory(folder.path);
+      removeOrClearFolder(files, folder.path, report);
     }
+  }
+}
+
+/** Reports one failure inside one manual-backup folder; the cleanup goes on. */
+type ReportFolderError = (error: unknown) => void;
+
+/**
+ * Deletes every regular `*.partial` file directly in the kept folder `folder`, entry by entry
+ * (ADR-0034 §3 "`*.partial` files in kept folders"). A failed listing, and each `*.partial` whose
+ * `kind` or `removeFile` throws (a link, another entry type, a failing `lstat`), is reported and
+ * left in place; `kind` and `removeFile` never follow a link. A folder named `*.partial` stays,
+ * as before: partial outputs are files.
+ */
+function removeKeptPartialFiles(
+  files: LeftoverFiles,
+  folder: string,
+  report: ReportFolderError,
+): void {
+  let names: readonly string[];
+  try {
+    names = files.list(folder);
+  } catch (error) {
+    report(error);
+    return;
+  }
+  for (const name of names.filter(isPartial)) {
+    try {
+      removePartialFile(files, joinPath(folder, name));
+    } catch (error) {
+      report(error);
+    }
+  }
+}
+
+/**
+ * Deletes the folder `folder` outside the kept sets. If `removeDirectory` refuses it for a link
+ * or another entry type inside (`EntryTypeRefusedError`), clears it instead by the rules of
+ * ADR-0034 §2 (`LeftoverFiles.clearDirectory`): its regular `*.zip` and `*.partial` files go, and
+ * the refused entries and the folder stay. The refusal and every entry clearing refused are
+ * reported, so the folder is reported again at every cleanup until someone removes the entry. ADR-0034 §2
+ * clears only on a refusal: any other failure (a failed delete, a redirected path) is reported,
+ * and the folder is tried again at the next cleanup.
+ *
+ * Call it only for a judged folder outside every kept set: clearing never decides that itself.
+ */
+function removeOrClearFolder(
+  files: LeftoverFiles,
+  folder: string,
+  report: ReportFolderError,
+): void {
+  try {
+    files.removeDirectory(folder);
+    return;
+  } catch (error) {
+    report(error);
+    if (!(error instanceof EntryTypeRefusedError)) return;
+  }
+  try {
+    const cleared = files.clearDirectory(folder);
+    for (const error of cleared.refused) report(error);
+  } catch (error) {
+    report(error);
   }
 }
 
