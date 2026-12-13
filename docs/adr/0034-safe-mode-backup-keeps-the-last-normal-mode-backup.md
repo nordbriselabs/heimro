@@ -10,7 +10,10 @@
   `backups/` from ADR-0012 ships (it blocks the first user build, section 5)
 - **Amends:** ADR-0012 §3 B8 (l. 159) and B9 (l. 163–164), §5 leftover cleanup (l. 296–297), §6
   layout and "Manual backup" (l. 317, l. 328–329), §7 (l. 370–371), §12 (l. 501–502); ADR-0020 §2
-  (l. 99–101), §3 first bullet (l. 118–126) and §5 (l. 200–201) (section 6 below). Marking ADR-0012
+  (l. 99–101), §3 first bullet (l. 118–126) and §5 (l. 200–201); and it moves the iOS exclusion of
+  `backups/` (`NSURLIsExcludedFromBackupKey`) out of ADR-0012's "Follow-up work outside M1"
+  (l. 571–573): it now blocks the first build that reaches users' devices, the beta included
+  (section 5). All amendments are listed in section 6. Marking ADR-0012
   and ADR-0020 "amended by ADR-0034" is a founder edit.
 - **Related:** #55 (this ADR); nordbriselabs/home-platform#355 and PR
   nordbriselabs/home-platform#372 (confirmation before a manual backup in safe mode); PR
@@ -122,8 +125,10 @@ and `deletePreviousBackups`):
 (`EntryTypeRefusedError` from `planRemoval` in `expo-leftover-files.ts`) before it deletes
 anything. A marker that cannot be judged is such an entry, and so is a foreign link under any other
 name. When any path that erases a manual-backup folder – B8, the leftover cleanup (section 3), the
-backup screen's delete (section 4), and ADR-0012's future "Delete all data" – gets
-`EntryTypeRefusedError` for a folder it is allowed to delete, it clears that folder instead:
+backup screen's delete (section 4), and ADR-0012's future "Delete all data", which removes
+`backups/manual/` folder by folder rather than `backups/` as a whole, so that one link does not
+block the others – gets `EntryTypeRefusedError` for a folder it is allowed to delete, it clears
+that folder instead:
 it confirms the folder is a directory (`kind`), lists it, and removes each entry directly in it
 whose name ends in `.zip` or `.partial` and that `lstat` confirms as a regular file right before
 its delete (the leftover cleanup's `removeFile`). An entry with such a name that is a link, a
@@ -135,16 +140,19 @@ every folder a delete may remove loses its ZIPs, whatever entry blocks the whole
   own `kind` throws is skipped, below), as today, and clears
   each one that `removeDirectory` refuses. It holds the live data, which the app opened in normal
   mode, so it replaces every kind, unjudged folders included. That data is not always the newest
-  the user had. In safe mode the user can restore the kept marked backup (ADR-0012 allows a
-  restore in safe mode, "Alternatives"); the app is then back in normal mode with the older data,
+  the user had. In safe mode the user can restore the kept marked backup (ADR-0012 R0: "Offered
+  in normal and in safe mode"); the app is then back in normal mode with the older data,
   and its next manual backup deletes the unmarked safe-mode backup, which holds newer changes,
   without asking. Those changes are not lost by it: before that restore's commit point, R8 wrote
   the live data – the same database the safe-mode backup snapshotted, unchanged since, because
-  safe mode hands out no database to write to – into the safety backup (ADR-0012 §6: exactly one,
-  shown on the backup screen with share, restore and delete, replaced only when the next restore
-  completes or the user deletes it), or, if R8's B2 or B3 failed, the user confirmed the folder
-  fallback and the old data stays as `data.damaged-<ms>/` until the user deletes it (ADR-0012 §6,
-  ADR-0029). The restore confirmation already names the backup's date, says that changes after it
+  safe mode hands out no database to write to – into `pending.zip`, which becomes the safety
+  backup `safety.zip` at R12 (P2) (ADR-0012 §6: exactly one, shown on the backup screen with
+  share, restore and delete, replaced only when the next restore completes or the user deletes
+  it, also through the storage-full offer, section 4), or, if R8's B2 or B3 failed, the user
+  confirmed the folder fallback and the old data stays as `data.damaged-<ms>/` until the user
+  deletes it (ADR-0012 §6, ADR-0029; v1 cannot restore it, see "Consequences" for that residual
+  risk). If the restore fails or is cancelled, the data is unchanged and the unmarked folder stays
+  anyway. The restore confirmation already names the backup's date, says that changes after it
   are not in it (section 4), and names the safety backup that it replaces and offers to share it
   first (ADR-0012 §6). So the unmarked folder is a second copy of data the device still holds, and
   normal mode keeps deleting it ("Alternatives": keep it or confirm first).
@@ -295,7 +303,10 @@ attempt had just verified, before the next attempt has verified its own.
   choice. With two kept manual backups it offers the unmarked one first, whatever the dates. It
   offers the marked one only as a second choice, and its text then names both dates and says that
   this is the backup this version can restore and that it may not be able to restore the other
-  one, as the screen's delete does. With one kept manual backup the offer is as today.
+  one, as the screen's delete does. With one kept manual backup the offer is as today. When it
+  offers the safety backup, its text names the safety backup's date and says that it holds the
+  data from before the last restore, which may be stored nowhere else on the device, and that
+  deleting it cannot be undone; the screen's delete of the safety backup says the same.
 - **Restore** is unchanged; it neither reads nor writes the marker. Sharing passes only the ZIP,
   never the marker (ADR-0012 §6).
 - **Privacy text (#4).** It says that after the safe mode up to two full manual backups stay on
@@ -327,7 +338,8 @@ attempt had just verified, before the next attempt has verified its own.
   unmarked finished folder (only a verified new backup replaces it, in B8), and neither its cleanup
   nor its B8 in safe mode deletes or clears a folder whose marker cannot be judged, nor lets such a
   folder displace a marked or unmarked folder from its kept set. Every path that erases a
-  manual-backup folder (its B8, the cleanup, the user's delete, "Delete all data") clears
+  manual-backup folder (its B8, the cleanup, the user's delete, "Delete all data", each folder by
+  folder, so one refused folder never blocks the others) clears
   a folder it may delete and `removeDirectory` refuses by its regular `*.zip` and `*.partial`
   files, never more: a link or another refused entry is never followed or deleted, so the folder
   and that entry stay (sections 2 and 3). The user's delete never deletes or clears a folder the
@@ -396,11 +408,17 @@ Each replaces or extends the quoted text of the accepted file (line numbers ther
 8. **ADR-0012 §7** (l. 370–371), "For a backup or a restore it offers to delete the previous manual
    or safety backup, never for support data": with two kept manual backups, the offer names the
    unmarked one first, whatever the dates, and the marked one only as a second choice, with the
-   warning of ADR-0034 §4 while the unmarked one is kept. The rest of the sentence stays.
+   warning of ADR-0034 §4 while the unmarked one is kept; an offer of the safety backup says that
+   it holds the data from before the last restore, which may be stored nowhere else (ADR-0034
+   §4). The rest of the sentence stays.
 9. **ADR-0012 §3 B9** (l. 163–164), "Delete `backup-work/`. Any failure or cancel deletes the
    partial outputs; the data folder is only read": plus, a manual backup that does not end `done`
    deletes its `<ms>/` folder if it holds nothing but `normal-mode.mark` (an empty folder, as
    before); a folder that holds a ZIP stays for the leftover cleanup (ADR-0020 §2).
+10. **ADR-0012 "Follow-up work outside M1"** (l. 571–573), "iOS: exclude `backups/`, …": the
+    exclusion of `backups/` blocks the first build that reaches users' devices, the beta included
+    (ADR-0034 §5); the rest of the item stays as it is. Likewise "Delete all data" (l. 576–577)
+    removes the manual backups folder by folder, with the clearing fallback of ADR-0034 §2.
 
 ### 7. Compatibility and data integrity
 
@@ -557,8 +575,11 @@ Each replaces or extends the quoted text of the accepted file (line numbers ther
   cleanup would need a rule for when it may go. A confirmation before every normal-mode backup
   that follows a safe mode would ask about a copy the device already holds, in the common case
   (an app update that fixed the start) about data older than the live data. Neither protects more
-  than the safety backup does: its loss needs a further restore, whose own confirmation names it
-  and offers to share it.
+  than the safety backup does: it is lost only by a further restore, whose own confirmation names
+  it and offers to share it, or by the user's own delete, on the backup screen or through the
+  storage-full offer, whose texts say that it holds the data from before the last restore
+  (section 4). The one case the safety backup does not cover, the folder fallback, is a residual
+  risk ("Consequences").
 - **A guardrail in `scripts/guard/` that pins the keep rule** – heavier than a test, and the tests
   plus the architect's compatibility review already catch a change to the deletion paths.
 
@@ -574,6 +595,21 @@ Each replaces or extends the quoted text of the accepted file (line numbers ther
   backup; on iOS it is also part of the device and iCloud backup, as the manual backup already is
   (ADR-0010), until the ADR-0012 follow-up excludes `backups/` from it, which blocks the first user
   build (section 5). The privacy text (#4) says so (section 4).
+- **Residual risk, accepted: restore of the marked backup after a folder fallback.** If the user
+  restores the kept marked backup in safe mode and R8 cannot back up the live data (B2 or B3 fail
+  for a reason other than storage or a B3 timeout), the user confirms the folder fallback and the
+  newer data stays only as `data.damaged-<ms>/`, which v1 cannot restore (ADR-0012 §6). The
+  unmarked safe-mode backup is then the only restorable copy of that data, and the next
+  normal-mode manual backup deletes it without asking (section 2). It is rare: R8's B2 and B3 run
+  on the same unchanged database that the safe-mode backup's B2 and B3 just passed, so it needs a
+  transient failure, and the folder fallback asks a second time first. A rule that keeps the
+  unmarked folder while a `data.damaged-*` folder exists was not taken: it would tie the manual
+  backups' keep rule to a second folder kind and keep a further full copy of personal data until
+  the user deletes the damaged folder by hand. The folder stays and is listed with its size on the
+  backup screen, so a later version can still repair it.
+- iOS: the exclusion of `backups/` from the device backup, which ADR-0012 listed under "Follow-up
+  work outside M1", now blocks the first build that reaches users' devices, the beta included
+  (section 5, amendment 10).
 - Readers of ADR-0012 §3, §5, §6, §7, §12 and ADR-0020 §2, §3, §5 have to read this ADR as well
   until the founder marks them amended.
 - Re-examine when a third kind of manual backup appears, when the clock-ahead risk is seen in
