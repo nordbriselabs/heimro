@@ -17,6 +17,7 @@ import {
   type BackupStepFiles,
   type BackupSteps,
   type LiveDataMode,
+  type ManualBackupFiles,
   type ManualBackupOptions,
 } from '../../../services/backup/backup-service';
 import { createDataLock, type DataLock } from '../../../services/backup/data-lock';
@@ -43,6 +44,7 @@ const ZIP = `${FOLDER}/${FILE_NAME}`;
 const PARTIAL = `${ZIP}.partial`;
 const BACKUP_WORK = `${DOCUMENTS}/backup-work`;
 const WORKING_COPY = `${BACKUP_WORK}/database.sqlite`;
+const MARKER = `${FOLDER}/normal-mode.mark`;
 const PREVIOUS_FOLDER = `${MANUAL}/${PREVIOUS_MS}`;
 const PREVIOUS_ZIP = `${PREVIOUS_FOLDER}/Wallory-Backup-2026-12-01.zip`;
 const LIVE_DATABASE = `${DOCUMENTS}/data/home.db`;
@@ -71,15 +73,24 @@ interface FileHooks {
   rename: ((from: string, to: string, rename: (from: string, to: string) => void) => void) | null;
   /** Paths whose `createDirectory` throws. */
   readonly failCreateDirectory: Set<string>;
+  /** Replaces the marker write; `createEmptyFile` is the fake's own. */
+  createEmptyFile: ((path: string, createEmptyFile: (path: string) => void) => void) | null;
 }
 
-type FakeBackupFiles = FakeLeftoverFiles & BackupStepFiles & { readonly hooks: FileHooks };
+type FakeBackupFiles = FakeLeftoverFiles & ManualBackupFiles & { readonly hooks: FileHooks };
 
-/** The fake leftover files plus `createDirectory`, with the live data in `data/`. */
+/** The fake leftover files plus `createDirectory` and `createEmptyFile`, with live data. */
 function backupFiles(): FakeBackupFiles {
   const fake = createFakeLeftoverFiles();
   fake.addFile(LIVE_DATABASE, LIVE_BYTES);
-  const hooks: FileHooks = { rename: null, failCreateDirectory: new Set() };
+  const hooks: FileHooks = { rename: null, failCreateDirectory: new Set(), createEmptyFile: null };
+  const createEmptyFile = (path: string): void => {
+    if (fake.kind(path.slice(0, path.lastIndexOf('/'))) !== 'directory') {
+      throw new Error('fake: no parent folder');
+    }
+    if (fake.kind(path) !== 'missing') throw new Error('fake: entry exists');
+    fake.addFile(path);
+  };
   return {
     ...fake,
     hooks,
@@ -91,6 +102,10 @@ function backupFiles(): FakeBackupFiles {
       if (fake.kind(path) !== 'missing') throw new Error('fake: entry exists');
       fake.addDirectory(path);
     },
+    createEmptyFile: (path) => {
+      if (hooks.createEmptyFile === null) createEmptyFile(path);
+      else hooks.createEmptyFile(path, createEmptyFile);
+    },
     rename: (from, to) => {
       if (hooks.rename === null) fake.rename(from, to);
       else hooks.rename(from, to, fake.rename);
@@ -101,6 +116,15 @@ function backupFiles(): FakeBackupFiles {
 /** A previous manual backup whose ZIP is intact. */
 function withPreviousBackup(files: FakeBackupFiles): void {
   files.addFile(PREVIOUS_ZIP, storedZip());
+}
+
+/**
+ * A previous manual backup from normal mode: an intact ZIP and the marker. The leftover cleanup
+ * keeps only the newest marked folder of two (ADR-0034 §3), but also the newest unmarked one.
+ */
+function withPreviousNormalModeBackup(files: FakeBackupFiles): void {
+  withPreviousBackup(files);
+  files.addFile(`${PREVIOUS_FOLDER}/normal-mode.mark`);
 }
 
 /** Fake steps B2–B8 over `files`, recording their calls. */
@@ -195,8 +219,11 @@ function backupEntries(files: FakeLeftoverFiles): readonly string[] {
 
 const relative = (path: string): string => path.slice(DOCUMENTS.length + 1);
 
-/** The entries after a backup that left exactly the new ZIP. */
-const ONLY_NEW_BACKUP = ['backups', 'backups/manual', relative(FOLDER), relative(ZIP)];
+/** The entries after a safe-mode backup that left exactly the new ZIP. */
+const ONLY_NEW_SAFE_MODE_BACKUP = ['backups', 'backups/manual', relative(FOLDER), relative(ZIP)];
+
+/** The entries after a normal-mode backup that left exactly the new ZIP and its marker. */
+const ONLY_NEW_BACKUP = [...ONLY_NEW_SAFE_MODE_BACKUP, relative(MARKER)];
 
 /** Whether a second operation gets the lock at once, i.e. the backup released it. */
 async function lockIsFree(lock: DataLock): Promise<boolean> {
@@ -307,7 +334,7 @@ describe('runManualBackup', () => {
         'data',
         'data/home.db',
       ]);
-      expect(backupEntries(files)).toEqual(ONLY_NEW_BACKUP);
+      expect(backupEntries(files)).toEqual(ONLY_NEW_SAFE_MODE_BACKUP);
     });
 
     it('renames only after a passed read-back', async () => {
@@ -357,7 +384,7 @@ describe('runManualBackup', () => {
 
     it('keeps the ZIP of a rename that reported a failure after it landed', async () => {
       const files = backupFiles();
-      withPreviousBackup(files);
+      withPreviousNormalModeBackup(files);
       files.hooks.rename = (from, to, rename) => {
         rename(from, to);
         throw new Error('fake: rename reported a failure');
@@ -370,7 +397,7 @@ describe('runManualBackup', () => {
       expect(files.kind(ZIP)).toBe('file');
       expect(files.kind(PREVIOUS_ZIP)).toBe('file');
       expect(files.kind(BACKUP_WORK)).toBe('missing');
-      // The next leftover cleanup keeps exactly one of them, the newest intact one.
+      // The next leftover cleanup keeps exactly one of them, the newest intact marked one.
       runLeftoverCleanup({ ...options.cleanup, files });
       expect(backupEntries(files)).toEqual(ONLY_NEW_BACKUP);
     });
@@ -574,7 +601,7 @@ describe('runManualBackup', () => {
 
     it('leaves its leftovers to the next leftover cleanup, which keeps only the new backup', async () => {
       const files = backupFiles();
-      withPreviousBackup(files);
+      withPreviousNormalModeBackup(files);
       files.failOn('removeDirectory', PREVIOUS_FOLDER);
       files.failOn('removeDirectory', BACKUP_WORK);
       const { options } = manualOptions(files);
@@ -753,7 +780,7 @@ describe('runManualBackup', () => {
       expect(reports).toEqual([{ name: 'Error', code: 'snapshot-failed', step: 'B2' }]);
     });
 
-    it('fails as B2 when backup-work/ cannot be created, and removes the empty <ms>/', async () => {
+    it('fails as B2 when backup-work/ cannot be created, and removes <ms>/ with only its marker', async () => {
       const files = backupFiles();
       files.hooks.failCreateDirectory.add(BACKUP_WORK);
       const { options } = manualOptions(files);
@@ -786,7 +813,7 @@ describe('runManualBackup', () => {
       },
     );
 
-    it('reports a failed removal of the empty <ms>/ and keeps the failure', async () => {
+    it('reports a failed removal of <ms>/ with only its marker and keeps the failure', async () => {
       const files = backupFiles();
       files.failOn('removeDirectory', FOLDER);
       const { options, reports } = manualOptions(files);
@@ -802,6 +829,254 @@ describe('runManualBackup', () => {
         { name: 'BackupArchiveError', code: 'archive-failed', step: 'B8' },
         { name: 'Error', code: 'error', step: 'B9' },
       ]);
+    });
+  });
+
+  describe('the normal-mode marker (ADR-0034 §1)', () => {
+    it('is written in normal mode as an empty regular file in <ms>/, before B2', async () => {
+      const files = backupFiles();
+      let markerAtB2: string | null = null;
+      const { options } = manualOptions(files);
+      const steps = fakeSteps(files, {
+        createSnapshot: (snapshotPath) => {
+          markerAtB2 = files.kind(MARKER);
+          files.addFile(snapshotPath, Uint8Array.from([1]));
+          return Promise.resolve(SNAPSHOT);
+        },
+      });
+
+      const outcome = await runManualBackup({ ...options, steps });
+
+      expect(outcome.status).toBe('done');
+      expect(markerAtB2).toBe('file');
+      expect(files.kind(MARKER)).toBe('file');
+      expect(files.bytesOf(MARKER)).toEqual(new Uint8Array());
+    });
+
+    it('is never written in safe mode', async () => {
+      const files = backupFiles();
+      const createEmptyFile = jest.fn<(path: string) => void>();
+      files.hooks.createEmptyFile = createEmptyFile;
+      const { options } = manualOptions(files, { mode: { kind: 'safe' } });
+
+      const outcome = await runManualBackup(options);
+
+      expect(outcome.status).toBe('done');
+      expect(createEmptyFile).not.toHaveBeenCalled();
+      expect(files.kind(MARKER)).toBe('missing');
+      expect(backupEntries(files)).toEqual(ONLY_NEW_SAFE_MODE_BACKUP);
+    });
+
+    it('is never part of the archive: B5-B7 get only the snapshot of B2-B4', async () => {
+      const files = backupFiles();
+      const snapshot: BackupSnapshot = {
+        ...SNAPSHOT,
+        files: [{ storedPath: 'photo/0194f3a2-7c1e-7abc-8def-0123456789ac.jpg', size: 3 }],
+      };
+      const { options } = manualOptions(files);
+      const steps = fakeSteps(files, {
+        createSnapshot: (snapshotPath) => {
+          files.addFile(snapshotPath, Uint8Array.from([1]));
+          return Promise.resolve(snapshot);
+        },
+      });
+      const writeArchive = jest.fn<BackupSteps['writeArchive']>((written, partialPath) =>
+        steps.writeArchive(written, partialPath),
+      );
+
+      const outcome = await runManualBackup({ ...options, steps: { ...steps, writeArchive } });
+
+      expect(outcome.status).toBe('done');
+      // The archive holds `manifest.json`, the working copy and `files/<storedPath>` of the
+      // snapshot only (backup-archive.ts). The service hands B5-B7 the snapshot unchanged, so the
+      // marker beside the ZIP in <ms>/ never becomes an entry.
+      expect(writeArchive).toHaveBeenCalledTimes(1);
+      expect(writeArchive).toHaveBeenCalledWith(snapshot, PARTIAL);
+      expect(files.kind(MARKER)).toBe('file');
+    });
+
+    it('fails the backup as B2 when it cannot be written, and deletes no previous backup', async () => {
+      const files = backupFiles();
+      withPreviousNormalModeBackup(files);
+      files.hooks.createEmptyFile = () => {
+        throw new Error('fake: createEmptyFile failed');
+      };
+      const mode = normalMode();
+      const { options, reports } = manualOptions(files, { mode });
+      const steps = options.steps as FakeSteps;
+
+      const outcome = await runManualBackup(options);
+
+      expect(outcome).toEqual({
+        status: 'done',
+        value: { status: 'failed', failure: B2_FOLDER_FAILED },
+      });
+      expect(steps.calls).toEqual([]);
+      expect(mode.recorded).toEqual([]);
+      // Only the new, empty <ms>/ is gone; the previous backup is untouched.
+      expect(backupEntries(files)).toEqual([
+        'backups',
+        'backups/manual',
+        relative(PREVIOUS_FOLDER),
+        relative(PREVIOUS_ZIP),
+        `${relative(PREVIOUS_FOLDER)}/normal-mode.mark`,
+      ]);
+      expect(reports).toEqual([{ name: 'Error', code: 'snapshot-failed', step: 'B2' }]);
+      expect(await lockIsFree(options.lock)).toBe(true);
+    });
+
+    it('removes <ms>/ when a write that failed still left the marker', async () => {
+      const files = backupFiles();
+      files.hooks.createEmptyFile = (path, createEmptyFile) => {
+        createEmptyFile(path);
+        throw new Error('fake: createEmptyFile reported a failure');
+      };
+      const { options } = manualOptions(files);
+
+      const outcome = await runManualBackup(options);
+
+      expect(outcome).toEqual({
+        status: 'done',
+        value: { status: 'failed', failure: B2_FOLDER_FAILED },
+      });
+      expect(backupEntries(files)).toEqual(['backups', 'backups/manual']);
+    });
+
+    it('keeps <ms>/ when a failed write left something else at its name', async () => {
+      const files = backupFiles();
+      files.hooks.createEmptyFile = (path) => {
+        files.addDirectory(path);
+        throw new Error('fake: createEmptyFile failed');
+      };
+      const { options, reports } = manualOptions(files);
+
+      const outcome = await runManualBackup(options);
+
+      expect(outcome).toEqual({
+        status: 'done',
+        value: { status: 'failed', failure: B2_FOLDER_FAILED },
+      });
+      expect(files.kind(MARKER)).toBe('directory');
+      expect(reports).toEqual([{ name: 'Error', code: 'snapshot-failed', step: 'B2' }]);
+    });
+
+    it('reports a failed removal of <ms>/ after a failed write and keeps the failure', async () => {
+      const files = backupFiles();
+      files.hooks.createEmptyFile = () => {
+        throw new Error('fake: createEmptyFile failed');
+      };
+      files.failOn('list', FOLDER);
+      const { options, reports } = manualOptions(files);
+
+      const outcome = await runManualBackup(options);
+
+      expect(outcome).toEqual({
+        status: 'done',
+        value: { status: 'failed', failure: B2_FOLDER_FAILED },
+      });
+      expect(files.kind(FOLDER)).toBe('directory');
+      expect(reports).toEqual([
+        { name: 'Error', code: 'snapshot-failed', step: 'B2' },
+        { name: 'Error', code: 'error', step: 'B9' },
+      ]);
+    });
+
+    it('lets a cancel after it remove <ms>/ with only the marker', async () => {
+      const files = backupFiles();
+      const signal = { aborted: false };
+      files.hooks.createEmptyFile = (path, createEmptyFile) => {
+        createEmptyFile(path);
+        signal.aborted = true;
+      };
+      const { options, reports } = manualOptions(files, { signal });
+      const steps = options.steps as FakeSteps;
+
+      const outcome = await runManualBackup(options);
+
+      expect(outcome).toEqual({ status: 'done', value: { status: 'cancelled' } });
+      expect(steps.calls).toEqual([]);
+      expect(backupEntries(files)).toEqual(['backups', 'backups/manual']);
+      expect(reports).toEqual([]);
+    });
+
+    it('lets a failure after it remove <ms>/ with only the marker', async () => {
+      const files = backupFiles();
+      withPreviousNormalModeBackup(files);
+      const { options } = manualOptions(files);
+      const steps = fakeSteps(files, {
+        readBack: () => Promise.reject(new BackupArchiveError(B8_FAILED)),
+      });
+
+      const outcome = await runManualBackup({ ...options, steps });
+
+      expect(outcome).toEqual({ status: 'done', value: { status: 'failed', failure: B8_FAILED } });
+      expect(files.kind(FOLDER)).toBe('missing');
+      expect(files.kind(PREVIOUS_ZIP)).toBe('file');
+    });
+
+    it('keeps <ms>/ when the kind of the marker throws, and reports B9', async () => {
+      const files = backupFiles();
+      const { options, reports } = manualOptions(files);
+      const steps = fakeSteps(files, {
+        readBack: () => {
+          // From now on the marker reads as a link or another entry type would (#175).
+          files.failOn('kind', MARKER);
+          return Promise.reject(new BackupArchiveError(B8_FAILED));
+        },
+      });
+
+      const outcome = await runManualBackup({ ...options, steps });
+
+      expect(outcome).toEqual({ status: 'done', value: { status: 'failed', failure: B8_FAILED } });
+      expect(files.kind(FOLDER)).toBe('directory');
+      expect(reports).toEqual([
+        { name: 'BackupArchiveError', code: 'archive-failed', step: 'B8' },
+        { name: 'Error', code: 'error', step: 'B9' },
+      ]);
+    });
+
+    it('keeps <ms>/ when the marker is no regular file', async () => {
+      const files = backupFiles();
+      files.hooks.createEmptyFile = (path) => files.addDirectory(path);
+      const { options, reports } = manualOptions(files);
+      const steps = fakeSteps(files, {
+        readBack: () => Promise.reject(new BackupArchiveError(B8_FAILED)),
+      });
+
+      await runManualBackup({ ...options, steps });
+
+      expect(files.kind(MARKER)).toBe('directory');
+      expect(reports).toEqual([{ name: 'BackupArchiveError', code: 'archive-failed', step: 'B8' }]);
+    });
+
+    it('keeps <ms>/ when it holds anything besides the marker', async () => {
+      const files = backupFiles();
+      files.failOn('removeFile', PARTIAL);
+      const { options } = manualOptions(files);
+      const steps = fakeSteps(files, {
+        readBack: () => Promise.reject(new BackupArchiveError(B8_FAILED)),
+      });
+
+      await runManualBackup({ ...options, steps });
+
+      expect(files.kind(PARTIAL)).toBe('file');
+      expect(files.kind(MARKER)).toBe('file');
+    });
+
+    it('keeps <ms>/ when its single entry is no marker', async () => {
+      const files = backupFiles();
+      const other = `${FOLDER}/notes.txt`;
+      const { options } = manualOptions(files, { mode: { kind: 'safe' } });
+      const steps = fakeSteps(files, {
+        createSnapshot: () => {
+          files.addFile(other);
+          return Promise.reject(new Error('fake: outside the contract'));
+        },
+      });
+
+      await expect(runManualBackup({ ...options, steps })).rejects.toThrow('outside the contract');
+
+      expect(files.kind(other)).toBe('file');
     });
   });
 
@@ -870,6 +1145,7 @@ describe('runManualBackup', () => {
         'backups/manual',
         `backups/manual/${later}`,
         `backups/manual/${later}/${FILE_NAME}`,
+        `backups/manual/${later}/normal-mode.mark`,
       ]);
     });
   });
