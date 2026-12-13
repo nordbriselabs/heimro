@@ -49,8 +49,14 @@ import {
 } from './backup-layout';
 import { runDataOperation, type DataOperationOutcome } from './data-operation';
 import type { DataLock } from './data-lock';
-import type { LeftoverCleanupOptions, LeftoverFiles } from './leftover-cleanup';
+import { EntryMissingError, EntryTypeRefusedError, PathRedirectedError } from './entry-errors';
+import {
+  EntryNotAFileError,
+  type LeftoverCleanupOptions,
+  type LeftoverFiles,
+} from './leftover-cleanup';
 import { isManualBackupFolderName } from './manual-backup-folders';
+import { deletePreviousManualBackups } from './previous-backup-deletion';
 
 /**
  * Adapter: the file operations of the backup service. The leftover cleanup's (`LeftoverFiles`,
@@ -478,8 +484,9 @@ class InvalidBackupTimeError extends Error {
  * Facade: a manual backup, B1–B9. B1 is `runDataOperation`: the data lock and the leftover
  * cleanup; a restore marker or a failed cleanup starts nothing. Then the folder
  * `backups/manual/<ms>/` and `runBackupSteps` into `<ms>/<fileName>`. After the rename, if the new
- * ZIP's end record reads back intact (`hasIntactEndRecord`), every other `<ms>` folder in
- * `backups/manual/` is deleted, so exactly one manual backup stays (ADR-0012 §6); outside safe mode
+ * ZIP's end record reads back intact (`hasIntactEndRecord`), the previous manual backups are
+ * deleted as ADR-0034 §2 says: in normal mode every other `<ms>` folder, in safe mode all but the
+ * newest from normal mode and the unjudged ones (`deletePreviousManualBackups`); outside safe mode
  * `last_backup_at` is set to `<ms>`, so the reminder and the backup screen share one date; then
  * B9. In normal mode the empty marker `normal-mode.mark` goes into `<ms>/` right after the folder
  * is created and before B2 (ADR-0034 §1); safe mode never writes it. A backup that does not end
@@ -599,7 +606,7 @@ function manualStepsAfterRename(
 ): AfterRenameAction[] {
   const previousBackup: AfterRenameAction = {
     step: 'previous-backup',
-    run: () => deletePreviousBackups(options.files, paths),
+    run: () => deletePreviousBackups(options, paths),
   };
   const { mode } = options;
   if (mode.kind === 'safe') return [previousBackup];
@@ -616,24 +623,46 @@ function manualStepsAfterRename(
 }
 
 /**
- * Deletes every `<ms>` folder in `backups/manual/` but the new one, only once the new ZIP's end
- * record reads back intact: without `fsync` a final name alone does not prove the file is whole
- * (ADR-0012 §5). Entries with other names are not the app's and stay.
+ * B8's deletion of the previous manual backups, only once the new ZIP's end record reads back
+ * intact: without `fsync` a final name alone does not prove the file is whole (ADR-0012 §5).
+ * Which folders go is ADR-0034 §2 (`deletePreviousManualBackups`); every error it goes on after is
+ * reported under `previous-backup`, and only a folder it could not delete or clear makes it throw.
  */
 function deletePreviousBackups(
-  files: BackupStepFiles,
+  options: ManualBackupOptions,
   paths: ManualBackupPaths,
 ): 'end-record-not-intact' | null {
+  const { files, report } = options;
   const { size, tail } = files.readEnd(paths.zipPath, END_RECORDS_MAX_LENGTH);
   if (!hasIntactEndRecord(tail, size)) return 'end-record-not-intact';
-  const newFolder = nameOf(paths.folder);
-  const previous = files
-    .list(paths.manual)
-    .filter((name) => name !== newFolder && isManualBackupFolderName(name))
-    .map((name) => joinPath(paths.manual, name))
-    .filter((path) => files.kind(path) === 'directory');
-  for (const path of previous) files.removeDirectory(path);
+  deletePreviousManualBackups({
+    files,
+    manualFolder: paths.manual,
+    newFolder: paths.folder,
+    mode: options.mode.kind,
+    reportError: (error) =>
+      report({ name: nameOfError(error), code: codeOfError(error), step: 'previous-backup' }),
+  });
   return null;
+}
+
+/** The errors of this app whose `code` is fixed and holds no path, so a report may carry it. */
+const ERRORS_WITH_SAFE_CODE = [
+  EntryTypeRefusedError,
+  EntryNotAFileError,
+  PathRedirectedError,
+  EntryMissingError,
+] as const;
+
+/**
+ * The loggable code of `error`: its own `code` if it is one of the app's errors with a fixed code,
+ * else `error`. An error of the platform may carry anything in its `code`, so it is never passed on.
+ */
+function codeOfError(error: unknown): string {
+  for (const errorClass of ERRORS_WITH_SAFE_CODE) {
+    if (error instanceof errorClass) return error.code;
+  }
+  return 'error';
 }
 
 /**

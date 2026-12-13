@@ -33,7 +33,7 @@ import {
   SAFETY_BACKUPS_FOLDER,
   SAFETY_ZIP,
 } from './backup-layout';
-import { EntryTypeRefusedError } from './entry-errors';
+import { removeOrClearFolder } from './manual-backup-folder-removal';
 import { judgeManualBackupFolders, keptManualBackupFolders } from './manual-backup-folders';
 
 /** The size of a file and its last bytes. */
@@ -341,6 +341,9 @@ function removePartialFiles(files: LeftoverFiles, directory: string): void {
  * judged and stay. Every folder is listed and read before anything is deleted, so a failed
  * listing deletes nothing and can never make an older backup look like the newest one.
  *
+ * A folder outside the kept sets is deleted, or cleared on a refusal, by the rule B8 shares
+ * (`removeOrClearFolder`, ADR-0034 §2).
+ *
  * After the judgement, each folder is handled on its own (ADR-0034 §3): a failure on one folder
  * or one `*.partial` is reported under `manual-backups` and the loop goes on, and none of them
  * fails the step. A folder that stays costs only storage, never a backup: each new backup gets a
@@ -366,6 +369,7 @@ function cleanManualBackups(
     if (keptPaths.has(folder.path)) {
       removeKeptPartialFiles(files, folder.path, report);
     } else {
+      // Every failure is already reported, and none fails the step, so the outcome is not needed.
       removeOrClearFolder(files, folder.path, report);
     }
   }
@@ -399,37 +403,6 @@ function removeKeptPartialFiles(
     } catch (error) {
       report(error);
     }
-  }
-}
-
-/**
- * Deletes the folder `folder` outside the kept sets. If `removeDirectory` refuses it for a link
- * or another entry type inside (`EntryTypeRefusedError`), clears it instead by the rules of
- * ADR-0034 §2 (`LeftoverFiles.clearDirectory`): its regular `*.zip` and `*.partial` files go, and
- * the refused entries and the folder stay. The refusal and every entry clearing refused are
- * reported, so the folder is reported again at every cleanup until someone removes the entry. ADR-0034 §2
- * clears only on a refusal: any other failure (a failed delete, a redirected path) is reported,
- * and the folder is tried again at the next cleanup.
- *
- * Call it only for a judged folder outside every kept set: clearing never decides that itself.
- */
-function removeOrClearFolder(
-  files: LeftoverFiles,
-  folder: string,
-  report: ReportFolderError,
-): void {
-  try {
-    files.removeDirectory(folder);
-    return;
-  } catch (error) {
-    report(error);
-    if (!(error instanceof EntryTypeRefusedError)) return;
-  }
-  try {
-    const cleared = files.clearDirectory(folder);
-    for (const error of cleared.refused) report(error);
-  } catch (error) {
-    report(error);
   }
 }
 

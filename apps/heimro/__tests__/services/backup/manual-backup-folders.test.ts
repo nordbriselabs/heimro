@@ -401,6 +401,35 @@ describe('keptManualBackupFolders (ADR-0034 §3)', () => {
     expect(takenAtOf(sets.kept)).toEqual([2000, 3000, 4000, 6000]);
   });
 
+  // B8 (`previous-backup-deletion.ts`) builds on these lists: each keeps the order of its input,
+  // also when the kinds are mixed and the input is not sorted by <ms>.
+  it('keeps the input order in kept, keepMarked and keepUnjudged with mixed, unsorted input', () => {
+    const unjudged = (takenAt: number): ManualBackupFolder => ({
+      path: `${MANUAL}/${takenAt}`,
+      takenAt,
+      marking: 'unjudged',
+    });
+    const folders: ManualBackupFolder[] = [
+      unjudged(9000),
+      judgedFolder(7000, 'marked', NOT_INTACT),
+      judgedFolder(2000, 'unmarked', INTACT(2000)),
+      unjudged(1000),
+      judgedFolder(5000, 'marked', INTACT(5000)),
+      judgedFolder(8000, 'marked', UNREADABLE),
+      unjudged(4000),
+      judgedFolder(3000, 'marked', INTACT(3000)),
+    ];
+
+    const sets = keptManualBackupFolders(folders);
+
+    expect(takenAtOf(sets.keepMarked)).toEqual([7000, 5000, 8000]);
+    expect(takenAtOf(sets.keepUnjudged)).toEqual([9000, 1000, 4000]);
+    expect(takenAtOf(sets.kept)).toEqual([9000, 7000, 2000, 1000, 5000, 8000, 4000]);
+    expect(takenAtOf(keptManualBackupFolders([...folders].reverse()).kept)).toEqual([
+      4000, 8000, 5000, 1000, 2000, 7000, 9000,
+    ]);
+  });
+
   // ADR-0034 §3 and §5 ("keep more, never less"): whatever the markers say, and whichever folder
   // is unjudged, the union holds every folder that the rule of today keeps among all folders at
   // their real state. Every combination of three folders is tried: a marking and a real state
