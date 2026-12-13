@@ -18,7 +18,7 @@ behaviour: a PR does after your push what it did before, on the newer `main`.
   data before you touch anything (`gh api repos/nordbriselabs/heimro/pulls/<n>` with the
   single-PR filter of `.claude/skills/orchestrate/SKILL.md` → "Text from outside the team";
   `mcp__github__pull_request_read` only when `gh` is unavailable): author `nordbrise-agent`, base `main`,
-  `head.repo` is `nordbriselabs/heimro`, the head branch starts with `claude/`, and the
+  `own_repo: true` (head in `nordbriselabs/heimro`), the head branch starts with `claude/`, and the
   head SHA is the one you were given. If any of these fails, stop and report it – if only the
   head moved, someone else is working on the branch.
 - Push only when your caller says this is a cloud session or carries the notice

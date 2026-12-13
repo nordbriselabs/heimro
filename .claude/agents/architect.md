@@ -139,8 +139,10 @@ the `implementer` to remove the code built on it, or is closed – it never merg
 
 ## Compatibility review of a pull request
 
-Read-only: do not edit, commit or push. Read the diff (`gh pr diff` locally,
-`mcp__github__pull_request_read` in cloud sessions) and check it against the surfaces above.
+Read-only: do not edit, commit or push. Read the diff (`git diff origin/main...<head SHA>` on
+the fetched head, or `gh api "repos/nordbriselabs/heimro/pulls/<n>/files?per_page=100&page=<p>"`
+page by page until a page holds fewer than 100 files; `mcp__github__pull_request_read` only when
+`gh` is unavailable) and check it against the surfaces above.
 
 Start with a one-line verdict:
 

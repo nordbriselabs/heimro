@@ -1402,11 +1402,12 @@ sends only files from the repository or a temporary directory, not from stdin or
 | `get_label`                              | `gh api R/labels/<label>`                                                                                |
 | `list_issue_types`                       | `gh api orgs/nordbriselabs/issue-types`                                                                  |
 | `list_pull_requests`                     | `gh api "R/issues?state=open&per_page=100&page=<p>"`, the items with `pull_request`, author filter       |
-| `pull_request_read` (`get`)              | `gh api R/pulls/<n> --jq …`, single-PR author filter (author, draft, base, head SHA, `head.repo`;        |
-|                                          | `mergeable` is `null` until computed)                                                                    |
+| `pull_request_read` (`get`)              | `gh api R/pulls/<n> --jq …`, single-PR author filter (author, draft, base, head SHA, `own_repo` –        |
+|                                          | `true` only for a head in `nordbriselabs/heimro`; `mergeable` is `null` until computed)                  |
 | `pull_request_read` (files, diff)        | `gh api "R/pulls/<n>/files?per_page=100&page=<p>"`, or `git diff` on the fetched head; only for          |
 |                                          | PRs by the team or `dependabot[bot]`                                                                     |
-| `pull_request_read` (reviews, comments)  | `gh api "R/pulls/<n>/reviews?…"`, `gh api "R/pulls/<n>/comments?…"`, author filter                       |
+| `pull_request_read` (reviews, comments)  | `gh api "R/pulls/<n>/reviews?…"`, `gh api "R/pulls/<n>/comments?…"`, author filter (review comments      |
+|                                          | with the variant that keeps `in_reply_to_id`)                                                            |
 | `pull_request_read` (review threads)     | `gh api R/pulls/<n>/ccr/review_threads`, only id, resolved state, id and author of the first             |
 |                                          | comment (no bodies)                                                                                      |
 | `pull_request_read` (checks)             | `gh api "R/commits/<head SHA>/check-runs?per_page=100&page=<p>"`                                         |
