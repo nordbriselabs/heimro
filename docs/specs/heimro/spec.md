@@ -763,7 +763,8 @@ inventory, garden) build on the same package.
   the store consoles (opt-in by the OS). Privacy policy and legal notice (Impressum) before
   release.
 - **Performance:** cold start under 2 seconds on a three-year-old device. Drawing and zooming at
-  60 fps. Photos are resized on save to a maximum of 3000 px long edge, original optionally kept.
+  60 fps. Photos are resized on save to a maximum of 3000 px long edge; v1.0 keeps no
+  original (ADR-0027 §7).
 - **Storage:** storage usage per property visible in the settings.
 - **Data safety:** no data loss on app crash (transactions). The backup file is fully restorable,
   covered by a test.
