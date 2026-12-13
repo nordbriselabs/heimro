@@ -4,6 +4,9 @@ import {
   isManualBackupFolderName,
   judgeManualBackupFolders,
   intactZipPathOf,
+  keepNewest,
+  keptManualBackupFolders,
+  type JudgedManualBackupFolder,
   type ManualBackupFolder,
   type ManualBackupFolderState,
 } from '../../../services/backup/manual-backup-folders';
@@ -302,5 +305,136 @@ describe('intactZipPathOf', () => {
 
   it('gives null for an unjudged folder', () => {
     expect(intactZipPathOf({ ...place, marking: 'unjudged' })).toBeNull();
+  });
+});
+
+/** A judged folder `<ms>` in a given state, for the pure keep rule. */
+function judgedFolder(
+  takenAt: number,
+  marking: JudgedManualBackupFolder['marking'],
+  state: ManualBackupFolderState,
+): JudgedManualBackupFolder {
+  return { path: `${MANUAL}/${takenAt}`, takenAt, marking, state };
+}
+
+const INTACT = (takenAt: number): ManualBackupFolderState => ({
+  kind: 'intact',
+  zipPath: `${MANUAL}/${takenAt}/Wallory-Backup.zip`,
+});
+const NOT_INTACT: ManualBackupFolderState = { kind: 'not-intact' };
+const UNREADABLE: ManualBackupFolderState = { kind: 'unreadable' };
+const UNFINISHED: ManualBackupFolderState = { kind: 'unfinished' };
+
+function takenAtOf(folders: readonly ManualBackupFolder[]): number[] {
+  return folders.map((folder) => folder.takenAt);
+}
+
+describe('keepNewest', () => {
+  it('keeps nothing of nothing', () => {
+    expect(keepNewest([])).toEqual([]);
+  });
+
+  it('keeps the newest intact folder by <ms>, not by listing order or text', () => {
+    const folders = [
+      judgedFolder(3000, 'unmarked', INTACT(3000)),
+      judgedFolder(20000, 'unmarked', UNFINISHED),
+      judgedFolder(900, 'unmarked', INTACT(900)),
+      judgedFolder(1000, 'unmarked', INTACT(1000)),
+    ];
+
+    expect(takenAtOf(keepNewest(folders))).toEqual([3000]);
+  });
+
+  it('keeps cut-short and unreadable folders newer than the newest intact one, in input order', () => {
+    const folders = [
+      judgedFolder(4000, 'unmarked', UNREADABLE),
+      judgedFolder(1000, 'unmarked', NOT_INTACT),
+      judgedFolder(2000, 'unmarked', INTACT(2000)),
+      judgedFolder(3000, 'unmarked', NOT_INTACT),
+    ];
+
+    expect(takenAtOf(keepNewest(folders))).toEqual([4000, 2000, 3000]);
+  });
+
+  it('keeps every final-named ZIP and no unfinished folder when none is intact', () => {
+    const folders = [
+      judgedFolder(1000, 'marked', NOT_INTACT),
+      judgedFolder(2000, 'marked', UNREADABLE),
+      judgedFolder(3000, 'marked', UNFINISHED),
+    ];
+
+    expect(takenAtOf(keepNewest(folders))).toEqual([1000, 2000]);
+  });
+});
+
+describe('keptManualBackupFolders (ADR-0034 §3)', () => {
+  it('keeps nothing of nothing', () => {
+    expect(keptManualBackupFolders([])).toEqual({
+      keepMarked: [],
+      keepUnmarked: [],
+      keepUnjudged: [],
+      kept: [],
+    });
+  });
+
+  it('applies the rule of today to each kind on its own and keeps every unjudged folder', () => {
+    const unjudged: ManualBackupFolder = {
+      path: `${MANUAL}/6000`,
+      takenAt: 6000,
+      marking: 'unjudged',
+    };
+    const folders: ManualBackupFolder[] = [
+      judgedFolder(1000, 'marked', INTACT(1000)),
+      judgedFolder(2000, 'unmarked', INTACT(2000)),
+      judgedFolder(3000, 'marked', INTACT(3000)),
+      judgedFolder(4000, 'unmarked', NOT_INTACT),
+      judgedFolder(5000, 'marked', UNFINISHED),
+      unjudged,
+      judgedFolder(500, 'unmarked', INTACT(500)),
+    ];
+
+    const sets = keptManualBackupFolders(folders);
+
+    expect(takenAtOf(sets.keepMarked)).toEqual([3000]);
+    expect(takenAtOf(sets.keepUnmarked)).toEqual([2000, 4000]);
+    expect(sets.keepUnjudged).toEqual([unjudged]);
+    expect(takenAtOf(sets.kept)).toEqual([2000, 3000, 4000, 6000]);
+  });
+
+  // ADR-0034 §3 and §5 ("keep more, never less"): whatever the markers say, and whichever folder
+  // is unjudged, the union holds every folder that the rule of today keeps among all folders at
+  // their real state. Every combination of three folders is tried: a marking and a real state
+  // each. An unjudged folder has a real state too, which the judgement could not see.
+  it('always contains keepNewest of all folders at their real state', () => {
+    const markings = ['marked', 'unmarked', 'unjudged'] as const;
+    const states = (takenAt: number): ManualBackupFolderState[] => [
+      INTACT(takenAt),
+      NOT_INTACT,
+      UNREADABLE,
+      UNFINISHED,
+    ];
+    const variants = (takenAt: number) =>
+      markings.flatMap((marking) => states(takenAt).map((state) => ({ takenAt, marking, state })));
+    let layouts = 0;
+    for (const a of variants(1000)) {
+      for (const b of variants(2000)) {
+        for (const c of variants(3000)) {
+          const real = [a, b, c].map(({ takenAt, state }) =>
+            judgedFolder(takenAt, 'unmarked', state),
+          );
+          const seen: ManualBackupFolder[] = [a, b, c].map(({ takenAt, marking, state }) =>
+            marking === 'unjudged'
+              ? { path: `${MANUAL}/${takenAt}`, takenAt, marking }
+              : judgedFolder(takenAt, marking, state),
+          );
+
+          const kept = takenAtOf(keptManualBackupFolders(seen).kept);
+
+          expect(kept).toEqual(expect.arrayContaining(takenAtOf(keepNewest(real))));
+          layouts += 1;
+        }
+      }
+    }
+    expect(layouts).toBe(12 ** 3);
   });
 });
