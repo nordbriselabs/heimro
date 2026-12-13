@@ -22,11 +22,18 @@ import { cutShortZip, storedZip } from '../../../test-support/stored-zip';
 // `backups/manual/` and runs every deletion path of the rule against each of them.
 //
 // Like the golden backups of ADR-0012 §12, the cases only grow: no case is removed or changed
-// while the rule holds. A later rule PR adds its layouts and its runs here (B8 in safe and normal
-// mode, the remaining layouts of ADR-0034 §5) instead of building a table of its own.
+// while the rule holds. A later rule PR adds its layouts and its runs here instead of building a
+// table of its own. Still open from ADR-0034 §5:
+// - #99: B8 in safe mode run against every layout, and B8 in normal mode against the layouts
+//   with a refused entry (the linked `x.zip` folder is cleared: its regular ZIP goes, `x.zip`
+//   stays and is reported, its target untouched).
+// - #103: the sequence case – an older marked and a newer unmarked folder, a restore of the
+//   marked backup in safe mode, then a normal-mode B8 (the unmarked folder's data is then in
+//   `safety.zip`, or in `data.damaged-<ms>/`).
 //
 // Synthetic data only. A link or another entry type is simulated by a `kind` that throws, as the
-// file adapter's `kind` does for one (#175).
+// file adapter's `kind` does for one (#175), or by the fake's `addLink`, which `removeFile`,
+// `removeDirectory` and clearing refuse as well.
 
 const MANUAL = `${FAKE_DOCUMENT_DIRECTORY}/backups/manual`;
 const ZIP = 'Wallory-Backup.zip';
@@ -44,6 +51,11 @@ interface GoldenLayout {
   readonly keepUnjudged: readonly number[];
   /** How many failed reads the judgement reports: each unjudged folder or skipped entry once. */
   readonly reported: number;
+  /**
+   * How many failures the cleanup reports after the judgement (step `manual-backups`): each
+   * entry it could not remove, which never makes it fail (ADR-0034 §3). None if left out.
+   */
+  readonly cleanupReported?: number;
   /** The entries in `backups/manual/` after the leftover cleanup, relative to it, in any order. */
   readonly afterCleanup: readonly string[];
 }
@@ -255,6 +267,25 @@ const GOLDEN_LAYOUTS: readonly GoldenLayout[] = [
     afterCleanup: ['2000', `2000/${ZIP}`, '3000', `3000/${ZIP}`, `3000/${ZIP}.partial`],
   },
   {
+    // The linked `*.partial` is reported per entry and stays, its target untouched; the other
+    // `*.partial` files go, the other folders are still handled, and the cleanup ends `done`.
+    name: 'a kept folder whose *.partial is a link',
+    arrange: (files) => {
+      intactZip(files, 1000);
+      intactZip(files, 2000);
+      files.addLink(`${MANUAL}/2000/a.zip.partial`);
+      partial(files, 2000);
+      cutShort(files, 3000);
+      partial(files, 3000);
+    },
+    keepMarked: [],
+    keepUnmarked: [2000, 3000],
+    keepUnjudged: [],
+    reported: 0,
+    cleanupReported: 1,
+    afterCleanup: ['2000', `2000/${ZIP}`, '2000/a.zip.partial', '3000', `3000/${ZIP}`],
+  },
+  {
     // A folder without a final-named ZIP is never kept, whatever its marking; only an unjudged
     // one stays, since its real state is unknown.
     name: 'unfinished',
@@ -286,6 +317,10 @@ function judge(files: FakeLeftoverFiles): { folders: ManualBackupFolder[]; repor
     },
   });
   return { folders, reported };
+}
+
+function stepOf(error: unknown): string | undefined {
+  return error instanceof LeftoverCleanupFailedError ? error.step : undefined;
 }
 
 function takenAtOf(folders: readonly ManualBackupFolder[]): number[] {
@@ -322,7 +357,7 @@ describe('golden layouts of backups/manual/ (ADR-0034 §5)', () => {
         expect(reported).toBe(layout.reported);
       });
 
-      it('the leftover cleanup keeps exactly the kept sets and reports each failed read once', () => {
+      it('the leftover cleanup keeps exactly the kept sets and reports each failure once', () => {
         const files = layoutOf(layout);
         const errors: unknown[] = [];
 
@@ -334,11 +369,14 @@ describe('golden layouts of backups/manual/ (ADR-0034 §5)', () => {
         });
 
         expect(result).toBe('done');
-        expect(errors).toHaveLength(layout.reported);
-        for (const error of errors) {
-          expect(error).toBeInstanceOf(LeftoverCleanupFailedError);
-          expect(error).toMatchObject({ step: 'manual-backup-check' });
-        }
+        expect(errors).toHaveLength(layout.reported + (layout.cleanupReported ?? 0));
+        for (const error of errors) expect(error).toBeInstanceOf(LeftoverCleanupFailedError);
+        expect(errors.filter((error) => stepOf(error) === 'manual-backup-check')).toHaveLength(
+          layout.reported,
+        );
+        expect(errors.filter((error) => stepOf(error) === 'manual-backups')).toHaveLength(
+          layout.cleanupReported ?? 0,
+        );
         expect(manualEntries(files)).toEqual([...layout.afterCleanup].sort());
       });
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
+import { EntryTypeRefusedError } from '../../../services/backup/entry-errors';
 import {
   EntryNotAFileError,
   LeftoverCleanupFailedError,
@@ -483,6 +484,198 @@ describe('runLeftoverCleanup', () => {
           'backups/manual/2000/Wallory-Backup.zip',
           'backups/manual/3000',
           'backups/manual/3000/Wallory-Backup.zip',
+        ]);
+      });
+    });
+
+    describe('each folder on its own (ADR-0034 §3)', () => {
+      const ZIP = 'Wallory-Backup.zip';
+
+      function causesOf(errors: readonly unknown[]): unknown[] {
+        return errors.map((error) => (error as Error).cause);
+      }
+
+      it('a folder whose delete throws does not stop the others; it is reported and stays', () => {
+        const files = createFakeLeftoverFiles();
+        files.addFile(`${MANUAL}/1000/${ZIP}`, storedZip());
+        files.addFile(`${MANUAL}/2000/${ZIP}`, storedZip());
+        files.addFile(`${MANUAL}/3000/${ZIP}`, storedZip());
+        files.failOn('removeDirectory', `${MANUAL}/1000`);
+
+        const { result, errors } = run(files);
+
+        expect(result).toBe('done');
+        expect(stepsOf(errors)).toEqual(['manual-backups']);
+        // Not a refusal, so nothing is cleared: the folder is tried again at the next cleanup.
+        expect(files.entries()).toEqual([
+          'backups',
+          'backups/manual',
+          'backups/manual/1000',
+          `backups/manual/1000/${ZIP}`,
+          'backups/manual/3000',
+          `backups/manual/3000/${ZIP}`,
+        ]);
+      });
+
+      it('clears a refused folder outside the kept sets: its ZIP and partial files go, the link and the folder stay', () => {
+        const files = createFakeLeftoverFiles();
+        files.addFile(`${MANUAL}/1000/${ZIP}`, storedZip());
+        files.addFile(`${MANUAL}/1000/${ZIP}.partial`);
+        files.addFile(`${MANUAL}/1000/notes.txt`);
+        files.addLink(`${MANUAL}/1000/foreign`);
+        files.addFile(`${MANUAL}/500/${ZIP}`, storedZip());
+        files.addFile(`${MANUAL}/2000/${ZIP}`, storedZip());
+
+        const { result, errors } = run(files);
+
+        expect(result).toBe('done');
+        // The refused delete, then the link that clearing refused as well.
+        expect(stepsOf(errors)).toEqual(['manual-backups', 'manual-backups']);
+        expect(causesOf(errors)).toEqual([
+          expect.any(EntryTypeRefusedError),
+          expect.any(EntryTypeRefusedError),
+        ]);
+        expect(files.entries()).toEqual([
+          'backups',
+          'backups/manual',
+          'backups/manual/1000',
+          'backups/manual/1000/foreign',
+          'backups/manual/1000/notes.txt',
+          'backups/manual/2000',
+          `backups/manual/2000/${ZIP}`,
+        ]);
+      });
+
+      it('reports a refused folder whose clearing throws, keeps it and handles the others', () => {
+        const files = createFakeLeftoverFiles();
+        files.addFile(`${MANUAL}/1000/${ZIP}`, storedZip());
+        files.addLink(`${MANUAL}/1000/foreign`);
+        files.addFile(`${MANUAL}/1500/${ZIP}`, storedZip());
+        files.addFile(`${MANUAL}/2000/${ZIP}`, storedZip());
+        files.failOn('clearDirectory', `${MANUAL}/1000`);
+
+        const { result, errors } = run(files);
+
+        expect(result).toBe('done');
+        expect(stepsOf(errors)).toEqual(['manual-backups', 'manual-backups']);
+        expect(causesOf(errors)[0]).toBeInstanceOf(EntryTypeRefusedError);
+        expect(files.entries()).toEqual([
+          'backups',
+          'backups/manual',
+          'backups/manual/1000',
+          `backups/manual/1000/${ZIP}`,
+          'backups/manual/1000/foreign',
+          'backups/manual/2000',
+          `backups/manual/2000/${ZIP}`,
+        ]);
+      });
+
+      it.each(['normal-mode.mark', 'x.zip'])(
+        'neither deletes nor clears an unjudged folder with a regular ZIP and a linked %s',
+        (linkName) => {
+          const files = createFakeLeftoverFiles();
+          files.addFile(`${MANUAL}/1000/${ZIP}`, storedZip());
+          files.addFile(`${MANUAL}/1000/${ZIP}.partial`);
+          files.addLink(`${MANUAL}/1000/${linkName}`);
+          files.addFile(`${MANUAL}/2000/${ZIP}`, storedZip());
+
+          const { result, errors } = run(files);
+
+          expect(result).toBe('done');
+          expect(stepsOf(errors)).toEqual(['manual-backup-check']);
+          // Kept like every unjudged folder: only its regular `*.partial` goes.
+          expect(files.entries()).toEqual([
+            'backups',
+            'backups/manual',
+            'backups/manual/1000',
+            `backups/manual/1000/${ZIP}`,
+            `backups/manual/1000/${linkName}`,
+            'backups/manual/2000',
+            `backups/manual/2000/${ZIP}`,
+          ]);
+        },
+      );
+
+      it('reports a linked partial file in a kept folder, leaves it and its target, and removes the others', () => {
+        const files = createFakeLeftoverFiles();
+        withLiveData(files);
+        files.addFile(`${MANUAL}/2000/${ZIP}`, storedZip());
+        files.addLink(`${MANUAL}/2000/a.zip.partial`);
+        files.addFile(`${MANUAL}/2000/b.zip.partial`);
+        files.addFile(`${MANUAL}/3000/${ZIP}`, storedZip().slice(0, -1));
+        files.addFile(`${MANUAL}/3000/${ZIP}.partial`);
+
+        const { result, errors } = run(files);
+
+        expect(result).toBe('done');
+        expect(stepsOf(errors)).toEqual(['manual-backups']);
+        expect(causesOf(errors)[0]).toBeInstanceOf(EntryTypeRefusedError);
+        expect(files.bytesOf(`${FAKE_DOCUMENT_DIRECTORY}/data/home.db`)).toEqual(
+          new Uint8Array([1, 2, 3]),
+        );
+        expect(files.entries()).toEqual([
+          'backups',
+          'backups/manual',
+          'backups/manual/2000',
+          `backups/manual/2000/${ZIP}`,
+          'backups/manual/2000/a.zip.partial',
+          'backups/manual/3000',
+          `backups/manual/3000/${ZIP}`,
+          ...LIVE_DATA,
+        ]);
+      });
+
+      it('reports a partial file in a kept folder whose delete throws and removes the others', () => {
+        const files = createFakeLeftoverFiles();
+        files.addFile(`${MANUAL}/2000/${ZIP}`, storedZip());
+        files.addFile(`${MANUAL}/2000/a.zip.partial`);
+        files.addFile(`${MANUAL}/2000/b.zip.partial`);
+        files.failOn('removeFile', `${MANUAL}/2000/a.zip.partial`);
+
+        const { result, errors } = run(files);
+
+        expect(result).toBe('done');
+        expect(stepsOf(errors)).toEqual(['manual-backups']);
+        expect(files.entries()).toEqual([
+          'backups',
+          'backups/manual',
+          'backups/manual/2000',
+          `backups/manual/2000/${ZIP}`,
+          'backups/manual/2000/a.zip.partial',
+        ]);
+      });
+
+      it('reports a kept folder that cannot be listed again and still handles the others', () => {
+        const fake = createFakeLeftoverFiles();
+        fake.addFile(`${MANUAL}/2000/${ZIP}`, storedZip());
+        fake.addFile(`${MANUAL}/2000/${ZIP}.partial`);
+        fake.addFile(`${MANUAL}/3000/${ZIP}`, storedZip().slice(0, -1));
+        fake.addFile(`${MANUAL}/3000/${ZIP}.partial`);
+        // The judgement lists each folder once; the second listing of 2000 fails.
+        let listingsOf2000 = 0;
+        const files: FakeLeftoverFiles = {
+          ...fake,
+          list: (path) => {
+            if (path === `${MANUAL}/2000`) {
+              listingsOf2000 += 1;
+              if (listingsOf2000 > 1) throw new Error('fake: list failed');
+            }
+            return fake.list(path);
+          },
+        };
+
+        const { result, errors } = run(files);
+
+        expect(result).toBe('done');
+        expect(stepsOf(errors)).toEqual(['manual-backups']);
+        expect(files.entries()).toEqual([
+          'backups',
+          'backups/manual',
+          'backups/manual/2000',
+          `backups/manual/2000/${ZIP}`,
+          `backups/manual/2000/${ZIP}.partial`,
+          'backups/manual/3000',
+          `backups/manual/3000/${ZIP}`,
         ]);
       });
     });
