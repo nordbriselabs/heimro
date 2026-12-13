@@ -61,8 +61,8 @@ sessions. Instructions and agents must work in both.
   login per session in `.git/claude-identity/`, and in a local session these GitHub writes are
   blocked unless that file says `nordbrise-agent`: `gh pr`, `gh issue`, `gh label` and `gh api`
   writes, `git push` and `git subtree push`, and GitHub MCP write tools. Other `gh` commands
-  (e.g. `gh release`, `gh repo edit`) are not covered, and the check is not enforced when the hook
-  itself cannot run (`docs/agent-team.md` → "Local sessions", "Limits of the merge guard"). The
+  that write (e.g. `gh release create`, `gh repo edit`) are blocked in every session ("Guardrails"
+  → "Merge guard"), and the check is not enforced when the hook itself cannot run (`docs/agent-team.md` → "Local sessions", "Limits of the merge guard"). The
   notice covers `gh` and `git` over HTTPS: locally the remote must use
   HTTPS, and no GitHub MCP server with the founder's token may be configured.
   A subagent, which may not see the notice, writes to GitHub only when its caller's prompt says
@@ -294,7 +294,14 @@ These rules are enforced, not only written down:
   never `.env…`, keys, `.git` or local settings – a copy made beforehand is not caught), and
   `gh api` endpoint paths with a percent-escape, `;`, `\` or a `.`/`..` segment, and every gh
   placeholder (`{owner}`, `{repo}`, `{branch}`, `:owner`, …) in the endpoint or a `-F` value,
-  which gh fills in after the check from values it does not validate.
+  which gh fills in after the check from values it does not validate. It blocks, in every
+  session, changes to settings and access: `gh api` writes outside the issues, pull requests,
+  milestones and labels of a repository (the repository itself, rulesets, branch protection,
+  collaborators, hooks, keys, environments, Actions settings, secrets, organizations, users,
+  gists, releases, workflows), GraphQL mutations on such things, the writing subcommands of
+  `gh repo`, `gh secret`, `gh variable`, `gh workflow`, `gh run`, `gh release`, `gh extension`
+  and similar, and GitHub MCP tools that write to repositories, rulesets, collaborators, hooks,
+  secrets, teams or organizations. Such a change is always the founder's.
   In a
   local session it blocks every GitHub write unless the session's stored login is
   `nordbrise-agent` ("Where agents run"). It blocks merges while `.claude/` or `scripts/guard/` in
@@ -328,9 +335,9 @@ These rules are enforced, not only written down:
   Bash (`sed`, `prettier --write`, …). Bash edits skip the founder's permission prompts. The stop
   label, the run lock, the founder-decision rules and the deviation checks of the orchestrate
   skill are instructions as well. In cloud sessions the merge guard lets every `gh api` write
-  through except merges, writes to file contents or refs, edits, deletes and dismissals of
-  comments and reviews, approvals and files from outside the repository and temporary
-  directories. So "never delete a milestone", the label rules (re-read before and after, never
+  on issues, pull requests, milestones and labels through except merges, edits, deletes and
+  dismissals of comments and reviews, approvals and files from outside the repository and
+  temporary directories. So "never delete a milestone", the label rules (re-read before and after, never
   set or remove `on-hold` or `autopilot-stop` on one's own) and the other `gh api` writes of
   `docs/agent-team.md` → "GitHub in cloud sessions" hold only because agents follow them.
 - If a guardrail blocks you, fix the cause. If you think a rule is wrong, say so in the PR and

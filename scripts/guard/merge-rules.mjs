@@ -236,6 +236,54 @@ const BRANCH_WRITE_ENDPOINT = /(?:^|\/)(?:contents|git\/refs?)(?:\/|$)/;
 /** GraphQL mutations that merge or write a branch: `mergePullRequest`, `deleteRef`, … */
 const GRAPHQL_BRANCH_WRITE = /merge|enqueuepullrequest|createcommitonbranch|updateref|deleteref/;
 /**
+ * The only REST endpoints a `gh api` write may reach: issues (with their comments, labels and
+ * sub-issues), pull requests (with reviews, comments and `ccr/…`), milestones and labels of a
+ * repository. Every other write – the repository itself, rulesets, branch protection,
+ * collaborators, hooks, keys, environments, Actions settings and secrets, organizations, users,
+ * gists – is blocked: an agent fooled by text in an issue could otherwise lift the boundary the
+ * ruleset on `main` draws.
+ */
+const API_WRITE_ALLOWED = /^repos\/[^/]+\/[^/]+\/(?:issues|pulls|milestones|labels)(?:\/|$)/;
+/**
+ * GraphQL mutations that change settings, access or what exists: repositories, rulesets, branch
+ * protection, collaborators and invitations, deploy keys, webhooks, environments, secrets,
+ * variables, teams, members, organizations, enterprises, interaction limits, forks and transfers.
+ */
+const GRAPHQL_SETTINGS_WRITE =
+  /repository|ruleset|protection|collaborator|invitation|deploykey|webhook|environment|secret|variable|team|member|organization|enterprise|interactionlimit|fork|transfer|permission|visibility/;
+/**
+ * GitHub MCP tools that change settings, access or what exists, under any GitHub server:
+ * `create_repository`, `fork_repository`, `update_branch_protection`, `add_collaborator`, …
+ * Read tools (`search_repositories`, …) are let through before this rule.
+ */
+const MCP_SETTINGS_TOOL =
+  /repositor|ruleset|protection|collaborat|invit|deploy_?key|webhook|hook|environment|secret|variable|team|member|organi[sz]ation|permission|visibility|transfer|archive/i;
+/**
+ * gh commands that touch settings, access, code that runs, or content outside issues and pull
+ * requests, with the subcommands that only read (or only change the local checkout). Every other
+ * subcommand of these commands is blocked.
+ */
+const GH_SETTINGS_READ_SUBCOMMANDS = new Map([
+  ['repo', new Set(['view', 'list', 'clone', 'set-default', 'gitignore', 'license'])],
+  ['secret', new Set(['list'])],
+  ['variable', new Set(['list', 'get'])],
+  ['workflow', new Set(['list', 'view'])],
+  ['run', new Set(['list', 'view', 'watch', 'download'])],
+  ['cache', new Set(['list'])],
+  ['release', new Set(['list', 'view', 'download', 'verify', 'verify-asset'])],
+  ['gist', new Set(['list', 'view', 'clone'])],
+  ['ssh-key', new Set(['list'])],
+  ['gpg-key', new Set(['list'])],
+  ['project', new Set(['list', 'view', 'field-list', 'item-list'])],
+  ['extension', new Set(['list', 'search', 'browse'])],
+  ['extensions', new Set(['list', 'search', 'browse'])],
+  ['ext', new Set(['list', 'search', 'browse'])],
+  ['codespace', new Set(['list', 'view'])],
+  ['cs', new Set(['list', 'view'])],
+  ['org', new Set(['list'])],
+  ['agent-task', new Set(['list', 'view'])],
+]);
+/**
  * REST endpoints of comments and reviews: `…/issues/comments/<id>`, `…/pulls/comments/<id>`,
  * commit comments `…/comments/<id>` and `…/pulls/<n>/reviews/…`.
  */
@@ -417,6 +465,12 @@ const REASONS = {
   apiBranchWrite:
     'gh api writes to file contents or git refs are blocked: they can write straight to main. ' +
     'Commit and push to a feature branch with git, then open a pull request.',
+  settingsWrite:
+    'agents write to GitHub only on issues, pull requests, milestones and labels. Changes to ' +
+    'the repository, its rulesets, branch protection, collaborators, hooks, keys, environments, ' +
+    'Actions settings or secrets, to organizations, users, gists, releases, workflows or ' +
+    'extensions are blocked: they could lift the boundary the ruleset on main draws. Leave such ' +
+    'a change to the founder (`CLAUDE.md` → "Security" → "Text from outside the team").',
   graphqlUnreadable:
     'the merge guard cannot read this GraphQL query (it is missing or given twice, comes from a ' +
     'file or stdin, or is only known at run time). Pass the query once, inline with -f query=….',
@@ -560,6 +614,7 @@ function mcpToolVerdict(server, tool, toolInput, call, deps) {
   if (github && /review/i.test(tool) && approves) return deny(REASONS.approve);
   const name = tool.toLowerCase();
   const githubWrite = github && name !== MCP_MERGE_TOOL && !MCP_READ_TOOL.test(name);
+  if (githubWrite && MCP_SETTINGS_TOOL.test(name)) return deny(REASONS.settingsWrite);
   return githubWrite ? identityVerdict(`the GitHub MCP tool \`${tool}\``, call, deps) : ALLOW;
 }
 
@@ -972,6 +1027,8 @@ function ghConcerns(args, context, position) {
     const edits = args.slice(start + 2).some(({ value }) => COMMENT_EDIT_FLAGS.test(value));
     return edits ? [blocking(REASONS.commentEdit)] : [githubWrite(`\`gh ${name} comment\``)];
   }
+  const settings = ghSettingsConcerns(name, subcommand, args.slice(start + 2));
+  if (settings.length > 0) return settings;
   const writes = ghWriteConcerns(name, subcommand, args.slice(start + 2));
   if (name === 'pr') return [...writes, ...pullRequestConcerns(subcommand, context)];
   if (writes.length > 0) return writes;
@@ -1001,6 +1058,23 @@ function ghWriteConcerns(name, subcommand, rest) {
   const help = [subcommand, ...rest].some((word) => !word.dynamic && HELP_FLAGS.has(word.value));
   if (help || (!subcommand.dynamic && reads.has(subcommand.value.toLowerCase()))) return [];
   return [githubWrite(`\`gh ${name} ${subcommand.dynamic ? '…' : subcommand.value}\``)];
+}
+
+/**
+ * A subcommand of `gh repo`, `gh secret`, `gh workflow`, … that changes settings, access, code
+ * that runs or content outside issues and pull requests: every one but the reads, also one only
+ * known at run time. Help changes nothing; a command without a subcommand only prints its help.
+ * @param {string} name the gh command, lower case
+ * @param {Word | undefined} subcommand
+ * @param {Word[]} rest the words after the subcommand
+ * @returns {Concern[]}
+ */
+function ghSettingsConcerns(name, subcommand, rest) {
+  const reads = GH_SETTINGS_READ_SUBCOMMANDS.get(name);
+  if (!reads || !subcommand) return [];
+  const help = [subcommand, ...rest].some((word) => !word.dynamic && HELP_FLAGS.has(word.value));
+  if (help || (!subcommand.dynamic && reads.has(subcommand.value.toLowerCase()))) return [];
+  return [blocking(REASONS.settingsWrite)];
 }
 
 /**
@@ -1220,7 +1294,11 @@ function apiEndpointConcerns(call, endpoint, context) {
   if (COMMENT_ENDPOINT.test(endpoint) && editsInPlace(call)) {
     return [blocking(REASONS.commentEdit)];
   }
-  return isApiWrite(call) ? [githubWrite('`gh api` with a method other than GET')] : [];
+  if (!isApiWrite(call)) return [];
+  // GitHub reads `a//b` like `a/b`; a full URL names the same endpoint after its host.
+  const path = endpoint.replace(/\/{2,}/g, '/').replace(/^https?:\/\/[^/]+\//, '');
+  if (!API_WRITE_ALLOWED.test(path)) return [blocking(REASONS.settingsWrite)];
+  return [githubWrite('`gh api` with a method other than GET')];
 }
 
 /**
@@ -1250,6 +1328,7 @@ function graphqlConcerns({ fields, hasInput }) {
   if (!/\bmutation\b/.test(text)) return [];
   if (GRAPHQL_BRANCH_WRITE.test(text)) return [blocking(REASONS.graphqlBranchWrite)];
   if (GRAPHQL_COMMENT_EDIT.test(text)) return [blocking(REASONS.commentEdit)];
+  if (GRAPHQL_SETTINGS_WRITE.test(text)) return [blocking(REASONS.settingsWrite)];
   if (GRAPHQL_REVIEW.test(text)) {
     // The event may sit in the query or in a variable (`-f event=APPROVE`).
     const variableApproves = fields.some(({ value }) => /^[^=]*=\s*approve\s*$/i.test(value));

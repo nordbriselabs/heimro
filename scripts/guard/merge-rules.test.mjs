@@ -199,6 +199,34 @@ describe('guardVerdict for tools other than Bash', () => {
     }
   });
 
+  it('blocks GitHub MCP tools that change settings, access or what exists', () => {
+    for (const tool of [
+      'mcp__github__create_repository',
+      'mcp__github__fork_repository',
+      'mcp__github__update_repository',
+      'mcp__github__update_branch_protection',
+      'mcp__github__add_collaborator',
+      'mcp__github__create_webhook',
+      'mcp__plugin_github_github__set_secret',
+      'mcp__github-enterprise__update_ruleset',
+    ]) {
+      assertDenied(
+        guardVerdict({ tool_name: tool, tool_input: {} }, noLookups),
+        /write to GitHub only on issues, pull requests, milestones and labels/,
+      );
+    }
+    for (const tool of [
+      'mcp__github__search_repositories',
+      'mcp__github__get_repository_tree',
+      'mcp__github__list_secret_scanning_alerts',
+      'mcp__files__create_repository',
+    ]) {
+      assert.deepEqual(guardVerdict({ tool_name: tool, tool_input: {} }, noLookups), {
+        allow: true,
+      });
+    }
+  });
+
   it('leaves comment-like tools of non-GitHub servers alone', () => {
     for (const tool of [
       'mcp__ccd_session__dismiss_task',
@@ -1304,6 +1332,126 @@ describe('commandConcerns', () => {
       /GraphQL mutation merges or writes a branch/,
     );
     assert.deepEqual(kinds("gh api graphql -fquery='query { viewer { login } }' -F n=$N"), []);
+  });
+
+  it('lets gh api write only to issues, pull requests, milestones and labels', () => {
+    const blocked = /write to GitHub only on issues, pull requests, milestones and labels/;
+    for (const command of [
+      'gh api -X PATCH repos/o/r -f visibility=private',
+      'gh api -X DELETE repos/o/r',
+      'gh api -X PUT repos/o/r/rulesets/1 --input ruleset.json',
+      'gh api -X DELETE repos/o/r/rulesets/1',
+      'gh api repos/o/r/rulesets -f name=x',
+      'gh api -X PUT repos/o/r/branches/main/protection --input p.json',
+      'gh api -X DELETE repos/o/r/branches/main/protection',
+      'gh api -X PUT repos/o/r/collaborators/someone -f permission=admin',
+      'gh api -X POST repos/o/r/hooks -f name=web',
+      'gh api -X POST repos/o/r/keys -f key=x',
+      'gh api -X PUT repos/o/r/environments/prod',
+      'gh api -X PUT repos/o/r/actions/permissions -F enabled=true',
+      'gh api -X PUT repos/o/r/actions/secrets/X -f encrypted_value=y',
+      'gh api -X PUT repos/o/r/private-vulnerability-reporting',
+      'gh api -X PUT repos/o/r/interaction-limits -f limit=existing_users',
+      'gh api -X POST repos/o/r/forks',
+      'gh api -X POST repos/o/r/transfer -f new_owner=x',
+      'gh api -X PUT orgs/o/memberships/x -f role=admin',
+      'gh api -X POST orgs/o/rulesets --input r.json',
+      'gh api -X PATCH user -f name=x',
+      'gh api gists -f description=x',
+      'gh api -X POST repos/o/r/releases -f tag_name=v1',
+      'gh api -X POST repos/o/r/actions/workflows/ci.yml/dispatches -f ref=main',
+      'gh api -X PATCH //repos/o/r/ -f has_issues=false',
+      'gh api --method "$M" repos/o/r/rulesets/1',
+    ]) {
+      assert.match(kinds(command).join(), blocked, command);
+    }
+    for (const command of [
+      'gh api -X POST repos/o/r/issues -f title=x',
+      'gh api -X PATCH repos/o/r/issues/7 -f state=closed',
+      'gh api -X POST repos/o/r/issues/7/labels -f labels[]=ready',
+      'gh api -X DELETE repos/o/r/issues/7/labels/ready',
+      'gh api -X POST repos/o/r/issues/7/comments -F body=@/tmp/b.md',
+      'gh api -X POST repos/o/r/issues/7/sub_issues -F sub_issue_id=1',
+      'gh api -X POST repos/o/r/pulls -f title=x -f head=claude/x -f base=main',
+      'gh api -X PATCH repos/o/r/pulls/7 -f title=x',
+      'gh api -X POST repos/o/r/pulls/7/ccr/ready_for_review',
+      'gh api -X POST repos/o/r/milestones -f title=M3',
+      'gh api -X POST repos/o/r/labels -f name=x',
+    ]) {
+      assert.doesNotMatch(kinds(command).join(), blocked, command);
+    }
+    for (const command of [
+      'gh api repos/o/r/rulesets',
+      'gh api repos/o/r',
+      'gh api -X GET repos/o/r/collaborators',
+      'gh api user',
+    ]) {
+      assert.deepEqual(kinds(command), [], command);
+    }
+  });
+
+  it('blocks GraphQL mutations that change settings or access', () => {
+    const blocked = /write to GitHub only on issues, pull requests, milestones and labels/;
+    for (const query of [
+      'mutation { updateRepository(input: {}) { clientMutationId } }',
+      'mutation { deleteRepositoryRuleset(input: {}) { clientMutationId } }',
+      'mutation { updateBranchProtectionRule(input: {}) { clientMutationId } }',
+      'mutation { addCollaborator(input: {}) { clientMutationId } }',
+      'mutation { cloneTemplateRepository(input: {}) { clientMutationId } }',
+      'mutation { setRepositoryInteractionLimit(input: {}) { clientMutationId } }',
+    ]) {
+      assert.match(kinds(`gh api graphql -f query='${query}'`).join(), blocked, query);
+    }
+    assert.doesNotMatch(
+      kinds(
+        "gh api graphql -f query='mutation { addLabelsToLabelable(input: {}) { clientMutationId } }'",
+      ).join(),
+      blocked,
+    );
+  });
+
+  it('blocks gh commands that change settings, access or code that runs', () => {
+    const blocked = /write to GitHub only on issues, pull requests, milestones and labels/;
+    for (const command of [
+      'gh repo edit --visibility private',
+      'gh repo delete o/r --yes',
+      'gh repo archive',
+      'gh repo rename x',
+      'gh repo create o/x --public',
+      'gh repo fork',
+      'gh repo deploy-key add k.pub',
+      'gh secret set X',
+      'gh secret delete X',
+      'gh variable set X',
+      'gh workflow run ci.yml',
+      'gh workflow disable ci.yml',
+      'gh run cancel 1',
+      'gh run rerun 1',
+      'gh cache delete --all',
+      'gh release create v1',
+      'gh gist create a.txt',
+      'gh ssh-key add k.pub',
+      'gh extension install x/y',
+      'gh project item-add 1',
+      'gh codespace create',
+      'gh agent-task create x',
+      'gh repo $SUB',
+    ]) {
+      assert.match(kinds(command).join(), blocked, command);
+    }
+    for (const command of [
+      'gh repo view',
+      'gh repo clone o/r',
+      'gh repo set-default o/r',
+      'gh secret list',
+      'gh workflow list',
+      'gh run view 1 --log',
+      'gh release view v1',
+      'gh repo edit --help',
+      'gh repo',
+    ]) {
+      assert.deepEqual(kinds(command), [], command);
+    }
   });
 
   it('blocks edits, hides and deletes of comments and reviews through gh', () => {
