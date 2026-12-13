@@ -79,5 +79,11 @@ export {
 } from './repositories';
 export { ensureDeviceId, type DeviceId } from './store/device-id';
 export { recordLastBackupAt } from './store/last-backup';
+export { createInMemoryPurgeSkipCounter, type PurgeSkipCounter } from './store/purge-clock-guard';
+export {
+  runAutomaticPurge,
+  type AutomaticPurgeOutcome,
+  type TrashPurgeResult,
+} from './store/trash-purge';
 export * from './sync';
 export { createUuidV7Generator, type RandomValues } from './uuid';

@@ -5,7 +5,8 @@
  * `change_log` truncation (#308), so such a clock cannot remove deletion markers early either.
  *
  * The skips are counted on the device only (point 4, "Counters"): how many, when the last one
- * happened and why – never an ID. Kept out of the public API with the purge (`src/index.ts`).
+ * happened and why – never an ID. `PurgeSkipCounter` and `createInMemoryPurgeSkipCounter` are in
+ * the public API (`src/index.ts`) with `runAutomaticPurge` (#112); the guard itself is not.
  */
 import { sql } from 'drizzle-orm';
 import type { MigratedDatabase } from '../database/types';
