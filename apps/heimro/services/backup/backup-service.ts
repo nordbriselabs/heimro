@@ -42,6 +42,7 @@ import {
   BACKUP_WORK_FOLDER,
   BACKUPS_FOLDER,
   MANUAL_BACKUPS_FOLDER,
+  NORMAL_MODE_MARKER_FILE,
   PARTIAL_SUFFIX,
   WORKING_COPY_FILE,
   ZIP_SUFFIX,
@@ -59,6 +60,19 @@ import { isManualBackupFolderName } from './manual-backup-folders';
 export interface BackupStepFiles extends LeftoverFiles {
   /** Creates the directory `path`, whose parent exists; throws if anything sits at `path`. */
   createDirectory(path: string): void;
+}
+
+/**
+ * Adapter: the file operations of a manual backup. Those of every backup plus writing the marker
+ * `normal-mode.mark` (ADR-0034 §1), which only a manual backup in normal mode writes; R8's safety
+ * backup never needs it.
+ */
+export interface ManualBackupFiles extends BackupStepFiles {
+  /**
+   * Creates the empty regular file `path` in a directory that exists, never over an existing entry
+   * and never through a link; throws if anything sits at `path` or the file cannot be created.
+   */
+  createEmptyFile(path: string): void;
 }
 
 /**
@@ -419,7 +433,7 @@ export interface ManualBackupOptions {
   readonly lock: DataLock;
   /** The leftover cleanup of B1; it runs on `files`. */
   readonly cleanup: Omit<LeftoverCleanupOptions, 'files'>;
-  readonly files: BackupStepFiles;
+  readonly files: ManualBackupFiles;
   readonly steps: BackupSteps;
   /** The clock in ms UTC, read once after B1: the `<ms>` of the folder and `last_backup_at`. */
   readonly now: () => number;
@@ -467,7 +481,9 @@ class InvalidBackupTimeError extends Error {
  * ZIP's end record reads back intact (`hasIntactEndRecord`), every other `<ms>` folder in
  * `backups/manual/` is deleted, so exactly one manual backup stays (ADR-0012 §6); outside safe mode
  * `last_backup_at` is set to `<ms>`, so the reminder and the backup screen share one date; then
- * B9. A backup that does not end `done` also deletes its `<ms>/` folder, if it is empty.
+ * B9. In normal mode the empty marker `normal-mode.mark` goes into `<ms>/` right after the folder
+ * is created and before B2 (ADR-0034 §1); safe mode never writes it. A backup that does not end
+ * `done` also deletes its `<ms>/` folder if it holds nothing but that marker (ADR-0034, change 9).
  *
  * The lock is released when the backup settles, also after a warning or an error. The UI shows
  * that a backup waits for the lock with `lock.isBusy()`.
@@ -519,7 +535,18 @@ async function backUpManually(options: ManualBackupOptions): Promise<BackupSteps
   try {
     createManualBackupFolder(options.files, paths);
   } catch (error) {
+    // The folder may belong to another backup with the same <ms>: B9 leaves it alone.
     return failed(options, { failure: FOLDER_FAILURE, error, phase: 'B2' });
+  }
+  if (options.mode.kind === 'normal') {
+    try {
+      options.files.createEmptyFile(joinPath(folder, NORMAL_MODE_MARKER_FILE));
+    } catch (error) {
+      // Fails like the folder (ADR-0034 §1); no previous backup is touched, only the new <ms>/.
+      const outcome = failed(options, { failure: FOLDER_FAILURE, error, phase: 'B2' });
+      removeUnusedFolder(options, folder);
+      return outcome;
+    }
   }
 
   let outcome: BackupStepsOutcome;
@@ -533,10 +560,10 @@ async function backUpManually(options: ManualBackupOptions): Promise<BackupSteps
       report: options.report,
     });
   } catch (error) {
-    removeEmptyFolder(options, folder);
+    removeUnusedFolder(options, folder);
     throw error;
   }
-  if (outcome.status !== 'done') removeEmptyFolder(options, folder);
+  if (outcome.status !== 'done') removeUnusedFolder(options, folder);
   return outcome;
 }
 
@@ -610,16 +637,30 @@ function deletePreviousBackups(
 }
 
 /**
- * B9 of a manual backup that did not end `done`: deletes its `<ms>/` folder if nothing is in it.
- * A ZIP that a failed rename still moved there stays (ADR-0020 §2); the cleanup judges it.
+ * B9 of a manual backup that did not end `done` (ADR-0034, change 9): deletes its `<ms>/` folder
+ * if it is empty or holds nothing but the marker as a regular file. A ZIP that a failed rename
+ * still moved there stays (ADR-0020 §2); the cleanup judges it. A marker whose `kind` throws (a
+ * link or another entry type) keeps the folder and is reported, so B9 never follows a link.
  */
-function removeEmptyFolder(options: ManualBackupOptions, folder: string): void {
+function removeUnusedFolder(options: ManualBackupOptions, folder: string): void {
   attemptB9(options, () => {
     const { files } = options;
-    if (files.kind(folder) === 'directory' && files.list(folder).length === 0) {
+    if (files.kind(folder) === 'directory' && holdsNothingButMarker(files, folder)) {
       files.removeDirectory(folder);
     }
   });
+}
+
+/**
+ * Whether `folder` is empty or its single entry is `normal-mode.mark` as a regular file.
+ *
+ * @throws whatever `list` or `kind` throws.
+ */
+function holdsNothingButMarker(files: BackupStepFiles, folder: string): boolean {
+  const names = files.list(folder);
+  if (names.length === 0) return true;
+  if (names.length !== 1 || names[0] !== NORMAL_MODE_MARKER_FILE) return false;
+  return files.kind(joinPath(folder, NORMAL_MODE_MARKER_FILE)) === 'file';
 }
 
 /**
