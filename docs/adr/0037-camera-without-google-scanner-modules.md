@@ -1,9 +1,9 @@
 # ADR-0037: Camera and gallery without Google scanners or Play services downloads
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-11
 - **Scope:** heimro
-- **Decided by:** pending
+- **Decided by:** architect (agent), 2026-12-13, after review by pr-reviewer, security-reviewer
 - **Founder gate:** yes – §1 changes `apps/heimro/app.json` and adds the top-level key `expo`
   (`expo.autolinking`) to `apps/heimro/package.json`, both paths of the team's rules (topic 4,
   ADR-0033 §1; `scripts/guard/gate.mjs`), and §5 adds device checks to the founder-task issue #59
