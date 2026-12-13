@@ -78,7 +78,8 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   iOS and Android. The original is not kept in v1.0. `expo-camera` is built from source with its
   barcode and document scanners off, and the Play services download requests of both modules (ML
   Kit scanner, backported photo picker) are removed from the manifest, so no Google ML Kit or Play
-  services module is in the app or fetched for it; the app uses only the camera's preview,
+  services module is in the app or fetched for it, and the `ACCESS_NETWORK_STATE` permission that
+  CameraX's `media3-common` brings is blocked; the app uses only the camera's preview,
   permission and `takePictureAsync`, and Android 8–10, and Android Go 11–12, fall back to the
   system document picker (ADR-0037).
 

@@ -4,17 +4,20 @@
 - **Date:** 2026-12-11
 - **Scope:** heimro
 - **Decided by:** pending
-- **Founder gate:** yes – `expo-camera` brings the CameraX 1.6.0 libraries into the app, and
-  their offline check (ADR-0031) could not be done yet (see "Open check: CameraX"); until it is
-  done they count as network. The line goes back to `no` only when that check is recorded here
-  and finds no network use.
+- **Founder gate:** yes – §1 changes `apps/heimro/app.json` and adds the top-level key `expo`
+  (`expo.autolinking`) to `apps/heimro/package.json`, both paths of the team's rules (topic 4,
+  ADR-0033 §1; `scripts/guard/gate.mjs`), and §5 adds device checks to the founder-task issue #59
+  (topic 5, acceptance). The offline check of the CameraX libraries that `expo-camera` brings
+  (ADR-0033 §3 "Offline dependencies") is done and recorded under "Check: CameraX"; it is a
+  result, not a reason to change this line. #39 waits for the founder's merge of this ADR.
 - **Amends:** [ADR-0027](0027-camera-import-and-photo-processing.md) §1 (how `expo-camera` and
   `expo-image-picker` are configured and which `expo-camera` APIs the app may call) and §8 "Device
   check" (more checks). ADR-0027 is not edited; marking it "amended by ADR-0037" is a founder edit.
 - **Related:** #39 (adding `expo-camera` and `expo-image-picker`), #40 (camera and gallery UI),
   #59 (device checks of the photo pipeline, founder task), #20 (planning of M2); ADR-0003
-  (offline-first), ADR-0022 (no servers, partner sharing in v1.2), ADR-0031 (founder gate, offline
-  check); spec "Tech stack and architecture" (names `expo-camera` and `expo-image-picker`),
+  (offline-first), ADR-0022 (no servers, partner sharing in v1.2), ADR-0033 (the five founder
+  topics, §3 "Offline dependencies"), ADR-0031 (origin of the offline rule, superseded by
+  ADR-0033); spec "Tech stack and architecture" (names `expo-camera` and `expo-image-picker`),
   "Non-functional requirements" → "Offline" and "Privacy", milestones v1.2 and v1.3
 
 ## Context
@@ -103,11 +106,11 @@ Read from the published npm package `expo-image-picker@58.0.10` on 2026-12-11:
 
 Google's ML Kit terms and its Android data disclosure say that ML Kit APIs send usage and
 performance metrics to Google. That page could not be re-read from this session (host not reachable),
-and the decision does not depend on it: under ADR-0031 a module counts as network when in doubt. The
-spec says "no data leaves the device unless the user exports or shares" and "No tracking". No v1.0
+and the decision does not depend on it: under ADR-0033 §3 "Offline dependencies" a dependency counts
+as network when unsure. The spec says "no data leaves the device unless the user exports or shares" and "No tracking". No v1.0
 feature scans a barcode, QR code or document.
 
-### Offline check (ADR-0031)
+### Offline check (ADR-0033 §3 "Offline dependencies")
 
 Done on 2026-12-11 on the published packages `expo-camera@58.0.14`, `expo-image-picker@58.0.10` and
 `expo-modules-autolinking@58.1.0`, and on these Maven artifacts that are new to the app:
@@ -124,13 +127,9 @@ Kotlin, Java and Swift sources were searched for `HttpURLConnection`, OkHttp, `U
   Kotlin compile-time helper that `expo-image-manipulator` already brings. `listenablefuture:1.0`
   has no dependencies and one source file: the interface `ListenableFuture` with one method
   (`addListener`); its only URLs are links in Javadoc.
-- **Not checked: CameraX.** The six `androidx.camera` artifacts of fact 1 (version 1.6.0) and their
-  transitive dependencies could not be read: Google's Maven repository (`dl.google.com`, also behind
-  `maven.google.com`) is not reachable from the team's cloud session. Their POM and Gradle module
-  metadata, the transitive artifacts that are new to the app, and their sources jars are still to
-  be read and searched (see "Open check: CameraX"). `camera-extensions` deserves a close look: when
-  an app uses `ExtensionsManager`, it loads the device maker's extension libraries from the device
-  (code neither we nor Google ship); `expo-camera` does not call it.
+- **CameraX: checked separately.** The six `androidx.camera` artifacts of fact 1 (version 1.6.0)
+  and their transitive dependencies could not be read on 2026-12-11 (Google's Maven repository was
+  not reachable from the team's session); they were checked on 2026-12-13, see "Check: CameraX".
 - **Network-capable path.** `scanFromURLAsync` hands any URL to the platform's image loader (Glide
   on Android, React Native's loader on iOS), so it can load from the network on both platforms; §3
   forbids it.
@@ -138,26 +137,93 @@ Kotlin, Java and Swift sources were searched for `HttpURLConnection`, OkHttp, `U
   the `barcode_ui` download request of fact 3 and the photo picker download request of fact 7. §1
   removes all of them.
 
-After §1, the native code of `expo-camera` and `expo-image-picker`, the cropper, `pika-api` and
-`listenablefuture` are offline in the sense of ADR-0031. CameraX 1.6.0 is not yet checked, so under
-ADR-0031 it counts as network until "Open check: CameraX" is done.
+After §1, the native code of `expo-camera` and `expo-image-picker`, the cropper, `pika-api`,
+`listenablefuture` and, with "Check: CameraX", CameraX 1.6.0 and its transitive dependencies are
+offline in the sense of ADR-0033 §3 "Offline dependencies".
 
-### Open check: CameraX
+### Check: CameraX
 
-Before this ADR is decided, someone with access to Google's Maven repository (a team session whose
-network settings allow `dl.google.com`, or the founder) reads, for
-`androidx.camera:camera-{core,camera2,lifecycle,video,view,extensions}:1.6.0`, the POM and the
-`.module` file, lists the transitive runtime dependencies that the app does not have yet, and
-searches the sources jars of all of them with the same terms as above (plus `ContentResolver`
-queries to other apps' providers and `bindService` to Google packages). The result goes into this
-section, with versions and the date.
+The founder decided on 2026-12-13, in a live session, that the team does this check. Done on
+2026-12-13 from a team session that reaches Google's Maven repository (`dl.google.com`) and Maven
+Central.
 
-- **No network use found:** the `Founder gate` line goes back to `no`, the claim above is widened to
-  CameraX, and §4 point 3 keeps the allow-list.
-- **Network use, analytics or telemetry found** in an artifact `expo-camera` brings: the ADR is
-  drafted again. CameraX is a fixed dependency of `expo-camera` (no switch), and dropping
-  `expo-camera` contradicts ADR-0027 §1 and the spec's tech stack, so every way out – keeping it,
-  excluding the artifact, or another camera – is a founder topic and the line stays `yes`.
+- **Read:** the POM and the Gradle module metadata (`.module`, runtime variant) of
+  `androidx.camera:camera-{core,camera2,lifecycle,video,view,extensions}:1.6.0`, and in turn of
+  every runtime dependency they bring, and the `AndroidManifest.xml` of every new Android library
+  (AAR) among them.
+- **Compared with what the app already resolves.** The session has no Android SDK, so this is an
+  approximation without a Gradle run: the runtime closure of `com.facebook.react:react-android:0.88.2`
+  (its `.module`), of the runtime dependencies in the Gradle module metadata of the installed
+  prebuilt Expo modules (`local-maven-repo/`), and of the `dependencies {}` of the installed
+  `react-native-screens`, `react-native-gesture-handler`, `react-native-safe-area-context`,
+  `expo-modules-core`, `expo-dev-launcher`, `expo-image-loader` and `expo-router`. Assumed: the
+  highest requested version wins (as in Gradle); version alignment through constraints and
+  `debug`-only dependencies are ignored, so an artifact can appear as new or newer below although
+  the app already gets it. All artifacts below were searched, also those that may already be there.
+- **New to the app:** the seven CameraX artifacts `camera-core`, `camera-camera2`,
+  `camera-camera2-pipe`, `camera-lifecycle`, `camera-video`, `camera-view`, `camera-extensions`
+  (`1.6.0`), `androidx.camera.featurecombinationquery:featurecombinationquery:1.6.0`,
+  `androidx.camera.viewfinder:viewfinder-core:1.5.1`, `androidx.concurrent:concurrent-futures-ktx:1.1.0`,
+  `androidx.core:core-backported-fixes:1.0.0`, `androidx.tracing:tracing-android:1.3.0`,
+  `androidx.media3:media3-{common,container,muxer}:1.9.0` (from `camera-video`, which muxes video
+  with them), `com.google.guava:guava:33.3.1-android` with `com.google.guava:failureaccess:1.0.2`,
+  `com.google.j2objc:j2objc-annotations:3.0.0` and `org.checkerframework:checker-qual:3.43.0` (from
+  `media3-common`), `com.google.dagger:dagger:2.59` with `jakarta.inject:jakarta.inject-api:2.0.1`
+  (from `camera-camera2`), `com.google.auto.value:auto-value-annotations:1.6.3` and
+  `org.jetbrains.kotlinx:atomicfu:0.28.0` (`atomicfu-jvm`).
+- **Newer versions of artifacts the app has:** `androidx.core:core` and `core-ktx` `1.18.0` (the app
+  has `1.17.0`), `androidx.exifinterface:exifinterface:1.4.2`, `androidx.lifecycle:lifecycle-livedata:2.3.1`,
+  `androidx.tracing:tracing:1.3.0`, `com.google.errorprone:error_prone_annotations:2.28.0`, and
+  `com.google.guava:listenablefuture:9999.0-empty-to-avoid-conflict-with-guava`, an empty jar (no
+  classes) that Guava asks for; inside the `expo-camera` module `1.0` stays forced (fact 1).
+- **Searched:** the sources jars of all of them (30 jars; the empty `listenablefuture` jar has
+  none) for `HttpURLConnection`, OkHttp, `URLConnection`, `java.net`, sockets, `openConnection`,
+  `openStream`, URL literals, analytics, telemetry, Firebase, Crashlytics, Clearcut, `com.google.android.gms`,
+  `ContentResolver` queries, `bindService`, `startService` and dynamic loading (`Class.forName`,
+  `loadLibrary`), and the dynamic symbols of the two native libraries of `camera-core`.
+
+**Result: no network use, analytics or telemetry.**
+
+- **No connection.** No artifact opens a connection or contains an analytics or telemetry endpoint.
+  The `java.net` hits are general Guava utilities that act on what a caller passes
+  (`Resources.asByteSource(URL)` opens a caller's `URL`; `com.google.common.net` parses addresses
+  and holds header names), which nothing in CameraX or media3 calls; `androidx.core`'s
+  `TrafficStatsCompat` (tags sockets a caller passes) and a socket wrapper for it, both already in
+  the app with `core` `1.17.0`; and `UnknownHostException` in media3's log filter. URL literals are
+  XMP namespace identifiers (`exifinterface`, `media3-muxer`), issue tracker links in log and
+  exception messages (`camera-camera2`, `camera-video`, `core-backported-fixes`) and the schemes
+  `LinkifyCompat` recognises in text. Every other URL is in a comment.
+- **No binding to Google packages.** The only `bindService` calls in the new code are in
+  `androidx.core` (the notification side channel, and the unused-app-restrictions backport, which
+  binds to the permission revocation app only when an app calls
+  `PackageManagerCompat.getUnusedAppRestrictionsStatus`); both are already in the app with `core`
+  `1.17.0`, and `expo-camera` calls neither. `featurecombinationquery` loads a Play services
+  implementation only if the app's own manifest declares one (artifact
+  `featurecombinationquery-play-services`, not in the app); it reads only the app's own package
+  info.
+- **No queries of other apps' providers.** `camera-core` writes to `MediaStore`, and `camera-view`
+  and `camera-core` read a URI, only when the caller passes `MediaStore` output options or that URI;
+  `expo-camera` does neither (its only `ContentResolver` use is in the document scanner code that §1
+  turns off).
+- **Native code.** `camera-core` loads its own `libimage_processing_util_jni.so` and
+  `libsurface_util_jni.so` (image buffer conversion). Their dynamic symbols (arm64-v8a) are bitmap,
+  native window, log and memory functions only: no `socket`, `connect` or `getaddrinfo`.
+- **Manifest entries the merge adds.** `camera-core` and `camera-camera2`: a disabled, not exported
+  `androidx.camera.core.impl.MetadataHolderService` that names CameraX's default configuration.
+  `camera-extensions`: a `<queries>` entry for the intent `androidx.camera.extensions.action.VENDOR_ACTION`
+  and an optional `<uses-library android:name="androidx.camera.extensions.impl">`, the device maker's
+  extension library, used only through `ExtensionsManager`, which `expo-camera` does not call.
+  `media3-common`: the permission `android.permission.ACCESS_NETWORK_STATE`. It lets an app read
+  whether the device is online and sends nothing; `media3-common` uses it only in
+  `NetworkTypeObserver` (which catches the `SecurityException` without it), and neither
+  `camera-video` nor `media3-muxer` calls that. The app needs it nowhere, so §1 blocks it, in line
+  with ADR-0027 §1 ("the camera permission is the only one").
+
+The claim of the offline check is widened to CameraX, and §4 point 3 keeps the allow-list. A later
+CameraX version, or another artifact `expo-camera` adds or forces, gets this check again before it is
+merged (§4 point 3). Had the check found network use, analytics or telemetry in an artifact
+`expo-camera` brings, the ADR would have been drafted again: CameraX is a fixed dependency of
+`expo-camera`, so every way out would have been a founder topic.
 
 ## Decision
 
@@ -171,7 +237,9 @@ and `expo-image-picker` as ADR-0027 §1 decided.
 
 1. `app.json`, plugin `expo-camera`: `barcodeScannerEnabled: false`, next to the options of
    ADR-0027 §1 (`cameraPermission` with the German text, `microphonePermission: false`,
-   `recordAudioAndroid: false`).
+   `recordAudioAndroid: false`). `android.blockedPermissions` gets
+   `android.permission.ACCESS_NETWORK_STATE` (from `media3-common`, see "Check: CameraX"), next to
+   the entries of ADR-0027 §1.
 2. A **local config plugin** in `apps/heimro/plugins/` (CommonJS, using only `expo/config-plugins`),
    listed in `app.json` → `plugins` after `expo-camera` and `expo-image-picker`, that
    - sets `expo.camera.document-scanner-enabled=false` with `withGradleProperties`, keeping every
@@ -209,7 +277,15 @@ tests in `apps/heimro/__tests__/config/` (test files may read files with Node bu
 1. **Plugin unit tests:** the local plugin sets the property, keeps other properties, is idempotent,
    adds both `tools:node="remove"` entries once each and declares the `tools` namespace.
 2. **App config:** `barcodeScannerEnabled: false` on `expo-camera`, the local plugin in `plugins`
-   after both modules, and `buildFromSource` containing `expo-camera` in `package.json`.
+   after both modules, `android.permission.ACCESS_NETWORK_STATE` in `android.blockedPermissions`,
+   and `buildFromSource` containing `expo-camera` in `package.json`.
+   **Source build really happens:** the test reads the installed prebuilt Gradle module metadata of
+   `expo-camera` (`local-maven-repo/**/expo.modules.camera-*.module`, runtime variant) and, when it
+   lists a dependency in a `com.google.` group, requires that at least one `buildFromSource` entry,
+   read as a regular expression, fully matches the Gradle project name `expo-camera`
+   (`new RegExp('^(?:' + entry + ')$')`, as `SettingsManager.configurePublication` uses Kotlin's
+   `Regex.matches`). The project name is the package folder name, as the autolinking `resolve`
+   command reports it (§5); a renamed project or a pattern that stops matching fails the test.
 3. **Installed package scan**, on the installed packages:
    - `expo-camera`: read `android/build.gradle` and collect every `findProperty('expo.camera.…')`
      switch and every dependency declared inside `dependencies {}` – plain entries and
@@ -217,7 +293,7 @@ tests in `apps/heimro/__tests__/config/` (test files may read files with Node bu
      `androidx.camera:camera-{core,camera2,lifecycle,video,view,extensions}`, `androidx.core`,
      `androidx.appcompat`, `androidx.exifinterface` or a test configuration. The test passes only if
      every such dependency is added through a switch, and every switch is one the app sets to `false`.
-     The CameraX version (`camerax_version`) must be the one checked in "Open check: CameraX"
+     The CameraX version (`camerax_version`) must be the one checked in "Check: CameraX"
      (`1.6.0`); another version fails the test until the check is repeated. Outside
      `dependencies {}`, the test collects every `resolutionStrategy.force` coordinate and pins the
      list to exactly `com.google.guava:listenablefuture:1.0` (checked above: one interface, no
@@ -231,6 +307,10 @@ tests in `apps/heimro/__tests__/config/` (test files may read files with Node bu
      `expo-camera`: the meta-data `com.google.mlkit.vision.DEPENDENCIES`; `expo-image-picker`: the
      service `com.google.android.gms.metadata.ModuleDependencies` – and requires that every pinned
      entry is one the local plugin removes. A new or renamed `com.google.` entry fails the test.
+   - `expo-image-picker` manifest, also: it declares the activities `com.canhub.cropper.CropImageActivity`
+     and `expo.modules.imagepicker.ExpoCropImageActivity` with `android:exported="false"` (the
+     cropper library declares its activity exported; the picker's `tools:replace` closes it). If
+     an update drops either entry or the attribute, the test fails.
 4. **Source scan:** no `.ts` or `.tsx` file under `apps/heimro/` outside `node_modules/` and
    `__tests__/` contains the names forbidden in §3 (the `app.json` plugin option
    `barcodeScannerEnabled: false` is configuration, not a use of the prop).
@@ -260,7 +340,9 @@ releaseRuntimeClasspath` in the prebuilt `android/` folder lists no `com.google.
     (`dexdump` or Android Studio's APK analyser). This also proves that `buildFromSource` took
     effect: with the prebuilt, these classes would be in the APK.
   - The merged manifest has neither `com.google.mlkit.vision.DEPENDENCIES` nor a
-    `com.google.android.gms.metadata.ModuleDependencies` service.
+    `com.google.android.gms.metadata.ModuleDependencies` service nor the permission
+    `android.permission.ACCESS_NETWORK_STATE`, and declares `com.canhub.cropper.CropImageActivity`
+    and `expo.modules.imagepicker.ExpoCropImageActivity` with `android:exported="false"`.
   - The camera opens and takes a picture in that build.
   - On the Android 8 emulator of ADR-0027 §8 (no system photo picker), the gallery import opens the
     system document picker – or, on an image whose Play services already has the backported picker
@@ -268,6 +350,10 @@ releaseRuntimeClasspath` in the prebuilt `android/` folder lists no `com.google.
     asks for no storage permission.
   - No build with `expo-camera` goes to testers before these checks have passed. After the merge,
     the orchestrator adds them as point 8 to #59.
+  - **Standing step:** the APK and merged-manifest checks above (not the camera and gallery
+    checks) are repeated on every tester build that changes the version of `expo-camera`,
+    `expo-image-picker` or `expo-modules-autolinking`; that build does not go to testers before
+    they pass. Point 8 of #59 says so.
 
 If a check finds a Google scanner library or one of the manifest entries in a build, that build does
 not go to testers and the finding becomes a `security` issue; the camera code stays as it is. If the
@@ -282,7 +368,7 @@ In this order, in one PR (`Closes #39`):
    session has no Expo API access), then `npx expo install --check`. Expected: `expo-camera ~58.0.14`
    (at least 58.0.13 for the R8 fix), `expo-image-picker ~58.0.10`.
 2. `app.json`: the plugin options of ADR-0027 §1 and of §1 point 1 above, the local plugin of §1
-   point 2, the blocked permissions of ADR-0027 §1, and the German camera text in the German
+   point 2, the blocked permissions of ADR-0027 §1 and of §1 point 1 above, and the German camera text in the German
    `locales` entry.
 3. `package.json`: `buildFromSource` of §1 point 3.
 4. The local plugin of §1 point 2 and the tests of §4, each file with logic at ≥ 80 % line and
@@ -293,9 +379,9 @@ In this order, in one PR (`Closes #39`):
 ## Alternatives
 
 - **(b) Keep the defaults** – ML Kit and the Play services scanners stay in the app, send metrics to
-  Google and fetch modules from Google. That is a third party with a data flow off the device, a
-  founder topic (ADR-0031) that would need a founder-merged ADR, and it would contradict the spec's
-  "Privacy" requirement. No v1.0 feature needs a scanner.
+  Google and fetch modules from Google. That is an SDK of a third party (ADR-0033 §1 topic 1) with
+  a data flow off the device and new network traffic (topic 2), so it would need a founder-merged
+  ADR, and it would contradict the spec's "Privacy" requirement. No v1.0 feature needs a scanner.
 - **(c) Only the barcode scanner off** – `play-services-mlkit-document-scanner` and the
   `barcode_ui` request would stay, with the same problem as (b). The document scanner needs one more
   property in the same local plugin, so turning it off too costs almost nothing.
@@ -327,20 +413,24 @@ In this order, in one PR (`Closes #39`):
   `home-core` API changes; this is build configuration of two modules no shipped version contained.
   The gallery returns the same kind of content URI from the document picker as from the photo
   picker, so the photo pipeline of ADR-0027 is unchanged. It can be reversed by a later ADR.
-- **Founder gate `yes`, for now:** what this ADR decides adds nothing: it removes third-party
-  libraries and two download requests, adds no network traffic, service, SDK, account or cost, and
-  stores nothing elsewhere. `expo-camera` and `expo-image-picker` are named in the spec's tech
+- **Founder gate `yes`:** the line is `yes` because §1 changes `apps/heimro/app.json` and adds the
+  top-level key `expo` to `apps/heimro/package.json` (topic 4, the team's rules and the app
+  identity paths of `scripts/guard/gate.mjs`), and §5 adds device checks to the founder-task issue
+  #59 (topic 5, acceptance). #39 waits for the founder's merge of this ADR. On topics 1 to 3 the
+  ADR adds nothing: it removes third-party libraries, two download requests and one permission,
+  adds no network traffic, service, SDK, account or cost, and stores nothing elsewhere. `expo-camera` and `expo-image-picker` are named in the spec's tech
   stack and their use was decided in the founder-merged ADR-0027; `legacy: false` stays. Turning off
   scanners narrows no spec feature: no v1.0 feature scans. Which system picker Android 8–10, and
   Android Go 11–12, show is no change of what F2 does: the user still picks a photo from the device
-  without a permission. The line is `yes` only because the offline check of the CameraX libraries
-  that `expo-camera` brings is still open, and under ADR-0031 an unchecked dependency counts as
-  network. With that check done and clean, the line is `no`.
+  without a permission. The CameraX libraries that `expo-camera` brings were checked offline under
+  ADR-0033 §3 "Offline dependencies" ("Check: CameraX"); that check is recorded as a result and
+  does not change the line.
 - **UX cost:** on Android 8–10, and Android Go 11–12, without the backported picker, the gallery
   import opens the system document picker (file browser with an "Images" root) instead of the photo
   grid. Android 11 and 12 devices without the Google Play system update that brings the photo picker
   fall back the same way. Other devices with Android 11 and later, and iOS, are unchanged. The device
-  check on the Android 8 emulator covers it.
+  check on the Android 8 emulator covers it. The document picker also shows cloud providers; #40
+  needs a helpful German error when a file picked there cannot be loaded offline.
 - Android builds compile `expo-camera` from source: a little longer EAS builds, nothing else.
 - The app cannot scan barcodes, QR codes or documents.
 - Every update of `expo-camera` or `expo-image-picker` runs through the tests of §4. If one fails, the
