@@ -266,12 +266,14 @@ const GRAPHQL_FIELD_WITH_ARGUMENTS = /([_a-z][_a-z0-9]*)\s*\(/g;
  * let through before this rule, and so are the tools in `MCP_SETTINGS_ALLOWED`.
  */
 const MCP_SETTINGS_TOOL =
-  /repositor|ruleset|protection|collaborat|invit|deploy_?key|hook|environment|secret|variable|team|member|organi[sz]ation|permission|visibility|transfer|archive|workflow|actions_run|gist|project|release|notification/i;
+  /repositor|ruleset|protection|collaborat|invit|deploy_?key|hook|environment|secret|variable|team|member|organi[sz]ation|permission|visibility|transfer|archive|workflow|actions_run|gist|project|release|notification|copilot/i;
 /**
  * GitHub MCP tools that the settings rule lets through: the secret scan the `security-reviewer`
  * runs, which changes nothing, and re-running a workflow run, which runs nothing new.
  */
 const MCP_SETTINGS_ALLOWED = /^(?:run_secret_scanning|rerun_workflow_run|rerun_failed_jobs)$/;
+/** `actions_run_trigger` methods that only re-run a workflow run. */
+const MCP_RERUN_METHODS = new Set(['rerun_workflow_run', 'rerun_failed_jobs']);
 /**
  * gh commands that touch settings, access, code that runs, or content outside issues and pull
  * requests, with the subcommands that only read (or only change the local checkout). Every other
@@ -282,7 +284,7 @@ const GH_SETTINGS_READ_SUBCOMMANDS = new Map([
   ['secret', new Set(['list'])],
   ['variable', new Set(['list', 'get'])],
   ['workflow', new Set(['list', 'view'])],
-  ['run', new Set(['list', 'view', 'watch', 'download', 'rerun'])],
+  ['run', new Set(['list', 'view', 'watch', 'download'])],
   ['cache', new Set(['list'])],
   ['release', new Set(['list', 'view', 'download', 'verify', 'verify-asset'])],
   ['gist', new Set(['list', 'view', 'clone'])],
@@ -629,9 +631,10 @@ function mcpToolVerdict(server, tool, toolInput, call, deps) {
   if (github && /review/i.test(tool) && approves) return deny(REASONS.approve);
   const name = tool.toLowerCase();
   const githubWrite = github && name !== MCP_MERGE_TOOL && !MCP_READ_TOOL.test(name);
-  if (githubWrite && MCP_SETTINGS_TOOL.test(name) && !MCP_SETTINGS_ALLOWED.test(name)) {
-    return deny(REASONS.settingsWrite);
-  }
+  const rerun =
+    MCP_SETTINGS_ALLOWED.test(name) ||
+    (name === 'actions_run_trigger' && MCP_RERUN_METHODS.has(String(toolInput.method)));
+  if (githubWrite && MCP_SETTINGS_TOOL.test(name) && !rerun) return deny(REASONS.settingsWrite);
   return githubWrite ? identityVerdict(`the GitHub MCP tool \`${tool}\``, call, deps) : ALLOW;
 }
 
@@ -1085,7 +1088,11 @@ function ghWriteConcerns(name, subcommand, rest) {
  * @param {Word[]} rest the words after the subcommand
  */
 function asksForHelp(subcommand, [next]) {
-  return [subcommand, next].some((word) => word && !word.dynamic && HELP_FLAGS.has(word.value));
+  if (subcommand.dynamic) return false;
+  if (HELP_FLAGS.has(subcommand.value)) return true;
+  // A flag in the subcommand's place may take the next word as its value (`--body -h`).
+  if (subcommand.value.startsWith('-')) return false;
+  return Boolean(next && !next.dynamic && HELP_FLAGS.has(next.value));
 }
 
 /**
@@ -1101,7 +1108,10 @@ function ghSettingsConcerns(name, subcommand, rest) {
   const reads = GH_SETTINGS_READ_SUBCOMMANDS.get(name);
   if (!reads || !subcommand) return [];
   if (asksForHelp(subcommand, rest)) return [];
-  if (!subcommand.dynamic && reads.has(subcommand.value.toLowerCase())) return [];
+  const sub = subcommand.dynamic ? null : subcommand.value.toLowerCase();
+  if (sub !== null && reads.has(sub)) return [];
+  // Re-running a CI run starts nothing new, but it still writes as the session's login.
+  if (name === 'run' && sub === 'rerun') return [githubWrite('`gh run rerun`')];
   return [blocking(REASONS.settingsWrite)];
 }
 
@@ -1371,11 +1381,14 @@ function graphqlConcerns({ fields, hasInput }) {
       document.unreadable || fields.some(({ value, dynamic }) => dynamic || /^[^=]*=@/.test(value));
     if (unreadable) return [blocking(REASONS.reviewEventUnreadable)];
   }
-  const fieldsWithArguments = withoutGraphqlStrings(text);
-  const settings = [...fieldsWithArguments.text.matchAll(GRAPHQL_FIELD_WITH_ARGUMENTS)].some(
-    ([, field]) => GRAPHQL_SETTINGS_WRITE.test(field),
+  const document = withoutGraphqlStrings(text);
+  // GraphQL ignores commas and comments between tokens: `updateRepository,(` or a comment and a
+  // line break before `(` still call the mutation.
+  const tokens = document.text.replace(/#[^\n\r]*/g, ' ').replace(/,/g, ' ');
+  const settings = [...tokens.matchAll(GRAPHQL_FIELD_WITH_ARGUMENTS)].some(([, field]) =>
+    GRAPHQL_SETTINGS_WRITE.test(field),
   );
-  if (settings || fieldsWithArguments.unreadable) return [blocking(REASONS.settingsWrite)];
+  if (settings || document.unreadable) return [blocking(REASONS.settingsWrite)];
   return [githubWrite('a GraphQL mutation through `gh api`')];
 }
 

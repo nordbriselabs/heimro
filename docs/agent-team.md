@@ -1055,8 +1055,8 @@ step, only in cloud sessions (`.claude/skills/orchestrate/SKILL.md`, step 12;
     `repositories/<id>/…` and the rest. Re-running a CI run (`…/actions/runs/<id>/rerun`,
     `…/rerun-failed-jobs`, `…/actions/jobs/<id>/rerun`) passes. Merges, file contents, refs and
     comment edits keep their own rules above;
-  - GraphQL mutations whose name (a field with arguments, not a string, input or selection)
-    mentions a repository, ruleset, protection rule, collaborator, invitation, deploy key,
+  - GraphQL mutations whose name (a field with arguments, not a string, input or selection;
+    commas and comments before `(` do not hide it) mentions a repository, ruleset, protection rule, collaborator, invitation, deploy key,
     webhook, environment, secret, variable, team, member, organization, enterprise, interaction
     limit, fork, transfer, permission, visibility, IP allow list, setting, sponsorship, package,
     deployment, discussion, user status, project, gist, release or workflow – and every mutation
@@ -1064,17 +1064,20 @@ step, only in cloud sessions (`.claude/skills/orchestrate/SKILL.md`, step 12;
   - the gh commands `gh repo`, `gh secret`, `gh variable`, `gh workflow`, `gh run`, `gh cache`,
     `gh release`, `gh gist`, `gh ssh-key`, `gh gpg-key`, `gh project`, `gh extension`,
     `gh codespace`, `gh org` and `gh agent-task`, except their read subcommands (`view`, `list`,
-    `get`, `clone`, `download`, `watch`, `set-default`, …), `gh run rerun`, and help (`-h` or
-    `--help` as the subcommand or right after it; further back gh may take it as a flag's value,
-    as in `--description -h`). Put flags such as `-R` after the subcommand: `gh repo -R o/r view`
-    is blocked;
+    `get`, `clone`, `download`, `watch`, `set-default`, …), `gh run rerun` (a GitHub write, so
+    the login check applies), and help (`-h` or `--help` as the subcommand or right after a
+    subcommand that is a plain word; elsewhere gh may take it as a flag's value, as in
+    `--description -h`). Put flags such as `-R` after the subcommand: `gh repo -R o/r view` is
+    blocked;
   - tools of GitHub MCP servers that write and whose name contains `repositor`, `ruleset`,
     `protection`, `collaborat`, `invit`, `deploy_key`, `hook`, `environment`, `secret`,
     `variable`, `team`, `member`, `organization`, `permission`, `visibility`, `transfer`,
-    `archive`, `workflow`, `actions_run`, `gist`, `project`, `release` or `notification`
-    (`create_repository`, `fork_repository`, `run_workflow`, `projects_write`, …). Read tools
-    such as `search_repositories` pass, and so do `run_secret_scanning` (the `security-reviewer`'s
-    scan) and `rerun_workflow_run`.
+    `archive`, `workflow`, `actions_run`, `gist`, `project`, `release`, `notification` or
+    `copilot` (`create_repository`, `fork_repository`, `run_workflow`, `projects_write`,
+    `request_copilot_review`, …). Read tools such as `search_repositories` pass, and so do
+    `run_secret_scanning` (the `security-reviewer`'s scan), `rerun_workflow_run`,
+    `rerun_failed_jobs` and `actions_run_trigger` with the method `rerun_workflow_run` or
+    `rerun_failed_jobs`.
 
 Everything else passes. A broken guard never blocks ordinary commands:
 

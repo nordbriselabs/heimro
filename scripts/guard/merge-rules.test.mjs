@@ -216,6 +216,7 @@ describe('guardVerdict for tools other than Bash', () => {
       'mcp__github__projects_write',
       'mcp__github__add_project_item',
       'mcp__github__create_release',
+      'mcp__github__assign_copilot_to_issue',
     ]) {
       assertDenied(
         guardVerdict({ tool_name: tool, tool_input: {} }, noLookups),
@@ -234,6 +235,13 @@ describe('guardVerdict for tools other than Bash', () => {
         allow: true,
       });
     }
+    const trigger = (/** @type {string} */ method) =>
+      guardVerdict(
+        { tool_name: 'mcp__github__actions_run_trigger', tool_input: { method } },
+        noLookups,
+      );
+    assert.deepEqual(trigger('rerun_failed_jobs'), { allow: true });
+    assertDenied(trigger('run_workflow'), /only on issues, pull requests/);
   });
 
   it('leaves comment-like tools of non-GitHub servers alone', () => {
@@ -1202,7 +1210,7 @@ describe('guardVerdict for GitHub writes of a local session', () => {
       'mcp__github__sub_issue_write',
       'mcp__github__update_pull_request',
       'mcp__github__resolve_review_thread',
-      'mcp__github__request_copilot_review',
+      'mcp__github__create_branch',
       'mcp__github__push_files',
       'mcp__plugin_github_github__add_comment_to_pending_review',
       'mcp__github-enterprise__add_issue_comment',
@@ -1429,6 +1437,8 @@ describe('commandConcerns', () => {
       'mutation { createSponsorship(input: {}) { clientMutationId } }',
       'mutation { createDeployment(input: {}) { clientMutationId } }',
       'mutation { addComment(input: {body: "x}) { clientMutationId } }',
+      'mutation{updateRepository,(input:{repositoryId:"R"}){clientMutationId}}',
+      'mutation{updateRepository #c\n(input:{repositoryId:"R"}){clientMutationId}}',
     ]) {
       assert.match(kinds(`gh api graphql -f query='${query}'`).join(), blocked, query);
     }
@@ -1479,9 +1489,23 @@ describe('commandConcerns', () => {
       'gh release create v1 --notes -h',
       'gh repo delete o/r --yes -- --help',
       'gh repo -R o/r view',
+      'gh repo --description -h edit o/r --enable-wiki=false',
+      'gh secret --body -h set TOKEN',
+      'gh release --notes -h create v1',
     ]) {
       assert.match(kinds(command).join(), blocked, command);
     }
+    // A CI re-run is a GitHub write (the login check applies), not a settings change.
+    assert.doesNotMatch(kinds('gh run rerun 1 --failed').join(), blocked);
+    assert.match(
+      String(
+        guardVerdict(
+          { tool_name: 'Bash', tool_input: { command: 'gh run rerun 1' } },
+          { ...noLookups, env: {} },
+        ).reason ?? '',
+      ),
+      /writes to GitHub/,
+    );
     for (const command of [
       'gh repo view',
       'gh repo clone o/r',
@@ -1489,7 +1513,6 @@ describe('commandConcerns', () => {
       'gh secret list',
       'gh workflow list',
       'gh run view 1 --log',
-      'gh run rerun 1 --failed',
       'gh release view v1',
       'gh repo edit --help',
       'gh repo edit -h --visibility private',
