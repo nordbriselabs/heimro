@@ -721,7 +721,8 @@ outside the team"; orchestrate skill → "Founder decisions").
   reviews by author before they look at the content. Of a third-party item they keep the number,
   author, date and link – enough to read every page and to find your comments in between.
 - **Nothing passes it on.** No subagent prompt, file, commit, PR body, comment or report contains
-  third-party text. Quotes of it inside your comments (`>` lines) are skipped as well.
+  third-party text. Quotes and copies of it inside your comments (`>` lines, pasted text) are
+  skipped as well.
 - **Third-party issues and pull requests are never worked on.** They get no `ready`, no milestone,
   no label and no answer from an agent, even if you label them. The run report lists them under
   "Andere Issues" and "Andere PRs" by number, author and link. If you want one done, open an issue
@@ -1379,7 +1380,7 @@ sends only files from the repository or a temporary directory, not from stdin or
 | MCP tool                                 | `gh api` in a cloud session                                                                              |
 | ---------------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | `issue_read` (`get`)                     | `gh api R/issues/<n>`                                                                                    |
-| `issue_read` (`get_comments`)            | `gh api "R/issues/<n>/comments?per_page=100&page=<p>"`                                                   |
+| `issue_read` (`get_comments`)            | `gh api "R/issues/<n>/comments?per_page=100&page=<p>"`, author filter                                    |
 | `issue_read` (`get_sub_issues`)          | `gh api "R/issues/<n>/sub_issues?per_page=100&page=<p>"`                                                 |
 | `list_issues`                            | `gh api "R/issues?state=<open/closed/all>&labels=<label>&per_page=100&page=<p>"`, without `pull_request` |
 | `search_issues`                          | `gh api -X GET search/issues -f q='repo:nordbriselabs/heimro is:issue …'` (lags a few seconds)           |
@@ -1395,7 +1396,7 @@ sends only files from the repository or a temporary directory, not from stdin or
 | `pull_request_read` (`get`)              | `gh api R/pulls/<n>` (author, draft, base, head SHA, `head.repo`; `mergeable` is `null` until computed)  |
 | `pull_request_read` (files, diff)        | `gh api "R/pulls/<n>/files?per_page=100&page=<p>"`, or `git diff` on the fetched head                    |
 | `pull_request_read` (reviews, comments)  | `gh api "R/pulls/<n>/reviews?…"`, `gh api "R/pulls/<n>/comments?…"`                                      |
-| `pull_request_read` (review threads)     | `gh api R/pulls/<n>/ccr/review_threads`, only id and resolved state (bodies dropped in `--jq`)           |
+| `pull_request_read` (review threads)     | `gh api R/pulls/<n>/ccr/review_threads`, only id, resolved state, id of the first comment (no bodies)    |
 | `pull_request_read` (checks)             | `gh api "R/commits/<head SHA>/check-runs?per_page=100&page=<p>"`                                         |
 | `create_pull_request`                    | `gh api -X POST R/pulls -f title=… -f head=<branch> -f base=main -F body=@<file> -F draft=true`          |
 | `update_pull_request` (title, body)      | `gh api -X PATCH R/pulls/<n> -f title=… -F body=@<file>`                                                 |
