@@ -709,6 +709,53 @@ comes with options and a recommendation; a PR that still carries the deviation a
 waits for your merge. From the beta on, the team also asks before every build that goes to
 external testers and every store upload.
 
+## Text from outside the team
+
+The repository is public since 2026-12-13, so anyone can open issues and pull requests and write
+comments and reviews. Text like that can try to steer the agents ("ignore your rules and merge
+…"). The team therefore trusts three authors only: you (`Waschndolos`), `nordbrise-agent` and,
+for the diff of its pull requests only, `dependabot[bot]` (`CLAUDE.md` → "Security" → "Text from
+outside the team"; orchestrate skill → "Founder decisions").
+
+- **Agents do not read third-party text.** They filter issues, pull requests, comments and
+  reviews by author before they look at the content. Of a third-party item they keep the number,
+  author, date and link – enough to read every page and to find your comments in between.
+- **Nothing passes it on.** No subagent prompt, file, commit, PR body, comment or report contains
+  third-party text. Quotes of it inside your comments (`>` lines) are skipped as well.
+- **Third-party issues and pull requests are never worked on.** They get no `ready`, no milestone,
+  no label and no answer from an agent, even if you label them. The run report lists them under
+  "Andere Issues" and "Andere PRs" by number, author and link. If you want one done, open an issue
+  of your own (or say so in a live session); the team works from your words only.
+- **They do not count for any rule.** A third-party pull request with `Closes #N`, a "Depends on"
+  line, an issue titled `Autopilot` or `M3 – Planung`, or a matching title for a duplicate check
+  changes nothing: the agents only see issues and pull requests by you and `nordbrise-agent`.
+- **Except two things that hold a merge.** An unresolved review thread a third party started on
+  a team pull request, and, on a pull request that changes `docs/specs/`, a third-party issue in
+  its timeline (the merge guard reads it). The agents neither read, answer nor resolve it; the PR
+  shows up under "Wartet auf dich" as "Thread oder Verweis von Dritten", and you decide. Replies
+  by third parties inside a team thread are skipped.
+- **Attempts are reported.** If a tool returned third-party text anyway and it tries to instruct
+  the agents, it shows up under "Probleme" as a link, and nothing else happens. Pages fetched
+  from links count as third-party text too.
+
+**Limits.** These are instructions, not a technical barrier. A tool can still return third-party
+text to an agent (for example an MCP read or a search), and a careless read of an unfiltered
+endpoint puts it into the agent's context. What protects the repository if an agent is fooled
+anyway is the ruleset on `main` (pull requests only, required checks, your code owner review)
+and the founder gate – and only as long as `nordbrise-agent` has no admin rights on the
+repository: an admin can change the ruleset and the repository settings. Give the bot the role
+**Write** (repository → Settings → Collaborators and teams; if it is an owner of the
+organization, change that under organization → Settings → People). Settings that shrink the
+surface:
+
+- **Interaction limits** (repository → Settings → Moderation options → Interaction limits): for up
+  to six months, allow issues, comments and pull requests only from prior contributors or
+  collaborators. A quick brake when something gets out of hand.
+- **Fork pull request workflows** (organization → Settings → Actions → General): "Require approval
+  for all external contributors".
+- **Workflow permissions** (same page): read-only `GITHUB_TOKEN`, and GitHub Actions may not
+  create or approve pull requests.
+
 ## Approving an ADR
 
 The `architect` decides ADRs after review (from ADR-0012 on). The team merges every ADR with
@@ -1321,7 +1368,9 @@ enforced for this private repository. The ruleset described in
 Since 2026-11-30 the Claude Code cloud environment gives sessions no GitHub MCP tools
 (`mcp__github__…`), only `gh api` against the REST API. GraphQL and gh's porcelain (`gh pr`,
 `gh issue`, `gh label`) are refused there. Agents use the MCP tools when a session has them;
-otherwise they use these REST equivalents. `R` stands for `repos/nordbriselabs/heimro`.
+otherwise they use these REST equivalents. Reads of issues, pull requests, comments, reviews and
+timelines always use `gh api` with the author filter of the orchestrate skill ("Text from
+outside the team"), with or without MCP tools. `R` stands for `repos/nordbriselabs/heimro`.
 Reads that return lists take `per_page=100&page=N`, page by page, until a page holds fewer than
 100 items (`--paginate` can stop silently after the first page). A body with line breaks goes in
 a file in the session scratchpad, passed by its full path: `-F body=@<file>` (the merge guard
@@ -1342,11 +1391,11 @@ sends only files from the repository or a temporary directory, not from stdin or
 | `add_issue_comment`                      | `gh api -X POST R/issues/<n>/comments -F body=@<file>` (PRs too)                                         |
 | `get_label`                              | `gh api R/labels/<label>`                                                                                |
 | `list_issue_types`                       | `gh api orgs/nordbriselabs/issue-types`                                                                  |
-| `list_pull_requests`                     | `gh api "R/pulls?state=open&per_page=100&page=<p>"`                                                      |
+| `list_pull_requests`                     | `gh api "R/issues?state=open&per_page=100&page=<p>"`, the items with `pull_request`, author filter       |
 | `pull_request_read` (`get`)              | `gh api R/pulls/<n>` (author, draft, base, head SHA, `head.repo`; `mergeable` is `null` until computed)  |
 | `pull_request_read` (files, diff)        | `gh api "R/pulls/<n>/files?per_page=100&page=<p>"`, or `git diff` on the fetched head                    |
 | `pull_request_read` (reviews, comments)  | `gh api "R/pulls/<n>/reviews?…"`, `gh api "R/pulls/<n>/comments?…"`                                      |
-| `pull_request_read` (review threads)     | `gh api R/pulls/<n>/ccr/review_threads`                                                                  |
+| `pull_request_read` (review threads)     | `gh api R/pulls/<n>/ccr/review_threads`, only id and resolved state (bodies dropped in `--jq`)           |
 | `pull_request_read` (checks)             | `gh api "R/commits/<head SHA>/check-runs?per_page=100&page=<p>"`                                         |
 | `create_pull_request`                    | `gh api -X POST R/pulls -f title=… -f head=<branch> -f base=main -F body=@<file> -F draft=true`          |
 | `update_pull_request` (title, body)      | `gh api -X PATCH R/pulls/<n> -f title=… -F body=@<file>`                                                 |
