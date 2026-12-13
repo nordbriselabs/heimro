@@ -28,7 +28,7 @@ import { cutShortZip, storedZip } from '../../../test-support/stored-zip';
 // Like the golden backups of ADR-0012 §12, the cases only grow: no case is removed or changed
 // while the rule holds. A later rule PR adds its layouts and its runs here instead of building a
 // table of its own. B8 runs in safe mode against every layout, and in normal mode against the
-// layouts with a refused entry (#99). Still open from ADR-0034 §5:
+// layouts with a refused entry (#99, #101). Still open from ADR-0034 §5:
 // - #103: the sequence case – an older marked and a newer unmarked folder, a restore of the
 //   marked backup in safe mode, then a normal-mode B8 (the unmarked folder's data is then in
 //   `safety.zip`, or in `data.damaged-<ms>/`).
@@ -77,6 +77,9 @@ interface B8Run {
   /** Each failed read of the judgement, each refusal and each entry clearing refused, once. */
   readonly reported: number;
 }
+
+/** A file outside `backups/manual/` that no B8 run may touch, like the safety backup. */
+const OUTSIDE_FILE = `${FAKE_DOCUMENT_DIRECTORY}/backups/safety/safety.zip`;
 
 /** The `<ms>` of the new backup in a B8 run, larger than every folder of the layouts. */
 const NEW_MS = 90000;
@@ -411,6 +414,103 @@ const GOLDEN_LAYOUTS: readonly GoldenLayout[] = [
     },
     normalModeB8: { after: ['1000', `1000/${MARKER}`, '1000/notes'], reported: 2 },
   },
+  {
+    // The linked `x.zip` of ADR-0034 §5 as a real link, which `removeDirectory` refuses (#101).
+    // The case 'a linked x.zip next to a regular ZIP' only makes its `kind` throw, which the fake's
+    // `removeDirectory` does not refuse, so it cannot show the clearing. The judgement, the cleanup
+    // and B8 in safe mode treat both alike; B8 in normal mode clears the folder: its regular ZIP
+    // goes, `x.zip` and the folder stay and are reported, and nothing follows the link.
+    name: 'a linked x.zip (a real link) next to a regular ZIP',
+    arrange: (files) => {
+      intactZip(files, 1000);
+      intactZip(files, 2000);
+      intactZip(files, 3000);
+      files.addLink(`${MANUAL}/3000/x.zip`);
+    },
+    keepMarked: [],
+    keepUnmarked: [2000],
+    keepUnjudged: [3000],
+    reported: 1,
+    afterCleanup: ['2000', `2000/${ZIP}`, '3000', `3000/${ZIP}`, '3000/x.zip'],
+    safeModeB8: { after: ['3000', `3000/${ZIP}`, '3000/x.zip'], reported: 1 },
+    // The judgement, the refused delete, and `x.zip` clearing refused.
+    normalModeB8: { after: ['3000', '3000/x.zip'], reported: 3 },
+  },
+  {
+    // The unreadable marker of ADR-0034 §5 as a real link, which `removeDirectory` refuses
+    // (ADR-0034 §2: "A marker that cannot be judged is such an entry"). The case 'unreadable
+    // marker' only makes its `kind` throw, which the fake's `removeDirectory` does not refuse.
+    // The cleanup and B8 in safe mode keep the folder; B8 in normal mode clears it: its ZIP and
+    // `*.partial` go, the linked marker and the folder stay and are reported.
+    name: 'an unreadable marker (a real link)',
+    arrange: (files) => {
+      files.addLink(`${MANUAL}/1000/${MARKER}`);
+      intactZip(files, 1000);
+      partial(files, 1000);
+      intactZip(files, 2000);
+    },
+    keepMarked: [],
+    keepUnmarked: [2000],
+    keepUnjudged: [1000],
+    reported: 1,
+    afterCleanup: ['1000', `1000/${MARKER}`, `1000/${ZIP}`, '2000', `2000/${ZIP}`],
+    safeModeB8: {
+      after: ['1000', `1000/${MARKER}`, `1000/${ZIP}`, `1000/${ZIP}.partial`],
+      reported: 1,
+    },
+    // The judgement, the refused delete, and the marker clearing refused.
+    normalModeB8: { after: ['1000', `1000/${MARKER}`], reported: 3 },
+  },
+  {
+    // The newer unjudged folder of the case 'an unreadable marker on a newer folder next to an
+    // older intact marked folder', with its marker as a real link. B8 in normal mode deletes the
+    // marked folder whole and clears the unjudged one.
+    name: 'a linked marker on a newer folder next to an older intact marked folder',
+    arrange: (files) => {
+      mark(files, 1000);
+      intactZip(files, 1000);
+      files.addLink(`${MANUAL}/2000/${MARKER}`);
+      intactZip(files, 2000);
+    },
+    keepMarked: [1000],
+    keepUnmarked: [],
+    keepUnjudged: [2000],
+    reported: 1,
+    afterCleanup: [
+      '1000',
+      `1000/${MARKER}`,
+      `1000/${ZIP}`,
+      '2000',
+      `2000/${MARKER}`,
+      `2000/${ZIP}`,
+    ],
+    safeModeB8: {
+      after: ['1000', `1000/${MARKER}`, `1000/${ZIP}`, '2000', `2000/${MARKER}`, `2000/${ZIP}`],
+      reported: 1,
+    },
+    // The judgement, the refused delete, and the marker clearing refused.
+    normalModeB8: { after: ['2000', `2000/${MARKER}`], reported: 3 },
+  },
+  {
+    // The unjudged folder of the case 'unfinished' with its marker as a real link: no ZIP, only a
+    // `*.partial`. The cleanup removes the `*.partial` of the kept folder, B8 in safe mode leaves
+    // the folder whole, and B8 in normal mode clears it: the `*.partial` goes, the linked marker
+    // and the folder stay and are reported. The unmarked unfinished folder goes in every run.
+    name: 'unfinished, with a linked marker',
+    arrange: (files) => {
+      partial(files, 1000);
+      files.addLink(`${MANUAL}/5000/${MARKER}`);
+      partial(files, 5000);
+    },
+    keepMarked: [],
+    keepUnmarked: [],
+    keepUnjudged: [5000],
+    reported: 1,
+    afterCleanup: ['5000', `5000/${MARKER}`],
+    safeModeB8: { after: ['5000', `5000/${MARKER}`, `5000/${ZIP}.partial`], reported: 1 },
+    // The judgement, the refused delete, and the marker clearing refused.
+    normalModeB8: { after: ['5000', `5000/${MARKER}`], reported: 3 },
+  },
 ];
 
 /** Judges `backups/manual/` and returns the folders and how many reads failed. */
@@ -462,7 +562,9 @@ function expectB8Run(
   const newFolder = `${MANUAL}/${NEW_MS}`;
   intactZip(files, NEW_MS);
   if (mode === 'normal') mark(files, NEW_MS);
+  files.addFile(OUTSIDE_FILE, storedZip());
   const newEntries = manualEntries(files).filter((entry) => isInNewFolder(entry));
+  const outsideEntries = entriesOutsideManual(files);
   const reported: unknown[] = [];
 
   deletePreviousManualBackups({
@@ -477,7 +579,14 @@ function expectB8Run(
   expect(remaining.filter((entry) => !isInNewFolder(entry))).toEqual([...expected.after].sort());
   expect(remaining.filter((entry) => isInNewFolder(entry))).toEqual(newEntries);
   expect(files.bytesOf(`${newFolder}/${ZIP}`)).toEqual(storedZip());
+  expect(entriesOutsideManual(files)).toEqual(outsideEntries);
+  expect(files.bytesOf(OUTSIDE_FILE)).toEqual(storedZip());
   expect(reported).toHaveLength(expected.reported);
+}
+
+/** Every entry below the document directory that is not inside `backups/manual/`, sorted. */
+function entriesOutsideManual(files: FakeLeftoverFiles): string[] {
+  return files.entries().filter((entry) => !entry.startsWith('backups/manual/'));
 }
 
 function isInNewFolder(entry: string): boolean {
