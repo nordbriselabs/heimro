@@ -396,6 +396,97 @@ describe('runLeftoverCleanup', () => {
       ]);
     });
 
+    describe('unjudged folders (ADR-0034 §1, §3)', () => {
+      it('never deletes an unjudged folder, even next to a newer intact one, and only removes its partial files', () => {
+        const files = createFakeLeftoverFiles();
+        files.addFile(`${MANUAL}/1000/Wallory-Backup.zip`, storedZip());
+        files.addFile(`${MANUAL}/1000/normal-mode.mark`);
+        files.addFile(`${MANUAL}/1000/Wallory-Backup-2.zip.partial`);
+        files.failOn('kind', `${MANUAL}/1000/normal-mode.mark`);
+        files.addFile(`${MANUAL}/2000/Wallory-Backup.zip`, storedZip());
+
+        const { result, errors } = run(files);
+
+        expect(result).toBe('done');
+        expect(stepsOf(errors)).toEqual(['manual-backup-check']);
+        expect(files.entries()).toEqual([
+          'backups',
+          'backups/manual',
+          'backups/manual/1000',
+          'backups/manual/1000/Wallory-Backup.zip',
+          'backups/manual/1000/normal-mode.mark',
+          'backups/manual/2000',
+          'backups/manual/2000/Wallory-Backup.zip',
+        ]);
+      });
+
+      it('keeps an unjudged folder without a final-named ZIP', () => {
+        const files = createFakeLeftoverFiles();
+        files.addFile(`${MANUAL}/1000/normal-mode.mark`);
+        files.failOn('kind', `${MANUAL}/1000/normal-mode.mark`);
+        const before = files.entries();
+
+        const { result, errors } = run(files);
+
+        expect(result).toBe('done');
+        expect(stepsOf(errors)).toEqual(['manual-backup-check']);
+        expect(files.entries()).toEqual(before);
+      });
+
+      // Before ADR-0034 a ZIP whose `kind` throws made the whole judgement throw, and the cleanup
+      // deleted nothing. Now only its folder is unjudged: that folder stays, and the others are
+      // handled as if it were not there, so one foreign entry no longer blocks every cleanup.
+      // Not counting it as the newest intact one keeps the older intact folder (3000) and the
+      // newer cut-short one (4000), which is never less than the rule would keep with it judged.
+      it('keeps the folder of a ZIP whose kind throws and handles the others as without it', () => {
+        const files = createFakeLeftoverFiles();
+        files.addFile(`${MANUAL}/1000/Wallory-Backup.zip`, storedZip());
+        files.addFile(`${MANUAL}/3000/Wallory-Backup.zip`, storedZip());
+        files.addFile(`${MANUAL}/4000/Wallory-Backup.zip`, storedZip().slice(0, -1));
+        files.addFile(`${MANUAL}/5000/Wallory-Backup.zip`, storedZip());
+        files.addFile(`${MANUAL}/5000/x.zip`);
+        files.failOn('kind', `${MANUAL}/5000/x.zip`);
+        files.addDirectory(`${MANUAL}/6000`);
+
+        const { result, errors } = run(files);
+
+        expect(result).toBe('done');
+        expect(stepsOf(errors)).toEqual(['manual-backup-check']);
+        expect(files.entries()).toEqual([
+          'backups',
+          'backups/manual',
+          'backups/manual/3000',
+          'backups/manual/3000/Wallory-Backup.zip',
+          'backups/manual/4000',
+          'backups/manual/4000/Wallory-Backup.zip',
+          'backups/manual/5000',
+          'backups/manual/5000/Wallory-Backup.zip',
+          'backups/manual/5000/x.zip',
+        ]);
+      });
+
+      it('skips a <ms> entry whose own kind throws, reports it and handles the others as without it', () => {
+        const files = createFakeLeftoverFiles();
+        files.addFile(`${MANUAL}/1000/Wallory-Backup.zip`, storedZip());
+        files.addFile(`${MANUAL}/2000/Wallory-Backup.zip`, storedZip());
+        files.addFile(`${MANUAL}/3000/Wallory-Backup.zip`, storedZip());
+        files.failOn('kind', `${MANUAL}/3000`);
+
+        const { result, errors } = run(files);
+
+        expect(result).toBe('done');
+        expect(stepsOf(errors)).toEqual(['manual-backup-check']);
+        expect(files.entries()).toEqual([
+          'backups',
+          'backups/manual',
+          'backups/manual/2000',
+          'backups/manual/2000/Wallory-Backup.zip',
+          'backups/manual/3000',
+          'backups/manual/3000/Wallory-Backup.zip',
+        ]);
+      });
+    });
+
     it('deletes no backup if one folder cannot be listed', () => {
       const files = createFakeLeftoverFiles();
       files.addFile(`${MANUAL}/1000/Wallory-Backup.zip`);

@@ -142,6 +142,56 @@ describe('findPreviousManualBackup', () => {
     expect(reports).toHaveLength(2);
   });
 
+  it('names an unjudged folder as a possible backup, without a path to share, and reports it', () => {
+    const files = createFakeLeftoverFiles();
+    files.addFile(OLDER_ZIP, storedZip());
+    files.failOn('kind', `${MANUAL}/${OLDER_MS}/normal-mode.mark`);
+
+    expect(find(files)).toEqual({
+      previous: { kind: 'found', takenAt: OLDER_MS, shareablePath: null },
+      reports: [{ name: 'Error', code: 'error', step: 'previous-backup-lookup' }],
+    });
+  });
+
+  it('names an unjudged folder without a final-named ZIP: it may still be a finished backup', () => {
+    const files = createFakeLeftoverFiles();
+    files.addFile(`${MANUAL}/${OLDER_MS}/x.zip`);
+    files.failOn('kind', `${MANUAL}/${OLDER_MS}/x.zip`);
+
+    expect(find(files).previous).toEqual({
+      kind: 'found',
+      takenAt: OLDER_MS,
+      shareablePath: null,
+    });
+  });
+
+  it('names a newer unjudged folder over an older one whose ZIP cannot be read', () => {
+    const files = createFakeLeftoverFiles();
+    files.addFile(OLDER_ZIP, storedZip());
+    files.failOn('readEnd', OLDER_ZIP);
+    files.addFile(NEWER_ZIP, storedZip());
+    files.failOn('kind', NEWER_ZIP);
+
+    expect(find(files).previous).toEqual({
+      kind: 'found',
+      takenAt: NEWER_MS,
+      shareablePath: null,
+    });
+  });
+
+  it('prefers an older intact backup over a newer unjudged folder', () => {
+    const files = createFakeLeftoverFiles();
+    files.addFile(OLDER_ZIP, storedZip());
+    files.addFile(NEWER_ZIP, storedZip());
+    files.failOn('kind', `${MANUAL}/${NEWER_MS}/normal-mode.mark`);
+
+    expect(find(files).previous).toEqual({
+      kind: 'found',
+      takenAt: OLDER_MS,
+      shareablePath: OLDER_ZIP,
+    });
+  });
+
   it('gives unknown and reports it when backups/manual/ cannot be listed', () => {
     const files = createFakeLeftoverFiles();
     files.addFile(OLDER_ZIP, storedZip());

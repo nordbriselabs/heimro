@@ -33,7 +33,11 @@ import {
   SAFETY_BACKUPS_FOLDER,
   SAFETY_ZIP,
 } from './backup-layout';
-import { judgeManualBackupFolders, type ManualBackupFolder } from './manual-backup-folders';
+import {
+  intactZipPathOf,
+  judgeManualBackupFolders,
+  type ManualBackupFolder,
+} from './manual-backup-folders';
 
 /** The size of a file and its last bytes. */
 export interface FileEnd {
@@ -310,9 +314,14 @@ function removePartialFiles(files: LeftoverFiles, directory: string): void {
  * `snapshot-retention.ts`). If the clock ran ahead when an older backup was taken, that one
  * counts as newer, and the later backup is deleted; both are intact, so the user keeps one.
  *
- * Entries whose name is no `<ms>` are not the app's and stay. Every folder is listed and read
- * before anything is deleted, so a failed listing deletes nothing and can never make an older
- * backup look like the newest one.
+ * An unjudged folder (its marker or a `*.zip` entry could not be checked, ADR-0034 §1) always
+ * stays and only loses its `*.partial` files; it never counts as the newest intact one, so the
+ * other folders are handled as if it were not there. Whatever its real state, the kept folders
+ * then include every folder the rule above would keep with it judged (ADR-0034 §3).
+ *
+ * Entries whose name is no `<ms>`, and `<ms>` entries whose kind cannot be checked, are not
+ * judged and stay. Every folder is listed and read before anything is deleted, so a failed
+ * listing deletes nothing and can never make an older backup look like the newest one.
  */
 function cleanManualBackups(
   files: LeftoverFiles,
@@ -326,7 +335,7 @@ function cleanManualBackups(
       reportError(new LeftoverCleanupFailedError('manual-backup-check', error)),
   });
   const newestIntact = folders
-    .filter((folder) => folder.state.kind === 'intact')
+    .filter((folder) => intactZipPathOf(folder) !== null)
     .reduce<ManualBackupFolder | null>(
       (newest, folder) => (newest === null || folder.takenAt > newest.takenAt ? folder : newest),
       null,
@@ -341,13 +350,15 @@ function cleanManualBackups(
 }
 
 /**
- * Whether `cleanManualBackups` keeps `folder`: the newest intact one, and a not-intact one (cut
- * short, or it could not be read) that is newer than it or has no intact one to stand in for it.
+ * Whether `cleanManualBackups` keeps `folder`: every unjudged one, the newest intact one, and a
+ * not-intact one (cut short, or it could not be read) that is newer than it or has no intact one
+ * to stand in for it.
  */
 function keepsManualBackup(
   folder: ManualBackupFolder,
   newestIntact: ManualBackupFolder | null,
 ): boolean {
+  if (folder.marking === 'unjudged') return true;
   if (folder.state.kind === 'unfinished') return false;
   if (newestIntact === null) return true;
   if (folder.state.kind === 'intact') return folder === newestIntact;
