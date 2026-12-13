@@ -1042,6 +1042,42 @@ step, only in cloud sessions (`.claude/skills/orchestrate/SKILL.md`, step 12;
   whose name is `update_issue_comment` or contains `update`, `edit` or `delete` together with
   `comment`, or `minimize` or `dismiss`. Tools of other servers, such as
   `mcp__ccd_session__dismiss_task`, are not affected. Adding comments and replies passes.
+- **Changes to settings and access:** agents write to GitHub only on issues, pull requests,
+  milestones and labels. A change to the repository, its rulesets, branch protection,
+  collaborators, hooks, deploy keys, environments, Actions settings or secrets, to an
+  organization, a user, a gist, a release, a workflow or an extension could lift the boundary
+  the ruleset on `main` draws, so it is always yours. The hook blocks, in every session:
+  - `gh api` writes (any method other than `GET` and `HEAD`, also implied by `-f`/`-F`/`--input`,
+    and in combined short flags such as `-iXDELETE` or `-if k=v`) to every endpoint outside
+    `repos/<owner>/<repo>/issues…`, `…/pulls…`, `…/milestones…` and `…/labels…` –
+    `repos/<owner>/<repo>` itself, `…/rulesets`, `…/branches/…/protection`, `…/collaborators`,
+    `…/hooks`, `…/keys`, `…/environments`, `…/actions/…`, `…/forks`, `orgs/…`, `user`, `gists`,
+    `repositories/<id>/…` and the rest. Re-running a CI run (`…/actions/runs/<id>/rerun`,
+    `…/rerun-failed-jobs`, `…/actions/jobs/<id>/rerun`) passes. Merges, file contents, refs and
+    comment edits keep their own rules above;
+  - GraphQL mutations whose name (a field with arguments, not a string, input or selection;
+    commas and comments before `(` do not hide it) mentions a repository, ruleset, protection rule, collaborator, invitation, deploy key,
+    webhook, environment, secret, variable, team, member, organization, enterprise, interaction
+    limit, fork, transfer, permission, visibility, IP allow list, setting, sponsorship, package,
+    deployment, discussion, user status, project, gist, release or workflow – and every mutation
+    whose strings the hook cannot read;
+  - the gh commands `gh repo`, `gh secret`, `gh variable`, `gh workflow`, `gh run`, `gh cache`,
+    `gh release`, `gh gist`, `gh ssh-key`, `gh gpg-key`, `gh project`, `gh extension`,
+    `gh codespace`, `gh org` and `gh agent-task`, except their read subcommands (`view`, `list`,
+    `get`, `clone`, `download`, `watch`, `set-default`, …), `gh run rerun` (a GitHub write, so
+    the login check applies), and help (`-h` or `--help` as the subcommand or right after a
+    subcommand that is a plain word; elsewhere gh may take it as a flag's value, as in
+    `--description -h`). Put flags such as `-R` after the subcommand: `gh repo -R o/r view` is
+    blocked;
+  - tools of GitHub MCP servers that write and whose name contains `repositor`, `ruleset`,
+    `protection`, `collaborat`, `invit`, `deploy_key`, `hook`, `environment`, `secret`,
+    `variable`, `team`, `member`, `organization`, `permission`, `visibility`, `transfer`,
+    `archive`, `workflow`, `actions_run`, `gist`, `project`, `release`, `notification` or
+    `copilot` (`create_repository`, `fork_repository`, `run_workflow`, `projects_write`,
+    `request_copilot_review`, …). Read tools such as `search_repositories` pass, and so do
+    `run_secret_scanning` (the `security-reviewer`'s scan), `rerun_workflow_run`,
+    `rerun_failed_jobs` and `actions_run_trigger` with the method `rerun_workflow_run` or
+    `rerun_failed_jobs`.
 
 Everything else passes. A broken guard never blocks ordinary commands:
 
@@ -1309,9 +1345,14 @@ response body.
   it, and a wrong `no` is a must-fix finding. For an ADR with `no`, the `pr-reviewer` and the
   `architect`'s compatibility part are what protect the data on devices. The offline check of
   new dependencies is an instruction too: the hook does not enforce it.
-- **`gh api` writes pass in cloud sessions.** The hook blocks merges, approvals, files from
-  elsewhere and endpoints it cannot read, but lets other GitHub writes through when the session
-  acts as the bot. That cloud sessions write with `gh api` only as
+- **`gh api` writes to issues, pull requests, milestones and labels pass in cloud sessions.** The
+  hook blocks merges, approvals, files from elsewhere, endpoints it cannot read and
+  [changes to settings and access](#the-merge-guard), but lets the other writes on issues, pull
+  requests, milestones and labels through when the session acts as the bot – also deleting a
+  milestone or a label. The settings check reads words in the endpoint, the GraphQL text and the
+  MCP tool name: a mutation name it does not know, or an MCP server whose name lacks `github`,
+  gets past it. The ruleset, and `nordbrise-agent` holding no admin right on the repository, stay
+  the boundary. That cloud sessions write with `gh api` only as
   [GitHub in cloud sessions](#github-in-cloud-sessions) lists and never delete a milestone is an
   instruction (`CLAUDE.md` → "Guardrails"), not enforced.
 - **The file check stops slips, not a deliberate leak.** A secret first copied or linked into
@@ -1325,10 +1366,9 @@ response body.
 - **Not yet covered,** see [#106](https://github.com/nordbriselabs/home-platform/issues/106):
   shells that read commands from stdin (`… | sh`, `sh <<EOF`, `bash <<< '…'`), `env -S`, `watch`,
   `ssh host '…'`, other wrappers such as `find -exec`, `tmux`, `screen` and `caffeinate`, the
-  inside of `${…}` and `$((…))`, GitHub's admin endpoints (branch protection, rulesets) through
-  `gh api`, reading the credential files with other programs (`cat ~/.git-credentials`,
-  `cat ~/.config/gh/hosts.yml`), and printing a token from the environment with `printenv` or
-  `env`.
+  inside of `${…}` and `$((…))`, reading the credential files with other programs
+  (`cat ~/.git-credentials`, `cat ~/.config/gh/hosts.yml`), and printing a token from the
+  environment with `printenv` or `env`.
 - **False alarms:** a command that only mentions `gh pr merge`, `git push … main` or
   `api.github.com` as text, for example in `echo`, is blocked too, and so are the file tools of
   any MCP server named `push_files`, `create_or_update_file` or `delete_file` when called without
@@ -1348,7 +1388,8 @@ response body.
   calls or words built with `$`.
 - **The bot identity check covers only some GitHub writes.** `gh pr`, `gh issue`, `gh label` and
   `gh api` writes, `git push` and `git subtree push`, and the GitHub MCP write tools. Other `gh`
-  commands, for example `gh release` or `gh repo edit`, are not covered. In fallback mode, when
+  commands that write, for example `gh release create` or `gh repo edit`, are blocked in every
+  session by the settings check; any not on its list are not covered. In fallback mode, when
   the hook itself cannot run, the identity check is not enforced at all.
 - **When the hook cannot run:**
   - **Symptom:** every Bash call whose command mentions a merge or a push, and every MCP merge,
