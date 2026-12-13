@@ -56,6 +56,6 @@ All architecture decisions of Nordbrise Labs live here – for all products and 
 | 0031 | [The team merges ADRs outside the founder topics](0031-team-merges-adrs-outside-founder-topics.md)                              | org       | Accepted   |
 | 0032 | [License Heimro under PolyForm Noncommercial 1.0.0 in a new repository without history](0032-polyform-noncommercial-license.md) | org       | Accepted   |
 | 0033 | [Reduce founder gates to five topics](0033-reduce-founder-gates-to-five-topics.md)                                              | org       | Accepted   |
-| 0034 | [Safe-mode backups keep the last normal-mode backup](0034-safe-mode-backup-keeps-the-last-normal-mode-backup.md)                | heimro    | Proposed   |
+| 0034 | [Safe-mode backups keep the last normal-mode backup](0034-safe-mode-backup-keeps-the-last-normal-mode-backup.md)                | heimro    | Accepted   |
 | 0035 | [Make a stored file durable before its row is created](0035-durable-stored-file-before-its-row.md)                              | heimro    | Accepted   |
 | 0038 | [Review tiers and leaner ADRs](0038-review-tiers-and-leaner-adrs.md)                                                            | org       | Accepted   |

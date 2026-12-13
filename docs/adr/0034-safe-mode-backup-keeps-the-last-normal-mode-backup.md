@@ -1,10 +1,10 @@
 # ADR-0034: Safe-mode backups keep the last normal-mode backup
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-07
 - **Scope:** heimro (manual backups on the device: backup service B8 and B9, leftover cleanup,
   backup screen, storage-full offer), with ADR-0012 §3, §5, §6, §7, §12 and ADR-0020 §2, §3, §5
-- **Decided by:** pending
+- **Decided by:** architect (agent), 2026-12-13, after review by pr-reviewer, security-reviewer
 - **Founder gate:** yes – privacy: keeps a second full copy of user data, including purged rows
   and files, on the device, and on iOS in the device/iCloud backup until the exclusion of
   `backups/` from ADR-0012 ships (it blocks the first user build, section 5)
