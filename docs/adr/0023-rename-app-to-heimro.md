@@ -1,6 +1,7 @@
 # ADR-0023: Rename the app to Heimro
 
 - **Status:** Accepted
+- **Amended by:** ADR-0032 (point 2: license and licensor). The MIT terms were never published.
 - **Date:** 2026-12-04
 - **Scope:** org (the app, its spec, the repository structure and the license holder)
 - **Decided by:** architect (agent), 2026-12-04, after review by pr-reviewer, security-reviewer
