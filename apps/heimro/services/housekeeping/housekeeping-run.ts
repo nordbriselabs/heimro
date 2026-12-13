@@ -1,0 +1,357 @@
+/**
+ * The housekeeping round (ADR-0026, points 3–5; ADR-0028 §2; #112): the automatic purge with its
+ * clock guard and `change_log` truncation (in home-core's `runAutomaticPurge`), followed by fixed
+ * slots in a fixed order – the purged rows' files (#51), the checkpoint retry (#114) and the
+ * orphan cleanup (#50). Pure over injected dependencies, like `start-cleanup.ts`; the slots are
+ * placeholders (`PLACEHOLDER_SLOTS`) until those issues fill them, and starting the round at app
+ * start is #115.
+ *
+ * It is a round of its own next to the start cleanup run of ADR-0025, never a step of it.
+ *
+ * Safety rules, all checked inside the data lock, right before anything runs:
+ * - Only in normal mode: the database status is `ready`. Safe mode has no migrated database.
+ * - Never while `restore.json` or `restore-rollback.json` exists (ADR-0026, point 3): start-up
+ *   recovery owns such a state. If the document directory cannot be listed, nothing runs either.
+ * - Under the app-wide data lock (ADR-0012 B1, R0), so it never runs beside a backup, a restore or
+ *   a support data write; it waits for them in the lock's queue.
+ *
+ * An error of one step never stops the others. A `rollback-failed` is the exception: the
+ * connection's state is unknown then, so the round closes it (`onRollbackFailed`) and skips every
+ * later step, since each of them reads or writes the live database.
+ */
+import {
+  DatabaseError,
+  runAutomaticPurge,
+  type AutomaticPurgeOutcome,
+  type Clock,
+  type MigratedDatabase,
+  type PurgeSkipCounter,
+  type RepositoryContext,
+  type TrashPurgeResult,
+} from '@nordbrise/home-core';
+
+import type { DataLock } from '../backup/data-lock';
+import { RESTORE_MARKERS } from '../database/data-folder';
+import type { DatabaseStatus } from '../database/start-database';
+import { reportingThatNeverThrows, type ReportError } from '../report-safely';
+
+/** What every slot after the purge gets. */
+export interface HousekeepingStepInput {
+  /** The write context of the live database the purge ran on. */
+  readonly context: RepositoryContext;
+  /** What the purge did, or null if it threw (the error went to `reportError`). */
+  readonly purge: AutomaticPurgeOutcome | null;
+}
+
+/** What the file step gets: only a purge that ran has files to delete. */
+export interface PurgedFilesStepInput {
+  readonly context: RepositoryContext;
+  /** The purge's result; its `filePaths` are the candidates (ADR-0026, point 4). Never logged. */
+  readonly purge: TrashPurgeResult;
+}
+
+/**
+ * The fixed slots after the purge, in the order the round calls them. Each may throw or reject;
+ * the round reports the error and goes on with the next slot.
+ */
+export interface HousekeepingSlots {
+  /**
+   * Deletes the purged rows' files (ADR-0026, point 4; #51). Called only when the purge ran: not
+   * after a clock guard skip (nothing was purged) and not after a failed purge.
+   */
+  readonly deletePurgedFiles: (input: PurgedFilesStepInput) => void | Promise<void>;
+  /**
+   * Retries the WAL checkpoint (ADR-0028 §2 "On start"; #114). Called after every purge, also a
+   * skipped or failed one.
+   */
+  readonly retryCheckpoint: (input: HousekeepingStepInput) => void | Promise<void>;
+  /** The orphan cleanup D1–D6 (ADR-0026, point 5; #50). Called after every purge. */
+  readonly cleanUpOrphans: (input: HousekeepingStepInput) => void | Promise<void>;
+}
+
+/** The slots until #51, #114 and #50 fill them: each does nothing. */
+export const PLACEHOLDER_SLOTS: HousekeepingSlots = Object.freeze({
+  deletePurgedFiles: () => undefined,
+  retryCheckpoint: () => undefined,
+  cleanUpOrphans: () => undefined,
+});
+
+/** The name of a slot, as it appears in the outcome and in error reports. */
+export type HousekeepingSlotName = 'purged-files' | 'checkpoint-retry' | 'orphan-cleanup';
+
+/** The order of the slots; never changes (ADR-0026 point 5 D3: the cleanup after the purge). */
+export const HOUSEKEEPING_SLOT_ORDER: readonly HousekeepingSlotName[] = Object.freeze([
+  'purged-files',
+  'checkpoint-retry',
+  'orphan-cleanup',
+]);
+
+/** What became of one slot. */
+export interface HousekeepingSlotRecord {
+  readonly slot: HousekeepingSlotName;
+  /** `skipped`: its precondition did not hold, or a `rollback-failed` before it closed the connection. */
+  readonly status: 'done' | 'failed' | 'skipped';
+}
+
+/** What the purge step came to. */
+export type HousekeepingPurgeRecord =
+  | { readonly status: 'done'; readonly outcome: AutomaticPurgeOutcome }
+  /** `runAutomaticPurge` threw, e.g. `read-failed` while listing the groups. */
+  | { readonly status: 'failed' };
+
+/** How the round ended. Counters and outcomes stay in memory: no ID, no path is kept. */
+export type HousekeepingOutcome =
+  /** The database is not `ready` (safe mode, or closed after a `rollback-failed`): nothing ran. */
+  | { readonly kind: 'not-normal-mode' }
+  /** `restore.json` or `restore-rollback.json` exists: nothing ran. */
+  | { readonly kind: 'restore-marker' }
+  /** The database status or the document directory could not be read: nothing ran. */
+  | { readonly kind: 'check-failed' }
+  | {
+      readonly kind: 'ran';
+      readonly purge: HousekeepingPurgeRecord;
+      /** Every slot, in `HOUSEKEEPING_SLOT_ORDER`. */
+      readonly slots: readonly HousekeepingSlotRecord[];
+      /** True if a `rollback-failed` made the round close the connection. */
+      readonly connectionClosed: boolean;
+    };
+
+/** What `runHousekeeping` needs. */
+export interface HousekeepingOptions {
+  readonly lock: DataLock;
+  /** The live database's status, read inside the lock (`heldDatabase`/`startLiveDatabase`). */
+  readonly databaseStatus: () => DatabaseStatus;
+  /** The app's clock, for the purge's `now` and every timestamp it writes. */
+  readonly clock: Clock;
+  /** The names in the document directory, for the restore markers. May throw. */
+  readonly documentNames: () => readonly string[];
+  /** Where the clock guard counts its skips: in memory for the session (ADR-0026, point 4). */
+  readonly skipCounter: PurgeSkipCounter;
+  readonly slots: HousekeepingSlots;
+  /**
+   * Closes `database` after a `rollback-failed` (`closeLiveDatabaseAfterRollbackFailed`), so
+   * nothing reads or writes on it again until a restart (#403). Should not throw; if it does, the
+   * error is reported.
+   */
+  readonly onRollbackFailed: (database: MigratedDatabase) => void;
+  /** Receives every error, for development logs (`describeHousekeepingError`). */
+  readonly reportError: ReportError;
+}
+
+/**
+ * Requests the data lock at once (without blocking writes, `data-lock.ts`) and, once it holds it:
+ * 1. Checks normal mode and the restore markers; returns without running anything if one fails.
+ * 2. Runs `runAutomaticPurge`: clock guard, due groups, `change_log` truncation.
+ * 3. Runs the slots in `HOUSEKEEPING_SLOT_ORDER`, each on its own, after a `rollback-failed`
+ *    none.
+ *
+ * Writes nothing itself before the purge has read the newest stored time (ADR-0026, point 3): the
+ * purge is its first database access. The returned promise never rejects.
+ */
+export function runHousekeeping(options: HousekeepingOptions): Promise<HousekeepingOutcome> {
+  // A throwing reporter must not turn a caught error into a rejected round.
+  const guarded = { ...options, reportError: reportingThatNeverThrows(options.reportError) };
+  return options.lock.runExclusive(() => housekeepUnderLock(guarded), { blocksWrites: false });
+}
+
+async function housekeepUnderLock(options: HousekeepingOptions): Promise<HousekeepingOutcome> {
+  const check = checkPreconditions(options);
+  if (check.kind !== 'context') return check;
+  const { context } = check;
+
+  const purge = runPurgeStep(context, options);
+  let connectionClosed = purge.stopsDatabaseSteps;
+  if (connectionClosed) closeConnection(context.db, options);
+
+  const input: HousekeepingStepInput = { context, purge: purge.outcome };
+  const slots: HousekeepingSlotRecord[] = [];
+  for (const slot of HOUSEKEEPING_SLOT_ORDER) {
+    const action = connectionClosed ? null : slotAction(slot, input, options.slots);
+    if (action === null) {
+      slots.push({ slot, status: 'skipped' });
+      continue;
+    }
+    const result = await runSlot(slot, action, options.reportError);
+    slots.push({ slot, status: result.failed ? 'failed' : 'done' });
+    if (result.failed && isRollbackFailed(result.error)) {
+      connectionClosed = true;
+      closeConnection(context.db, options);
+    }
+  }
+
+  const purgeRecord: HousekeepingPurgeRecord =
+    purge.outcome === null ? { status: 'failed' } : { status: 'done', outcome: purge.outcome };
+  return { kind: 'ran', purge: purgeRecord, slots, connectionClosed };
+}
+
+/** The write context to run on, or the outcome that says why the round does not run. */
+type PreconditionCheck =
+  | { readonly kind: 'context'; readonly context: RepositoryContext }
+  | Exclude<HousekeepingOutcome, { readonly kind: 'ran' }>;
+
+/** Step 1: normal mode and no restore marker. Never throws: a failed read runs nothing. */
+function checkPreconditions(options: HousekeepingOptions): PreconditionCheck {
+  try {
+    const status = options.databaseStatus();
+    if (status.kind !== 'ready') return { kind: 'not-normal-mode' };
+    if (options.documentNames().some((name) => RESTORE_MARKERS.includes(name))) {
+      return { kind: 'restore-marker' };
+    }
+    return {
+      kind: 'context',
+      context: { db: status.database, clock: options.clock, deviceId: status.deviceId },
+    };
+  } catch (error) {
+    // In doubt the round does not run: a restore marker may sit where nothing could be read.
+    options.reportError(new HousekeepingStepFailedError('preconditions', error));
+    return { kind: 'check-failed' };
+  }
+}
+
+/** What the purge step came to, for the slots. */
+interface PurgeStepResult {
+  /** Null if `runAutomaticPurge` threw. */
+  readonly outcome: AutomaticPurgeOutcome | null;
+  /** True after a `rollback-failed`: the connection must be closed and no later step may run. */
+  readonly stopsDatabaseSteps: boolean;
+}
+
+/**
+ * Step 2. Never throws: what `runAutomaticPurge` throws is reported, and so is every error inside
+ * its outcome (a failed group, a failed truncation, an unreadable newest time) – codes only, see
+ * `describeHousekeepingError`. A blocked group is no error: it is tried again on the next round.
+ */
+function runPurgeStep(context: RepositoryContext, options: HousekeepingOptions): PurgeStepResult {
+  let outcome: AutomaticPurgeOutcome;
+  try {
+    outcome = runAutomaticPurge(context, { skipCounter: options.skipCounter });
+  } catch (error) {
+    options.reportError(new HousekeepingStepFailedError('purge', error));
+    return { outcome: null, stopsDatabaseSteps: isRollbackFailed(error) };
+  }
+  reportPurgeErrors(outcome, options.reportError);
+  return { outcome, stopsDatabaseSteps: purgeEndedWithRollbackFailed(outcome) };
+}
+
+function reportPurgeErrors(outcome: AutomaticPurgeOutcome, reportError: ReportError): void {
+  if (outcome.kind === 'skipped') {
+    // Reported only when a statement failed; a clock skip has no cause and is counted instead.
+    if (outcome.cause !== undefined) {
+      reportError(new HousekeepingStepFailedError('clock-guard', outcome.cause));
+    }
+    return;
+  }
+  for (const failed of outcome.purge.failed) {
+    reportError(new HousekeepingStepFailedError('purge', failed.error));
+  }
+  if (outcome.truncationError !== null) {
+    reportError(new HousekeepingStepFailedError('change-log-truncation', outcome.truncationError));
+  }
+}
+
+/**
+ * Whether the purge left the connection in an unknown state: a group's `rollback-failed` stopped
+ * it, or the truncation's ROLLBACK failed.
+ */
+function purgeEndedWithRollbackFailed(outcome: AutomaticPurgeOutcome): boolean {
+  if (outcome.kind === 'skipped') return false;
+  return outcome.purge.stopped || isRollbackFailed(outcome.truncationError);
+}
+
+function isRollbackFailed(error: unknown): boolean {
+  return error instanceof DatabaseError && error.detail.code === 'rollback-failed';
+}
+
+/** The call of `slot`, or null if its precondition does not hold. */
+function slotAction(
+  slot: HousekeepingSlotName,
+  input: HousekeepingStepInput,
+  slots: HousekeepingSlots,
+): (() => void | Promise<void>) | null {
+  switch (slot) {
+    case 'purged-files': {
+      const { purge } = input;
+      if (purge === null || purge.kind !== 'ran') return null;
+      return () => slots.deletePurgedFiles({ context: input.context, purge: purge.purge });
+    }
+    case 'checkpoint-retry':
+      return () => slots.retryCheckpoint(input);
+    case 'orphan-cleanup':
+      return () => slots.cleanUpOrphans(input);
+  }
+}
+
+/** How one slot settled. */
+type SlotResult = { readonly failed: false } | { readonly failed: true; readonly error: unknown };
+
+/**
+ * Runs one slot and awaits it. Never rejects: an error is reported as a
+ * `HousekeepingStepFailedError` and returned, so the round goes on.
+ */
+async function runSlot(
+  slot: HousekeepingSlotName,
+  action: () => void | Promise<void>,
+  reportError: ReportError,
+): Promise<SlotResult> {
+  try {
+    await action();
+    return { failed: false };
+  } catch (error) {
+    reportError(new HousekeepingStepFailedError(slot, error));
+    return { failed: true, error };
+  }
+}
+
+/** Closes the connection after a `rollback-failed`. Never throws: an error is reported. */
+function closeConnection(database: MigratedDatabase, options: HousekeepingOptions): void {
+  try {
+    options.onRollbackFailed(database);
+  } catch (error) {
+    options.reportError(new HousekeepingStepFailedError('close-connection', error));
+  }
+}
+
+/** A step of the round, as error reports name it. */
+export type HousekeepingStep =
+  | 'preconditions'
+  | 'clock-guard'
+  | 'purge'
+  | 'change-log-truncation'
+  | HousekeepingSlotName
+  | 'close-connection';
+
+/**
+ * A step of the round failed. `message` is fixed and holds no path; the original error is the
+ * `cause`, which is never logged (ADR-0026, point 3, "What errors and logs carry").
+ */
+export class HousekeepingStepFailedError extends Error {
+  override readonly name = 'HousekeepingStepFailedError';
+  readonly code = 'housekeepingStepFailed';
+
+  constructor(
+    readonly step: HousekeepingStep,
+    cause: unknown,
+  ) {
+    super(`housekeeping step failed: ${step}`, { cause });
+  }
+}
+
+/** The `name` logged for every error that is not the round's own. */
+const OTHER_ERROR_NAME = 'Error';
+
+/**
+ * The loggable kind of an error of the round: for its own step errors their fixed `name`, `code`
+ * and `step`, plus the `DatabaseError` code of the cause if it is one (a fixed identifier); for
+ * any other error the fixed name `'Error'`; for a thrown non-error its `typeof`. Never a path,
+ * `message`, `cause`, `stack` or native text.
+ */
+export function describeHousekeepingError(error: unknown): Readonly<Record<string, string>> {
+  if (error instanceof HousekeepingStepFailedError) {
+    const description = { name: error.name, code: error.code, step: error.step };
+    const { cause } = error;
+    if (!(cause instanceof DatabaseError)) return description;
+    return { ...description, causeCode: cause.detail.code };
+  }
+  if (error instanceof Error) return { name: OTHER_ERROR_NAME };
+  return { name: typeof error };
+}

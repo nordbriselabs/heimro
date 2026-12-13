@@ -6,8 +6,10 @@
  *
  * Both run only in normal mode, under the app-wide data lock (ADR-0012 B1, R0), and never while
  * `restore.json` or `restore-rollback.json` exists (ADR-0026, point 3). home-core has neither the
- * lock nor the files, so it cannot check that itself; that is why both stay out of the public API
- * (`src/index.ts`) until the app code that holds the lock calls them, as `purgeGroup` does.
+ * lock nor the files, so it cannot check that itself; the caller must. `runAutomaticPurge` is in
+ * the public API (`src/index.ts`, #112) for the app's housekeeping round, which holds the lock and
+ * checks the mode and the files first (`apps/heimro/services/housekeeping/`). `emptyTrash` stays
+ * out of it, like `purgeGroup`, until the app code that holds the lock for a manual purge calls it.
  *
  * Deleting the purged rows' files (point 4) is the caller's next step: both return the candidate
  * paths of every purged group, and the file step checks them again.

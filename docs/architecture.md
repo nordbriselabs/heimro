@@ -61,6 +61,15 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   (`shown-backup-deletion.ts`): it takes the data lock without the leftover cleanup (that would
   judge without knowing what the screen showed) and acts only on the `<ms>` the screen showed. A
   new path ("Delete all data") uses both too.
+- **Housekeeping round (ADR-0026 points 3–5, ADR-0028 §2):** `runHousekeeping`
+  (`apps/heimro/services/housekeeping/housekeeping-run.ts`) is a round of its own next to the
+  start cleanup run of ADR-0025, never a step of it. Inside the data lock (without blocking
+  writes) it checks normal mode and that neither `restore.json` nor `restore-rollback.json`
+  exists, runs home-core's `runAutomaticPurge` (clock guard, due groups, `change_log`
+  truncation) with an in-memory skip counter, then the fixed slots in this order: purged files
+  (#51, only after a purge that ran), checkpoint retry (#114), orphan cleanup (#50). New steps
+  fill these slots instead of adding their own lock or checks. A failing step stops no other; a
+  `rollback-failed` closes the connection and skips every later step. Counters stay in memory.
 - **File facts (ADR-0015):** `lstat` without following links and `realpath` come from the local
   Expo module `apps/heimro/modules/stored-file-stat/`, because expo-file-system follows links and
   reports errors as "missing". Adapters get it injected as the `FileStat` interface
