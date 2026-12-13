@@ -1047,24 +1047,34 @@ step, only in cloud sessions (`.claude/skills/orchestrate/SKILL.md`, step 12;
   collaborators, hooks, deploy keys, environments, Actions settings or secrets, to an
   organization, a user, a gist, a release, a workflow or an extension could lift the boundary
   the ruleset on `main` draws, so it is always yours. The hook blocks, in every session:
-  - `gh api` writes (any method other than `GET`, also implied by `-f`/`-F`/`--input`) to every
-    endpoint outside `repos/<owner>/<repo>/issues…`, `…/pulls…`, `…/milestones…` and
-    `…/labels…` – `repos/<owner>/<repo>` itself, `…/rulesets`, `…/branches/…/protection`,
-    `…/collaborators`, `…/hooks`, `…/keys`, `…/environments`, `…/actions/…`, `…/forks`,
-    `orgs/…`, `user`, `gists`, `repositories/<id>/…` and the rest. Merges, file contents, refs
-    and comment edits keep their own rules above;
-  - GraphQL mutations that mention a repository, ruleset, protection rule, collaborator,
-    invitation, deploy key, webhook, environment, secret, variable, team, member, organization,
-    enterprise, interaction limit, fork, transfer, permission or visibility;
+  - `gh api` writes (any method other than `GET` and `HEAD`, also implied by `-f`/`-F`/`--input`,
+    and in combined short flags such as `-iXDELETE` or `-if k=v`) to every endpoint outside
+    `repos/<owner>/<repo>/issues…`, `…/pulls…`, `…/milestones…` and `…/labels…` –
+    `repos/<owner>/<repo>` itself, `…/rulesets`, `…/branches/…/protection`, `…/collaborators`,
+    `…/hooks`, `…/keys`, `…/environments`, `…/actions/…`, `…/forks`, `orgs/…`, `user`, `gists`,
+    `repositories/<id>/…` and the rest. Re-running a CI run (`…/actions/runs/<id>/rerun`,
+    `…/rerun-failed-jobs`, `…/actions/jobs/<id>/rerun`) passes. Merges, file contents, refs and
+    comment edits keep their own rules above;
+  - GraphQL mutations whose name (a field with arguments, not a string, input or selection)
+    mentions a repository, ruleset, protection rule, collaborator, invitation, deploy key,
+    webhook, environment, secret, variable, team, member, organization, enterprise, interaction
+    limit, fork, transfer, permission, visibility, IP allow list, setting, sponsorship, package,
+    deployment, discussion, user status, project, gist, release or workflow – and every mutation
+    whose strings the hook cannot read;
   - the gh commands `gh repo`, `gh secret`, `gh variable`, `gh workflow`, `gh run`, `gh cache`,
     `gh release`, `gh gist`, `gh ssh-key`, `gh gpg-key`, `gh project`, `gh extension`,
     `gh codespace`, `gh org` and `gh agent-task`, except their read subcommands (`view`, `list`,
-    `get`, `clone`, `download`, `watch`, `set-default`, …) and `--help`;
+    `get`, `clone`, `download`, `watch`, `set-default`, …), `gh run rerun`, and help (`-h` or
+    `--help` as the subcommand or right after it; further back gh may take it as a flag's value,
+    as in `--description -h`). Put flags such as `-R` after the subcommand: `gh repo -R o/r view`
+    is blocked;
   - tools of GitHub MCP servers that write and whose name contains `repositor`, `ruleset`,
     `protection`, `collaborat`, `invit`, `deploy_key`, `hook`, `environment`, `secret`,
-    `variable`, `team`, `member`, `organization`, `permission`, `visibility`, `transfer` or
-    `archive` (`create_repository`, `fork_repository`, …). Read tools such as
-    `search_repositories` pass.
+    `variable`, `team`, `member`, `organization`, `permission`, `visibility`, `transfer`,
+    `archive`, `workflow`, `actions_run`, `gist`, `project`, `release` or `notification`
+    (`create_repository`, `fork_repository`, `run_workflow`, `projects_write`, …). Read tools
+    such as `search_repositories` pass, and so do `run_secret_scanning` (the `security-reviewer`'s
+    scan) and `rerun_workflow_run`.
 
 Everything else passes. A broken guard never blocks ordinary commands:
 
@@ -1353,9 +1363,9 @@ response body.
 - **Not yet covered,** see [#106](https://github.com/nordbriselabs/home-platform/issues/106):
   shells that read commands from stdin (`… | sh`, `sh <<EOF`, `bash <<< '…'`), `env -S`, `watch`,
   `ssh host '…'`, other wrappers such as `find -exec`, `tmux`, `screen` and `caffeinate`, the
-  inside of `${…}` and `$((…))`, reading the credential files with other programs (`cat ~/.git-credentials`,
-  `cat ~/.config/gh/hosts.yml`), and printing a token from the environment with `printenv` or
-  `env`.
+  inside of `${…}` and `$((…))`, reading the credential files with other programs
+  (`cat ~/.git-credentials`, `cat ~/.config/gh/hosts.yml`), and printing a token from the
+  environment with `printenv` or `env`.
 - **False alarms:** a command that only mentions `gh pr merge`, `git push … main` or
   `api.github.com` as text, for example in `echo`, is blocked too, and so are the file tools of
   any MCP server named `push_files`, `create_or_update_file` or `delete_file` when called without

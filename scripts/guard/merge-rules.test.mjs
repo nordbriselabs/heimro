@@ -209,6 +209,13 @@ describe('guardVerdict for tools other than Bash', () => {
       'mcp__github__create_webhook',
       'mcp__plugin_github_github__set_secret',
       'mcp__github-enterprise__update_ruleset',
+      'mcp__github__run_workflow',
+      'mcp__github__actions_run_trigger',
+      'mcp__github__cancel_workflow_run',
+      'mcp__github__create_gist',
+      'mcp__github__projects_write',
+      'mcp__github__add_project_item',
+      'mcp__github__create_release',
     ]) {
       assertDenied(
         guardVerdict({ tool_name: tool, tool_input: {} }, noLookups),
@@ -220,6 +227,8 @@ describe('guardVerdict for tools other than Bash', () => {
       'mcp__github__get_repository_tree',
       'mcp__github__list_secret_scanning_alerts',
       'mcp__files__create_repository',
+      'mcp__github__run_secret_scanning',
+      'mcp__github__rerun_workflow_run',
     ]) {
       assert.deepEqual(guardVerdict({ tool_name: tool, tool_input: {} }, noLookups), {
         allow: true,
@@ -1362,6 +1371,12 @@ describe('commandConcerns', () => {
       'gh api -X POST repos/o/r/actions/workflows/ci.yml/dispatches -f ref=main',
       'gh api -X PATCH //repos/o/r/ -f has_issues=false',
       'gh api --method "$M" repos/o/r/rulesets/1',
+      'gh api -iXDELETE repos/o/r',
+      'gh api -iX DELETE repos/o/r',
+      'gh api repos/o/r/hooks -if name=web',
+      'gh api -iXPUT repos/o/r/rulesets/1',
+      'gh api -X POST repos/o/r/actions/workflows/1/runs/2/rerun',
+      'gh api -X POST repos/o/r/actions/runs/2/rerun/x',
     ]) {
       assert.match(kinds(command).join(), blocked, command);
     }
@@ -1377,9 +1392,17 @@ describe('commandConcerns', () => {
       'gh api -X POST repos/o/r/pulls/7/ccr/ready_for_review',
       'gh api -X POST repos/o/r/milestones -f title=M3',
       'gh api -X POST repos/o/r/labels -f name=x',
+      'gh api -X POST repos/o/r/actions/runs/123/rerun',
+      'gh api -X POST repos/o/r/actions/runs/123/rerun-failed-jobs',
+      'gh api -X POST repos/o/r/actions/jobs/9/rerun',
+      'gh api -X HEAD repos/o/r/rulesets',
+      'gh api -X PUT repos/nordbriselabs/heimro/pulls/7/merge -f merge_method=squash -f sha=abc',
     ]) {
       assert.doesNotMatch(kinds(command).join(), blocked, command);
     }
+    // Combined short flags still reach the other rules: a comment edit and a ref deletion.
+    assert.match(kinds('gh api -iXPATCH repos/o/r/issues/comments/1 -f body=x').join(), /edit/);
+    assert.notDeepEqual(kinds('gh api -iXDELETE repos/o/r/git/refs/heads/main'), []);
     for (const command of [
       'gh api repos/o/r/rulesets',
       'gh api repos/o/r',
@@ -1399,8 +1422,23 @@ describe('commandConcerns', () => {
       'mutation { addCollaborator(input: {}) { clientMutationId } }',
       'mutation { cloneTemplateRepository(input: {}) { clientMutationId } }',
       'mutation { setRepositoryInteractionLimit(input: {}) { clientMutationId } }',
+      'mutation { x: updateIpAllowListEnabledSetting(input: {}) { clientMutationId } }',
+      'mutation { createIpAllowListEntry (input: {}) { clientMutationId } }',
+      'mutation { deleteProjectV2(input: {}) { clientMutationId } }',
+      'mutation { addProjectV2ItemById(input: {}) { clientMutationId } }',
+      'mutation { createSponsorship(input: {}) { clientMutationId } }',
+      'mutation { createDeployment(input: {}) { clientMutationId } }',
+      'mutation { addComment(input: {body: "x}) { clientMutationId } }',
     ]) {
       assert.match(kinds(`gh api graphql -f query='${query}'`).join(), blocked, query);
+    }
+    // Only the names of fields with arguments count, not strings, inputs or selections.
+    for (const query of [
+      'mutation { createIssue(input: {repositoryId: "R_1", title: "x"}) { issue { repository { name } } } }',
+      'mutation($repositoryId: ID!) { createIssue(input: {repositoryId: $repositoryId}) { clientMutationId } }',
+      'mutation { addComment(input: {subjectId: "I_1", body: "Das Team prüft die Variable"}) { clientMutationId } }',
+    ]) {
+      assert.doesNotMatch(kinds(`gh api graphql -f query='${query}'`).join(), blocked, query);
     }
     assert.doesNotMatch(
       kinds(
@@ -1426,7 +1464,6 @@ describe('commandConcerns', () => {
       'gh workflow run ci.yml',
       'gh workflow disable ci.yml',
       'gh run cancel 1',
-      'gh run rerun 1',
       'gh cache delete --all',
       'gh release create v1',
       'gh gist create a.txt',
@@ -1436,6 +1473,12 @@ describe('commandConcerns', () => {
       'gh codespace create',
       'gh agent-task create x',
       'gh repo $SUB',
+      'gh repo edit --description -h --visibility private',
+      'gh repo edit o/r --description --help --enable-wiki=false',
+      'gh secret set TOKEN --body -h',
+      'gh release create v1 --notes -h',
+      'gh repo delete o/r --yes -- --help',
+      'gh repo -R o/r view',
     ]) {
       assert.match(kinds(command).join(), blocked, command);
     }
@@ -1446,8 +1489,11 @@ describe('commandConcerns', () => {
       'gh secret list',
       'gh workflow list',
       'gh run view 1 --log',
+      'gh run rerun 1 --failed',
       'gh release view v1',
       'gh repo edit --help',
+      'gh repo edit -h --visibility private',
+      'gh repo --help',
       'gh repo',
     ]) {
       assert.deepEqual(kinds(command), [], command);

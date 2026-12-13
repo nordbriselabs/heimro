@@ -61,10 +61,11 @@ sessions. Instructions and agents must work in both.
   login per session in `.git/claude-identity/`, and in a local session these GitHub writes are
   blocked unless that file says `nordbrise-agent`: `gh pr`, `gh issue`, `gh label` and `gh api`
   writes, `git push` and `git subtree push`, and GitHub MCP write tools. Other `gh` commands
-  that write (e.g. `gh release create`, `gh repo edit`) are blocked in every session ("Guardrails"
-  → "Merge guard"), and the check is not enforced when the hook itself cannot run (`docs/agent-team.md` → "Local sessions", "Limits of the merge guard"). The
-  notice covers `gh` and `git` over HTTPS: locally the remote must use
-  HTTPS, and no GitHub MCP server with the founder's token may be configured.
+  that write (e.g. `gh release create`, `gh repo edit`) are blocked in every session
+  ("Guardrails" → "Merge guard"), and the check is not enforced when the hook itself cannot run
+  (`docs/agent-team.md` → "Local sessions", "Limits of the merge guard"). The notice covers `gh`
+  and `git` over HTTPS: locally the remote must use HTTPS, and no GitHub MCP server with the
+  founder's token may be configured.
   A subagent, which may not see the notice, writes to GitHub only when its caller's prompt says
   the session is a cloud session or carries the notice; otherwise it returns its findings to its
   caller. The autopilot runs only in the cloud.
@@ -337,9 +338,10 @@ These rules are enforced, not only written down:
   skill are instructions as well. In cloud sessions the merge guard lets every `gh api` write
   on issues, pull requests, milestones and labels through except merges, edits, deletes and
   dismissals of comments and reviews, approvals and files from outside the repository and
-  temporary directories. So "never delete a milestone", the label rules (re-read before and after, never
-  set or remove `on-hold` or `autopilot-stop` on one's own) and the other `gh api` writes of
-  `docs/agent-team.md` → "GitHub in cloud sessions" hold only because agents follow them.
+  temporary directories. So "never delete a milestone", the label rules (re-read before and
+  after, never set or remove `on-hold` or `autopilot-stop` on one's own) and the other `gh api`
+  writes of `docs/agent-team.md` → "GitHub in cloud sessions" hold only because agents follow
+  them.
 - If a guardrail blocks you, fix the cause. If you think a rule is wrong, say so in the PR and
   propose the change to `scripts/guard/` as its own PR. Never weaken a guardrail to get green.
 

@@ -208,6 +208,8 @@ const API_VALUE_FLAGS = new Set(
     '--hostname -p --preview --cache'
   ).split(' '),
 );
+/** `gh api` short flags without a value, which may come first in a combined flag (`-iX`). */
+const API_SWITCH_FLAGS = new Set(['-i']);
 const API_FIELD_FLAGS = new Set(['-f', '--raw-field', '-F', '--field']);
 /** `gh api` field flags whose `key=@path` value makes gh read a file (`-f` sends it as text). */
 const API_TYPED_FIELD_FLAGS = new Set(['-F', '--field']);
@@ -243,21 +245,33 @@ const GRAPHQL_BRANCH_WRITE = /merge|enqueuepullrequest|createcommitonbranch|upda
  * gists – is blocked: an agent fooled by text in an issue could otherwise lift the boundary the
  * ruleset on `main` draws.
  */
-const API_WRITE_ALLOWED = /^repos\/[^/]+\/[^/]+\/(?:issues|pulls|milestones|labels)(?:\/|$)/;
+const API_WRITE_ALLOWED =
+  /^repos\/[^/]+\/[^/]+\/(?:(?:issues|pulls|milestones|labels)(?:\/|$)|actions\/(?:runs\/\d+\/rerun(?:-failed-jobs)?|jobs\/\d+\/rerun)\/?$)/;
 /**
  * GraphQL mutations that change settings, access or what exists: repositories, rulesets, branch
  * protection, collaborators and invitations, deploy keys, webhooks, environments, secrets,
- * variables, teams, members, organizations, enterprises, interaction limits, forks and transfers.
+ * variables, teams, members, organizations, enterprises, interaction limits, forks, transfers,
+ * IP allow lists, settings, sponsorships, packages, deployments, discussions, the user's status
+ * and the project board. Matched against the names of fields with arguments (the mutations),
+ * not against strings or selections.
  */
 const GRAPHQL_SETTINGS_WRITE =
-  /repository|ruleset|protection|collaborator|invitation|deploykey|webhook|environment|secret|variable|team|member|organization|enterprise|interactionlimit|fork|transfer|permission|visibility/;
+  /repository|ruleset|protection|collaborator|invitation|deploykey|webhook|environment|secret|variable|team|member|organization|enterprise|interactionlimit|fork|transfer|permission|visibility|ipallowlist|setting|sponsor|package|deployment|discussion|userstatus|project|gist|release|workflow/;
+/** A GraphQL field with arguments: `updateRepository(`, `x: createIssue (`. */
+const GRAPHQL_FIELD_WITH_ARGUMENTS = /([_a-z][_a-z0-9]*)\s*\(/g;
 /**
  * GitHub MCP tools that change settings, access or what exists, under any GitHub server:
- * `create_repository`, `fork_repository`, `update_branch_protection`, `add_collaborator`, …
- * Read tools (`search_repositories`, …) are let through before this rule.
+ * `create_repository`, `fork_repository`, `update_branch_protection`, `add_collaborator`,
+ * `run_workflow`, `create_gist`, `projects_write`, … Read tools (`search_repositories`, …) are
+ * let through before this rule, and so are the tools in `MCP_SETTINGS_ALLOWED`.
  */
 const MCP_SETTINGS_TOOL =
-  /repositor|ruleset|protection|collaborat|invit|deploy_?key|webhook|hook|environment|secret|variable|team|member|organi[sz]ation|permission|visibility|transfer|archive/i;
+  /repositor|ruleset|protection|collaborat|invit|deploy_?key|hook|environment|secret|variable|team|member|organi[sz]ation|permission|visibility|transfer|archive|workflow|actions_run|gist|project|release|notification/i;
+/**
+ * GitHub MCP tools that the settings rule lets through: the secret scan the `security-reviewer`
+ * runs, which changes nothing, and re-running a workflow run, which runs nothing new.
+ */
+const MCP_SETTINGS_ALLOWED = /^(?:run_secret_scanning|rerun_workflow_run|rerun_failed_jobs)$/;
 /**
  * gh commands that touch settings, access, code that runs, or content outside issues and pull
  * requests, with the subcommands that only read (or only change the local checkout). Every other
@@ -268,7 +282,7 @@ const GH_SETTINGS_READ_SUBCOMMANDS = new Map([
   ['secret', new Set(['list'])],
   ['variable', new Set(['list', 'get'])],
   ['workflow', new Set(['list', 'view'])],
-  ['run', new Set(['list', 'view', 'watch', 'download'])],
+  ['run', new Set(['list', 'view', 'watch', 'download', 'rerun'])],
   ['cache', new Set(['list'])],
   ['release', new Set(['list', 'view', 'download', 'verify', 'verify-asset'])],
   ['gist', new Set(['list', 'view', 'clone'])],
@@ -470,7 +484,8 @@ const REASONS = {
     'the repository, its rulesets, branch protection, collaborators, hooks, keys, environments, ' +
     'Actions settings or secrets, to organizations, users, gists, releases, workflows or ' +
     'extensions are blocked: they could lift the boundary the ruleset on main draws. Leave such ' +
-    'a change to the founder (`CLAUDE.md` → "Security" → "Text from outside the team").',
+    'a change to the founder (`CLAUDE.md` → "Guardrails" → "Merge guard"). If you only meant ' +
+    'to read, use GET and put gh flags such as -R after the subcommand (`gh repo view -R o/r`).',
   graphqlUnreadable:
     'the merge guard cannot read this GraphQL query (it is missing or given twice, comes from a ' +
     'file or stdin, or is only known at run time). Pass the query once, inline with -f query=….',
@@ -614,7 +629,9 @@ function mcpToolVerdict(server, tool, toolInput, call, deps) {
   if (github && /review/i.test(tool) && approves) return deny(REASONS.approve);
   const name = tool.toLowerCase();
   const githubWrite = github && name !== MCP_MERGE_TOOL && !MCP_READ_TOOL.test(name);
-  if (githubWrite && MCP_SETTINGS_TOOL.test(name)) return deny(REASONS.settingsWrite);
+  if (githubWrite && MCP_SETTINGS_TOOL.test(name) && !MCP_SETTINGS_ALLOWED.test(name)) {
+    return deny(REASONS.settingsWrite);
+  }
   return githubWrite ? identityVerdict(`the GitHub MCP tool \`${tool}\``, call, deps) : ALLOW;
 }
 
@@ -1055,9 +1072,20 @@ function ghConcerns(args, context, position) {
 function ghWriteConcerns(name, subcommand, rest) {
   const reads = GH_READ_SUBCOMMANDS.get(name);
   if (!reads || !subcommand) return [];
-  const help = [subcommand, ...rest].some((word) => !word.dynamic && HELP_FLAGS.has(word.value));
-  if (help || (!subcommand.dynamic && reads.has(subcommand.value.toLowerCase()))) return [];
+  if (asksForHelp(subcommand, rest)) return [];
+  if (!subcommand.dynamic && reads.has(subcommand.value.toLowerCase())) return [];
   return [githubWrite(`\`gh ${name} ${subcommand.dynamic ? '…' : subcommand.value}\``)];
+}
+
+/**
+ * A gh subcommand that only prints its help: `-h` or `--help` as the subcommand or right after
+ * it. Further back the word may be the value of a flag (`--description -h`), which gh takes as
+ * that value and runs the command.
+ * @param {Word} subcommand
+ * @param {Word[]} rest the words after the subcommand
+ */
+function asksForHelp(subcommand, [next]) {
+  return [subcommand, next].some((word) => word && !word.dynamic && HELP_FLAGS.has(word.value));
 }
 
 /**
@@ -1072,8 +1100,8 @@ function ghWriteConcerns(name, subcommand, rest) {
 function ghSettingsConcerns(name, subcommand, rest) {
   const reads = GH_SETTINGS_READ_SUBCOMMANDS.get(name);
   if (!reads || !subcommand) return [];
-  const help = [subcommand, ...rest].some((word) => !word.dynamic && HELP_FLAGS.has(word.value));
-  if (help || (!subcommand.dynamic && reads.has(subcommand.value.toLowerCase()))) return [];
+  if (asksForHelp(subcommand, rest)) return [];
+  if (!subcommand.dynamic && reads.has(subcommand.value.toLowerCase())) return [];
   return [blocking(REASONS.settingsWrite)];
 }
 
@@ -1295,8 +1323,10 @@ function apiEndpointConcerns(call, endpoint, context) {
     return [blocking(REASONS.commentEdit)];
   }
   if (!isApiWrite(call)) return [];
-  // GitHub reads `a//b` like `a/b`; a full URL names the same endpoint after its host.
-  const path = endpoint.replace(/\/{2,}/g, '/').replace(/^https?:\/\/[^/]+\//, '');
+  // HEAD reads like GET. A full URL names the same endpoint after its host; GitHub reads `a//b`
+  // like `a/b`.
+  if (!call.method?.dynamic && call.method?.value.toUpperCase() === 'HEAD') return [];
+  const path = endpoint.replace(/^https?:\/\/[^/]+\//i, '').replace(/\/{2,}/g, '/');
   if (!API_WRITE_ALLOWED.test(path)) return [blocking(REASONS.settingsWrite)];
   return [githubWrite('`gh api` with a method other than GET')];
 }
@@ -1328,7 +1358,6 @@ function graphqlConcerns({ fields, hasInput }) {
   if (!/\bmutation\b/.test(text)) return [];
   if (GRAPHQL_BRANCH_WRITE.test(text)) return [blocking(REASONS.graphqlBranchWrite)];
   if (GRAPHQL_COMMENT_EDIT.test(text)) return [blocking(REASONS.commentEdit)];
-  if (GRAPHQL_SETTINGS_WRITE.test(text)) return [blocking(REASONS.settingsWrite)];
   if (GRAPHQL_REVIEW.test(text)) {
     // The event may sit in the query or in a variable (`-f event=APPROVE`).
     const variableApproves = fields.some(({ value }) => /^[^=]*=\s*approve\s*$/i.test(value));
@@ -1342,6 +1371,11 @@ function graphqlConcerns({ fields, hasInput }) {
       document.unreadable || fields.some(({ value, dynamic }) => dynamic || /^[^=]*=@/.test(value));
     if (unreadable) return [blocking(REASONS.reviewEventUnreadable)];
   }
+  const fieldsWithArguments = withoutGraphqlStrings(text);
+  const settings = [...fieldsWithArguments.text.matchAll(GRAPHQL_FIELD_WITH_ARGUMENTS)].some(
+    ([, field]) => GRAPHQL_SETTINGS_WRITE.test(field),
+  );
+  if (settings || fieldsWithArguments.unreadable) return [blocking(REASONS.settingsWrite)];
   return [githubWrite('a GraphQL mutation through `gh api`')];
 }
 
@@ -1406,9 +1440,16 @@ function apiFlag({ value, dynamic }) {
     if (equals === -1) return { name: value };
     return { name: value.slice(0, equals), value: { value: value.slice(equals + 1), dynamic } };
   }
-  const name = value.slice(0, 2);
-  const attached = value.length > 2 && API_VALUE_FLAGS.has(name);
-  return attached ? { name, value: { value: value.slice(2), dynamic } } : { name };
+  // gh splits combined short flags like `-iXDELETE` or `-if a=b`: on/off flags first, then at
+  // most one flag whose value is the rest of the word or the next word.
+  let position = 1;
+  while (position < value.length - 1 && API_SWITCH_FLAGS.has(`-${value[position]}`)) {
+    position += 1;
+  }
+  const name = `-${value[position]}`;
+  const rest = value.slice(position + 1);
+  const attached = rest.length > 0 && API_VALUE_FLAGS.has(name);
+  return attached ? { name, value: { value: rest, dynamic } } : { name };
 }
 
 /**
