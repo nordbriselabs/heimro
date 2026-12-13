@@ -28,7 +28,7 @@ import { cutShortZip, storedZip } from '../../../test-support/stored-zip';
 // Like the golden backups of ADR-0012 §12, the cases only grow: no case is removed or changed
 // while the rule holds. A later rule PR adds its layouts and its runs here instead of building a
 // table of its own. B8 runs in safe mode against every layout, and in normal mode against the
-// layouts with a refused entry (#99). Still open from ADR-0034 §5:
+// layouts with a refused entry (#99, #101). Still open from ADR-0034 §5:
 // - #103: the sequence case – an older marked and a newer unmarked folder, a restore of the
 //   marked backup in safe mode, then a normal-mode B8 (the unmarked folder's data is then in
 //   `safety.zip`, or in `data.damaged-<ms>/`).
@@ -410,6 +410,28 @@ const GOLDEN_LAYOUTS: readonly GoldenLayout[] = [
       reported: 2,
     },
     normalModeB8: { after: ['1000', `1000/${MARKER}`, '1000/notes'], reported: 2 },
+  },
+  {
+    // The linked `x.zip` of ADR-0034 §5 as a real link, which `removeDirectory` refuses (#101).
+    // The case 'a linked x.zip next to a regular ZIP' only makes its `kind` throw, which the fake's
+    // `removeDirectory` does not refuse, so it cannot show the clearing. The judgement, the cleanup
+    // and B8 in safe mode treat both alike; B8 in normal mode clears the folder: its regular ZIP
+    // goes, `x.zip` and the folder stay and are reported, and nothing follows the link.
+    name: 'a linked x.zip (a real link) next to a regular ZIP',
+    arrange: (files) => {
+      intactZip(files, 1000);
+      intactZip(files, 2000);
+      intactZip(files, 3000);
+      files.addLink(`${MANUAL}/3000/x.zip`);
+    },
+    keepMarked: [],
+    keepUnmarked: [2000],
+    keepUnjudged: [3000],
+    reported: 1,
+    afterCleanup: ['2000', `2000/${ZIP}`, '3000', `3000/${ZIP}`, '3000/x.zip'],
+    safeModeB8: { after: ['3000', `3000/${ZIP}`, '3000/x.zip'], reported: 1 },
+    // The judgement, the refused delete, and `x.zip` clearing refused.
+    normalModeB8: { after: ['3000', '3000/x.zip'], reported: 3 },
   },
 ];
 
