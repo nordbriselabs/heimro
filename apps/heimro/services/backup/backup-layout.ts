@@ -19,6 +19,13 @@ export const SAFETY_ZIP = 'safety.zip';
 /** The safety backup a running restore writes (R8); it becomes `safety.zip` in P2. */
 export const PENDING_ZIP = 'pending.zip';
 
+/**
+ * Empty regular file in a `backups/manual/<ms>/` folder: that manual backup was written in normal
+ * mode (ADR-0034 §1). Its existence is the whole signal; it is never read. Name and meaning are
+ * permanent (ADR-0034 §5). Not a restore marker: it stops neither the cleanup nor a restore.
+ */
+export const NORMAL_MODE_MARKER_FILE = 'normal-mode.mark';
+
 /** The snapshot while a backup runs (B2–B9). */
 export const BACKUP_WORK_FOLDER = 'backup-work';
 

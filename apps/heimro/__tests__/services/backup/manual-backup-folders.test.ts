@@ -3,7 +3,9 @@ import { describe, expect, it, jest } from '@jest/globals';
 import {
   isManualBackupFolderName,
   judgeManualBackupFolders,
+  intactZipPathOf,
   type ManualBackupFolder,
+  type ManualBackupFolderState,
 } from '../../../services/backup/manual-backup-folders';
 import {
   createFakeLeftoverFiles,
@@ -28,6 +30,12 @@ function judge(files: FakeLeftoverFiles): { folders: ManualBackupFolder[]; error
   });
   expect(files.entries()).toEqual(before);
   return { folders, errors };
+}
+
+/** The state of a judged folder; fails the test for an unjudged one. */
+function stateOf(folder: ManualBackupFolder): ManualBackupFolderState {
+  if (folder.marking === 'unjudged') throw new Error('test: judged folder expected');
+  return folder.state;
 }
 
 describe('isManualBackupFolderName', () => {
@@ -72,11 +80,27 @@ describe('judgeManualBackupFolders', () => {
         {
           path: `${MANUAL}/1000`,
           takenAt: 1000,
+          marking: 'unmarked',
           state: { kind: 'intact', zipPath: `${MANUAL}/1000/Wallory-Backup.zip` },
         },
-        { path: `${MANUAL}/2000`, takenAt: 2000, state: { kind: 'not-intact' } },
-        { path: `${MANUAL}/3000`, takenAt: 3000, state: { kind: 'unfinished' } },
-        { path: `${MANUAL}/4000`, takenAt: 4000, state: { kind: 'unfinished' } },
+        {
+          path: `${MANUAL}/2000`,
+          takenAt: 2000,
+          marking: 'unmarked',
+          state: { kind: 'not-intact' },
+        },
+        {
+          path: `${MANUAL}/3000`,
+          takenAt: 3000,
+          marking: 'unmarked',
+          state: { kind: 'unfinished' },
+        },
+        {
+          path: `${MANUAL}/4000`,
+          takenAt: 4000,
+          marking: 'unmarked',
+          state: { kind: 'unfinished' },
+        },
       ],
       errors: [],
     });
@@ -91,9 +115,7 @@ describe('judgeManualBackupFolders', () => {
 
     const { folders, errors } = judge(files);
 
-    expect(folders.map((folder) => folder.state)).toEqual([
-      { kind: 'intact', zipPath: `${MANUAL}/1000/b.zip` },
-    ]);
+    expect(folders.map(stateOf)).toEqual([{ kind: 'intact', zipPath: `${MANUAL}/1000/b.zip` }]);
     expect(errors).toEqual([]);
     expect(readEnd.mock.calls.map(([path]) => path)).toEqual([
       `${MANUAL}/1000/a.zip`,
@@ -109,7 +131,7 @@ describe('judgeManualBackupFolders', () => {
 
     const { folders, errors } = judge(files);
 
-    expect(folders.map((folder) => folder.state)).toEqual([{ kind: 'unreadable' }]);
+    expect(folders.map(stateOf)).toEqual([{ kind: 'unreadable' }]);
     expect(errors).toEqual([new Error('fake: readEnd failed')]);
   });
 
@@ -121,16 +143,14 @@ describe('judgeManualBackupFolders', () => {
 
     const { folders, errors } = judge(files);
 
-    expect(folders.map((folder) => folder.state)).toEqual([
-      { kind: 'intact', zipPath: `${MANUAL}/1000/b.zip` },
-    ]);
+    expect(folders.map(stateOf)).toEqual([{ kind: 'intact', zipPath: `${MANUAL}/1000/b.zip` }]);
     expect(errors).toHaveLength(1);
   });
 
   it.each([
+    ['checking backups/manual/', 'kind', MANUAL],
     ['listing backups/manual/', 'list', MANUAL],
     ['listing a folder', 'list', `${MANUAL}/1000`],
-    ['checking a ZIP', 'kind', `${MANUAL}/1000/a.zip`],
   ] as const)('throws when %s fails', (_label, operation, path) => {
     const files = createFakeLeftoverFiles();
     files.addFile(`${MANUAL}/1000/a.zip`, storedZip());
@@ -139,5 +159,148 @@ describe('judgeManualBackupFolders', () => {
     expect(() =>
       judgeManualBackupFolders({ files, manualFolder: MANUAL, reportReadError: () => undefined }),
     ).toThrow(`fake: ${operation} failed`);
+  });
+
+  describe('the marker normal-mode.mark (ADR-0034 §1)', () => {
+    it('counts a folder as marked when the marker is a regular file', () => {
+      const files = createFakeLeftoverFiles();
+      files.addFile(`${MANUAL}/1000/Wallory-Backup.zip`, storedZip());
+      files.addFile(`${MANUAL}/1000/normal-mode.mark`);
+
+      expect(judge(files)).toEqual({
+        folders: [
+          {
+            path: `${MANUAL}/1000`,
+            takenAt: 1000,
+            marking: 'marked',
+            state: { kind: 'intact', zipPath: `${MANUAL}/1000/Wallory-Backup.zip` },
+          },
+        ],
+        errors: [],
+      });
+    });
+
+    it('counts a folder as unmarked when the marker is missing', () => {
+      const files = createFakeLeftoverFiles();
+      files.addFile(`${MANUAL}/1000/Wallory-Backup.zip`, storedZip());
+
+      expect(judge(files).folders.map((folder) => folder.marking)).toEqual(['unmarked']);
+    });
+
+    it('counts a folder as unmarked when a directory sits at the marker name', () => {
+      const files = createFakeLeftoverFiles();
+      files.addFile(`${MANUAL}/1000/Wallory-Backup.zip`, storedZip());
+      files.addDirectory(`${MANUAL}/1000/normal-mode.mark`);
+
+      expect(judge(files)).toEqual({
+        folders: [
+          {
+            path: `${MANUAL}/1000`,
+            takenAt: 1000,
+            marking: 'unmarked',
+            state: { kind: 'intact', zipPath: `${MANUAL}/1000/Wallory-Backup.zip` },
+          },
+        ],
+        errors: [],
+      });
+    });
+
+    it('counts a folder as unjudged, without a state, and reports it once when the marker cannot be checked', () => {
+      const files = createFakeLeftoverFiles();
+      files.addFile(`${MANUAL}/1000/Wallory-Backup.zip`, storedZip());
+      files.addFile(`${MANUAL}/1000/normal-mode.mark`);
+      files.failOn('kind', `${MANUAL}/1000/normal-mode.mark`);
+      const readEnd = jest.spyOn(files, 'readEnd');
+
+      expect(judge(files)).toEqual({
+        folders: [{ path: `${MANUAL}/1000`, takenAt: 1000, marking: 'unjudged' }],
+        errors: [new Error('fake: kind failed')],
+      });
+      // Its ZIP is not read: an unjudged folder is kept whatever its ZIP.
+      expect(readEnd).not.toHaveBeenCalled();
+    });
+  });
+
+  // This case used to be a row of "throws when … fails" above ("checking a ZIP"): a throwing
+  // `kind` of one `*.zip` made the whole judgement throw, so the cleanup deleted nothing at all.
+  // ADR-0034 §1 changes that on purpose: the read is caught per folder, so one foreign entry (a
+  // link named `*.zip`) can no longer block the cleanup of every other folder for good. The folder
+  // itself becomes unjudged, and every caller keeps it (see the cleanup and lookup tests).
+  it('makes only the folder of a ZIP whose kind throws unjudged, judges the others and does not throw', () => {
+    const files = createFakeLeftoverFiles();
+    files.addFile(`${MANUAL}/1000/a.zip`, storedZip());
+    files.addFile(`${MANUAL}/1000/normal-mode.mark`);
+    files.addFile(`${MANUAL}/1000/b.zip`, storedZip());
+    files.addFile(`${MANUAL}/2000/Wallory-Backup.zip`, cutShortZip());
+    files.failOn('kind', `${MANUAL}/1000/b.zip`);
+
+    expect(judge(files)).toEqual({
+      folders: [
+        { path: `${MANUAL}/1000`, takenAt: 1000, marking: 'unjudged' },
+        {
+          path: `${MANUAL}/2000`,
+          takenAt: 2000,
+          marking: 'unmarked',
+          state: { kind: 'not-intact' },
+        },
+      ],
+      errors: [new Error('fake: kind failed')],
+    });
+  });
+
+  it('reports an unjudged folder once even when its marker and a ZIP both fail', () => {
+    const files = createFakeLeftoverFiles();
+    files.addFile(`${MANUAL}/1000/a.zip`, storedZip());
+    files.failOn('kind', `${MANUAL}/1000/normal-mode.mark`);
+    files.failOn('kind', `${MANUAL}/1000/a.zip`);
+
+    expect(judge(files)).toEqual({
+      folders: [{ path: `${MANUAL}/1000`, takenAt: 1000, marking: 'unjudged' }],
+      errors: [new Error('fake: kind failed')],
+    });
+  });
+
+  it('skips and reports a <ms> entry whose own kind throws, and judges the others as without it', () => {
+    const files = createFakeLeftoverFiles();
+    files.addFile(`${MANUAL}/1000/Wallory-Backup.zip`, storedZip());
+    files.addFile(`${MANUAL}/2000/Wallory-Backup.zip`, storedZip());
+    files.failOn('kind', `${MANUAL}/2000`);
+    const list = jest.spyOn(files, 'list');
+
+    expect(judge(files)).toEqual({
+      folders: [
+        {
+          path: `${MANUAL}/1000`,
+          takenAt: 1000,
+          marking: 'unmarked',
+          state: { kind: 'intact', zipPath: `${MANUAL}/1000/Wallory-Backup.zip` },
+        },
+      ],
+      errors: [new Error('fake: kind failed')],
+    });
+    // Never followed: the skipped entry is not listed.
+    expect(list.mock.calls.map(([path]) => path)).not.toContain(`${MANUAL}/2000`);
+  });
+});
+
+describe('intactZipPathOf', () => {
+  const place = { path: `${MANUAL}/1000`, takenAt: 1000 };
+
+  it('gives the ZIP of an intact judged folder', () => {
+    const zipPath = `${MANUAL}/1000/a.zip`;
+    expect(
+      intactZipPathOf({ ...place, marking: 'marked', state: { kind: 'intact', zipPath } }),
+    ).toBe(zipPath);
+  });
+
+  it.each([{ kind: 'unreadable' }, { kind: 'not-intact' }, { kind: 'unfinished' }] as const)(
+    'gives null for a judged folder that is $kind',
+    (state) => {
+      expect(intactZipPathOf({ ...place, marking: 'unmarked', state })).toBeNull();
+    },
+  );
+
+  it('gives null for an unjudged folder', () => {
+    expect(intactZipPathOf({ ...place, marking: 'unjudged' })).toBeNull();
   });
 });

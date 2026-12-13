@@ -6,14 +6,19 @@
  * A manual backup counts as finished only if its ZIP's end record is intact, judged in one place
  * with the leftover cleanup (`manual-backup-folders.ts`): without `fsync`, a power loss right after B8's rename can cut it
  * short, and only such a ZIP is ever passed to `shareAsync` (ADR-0012 §6). Whatever cannot be
- * read counts as "may be a finished backup", so the user is asked rather than not asked: a new
- * backup would still delete it.
+ * read, including a folder whose marker or ZIP entries cannot be checked (unjudged), counts as
+ * "may be a finished backup", so the user is asked rather than not asked: a new backup would
+ * still delete it.
  */
 import { joinPath } from '../database/paths';
 import { BACKUPS_FOLDER, MANUAL_BACKUPS_FOLDER } from './backup-layout';
 import { nameOfError, type ReportBackup } from './backup-service';
 import type { LeftoverFiles } from './leftover-cleanup';
-import { judgeManualBackupFolders, type ManualBackupFolder } from './manual-backup-folders';
+import {
+  intactZipPathOf,
+  judgeManualBackupFolders,
+  type ManualBackupFolder,
+} from './manual-backup-folders';
 
 /** The read-only file operations the lookup needs; the leftover cleanup's adapter fits. */
 export type PreviousBackupFiles = Pick<
@@ -45,9 +50,9 @@ const LOOKUP_REPORT = Object.freeze({ code: 'error', step: 'previous-backup-look
 
 /**
  * The newest manual backup whose ZIP ends intact; else the newest one whose ZIP could not be
- * read, without a path to share; else `none`. "Newest" is the largest `<ms>`, as in the leftover
- * cleanup. Folders without a final-named ZIP are unfinished and do not count. Never throws: a
- * failed listing is reported and gives `unknown`.
+ * read, or whose folder is unjudged (ADR-0034 §1), without a path to share; else `none`. "Newest"
+ * is the largest `<ms>`, as in the leftover cleanup. Judged folders without a final-named ZIP are
+ * unfinished and do not count. Never throws: a failed listing is reported and gives `unknown`.
  */
 export function findPreviousManualBackup(
   options: FindPreviousManualBackupOptions,
@@ -75,21 +80,32 @@ function judgeManualFolders({
 }
 
 /**
- * Picks the backup to name from `folders`, newest first.
+ * Picks the backup to name from `folders`, newest first: the newest intact one, else the newest
+ * that may be a finished backup without a path to share.
  *
- * Edge case: next to an older intact folder, a newer one whose ZIP cannot be read right now is
- * not named – the dialog shows only the older date – although a new backup deletes both (B8).
- * It is rare, because the leftover cleanup at start keeps only one manual folder, and the older
- * intact backup is the one that can be shared and restored.
+ * Edge case: next to an older intact folder, a newer one whose ZIP cannot be read right now, or
+ * that is unjudged, is not named – the dialog shows only the older date – although a new backup
+ * deletes both (B8). It is rare, because the leftover cleanup at start keeps only one manual
+ * folder (plus unjudged ones), and the older intact backup is the one that can be shared and
+ * restored.
  */
 function pickPreviousBackup(folders: readonly ManualBackupFolder[]): PreviousManualBackup {
-  const intact = folders.find((folder) => folder.state.kind === 'intact');
-  if (intact?.state.kind === 'intact') {
-    return { kind: 'found', takenAt: intact.takenAt, shareablePath: intact.state.zipPath };
+  for (const folder of folders) {
+    const zipPath = intactZipPathOf(folder);
+    if (zipPath !== null) return { kind: 'found', takenAt: folder.takenAt, shareablePath: zipPath };
   }
-  const unreadable = folders.find((folder) => folder.state.kind === 'unreadable');
-  if (unreadable !== undefined) {
-    return { kind: 'found', takenAt: unreadable.takenAt, shareablePath: null };
+  const unsure = folders.find(mayBeFinishedBackup);
+  if (unsure !== undefined) {
+    return { kind: 'found', takenAt: unsure.takenAt, shareablePath: null };
   }
   return { kind: 'none' };
+}
+
+/**
+ * Whether `folder` may hold a finished backup that cannot be shared: a ZIP that could not be read,
+ * or an unjudged folder, whatever its ZIP (ADR-0034 §1). Counting it makes the safe mode ask
+ * rather than not ask.
+ */
+function mayBeFinishedBackup(folder: ManualBackupFolder): boolean {
+  return folder.marking === 'unjudged' || folder.state.kind === 'unreadable';
 }
