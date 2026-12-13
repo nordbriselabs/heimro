@@ -73,6 +73,29 @@ describe('removeOrClearFolder (ADR-0034 §2)', () => {
     expect(files.kind(`${FOLDER}/z.zip`)).toBe('directory');
   });
 
+  it('counts a cleared folder as failed when a regular ZIP survives a removeFile that threw', () => {
+    const files = folderWithBackup();
+    files.addLink(LINK);
+    files.failOn('removeFile', ZIP);
+
+    const { outcome, reported } = erase(files);
+
+    expect(outcome).toBe('failed');
+    // The refused delete, the link clearing refused, and the failed delete of the ZIP.
+    expect(reported).toHaveLength(3);
+    expect(files.kind(ZIP)).toBe('file');
+    expect(files.kind(PARTIAL)).toBe('missing');
+  });
+
+  it('counts a cleared folder as failed when the lstat of an entry threw', () => {
+    const files = folderWithBackup();
+    files.addLink(LINK);
+    files.failOn('kind', ZIP);
+
+    expect(erase(files).outcome).toBe('failed');
+    expect(files.kind(PARTIAL)).toBe('missing');
+  });
+
   it('does not clear after a failure that is no refusal, and counts it as failed', () => {
     const files = folderWithBackup();
     files.failOn('removeDirectory', FOLDER);

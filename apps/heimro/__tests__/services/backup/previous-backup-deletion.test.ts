@@ -225,6 +225,24 @@ describe('deletePreviousManualBackups', () => {
     },
   );
 
+  it.each<PreviousBackupDeletionMode>(['normal', 'safe'])(
+    '%s: a cleared folder whose regular ZIP survives counts as failed, the others still go',
+    (mode) => {
+      const files = withNewBackup(mode);
+      for (const takenAt of [1000, 2000]) intact(files, takenAt);
+      files.addLink(`${MANUAL}/1000/notes`);
+      files.failOn('removeFile', `${MANUAL}/1000/${ZIP}`);
+
+      const { thrown, reported } = run(files, mode);
+
+      expect(thrown).toBeInstanceOf(PreviousBackupNotDeletedError);
+      // The refused delete, the link clearing refused, and the failed delete of the ZIP.
+      expect(reported).toHaveLength(3);
+      expect(files.kind(`${MANUAL}/1000/${ZIP}`)).toBe('file');
+      expect(previousFolders(files)).toEqual(['1000']);
+    },
+  );
+
   it('a cleared folder is no failure: nothing is thrown', () => {
     const files = withNewBackup('normal');
     intact(files, 1000);

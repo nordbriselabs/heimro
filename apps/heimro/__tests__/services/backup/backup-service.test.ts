@@ -1225,6 +1225,34 @@ describe('runManualBackup', () => {
       },
     );
 
+    it('warns once when a cleared folder keeps its regular ZIP, and still deletes the others', async () => {
+      const files = backupFiles();
+      const arranged = withMarkedAndUnmarkedAfterB1(files);
+      const steps = fakeSteps(files, {
+        readBack: async (snapshot, archive) => {
+          await arranged.readBack(snapshot, archive);
+          files.addLink(`${OLDER_FOLDER}/notes`);
+        },
+      });
+      files.failOn('removeFile', OLDER_ZIP);
+      const { options, reports } = manualOptions(files, { steps });
+
+      const outcome = await runManualBackup(options);
+
+      expect(outcome).toEqual(DONE_WITH_B8_WARNING);
+      expect(files.kind(OLDER_ZIP)).toBe('file');
+      expect(files.kind(PREVIOUS_FOLDER)).toBe('missing');
+      expect(files.kind(UNMARKED_FOLDER)).toBe('missing');
+      expect(reports).toEqual([
+        // The refused whole-folder delete; then, in listing order, the ZIP whose delete threw and
+        // the link clearing refused; then the one warning.
+        { name: 'EntryTypeRefusedError', code: 'entryTypeRefused', step: 'previous-backup' },
+        { name: 'Error', code: 'error', step: 'previous-backup' },
+        { name: 'EntryTypeRefusedError', code: 'entryTypeRefused', step: 'previous-backup' },
+        { name: 'PreviousBackupNotDeletedError', code: 'error', step: 'previous-backup' },
+      ]);
+    });
+
     it('in normal mode clears an unjudged folder with a linked marker and reports only codes', async () => {
       const files = backupFiles();
       withPreviousBackup(files);

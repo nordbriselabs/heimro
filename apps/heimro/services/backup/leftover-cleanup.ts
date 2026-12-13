@@ -33,8 +33,12 @@ import {
   SAFETY_BACKUPS_FOLDER,
   SAFETY_ZIP,
 } from './backup-layout';
+import { EntryNotAFileError } from './entry-errors';
 import { removeOrClearFolder } from './manual-backup-folder-removal';
 import { judgeManualBackupFolders, keptManualBackupFolders } from './manual-backup-folders';
+
+/** Moved to `entry-errors.ts`; re-exported so existing imports keep working. */
+export { EntryNotAFileError };
 
 /** The size of a file and its last bytes. */
 export interface FileEnd {
@@ -267,16 +271,6 @@ function removeEntry(files: LeftoverFiles, path: string): void {
   const kind = files.kind(path);
   if (kind === 'file') files.removeFile(path);
   if (kind === 'directory') files.removeDirectory(path);
-}
-
-/** Something other than a regular file sits where the cleanup deletes only a single file. */
-export class EntryNotAFileError extends Error {
-  override readonly name = 'EntryNotAFileError';
-  readonly code = 'entryNotAFile';
-
-  constructor() {
-    super('the entry is not a regular file; nothing was deleted');
-  }
 }
 
 /**
