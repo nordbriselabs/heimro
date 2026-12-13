@@ -1,6 +1,7 @@
 # ADR-0021: License the repository under MIT
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR-0032
+- **Note:** The MIT terms were never published; the repository was public only under PolyForm Noncommercial 1.0.0 (ADR-0032).
 - **Date:** 2026-12-04
 - **Scope:** org (the whole `home-platform` repository)
 - **Decided by:** architect (agent), 2026-12-04, after review by pr-reviewer, security-reviewer
