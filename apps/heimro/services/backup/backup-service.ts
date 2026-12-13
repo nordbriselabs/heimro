@@ -658,7 +658,7 @@ const ERRORS_WITH_SAFE_CODE = [
  * The loggable code of `error`: its own `code` if it is one of the app's errors with a fixed code,
  * else `error`. An error of the platform may carry anything in its `code`, so it is never passed on.
  */
-function codeOfError(error: unknown): string {
+export function codeOfError(error: unknown): string {
   for (const errorClass of ERRORS_WITH_SAFE_CODE) {
     if (error instanceof errorClass) return error.code;
   }

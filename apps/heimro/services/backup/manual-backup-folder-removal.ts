@@ -1,9 +1,10 @@
 /**
  * The one rule for erasing a single manual-backup folder (ADR-0034 §2 "Clearing a folder"): delete
  * it as a whole, and if `removeDirectory` refuses it for a link or another entry type inside,
- * clear it by its regular `*.zip` and `*.partial` files instead. B8 (`previous-backup-deletion.ts`)
- * and the leftover cleanup (`leftover-cleanup.ts`) share it, so every path that erases a folder
- * clears never more and never less (ADR-0034 §5).
+ * clear it by its regular `*.zip` and `*.partial` files instead. B8 (`previous-backup-deletion.ts`),
+ * the leftover cleanup (`leftover-cleanup.ts`) and the backup screen's delete
+ * (`shown-backup-deletion.ts`) share it, so every path that erases a folder clears never more and
+ * never less (ADR-0034 §5).
  */
 import { EntryNotAFileError, EntryTypeRefusedError } from './entry-errors';
 import type { LeftoverFiles } from './leftover-cleanup';

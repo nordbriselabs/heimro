@@ -57,7 +57,10 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   them first with `manual-backup-folders.ts` (marked, unmarked, unjudged; the kept sets) and erases
   each one on its own with `removeOrClearFolder` (`manual-backup-folder-removal.ts`), which clears
   a refused folder by its regular `*.zip` and `*.partial` files. B8 (`previous-backup-deletion.ts`)
-  and the leftover cleanup use both; a new path (the screen's delete, "Delete all data") does too.
+  and the leftover cleanup use both, and so does the backup screen's delete
+  (`shown-backup-deletion.ts`): it takes the data lock without the leftover cleanup (that would
+  judge without knowing what the screen showed) and acts only on the `<ms>` the screen showed. A
+  new path ("Delete all data") uses both too.
 - **File facts (ADR-0015):** `lstat` without following links and `realpath` come from the local
   Expo module `apps/heimro/modules/stored-file-stat/`, because expo-file-system follows links and
   reports errors as "missing". Adapters get it injected as the `FileStat` interface
