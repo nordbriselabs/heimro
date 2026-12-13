@@ -33,11 +33,7 @@ import {
   SAFETY_BACKUPS_FOLDER,
   SAFETY_ZIP,
 } from './backup-layout';
-import {
-  intactZipPathOf,
-  judgeManualBackupFolders,
-  type ManualBackupFolder,
-} from './manual-backup-folders';
+import { judgeManualBackupFolders, keptManualBackupFolders } from './manual-backup-folders';
 
 /** The size of a file and its last bytes. */
 export interface FileEnd {
@@ -332,22 +328,11 @@ function removePartialFiles(files: LeftoverFiles, directory: string): void {
 }
 
 /**
- * Keeps the newest manual backup whose ZIP is intact (ADR-0012 section 6: exactly one) and
- * deletes the other folders, with one exception: a folder whose ZIP has its final name but is not
- * intact stays if it is newer than the newest intact one, or if no folder holds an intact ZIP (a
- * final-named ZIP is never deleted while no intact backup exists). A folder without a final-named
- * ZIP (`unfinished`) is always deleted: a `*.partial` is never a usable backup, and keeping it
- * would fill the storage with every aborted attempt (ADR-0012 section 5). Every kept folder loses
- * its `*.partial` files.
- *
- * "Newest" is the largest `<ms>` in the folder name, the clock at B1 (as in
- * `snapshot-retention.ts`). If the clock ran ahead when an older backup was taken, that one
- * counts as newer, and the later backup is deleted; both are intact, so the user keeps one.
- *
- * An unjudged folder (its marker or a `*.zip` entry could not be checked, ADR-0034 §1) always
- * stays and only loses its `*.partial` files; it never counts as the newest intact one, so the
- * other folders are handled as if it were not there. Whatever its real state, the kept folders
- * then include every folder the rule above would keep with it judged (ADR-0034 §3).
+ * Keeps the folders of `keptManualBackupFolders` (ADR-0034 §3) and deletes every other judged
+ * `<ms>` folder: the newest marked and the newest unmarked backup by the rule of today
+ * (`keepNewest`, each applied to its kind), and every unjudged folder. Every kept folder loses
+ * its `*.partial` files; the `*.zip` files of an unjudged folder stay. Without any marker, all
+ * folders are unmarked and the cleanup keeps exactly what it kept before ADR-0034.
  *
  * Entries whose name is no `<ms>`, and `<ms>` entries whose kind cannot be checked, are not
  * judged and stay. Every folder is listed and read before anything is deleted, so a failed
@@ -364,35 +349,14 @@ function cleanManualBackups(
     reportReadError: (error) =>
       reportError(new LeftoverCleanupFailedError('manual-backup-check', error)),
   });
-  const newestIntact = folders
-    .filter((folder) => intactZipPathOf(folder) !== null)
-    .reduce<ManualBackupFolder | null>(
-      (newest, folder) => (newest === null || folder.takenAt > newest.takenAt ? folder : newest),
-      null,
-    );
+  const keptPaths = new Set(keptManualBackupFolders(folders).kept.map((folder) => folder.path));
   for (const folder of folders) {
-    if (keepsManualBackup(folder, newestIntact)) {
+    if (keptPaths.has(folder.path)) {
       removePartialFiles(files, folder.path);
     } else {
       files.removeDirectory(folder.path);
     }
   }
-}
-
-/**
- * Whether `cleanManualBackups` keeps `folder`: every unjudged one, the newest intact one, and a
- * not-intact one (cut short, or it could not be read) that is newer than it or has no intact one
- * to stand in for it.
- */
-function keepsManualBackup(
-  folder: ManualBackupFolder,
-  newestIntact: ManualBackupFolder | null,
-): boolean {
-  if (folder.marking === 'unjudged') return true;
-  if (folder.state.kind === 'unfinished') return false;
-  if (newestIntact === null) return true;
-  if (folder.state.kind === 'intact') return folder === newestIntact;
-  return folder.takenAt > newestIntact.takenAt;
 }
 
 /**
