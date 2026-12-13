@@ -3,6 +3,7 @@
  * Outside `__tests__/`, because Jest runs every file there as a test file. Import it from tests
  * only.
  */
+import { clearDirectoryEntries } from '../services/backup/clear-directory';
 import type { LeftoverFiles } from '../services/backup/leftover-cleanup';
 import type { EntryKind } from '../services/database/data-folder';
 
@@ -45,26 +46,36 @@ export function createFakeLeftoverFiles(): FakeLeftoverFiles {
     tree.set(path, entry);
   };
 
+  // Named, so `clearDirectory` acts through the same checks and failures as a test's own calls.
+  const checkedKind = (path: string): EntryKind => {
+    check('kind', path);
+    return kind(path);
+  };
+  const list = (path: string): readonly string[] => {
+    check('list', path);
+    if (kind(path) !== 'directory') throw new Error('fake: not a directory');
+    return [...tree.keys()].filter((entry) => parentOf(entry) === path).map(nameOf);
+  };
+  const removeFile = (path: string): void => {
+    check('removeFile', path);
+    if (kind(path) !== 'file') throw new Error('fake: no regular file');
+    tree.delete(path);
+  };
+
   return {
     documentDirectory: FAKE_DOCUMENT_DIRECTORY,
-    kind: (path) => {
-      check('kind', path);
-      return kind(path);
-    },
-    list: (path) => {
-      check('list', path);
-      if (kind(path) !== 'directory') throw new Error('fake: not a directory');
-      return [...tree.keys()].filter((entry) => parentOf(entry) === path).map(nameOf);
-    },
-    removeFile: (path) => {
-      check('removeFile', path);
-      if (kind(path) !== 'file') throw new Error('fake: no regular file');
-      tree.delete(path);
-    },
+    kind: checkedKind,
+    list,
+    removeFile,
     removeDirectory: (path) => {
       check('removeDirectory', path);
       if (kind(path) !== 'directory') throw new Error('fake: no directory');
       for (const entry of below(path)) tree.delete(entry);
+    },
+    clearDirectory: (path) => {
+      check('clearDirectory', path);
+      if (kind(path) !== 'directory') throw new Error('fake: no directory');
+      return clearDirectoryEntries({ kind: checkedKind, list, removeFile }, path);
     },
     rename: (from, to) => {
       check('rename', from);

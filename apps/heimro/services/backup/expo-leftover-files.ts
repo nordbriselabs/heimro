@@ -19,6 +19,10 @@
  * recurse into. Right before each delete, the entry is `lstat`ed and its `realpath` confirmed
  * again, so an entry swapped for a link after the plan fails the call instead of being followed.
  *
+ * `clearDirectory` (ADR-0034 §2) confirms the folder like `removeDirectory` does, then removes
+ * only its regular `*.zip` and `*.partial` files, each through `removeFile`
+ * (`clear-directory.ts`); a link in it stays and is never followed.
+ *
  * The native `FileStat` module is loaded on the first call that needs it, never when the adapter
  * is created, so a load error (`FileStatUnavailableError`) fails a cleanup step like any other
  * error (ADR-0015 section 4). The wiring creates this adapter on the backup and restore path and,
@@ -43,6 +47,7 @@ import {
   pathToFileUri,
 } from '../database/paths';
 import type { FileStat } from '../files/file-stat';
+import { clearDirectoryEntries } from './clear-directory';
 import { EntryTypeRefusedError, PathRedirectedError } from './entry-errors';
 import type { FileEnd, LeftoverFiles } from './leftover-cleanup';
 import { confirmBelowDocumentDirectory, namedRealPath } from './named-entry';
@@ -120,18 +125,23 @@ export function createExpoLeftoverFiles(loadFileStat: () => FileStat): LeftoverF
     if (kind(guard(path)) !== expected) throw new UnexpectedEntryKindError(expected);
     confirmRealPath(path);
   };
+  const removeFile = (path: string): void => {
+    confirmEntry(path, 'file');
+    new File(pathToFileUri(path)).delete();
+  };
 
   return {
     documentDirectory,
     kind,
     list: listNames,
-    removeFile: (path) => {
-      confirmEntry(path, 'file');
-      new File(pathToFileUri(path)).delete();
-    },
+    removeFile,
     removeDirectory: (path) => {
       confirmEntry(path, 'directory');
       removeTreeBottomUp(planRemoval(fileStat(), path), confirmEntry);
+    },
+    clearDirectory: (path) => {
+      confirmEntry(path, 'directory');
+      return clearDirectoryEntries({ kind, list: listNames, removeFile }, path);
     },
     rename: (from, to) => {
       guard(from);

@@ -48,6 +48,25 @@ export interface FileEnd {
 }
 
 /**
+ * What stayed in a folder after `LeftoverFiles.clearDirectory`; the folder itself always stays.
+ * Holds no name or path, so a caller can report it as it is.
+ */
+export interface ClearedDirectory {
+  /**
+   * How many regular files and folders stayed because their name ends neither in `.zip` nor in
+   * `.partial` (such as `normal-mode.mark`). Clearing never removes them; nothing went wrong.
+   */
+  readonly keptByName: number;
+  /**
+   * One error per entry that stayed although clearing looked at it: a link or another entry type
+   * under any name (`EntryTypeRefusedError`), a folder named `*.zip` or `*.partial`
+   * (`EntryNotAFileError`), or an `lstat`, a link check or a delete that threw. Report only its
+   * name and code: an error of the platform may carry a path in its message.
+   */
+  readonly refused: readonly unknown[];
+}
+
+/**
  * Adapter: the file operations of the leftover cleanup, over expo-file-system in the app and an
  * in-memory fake in tests. Paths are plain absolute paths. Each call throws if it fails.
  */
@@ -68,6 +87,17 @@ export interface LeftoverFiles {
    * another entry type anywhere inside makes it throw before anything is deleted.
    */
   removeDirectory(path: string): void;
+  /**
+   * Clears the directory `path` that `removeDirectory` refused (ADR-0034 §2): removes each entry
+   * directly in it whose name ends in `.zip` or `.partial` and that is a regular file right before
+   * its delete (`removeFile`), and leaves everything else, the folder included. Never follows an
+   * entry and touches nothing outside the folder. Call it only for a folder the caller may
+   * already delete: it never decides that itself.
+   *
+   * @throws if `path` is no directory reached without a link, or cannot be listed; nothing is
+   *   removed then. A failure on one entry is returned instead (`ClearedDirectory.refused`).
+   */
+  clearDirectory(path: string): ClearedDirectory;
   /** Renames a file or directory within its folder; throws if anything sits at `to`. */
   rename(from: string, to: string): void;
   /** The size and last `maxLength` bytes (or all, if shorter) of the regular file `path`. */

@@ -11,7 +11,10 @@ import {
   PathRedirectedError,
   UnexpectedEntryKindError,
 } from '../../../services/backup/expo-leftover-files';
-import { LeftoverCleanupFailedError } from '../../../services/backup/leftover-cleanup';
+import {
+  EntryNotAFileError,
+  LeftoverCleanupFailedError,
+} from '../../../services/backup/leftover-cleanup';
 import { RESTORE_INTERRUPTED_NOTICED_FILE } from '../../../services/backup/backup-layout';
 import { START_CLEANUP_GUARD_FILE } from '../../../services/backup/start-cleanup-guard';
 import {
@@ -700,6 +703,170 @@ describe('createExpoLeftoverFiles', () => {
       );
       expect(fake.calls).not.toContain(`Directory.delete ${root}`);
       expect(fake.tree.has(`${root}/new-link`)).toBe(true);
+    });
+  });
+
+  describe('clearDirectory', () => {
+    const FOLDER = `${DOCUMENTS}/backups/manual/1798761600000`;
+    const FOLDER_URI = pathToFileUri(FOLDER);
+
+    /** The `File.delete` and `Directory.delete` calls so far. */
+    const deletes = (): string[] => fake.calls.filter((call) => call.includes('.delete '));
+
+    /** The names of the refused entries' errors, sorted, so the listing order does not matter. */
+    const refusedNames = (refused: readonly unknown[]): string[] =>
+      refused.map((error) => (error instanceof Error ? error.name : typeof error)).sort();
+
+    it('removes the regular ZIP and .partial and keeps a foreign link, its target and the folder', () => {
+      addFile(`${FOLDER}/heimro-backup.zip`, new Uint8Array([1]));
+      addFile(`${FOLDER}/heimro-backup.zip.partial`, new Uint8Array([2]));
+      addFile(`${FOLDER}/normal-mode.mark`);
+      addFile(`${DOCUMENTS}/elsewhere/keep.zip`, new Uint8Array([3]));
+      addSymlink(`${FOLDER}/foreign`, `${DOCUMENTS}/elsewhere`);
+      const targetBefore = entriesBelow(`${DOCUMENTS}/elsewhere`);
+
+      const cleared = createFiles().clearDirectory(FOLDER);
+
+      expect(deletes().sort()).toEqual([
+        `File.delete ${FOLDER_URI}/heimro-backup.zip`,
+        `File.delete ${FOLDER_URI}/heimro-backup.zip.partial`,
+      ]);
+      expect(cleared.keptByName).toBe(1);
+      expect(refusedNames(cleared.refused)).toEqual(['EntryTypeRefusedError']);
+      expect(fake.tree.get(FOLDER_URI)).toBe('directory');
+      expect(fake.tree.has(`${FOLDER_URI}/normal-mode.mark`)).toBe(true);
+      expect(stat.lstat(`${FOLDER}/foreign`)).toEqual({ type: 'symlink' });
+      expect(entriesBelow(`${DOCUMENTS}/elsewhere`)).toEqual(targetBefore);
+    });
+
+    it('keeps and reports an x.zip that is a link, a folder or another entry type, and their targets', () => {
+      addFile(`${FOLDER}/regular.zip`);
+      addSymlink(`${FOLDER}/linked.zip`, `${DATA}/home.db`);
+      addSymlink(`${FOLDER}/linked-folder.partial`, `${DATA}/files`);
+      addFile(`${FOLDER}/folder.zip/inner.zip`, new Uint8Array([4]));
+      stat.addOther(`${FOLDER}/fifo.partial`);
+      setInExpo(`${FOLDER}/fifo.partial`, new Uint8Array());
+      const dataBefore = entriesBelow(DATA);
+
+      const cleared = createFiles().clearDirectory(FOLDER);
+
+      expect(deletes()).toEqual([`File.delete ${FOLDER_URI}/regular.zip`]);
+      expect(cleared.keptByName).toBe(0);
+      expect(refusedNames(cleared.refused)).toEqual([
+        'EntryNotAFileError',
+        'EntryTypeRefusedError',
+        'EntryTypeRefusedError',
+        'EntryTypeRefusedError',
+      ]);
+      expect(cleared.refused).toContainEqual(expect.any(EntryNotAFileError));
+      expect(fake.tree.has(`${FOLDER_URI}/folder.zip/inner.zip`)).toBe(true);
+      expect(fake.tree.has(`${FOLDER_URI}/fifo.partial`)).toBe(true);
+      expect(stat.lstat(`${FOLDER}/linked.zip`)).toEqual({ type: 'symlink' });
+      expect(entriesBelow(DATA)).toEqual(dataBefore);
+      // Nothing inside the folder named x.zip was even looked at: clearing never descends.
+      expect(stat.calls).not.toContain(`lstat ${FOLDER}/folder.zip/inner.zip`);
+    });
+
+    it('keeps a file whose checks throw, still removes the others and reports the error', () => {
+      addFile(`${FOLDER}/a.zip`);
+      addFile(`${FOLDER}/b.zip`);
+      addFile(`${FOLDER}/c.partial`);
+      addFile(`${FOLDER}/d.zip`);
+      const realpathFailure = new Error('EIO');
+      const lstatFailure = new Error('EACCES');
+      stat.failOn('realpath', `${FOLDER}/a.zip`, realpathFailure);
+      stat.failOn('lstat', `${FOLDER}/d.zip`, lstatFailure);
+
+      const cleared = createFiles().clearDirectory(FOLDER);
+
+      expect(deletes().sort()).toEqual([
+        `File.delete ${FOLDER_URI}/b.zip`,
+        `File.delete ${FOLDER_URI}/c.partial`,
+      ]);
+      expect(fake.tree.has(`${FOLDER_URI}/a.zip`)).toBe(true);
+      expect(fake.tree.has(`${FOLDER_URI}/d.zip`)).toBe(true);
+      expect(cleared.refused).toHaveLength(2);
+      expect(cleared.refused).toContain(realpathFailure);
+      expect(cleared.refused).toContain(lstatFailure);
+    });
+
+    it('keeps a ZIP swapped for a link into data/ after its first check', () => {
+      const swapped = `${FOLDER}/a.zip`;
+      addFile(swapped);
+      const dataBefore = entriesBelow(DATA);
+      // The first lstat is clearing's own check, the second the one right before the delete.
+      const files = createFilesSwappingAfterPlan(swapped, () =>
+        stat.addSymlink(swapped, `${DATA}/home.db`),
+      );
+
+      const cleared = files.clearDirectory(FOLDER);
+
+      expect(deletes()).toEqual([]);
+      expect(refusedNames(cleared.refused)).toEqual(['EntryTypeRefusedError']);
+      expect(entriesBelow(DATA)).toEqual(dataBefore);
+    });
+
+    it('skips an entry gone since the listing without reporting it', () => {
+      addFile(`${FOLDER}/a.zip`);
+      // Only the expo fake lists it; lstat already finds nothing there.
+      fake.tree.set(`${FOLDER_URI}/gone.zip`, new Uint8Array());
+
+      const cleared = createFiles().clearDirectory(FOLDER);
+
+      expect(deletes()).toEqual([`File.delete ${FOLDER_URI}/a.zip`]);
+      expect(cleared).toEqual({ keptByName: 0, refused: [] });
+    });
+
+    it.each([
+      ['a file', () => addFile(FOLDER), UnexpectedEntryKindError],
+      ['a missing entry', () => undefined, UnexpectedEntryKindError],
+      [
+        'a link to a folder',
+        () => {
+          addFile(`${DOCUMENTS}/elsewhere/a.zip`);
+          addSymlink(FOLDER, `${DOCUMENTS}/elsewhere`);
+        },
+        EntryTypeRefusedError,
+      ],
+      [
+        'a folder reached through a link',
+        () => {
+          addFile(`${DOCUMENTS}/elsewhere/1798761600000/a.zip`);
+          addSymlink(`${DOCUMENTS}/backups/manual`, `${DOCUMENTS}/elsewhere`);
+        },
+        PathRedirectedError,
+      ],
+      [
+        'a folder whose lstat throws',
+        () => {
+          addFile(`${FOLDER}/a.zip`);
+          stat.failOn('lstat', FOLDER, new Error('EIO'));
+        },
+        Error,
+      ],
+    ])('removes nothing when the path is %s', (_label, arrange, expected) => {
+      arrange();
+
+      expect(() => createFiles().clearDirectory(FOLDER)).toThrow(expected);
+      expect(deletes()).toEqual([]);
+    });
+
+    it('removes nothing when the folder cannot be listed', () => {
+      addFile(`${FOLDER}/a.zip`);
+      fake.beforeList = () => {
+        throw new Error('EIO');
+      };
+
+      expect(() => createFiles().clearDirectory(FOLDER)).toThrow('EIO');
+      expect(deletes()).toEqual([]);
+    });
+
+    it('refuses data/ and a folder inside it', () => {
+      const files = createFiles();
+
+      expect(() => files.clearDirectory(DATA)).toThrow(DataFolderProtectedError);
+      expect(() => files.clearDirectory(`${DATA}/files`)).toThrow(DataFolderProtectedError);
+      expect(deletes()).toEqual([]);
     });
   });
 
