@@ -3,7 +3,8 @@
  * which `<ms>` folders are the app's, whether each carries the marker `normal-mode.mark`, and
  * whether each holds a finished manual backup, and which of them the leftover cleanup keeps
  * (`keptManualBackupFolders`, ADR-0034 §3). The leftover cleanup (`leftover-cleanup.ts`) deletes
- * every judged folder outside the kept sets, and the safe mode (`previous-manual-backup.ts`)
+ * every judged folder outside the kept sets, B8 (`previous-backup-deletion.ts`) deletes the
+ * folders a new backup replaces (ADR-0034 §2), and the safe mode (`previous-manual-backup.ts`)
  * decides from the judgement which backup a new one would replace.
  *
  * A manual backup counts as finished only if a ZIP with its final name has an intact end record

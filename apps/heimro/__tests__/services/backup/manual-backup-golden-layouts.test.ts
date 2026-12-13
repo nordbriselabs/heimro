@@ -12,6 +12,10 @@ import {
   type ManualBackupFolder,
 } from '../../../services/backup/manual-backup-folders';
 import {
+  deletePreviousManualBackups,
+  type PreviousBackupDeletionMode,
+} from '../../../services/backup/previous-backup-deletion';
+import {
   createFakeLeftoverFiles,
   FAKE_DOCUMENT_DIRECTORY,
   type FakeLeftoverFiles,
@@ -23,10 +27,8 @@ import { cutShortZip, storedZip } from '../../../test-support/stored-zip';
 //
 // Like the golden backups of ADR-0012 §12, the cases only grow: no case is removed or changed
 // while the rule holds. A later rule PR adds its layouts and its runs here instead of building a
-// table of its own. Still open from ADR-0034 §5:
-// - #99: B8 in safe mode run against every layout, and B8 in normal mode against the layouts
-//   with a refused entry (the linked `x.zip` folder is cleared: its regular ZIP goes, `x.zip`
-//   stays and is reported, its target untouched).
+// table of its own. B8 runs in safe mode against every layout, and in normal mode against the
+// layouts with a refused entry (#99). Still open from ADR-0034 §5:
 // - #103: the sequence case – an older marked and a newer unmarked folder, a restore of the
 //   marked backup in safe mode, then a normal-mode B8 (the unmarked folder's data is then in
 //   `safety.zip`, or in `data.damaged-<ms>/`).
@@ -58,7 +60,26 @@ interface GoldenLayout {
   readonly cleanupReported?: number;
   /** The entries in `backups/manual/` after the leftover cleanup, relative to it, in any order. */
   readonly afterCleanup: readonly string[];
+  /** What B8 of a new backup in safe mode leaves of the layout (ADR-0034 §2). */
+  readonly safeModeB8: B8Run;
+  /** What B8 of a new backup in normal mode leaves, for the layouts with a refused entry. */
+  readonly normalModeB8?: B8Run;
 }
+
+/**
+ * B8 of a new, verified backup in `backups/manual/<NEW_MS>/`, run on the layout as it is: the
+ * entries it leaves besides the new folder and how many errors it reports. It never warns for a
+ * golden layout: every folder it may erase is deleted or cleared.
+ */
+interface B8Run {
+  /** The entries in `backups/manual/` besides the new folder, relative to it, in any order. */
+  readonly after: readonly string[];
+  /** Each failed read of the judgement, each refusal and each entry clearing refused, once. */
+  readonly reported: number;
+}
+
+/** The `<ms>` of the new backup in a B8 run, larger than every folder of the layouts. */
+const NEW_MS = 90000;
 
 function intactZip(files: FakeLeftoverFiles, takenAt: number, name = ZIP): void {
   files.addFile(`${MANUAL}/${takenAt}/${name}`, storedZip());
@@ -100,6 +121,7 @@ const GOLDEN_LAYOUTS: readonly GoldenLayout[] = [
     keepUnjudged: [],
     reported: 0,
     afterCleanup: ['2000', `2000/${ZIP}`, '3000', `3000/${ZIP}`],
+    safeModeB8: { after: [], reported: 0 },
   },
   {
     name: 'only marked',
@@ -114,6 +136,7 @@ const GOLDEN_LAYOUTS: readonly GoldenLayout[] = [
     keepUnjudged: [],
     reported: 0,
     afterCleanup: ['2000', `2000/${MARKER}`, `2000/${ZIP}`],
+    safeModeB8: { after: ['2000', `2000/${MARKER}`, `2000/${ZIP}`], reported: 0 },
   },
   {
     name: 'only unmarked',
@@ -126,6 +149,7 @@ const GOLDEN_LAYOUTS: readonly GoldenLayout[] = [
     keepUnjudged: [],
     reported: 0,
     afterCleanup: ['2000', `2000/${ZIP}`],
+    safeModeB8: { after: [], reported: 0 },
   },
   {
     name: 'a newer unmarked next to an older marked',
@@ -139,6 +163,7 @@ const GOLDEN_LAYOUTS: readonly GoldenLayout[] = [
     keepUnjudged: [],
     reported: 0,
     afterCleanup: ['1000', `1000/${MARKER}`, `1000/${ZIP}`, '2000', `2000/${ZIP}`],
+    safeModeB8: { after: ['1000', `1000/${MARKER}`, `1000/${ZIP}`], reported: 0 },
   },
   {
     // The clock ran ahead when the marked backup was taken: "newer" is only ever the larger <ms>,
@@ -154,6 +179,7 @@ const GOLDEN_LAYOUTS: readonly GoldenLayout[] = [
     keepUnjudged: [],
     reported: 0,
     afterCleanup: ['1000', `1000/${ZIP}`, '2000', `2000/${MARKER}`, `2000/${ZIP}`],
+    safeModeB8: { after: ['2000', `2000/${MARKER}`, `2000/${ZIP}`], reported: 0 },
   },
   {
     name: 'several of each',
@@ -180,6 +206,10 @@ const GOLDEN_LAYOUTS: readonly GoldenLayout[] = [
       `5000/${MARKER}`,
       `5000/${ZIP}`,
     ],
+    safeModeB8: {
+      after: ['3000', `3000/${MARKER}`, `3000/${ZIP}`, '5000', `5000/${MARKER}`, `5000/${ZIP}`],
+      reported: 0,
+    },
   },
   {
     // The cut-short marked folder stays by the rule of today applied to its kind, although an
@@ -195,6 +225,7 @@ const GOLDEN_LAYOUTS: readonly GoldenLayout[] = [
     keepUnjudged: [],
     reported: 0,
     afterCleanup: ['1000', `1000/${MARKER}`, `1000/${ZIP}`, '2000', `2000/${ZIP}`],
+    safeModeB8: { after: ['1000', `1000/${MARKER}`, `1000/${ZIP}`], reported: 0 },
   },
   {
     // Kept on its own and reported once; only its `*.partial` files go.
@@ -210,6 +241,11 @@ const GOLDEN_LAYOUTS: readonly GoldenLayout[] = [
     keepUnjudged: [1000],
     reported: 1,
     afterCleanup: ['1000', `1000/${MARKER}`, `1000/${ZIP}`, '2000', `2000/${ZIP}`],
+    // B8 leaves a kept folder as it is, its `*.partial` files included.
+    safeModeB8: {
+      after: ['1000', `1000/${MARKER}`, `1000/${ZIP}`, `1000/${ZIP}.partial`],
+      reported: 1,
+    },
   },
   {
     name: 'an unreadable marker on a newer folder next to an older intact marked folder',
@@ -231,6 +267,10 @@ const GOLDEN_LAYOUTS: readonly GoldenLayout[] = [
       `2000/${MARKER}`,
       `2000/${ZIP}`,
     ],
+    safeModeB8: {
+      after: ['1000', `1000/${MARKER}`, `1000/${ZIP}`, '2000', `2000/${MARKER}`, `2000/${ZIP}`],
+      reported: 1,
+    },
   },
   {
     // The folder of the linked `x.zip` is unjudged: kept, and the other folders are deleted as
@@ -248,6 +288,7 @@ const GOLDEN_LAYOUTS: readonly GoldenLayout[] = [
     keepUnjudged: [3000],
     reported: 1,
     afterCleanup: ['2000', `2000/${ZIP}`, '3000', `3000/${ZIP}`, '3000/x.zip'],
+    safeModeB8: { after: ['3000', `3000/${ZIP}`, '3000/x.zip'], reported: 1 },
   },
   {
     // The <ms>-named link is skipped and reported: no kept set holds it, it stays untouched, and
@@ -265,6 +306,8 @@ const GOLDEN_LAYOUTS: readonly GoldenLayout[] = [
     keepUnjudged: [],
     reported: 1,
     afterCleanup: ['2000', `2000/${ZIP}`, '3000', `3000/${ZIP}`, `3000/${ZIP}.partial`],
+    safeModeB8: { after: ['3000', `3000/${ZIP}`, `3000/${ZIP}.partial`], reported: 1 },
+    normalModeB8: { after: ['3000', `3000/${ZIP}`, `3000/${ZIP}.partial`], reported: 1 },
   },
   {
     // The linked `*.partial` is reported per entry and stays, its target untouched; the other
@@ -284,6 +327,10 @@ const GOLDEN_LAYOUTS: readonly GoldenLayout[] = [
     reported: 0,
     cleanupReported: 1,
     afterCleanup: ['2000', `2000/${ZIP}`, '2000/a.zip.partial', '3000', `3000/${ZIP}`],
+    // Every folder is unmarked, so B8 erases all of them: the refused one is cleared, its linked
+    // `*.partial` stays (the refusal and the entry reported), the other files go.
+    safeModeB8: { after: ['2000', '2000/a.zip.partial'], reported: 2 },
+    normalModeB8: { after: ['2000', '2000/a.zip.partial'], reported: 2 },
   },
   {
     // A folder without a final-named ZIP is never kept, whatever its marking; only an unjudged
@@ -303,6 +350,66 @@ const GOLDEN_LAYOUTS: readonly GoldenLayout[] = [
     keepUnjudged: [5000],
     reported: 1,
     afterCleanup: ['5000', `5000/${MARKER}`],
+    safeModeB8: { after: ['5000', `5000/${MARKER}`, `5000/${ZIP}.partial`], reported: 1 },
+  },
+  {
+    // An unjudged folder with real links (ADR-0034 §7 "an unjudged folder is cleared, not
+    // followed"): the cleanup and B8 in safe mode keep it whole; B8 in normal mode clears it, so
+    // only its regular ZIP goes, and the linked marker, the linked `y.zip`, the folder `z.zip`
+    // and the folder itself stay and are reported.
+    name: 'an unjudged folder with a linked marker, a linked y.zip and a folder z.zip',
+    arrange: (files) => {
+      intactZip(files, 2000);
+      intactZip(files, 3000);
+      files.addLink(`${MANUAL}/3000/${MARKER}`);
+      files.addLink(`${MANUAL}/3000/y.zip`);
+      files.addDirectory(`${MANUAL}/3000/z.zip`);
+    },
+    keepMarked: [],
+    keepUnmarked: [2000],
+    keepUnjudged: [3000],
+    reported: 1,
+    afterCleanup: [
+      '2000',
+      `2000/${ZIP}`,
+      '3000',
+      `3000/${MARKER}`,
+      `3000/${ZIP}`,
+      '3000/y.zip',
+      '3000/z.zip',
+    ],
+    safeModeB8: {
+      after: ['3000', `3000/${MARKER}`, `3000/${ZIP}`, '3000/y.zip', '3000/z.zip'],
+      reported: 1,
+    },
+    // The judgement, the refused delete, and the three entries clearing refused.
+    normalModeB8: { after: ['3000', `3000/${MARKER}`, '3000/y.zip', '3000/z.zip'], reported: 5 },
+  },
+  {
+    // A judged folder outside the kept sets with a foreign link under another name (ADR-0034 §7
+    // "a foreign link clears by refusal", "the cleanup clears a refused leftover"): every path
+    // that may erase it clears it, so its ZIP and `foo.zip.partial` go, while the marker (no
+    // clearable name), the link and the folder stay.
+    name: 'a refused marked folder outside the kept sets with a ZIP, foo.zip.partial and a link',
+    arrange: (files) => {
+      mark(files, 1000);
+      intactZip(files, 1000);
+      files.addFile(`${MANUAL}/1000/foo.zip.partial`);
+      files.addLink(`${MANUAL}/1000/notes`);
+      mark(files, 2000);
+      intactZip(files, 2000);
+    },
+    keepMarked: [2000],
+    keepUnmarked: [],
+    keepUnjudged: [],
+    reported: 0,
+    cleanupReported: 2,
+    afterCleanup: ['1000', `1000/${MARKER}`, '1000/notes', '2000', `2000/${MARKER}`, `2000/${ZIP}`],
+    safeModeB8: {
+      after: ['1000', `1000/${MARKER}`, '1000/notes', '2000', `2000/${MARKER}`, `2000/${ZIP}`],
+      reported: 2,
+    },
+    normalModeB8: { after: ['1000', `1000/${MARKER}`, '1000/notes'], reported: 2 },
   },
 ];
 
@@ -340,6 +447,41 @@ function layoutOf(layout: GoldenLayout): FakeLeftoverFiles {
   const files = createFakeLeftoverFiles();
   layout.arrange(files);
   return files;
+}
+
+/**
+ * Runs B8 of a new, verified backup in `mode` on the layout and checks what it leaves: the new
+ * folder untouched, the other entries as `expected` says, its reports, and no warning.
+ */
+function expectB8Run(
+  layout: GoldenLayout,
+  mode: PreviousBackupDeletionMode,
+  expected: B8Run,
+): void {
+  const files = layoutOf(layout);
+  const newFolder = `${MANUAL}/${NEW_MS}`;
+  intactZip(files, NEW_MS);
+  if (mode === 'normal') mark(files, NEW_MS);
+  const newEntries = manualEntries(files).filter((entry) => isInNewFolder(entry));
+  const reported: unknown[] = [];
+
+  deletePreviousManualBackups({
+    files,
+    manualFolder: MANUAL,
+    newFolder,
+    mode,
+    reportError: (error) => reported.push(error),
+  });
+
+  const remaining = manualEntries(files);
+  expect(remaining.filter((entry) => !isInNewFolder(entry))).toEqual([...expected.after].sort());
+  expect(remaining.filter((entry) => isInNewFolder(entry))).toEqual(newEntries);
+  expect(files.bytesOf(`${newFolder}/${ZIP}`)).toEqual(storedZip());
+  expect(reported).toHaveLength(expected.reported);
+}
+
+function isInNewFolder(entry: string): boolean {
+  return entry === String(NEW_MS) || entry.startsWith(`${NEW_MS}/`);
 }
 
 describe('golden layouts of backups/manual/ (ADR-0034 §5)', () => {
@@ -402,6 +544,17 @@ describe('golden layouts of backups/manual/ (ADR-0034 §5)', () => {
           expect(remaining).toContain(String(takenAt));
         }
       });
+
+      it('B8 in safe mode keeps keepMarked and keepUnjudged and erases every other folder', () => {
+        expectB8Run(layout, 'safe', layout.safeModeB8);
+      });
+
+      const { normalModeB8 } = layout;
+      if (normalModeB8 !== undefined) {
+        it('B8 in normal mode erases every other folder, clearing each refused one', () => {
+          expectB8Run(layout, 'normal', normalModeB8);
+        });
+      }
     },
   );
 });

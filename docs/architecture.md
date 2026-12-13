@@ -53,6 +53,11 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   staged copy runs off the JS thread with a timeout; the checks after it run synchronously, a
   residual risk with a device threshold of 5 s that applies only to that block (R4 (b)–R7) and to
   B3, not to other synchronous calls (ADR-0018).
+- **Manual-backup folders (ADR-0034):** every path that erases folders in `backups/manual/` judges
+  them first with `manual-backup-folders.ts` (marked, unmarked, unjudged; the kept sets) and erases
+  each one on its own with `removeOrClearFolder` (`manual-backup-folder-removal.ts`), which clears
+  a refused folder by its regular `*.zip` and `*.partial` files. B8 (`previous-backup-deletion.ts`)
+  and the leftover cleanup use both; a new path (the screen's delete, "Delete all data") does too.
 - **File facts (ADR-0015):** `lstat` without following links and `realpath` come from the local
   Expo module `apps/heimro/modules/stored-file-stat/`, because expo-file-system follows links and
   reports errors as "missing". Adapters get it injected as the `FileStat` interface

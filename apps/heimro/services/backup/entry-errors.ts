@@ -40,3 +40,13 @@ export class EntryMissingError extends Error {
     super('no entry at the path');
   }
 }
+
+/** Something other than a regular file sits where the cleanup deletes only a single file. */
+export class EntryNotAFileError extends Error {
+  override readonly name = 'EntryNotAFileError';
+  readonly code = 'entryNotAFile';
+
+  constructor() {
+    super('the entry is not a regular file; nothing was deleted');
+  }
+}

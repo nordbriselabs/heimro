@@ -593,8 +593,10 @@ describe('runManualBackup', () => {
         expect(files.kind(PREVIOUS_ZIP)).toBe(step === 'previous-backup' ? 'file' : 'missing');
         expect(recorded).toEqual(step === 'last-backup-at' ? [] : [NOW]);
         expect(files.kind(BACKUP_WORK)).toBe(step === 'B9' ? 'directory' : 'missing');
-        expect(reports).toHaveLength(1);
-        expect(reports[0]).toMatchObject({ code: 'error', step });
+        // B8 also reports the error of the folder it could not delete, before its one warning.
+        const folderReports = step === 'previous-backup' ? 1 : 0;
+        expect(reports).toHaveLength(1 + folderReports);
+        for (const report of reports) expect(report).toMatchObject({ code: 'error', step });
         expect(await lockIsFree(options.lock)).toBe(true);
       },
     );
@@ -1077,6 +1079,246 @@ describe('runManualBackup', () => {
       await expect(runManualBackup({ ...options, steps })).rejects.toThrow('outside the contract');
 
       expect(files.kind(other)).toBe('file');
+    });
+
+    it('lets a failed safe-mode backup remove its empty <ms>/', async () => {
+      const files = backupFiles();
+      withPreviousBackup(files);
+      const { options } = manualOptions(files, { mode: { kind: 'safe' } });
+      const steps = fakeSteps(files, {
+        readBack: () => Promise.reject(new BackupArchiveError(B8_FAILED)),
+      });
+
+      const outcome = await runManualBackup({ ...options, steps });
+
+      expect(outcome).toEqual({ status: 'done', value: { status: 'failed', failure: B8_FAILED } });
+      expect(files.kind(FOLDER)).toBe('missing');
+      expect(files.kind(PREVIOUS_ZIP)).toBe('file');
+    });
+  });
+
+  describe('B8 deletes the previous backups by ADR-0034 §2', () => {
+    const OLDER_MS = PREVIOUS_MS - 1000;
+    const OLDER_FOLDER = `${MANUAL}/${OLDER_MS}`;
+    const OLDER_ZIP = `${OLDER_FOLDER}/Wallory-Backup-2026-11-30.zip`;
+    const UNMARKED_FOLDER = `${MANUAL}/${PREVIOUS_MS + 1000}`;
+    const UNMARKED_ZIP = `${UNMARKED_FOLDER}/Wallory-Backup-2026-12-02.zip`;
+
+    /**
+     * An older and a newer marked folder, and a newer unmarked one, all intact. Added during the
+     * read-back, after B1's leftover cleanup, which would already delete the older marked one.
+     */
+    function withMarkedAndUnmarkedAfterB1(files: FakeBackupFiles): FakeSteps {
+      return fakeSteps(files, {
+        readBack: () => {
+          withPreviousNormalModeBackup(files);
+          files.addFile(OLDER_ZIP, storedZip());
+          files.addFile(`${OLDER_FOLDER}/normal-mode.mark`);
+          files.addFile(UNMARKED_ZIP, storedZip());
+          return Promise.resolve();
+        },
+      });
+    }
+
+    const DONE_WITHOUT_WARNINGS = {
+      status: 'done',
+      value: { status: 'done', zipPath: ZIP, missingFiles: 1, warnings: [] },
+    };
+
+    const DONE_WITH_B8_WARNING = {
+      status: 'done',
+      value: {
+        status: 'done',
+        zipPath: ZIP,
+        missingFiles: 1,
+        warnings: [{ step: 'previous-backup', code: 'error' }],
+      },
+    };
+
+    it('in safe mode keeps the newest marked folder and deletes the older marked and the unmarked', async () => {
+      const files = backupFiles();
+      const steps = withMarkedAndUnmarkedAfterB1(files);
+      const { options, reports } = manualOptions(files, { mode: { kind: 'safe' }, steps });
+
+      const outcome = await runManualBackup(options);
+
+      expect(outcome).toEqual(DONE_WITHOUT_WARNINGS);
+      expect(files.kind(PREVIOUS_ZIP)).toBe('file');
+      expect(files.kind(`${PREVIOUS_FOLDER}/normal-mode.mark`)).toBe('file');
+      expect(files.kind(OLDER_FOLDER)).toBe('missing');
+      expect(files.kind(UNMARKED_FOLDER)).toBe('missing');
+      expect(files.kind(ZIP)).toBe('file');
+      expect(reports).toEqual([]);
+    });
+
+    it('in normal mode deletes every other folder, marked ones included', async () => {
+      const files = backupFiles();
+      const steps = withMarkedAndUnmarkedAfterB1(files);
+      const { options } = manualOptions(files, { steps });
+
+      const outcome = await runManualBackup(options);
+
+      expect(outcome).toEqual(DONE_WITHOUT_WARNINGS);
+      expect(backupEntries(files)).toEqual(ONLY_NEW_BACKUP);
+    });
+
+    it.each<LiveDataMode['kind']>(['normal', 'safe'])(
+      '%s: skips and reports a <ms> link in backups/manual/ and still deletes the others',
+      async (kind) => {
+        const files = backupFiles();
+        withPreviousBackup(files);
+        files.addFile(UNMARKED_ZIP, storedZip());
+        files.failOn('kind', UNMARKED_FOLDER);
+        const mode = kind === 'normal' ? normalMode() : ({ kind: 'safe' } as const);
+        const { options, reports } = manualOptions(files, { mode });
+
+        const outcome = await runManualBackup(options);
+
+        expect(outcome).toEqual(DONE_WITHOUT_WARNINGS);
+        expect(files.kind(PREVIOUS_FOLDER)).toBe('missing');
+        expect(files.bytesOf(UNMARKED_ZIP)).toEqual(storedZip());
+        expect(reports).toEqual([{ name: 'Error', code: 'error', step: 'previous-backup' }]);
+      },
+    );
+
+    it('tries every folder when one delete fails, then warns once and ends done', async () => {
+      const files = backupFiles();
+      const steps = withMarkedAndUnmarkedAfterB1(files);
+      files.failOn('removeDirectory', OLDER_FOLDER);
+      const mode = normalMode();
+      const { options, reports } = manualOptions(files, { mode, steps });
+
+      const outcome = await runManualBackup(options);
+
+      expect(outcome).toEqual(DONE_WITH_B8_WARNING);
+      expect(files.kind(OLDER_ZIP)).toBe('file');
+      expect(files.kind(PREVIOUS_FOLDER)).toBe('missing');
+      expect(files.kind(UNMARKED_FOLDER)).toBe('missing');
+      expect(mode.recorded).toEqual([NOW]);
+      expect(reports).toEqual([
+        { name: 'Error', code: 'error', step: 'previous-backup' },
+        { name: 'PreviousBackupNotDeletedError', code: 'error', step: 'previous-backup' },
+      ]);
+    });
+
+    it.each<LiveDataMode['kind']>(['normal', 'safe'])(
+      '%s: deletes nothing when the judgement throws, and warns',
+      async (kind) => {
+        const files = backupFiles();
+        withPreviousNormalModeBackup(files);
+        files.addFile(UNMARKED_ZIP, storedZip());
+        const mode = kind === 'normal' ? normalMode() : ({ kind: 'safe' } as const);
+        const { options } = manualOptions(files, { mode });
+        // After B1, whose leftover cleanup would fail on the same listing and start nothing.
+        const steps = fakeSteps(files, {
+          readBack: () => {
+            files.failOn('list', UNMARKED_FOLDER);
+            return Promise.resolve();
+          },
+        });
+
+        const outcome = await runManualBackup({ ...options, steps });
+
+        expect(outcome).toEqual(DONE_WITH_B8_WARNING);
+        expect(files.kind(PREVIOUS_ZIP)).toBe('file');
+        expect(files.kind(UNMARKED_ZIP)).toBe('file');
+      },
+    );
+
+    it('warns once when a cleared folder keeps its regular ZIP, and still deletes the others', async () => {
+      const files = backupFiles();
+      const arranged = withMarkedAndUnmarkedAfterB1(files);
+      const steps = fakeSteps(files, {
+        readBack: async (snapshot, archive) => {
+          await arranged.readBack(snapshot, archive);
+          files.addLink(`${OLDER_FOLDER}/notes`);
+        },
+      });
+      files.failOn('removeFile', OLDER_ZIP);
+      const { options, reports } = manualOptions(files, { steps });
+
+      const outcome = await runManualBackup(options);
+
+      expect(outcome).toEqual(DONE_WITH_B8_WARNING);
+      expect(files.kind(OLDER_ZIP)).toBe('file');
+      expect(files.kind(PREVIOUS_FOLDER)).toBe('missing');
+      expect(files.kind(UNMARKED_FOLDER)).toBe('missing');
+      expect(reports).toEqual([
+        // The refused whole-folder delete; then, in listing order, the ZIP whose delete threw and
+        // the link clearing refused; then the one warning.
+        { name: 'EntryTypeRefusedError', code: 'entryTypeRefused', step: 'previous-backup' },
+        { name: 'Error', code: 'error', step: 'previous-backup' },
+        { name: 'EntryTypeRefusedError', code: 'entryTypeRefused', step: 'previous-backup' },
+        { name: 'PreviousBackupNotDeletedError', code: 'error', step: 'previous-backup' },
+      ]);
+    });
+
+    it('in normal mode clears an unjudged folder with a linked marker and reports only codes', async () => {
+      const files = backupFiles();
+      withPreviousBackup(files);
+      files.addLink(`${PREVIOUS_FOLDER}/normal-mode.mark`);
+      files.addDirectory(`${PREVIOUS_FOLDER}/z.zip`);
+      const { options, reports } = manualOptions(files);
+
+      const outcome = await runManualBackup(options);
+
+      expect(outcome).toEqual(DONE_WITHOUT_WARNINGS);
+      expect(files.kind(PREVIOUS_ZIP)).toBe('missing');
+      expect(files.entries()).toEqual(
+        expect.arrayContaining([
+          relative(`${PREVIOUS_FOLDER}/normal-mode.mark`),
+          relative(`${PREVIOUS_FOLDER}/z.zip`),
+        ]),
+      );
+      expect(reports).toEqual([
+        // The judgement: the unjudged folder, once.
+        { name: 'EntryTypeRefusedError', code: 'entryTypeRefused', step: 'previous-backup' },
+        // The refused whole-folder delete.
+        { name: 'EntryTypeRefusedError', code: 'entryTypeRefused', step: 'previous-backup' },
+        // What clearing refused: the linked marker and the folder named z.zip.
+        { name: 'EntryTypeRefusedError', code: 'entryTypeRefused', step: 'previous-backup' },
+        { name: 'EntryNotAFileError', code: 'entryNotAFile', step: 'previous-backup' },
+      ]);
+    });
+
+    it('in safe mode neither deletes nor clears an unjudged folder, and does not warn', async () => {
+      const files = backupFiles();
+      withPreviousBackup(files);
+      files.addLink(`${PREVIOUS_FOLDER}/normal-mode.mark`);
+      const { options, reports } = manualOptions(files, { mode: { kind: 'safe' } });
+
+      const outcome = await runManualBackup(options);
+
+      expect(outcome).toEqual(DONE_WITHOUT_WARNINGS);
+      expect(files.bytesOf(PREVIOUS_ZIP)).toEqual(storedZip());
+      expect(reports).toEqual([
+        { name: 'EntryTypeRefusedError', code: 'entryTypeRefused', step: 'previous-backup' },
+      ]);
+    });
+
+    it('never passes on the code or message of a platform error, which may hold a path', async () => {
+      const files = backupFiles();
+      withPreviousBackup(files);
+      const platformError = Object.assign(new Error(`cannot delete ${PREVIOUS_FOLDER}`), {
+        code: `ERR_DELETE ${PREVIOUS_FOLDER}`,
+      });
+      const removeDirectory = files.removeDirectory;
+      const { options, reports } = manualOptions({
+        ...files,
+        removeDirectory: (path) => {
+          if (path === PREVIOUS_FOLDER) throw platformError;
+          removeDirectory(path);
+        },
+      });
+
+      const outcome = await runManualBackup(options);
+
+      expect(outcome).toEqual(DONE_WITH_B8_WARNING);
+      expect(reports).toEqual([
+        { name: 'Error', code: 'error', step: 'previous-backup' },
+        { name: 'PreviousBackupNotDeletedError', code: 'error', step: 'previous-backup' },
+      ]);
+      for (const report of reports) expect(JSON.stringify(report)).not.toContain('/');
     });
   });
 
