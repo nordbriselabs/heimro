@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import Constants from 'expo-constants';
 
+import { loadBackupExclusion } from '../../../modules/backup-exclusion';
 import { loadStoredFileStat } from '../../../modules/stored-file-stat';
 import {
   createExpoGuardFile,
@@ -13,7 +14,12 @@ import { holdDatabase } from '../../../services/database/live-database-slot';
 import { pathToFileUri } from '../../../services/database/paths';
 import type { DataFolderCheck } from '../../../services/database/data-folder';
 import type { StartCleanupOutcome } from '../../../services/backup/start-cleanup';
+import type { BackupExclusion } from '../../../services/files/backup-exclusion';
 import type { FileStat } from '../../../services/files/file-stat';
+import {
+  createFakeBackupExclusion,
+  type FakeBackupExclusion,
+} from '../../../test-support/fake-backup-exclusion';
 import { createFakeFileStat, type FakeFileStat } from '../../../test-support/fake-file-stat';
 
 /** The in-memory stand-in for expo-file-system, keyed by `file://` URI. */
@@ -112,10 +118,16 @@ jest.mock('expo-constants', () => ({
 }));
 // The real loader needs the native module; the fake `FileStat` stands in for it.
 jest.mock('../../../modules/stored-file-stat', () => ({ loadStoredFileStat: jest.fn() }));
+// The same for the device backup attribute (ADR-0039): a recording fake stands in for the module.
+jest.mock('../../../modules/backup-exclusion', () => ({
+  loadBackupExclusion: jest.fn(),
+  BackupExclusionUnavailableError: class BackupExclusionUnavailableError extends Error {},
+}));
 
 const fake = jest.requireMock<{ __fake: FakeFileSystem }>('expo-file-system').__fake;
 // The start cleanup uses the module only as a `FileStat`; the fake implements that much.
 const mockedLoad = jest.mocked<() => FileStat>(loadStoredFileStat);
+const mockedLoadExclusion = jest.mocked<() => BackupExclusion>(loadBackupExclusion);
 const constants = Constants as unknown as {
   expoConfig: { version: string } | null;
   platform?: { ios?: { buildNumber: string | null } };
@@ -133,6 +145,7 @@ const SUPPORT_ZIP_NAME = 'Heimro-Supportdaten-kein-Backup.zip';
 const LEFT_SUPPORT_ZIP = `${SUPPORT}/${'a'.repeat(32)}/${SUPPORT_ZIP_NAME}`;
 
 let stat: FakeFileStat;
+let exclusion: FakeBackupExclusion;
 
 /** Sets `value` at `path` in the expo fake, with every missing folder above it. */
 function setInExpo(path: string, value: string): void {
@@ -198,6 +211,8 @@ describe('requestStartCleanup', () => {
     fake.cacheUri = pathToFileUri(CACHES);
     stat = createFakeFileStat();
     mockedLoad.mockImplementation(() => stat);
+    exclusion = createFakeBackupExclusion();
+    mockedLoadExclusion.mockImplementation(() => exclusion);
     constants.expoConfig = { version: '1.4.0' };
     delete constants.platform;
     addFile(`${DATA}/home.db`);
@@ -226,8 +241,8 @@ describe('requestStartCleanup', () => {
     markFirstScreenShown();
 
     await expect(run).resolves.toBe('done');
-    // Once by the support data removal, step 1a and the leftover cleanup, each on first use.
-    expect(mockedLoad).toHaveBeenCalledTimes(3);
+    // Once by the support data removal, step 1a, the leftover cleanup and step 3, each on first use.
+    expect(mockedLoad).toHaveBeenCalledTimes(4);
     expect(entriesBelow(`${DOCUMENTS}/restore-staging`)).toEqual([]);
     expect(fake.tree.has(GUARD_URI)).toBe(false);
     expect(entriesBelow(DATA)).toEqual([`${DOCS}/data`, `${DOCS}/data/home.db`]);
@@ -241,7 +256,72 @@ describe('requestStartCleanup', () => {
 
     expect(requestStartCleanup()).toBe(first);
     await first;
-    expect(mockedLoad).toHaveBeenCalledTimes(3);
+    expect(mockedLoad).toHaveBeenCalledTimes(4);
+  });
+
+  describe('the iOS device backup (ADR-0039 §3, step 3)', () => {
+    const BACKUPS = `${DOCUMENTS}/backups`;
+    const SNAPSHOTS = `${DOCUMENTS}/snapshots`;
+
+    it('excludes backups/ and snapshots/ and clears data/, loading the module only in the run', async () => {
+      holdStart('ready');
+      stat.addDirectory(BACKUPS);
+      stat.addDirectory(SNAPSHOTS);
+      exclusion.excluded.add(DATA);
+
+      const run = requestStartCleanup();
+      await Promise.resolve();
+      expect(mockedLoadExclusion).not.toHaveBeenCalled();
+      markFirstScreenShown();
+
+      await expect(run).resolves.toBe('done');
+      expect([...exclusion.excluded].sort()).toEqual([BACKUPS, SNAPSHOTS]);
+      expect(exclusion.calls).not.toContain(`set ${DATA} true`);
+      expect(consoleError.mock.calls).toEqual([
+        [
+          'Start cleanup reported an error',
+          {
+            name: 'DeviceBackupExclusionAtStartError',
+            code: 'data-exclusion-cleared',
+            step: 'device-backup-data',
+          },
+        ],
+      ]);
+    });
+
+    it('runs on a start that is not a normal start too', async () => {
+      holdStart('unexpected');
+      stat.addDirectory(BACKUPS);
+      markFirstScreenShown();
+
+      await expect(requestStartCleanup()).resolves.toBe('not-a-normal-start');
+      expect([...exclusion.excluded]).toEqual([BACKUPS]);
+    });
+
+    it('reports a module that cannot be loaded and changes no outcome', async () => {
+      holdStart('ready');
+      stat.addDirectory(BACKUPS);
+      mockedLoadExclusion.mockImplementation(() => {
+        throw new Error(`module missing at ${DOCUMENTS}`);
+      });
+      markFirstScreenShown();
+
+      await expect(requestStartCleanup()).resolves.toBe('done');
+      expect(consoleError.mock.calls).toEqual([
+        [
+          'Start cleanup reported an error',
+          {
+            name: 'DeviceBackupExclusionAtStartError',
+            code: 'error',
+            step: 'device-backup-backups',
+          },
+        ],
+        [
+          'Start cleanup reported an error',
+          { name: 'DeviceBackupExclusionAtStartError', code: 'error', step: 'device-backup-data' },
+        ],
+      ]);
+    });
   });
 
   it('never follows a link from a leftover into data/', async () => {
@@ -459,6 +539,7 @@ describe('requestStartCleanup', () => {
     await expect(requestStartCleanup()).resolves.toBe('skipped-by-guard');
 
     expect(mockedLoad).not.toHaveBeenCalled();
+    expect(mockedLoadExclusion).not.toHaveBeenCalled();
     expect(fake.tree.get(GUARD_URI)).toBe(JSON.stringify({ build: '1.4.0', attempts: 2 }));
   });
 
@@ -470,7 +551,7 @@ describe('requestStartCleanup', () => {
 
     await expect(requestStartCleanup()).resolves.toBe('done');
 
-    expect(mockedLoad).toHaveBeenCalledTimes(3);
+    expect(mockedLoad).toHaveBeenCalledTimes(4);
     expect(fake.tree.has(GUARD_URI)).toBe(false);
   });
 

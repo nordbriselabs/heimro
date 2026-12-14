@@ -25,6 +25,7 @@ import { createNobleSha256, type CreateSha256 } from '../../../services/backup/s
 import type { StagingFiles } from '../../../services/backup/staging-entry-sink';
 import type { EntryKind } from '../../../services/database/data-folder';
 import type { EntryStat, FileStat } from '../../../services/files/file-stat';
+import { createFakeBackupExclusion } from '../../../test-support/fake-backup-exclusion';
 
 const DOCUMENT = '/doc';
 const STAGING = `${DOCUMENT}/restore-staging`;
@@ -252,6 +253,7 @@ function options(
     createSha256: createNobleSha256,
     availableDiskSpace: () => PLENTY_OF_SPACE,
     safetyBackupBytes: SAFETY_BACKUP_BYTES,
+    backupExclusion: createFakeBackupExclusion(),
     report: (report) => reports.push(report),
     reports,
     ...overrides,
@@ -801,5 +803,69 @@ describe('stageBackup', () => {
       expect(await stageBackup(run)).toMatchObject({ status: 'failed', step: 'R1' });
       expect(calls).toEqual([]);
     });
+  });
+});
+
+describe('stageBackup and the iOS device backup (ADR-0039 §3)', () => {
+  it('excludes restore-staging/ right after creating it, before the first entry', async () => {
+    const state = disk();
+    const exclusion = createFakeBackupExclusion(state.calls);
+    const run = options(state, picked(buildArchive()).file, { backupExclusion: exclusion });
+
+    const outcome = await stageBackup(run);
+
+    expect(outcome.status).toBe('verified');
+    expect(state.calls.slice(0, 3)).toEqual([
+      `mkdir ${STAGING}`,
+      `set ${STAGING} true`,
+      `create ${STAGED_DATABASE}`,
+    ]);
+    expect(exclusion.calls.filter((call) => call.startsWith('set '))).toEqual([
+      `set ${STAGING} true`,
+    ]);
+  });
+
+  it('excludes the new folder again on every run', async () => {
+    const state = disk();
+    const exclusion = createFakeBackupExclusion(state.calls);
+    const archive = buildArchive();
+
+    await stageBackup(options(state, picked(archive).file, { backupExclusion: exclusion }));
+    // What R0's leftover cleanup does before the next run.
+    for (const key of [...state.entries.keys()]) {
+      if (key.startsWith(STAGING)) state.entries.delete(key);
+    }
+    await stageBackup(options(state, picked(archive).file, { backupExclusion: exclusion }));
+
+    expect(exclusion.calls.filter((call) => call.startsWith('set '))).toEqual([
+      `set ${STAGING} true`,
+      `set ${STAGING} true`,
+    ]);
+  });
+
+  it('reports a failing exclusion and still stages and verifies', async () => {
+    const state = disk();
+    const exclusion = createFakeBackupExclusion();
+    exclusion.failOn('set', STAGING, new Error(`fake: set failed at ${STAGING}`));
+    const run = options(state, picked(buildArchive()).file, { backupExclusion: exclusion });
+
+    const outcome = await stageBackup(run);
+
+    expect(outcome.status).toBe('verified');
+    expect(stagedBytes(state, STAGED_DATABASE)).toEqual([...DATABASE_BYTES]);
+    expect(run.reports).toEqual([
+      { name: 'Error', code: 'error', step: 'device-backup-restore-staging' },
+    ]);
+  });
+
+  it('sets nothing when the staging folder could not be created', async () => {
+    const state = disk();
+    state.failures.add('createDirectory');
+    const exclusion = createFakeBackupExclusion();
+
+    await expect(
+      stageBackup(options(state, picked(buildArchive()).file, { backupExclusion: exclusion })),
+    ).rejects.toMatchObject({ code: 'restore-staging-failed', source: 'staging' });
+    expect(exclusion.calls).toEqual([]);
   });
 });

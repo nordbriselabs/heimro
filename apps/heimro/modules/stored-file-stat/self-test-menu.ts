@@ -7,7 +7,7 @@
  * tapped (ADR-0015 §4). The report goes to the Metro log, not to a screen, so it needs no UI texts.
  */
 import { requireNativeModule } from 'expo';
-import { registerDevMenuItems } from 'expo-dev-client';
+import { registerDevMenuItems, type ExpoDevMenuItem } from 'expo-dev-client';
 import { File, FileMode, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
 
@@ -29,12 +29,16 @@ const NOT_IN_THIS_BUILD =
   'stored-file-stat self-test: not in this build. It needs a development build (EAS profile `development`).';
 
 /**
- * Adds the self-test's item to the `expo-dev-client` menu. `registerDevMenuItems` replaces every
- * item registered before, so a second item must join this call, not make its own.
+ * Adds the self-test's item to the `expo-dev-client` menu, followed by `additionalItems` (such as
+ * the `backup-exclusion` check, ADR-0039 §4). `registerDevMenuItems` replaces every item registered
+ * before, so a second item must join this call, not make its own.
  */
-export function registerStoredFileStatSelfTest(): void {
+export function registerStoredFileStatSelfTest(
+  additionalItems: readonly ExpoDevMenuItem[] = [],
+): void {
   registerDevMenuItems([
     { name: SELF_TEST_MENU_ITEM, callback: runSelfTestAndLog, shouldCollapse: true },
+    ...additionalItems,
   ]).catch((error: unknown) => {
     console.warn('stored-file-stat self-test: dev-menu item not registered', {
       name: error instanceof Error ? error.name : typeof error,

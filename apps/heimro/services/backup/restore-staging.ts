@@ -39,6 +39,7 @@ import {
   type ZipByteSource,
 } from '@nordbrise/home-core';
 
+import { excludeFromDeviceBackup, type BackupExclusion } from '../files/backup-exclusion';
 import type { LeftoverFiles } from './leftover-cleanup';
 import type { ReadableFile } from './backup-archive';
 import type { ReportBackup } from './backup-service';
@@ -126,6 +127,12 @@ export interface StageBackupOptions {
    * through the same path as every other failure, so the staging is deleted.
    */
   readonly onProgress?: (bytesCopied: number, bytesTotal: number) => void;
+  /**
+   * Keeps `restore-staging/` out of the iOS device backup (ADR-0039 §3), set in R2 right after the
+   * folder is created, judged with `stagingFiles.fileStat`. A failure is only reported. R9 clears
+   * it again (`includeStagingInDeviceBackup`), so it never reaches `data/`.
+   */
+  readonly backupExclusion: BackupExclusion;
   readonly report: ReportBackup;
 }
 
@@ -266,7 +273,7 @@ async function stageFrom(
   if (!space.ok) return failed('R1', space.error);
 
   run.step = 'R2';
-  const staging = createStaging(options.stagingFiles, run);
+  const staging = createStaging(options, run);
   const progress = reportingProgress(taggedStaging(staging), {
     bytesTotal: stagedBytesTotal(entries),
     onProgress: options.onProgress,
@@ -314,13 +321,24 @@ function checkSpace(
  * Creates the staging sink and records the folder for the cleanup only once this run's
  * `createDirectory` returned for it. A refusal or a failed create (also one because a folder
  * appeared at the path meanwhile) leaves `run.staging` null: that folder is not this run's and is
- * never deleted by it.
+ * never deleted by it. The created folder gets the device backup attribute before the first entry
+ * is written (ADR-0039 §3); a failure to set it is only reported.
  */
-function createStaging(files: StagingFiles, run: StagingRun): StagingEntrySink {
+function createStaging(options: StageBackupOptions, run: StagingRun): StagingEntrySink {
+  const files: StagingFiles = options.stagingFiles;
   try {
     return createStagingEntrySink(files, {
       onStagingCreated: (stagingDirectory) => {
         run.staging = stagingDirectory;
+        excludeFromDeviceBackup(
+          {
+            documentDirectory: files.documentDirectory,
+            fileStat: files.fileStat,
+            exclusion: options.backupExclusion,
+          },
+          stagingDirectory,
+          options.report,
+        );
       },
     });
   } catch (error) {

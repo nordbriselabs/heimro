@@ -5,6 +5,7 @@ import { Slot } from 'expo-router';
 import { Alert } from 'react-native';
 
 import RootLayout from '../../app/_layout';
+import { backupExclusionCheckItem } from '../../modules/backup-exclusion/check-menu';
 import { registerStoredFileStatSelfTest } from '../../modules/stored-file-stat/self-test-menu';
 import {
   markFirstScreenShown,
@@ -107,6 +108,10 @@ describe('RootLayout', () => {
     await render(<RootLayout />);
 
     expect(registerStoredFileStatSelfTest).toHaveBeenCalledTimes(1);
+  });
+
+  it('registers the backup-exclusion check in the same call (ADR-0039 §4)', () => {
+    expect(registerStoredFileStatSelfTest).toHaveBeenCalledWith([backupExclusionCheckItem]);
   });
 
   it('registers no self-test item in a release build', () => {
