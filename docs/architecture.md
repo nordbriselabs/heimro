@@ -81,6 +81,14 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   Its asynchronous `syncToStorage` (`fsync` of a stored file and its folders up to `data/`) is
   injected as the separate `FileSync` interface (`apps/heimro/services/files/file-sync.ts`); the
   save path loads the module on its first save, and a load failure fails that save (ADR-0035).
+- **iOS device backup (ADR-0039):** the iOS-only local Expo module
+  `apps/heimro/modules/backup-exclusion/` sets `isExcludedFromBackup` on `backups/`,
+  `backup-work/`, `restore-staging/` and `snapshots/` – never on `data/`, a `data.*` folder, a
+  parent or a file. Services get it injected as the `BackupExclusion` port
+  (`apps/heimro/services/files/backup-exclusion.ts`); a failure to set it never blocks. Because
+  R11 renames `restore-staging/` to `data/`, R9 clears the attribute on `restore-staging/` first
+  and ends the restore before the marker if that fails; the start cleanup run's step 3 re-sets the
+  folders and clears `data/` if it was ever excluded.
 - **Photos (ADR-0027):** camera (`expo-camera`) and gallery (`expo-image-picker`) images go
   through `expo-image-manipulator` (upright, long edge ≤ 3000 px, JPEG 0.85), then a pure
   TypeScript step in `apps/heimro/domain/photos/` keeps only the JFIF, ICC and Adobe segments,

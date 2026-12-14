@@ -60,3 +60,4 @@ All architecture decisions of Nordbrise Labs live here – for all products and 
 | 0035 | [Make a stored file durable before its row is created](0035-durable-stored-file-before-its-row.md)                              | heimro    | Accepted   |
 | 0037 | [Camera and gallery without Google scanners or Play services downloads](0037-camera-without-google-scanner-modules.md)          | heimro    | Accepted   |
 | 0038 | [Review tiers and leaner ADRs](0038-review-tiers-and-leaner-adrs.md)                                                            | org       | Accepted   |
+| 0039 | [Exclude the backup folders from the iOS device backup](0039-exclude-backup-folders-from-the-ios-device-backup.md)              | heimro    | Proposed   |
