@@ -16,8 +16,12 @@
  *
  * A folder is deleted bottom-up: the whole tree is `lstat`ed first, then every file is deleted one
  * by one, and each folder only once it is empty, so `Directory.delete()` never has anything to
- * recurse into. Right before each delete, the entry is `lstat`ed and its `realpath` confirmed
- * again, so an entry swapped for a link after the plan fails the call instead of being followed.
+ * recurse into. Regular `*.zip` and `*.partial` files go before every other file (ADR-0034 §3,
+ * §7, #117): a delete that fails midway through a manual-backup folder then never leaves an
+ * intact ZIP without its `normal-mode.mark`, which would make the next judgement count the folder
+ * as unmarked and could cost the backup of the safe mode its place. Right before each delete, the
+ * entry is `lstat`ed and its `realpath` confirmed again, so an entry swapped for a link after the
+ * plan fails the call instead of being followed.
  *
  * `clearDirectory` (ADR-0034 §2) confirms the folder like `removeDirectory` does, then removes
  * only its regular `*.zip` and `*.partial` files, each through `removeFile`
@@ -47,7 +51,7 @@ import {
   pathToFileUri,
 } from '../database/paths';
 import type { FileStat } from '../files/file-stat';
-import { clearDirectoryEntries } from './clear-directory';
+import { clearDirectoryEntries, isClearableName } from './clear-directory';
 import { EntryTypeRefusedError, PathRedirectedError } from './entry-errors';
 import type { FileEnd, LeftoverFiles } from './leftover-cleanup';
 import { confirmBelowDocumentDirectory, namedRealPath } from './named-entry';
@@ -224,7 +228,7 @@ function confirmNamedRealPath({
 
 /** What deleting a folder removes, in the order it is removed. */
 interface RemovalPlan {
-  /** Every regular file in the tree. */
+  /** Every regular file in the tree, those named `*.zip` or `*.partial` first. */
   readonly files: readonly string[];
   /** Every folder in the tree, the deepest first and the root last. */
   readonly directories: readonly string[];
@@ -249,7 +253,18 @@ function planRemoval(fileStat: FileStat, root: string): RemovalPlan {
     directories.push(directory);
   };
   visit(root);
-  return { files, directories };
+  return { files: backupFilesFirst(files), directories };
+}
+
+/**
+ * `files` with every one named `*.zip` or `*.partial` moved to the front, each group in its
+ * listing order. In a manual-backup folder, `normal-mode.mark` thus outlives every backup file
+ * (ADR-0034 §3, §7): the marker must never be gone while an intact ZIP is still there.
+ */
+function backupFilesFirst(files: readonly string[]): string[] {
+  const backupFiles = files.filter((path) => isClearableName(nameOf(path)));
+  const otherFiles = files.filter((path) => !isClearableName(nameOf(path)));
+  return [...backupFiles, ...otherFiles];
 }
 
 /**

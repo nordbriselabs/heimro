@@ -15,7 +15,11 @@ import {
   EntryNotAFileError,
   LeftoverCleanupFailedError,
 } from '../../../services/backup/leftover-cleanup';
-import { RESTORE_INTERRUPTED_NOTICED_FILE } from '../../../services/backup/backup-layout';
+import {
+  NORMAL_MODE_MARKER_FILE,
+  RESTORE_INTERRUPTED_NOTICED_FILE,
+} from '../../../services/backup/backup-layout';
+import { judgeManualBackupFolders } from '../../../services/backup/manual-backup-folders';
 import { START_CLEANUP_GUARD_FILE } from '../../../services/backup/start-cleanup-guard';
 import {
   RenameAcrossFoldersError,
@@ -24,6 +28,7 @@ import {
 import { InvalidFileUriError, pathToFileUri } from '../../../services/database/paths';
 import type { FileStat } from '../../../services/files/file-stat';
 import { createFakeFileStat, type FakeFileStat } from '../../../test-support/fake-file-stat';
+import { cutShortZip, storedZip } from '../../../test-support/stored-zip';
 
 /** The in-memory stand-in for expo-file-system, keyed by `file://` URI. */
 interface FakeFileSystem {
@@ -35,6 +40,8 @@ interface FakeFileSystem {
   reportedSize: number | null | undefined;
   /** Runs before `Directory.list()` returns, so a test can add an entry mid-removal. */
   beforeList: ((uri: string) => void) | null;
+  /** URIs whose `delete()` throws, as a native delete that fails (EIO, a busy file). */
+  readonly failingDeletes: Set<string>;
 }
 
 // No native module in Jest: expo-file-system is replaced by a fake of the classes the adapter
@@ -48,6 +55,7 @@ jest.mock('expo-file-system', () => {
     readChunk: Number.MAX_SAFE_INTEGER,
     reportedSize: undefined,
     beforeList: null,
+    failingDeletes: new Set(),
   };
   const nameOf = (uri: string): string => decodeURIComponent(uri.slice(uri.lastIndexOf('/') + 1));
   const below = (uri: string): string[] =>
@@ -71,6 +79,7 @@ jest.mock('expo-file-system', () => {
     }
     delete(): void {
       fake.calls.push(`${this.constructor.name}.delete ${this.uri}`);
+      if (fake.failingDeletes.has(this.uri)) throw new Error('fake: delete failed');
       for (const entry of below(this.uri)) fake.tree.delete(entry);
     }
   }
@@ -191,6 +200,7 @@ describe('createExpoLeftoverFiles', () => {
     fake.readChunk = Number.MAX_SAFE_INTEGER;
     fake.reportedSize = undefined;
     fake.beforeList = null;
+    fake.failingDeletes.clear();
     stat = createFakeFileStat();
     addDirectory(DOCUMENTS);
     addFile(`${DATA}/home.db`, new Uint8Array([1]));
@@ -703,6 +713,67 @@ describe('createExpoLeftoverFiles', () => {
       );
       expect(fake.calls).not.toContain(`Directory.delete ${root}`);
       expect(fake.tree.has(`${root}/new-link`)).toBe(true);
+    });
+
+    describe('a manual-backup folder (#117)', () => {
+      const MANUAL = `${DOCUMENTS}/backups/manual`;
+      const FOLDER = `${MANUAL}/1798761600000`;
+      const FOLDER_URI = pathToFileUri(FOLDER);
+      const ZIP = `${FOLDER}/Wallory-Backup.zip`;
+
+      /** Adds the marker first, so the listing names it before every backup file. */
+      const addMarkedFolder = (): void => {
+        addFile(`${FOLDER}/${NORMAL_MODE_MARKER_FILE}`);
+        addFile(`${FOLDER}/notes.txt`);
+        addFile(ZIP, storedZip());
+        addFile(`${FOLDER}/Wallory-Backup-2.zip.partial`, cutShortZip());
+      };
+
+      it('deletes every ZIP and .partial before normal-mode.mark and the other files', () => {
+        addMarkedFolder();
+
+        createFiles().removeDirectory(FOLDER);
+
+        expect(fake.calls.filter((call) => call.includes('.delete '))).toEqual([
+          `File.delete ${FOLDER_URI}/Wallory-Backup.zip`,
+          `File.delete ${FOLDER_URI}/Wallory-Backup-2.zip.partial`,
+          `File.delete ${FOLDER_URI}/${NORMAL_MODE_MARKER_FILE}`,
+          `File.delete ${FOLDER_URI}/notes.txt`,
+          `Directory.delete ${FOLDER_URI}`,
+        ]);
+        expect(entriesBelow(FOLDER)).toEqual([]);
+      });
+
+      it('keeps the marker when the ZIP cannot be deleted, so the folder is still judged marked', () => {
+        addMarkedFolder();
+        fake.failingDeletes.add(pathToFileUri(ZIP));
+        const files = createFiles();
+
+        expect(() => files.removeDirectory(FOLDER)).toThrow('fake: delete failed');
+
+        expect(fake.calls).not.toContain(`File.delete ${FOLDER_URI}/${NORMAL_MODE_MARKER_FILE}`);
+        expect(fake.tree.has(`${FOLDER_URI}/${NORMAL_MODE_MARKER_FILE}`)).toBe(true);
+        const reportReadError = jest.fn();
+        expect(judgeManualBackupFolders({ files, manualFolder: MANUAL, reportReadError })).toEqual([
+          {
+            path: FOLDER,
+            takenAt: 1798761600000,
+            marking: 'marked',
+            state: { kind: 'intact', zipPath: ZIP },
+          },
+        ]);
+        expect(reportReadError).not.toHaveBeenCalled();
+      });
+
+      it('still deletes nothing when the folder holds a link, whatever its name', () => {
+        addMarkedFolder();
+        addSymlink(`${FOLDER}/linked.zip`, `${DATA}/home.db`);
+        const dataBefore = entriesBelow(DATA);
+
+        expect(() => createFiles().removeDirectory(FOLDER)).toThrow(EntryTypeRefusedError);
+        expect(fake.calls.filter((call) => call.includes('.delete '))).toEqual([]);
+        expect(entriesBelow(DATA)).toEqual(dataBefore);
+      });
     });
   });
 

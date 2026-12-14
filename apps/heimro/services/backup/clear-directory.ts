@@ -38,8 +38,11 @@ export function clearDirectoryEntries(
   return { keptByName, refused };
 }
 
-/** Whether clearing removes an entry of this name, if it is a regular file. */
-function isClearableName(name: string): boolean {
+/**
+ * Whether clearing removes an entry of this name, if it is a regular file: a backup file
+ * (`*.zip`) or one still being written (`*.partial`). `removeDirectory` deletes these first, too.
+ */
+export function isClearableName(name: string): boolean {
   return name.endsWith(ZIP_SUFFIX) || name.endsWith(PARTIAL_SUFFIX);
 }
 
