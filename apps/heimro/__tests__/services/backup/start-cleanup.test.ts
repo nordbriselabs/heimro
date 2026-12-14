@@ -841,7 +841,7 @@ describe('runStartCleanup', () => {
       expect(describeStartCleanupError(error)).toEqual({
         name: 'DeviceBackupExclusionAtStartError',
         code: 'error',
-        step: 'device-backup',
+        step: 'device-backup-start',
       });
       expect(guardFile.text).toBeNull();
     });

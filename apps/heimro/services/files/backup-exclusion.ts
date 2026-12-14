@@ -64,11 +64,17 @@ export const EXCLUDED_FOLDERS: readonly string[] = Object.freeze([
   SNAPSHOTS_FOLDER,
 ]);
 
-/** The step of a report that names no folder: a path that is none of the four. */
-const REFUSED_STEP = 'device-backup';
+/** The prefix of every step reported here; a folder's step is `<prefix>-<folder>`. */
+const STEP_PREFIX = 'device-backup';
+
+/** The step of a refused path: one that is none of the four folders. */
+const REFUSED_STEP = `${STEP_PREFIX}-refused`;
+
+/** The step of R9's clear of `restore-staging/`, apart from R2's set on the same folder. */
+const STAGING_INCLUSION_STEP = `${STEP_PREFIX}-include-restore-staging`;
 
 /** The step of the start cleanup's check of `data/`. */
-const DATA_STEP = 'device-backup-data';
+const DATA_STEP = `${STEP_PREFIX}-data`;
 
 /** The `name` of a report that no error caused. */
 const REPORT_NAME = 'DeviceBackupExclusion';
@@ -80,7 +86,7 @@ const CODE_DATA_CLEARED = 'data-exclusion-cleared';
 
 /** The step reported for a folder of the four. */
 function stepOf(folder: string): string {
-  return `${REFUSED_STEP}-${folder}`;
+  return `${STEP_PREFIX}-${folder}`;
 }
 
 /**
@@ -120,15 +126,15 @@ export type StagingInclusion =
 
 /** Why `restore-staging/` could not be confirmed as included; a fixed identifier. */
 export type StagingInclusionFailure =
-  /** Setting or reading the attribute threw. */
+  /** Reading the attribute back threw, so its state is unknown. */
   | 'error'
-  /** The attribute still reads `true` after it was set to `false`. */
+  /** The attribute still reads `true` after the clear. */
   | 'still-excluded';
 
 /**
  * R9's clear failed (ADR-0039 §3): the restore ends before the marker, as a failed marker write
- * would. `message` holds no path; the original error, if any, is the hidden `cause`, never
- * serialized or logged.
+ * would. Internal to the restore: never stored, exported or shown. `message` holds no path; the
+ * original error, if any, is the hidden `cause`, never serialized or logged.
  */
 export class StagingInclusionError extends Error {
   override readonly name = 'StagingInclusionError';
@@ -147,23 +153,33 @@ export class StagingInclusionError extends Error {
 export type IsUnavailable = (error: unknown) => boolean;
 
 /**
- * R9, amended by ADR-0039 §3: sets the attribute of `restore-staging/` to `false` and reads it back,
- * so the data R11 makes `data/` carries no exclusion. If setting it fails because the module could
- * not be loaded (`isUnavailable`), the step is skipped. The call site is the restore service (#2).
+ * R9, amended by ADR-0039 §3: decides on the attribute of `restore-staging/` as it reads right
+ * before the marker, not on what R2 reported, so the data R11 makes `data/` carries no exclusion.
  *
- * @throws {StagingInclusionError} `still-excluded` if the read-back is not `false`, `error` if
- *   setting (for any other reason) or reading throws. The restore then ends before R9.
+ * 1. Sets the attribute to `false`. If that throws because the module could not be loaded in this
+ *    run (`isUnavailable`), the step is skipped: R2 could not have set it either. Any other error
+ *    is reported (`name`, `code`, `step` only) and the read-back still decides.
+ * 2. Reads the attribute back: `false` clears the way for the marker, also when step 1 threw.
+ *
+ * R2 and R9 must use **one `BackupExclusion` instance** per restore, whose loader keeps the result
+ * of its first load (`createDeviceBackupExclusion` does): with a fresh instance, a load that worked
+ * in R2 but fails here would read as "not loaded, skip" and let an excluded `restore-staging/`
+ * become `data/`. The call site is the restore service (#2).
+ *
+ * @throws {StagingInclusionError} `still-excluded` if the read-back is `true`, `error` if the
+ *   read-back throws. The restore then ends before R9, as a failed marker write would.
  */
 export function includeStagingInDeviceBackup(
   deps: StagingInclusionDeps,
   isUnavailable: IsUnavailable,
+  report: ReportDeviceBackup,
 ): StagingInclusion {
   const staging = joinPath(deps.documentDirectory, RESTORE_STAGING_FOLDER);
   try {
     deps.exclusion.setExcluded(staging, false);
   } catch (error) {
     if (isUnavailable(error)) return 'skipped';
-    throw new StagingInclusionError('error', error);
+    report({ name: nameOfError(error), code: CODE_ERROR, step: STAGING_INCLUSION_STEP });
   }
   let excluded: boolean;
   try {

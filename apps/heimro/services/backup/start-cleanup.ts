@@ -252,7 +252,7 @@ function excludeFromDeviceBackupSafely(options: StartCleanupOptions): void {
 }
 
 /** The step of step 3's own failure, which no folder's report names. */
-const DEVICE_BACKUP_STEP = 'device-backup';
+const DEVICE_BACKUP_STEP = 'device-backup-start';
 
 /**
  * Step 3 of the run reported something (ADR-0039 §3): a folder whose attribute could not be set or

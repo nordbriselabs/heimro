@@ -87,8 +87,10 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   parent or a file. Services get it injected as the `BackupExclusion` port
   (`apps/heimro/services/files/backup-exclusion.ts`); a failure to set it never blocks. Because
   R11 renames `restore-staging/` to `data/`, R9 clears the attribute on `restore-staging/` first
-  and ends the restore before the marker if that fails; the start cleanup run's step 3 re-sets the
-  folders and clears `data/` if it was ever excluded.
+  and reads it back: only a read-back of `true` or a failed read ends the restore before the
+  marker. R2 and R9 must share one `BackupExclusion` instance per restore
+  (`createDeviceBackupExclusion` keeps the result of its first load); the start cleanup run's
+  step 3 re-sets the folders and clears `data/` if it was ever excluded.
 - **Photos (ADR-0027):** camera (`expo-camera`) and gallery (`expo-image-picker`) images go
   through `expo-image-manipulator` (upright, long edge ≤ 3000 px, JPEG 0.85), then a pure
   TypeScript step in `apps/heimro/domain/photos/` keeps only the JFIF, ICC and Adobe segments,

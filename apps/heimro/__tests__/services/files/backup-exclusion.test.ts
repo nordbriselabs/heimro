@@ -97,7 +97,7 @@ describe('excludeFromDeviceBackup', () => {
     expect(exclusion.calls).toEqual([]);
     expect(stat.calls).toEqual([]);
     expect(reports).toEqual([
-      { name: 'DeviceBackupExclusion', code: 'path-refused', step: 'device-backup' },
+      { name: 'DeviceBackupExclusion', code: 'path-refused', step: 'device-backup-refused' },
     ]);
   });
 
@@ -109,7 +109,7 @@ describe('excludeFromDeviceBackup', () => {
 
     expect(exclusion.calls).toEqual([]);
     expect(reports).toEqual([
-      { name: 'DeviceBackupExclusion', code: 'path-refused', step: 'device-backup' },
+      { name: 'DeviceBackupExclusion', code: 'path-refused', step: 'device-backup-refused' },
     ]);
   });
 
@@ -172,33 +172,60 @@ describe('excludeFromDeviceBackup', () => {
 });
 
 describe('includeStagingInDeviceBackup', () => {
+  const include = (): unknown => includeStagingInDeviceBackup(deps, isUnavailable, report);
+
   it('clears the attribute and confirms it by a read-back', () => {
     exclusion.excluded.add(STAGING);
 
-    expect(includeStagingInDeviceBackup(deps, isUnavailable)).toBe('cleared');
+    expect(include()).toBe('cleared');
 
     expect(exclusion.calls).toEqual([`set ${STAGING} false`, `read ${STAGING}`]);
     expect(exclusion.excluded.has(STAGING)).toBe(false);
+    expect(reports).toEqual([]);
     // R2 created the folder in this run, so nothing is judged by `lstat` here.
     expect(stat.calls).toEqual([]);
   });
 
-  it('fails when the read-back is still true', () => {
+  it('fails with still-excluded when the read-back is true', () => {
     exclusion.readAs(STAGING, true);
 
-    const call = (): unknown => includeStagingInDeviceBackup(deps, isUnavailable);
-
-    expect(call).toThrow(StagingInclusionError);
-    expect(call).toThrow(expect.objectContaining({ reason: 'still-excluded' }));
+    expect(include).toThrow(StagingInclusionError);
+    expect(include).toThrow(
+      expect.objectContaining({ code: 'stagingInclusionFailed', reason: 'still-excluded' }),
+    );
   });
 
-  it('fails when the clear throws, keeping the error only as a hidden cause', () => {
+  it('goes on and reports when the clear throws but the read-back is false', () => {
+    exclusion.failOn('set', STAGING, new PathError());
+
+    expect(include()).toBe('cleared');
+
+    expect(exclusion.calls).toEqual([`set ${STAGING} false`, `read ${STAGING}`]);
+    // `name`, `code` and `step` only: the error's message names a path and is not reported.
+    expect(reports).toEqual([
+      { name: 'PathError', code: 'error', step: 'device-backup-include-restore-staging' },
+    ]);
+  });
+
+  it('fails with still-excluded when the clear throws and the read-back is true', () => {
+    exclusion.excluded.add(STAGING);
+    exclusion.failOn('set', STAGING, new PathError());
+
+    expect(include).toThrow(expect.objectContaining({ reason: 'still-excluded' }));
+    expect(reports).toContainEqual({
+      name: 'PathError',
+      code: 'error',
+      step: 'device-backup-include-restore-staging',
+    });
+  });
+
+  it('fails with error when the read-back throws, keeping the error only as a hidden cause', () => {
     const cause = new PathError();
-    exclusion.failOn('set', STAGING, cause);
+    exclusion.failOn('read', STAGING, cause);
 
     let thrown: unknown = null;
     try {
-      includeStagingInDeviceBackup(deps, isUnavailable);
+      include();
     } catch (error) {
       thrown = error;
     }
@@ -209,22 +236,15 @@ describe('includeStagingInDeviceBackup', () => {
     expect(error.cause).toBe(cause);
     expect(error.message).not.toContain('/');
     expect(JSON.stringify(error)).not.toContain('/');
-    expect(exclusion.calls).toEqual([`set ${STAGING} false`]);
+    expect(exclusion.calls).toEqual([`set ${STAGING} false`, `read ${STAGING}`]);
   });
 
-  it('fails when the read-back throws', () => {
-    exclusion.failOn('read', STAGING, new PathError());
-
-    expect(() => includeStagingInDeviceBackup(deps, isUnavailable)).toThrow(
-      expect.objectContaining({ name: 'StagingInclusionError', reason: 'error' }),
-    );
-  });
-
-  it('skips the clear when the module could not be loaded', () => {
+  it('skips the clear without a read or a report when the module could not be loaded', () => {
     exclusion.failOn('set', STAGING, new UnavailableError());
 
-    expect(includeStagingInDeviceBackup(deps, isUnavailable)).toBe('skipped');
+    expect(include()).toBe('skipped');
     expect(exclusion.calls).toEqual([`set ${STAGING} false`]);
+    expect(reports).toEqual([]);
   });
 });
 
