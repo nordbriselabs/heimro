@@ -1,10 +1,10 @@
 # ADR-0039: Exclude the backup folders from the iOS device backup
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-14
 - **Scope:** heimro (iOS: `backups/`, `backup-work/`, `restore-staging/`, `snapshots/`; the
   backup service, R2 and R9 of a restore, the start cleanup run)
-- **Decided by:** pending
+- **Decided by:** architect (agent), 2026-12-14, after review by pr-reviewer, security-reviewer
 - **Founder gate:** no
 - **Amends:** [ADR-0012](0012-backup-format-and-restore.md) §4 R2 and R9 and its "Follow-up work
   outside M1" item "iOS: exclude …" (as narrowed by
