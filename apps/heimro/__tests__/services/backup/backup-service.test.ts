@@ -27,6 +27,12 @@ import {
   FAKE_DOCUMENT_DIRECTORY,
   type FakeLeftoverFiles,
 } from '../../../test-support/fake-leftover-files';
+import type { DeviceBackupPorts } from '../../../services/files/backup-exclusion';
+import {
+  createFakeBackupExclusion,
+  fileStatOverKind,
+  type FakeBackupExclusion,
+} from '../../../test-support/fake-backup-exclusion';
 import { storedZip } from '../../../test-support/stored-zip';
 
 // Synthetic data only. The steps B2–B8 are fakes here: home-core's snapshot, the archive writer
@@ -113,6 +119,14 @@ function backupFiles(): FakeBackupFiles {
   };
 }
 
+/** The device backup ports over the fake files: `lstat` from their `kind`, a recording attribute. */
+function deviceBackupOf(
+  files: FakeBackupFiles,
+  exclusion: FakeBackupExclusion = createFakeBackupExclusion(),
+): DeviceBackupPorts {
+  return { fileStat: fileStatOverKind((path) => files.kind(path)), exclusion };
+}
+
 /** A previous manual backup whose ZIP is intact. */
 function withPreviousBackup(files: FakeBackupFiles): void {
   files.addFile(PREVIOUS_ZIP, storedZip());
@@ -187,6 +201,7 @@ function manualOptions(files: FakeBackupFiles, overrides: Partial<ManualBackupOp
     now: () => NOW,
     fileName: FILE_NAME,
     mode: normalMode(),
+    deviceBackup: deviceBackupOf(files),
     signal: { aborted: false },
     report: (report) => reports.push(report),
     ...overrides,
@@ -1434,6 +1449,101 @@ describe('runManualBackup', () => {
   });
 });
 
+describe('runManualBackup and the iOS device backup (ADR-0039 §3)', () => {
+  const BACKUPS = `${DOCUMENTS}/backups`;
+
+  /** A fake attribute that records, per set, what the folders held at that moment. */
+  function observingExclusion(files: FakeBackupFiles, log: string[]): FakeBackupExclusion {
+    const exclusion = createFakeBackupExclusion();
+    return {
+      ...exclusion,
+      setExcluded: (path, excluded) => {
+        log.push(
+          `set ${path} ${String(excluded)} <ms>:${files.kind(FOLDER)} backup-work:[${
+            files.kind(BACKUP_WORK) === 'directory' ? files.list(BACKUP_WORK).join(',') : '-'
+          }]`,
+        );
+        exclusion.setExcluded(path, excluded);
+      },
+    };
+  }
+
+  it('excludes backups/ before <ms>/ is created and backup-work/ before B2 writes into it', async () => {
+    const files = backupFiles();
+    const steps = fakeSteps(files);
+    const exclusion = observingExclusion(files, steps.calls);
+    const { options } = manualOptions(files, {
+      steps,
+      deviceBackup: deviceBackupOf(files, exclusion),
+    });
+
+    const outcome = await runManualBackup(options);
+
+    expect(outcome.status).toBe('done');
+    expect(steps.calls).toEqual([
+      `set ${BACKUPS} true <ms>:missing backup-work:[-]`,
+      `set ${BACKUP_WORK} true <ms>:directory backup-work:[]`,
+      'B2-B4',
+      'B5-B7',
+      'B8 file missing',
+    ]);
+  });
+
+  it.each<LiveDataMode['kind']>(['normal', 'safe'])(
+    'never touches data/, a parent or a file in %s mode',
+    async (kind) => {
+      const files = backupFiles();
+      const exclusion = createFakeBackupExclusion();
+      const mode = kind === 'normal' ? normalMode() : ({ kind: 'safe' } as const);
+      const { options } = manualOptions(files, {
+        mode,
+        deviceBackup: deviceBackupOf(files, exclusion),
+      });
+
+      await runManualBackup(options);
+
+      expect(exclusion.calls).toEqual([`set ${BACKUPS} true`, `set ${BACKUP_WORK} true`]);
+    },
+  );
+
+  it('reports failing exclusions and still ends done with a verified ZIP', async () => {
+    const files = backupFiles();
+    const exclusion = createFakeBackupExclusion();
+    exclusion.failOn('set', BACKUPS, new Error(`fake: failed at ${BACKUPS}`));
+    exclusion.failOn('set', BACKUP_WORK, new Error(`fake: failed at ${BACKUP_WORK}`));
+    const { options, reports } = manualOptions(files, {
+      deviceBackup: deviceBackupOf(files, exclusion),
+    });
+
+    const outcome = await runManualBackup(options);
+
+    expect(outcome).toEqual({
+      status: 'done',
+      value: { status: 'done', zipPath: ZIP, missingFiles: 1, warnings: [] },
+    });
+    expect(backupEntries(files)).toEqual(ONLY_NEW_BACKUP);
+    expect(reports).toEqual([
+      { name: 'Error', code: 'error', step: 'device-backup-backups' },
+      { name: 'Error', code: 'error', step: 'device-backup-backup-work' },
+    ]);
+  });
+
+  it('sets nothing on backup-work/ when it could not be created', async () => {
+    const files = backupFiles();
+    files.hooks.failCreateDirectory.add(BACKUP_WORK);
+    const exclusion = createFakeBackupExclusion();
+    const { options } = manualOptions(files, { deviceBackup: deviceBackupOf(files, exclusion) });
+
+    const outcome = await runManualBackup(options);
+
+    expect(outcome).toEqual({
+      status: 'done',
+      value: { status: 'failed', failure: B2_FOLDER_FAILED },
+    });
+    expect(exclusion.calls).toEqual([`set ${BACKUPS} true`]);
+  });
+});
+
 describe('runBackupSteps', () => {
   const PENDING_ZIP = `${DOCUMENTS}/backups/safety/pending.zip`;
 
@@ -1448,6 +1558,7 @@ describe('runBackupSteps', () => {
       steps: fakeSteps(files),
       zipPath: PENDING_ZIP,
       afterRename: [],
+      deviceBackup: deviceBackupOf(files),
       signal: { aborted: false },
       report: (report) => reports.push(report),
     });
@@ -1472,6 +1583,7 @@ describe('runBackupSteps', () => {
       steps,
       zipPath: PENDING_ZIP,
       afterRename: [],
+      deviceBackup: deviceBackupOf(files),
       signal: { aborted: true },
       report: () => undefined,
     });
@@ -1494,6 +1606,7 @@ describe('runBackupSteps', () => {
       }),
       zipPath: PENDING_ZIP,
       afterRename: [],
+      deviceBackup: deviceBackupOf(files),
       signal: { aborted: false },
       report: (report) => reports.push(report),
     });
@@ -1524,6 +1637,7 @@ describe('runBackupSteps', () => {
           },
         },
       ],
+      deviceBackup: deviceBackupOf(files),
       signal: { aborted: false },
       report: (report) => reports.push(report),
     });

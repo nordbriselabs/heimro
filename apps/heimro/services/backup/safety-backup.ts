@@ -37,6 +37,7 @@
 import { DatabaseError } from '@nordbrise/home-core';
 
 import { joinPath } from '../database/paths';
+import type { DeviceBackupPorts } from '../files/backup-exclusion';
 import {
   BACKUP_WORK_FOLDER,
   BACKUPS_FOLDER,
@@ -46,6 +47,7 @@ import {
 import {
   CANCELLED,
   ensureFolders,
+  excludeFolderFromDeviceBackup,
   failed,
   FOLDER_FAILURE,
   runBackupSteps,
@@ -87,6 +89,8 @@ export type SafetyBackupSource =
 export interface SafetyBackupOptions {
   readonly files: BackupStepFiles;
   readonly source: SafetyBackupSource;
+  /** Keeps `backups/` and `backup-work/` out of the iOS device backup (ADR-0039). */
+  readonly deviceBackup: DeviceBackupPorts;
   readonly signal: CancelSignal;
   readonly report: ReportBackup;
 }
@@ -170,6 +174,7 @@ export async function runSafetyBackup(options: SafetyBackupOptions): Promise<Saf
     steps: rerunningOnDamage(steps, options),
     zipPath,
     afterRename: [],
+    deviceBackup: options.deviceBackup,
     signal: options.signal,
     report: options.report,
   });
@@ -191,7 +196,8 @@ function safetyFolderPath(documentDirectory: string): string {
 }
 
 /**
- * Creates `backups/` and `backups/safety/` if missing and refuses an entry at `pending.zip`.
+ * Creates `backups/` and `backups/safety/` if missing, sets the device backup attribute on
+ * `backups/` (ADR-0039 §3; a failure is only reported) and refuses an entry at `pending.zip`.
  * Returns the failure, or null when R8 may write. Never touches `safety.zip`.
  */
 function prepareSafetyFolder(
@@ -207,6 +213,7 @@ function prepareSafetyFolder(
   } catch (error) {
     return failed(options, { failure: FOLDER_FAILURE, error, phase: 'B2' });
   }
+  excludeFolderFromDeviceBackup(options, BACKUPS_FOLDER);
   if (pendingIsFree) return null;
   // Reported like a step's failure, with a name of its own, since no error caused it.
   const { code, step } = PENDING_EXISTS_FAILURE;
@@ -242,7 +249,9 @@ function isSnapshotDamaged(error: unknown): error is DatabaseError {
 }
 
 /**
- * Deletes `backup-work/` with the first copy and creates it empty again for the rerun.
+ * Deletes `backup-work/` with the first copy, creates it empty again for the rerun and sets the
+ * device backup attribute on the new folder before the rerun writes into it (ADR-0039 §3; a
+ * failure is only reported).
  *
  * @throws {DatabaseError} `snapshot-failed` with step `B2` and reason `error`, the file error as
  *   hidden `cause`, if that fails: the rerun cannot start, and the first damage must not pass on
@@ -257,4 +266,5 @@ function freshBackupWork(options: SafetyBackupOptions): void {
   } catch (error) {
     throw new DatabaseError(FOLDER_FAILURE, { cause: error });
   }
+  excludeFolderFromDeviceBackup(options, BACKUP_WORK_FOLDER);
 }

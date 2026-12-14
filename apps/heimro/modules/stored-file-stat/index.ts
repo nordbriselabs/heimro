@@ -159,9 +159,10 @@ function callNative(
 
 /**
  * True for an absolute path without NUL whose segments are neither empty nor `.` or `..`; `/`
- * itself is accepted. A trailing `/` leaves an empty last segment and is refused with it.
+ * itself is accepted. A trailing `/` leaves an empty last segment and is refused with it. Exported
+ * for the `backup-exclusion` module, which takes paths by the same rule (ADR-0039 §2).
  */
-function isAcceptedPath(path: string): boolean {
+export function isAcceptedPath(path: string): boolean {
   if (!path.startsWith(SEPARATOR) || path.includes(NUL)) return false;
   if (path === SEPARATOR) return true;
   return path

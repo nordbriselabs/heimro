@@ -1,13 +1,15 @@
 /**
  * The start cleanup run of ADR-0025 §1: under the data lock, after the first screen, behind the
  * crash guard of §5, it empties `<cache>/support/` on every start (step 1, #250), empties
- * `<cache>/photo-pipeline/` under the capture lock on every start (step 1a, ADR-0027 §8) and runs
- * the leftover cleanup of ADR-0012 §5 on a normal start (step 2). Pure over injected dependencies;
+ * `<cache>/photo-pipeline/` under the capture lock on every start (step 1a, ADR-0027 §8), runs
+ * the leftover cleanup of ADR-0012 §5 on a normal start (step 2) and keeps the backup folders out
+ * of the iOS device backup on every start (step 3, ADR-0039 §3). Pure over injected dependencies;
  * `expo-start-cleanup.ts` wires the real ones.
  *
  * The run never blocks the start and never fails it: `startLiveDatabase()` and the first screen
  * never wait for it or read its outcome, and every error ends in its outcome and in `reportError`.
  */
+import type { ReportDeviceBackup } from '../files/backup-exclusion';
 import type { CaptureLock } from '../photos/capture-lock';
 import { reportingThatNeverThrows, type ReportError } from '../report-safely';
 import type { DataLock } from './data-lock';
@@ -78,6 +80,13 @@ export interface StartCleanupOptions {
    * example if the adapter cannot be created.
    */
   readonly runLeftoverCleanup: (reportError: ReportError) => LeftoverCleanupResult;
+  /**
+   * Step 3 (ADR-0039 §3): sets the device backup attribute on `backups/` and `snapshots/` and
+   * clears it on `data/` if it was set (`applyDeviceBackupExclusionAtStart`), loading the native
+   * modules on first use. Reports through `report`; may throw, which the run reports. Its outcome
+   * never changes the run's.
+   */
+  readonly excludeFromDeviceBackup: (report: ReportDeviceBackup) => void;
   /** Receives every error, for development logs (`describeStartCleanupError`). */
   readonly reportError: ReportError;
 }
@@ -94,11 +103,14 @@ export interface StartCleanupOptions {
  *    `<cache>/photo-pipeline/` (ADR-0027 §8, step 1a). A failure is reported and does not skip
  *    step 6.
  * 6. On a normal start only, runs the leftover cleanup (ADR-0025 §1, step 2).
- * 7. Deletes the guard file, in every outcome of steps 4 to 6.
+ * 7. On every start, keeps the backup folders out of the iOS device backup (ADR-0039 §3, step 3),
+ *    also when an earlier step failed. A failure is reported and changes no outcome.
+ * 8. Deletes the guard file, in every outcome of steps 4 to 7.
  *
  * The lock is requested synchronously, so every backup, restore or support data write asked for
- * later queues behind the run. The run does not block writes: it never touches `data/`. The
- * returned promise never rejects.
+ * later queues behind the run. The run does not block writes: it never touches `data/`'s content
+ * (step 3 only clears its device backup attribute if it was set). The returned promise never
+ * rejects.
  */
 export function runStartCleanup(options: StartCleanupOptions): Promise<StartCleanupOutcome> {
   // A throwing reporter must not turn a caught error into a rejected run: every `catch` of the run
@@ -129,8 +141,13 @@ async function cleanUpBehindGuard(options: StartCleanupOptions): Promise<StartCl
   try {
     removeSupportDataSafely(options);
     await emptyPhotoPipelineSafely(options);
-    if (!options.normalStart()) return 'not-a-normal-start';
-    return runLeftoverCleanupSafely(options);
+    try {
+      if (!options.normalStart()) return 'not-a-normal-start';
+      return runLeftoverCleanupSafely(options);
+    } finally {
+      // Whatever step 2 did, also when `normalStart` threw: step 3 runs and changes no outcome.
+      excludeFromDeviceBackupSafely(options);
+    }
   } finally {
     leaveGuard(guardFile, reportError);
   }
@@ -217,6 +234,44 @@ function runLeftoverCleanupSafely(options: StartCleanupOptions): LeftoverCleanup
   }
 }
 
+/**
+ * Step 3: keeps the backup folders out of the iOS device backup on every start, whatever the data
+ * folder's state (ADR-0039 §3). Never throws: every report becomes a
+ * `DeviceBackupExclusionAtStartError`, and so does an error of the step itself.
+ */
+function excludeFromDeviceBackupSafely(options: StartCleanupOptions): void {
+  try {
+    options.excludeFromDeviceBackup((report) =>
+      options.reportError(new DeviceBackupExclusionAtStartError(report)),
+    );
+  } catch (error) {
+    options.reportError(
+      new DeviceBackupExclusionAtStartError({ code: 'error', step: DEVICE_BACKUP_STEP }, error),
+    );
+  }
+}
+
+/** The step of step 3's own failure, which no folder's report names. */
+const DEVICE_BACKUP_STEP = 'device-backup';
+
+/**
+ * Step 3 of the run reported something (ADR-0039 §3): a folder whose attribute could not be set or
+ * read, a refused path, or `data/` whose attribute was cleared. `code` and `step` are the fixed
+ * identifiers of the report; `message` is fixed and holds no path, and the original error, if any,
+ * is the `cause`, which is never logged (ADR-0025 §6).
+ */
+export class DeviceBackupExclusionAtStartError extends Error {
+  override readonly name = 'DeviceBackupExclusionAtStartError';
+  readonly code: string;
+  readonly step: string;
+
+  constructor(report: { readonly code: string; readonly step: string }, cause?: unknown) {
+    super('keeping the backup folders out of the device backup at start reported', { cause });
+    this.code = report.code;
+    this.step = report.step;
+  }
+}
+
 /** Settles when `shown` settles or after `FIRST_SCREEN_WAIT_CAP_MS`, whichever comes first. */
 function firstScreenOrTimeout(shown: Promise<void>): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -299,7 +354,8 @@ export function describeStartCleanupError(error: unknown): Readonly<Record<strin
     error instanceof LeftoverCleanupFailedError ||
     error instanceof StartCleanupGuardError ||
     error instanceof SupportDataAtStartError ||
-    error instanceof PhotoPipelineCleanupFailedError
+    error instanceof PhotoPipelineCleanupFailedError ||
+    error instanceof DeviceBackupExclusionAtStartError
   ) {
     return { name: error.name, code: error.code, step: error.step };
   }

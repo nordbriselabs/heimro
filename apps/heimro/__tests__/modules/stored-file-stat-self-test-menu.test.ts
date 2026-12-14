@@ -128,6 +128,18 @@ describe('registerStoredFileStatSelfTest', () => {
     ]);
   });
 
+  it('registers further items in the same call, after its own (ADR-0039 §4)', () => {
+    const check = { name: 'Check: backup-exclusion', callback: () => undefined };
+
+    registerStoredFileStatSelfTest([check]);
+
+    expect(registerDevMenuItems).toHaveBeenCalledTimes(1);
+    expect(registerDevMenuItems).toHaveBeenCalledWith([
+      { name: SELF_TEST_MENU_ITEM, callback: runSelfTestAndLog, shouldCollapse: true },
+      check,
+    ]);
+  });
+
   it('loads no native module while registering', () => {
     registerStoredFileStatSelfTest();
 

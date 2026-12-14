@@ -33,6 +33,7 @@ import {
 } from '@nordbrise/home-core';
 
 import { joinPath, nameOf } from '../database/paths';
+import { excludeFromDeviceBackup, type DeviceBackupPorts } from '../files/backup-exclusion';
 import {
   BackupArchiveError,
   type BackupArchiveFailure,
@@ -178,6 +179,8 @@ export interface BackupStepsOptions {
   readonly zipPath: string;
   /** The caller's steps after the rename, in order; B9 follows them. */
   readonly afterRename: readonly AfterRenameAction[];
+  /** Keeps `backup-work/` out of the iOS device backup (ADR-0039); a failure never blocks. */
+  readonly deviceBackup: DeviceBackupPorts;
   readonly signal: CancelSignal;
   readonly report: ReportBackup;
 }
@@ -266,6 +269,8 @@ async function stepsUpToRename(options: BackupStepsOptions, work: WorkPaths): Pr
   } catch (error) {
     return failed(options, { failure: FOLDER_FAILURE, error, phase: 'B2' });
   }
+  // Right after the folder is created, before B2 writes the copy into it (ADR-0039 §3).
+  excludeFolderFromDeviceBackup(options, BACKUP_WORK_FOLDER);
 
   const snapshot = await settle(() => steps.createSnapshot(work.snapshotPath));
   if (signal.aborted) return CANCELLED;
@@ -296,6 +301,26 @@ async function stepsUpToRename(options: BackupStepsOptions, work: WorkPaths): Pr
     return failed(options, { failure: RENAME_FAILURE, error, phase: 'B8' });
   }
   return { status: 'renamed', snapshot: snapshot.value };
+}
+
+/** What `excludeFolderFromDeviceBackup` needs; the options of every backup have it. */
+export interface DeviceBackupContext {
+  readonly files: Pick<BackupStepFiles, 'documentDirectory'>;
+  readonly deviceBackup: DeviceBackupPorts;
+  readonly report: ReportBackup;
+}
+
+/**
+ * Sets the device backup attribute on `<document>/<folder>` (ADR-0039 §3). Never throws: a failure
+ * is reported, and the backup goes on. Shared with R8 (`safety-backup.ts`).
+ */
+export function excludeFolderFromDeviceBackup(context: DeviceBackupContext, folder: string): void {
+  const { documentDirectory } = context.files;
+  excludeFromDeviceBackup(
+    { ...context.deviceBackup, documentDirectory },
+    joinPath(documentDirectory, folder),
+    context.report,
+  );
 }
 
 /** How a call settled: its value, or the error it threw or rejected with. */
@@ -449,6 +474,8 @@ export interface ManualBackupOptions {
    */
   readonly fileName: string;
   readonly mode: LiveDataMode;
+  /** Keeps `backups/` and `backup-work/` out of the iOS device backup (ADR-0039). */
+  readonly deviceBackup: DeviceBackupPorts;
   readonly signal: CancelSignal;
   readonly report: ReportBackup;
 }
@@ -540,7 +567,7 @@ async function backUpManually(options: ManualBackupOptions): Promise<BackupSteps
     takenAt,
   };
   try {
-    createManualBackupFolder(options.files, paths);
+    createManualBackupFolder(options, paths);
   } catch (error) {
     // The folder may belong to another backup with the same <ms>: B9 leaves it alone.
     return failed(options, { failure: FOLDER_FAILURE, error, phase: 'B2' });
@@ -563,6 +590,7 @@ async function backUpManually(options: ManualBackupOptions): Promise<BackupSteps
       steps: options.steps,
       zipPath: paths.zipPath,
       afterRename: manualStepsAfterRename(options, paths),
+      deviceBackup: options.deviceBackup,
       signal: options.signal,
       report: options.report,
     });
@@ -575,15 +603,18 @@ async function backUpManually(options: ManualBackupOptions): Promise<BackupSteps
 }
 
 /**
- * Creates `backups/` and `backups/manual/` if missing, then `<ms>/`, which must be new: a folder
- * that is there already belongs to another backup.
+ * Creates `backups/` and `backups/manual/` if missing, sets the device backup attribute on
+ * `backups/` (ADR-0039 §3; a failure is only reported), then creates `<ms>/`, which must be new: a
+ * folder that is there already belongs to another backup.
  *
  * @throws {InvalidBackupTimeError} if `<ms>` is no manual-backup folder name.
  * @throws whatever `createDirectory` throws.
  */
-function createManualBackupFolder(files: BackupStepFiles, paths: ManualBackupPaths): void {
+function createManualBackupFolder(options: ManualBackupOptions, paths: ManualBackupPaths): void {
+  const { files } = options;
   if (!isManualBackupFolderName(nameOf(paths.folder))) throw new InvalidBackupTimeError();
   ensureFolders(files, [joinPath(files.documentDirectory, BACKUPS_FOLDER), paths.manual]);
+  excludeFolderFromDeviceBackup(options, BACKUPS_FOLDER);
   files.createDirectory(paths.folder);
 }
 

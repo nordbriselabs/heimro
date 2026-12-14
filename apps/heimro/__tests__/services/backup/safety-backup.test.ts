@@ -21,6 +21,11 @@ import {
   FAKE_DOCUMENT_DIRECTORY,
   type FakeLeftoverFiles,
 } from '../../../test-support/fake-leftover-files';
+import {
+  createFakeBackupExclusion,
+  fileStatOverKind,
+  type FakeBackupExclusion,
+} from '../../../test-support/fake-backup-exclusion';
 
 // Synthetic data only. B2–B8 are fakes here, as in backup-service.test.ts: home-core's snapshot,
 // the archive writer and the read-back have their own tests. These tests cover R8 around them
@@ -169,17 +174,23 @@ function rejectable<T>(): { readonly promise: Promise<T>; reject(error: unknown)
 interface Run {
   readonly options: SafetyBackupOptions;
   readonly reports: BackupReport[];
+  /** The device backup attribute (ADR-0039); records into `log` if one was given. */
+  readonly exclusion: FakeBackupExclusion;
 }
 
 function safetyOptions(
   files: FakeFiles,
   source: SafetyBackupSource,
   signal: CancelSignal = { aborted: false },
+  log: string[] = [],
 ): Run {
   const reports: BackupReport[] = [];
+  const exclusion = createFakeBackupExclusion(log);
+  const deviceBackup = { fileStat: fileStatOverKind((path) => files.kind(path)), exclusion };
   return {
-    options: { files, source, signal, report: (report) => reports.push(report) },
+    options: { files, source, deviceBackup, signal, report: (report) => reports.push(report) },
     reports,
+    exclusion,
   };
 }
 
@@ -373,6 +384,76 @@ describe('runSafetyBackup with a handle', () => {
     const { options } = safetyOptions(files, withHandle(steps));
 
     expect(await runSafetyBackup(options)).toEqual({ status: 'failed', failure: storage });
+  });
+});
+
+describe('runSafetyBackup and the iOS device backup (ADR-0039 §3)', () => {
+  it('excludes backups/ after creating it and backup-work/ before B2 writes into it', async () => {
+    const files = safetyFiles();
+    const steps = fakeSteps(files);
+    const { options, exclusion } = safetyOptions(
+      files,
+      withHandle(steps),
+      { aborted: false },
+      steps.calls,
+    );
+
+    const outcome = await runSafetyBackup(options);
+
+    expect(outcome.status).toBe('done');
+    expect(steps.calls).toEqual([
+      `set ${BACKUPS} true`,
+      `set ${BACKUP_WORK} true`,
+      'B2-B4 backup-work:[]',
+      'B5-B7',
+      'B8 file missing',
+    ]);
+    expect(exclusion.calls.some((call) => call.includes('/data'))).toBe(false);
+  });
+
+  it('excludes the fresh backup-work/ of a rerun again before the rerun writes into it', async () => {
+    const files = safetyFiles();
+    const steps = fakeSteps(files, { snapshots: [DAMAGED, 'ok'] });
+    const { options } = safetyOptions(files, withHandle(steps), { aborted: false }, steps.calls);
+
+    const outcome = await runSafetyBackup(options);
+
+    expect(outcome.status).toBe('done');
+    expect(steps.calls).toEqual([
+      `set ${BACKUPS} true`,
+      `set ${BACKUP_WORK} true`,
+      'B2-B4 backup-work:[]',
+      `set ${BACKUP_WORK} true`,
+      'B2-B4 backup-work:[]',
+      'B5-B7',
+      'B8 file missing',
+    ]);
+  });
+
+  it('reports failing exclusions and still writes a verified pending.zip', async () => {
+    const files = safetyFiles();
+    withEarlierBackups(files);
+    const steps = fakeSteps(files, { snapshots: [DAMAGED, 'ok'] });
+    const { options, reports, exclusion } = safetyOptions(files, withHandle(steps));
+    exclusion.failOn('set', BACKUPS, new Error(`fake: failed at ${BACKUPS}`));
+    exclusion.failOn('set', BACKUP_WORK, new Error(`fake: failed at ${BACKUP_WORK}`));
+
+    const outcome = await runSafetyBackup(options);
+
+    expect(outcome).toEqual({
+      status: 'done',
+      zipPath: PENDING_ZIP,
+      missingFiles: 1,
+      warnings: [],
+    });
+    expect(files.bytesOf(PENDING_ZIP)).toEqual(ARCHIVE_BYTES);
+    expect(reports).toEqual([
+      { name: 'Error', code: 'error', step: 'device-backup-backups' },
+      { name: 'Error', code: 'error', step: 'device-backup-backup-work' },
+      { name: 'DatabaseError', code: 'snapshot-damaged', step: 'R8-rerun' },
+      { name: 'Error', code: 'error', step: 'device-backup-backup-work' },
+    ]);
+    expectEarlierDataKept(files);
   });
 });
 

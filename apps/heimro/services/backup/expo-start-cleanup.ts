@@ -2,19 +2,27 @@
  * Wiring: the start cleanup run on the device (ADR-0025), over the app's data lock and capture
  * lock, the held database start, expo-file-system, expo-constants, the link-safe support data
  * removal (#250), the link-safe emptying of `<cache>/photo-pipeline/` (ADR-0027 §8) and the
- * link-safe leftover adapter (#175). The
+ * link-safe leftover adapter (#175), and the iOS device backup exclusion (ADR-0039). The
  * root layout calls `requestStartCleanup` at module scope, directly after the database start, and
  * `markFirstScreenShown` from its mount effect.
  *
  * The native `FileStat` module is loaded only by the first `FileStat` call inside the run, through
- * the lazy loaders of `createExpoSupportDataFiles` and `createExpoLeftoverFiles`; importing this
- * file loads nothing (ADR-0025 §2).
+ * the lazy loaders of `createExpoSupportDataFiles` and `createExpoLeftoverFiles` and step 3's own;
+ * the native `BackupExclusion` module only by step 3's first call (ADR-0039 §3, amending ADR-0025
+ * §2). Importing this file loads nothing.
  */
 import Constants from 'expo-constants';
 import { File, Paths } from 'expo-file-system';
 
 import { loadStoredFileStat } from '../../modules/stored-file-stat';
 import { heldDatabase } from '../database/live-database-slot';
+import { fileUriToPath } from '../database/paths';
+import {
+  applyDeviceBackupExclusionAtStart,
+  type ReportDeviceBackup,
+} from '../files/backup-exclusion';
+import { createDeviceBackupExclusion } from '../files/expo-backup-exclusion';
+import type { FileStat } from '../files/file-stat';
 import { appCaptureLock } from '../photos/capture-lock';
 import { emptyPhotoPipelineFolder } from '../photos/photo-pipeline-cleanup';
 import { RESTORE_INTERRUPTED_NOTICED_FILE } from './backup-layout';
@@ -68,9 +76,39 @@ export function requestStartCleanup(): Promise<StartCleanupOutcome> {
           // The database start, the only writer of `snapshots/*.partial`, has run by now.
           snapshotWritesSettled: () => heldDatabase() !== undefined,
         }),
+      excludeFromDeviceBackup: excludeFromDeviceBackupAtStart,
       reportError: reportInDevelopment,
     }),
   );
+}
+
+/**
+ * Step 3 of the run on the device (ADR-0039 §3): `applyDeviceBackupExclusionAtStart` over a
+ * `FileStat` and a `BackupExclusion` that each load their native module on first use, inside the
+ * run. Throws only if the document directory is no `file://` URI; the run reports that.
+ */
+export function excludeFromDeviceBackupAtStart(report: ReportDeviceBackup): void {
+  applyDeviceBackupExclusionAtStart(
+    {
+      documentDirectory: fileUriToPath(Paths.document.uri),
+      fileStat: lazyFileStat(loadStoredFileStat),
+      exclusion: createDeviceBackupExclusion(),
+    },
+    report,
+  );
+}
+
+/** A `FileStat` that calls `load` on its first use and keeps what it returned. */
+function lazyFileStat(load: () => FileStat): FileStat {
+  let loaded: FileStat | null = null;
+  const fileStat = (): FileStat => {
+    loaded ??= load();
+    return loaded;
+  };
+  return {
+    lstat: (path) => fileStat().lstat(path),
+    realpath: (path) => fileStat().realpath(path),
+  };
 }
 
 /**

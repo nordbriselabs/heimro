@@ -8,6 +8,7 @@ import {
 } from '../../../services/backup/leftover-cleanup';
 import {
   describeStartCleanupError,
+  DeviceBackupExclusionAtStartError,
   FIRST_SCREEN_WAIT_CAP_MS,
   firstScreenSignal,
   PhotoPipelineCleanupFailedError,
@@ -23,6 +24,7 @@ import {
   StartCleanupGuardError,
   type GuardFile,
 } from '../../../services/backup/start-cleanup-guard';
+import type { ReportDeviceBackup } from '../../../services/files/backup-exclusion';
 import { createCaptureLock, type CaptureLock } from '../../../services/photos/capture-lock';
 import {
   emptyPhotoPipelineFolder,
@@ -75,6 +77,7 @@ describe('runStartCleanup', () => {
   let removeSupportData: jest.Mock<() => void>;
   let captureLock: CaptureLock;
   let emptyPhotoPipeline: jest.Mock<() => void>;
+  let excludeFromDeviceBackup: jest.Mock<(report: ReportDeviceBackup) => void>;
 
   /** The options of a normal start whose first screen shows once `markShown` is called. */
   function options(overrides: Partial<StartCleanupOptions> = {}): StartCleanupOptions {
@@ -90,6 +93,7 @@ describe('runStartCleanup', () => {
       captureLock,
       emptyPhotoPipeline,
       runLeftoverCleanup,
+      excludeFromDeviceBackup,
       reportError,
       ...overrides,
     };
@@ -118,6 +122,7 @@ describe('runStartCleanup', () => {
       expect(guardFile.text).toBe(JSON.stringify({ build: BUILD, attempts: 1 }));
     });
     captureLock = createCaptureLock();
+    excludeFromDeviceBackup = jest.fn<(report: ReportDeviceBackup) => void>();
     emptyPhotoPipeline = jest.fn<() => void>(() => {
       // Step 1a runs behind the guard and holds the capture lock (ADR-0027 §8).
       expect(guardFile.text).toBe(JSON.stringify({ build: BUILD, attempts: 1 }));
@@ -727,6 +732,118 @@ describe('runStartCleanup', () => {
 
       expect(reportError).toHaveBeenCalledTimes(1);
       expect(runLeftoverCleanup).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('keeping the backup folders out of the iOS device backup (ADR-0039 §3, step 3)', () => {
+    it('runs on every start after step 2, behind the guard, and leaves the outcome alone', async () => {
+      excludeFromDeviceBackup.mockImplementation(() => {
+        expect(guardFile.text).toBe(JSON.stringify({ build: BUILD, attempts: 1 }));
+      });
+      markShown();
+
+      await expect(runStartCleanup(options())).resolves.toBe('done');
+
+      expect(excludeFromDeviceBackup).toHaveBeenCalledTimes(1);
+      expect(runLeftoverCleanup.mock.invocationCallOrder[0]).toBeLessThan(
+        excludeFromDeviceBackup.mock.invocationCallOrder[0] ?? 0,
+      );
+      expect(guardFile.text).toBeNull();
+    });
+
+    it('also runs on a start that is not a normal start', async () => {
+      normalStart = false;
+      markShown();
+
+      await expect(runStartCleanup(options())).resolves.toBe('not-a-normal-start');
+
+      expect(excludeFromDeviceBackup).toHaveBeenCalledTimes(1);
+    });
+
+    it('runs after failed earlier steps, also when the data-folder check throws', async () => {
+      removeSupportData.mockImplementation(() => {
+        throw new Error('step 1 failed');
+      });
+      emptyPhotoPipeline.mockImplementation(() => {
+        throw new Error('step 1a failed');
+      });
+      markShown();
+
+      const outcome = await runStartCleanup(
+        options({
+          normalStart: () => {
+            throw new Error('no status');
+          },
+        }),
+      );
+
+      expect(outcome).toBe('failed');
+      expect(excludeFromDeviceBackup).toHaveBeenCalledTimes(1);
+    });
+
+    it('runs after a failed leftover cleanup, which keeps its outcome', async () => {
+      runLeftoverCleanup.mockImplementation(() => 'failed');
+      markShown();
+
+      await expect(runStartCleanup(options())).resolves.toBe('failed');
+
+      expect(excludeFromDeviceBackup).toHaveBeenCalledTimes(1);
+    });
+
+    it('is not done when the guard skips the run', async () => {
+      guardFile.text = JSON.stringify({ build: BUILD, attempts: 2 });
+      markShown();
+
+      await expect(runStartCleanup(options())).resolves.toBe('skipped-by-guard');
+
+      expect(excludeFromDeviceBackup).not.toHaveBeenCalled();
+    });
+
+    it('reports each of its reports as a step error with fixed identifiers only', async () => {
+      excludeFromDeviceBackup.mockImplementation((report) => {
+        report({
+          name: 'BackupExclusionFailedError',
+          code: 'error',
+          step: 'device-backup-backups',
+        });
+        report({
+          name: 'DeviceBackupExclusion',
+          code: 'data-exclusion-cleared',
+          step: 'device-backup-data',
+        });
+      });
+      markShown();
+
+      await expect(runStartCleanup(options())).resolves.toBe('done');
+
+      const described = reportError.mock.calls.map(([error]) => describeStartCleanupError(error));
+      expect(described).toEqual([
+        { name: 'DeviceBackupExclusionAtStartError', code: 'error', step: 'device-backup-backups' },
+        {
+          name: 'DeviceBackupExclusionAtStartError',
+          code: 'data-exclusion-cleared',
+          step: 'device-backup-data',
+        },
+      ]);
+    });
+
+    it('reports its own failure and leaves the outcome alone', async () => {
+      excludeFromDeviceBackup.mockImplementation(() => {
+        throw new Error(`${SECRET}: no file URI`);
+      });
+      markShown();
+
+      await expect(runStartCleanup(options())).resolves.toBe('done');
+
+      expect(reportError).toHaveBeenCalledTimes(1);
+      const [error] = reportError.mock.calls[0] ?? [];
+      expect(error).toBeInstanceOf(DeviceBackupExclusionAtStartError);
+      expect(describeStartCleanupError(error)).toEqual({
+        name: 'DeviceBackupExclusionAtStartError',
+        code: 'error',
+        step: 'device-backup',
+      });
+      expect(guardFile.text).toBeNull();
     });
   });
 
