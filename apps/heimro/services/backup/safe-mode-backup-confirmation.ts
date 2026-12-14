@@ -4,11 +4,12 @@
  * ADR-0020 §3). In safe mode this version of Heimro may not be able to restore the new backup –
  * the database may be newer than the app, its migration history may not match, or a migration
  * failed – so the previous backup can be the only way back. Before every manual backup in safe
- * mode, for every reason of the failed start, the user is therefore asked if one may be on the
- * device: the dialog names its date (from `<ms>`), says that the new backup replaces it and that
- * this version may not be able to restore the new one, and offers to share it first.
+ * mode, for every reason of the failed start, the user is therefore asked if the new backup would
+ * delete one (ADR-0034 §4 "Confirmation in safe mode"; the kept marked backup is never named): the
+ * dialog names its date (from `<ms>`), says that the new backup replaces it and that this version
+ * may not be able to restore the new one, and offers to share it first.
  *
- * Without a previous backup there is no extra step. A cancel ends the flow before the backup
+ * Without a previous backup that the new one would delete there is no extra step. A cancel ends the flow before the backup
  * starts, so nothing is written or deleted; the lookup itself only reads.
  */
 import type { TFunction } from 'i18next';

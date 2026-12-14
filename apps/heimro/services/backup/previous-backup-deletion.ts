@@ -6,7 +6,7 @@
  * - **Normal mode** replaces every other judged `<ms>` folder, marked, unmarked and unjudged: the
  *   live data was opened in normal mode, and the new backup carries the marker.
  * - **Safe mode** keeps the folders `keepMarked` and `keepUnjudged` keep among the others
- *   (`keptManualBackupFolders`, ADR-0034 §3) and replaces every other one: the newest backup
+ *   (`foldersReplacedInSafeMode`, ADR-0034 §3) and replaces every other one: the newest backup
  *   from normal mode stays the way back, and a folder whose marker cannot be judged is never
  *   deleted or cleared.
  *
@@ -16,8 +16,8 @@
  */
 import { removeOrClearFolder } from './manual-backup-folder-removal';
 import {
+  foldersReplacedInSafeMode,
   judgeManualBackupFolders,
-  keptManualBackupFolders,
   type ManualBackupFolder,
 } from './manual-backup-folders';
 import type { LeftoverFiles } from './leftover-cleanup';
@@ -79,14 +79,13 @@ export function deletePreviousManualBackups(options: PreviousBackupDeletionOptio
 
 /**
  * The folders among `previous` that the new backup replaces, in their order: all of them in normal
- * mode; in safe mode all but those in `keepMarked` and `keepUnjudged`.
+ * mode; in safe mode all but those in `keepMarked` and `keepUnjudged` (`foldersReplacedInSafeMode`,
+ * which the safe-mode confirmation shares).
  */
 function replacedFolders(
   previous: readonly ManualBackupFolder[],
   mode: PreviousBackupDeletionMode,
 ): readonly ManualBackupFolder[] {
   if (mode === 'normal') return previous;
-  const { keepMarked, keepUnjudged } = keptManualBackupFolders(previous);
-  const keptPaths = new Set([...keepMarked, ...keepUnjudged].map((folder) => folder.path));
-  return previous.filter((folder) => !keptPaths.has(folder.path));
+  return foldersReplacedInSafeMode(previous);
 }

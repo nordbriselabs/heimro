@@ -1,6 +1,7 @@
 import { describe, expect, it, jest } from '@jest/globals';
 
 import {
+  foldersReplacedInSafeMode,
   isManualBackupFolderName,
   judgeManualBackupFolders,
   intactZipPathOf,
@@ -465,5 +466,38 @@ describe('keptManualBackupFolders (ADR-0034 §3)', () => {
       }
     }
     expect(layouts).toBe(12 ** 3);
+  });
+});
+
+describe('foldersReplacedInSafeMode (ADR-0034 §2)', () => {
+  it('replaces nothing of nothing', () => {
+    expect(foldersReplacedInSafeMode([])).toEqual([]);
+  });
+
+  it('replaces every folder outside keepMarked and keepUnjudged, in input order', () => {
+    const unjudged: ManualBackupFolder = {
+      path: `${MANUAL}/6000`,
+      takenAt: 6000,
+      marking: 'unjudged',
+    };
+    const folders: ManualBackupFolder[] = [
+      judgedFolder(4000, 'unmarked', UNREADABLE),
+      judgedFolder(1000, 'marked', INTACT(1000)),
+      unjudged,
+      judgedFolder(3000, 'marked', INTACT(3000)),
+      judgedFolder(2000, 'unmarked', INTACT(2000)),
+      judgedFolder(5000, 'marked', UNFINISHED),
+    ];
+
+    expect(takenAtOf(foldersReplacedInSafeMode(folders))).toEqual([4000, 1000, 2000, 5000]);
+  });
+
+  it('replaces every unmarked folder, also the ones the cleanup keeps', () => {
+    const folders = [
+      judgedFolder(1000, 'unmarked', INTACT(1000)),
+      judgedFolder(2000, 'unmarked', NOT_INTACT),
+    ];
+
+    expect(takenAtOf(foldersReplacedInSafeMode(folders))).toEqual([1000, 2000]);
   });
 });
