@@ -4,8 +4,8 @@
  * whether each holds a finished manual backup, and which of them the leftover cleanup keeps
  * (`keptManualBackupFolders`, ADR-0034 §3). The leftover cleanup (`leftover-cleanup.ts`) deletes
  * every judged folder outside the kept sets, B8 (`previous-backup-deletion.ts`) deletes the
- * folders a new backup replaces (ADR-0034 §2), and the safe mode (`previous-manual-backup.ts`)
- * decides from the judgement which backup a new one would replace.
+ * folders a new backup replaces (ADR-0034 §2; in safe mode `foldersReplacedInSafeMode`), and the
+ * safe mode (`previous-manual-backup.ts`) names the newest of those same folders.
  *
  * A manual backup counts as finished only if a ZIP with its final name has an intact end record
  * (founder decision on PR #172): without `fsync`, a power loss right after B8's rename can cut it
@@ -280,6 +280,21 @@ export function keptManualBackupFolders(
   );
   const kept = folders.filter((folder) => keptPaths.has(folder.path));
   return { keepMarked, keepUnmarked, keepUnjudged, kept };
+}
+
+/**
+ * The folders among `folders` that a manual backup in safe mode replaces (ADR-0034 §2), in their
+ * order: every folder outside `keepMarked` and `keepUnjudged`. B8 deletes exactly these
+ * (`previous-backup-deletion.ts`), and the safe-mode confirmation names the newest of them
+ * (`previous-manual-backup.ts`, ADR-0034 §4), so the dialog and the deletion follow one rule.
+ * Every unjudged folder is in `keepUnjudged`, so only judged folders are ever replaced.
+ */
+export function foldersReplacedInSafeMode(
+  folders: readonly ManualBackupFolder[],
+): JudgedManualBackupFolder[] {
+  const { keepMarked } = keptManualBackupFolders(folders);
+  const keptMarkedPaths = new Set(keepMarked.map((folder) => folder.path));
+  return folders.filter(isJudged).filter((folder) => !keptMarkedPaths.has(folder.path));
 }
 
 function isJudged(folder: ManualBackupFolder): folder is JudgedManualBackupFolder {
