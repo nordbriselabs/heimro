@@ -84,6 +84,7 @@ describe('forbiddenStatements', () => {
     ['PRAGMA trusted_schema = ON;', 'pragma trusted_schema'],
     ['PRAGMA cell_size_check = OFF;', 'pragma cell_size_check'],
     ['PRAGMA synchronous = OFF;', 'pragma synchronous'],
+    ['PRAGMA secure_delete = OFF;', 'pragma secure_delete'],
     ['PRAGMA "foreign_keys_x" = 1;', 'pragma foreign_keys_x'],
     ['PRAGMA;', 'pragma'],
     ['PRAGMA main.;', 'pragma'],
@@ -239,11 +240,24 @@ describe('applyOneStatementPerChunk', () => {
     expect(readConnectionPragmas(db.$client)).toEqual({ ...before, ignore_check_constraints: 1 });
   });
 
+  // ADR-0028 §1: a migration must not turn off the zeroing of deleted content.
+  it('shows through readConnectionPragmas when a chunk turns secure_delete off', () => {
+    const before = readConnectionPragmas(db.$client);
+    db.$client.exec('BEGIN IMMEDIATE');
+
+    applyOneStatementPerChunk(db.$client, 'EXPLAIN PRAGMA secure_delete = OFF;');
+    db.$client.exec('ROLLBACK');
+
+    expect(before).toMatchObject({ secure_delete: 1 });
+    expect(readConnectionPragmas(db.$client)).toEqual({ ...before, secure_delete: 0 });
+  });
+
   it('reads every connection setting a migration must leave alone', () => {
     expect(Object.keys(readConnectionPragmas(db.$client))).toEqual([
       'foreign_keys',
       'journal_mode',
       'synchronous',
+      'secure_delete',
       'ignore_check_constraints',
       'query_only',
       'trusted_schema',
@@ -251,7 +265,11 @@ describe('applyOneStatementPerChunk', () => {
       'recursive_triggers',
       'legacy_alter_table',
     ]);
-    expect(readConnectionPragmas(db.$client)).toMatchObject({ foreign_keys: 1, synchronous: 2 });
+    expect(readConnectionPragmas(db.$client)).toMatchObject({
+      foreign_keys: 1,
+      synchronous: 2,
+      secure_delete: 1,
+    });
   });
 
   it('passes errors of the SQL itself on unchanged', () => {

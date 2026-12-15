@@ -316,8 +316,9 @@ describe('home-core leaves no statement active on expo-sqlite (#127)', () => {
     it("the setup's reads leave PRAGMA journal_mode = WAL active, which fails the first COMMIT", () => {
       const { db, activeStatements } = open();
       setUpConnection(withPreFixReads(db));
-      // sqlite_version(), foreign_keys, journal_mode and synchronous, each stopped at its row.
-      expect(activeStatements()).toBe(4);
+      // sqlite_version(), foreign_keys, journal_mode, synchronous and secure_delete (ADR-0028
+      // §1), each stopped at its row.
+      expect(activeStatements()).toBe(5);
 
       const error = databaseErrorOf(() =>
         runMigrations(db, { clock, copyBeforeMigrating: vacuumInto() }),
