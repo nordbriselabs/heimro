@@ -255,4 +255,4 @@ development build, in a scratch folder under the cache directory, never in `data
 5. ~~Set up the i18n skeleton with German as the only language (ADR-0005).~~ Done in #14.
 6. ~~Create the EAS project (`eas.json` with `development`, `preview`, `production`) – iOS builds run via EAS because there is no Mac (ADR-0002).~~ Done in #15.
 
-Requirements: `docs/specs/heimro/`.
+Direction: `LEITLINIE.md`; former specification: `docs/archiv/spec-heimro.md`.

@@ -1,9 +1,10 @@
+# Keep exactly these two triggers. The checks run untrusted PR code, so they must never run
+# with the base repo's write token or secrets (see the note in the harness's guardrails.yml).
 name: CI
 
 on:
   pull_request:
-  push:
-    branches: [main]
+  merge_group:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -13,10 +14,18 @@ permissions:
   contents: read
 
 jobs:
+  # Shared harness checks: secrets, skipped tests, eslint-disable/@ts-ignore, deleted tests,
+  # CLAUDE.md size. No `migrations-path`: Drizzle appends to drizzle/meta/_journal.json with
+  # every new migration, so the whole folder cannot be append-only; the home-core job checks it.
+  guardrails:
+    uses: nordbriselabs/harness/.github/workflows/guardrails.yml@main
+
   check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # Version kommt aus "packageManager" in package.json
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -31,41 +40,20 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
 
-  # Enforced rules from CLAUDE.md ("Guardrails"): no weakened tests or suppressed checks,
-  # append-only migrations, home-core boundaries, no secrets. No dependencies needed.
-  guardrails:
+  # Product rules the harness does not cover: home-core's import boundaries and append-only,
+  # non-destructive migrations (SQL files, Drizzle snapshots, journal). No dependencies needed.
+  home-core:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
-      - run: node scripts/guard/cli.mjs guardrails --base "$BASE_SHA"
+      - run: node scripts/home-core-check/check.mjs --base "$BASE_SHA"
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-
-  # The architect decides ADRs after review; the founder's gate is the merge. Red while the PR
-  # contains a Proposed ADR (waiting for that decision) or an agent commit edits or deletes an
-  # ADR that is decided at the merge base. In a PR by nordbrise-agent every commit counts as an
-  # agent commit (PR_AUTHOR), with or without the Claude Code trailers.
-  adr-approval:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-
-      - run: node scripts/guard/cli.mjs adr --base "$BASE_SHA"
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}

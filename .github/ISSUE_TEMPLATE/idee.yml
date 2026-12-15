@@ -1,5 +1,5 @@
 name: Idee für Wallory
-description: Nur für den Gründer – eine Idee, wie Wallory aussehen oder was es können soll. Das Team schreibt daraus einen Spec-PR, den du mergst. Fragen und Vorschläge von außen bitte als leeres Issue.
+description: Nur für den Gründer – eine Idee, wie Wallory aussehen oder was es können soll. Das Team nimmt sie in den nächsten Milestone-Vorschlag auf. Fragen und Vorschläge von außen bitte als leeres Issue.
 title: 'wallory: Idee – '
 labels:
   - idea
@@ -7,15 +7,9 @@ body:
   - type: markdown
     attributes:
       value: |
-        Das Team macht aus deiner Idee einen Spec-PR für `docs/specs/heimro/`. Offene Punkte kommen
-        als Frage zurück. Dein Merge ist das Ja: Danach wird die Arbeit eingeplant, sobald ihr
-        Meilenstein dran ist. Schließt du den PR, ist das dein Nein – schließ dann auch die Idee.
-
-        **Nach dem Absenden:** Kommentiere das Issue mit `Idee freigegeben` als erster Zeile und
-        dem Text der Idee darunter. Erst dann greift der Autopilot die Idee auf, und er arbeitet
-        mit diesem Kommentar, nicht mit dem Formular – im Formular reicht ein Stichwort, die
-        ganze Idee gehört unter `Idee freigegeben`. Bearbeite den Kommentar nicht – schreib für
-        Änderungen einen neuen.
+        Das Team nimmt deine Idee in den nächsten Milestone-Vorschlag auf. Stößt sie an eine harte
+        Grenze, lehnt es sie dort mit Begründung ab. Für Änderungen schreib einen neuen Kommentar,
+        statt das Issue zu bearbeiten.
   - type: textarea
     id: idee
     attributes:

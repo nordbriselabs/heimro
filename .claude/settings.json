@@ -31,50 +31,43 @@
       "Read(~/.config/gh/hosts.yml)",
       "Read(~/.config/gh-*/**)",
       "Read(~/.git-credentials)"
-    ],
-    "ask": [
-      "Edit(.claude/settings.json)",
-      "Edit(.claude/hooks/**)",
-      "Edit(scripts/guard/**)",
-      "Edit(.github/workflows/**)",
-      "Edit(.claude/agents/**)",
-      "Edit(.claude/skills/**)",
-      "Edit(.claude/settings.local.json)",
-      "Write(.claude/settings.local.json)"
     ]
   },
   "hooks": {
-    "SessionStart": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/github-identity.mjs\"",
-            "timeout": 10
-          }
-        ]
-      }
-    ],
     "PreToolUse": [
       {
-        "matcher": "Write|Edit|MultiEdit",
+        "matcher": "^(Bash|Monitor)$",
         "hooks": [
           {
             "type": "command",
-            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/adr-status-guard.mjs\"",
-            "timeout": 10,
-            "onFailure": "block"
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/harness/hooks/guard-entry.mjs\""
           }
         ]
       },
       {
-        "matcher": "^(Bash|Monitor)$|^mcp__.+__(merge_pull_request|enable_pr_auto_merge|push_files|create_or_update_file|delete_file)$|^mcp__[A-Za-z0-9_-]*[Gg][Ii][Tt][Hh][Uu][Bb][A-Za-z0-9_-]*__",
+        "matcher": "^(Edit|Write|NotebookEdit|MultiEdit)$",
         "hooks": [
           {
             "type": "command",
-            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/merge-guard.mjs\"; i=$(cat); if [ -f \"$f\" ] && command -v node >/dev/null 2>&1; then printf '%s' \"$i\" | node \"$f\"; s=$?; if [ \"$s\" -eq 0 ] || [ \"$s\" -eq 2 ]; then exit \"$s\"; fi; fi; if printf '%s' \"$i\" | grep -Eo '\"(command|tool_name)\" *: *\"([^\"\\\\]|\\\\.)*\"' | tr -d \"\\\\\\\\\\\"'\" | grep -Eiq 'merge|push|send-pack|credential|api\\.github\\.com|create_or_update_file|delete_file|mcp__[a-z0-9_-]*github[a-z0-9_-]*__[a-z0-9_]*((update|edit|delete)[a-z0-9_]*comment|comment[a-z0-9_]*(update|edit|delete)|minimize|dismiss)|minimizecomment|dismisspullrequestreview|(update|delete)[a-z]*comment'; then echo 'Blocked by the merge guard: .claude/hooks/merge-guard.mjs is missing or failed, so it blocks every call that mentions a merge, a push, a GitHub MCP file tool or a comment edit in its command or tool name. See docs/agent-team.md, \"Limits of the merge guard\".' >&2; exit 2; fi; exit 0",
-            "timeout": 90,
-            "onFailure": "block"
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/harness/hooks/guard-entry.mjs\""
+          }
+        ]
+      },
+      {
+        "matcher": "^(WebFetch|WebSearch)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/harness/hooks/guard-entry.mjs\""
+          }
+        ]
+      },
+      {
+        "matcher": "^[Mm][Cc][Pp]__",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/harness/hooks/guard-entry.mjs\""
           }
         ]
       }

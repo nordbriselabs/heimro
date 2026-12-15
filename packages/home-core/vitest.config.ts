@@ -10,7 +10,7 @@ export default defineConfig({
       // The bundle generator in scripts/ counts too: its checks guard what reaches the devices.
       include: ['src/**/*.ts', 'scripts/**/*.mjs'],
       reporter: ['text', 'html'],
-      // Quality bar from CLAUDE.md ("Ways of working") and docs/specs/heimro/spec.md ("Quality"),
+      // Quality bar from CLAUDE.md ("Conventions") and docs/archiv/spec-heimro.md ("Quality"),
       // checked for every file. Never lower it to get green – add tests.
       thresholds: {
         lines: 80,

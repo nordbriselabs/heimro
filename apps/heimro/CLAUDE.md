@@ -1,6 +1,6 @@
 # CLAUDE.md – apps/heimro
 
-Wallory Expo app. Requirements in `docs/specs/heimro/`.
+Wallory Expo app. Direction: `LEITLINIE.md`; background: `docs/archiv/spec-heimro.md`.
 
 ## Rules
 
@@ -45,7 +45,7 @@ runs itself (backup and restore services, adapters):
 ## Error messages
 
 The spec's principle: never lose data, never leave the user in the dark, never a dead end without
-a next step (`docs/specs/heimro/spec.md` → "Edge cases and error handling"). Every error the
+a next step (`docs/archiv/spec-heimro.md` → "Edge cases and error handling"). Every error the
 user sees answers three questions in plain German, through i18n:
 
 1. **What happened?** In the user's words. No error codes, exception texts, stack traces or SQL.
