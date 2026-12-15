@@ -382,6 +382,122 @@ describe('swapRestoredData – pass', () => {
   });
 });
 
+describe('swapRestoredData – safety backup missing (ADR-0029)', () => {
+  it.each([
+    { name: 'an older intact safety.zip', earlierSafety: true },
+    { name: 'no safety.zip at all', earlierSafety: false },
+  ])(
+    'keeps the old data as data.damaged-<created_at> when pending.zip is missing, with $name',
+    async ({ earlierSafety }) => {
+      const { files, run, reports } = fixture({ pending: false, earlierSafety });
+
+      const outcome = await run();
+
+      expect(outcome).toEqual({ status: 'restored', connection: { id: 1 } });
+      expect(files.log.slice(5)).toEqual([
+        'rename data.previous data.discard',
+        `rename data.discard data.damaged-${CREATED_AT}`,
+        'removeFile restore.json',
+        'removeFile restore-check.started',
+      ]);
+      const stat = files.fileStat;
+      expect(dataSetAt(stat, DATA)).toBe('restored');
+      expect(dataSetAt(stat, DAMAGED)).toBe('old');
+      expect(stat.lstat(DISCARD)).toBeNull();
+      expect(sizeOf(stat, SAFETY)).toBe(earlierSafety ? SAFETY_ZIP_SIZE : null);
+      expect(stat.lstat(MARKER)).toBeNull();
+      // The next normal start's cleanup finds no data.discard/ and never deletes data.damaged-*.
+      expect(startUpRow(stat)).toBe('normal');
+      expect(reports).toEqual([]);
+    },
+  );
+
+  it('creates no data.damaged-* folder when pending.zip is present', async () => {
+    const { files, run } = fixture();
+
+    expect((await run()).status).toBe('restored');
+    expect(files.fileStat.lstat(DAMAGED)).toBeNull();
+    expect(files.log.some((entry) => entry.includes('data.damaged-'))).toBe(false);
+    expect(dataSetAt(files.fileStat, DISCARD)).toBe('old');
+  });
+
+  it('renames nothing in P2 with the folder fallback, beyond P1', async () => {
+    const { files, run } = fixture({ safety: 'folder' });
+
+    expect((await run()).status).toBe('restored');
+    expect(files.log.filter((entry) => entry.startsWith('rename data.'))).toEqual([
+      `rename data.previous data.damaged-${CREATED_AT}`,
+    ]);
+    expect(dataSetAt(files.fileStat, DAMAGED)).toBe('old');
+    expect(files.fileStat.lstat(DISCARD)).toBeNull();
+  });
+
+  it('R11 refuses to start the swap if data.damaged-<created_at>/ exists for a zip', async () => {
+    const setup = fixture();
+    setup.files.fileStat.addDirectory(real(DAMAGED));
+
+    const outcome = await setup.run();
+
+    expect(outcome).toEqual({ status: 'restart-required', step: 'R11-previous', restored: false });
+    expect(setup.files.log).toEqual([]);
+    expect(setup.reports).toEqual([
+      { name: 'RestoreSwapPathRefusedError', code: 'restoreSwapStepFailed', step: 'R11-previous' },
+    ]);
+    expect(dataSetAt(setup.files.fileStat, DATA)).toBe('old');
+    expect(dataSetAt(setup.files.fileStat, STAGING)).toBe('restored');
+  });
+
+  it("asks for a restart and deletes nothing if (b)'s target appears after R11", async () => {
+    const setup = fixture({ pending: false });
+    const open = setup.database.open;
+    setup.database.open = async () => {
+      setup.files.fileStat.addDirectory(real(DAMAGED));
+      return open();
+    };
+
+    const outcome = await setup.run();
+
+    expect(outcome).toEqual({ status: 'restart-required', step: 'P2', restored: true });
+    const stat = setup.files.fileStat;
+    expect(dataSetAt(stat, DATA)).toBe('restored');
+    expect(dataSetAt(stat, DISCARD)).toBe('old');
+    expect(stat.lstat(MARKER)).not.toBeNull();
+    expect(startUpRow(stat)).toBe('finish-pass');
+    expect(setup.files.log.some((entry) => entry.startsWith('remove'))).toBe(false);
+    expect(setup.files.log.at(-1)).toBe('close 1');
+  });
+
+  it('keeps a complete copy of the old data at every crash point of a pass', async () => {
+    const complete = fixture({ pending: false });
+    await complete.run();
+    const mutations = complete.files.log.filter(
+      (entry) => !/^(open|quick-check|close)/.test(entry),
+    );
+    expect(mutations).toHaveLength(7);
+    // The restored data is in data/ once the mutation that moves it there has run.
+    const restoredInData = mutations.indexOf('rename restore-staging data') + 1;
+    expect(restoredInData).toBeGreaterThan(0);
+
+    for (let count = 0; count <= mutations.length; count += 1) {
+      const crash = fixture({ pending: false });
+      crash.files.crashAfter(count);
+      await crash.run();
+      const stat = crash.files.fileStat;
+      const holders = [DATA, PREVIOUS, DISCARD, DAMAGED].filter(
+        (folder) => dataSetAt(stat, folder) === 'old',
+      );
+      expect([count, holders.length]).toEqual([count, 1]);
+      // Without the marker the next start runs the cleanup, so data.discard/ must be gone then.
+      const unguardedDiscard = stat.lstat(DISCARD) !== null && stat.lstat(MARKER) === null;
+      expect([count, unguardedDiscard]).toEqual([count, false]);
+      expect([count, sizeOf(stat, SAFETY)]).toEqual([count, SAFETY_ZIP_SIZE]);
+      const row = startUpRow(stat);
+      expect([count, row]).not.toEqual([count, 'anything-else']);
+      expectCompleteData(stat, row, count >= restoredInData);
+    }
+  });
+});
+
 describe('swapRestoredData – failed check rolls back', () => {
   /** A failed check: the outcome, the state afterwards and what was reported. */
   async function expectUndone(fixtureForCase: Fixture, check: RestoreCheckFailure): Promise<void> {
@@ -818,6 +934,14 @@ describe('swapRestoredData – a crash at any point', () => {
         'normal',
         'normal',
       ],
+      passed: true,
+    },
+    {
+      // ADR-0029: after (b) and before P3 the next start finishes the pass with (c) and P3.
+      name: 'pass without pending.zip',
+      setup: { pending: false },
+      behaviour: {},
+      rows: ['R11', 'R11-second', 'R12', 'R12', 'finish-pass', 'finish-pass', 'normal', 'normal'],
       passed: true,
     },
     {
