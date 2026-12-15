@@ -6,9 +6,11 @@ import type { SQLWrapper } from 'drizzle-orm';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it } from 'vitest';
+import { openExpoLikeDatabase, type ExpoLikeDatabase } from '../testing/expo-like-database';
 import type { InMemoryDatabase } from '../testing/in-memory-database';
 import { isSupportedSqliteVersion, setUpConnection } from './connection';
 import { DatabaseError, type ConnectionSetupFailure, type DatabaseErrorDetail } from './errors';
+import type { SyncDatabase } from './types';
 
 /** A raw Drizzle database over its own better-sqlite3 connection, not set up. */
 type RawDatabase = BetterSQLite3Database & { readonly $client: Database.Database };
@@ -18,14 +20,17 @@ const NOT_A_DATABASE = 'Synthetic test bytes, not an SQLite database.\n'.repeat(
 
 let directory: string;
 let openClients: Database.Database[];
+let openExpoLike: ExpoLikeDatabase[];
 
 beforeEach(() => {
   directory = mkdtempSync(join(tmpdir(), 'home-core-'));
   openClients = [];
+  openExpoLike = [];
 });
 
 afterEach(() => {
   for (const client of openClients) client.close();
+  for (const database of openExpoLike) database.close();
   rmSync(directory, { recursive: true, force: true });
 });
 
@@ -42,12 +47,25 @@ const openInMemory = (): RawDatabase => connect(':memory:');
 /** A database file in the test's temporary folder; a new, empty one unless it already exists. */
 const openFile = (name = 'home.db'): RawDatabase => connect(join(directory, name));
 
+/** A database file through the expo-sqlite stand-in (#127), not set up. */
+function openExpoLikeFile(name = 'home.db'): ExpoLikeDatabase {
+  const database = openExpoLikeDatabase(join(directory, name));
+  openExpoLike.push(database);
+  return database;
+}
+
+/** `secure_delete` as `db` reads it now; SQL as a string, as tests may. */
+function secureDeleteOf(db: SyncDatabase): unknown {
+  const [row] = db.all<Readonly<Record<string, unknown>>>('PRAGMA secure_delete');
+  return row?.['secure_delete'];
+}
+
 /**
  * `db`, except that `all`, which the setup reads with, returns just `row` (no row for undefined)
  * for SQL that matches `pattern`. Fakes what this build's SQLite cannot produce, such as an old
  * version or a build without foreign key support.
  */
-function withFakedRow(db: RawDatabase, pattern: RegExp, row: unknown): RawDatabase {
+function withFakedRow<Db extends SyncDatabase>(db: Db, pattern: RegExp, row: unknown): Db {
   const fakedAll = (query: SQLWrapper | string): unknown[] => {
     if (typeof query !== 'string' || !pattern.test(query)) return db.all(query);
     return row === undefined ? [] : [row];
@@ -59,7 +77,7 @@ function withFakedRow(db: RawDatabase, pattern: RegExp, row: unknown): RawDataba
 }
 
 /** The `DatabaseError` that the setup throws on `db`; fails the test on anything else. */
-function setUpError(db: RawDatabase): DatabaseError {
+function setUpError(db: SyncDatabase): DatabaseError {
   try {
     setUpConnection(db);
   } catch (error) {
@@ -114,6 +132,38 @@ describe('setUpConnection', () => {
     setUpConnection(db);
 
     expect(db.get('PRAGMA synchronous')).toEqual({ synchronous: 2 });
+  });
+
+  // ADR-0028 §1: the fifth step. The test turns it off first, so it does not depend on the
+  // driver's compile-time default.
+  it('turns secure_delete on when the connection starts with it off', () => {
+    const db = openFile();
+    db.run('PRAGMA secure_delete = OFF');
+    expect(secureDeleteOf(db)).toBe(0);
+
+    setUpConnection(db);
+
+    expect(secureDeleteOf(db)).toBe(1);
+  });
+
+  // The setting lives on the connection, not in the file (ADR-0028 "Context").
+  it('turns secure_delete on for every new connection to the same file', () => {
+    setUpConnection(openFile());
+    const second = openFile();
+    second.run('PRAGMA secure_delete = OFF');
+
+    setUpConnection(second);
+
+    expect(secureDeleteOf(second)).toBe(1);
+  });
+
+  it('turns secure_delete on in an in-memory database', () => {
+    const db = openInMemory();
+    db.run('PRAGMA secure_delete = OFF');
+
+    setUpConnection(db);
+
+    expect(secureDeleteOf(db)).toBe(1);
   });
 
   it.each([
@@ -187,10 +237,23 @@ describe('setUpConnection', () => {
     expect(setUpError(db).detail).toEqual(setupFailure({ reason: 'synchronous', actual: 1 }));
   });
 
+  it.each([
+    { row: { secure_delete: 0 }, actual: 0 },
+    // 2 is FAST, which leaves values larger than a page on the freelist (ADR-0028 "Alternatives").
+    { row: { secure_delete: 2 }, actual: 2 },
+    { row: { secure_delete: '1' }, actual: null },
+    { row: undefined, actual: null },
+  ])('fails closed when secure_delete reads back $row', ({ row, actual }) => {
+    const db = withFakedRow(openFile(), /secure_delete/, row);
+
+    expect(setUpError(db).detail).toEqual(setupFailure({ reason: 'secure-delete', actual }));
+  });
+
   it('fails on SQLite older than 3.35.0 before it changes anything', () => {
     const raw = openFile();
     raw.run('PRAGMA foreign_keys = OFF');
     raw.run('PRAGMA synchronous = OFF');
+    raw.run('PRAGMA secure_delete = OFF');
     const db = withFakedRow(raw, /sqlite_version/, { version: '3.34.1' });
 
     expect(setUpError(db).detail).toEqual(
@@ -199,6 +262,7 @@ describe('setUpConnection', () => {
     expect(raw.get('PRAGMA journal_mode')).toEqual({ journal_mode: 'delete' });
     expect(raw.get('PRAGMA foreign_keys')).toEqual({ foreign_keys: 0 });
     expect(raw.get('PRAGMA synchronous')).toEqual({ synchronous: 0 });
+    expect(secureDeleteOf(raw)).toBe(0);
   });
 
   it('fails closed when sqlite_version() returns no version text', () => {
@@ -228,6 +292,8 @@ describe('setUpConnection', () => {
     expect(db.get('PRAGMA foreign_keys')).toEqual({ foreign_keys: 1 });
     expect(db.get('PRAGMA journal_mode')).toEqual({ journal_mode: 'wal' });
     expect(db.get('PRAGMA synchronous')).toEqual({ synchronous: 2 });
+    expect(secureDeleteOf(db)).toBe(1);
+    expect(db.$client.inTransaction).toBe(false);
   });
 
   // Checked by `pnpm typecheck` (tsconfig.test.json), not at runtime: from #46 on the app builds
@@ -238,6 +304,38 @@ describe('setUpConnection', () => {
 
     expectTypeOf<InMemoryDatabase>().toExtend<SetupParameter>();
     expectTypeOf<BetterSQLite3Database<typeof schema>>().toExtend<SetupParameter>();
+  });
+});
+
+// The same steps through the expo-sqlite stand-in, which keeps a statement active where expo-sqlite
+// does (#127): `PRAGMA secure_delete = ON` answers with a row, so it must be read with `all`.
+describe('setUpConnection on the expo-sqlite stand-in', () => {
+  it('reads secure_delete back as 1 and leaves no statement active', () => {
+    const { db, activeStatements } = openExpoLikeFile();
+    // Read to the end with `all`: through `run` the stand-in would keep the pragma active.
+    db.all('PRAGMA secure_delete = OFF');
+    expect(secureDeleteOf(db)).toBe(0);
+
+    setUpConnection(db);
+
+    expect(secureDeleteOf(db)).toBe(1);
+    expect(activeStatements()).toBe(0);
+  });
+
+  it('can run again on a connection that is already set up', () => {
+    const { db, activeStatements } = openExpoLikeFile();
+    setUpConnection(db);
+
+    setUpConnection(db);
+
+    expect(secureDeleteOf(db)).toBe(1);
+    expect(activeStatements()).toBe(0);
+  });
+
+  it.each([0, 2])('fails closed when secure_delete reads back %i', (value) => {
+    const db = withFakedRow(openExpoLikeFile().db, /secure_delete/, { secure_delete: value });
+
+    expect(setUpError(db).detail).toEqual(setupFailure({ reason: 'secure-delete', actual: value }));
   });
 });
 

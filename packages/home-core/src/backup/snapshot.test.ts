@@ -1054,9 +1054,29 @@ describe('the mapping of ADR-0013 §8 (P5-7)', () => {
     });
   });
 
-  it('secure_delete reading back 0 is error', async () => {
+  // ADR-0028 §1: the setup's fifth step, on the copy, describes how the app opened it.
+  it('the setup refusing for secure-delete is error', async () => {
     const wrap = (db: SyncDatabase): SyncDatabase =>
       answeringWhen(db, (text) => text.includes('secure_delete'), [{ secure_delete: 0 }]);
+
+    const error = await rejectionOf(snapshot({ copies: { wrap } }).result);
+
+    expect(error.detail).toMatchObject({ reason: 'error', resultCode: null });
+    expect(error.cause).toBeInstanceOf(DatabaseError);
+    expect(error.cause).toMatchObject({
+      detail: { code: 'connection-setup-failed', reason: 'secure-delete', actual: 0 },
+    });
+  });
+
+  // The setup sets `secure_delete` first (ADR-0028 §1), so only B3's own read, the second one,
+  // reads back 0 here: B3 step 3 still guards the copy's hardening by itself.
+  it('secure_delete reading back 0 in B3 step 3 is error', async () => {
+    const wrap = (db: SyncDatabase): SyncDatabase => {
+      let reads = 0;
+      return answeringWhen(db, (text) => text.includes('secure_delete') && ++reads === 2, [
+        { secure_delete: 0 },
+      ]);
+    };
 
     const error = await rejectionOf(snapshot({ copies: { wrap } }).result);
 

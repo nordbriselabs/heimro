@@ -1,5 +1,6 @@
 /**
- * The connection setup of ADR-0011 (point 5), as amended by ADR-0012 (amendment 8).
+ * The connection setup of ADR-0011 (point 5), as amended by ADR-0012 (amendment 8) and ADR-0028
+ * (§1, the fifth step: `secure_delete`).
  *
  * The SQL is fixed text run as strings. `packages/home-core/CLAUDE.md` allows that in this file,
  * besides the migration runner and tests. No part of it comes from input.
@@ -24,6 +25,12 @@ const FOREIGN_KEYS_ON = 1;
 
 /** `PRAGMA synchronous` reads FULL back as 2 (0 OFF, 1 NORMAL, 2 FULL, 3 EXTRA). */
 const SYNCHRONOUS_FULL = 2;
+
+/**
+ * `PRAGMA secure_delete` reads ON back as 1 (0 OFF, 2 FAST). FAST leaves values larger than a
+ * page on the freelist, so only ON is accepted (ADR-0028 §1).
+ */
+const SECURE_DELETE_ON = 1;
 
 /** The journal mode of a database file after the setup. */
 const WAL_JOURNAL = 'wal';
@@ -54,6 +61,11 @@ export function isSupportedSqliteVersion(version: string): boolean {
  * 3. `PRAGMA journal_mode = WAL`, which returns the mode in effect: `wal`, or `memory` for an
  *    in-memory database. On a file the mode persists in its header.
  * 4. `PRAGMA synchronous = FULL`, read back as 2.
+ * 5. `PRAGMA secure_delete = ON`, read back as 1 (ADR-0028 §1): SQLite overwrites deleted content
+ *    with zeros, so a purged row does not stay in the file's free space. The pragma answers with
+ *    a row, so it is read with `all`, never `run` (#127). The setting belongs to the connection,
+ *    not to the file, so every connection sets it again. B3 sets it once more on the check copy
+ *    (ADR-0013), with the same value.
  *
  * It never touches `trusted_schema` or `cell_size_check`: the app sets them first on a backup
  * copy it checks (ADR-0012, amendment 8). It opens no transaction and writes no row.
@@ -71,6 +83,7 @@ export function setUpConnection(db: SyncDatabase): void {
     enableForeignKeys(db);
     enableWriteAheadLog(db);
     setSynchronousFull(db);
+    enableSecureDelete(db);
   } catch (error) {
     if (error instanceof DatabaseError) throw error;
     throw new DatabaseError({ code: 'connection-setup-failed', reason: 'error' }, { cause: error });
@@ -101,6 +114,11 @@ function setSynchronousFull(db: SyncDatabase): void {
   db.run('PRAGMA synchronous = FULL');
   const actual = numberOrNull(readColumn(db, 'PRAGMA synchronous', 'synchronous'));
   if (actual !== SYNCHRONOUS_FULL) throw setupFailed({ reason: 'synchronous', actual });
+}
+
+function enableSecureDelete(db: SyncDatabase): void {
+  const actual = numberOrNull(readColumn(db, 'PRAGMA secure_delete = ON', 'secure_delete'));
+  if (actual !== SECURE_DELETE_ON) throw setupFailed({ reason: 'secure-delete', actual });
 }
 
 /**

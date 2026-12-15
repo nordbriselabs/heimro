@@ -151,6 +151,7 @@ const CONNECTION_PRAGMAS = [
   'foreign_keys',
   'journal_mode',
   'synchronous',
+  'secure_delete',
   'ignore_check_constraints',
   'query_only',
   'trusted_schema',

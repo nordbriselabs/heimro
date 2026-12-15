@@ -21,8 +21,11 @@ import type { SqlitePrimaryCode } from './driver-error';
  * What the app does with each reason:
  * - `sqlite-version`: the device's SQLite is too old for this app build; the hint is "App
  *   aktualisieren".
- * - `foreign-keys`, `journal-mode`, `synchronous`: a build problem on our side (the SQLite we ship
- *   or how we open it), nothing the user can fix.
+ * - `foreign-keys`, `journal-mode`, `synchronous`, `secure-delete`: a build problem on our side
+ *   (the SQLite we ship or how we open it), nothing the user can fix. `secure-delete` is the fifth
+ *   setup step (ADR-0028 §1); like the other three, on a backup or restore copy it describes how
+ *   the app opened the copy, not the copy: `error` in B2 and B3, `restore-check-failed` in R4–R7,
+ *   never damage (ADR-0013, ADR-0014).
  * - `error`: generic; the hint is "Erneut versuchen".
  */
 export type ConnectionSetupFailure =
@@ -30,6 +33,7 @@ export type ConnectionSetupFailure =
   | { readonly reason: 'foreign-keys'; readonly actual: number | null }
   | { readonly reason: 'journal-mode'; readonly actual: string | null }
   | { readonly reason: 'synchronous'; readonly actual: number | null }
+  | { readonly reason: 'secure-delete'; readonly actual: number | null }
   /** The driver threw; its error is the `cause`. */
   | { readonly reason: 'error' };
 
