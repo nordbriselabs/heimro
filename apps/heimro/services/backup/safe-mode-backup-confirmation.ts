@@ -7,7 +7,8 @@
  * mode, for every reason of the failed start, the user is therefore asked if the new backup would
  * delete one (ADR-0034 §4 "Confirmation in safe mode"; the kept marked backup is never named): the
  * dialog names its date (from `<ms>`), says that the new backup replaces it and that this version
- * may not be able to restore the new one, and offers to share it first.
+ * may not be able to restore the new one, and offers to share it first. If it cannot be read but
+ * an older backup that goes too can, the dialog names both dates and offers the older one (#124).
  *
  * Without a previous backup that the new one would delete there is no extra step. A cancel ends the flow before the backup
  * starts, so nothing is written or deleted; the lookup itself only reads.
@@ -16,7 +17,7 @@ import type { TFunction } from 'i18next';
 
 import type { AskDialog, Dialog, DialogButton } from '../dialog';
 import { nameOfError, type ReportBackup } from './backup-service';
-import type { PreviousManualBackup } from './previous-manual-backup';
+import type { PreviousManualBackup, ShareableManualBackup } from './previous-manual-backup';
 
 /** The choices of the confirmation. */
 export type ConfirmationChoice = 'share-previous' | 'create-backup' | 'cancel';
@@ -50,7 +51,9 @@ function confirmationButtons(
 
 /**
  * The confirmation for `previous`, or null if there is nothing a new backup would replace.
- * Sharing is offered only for a ZIP whose end record read back intact (ADR-0012 §6).
+ * Sharing is offered only for a ZIP whose end record read back intact (ADR-0012 §6). If the named
+ * (newest) backup cannot be read but an older one that goes too can, it names both dates and
+ * offers to share the older one (#124).
  */
 export function safeModeBackupConfirmation(
   previous: PreviousManualBackup,
@@ -70,6 +73,14 @@ export function safeModeBackupConfirmation(
     };
   }
   const date = deps.formatDate(previous.takenAt);
+  if (previous.shareablePath === null && previous.olderShareable !== undefined) {
+    const olderDate = deps.formatDate(previous.olderShareable.takenAt);
+    return {
+      ...base,
+      message: t('safeModeBackupConfirmation.message.olderShareable', { date, olderDate }),
+      buttons: confirmationButtons(t, t('safeModeBackupConfirmation.action.shareOlder')),
+    };
+  }
   if (previous.shareablePath === null) {
     return {
       ...base,
@@ -87,18 +98,22 @@ export function safeModeBackupConfirmation(
 /**
  * The confirmation once sharing returned. It asks whether the backup is stored safely instead of
  * saying it is: on Android `shareAsync` also returns when the user closed the chooser without
- * picking an app, so Heimro cannot know whether the backup arrived anywhere.
+ * picking an app, so Heimro cannot know whether the backup arrived anywhere. `older` is true when
+ * the shared backup is the older one of `message.olderShareable`, so the text says that the new
+ * backup deletes more than one (#124).
  */
 export function afterShareConfirmation(
   takenAt: number,
   deps: ConfirmationTextDeps,
+  older = false,
 ): Dialog<ConfirmationChoice> {
   const { t } = deps;
+  const date = deps.formatDate(takenAt);
   return {
     title: t('safeModeBackupConfirmation.afterShare.title'),
-    message: t('safeModeBackupConfirmation.afterShare.message', {
-      date: deps.formatDate(takenAt),
-    }),
+    message: older
+      ? t('safeModeBackupConfirmation.afterShare.messageOlder', { date })
+      : t('safeModeBackupConfirmation.afterShare.message', { date }),
     buttons: confirmationButtons(t, t('safeModeBackupConfirmation.action.shareAgain')),
     dismissChoice: 'cancel',
   };
@@ -177,18 +192,31 @@ async function confirmUntilDecided<Result>(
   previous: PreviousManualBackup,
   confirmation: Dialog<ConfirmationChoice>,
 ): Promise<boolean> {
-  if (previous.kind !== 'found' || previous.shareablePath === null) {
+  const target = shareTargetOf(previous);
+  if (target === null) {
     return (await options.ask(confirmation)) === 'create-backup';
   }
-  const afterShare = afterShareConfirmation(previous.takenAt, options.texts);
+  const afterShare = afterShareConfirmation(target.takenAt, options.texts, target.older);
   let dialog = confirmation;
   for (;;) {
     const choice = await options.ask(dialog);
     if (choice === 'create-backup') return true;
     if (choice === 'cancel') return false;
-    const shared = await sharePrevious(options, previous.shareablePath);
+    const shared = await sharePrevious(options, target.shareablePath);
     dialog = shared ? afterShare : confirmation;
   }
+}
+
+/** The backup the confirmation offers to share, if any; `older` as in `afterShareConfirmation`. */
+function shareTargetOf(
+  previous: PreviousManualBackup,
+): (ShareableManualBackup & { readonly older: boolean }) | null {
+  if (previous.kind !== 'found') return null;
+  if (previous.shareablePath !== null) {
+    return { takenAt: previous.takenAt, shareablePath: previous.shareablePath, older: false };
+  }
+  if (previous.olderShareable === undefined) return null;
+  return { ...previous.olderShareable, older: true };
 }
 
 /**

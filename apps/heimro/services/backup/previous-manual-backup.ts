@@ -12,6 +12,12 @@
  * power loss right after B8's rename can cut it short, and only such a ZIP is ever passed to
  * `shareAsync` (ADR-0012 §6) – or a ZIP that cannot be read, which counts as "may be a finished
  * backup", so the user is asked rather than not asked.
+ *
+ * The lookup and B8 judge the folders separately (#124): the lookup runs before the backup, B8
+ * judges them again after the new ZIP reads back intact (`previous-backup-deletion.ts`). Both use
+ * the same rule, but a read that fails in one and not in the other, or a folder that changes in
+ * between, can make them see different states, so what the dialog names or offers to share is
+ * what the rule would delete at the time of the lookup, not a promise about B8's deletion.
  */
 import { joinPath } from '../database/paths';
 import { BACKUPS_FOLDER, MANUAL_BACKUPS_FOLDER } from './backup-layout';
@@ -31,6 +37,14 @@ export type PreviousBackupFiles = Pick<
   'documentDirectory' | 'kind' | 'list' | 'readEnd'
 >;
 
+/** A replaced manual backup whose ZIP ends intact, so it may be shared (ADR-0012 §6). */
+export interface ShareableManualBackup {
+  /** Its `<ms>` folder name (ADR-0012 §6). */
+  readonly takenAt: number;
+  /** Its ZIP, whose end record read back intact. */
+  readonly shareablePath: string;
+}
+
 /** What `findPreviousManualBackup` found in `backups/manual/`. */
 export type PreviousManualBackup =
   /** No folder a new backup would delete may hold a finished backup: nothing of worth goes. */
@@ -38,9 +52,16 @@ export type PreviousManualBackup =
   /**
    * The newest manual backup a new one would delete, taken at `takenAt` (its `<ms>` folder name,
    * ADR-0012 §6). `shareablePath` is its ZIP if the end record read back intact, or null if it
-   * could not be read.
+   * could not be read. Only when it could not be read and the new backup also deletes an older
+   * backup whose ZIP ends intact, `olderShareable` is the newest of those (#124); otherwise it is
+   * absent.
    */
-  | { readonly kind: 'found'; readonly takenAt: number; readonly shareablePath: string | null }
+  | {
+      readonly kind: 'found';
+      readonly takenAt: number;
+      readonly shareablePath: string | null;
+      readonly olderShareable?: ShareableManualBackup;
+    }
   /** `backups/manual/` could not be judged, so a finished backup may be there. */
   | { readonly kind: 'unknown' };
 
@@ -88,21 +109,36 @@ function judgeManualFolders({
  * Picks the backup to name from the `replaced` folders: the newest that may be finished, with the
  * path to share if its ZIP ends intact.
  *
- * Edge case: next to an older intact folder that is replaced too, a newer one whose ZIP cannot be
- * read right now is named – without a path to share – because the dialog names the newest backup
- * that goes (ADR-0034 §4). The older one is then deleted without a share offer. It is rare: the
- * leftover cleanup keeps such a pair only after a power loss or a failing read, and both are
- * unmarked, so neither is the way back the kept marked backup is.
+ * Edge case (#124): next to an older intact folder that is replaced too, a newer one whose ZIP
+ * cannot be read right now is named – without a path to share – because the dialog names the
+ * newest backup that goes (ADR-0034 §4). So the older one is not deleted without a share offer,
+ * the newest intact folder among the replaced ones is returned as `olderShareable`. It is rare:
+ * the leftover cleanup keeps such a pair only after a power loss or a failing read.
  */
 function pickPreviousBackup(replaced: readonly JudgedManualBackupFolder[]): PreviousManualBackup {
-  const newest = replaced
-    .filter(mayBeFinishedBackup)
-    .reduce<JudgedManualBackupFolder | null>(
-      (found, folder) => (found === null || folder.takenAt > found.takenAt ? folder : found),
-      null,
-    );
+  const newest = newestOf(replaced.filter(mayBeFinishedBackup));
   if (newest === null) return { kind: 'none' };
-  return { kind: 'found', takenAt: newest.takenAt, shareablePath: intactZipPathOf(newest) };
+  const shareablePath = intactZipPathOf(newest);
+  const found = { kind: 'found', takenAt: newest.takenAt, shareablePath } as const;
+  if (shareablePath !== null) return found;
+  const older = newestOf(replaced.flatMap(shareableOf));
+  return older === null ? found : { ...found, olderShareable: older };
+}
+
+/** `folder` as a backup to share if its ZIP ends intact, else nothing. */
+function shareableOf(folder: JudgedManualBackupFolder): ShareableManualBackup[] {
+  const shareablePath = intactZipPathOf(folder);
+  return shareablePath === null ? [] : [{ takenAt: folder.takenAt, shareablePath }];
+}
+
+/** The entry with the largest `<ms>` in `entries`, or null if there is none. */
+function newestOf<Entry extends { readonly takenAt: number }>(
+  entries: readonly Entry[],
+): Entry | null {
+  return entries.reduce<Entry | null>(
+    (found, entry) => (found === null || entry.takenAt > found.takenAt ? entry : found),
+    null,
+  );
 }
 
 /**
