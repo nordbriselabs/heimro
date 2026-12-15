@@ -67,7 +67,8 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   start cleanup run of ADR-0025, never a step of it. Inside the data lock (without blocking
   writes) it checks normal mode and that neither `restore.json` nor `restore-rollback.json`
   exists, runs home-core's `runAutomaticPurge` (clock guard, due groups, `change_log`
-  truncation) with an in-memory skip counter, then the fixed slots in this order: purged files
+  truncation, then the WAL checkpoint of ADR-0028 §2 if a group was purged, reported as
+  `walCheckpoint`) with an in-memory skip counter, then the fixed slots in this order: purged files
   (#51, only after a purge that ran), checkpoint retry (#114), orphan cleanup (#50). New steps
   fill these slots instead of adding their own lock or checks. A failing step stops no other; a
   `rollback-failed` closes the connection and skips every later step. Counters stay in memory.

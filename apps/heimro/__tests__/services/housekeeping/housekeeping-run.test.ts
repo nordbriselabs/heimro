@@ -61,6 +61,7 @@ function purgeResult(overrides: Partial<TrashPurgeResult> = {}): TrashPurgeResul
     blocked: [],
     failed: [],
     stopped: false,
+    walCheckpoint: 'truncated',
     ...overrides,
   };
 }

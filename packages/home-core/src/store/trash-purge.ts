@@ -13,8 +13,15 @@
  *
  * Deleting the purged rows' files (point 4) is the caller's next step: both return the candidate
  * paths of every purged group, and the file step checks them again.
+ *
+ * A run that purged at least one group runs the WAL checkpoint once, after its last `COMMIT` and
+ * before it returns (ADR-0028 §2 "After a purge"), so the purged bytes leave `home.db` and `-wal`
+ * before the file step. The checkpoint never fails or undoes the purge: its throw is caught and
+ * reported as `walCheckpoint: 'failed'`.
  */
 import { DatabaseError } from '../database/errors';
+import { checkpointWal, type WalCheckpointOutcome } from '../database/wal-checkpoint';
+import type { SyncDatabase } from '../database/types';
 import type { Timestamp } from '../sync';
 import { truncateChangeLog } from './change-log-truncation';
 import {
@@ -41,6 +48,12 @@ export interface FailedTrashGroup {
   readonly error: DatabaseError;
 }
 
+/**
+ * The WAL checkpoint after a purge run (ADR-0028 §2): an outcome of `checkpointWal`, `failed` if
+ * it threw, or `skipped` if the run purged no group and so ran none.
+ */
+export type PurgeWalCheckpoint = WalCheckpointOutcome | 'failed' | 'skipped';
+
 /** What a purge run did with the groups it tried. */
 export interface TrashPurgeResult {
   /** How many groups were deleted for good. */
@@ -62,7 +75,16 @@ export interface TrashPurgeResult {
    * purged.
    */
   readonly stopped: boolean;
+  /**
+   * The checkpoint run once after the run's last `COMMIT` (ADR-0028 §2), also after a stop, when
+   * at least one group was purged; `skipped` otherwise. Whatever it is, the purged groups stay
+   * purged and every other field means the same; the app shows nothing of it.
+   */
+  readonly walCheckpoint: PurgeWalCheckpoint;
 }
+
+/** A `TrashPurgeResult` before the checkpoint ran. */
+type GroupsResult = Omit<TrashPurgeResult, 'walCheckpoint'>;
 
 /** What the automatic purge needs besides the write context. */
 export interface AutomaticPurgeOptions {
@@ -98,7 +120,9 @@ export type AutomaticPurgeOutcome =
  * 3. List the trash groups and keep the due ones, oldest first, as of `now`.
  * 4. Purge each in its own transaction. A blocked group is skipped and tried again on the next
  *    run; a failed one rolled back and is tried again too. A `rollback-failed` stops the run.
- * 5. Truncate the `change_log` (90 days, #308) as the last step, unless the run stopped.
+ * 5. Truncate the `change_log` (90 days, #308), unless the run stopped.
+ * 6. If at least one group was purged, run the WAL checkpoint once (ADR-0028 §2), after the
+ *    truncation's `COMMIT`; its outcome goes into `purge.walCheckpoint`, a throw as `failed`.
  *
  * The caller writes no synced row and no `change_log` entry on start before this function has
  * returned from step 1 – in practice: before it runs.
@@ -125,11 +149,15 @@ export function runAutomaticPurge(
       cause: stored.readable ? undefined : stored.cause,
     };
   }
-  const purge = purgeDueGroups(context, now);
-  if (purge.stopped)
-    return { kind: 'ran', purge, changeLogTruncated: false, truncationError: null };
-  const truncationError = truncateAfterPurge(context);
-  return { kind: 'ran', purge, changeLogTruncated: truncationError === null, truncationError };
+  const groups = purgeDueGroups(context, now);
+  const truncationError = groups.stopped ? null : truncateAfterPurge(context);
+  const purge = { ...groups, walCheckpoint: checkpointAfterPurge(context.db, groups) };
+  return {
+    kind: 'ran',
+    purge,
+    changeLogTruncated: !groups.stopped && truncationError === null,
+    truncationError,
+  };
 }
 
 /** Progress of "Papierkorb leeren", reported after each group it tried. */
@@ -165,15 +193,35 @@ export interface EmptyTrashOptions {
  * A failed group (`write-failed`, …) is not tried again in this run. A `rollback-failed` stops
  * it. The `change_log` is not truncated: that belongs to the housekeeping round.
  *
+ * If at least one group was purged, the WAL checkpoint runs once at the end (ADR-0028 §2), after
+ * the last `COMMIT`: its outcome goes into `walCheckpoint`, a throw as `failed`. It runs too when
+ * the run ends with a throw below, before that is rethrown, and its own outcome is then dropped.
+ *
  * @throws {DatabaseError} `read-failed` if listing the groups fails, with nothing written.
  * @throws whatever `onProgress` throws, and programmer errors from `purgeGroup`, unchanged.
  *   Groups purged before stay purged; their files are left to the orphan cleanup (point 5).
  */
 export async function emptyTrash(
   context: WriteContext,
-  { onProgress }: EmptyTrashOptions = {},
+  options: EmptyTrashOptions = {},
 ): Promise<TrashPurgeResult> {
   const tally = createTally();
+  let groups: GroupsResult;
+  try {
+    groups = await purgeEveryGroup(context, tally, options);
+  } catch (error) {
+    checkpointAfterPurge(context.db, { purgedGroups: tally.purgedGroups() });
+    throw error;
+  }
+  return { ...groups, walCheckpoint: checkpointAfterPurge(context.db, groups) };
+}
+
+/** The passes of `emptyTrash`, before its checkpoint. */
+async function purgeEveryGroup(
+  context: WriteContext,
+  tally: Tally,
+  { onProgress }: EmptyTrashOptions,
+): Promise<GroupsResult> {
   let pending = listTrashGroups(context.db);
   for (let pass = 1; pending.length > 0; pass += 1) {
     const purgedBefore = tally.purgedGroups();
@@ -196,8 +244,24 @@ export async function emptyTrash(
   return tally.result([], false);
 }
 
+/**
+ * The checkpoint after a purge run (ADR-0028 §2): `skipped` without a purged group, else the
+ * outcome of `checkpointWal`, or `failed` for any throw. It never throws: the purge is committed.
+ */
+function checkpointAfterPurge(
+  db: SyncDatabase,
+  { purgedGroups }: Pick<GroupsResult, 'purgedGroups'>,
+): PurgeWalCheckpoint {
+  if (purgedGroups === 0) return 'skipped';
+  try {
+    return checkpointWal(db);
+  } catch {
+    return 'failed';
+  }
+}
+
 /** Steps 3 and 4 of `runAutomaticPurge`. */
-function purgeDueGroups(context: WriteContext, now: Timestamp): TrashPurgeResult {
+function purgeDueGroups(context: WriteContext, now: Timestamp): GroupsResult {
   const tally = createTally();
   const blocked: BlockedTrashGroup[] = [];
   for (const group of dueTrashGroups(listTrashGroups(context.db), now)) {
@@ -250,7 +314,7 @@ function stopsRun(attempt: PurgeAttempt): boolean {
 interface Tally {
   add(attempt: Exclude<PurgeAttempt, { kind: 'blocked' }>): void;
   purgedGroups(): number;
-  result(blocked: readonly BlockedTrashGroup[], stopped: boolean): TrashPurgeResult;
+  result(blocked: readonly BlockedTrashGroup[], stopped: boolean): GroupsResult;
 }
 
 function createTally(): Tally {
