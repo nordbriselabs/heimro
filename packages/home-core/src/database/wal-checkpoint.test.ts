@@ -39,10 +39,9 @@ afterEach(() => {
 });
 
 /** A file database set up like the app's, with `busy_timeout` 0 so a blocked test returns at once. */
-function openLive(beforeSetup: (client: Database.Database) => void = () => undefined) {
+function openLive() {
   const db = openFileDatabase(path, (client) => {
     client.pragma('busy_timeout = 0');
-    beforeSetup(client);
   });
   open.push(db.$client);
   return db;
@@ -231,7 +230,9 @@ describe('checkpointWal', () => {
       ['log -1 with checkpointed 0', [{ busy: 0, log: -1, checkpointed: 0 }]],
       ['log 0 with checkpointed -1', [{ busy: 0, log: 0, checkpointed: -1 }]],
       ['checkpointed above log', [{ busy: 0, log: 1, checkpointed: 2 }]],
-      ['blocked without a log', [{ busy: 1, log: -1, checkpointed: -1 }]],
+      ['blocked with log -1 and checkpointed 0', [{ busy: 1, log: -1, checkpointed: 0 }]],
+      ['blocked with log 0 and checkpointed -1', [{ busy: 1, log: 0, checkpointed: -1 }]],
+      ['blocked with checkpointed above log', [{ busy: 1, log: 1, checkpointed: 2 }]],
       [
         'two rows',
         [
@@ -260,6 +261,11 @@ describe('checkpointWal', () => {
 
   it('accepts a blocked result that checkpointed only part of the log', () => {
     const db = answeringCheckpointWith(openLive(), [{ busy: 1, log: 5, checkpointed: 3 }]);
+    expect(checkpointWal(db)).toBe('blocked');
+  });
+
+  it('returns blocked when another connection runs a checkpoint (busy 1 without counts)', () => {
+    const db = answeringCheckpointWith(openLive(), [{ busy: 1, log: -1, checkpointed: -1 }]);
     expect(checkpointWal(db)).toBe('blocked');
   });
 });
@@ -292,7 +298,9 @@ function deleteMarkersAndCheckpoint(db: TestDatabase): void {
 
 describe('checkpointWal with secure_delete (#49 criterion 2)', () => {
   it('leaves no byte of a deleted short or overflowing value in home.db or -wal', () => {
-    const db = openLive((client) => client.pragma('secure_delete = ON'));
+    // The connection setup turns secure_delete on (ADR-0028 §1); read it back to be sure.
+    const db = openLive();
+    expect(db.$client.pragma('secure_delete', { simple: true })).toBe(1);
     deleteMarkersAndCheckpoint(db);
 
     expect(walBytes()).toBe(0);
@@ -303,7 +311,9 @@ describe('checkpointWal with secure_delete (#49 criterion 2)', () => {
   });
 
   it('control: without secure_delete the deleted values stay in home.db', () => {
-    const db = openLive((client) => client.pragma('secure_delete = OFF'));
+    // Turned off after the connection setup, which turns it on (ADR-0028 §1).
+    const db = openLive();
+    db.$client.pragma('secure_delete = OFF');
     deleteMarkersAndCheckpoint(db);
 
     expect(occurrences(path, SHORT_MARKER) + occurrences(path, LARGE_MARKER)).toBeGreaterThan(0);

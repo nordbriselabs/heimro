@@ -12,9 +12,9 @@ import type { SyncDatabase } from './types';
 /**
  * What `checkpointWal` reports (ADR-0028 §2):
  * - `truncated`: every frame was checkpointed and the write-ahead log is 0 bytes long;
- * - `blocked`: another connection is reading the same database file, so the log was not
- *   truncated. The app has no such connection on its live database (ADR-0012 amendment 1), so
- *   this is a defensive outcome;
+ * - `blocked`: another connection is reading the same database file or is running a checkpoint
+ *   itself, so the log was not truncated. The app has no such connection on its live database
+ *   (ADR-0012 amendment 1), so this is a defensive outcome;
  * - `not-wal`: the database has no write-ahead log (an in-memory test database).
  */
 export type WalCheckpointOutcome = 'truncated' | 'blocked' | 'not-wal';
@@ -25,9 +25,11 @@ export type WalCheckpointOutcome = 'truncated' | 'blocked' | 'not-wal';
  * leaves no statement active itself, and it writes no row. A checkpoint loses no committed
  * transaction: SQLite truncates the log only after a successful checkpoint.
  *
- * SQLite answers with one row `(busy, log, checkpointed)`: `busy` 1 is `blocked`; `busy` 0 with
- * `log` and `checkpointed` -1 is `not-wal`; `busy` 0 with a log (`0 ≤ checkpointed ≤ log`) is
- * `truncated`.
+ * SQLite answers with one row `(busy, log, checkpointed)`. `busy` 1 is `blocked`: with counts
+ * (`0 ≤ checkpointed ≤ log`) when another connection is reading, or with `log` and `checkpointed`
+ * -1 when another connection runs a checkpoint and holds its lock (`SQLITE_BUSY` before any
+ * frame was counted). `busy` 0 with `log` and `checkpointed` -1 is `not-wal`; `busy` 0 with
+ * counts is `truncated`.
  *
  * @throws {DatabaseError} `checkpoint-failed` for everything else, with the original error as the
  *   hidden `cause` where there is one: a statement still active on the same connection (a
@@ -54,12 +56,11 @@ function outcomeOf(rows: unknown): WalCheckpointOutcome | null {
   if (typeof row !== 'object' || row === null) return null;
   const { busy, log, checkpointed } = row as Readonly<Record<string, unknown>>;
   if (!isFrameCount(log) || !isFrameCount(checkpointed)) return null;
-  if (log === -1 || checkpointed === -1) {
-    return busy === 0 && log === -1 && checkpointed === -1 ? 'not-wal' : null;
-  }
-  if (checkpointed > log) return null;
-  if (busy === 0) return 'truncated';
-  if (busy === 1) return 'blocked';
+  const noCounts = log === -1 && checkpointed === -1;
+  const counts = checkpointed >= 0 && checkpointed <= log;
+  if (busy === 1) return noCounts || counts ? 'blocked' : null;
+  if (busy === 0 && noCounts) return 'not-wal';
+  if (busy === 0 && counts) return 'truncated';
   return null;
 }
 
