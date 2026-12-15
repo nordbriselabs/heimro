@@ -86,6 +86,7 @@ describe('public API (src/index.ts)', () => {
       'checkPropertyPatch',
       'checkRoomPatch',
       'checkStagedBackup',
+      'checkpointWal',
       'copyBackupEntries',
       'crc32',
       'createBackupSnapshot',

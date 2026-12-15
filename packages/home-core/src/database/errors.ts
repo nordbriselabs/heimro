@@ -413,7 +413,15 @@ export type DatabaseErrorDetail =
    * the `cleanupError`. The app closes this connection, never retries or writes on it, and asks
    * for a full restart (as for the migration runner's `rollback-failed`).
    */
-  | { readonly code: 'rollback-failed' };
+  | { readonly code: 'rollback-failed' }
+  /**
+   * `PRAGMA wal_checkpoint(TRUNCATE)` (`checkpointWal`, ADR-0028 §2) threw, or answered with a
+   * result of another shape than one row `(busy, log, checkpointed)`. The driver's error, if any,
+   * is the hidden `cause`. No committed data is lost: SQLite truncates the log only after a
+   * successful checkpoint. The callers (purge, the housekeeping round, the support data) catch it,
+   * record it as `failed` and go on; the user never sees it.
+   */
+  | { readonly code: 'checkpoint-failed' };
 
 /** Every code a `DatabaseError` can carry. */
 export type DatabaseErrorCode = DatabaseErrorDetail['code'];

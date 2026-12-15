@@ -54,6 +54,7 @@ export {
   type ZipByteSource,
 } from './backup';
 export {
+  checkpointWal,
   DatabaseError,
   setUpConnection,
   type DatabaseErrorCode,
@@ -61,6 +62,7 @@ export {
   type MigratedDatabase,
   type SnapshotCheck,
   type SyncDatabase,
+  type WalCheckpointOutcome,
 } from './database';
 export * from './entities';
 export * from './migrations';

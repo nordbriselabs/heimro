@@ -85,6 +85,7 @@ const ALL_REASONS = Object.keys({
   'read-failed': true,
   'rollback-failed': true,
   'purge-blocked': true,
+  'checkpoint-failed': true,
 } satisfies Record<StartFailureReason, true>) as StartFailureReason[];
 
 /** The full restart, spelled out wherever a message asks for it. */
