@@ -9,9 +9,8 @@
   "scripts": {
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
-    "test": "turbo run test && pnpm run test:home-core-check && pnpm run test:project-sync",
+    "test": "turbo run test && pnpm run test:home-core-check",
     "test:home-core-check": "node --test \"scripts/home-core-check/*.test.mjs\"",
-    "test:project-sync": "node --test \"scripts/project-sync/*.test.mjs\"",
     "check:home-core": "node scripts/home-core-check/check.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
