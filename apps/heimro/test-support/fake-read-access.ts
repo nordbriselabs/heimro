@@ -1,13 +1,14 @@
 /**
  * A `ready` data access for Jest whose repositories answer only the reads the screens use
- * (`property.list`, `floor.listByProperty`, `room.listByFloor`, `room.findById`, `wall.findById`)
- * from fixed lists. The lists stand for what a repository returns: they come back in the order
- * given, so a test passes them in the stored order (`sortOrder`) with no row from the trash, as
- * `home-core` reads them. No other repository or method exists, and `newId` throws, so a test
- * that needs more fails loudly. Outside `__tests__/`, because Jest runs every file there as a
- * test file. Import it from tests only. Synthetic data only.
+ * (`property.list`, `floor.listByProperty`, `room.listByFloor`, `room.findById`, `wall.findById`,
+ * `photo.findById`, `photo.listByWall`) from fixed lists. The lists stand for what a repository
+ * returns: they come back in the order given, so a test passes them in the stored order
+ * (`sortOrder`, for photos `takenAt`) with no row from the trash, as `home-core` reads them. No
+ * other repository or method exists, and `newId` throws, so a test that needs more fails loudly.
+ * Outside `__tests__/`, because Jest runs every file there as a test file. Import it from tests
+ * only. Synthetic data only.
  */
-import type { EntityId, Floor, Property, Room, Wall } from '@nordbrise/home-core';
+import type { EntityId, Floor, Photo, Property, Room, Wall } from '@nordbrise/home-core';
 
 import type { DataAccess } from '../services/data-access/data-access';
 import type { Repositories } from '../services/data-access/guarded-repositories';
@@ -77,12 +78,47 @@ export function syntheticWall(id: EntityId, roomId: EntityId, name: string): Wal
   };
 }
 
+/** The synthetic Property of a synthetic Photo. */
+const SYNTHETIC_PROPERTY_ID = '01900000-0000-7000-8000-00000000f000';
+
+/** The synthetic Room of a synthetic Photo. */
+const SYNTHETIC_ROOM_ID = '01900000-0000-7000-8000-00000000f200';
+
+/**
+ * An active synthetic Photo of the Wall `wallId` (a room or property photo for `null`), taken at
+ * the synthetic time, with its file at `photo/<id>.jpg`; `fields` overrides any of its values.
+ */
+export function syntheticPhoto(
+  id: EntityId,
+  wallId: EntityId | null,
+  fields: Partial<Omit<Photo, 'id' | 'wallId'>> = {},
+): Photo {
+  return {
+    id,
+    propertyId: SYNTHETIC_PROPERTY_ID,
+    roomId: wallId === null ? null : SYNTHETIC_ROOM_ID,
+    wallId,
+    filePath: `photo/${id}.jpg`,
+    widthPx: 1600,
+    heightPx: 1200,
+    stage: 'shell',
+    takenAt: SYNTHETIC_TIME,
+    note: null,
+    createdAt: SYNTHETIC_TIME,
+    updatedAt: SYNTHETIC_TIME,
+    deletedAt: null,
+    ...fields,
+  };
+}
+
 /** What the fake repositories hold. */
 export interface FakeReadData {
   readonly properties?: readonly Property[];
   readonly floors?: readonly Floor[];
   readonly rooms?: readonly Room[];
   readonly walls?: readonly Wall[];
+  /** In the stored order (`takenAt`, `createdAt`, `id`), as `listByWall` returns them. */
+  readonly photos?: readonly Photo[];
 }
 
 /** A `ready` data access over `data`. */
@@ -102,6 +138,11 @@ export function fakeReadAccess(data: FakeReadData): DataAccess {
         (data.rooms ?? []).filter((room) => room.floorId === floorId),
     },
     wall: { findById: (id: EntityId) => data.walls?.find((wall) => wall.id === id) ?? null },
+    photo: {
+      findById: (id: EntityId) => data.photos?.find((photo) => photo.id === id) ?? null,
+      listByWall: (wallId: EntityId) =>
+        (data.photos ?? []).filter((photo) => photo.wallId === wallId),
+    },
   };
   return {
     kind: 'ready',
