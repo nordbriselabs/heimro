@@ -474,6 +474,9 @@ describe('swapRestoredData – safety backup missing (ADR-0029)', () => {
       (entry) => !/^(open|quick-check|close)/.test(entry),
     );
     expect(mutations).toHaveLength(7);
+    // The restored data is in data/ once the mutation that moves it there has run.
+    const restoredInData = mutations.indexOf('rename restore-staging data') + 1;
+    expect(restoredInData).toBeGreaterThan(0);
 
     for (let count = 0; count <= mutations.length; count += 1) {
       const crash = fixture({ pending: false });
@@ -488,7 +491,9 @@ describe('swapRestoredData – safety backup missing (ADR-0029)', () => {
       const unguardedDiscard = stat.lstat(DISCARD) !== null && stat.lstat(MARKER) === null;
       expect([count, unguardedDiscard]).toEqual([count, false]);
       expect([count, sizeOf(stat, SAFETY)]).toEqual([count, SAFETY_ZIP_SIZE]);
-      expect([count, startUpRow(stat)]).not.toEqual([count, 'anything-else']);
+      const row = startUpRow(stat);
+      expect([count, row]).not.toEqual([count, 'anything-else']);
+      expectCompleteData(stat, row, count >= restoredInData);
     }
   });
 });
