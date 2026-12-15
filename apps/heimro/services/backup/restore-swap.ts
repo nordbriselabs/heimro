@@ -7,7 +7,8 @@
  * passed:
  *
  * 1. **R11** confirm that the marker is in place and that P1's target (`data.discard/` or
- *    `data.damaged-<created_at>/`) does not exist, so P1 cannot fail on it after the swap; then
+ *    `data.damaged-<created_at>/`) does not exist, so P1 cannot fail on it after the swap – for
+ *    `safety: 'zip'` also `data.damaged-<created_at>/`, the target of P2 (b) (ADR-0029 §2); then
  *    rename `data/` → `data.previous/`, then `restore-staging/` → `data/`.
  * 2. **R12** create `restore-check.started` (if it exists already, the previous check crashed and
  *    the check fails); `data/home.db` must be a regular file; open it through the injected
@@ -15,9 +16,11 @@
  *    `ok`; every `files` entry of the marker must be a regular file with its size. Any error in
  *    this check is a failure of the check.
  * 3. **Pass** – (P1) rename `data.previous/` → `data.discard/`, or after the folder fallback
- *    → `data.damaged-<created_at>/`; (P2) if `pending.zip` exists, delete `safety.zip` and rename
- *    `pending.zip` → `safety.zip`; (P3) delete the marker, then `restore-check.started`. R12's
- *    connection becomes the app's one handle.
+ *    → `data.damaged-<created_at>/`; (P2) (a) if `pending.zip` exists, delete `safety.zip` and
+ *    rename `pending.zip` → `safety.zip`; (b) otherwise, if `data.discard/` exists, rename it to
+ *    `data.damaged-<created_at>/`, so the old data is never left for the cleanup without a safety
+ *    backup of it (ADR-0029 §1); (c) otherwise nothing; (P3) delete the marker, then
+ *    `restore-check.started`. R12's connection becomes the app's one handle.
  * 4. **Fail** – rename the marker to `restore-rollback.json`; close the connection; rename
  *    `data/` → `data.failed/`, then `data.previous/` → `data/`; delete `data.failed/`,
  *    `pending.zip` and `restore-check.started`, then the marker.
@@ -135,7 +138,10 @@ export type RestoreSwapStep =
   | 'R11-staging'
   /** `data.previous/` → `data.discard/` or `data.damaged-<created_at>/`. */
   | 'P1'
-  /** `safety.zip` deleted and `pending.zip` → `safety.zip`, if `pending.zip` exists. */
+  /**
+   * (a) `safety.zip` deleted and `pending.zip` → `safety.zip`, if `pending.zip` exists; else
+   * (b) `data.discard/` → `data.damaged-<created_at>/`, if it exists (ADR-0029).
+   */
   | 'P2'
   /** The marker deleted, then `restore-check.started`. */
   | 'P3'
@@ -315,8 +321,9 @@ function runSteps(steps: readonly SwapStep[]): StepFailure | null {
 
 /**
  * R11. The marker must be in place first: renaming `data/` without it would leave a state the
- * start-up table does not know. P1's target must be free too, checked before anything moves:
- * found only after R12 passed, it would stop P1 with both data sets already swapped.
+ * start-up table does not know. P1's target (and for a zip P2 (b)'s) must be free too, checked
+ * before anything moves: found only after R12 passed, it would stop the pass with both data sets
+ * already swapped.
  */
 function renameIntoPlace<Connection>(run: SwapRun<Connection>): SwapStep[] {
   const { paths, entries } = run;
@@ -325,7 +332,7 @@ function renameIntoPlace<Connection>(run: SwapRun<Connection>): SwapStep[] {
       step: 'R11-previous',
       action: () => {
         entries.confirm(paths.marker, 'file');
-        entries.confirmAbsent(oldDataTarget(run));
+        for (const target of oldDataTargets(run)) entries.confirmAbsent(target);
         entries.rename(paths.data, paths.previous, 'directory');
       },
     },
@@ -404,9 +411,17 @@ function finishPass<Connection>(
     {
       step: 'P2',
       action: () => {
-        if (!entries.isPresent(paths.pendingZip, 'file')) return;
-        entries.removeIfPresent(paths.safetyZip, 'file');
-        entries.rename(paths.pendingZip, paths.safetyZip, 'file');
+        // (a) The safety backup of this restore replaces the earlier one.
+        if (entries.isPresent(paths.pendingZip, 'file')) {
+          entries.removeIfPresent(paths.safetyZip, 'file');
+          entries.rename(paths.pendingZip, paths.safetyZip, 'file');
+          return;
+        }
+        // (b) No safety backup of the old data: keep it out of the cleanup's reach (ADR-0029).
+        if (entries.isPresent(paths.discard, 'directory')) {
+          entries.rename(paths.discard, damagedTarget(run), 'directory');
+        }
+        // (c) Otherwise nothing.
       },
     },
     {
@@ -423,10 +438,27 @@ function finishPass<Connection>(
 }
 
 /** P1's target: `data.discard/`, or `data.damaged-<created_at>/` after the folder fallback. */
-function oldDataTarget<Connection>({ paths, options }: SwapRun<Connection>): string {
-  return options.marker.safety === 'folder'
-    ? `${paths.damagedPrefix}${options.marker.createdAt}`
-    : paths.discard;
+function oldDataTarget<Connection>(run: SwapRun<Connection>): string {
+  return run.options.marker.safety === 'folder' ? damagedTarget(run) : run.paths.discard;
+}
+
+/**
+ * `data.damaged-<created_at>/`: P1's target after the folder fallback, and P2 (b)'s target when
+ * `pending.zip` is missing. `created_at` is a safe integer within `CREATED_AT_MAX`, as the marker
+ * reader enforces (ADR-0029 §1).
+ */
+function damagedTarget<Connection>({ paths, options }: SwapRun<Connection>): string {
+  return `${paths.damagedPrefix}${options.marker.createdAt}`;
+}
+
+/**
+ * The targets R11 confirms free before anything moves: P1's, and for `safety: 'zip'` also
+ * P2 (b)'s (ADR-0029 §2), so neither step can fail on an occupied name after the swap.
+ */
+function oldDataTargets<Connection>(run: SwapRun<Connection>): string[] {
+  return run.options.marker.safety === 'folder'
+    ? [damagedTarget(run)]
+    : [run.paths.discard, damagedTarget(run)];
 }
 
 /** The failure path of R12, in ADR-0012's order. */
