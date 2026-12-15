@@ -85,6 +85,7 @@ export { createInMemoryPurgeSkipCounter, type PurgeSkipCounter } from './store/p
 export {
   runAutomaticPurge,
   type AutomaticPurgeOutcome,
+  type PurgeWalCheckpoint,
   type TrashPurgeResult,
 } from './store/trash-purge';
 export * from './sync';

@@ -79,7 +79,14 @@ export const PLACEHOLDER_SLOTS: HousekeepingSlots = Object.freeze({
 /** The name of a slot, as it appears in the outcome and in error reports. */
 export type HousekeepingSlotName = 'purged-files' | 'checkpoint-retry' | 'orphan-cleanup';
 
-/** The order of the slots; never changes (ADR-0026 point 5 D3: the cleanup after the purge). */
+/**
+ * The order of the slots; never changes (ADR-0026 point 5 D3: the cleanup after the purge).
+ *
+ * The checkpoint after the purge (ADR-0028 §2 "After a purge"; #113) is no slot: it runs inside
+ * `runAutomaticPurge`, after the last `COMMIT`, and comes back as `purge.walCheckpoint`. ADR-0028
+ * puts it before the file step of ADR-0026 §4, and `purged-files` runs before `checkpoint-retry`
+ * here, so a slot could not keep that order.
+ */
 export const HOUSEKEEPING_SLOT_ORDER: readonly HousekeepingSlotName[] = Object.freeze([
   'purged-files',
   'checkpoint-retry',

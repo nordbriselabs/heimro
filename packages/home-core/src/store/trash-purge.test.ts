@@ -136,6 +136,8 @@ describe('trash purge', () => {
           blocked: [],
           failed: [],
           stopped: false,
+          // In memory there is no write-ahead log; the file cases are in trash-purge-checkpoint.
+          walCheckpoint: 'not-wal',
         },
         changeLogTruncated: true,
         truncationError: null,
@@ -370,6 +372,7 @@ describe('trash purge', () => {
         blocked: [],
         failed: [],
         stopped: false,
+        walCheckpoint: 'skipped',
       });
       expect(progress).toEqual([]);
     });

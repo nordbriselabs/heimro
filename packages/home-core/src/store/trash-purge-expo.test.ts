@@ -81,7 +81,7 @@ describe('trash purge on the expo-sqlite stand-in', () => {
 
     expect(outcome).toMatchObject({
       kind: 'ran',
-      purge: { purgedGroups: 1 },
+      purge: { purgedGroups: 1, walCheckpoint: 'not-wal' },
       changeLogTruncated: true,
     });
     expect(opened.activeStatements()).toBe(0);
@@ -91,7 +91,12 @@ describe('trash purge on the expo-sqlite stand-in', () => {
   it('empties the trash in two passes and leaves no statement active', async () => {
     const result = await emptyTrash(context);
 
-    expect(result).toMatchObject({ purgedGroups: 2, blocked: [], failed: [] });
+    expect(result).toMatchObject({
+      purgedGroups: 2,
+      blocked: [],
+      failed: [],
+      walCheckpoint: 'not-wal',
+    });
     expect(opened.activeStatements()).toBe(0);
     expect(opened.db.all(sql`SELECT id FROM room`)).toEqual([]);
   });
