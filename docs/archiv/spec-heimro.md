@@ -1,3 +1,5 @@
+Abgelöst durch LEITLINIE.md. Nur Hintergrund; bindend ist die Leitlinie.
+
 # Heimro – Specification (MVP)
 
 Status: final, as of 2026-11-19. Translated from the German working draft. From now on this file

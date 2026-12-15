@@ -1,6 +1,9 @@
 # Heimro – Specification
 
-The binding specification is [`spec.md`](spec.md). Changes go through pull requests.
+Superseded by [`LEITLINIE.md`](../../../LEITLINIE.md), which is binding. The former
+specification is archived as background in
+[`docs/archiv/spec-heimro.md`](../../archiv/spec-heimro.md). The milestone list below is no longer
+binding: the team plans GitHub milestones within the LEITLINIE.
 
 ## MVP scope (summary)
 
@@ -39,4 +42,4 @@ Scope: Heimro is a non-commercial consumer app, local only, without servers; sha
 partner happens directly between devices nearby (ADR-0022, spec section "Partner sharing (v1.2)").
 
 Screens, flows, edge cases, acceptance criteria, data model details and the roadmap are in
-[`spec.md`](spec.md).
+[`docs/archiv/spec-heimro.md`](../../archiv/spec-heimro.md).

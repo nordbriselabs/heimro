@@ -117,5 +117,5 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
 | add a new entity or table       | `packages/home-core`          |
 | build a screen or a component   | `apps/heimro`                 |
 | record an architecture decision | `docs/adr/` (template `0000`) |
-| describe requirements           | `docs/specs/<produkt>/`       |
+| describe what the app is        | `LEITLINIE.md` (founder only) |
 | change TS or Prettier settings  | `packages/config`             |

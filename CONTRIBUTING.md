@@ -43,8 +43,8 @@ location data from images. Anything personal goes to the maintainer privately (s
 ## How changes get in
 
 - Changes reach `main` only through a pull request; `main` is protected and squash-merged.
-- Before you open a pull request, run `pnpm format:check`, `pnpm typecheck`, `pnpm test` and
-  `pnpm guard` (see [`README.md`](README.md) → "Getting started").
+- Before you open a pull request, run `pnpm run format:check`, `pnpm run typecheck`, `pnpm test`
+  and `pnpm run check:home-core` (see [`README.md`](README.md) → "Getting started").
 - Code, commit messages and documentation are in English, and PR titles follow Conventional
   Commits (`fix(home-core): …`). The team writes issues and pull request descriptions in German;
   as an outside contributor you may write them in English or German.

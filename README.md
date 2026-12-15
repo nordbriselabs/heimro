@@ -12,7 +12,7 @@ as a PDF.
 > Garantien pro Raum ab. Alle Daten bleiben auf deinem Gerät – ohne Konto, ohne Cloud.
 
 > **Status:** in development. Heimro is not yet in the App Store or on Google Play. The milestones
-> are in [`docs/specs/heimro/README.md`](docs/specs/heimro/README.md).
+> are planned as GitHub milestones within [`LEITLINIE.md`](LEITLINIE.md).
 
 ## What Heimro stands for
 
@@ -35,7 +35,8 @@ as a PDF.
 - Search across rooms, materials, documents and notes, PDF export of the home record, backup and
   restore
 
-The full specification is in [`docs/specs/heimro/spec.md`](docs/specs/heimro/spec.md).
+What Heimro is and never becomes: [`LEITLINIE.md`](LEITLINIE.md). The former full specification
+is kept as background in [`docs/archiv/spec-heimro.md`](docs/archiv/spec-heimro.md).
 
 ## Repository
 
@@ -48,7 +49,7 @@ Other domains get their own repository ([ADR-0006](docs/adr/0006-ein-repo-pro-be
 | `packages/home-core`   | Shared data model, sync fields, domain logic (no UI) |
 | `packages/config`      | Shared TypeScript and Prettier configuration         |
 | `docs/adr`             | Architecture Decision Records                        |
-| `docs/specs`           | Product specifications and milestones                |
+| `docs/archiv`          | Archived documents, e.g. the former specification    |
 | `docs/architecture.md` | One-page architecture overview                       |
 | `docs/agent-team.md`   | How the agent team works                             |
 
@@ -62,18 +63,19 @@ in `package.json`, easiest via `corepack enable`).
 ```bash
 corepack enable
 pnpm install --frozen-lockfile
-pnpm format:check
-pnpm typecheck
+pnpm run format:check
+pnpm run typecheck
 pnpm test
-pnpm guard
+pnpm run check:home-core
 ```
 
 ## How this project is built
 
 Heimro is developed by a team of AI agents (Claude Code) with the founder as product owner and
 reviewer. The agents plan, implement, test and review in small pull requests; architecture
-decisions are recorded as ADRs in [`docs/adr/`](docs/adr/). Their rules live in
-[`CLAUDE.md`](CLAUDE.md), and [`docs/agent-team.md`](docs/agent-team.md) explains the workflow.
+decisions are recorded as ADRs in [`docs/adr/`](docs/adr/). The workflow is the shared
+NordbriseLabs agent harness ([`docs/agent-team.md`](docs/agent-team.md)); project rules live in
+[`CLAUDE.md`](CLAUDE.md).
 `main` changes only through reviewed pull requests.
 
 ## Contributing and security
