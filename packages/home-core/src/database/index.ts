@@ -7,3 +7,4 @@ export {
   type SnapshotCheck,
 } from './errors';
 export type { MigratedDatabase, SyncDatabase } from './types';
+export { checkpointWal, type WalCheckpointOutcome } from './wal-checkpoint';
