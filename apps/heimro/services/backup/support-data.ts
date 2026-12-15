@@ -10,11 +10,14 @@
  * data while it is read – `home.db` and `home.db-wal` are copied as raw bytes:
  * 1. delete the previous support data (a new one replaces it); an entry support data never
  *    writes is left as it is and does not block the new one;
- * 2. find the files and check the space: archive size plus the 200 MB reserve, before anything is
+ * 2. checkpoint the live connection (ADR-0028 §2), if one is open and its setup ran, so
+ *    `home.db-wal` holds no superseded frames of purged rows; its outcome goes into the manifest
+ *    as `wal_checkpoint`, and no outcome, not even a throw, stops the support data (ADR-0012 §9);
+ * 3. find the files and check the space: archive size plus the 200 MB reserve, before anything is
  *    written;
- * 3. read every file once for its CRC-32, each size compared with what `lstat` reported;
- * 4. write `<cache>/support/<random 128-bit name>/<name>.zip.partial`, each file read again and
- *    checked against step 3, then rename it to `<name>.zip`.
+ * 4. read every file once for its CRC-32, each size compared with what `lstat` reported;
+ * 5. write `<cache>/support/<random 128-bit name>/<name>.zip.partial`, each file read again and
+ *    checked against step 4, then rename it to `<name>.zip`.
  *
  * On any failure everything support data wrote under `<cache>/support/` is deleted again. The data
  * folders are only read.
@@ -27,6 +30,7 @@
  * messages hold codes only, never a path or a file name (ADR-0012 §11).
  */
 import {
+  checkpointWal,
   crc32,
   planStoredZip,
   STORAGE_RESERVE_BYTES,
@@ -35,6 +39,7 @@ import {
   storedZipLocalHeader,
   type StoredZipEntry,
   type StoredZipPlan,
+  type SyncDatabase,
 } from '@nordbrise/home-core';
 
 import type { EntryKind } from '../database/data-folder';
@@ -113,6 +118,22 @@ export const SUPPORT_DATA_STATES = [
 /** The dead end support data is written for (ADR-0012 §9). */
 export type SupportDataState = (typeof SUPPORT_DATA_STATES)[number];
 
+/**
+ * The manifest's `wal_checkpoint` (ADR-0028 §2): what the checkpoint before packing did. The three
+ * outcomes of home-core's `checkpointWal`, `failed` for a throw, and `no-connection` when no live
+ * connection was open or its setup had not run. A code only: never a path, an ID or an error text.
+ */
+export const SUPPORT_WAL_CHECKPOINTS = [
+  'truncated',
+  'blocked',
+  'not-wal',
+  'failed',
+  'no-connection',
+] as const;
+
+/** The outcome of the checkpoint before the support data is packed. */
+export type SupportWalCheckpoint = (typeof SUPPORT_WAL_CHECKPOINTS)[number];
+
 /** `app.id` and `app.version`: plain ASCII, as the backup manifest writes them. */
 const APP_FIELD = /^[0-9A-Za-z][0-9A-Za-z._+-]{0,254}$/;
 
@@ -177,6 +198,11 @@ export interface WriteSupportDataOptions {
    * be one of `SUPPORT_FILE_BASE_NAMES`, so the start can delete it again.
    */
   readonly fileBaseName: string;
+  /**
+   * The live connection to checkpoint before packing (ADR-0028 §2), or null if none is open or its
+   * setup did not run (`checkpointConnection`). Called once, under the lock with writes blocked.
+   */
+  readonly liveDatabase: () => SyncDatabase | null;
 }
 
 /** A finished support data file, ready for `shareAsync`. */
@@ -268,25 +294,29 @@ class SupportArchiveMismatchError extends Error {
 }
 
 /**
- * The bytes of `manifest.json`: `format`, `format_version`, `app`, `created_at` (ms UTC) and
- * `state` – no entry list (the central directory has it), so it stays small and R1 always reads
- * it as `backup-not-recognized`, never as too large. ASCII only.
+ * The bytes of `manifest.json`: `format`, `format_version`, `app`, `created_at` (ms UTC), `state`
+ * and `wal_checkpoint` – no entry list (the central directory has it), so it stays small and R1
+ * always reads it as `backup-not-recognized`, never as too large. ASCII only.
  *
- * @throws {RangeError} if `createdAt` is no safe integer ≥ 0, or `state` or an `app` field is not
- *   of its form.
+ * @throws {RangeError} if `createdAt` is no safe integer ≥ 0, or `state`, `walCheckpoint` or an
+ *   `app` field is not of its form.
  */
 export function encodeSupportDataManifest(input: {
   readonly app: SupportDataApp;
   readonly createdAt: number;
   readonly state: SupportDataState;
+  readonly walCheckpoint: SupportWalCheckpoint;
 }): Uint8Array {
-  const { app, createdAt, state } = input;
+  const { app, createdAt, state, walCheckpoint } = input;
   if (!Number.isSafeInteger(createdAt) || createdAt < 0) {
     throw new RangeError('created_at must be a non-negative safe integer');
   }
-  // Checked at runtime too: the type is erased, and the manifest must never hold anything else.
+  // Checked at runtime too: the types are erased, and the manifest must never hold anything else.
   if (!SUPPORT_DATA_STATES.includes(state)) {
     throw new RangeError('state must be a dead end of ADR-0012 §9');
+  }
+  if (!SUPPORT_WAL_CHECKPOINTS.includes(walCheckpoint)) {
+    throw new RangeError('wal_checkpoint must be a code of ADR-0028 §2');
   }
   if (!APP_FIELD.test(app.id) || !APP_FIELD.test(app.version)) {
     throw new RangeError('app.id and app.version must be plain ASCII');
@@ -297,6 +327,7 @@ export function encodeSupportDataManifest(input: {
     app: { id: app.id, version: app.version },
     created_at: createdAt,
     state,
+    wal_checkpoint: walCheckpoint,
   });
   // Every character is ASCII (checked above), so one character is one UTF-8 byte.
   return Uint8Array.from(json, (character) => character.charCodeAt(0));
@@ -434,16 +465,19 @@ interface CheckedSource extends SupportDataSource {
   readonly crc32: number;
 }
 
-/** Steps 1–4 of the module comment. */
+/** Steps 1–5 of the module comment. */
 async function writeSteps(options: WriteSupportDataOptions): Promise<WrittenSupportData> {
   const { files } = options;
   assertKnownFileBaseName(options.fileBaseName);
   removePreviousSupportData(files);
+  // Before the files are found: the checkpoint changes the sizes `lstat` reports.
+  const walCheckpoint = checkpointLiveDatabase(options.liveDatabase);
 
   const manifest = encodeSupportDataManifest({
     app: options.app,
     createdAt: options.now(),
     state: options.state,
+    walCheckpoint,
   });
   const sources = findSupportDataSources(options.documentDirectory, files);
   const checkedSize = checkSpace(manifest, sources, files);
@@ -490,7 +524,22 @@ function zipEntries(
   ];
 }
 
-/** Step 3: one read per file for its CRC-32; a size other than `lstat`'s is a changed file. */
+/**
+ * Step 2: `checkpointWal` on the live connection, or `no-connection` without one. Never throws:
+ * a throw – of the checkpoint or of finding the connection – is `failed`, and the support data is
+ * packed as before (ADR-0028 §2). The error itself is dropped: it can name a path or a value, and
+ * the manifest holds the code only (ADR-0012 §11).
+ */
+function checkpointLiveDatabase(liveDatabase: () => SyncDatabase | null): SupportWalCheckpoint {
+  try {
+    const database = liveDatabase();
+    return database === null ? 'no-connection' : checkpointWal(database);
+  } catch {
+    return 'failed';
+  }
+}
+
+/** Step 4: one read per file for its CRC-32; a size other than `lstat`'s is a changed file. */
 async function checksumSources(
   sources: readonly SupportDataSource[],
   files: SupportDataFiles,
@@ -509,7 +558,7 @@ async function checksumSources(
   return checked;
 }
 
-/** What step 4 writes. */
+/** What step 5 writes. */
 interface ArchiveToWrite {
   readonly plan: StoredZipPlan;
   readonly manifest: Uint8Array;
@@ -519,8 +568,8 @@ interface ArchiveToWrite {
 }
 
 /**
- * Step 4: creates the partial file and writes each entry's local header and data, the central
- * directory and the end records. Each file is read again and must give step 3's size and CRC-32.
+ * Step 5: creates the partial file and writes each entry's local header and data, the central
+ * directory and the end records. Each file is read again and must give step 4's size and CRC-32.
  */
 async function writeArchive(archive: ArchiveToWrite): Promise<void> {
   const { plan, files } = archive;
@@ -546,7 +595,7 @@ async function writeArchive(archive: ArchiveToWrite): Promise<void> {
   target.close();
 }
 
-/** Copies one file into the archive, checking it against step 3 while it streams. */
+/** Copies one file into the archive, checking it against step 4 while it streams. */
 async function copySource(
   source: CheckedSource | undefined,
   files: SupportDataFiles,

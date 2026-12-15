@@ -5,6 +5,7 @@ import {
   STORAGE_RESERVE_BYTES,
   type DeviceId,
   type MigratedDatabase,
+  type SyncDatabase,
   type SyncDeps,
   type ZipByteSource,
 } from '@nordbrise/home-core';
@@ -21,12 +22,14 @@ import {
   SUPPORT_DATA_FORMAT,
   SUPPORT_DATA_STATES,
   SUPPORT_FILE_BASE_NAMES,
+  SUPPORT_WAL_CHECKPOINTS,
   SupportDataError,
   SupportFolderUnexpectedError,
   writeSupportData,
   type ReadableFile,
   type SupportDataFiles,
   type SupportDataState,
+  type SupportWalCheckpoint,
   type WritableFile,
   type WriteSupportDataOptions,
 } from '../../../services/backup/support-data';
@@ -294,6 +297,7 @@ function options(overrides: Partial<WriteSupportDataOptions> = {}): WriteSupport
     app: BACKUP_APP,
     state: 'snapshot-damaged',
     fileBaseName: FILE_BASE_NAME,
+    liveDatabase: () => null,
     ...overrides,
   };
 }
@@ -485,6 +489,7 @@ describe('writeSupportData: the manifest (AC 2)', () => {
       app: { id: 'de.nordbriselabs.wallory', version: BACKUP_APP.version },
       created_at: CREATED_AT,
       state: 'snapshot-damaged',
+      wal_checkpoint: 'no-connection',
     });
   });
 
@@ -605,7 +610,23 @@ describe('encodeSupportDataManifest', () => {
     app: BACKUP_APP,
     createdAt: CREATED_AT,
     state: 'restore-recovery-failed' as SupportDataState,
+    walCheckpoint: 'truncated' as SupportWalCheckpoint,
   };
+
+  it.each(SUPPORT_WAL_CHECKPOINTS)('writes the checkpoint outcome %s', (walCheckpoint) => {
+    const text = String.fromCharCode(...encodeSupportDataManifest({ ...input, walCheckpoint }));
+    expect(JSON.parse(text)).toMatchObject({ wal_checkpoint: walCheckpoint });
+  });
+
+  it('knows exactly the five checkpoint codes of ADR-0028 §2', () => {
+    expect([...SUPPORT_WAL_CHECKPOINTS].sort()).toEqual([
+      'blocked',
+      'failed',
+      'no-connection',
+      'not-wal',
+      'truncated',
+    ]);
+  });
 
   it.each(SUPPORT_DATA_STATES)('accepts the dead end %s', (state) => {
     const text = String.fromCharCode(...encodeSupportDataManifest({ ...input, state }));
@@ -635,10 +656,128 @@ describe('encodeSupportDataManifest', () => {
     // The casts stand for a caller that bypasses the type; the runtime check must still hold.
     ['a state outside ADR-0012 §9', { state: 'backup-failed' as SupportDataState }],
     ['an empty state', { state: '' as SupportDataState }],
+    ['a checkpoint code outside ADR-0028 §2', { walCheckpoint: 'busy' as SupportWalCheckpoint }],
     ['a non-ASCII app id', { app: { id: 'wällory', version: '1.0.0' } }],
     ['an app version with a space', { app: { id: 'a', version: '1.0 (42)' } }],
   ])('refuses %s', (_label, change) => {
     expect(() => encodeSupportDataManifest({ ...input, ...change })).toThrow(RangeError);
+  });
+});
+
+/** The row `PRAGMA wal_checkpoint(TRUNCATE)` answers with on a live database in WAL mode. */
+const TRUNCATED_ROW = { busy: 0, log: 3, checkpointed: 3 };
+
+/**
+ * A stand-in for the live connection: `all` records the call in `files.calls` and runs `answer`,
+ * which returns the pragma's rows or throws. Only `checkpointWal` touches it.
+ */
+function liveDatabaseAnswering(answer: () => unknown): SyncDatabase {
+  return {
+    all: () => {
+      files.calls.push('checkpoint');
+      return answer();
+    },
+  } as unknown as SyncDatabase;
+}
+
+/** The manifest of the support data at `path`, parsed. */
+function manifestAt(path: string): Record<string, unknown> {
+  return JSON.parse(entriesOf(zipAt(path))[0]?.data ?? '') as Record<string, unknown>;
+}
+
+describe('writeSupportData: the WAL checkpoint (ADR-0028 §2)', () => {
+  it('checkpoints the live connection once, with writes blocked, before the first file is read', async () => {
+    let writesBlockedAtCheckpoint = false;
+    const database = liveDatabaseAnswering(() => {
+      writesBlockedAtCheckpoint = lock.writesBlocked();
+      return [TRUNCATED_ROW];
+    });
+    files.onOpen = (path) => {
+      files.calls.push(`open ${path}`);
+    };
+
+    const written = await writeSupportData(options({ liveDatabase: () => database }));
+
+    const checkpoint = files.calls.indexOf('checkpoint');
+    const firstOpen = files.calls.findIndex((call) => call.startsWith('open '));
+    expect(checkpoint).toBeGreaterThanOrEqual(0);
+    expect(firstOpen).toBeGreaterThan(checkpoint);
+    expect(files.calls.filter((call) => call === 'checkpoint')).toHaveLength(1);
+    expect(writesBlockedAtCheckpoint).toBe(true);
+    expect(manifestAt(written.path)).toMatchObject({ wal_checkpoint: 'truncated' });
+  });
+
+  it('finds the files after the checkpoint, so a truncated -wal is packed empty', async () => {
+    const database = liveDatabaseAnswering(() => {
+      files.addFile(`${DOCUMENTS}/data/home.db`, bytes('database with the log'));
+      files.addFile(`${DOCUMENTS}/data/home.db-wal`, new Uint8Array());
+      return [TRUNCATED_ROW];
+    });
+
+    const written = await writeSupportData(options({ liveDatabase: () => database }));
+
+    const entries = entriesOf(zipAt(written.path));
+    expect(entries[1]).toEqual({ name: 'data/home.db', data: 'database with the log' });
+    expect(entries[2]).toEqual({ name: 'data/home.db-wal', data: '' });
+  });
+
+  it.each([
+    ['blocked', { busy: 1, log: 3, checkpointed: 1 }],
+    ['not-wal', { busy: 0, log: -1, checkpointed: -1 }],
+  ] as const)('records %s and packs as before', async (outcome, row) => {
+    const database = liveDatabaseAnswering(() => [row]);
+
+    const written = await writeSupportData(options({ liveDatabase: () => database }));
+
+    expect(manifestAt(written.path)).toMatchObject({ wal_checkpoint: outcome });
+    expect(entriesOf(zipAt(written.path))[2]).toEqual({ name: 'data/home.db-wal', data: 'wal' });
+  });
+
+  it('records a throwing checkpoint as failed, with no message or path, and still packs every file', async () => {
+    const database = liveDatabaseAnswering(() => {
+      throw new Error(`SQLITE_IOERR: ${DOCUMENTS}/data/home.db`);
+    });
+
+    const written = await writeSupportData(options({ liveDatabase: () => database }));
+
+    const manifest = manifestAt(written.path);
+    expect(manifest).toMatchObject({ wal_checkpoint: 'failed' });
+    expect(JSON.stringify(manifest)).not.toContain('SQLITE');
+    expect(JSON.stringify(manifest)).not.toContain(DOCUMENTS);
+    expect(entriesOf(zipAt(written.path)).map(({ name }) => name)).toEqual([
+      'manifest.json',
+      'data/home.db',
+      'data/home.db-wal',
+      `data/files/${PHOTO}`,
+    ]);
+  });
+
+  it('records an answer of the wrong shape as failed', async () => {
+    const database = liveDatabaseAnswering(() => []);
+
+    const written = await writeSupportData(options({ liveDatabase: () => database }));
+
+    expect(manifestAt(written.path)).toMatchObject({ wal_checkpoint: 'failed' });
+  });
+
+  it('records failed when finding the live connection throws', async () => {
+    const liveDatabase = (): SyncDatabase => {
+      throw new Error('fake: no slot');
+    };
+
+    const written = await writeSupportData(options({ liveDatabase }));
+
+    expect(manifestAt(written.path)).toMatchObject({ wal_checkpoint: 'failed' });
+  });
+
+  it('records no-connection without a live connection and runs no checkpoint', async () => {
+    const liveDatabase = jest.fn((): SyncDatabase | null => null);
+
+    const written = await writeSupportData(options({ liveDatabase }));
+
+    expect(liveDatabase).toHaveBeenCalledTimes(1);
+    expect(files.calls).not.toContain('checkpoint');
+    expect(manifestAt(written.path)).toMatchObject({ wal_checkpoint: 'no-connection' });
   });
 });
 
