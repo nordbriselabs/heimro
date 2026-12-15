@@ -798,6 +798,28 @@ describe('checkStagedBackup: R4 on the staged connection', () => {
     expect(error.cause).toBeInstanceOf(DatabaseError);
   });
 
+  // ADR-0028 §1: like journal-mode, it describes how the app opened the copy, never damage.
+  it('gives restore-check-failed for connection-setup-failed with secure-delete', async () => {
+    writeStagedCopy();
+    const notSecureDelete = (db: SyncDatabase): SyncDatabase =>
+      new Proxy(db, {
+        get: (target, property, receiver) =>
+          property === 'all'
+            ? (query: Parameters<SyncDatabase['all']>[0]) =>
+                sqlTextOf(query).includes('secure_delete = ON')
+                  ? [{ secure_delete: 2 }]
+                  : target.all(query)
+            : Reflect.get(target, property, receiver),
+      });
+
+    const error = await rejectionOf(check(nodePorts({ wrap: notSecureDelete })));
+
+    expect(error.detail).toStrictEqual(restoreCheckFailed('R4'));
+    expect(error.cause).toMatchObject({
+      detail: { code: 'connection-setup-failed', reason: 'secure-delete', actual: 2 },
+    });
+  });
+
   it('gives backup-corrupted with setup for SQLITE_CORRUPT during the setup', async () => {
     writeStagedCopy();
     const corrupt = sqliteDriverError('SQLITE_CORRUPT');

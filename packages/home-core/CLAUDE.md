@@ -161,8 +161,9 @@ Shared data model around the home. Used by Wallory and later products
   so the M3 schema check still has to catch the `RangeError` of deeply nested input.
 - No Drizzle `logger` option outside tests (`logger: true`, `DefaultLogger` or a custom one):
   a logger sees every query with its parameters, so user data would end up in device logs.
-- Every connection runs `setUpConnection()` first, outside a transaction (ADR-0011, point 5):
-  SQLite ≥ 3.35.0, foreign keys on, WAL, `synchronous` FULL, each read back. It never changes
+- Every connection runs `setUpConnection()` first, outside a transaction (ADR-0011, point 5;
+  ADR-0028 §1): SQLite ≥ 3.35.0, foreign keys on, WAL, `synchronous` FULL, `secure_delete` ON
+  (never FAST), each read back. It never changes
   `trusted_schema` or `cell_size_check`, which the app sets first on a backup copy it checks
   (ADR-0012, amendment 8).
 - After the setup, `runMigrations()` brings the schema to the bundled version (ADR-0011, point 4;

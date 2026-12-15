@@ -39,7 +39,8 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   and injects it. `home-core` is typed against Drizzle's synchronous SQLite type and never imports
   Expo code. Tests use better-sqlite3; a stand-in on `node:sqlite` keeps statements active the
   way expo-sqlite does (#127).
-- **Start:** `home-core` sets up the connection (`foreign_keys` on, WAL, `synchronous` FULL), then
+- **Start:** `home-core` sets up the connection (`foreign_keys` on, WAL, `synchronous` FULL,
+  `secure_delete` ON – ADR-0028 §1; each read back, on every connection), then
   its own runner applies all pending migrations in one transaction, after a `VACUUM INTO` copy.
   Repositories only get a database that is fully migrated; otherwise safe mode offers only backup,
   restore and, where it can help, retry.
