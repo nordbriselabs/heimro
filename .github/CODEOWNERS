@@ -1,50 +1,22 @@
-# Founder paths: a PR that touches one of them needs the review of the code owner.
-#
-# The founder keeps five topics (ADR-0033 "Reduce founder gates to five topics"); the paths here
-# are the team's rules, the license files, the app identity and the plan. The data-critical paths
-# (migrations, the backup format) join this list at the beta switch, when the first build goes to
-# external testers.
-#
-# CODEOWNERS is case-sensitive; the founder gate of the merge guard (scripts/guard/gate.mjs) is
-# not. Keep both lists in step and write the paths exactly as they are on disk.
-
-# Agent rules
-.claude/ @Waschndolos
-.claude @Waschndolos
-/scripts/guard/ @Waschndolos
-/scripts/project-sync/ @Waschndolos
-/.github/ @Waschndolos
+# Changes to rule files need the founder's review (template of nordbriselabs/harness).
+# Only rule paths are listed: normal bot PRs must merge without the founder.
+# Patterns without a leading slash match at any depth.
 CLAUDE.md @Waschndolos
-CLAUDE.local.md @Waschndolos
-.mcp.json @Waschndolos
-.npmrc @Waschndolos
-pnpm-workspace.yaml @Waschndolos
-/patches/ @Waschndolos
-patches/ @Waschndolos
-
-# License and contribution terms. License files count at any depth, in both spellings; the gate
-# also matches other letter cases, which CODEOWNERS cannot.
-/LICENSE @Waschndolos
-LICENSE @Waschndolos
-LICENSE.* @Waschndolos
-LICENCE @Waschndolos
-LICENCE.* @Waschndolos
-/CONTRIBUTING.md @Waschndolos
-
-# App identity
-/apps/heimro/app.json @Waschndolos
-/apps/heimro/app.config.* @Waschndolos
-/apps/heimro/eas.json @Waschndolos
-
-# Plan
-/docs/specs/ @Waschndolos
-# A product's spec.md and README.md have no owner (ADR-0024): the last matching pattern wins, and
-# the content check of the merge guard leaves only elaborations to the team. Every other file
-# under docs/specs/ keeps the founder.
-/docs/specs/*/spec.md
-/docs/specs/*/README.md
-# Repeated after the owner-less lines, so docs/specs/.claude/spec.md and the like keep the owner.
+LEITLINIE.md @Waschndolos
 .claude/ @Waschndolos
-.claude @Waschndolos
-patches/ @Waschndolos
-/docs/adr/0000-template.md @Waschndolos
+.github/ @Waschndolos
+LICENSE* @Waschndolos
+LICENCE* @Waschndolos
+NOTICE* @Waschndolos
+CODEOWNERS @Waschndolos
+app.json @Waschndolos
+app.config.* @Waschndolos
+eas.json @Waschndolos
+**/src-tauri/tauri.conf.json @Waschndolos
+.mcp.json @Waschndolos
+
+# Heimro: the project check that protects stored user data and home-core's boundaries,
+# the package manager config (registry, linker) and the inbound license terms.
+/scripts/home-core-check/ @Waschndolos
+.npmrc @Waschndolos
+/CONTRIBUTING.md @Waschndolos
