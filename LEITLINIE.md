@@ -10,8 +10,10 @@ dieser Leitlinie. Etwa eine halbe Seite reicht.
 
 Heimro ist eine Smartphone-App (iOS und Android), in der private Haus- und Wohnungseigentümer
 festhalten, was in ihren Wänden steckt und was wo verbaut wurde: eine durchsuchbare digitale
-Hausakte statt Fotoordnern, Notizen und Tabellen. Kern ist, eine Wand zu fotografieren und
-Leitungen mit Maßen einzuzeichnen.
+Hausakte statt Fotoordnern, Notizen und Tabellen. Sie soll jegliche Information unterstützen,
+die man benötigt um einen Überblick über sein Bauvorhaben, Renovierung oder fertig gestelltes
+Haus/Wohnung braucht - nicht nur Wände und Kabel. Anleitungen (z.B. Wie funktioniert die Heizung),
+Kosten Pro Raum bei der Renovierung, Zählerstände usw.
 
 ## Für wen
 
