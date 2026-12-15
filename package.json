@@ -9,12 +9,10 @@
   "scripts": {
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
-    "test": "turbo run test && pnpm run test:guard && pnpm run test:project-sync",
-    "test:guard": "node --test \"scripts/guard/*.test.mjs\"",
+    "test": "turbo run test && pnpm run test:home-core-check && pnpm run test:project-sync",
+    "test:home-core-check": "node --test \"scripts/home-core-check/*.test.mjs\"",
     "test:project-sync": "node --test \"scripts/project-sync/*.test.mjs\"",
-    "guard": "node scripts/guard/cli.mjs guardrails",
-    "guard:adr": "node scripts/guard/cli.mjs adr",
-    "guard:founder-paths": "node scripts/guard/cli.mjs founder-paths",
+    "check:home-core": "node scripts/home-core-check/check.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },

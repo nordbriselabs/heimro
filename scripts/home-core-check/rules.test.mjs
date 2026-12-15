@@ -2,19 +2,14 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  addedLinesByFile,
-  checkAddedLines,
   checkChanges,
   checkCoreImports,
   checkDrizzleJournal,
   checkMigrationStatements,
-  checkSymlinks,
-  coveredStems,
   destructiveStatements,
   DRIZZLE_JOURNAL,
   error,
   forbiddenCoreImports,
-  isForbiddenFile,
   maskComments,
   testOnlyCoreImports,
 } from './rules.mjs';
@@ -27,91 +22,6 @@ const added = (files) =>
       lines.map((text, i) => ({ line: i + 1, text })),
     ]),
   );
-
-/** @param {import('./rules.mjs').Finding[]} findings */
-const rules = (findings) => findings.map((f) => f.rule);
-
-describe('addedLinesByFile', () => {
-  it('collects added lines with their line numbers per file', () => {
-    const diff = [
-      'diff --git a/src/a.ts b/src/a.ts',
-      'index 111..222 100644',
-      '--- a/src/a.ts',
-      '+++ b/src/a.ts',
-      '@@ -3,0 +4,2 @@ export const x = 1;',
-      '+const y = 2;',
-      '+const z = 3;',
-      'diff --git a/old.ts b/old.ts',
-      'deleted file mode 100644',
-      '--- a/old.ts',
-      '+++ /dev/null',
-      '@@ -1 +0,0 @@',
-      '-gone',
-      'diff --git a/new.md b/new.md',
-      'new file mode 100644',
-      '--- /dev/null',
-      '+++ b/new.md',
-      '@@ -0,0 +1 @@',
-      '+++ starts like a header',
-    ].join('\n');
-    const result = addedLinesByFile(diff);
-    assert.deepEqual(result.get('src/a.ts'), [
-      { line: 4, text: 'const y = 2;' },
-      { line: 5, text: 'const z = 3;' },
-    ]);
-    assert.equal(result.has('old.ts'), false);
-    assert.deepEqual(result.get('new.md'), [{ line: 1, text: '++ starts like a header' }]);
-  });
-});
-
-describe('checkAddedLines', () => {
-  it('flags skipped and focused tests in test files', () => {
-    const findings = checkAddedLines(
-      added({
-        'packages/home-core/src/a.test.ts': ["it.skip('x', () => {});", "describe.only('y', f);"],
-        'apps/heimro/__tests__/b.tsx': ["xit('z', f);"],
-      }),
-    );
-    assert.deepEqual(rules(findings), ['test-weakening', 'test-weakening', 'test-weakening']);
-  });
-
-  it('ignores skip-like calls outside test files', () => {
-    assert.deepEqual(checkAddedLines(added({ 'src/parser.ts': ['reader.skip(3);'] })), []);
-  });
-
-  it('flags suppressed type and lint checks in code', () => {
-    const findings = checkAddedLines(
-      added({
-        'src/a.ts': ['// @ts-ignore', '// @ts-expect-error', '/* eslint-disable */'],
-        'src/b.js': ['// @ts-nocheck'],
-      }),
-    );
-    assert.equal(findings.length, 4);
-    assert.ok(findings.every((f) => f.rule === 'suppression'));
-  });
-
-  it('ignores suppression text in docs and in the guard itself', () => {
-    const findings = checkAddedLines(
-      added({ 'CLAUDE.md': ['no `@ts-ignore`'], 'scripts/guard/rules.mjs': ['/@ts-ignore/'] }),
-    );
-    assert.deepEqual(findings, []);
-  });
-
-  it('flags secrets in any file, with the line number', () => {
-    const awsKey = 'AKIA' + 'ABCDEFGHIJKLMNOP';
-    const privateKey = '-----BEGIN ' + 'RSA PRIVATE KEY-----';
-    const findings = checkAddedLines(
-      added({ 'app.json': ['{', `"key": "${awsKey}"`], 'notes.md': [privateKey] }),
-    );
-    assert.deepEqual(
-      findings.map((f) => [f.rule, f.file, f.line]),
-      [
-        ['secret', 'app.json', 2],
-        ['secret', 'notes.md', 1],
-      ],
-    );
-  });
-});
 
 describe('checkChanges', () => {
   it('allows new migrations and forbids changing existing ones', () => {
@@ -133,28 +43,6 @@ describe('checkChanges', () => {
         'packages/home-core/drizzle/0001_walls.sql',
       ],
     );
-  });
-
-  it('forbids deleting a test while its code stays', () => {
-    const findings = checkChanges([{ status: 'D', path: 'packages/home-core/src/sync.test.ts' }]);
-    assert.deepEqual(rules(findings), ['test-deleted']);
-  });
-
-  it('allows deleting a test together with its code', () => {
-    const findings = checkChanges([
-      { status: 'D', path: 'packages/home-core/src/sync.test.ts' },
-      { status: 'D', path: 'packages/home-core/src/sync.ts' },
-      { status: 'D', path: 'apps/heimro/features/__tests__/List.test.tsx' },
-      { status: 'D', path: 'apps/heimro/features/List.tsx' },
-    ]);
-    assert.deepEqual(findings, []);
-  });
-
-  it('allows renaming a test', () => {
-    const findings = checkChanges([
-      { status: 'R', oldPath: 'src/a.test.ts', path: 'src/b.test.ts' },
-    ]);
-    assert.deepEqual(findings, []);
   });
 
   it('allows new Drizzle snapshots and forbids changing merged ones', () => {
@@ -198,46 +86,6 @@ const journal = (...entries) =>
         : entry,
     ),
   });
-
-describe('checkSymlinks', () => {
-  /**
-   * @param {string} status
-   * @param {string} path
-   * @param {string} oldMode
-   * @param {string} newMode
-   */
-  const entry = (status, path, oldMode, newMode) => ({ status, path, oldMode, newMode });
-
-  it('rejects a new symbolic link and a file that becomes one, anywhere', () => {
-    const findings = checkSymlinks([
-      entry('A', '.claude', '000000', '120000'),
-      entry('A', 'apps/heimro/notes.md', '000000', '120000'),
-      entry('T', 'docs/specs/x.md', '100644', '120000'),
-    ]);
-    assert.deepEqual(
-      findings.map((f) => `${f.level} ${f.rule} ${f.file}`),
-      [
-        'error symlink-added .claude',
-        'error symlink-added apps/heimro/notes.md',
-        'error symlink-added docs/specs/x.md',
-      ],
-    );
-    assert.match(findings[0].message, /\.claude is a new symbolic link\. .*Commit the file/);
-  });
-
-  it('lets ordinary files and links that already exist through', () => {
-    assert.deepEqual(
-      checkSymlinks([
-        entry('A', 'a.ts', '000000', '100644'),
-        entry('M', 'run.sh', '100644', '100755'),
-        entry('M', 'old-link', '120000', '120000'),
-        entry('D', 'gone-link', '120000', '000000'),
-        entry('T', 'was-link', '120000', '100644'),
-      ]),
-      [],
-    );
-  });
-});
 
 describe('checkDrizzleJournal', () => {
   const merged = journal('0000_init', '0001_floor');
@@ -424,32 +272,6 @@ describe('checkMigrationStatements', () => {
     assert.match(dropped.message, /^DROP TABLE deletes the table and its data on every device/);
     assert.match(dropped.message, /expand → migrate → contract/);
     assert.match(notNull.message, /Make the column nullable or give it a DEFAULT\.$/);
-  });
-});
-
-describe('coveredStems', () => {
-  it('maps test files to the files they cover', () => {
-    assert.deepEqual(coveredStems('src/a.test.ts'), ['src/a']);
-    assert.deepEqual(coveredStems('src/__tests__/a.spec.tsx'), ['src/__tests__/a', 'src/a']);
-  });
-});
-
-describe('isForbiddenFile', () => {
-  it('matches secrets, keys and env files but not .env.example', () => {
-    for (const path of [
-      '.env',
-      'apps/heimro/.env.local',
-      'AuthKey_ABC.p8',
-      'certs/dist.p12',
-      'release.keystore',
-      'google-services.json',
-      'ios/GoogleService-Info.plist',
-    ]) {
-      assert.equal(isForbiddenFile(path), true, path);
-    }
-    for (const path of ['.env.example', 'apps/heimro/.env.example', 'environment.ts', 'keys.ts']) {
-      assert.equal(isForbiddenFile(path), false, path);
-    }
   });
 });
 

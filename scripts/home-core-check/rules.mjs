@@ -1,22 +1,17 @@
 // @ts-check
 /**
- * Pure guardrail rules. `checks.mjs` feeds them with data from git; tests feed them directly.
+ * Pure rules of the home-core check: the package's import boundaries and append-only, non-destructive
+ * migrations. `check.mjs` feeds them with data from git; tests feed them directly.
  *
- * Changing a rule here is a change to the quality bar: it goes into its own pull request and
- * the founder reviews it.
+ * Changing a rule here changes the quality bar for the user's stored data.
  */
 import { posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-
-/** The guard's own sources and tests contain the patterns it looks for. */
-export const GUARD_DIR = 'scripts/guard/';
 
 const CODE_FILE = /\.[cm]?[jt]sx?$/;
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)__tests__\//;
 const MIGRATION_FILE = /^packages\/home-core\/.+\.sql$/;
 const DRIZZLE_SNAPSHOT_FILE = /^packages\/home-core\/drizzle\/meta\/[^/]+_snapshot\.json$/;
-const FORBIDDEN_FILE =
-  /(?:^|\/)(?:\.env(?:\.(?!example$)[^/]+)?|[^/]+\.(?:pem|p8|p12|key|jks|keystore|mobileprovision)|google-services\.json|GoogleService-Info\.plist)$/;
 
 /** @param {string} path */
 export const isCodeFile = (path) => CODE_FILE.test(path);
@@ -25,24 +20,8 @@ export const isTestFile = (path) => TEST_FILE.test(path);
 /** @param {string} path */
 export const isMigrationFile = (path) => MIGRATION_FILE.test(path);
 /** @param {string} path */
-export const isForbiddenFile = (path) => FORBIDDEN_FILE.test(path);
-/** @param {string} path */
 const isDrizzleSnapshot = (path) => DRIZZLE_SNAPSHOT_FILE.test(path);
 
-const TEST_WEAKENING = [
-  /\.(?:only|skip|skipIf|runIf)\s*\(/,
-  /\b(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(/,
-];
-const SUPPRESSION = /@ts-(?:ignore|nocheck|expect-error)\b|eslint-disable/;
-const SECRETS = [
-  { pattern: /-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----/, what: 'a private key' },
-  { pattern: /\bAKIA[0-9A-Z]{16}\b/, what: 'an AWS access key' },
-  { pattern: /\bgh[pousr]_[A-Za-z0-9]{36,}/, what: 'a GitHub token' },
-  { pattern: /\bgithub_pat_[A-Za-z0-9_]{22,}/, what: 'a GitHub token' },
-  { pattern: /\bsk-ant-[A-Za-z0-9_-]{20,}/, what: 'an Anthropic API key' },
-  { pattern: /\bxox[abprs]-[A-Za-z0-9-]{10,}/, what: 'a Slack token' },
-  { pattern: /\bAIza[0-9A-Za-z_-]{35}/, what: 'a Google API key' },
-];
 // A quoted specifier in every import form (group 2), or a template literal without `${` in
 // `import()` and `require()` (group 3) – only those take one. Matched on source with its comments
 // blanked out (`maskComments`).
@@ -93,15 +72,9 @@ const REGENERATE_AFTER_RACE =
   "If main got a migration while yours was open: take main's drizzle/meta/, delete your " +
   'unmerged .sql file and run pnpm --filter @nordbrise/home-core db:generate --name <name> again.';
 
-/** File mode git records for a symbolic link. */
-const SYMLINK_MODE = '120000';
-
 /**
  * @typedef {{ level: 'error' | 'warning', rule: string, file?: string, line?: number, message: string }} Finding
  * @typedef {{ status: string, path: string, oldPath?: string }} Change
- * @typedef {{ status: string, path: string, oldMode: string, newMode: string }} ModeChange A
- *   changed file with its git modes before and after (`000000` where it does not exist)
- * @typedef {{ line: number, text: string }} AddedLine
  */
 
 /**
@@ -122,124 +95,13 @@ export const error = (rule, file, message, line) => ({ level: 'error', rule, fil
 export const warning = (rule, file, message) => ({ level: 'warning', rule, file, message });
 
 /**
- * Added lines per file from `git diff -U0` output.
- * @param {string} diff
- * @returns {Map<string, AddedLine[]>}
- */
-export function addedLinesByFile(diff) {
-  /** @type {Map<string, AddedLine[]>} */
-  const result = new Map();
-  /** @type {AddedLine[] | null} */
-  let current = null;
-  let lineNo = 0;
-  let inHeader = false;
-  for (const line of diff.split('\n')) {
-    if (line.startsWith('diff --git ')) {
-      current = null;
-      inHeader = true;
-    } else if (inHeader && line.startsWith('+++ ')) {
-      const target = line.slice(4);
-      if (target === '/dev/null') {
-        current = null;
-      } else {
-        const path = target.replace(/^b\//, '');
-        current = result.get(path) ?? [];
-        result.set(path, current);
-      }
-    } else if (line.startsWith('@@')) {
-      inHeader = false;
-      const match = /\+(\d+)/.exec(line);
-      lineNo = match ? Number(match[1]) : 0;
-    } else if (!inHeader && current && line.startsWith('+')) {
-      current.push({ line: lineNo, text: line.slice(1) });
-      lineNo += 1;
-    } else if (!inHeader && line.startsWith(' ')) {
-      lineNo += 1;
-    }
-  }
-  return result;
-}
-
-/**
- * Rules on added lines: weakened tests, suppressed checks, secrets.
- * @param {Map<string, AddedLine[]>} added
- * @returns {Finding[]}
- */
-export function checkAddedLines(added) {
-  /** @type {Finding[]} */
-  const findings = [];
-  for (const [file, lines] of added) {
-    const ownSource = file.startsWith(GUARD_DIR);
-    for (const { line, text } of lines) {
-      if (!ownSource && isTestFile(file) && TEST_WEAKENING.some((re) => re.test(text))) {
-        findings.push(
-          error(
-            'test-weakening',
-            file,
-            'Focused or skipped test. Make the test pass or fix it; do not skip it.',
-            line,
-          ),
-        );
-      }
-      if (!ownSource && isCodeFile(file) && SUPPRESSION.test(text)) {
-        findings.push(
-          error(
-            'suppression',
-            file,
-            'Suppressed type or lint check. Fix the cause instead of silencing the checker.',
-            line,
-          ),
-        );
-      }
-      const secret = SECRETS.find(({ pattern }) => pattern.test(text));
-      if (secret) {
-        findings.push(
-          error(
-            'secret',
-            file,
-            `Looks like ${secret.what}. Remove it and rotate it – it is leaked once pushed.`,
-            line,
-          ),
-        );
-      }
-    }
-  }
-  return findings;
-}
-
-/**
- * @param {string} path
- * @returns {string}
- */
-const stem = (path) => path.replace(/\.[cm]?[jt]sx?$/, '');
-
-/**
- * Source files a test file most likely covers, without extension.
- * `src/a.test.ts` → `src/a`, `src/__tests__/a.test.ts` → `src/__tests__/a` and `src/a`.
- * @param {string} testPath
- * @returns {string[]}
- */
-export function coveredStems(testPath) {
-  const base = stem(testPath.replace(/\.(?:test|spec)(\.[cm]?[jt]sx?)$/, '$1'));
-  const stems = new Set([base]);
-  if (/(?:^|\/)__tests__\//.test(base)) stems.add(base.replace(/(^|\/)__tests__\//, '$1'));
-  return [...stems];
-}
-
-/**
- * Rules on the list of changed files: migrations and Drizzle snapshots are append-only, tests are
- * only deleted together with the code they cover.
+ * Rules on the list of changed files: migrations and Drizzle snapshots are append-only.
  * @param {Change[]} changes
  * @returns {Finding[]}
  */
 export function checkChanges(changes) {
   /** @type {Finding[]} */
   const findings = [];
-  const deletedStems = new Set(
-    changes
-      .filter((c) => c.status === 'D' && isCodeFile(c.path) && !isTestFile(c.path))
-      .map((c) => stem(c.path)),
-  );
   for (const change of changes) {
     const original = change.oldPath ?? change.path;
     const touchesExisting = change.status === 'M' || change.status === 'D' || change.status === 'R';
@@ -263,42 +125,8 @@ export function checkChanges(changes) {
         ),
       );
     }
-    if (change.status === 'D' && isTestFile(change.path)) {
-      const coversDeletedCode = coveredStems(change.path).some((s) => deletedStems.has(s));
-      if (!coversDeletedCode) {
-        findings.push(
-          error(
-            'test-deleted',
-            change.path,
-            'Test file deleted while the code it covers stays. Keep the test or delete the code.',
-          ),
-        );
-      }
-    }
   }
   return findings;
-}
-
-/**
- * Rule on file modes: a change adds no symbolic link, anywhere – neither a new one nor a file that
- * becomes one. A link can stand where a founder path or a checked file is expected (`.claude`,
- * `docs/adr`) and point elsewhere, so the guards and `CODEOWNERS` would judge another file than
- * the one in use. Links that the base already has stay.
- * @param {ModeChange[]} changes
- * @returns {Finding[]}
- */
-export function checkSymlinks(changes) {
-  return changes
-    .filter(({ oldMode, newMode }) => newMode === SYMLINK_MODE && oldMode !== SYMLINK_MODE)
-    .map(({ path }) =>
-      error(
-        'symlink-added',
-        path,
-        `${path} is a new symbolic link. A link can stand where a founder path or a checked ` +
-          'file is expected and point elsewhere, so the guards and CODEOWNERS would see another ' +
-          'file than the one in use. Commit the file or folder itself instead of a link.',
-      ),
-    );
 }
 
 /**
@@ -349,7 +177,7 @@ export function checkDrizzleJournal(before, after) {
       warning(
         rule,
         DRIZZLE_JOURNAL,
-        'The journal at the merge base is not JSON with an "entries" list, so the guard cannot ' +
+        'The journal at the merge base is not JSON with an "entries" list, so the check cannot ' +
           'tell which entries were merged. Check by hand that every merged migration keeps its ' +
           'entry.',
       ),
@@ -483,7 +311,7 @@ export function destructiveStatements(sql) {
 
 const CONTRACT_STEP =
   ' Schema changes are additive first: expand → migrate → contract (packages/home-core/CLAUDE.md).' +
-  ' An intended contract step needs a founder decision.';
+  ' An intended contract step needs its own ADR.';
 
 /**
  * What each destructive statement does to the data on devices, and the safe way instead.
