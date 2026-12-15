@@ -14,14 +14,21 @@ permissions:
   contents: read
 
 jobs:
-  # Shared harness checks: secrets, skipped tests, eslint-disable/@ts-ignore, deleted tests,
-  # CLAUDE.md size. No `migrations-path`: Drizzle appends to drizzle/meta/_journal.json with
-  # every new migration, so the whole folder cannot be append-only; the home-core job checks it.
+  # Shared harness checks: secrets, skipped and focused tests, eslint-disable/@ts-ignore,
+  # deleted tests, CLAUDE.md size, append-only migrations. Drizzle appends to
+  # meta/_journal.json with every new migration, so that one file may change (never be deleted).
   guardrails:
     uses: nordbriselabs/harness/.github/workflows/guardrails.yml@main
+    with:
+      migrations-path: packages/home-core/drizzle/
+      migrations-mutable: meta/_journal.json
 
   check:
     runs-on: ubuntu-latest
+    # No telemetry from build tools (turbo phones home by default).
+    env:
+      DO_NOT_TRACK: '1'
+      TURBO_TELEMETRY_DISABLED: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
