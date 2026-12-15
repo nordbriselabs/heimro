@@ -52,6 +52,15 @@ const NOT_SHAREABLE: PreviousManualBackup = {
   takenAt: TAKEN_AT,
   shareablePath: null,
 };
+// Noon UTC on 1 November 2026: an older backup that goes too and whose ZIP ends intact (#124).
+const OLDER_TAKEN_AT = 1_793_534_400_000;
+const OLDER_ZIP = `${FAKE_DOCUMENT_DIRECTORY}/backups/manual/${OLDER_TAKEN_AT}/Heimro-Backup-2026-11-01.zip`;
+const OLDER_SHAREABLE: PreviousManualBackup = {
+  kind: 'found',
+  takenAt: TAKEN_AT,
+  shareablePath: null,
+  olderShareable: { takenAt: OLDER_TAKEN_AT, shareablePath: OLDER_ZIP },
+};
 
 /** An `ask` that answers with `choices` in order and records every dialog it was shown. */
 function scriptedAsk(...choices: string[]) {
@@ -129,6 +138,21 @@ describe('safeModeBackupConfirmation', () => {
     expect(dialog?.dismissChoice).toBe('cancel');
   });
 
+  it('names both dates and offers the older intact backup when the newest cannot be read', () => {
+    const dialog = safeModeBackupConfirmation(OLDER_SHAREABLE, TEXTS);
+
+    expect(dialog?.title).toBe(CONFIRMATION_TITLE);
+    expect(dialog?.message).toBe(
+      `Auf diesem Gerät liegen ein Backup vom Dienstag, 1. Dezember 2026 und ein älteres vom Sonntag, 1. November 2026. Ein neues Backup löscht die vorherigen Backups. Diese Version von Heimro kann das neue Backup vielleicht nicht wiederherstellen, die vorherigen vielleicht schon. Heimro kann das Backup vom Dienstag, 1. Dezember 2026 gerade nicht lesen und deshalb nicht zum Teilen anbieten. Das ältere vom Sonntag, 1. November 2026 deshalb zuerst teilen und sicher ablegen, zum Beispiel auf einem Computer. Um auch das vom Dienstag, 1. Dezember 2026 zu behalten, abbrechen und ${CLOSE_HEIMRO} und das Backup erneut starten.`,
+    );
+    expect(labelsOf(dialog)).toEqual([
+      ['share-previous', 'Älteres teilen', 'default'],
+      ['cancel', 'Abbrechen', 'cancel'],
+      ['create-backup', 'Neues Backup erstellen', 'destructive'],
+    ]);
+    expect(dialog?.dismissChoice).toBe('cancel');
+  });
+
   it('asks without a date when it could not check for a previous backup', () => {
     const dialog = safeModeBackupConfirmation({ kind: 'unknown' }, TEXTS);
 
@@ -162,6 +186,20 @@ describe('afterShareConfirmation', () => {
       ['create-backup', 'Neues Backup erstellen', 'destructive'],
     ]);
     expect(dialog.dismissChoice).toBe('cancel');
+  });
+
+  it('says that the new backup deletes more than one after sharing the older backup', () => {
+    const dialog = afterShareConfirmation(OLDER_TAKEN_AT, TEXTS, true);
+
+    expect(dialog.title).toBe(AFTER_SHARE_TITLE);
+    expect(dialog.message).toBe(
+      'Ist das Backup vom Sonntag, 1. November 2026 sicher abgelegt, zum Beispiel auf einem Computer? Erst dann das neue Backup erstellen. Es löscht die vorherigen Backups auf diesem Gerät.',
+    );
+    expect(labelsOf(dialog)?.map(([choice]) => choice)).toEqual([
+      'share-previous',
+      'cancel',
+      'create-backup',
+    ]);
   });
 });
 
@@ -319,6 +357,24 @@ describe('runConfirmedSafeModeBackup', () => {
     expect(startBackup).not.toHaveBeenCalled();
   });
 
+  it('shares the older intact backup when the newest cannot be read, then asks again', async () => {
+    const { options, shown, startBackup, share } = optionsFor(
+      OLDER_SHAREABLE,
+      'share-previous',
+      'create-backup',
+    );
+
+    await expect(runConfirmedSafeModeBackup(options)).resolves.toEqual({
+      kind: 'ran',
+      result: BACKUP_RESULT,
+    });
+    expect(share).toHaveBeenCalledWith(OLDER_ZIP);
+    expect(share).toHaveBeenCalledTimes(1);
+    expect(shown.map((dialog) => dialog.title)).toEqual([CONFIRMATION_TITLE, AFTER_SHARE_TITLE]);
+    expect(shown[1]?.message).toContain('Backup vom Sonntag, 1. November 2026 sicher abgelegt');
+    expect(startBackup).toHaveBeenCalledTimes(1);
+  });
+
   it('asks when it could not check for a previous backup', async () => {
     const { options, shown, startBackup } = optionsFor({ kind: 'unknown' }, 'create-backup');
 
@@ -369,6 +425,25 @@ describe('runConfirmedSafeModeBackup', () => {
       expect(startBackup).not.toHaveBeenCalled();
       expect(files.entries()).toEqual(before);
       expect(files.bytesOf(PREVIOUS_ZIP)).toBe(bytes);
+    });
+
+    // #124: the newest backup that goes cannot be read, an older one that goes too can.
+    it('offers the older intact backup when the newest cannot be read', async () => {
+      const files = deviceWithPreviousBackup();
+      files.addFile(OLDER_ZIP, storedZip());
+      files.failOn('readEnd', PREVIOUS_ZIP);
+      const before = files.entries();
+      const { options, shown, startBackup, share } = deviceOptions(
+        files,
+        'share-previous',
+        'cancel',
+      );
+
+      await expect(runConfirmedSafeModeBackup(options)).resolves.toEqual({ kind: 'cancelled' });
+      expect(shown[0]?.message).toContain('ein älteres vom Sonntag, 1. November 2026.');
+      expect(share).toHaveBeenCalledWith(OLDER_ZIP);
+      expect(startBackup).not.toHaveBeenCalled();
+      expect(files.entries()).toEqual(before);
     });
 
     it('asks nothing on a device without a manual backup', async () => {

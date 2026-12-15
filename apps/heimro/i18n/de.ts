@@ -375,6 +375,9 @@ export const de = {
         'Auf diesem Gerät liegt ein Backup vom {{date}}. Ein neues Backup löscht es. Diese Version von Heimro kann das neue Backup vielleicht nicht wiederherstellen, das vorherige vielleicht schon. Das vorherige deshalb zuerst teilen und sicher ablegen, zum Beispiel auf einem Computer.',
       notShareable:
         'Auf diesem Gerät liegt ein Backup vom {{date}}. Ein neues Backup löscht es. Diese Version von Heimro kann das neue Backup vielleicht nicht wiederherstellen, das vorherige vielleicht schon. Heimro kann das vorherige gerade nicht lesen und deshalb nicht zum Teilen anbieten. Um es zu behalten, abbrechen und Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und das Backup erneut starten.',
+      // The newest backup that goes cannot be read, an older one that goes too can (#124).
+      olderShareable:
+        'Auf diesem Gerät liegen ein Backup vom {{date}} und ein älteres vom {{olderDate}}. Ein neues Backup löscht die vorherigen Backups. Diese Version von Heimro kann das neue Backup vielleicht nicht wiederherstellen, die vorherigen vielleicht schon. Heimro kann das Backup vom {{date}} gerade nicht lesen und deshalb nicht zum Teilen anbieten. Das ältere vom {{olderDate}} deshalb zuerst teilen und sicher ablegen, zum Beispiel auf einem Computer. Um auch das vom {{date}} zu behalten, abbrechen und Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und das Backup erneut starten.',
       unknown:
         'Heimro konnte nicht prüfen, ob auf diesem Gerät schon ein Backup liegt. Ein neues Backup löscht ein vorheriges. Diese Version von Heimro kann das neue Backup vielleicht nicht wiederherstellen. Um ein vorheriges Backup zu behalten, abbrechen und Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und das Backup erneut starten.',
     },
@@ -384,9 +387,13 @@ export const de = {
       title: 'Vorheriges Backup sicher abgelegt?',
       message:
         'Ist das Backup vom {{date}} sicher abgelegt, zum Beispiel auf einem Computer? Erst dann das neue Backup erstellen. Es löscht das vorherige auf diesem Gerät.',
+      // After sharing the older backup of `message.olderShareable` (#124).
+      messageOlder:
+        'Ist das Backup vom {{date}} sicher abgelegt, zum Beispiel auf einem Computer? Erst dann das neue Backup erstellen. Es löscht die vorherigen Backups auf diesem Gerät.',
     },
     action: {
       sharePrevious: 'Vorheriges teilen',
+      shareOlder: 'Älteres teilen',
       shareAgain: 'Erneut teilen',
       createBackup: 'Neues Backup erstellen',
       cancel: 'Abbrechen',

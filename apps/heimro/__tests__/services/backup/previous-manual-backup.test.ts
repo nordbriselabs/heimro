@@ -135,9 +135,9 @@ describe('findPreviousManualBackup', () => {
     });
   });
 
-  // ADR-0034 §4: the dialog names the newest backup that goes, even if an older one that goes
-  // too could be shared (edge case in `pickPreviousBackup`).
-  it('names a newer backup that cannot be read over an older intact one, without a path', () => {
+  // ADR-0034 §4: the dialog names the newest backup that goes; if it cannot be read, the newest
+  // intact one that goes too is offered for sharing instead (#124).
+  it('names a newer backup that cannot be read and offers an older intact one to share', () => {
     const files = createFakeLeftoverFiles();
     files.addFile(OLDER_ZIP, storedZip());
     files.addFile(NEWER_ZIP, storedZip());
@@ -147,7 +147,75 @@ describe('findPreviousManualBackup', () => {
       kind: 'found',
       takenAt: NEWER_MS,
       shareablePath: null,
+      olderShareable: { takenAt: OLDER_MS, shareablePath: OLDER_ZIP },
     });
+  });
+
+  it('offers the newest of several older intact backups, by <ms>', () => {
+    const files = createFakeLeftoverFiles();
+    const oldest = `${MANUAL}/900/Heimro-Backup.zip`;
+    // "1000" lists before "900": the newer intact folder comes first.
+    files.addFile(`${MANUAL}/1000/Heimro-Backup.zip`, storedZip());
+    files.addFile(oldest, storedZip());
+    files.addFile(NEWER_ZIP, storedZip());
+    files.failOn('readEnd', NEWER_ZIP);
+
+    expect(find(files).previous).toEqual({
+      kind: 'found',
+      takenAt: NEWER_MS,
+      shareablePath: null,
+      olderShareable: { takenAt: 1000, shareablePath: `${MANUAL}/1000/Heimro-Backup.zip` },
+    });
+  });
+
+  it('offers no older backup that was cut short next to a newer one that cannot be read', () => {
+    const files = createFakeLeftoverFiles();
+    files.addFile(OLDER_ZIP, cutShortZip());
+    files.addFile(NEWER_ZIP, storedZip());
+    files.failOn('readEnd', NEWER_ZIP);
+
+    expect(find(files).previous).toEqual({
+      kind: 'found',
+      takenAt: NEWER_MS,
+      shareablePath: null,
+    });
+  });
+
+  it('never offers the kept marked backup next to a newer one that cannot be read', () => {
+    const files = createFakeLeftoverFiles();
+    files.addFile(OLDER_ZIP, storedZip());
+    mark(files, OLDER_MS);
+    files.addFile(NEWER_ZIP, storedZip());
+    files.failOn('readEnd', NEWER_ZIP);
+
+    expect(find(files).previous).toEqual({
+      kind: 'found',
+      takenAt: NEWER_MS,
+      shareablePath: null,
+    });
+  });
+
+  // The offered older backup is one B8 in safe mode then deletes: the dialog and B8 judge the
+  // folders separately, but by one rule (`foldersReplacedInSafeMode`).
+  it('offers an older intact backup that B8 in safe mode then deletes', () => {
+    const files = createFakeLeftoverFiles();
+    files.addFile(OLDER_ZIP, storedZip());
+    files.addFile(NEWER_ZIP, storedZip());
+    files.failOn('readEnd', NEWER_ZIP);
+    const named = find(files).previous;
+    const newFolder = `${MANUAL}/${NEWER_MS + 1}`;
+    files.addFile(`${newFolder}/Heimro-Backup-2027-01-02.zip`, storedZip());
+
+    deletePreviousManualBackups({
+      files,
+      manualFolder: MANUAL,
+      newFolder,
+      mode: 'safe',
+      reportError: () => undefined,
+    });
+
+    expect(named).toMatchObject({ olderShareable: { takenAt: OLDER_MS } });
+    expect(files.kind(`${MANUAL}/${OLDER_MS}`)).toBe('missing');
   });
 
   it('names the newest unreadable backup when no ZIP ends intact', () => {
