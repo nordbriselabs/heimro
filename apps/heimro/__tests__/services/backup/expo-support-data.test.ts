@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import type { DeviceId, MigratedDatabase } from '@nordbrise/home-core';
 
 import { BACKUP_APP } from '../../../services/backup/backup-app';
 import {
@@ -12,6 +13,8 @@ import {
   SupportDataError,
   SupportFolderUnexpectedError,
 } from '../../../services/backup/support-data';
+import { holdDatabase, releaseDatabase } from '../../../services/database/live-database-slot';
+import type { SyncDatabase } from '../../../services/database/start-database';
 
 /** The in-memory stand-in for expo-file-system and the native module, keyed by plain path. */
 interface FakePlatform {
@@ -159,6 +162,7 @@ beforeEach(() => {
 
 afterEach(() => {
   jest.restoreAllMocks();
+  releaseDatabase();
 });
 
 describe('writeLiveSupportData', () => {
@@ -176,6 +180,36 @@ describe('writeLiveSupportData', () => {
     expect(fake.calls).toContain(`File.open ${ZIP}.partial w`);
     expect(fake.calls).toContain('File.open /app/Documents/data/home.db r');
     expect(fake.calls).toContain('requireNativeModule StoredFileStat');
+  });
+
+  it('records no-connection while the slot holds no database', async () => {
+    const written = await writeLiveSupportData('snapshot-damaged');
+
+    const zip = fake.tree.get(written.path);
+    if (!(zip instanceof Uint8Array)) throw new Error('no ZIP written');
+    expect(String.fromCharCode(...zip)).toContain('"wal_checkpoint":"no-connection"');
+  });
+
+  it('checkpoints the connection the slot holds and records the outcome', async () => {
+    const all = jest.fn(() => [{ busy: 0, log: 2, checkpointed: 2 }]);
+    const database = { all } as unknown as SyncDatabase;
+    holdDatabase({
+      status: {
+        kind: 'ready',
+        database: database as unknown as MigratedDatabase,
+        deviceId: '019a0000-0000-7000-8000-0000000000aa' as DeviceId,
+        snapshotPath: null,
+      },
+      connection: { database, close: () => undefined },
+      dataFolder: 'ready',
+    });
+
+    const written = await writeLiveSupportData('snapshot-damaged');
+
+    expect(all).toHaveBeenCalledTimes(1);
+    const zip = fake.tree.get(written.path);
+    if (!(zip instanceof Uint8Array)) throw new Error('no ZIP written');
+    expect(String.fromCharCode(...zip)).toContain('"wal_checkpoint":"truncated"');
   });
 
   it('rejects with insufficient-storage and leaves nothing in the cache', async () => {

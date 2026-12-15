@@ -13,7 +13,9 @@ import { Directory, File, FileMode, Paths } from 'expo-file-system';
 
 import { i18n } from '../../i18n';
 import { loadStoredFileStat } from '../../modules/stored-file-stat';
+import { checkpointConnection } from '../database/checkpoint-connection';
 import { createExpoDatabaseFiles } from '../database/expo-database-files';
+import { heldDatabase } from '../database/live-database-slot';
 import { fileUriToPath, pathToFileUri } from '../database/paths';
 import type { FileStat } from '../files/file-stat';
 import { BACKUP_APP } from './backup-app';
@@ -79,7 +81,8 @@ export class DirectoryNotEmptyError extends Error {
 
 /**
  * Writes new support data for the dead end `state` (ADR-0012 §9) and
- * returns the finished ZIP. The previous one is deleted first.
+ * returns the finished ZIP. The previous one is deleted first. The connection held in the slot is
+ * checkpointed before packing, if it is open and its setup ran (ADR-0028 §2).
  *
  * @throws {SupportDataError} as `writeSupportData` does.
  */
@@ -95,6 +98,7 @@ export function writeLiveSupportData(state: SupportDataState): Promise<WrittenSu
     app: BACKUP_APP,
     state,
     fileBaseName: i18n.t('supportData.fileName'),
+    liveDatabase: () => checkpointConnection(heldDatabase()),
   });
 }
 
