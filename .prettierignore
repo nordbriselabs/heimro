@@ -8,3 +8,7 @@ pnpm-lock.yaml
 packages/home-core/drizzle
 # Written by packages/home-core/scripts/bundle-migrations.mjs; the bundle test compares it byte by byte
 packages/home-core/src/migrations/bundle.generated.ts
+# Vendored from nordbriselabs/harness by its installer; must stay byte-identical to the harness
+.claude/harness
+.claude/agents
+.claude/skills
