@@ -7,14 +7,11 @@ All architecture decisions of Nordbrise Labs live here – for all products and 
 - File name: `NNNN-short-title.md`, numbered consecutively, template: `0000-template.md`.
 - The **Scope** field says what the ADR applies to: `org`, `home-core` or a product name such as `wallory`.
 - Status: `Proposed` → `Accepted` → possibly `Superseded by ADR-NNNN` or `Rejected`.
-- The `architect` drafts an ADR as `Proposed`. Once the reviews (`pr-reviewer` and
-  `security-reviewer` – an ADR is never review tier `docs`, ADR-0038) have no open must-fix findings, it sets `Accepted` or `Rejected` in the same pull request and
-  fills **Decided by**. The founder's gate is the merge. This applies from ADR-0012 on; ADR-0001
-  to ADR-0011 were decided by the founder. From ADR-0012 on, CI fails if a decided ADR has no
-  filled **Decided by** line.
-- The CI check `adr-approval` stays red while a pull request contains a `Proposed` ADR and fails
-  if an agent commit edits, renames or deletes an ADR that is decided on `main`.
-- Keep the status column of the table below in sync with the ADR files; CI warns when they differ.
+- Since the switch to the shared agent harness, the team writes, reviews and merges ADRs itself
+  (rules in `.claude/harness/regeln.md` → "ADRs"); there is no ADR approval gate in CI any more.
+  ADR-0001 to ADR-0011 were decided by the founder; older ADRs that describe the former gates
+  stay as written.
+- Keep the status column of the table below in sync with the ADR files.
 - Decided ADRs are not rewritten. If a decision changes, a new ADR supersedes the old one; marking
   the old one `Superseded by ADR-NNNN` or "amended by ADR-NNNN" is a founder edit.
 - An ADR that affects code goes into the same pull request as the code.
