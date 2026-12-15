@@ -226,6 +226,7 @@ describe('repositoryErrorKeys', () => {
       reference: { entity: 'wall', column: 'room_id' },
       blockedBy: { state: 'trashed', entity: 'wall', id: '019a8f3c-5e2b-7d41-9c3a-0000000000a4' },
     },
+    { code: 'checkpoint-failed' },
   ])('gives the general message for $code, which no repository call throws', (detail) => {
     expect(keysOf(detail)).toEqual(UNEXPECTED);
   });
