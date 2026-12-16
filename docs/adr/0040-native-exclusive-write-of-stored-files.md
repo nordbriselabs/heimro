@@ -12,7 +12,8 @@
   file facts plus `unlink`, gets two writing functions; additive). `syncToStorage` and the
   `FileSync` port of ADR-0035 §2 stay as decided. Marking them "amended by ADR-0040" is a founder
   edit.
-- **Related:** #154 (blocked by this decision), #34 and PR #152 (file service, `StoredFileWrites`),
+- **Related:** #154 (replaced by #156, the `syncToStorage` part, and #157, the write part, which
+  waits for this ADR), #34 and PR #152 (file service, `StoredFileWrites`),
   #35 (photo save), #10 rules 1, 4, 7, 9; [ADR-0026](0026-purge-and-orphaned-files.md) (orphan
   cleanup); [ADR-0038](0038-review-tiers-and-leaner-adrs.md) §2 (d)
 
@@ -85,6 +86,26 @@ entry at `path` gives `EEXIST`, which throws. Not recursive.
 1. `open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)`, on iOS also `O_CLOEXEC`. With
    `O_CREAT | O_EXCL` any entry at `path` – a file, a folder, a link, a dangling link – fails with
    `EEXIST`, and nothing is followed; `O_NOFOLLOW` states the intent once more.
+
+   `O_NOFOLLOW` and `O_EXCL` protect **only the last component** of `path`; the kernel still
+   follows a link in any parent folder. The parent folders from `data/` down to the file's folder
+   are secured by the file service, not by this call: before the call, `ensureFolder` (PR #152)
+   checks every folder with `lstat` and refuses a link or any other non-folder, and compares each
+   folder's `realpath` with the expected canonical path; after the write, the file's `realpath`
+   must lie inside `realpath(data/files)` (ADR-0035 §1 step 2, #10 rule 4), else the save fails
+   with `files-folder-unsafe` and no row is created. A native chain of `openat` calls with
+   `O_NOFOLLOW` per folder would close the gap between check and write as well, but
+   `android.system.Os` offers no `openat` (nor `mkdirat` or `fstatat`) in its public API
+   [android-os], so the Android side would need JNI or its own C code; ruled out for now. The
+   module PR confirms this against the `compileSdkVersion` it builds with; should `Os` gain
+   `openat`, a descriptor chain is the option to re-examine.
+
+   Residual risk: a parent folder swapped for a link between the file service's check and the
+   `open` lets the bytes land in a new file **outside** `data/files/`. The check after the write
+   catches it, the save fails and no row is created, but that file is an orphan the orphan
+   cleanup of ADR-0026 does not find, as it only walks `data/files/`. The swap needs code that
+   runs as the app inside its private container, while the capture lock holds.
+
 2. Write all bytes: loop until every byte is written, continue after a short write, retry on
    `EINTR`; every other error throws. Zero bytes are allowed and leave an empty file.
 3. `fstat` the descriptor: anything but a regular file whose `st_size` equals the number of
@@ -148,15 +169,21 @@ privacy report of the EAS build again.
   folder or a dangling link is at `path` (for the links: the link's target is unchanged and no
   file appears there); `createDirectory` creates one folder and rejects on any existing entry, a
   link included; no native error holds a path; the time of writing a 3 MB file is recorded.
+- **Device check of a link in a parent folder**, through the file service on a device: with a
+  folder under `data/files/` replaced by a link to a folder outside it (for example
+  `data/files/photo` as a link), a photo save fails with `files-folder-unsafe`, no row is
+  created, and no file appears at the link's target. If the order of a test cannot stop a file
+  appearing there (a swap after the folder check), the check records where the orphan lands, so
+  the residual risk of §2 step 1 is documented.
 - The tests of the file service (PR #152) on fakes stay as they are: the port and its contract
   do not change.
 
 ### 6. Follow-up work
 
-1. #154 is split: the `syncToStorage` part (native function, `index.ts`, live `FileSync` adapter,
-   self-test, README) is unchanged by this ADR and goes ahead on its own; the write part
-   (`createDirectory`, `writeNewFile`, live `StoredFileWrites` adapter) starts after this ADR is
-   merged. Both may share one development build and one device check run.
+1. #154 is split: the `syncToStorage` part (#156: native function, `index.ts`, live `FileSync`
+   adapter, self-test, README) is unchanged by this ADR and goes ahead on its own; the write part
+   (#157: `createDirectory`, `writeNewFile`, live `StoredFileWrites` adapter) starts after this
+   ADR is merged. Both may share one development build and one device check run.
 2. The save path is released to users only after both parts and their device checks
    (ADR-0035 §4 and §5 point 2, unchanged).
 
@@ -189,8 +216,11 @@ privacy report of the EAS build again.
   migration, no backup or `change_log` change, no `home-core` change. No app version that writes
   photos has shipped.
 - **Data integrity:** a stored file is now created by an exclusive `open` that never follows a
-  link, so the photo's bytes land at the path its row will name and nowhere else. A failed write
-  leaves at most a partial orphan, never a row (ADR-0035 §1 unchanged).
+  link in its last component, and its parent folders are checked by the file service before and
+  after the write. So whenever a row is created, the photo's bytes are at the path that row names,
+  inside `data/files/`. A failed write leaves at most a partial orphan, never a row (ADR-0035 §1
+  unchanged); only a parent folder swapped for a link between check and write can leave that
+  orphan outside `data/files/`, where the ADR-0026 cleanup does not reach it (§2 step 1).
 - **Module:** additive; `lstat`, `realpath`, `list`, `unlink`, `mtimeMs` and `syncToStorage` keep
   their shape and behaviour. The module now writes, so it is no longer only a file-facts module;
   its name stays, as renaming it would touch every adapter for no gain.
