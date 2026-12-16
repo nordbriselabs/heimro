@@ -1,12 +1,12 @@
 import { Paths } from 'expo-file-system';
 import { useLocalSearchParams } from 'expo-router';
 
-import { storedPhotoUri } from '../../../../features/photos/photo-viewer';
 import { PhotoViewerScreen } from '../../../../features/photos/photo-viewer-screen';
+import { storedFileUri } from '../../../../services/files/stored-file-uri';
 
 /** The URI of a stored photo file below the app's document directory, read on the device. */
 function resolveOnDevice(filePath: string): string | null {
-  return storedPhotoUri(Paths.document.uri, filePath);
+  return storedFileUri(Paths.document.uri, filePath);
 }
 
 /**

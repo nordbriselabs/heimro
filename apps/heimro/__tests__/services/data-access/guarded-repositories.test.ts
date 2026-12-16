@@ -69,6 +69,7 @@ const METHODS: readonly {
   { repository: 'photo', method: 'listByProperty', access: 'read', args: [ID] },
   { repository: 'photo', method: 'listByRoom', access: 'read', args: [ID] },
   { repository: 'photo', method: 'listByWall', access: 'read', args: [ID] },
+  { repository: 'photo', method: 'listWallSummariesByRoom', access: 'read', args: [ID] },
   { repository: 'photo', method: 'create', access: 'write', args: [ID, { propertyId: OTHER_ID }] },
   { repository: 'photo', method: 'update', access: 'write', args: [ID, { note: 'Riss' }] },
   { repository: 'photo', method: 'setCoverPhoto', access: 'write', args: [OTHER_ID, ID] },

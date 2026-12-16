@@ -15,6 +15,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { format } from '../../i18n/format';
+import type { ResolveStoredFileUri } from '../../services/files/stored-file-uri';
 import type { FindEntity, RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
 import { stepPhoto, wallDetailOrder } from './photo-viewer';
@@ -42,8 +43,8 @@ export const findWallPhotos: FindEntity<WallPhotos> = (repositories, id) => {
 export interface PhotoViewerScreenProps {
   /** The `photoId` parameter of the route. */
   readonly photoId: RouteParam;
-  /** The `file://` URI of a stored file path, or null if it has none (`storedPhotoUri`). */
-  readonly resolveUri: (filePath: string) => string | null;
+  /** The `file://` URI of a stored file path, or null if it has none (`storedFileUri`). */
+  readonly resolveUri: ResolveStoredFileUri;
 }
 
 /** The full view of the photo the route names, or an error with the way back to Home. */

@@ -219,6 +219,8 @@ function guardPhoto(repository: PhotoRepository, guard: CallGuard): PhotoReposit
     listByProperty: (propertyId) => guard.read(() => repository.listByProperty(propertyId)),
     listByRoom: (roomId) => guard.read(() => repository.listByRoom(roomId)),
     listByWall: (wallId) => guard.read(() => repository.listByWall(wallId)),
+    listWallSummariesByRoom: (roomId) =>
+      guard.read(() => repository.listWallSummariesByRoom(roomId)),
     create: (id, input) => guard.write(() => repository.create(id, input)),
     update: (id, patch) => guard.write(() => repository.update(id, patch)),
     setCoverPhoto: (propertyId, photoId) =>

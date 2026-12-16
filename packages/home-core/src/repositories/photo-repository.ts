@@ -1,4 +1,4 @@
-import { asc, eq } from 'drizzle-orm';
+import { asc, eq, isNotNull, sql } from 'drizzle-orm';
 import {
   checkPhotoInput,
   checkPhotoPatch,
@@ -29,6 +29,16 @@ const LIST_ORDER = [asc(photo.takenAt), asc(photo.createdAt), asc(photo.id)];
 
 /** A parent column a list filters by. */
 type ParentColumn = typeof photo.propertyId | typeof photo.roomId | typeof photo.wallId;
+
+/** The photos of one Wall at a glance, as the room detail shows them (#141). */
+export interface WallPhotoSummary {
+  /** The Wall these photos belong to. */
+  readonly wallId: EntityId;
+  /** The number of its active Photos; at least 1, since a Wall without one has no summary. */
+  readonly photoCount: number;
+  /** Its newest active Photo: the last one of `listByWall`. */
+  readonly newestPhoto: Photo;
+}
 
 /**
  * Stores and reads the Photos of a Property, its Rooms and their Walls (spec F2, "Data model").
@@ -91,6 +101,22 @@ export interface PhotoRepository {
 
   /** Every active Photo of the Wall `wallId`. Order and errors as `listByProperty`. */
   listByWall(wallId: EntityId): readonly Photo[];
+
+  /**
+   * Per Wall of the Room `roomId` that has active Photos: their number and the newest of them, in
+   * one query for the whole Room (#141), so the room detail needs no read per Wall. The newest is
+   * the last in the order of `listByWall`: the latest `takenAt`, then the latest `createdAt`, then
+   * the highest `id`. Photos in the trash count as not there; the Room's own Photos (`wallId`
+   * null) are left out. A Wall without active Photos has no entry. Ordered by `wallId`. Empty if
+   * there is none or the Room is missing; neither the Room nor the Walls are checked, so the
+   * caller matches the entries to the Walls it shows.
+   *
+   * Only the newest Photo of each Wall is returned and so has its `stage` checked; an unknown
+   * stage of an older one does not fail the read.
+   *
+   * @throws {DatabaseError} as `findById`.
+   */
+  listWallSummariesByRoom(roomId: EntityId): readonly WallPhotoSummary[];
 
   /**
    * Checks the given fields of `patch` with the rules of `create` and changes them in one
@@ -184,6 +210,39 @@ export function createPhotoRepository(context: RepositoryContext): PhotoReposito
     listByRoom: (roomId) => listUnder(photo.roomId, roomId),
 
     listByWall: (wallId) => listUnder(photo.wallId, wallId),
+
+    listWallSummariesByRoom(roomId) {
+      refuseNonStringId('photo', photo.roomId.name, roomId);
+      const rows = readRows('photo', () => {
+        // Each active wall photo of the Room with its Wall's count and its rank, newest first.
+        const byWall = sql`partition by ${photo.wallId}`;
+        const newestFirst = sql`order by ${photo.takenAt} desc, ${photo.createdAt} desc, ${photo.id} desc`;
+        const ranked = context.db.$with('wall_photo_rank').as(
+          context.db
+            .select({
+              ...entityColumns(photo),
+              photoCount: sql<number>`count(*) over (${byWall})`.as('photo_count'),
+              newestRank: sql<number>`row_number() over (${byWall} ${newestFirst})`.as(
+                'newest_rank',
+              ),
+            })
+            .from(photo)
+            .where(whereActive(photo, eq(photo.roomId, roomId), isNotNull(photo.wallId))),
+        );
+        return context.db
+          .with(ranked)
+          .select()
+          .from(ranked)
+          .where(eq(ranked.newestRank, 1))
+          .orderBy(asc(ranked.wallId))
+          .all();
+      });
+      return rows.map(({ photoCount, newestRank: _rank, ...row }) => {
+        const newestPhoto = toPhoto(row);
+        // `isNotNull` above: every row of the query is a wall photo.
+        return { wallId: newestPhoto.wallId as EntityId, photoCount, newestPhoto };
+      });
+    },
 
     update(id, patch) {
       const checked = checkPhotoPatch(patch);

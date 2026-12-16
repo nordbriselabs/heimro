@@ -1,11 +1,9 @@
 /**
- * The pure parts of the photo full view (#140): the order it pages through, where a page step
- * leads, and the URI of a stored photo's file.
+ * The pure parts of the photo full view (#140): the order it pages through and where a page step
+ * leads. The URI of a stored photo's file comes from `storedFileUri`.
  */
-import { isStoredFilePath, type EntityId, type Photo, type PhotoStage } from '@nordbrise/home-core';
+import type { EntityId, Photo, PhotoStage } from '@nordbrise/home-core';
 
-import { STORED_FILES_FOLDER } from '../../services/backup/snapshot-files';
-import { DATA_FOLDER, fileUriToPath, joinPath, pathToFileUri } from '../../services/database/paths';
 import type { SwipeDirection } from './photo-zoom';
 
 /**
@@ -43,23 +41,4 @@ export function wallDetailOrder(photos: readonly Photo[]): readonly Photo[] {
 export function stepPhoto(index: number, count: number, direction: SwipeDirection): number | null {
   const next = direction === 'next' ? index + 1 : index - 1;
   return next < 0 || next >= count ? null : next;
-}
-
-/**
- * The `file://` URI of the stored file `filePath` (relative to `files/`, ADR-0011) below the
- * document directory `documentDirectoryUri` (`Paths.document.uri`): `<document>/data/files/…`.
- * Null if `filePath` breaks the path rule of ADR-0012 §1, so no stored value can point the view
- * outside `files/`, or if the document directory is no `file://` URI. The view then shows the
- * message for an unreadable file; nothing is written.
- */
-export function storedPhotoUri(documentDirectoryUri: string, filePath: string): string | null {
-  if (!isStoredFilePath(filePath)) return null;
-  let documentDirectory: string;
-  try {
-    documentDirectory = fileUriToPath(documentDirectoryUri);
-  } catch {
-    return null;
-  }
-  const filesDirectory = joinPath(joinPath(documentDirectory, DATA_FOLDER), STORED_FILES_FOLDER);
-  return pathToFileUri(joinPath(filesDirectory, filePath));
 }

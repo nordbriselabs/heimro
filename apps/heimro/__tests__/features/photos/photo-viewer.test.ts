@@ -1,14 +1,9 @@
-// The pure parts of the photo viewer: the order it pages through, where a step leads and how a
-// stored file path becomes the URI of the image. Synthetic data only.
+// The pure parts of the photo viewer: the order it pages through and where a step leads. The
+// stored file URI is tested with `storedFileUri`. Synthetic data only.
 import { describe, expect, it } from '@jest/globals';
 import type { Photo, PhotoStage } from '@nordbrise/home-core';
 
-import {
-  photoViewerHref,
-  stepPhoto,
-  storedPhotoUri,
-  wallDetailOrder,
-} from '../../../features/photos/photo-viewer';
+import { photoViewerHref, stepPhoto, wallDetailOrder } from '../../../features/photos/photo-viewer';
 import { syntheticPhoto } from '../../../test-support/fake-read-access';
 
 const WALL_ID = '01900000-0000-7000-8000-000000000002';
@@ -62,30 +57,5 @@ describe('stepPhoto', () => {
   it('stops at the first and the last photo instead of wrapping around', () => {
     expect(stepPhoto(0, 3, 'previous')).toBeNull();
     expect(stepPhoto(2, 3, 'next')).toBeNull();
-  });
-});
-
-describe('storedPhotoUri', () => {
-  const DOCUMENT_URI = 'file:///data/user/0/app/files/';
-
-  it('points into data/files below the document directory', () => {
-    expect(storedPhotoUri(DOCUMENT_URI, 'photo/0194f3a2-7c1e-7abc-8def-0123456789ab.jpg')).toBe(
-      'file:///data/user/0/app/files/data/files/photo/0194f3a2-7c1e-7abc-8def-0123456789ab.jpg',
-    );
-  });
-
-  it('encodes characters of the document directory that a URI must escape', () => {
-    expect(storedPhotoUri('file:///var/mobile/My%20Docs', 'photo/a.jpg')).toBe(
-      'file:///var/mobile/My%20Docs/data/files/photo/a.jpg',
-    );
-  });
-
-  it('gives no URI for a stored path that breaks the path rule, so nothing outside files/ is read', () => {
-    expect(storedPhotoUri(DOCUMENT_URI, 'photo/../home.db')).toBeNull();
-    expect(storedPhotoUri(DOCUMENT_URI, '/etc/passwd')).toBeNull();
-  });
-
-  it('gives no URI for a document directory that is no file URI', () => {
-    expect(storedPhotoUri('content://media/external', 'photo/a.jpg')).toBeNull();
   });
 });

@@ -1,10 +1,10 @@
 // The room detail without a navigator: reads come from an in-memory fake of the Wall repository,
 // and opening another screen is checked as the call of `router.push`. Here what the screen shows
-// – the room's name, its walls, the empty state – where each button leads, and that it reads its
-// walls again when the user comes back. The real routes, with creating "Nordwand" end to end, are
-// tested in __tests__/app/navigation.test.tsx.
+// – the room's name, its walls with their photo count and newest photo, the empty state – where
+// each button leads, and that it reads its walls again when the user comes back. The real routes,
+// with creating "Nordwand" end to end, are tested in __tests__/app/navigation.test.tsx.
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { DatabaseError } from '@nordbrise/home-core';
+import { DatabaseError, type Photo } from '@nordbrise/home-core';
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import { StyleSheet } from 'react-native';
 import { router } from 'expo-router';
@@ -12,9 +12,14 @@ import { router } from 'expo-router';
 import { RoomDetailScreen } from '../../../features/rooms/room-detail-screen';
 import { createWallInRoom } from '../../../features/walls/save-wall';
 import { DataAccessProvider } from '../../../services/data-access/data-access-context';
+import type { ResolveStoredFileUri } from '../../../services/files/stored-file-uri';
 import { refocus } from '../../../test-support/fake-focus';
 import { syntheticRoom, syntheticWall } from '../../../test-support/fake-read-access';
-import { fakeWallStore, type FakeWallStore } from '../../../test-support/fake-wall-store';
+import {
+  fakeWallStore,
+  syntheticWallPhoto,
+  type FakeWallStore,
+} from '../../../test-support/fake-wall-store';
 
 jest.mock('expo-router', () => ({
   router: { push: jest.fn(), back: jest.fn(), dismissTo: jest.fn() },
@@ -27,7 +32,22 @@ const KITCHEN_ID = '01900000-0000-7000-8000-000000000001';
 const BATH_ID = '01900000-0000-7000-8000-000000000003';
 const NORTH_WALL_ID = '01900000-0000-7000-8000-000000000002';
 const SECOND_NORTH_WALL_ID = '01900000-0000-7000-8000-000000000004';
+const BATH_WALL_ID = '01900000-0000-7000-8000-000000000005';
 const MISSING_ID = '01900000-0000-7000-8000-0000000000ff';
+const PHOTO_OLD = '01900000-0000-7000-8000-0000000000d1';
+const PHOTO_NEW = '01900000-0000-7000-8000-0000000000d2';
+
+/** A synthetic document directory; no real file behind it. */
+const DOCUMENT = 'file:///synthetic/documents';
+
+/** Resolves like the device does, below `DOCUMENT`. */
+const resolveUri: ResolveStoredFileUri = (filePath) => `${DOCUMENT}/data/files/${filePath}`;
+
+/** The placeholder of a missing preview is hidden from screen readers; the row's label tells. */
+const HIDDEN = { includeHiddenElements: true } as const;
+
+/** The row label of a wall without photos. */
+const NORTH_NO_PHOTOS = 'Nordwand, noch keine Fotos';
 
 /** The responder event of a finger touching down, as React Native's Pressability reads it. */
 const TOUCH_DOWN = {
@@ -44,19 +64,44 @@ const TOUCH_DOWN = {
   currentTarget: { measure: () => undefined },
 };
 
-function store(walls = [syntheticWall(NORTH_WALL_ID, KITCHEN_ID, 'Nordwand')]) {
+function store(
+  walls = [syntheticWall(NORTH_WALL_ID, KITCHEN_ID, 'Nordwand')],
+  photos: readonly Photo[] = [],
+) {
   return fakeWallStore({
     rooms: [syntheticRoom(KITCHEN_ID, 'Küche'), syntheticRoom(BATH_ID, 'Bad')],
-    walls: [...walls, syntheticWall('01900000-0000-7000-8000-000000000005', BATH_ID, 'Südwand')],
+    walls: [...walls, syntheticWall(BATH_WALL_ID, BATH_ID, 'Südwand')],
+    photos,
   });
 }
 
-async function renderScreen(walls: FakeWallStore, roomId = KITCHEN_ID) {
+async function renderScreen(
+  walls: FakeWallStore,
+  roomId = KITCHEN_ID,
+  resolve: ResolveStoredFileUri = resolveUri,
+) {
   await render(
     <DataAccessProvider value={walls.access}>
-      <RoomDetailScreen roomId={roomId} />
+      <RoomDetailScreen roomId={roomId} resolveUri={resolve} />
     </DataAccessProvider>,
   );
+}
+
+/** Two photos of the north wall, the second taken later, and one of the bathroom's wall. */
+const NORTH_PHOTOS = [
+  syntheticWallPhoto(PHOTO_NEW, KITCHEN_ID, NORTH_WALL_ID, 2_000),
+  syntheticWallPhoto(PHOTO_OLD, KITCHEN_ID, NORTH_WALL_ID, 1_000),
+  syntheticWallPhoto('01900000-0000-7000-8000-0000000000d3', BATH_ID, BATH_WALL_ID),
+];
+
+/** The `uri` of the preview image `testID`, or null if it shows none. */
+function previewUri(testId = 'wall-preview'): string | null {
+  const preview = screen.queryByTestId(testId);
+  if (preview === null) return null;
+  const source: unknown = preview.props.source;
+  return typeof source === 'object' && source !== null && 'uri' in source
+    ? String(source.uri)
+    : null;
 }
 
 describe('RoomDetailScreen', () => {
@@ -69,7 +114,7 @@ describe('RoomDetailScreen', () => {
 
     expect(screen.getByRole('header', { name: 'Küche' })).toBeOnTheScreen();
     expect(screen.getByRole('header', { name: 'Wände' })).toBeOnTheScreen();
-    expect(screen.getByRole('button', { name: 'Nordwand' })).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: NORTH_NO_PHOTOS })).toBeOnTheScreen();
     expect(screen.queryByText('Südwand')).toBeNull();
     expect(screen.getByRole('button', { name: 'Umbenennen' })).toBeOnTheScreen();
     expect(screen.getByRole('button', { name: 'Wand anlegen' })).toBeOnTheScreen();
@@ -78,6 +123,82 @@ describe('RoomDetailScreen', () => {
         'In diesem Raum gibt es noch keine Wände. Mit „Wand anlegen“ die erste anlegen.',
       ),
     ).toBeNull();
+  });
+
+  it('shows a wall without photos with a placeholder and the hint that there are none yet', async () => {
+    await renderScreen(store());
+
+    expect(screen.getByText('Nordwand')).toBeOnTheScreen();
+    expect(screen.getByText('Noch keine Fotos')).toBeOnTheScreen();
+    expect(screen.getByTestId('wall-preview-empty')).toBeOnTheScreen();
+    expect(screen.queryByTestId('wall-preview')).toBeNull();
+  });
+
+  it("shows a wall's photo count and its newest photo as the preview", async () => {
+    await renderScreen(store(undefined, NORTH_PHOTOS));
+
+    expect(screen.getByRole('button', { name: 'Nordwand, 2 Fotos' })).toBeOnTheScreen();
+    expect(screen.getByText('2 Fotos')).toBeOnTheScreen();
+    expect(previewUri()).toBe(`${DOCUMENT}/data/files/photo/${PHOTO_NEW}.jpg`);
+  });
+
+  it('uses the singular for one photo', async () => {
+    await renderScreen(store(undefined, NORTH_PHOTOS.slice(1)));
+
+    expect(screen.getByRole('button', { name: 'Nordwand, 1 Foto' })).toBeOnTheScreen();
+    expect(screen.getByText('1 Foto')).toBeOnTheScreen();
+    expect(previewUri()).toBe(`${DOCUMENT}/data/files/photo/${PHOTO_OLD}.jpg`);
+  });
+
+  it('formats a large count with the format locale', async () => {
+    const many = Array.from({ length: 1_200 }, (_, index) =>
+      syntheticWallPhoto(
+        `01900000-0000-7000-8000-${(0xe0000 + index).toString(16).padStart(12, '0')}`,
+        KITCHEN_ID,
+        NORTH_WALL_ID,
+      ),
+    );
+    await renderScreen(store(undefined, many));
+
+    expect(screen.getByRole('button', { name: 'Nordwand, 1.200 Fotos' })).toBeOnTheScreen();
+  });
+
+  it('shows a placeholder instead of the preview when the file fails to load, without a crash', async () => {
+    await renderScreen(store(undefined, NORTH_PHOTOS));
+
+    await fireEvent(screen.getByTestId('wall-preview'), 'error', {
+      nativeEvent: { error: 'file not found' },
+    });
+
+    expect(screen.queryByTestId('wall-preview')).toBeNull();
+    expect(screen.getByTestId('wall-preview-unavailable', HIDDEN)).toBeOnTheScreen();
+    expect(screen.getByText('Vorschau nicht verfügbar', HIDDEN)).toBeOnTheScreen();
+    // The count and the way to the wall stay.
+    await fireEvent.press(screen.getByRole('button', { name: 'Nordwand, 2 Fotos' }));
+    expect(router.push).toHaveBeenCalledWith({
+      pathname: '/wall/[wallId]',
+      params: { wallId: NORTH_WALL_ID },
+    });
+  });
+
+  it('shows a placeholder when the stored path names no file', async () => {
+    await renderScreen(store(undefined, NORTH_PHOTOS), KITCHEN_ID, () => null);
+
+    expect(screen.queryByTestId('wall-preview')).toBeNull();
+    expect(screen.getByTestId('wall-preview-unavailable', HIDDEN)).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Nordwand, 2 Fotos' })).toBeOnTheScreen();
+  });
+
+  it('explains a failed read of the photo summaries and reads again on "Erneut versuchen"', async () => {
+    const walls = store(undefined, NORTH_PHOTOS);
+    walls.queuePhotoReadFailure(new DatabaseError({ code: 'read-failed', entity: 'photo' }));
+    await renderScreen(walls);
+
+    expect(screen.getByRole('header', { name: 'Daten nicht geladen' })).toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Erneut versuchen' }));
+
+    expect(screen.getByRole('button', { name: 'Nordwand, 2 Fotos' })).toBeOnTheScreen();
   });
 
   it('says that the room has no walls yet and how to create the first', async () => {
@@ -99,7 +220,7 @@ describe('RoomDetailScreen', () => {
       ]),
     );
 
-    const rows = screen.getAllByRole('button', { name: 'Nordwand' });
+    const rows = screen.getAllByRole('button', { name: NORTH_NO_PHOTOS });
     expect(rows).toHaveLength(2);
     const [, second] = rows;
     if (second === undefined) throw new Error('expected a second row');
@@ -114,7 +235,7 @@ describe('RoomDetailScreen', () => {
   it('opens the wall detail of a tapped wall', async () => {
     await renderScreen(store());
 
-    await fireEvent.press(screen.getByRole('button', { name: 'Nordwand' }));
+    await fireEvent.press(screen.getByRole('button', { name: NORTH_NO_PHOTOS }));
 
     expect(router.push).toHaveBeenCalledWith({
       pathname: '/wall/[wallId]',
@@ -125,11 +246,15 @@ describe('RoomDetailScreen', () => {
   it('gives a wall row a touch target of at least 48 and shows the press', async () => {
     await renderScreen(store());
     const rowStyle = () =>
-      StyleSheet.flatten(screen.getByRole('button', { name: 'Nordwand' }).props.style);
+      StyleSheet.flatten(screen.getByRole('button', { name: NORTH_NO_PHOTOS }).props.style);
 
     const atRest = rowStyle();
     // The finger touches down: Pressable shows its pressed style until it is released.
-    await fireEvent(screen.getByRole('button', { name: 'Nordwand' }), 'responderGrant', TOUCH_DOWN);
+    await fireEvent(
+      screen.getByRole('button', { name: NORTH_NO_PHOTOS }),
+      'responderGrant',
+      TOUCH_DOWN,
+    );
     const whilePressed = rowStyle();
 
     expect(atRest.minHeight).toBeGreaterThanOrEqual(48);
@@ -159,7 +284,7 @@ describe('RoomDetailScreen', () => {
     });
     await refocus();
 
-    expect(screen.getByRole('button', { name: 'Ostwand' })).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Ostwand, noch keine Fotos' })).toBeOnTheScreen();
   });
 
   it('explains a failed read of the walls and reads again on "Erneut versuchen"', async () => {
@@ -172,7 +297,7 @@ describe('RoomDetailScreen', () => {
 
     await fireEvent.press(screen.getByRole('button', { name: 'Erneut versuchen' }));
 
-    expect(screen.getByRole('button', { name: 'Nordwand' })).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: NORTH_NO_PHOTOS })).toBeOnTheScreen();
   });
 
   it('says that the room is gone for an unknown room ID, with the way back to Home', async () => {
