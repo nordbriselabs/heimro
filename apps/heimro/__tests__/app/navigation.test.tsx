@@ -22,6 +22,8 @@ import RenameRoomRoute from '../../app/(tabs)/(home)/room/rename';
 import RoomDetailScreen from '../../app/(tabs)/(home)/room/[roomId]';
 import CreateWallRoute from '../../app/(tabs)/(home)/wall/new';
 import WallDetailScreen from '../../app/(tabs)/(home)/wall/[wallId]';
+import PhotoViewerRoute from '../../app/(tabs)/(home)/photo/[photoId]';
+import { photoViewerHref } from '../../features/photos/photo-viewer';
 
 // The IDs of the synthetic room and wall in the start below.
 const KITCHEN_ID = '01900000-0000-7000-8000-000000000001';
@@ -29,6 +31,7 @@ const NORTH_WALL_ID = '01900000-0000-7000-8000-000000000002';
 const GUEST_ROOM_ID = '01900000-0000-7000-8000-000000000003';
 const GROUND_FLOOR_ID = '01900000-0000-7000-8000-0000000000b1';
 const MISSING_ID = '01900000-0000-7000-8000-0000000000ff';
+const NORTH_WALL_PHOTO_ID = '01900000-0000-7000-8000-0000000000c1';
 
 // The real start opens native modules (tested in live-data-access.test.ts); here the start is
 // ready with one synthetic property, floor, two rooms and a wall. Rooms can be created and
@@ -64,6 +67,12 @@ jest.mock('../../services/data-access/live-data-access', () => {
       'Nordwand',
     ),
   ];
+  const photos = [
+    fakes.syntheticPhoto(
+      '01900000-0000-7000-8000-0000000000c1',
+      '01900000-0000-7000-8000-000000000002',
+    ),
+  ];
   const rooms = [
     fakes.syntheticRoom('01900000-0000-7000-8000-000000000001', 'Küche', groundId),
     fakes.syntheticRoom('01900000-0000-7000-8000-000000000003', 'Gästezimmer', groundId),
@@ -74,6 +83,8 @@ jest.mock('../../services/data-access/live-data-access', () => {
       const wallStore = wallFakes.fakeWallStore({ rooms, walls });
       const floorStore = floorFakes.fakeFloorStore({ properties, floors });
       const propertyStore = editFakes.fakePropertyEditStore({ properties });
+      const photoAccess = fakes.fakeReadAccess({ photos });
+      if (photoAccess.kind !== 'ready') throw new Error('expected a ready access');
       return {
         ...store.access,
         repositories: {
@@ -81,10 +92,26 @@ jest.mock('../../services/data-access/live-data-access', () => {
           property: propertyStore.access.repositories.property,
           floor: floorStore.access.repositories.floor,
           wall: wallStore.access.repositories.wall,
-          photo: wallStore.access.repositories.photo,
+          // The photo viewer reads `findById`/`listByWall`, the room screen
+          // `listWallSummariesByRoom`.
+          photo: {
+            ...photoAccess.repositories.photo,
+            ...wallStore.access.repositories.photo,
+          },
         },
       };
     }),
+  };
+});
+// The photo's gestures are tested in photo-viewer-screen.test.tsx. Here Expo Router's test setup
+// replaces Reanimated with an empty module that the gesture handler's composed gestures cannot
+// use, so the zoomable photo is a plain image: this file checks only the route.
+jest.mock('../../features/photos/zoomable-photo', () => {
+  const { Image } = jest.requireActual<typeof import('react-native')>('react-native');
+  return {
+    ZoomablePhoto: ({ uri, accessibilityLabel }: { uri: string; accessibilityLabel: string }) => (
+      <Image source={{ uri }} accessibilityLabel={accessibilityLabel} />
+    ),
   };
 });
 // As in layout.test.tsx: the start cleanup and the dev-menu item are tested on their own.
@@ -115,6 +142,7 @@ const ROUTES = {
   '(tabs)/(home)/room/[roomId]': RoomDetailScreen,
   '(tabs)/(home)/wall/new': CreateWallRoute,
   '(tabs)/(home)/wall/[wallId]': WallDetailScreen,
+  '(tabs)/(home)/photo/[photoId]': PhotoViewerRoute,
   '(tabs)/search': SearchTab,
   '(tabs)/documents': DocumentsTab,
   '(tabs)/more': MoreTab,
@@ -191,9 +219,24 @@ describe('navigation', () => {
     expect(screen.getByRole('header', { name: 'Nordwand' })).toBeOnTheScreen();
   });
 
+  it('opens a wall photo in full view, and closing leads back to where it was opened', async () => {
+    const renderedRouter = await renderRouter(ROUTES, { initialUrl: `/wall/${NORTH_WALL_ID}` });
+
+    await act(() => router.push(photoViewerHref(NORTH_WALL_PHOTO_ID)));
+
+    expect(renderedRouter.getPathname()).toBe(`/photo/${NORTH_WALL_PHOTO_ID}`);
+    expect(screen.getByText('Foto 1 von 1')).toBeOnTheScreen();
+    expect(screen.getByText('Rohbau')).toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Schließen' }));
+
+    expect(renderedRouter.getPathname()).toBe(`/wall/${NORTH_WALL_ID}`);
+  });
+
   it.each([
     ['room', 'Raum nicht gefunden'],
     ['wall', 'Wand nicht gefunden'],
+    ['photo', 'Foto nicht gefunden'],
   ])('shows an error for an unknown %s ID, and "Zu Home" leads to Home', async (route, title) => {
     const router = await renderRouter(ROUTES, { initialUrl: `/${route}/${MISSING_ID}` });
 

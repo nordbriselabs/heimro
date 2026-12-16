@@ -111,6 +111,29 @@ export const de = {
       required: 'Der Name fehlt. Einen Namen eingeben, zum Beispiel „Nordwand“.',
     },
   },
+  // The labels of a photo's stage (spec F2, `photo.stage`); one per value of `PHOTO_STAGES`.
+  photoStage: {
+    shell: 'Rohbau',
+    before_plaster: 'Vor dem Verputzen',
+    finished: 'Fertig',
+  },
+  // A wall photo in full view (#140): zoom, pan, page through the photos of the wall. The
+  // numbers and the date come formatted (`format`); the note is shown as it is, never through t().
+  photoViewer: {
+    title: 'Foto',
+    close: 'Schließen',
+    previous: 'Vorheriges Foto',
+    next: 'Nächstes Foto',
+    position: 'Foto {{position}} von {{total}}',
+    takenAt: 'Aufgenommen am {{date}}',
+    imageLabel: 'Foto {{position}} von {{total}}, {{stage}}, aufgenommen am {{date}}',
+    imageHint:
+      'Mit zwei Fingern oder doppeltem Tippen vergrößern. Zum vorigen oder nächsten Foto nach rechts oder links wischen.',
+    fileUnreadableTitle: 'Foto kann nicht angezeigt werden',
+    fileUnreadable:
+      'Die Bilddatei dieses Fotos fehlt auf dem Gerät oder lässt sich nicht lesen. Stufe, Datum und Notiz sind weiter gespeichert, Heimro hat nichts verändert. Erneut versuchen. Klappt es wieder nicht, den Support kontaktieren.',
+    retry: 'Erneut versuchen',
+  },
   // Creating the property with a template (spec "Core flows" → Onboarding, step 2). The UI calls
   // a Property "Zuhause", as the overview does. The floor names are stored as the floors' names.
   onboarding: {
@@ -253,6 +276,11 @@ export const de = {
       notFoundTitle: 'Wand nicht gefunden',
       notFound:
         'Diese Wand gibt es nicht mehr, zum Beispiel weil sie gelöscht wurde. Zu „Home“ wechseln und die Wand dort auswählen.',
+    },
+    photo: {
+      notFoundTitle: 'Foto nicht gefunden',
+      notFound:
+        'Dieses Foto gibt es nicht mehr, zum Beispiel weil es gelöscht wurde. Zu „Home“ wechseln und das Foto über seine Wand öffnen.',
     },
     dataUnavailableTitle: 'Daten nicht geladen',
     dataUnavailable:
