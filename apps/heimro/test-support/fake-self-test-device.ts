@@ -1,6 +1,6 @@
 /**
  * A fake device for the Jest tests of the `stored-file-stat` self-test (#205): the Debug build's
- * raw native `StoredFileStat` with its self-test functions, over the POSIX fake of
+ * raw native `StoredFileStat` with its self-test functions and `syncToStorage`, over the POSIX fake of
  * `fake-file-stat.ts`, and the folders of an iOS or Android app container.
  *
  * - The cases exist only between `createSelfTestFixture` and `removeSelfTestFixture`.
@@ -17,6 +17,7 @@ import type {
   SelfTestNative,
   SelfTestPlatform,
 } from '../modules/stored-file-stat/self-test';
+import type { EntryStat } from '../services/files/file-stat';
 import { createFakeFileStat, FakeFileStatError, type FakeErrno } from './fake-file-stat';
 
 /** The size of every regular file of the cases. */
@@ -25,8 +26,14 @@ export const FAKE_FILE_SIZE = 27;
 /** A native answer a test puts in place of the fake file system's. */
 export type FakeNativeAnswer = { readonly returns: unknown } | { readonly throws: unknown };
 
-/** A raw native function of the port. */
-export type FakeNativeOperation = 'lstat' | 'realpath';
+/** The size of the 3 MB file of the `syncToStorage` cases. */
+export const FAKE_LARGE_FILE_SIZE = 3 * 1024 * 1024;
+
+/**
+ * A raw native function of the ports. An answer for `syncToStorage` is keyed by its `filePath`;
+ * `returns` resolves with the value, `throws` rejects with it.
+ */
+export type FakeNativeOperation = 'lstat' | 'realpath' | 'syncToStorage';
 
 /** The fake device. Tests set the mutable fields before the run. */
 export interface FakeSelfTestDevice {
@@ -37,7 +44,10 @@ export interface FakeSelfTestDevice {
   /** The cases `createSelfTestFixture` creates and, by default, returns. */
   readonly fixture: SelfTestFixture;
   readonly native: SelfTestNative;
-  /** The native calls so far, as `create`, `remove`, `lstat <path>` or `realpath <path>`. */
+  /**
+   * The native calls so far, as `create`, `remove`, `lstat <path>`, `realpath <path>` or
+   * `syncToStorage <filePath> <topDirectory> <expectedSize>`.
+   */
   readonly calls: readonly string[];
   /** What `createSelfTestFixture` returns instead of `fixture`, if set. */
   fixtureResult: { readonly value: unknown } | null;
@@ -126,6 +136,10 @@ export function createFakeSelfTestDevice(platform: SelfTestPlatform): FakeSelfTe
     unsearchableEntry: `${root}/locked/entry.txt`,
     unreadableFile: `${root}/unreadable.txt`,
     unreadableFileSize: FAKE_FILE_SIZE,
+    folderLink: `${root}/folder-link`,
+    fileBelowFolderLink: `${root}/folder-link/file.txt`,
+    largeFile: `${root}/large.bin`,
+    largeFileSize: FAKE_LARGE_FILE_SIZE,
   };
   files.addFile(canonical(fixture.file), FAKE_FILE_SIZE);
   files.addSymlink(canonical(fixture.link), fixture.file);
@@ -136,10 +150,61 @@ export function createFakeSelfTestDevice(platform: SelfTestPlatform): FakeSelfTe
   files.failOn('lstat', fixture.unsearchableEntry, fakeNativeError(diagnosticOf('EACCES')));
   files.failOn('realpath', fixture.unsearchableEntry, fakeNativeError(diagnosticOf('EACCES')));
   files.addFile(canonical(fixture.unreadableFile), FAKE_FILE_SIZE);
+  files.addSymlink(canonical(fixture.folderLink), fixture.folder);
+  files.addFile(canonical(fixture.largeFile), FAKE_LARGE_FILE_SIZE);
 
   let casesExist = false;
   const isCase = (path: string): boolean => path === root || path.startsWith(`${root}/`);
-  const nativeCall = (operation: FakeNativeOperation, path: string): unknown => {
+
+  /**
+   * What the native `syncToStorage` does, over the fake file system: the file is opened without
+   * following its last component (`ELOOP` for a link), must be a regular file of `expectedSize`,
+   * and every folder from its parent up to `topDirectory` is opened the same way. Resolves with
+   * `undefined` on iOS and `null` on Android, as Expo does for a function without result.
+   */
+  const syncSteps = (filePath: string, topDirectory: string, expectedSize: number): unknown => {
+    if (isCase(filePath) && !casesExist) throw fakeNativeError('ENOENT');
+    if (!filePath.startsWith(`${topDirectory}/`)) throw fakeNativeError('OutsideTopDirectory');
+    const opened = (path: string): EntryStat => {
+      let entry: EntryStat | null;
+      try {
+        entry = files.lstat(path);
+      } catch (error: unknown) {
+        if (error instanceof FakeFileStatError) throw fakeNativeError(error.errno);
+        throw error;
+      }
+      if (entry === null) throw fakeNativeError('ENOENT');
+      if (entry.type === 'symlink') throw fakeNativeError('ELOOP');
+      return entry;
+    };
+    const file = opened(filePath);
+    if (file.type !== 'file') throw fakeNativeError('NotRegularFile');
+    if (file.size !== expectedSize) throw fakeNativeError('SizeMismatch');
+    let folder = filePath;
+    while (folder !== topDirectory) {
+      folder = folder.slice(0, folder.lastIndexOf('/'));
+      if (opened(folder).type !== 'directory') throw fakeNativeError('NotDirectory');
+    }
+    return platform === 'ios' ? undefined : null;
+  };
+  const syncToStorage = (
+    filePath: string,
+    topDirectory: string,
+    expectedSize: number,
+  ): Promise<unknown> => {
+    calls.push(`syncToStorage ${filePath} ${topDirectory} ${expectedSize}`);
+    const answer = overrides.get(`syncToStorage ${filePath}`);
+    if (answer !== undefined) {
+      return 'throws' in answer ? Promise.reject(answer.throws) : Promise.resolve(answer.returns);
+    }
+    try {
+      return Promise.resolve(syncSteps(filePath, topDirectory, expectedSize));
+    } catch (error: unknown) {
+      return Promise.reject(error);
+    }
+  };
+
+  const nativeCall = (operation: 'lstat' | 'realpath', path: string): unknown => {
     calls.push(`${operation} ${path}`);
     const answer = overrides.get(`${operation} ${path}`);
     if (answer !== undefined) {
@@ -171,6 +236,7 @@ export function createFakeSelfTestDevice(platform: SelfTestPlatform): FakeSelfTe
     native: {
       lstat: (path) => nativeCall('lstat', path),
       realpath: (path) => nativeCall('realpath', path),
+      syncToStorage,
       createSelfTestFixture: () => {
         calls.push('create');
         if (device.createError !== null) throw device.createError.thrown;

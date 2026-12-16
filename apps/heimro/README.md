@@ -221,8 +221,9 @@ iOS and on Android:
    detail such as `diagnostic:EACCES`. It holds no paths.
 
 - The Debug-only native code (`ios/StoredFileStatSelfTest.swift` inside `#if DEBUG`,
-  `android/src/debug/`) creates links, a link loop, a folder without search permission and a
-  mode-`000` file in `<cache>/stored-file-stat-self-test/`, never in `data/` or `snapshots/`. The
+  `android/src/debug/`) creates links, a link loop, a folder without search permission, a
+  mode-`000` file and a 3 MB file in `<cache>/stored-file-stat-self-test/`, never in `data/` or
+  `snapshots/`. The
   self-test restores the modes and deletes that folder in a `finally` block after every run.
 - Release builds hold none of it: the Swift functions are inside `#if DEBUG`, Android release
   builds get the empty stub in `android/src/release/`, and `app/_layout.tsx` requires the menu
@@ -230,6 +231,29 @@ iOS and on Android:
   `debugOptimized` build uses the release variant of the module and logs "not in this build".
 - `realpath-data-folder` only reads `data/`. On iOS it passes only if the canonical path starts
   with `/private/var/`.
+
+### Device checks of `syncToStorage` (ADR-0035 §4, #156)
+
+The same menu item runs the checks of `syncToStorage` after the ones above, as a run of its own
+(`sync-setup` only if creating the cases failed, `sync-cleanup` last), in the same report. Its cases
+are a link to a folder and a 3 MB file, next to the others in `<cache>/stored-file-stat-self-test/`;
+the scratch folder is the top folder of every call, so nothing outside it is synced.
+
+1. Run it on iOS, on an Android **API 26 emulator** (the `minSdkVersion`, so a constant or function
+   API 26 lacks fails there) and on Android of a current release.
+2. Every `sync-*` check must pass:
+   - `sync-file`: a regular file under the scratch folder syncs.
+   - `sync-missing` (`ENOENT`), `sync-size-mismatch` (`SizeMismatch`), `sync-symlink-file` (`ELOOP`),
+     `sync-directory-file` (`NotRegularFile`) and `sync-symlink-folder` (`ELOOP`, a link among the
+     folders) are refused with that diagnostic.
+   - `sync-native-error-without-path`: no native error names the scratch folder or a case.
+3. Note the time of one call for the 3 MB file from `sync-large-file (ms:<n>)`.
+4. Post device, OS version, build and the report as a comment on #156.
+5. Check the privacy report of the new iOS EAS build: `fstat` falls under the existing reason
+   `C617.1`, no new entry is needed (ADR-0035 §2).
+
+Durability across a real power loss is not checked; it rests on the contracts of `fsync` and
+`F_FULLFSYNC` (ADR-0035 §4).
 
 ### Device checks of `list`, `unlink` and `mtimeMs` (ADR-0026 point 5, #48)
 

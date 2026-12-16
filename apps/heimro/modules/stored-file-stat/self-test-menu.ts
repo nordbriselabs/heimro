@@ -12,13 +12,14 @@ import { File, FileMode, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
 
 import { databaseLayout, fileUriToPath, pathToFileUri } from '../../services/database/paths';
-import { loadStoredFileStat, NATIVE_MODULE_NAME } from './index';
+import { loadStoredFileStat, loadStoredFileSync, NATIVE_MODULE_NAME } from './index';
 import {
   formatSelfTestReport,
   runStoredFileStatSelfTest,
-  type SelfTestDeps,
+  runSyncToStorageSelfTest,
   type SelfTestNative,
   type SelfTestPlatform,
+  type SyncSelfTestDeps,
 } from './self-test';
 
 /** The dev-menu label. A developer tool, not app UI, so it is no i18n text. */
@@ -46,21 +47,24 @@ export function registerStoredFileStatSelfTest(
   });
 }
 
-/** Runs the self-test on this device and logs its report, or why it cannot run here. */
-export function runSelfTestAndLog(): void {
+/**
+ * Runs the self-test on this device – the checks of ADR-0015 §6, then those of `syncToStorage`
+ * (ADR-0035 §4) – and logs one report, or why it cannot run here. Never rejects.
+ */
+export async function runSelfTestAndLog(): Promise<void> {
   const deps = deviceDeps();
   if (deps === null) {
     console.warn(NOT_IN_THIS_BUILD);
     return;
   }
-  const results = runStoredFileStatSelfTest(deps);
+  const results = [...runStoredFileStatSelfTest(deps), ...(await runSyncToStorageSelfTest(deps))];
   const report = formatSelfTestReport(deps.platform, results);
   if (results.every((entry) => entry.passed)) console.info(report);
   else console.warn(report);
 }
 
 /** The self-test's dependencies on this device, or null if this build has no self-test. */
-function deviceDeps(): SelfTestDeps | null {
+function deviceDeps(): SyncSelfTestDeps | null {
   const platform = selfTestPlatform(Platform.OS);
   const native = loadSelfTestNative();
   if (platform === null || native === null) return null;
@@ -68,6 +72,9 @@ function deviceDeps(): SelfTestDeps | null {
     native,
     // Loads the same module once more through the port's wrapper, as the backup does.
     fileStat: loadStoredFileStat(),
+    // The port the file service loads on a save (ADR-0035 §2).
+    fileSync: loadStoredFileSync(),
+    now: () => Date.now(),
     platform,
     cacheDirectory: fileUriToPath(Paths.cache.uri),
     dataDirectory: databaseLayout(fileUriToPath(Paths.document.uri)).dataDirectory,
@@ -93,7 +100,13 @@ function loadSelfTestNative(): SelfTestNative | null {
 
 function isSelfTestNative(value: unknown): value is SelfTestNative {
   if (typeof value !== 'object' || value === null) return false;
-  const functions = ['lstat', 'realpath', 'createSelfTestFixture', 'removeSelfTestFixture'];
+  const functions = [
+    'lstat',
+    'realpath',
+    'syncToStorage',
+    'createSelfTestFixture',
+    'removeSelfTestFixture',
+  ];
   return functions.every(
     (name) => typeof (value as Readonly<Record<string, unknown>>)[name] === 'function',
   );

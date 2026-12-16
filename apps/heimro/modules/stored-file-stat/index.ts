@@ -1,10 +1,12 @@
 /**
- * Adapter: the `FileStat` port over the local Expo module `StoredFileStat` (ADR-0015).
+ * Adapter: the `FileStat` port over the local Expo module `StoredFileStat` (ADR-0015), and the
+ * `FileSync` port over its asynchronous `syncToStorage` (ADR-0035 §2).
  *
  * The native code (`ios/`, `android/`) calls `lstat(2)`, `realpath(3)`, `opendir`/`readdir` and
  * `unlink(2)` on iOS, and `java.nio.file` and `android.system.Os.unlink` on Android. `list`,
- * `unlink` and the `mtimeMs` of a file are the additions of ADR-0026 point 5. This wrapper adds the
- * parts that can be tested in Jest:
+ * `unlink` and the `mtimeMs` of a file are the additions of ADR-0026 point 5; `syncToStorage`
+ * (`open`, `fstat`, `fsync`, on iOS `fcntl(F_FULLFSYNC)`) is the addition of ADR-0035 §2. This
+ * wrapper adds the parts that can be tested in Jest:
  * - It refuses a path before any native call unless it is absolute, holds no NUL and has no
  *   trailing `/`, no empty, `.` or `..` segment (ADR-0015, section 1).
  * - It replaces every native error with its own error that has a fixed message, no `cause` and
@@ -12,15 +14,16 @@
  * - It checks the shape of what the native code returns, so a wrong value can never be taken for
  *   a file fact.
  *
- * The native module loads only when `loadStoredFileStat` is called – on the backup path and, at
- * app start, only by the first `FileStat` call inside the start cleanup run (ADR-0015, section 4,
- * as narrowed by ADR-0025). Only the app's wiring imports this file, and the module's own
- * development-only self-test (`self-test.ts`, #205), which loads the module when its dev-menu item
- * is tapped.
+ * The native module loads only when `loadStoredFileStat` or `loadStoredFileSync` is called – on
+ * the backup path, on the first save of a stored file (ADR-0035 §2 "Loading") and, at app start,
+ * only by the first `FileStat` call inside the start cleanup run (ADR-0015, section 4, as narrowed
+ * by ADR-0025). Only the app's wiring imports this file, and the module's own development-only
+ * self-test (`self-test.ts`, #205), which loads the module when its dev-menu item is tapped.
  */
 import { requireNativeModule } from 'expo';
 
 import type { EntryStat, EntryType, FileTree, ListedEntry } from '../../services/files/file-stat';
+import type { FileSync } from '../../services/files/file-sync';
 
 /** The name the Swift and Kotlin modules register under (`Name("StoredFileStat")`). */
 export const NATIVE_MODULE_NAME = 'StoredFileStat';
@@ -60,10 +63,15 @@ interface NativeStoredFileStat {
   realpath(path: string): unknown;
   list(path: string): unknown;
   unlink(path: string): unknown;
+  /** Asynchronous (`AsyncFunction`): runs off the JavaScript thread (ADR-0035 §2). */
+  syncToStorage(filePath: string, topDirectory: string, expectedSize: number): unknown;
 }
 
-/** The operation that failed, for the error. Never the path. */
-export type FileStatOperation = 'lstat' | 'realpath' | 'list' | 'unlink';
+/**
+ * The operation that failed, for the error. Never the path. `syncToStorage` is the addition of
+ * ADR-0035 §2.
+ */
+export type FileStatOperation = 'lstat' | 'realpath' | 'list' | 'unlink' | 'syncToStorage';
 
 /**
  * A path was refused before any native call (ADR-0015, section 1). A wiring error, not user
@@ -82,6 +90,11 @@ export class FileStatPathRefusedError extends Error {
  * A native call failed, or returned something that is no valid result. The backup ends with
  * `snapshot-failed` `error` on it. `message` holds no path, and there is no
  * `cause`: native messages can hold the path.
+ *
+ * For `syncToStorage` (ADR-0035 §2) it is also the rejection for a request refused before any
+ * native call – a path against ADR-0015 §1, a file outside the top folder, a size that is no
+ * non-negative safe integer – with `diagnostic` null; the file service fails the write with
+ * `sync-failed` on it.
  */
 export class FileStatFailedError extends Error {
   override readonly name = 'FileStatFailedError';
@@ -133,6 +146,73 @@ export function loadStoredFileStat(): FileTree {
   };
 }
 
+/**
+ * Loads the native module and returns the `FileSync` port over its `syncToStorage` (ADR-0035 §2),
+ * the live adapter for `StoredFilesDeps.loadFileSync`. The file service calls it on a save, so
+ * app start never depends on the module (ADR-0015 §4, ADR-0025).
+ *
+ * @throws {FileStatUnavailableError} if the native module cannot be loaded, or is a build without
+ *   `syncToStorage`.
+ */
+export function loadStoredFileSync(): FileSync {
+  const native = requireStoredFileStat();
+  if (typeof native.syncToStorage !== 'function') throw new FileStatUnavailableError();
+  return {
+    syncToStorage: (filePath, topDirectory, expectedSize) =>
+      syncToStorage(native, filePath, topDirectory, expectedSize),
+  };
+}
+
+/**
+ * Refuses a bad request, then runs the native sync and replaces any error it gives. Async, so a
+ * refusal and a synchronous native throw both come out as a rejection (ADR-0035 §2).
+ */
+async function syncToStorage(
+  native: NativeStoredFileStat,
+  filePath: string,
+  topDirectory: string,
+  expectedSize: number,
+): Promise<void> {
+  if (!isAcceptedSyncRequest(filePath, topDirectory, expectedSize)) {
+    throw new FileStatFailedError('syncToStorage', null);
+  }
+  let result: unknown;
+  try {
+    result = await native.syncToStorage(filePath, topDirectory, expectedSize);
+  } catch (error: unknown) {
+    throw new FileStatFailedError('syncToStorage', nativeDiagnostic(error));
+  }
+  if (!isNoResult(result)) throw new FileStatFailedError('syncToStorage', null);
+}
+
+/**
+ * True if both paths pass ADR-0015 §1, the file lies below the top folder (`topDirectory + '/'`,
+ * never a bare prefix, so `/a/data-old/x` is not below `/a/data`) and the size is a non-negative
+ * safe integer (ADR-0035 §2 "Path and size rules").
+ */
+function isAcceptedSyncRequest(
+  filePath: string,
+  topDirectory: string,
+  expectedSize: number,
+): boolean {
+  return (
+    isAcceptedPath(filePath) &&
+    isAcceptedPath(topDirectory) &&
+    filePath.startsWith(topDirectory + SEPARATOR) &&
+    Number.isSafeInteger(expectedSize) &&
+    expectedSize >= 0
+  );
+}
+
+/**
+ * True for what a native function that returns nothing resolves with: `undefined` on iOS (a Swift
+ * `Void`), `null` on Android (Expo resolves a Kotlin `Unit` with `null`). Anything else – a value
+ * of any kind – is no valid result.
+ */
+function isNoResult(result: unknown): boolean {
+  return result === undefined || result === null;
+}
+
 function requireStoredFileStat(): NativeStoredFileStat {
   try {
     return requireNativeModule<NativeStoredFileStat>(NATIVE_MODULE_NAME);
@@ -145,7 +225,7 @@ function requireStoredFileStat(): NativeStoredFileStat {
 
 /** Refuses a bad path, then runs the native call and replaces any error it throws. */
 function callNative(
-  operation: FileStatOperation,
+  operation: Exclude<FileStatOperation, 'syncToStorage'>,
   path: string,
   native: NativeStoredFileStat,
 ): unknown {
