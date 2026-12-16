@@ -78,7 +78,12 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   `walCheckpoint`) with an in-memory skip counter, then the fixed slots in this order: purged files
   (#51, only after a purge that ran), checkpoint retry (#114), orphan cleanup (#50). New steps
   fill these slots instead of adding their own lock or checks. A failing step stops no other; a
-  `rollback-failed` closes the connection and skips every later step. Counters stay in memory.
+  `rollback-failed` closes the connection and skips every later step. The checkpoint retry
+  (`createCheckpointRetry`) runs only when the purge ran no checkpoint of its own (clock guard
+  skip, nothing purged, purge threw), so a round checkpoints once. Every checkpoint of the round
+  that is not `truncated` counts in `sessionWalCheckpointMisses`
+  (`services/housekeeping/wal-checkpoint-misses.ts`: per outcome, time of the last one), which the
+  support data writes as `wal_checkpoint_misses`. Counters stay in memory.
 - **File facts (ADR-0015):** `lstat` without following links and `realpath` come from the local
   Expo module `apps/heimro/modules/stored-file-stat/`, because expo-file-system follows links and
   reports errors as "missing". Adapters get it injected as the `FileStat` interface

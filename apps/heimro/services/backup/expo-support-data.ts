@@ -18,6 +18,7 @@ import { createExpoDatabaseFiles } from '../database/expo-database-files';
 import { heldDatabase } from '../database/live-database-slot';
 import { fileUriToPath, pathToFileUri } from '../database/paths';
 import type { FileStat } from '../files/file-stat';
+import { sessionWalCheckpointMisses } from '../housekeeping/wal-checkpoint-misses';
 import { BACKUP_APP } from './backup-app';
 import { appDataLock } from './data-lock';
 import {
@@ -99,6 +100,7 @@ export function writeLiveSupportData(state: SupportDataState): Promise<WrittenSu
     state,
     fileBaseName: i18n.t('supportData.fileName'),
     liveDatabase: () => checkpointConnection(heldDatabase()),
+    walCheckpointMisses: () => sessionWalCheckpointMisses.read(),
   });
 }
 

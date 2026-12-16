@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import {
+  checkpointWal,
   createInMemoryPurgeSkipCounter,
   DatabaseError,
   runAutomaticPurge,
@@ -13,6 +14,7 @@ import {
 import { createDataLock, type DataLock } from '../../../services/backup/data-lock';
 import type { DatabaseStatus } from '../../../services/database/start-database';
 import {
+  createCheckpointRetry,
   describeHousekeepingError,
   HOUSEKEEPING_SLOT_ORDER,
   HousekeepingStepFailedError,
@@ -21,20 +23,27 @@ import {
   type HousekeepingOptions,
   type HousekeepingSlots,
 } from '../../../services/housekeeping/housekeeping-run';
+import {
+  createWalCheckpointMissCounter,
+  type WalCheckpointMissCounter,
+} from '../../../services/housekeeping/wal-checkpoint-misses';
 
-// Only the purge is replaced: it needs a migrated SQLite database, which the app's Jest setup has
-// not. home-core tests the purge itself on real databases (`trash-purge.test.ts`).
+// Only the purge and the checkpoint are replaced: they need a migrated SQLite database, which the
+// app's Jest setup has not. home-core tests both on real databases (`trash-purge.test.ts`,
+// `wal-checkpoint.test.ts`).
 jest.mock('@nordbrise/home-core', () => {
   const actual = jest.requireActual<typeof import('@nordbrise/home-core')>('@nordbrise/home-core');
-  return { ...actual, runAutomaticPurge: jest.fn() };
+  return { ...actual, checkpointWal: jest.fn(), runAutomaticPurge: jest.fn() };
 });
 
 const purgeMock = jest.mocked(runAutomaticPurge);
+const checkpointMock = jest.mocked(checkpointWal);
 
 const DEVICE_ID = '019a0000-0000-7000-8000-0000000000aa' as DeviceId;
 const GROUP_ID = '019a0000-0000-7000-8000-000000000001';
 const SECRET_PATH = '/private/var/mobile/Containers/Data/secret/photo/a.jpg';
-const clock = { now: () => new Date(1_795_107_600_000) };
+const NOW_MS = 1_795_107_600_000;
+const clock = { now: () => new Date(NOW_MS) };
 
 // A stand-in: the purge is mocked, so nothing reaches the database.
 const database = { fake: 'database' } as unknown as MigratedDatabase;
@@ -53,18 +62,35 @@ const rollbackFailed = (): DatabaseError => new DatabaseError({ code: 'rollback-
 const writeFailed = (): DatabaseError =>
   new DatabaseError({ code: 'write-failed', step: 'statement', reason: 'error', entity: 'room' });
 
+/** A purge run that found no due group by default, so it ran no checkpoint of its own. */
 function purgeResult(overrides: Partial<TrashPurgeResult> = {}): TrashPurgeResult {
   return {
-    purgedGroups: 1,
-    purgedRows: 3,
-    filePaths: ['photo/019a0000-0000-7000-8000-000000000002.jpg'],
+    purgedGroups: 0,
+    purgedRows: 0,
+    filePaths: [],
     blocked: [],
     failed: [],
     stopped: false,
-    walCheckpoint: 'truncated',
+    walCheckpoint: 'skipped',
     ...overrides,
   };
 }
+
+/** A purge run that purged one group and ran its own checkpoint with `walCheckpoint`. */
+function purgedOne(walCheckpoint: TrashPurgeResult['walCheckpoint']): TrashPurgeResult {
+  return purgeResult({
+    purgedGroups: 1,
+    purgedRows: 3,
+    filePaths: ['photo/019a0000-0000-7000-8000-000000000002.jpg'],
+    walCheckpoint,
+  });
+}
+
+const NO_MISSES = {
+  blocked: { count: 0, lastAt: null },
+  'not-wal': { count: 0, lastAt: null },
+  failed: { count: 0, lastAt: null },
+};
 
 function ran(
   purge: TrashPurgeResult = purgeResult(),
@@ -85,6 +111,7 @@ describe('runHousekeeping', () => {
   let reportError: jest.Mock<(error: unknown) => void>;
   let onRollbackFailed: jest.Mock<(database: MigratedDatabase) => void>;
   let skipCounter: PurgeSkipCounter;
+  let checkpointMisses: WalCheckpointMissCounter;
 
   function options(overrides: Partial<HousekeepingOptions> = {}): HousekeepingOptions {
     return {
@@ -93,6 +120,7 @@ describe('runHousekeeping', () => {
       clock,
       documentNames: () => ['data', 'backups'],
       skipCounter,
+      checkpointMisses,
       slots,
       onRollbackFailed,
       reportError,
@@ -108,6 +136,12 @@ describe('runHousekeeping', () => {
       calls.push('close');
     });
     skipCounter = createInMemoryPurgeSkipCounter();
+    checkpointMisses = createWalCheckpointMissCounter();
+    checkpointMock.mockReset();
+    checkpointMock.mockImplementation(() => {
+      calls.push('checkpoint');
+      return 'truncated';
+    });
     slots = {
       deletePurgedFiles: jest.fn(() => {
         calls.push('purged-files');
@@ -483,6 +517,177 @@ describe('runHousekeeping', () => {
     });
 
     await expect(runHousekeeping(options())).resolves.toMatchObject({ kind: 'ran' });
+  });
+
+  describe('checkpoint retry (ADR-0028 §2 "On start")', () => {
+    it('checkpoints once after a clock guard skip, with the retry slot', async () => {
+      purgeMock.mockImplementation(() => {
+        calls.push('purge');
+        return { kind: 'skipped', reason: 'clock', cause: undefined };
+      });
+      const retryCheckpoint = createCheckpointRetry(checkpointMisses);
+
+      const outcome = await runHousekeeping(options({ slots: { ...slots, retryCheckpoint } }));
+
+      expect(calls).toEqual(['purge', 'checkpoint', 'orphan-cleanup']);
+      expect(checkpointMock).toHaveBeenCalledTimes(1);
+      expect(checkpointMock).toHaveBeenCalledWith(database);
+      expect(outcome).toMatchObject({
+        slots: [
+          { slot: 'purged-files', status: 'skipped' },
+          { slot: 'checkpoint-retry', status: 'done' },
+          { slot: 'orphan-cleanup', status: 'done' },
+        ],
+      });
+      expect(checkpointMisses.read()).toEqual(NO_MISSES);
+    });
+
+    it('checkpoints once after a purge that purged nothing', async () => {
+      const retryCheckpoint = createCheckpointRetry(checkpointMisses);
+
+      await runHousekeeping(options({ slots: { ...slots, retryCheckpoint } }));
+
+      expect(calls).toEqual(['purge', 'purged-files', 'checkpoint', 'orphan-cleanup']);
+    });
+
+    it('checkpoints once after a purge that threw', async () => {
+      purgeMock.mockImplementation(() => {
+        throw new DatabaseError({ code: 'read-failed', entity: 'property' });
+      });
+      const retryCheckpoint = createCheckpointRetry(checkpointMisses);
+
+      await runHousekeeping(options({ slots: { ...slots, retryCheckpoint } }));
+
+      expect(calls).toEqual(['checkpoint', 'orphan-cleanup']);
+    });
+
+    it.each(['truncated', 'blocked', 'not-wal', 'failed'] as const)(
+      'runs no second checkpoint after the purge checkpointed with %s',
+      async (walCheckpoint) => {
+        purgeMock.mockImplementation(() => {
+          calls.push('purge');
+          return ran(purgedOne(walCheckpoint));
+        });
+        const retryCheckpoint = createCheckpointRetry(checkpointMisses);
+
+        const outcome = await runHousekeeping(options({ slots: { ...slots, retryCheckpoint } }));
+
+        expect(checkpointMock).not.toHaveBeenCalled();
+        expect(calls).toEqual(['purge', 'purged-files', 'orphan-cleanup']);
+        expect(outcome).toMatchObject({
+          slots: [
+            { slot: 'purged-files', status: 'done' },
+            { slot: 'checkpoint-retry', status: 'skipped' },
+            { slot: 'orphan-cleanup', status: 'done' },
+          ],
+        });
+      },
+    );
+
+    it.each(['blocked', 'not-wal', 'failed'] as const)(
+      'counts the purge checkpoint %s once, with the time and nothing else',
+      async (walCheckpoint) => {
+        purgeMock.mockReturnValue(ran(purgedOne(walCheckpoint)));
+
+        await runHousekeeping(options());
+
+        expect(checkpointMisses.read()).toEqual({
+          ...NO_MISSES,
+          [walCheckpoint]: { count: 1, lastAt: NOW_MS },
+        });
+      },
+    );
+
+    it.each([
+      ['truncated', () => ran(purgedOne('truncated'))],
+      ['skipped', () => ran()],
+    ])('counts nothing for a purge checkpoint %s', async (_label, outcome) => {
+      purgeMock.mockImplementation(outcome);
+
+      await runHousekeeping(options());
+
+      expect(checkpointMisses.read()).toEqual(NO_MISSES);
+    });
+
+    it('counts per outcome over several rounds', async () => {
+      const retryCheckpoint = createCheckpointRetry(checkpointMisses);
+      const withRetry = options({ slots: { ...slots, retryCheckpoint } });
+      purgeMock.mockReturnValueOnce(ran(purgedOne('blocked')));
+      checkpointMock.mockReturnValueOnce('blocked');
+      checkpointMock.mockImplementationOnce(() => {
+        throw new DatabaseError({ code: 'checkpoint-failed' });
+      });
+
+      await runHousekeeping(withRetry);
+      await runHousekeeping(withRetry);
+      await runHousekeeping(withRetry);
+
+      expect(checkpointMisses.read()).toEqual({
+        blocked: { count: 2, lastAt: NOW_MS },
+        'not-wal': { count: 0, lastAt: null },
+        failed: { count: 1, lastAt: NOW_MS },
+      });
+    });
+
+    it('goes on with the round after a failed retry and logs only codes', async () => {
+      checkpointMock.mockImplementation(() => {
+        calls.push('checkpoint');
+        throw new DatabaseError({ code: 'checkpoint-failed' }, { cause: new Error(SECRET_PATH) });
+      });
+      const retryCheckpoint = createCheckpointRetry(checkpointMisses);
+
+      const outcome = await runHousekeeping(options({ slots: { ...slots, retryCheckpoint } }));
+
+      expect(calls).toEqual(['purge', 'purged-files', 'checkpoint', 'orphan-cleanup']);
+      expect(outcome).toMatchObject({
+        slots: [
+          { slot: 'purged-files', status: 'done' },
+          { slot: 'checkpoint-retry', status: 'failed' },
+          { slot: 'orphan-cleanup', status: 'done' },
+        ],
+        connectionClosed: false,
+      });
+      expect(onRollbackFailed).not.toHaveBeenCalled();
+      const logged = reportError.mock.calls.map(([error]) => describeHousekeepingError(error));
+      expect(logged).toEqual([
+        {
+          name: 'HousekeepingStepFailedError',
+          code: 'housekeepingStepFailed',
+          step: 'checkpoint-retry',
+          causeCode: 'checkpoint-failed',
+        },
+      ]);
+      expect(JSON.stringify(logged)).not.toContain('secret');
+      expect(checkpointMisses.read()).toEqual({
+        ...NO_MISSES,
+        failed: { count: 1, lastAt: NOW_MS },
+      });
+    });
+
+    it('runs no checkpoint after a rollback-failed closed the connection', async () => {
+      purgeMock.mockImplementation(() => {
+        throw rollbackFailed();
+      });
+      const retryCheckpoint = createCheckpointRetry(checkpointMisses);
+
+      await runHousekeeping(options({ slots: { ...slots, retryCheckpoint } }));
+
+      expect(checkpointMock).not.toHaveBeenCalled();
+    });
+
+    it('counts a miss without a time when the clock throws', async () => {
+      purgeMock.mockReturnValue(ran(purgedOne('blocked')));
+      const brokenClock = {
+        now: (): Date => {
+          throw new Error('clock');
+        },
+      };
+
+      const outcome = await runHousekeeping(options({ clock: brokenClock }));
+
+      expect(outcome).toMatchObject({ kind: 'ran' });
+      expect(checkpointMisses.read().blocked).toEqual({ count: 1, lastAt: null });
+    });
   });
 
   it('runs with the placeholder slots, which do nothing', async () => {
