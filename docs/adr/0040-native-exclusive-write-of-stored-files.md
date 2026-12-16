@@ -1,9 +1,9 @@
 # ADR-0040: The native module creates and writes stored files itself
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-16
 - **Scope:** heimro (file service, `stored-file-stat` module)
-- **Decided by:** –
+- **Decided by:** architect (agent), 2026-12-16, after review by pr-reviewer, security-reviewer
 - **Founder gate:** no
 - **Amends:** [ADR-0035](0035-durable-stored-file-before-its-row.md) §1 step 1 (which code
   creates and writes the file), §2 (two more functions in the module) and §4 (device checks); it
