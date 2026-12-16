@@ -44,6 +44,14 @@ export function createFakeStoredFileWrites(tree: FakeFileStat): FakeStoredFileWr
   const plans: WritePlan[] = [];
   const hooks: ((path: string) => void)[] = [];
   let directoryFailure: Error | null = null;
+  // Like the real calls, links in the parent folder are followed (a link above `data/`, such as
+  // `/var` on iOS); only the last component is created as given. Throws if the parent is missing.
+  const atRealParent = (path: string): string => {
+    const index = path.lastIndexOf('/');
+    const parent = index <= 0 ? '/' : path.slice(0, index);
+    const realParent = tree.realpath(parent);
+    return `${realParent === '/' ? '' : realParent}${path.slice(index)}`;
+  };
 
   return {
     written,
@@ -64,7 +72,7 @@ export function createFakeStoredFileWrites(tree: FakeFileStat): FakeStoredFileWr
       calls.push(`createDirectory ${path}`);
       if (directoryFailure !== null) throw directoryFailure;
       if (tree.lstat(path) !== null) throw new FakeEntryExistsError();
-      tree.addDirectory(path);
+      tree.addDirectory(atRealParent(path));
     },
     writeNewFile: async (path, bytes) => {
       calls.push(`writeNewFile ${path}`);
@@ -72,11 +80,11 @@ export function createFakeStoredFileWrites(tree: FakeFileStat): FakeStoredFileWr
       if (tree.lstat(path) !== null) throw new FakeEntryExistsError();
       const plan = plans.shift();
       if (plan?.kind === 'fail') {
-        if (plan.partialBytes !== undefined) tree.addFile(path, plan.partialBytes);
+        if (plan.partialBytes !== undefined) tree.addFile(atRealParent(path), plan.partialBytes);
         throw plan.error;
       }
       const size = plan?.kind === 'short' ? plan.bytes : bytes.length;
-      tree.addFile(path, size);
+      tree.addFile(atRealParent(path), size);
       written.set(path, bytes.slice(0, size));
     },
   };

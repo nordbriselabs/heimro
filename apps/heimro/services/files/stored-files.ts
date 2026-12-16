@@ -22,7 +22,8 @@
  * (`file-save-guard.ts`), so no restore swaps `data/` under it (#34 AC 3, ADR-0035 §1).
  *
  * Platform access is injected (`StoredFilesDeps`), so the tests run on fakes. The live wiring
- * comes with the module's `syncToStorage` (ADR-0035 §5 point 1) and the photo save (#35).
+ * comes with the module's `syncToStorage` and the live `StoredFileWrites` adapter (#154, ADR-0035
+ * §5 point 1) and the photo save (#35).
  */
 import { isStoredFilePath } from '@nordbrise/home-core';
 

@@ -35,8 +35,10 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   are relative to `files/`. Copies taken before migrations go to `snapshots/`, outside the folder.
   A stored file is written, size-checked and synced to storage with its folders (`syncToStorage`
   of the `stored-file-stat` module) before the row that names it is created (ADR-0035).
-  The file service (`apps/heimro/services/files/stored-files.ts`, #34) is the only writer and
-  reader of `files/`: it builds the path `<kind>/<uuidv7>.<ext>` from the row's ID with permanent
+  The file service (`apps/heimro/services/files/stored-files.ts`, #34) is the only writer of
+  new stored files and finds stored files for reading (exceptions: `storedFileUri` reads a file
+  for display, and backup and restore under `services/backup/` read `files/`, restore also writes
+  it): it builds the path `<kind>/<uuidv7>.<ext>` from the row's ID with permanent
   kind and extension lists (`stored-file-path.ts`), creates files exclusively, checks every stored
   value with `isStoredFilePath` on each call, resolves only against `files/`, accepts no link
   below it and only regular files, and returns failure kinds without paths. A write needs an open

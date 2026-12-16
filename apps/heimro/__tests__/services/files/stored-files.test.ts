@@ -318,6 +318,32 @@ describe('writeStoredPhoto', () => {
     expect(sync.calls[1]?.expectedSize).toBe(jpeg.bytes.length);
   });
 
+  it('writes below a link above data/files/, as /var on iOS', async () => {
+    const tree = createFakeFileStat();
+    tree.addDirectory('/private/doc/data/files');
+    tree.addSymlink('/doc', '/private/doc');
+    const writes = createFakeStoredFileWrites(tree);
+    const sync = createFakeFileSync();
+    const { save } = setUp();
+    const jpeg = verifiedJpeg();
+
+    const result = await writeStoredPhoto(
+      save,
+      { dataDirectory: DATA, loadFileStat: () => tree, loadFileSync: () => sync, writes },
+      ID,
+      jpeg,
+    );
+
+    expect(result).toEqual({ ok: true, filePath: `photo/${ID}.jpg`, size: jpeg.bytes.length });
+    expect(tree.lstat(`/private/doc/data/files/photo/${ID}.jpg`)).toEqual({
+      type: 'file',
+      size: jpeg.bytes.length,
+    });
+    expect(sync.calls).toEqual([
+      { filePath: PHOTO_PATH, topDirectory: DATA, expectedSize: jpeg.bytes.length },
+    ]);
+  });
+
   it('never touches home.db or home.db-wal in data/', async () => {
     const { tree, deps, save } = setUp();
 
