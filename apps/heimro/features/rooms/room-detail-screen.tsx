@@ -1,23 +1,31 @@
 /**
  * Room detail (spec "Screens and navigation", F1 point 4): the Room's name with "Umbenennen", its
- * Walls oldest first, each opening the wall detail, and "Wand anlegen". Materials, devices,
- * documents and the room timeline come with their issues. An unknown ID shows an error with the
- * way back to Home. Back from renaming or from creating a Wall, the frame reads the Room and its
- * Walls again (`RouteEntityScreen`), so the change shows without a restart. The screen itself
- * writes nothing.
+ * Walls oldest first, each opening the wall detail, and "Wand anlegen". Each Wall shows how many
+ * Photos it has and its newest as a small preview, or a placeholder with a hint (#141); a preview
+ * whose file is missing or unreadable shows a placeholder too. Materials, devices, documents and
+ * the room timeline come with their issues. An unknown ID shows an error with the way back to
+ * Home. Back from renaming or from creating a Wall, the frame reads the Room, its Walls and their
+ * photo summaries again (`RouteEntityScreen`), so the change shows without a restart. The screen
+ * itself writes nothing.
  */
-import type { Room, Wall } from '@nordbrise/home-core';
+import type { Room, Wall, WallPhotoSummary } from '@nordbrise/home-core';
 import { router } from 'expo-router';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { format } from '../../i18n/format';
+import type { ResolveStoredFileUri } from '../../services/files/stored-file-uri';
 import type { RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
 import { ActionButton } from '../ui/action-button';
-import { findRoomWithWalls } from '../walls/wall-list';
+import { findRoomWithWalls, type RoomWithWalls } from '../walls/wall-list';
 
 /** Android's minimum touch target, as in `ActionButton`. */
 const MIN_TOUCH_TARGET = 48;
+
+/** The edge of the square preview of a Wall's newest photo. */
+const PREVIEW_SIZE = 56;
 
 /** The route of "Raum umbenennen"; `roomId` is filled in with the shown Room's. */
 const RENAME_ROOM_ROUTE = '/room/rename';
@@ -32,22 +40,30 @@ const WALL_ROUTE = '/wall/[wallId]';
 export interface RoomDetailScreenProps {
   /** The route's `roomId`, as `useLocalSearchParams` hands it over. */
   readonly roomId: RouteParam;
+  /** Where a stored photo file lies on the device (`storedFileUri` over the document directory). */
+  readonly resolveUri: ResolveStoredFileUri;
 }
 
 /** The Room with its Walls, or why it cannot be shown. */
-export function RoomDetailScreen({ roomId }: RoomDetailScreenProps) {
+export function RoomDetailScreen({ roomId, resolveUri }: RoomDetailScreenProps) {
   return (
     <RouteEntityScreen
       param={roomId}
       find={findRoomWithWalls}
       notFound={{ title: 'routeEntity.room.notFoundTitle', message: 'routeEntity.room.notFound' }}
     >
-      {({ room, walls }) => <RoomDetail room={room} walls={walls} />}
+      {(found) => <RoomDetail found={found} resolveUri={resolveUri} />}
     </RouteEntityScreen>
   );
 }
 
-function RoomDetail({ room, walls }: { readonly room: Room; readonly walls: readonly Wall[] }) {
+function RoomDetail({
+  found: { room, walls, wallPhotos },
+  resolveUri,
+}: {
+  readonly found: RoomWithWalls;
+  readonly resolveUri: ResolveStoredFileUri;
+}) {
   const { t } = useTranslation();
   const params = { roomId: room.id };
   return (
@@ -67,7 +83,12 @@ function RoomDetail({ room, walls }: { readonly room: Room; readonly walls: read
         </Text>
         {walls.length === 0 ? <Text style={styles.noWalls}>{t('roomDetail.noWalls')}</Text> : null}
         {walls.map((wall) => (
-          <WallRow key={wall.id} wall={wall} />
+          <WallRow
+            key={wall.id}
+            wall={wall}
+            photos={wallPhotos.get(wall.id) ?? null}
+            resolveUri={resolveUri}
+          />
         ))}
         <ActionButton
           label={t('roomDetail.createWall')}
@@ -78,16 +99,88 @@ function RoomDetail({ room, walls }: { readonly room: Room; readonly walls: read
   );
 }
 
-/** A Wall as a row; tapping it opens the wall detail. */
-function WallRow({ wall }: { readonly wall: Wall }) {
+/**
+ * A Wall as a row with its photo count and newest photo; tapping it opens the wall detail. The
+ * row is one button for screen readers, labelled with the Wall's name and its number of photos.
+ */
+function WallRow({
+  wall,
+  photos,
+  resolveUri,
+}: {
+  readonly wall: Wall;
+  readonly photos: WallPhotoSummary | null;
+  readonly resolveUri: ResolveStoredFileUri;
+}) {
+  const { t } = useTranslation();
+  const count = photos?.photoCount ?? 0;
+  const number = format.number(count);
+  const label =
+    count === 0
+      ? t('roomDetail.wallLabelNoPhotos', { wall: wall.name })
+      : t('roomDetail.wallLabel', { wall: wall.name, count, number });
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={label}
       onPress={() => router.push({ pathname: WALL_ROUTE, params: { wallId: wall.id } })}
       style={({ pressed }) => [styles.wall, pressed ? styles.wallPressed : null]}
     >
-      <Text style={styles.wallName}>{wall.name}</Text>
+      <WallPreview photos={photos} resolveUri={resolveUri} />
+      <View style={styles.wallText}>
+        <Text style={styles.wallName}>{wall.name}</Text>
+        <Text style={styles.wallPhotos}>
+          {count === 0
+            ? t('roomDetail.noWallPhotos')
+            : t('roomDetail.wallPhotoCount', { count, number })}
+        </Text>
+      </View>
     </Pressable>
+  );
+}
+
+/**
+ * The newest photo of a Wall as a small preview. A placeholder instead when the Wall has no photo,
+ * when the stored path names no file (`resolveUri` returns null), or when the file fails to load
+ * (missing or unreadable): never a crash, and nothing is written. Hidden from screen readers; the
+ * row's label says what matters.
+ */
+function WallPreview({
+  photos,
+  resolveUri,
+}: {
+  readonly photos: WallPhotoSummary | null;
+  readonly resolveUri: ResolveStoredFileUri;
+}) {
+  const { t } = useTranslation();
+  // The ID of the photo whose file failed to load; another newest photo after a reload tries again.
+  const [failedPhotoId, setFailedPhotoId] = useState<string | null>(null);
+  if (photos === null) {
+    return <View style={styles.preview} testID="wall-preview-empty" />;
+  }
+  const photo = photos.newestPhoto;
+  const uri = failedPhotoId === photo.id ? null : resolveUri(photo.filePath);
+  if (uri === null) {
+    return (
+      <View
+        style={[styles.preview, styles.previewUnavailable]}
+        testID="wall-preview-unavailable"
+        importantForAccessibility="no-hide-descendants"
+        accessibilityElementsHidden
+      >
+        <Text style={styles.previewUnavailableText}>{t('roomDetail.previewUnavailable')}</Text>
+      </View>
+    );
+  }
+  return (
+    <Image
+      source={{ uri }}
+      style={styles.preview}
+      resizeMode="cover"
+      testID="wall-preview"
+      accessibilityIgnoresInvertColors
+      onError={() => setFailedPhotoId(photo.id)}
+    />
   );
 }
 
@@ -102,13 +195,26 @@ const styles = StyleSheet.create({
   noWalls: { color: '#555555' },
   wall: {
     minHeight: MIN_TOUCH_TARGET,
-    justifyContent: 'center',
-    paddingHorizontal: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 8,
     borderRadius: 8,
     borderWidth: 1,
     borderColor: '#B0B7C3',
     backgroundColor: '#F4F6FA',
   },
   wallPressed: { backgroundColor: '#DDE3EE' },
+  wallText: { flex: 1, gap: 2 },
   wallName: { fontSize: 16, fontWeight: '500', color: '#1A1A1A' },
+  // 7.4:1 on white; on the row's #F4F6FA still above 6.8:1.
+  wallPhotos: { fontSize: 14, color: '#555555' },
+  preview: {
+    width: PREVIEW_SIZE,
+    height: PREVIEW_SIZE,
+    borderRadius: 6,
+    backgroundColor: '#DDE3EE',
+  },
+  previewUnavailable: { alignItems: 'center', justifyContent: 'center', padding: 4 },
+  previewUnavailableText: { fontSize: 10, textAlign: 'center', color: '#3A3F47' },
 });

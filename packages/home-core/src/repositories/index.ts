@@ -1,7 +1,11 @@
 /** The public part of the repositories, re-exported by `src/index.ts`. */
 export type { RepositoryContext } from './context';
 export { createFloorRepository, type FloorRepository } from './floor-repository';
-export { createPhotoRepository, type PhotoRepository } from './photo-repository';
+export {
+  createPhotoRepository,
+  type PhotoRepository,
+  type WallPhotoSummary,
+} from './photo-repository';
 export { createPropertyRepository, type PropertyRepository } from './property-repository';
 export { createRoomRepository, type RoomRepository } from './room-repository';
 export { createWallRepository, type WallRepository } from './wall-repository';

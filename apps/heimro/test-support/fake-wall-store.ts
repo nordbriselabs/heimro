@@ -1,7 +1,8 @@
 /**
  * A `ready` data access for Jest that can create Walls: `wall.create` stores into memory what the
  * reads of the room detail and of "Wand anlegen" (`room.findById`, `wall.findById`,
- * `wall.listByRoom`) then return. Names are checked with `home-core`'s own rule (`createWall`), so
+ * `wall.listByRoom`) then return, and `photo.listWallSummariesByRoom` summarizes the Photos it was
+ * given, as home-core does. Names are checked with `home-core`'s own rule (`createWall`), so
  * a test sees the same issues the app does; like the repository, it allows two Walls of a Room
  * with the same name. A queued failure is thrown before anything is stored, as a failed write
  * transaction leaves nothing behind; `landThenFail` stores first and then throws, like a `COMMIT`
@@ -14,9 +15,11 @@ import {
   createWall,
   DatabaseError,
   type EntityId,
+  type Photo,
   type Room,
   type Wall,
   type WallInput,
+  type WallPhotoSummary,
 } from '@nordbrise/home-core';
 
 import type { ReadyDataAccess } from '../services/data-access/data-access';
@@ -37,6 +40,60 @@ const SYNTHETIC_CLOCK = { now: () => new Date(1_764_000_000_000) };
 export interface FakeWallStoreData {
   readonly rooms: readonly Room[];
   readonly walls?: readonly Wall[];
+  /** Active Photos, whatever their order; `photo.listWallSummariesByRoom` summarizes them. */
+  readonly photos?: readonly Photo[];
+}
+
+/**
+ * An active synthetic wall photo of `wallId` in `roomId`, stored under `photo/<id>.jpg`, taken at
+ * `takenAt`. Synthetic data only: no real file behind it.
+ */
+export function syntheticWallPhoto(
+  id: EntityId,
+  roomId: EntityId,
+  wallId: EntityId,
+  takenAt = SYNTHETIC_CLOCK.now().getTime(),
+): Photo {
+  return {
+    id,
+    propertyId: '01900000-0000-7000-8000-0000000000a1',
+    roomId,
+    wallId,
+    filePath: `photo/${id}.jpg`,
+    widthPx: 2048,
+    heightPx: 1536,
+    stage: 'shell',
+    takenAt,
+    note: null,
+    createdAt: SYNTHETIC_CLOCK.now().getTime(),
+    updatedAt: SYNTHETIC_CLOCK.now().getTime(),
+    deletedAt: null,
+  };
+}
+
+/**
+ * What `PhotoRepository.listWallSummariesByRoom` returns for `photos`: per Wall of `roomId` the
+ * count and the newest by `takenAt`, then `createdAt`, then `id`, ordered by Wall ID.
+ */
+function wallSummaries(photos: readonly Photo[], roomId: EntityId): WallPhotoSummary[] {
+  const byWall = new Map<EntityId, Photo[]>();
+  for (const photo of photos) {
+    if (photo.roomId !== roomId || photo.wallId === null) continue;
+    byWall.set(photo.wallId, [...(byWall.get(photo.wallId) ?? []), photo]);
+  }
+  const newer = (left: Photo, right: Photo): boolean =>
+    left.takenAt !== right.takenAt
+      ? left.takenAt > right.takenAt
+      : left.createdAt !== right.createdAt
+        ? left.createdAt > right.createdAt
+        : left.id > right.id;
+  return [...byWall.entries()]
+    .sort(([left], [right]) => (left < right ? -1 : 1))
+    .map(([wallId, wallPhotos]) => ({
+      wallId,
+      photoCount: wallPhotos.length,
+      newestPhoto: wallPhotos.reduce((newest, photo) => (newer(photo, newest) ? photo : newest)),
+    }));
 }
 
 /** The fake access with what the test inspects and steers. */
@@ -49,6 +106,8 @@ export interface FakeWallStore {
   queueFailure(failure: QueuedFailure): void;
   /** Makes the next Wall reads throw `error`, one entry per read. */
   queueReadFailure(error: unknown): void;
+  /** Makes the next calls of `photo.listWallSummariesByRoom` throw `error`, one entry per read. */
+  queuePhotoReadFailure(error: unknown): void;
   /** Takes the Room `id` out, as if it had gone to the trash on another screen. */
   removeRoom(id: EntityId): void;
 }
@@ -60,6 +119,7 @@ export function fakeWallStore(data: FakeWallStoreData): FakeWallStore {
   const createCalls: WallCreateCall[] = [];
   const failures: QueuedFailure[] = [];
   const readFailures: unknown[] = [];
+  const photoReadFailures: unknown[] = [];
   let issued = 0;
   const newId = (): EntityId => {
     issued += 1;
@@ -101,6 +161,12 @@ export function fakeWallStore(data: FakeWallStoreData): FakeWallStore {
         return walls.filter((wall) => wall.roomId === roomId);
       },
     },
+    photo: {
+      listWallSummariesByRoom: (roomId: EntityId) => {
+        if (photoReadFailures.length > 0) throw photoReadFailures.shift();
+        return wallSummaries(data.photos ?? [], roomId);
+      },
+    },
   };
   return {
     // Only the listed methods exist; the cast is the point of a partial fake.
@@ -109,6 +175,7 @@ export function fakeWallStore(data: FakeWallStoreData): FakeWallStore {
     createCalls,
     queueFailure: (failure) => failures.push(failure),
     queueReadFailure: (error) => readFailures.push(error),
+    queuePhotoReadFailure: (error) => photoReadFailures.push(error),
     removeRoom: (id) => {
       const index = rooms.findIndex((room) => room.id === id);
       if (index >= 0) rooms.splice(index, 1);

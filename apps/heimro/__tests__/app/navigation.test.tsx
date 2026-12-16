@@ -81,6 +81,7 @@ jest.mock('../../services/data-access/live-data-access', () => {
           property: propertyStore.access.repositories.property,
           floor: floorStore.access.repositories.floor,
           wall: wallStore.access.repositories.wall,
+          photo: wallStore.access.repositories.photo,
         },
       };
     }),
@@ -243,7 +244,7 @@ describe('navigation', () => {
 
   it('creates the wall "Nordwand" from the room detail, which shows it at once (acceptance 1)', async () => {
     const renderedRouter = await renderRouter(ROUTES, { initialUrl: `/room/${GUEST_ROOM_ID}` });
-    expect(screen.queryByRole('button', { name: 'Nordwand' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Nordwand, noch keine Fotos' })).toBeNull();
 
     await fireEvent.press(screen.getByRole('button', { name: 'Wand anlegen' }));
     expect(renderedRouter.getPathname()).toBe('/wall/new');
@@ -254,7 +255,9 @@ describe('navigation', () => {
 
     // Back on the room detail, which read again on its return: no restart needed.
     expect(renderedRouter.getPathname()).toBe(`/room/${GUEST_ROOM_ID}`);
-    await fireEvent.press(await screen.findByRole('button', { name: 'Nordwand' }));
+    await fireEvent.press(
+      await screen.findByRole('button', { name: 'Nordwand, noch keine Fotos' }),
+    );
     // The new wall's detail, not the kitchen's "Nordwand": the same name, another wall.
     expect(renderedRouter.getPathname()).toMatch(/^\/wall\/[0-9a-f-]{36}$/);
     expect(renderedRouter.getPathname()).not.toBe(`/wall/${NORTH_WALL_ID}`);

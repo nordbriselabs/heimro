@@ -77,6 +77,7 @@ export {
   type PropertyRepository,
   type RepositoryContext,
   type RoomRepository,
+  type WallPhotoSummary,
   type WallRepository,
 } from './repositories';
 export { ensureDeviceId, type DeviceId } from './store/device-id';

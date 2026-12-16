@@ -74,6 +74,17 @@ export const de = {
     wallsTitle: 'Wände',
     noWalls: 'In diesem Raum gibt es noch keine Wände. Mit „Wand anlegen“ die erste anlegen.',
     createWall: 'Wand anlegen',
+    // Per wall the number of its photos (trash left out) and the newest as a preview (#141).
+    // `count` picks the plural form, `number` is the count formatted with `format.number`.
+    wallPhotoCount_one: '{{number}} Foto',
+    wallPhotoCount_other: '{{number}} Fotos',
+    noWallPhotos: 'Noch keine Fotos',
+    // In place of the preview when its file is missing or cannot be read; nothing is lost.
+    previewUnavailable: 'Vorschau nicht verfügbar',
+    // Read by screen readers for the whole row: the wall's name and its number of photos.
+    wallLabel_one: '{{wall}}, {{number}} Foto',
+    wallLabel_other: '{{wall}}, {{number}} Fotos',
+    wallLabelNoPhotos: '{{wall}}, noch keine Fotos',
   },
   // Creating a wall in a room with a free name (F1 point 4), reached from the room detail. A
   // suggestion is stored as the wall's name; the suggestions are the ones the room does not have
