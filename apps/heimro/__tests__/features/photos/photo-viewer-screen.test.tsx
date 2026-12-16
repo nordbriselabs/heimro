@@ -1,0 +1,354 @@
+// The photo full view without a navigator: reads come from the in-memory fake (`fakeReadAccess`),
+// closing is checked as the call of `router.back`, gestures are driven with the gesture handler's
+// own `fireGestureHandler`. Here: which photo opens, paging by swipe and by button in the order of
+// the wall detail, zoom by double tap and pinch, panning a zoomed photo, stage, date and note,
+// and a missing file. Synthetic data only.
+import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { DatabaseError, type Photo } from '@nordbrise/home-core';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { router } from 'expo-router';
+import { StyleSheet } from 'react-native';
+import { fireGestureHandler, getByGestureTestId } from 'react-native-gesture-handler/jest-utils';
+import { State } from 'react-native-gesture-handler';
+
+import { findWallPhotos, PhotoViewerScreen } from '../../../features/photos/photo-viewer-screen';
+import { PHOTO_GESTURE_IDS, PHOTO_IMAGE_TEST_ID } from '../../../features/photos/zoomable-photo';
+import { DataAccessProvider } from '../../../services/data-access/data-access-context';
+import type { DataAccess } from '../../../services/data-access/data-access';
+import type { Repositories } from '../../../services/data-access/guarded-repositories';
+import { fakeReadAccess, syntheticPhoto } from '../../../test-support/fake-read-access';
+
+jest.mock('expo-router', () => ({
+  router: { push: jest.fn(), back: jest.fn(), dismissTo: jest.fn() },
+  useFocusEffect: jest.requireActual<typeof import('../../../test-support/fake-focus')>(
+    '../../../test-support/fake-focus',
+  ).fakeUseFocusEffect,
+}));
+
+const WALL_ID = '01900000-0000-7000-8000-000000000002';
+const OTHER_WALL_ID = '01900000-0000-7000-8000-000000000004';
+const MISSING_ID = '01900000-0000-7000-8000-0000000000ff';
+
+// 22.11.2025 and 23.11.2025, 12:00 UTC.
+const DAY_ONE = 1_763_812_800_000;
+const DAY_TWO = DAY_ONE + 86_400_000;
+
+// Stored order (`listByWall`, by `takenAt`): finished first, then the two shell photos. The wall
+// detail groups by stage, so the viewer pages shell, shell, finished.
+const FINISHED = syntheticPhoto('01900000-0000-7000-8000-0000000000a1', WALL_ID, {
+  stage: 'finished',
+  takenAt: DAY_ONE,
+  note: 'Steckdose 30 cm über dem Boden',
+});
+const SHELL_FIRST = syntheticPhoto('01900000-0000-7000-8000-0000000000a2', WALL_ID, {
+  stage: 'shell',
+  takenAt: DAY_ONE + 1,
+});
+const SHELL_SECOND = syntheticPhoto('01900000-0000-7000-8000-0000000000a3', WALL_ID, {
+  stage: 'shell',
+  takenAt: DAY_TWO,
+});
+const OTHER_WALL = syntheticPhoto('01900000-0000-7000-8000-0000000000a4', OTHER_WALL_ID);
+const ROOM_PHOTO = syntheticPhoto('01900000-0000-7000-8000-0000000000a5', null);
+
+const PHOTOS: readonly Photo[] = [FINISHED, SHELL_FIRST, OTHER_WALL, SHELL_SECOND, ROOM_PHOTO];
+
+/** A URI per stored path, as the device would give one. */
+const resolveUri = (filePath: string): string | null => `file:///document/data/files/${filePath}`;
+
+async function renderViewer(
+  photoId: string,
+  options: { access?: DataAccess; resolve?: (filePath: string) => string | null } = {},
+) {
+  await render(
+    <DataAccessProvider value={options.access ?? fakeReadAccess({ photos: PHOTOS })}>
+      <PhotoViewerScreen photoId={photoId} resolveUri={options.resolve ?? resolveUri} />
+    </DataAccessProvider>,
+  );
+}
+
+function image() {
+  return screen.getByTestId(PHOTO_IMAGE_TEST_ID);
+}
+
+function imageUri(): unknown {
+  const source: unknown = image().props.source;
+  return typeof source === 'object' && source !== null && 'uri' in source ? source.uri : null;
+}
+
+/** The scale and offsets of the image's transform, as rendered now. */
+function shownTransform(): { scale: number; x: number; y: number } {
+  const style = StyleSheet.flatten(image().props.style) as {
+    transform?: readonly Record<string, number>[];
+  };
+  const entries = Object.assign({}, ...(style.transform ?? [])) as Record<string, number>;
+  return { scale: entries.scale ?? 1, x: entries.translateX ?? 0, y: entries.translateY ?? 0 };
+}
+
+/** Lays the photo's frame out at 400 × 800, as the device would. */
+async function layOut() {
+  await fireEvent(image().parent as never, 'layout', {
+    nativeEvent: { layout: { x: 0, y: 0, width: 400, height: 800 } },
+  });
+}
+
+async function swipe(translationX: number, velocityX = 0) {
+  await act(() => {
+    fireGestureHandler(getByGestureTestId(PHOTO_GESTURE_IDS.pan), [
+      { state: State.BEGAN, translationX: 0, velocityX: 0 },
+      { state: State.ACTIVE, translationX: translationX / 2, velocityX },
+      { state: State.END, translationX, velocityX },
+    ]);
+  });
+}
+
+async function doubleTap() {
+  await act(() => {
+    fireGestureHandler(getByGestureTestId(PHOTO_GESTURE_IDS.doubleTap), [
+      { state: State.BEGAN },
+      { state: State.ACTIVE },
+      { state: State.END },
+    ]);
+  });
+}
+
+describe('findWallPhotos', () => {
+  it('reads the photos of the wall in the order of the wall detail', () => {
+    const access = fakeReadAccess({ photos: PHOTOS });
+    if (access.kind !== 'ready') throw new Error('expected a ready access');
+
+    const found = findWallPhotos(access.repositories, FINISHED.id);
+
+    expect(found?.photos.map((photo) => photo.id)).toEqual([
+      SHELL_FIRST.id,
+      SHELL_SECOND.id,
+      FINISHED.id,
+    ]);
+    expect(found?.index).toBe(2);
+  });
+
+  it('finds nothing for a photo that is gone or belongs to no wall', () => {
+    const access = fakeReadAccess({ photos: PHOTOS });
+    if (access.kind !== 'ready') throw new Error('expected a ready access');
+
+    expect(findWallPhotos(access.repositories, MISSING_ID)).toBeNull();
+    expect(findWallPhotos(access.repositories, ROOM_PHOTO.id)).toBeNull();
+  });
+
+  it('finds nothing if the wall no longer lists the photo', () => {
+    const repositories = {
+      photo: { findById: () => SHELL_FIRST, listByWall: () => [SHELL_SECOND] },
+    } as unknown as Repositories;
+
+    expect(findWallPhotos(repositories, SHELL_FIRST.id)).toBeNull();
+  });
+});
+
+describe('PhotoViewerScreen', () => {
+  beforeEach(() => {
+    jest.mocked(router.back).mockClear();
+  });
+
+  it('opens the tapped photo with its stage, date, note and position', async () => {
+    await renderViewer(FINISHED.id);
+
+    expect(imageUri()).toBe(`file:///document/data/files/${FINISHED.filePath}`);
+    expect(screen.getByText('Foto 3 von 3')).toBeOnTheScreen();
+    expect(screen.getByText('Fertig')).toBeOnTheScreen();
+    expect(screen.getByText('Aufgenommen am 22.11.2025')).toBeOnTheScreen();
+    expect(screen.getByText('Steckdose 30 cm über dem Boden')).toBeOnTheScreen();
+  });
+
+  it('labels the photo for screen readers and offers closing as a button', async () => {
+    await renderViewer(SHELL_FIRST.id);
+
+    expect(
+      screen.getByRole('image', { name: 'Foto 1 von 3, Rohbau, aufgenommen am 22.11.2025' }),
+    ).toBeOnTheScreen();
+    expect(image().props.accessibilityHint).toBe(
+      'Mit zwei Fingern oder doppeltem Tippen vergrößern. Zum vorigen oder nächsten Foto nach rechts oder links wischen.',
+    );
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Schließen' }));
+
+    expect(router.back).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows no note line for a photo without a note', async () => {
+    await renderViewer(SHELL_FIRST.id);
+
+    expect(screen.queryByText('Steckdose 30 cm über dem Boden')).toBeNull();
+  });
+
+  it('pages to the next and previous photo of the same wall with a swipe', async () => {
+    await renderViewer(SHELL_FIRST.id);
+    await layOut();
+
+    await swipe(-200);
+    expect(imageUri()).toBe(`file:///document/data/files/${SHELL_SECOND.filePath}`);
+    expect(screen.getByText('Foto 2 von 3')).toBeOnTheScreen();
+
+    await swipe(-30, -900);
+    expect(imageUri()).toBe(`file:///document/data/files/${FINISHED.filePath}`);
+
+    await swipe(200);
+    expect(imageUri()).toBe(`file:///document/data/files/${SHELL_SECOND.filePath}`);
+  });
+
+  it('stays on the photo after a short swipe and at the ends of the wall', async () => {
+    await renderViewer(SHELL_FIRST.id);
+    await layOut();
+
+    await swipe(-30);
+    expect(screen.getByText('Foto 1 von 3')).toBeOnTheScreen();
+
+    await swipe(200);
+    expect(screen.getByText('Foto 1 von 3')).toBeOnTheScreen();
+    expect(shownTransform()).toEqual({ scale: 1, x: 0, y: 0 });
+  });
+
+  it('pages with the buttons too, disabled at the first and the last photo', async () => {
+    await renderViewer(SHELL_FIRST.id);
+
+    const previous = screen.getByRole('button', { name: 'Vorheriges Foto' });
+    expect(previous).toBeDisabled();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Nächstes Foto' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Nächstes Foto' }));
+
+    expect(screen.getByText('Foto 3 von 3')).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Nächstes Foto' })).toBeDisabled();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Vorheriges Foto' }));
+    expect(screen.getByText('Foto 2 von 3')).toBeOnTheScreen();
+  });
+
+  it('zooms in and out with a double tap', async () => {
+    await renderViewer(SHELL_FIRST.id);
+    await layOut();
+
+    await doubleTap();
+    expect(shownTransform().scale).toBe(2.5);
+
+    await doubleTap();
+    expect(shownTransform()).toEqual({ scale: 1, x: 0, y: 0 });
+  });
+
+  it('zooms with a pinch, no further than the maximum', async () => {
+    await renderViewer(SHELL_FIRST.id);
+    await layOut();
+
+    await act(() => {
+      fireGestureHandler(getByGestureTestId(PHOTO_GESTURE_IDS.pinch), [
+        { state: State.BEGAN },
+        { state: State.ACTIVE, scale: 2 },
+        { state: State.ACTIVE, scale: 9 },
+        { state: State.END, scale: 9 },
+      ]);
+    });
+
+    expect(shownTransform().scale).toBe(4);
+  });
+
+  it('moves a zoomed photo instead of paging, no further than its edge', async () => {
+    await renderViewer(SHELL_FIRST.id);
+    await layOut();
+    await doubleTap();
+
+    await act(() => {
+      fireGestureHandler(getByGestureTestId(PHOTO_GESTURE_IDS.pan), [
+        { state: State.BEGAN, translationX: 0, translationY: 0 },
+        { state: State.ACTIVE, translationX: -10, translationY: 0, velocityX: -900 },
+        { state: State.ACTIVE, translationX: -1000, translationY: 100, velocityX: -900 },
+        { state: State.END, translationX: -1000, translationY: 100, velocityX: -900 },
+      ]);
+    });
+
+    // 400 × 800 at 2.5: up to 300 sideways and 600 up or down.
+    expect(shownTransform()).toEqual({ scale: 2.5, x: -300, y: 100 });
+    expect(screen.getByText('Foto 1 von 3')).toBeOnTheScreen();
+  });
+
+  it('opens the next photo unzoomed', async () => {
+    await renderViewer(SHELL_FIRST.id);
+    await layOut();
+    await doubleTap();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Nächstes Foto' }));
+
+    expect(shownTransform()).toEqual({ scale: 1, x: 0, y: 0 });
+  });
+
+  it('explains a missing file instead of crashing, and loads it again on retry', async () => {
+    const access = fakeReadAccess({ photos: PHOTOS });
+    await renderViewer(SHELL_FIRST.id, { access });
+
+    await fireEvent(image(), 'error', { nativeEvent: { error: 'file not found' } });
+
+    expect(
+      screen.getByRole('header', { name: 'Foto kann nicht angezeigt werden' }),
+    ).toBeOnTheScreen();
+    expect(
+      screen.getByText(
+        'Die Bilddatei dieses Fotos fehlt auf dem Gerät oder lässt sich nicht lesen. Stufe, Datum und Notiz sind weiter gespeichert, Heimro hat nichts verändert. Erneut versuchen. Klappt es wieder nicht, den Support kontaktieren.',
+      ),
+    ).toBeOnTheScreen();
+    expect(screen.queryByText('file not found')).toBeNull();
+    // Stage and date stay, and the other photos of the wall can still be reached.
+    expect(screen.getByText('Rohbau')).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Nächstes Foto' })).toBeEnabled();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Erneut versuchen' }));
+
+    expect(image()).toBeOnTheScreen();
+    expect(screen.queryByText('Foto kann nicht angezeigt werden')).toBeNull();
+  });
+
+  it('keeps the message to the photo whose file failed', async () => {
+    await renderViewer(SHELL_FIRST.id);
+
+    await fireEvent(image(), 'error', { nativeEvent: { error: 'unreadable' } });
+    await fireEvent.press(screen.getByRole('button', { name: 'Nächstes Foto' }));
+
+    expect(imageUri()).toBe(`file:///document/data/files/${SHELL_SECOND.filePath}`);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Vorheriges Foto' }));
+
+    expect(screen.getByText('Foto kann nicht angezeigt werden')).toBeOnTheScreen();
+  });
+
+  it('shows the message without retry for a file path that gives no URI', async () => {
+    await renderViewer(SHELL_FIRST.id, { resolve: () => null });
+
+    expect(screen.getByText('Foto kann nicht angezeigt werden')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Erneut versuchen' })).toBeNull();
+  });
+
+  it('says that the photo is gone for an unknown ID, with the way back to Home', async () => {
+    await renderViewer(MISSING_ID);
+
+    expect(screen.getByRole('header', { name: 'Foto nicht gefunden' })).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Zu Home' })).toBeOnTheScreen();
+  });
+
+  it('maps a failed read to a message with a retry, never the raw error', async () => {
+    const failing = {
+      kind: 'ready',
+      repositories: {
+        photo: {
+          findById: () => {
+            throw new DatabaseError({ code: 'read-failed', entity: 'photo' });
+          },
+        },
+      },
+      newId: () => MISSING_ID,
+    } as unknown as DataAccess;
+
+    await renderViewer(SHELL_FIRST.id, { access: failing });
+
+    expect(screen.queryByTestId(PHOTO_IMAGE_TEST_ID)).toBeNull();
+    expect(screen.queryByText('read-failed')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Erneut versuchen' })).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Zu Home' })).toBeOnTheScreen();
+  });
+});

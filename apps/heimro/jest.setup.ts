@@ -3,6 +3,10 @@ import { afterEach, jest } from '@jest/globals';
 
 import { i18n } from './i18n';
 
+// The gesture handler's own Jest mocks: its native module and detector become plain views, and a
+// test drives a gesture with `fireGestureHandler` (the photo full view, #140).
+import 'react-native-gesture-handler/jestSetup';
+
 // Tests run on a German device, so formatted dates and numbers are the same on every machine.
 // Tests for other locales call `createFormatters()` with the locale they need.
 // Only the device locale is fixed; the rest of the module stays real, so a later call such as

@@ -51,6 +51,11 @@ export interface RouteEntityScreenProps<Entity> {
    * an uncertain save would be lost. No screen is pushed on top of a form, so it misses nothing.
    */
   readonly reloadOnReturn?: boolean;
+  /**
+   * Whether the found entity fills the whole screen (default: no). A full view (the photo viewer)
+   * draws its own edges; every other screen gets the centred, padded frame.
+   */
+  readonly fill?: boolean;
   /** Renders the found entity; `access` is the one it was read from, for writes below it. */
   readonly children: (entity: Entity, access: ReadyDataAccess) => ReactNode;
 }
@@ -61,6 +66,7 @@ export function RouteEntityScreen<Entity>({
   find,
   notFound,
   reloadOnReturn = true,
+  fill = false,
   children,
 }: RouteEntityScreenProps<Entity>) {
   const access = useDataAccess();
@@ -77,7 +83,11 @@ export function RouteEntityScreen<Entity>({
 
   switch (lookup.kind) {
     case 'found':
-      return <View style={styles.container}>{children(lookup.entity, lookup.access)}</View>;
+      return (
+        <View style={fill ? styles.fill : styles.container}>
+          {children(lookup.entity, lookup.access)}
+        </View>
+      );
     case 'not-found':
       return <RouteEntityError title={notFound.title} message={notFound.message} />;
     case 'data-unavailable':
@@ -132,6 +142,7 @@ function RouteEntityError({ title, message, retry = null }: RouteEntityErrorProp
 }
 
 const styles = StyleSheet.create({
+  fill: { flex: 1 },
   container: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24 },
   title: { fontSize: 20, fontWeight: 'bold', textAlign: 'center' },
   message: { textAlign: 'center' },
