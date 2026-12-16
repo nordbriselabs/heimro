@@ -13,6 +13,7 @@
  * 2. checkpoint the live connection (ADR-0028 §2), if one is open and its setup ran, so
  *    `home.db-wal` holds no superseded frames of purged rows; its outcome goes into the manifest
  *    as `wal_checkpoint`, and no outcome, not even a throw, stops the support data (ADR-0012 §9);
+ *    the counts of earlier checkpoints that missed go in as `wal_checkpoint_misses`;
  * 3. find the files and check the space: archive size plus the 200 MB reserve, before anything is
  *    written;
  * 4. read every file once for its CRC-32, each size compared with what `lstat` reported;
@@ -44,6 +45,11 @@ import {
 
 import type { EntryKind } from '../database/data-folder';
 import { joinPath } from '../database/paths';
+import {
+  WAL_CHECKPOINT_MISSES,
+  type WalCheckpointMissCount,
+  type WalCheckpointMissCounts,
+} from '../housekeeping/wal-checkpoint-misses';
 import type { DataLock } from './data-lock';
 import { FileTruncatedError, readFileChunks, type ReadableFileHandle } from './file-digest';
 import { checkedFreeStorage } from './snapshot-files';
@@ -203,6 +209,12 @@ export interface WriteSupportDataOptions {
    * setup did not run (`checkpointConnection`). Called once, under the lock with writes blocked.
    */
   readonly liveDatabase: () => SyncDatabase | null;
+  /**
+   * The counts of WAL checkpoints that missed in this session (ADR-0028 §2 "Counting";
+   * `sessionWalCheckpointMisses`), for the manifest's `wal_checkpoint_misses`. Called once, after
+   * the checkpoint before packing, which it does not count.
+   */
+  readonly walCheckpointMisses: () => WalCheckpointMissCounts;
 }
 
 /** A finished support data file, ready for `shareAsync`. */
@@ -294,20 +306,25 @@ class SupportArchiveMismatchError extends Error {
 }
 
 /**
- * The bytes of `manifest.json`: `format`, `format_version`, `app`, `created_at` (ms UTC), `state`
- * and `wal_checkpoint` – no entry list (the central directory has it), so it stays small and R1
- * always reads it as `backup-not-recognized`, never as too large. ASCII only.
+ * The bytes of `manifest.json`: `format`, `format_version`, `app`, `created_at` (ms UTC), `state`,
+ * `wal_checkpoint` and `wal_checkpoint_misses` – no entry list (the central directory has it), so
+ * it stays small and R1 always reads it as `backup-not-recognized`, never as too large. ASCII only.
  *
- * @throws {RangeError} if `createdAt` is no safe integer ≥ 0, or `state`, `walCheckpoint` or an
- *   `app` field is not of its form.
+ * `wal_checkpoint_misses` has one object per outcome of `WAL_CHECKPOINT_MISSES` (`blocked`,
+ * `not-wal`, `failed`), each `{ "count": <n>, "last_at": <ms UTC or null> }`: counts and times
+ * only, never an ID, a path or an error text (ADR-0028 §2).
+ *
+ * @throws {RangeError} if `createdAt` is no safe integer ≥ 0, or `state`, `walCheckpoint`,
+ *   a count of `walCheckpointMisses` or an `app` field is not of its form.
  */
 export function encodeSupportDataManifest(input: {
   readonly app: SupportDataApp;
   readonly createdAt: number;
   readonly state: SupportDataState;
   readonly walCheckpoint: SupportWalCheckpoint;
+  readonly walCheckpointMisses: WalCheckpointMissCounts;
 }): Uint8Array {
-  const { app, createdAt, state, walCheckpoint } = input;
+  const { app, createdAt, state, walCheckpoint, walCheckpointMisses } = input;
   if (!Number.isSafeInteger(createdAt) || createdAt < 0) {
     throw new RangeError('created_at must be a non-negative safe integer');
   }
@@ -328,9 +345,39 @@ export function encodeSupportDataManifest(input: {
     created_at: createdAt,
     state,
     wal_checkpoint: walCheckpoint,
+    wal_checkpoint_misses: encodedMisses(walCheckpointMisses),
   });
   // Every character is ASCII (checked above), so one character is one UTF-8 byte.
   return Uint8Array.from(json, (character) => character.charCodeAt(0));
+}
+
+/**
+ * The manifest's `wal_checkpoint_misses`, built from the known outcomes only, so nothing else of
+ * `misses` can reach the manifest.
+ *
+ * @throws {RangeError} if an outcome is missing or a count or time is no safe integer ≥ 0.
+ */
+function encodedMisses(
+  misses: WalCheckpointMissCounts,
+): Record<string, { count: number; last_at: number | null }> {
+  const encoded: Record<string, { count: number; last_at: number | null }> = {};
+  for (const outcome of WAL_CHECKPOINT_MISSES) {
+    const miss: WalCheckpointMissCount | undefined = misses[outcome];
+    if (
+      miss === undefined ||
+      !isCount(miss.count) ||
+      (miss.lastAt !== null && !isCount(miss.lastAt))
+    ) {
+      throw new RangeError('wal_checkpoint_misses must hold a count and a time per outcome');
+    }
+    encoded[outcome] = { count: miss.count, last_at: miss.lastAt };
+  }
+  return encoded;
+}
+
+/** A safe integer ≥ 0. */
+function isCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
 
 /** Writing support data copies the database as raw bytes: a write in between would tear it. */
@@ -478,6 +525,7 @@ async function writeSteps(options: WriteSupportDataOptions): Promise<WrittenSupp
     createdAt: options.now(),
     state: options.state,
     walCheckpoint,
+    walCheckpointMisses: options.walCheckpointMisses(),
   });
   const sources = findSupportDataSources(options.documentDirectory, files);
   const checkedSize = checkSpace(manifest, sources, files);

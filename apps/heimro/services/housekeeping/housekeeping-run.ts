@@ -2,9 +2,13 @@
  * The housekeeping round (ADR-0026, points 3–5; ADR-0028 §2; #112): the automatic purge with its
  * clock guard and `change_log` truncation (in home-core's `runAutomaticPurge`), followed by fixed
  * slots in a fixed order – the purged rows' files (#51), the checkpoint retry (#114) and the
- * orphan cleanup (#50). Pure over injected dependencies, like `start-cleanup.ts`; the slots are
- * placeholders (`PLACEHOLDER_SLOTS`) until those issues fill them, and starting the round at app
- * start is #115.
+ * orphan cleanup (#50). Pure over injected dependencies, like `start-cleanup.ts`; the slots of
+ * #51 and #50 are placeholders (`PLACEHOLDER_SLOTS`) until those issues fill them, the checkpoint
+ * retry is `createCheckpointRetry`, and starting the round at app start is #115.
+ *
+ * Every WAL checkpoint of the round that misses – the purge's own (`purge.walCheckpoint`) or the
+ * retry's – is counted in `checkpointMisses` (ADR-0028 §2 "Counting"): per outcome, with the time
+ * of the last one, no ID, no path.
  *
  * It is a round of its own next to the start cleanup run of ADR-0025, never a step of it.
  *
@@ -20,6 +24,7 @@
  * later step, since each of them reads or writes the live database.
  */
 import {
+  checkpointWal,
   DatabaseError,
   runAutomaticPurge,
   type AutomaticPurgeOutcome,
@@ -34,6 +39,7 @@ import type { DataLock } from '../backup/data-lock';
 import { RESTORE_MARKERS } from '../database/data-folder';
 import type { DatabaseStatus } from '../database/start-database';
 import { reportingThatNeverThrows, type ReportError } from '../report-safely';
+import type { WalCheckpointMissCounter } from './wal-checkpoint-misses';
 
 /** What every slot after the purge gets. */
 export interface HousekeepingStepInput {
@@ -61,15 +67,39 @@ export interface HousekeepingSlots {
    */
   readonly deletePurgedFiles: (input: PurgedFilesStepInput) => void | Promise<void>;
   /**
-   * Retries the WAL checkpoint (ADR-0028 §2 "On start"; #114). Called after every purge, also a
-   * skipped or failed one.
+   * Retries the WAL checkpoint (ADR-0028 §2 "On start"; #114; `createCheckpointRetry`). Called
+   * once per round when the purge ran no checkpoint of its own: after a clock guard skip, a purge
+   * that purged no group (`walCheckpoint: 'skipped'`) or a purge that threw. Not called when the
+   * purge already ran one, whatever its outcome: one checkpoint per round.
    */
   readonly retryCheckpoint: (input: HousekeepingStepInput) => void | Promise<void>;
   /** The orphan cleanup D1–D6 (ADR-0026, point 5; #50). Called after every purge. */
   readonly cleanUpOrphans: (input: HousekeepingStepInput) => void | Promise<void>;
 }
 
-/** The slots until #51, #114 and #50 fill them: each does nothing. */
+/**
+ * The checkpoint retry slot (ADR-0028 §2 "On start"): `checkpointWal` on the round's connection,
+ * outside a transaction – the purge has committed or rolled back every one it opened. An outcome
+ * other than `truncated` is counted in `misses`; a throw is counted as `failed` and thrown again,
+ * so the round reports it (codes only, `describeHousekeepingError`) and goes on with the next slot.
+ * A checkpoint loses no committed transaction, so no outcome needs more than the count.
+ */
+export function createCheckpointRetry(
+  misses: WalCheckpointMissCounter,
+): HousekeepingSlots['retryCheckpoint'] {
+  return ({ context }) => {
+    let outcome: string;
+    try {
+      outcome = checkpointWal(context.db);
+    } catch (error) {
+      misses.record('failed', timeOf(context.clock));
+      throw error;
+    }
+    misses.record(outcome, timeOf(context.clock));
+  };
+}
+
+/** The slots until #51 and #50 fill them: each does nothing. Without the checkpoint retry too. */
 export const PLACEHOLDER_SLOTS: HousekeepingSlots = Object.freeze({
   deletePurgedFiles: () => undefined,
   retryCheckpoint: () => undefined,
@@ -134,6 +164,12 @@ export interface HousekeepingOptions {
   readonly documentNames: () => readonly string[];
   /** Where the clock guard counts its skips: in memory for the session (ADR-0026, point 4). */
   readonly skipCounter: PurgeSkipCounter;
+  /**
+   * Where the purge's own checkpoint counts a miss (`purge.walCheckpoint` other than `truncated`
+   * or `skipped`): in memory for the session (`sessionWalCheckpointMisses`). Pass the same counter
+   * to `createCheckpointRetry`.
+   */
+  readonly checkpointMisses: WalCheckpointMissCounter;
   readonly slots: HousekeepingSlots;
   /**
    * Closes `database` after a `rollback-failed` (`closeLiveDatabaseAfterRollbackFailed`), so
@@ -167,6 +203,7 @@ async function housekeepUnderLock(options: HousekeepingOptions): Promise<Houseke
   const { context } = check;
 
   const purge = runPurgeStep(context, options);
+  countPurgeCheckpoint(purge.outcome, options);
   let connectionClosed = purge.stopsDatabaseSteps;
   if (connectionClosed) closeConnection(context.db, options);
 
@@ -240,6 +277,29 @@ function runPurgeStep(context: RepositoryContext, options: HousekeepingOptions):
   return { outcome, stopsDatabaseSteps: purgeEndedWithRollbackFailed(outcome) };
 }
 
+/** Counts a miss of the purge's own checkpoint; `truncated` and `skipped` count nothing. */
+function countPurgeCheckpoint(
+  outcome: AutomaticPurgeOutcome | null,
+  options: HousekeepingOptions,
+): void {
+  if (outcome === null || outcome.kind !== 'ran') return;
+  options.checkpointMisses.record(outcome.purge.walCheckpoint, timeOf(options.clock));
+}
+
+/** The clock's time in ms UTC, or NaN if it throws: a count never fails the round. */
+function timeOf(clock: Clock): number {
+  try {
+    return clock.now().getTime();
+  } catch {
+    return Number.NaN;
+  }
+}
+
+/** Whether the purge ran a checkpoint of its own, whatever its outcome (ADR-0028 §2). */
+function purgeCheckpointed(purge: AutomaticPurgeOutcome | null): boolean {
+  return purge !== null && purge.kind === 'ran' && purge.purge.walCheckpoint !== 'skipped';
+}
+
 function reportPurgeErrors(outcome: AutomaticPurgeOutcome, reportError: ReportError): void {
   if (outcome.kind === 'skipped') {
     // Reported only when a statement failed; a clock skip has no cause and is counted instead.
@@ -282,6 +342,8 @@ function slotAction(
       return () => slots.deletePurgedFiles({ context: input.context, purge: purge.purge });
     }
     case 'checkpoint-retry':
+      // One checkpoint per round: the purge's own already ran (ADR-0028 §2 "On start").
+      if (purgeCheckpointed(input.purge)) return null;
       return () => slots.retryCheckpoint(input);
     case 'orphan-cleanup':
       return () => slots.cleanUpOrphans(input);

@@ -40,6 +40,10 @@ import {
 } from '../../../services/data-access/guarded-repositories';
 import type { EntryKind } from '../../../services/database/data-folder';
 import type { FileStat } from '../../../services/files/file-stat';
+import {
+  createWalCheckpointMissCounter,
+  type WalCheckpointMissCounts,
+} from '../../../services/housekeeping/wal-checkpoint-misses';
 import { createFakeFileStat, type FakeFileStat } from '../../../test-support/fake-file-stat';
 
 const DOCUMENTS = '/app/Documents';
@@ -48,6 +52,8 @@ const SUPPORT = `${CACHE}/support`;
 const FILE_BASE_NAME = 'Heimro-Supportdaten-kein-Backup';
 const PHOTO = 'photo/0194f3a2-7c1e-7abc-8def-0123456789ab.jpg';
 const CREATED_AT = 1_798_761_600_000;
+/** Stands for a path or error text that must never reach the manifest. */
+const SECRET_TEXT = '/private/var/mobile/secret/photo/a.jpg';
 /** The random bytes the tests hand out: 0x00, 0x01, … 0x0f. */
 const RANDOM_FOLDER = '000102030405060708090a0b0c0d0e0f';
 /** Synthetic IDs for the repository write the guard is asked about. */
@@ -298,6 +304,7 @@ function options(overrides: Partial<WriteSupportDataOptions> = {}): WriteSupport
     state: 'snapshot-damaged',
     fileBaseName: FILE_BASE_NAME,
     liveDatabase: () => null,
+    walCheckpointMisses: () => createWalCheckpointMissCounter().read(),
     ...overrides,
   };
 }
@@ -490,6 +497,11 @@ describe('writeSupportData: the manifest (AC 2)', () => {
       created_at: CREATED_AT,
       state: 'snapshot-damaged',
       wal_checkpoint: 'no-connection',
+      wal_checkpoint_misses: {
+        blocked: { count: 0, last_at: null },
+        'not-wal': { count: 0, last_at: null },
+        failed: { count: 0, last_at: null },
+      },
     });
   });
 
@@ -611,7 +623,63 @@ describe('encodeSupportDataManifest', () => {
     createdAt: CREATED_AT,
     state: 'restore-recovery-failed' as SupportDataState,
     walCheckpoint: 'truncated' as SupportWalCheckpoint,
+    walCheckpointMisses: createWalCheckpointMissCounter().read(),
   };
+
+  it('writes the checkpoint misses per outcome: counts and times only', () => {
+    const counter = createWalCheckpointMissCounter();
+    counter.record('blocked', CREATED_AT - 10);
+    counter.record('failed', CREATED_AT - 20);
+    counter.record('failed', CREATED_AT - 5);
+    const text = String.fromCharCode(
+      ...encodeSupportDataManifest({ ...input, walCheckpointMisses: counter.read() }),
+    );
+
+    expect(JSON.parse(text)).toMatchObject({
+      wal_checkpoint_misses: {
+        blocked: { count: 1, last_at: CREATED_AT - 10 },
+        'not-wal': { count: 0, last_at: null },
+        failed: { count: 2, last_at: CREATED_AT - 5 },
+      },
+    });
+  });
+
+  it('writes only the known outcomes and fields of the misses', () => {
+    const misses = {
+      ...createWalCheckpointMissCounter().read(),
+      path: { count: 1, lastAt: 1, note: SECRET_TEXT },
+      blocked: { count: 1, lastAt: 2, note: SECRET_TEXT },
+    } as unknown as WalCheckpointMissCounts;
+
+    const text = String.fromCharCode(
+      ...encodeSupportDataManifest({ ...input, walCheckpointMisses: misses }),
+    );
+
+    expect(text).not.toContain(SECRET_TEXT);
+    expect(Object.keys(JSON.parse(text).wal_checkpoint_misses)).toEqual([
+      'blocked',
+      'not-wal',
+      'failed',
+    ]);
+  });
+
+  it.each([
+    ['a missing outcome', { blocked: undefined }],
+    ['a negative count', { failed: { count: -1, lastAt: null } }],
+    ['a fractional count', { failed: { count: 0.5, lastAt: null } }],
+    ['a count as text', { failed: { count: '1', lastAt: null } }],
+    ['a negative time', { 'not-wal': { count: 1, lastAt: -1 } }],
+    ['a time that is no integer', { 'not-wal': { count: 1, lastAt: Number.NaN } }],
+  ])('refuses misses with %s', (_label, change) => {
+    const misses = {
+      ...createWalCheckpointMissCounter().read(),
+      ...change,
+    } as unknown as WalCheckpointMissCounts;
+
+    expect(() => encodeSupportDataManifest({ ...input, walCheckpointMisses: misses })).toThrow(
+      RangeError,
+    );
+  });
 
   it.each(SUPPORT_WAL_CHECKPOINTS)('writes the checkpoint outcome %s', (walCheckpoint) => {
     const text = String.fromCharCode(...encodeSupportDataManifest({ ...input, walCheckpoint }));
@@ -705,6 +773,31 @@ describe('writeSupportData: the WAL checkpoint (ADR-0028 §2)', () => {
     expect(files.calls.filter((call) => call === 'checkpoint')).toHaveLength(1);
     expect(writesBlockedAtCheckpoint).toBe(true);
     expect(manifestAt(written.path)).toMatchObject({ wal_checkpoint: 'truncated' });
+  });
+
+  it('writes the session counts of missed checkpoints, read after its own checkpoint', async () => {
+    const counter = createWalCheckpointMissCounter();
+    counter.record('blocked', CREATED_AT - 1);
+    const database = liveDatabaseAnswering(() => [TRUNCATED_ROW]);
+    const walCheckpointMisses = jest.fn(() => {
+      files.calls.push('misses');
+      return counter.read();
+    });
+
+    const written = await writeSupportData(
+      options({ liveDatabase: () => database, walCheckpointMisses }),
+    );
+
+    expect(walCheckpointMisses).toHaveBeenCalledTimes(1);
+    expect(files.calls.indexOf('misses')).toBeGreaterThan(files.calls.indexOf('checkpoint'));
+    expect(manifestAt(written.path)).toMatchObject({
+      wal_checkpoint: 'truncated',
+      wal_checkpoint_misses: {
+        blocked: { count: 1, last_at: CREATED_AT - 1 },
+        'not-wal': { count: 0, last_at: null },
+        failed: { count: 0, last_at: null },
+      },
+    });
   });
 
   it('finds the files after the checkpoint, so a truncated -wal is packed empty', async () => {
