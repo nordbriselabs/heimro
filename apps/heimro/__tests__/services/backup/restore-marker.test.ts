@@ -332,6 +332,13 @@ describe('classifyRestoreMarker', () => {
     });
   });
 
+  it.each([0, 8.64e15])('reads created_at %d, within the timestamp limit (ADR-0029 §8)', (ms) => {
+    expect(classifyRestoreMarker(json(markerJson({ created_at: ms })))).toMatchObject({
+      status: 'valid',
+      marker: { createdAt: ms },
+    });
+  });
+
   it('reads a version-1 marker as an earlier app wrote it', () => {
     // A marker of version 1 as it sits on devices. Never change this literal: a reader that no
     // longer accepts it would break the start-up recovery of a restore in progress (ADR-0012 §5).
@@ -421,6 +428,12 @@ describe('classifyRestoreMarker', () => {
     ['no created_at', markerJson({ created_at: undefined })],
     ['created_at as text', markerJson({ created_at: String(CREATED_AT) })],
     ['a negative created_at', markerJson({ created_at: -1 })],
+    // ADR-0029 §1, §8: P2 (b) names data.damaged-<created_at>/ by it, so only a bounded integer.
+    ['a fractional created_at', markerJson({ created_at: CREATED_AT + 0.5 })],
+    ['created_at one above the timestamp limit', markerJson({ created_at: 8.64e15 + 1 })],
+    ['created_at at a safe integer', markerJson({ created_at: Number.MAX_SAFE_INTEGER })],
+    ['created_at beyond a safe integer', markerJson({ created_at: 2 ** 53 })],
+    ['created_at far beyond a safe integer', markerJson({ created_at: 1e300 })],
     ['no safety', markerJson({ safety: undefined })],
     ['an unknown safety', markerJson({ safety: 'cloud' })],
     ['no files', markerJson({ files: undefined })],
