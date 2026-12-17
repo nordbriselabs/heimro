@@ -1,9 +1,10 @@
 # ADR-0040: The native module creates and writes stored files itself
 
-- **Status:** Accepted
+- **Status:** Proposed
 - **Date:** 2026-12-16
 - **Scope:** heimro (file service, `stored-file-stat` module)
-- **Decided by:** architect (agent), 2026-12-16, after review by pr-reviewer, security-reviewer
+- **Decided by:** architect (agent), 2026-12-16, reviewed by pr-reviewer and security-reviewer;
+  the security-reviewer re-reviews the residual risks of §2 after fix round 2 before acceptance
 - **Founder gate:** no
 - **Amends:** [ADR-0035](0035-durable-stored-file-before-its-row.md) §1 step 1 (which code
   creates and writes the file), §2 (two more functions in the module) and §4 (device checks); it
@@ -88,11 +89,12 @@ entry at `path` gives `EEXIST`, which throws. Not recursive.
    `EEXIST`, and nothing is followed; `O_NOFOLLOW` states the intent once more.
 
    `O_NOFOLLOW` and `O_EXCL` protect **only the last component** of `path`; the kernel still
-   follows a link in any parent folder. The parent folders from `data/` down to the file's folder
-   are secured by the file service, not by this call: before the call, `ensureFolder` (PR #152)
-   checks every folder with `lstat` and refuses a link or any other non-folder, and compares each
-   folder's `realpath` with the expected canonical path; after the write, the file's `realpath`
-   must lie inside `realpath(data/files)` (ADR-0035 §1 step 2, #10 rule 4), else the save fails
+   follows a link in any parent folder. The parent folders from `data/files/` down to the file's
+   folder are secured by the file service, not by this call: before the call, `ensureFolder`
+   (PR #152, `prepareFolders`) checks `data/files/` and every folder below it with `lstat` and
+   refuses a link or any other non-folder, and compares each folder below `data/files/` by its
+   `realpath` with the canonical root `realpath(data/files)` plus its segments; after the write,
+   the file's `realpath` must lie inside `realpath(data/files)` (ADR-0035 §1 step 2, #10 rule 4), else the save fails
    with `files-folder-unsafe` and no row is created. A native chain of `openat` calls with
    `O_NOFOLLOW` per folder would close the gap between check and write as well, but
    `android.system.Os` offers no `openat` (nor `mkdirat` or `fstatat`) in its public API
@@ -100,11 +102,26 @@ entry at `path` gives `EEXIST`, which throws. Not recursive.
    module PR confirms this against the `compileSdkVersion` it builds with; should `Os` gain
    `openat`, a descriptor chain is the option to re-examine.
 
-   Residual risk: a parent folder swapped for a link between the file service's check and the
-   `open` lets the bytes land in a new file **outside** `data/files/`. The check after the write
-   catches it, the save fails and no row is created, but that file is an orphan the orphan
-   cleanup of ADR-0026 does not find, as it only walks `data/files/`. The swap needs code that
-   runs as the app inside its private container, while the capture lock holds.
+   Residual risks, all of which need code that runs as the app inside its private container:
+
+   - **`data/` and above are not checked.** Nothing checks `data/` itself or any folder above
+     it with `lstat`, and the canonical root is `realpath(data/files)`, which follows a link at
+     `data/` or above. If `data/` is a link, the canonical root and every file move with it,
+     and the check after the write still passes. An `lstat` of `data/` as a real folder before
+     the folder check is an option for #157; this ADR does not decide it, as the code of PR #152
+     does not do it today.
+   - **A parent folder swapped between check and `open`.** A folder below `data/files/` swapped
+     for a link between the file service's check and the `open` (while the capture lock holds)
+     lets the bytes land in a new file **outside** `data/files/`. The check after the write
+     catches it, the save fails with `files-folder-unsafe` and no row is created.
+   - **Real photo bytes outside `data/files/`.** In that case the file holds the photo's real
+     bytes (in full or in part). On `files-folder-unsafe` after the write the file service does
+     **not** delete it: the delete would go by a path whose parent is a link, so it would reach
+     through that link. No row names the file, and the orphan cleanup of ADR-0026 only walks
+     `data/files/`, so no user delete reaches those bytes and "delete all" removes them only if
+     it clears more than `data/files/` and the database. This is a known gap to the promise "delete does what it says". The device check of §5 records
+     where such a file lands; follow-up (§6 point 3): check whether "delete all" clears the
+     whole app data folder, which would close the gap for that path.
 
 2. Write all bytes: loop until every byte is written, continue after a short write, retry on
    `EINTR`; every other error throws. Zero bytes are allowed and leave an empty file.
@@ -117,9 +134,10 @@ and size on that descriptor and `fsync`s it, its folders and, on iOS, issues `F_
 (ADR-0035 §2). `fsync` flushes a file's data whatever descriptor wrote it [linux-fsync]
 [apple-fsync], so a second `fsync` in the write would only cost time.
 
-On failure after step 1 the partial file stays; the native code never deletes it. It is an orphan
-for the orphan cleanup (ADR-0026), and a retry writes to a new path with a new ID (ADR-0035 §1,
-"A failed path is never used again").
+On failure after step 1 the partial file stays; the native code never deletes it. Inside
+`data/files/` it is an orphan for the orphan cleanup (ADR-0026); outside it (the swap of step 1)
+the cleanup does not find it, with the residual risk named there. A retry writes to a new path
+with a new ID (ADR-0035 §1, "A failed path is never used again").
 
 | Step  | iOS (Swift)                      | Android (Kotlin)                                                       |
 | ----- | -------------------------------- | ---------------------------------------------------------------------- |
@@ -173,7 +191,8 @@ privacy report of the EAS build again.
   folder under `data/files/` replaced by a link to a folder outside it (for example
   `data/files/photo` as a link), a photo save fails with `files-folder-unsafe`, no row is
   created, and no file appears at the link's target. If the order of a test cannot stop a file
-  appearing there (a swap after the folder check), the check records where the orphan lands, so
+  appearing there (a swap after the folder check), the check records where the orphan lands, that
+  the file service left it in place, and whether the user's delete and "delete all" leave it, so
   the residual risk of §2 step 1 is documented.
 - The tests of the file service (PR #152) on fakes stay as they are: the port and its contract
   do not change.
@@ -186,6 +205,9 @@ privacy report of the EAS build again.
    ADR is merged. Both may share one development build and one device check run.
 2. The save path is released to users only after both parts and their device checks
    (ADR-0035 §4 and §5 point 2, unchanged).
+3. Check whether "delete all" (ADR-0026) clears the whole app data folder, `data/` and what lies
+   beside it, or only `data/files/` and the database; if only the latter, an issue decides how
+   photo bytes outside `data/files/` (§2 step 1) are removed without deleting through a link.
 
 ## Alternatives
 
@@ -216,11 +238,13 @@ privacy report of the EAS build again.
   migration, no backup or `change_log` change, no `home-core` change. No app version that writes
   photos has shipped.
 - **Data integrity:** a stored file is now created by an exclusive `open` that never follows a
-  link in its last component, and its parent folders are checked by the file service before and
-  after the write. So whenever a row is created, the photo's bytes are at the path that row names,
-  inside `data/files/`. A failed write leaves at most a partial orphan, never a row (ADR-0035 §1
-  unchanged); only a parent folder swapped for a link between check and write can leave that
-  orphan outside `data/files/`, where the ADR-0026 cleanup does not reach it (§2 step 1).
+  link in its last component, and its parent folders from `data/files/` down are checked by the
+  file service before and after the write. So whenever a row is created, the photo's bytes are at
+  the path that row names, inside `realpath(data/files)`. A failed write leaves at most a partial
+  orphan, never a row (ADR-0035 §1 unchanged); only a parent folder swapped for a link between
+  check and write can leave that orphan outside `data/files/`, where the ADR-0026 cleanup and the
+  user's delete do not reach it (§2 step 1, §6 point 3). `data/` and the folders above it are not
+  checked (§2 step 1).
 - **Module:** additive; `lstat`, `realpath`, `list`, `unlink`, `mtimeMs` and `syncToStorage` keep
   their shape and behaviour. The module now writes, so it is no longer only a file-facts module;
   its name stays, as renaming it would touch every adapter for no gain.
