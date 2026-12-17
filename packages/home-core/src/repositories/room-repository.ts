@@ -19,8 +19,8 @@ import { appendedSortOrder, reorderChildren } from './sibling-order';
 /**
  * Stores and reads the Rooms of a Floor (spec F1). Every read sees active rows only; a Room in
  * the trash counts as not there. A write below a Floor checks first that the Floor and its
- * Property are there and not in the trash (`./chain.ts`). Deleting and restoring come with the
- * soft-delete cascade (#55).
+ * Property are there and not in the trash (`./chain.ts`). Deleting and restoring go through
+ * `TrashRepository`.
  */
 export interface RoomRepository {
   /**

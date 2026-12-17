@@ -192,6 +192,7 @@ function textsFor(status: FailedStartStatus): SafeModeTexts {
     case 'read-failed':
     case 'rollback-failed':
     case 'purge-blocked':
+    case 'restore-blocked':
     case 'checkpoint-failed':
       return UNEXPECTED;
   }

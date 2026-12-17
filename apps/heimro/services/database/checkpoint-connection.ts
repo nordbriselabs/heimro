@@ -39,6 +39,7 @@ const SETUP_RAN: Readonly<Record<StartFailureReason, boolean>> = {
   'assignment-mismatch': false,
   'read-failed': false,
   'purge-blocked': false,
+  'restore-blocked': false,
   'checkpoint-failed': false,
 };
 

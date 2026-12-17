@@ -90,8 +90,9 @@ export function repositoryErrorKeys(error: unknown): RepositoryErrorKeys {
 /**
  * By `code`. Every code is listed, so a code `home-core` adds fails the type check until it has
  * a message. The codes of the start, migration and backup paths never come from a repository
- * call; they get the general message. So does `purge-blocked`, which only the purge throws: its
- * dialog comes with the trash screen (#55). And `checkpoint-failed`, which only `checkpointWal`
+ * call; they get the general message. So do `purge-blocked`, which only the purge throws, and
+ * `restore-blocked`, which only the trash restore throws: their dialogs come with the trash screen
+ * (#55), which names the other item in plain words. And `checkpoint-failed`, which only `checkpointWal`
  * throws; its callers catch it and never show it (ADR-0028 §2).
  */
 function databaseErrorKeys(detail: DatabaseErrorDetail): RepositoryErrorKeys {
@@ -131,6 +132,7 @@ function databaseErrorKeys(detail: DatabaseErrorDetail): RepositoryErrorKeys {
     case 'migration-failed':
     case 'device-id-invalid':
     case 'purge-blocked':
+    case 'restore-blocked':
     case 'checkpoint-failed':
       return UNEXPECTED;
   }

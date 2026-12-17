@@ -6,8 +6,9 @@
  *
  * Repositories write synced tables only through these helpers, never with their own `Writer.run`
  * and a raw statement: only here is every write paired with its `change_log` entry. The purge
- * (`./purge-group.ts`, ADR-0026) writes through `clearReferences` and `purgeRow`, the only helpers
- * that write a row in the trash.
+ * (`./purge-group.ts`, ADR-0026) writes through `clearReferences` and `purgeRow`, the restore
+ * (`./trash-restore.ts`) through `restoreRow` and `moveToTrashGroup`: the only helpers that write a
+ * row in the trash.
  *
  * Every timestamp a helper writes is the transaction's `writer.now`: `created_at`, `updated_at`,
  * `deleted_at` and `changed_at`. So `changed_at` equals the row's `updated_at` by construction,
@@ -50,7 +51,7 @@
  * checked from its first write. A stored path that breaks the rule would fail every later backup
  * (B3, R6), and the file service could reach outside `files/` with it.
  */
-import { and, eq, getTableColumns, is, isNotNull, sql } from 'drizzle-orm';
+import { and, eq, getTableColumns, is, isNotNull, sql, type SQL } from 'drizzle-orm';
 import {
   SQLiteBoolean,
   SQLiteInteger,
@@ -96,6 +97,9 @@ const HELPER_COLUMN_KEYS: ReadonlySet<string> = new Set([
   ...SYNC_TIMESTAMP_FIELDS,
   TRASH_GROUP_KEY,
 ]);
+
+/** The SQLite name of the trash group marker (ADR-0026, point 1). */
+const TRASH_GROUP_COLUMN = 'trash_group_id';
 
 /** Every field of `SyncFields` and the trash group marker: a patch may set none of them. */
 const PATCH_REFUSED_KEYS: ReadonlySet<string> = new Set(['id', ...HELPER_COLUMN_KEYS]);
@@ -333,24 +337,31 @@ export function updateEntity<E extends SyncedEntity>(
  * time, `trash_group_id` becomes `id`, and the entry (`op` `delete`, `changed_fields` NULL) gets the
  * same `changed_at`. One statement writes the timestamps and the marker, so they commit together.
  *
- * The marker anchors the trash group (ADR-0026, point 1): the row is the root of a group of one,
- * whatever marker it carried while active. The soft-delete cascade (#55) will give the rows it
- * takes along the root's `id` instead.
+ * The marker anchors the trash group (ADR-0026, point 1): by default the row is the root of a
+ * group of one, whatever marker it carried while active. The soft-delete cascade
+ * (`./trash-cascade.ts`) passes the root's `id` as `trashGroupId` for every row it takes along.
  *
- * Cascading to children stays with the repositories, in the same transaction, so every row of a
- * cascade shares one `changed_at`. A cascade selects only the active children (`deleted_at IS
- * NULL`): a child already in the trash keeps its own `deleted_at`, and this helper throws
- * `entity-deleted` for it.
+ * The cascade runs in the same transaction, so every row of it shares one `changed_at`. It selects
+ * only the active children (`deleted_at IS NULL`): a child already in the trash keeps its own
+ * `deleted_at` and group, and this helper throws `entity-deleted` for it.
  *
- * @throws {EntityWriteRejectedError} `invalidId` before any statement if `id` is no string.
+ * @throws {EntityWriteRejectedError} `invalidId` before any statement if `id` or `trashGroupId` is
+ *   no string.
  * @throws {DatabaseError} `entity-not-found` or `entity-deleted` before anything is written; the
  *   Writer stays usable. `write-failed` (step `statement`) for a driver error, or if the UPDATE
  *   changed no row (e.g. a trigger skipped it with `RAISE(IGNORE)`), so no `delete` entry is
  *   logged for a delete that did not happen; the Writer is failed and `writeTransaction` rolls
  *   back.
  */
-export function softDeleteEntity(writer: Writer, entity: SyncedEntity, id: EntityId): void {
+export function softDeleteEntity(
+  writer: Writer,
+  entity: SyncedEntity,
+  id: EntityId,
+  trashGroupId: EntityId = id,
+): void {
   const table = syncedTable(entity);
+  refuseNonStringId(entity, 'id', id);
+  refuseNonStringId(entity, TRASH_GROUP_COLUMN, trashGroupId);
   readActiveValues(writer, entity, id);
 
   const changedAt: Timestamp = writer.now;
@@ -360,7 +371,7 @@ export function softDeleteEntity(writer: Writer, entity: SyncedEntity, id: Entit
     onlyRow(
       db
         .update(table.table)
-        .set({ deletedAt: changedAt, updatedAt: changedAt, [TRASH_GROUP_KEY]: id })
+        .set({ deletedAt: changedAt, updatedAt: changedAt, [TRASH_GROUP_KEY]: trashGroupId })
         .where(eq(table.id, id))
         .returning({ id: table.id })
         .all(),
@@ -437,13 +448,11 @@ export function purgeRow(
 ): void {
   const table = syncedTable(entity);
   refuseNonStringId(entity, 'id', id);
-  const deletedAt = columnOf(table, 'deletedAt');
-  const marker = columnOf(table, TRASH_GROUP_KEY);
   writer.run(entity, (db) =>
     onlyRow(
       db
         .delete(table.table)
-        .where(and(eq(table.id, id), isNotNull(deletedAt), sql`${marker} IS ${trashGroupId}`))
+        .where(trashedMemberCondition(table, id, trashGroupId))
         .returning({ id: table.id })
         .all(),
     ),
@@ -455,6 +464,108 @@ export function purgeRow(
     changedFields: null,
     changedAt: writer.now,
   });
+}
+
+/**
+ * Brings the trashed row `id` back from the trash, for the restore of its group (ADR-0026, point
+ * 6): `deleted_at` and `trash_group_id` become NULL, the nullable reference columns `clearColumns`
+ * (SQLite names) too, and `updated_at` the transaction's time. One `update` entry lists, in
+ * canonical order, every column that changed: `deleted_at`, `trash_group_id` unless the row had no
+ * marker (`trashGroupId` null, a group of its own), and every column of `clearColumns`.
+ *
+ * The `UPDATE` repeats the member condition as a safeguard, as `purgeRow` does: `deleted_at IS NOT
+ * NULL AND trash_group_id IS trashGroupId`, with the marker the restore read. So it never writes an
+ * active row or one that left the group since. Only the restore calls it, with columns it read as
+ * not NULL.
+ *
+ * @throws {EntityWriteRejectedError} `invalidId` before any statement if `id` is no string.
+ * @throws {Error} before any statement if `clearColumns` names a column twice, or one that is no
+ *   nullable column of the table: a programmer error of the restore.
+ * @throws {DatabaseError} `write-failed` (step `statement`) for a driver error, or if the `UPDATE`
+ *   changed no row; the Writer is failed and `writeTransaction` rolls back the whole restore.
+ */
+export function restoreRow(
+  writer: Writer,
+  entity: SyncedEntity,
+  id: EntityId,
+  trashGroupId: string | null,
+  clearColumns: readonly string[],
+): void {
+  const table = syncedTable(entity);
+  refuseNonStringId(entity, 'id', id);
+  const cleared = clearColumns.length === 0 ? {} : clearedColumnValues(table, clearColumns);
+  const changedAt: Timestamp = writer.now;
+  writer.run(entity, (db) =>
+    onlyRow(
+      db
+        .update(table.table)
+        .set({ ...cleared, deletedAt: null, [TRASH_GROUP_KEY]: null, updatedAt: changedAt })
+        .where(trashedMemberCondition(table, id, trashGroupId))
+        .returning({ id: table.id })
+        .all(),
+    ),
+  );
+  const markerColumn = trashGroupId === null ? [] : [TRASH_GROUP_COLUMN];
+  appendChangeLogEntry(writer, {
+    entity,
+    entityId: id,
+    op: 'update',
+    changedFields: encodeChangedFields(['deleted_at', ...markerColumn, ...clearColumns]),
+    changedAt,
+  });
+}
+
+/**
+ * Moves the trashed row `id` from the group `fromTrashGroupId` to the group `toTrashGroupId`, for a
+ * link row the restore leaves in the trash (ADR-0026, point 6, "Link rows with a parent in another
+ * group"): `trash_group_id` changes, `deleted_at` stays as stored, so the row's due date does not
+ * move. `updated_at` becomes the transaction's time, and one `update` entry lists
+ * `["trash_group_id"]`. The `UPDATE` repeats the member condition of the old group as a safeguard.
+ *
+ * @throws {EntityWriteRejectedError} `invalidId` before any statement if `id` or `toTrashGroupId`
+ *   is no string.
+ * @throws {DatabaseError} `write-failed` (step `statement`) for a driver error, or if the `UPDATE`
+ *   changed no row; the Writer is failed and `writeTransaction` rolls back the whole restore.
+ */
+export function moveToTrashGroup(
+  writer: Writer,
+  entity: SyncedEntity,
+  id: EntityId,
+  fromTrashGroupId: string | null,
+  toTrashGroupId: EntityId,
+): void {
+  const table = syncedTable(entity);
+  refuseNonStringId(entity, 'id', id);
+  refuseNonStringId(entity, TRASH_GROUP_COLUMN, toTrashGroupId);
+  const changedAt: Timestamp = writer.now;
+  writer.run(entity, (db) =>
+    onlyRow(
+      db
+        .update(table.table)
+        .set({ [TRASH_GROUP_KEY]: toTrashGroupId, updatedAt: changedAt })
+        .where(trashedMemberCondition(table, id, fromTrashGroupId))
+        .returning({ id: table.id })
+        .all(),
+    ),
+  );
+  appendChangeLogEntry(writer, {
+    entity,
+    entityId: id,
+    op: 'update',
+    changedFields: encodeChangedFields([TRASH_GROUP_COLUMN]),
+    changedAt,
+  });
+}
+
+/** The row `id`, trashed and carrying the marker `trashGroupId` (NULL included). */
+function trashedMemberCondition(
+  table: SyncedTableView,
+  id: EntityId,
+  trashGroupId: string | null,
+): SQL | undefined {
+  const deletedAt = columnOf(table, 'deletedAt');
+  const marker = columnOf(table, TRASH_GROUP_KEY);
+  return and(eq(table.id, id), isNotNull(deletedAt), sql`${marker} IS ${trashGroupId}`);
 }
 
 /**

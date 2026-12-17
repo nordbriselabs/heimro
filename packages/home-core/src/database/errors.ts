@@ -408,6 +408,33 @@ export type DatabaseErrorDetail =
       };
     }
   /**
+   * A restore refused to bring a trash group back (ADR-0026, point 6). Raised before anything is
+   * written, so the group and every other row are unchanged. `entity` and `id` name the group's
+   * root. Two cases:
+   *
+   * - `reference` names a member's NOT NULL parent column (table, column) that points to a row
+   *   trashed outside the group, e.g. a Device whose Property lies in another trash group, or a
+   *   link row (`event_photo`, `photo_alignment` …) with no group to move to. `blockedBy` is that
+   *   row's group root (`state` `trashed`), or the row itself if its group has no root.
+   * - `reference` is null: restoring a member would break a partial unique index (one active
+   *   calibration per photo, one active reminder per document …). `blockedBy` is the active row
+   *   that holds the key (`state` `active`).
+   *
+   * Only names and UUIDs, never a stored value. The app names the other item in plain words and
+   * may offer to restore the blocking group first, as its own action the user confirms by name.
+   */
+  | {
+      readonly code: 'restore-blocked';
+      readonly entity: SyncedEntity;
+      readonly id: EntityId;
+      readonly reference: { readonly entity: SyncedEntity; readonly column: string } | null;
+      readonly blockedBy: {
+        readonly state: 'active' | 'trashed';
+        readonly entity: SyncedEntity;
+        readonly id: EntityId;
+      };
+    }
+  /**
    * The ROLLBACK after a failed write threw, so the database may hold part of the transaction and
    * the connection may still be inside it. The first error is the `cause`, the ROLLBACK's error
    * the `cleanupError`. The app closes this connection, never retries or writes on it, and asks

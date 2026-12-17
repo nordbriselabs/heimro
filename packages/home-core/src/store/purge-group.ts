@@ -121,8 +121,12 @@ export function purgeGroup(context: WriteContext, root: PurgeGroupRoot): PurgeGr
   });
 }
 
-/** A synced table with the sync columns the purge reads and every column by SQLite name. */
-interface TableView {
+/**
+ * A synced table with the sync columns the purge reads and every column by SQLite name. The
+ * restore (`./trash-restore.ts`) and the cascade (`./trash-cascade.ts`) read through it too, so
+ * every trash path finds a group the same way.
+ */
+export interface TableView {
   readonly table: SQLiteTable;
   readonly id: SQLiteColumn;
   readonly deletedAt: SQLiteColumn;
@@ -156,7 +160,7 @@ const TABLE_VIEWS: ReadonlyMap<SyncedEntity, TableView> = new Map(
 );
 
 /** The view of `entity`, checked at runtime so an untyped caller cannot name another table. */
-function tableOf(entity: SyncedEntity): TableView {
+export function tableOf(entity: SyncedEntity): TableView {
   const view = Object.hasOwn(SYNCED_TABLES, entity) ? TABLE_VIEWS.get(entity) : undefined;
   // Never names the value: it did not come from the allow-list.
   if (view === undefined) throw new Error('a purge named a table that is no synced entity');
@@ -164,7 +168,7 @@ function tableOf(entity: SyncedEntity): TableView {
 }
 
 /** One rule of `PURGE_REFERENCE_RULES` with the table its column points to. */
-interface PurgeReference {
+export interface PurgeReference {
   /** The table of the referencing row. */
   readonly entity: SyncedEntity;
   /** The referencing column, by SQLite name. */
@@ -198,7 +202,7 @@ function referencedTables(): ReadonlyMap<string, SyncedEntity> {
  * Every rule with its referenced table. Built once; a rule whose column holds no foreign key in
  * the Drizzle schema stops the module from loading, since the purge could not check it.
  */
-const PURGE_REFERENCES: readonly PurgeReference[] = (() => {
+export const PURGE_REFERENCES: readonly PurgeReference[] = (() => {
   const targets = referencedTables();
   return PURGE_REFERENCE_RULES.map((rule) => {
     const target = targets.get(`${rule.table}.${rule.column}`);
@@ -209,8 +213,8 @@ const PURGE_REFERENCES: readonly PurgeReference[] = (() => {
   });
 })();
 
-/** The group being purged, as read in step 1. */
-interface PurgeGroup {
+/** The group being purged (or restored), as read in step 1. */
+export interface PurgeGroup {
   readonly root: PurgeGroupRoot;
   /** The members' `trash_group_id` as read: the root's `id`, or for a group of its own any value. */
   readonly marker: string | null;
@@ -226,13 +230,17 @@ function deferForeignKeys(writer: Writer): void {
 }
 
 /** A trashed row's own sync state, as the group rules read it. */
-interface TrashState {
+export interface TrashState {
   readonly deletedAt: number | null;
   readonly trashGroupId: string | null;
 }
 
 /** The sync state of the row `id` of `entity`, or undefined if there is none. */
-function readTrashState(writer: Writer, entity: SyncedEntity, id: string): TrashState | undefined {
+export function readTrashState(
+  writer: Writer,
+  entity: SyncedEntity,
+  id: string,
+): TrashState | undefined {
   const view = tableOf(entity);
   const [row] = writer.run(entity, (db) =>
     db
@@ -249,7 +257,7 @@ function readTrashState(writer: Writer, entity: SyncedEntity, id: string): Trash
  * `marker`, if it is trashed and carries `marker` itself. Null if there is no such row, it is
  * active or carries another marker, or the `id` is stored in more than one table.
  */
-function findGroupRoot(writer: Writer, marker: string): PurgeGroupRoot | null {
+export function findGroupRoot(writer: Writer, marker: string): PurgeGroupRoot | null {
   const found = SYNCED_ENTITIES.flatMap((entity) => {
     const state = readTrashState(writer, entity, marker);
     return state === undefined ? [] : [{ entity, state }];
@@ -265,8 +273,13 @@ function notAGroupRoot(root: PurgeGroupRoot): DatabaseError {
   return new DatabaseError({ code: 'entity-not-found', entity: root.entity, id: root.id });
 }
 
-/** Step 1, first half: which group `root` is the root of, and its members. */
-function readGroup(writer: Writer, root: PurgeGroupRoot): PurgeGroup {
+/**
+ * Step 1, first half: which group `root` is the root of, and its members. The restore reads its
+ * group the same way (ADR-0026, point 6: "the same anchor").
+ *
+ * @throws {DatabaseError} `entity-not-found` if `root` is no group root.
+ */
+export function readGroup(writer: Writer, root: PurgeGroupRoot): PurgeGroup {
   const state = readTrashState(writer, root.entity, root.id);
   if (state === undefined || state.deletedAt === null) throw notAGroupRoot(root);
   const marker = state.trashGroupId;

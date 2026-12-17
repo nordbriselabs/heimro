@@ -226,6 +226,17 @@ describe('repositoryErrorKeys', () => {
       reference: { entity: 'wall', column: 'room_id' },
       blockedBy: { state: 'trashed', entity: 'wall', id: '019a8f3c-5e2b-7d41-9c3a-0000000000a4' },
     },
+    {
+      code: 'restore-blocked',
+      entity: 'device',
+      id: '019a8f3c-5e2b-7d41-9c3a-0000000000c1',
+      reference: { entity: 'device', column: 'property_id' },
+      blockedBy: {
+        state: 'trashed',
+        entity: 'property',
+        id: '019a8f3c-5e2b-7d41-9c3a-0000000000a1',
+      },
+    },
     { code: 'checkpoint-failed' },
   ])('gives the general message for $code, which no repository call throws', (detail) => {
     expect(keysOf(detail)).toEqual(UNEXPECTED);

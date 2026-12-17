@@ -29,8 +29,8 @@ import { entityColumns, readRows, whereActive } from './reads';
 
 /**
  * Stores and reads Properties, the root of property → floor → room → wall (spec F1). Every read
- * sees active rows only; a Property in the trash counts as not there. Deleting and restoring come
- * with the soft-delete cascade (#55), the cover photo with `PhotoRepository.setCoverPhoto`.
+ * sees active rows only; a Property in the trash counts as not there. Deleting and restoring go
+ * through `TrashRepository`, the cover photo with `PhotoRepository.setCoverPhoto`.
  */
 export interface PropertyRepository {
   /**
