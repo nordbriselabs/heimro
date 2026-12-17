@@ -38,8 +38,8 @@ overrides:
   # glob 13 (@jest/reporters, jest-config, jest-runtime) and, through babel-plugin-istanbul,
   # test-exclude 7 with glob 10; glob 14.0.6 fixes all three. Jest calls only `glob.sync(pattern,
   # { windowsPathsNoEscape })`, and test-exclude only `glob()`/`glob.sync()` with cwd, nodir, dot,
-  # posix and ignore: unchanged in glob 14. `test-exclude@7` leaves the glob 7 of
-  # @react-native/jest-preset's test-exclude 6 alone; glob 14 would break its callback API.
+  # posix and ignore: unchanged in glob 14. `test-exclude@7` keeps the override off test-exclude
+  # 6, whose glob 7 callback API glob 14 would break (its only source is handled below, #29).
   # Remove each entry once its parent itself requires glob >=14.0.6.
   '@jest/reporters>glob': ^14.0.6
   jest-config>glob: ^14.0.6
@@ -51,6 +51,13 @@ overrides:
   # glob 14 themselves require minimatch >=11.0.8.
   test-exclude@7>minimatch: ^11.0.8
   glob@14>minimatch: ^11.0.8
+  # GHSA-c6wh-w8c3-cv3g (#29): @react-native/jest-preset (0.88 and 0.89) still depends on
+  # babel-jest 29, whose babel-plugin-istanbul 6 brings test-exclude 6 with glob 7. jest-expo
+  # removes the preset's `'babel-jest'` transform and uses its own babel-jest 30, so the preset's
+  # copy never runs; pointing it at babel-jest 30 drops the glob 7 chain without touching the
+  # callback API that test-exclude 6 needs. Remove once @react-native/jest-preset itself requires
+  # babel-jest >=30.
+  '@react-native/jest-preset>babel-jest': ^30.5.2
   # GHSA-67mh-4wv8-2f99 (#297): drizzle-kit 0.31.11 (latest stable) still declares
   # @esbuild-kit/esm-loader, whose @esbuild-kit/core-utils pins esbuild 0.18.20; 0.25.0 fixes it.
   # drizzle-kit never loads @esbuild-kit (it uses tsx and its own esbuild ^0.25.4), and core-utils
