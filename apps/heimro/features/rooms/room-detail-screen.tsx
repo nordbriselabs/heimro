@@ -5,8 +5,9 @@
  * whose file is missing or unreadable shows a placeholder too. Materials, devices, documents and
  * the room timeline come with their issues. An unknown ID shows an error with the way back to
  * Home. Back from renaming or from creating a Wall, the frame reads the Room, its Walls and their
- * photo summaries again (`RouteEntityScreen`), so the change shows without a restart. The screen
- * itself writes nothing.
+ * photo summaries again (`RouteEntityScreen`), so the change shows without a restart. The screen's
+ * only write is "Raum löschen" (#37): a dialog names how many Walls, Photos, … go along to the
+ * trash (`features/trash/cascade-delete.ts`); after the delete the screen leads back to Home.
  */
 import type { Room, Wall, WallPhotoSummary } from '@nordbrise/home-core';
 import { router } from 'expo-router';
@@ -17,7 +18,9 @@ import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-nati
 import { format } from '../../i18n/format';
 import type { ResolveStoredFileUri } from '../../services/files/stored-file-uri';
 import type { RouteParam } from '../objects/route-entity';
+import type { Repositories } from '../../services/data-access/guarded-repositories';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
+import { useCascadeDelete } from '../trash/use-cascade-delete';
 import { ActionButton } from '../ui/action-button';
 import { findRoomWithWalls, type RoomWithWalls } from '../walls/wall-list';
 
@@ -26,6 +29,9 @@ const MIN_TOUCH_TARGET = 48;
 
 /** The edge of the square preview of a Wall's newest photo. */
 const PREVIEW_SIZE = 56;
+
+/** The route Home sits on; deleting the Room leads back to it. */
+const HOME_ROUTE = '/';
 
 /** The route of "Raum umbenennen"; `roomId` is filled in with the shown Room's. */
 const RENAME_ROOM_ROUTE = '/room/rename';
@@ -52,20 +58,45 @@ export function RoomDetailScreen({ roomId, resolveUri }: RoomDetailScreenProps) 
       find={findRoomWithWalls}
       notFound={{ title: 'routeEntity.room.notFoundTitle', message: 'routeEntity.room.notFound' }}
     >
-      {(found) => <RoomDetail found={found} resolveUri={resolveUri} />}
+      {(found, { repositories }, reload) => (
+        <RoomDetail
+          found={found}
+          resolveUri={resolveUri}
+          trash={repositories.trash}
+          reload={reload}
+        />
+      )}
     </RouteEntityScreen>
   );
+}
+
+/** After the Room went to the trash: back to Home, which reads its rooms again. */
+function leaveToHome() {
+  router.dismissTo(HOME_ROUTE);
 }
 
 function RoomDetail({
   found: { room, walls, wallPhotos },
   resolveUri,
+  trash,
+  reload,
 }: {
   readonly found: RoomWithWalls;
   readonly resolveUri: ResolveStoredFileUri;
+  readonly trash: Repositories['trash'];
+  readonly reload: () => void;
 }) {
   const { t } = useTranslation();
   const params = { roomId: room.id };
+  const startDelete = useCascadeDelete({ onDeleted: leaveToHome, onReload: reload });
+  const root = { entity: 'room', id: room.id } as const;
+  const deleteRoom = () =>
+    startDelete({
+      kind: 'room',
+      name: room.name,
+      countCascade: () => trash.countCascade(root),
+      moveToTrash: () => trash.moveToTrash(root),
+    });
   return (
     <ScrollView style={styles.scroll} contentContainerStyle={styles.detail}>
       <View style={styles.section}>
@@ -76,6 +107,7 @@ function RoomDetail({
           label={t('routeEntity.room.rename')}
           onPress={() => router.push({ pathname: RENAME_ROOM_ROUTE, params })}
         />
+        <ActionButton label={t('cascadeDelete.deleteRoom')} onPress={deleteRoom} />
       </View>
       <View style={styles.section}>
         <Text accessibilityRole="header" style={styles.sectionTitle}>

@@ -3,7 +3,7 @@
 // – the room's name, its walls with their photo count and newest photo, the empty state – where
 // each button leads, and that it reads its walls again when the user comes back. The real routes,
 // with creating "Nordwand" end to end, are tested in __tests__/app/navigation.test.tsx.
-import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { DatabaseError, type Photo } from '@nordbrise/home-core';
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import { StyleSheet } from 'react-native';
@@ -13,7 +13,9 @@ import { RoomDetailScreen } from '../../../features/rooms/room-detail-screen';
 import { createWallInRoom } from '../../../features/walls/save-wall';
 import { DataAccessProvider } from '../../../services/data-access/data-access-context';
 import type { ResolveStoredFileUri } from '../../../services/files/stored-file-uri';
+import { spyOnAlert, type AlertSpy } from '../../../test-support/alert-spy';
 import { refocus } from '../../../test-support/fake-focus';
+import { fakeTrash, withTrash, type FakeTrash } from '../../../test-support/fake-trash';
 import { syntheticRoom, syntheticWall } from '../../../test-support/fake-read-access';
 import {
   fakeWallStore,
@@ -305,5 +307,115 @@ describe('RoomDetailScreen', () => {
 
     expect(screen.getByRole('header', { name: 'Raum nicht gefunden' })).toBeOnTheScreen();
     expect(screen.getByRole('button', { name: 'Zu Home' })).toBeOnTheScreen();
+  });
+});
+
+describe('RoomDetailScreen: "Raum löschen" (#37)', () => {
+  beforeEach(() => {
+    jest.mocked(router.dismissTo).mockClear();
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  async function renderWithTrash(walls: FakeWallStore, trash: FakeTrash) {
+    await render(
+      <DataAccessProvider value={withTrash(walls.access, trash)}>
+        <RoomDetailScreen roomId={KITCHEN_ID} resolveUri={resolveUri} />
+      </DataAccessProvider>,
+    );
+  }
+
+  it('A-F1-2: names 2 walls and 5 photos, and after "Löschen" moves the room and goes Home', async () => {
+    const walls = store();
+    const trash = fakeTrash({ wall: 2, photo: 5 }, ({ id }) => walls.removeRoom(id));
+    const alert = spyOnAlert();
+    await renderWithTrash(walls, trash);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Raum löschen' }));
+
+    expect(alert.last().title).toBe('„Küche“ löschen?');
+    expect(alert.last().message).toBe(
+      'Der Raum kommt mit allem, was darin ist, in den Papierkorb: 2 Wände, 5 Fotos. Von dort lässt sich alles wiederherstellen.',
+    );
+    await alert.press('Löschen');
+
+    expect(trash.moved).toEqual([{ entity: 'room', id: KITCHEN_ID }]);
+    expect(router.dismissTo).toHaveBeenCalledWith('/');
+  });
+
+  it.each([
+    ['"Abbrechen"', (alert: AlertSpy) => alert.press('Abbrechen')],
+    ['closing the dialog', (alert: AlertSpy) => alert.dismiss()],
+  ])('writes nothing and stays after %s', async (_how, cancel) => {
+    const trash = fakeTrash({ wall: 1 });
+    const alert = spyOnAlert();
+    await renderWithTrash(store(), trash);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Raum löschen' }));
+    await cancel(alert);
+
+    expect(trash.calls).toEqual([`count room ${KITCHEN_ID}`]);
+    expect(trash.moved).toEqual([]);
+    expect(router.dismissTo).not.toHaveBeenCalled();
+    expect(screen.getByRole('header', { name: 'Küche' })).toBeOnTheScreen();
+  });
+
+  it('starts one dialog only, however often the button is tapped', async () => {
+    const trash = fakeTrash({});
+    const alert = spyOnAlert();
+    await renderWithTrash(store(), trash);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Raum löschen' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Raum löschen' }));
+
+    expect(alert.shown()).toHaveLength(1);
+    await alert.press('Abbrechen');
+    await fireEvent.press(screen.getByRole('button', { name: 'Raum löschen' }));
+    expect(alert.shown()).toHaveLength(2);
+  });
+
+  it('after a failed write says that nothing was deleted, keeps the room and stays', async () => {
+    const trash = fakeTrash({ wall: 1 });
+    trash.queueMoveFailure(
+      new DatabaseError({
+        code: 'write-failed',
+        step: 'statement',
+        reason: 'error',
+        entity: 'room',
+      }),
+    );
+    const alert = spyOnAlert();
+    await renderWithTrash(store(), trash);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Raum löschen' }));
+    await alert.press('Löschen');
+
+    expect(alert.last().title).toBe('Nicht gelöscht');
+    expect(alert.last().message).toContain('Es wurde nichts geändert.');
+    await alert.press('Schließen');
+    expect(trash.moved).toEqual([]);
+    expect(router.dismissTo).not.toHaveBeenCalled();
+    expect(screen.getByRole('header', { name: 'Küche' })).toBeOnTheScreen();
+  });
+
+  it('reads again after "Neu laden" when the room was gone already', async () => {
+    const walls = store();
+    const trash = fakeTrash({});
+    trash.queueMoveFailure(
+      new DatabaseError({ code: 'entity-deleted', entity: 'room', id: KITCHEN_ID }),
+    );
+    const alert = spyOnAlert();
+    await renderWithTrash(walls, trash);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Raum löschen' }));
+    // Meanwhile the room went to the trash on another screen.
+    walls.removeRoom(KITCHEN_ID);
+    await alert.press('Löschen');
+    await alert.press('Neu laden');
+
+    expect(screen.getByRole('header', { name: 'Raum nicht gefunden' })).toBeOnTheScreen();
+    expect(router.dismissTo).not.toHaveBeenCalled();
   });
 });

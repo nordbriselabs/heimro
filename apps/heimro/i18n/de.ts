@@ -231,6 +231,66 @@ export const de = {
     moved: '{{floor}} steht jetzt an Stelle {{position}} von {{total}}.',
     create: 'Geschoss anlegen',
   },
+  // Deleting a Property, Floor or Room with its content (#37; spec → "Edge cases": the dialog
+  // names how many items go along, everything goes to the trash). `count` names one table each,
+  // in `features/trash/cascade-delete.ts`; a table without a key there is not named.
+  // `confirmTitle` and the `…Of` labels take the item's name as typed by the user.
+  cascadeDelete: {
+    confirmTitle: '„{{name}}“ löschen?',
+    message: {
+      property: {
+        withItems:
+          'Das Zuhause kommt mit allem, was dazugehört, in den Papierkorb: {{items}}. Von dort lässt sich alles wiederherstellen.',
+        empty: 'Das Zuhause kommt in den Papierkorb. Von dort lässt es sich wiederherstellen.',
+      },
+      floor: {
+        withItems:
+          'Das Geschoss kommt mit allem, was darin ist, in den Papierkorb: {{items}}. Von dort lässt sich alles wiederherstellen.',
+        empty: 'Das Geschoss kommt in den Papierkorb. Von dort lässt es sich wiederherstellen.',
+      },
+      room: {
+        withItems:
+          'Der Raum kommt mit allem, was darin ist, in den Papierkorb: {{items}}. Von dort lässt sich alles wiederherstellen.',
+        empty: 'Der Raum kommt in den Papierkorb. Von dort lässt er sich wiederherstellen.',
+      },
+    },
+    count: {
+      floor_one: '{{number}} Geschoss',
+      floor_other: '{{number}} Geschosse',
+      room_one: '{{number}} Raum',
+      room_other: '{{number}} Räume',
+      wall_one: '{{number}} Wand',
+      wall_other: '{{number}} Wände',
+      photo_one: '{{number}} Foto',
+      photo_other: '{{number}} Fotos',
+      material_one: '{{number}} Material',
+      material_other: '{{number}} Materialien',
+      device_one: '{{number}} Gerät',
+      device_other: '{{number}} Geräte',
+      document_one: '{{number}} Dokument',
+      document_other: '{{number}} Dokumente',
+      reminder_one: '{{number}} Erinnerung',
+      reminder_other: '{{number}} Erinnerungen',
+      event_one: '{{number}} Ereignis',
+      event_other: '{{number}} Ereignisse',
+      contact_one: '{{number}} Kontakt',
+      contact_other: '{{number}} Kontakte',
+    },
+    // Replaces `dataAccess.error.notSavedTitle` when deleting failed: nothing was deleted.
+    failedTitle: 'Nicht gelöscht',
+    // The item was gone already (in the trash or deleted on another screen).
+    alreadyGone:
+      'Der Eintrag ist schon gelöscht oder liegt im Papierkorb. Es wurde nichts geändert. Neu laden, um den aktuellen Stand zu sehen.',
+    action: {
+      cancel: 'Abbrechen',
+      delete: 'Löschen',
+      close: 'Schließen',
+    },
+    deleteProperty: 'Zuhause löschen',
+    deleteRoom: 'Raum löschen',
+    deleteFloor: 'Löschen',
+    deleteFloorOf: '{{floor}} löschen',
+  },
   // The four tabs of the spec ("Screens and navigation"), in their order. A tab whose area is
   // not built yet shows its `comingLater` text instead of content (founder decision Q1 (b), #204).
   tabs: {

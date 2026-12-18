@@ -1,0 +1,63 @@
+/**
+ * A fake of the trash repository for Jest (#37): `countCascade` answers with fixed counts,
+ * `moveToTrash` records the root and calls `onMove`, so the test's store can take the item out as
+ * the cascade would. A queued failure is thrown before anything is recorded as moved, as a failed
+ * write transaction leaves nothing behind. `restore` is not faked. Outside `__tests__/`, because
+ * Jest runs every file there as a test file. Import it from tests only.
+ */
+import type { CascadeCounts, CascadeRoot, TrashRepository } from '@nordbrise/home-core';
+
+import type { ReadyDataAccess } from '../services/data-access/data-access';
+
+/** The fake with what the test inspects and steers. */
+export interface FakeTrash {
+  readonly repository: TrashRepository;
+  /** Every call in order, as `count <entity> <id>` or `move <entity> <id>`. */
+  readonly calls: readonly string[];
+  /** The roots that went to the trash. */
+  readonly moved: readonly CascadeRoot[];
+  /** Makes the next `moveToTrash` throw `error`, one entry per call. */
+  queueMoveFailure(error: unknown): void;
+  /** Makes the next `countCascade` throw `error`, one entry per call. */
+  queueCountFailure(error: unknown): void;
+}
+
+/** A trash whose preview is `counts`; `onMove` runs for every root that goes to the trash. */
+export function fakeTrash(
+  counts: CascadeCounts,
+  onMove: (root: CascadeRoot) => void = () => undefined,
+): FakeTrash {
+  const calls: string[] = [];
+  const moved: CascadeRoot[] = [];
+  const moveFailures: unknown[] = [];
+  const countFailures: unknown[] = [];
+  const repository: TrashRepository = {
+    countCascade: (root) => {
+      calls.push(`count ${root.entity} ${root.id}`);
+      if (countFailures.length > 0) throw countFailures.shift();
+      return counts;
+    },
+    moveToTrash: (root) => {
+      calls.push(`move ${root.entity} ${root.id}`);
+      if (moveFailures.length > 0) throw moveFailures.shift();
+      moved.push(root);
+      onMove(root);
+      return counts;
+    },
+    restore: () => {
+      throw new Error('not faked: fakeTrash has no restore');
+    },
+  };
+  return {
+    repository,
+    calls,
+    moved,
+    queueMoveFailure: (error) => moveFailures.push(error),
+    queueCountFailure: (error) => countFailures.push(error),
+  };
+}
+
+/** `access` with `trash` as its trash repository. */
+export function withTrash(access: ReadyDataAccess, trash: FakeTrash): ReadyDataAccess {
+  return { ...access, repositories: { ...access.repositories, trash: trash.repository } };
+}

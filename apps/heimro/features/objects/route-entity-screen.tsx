@@ -56,8 +56,11 @@ export interface RouteEntityScreenProps<Entity> {
    * draws its own edges; every other screen gets the centred, padded frame.
    */
   readonly fill?: boolean;
-  /** Renders the found entity; `access` is the one it was read from, for writes below it. */
-  readonly children: (entity: Entity, access: ReadyDataAccess) => ReactNode;
+  /**
+   * Renders the found entity; `access` is the one it was read from, for writes below it, and
+   * `reload` looks the entity up again (after a failed delete whose outcome is open).
+   */
+  readonly children: (entity: Entity, access: ReadyDataAccess, reload: () => void) => ReactNode;
 }
 
 /** Shows the entity that the route's ID names, or an error with a next step. */
@@ -85,7 +88,7 @@ export function RouteEntityScreen<Entity>({
     case 'found':
       return (
         <View style={fill ? styles.fill : styles.container}>
-          {children(lookup.entity, lookup.access)}
+          {children(lookup.entity, lookup.access, retry)}
         </View>
       );
     case 'not-found':

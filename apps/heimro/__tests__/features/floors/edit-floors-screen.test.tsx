@@ -12,8 +12,10 @@ import { AccessibilityInfo, Platform } from 'react-native';
 import { EditFloorsScreen } from '../../../features/floors/edit-floors-screen';
 import { DataAccessProvider } from '../../../services/data-access/data-access-context';
 import { WritesBlockedError } from '../../../services/data-access/guarded-repositories';
+import { spyOnAlert } from '../../../test-support/alert-spy';
 import { refocus } from '../../../test-support/fake-focus';
 import { fakeFloorStore, type FakeFloorStore } from '../../../test-support/fake-floor-store';
+import { fakeTrash, withTrash, type FakeTrash } from '../../../test-support/fake-trash';
 import { syntheticFloor, syntheticProperty } from '../../../test-support/fake-read-access';
 
 jest.mock('expo-router', () => ({
@@ -389,5 +391,80 @@ describe('EditFloorsScreen', () => {
       'accessibilityLiveRegion',
       'polite',
     );
+  });
+});
+
+describe('EditFloorsScreen: "Löschen" (#37)', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  async function renderWithTrash(floors: FakeFloorStore, trash: FakeTrash) {
+    await render(
+      <DataAccessProvider value={withTrash(floors.access, trash)}>
+        <EditFloorsScreen propertyId={HOUSE_ID} />
+      </DataAccessProvider>,
+    );
+  }
+
+  it('names what goes along, and after "Löschen" moves the floor and lists the rest', async () => {
+    const floors = store();
+    const trash = fakeTrash({ room: 3, wall: 8, photo: 1 }, ({ id }) => floors.removeFloor(id));
+    const alert = spyOnAlert();
+    await renderWithTrash(floors, trash);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Obergeschoss löschen' }));
+
+    expect(alert.last().title).toBe('„Obergeschoss“ löschen?');
+    expect(alert.last().message).toContain('in den Papierkorb: 3 Räume, 8 Wände, 1 Foto.');
+    await alert.press('Löschen');
+
+    expect(trash.moved).toEqual([{ entity: 'floor', id: UPPER_ID }]);
+    expect(shownFloors()).toEqual(['Erdgeschoss', 'Keller']);
+  });
+
+  it('writes nothing after "Abbrechen"', async () => {
+    const trash = fakeTrash({});
+    const alert = spyOnAlert();
+    await renderWithTrash(store(), trash);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Keller löschen' }));
+    expect(alert.last().message).toBe(
+      'Das Geschoss kommt in den Papierkorb. Von dort lässt es sich wiederherstellen.',
+    );
+    await alert.press('Abbrechen');
+
+    expect(trash.moved).toEqual([]);
+    expect(shownFloors()).toEqual(['Erdgeschoss', 'Obergeschoss', 'Keller']);
+  });
+
+  it('keeps every floor after a failed delete and deletes on "Erneut versuchen"', async () => {
+    const floors = store();
+    const trash = fakeTrash({ room: 1 }, ({ id }) => floors.removeFloor(id));
+    trash.queueMoveFailure(new WritesBlockedError());
+    const alert = spyOnAlert();
+    await renderWithTrash(floors, trash);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Keller löschen' }));
+    await alert.press('Löschen');
+
+    expect(alert.last().title).toBe('Nicht gelöscht');
+    expect(shownFloors()).toEqual(['Erdgeschoss', 'Obergeschoss', 'Keller']);
+    await alert.press('Erneut versuchen');
+    await alert.press('Löschen');
+
+    expect(trash.moved).toEqual([{ entity: 'floor', id: BASEMENT_ID }]);
+    expect(shownFloors()).toEqual(['Erdgeschoss', 'Obergeschoss']);
+  });
+
+  it('shows no delete button while a failed save leaves what is stored open', async () => {
+    const floors = store();
+    floors.queueFailure({ kind: 'throw', error: writeFailure('commit') });
+    await renderWithTrash(floors, fakeTrash({}));
+
+    expect(screen.getByRole('button', { name: 'Keller löschen' })).toBeOnTheScreen();
+    await moveDown('Erdgeschoss');
+
+    expect(screen.queryByRole('button', { name: 'Keller löschen' })).toBeNull();
   });
 });
