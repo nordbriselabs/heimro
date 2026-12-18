@@ -11,8 +11,11 @@ import { confirmAndDelete, type CascadeDeleteRequest } from './cascade-delete';
 
 /** What the screen does after the flow. */
 export interface CascadeDeleteHandlers {
-  /** The item is in the trash: leave its screen, or read the list again. */
-  readonly onDeleted: () => void;
+  /**
+   * The item of `request` is in the trash: leave its screen, or read the list again. A screen
+   * with more than one kind of delete tells them apart by `request.kind`.
+   */
+  readonly onDeleted: (request: CascadeDeleteRequest) => void;
   /** What is stored is open after a failure: read it again. */
   readonly onReload: () => void;
   /** The dialogs; the platform's `Alert` unless a test passes its own. */
@@ -36,7 +39,7 @@ export function useCascadeDelete({
       running.current = true;
       void confirmAndDelete(request, { ask, t })
         .then((outcome) => {
-          if (outcome.kind === 'deleted') onDeleted();
+          if (outcome.kind === 'deleted') onDeleted(request);
           else if (outcome.kind === 'failed' && outcome.reload) onReload();
         })
         .finally(() => {
