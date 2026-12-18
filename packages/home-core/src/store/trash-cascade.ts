@@ -14,12 +14,14 @@
  *
  * - Property → Floors, Rooms, Walls, Photos, Devices, Documents, Events, Contacts of the Property;
  * - Floor → Rooms → Walls, Photos, Materials, Devices, Documents, Events placed in them;
+ * - Wall → its Photos, Materials and Events (`wall_id`) with everything below them (#162);
  * - Photo → annotations, measurements, calibration, alignments (as base **or** overlay), event
- *   links; Document → reminders, event links; Event and Material → their event links.
+ *   links; the Event itself stays (#162). Document → reminders, event links; Event and Material
+ *   → their event links.
  *
  * A cascade selects only active rows, so a row already in the trash keeps its own group (ADR-0026,
- * point 1). Which tables may be a root is `CASCADE_ROOT_ENTITIES`; a new root (Wall, Photo, …)
- * only joins that list.
+ * point 1). Which tables may be a root is `CASCADE_ROOT_ENTITIES`; a new root only joins that
+ * list.
  *
  * The cover photo invariant (#132): a Photo that goes to the trash while its Property stays active
  * is no longer that Property's cover; the cascade clears `property.cover_photo_id` with an `update`
@@ -35,11 +37,13 @@ import { readActiveRow, refuseNonStringId, softDeleteEntity, updateEntity } from
 import { PURGE_REFERENCES, PURGE_TABLE_ORDER, tableOf } from './purge-group';
 import type { Writer } from './transaction';
 
-/** The tables whose rows may be the root of a cascade today (#1). Wall and Photo follow (#162). */
+/** The tables whose rows may be the root of a cascade today (#1, #162). */
 export const CASCADE_ROOT_ENTITIES = Object.freeze([
   'property',
   'floor',
   'room',
+  'wall',
+  'photo',
 ] as const satisfies readonly SyncedEntity[]);
 
 /** A table whose rows may be the root of a cascade. */
@@ -162,11 +166,13 @@ function collectCascade(select: SelectIds, root: CascadeRoot): CascadeRows {
       if (targets === undefined) continue;
       const seen = taken.get(reference.entity) ?? new Set<EntityId>();
       taken.set(reference.entity, seen);
+      const found = next.get(reference.entity) ?? [];
       for (const id of selectReferencing(select, reference.entity, reference.column, targets)) {
         if (seen.has(id)) continue;
         seen.add(id);
-        next.set(reference.entity, [...(next.get(reference.entity) ?? []), id]);
+        found.push(id);
       }
+      if (found.length > 0) next.set(reference.entity, found);
     }
     frontier = next;
   }
