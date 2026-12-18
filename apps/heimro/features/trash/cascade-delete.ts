@@ -22,7 +22,7 @@ import type { AskDialog, Dialog, DialogButton } from '../../services/dialog';
  * The kinds of item this flow deletes, each with its own wording in `cascadeDelete.message`. A
  * new kind (the Wall of #163) joins this list and gets its texts.
  */
-export type DeletableKind = 'property' | 'floor' | 'room';
+export type DeletableKind = 'property' | 'floor' | 'room' | 'photo';
 
 /** One delete action. */
 export interface CascadeDeleteRequest {
@@ -95,11 +95,40 @@ const NAMED_ENTITIES = (Object.keys(COUNT_KEYS) as SyncedEntity[]).filter(
  * table has a row.
  */
 export function cascadeCountsText(counts: CascadeCounts, t: TFunction): string | null {
+  return countsText(counts, NAMED_ENTITIES, COUNT_KEYS, t);
+}
+
+/**
+ * What the dialog of a Photo names (#164): only what is drawn on it, its markings and
+ * measurements, since the user knows those as part of the photo. Its calibration, alignments and
+ * event links go along unnamed, as the rows of a photo do in the dialog of a Room.
+ */
+const PHOTO_COUNT_KEYS: Readonly<Partial<Record<SyncedEntity, CountKey>>> = Object.freeze({
+  annotation: 'cascadeDelete.count.annotation',
+  measurement: 'cascadeDelete.count.measurement',
+});
+
+const PHOTO_NAMED_ENTITIES = Object.keys(PHOTO_COUNT_KEYS) as SyncedEntity[];
+
+/** The counts the dialog of `kind` names, or null if there are none. */
+function itemsText(kind: DeletableKind, counts: CascadeCounts, t: TFunction): string | null {
+  return kind === 'photo'
+    ? countsText(counts, PHOTO_NAMED_ENTITIES, PHOTO_COUNT_KEYS, t)
+    : cascadeCountsText(counts, t);
+}
+
+/** The counts of `entities` in this order with their texts in `keys`, without zeros. */
+function countsText(
+  counts: CascadeCounts,
+  entities: readonly SyncedEntity[],
+  keys: Readonly<Partial<Record<SyncedEntity, CountKey | null>>>,
+  t: TFunction,
+): string | null {
   const parts: string[] = [];
-  for (const entity of NAMED_ENTITIES) {
-    const key = COUNT_KEYS[entity];
+  for (const entity of entities) {
+    const key = keys[entity];
     const count = counts[entity] ?? 0;
-    if (key === null || count <= 0) continue;
+    if (key === undefined || key === null || count <= 0) continue;
     parts.push(t(key, { count, number: format.number(count) }));
   }
   return parts.length === 0 ? null : parts.join(', ');
@@ -113,7 +142,7 @@ function confirmDialog(
   counts: CascadeCounts,
   t: TFunction,
 ): Dialog<ConfirmChoice> {
-  const items = cascadeCountsText(counts, t);
+  const items = itemsText(request.kind, counts, t);
   const message =
     items === null
       ? t(`cascadeDelete.message.${request.kind}.empty`)

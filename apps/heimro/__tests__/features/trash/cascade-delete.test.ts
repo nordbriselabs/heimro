@@ -144,6 +144,36 @@ describe('confirmAndDelete', () => {
     expect(shown[0]?.message).toContain(text);
   });
 
+  it('names the markings and measurements a photo takes along, nothing else (#164)', async () => {
+    const trash = fakeTrash({
+      annotation: 3,
+      measurement: 1,
+      calibration: 1,
+      photo_alignment: 2,
+      event_photo: 1,
+    });
+    const { ask, shown } = fakeAsk('cancel');
+
+    await confirmAndDelete(trash.request('photo', 'Foto vom 22.11.2025'), { ask, t });
+
+    expect(shown[0]?.title).toBe('„Foto vom 22.11.2025“ löschen?');
+    expect(shown[0]?.message).toBe(
+      'Das Foto kommt mit allem, was darauf eingezeichnet ist, in den Papierkorb: 3 Einzeichnungen, 1 Maß. Von dort lässt sich alles wiederherstellen.',
+    );
+  });
+
+  it('names a photo without markings or measurements in its own words (#164)', async () => {
+    const trash = fakeTrash({ calibration: 1 });
+    const { ask, shown } = fakeAsk('cancel');
+
+    await confirmAndDelete(trash.request('photo', 'Foto vom 22.11.2025'), { ask, t });
+
+    expect(shown[0]?.message).toBe(
+      'Das Foto kommt in den Papierkorb. Von dort lässt es sich wiederherstellen.',
+    );
+    expect(trash.calls).toEqual(['count']);
+  });
+
   it('after a failed write says what now, and "Erneut versuchen" counts and asks again', async () => {
     const trash = fakeTrash({ wall: 2, photo: 5 });
     trash.moveFailures.push(writeFailed());
