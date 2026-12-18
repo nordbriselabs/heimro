@@ -210,6 +210,9 @@ function guardWall(repository: WallRepository, guard: CallGuard): WallRepository
     findLastUsed: () => guard.read(() => repository.findLastUsed()),
     create: (id, input) => guard.write(() => repository.create(id, input)),
     update: (id, patch) => guard.write(() => repository.update(id, patch)),
+    countCascade: (id) => guard.read(() => repository.countCascade(id)),
+    moveToTrash: (id) => guard.write(() => repository.moveToTrash(id)),
+    restore: (id) => guard.write(() => repository.restore(id)),
   };
 }
 
@@ -225,5 +228,8 @@ function guardPhoto(repository: PhotoRepository, guard: CallGuard): PhotoReposit
     update: (id, patch) => guard.write(() => repository.update(id, patch)),
     setCoverPhoto: (propertyId, photoId) =>
       guard.write(() => repository.setCoverPhoto(propertyId, photoId)),
+    countCascade: (id) => guard.read(() => repository.countCascade(id)),
+    moveToTrash: (id) => guard.write(() => repository.moveToTrash(id)),
+    restore: (id) => guard.write(() => repository.restore(id)),
   };
 }
