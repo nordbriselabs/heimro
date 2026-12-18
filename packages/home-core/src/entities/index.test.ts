@@ -99,6 +99,7 @@ describe('public API (src/index.ts)', () => {
       'createPropertyRepository',
       'createRoom',
       'createRoomRepository',
+      'createTrashRepository',
       'createUuidV7Generator',
       'createWall',
       'createWallRepository',

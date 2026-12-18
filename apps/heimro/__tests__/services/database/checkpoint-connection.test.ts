@@ -45,6 +45,7 @@ const SETUP_RAN_BY_REASON = {
   'assignment-mismatch': false,
   'read-failed': false,
   'purge-blocked': false,
+  'restore-blocked': false,
   'checkpoint-failed': false,
 } satisfies Record<StartFailureReason, boolean>;
 

@@ -8,4 +8,14 @@ export {
 } from './photo-repository';
 export { createPropertyRepository, type PropertyRepository } from './property-repository';
 export { createRoomRepository, type RoomRepository } from './room-repository';
+export {
+  createTrashRepository,
+  type CascadeCounts,
+  type CascadeRoot,
+  type CascadeRootEntity,
+  type ClearedAssignment,
+  type RestoreOutcome,
+  type TrashGroupRoot,
+  type TrashRepository,
+} from './trash-repository';
 export { createWallRepository, type WallRepository } from './wall-repository';

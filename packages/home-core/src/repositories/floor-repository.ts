@@ -19,7 +19,7 @@ import { appendedSortOrder, reorderChildren } from './sibling-order';
 /**
  * Stores and reads the Floors of a Property (spec F1). Every read sees active rows only; a Floor
  * in the trash counts as not there. A write below a Property checks first that the Property is
- * there and not in the trash. Deleting and restoring come with the soft-delete cascade (#55).
+ * there and not in the trash. Deleting and restoring go through `TrashRepository`.
  */
 export interface FloorRepository {
   /**
