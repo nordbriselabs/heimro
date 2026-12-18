@@ -142,7 +142,7 @@ describe('confirmAndPurge', () => {
 
     await confirmAndPurge(fake.request, { ask, t });
 
-    expect(shown[0]?.message).toContain('mit 0 Fotos und 0 Dokumente endgültig gelöscht');
+    expect(shown[0]?.message).toContain('mit 0 Fotos und 0 Dokumenten endgültig gelöscht');
   });
 
   it.each(['cancel'])('writes nothing on %s', async (choice) => {

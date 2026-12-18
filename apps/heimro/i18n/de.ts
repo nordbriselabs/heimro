@@ -580,7 +580,8 @@ export const de = {
       photo_one: '{{number}} Foto',
       photo_other: '{{number}} Fotos',
       document_one: '{{number}} Dokument',
-      document_other: '{{number}} Dokumente',
+      // Dative after "mit" in confirmMessage.
+      document_other: '{{number}} Dokumenten',
     },
     // Replaces `dataAccess.error.notSavedTitle`: nothing was deleted, the group is still there.
     failedTitle: 'Nicht endgültig gelöscht',

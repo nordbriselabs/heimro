@@ -1,8 +1,9 @@
 /**
  * The WAL checkpoint after a purge run (ADR-0028 §2 "After a purge", #113): `runAutomaticPurge`,
- * `emptyTrash` and `purgeTrashGroup` (#165) call `checkpointWal` once after the run's last `COMMIT` when at least one group
- * was purged, catch its throw, and report the outcome in `walCheckpoint`. On a real database file
- * through better-sqlite3, since an in-memory database has no write-ahead log. Synthetic data only.
+ * `emptyTrash` and `purgeTrashGroup` (#165) call `checkpointWal` once after the run's last
+ * `COMMIT` when at least one group was purged, catch its throw, and report the outcome in
+ * `walCheckpoint`. On a real database file through better-sqlite3, since an in-memory database
+ * has no write-ahead log. Synthetic data only.
  */
 import { randomFillSync } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
