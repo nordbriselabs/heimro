@@ -60,8 +60,8 @@ type CountKey = Extract<ParseKeys, `cascadeDelete.count.${string}`>;
 /**
  * Which tables the dialog names, in this order, and with which text; null for the rows that are
  * part of another item (a photo's markings and measurements, an event's links) or never in a
- * cascade of a Property, Floor or Room. Every synced table is listed, so a new one fails the type
- * check until it is sorted in.
+ * cascade of a Property, Floor, Room or Wall. Every synced table is listed, so a new one fails
+ * the type check until it is sorted in.
  */
 const COUNT_KEYS: Readonly<Record<SyncedEntity, CountKey | null>> = Object.freeze({
   floor: 'cascadeDelete.count.floor',
@@ -114,10 +114,15 @@ function confirmDialog(
   t: TFunction,
 ): Dialog<ConfirmChoice> {
   const items = cascadeCountsText(counts, t);
-  const message =
-    items === null
-      ? t(`cascadeDelete.message.${request.kind}.empty`)
-      : t(`cascadeDelete.message.${request.kind}.withItems`, { items });
+  let message: string;
+  if (items === null) {
+    message = t(`cascadeDelete.message.${request.kind}.empty`);
+  } else if (request.kind === 'wall' && (counts.photo ?? 0) <= 0) {
+    // A Wall's dialog always names its photos (#163), so it says when there are none.
+    message = t('cascadeDelete.message.wall.withItemsNoPhotos', { items });
+  } else {
+    message = t(`cascadeDelete.message.${request.kind}.withItems`, { items });
+  }
   return {
     title: t('cascadeDelete.confirmTitle', { name: request.name }),
     message,

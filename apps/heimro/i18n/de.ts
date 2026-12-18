@@ -253,10 +253,13 @@ export const de = {
           'Der Raum kommt mit allem, was darin ist, in den Papierkorb: {{items}}. Von dort lässt sich alles wiederherstellen.',
         empty: 'Der Raum kommt in den Papierkorb. Von dort lässt er sich wiederherstellen.',
       },
-      // `empty` names the photos too: the dialog of a Wall always says how many go along (#163).
+      // The dialog of a Wall always names its photos, also when there are none (#163):
+      // `withItemsNoPhotos` and `empty` say so, `withItems` has the photo count in `items`.
       wall: {
         withItems:
           'Die Wand kommt mit allem, was zu ihr gehört, in den Papierkorb: {{items}}. Von dort lässt sich alles wiederherstellen.',
+        withItemsNoPhotos:
+          'Die Wand hat keine Fotos und kommt mit allem, was zu ihr gehört, in den Papierkorb: {{items}}. Von dort lässt sich alles wiederherstellen.',
         empty:
           'Die Wand hat keine Fotos und kommt in den Papierkorb. Von dort lässt sie sich wiederherstellen.',
       },

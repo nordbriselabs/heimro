@@ -136,7 +136,10 @@ describe('confirmAndDelete', () => {
     ['property', 'Das Zuhause kommt mit allem, was dazugehört, in den Papierkorb: 1 Geschoss.'],
     ['floor', 'Das Geschoss kommt mit allem, was darin ist, in den Papierkorb: 1 Geschoss.'],
     ['room', 'Der Raum kommt mit allem, was darin ist, in den Papierkorb: 1 Geschoss.'],
-    ['wall', 'Die Wand kommt mit allem, was zu ihr gehört, in den Papierkorb: 1 Geschoss.'],
+    [
+      'wall',
+      'Die Wand hat keine Fotos und kommt mit allem, was zu ihr gehört, in den Papierkorb: 1 Geschoss.',
+    ],
   ] as const)('names the content of a %s', async (kind, text) => {
     const trash = fakeTrash({ floor: 1 });
     const { ask, shown } = fakeAsk('cancel');
@@ -278,6 +281,35 @@ describe('confirmAndDelete', () => {
     expect(shown[0]?.title).toBe('„Nordwand“ löschen?');
     expect(shown[0]?.message).toBe(
       'Die Wand kommt mit allem, was zu ihr gehört, in den Papierkorb: 3 Fotos, 1 Material. Von dort lässt sich alles wiederherstellen.',
+    );
+  });
+
+  it.each([
+    [{ material: 1 }, '1 Material'],
+    [{ event: 2 }, '2 Ereignisse'],
+    [{ photo: 0, material: 2, event: 1 }, '2 Materialien, 1 Ereignis'],
+  ] as const)(
+    '#163: says a wall has no photos when only other content goes along (%j)',
+    async (counts, items) => {
+      const trash = fakeTrash(counts);
+      const { ask, shown } = fakeAsk('cancel');
+
+      await confirmAndDelete(trash.request('wall', 'Nordwand'), { ask, t });
+
+      expect(shown[0]?.message).toBe(
+        `Die Wand hat keine Fotos und kommt mit allem, was zu ihr gehört, in den Papierkorb: ${items}. Von dort lässt sich alles wiederherstellen.`,
+      );
+    },
+  );
+
+  it('names no photo count of zero for a room', async () => {
+    const trash = fakeTrash({ material: 1 });
+    const { ask, shown } = fakeAsk('cancel');
+
+    await confirmAndDelete(trash.request('room', 'Küche'), { ask, t });
+
+    expect(shown[0]?.message).toBe(
+      'Der Raum kommt mit allem, was darin ist, in den Papierkorb: 1 Material. Von dort lässt sich alles wiederherstellen.',
     );
   });
 });
