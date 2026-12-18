@@ -92,6 +92,12 @@ const METHODS: readonly {
     args: [{ entity: 'room', id: ID }],
   },
   { repository: 'trash', method: 'restore', access: 'write', args: [{ entity: 'room', id: ID }] },
+  {
+    repository: 'trash',
+    method: 'describeGroup',
+    access: 'read',
+    args: [{ entity: 'room', id: ID }],
+  },
 ];
 
 const WRITES = METHODS.filter(({ access }) => access === 'write');

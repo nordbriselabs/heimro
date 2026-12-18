@@ -1,17 +1,19 @@
 /**
- * The two ways trash groups are deleted for good, both built on `purgeGroup` (ADR-0026, point 3;
- * #338): the automatic purge of due groups on start, behind the clock guard, and "Papierkorb
- * leeren", which the user starts and confirms. Each group runs in its own write transaction, so a
- * blocked or failing group stops no other.
+ * The three ways trash groups are deleted for good, all built on `purgeGroup` (ADR-0026, point 3;
+ * #338): the automatic purge of due groups on start, behind the clock guard, "Papierkorb leeren",
+ * and "Endgültig löschen" of one group (#165); the user starts and confirms the last two. Each
+ * group runs in its own write transaction, so a blocked or failing group stops no other.
  *
- * Both run only in normal mode, under the app-wide data lock (ADR-0012 B1, R0), and never while
+ * All run only in normal mode, under the app-wide data lock (ADR-0012 B1, R0), and never while
  * `restore.json` or `restore-rollback.json` exists (ADR-0026, point 3). home-core has neither the
  * lock nor the files, so it cannot check that itself; the caller must. `runAutomaticPurge` is in
  * the public API (`src/index.ts`, #112) for the app's housekeeping round, which holds the lock and
- * checks the mode and the files first (`apps/heimro/services/housekeeping/`). `emptyTrash` stays
- * out of it, like `purgeGroup`, until the app code that holds the lock for a manual purge calls it.
+ * checks the mode and the files first (`apps/heimro/services/housekeeping/`). `purgeTrashGroup` is
+ * in it too (#165), for the app's manual purge, which does the same checks
+ * (`apps/heimro/services/trash/`). `emptyTrash` stays out of it, like `purgeGroup`, until the app
+ * code that holds the lock for "Papierkorb leeren" calls it.
  *
- * Deleting the purged rows' files (point 4) is the caller's next step: both return the candidate
+ * Deleting the purged rows' files (point 4) is the caller's next step: each returns the candidate
  * paths of every purged group, and the file step checks them again.
  *
  * A run that purged at least one group runs the WAL checkpoint once, after its last `COMMIT` and
@@ -30,7 +32,7 @@ import {
   type PurgeSkipCounter,
   type PurgeSkipReason,
 } from './purge-clock-guard';
-import { purgeGroup, type PurgeGroupOutcome } from './purge-group';
+import { purgeGroup, type PurgeGroupOutcome, type PurgeGroupRoot } from './purge-group';
 import { dueTrashGroups, listTrashGroups, type TrashGroup } from './trash-groups';
 import { readWriteTime, type WriteContext } from './transaction';
 
@@ -158,6 +160,35 @@ export function runAutomaticPurge(
     changeLogTruncated: !groups.stopped && truncationError === null,
     truncationError,
   };
+}
+
+/** What "Endgültig löschen" of one group did (`purgeTrashGroup`). Counts and paths only. */
+export interface TrashGroupPurgeResult extends PurgeGroupOutcome {
+  /** The checkpoint after the group's `COMMIT` (ADR-0028 §2); the group stays purged whatever it is. */
+  readonly walCheckpoint: PurgeWalCheckpoint;
+}
+
+/**
+ * "Endgültig löschen" of one trash group (ADR-0026, point 3, "Manual purge"; #165), after the
+ * user confirmed it: `purgeGroup` for `root`, without the due check and without the clock guard,
+ * in one write transaction. After its `COMMIT` the WAL checkpoint runs once (ADR-0028 §2), like
+ * after `emptyTrash`; its throw is caught and reported as `walCheckpoint: 'failed'`. The caller
+ * then hands `filePaths` to the file step (point 4).
+ *
+ * The caller holds the data lock, runs it only in normal mode and never while `restore.json` or
+ * `restore-rollback.json` exists (see the module comment).
+ *
+ * @throws {DatabaseError} as `purgeGroup`: `purge-blocked` (the app shows the dialog of point 2,
+ *   never an offer to purge the blocking group), `entity-not-found`, `write-failed`,
+ *   `rollback-failed`. Each leaves the group whole in the trash, and no checkpoint runs.
+ * @throws {EntityWriteRejectedError} (internal) / {Error} before any statement, as `purgeGroup`.
+ */
+export function purgeTrashGroup(
+  context: WriteContext,
+  root: PurgeGroupRoot,
+): TrashGroupPurgeResult {
+  const outcome = purgeGroup(context, root);
+  return { ...outcome, walCheckpoint: checkpointAfterPurge(context.db, { purgedGroups: 1 }) };
 }
 
 /** Progress of "Papierkorb leeren", reported after each group it tried. */

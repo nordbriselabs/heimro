@@ -1,6 +1,6 @@
 /**
- * The WAL checkpoint after a purge run (ADR-0028 §2 "After a purge", #113): `runAutomaticPurge`
- * and `emptyTrash` call `checkpointWal` once after the run's last `COMMIT` when at least one group
+ * The WAL checkpoint after a purge run (ADR-0028 §2 "After a purge", #113): `runAutomaticPurge`,
+ * `emptyTrash` and `purgeTrashGroup` (#165) call `checkpointWal` once after the run's last `COMMIT` when at least one group
  * was purged, catch its throw, and report the outcome in `walCheckpoint`. On a real database file
  * through better-sqlite3, since an in-memory database has no write-ahead log. Synthetic data only.
  */
@@ -33,7 +33,13 @@ import { createUuidV7Generator } from '../uuid';
 import { ensureDeviceId } from './device-id';
 import { createInMemoryPurgeSkipCounter } from './purge-clock-guard';
 import { TRASH_RETENTION_MS } from './trash-groups';
-import { emptyTrash, runAutomaticPurge, type TrashPurgeResult } from './trash-purge';
+import { databaseErrorOf } from '../testing/repository-test-kit';
+import {
+  emptyTrash,
+  purgeTrashGroup,
+  runAutomaticPurge,
+  type TrashPurgeResult,
+} from './trash-purge';
 import type { WriteContext } from './transaction';
 
 const id = (suffix: string): string => `019a8f3c-5e2b-7d41-9c3a-${suffix.padStart(12, '0')}`;
@@ -419,6 +425,83 @@ describe('WAL checkpoint after a purge run', () => {
         }),
       ).rejects.toBe(stop);
       expect(checkpoints()).toBe(0);
+    });
+  });
+
+  // "Endgültig löschen" of one group (#165): the purge, then one checkpoint after its COMMIT.
+  describe('purgeTrashGroup', () => {
+    it('purges exactly the group and checkpoints once after its COMMIT', () => {
+      moveToTrash(database, 'photo', PHOTO_A, { marker: PHOTO_A });
+      moveToTrash(database, 'photo', PHOTO_B, { marker: PHOTO_B });
+
+      const result = purgeTrashGroup(context, { entity: 'photo', id: PHOTO_A });
+
+      expect(result).toEqual({
+        purgedRows: 1,
+        clearedRows: 0,
+        filePaths: [`photo/${PHOTO_A}.jpg`],
+        walCheckpoint: 'truncated',
+      });
+      expect(exists('photo', PHOTO_A)).toBe(false);
+      expect(exists('photo', PHOTO_B)).toBe(true);
+      expect(checkpoints()).toBe(1);
+      const checkpoint = statements.findIndex((text) => text.includes('wal_checkpoint'));
+      expect(checkpoint).toBeGreaterThan(lastCommit());
+      expect(walBytes()).toBe(0);
+    });
+
+    it('purges a group that is not due yet: no due check and no clock guard', () => {
+      moveToTrash(database, 'photo', PHOTO_A, { marker: PHOTO_A, deletedAt: RUN_AT - DAY_MS });
+
+      expect(purgeTrashGroup(context, { entity: 'photo', id: PHOTO_A })).toMatchObject({
+        purgedRows: 1,
+      });
+      expect(exists('photo', PHOTO_A)).toBe(false);
+    });
+
+    it('throws purge-blocked, writes nothing and runs no checkpoint', () => {
+      // The Wall's own group still needs the Room.
+      moveToTrash(database, 'room', ROOM_A, { marker: ROOM_A });
+      moveToTrash(database, 'wall', WALL_A, { marker: WALL_A });
+      const before = loggedChanges(database);
+
+      const error = databaseErrorOf(() => purgeTrashGroup(context, { entity: 'room', id: ROOM_A }));
+
+      expect(error.detail).toEqual({
+        code: 'purge-blocked',
+        entity: 'room',
+        id: ROOM_A,
+        reference: { entity: 'wall', column: 'room_id' },
+        blockedBy: { state: 'trashed', entity: 'wall', id: WALL_A },
+      });
+      expect(exists('room', ROOM_A)).toBe(true);
+      expect(loggedChanges(database)).toEqual(before);
+      expect(checkpoints()).toBe(0);
+    });
+
+    it('rolls a failed group back whole, throws write-failed and runs no checkpoint', () => {
+      moveToTrash(database, 'photo', PHOTO_A, { marker: PHOTO_A });
+      failDeleteOf(PHOTO_A);
+
+      const error = databaseErrorOf(() =>
+        purgeTrashGroup(context, { entity: 'photo', id: PHOTO_A }),
+      );
+
+      expect(error.detail.code).toBe('write-failed');
+      expect(storedRow(database, 'photo', PHOTO_A)).toMatchObject({ trash_group_id: PHOTO_A });
+      expect(checkpoints()).toBe(0);
+    });
+
+    it('reports failed when the checkpoint throws; the group stays purged', () => {
+      moveToTrash(database, 'photo', PHOTO_A, { marker: PHOTO_A });
+
+      const result = purgeTrashGroup(failingCheckpoint(sqliteDriverError('SQLITE_IOERR')), {
+        entity: 'photo',
+        id: PHOTO_A,
+      });
+
+      expect(result).toMatchObject({ purgedRows: 1, walCheckpoint: 'failed' });
+      expect(exists('photo', PHOTO_A)).toBe(false);
     });
   });
 });

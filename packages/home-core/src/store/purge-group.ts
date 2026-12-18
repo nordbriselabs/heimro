@@ -23,7 +23,8 @@ import { PURGE_REFERENCE_RULES, type PurgeReferenceKind } from '../schema/purge-
 import { SYNCED_ENTITIES, type EntityId, type SyncedEntity } from '../sync';
 import { clearReferences, purgeRow, refuseNonStringId } from './entity-writes';
 import { SYNCED_TABLES } from './synced-tables';
-import { writeTransaction, type WriteContext, type Writer } from './transaction';
+import type { MigratedDatabase } from '../database/types';
+import { writeTransaction, type SyncResult, type WriteContext, type Writer } from './transaction';
 
 /** The root of the trash group to purge: its table and `id` (ADR-0026, point 1). */
 export interface PurgeGroupRoot {
@@ -235,9 +236,17 @@ export interface TrashState {
   readonly trashGroupId: string | null;
 }
 
+/**
+ * What the group reads need: a `Writer` inside a transaction, or a reader that runs each select
+ * through `readRows` outside one (`./trash-group-summary.ts`).
+ */
+export interface GroupReader {
+  run<R>(entity: SyncedEntity, statement: (db: MigratedDatabase) => SyncResult<R>): SyncResult<R>;
+}
+
 /** The sync state of the row `id` of `entity`, or undefined if there is none. */
 export function readTrashState(
-  writer: Writer,
+  writer: GroupReader,
   entity: SyncedEntity,
   id: string,
 ): TrashState | undefined {
@@ -257,7 +266,7 @@ export function readTrashState(
  * `marker`, if it is trashed and carries `marker` itself. Null if there is no such row, it is
  * active or carries another marker, or the `id` is stored in more than one table.
  */
-export function findGroupRoot(writer: Writer, marker: string): PurgeGroupRoot | null {
+export function findGroupRoot(writer: GroupReader, marker: string): PurgeGroupRoot | null {
   const found = SYNCED_ENTITIES.flatMap((entity) => {
     const state = readTrashState(writer, entity, marker);
     return state === undefined ? [] : [{ entity, state }];
@@ -279,7 +288,7 @@ function notAGroupRoot(root: PurgeGroupRoot): DatabaseError {
  *
  * @throws {DatabaseError} `entity-not-found` if `root` is no group root.
  */
-export function readGroup(writer: Writer, root: PurgeGroupRoot): PurgeGroup {
+export function readGroup(writer: GroupReader, root: PurgeGroupRoot): PurgeGroup {
   const state = readTrashState(writer, root.entity, root.id);
   if (state === undefined || state.deletedAt === null) throw notAGroupRoot(root);
   const marker = state.trashGroupId;
@@ -310,7 +319,7 @@ function memberCondition(
 }
 
 function readMembers(
-  writer: Writer,
+  writer: GroupReader,
   group: Omit<PurgeGroup, 'members'>,
 ): ReadonlyMap<SyncedEntity, readonly EntityId[]> {
   const members = new Map<SyncedEntity, readonly EntityId[]>();

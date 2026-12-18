@@ -240,11 +240,15 @@ function guardPhoto(repository: PhotoRepository, guard: CallGuard): PhotoReposit
   };
 }
 
-/** The preview of a cascade only reads; moving to the trash and restoring write. */
+/**
+ * The preview of a cascade and the summary of a trash group only read; moving to the trash and
+ * restoring write.
+ */
 function guardTrash(repository: TrashRepository, guard: CallGuard): TrashRepository {
   return {
     countCascade: (root) => guard.read(() => repository.countCascade(root)),
     moveToTrash: (root) => guard.write(() => repository.moveToTrash(root)),
     restore: (root) => guard.write(() => repository.restore(root)),
+    describeGroup: (root) => guard.read(() => repository.describeGroup(root)),
   };
 }

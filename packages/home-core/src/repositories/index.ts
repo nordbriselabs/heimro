@@ -16,6 +16,7 @@ export {
   type ClearedAssignment,
   type RestoreOutcome,
   type TrashGroupRoot,
+  type TrashGroupSummary,
   type TrashRepository,
 } from './trash-repository';
 export { createWallRepository, type WallRepository } from './wall-repository';
