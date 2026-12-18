@@ -3,7 +3,12 @@
 import { describe, expect, it } from '@jest/globals';
 import type { Photo, PhotoStage } from '@nordbrise/home-core';
 
-import { photoViewerHref, stepPhoto, wallDetailOrder } from '../../../features/photos/photo-viewer';
+import {
+  photoAfterDelete,
+  photoViewerHref,
+  stepPhoto,
+  wallDetailOrder,
+} from '../../../features/photos/photo-viewer';
 import { syntheticPhoto } from '../../../test-support/fake-read-access';
 
 const WALL_ID = '01900000-0000-7000-8000-000000000002';
@@ -57,5 +62,19 @@ describe('stepPhoto', () => {
   it('stops at the first and the last photo instead of wrapping around', () => {
     expect(stepPhoto(0, 3, 'previous')).toBeNull();
     expect(stepPhoto(2, 3, 'next')).toBeNull();
+  });
+});
+
+describe('photoAfterDelete', () => {
+  const photos = [photo(1, 'shell'), photo(2, 'shell'), photo(3, 'finished')];
+
+  it('takes the next photo, else the previous one (#164)', () => {
+    expect(photoAfterDelete(photos, 0)).toBe(photos[1]);
+    expect(photoAfterDelete(photos, 1)).toBe(photos[2]);
+    expect(photoAfterDelete(photos, 2)).toBe(photos[1]);
+  });
+
+  it('is null for the only photo of the wall', () => {
+    expect(photoAfterDelete([photo(1, 'shell')], 0)).toBeNull();
   });
 });

@@ -133,6 +133,11 @@ export const de = {
     fileUnreadable:
       'Die Bilddatei dieses Fotos fehlt auf dem Gerät oder lässt sich nicht lesen. Stufe, Datum und Notiz sind weiter gespeichert, Heimro hat nichts verändert. Erneut versuchen. Klappt es wieder nicht, den Support kontaktieren.',
     retry: 'Erneut versuchen',
+    delete: 'Foto löschen',
+    // What a screen reader says for "Foto löschen" (#164).
+    deleteLabel: 'Foto {{position}} von {{total}} löschen',
+    // A photo has no name: the delete dialog's title names it by its date.
+    deleteName: 'Foto vom {{date}}',
   },
   // Creating the property with a template (spec "Core flows" → Onboarding, step 2). The UI calls
   // a Property "Zuhause", as the overview does. The floor names are stored as the floors' names.
@@ -238,6 +243,12 @@ export const de = {
   cascadeDelete: {
     confirmTitle: '„{{name}}“ löschen?',
     message: {
+      // A Photo's dialog names only what is drawn on it (#164).
+      photo: {
+        withItems:
+          'Das Foto kommt mit allem, was darauf eingezeichnet ist, in den Papierkorb: {{items}}. Von dort lässt sich alles wiederherstellen.',
+        empty: 'Das Foto kommt in den Papierkorb. Von dort lässt es sich wiederherstellen.',
+      },
       property: {
         withItems:
           'Das Zuhause kommt mit allem, was dazugehört, in den Papierkorb: {{items}}. Von dort lässt sich alles wiederherstellen.',
@@ -285,6 +296,11 @@ export const de = {
       event_other: '{{number}} Ereignisse',
       contact_one: '{{number}} Kontakt',
       contact_other: '{{number}} Kontakte',
+      // Named only in the dialog of a Photo (#164).
+      annotation_one: '{{number}} Einzeichnung',
+      annotation_other: '{{number}} Einzeichnungen',
+      measurement_one: '{{number}} Maß',
+      measurement_other: '{{number}} Maße',
     },
     // Replaces `dataAccess.error.notSavedTitle` when deleting failed: nothing was deleted.
     failedTitle: 'Nicht gelöscht',

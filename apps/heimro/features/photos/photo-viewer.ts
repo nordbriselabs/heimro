@@ -35,6 +35,14 @@ export function wallDetailOrder(photos: readonly Photo[]): readonly Photo[] {
 }
 
 /**
+ * The photo the full view shows after the photo at `index` of `photos` went to the trash (#164):
+ * the next one, else the previous one, or null if it was the only one and the view closes.
+ */
+export function photoAfterDelete(photos: readonly Photo[], index: number): Photo | null {
+  return photos[index + 1] ?? photos[index - 1] ?? null;
+}
+
+/**
  * The index one page step from `index` in a list of `count` photos, or null at the first or last
  * photo: the full view stops there instead of wrapping around.
  */
