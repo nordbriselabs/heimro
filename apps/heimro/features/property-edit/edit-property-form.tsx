@@ -57,10 +57,21 @@ export interface EditPropertyFormProps {
   readonly recheck: (input: PropertyEditInput) => PropertyRecheck;
   /** Leaves the screen, once: after a save, or when `recheck` finds it saved or gone. */
   readonly leave: () => void;
+  /**
+   * "Zuhause löschen" (#37): starts the delete flow with its dialog. Left out, the form shows no
+   * such button. Hidden like "Speichern" while no write may follow.
+   */
+  readonly onDelete?: () => void;
 }
 
 /** The form; it keeps the typed name and address across tries, so a retry never loses input. */
-export function EditPropertyForm({ property, save, recheck, leave }: EditPropertyFormProps) {
+export function EditPropertyForm({
+  property,
+  save,
+  recheck,
+  leave,
+  onDelete,
+}: EditPropertyFormProps) {
   const { t } = useTranslation();
   const [name, setName] = useState(property.name);
   const [address, setAddress] = useState(property.address ?? '');
@@ -160,6 +171,10 @@ export function EditPropertyForm({ property, save, recheck, leave }: EditPropert
       <NotSavedNotice text={notSavedText} />
 
       {lock.writesHidden ? null : <ActionButton label={t('propertyEdit.save')} onPress={submit} />}
+
+      {lock.writesHidden || onDelete === undefined ? null : (
+        <ActionButton label={t('cascadeDelete.deleteProperty')} onPress={onDelete} />
+      )}
     </KeyboardAwareScroll>
   );
 }

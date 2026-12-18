@@ -10,6 +10,7 @@ import {
   createPhotoRepository,
   createPropertyRepository,
   createRoomRepository,
+  createTrashRepository,
   createWallRepository,
   DatabaseError,
   type FloorRepository,
@@ -17,18 +18,21 @@ import {
   type PropertyRepository,
   type RepositoryContext,
   type RoomRepository,
+  type TrashRepository,
   type WallRepository,
 } from '@nordbrise/home-core';
 
 import type { DataLock } from '../backup/data-lock';
 
-/** Every repository a screen may use, one per entity of F1 and F2. */
+/** Every repository a screen may use: one per entity of F1 and F2, and the trash. */
 export interface Repositories {
   readonly property: PropertyRepository;
   readonly floor: FloorRepository;
   readonly room: RoomRepository;
   readonly wall: WallRepository;
   readonly photo: PhotoRepository;
+  /** Moves a Property, Floor or Room to the trash with its cascade, and restores it (#1). */
+  readonly trash: TrashRepository;
 }
 
 /** What the guard asks before every write: the app's data lock (`data-lock.ts`). */
@@ -92,6 +96,7 @@ export function createGuardedRepositories(
       room: createRoomRepository(context),
       wall: createWallRepository(context),
       photo: createPhotoRepository(context),
+      trash: createTrashRepository(context),
     },
     guards,
   );
@@ -115,6 +120,7 @@ export function guardRepositories(
     room: guardRoom(repositories.room, guard),
     wall: guardWall(repositories.wall, guard),
     photo: guardPhoto(repositories.photo, guard),
+    trash: guardTrash(repositories.trash, guard),
   };
 }
 
@@ -225,5 +231,14 @@ function guardPhoto(repository: PhotoRepository, guard: CallGuard): PhotoReposit
     update: (id, patch) => guard.write(() => repository.update(id, patch)),
     setCoverPhoto: (propertyId, photoId) =>
       guard.write(() => repository.setCoverPhoto(propertyId, photoId)),
+  };
+}
+
+/** The preview of a cascade only reads; moving to the trash and restoring write. */
+function guardTrash(repository: TrashRepository, guard: CallGuard): TrashRepository {
+  return {
+    countCascade: (root) => guard.read(() => repository.countCascade(root)),
+    moveToTrash: (root) => guard.write(() => repository.moveToTrash(root)),
+    restore: (root) => guard.write(() => repository.restore(root)),
   };
 }

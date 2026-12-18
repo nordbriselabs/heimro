@@ -14,7 +14,9 @@ import { EditPropertyScreen } from '../../../features/property-edit/edit-propert
 import type { DataAccess } from '../../../services/data-access/data-access';
 import { DataAccessProvider } from '../../../services/data-access/data-access-context';
 import { WritesBlockedError } from '../../../services/data-access/guarded-repositories';
+import { spyOnAlert } from '../../../test-support/alert-spy';
 import { refocus } from '../../../test-support/fake-focus';
+import { fakeTrash, withTrash } from '../../../test-support/fake-trash';
 import {
   fakePropertyEditStore,
   type FakePropertyEditStore,
@@ -454,5 +456,71 @@ describe('EditPropertyScreen', () => {
 
     expect(screen.getByText(/^Der Name fehlt\./)).toBeOnTheScreen();
     expect(announce).not.toHaveBeenCalled();
+  });
+});
+
+describe('EditPropertyScreen: "Zuhause löschen" (#37)', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+    jest.mocked(router.dismissTo).mockClear();
+  });
+
+  const DELETE = 'Zuhause löschen';
+
+  it('names everything that goes along, and after "Löschen" moves the home and goes Home', async () => {
+    const homes = storeWithHouse();
+    const trash = fakeTrash({ floor: 2, room: 5, wall: 12, photo: 40, contact: 1 });
+    const alert = spyOnAlert();
+    await renderScreen(withTrash(homes.access, trash));
+
+    await fireEvent.press(screen.getByRole('button', { name: DELETE }));
+
+    expect(alert.last().title).toBe('„Haus Muster“ löschen?');
+    expect(alert.last().message).toBe(
+      'Das Zuhause kommt mit allem, was dazugehört, in den Papierkorb: 2 Geschosse, 5 Räume, 12 Wände, 40 Fotos, 1 Kontakt. Von dort lässt sich alles wiederherstellen.',
+    );
+    await alert.press('Löschen');
+
+    expect(trash.moved).toEqual([{ entity: 'property', id: HOUSE_ID }]);
+    expect(router.dismissTo).toHaveBeenCalledWith('/');
+  });
+
+  it('writes nothing after "Abbrechen" and keeps the typed input', async () => {
+    const trash = fakeTrash({});
+    const alert = spyOnAlert();
+    await renderScreen(withTrash(storeWithHouse().access, trash));
+    await type(NAME, 'Haus am See');
+
+    await fireEvent.press(screen.getByRole('button', { name: DELETE }));
+    await alert.press('Abbrechen');
+
+    expect(trash.moved).toEqual([]);
+    expect(router.dismissTo).not.toHaveBeenCalled();
+    expect(screen.getByLabelText(NAME).props.value).toBe('Haus am See');
+  });
+
+  it('goes Home to show what is stored when the delete may have landed', async () => {
+    const trash = fakeTrash({});
+    trash.queueMoveFailure(COMMIT_FAILED);
+    const alert = spyOnAlert();
+    await renderScreen(withTrash(storeWithHouse().access, trash));
+
+    await fireEvent.press(screen.getByRole('button', { name: DELETE }));
+    await alert.press('Löschen');
+
+    expect(alert.last().title).toBe('Speichern nicht bestätigt');
+    await alert.press('Neu laden');
+    expect(router.dismissTo).toHaveBeenCalledWith('/');
+  });
+
+  it('hides "Zuhause löschen" with "Speichern" while a save leaves what is stored open', async () => {
+    const homes = storeWithHouse();
+    homes.queueFailure({ kind: 'throw', error: COMMIT_FAILED });
+    await renderScreen(withTrash(homes.access, fakeTrash({})));
+
+    await type(NAME, 'Haus am See');
+    await save();
+
+    expect(screen.queryByRole('button', { name: DELETE })).toBeNull();
   });
 });

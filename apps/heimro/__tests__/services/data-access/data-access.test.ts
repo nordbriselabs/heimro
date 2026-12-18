@@ -60,6 +60,7 @@ describe('dataAccessFor', () => {
       'photo',
       'property',
       'room',
+      'trash',
       'wall',
     ]);
     expect(access.newId).toBe(syncDeps.newId);

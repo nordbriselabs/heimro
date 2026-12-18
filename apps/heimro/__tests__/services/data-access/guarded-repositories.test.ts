@@ -73,6 +73,19 @@ const METHODS: readonly {
   { repository: 'photo', method: 'create', access: 'write', args: [ID, { propertyId: OTHER_ID }] },
   { repository: 'photo', method: 'update', access: 'write', args: [ID, { note: 'Riss' }] },
   { repository: 'photo', method: 'setCoverPhoto', access: 'write', args: [OTHER_ID, ID] },
+  {
+    repository: 'trash',
+    method: 'countCascade',
+    access: 'read',
+    args: [{ entity: 'room', id: ID }],
+  },
+  {
+    repository: 'trash',
+    method: 'moveToTrash',
+    access: 'write',
+    args: [{ entity: 'room', id: ID }],
+  },
+  { repository: 'trash', method: 'restore', access: 'write', args: [{ entity: 'room', id: ID }] },
 ];
 
 const WRITES = METHODS.filter(({ access }) => access === 'write');
@@ -405,6 +418,7 @@ describe('createGuardedRepositories', () => {
       'photo',
       'property',
       'room',
+      'trash',
       'wall',
     ]);
     expect(accessed).toEqual([]);

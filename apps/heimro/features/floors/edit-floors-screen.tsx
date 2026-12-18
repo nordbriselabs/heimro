@@ -1,10 +1,12 @@
 /**
  * "Geschosse bearbeiten" for the Property the route names (spec F1 point 2, screen "Edit
- * floor/room"): the Floors in their stored order, each with "Nach oben", "Nach unten" and
- * "Umbenennen", and the way to create one. Moving is done with buttons, not by dragging, so a
- * screen reader can do it too; each move is announced. A move stores the whole order at once
- * (`floor-order.ts`). An error says what now (`apps/heimro/CLAUDE.md` → "Error messages"); while
- * what is stored is open, or after a failed rollback, no button on this screen writes.
+ * floor/room"): the Floors in their stored order, each with "Nach oben", "Nach unten",
+ * "Umbenennen" and "Löschen", and the way to create one. "Löschen" names in a dialog how many
+ * Rooms, Walls, … go along to the trash (#37, `features/trash/cascade-delete.ts`). Moving is done
+ * with buttons, not by dragging, so a screen reader can do it too; each move is announced. A move
+ * stores the whole order at once (`floor-order.ts`). An error says what now
+ * (`apps/heimro/CLAUDE.md` → "Error messages"); while what is stored is open, or after a failed
+ * rollback, no button on this screen writes.
  */
 import type { EntityId, Floor, Property } from '@nordbrise/home-core';
 import { router } from 'expo-router';
@@ -21,6 +23,7 @@ import {
 import { useReloadOnReturn } from '../navigation/use-reload-on-return';
 import type { FindEntity, RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
+import { useCascadeDelete } from '../trash/use-cascade-delete';
 import { ActionButton } from '../ui/action-button';
 import {
   movedFloorOrder,
@@ -115,6 +118,18 @@ function FloorList({
   }, [repositories, propertyId]);
   // Back from creating or renaming a Floor, or from another tab: show what was saved there.
   useReloadOnReturn(reload);
+  // After a delete, or a failed one whose outcome is open, the list shows what is stored.
+  const startDelete = useCascadeDelete({ onDeleted: reload, onReload: reload });
+  const deleteFloor = (floor: Floor) => {
+    if (lock.current !== 'none') return;
+    const root = { entity: 'floor', id: floor.id } as const;
+    startDelete({
+      kind: 'floor',
+      name: floor.name,
+      countCascade: () => repositories.trash.countCascade(root),
+      moveToTrash: () => repositories.trash.moveToTrash(root),
+    });
+  };
 
   const save = (orderedIds: readonly EntityId[], movedFloor: Floor | null) => {
     if (lock.current !== 'none') return;
@@ -176,6 +191,7 @@ function FloorList({
           isLast={index === list.floors.length - 1}
           writesHidden={writesHidden}
           onMove={(direction) => move(list.floors, index, direction)}
+          onDelete={() => deleteFloor(floor)}
         />
       ))}
       {writesHidden ? null : (
@@ -198,12 +214,14 @@ function FloorRow({
   isLast,
   writesHidden,
   onMove,
+  onDelete,
 }: {
   readonly floor: Floor;
   readonly isFirst: boolean;
   readonly isLast: boolean;
   readonly writesHidden: boolean;
   readonly onMove: (direction: MoveDirection) => void;
+  readonly onDelete: () => void;
 }) {
   const { t } = useTranslation();
   return (
@@ -231,6 +249,11 @@ function FloorRow({
             onPress={() =>
               router.push({ pathname: RENAME_FLOOR_ROUTE, params: { floorId: floor.id } })
             }
+          />
+          <ActionButton
+            label={t('cascadeDelete.deleteFloor')}
+            accessibilityLabel={t('cascadeDelete.deleteFloorOf', { floor: floor.name })}
+            onPress={onDelete}
           />
         </View>
       )}
