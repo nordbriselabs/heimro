@@ -112,7 +112,8 @@ function PhotoViewer({
 
   // After the shown photo went to the trash: the next photo of the wall, else the previous one;
   // without either, back to where the viewer was opened from. The route then names the photo
-  // shown, so reading the wall again never looks for the one in the trash.
+  // shown; the changed param reads the wall again, so that read never looks for the one in the
+  // trash.
   const afterDelete = useCallback(() => {
     const neighbour = photoAfterDelete(photos, index);
     if (neighbour === null) {
@@ -121,8 +122,7 @@ function PhotoViewer({
     }
     setShownId(neighbour.id);
     router.setParams({ photoId: neighbour.id });
-    reload();
-  }, [photos, index, reload]);
+  }, [photos, index]);
   const startDelete = useCascadeDelete({ onDeleted: afterDelete, onReload: reload });
 
   if (photo === undefined) return null;
