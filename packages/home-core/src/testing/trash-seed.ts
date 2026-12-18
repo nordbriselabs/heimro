@@ -1,8 +1,9 @@
 /**
- * Test-only: seeding rows and trash groups by raw SQL for the purge tests (ADR-0026). The
- * soft-delete cascade (#55) does not exist yet, and `annotation`, `photo_alignment` and `setting`
- * cannot be written through the helpers before M3 to M5 register their JSON schemas, so the tests
- * build every row and every group marker by hand, also the damaged ones only foreign data holds.
+ * Test-only: seeding rows and trash groups by raw SQL for the cascade, restore and purge tests
+ * (ADR-0026). `annotation`, `photo_alignment` and `setting` cannot be written through the helpers
+ * before M3 to M5 register their JSON schemas, so the tests build every row by hand; group markers
+ * come from the cascade (`trash-cascade.ts`) or, for the purge tests and the damaged rows only
+ * foreign data holds, by hand (`moveToTrash` below).
  * Works on every `SyncDatabase`, the expo-sqlite stand-in included. Synthetic data only; import it
  * from `*.test.ts`, never from source or `src/index.ts`.
  */

@@ -9,17 +9,20 @@ import {
 } from '../entities/wall';
 import { floor, photo, property, room, wall } from '../schema/tables';
 import { insertEntity, refuseNonStringId, updateEntity } from '../store/entity-writes';
+import type { CascadeCounts } from '../store/trash-cascade';
+import type { RestoreOutcome } from '../store/trash-restore';
 import { writeTransaction } from '../store/transaction';
 import type { EntityId } from '../sync';
 import { requireActiveRoom } from './chain';
 import type { RepositoryContext } from './context';
 import { entityColumns, readRows, whereActive } from './reads';
+import { trashEntryPoints } from './trash-entry';
 
 /**
  * Stores and reads the Walls of a Room (spec F1). Every read sees active rows only; a Wall in the
  * trash counts as not there. A write below a Room checks first that the Room, its Floor and their
- * Property are there and not in the trash (`./chain.ts`). Deleting and restoring come with the
- * soft-delete cascade (#55).
+ * Property are there and not in the trash (`./chain.ts`). Deleting and restoring go through the
+ * soft-delete cascade of #1 with the Wall as root (#162).
  *
  * Walls have no `sort_order` (spec → "Data model"), so they keep the order they were created in
  * and there is no reorder.
@@ -90,6 +93,46 @@ export interface WallRepository {
    *   trash; nothing is written. `write-failed` or `rollback-failed` from the write transaction.
    */
   update(id: EntityId, patch: WallPatch): Result<Wall, ValidationError<keyof WallPatch>>;
+
+  /**
+   * What deleting the Wall `id` would take along, for the delete dialog: the count per table, the
+   * Wall not counted, tables without rows left out – its Photos with their annotations,
+   * measurements, calibration and alignments, its Materials and Events (`wall_id`), and every
+   * event link touching one of them. The same selection as `moveToTrash`. Reads only; a write in
+   * between can change the numbers.
+   *
+   * @throws {DatabaseError} `entity-not-found` or `entity-deleted` if the Wall is missing or in
+   *   the trash; `read-failed` if the driver throws.
+   * @throws {EntityWriteRejectedError} `invalidId` before any SQL for an `id` that is no string.
+   */
+  countCascade(id: EntityId): CascadeCounts;
+
+  /**
+   * Moves the Wall `id` and its cascade (see `countCascade`) to the trash in one write
+   * transaction: every row with `deleted_at` = the transaction's time, `trash_group_id` = `id` and
+   * one `delete` entry. Rows already in the trash stay in their own group. An active Property
+   * whose cover photo went along gets `cover_photo_id` NULL with an `update` entry (#132); other
+   * links (`material.label_photo_id` …) stay until the purge. An error rolls everything back.
+   *
+   * @returns The counts of the rows taken along, as `countCascade` reports them.
+   * @throws {DatabaseError} `entity-not-found` or `entity-deleted` if the Wall is missing or
+   *   already in the trash; nothing is written. `write-failed` or `rollback-failed` from the
+   *   transaction.
+   * @throws {EntityWriteRejectedError} `invalidId` before any SQL for an `id` that is no string.
+   */
+  moveToTrash(id: EntityId): CascadeCounts;
+
+  /**
+   * Restores the trash group of the Wall `id` in one write transaction, exactly as
+   * `TrashRepository.restore` does (ADR-0026, point 6). A Photo trashed on its own before the Wall
+   * stays in the trash.
+   *
+   * @throws {DatabaseError} `entity-not-found` if `id` is no group root; `restore-blocked` (e.g.
+   *   its Room lies in another trash group). Both with nothing written. `write-failed` or
+   *   `rollback-failed` from the transaction.
+   * @throws {EntityWriteRejectedError} `invalidId` before any SQL for an `id` that is no string.
+   */
+  restore(id: EntityId): RestoreOutcome;
 }
 
 /** The order of `findLastUsed`: the newest stored Photo first, equal times by the higher ID. */
@@ -166,5 +209,7 @@ export function createWallRepository(context: RepositoryContext): WallRepository
       );
       return { ok: true, value: row };
     },
+
+    ...trashEntryPoints(context, 'wall'),
   };
 }

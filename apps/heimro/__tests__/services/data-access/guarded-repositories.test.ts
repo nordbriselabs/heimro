@@ -65,6 +65,9 @@ const METHODS: readonly {
     args: [ID, { roomId: OTHER_ID, name: 'Nord' }],
   },
   { repository: 'wall', method: 'update', access: 'write', args: [ID, { name: 'Süd' }] },
+  { repository: 'wall', method: 'countCascade', access: 'read', args: [ID] },
+  { repository: 'wall', method: 'moveToTrash', access: 'write', args: [ID] },
+  { repository: 'wall', method: 'restore', access: 'write', args: [ID] },
   { repository: 'photo', method: 'findById', access: 'read', args: [ID] },
   { repository: 'photo', method: 'listByProperty', access: 'read', args: [ID] },
   { repository: 'photo', method: 'listByRoom', access: 'read', args: [ID] },
@@ -73,6 +76,9 @@ const METHODS: readonly {
   { repository: 'photo', method: 'create', access: 'write', args: [ID, { propertyId: OTHER_ID }] },
   { repository: 'photo', method: 'update', access: 'write', args: [ID, { note: 'Riss' }] },
   { repository: 'photo', method: 'setCoverPhoto', access: 'write', args: [OTHER_ID, ID] },
+  { repository: 'photo', method: 'countCascade', access: 'read', args: [ID] },
+  { repository: 'photo', method: 'moveToTrash', access: 'write', args: [ID] },
+  { repository: 'photo', method: 'restore', access: 'write', args: [ID] },
 ];
 
 const WRITES = METHODS.filter(({ access }) => access === 'write');

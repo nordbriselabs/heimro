@@ -18,11 +18,14 @@ import {
 } from '../store/entity-writes';
 import { readEnumValue } from '../store/enum-value';
 import type { SyncedRow } from '../store/synced-tables';
+import type { CascadeCounts } from '../store/trash-cascade';
+import type { RestoreOutcome } from '../store/trash-restore';
 import { writeTransaction } from '../store/transaction';
 import type { EntityId } from '../sync';
 import { assignmentMismatch, requireActiveAssignment, requireActiveProperty } from './chain';
 import type { RepositoryContext } from './context';
 import { entityColumns, readRows, whereActive } from './reads';
+import { trashEntryPoints } from './trash-entry';
 
 /** The order of every list: oldest moment first, equal ones by creation and then by ID. */
 const LIST_ORDER = [asc(photo.takenAt), asc(photo.createdAt), asc(photo.id)];
@@ -46,7 +49,8 @@ export interface WallPhotoSummary {
  * first, in its transaction, that the chain of its parents is active and agrees with the IDs the
  * Photo copies (`requireActiveAssignment`). A Photo never changes its parents or its file.
  * It also sets and clears the cover photo of a Property (`setCoverPhoto`). Deleting and restoring
- * come with the soft-delete cascade (#55), the files themselves with the photo file service (M2).
+ * go through the soft-delete cascade of #1 with the Photo as root (#162); deleting the files
+ * themselves is the purge's (#51).
  *
  * Every Photo returned has its stored `stage` checked (ADR-0011, point 10): a value this version
  * does not know fails the read with `unknown-enum-value` instead of being mapped to another one.
@@ -159,6 +163,45 @@ export interface PhotoRepository {
    *   from the write transaction.
    */
   setCoverPhoto(propertyId: EntityId, photoId: EntityId | null): Property;
+
+  /**
+   * What deleting the Photo `id` would take along, for the delete dialog: the count per table, the
+   * Photo not counted, tables without rows left out – its annotations, measurements, calibration,
+   * alignments (as base or overlay) and event links. An Event itself never goes along. The same
+   * selection as `moveToTrash`. Reads only; a write in between can change the numbers.
+   *
+   * @throws {DatabaseError} `entity-not-found` or `entity-deleted` if the Photo is missing or in
+   *   the trash; `read-failed` if the driver throws.
+   * @throws {EntityWriteRejectedError} `invalidId` before any SQL for an `id` that is no string.
+   */
+  countCascade(id: EntityId): CascadeCounts;
+
+  /**
+   * Moves the Photo `id` and its cascade (see `countCascade`) to the trash in one write
+   * transaction: every row with `deleted_at` = the transaction's time, `trash_group_id` = `id` and
+   * one `delete` entry. If the Photo is the cover of its active Property, `cover_photo_id` becomes
+   * NULL with an `update` entry (#132); `material.label_photo_id` stays until the purge. An error
+   * rolls everything back.
+   *
+   * @returns The counts of the rows taken along, as `countCascade` reports them.
+   * @throws {DatabaseError} `entity-not-found` or `entity-deleted` if the Photo is missing or
+   *   already in the trash; nothing is written. `write-failed` or `rollback-failed` from the
+   *   transaction.
+   * @throws {EntityWriteRejectedError} `invalidId` before any SQL for an `id` that is no string.
+   */
+  moveToTrash(id: EntityId): CascadeCounts;
+
+  /**
+   * Restores the trash group of the Photo `id` in one write transaction, exactly as
+   * `TrashRepository.restore` does (ADR-0026, point 6): a Room or Wall that lies in another trash
+   * group is cleared from the Photo and returned; an alignment or event link whose other parent
+   * lies in another trash group moves to that group. The cover photo is not set again.
+   *
+   * @throws {DatabaseError} `entity-not-found` if `id` is no group root; `restore-blocked` (see its
+   *   detail). Both with nothing written. `write-failed` or `rollback-failed` from the transaction.
+   * @throws {EntityWriteRejectedError} `invalidId` before any SQL for an `id` that is no string.
+   */
+  restore(id: EntityId): RestoreOutcome;
 }
 
 /**
@@ -270,6 +313,8 @@ export function createPhotoRepository(context: RepositoryContext): PhotoReposito
         return updateEntity(writer, 'property', propertyId, { coverPhotoId: photoId }).row;
       });
     },
+
+    ...trashEntryPoints(context, 'photo'),
   };
 }
 

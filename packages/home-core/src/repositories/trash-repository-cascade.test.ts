@@ -316,7 +316,7 @@ describe('TrashRepository cascade', () => {
 
   it('refuses a table that is no cascade root and an ID that is no string, before any SQL', () => {
     const readings = clock.readings.length;
-    const notARoot = { entity: 'photo', id: PHOTO_B } as unknown as CascadeRoot;
+    const notARoot = { entity: 'material', id: PHOTO_B } as unknown as CascadeRoot;
     expect(() => trash.moveToTrash(notARoot)).toThrow('no cascade root');
     expect(() => trash.countCascade(notARoot)).toThrow('no cascade root');
     const badId = { entity: 'room', id: 7 } as unknown as CascadeRoot;

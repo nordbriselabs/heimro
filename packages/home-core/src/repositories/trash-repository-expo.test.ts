@@ -20,7 +20,9 @@ import {
   wallRow,
 } from '../testing/trash-seed';
 import { createUuidV7Generator } from '../uuid';
+import { createPhotoRepository, type PhotoRepository } from './photo-repository';
 import { createTrashRepository, type TrashRepository } from './trash-repository';
+import { createWallRepository, type WallRepository } from './wall-repository';
 
 const PROPERTY = '019a8f3c-5e2b-7d41-9c3a-0000000000a1';
 const FLOOR = '019a8f3c-5e2b-7d41-9c3a-0000000000a2';
@@ -32,6 +34,8 @@ const LONE_PHOTO = '019a8f3c-5e2b-7d41-9c3a-0000000000b5';
 describe('TrashRepository on the expo-sqlite stand-in', () => {
   let opened: ExpoLikeDatabase;
   let trash: TrashRepository;
+  let walls: WallRepository;
+  let photos: PhotoRepository;
 
   beforeEach(() => {
     opened = openExpoLikeDatabase(':memory:');
@@ -47,6 +51,8 @@ describe('TrashRepository on the expo-sqlite stand-in', () => {
       createUuidV7Generator({ clock, randomValues: (bytes) => randomFillSync(bytes) }),
     );
     trash = createTrashRepository({ db: database, clock, deviceId });
+    walls = createWallRepository({ db: database, clock, deviceId });
+    photos = createPhotoRepository({ db: database, clock, deviceId });
     insertRow(database, 'property', propertyRow(PROPERTY));
     insertRow(database, 'floor', floorRow(FLOOR, PROPERTY));
     insertRow(database, 'room', roomRow(ROOM, FLOOR));
@@ -82,5 +88,21 @@ describe('TrashRepository on the expo-sqlite stand-in', () => {
       deleted_at: null,
       trash_group_id: null,
     });
+  });
+
+  it('counts, trashes and restores a Wall and a Photo and leaves no statement active (#162)', () => {
+    expect(walls.countCascade(WALL)).toEqual({ photo: 1 });
+    expect(walls.moveToTrash(WALL)).toEqual({ photo: 1 });
+    expect(opened.activeStatements()).toBe(0);
+    expect(walls.restore(WALL)).toMatchObject({ restoredRows: 2 });
+    expect(opened.activeStatements()).toBe(0);
+
+    expect(photos.countCascade(LONE_PHOTO)).toEqual({});
+    expect(opened.activeStatements()).toBe(0);
+    expect(photos.moveToTrash(LONE_PHOTO)).toEqual({});
+    expect(opened.activeStatements()).toBe(0);
+    expect(photos.restore(LONE_PHOTO)).toMatchObject({ restoredRows: 1 });
+    expect(opened.activeStatements()).toBe(0);
+    expect(storedRow(opened.db, 'photo', LONE_PHOTO)).toMatchObject({ deleted_at: null });
   });
 });
