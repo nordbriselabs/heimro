@@ -12,6 +12,7 @@ import { router } from 'expo-router';
 import { RoomDetailScreen } from '../../../features/rooms/room-detail-screen';
 import { createWallInRoom } from '../../../features/walls/save-wall';
 import { DataAccessProvider } from '../../../services/data-access/data-access-context';
+import { WritesBlockedError } from '../../../services/data-access/guarded-repositories';
 import type { ResolveStoredFileUri } from '../../../services/files/stored-file-uri';
 import { spyOnAlert, type AlertSpy } from '../../../test-support/alert-spy';
 import { refocus } from '../../../test-support/fake-focus';
@@ -417,5 +418,160 @@ describe('RoomDetailScreen: "Raum löschen" (#37)', () => {
 
     expect(screen.getByRole('header', { name: 'Raum nicht gefunden' })).toBeOnTheScreen();
     expect(router.dismissTo).not.toHaveBeenCalled();
+  });
+});
+
+describe('RoomDetailScreen: "Wand löschen" (#163)', () => {
+  const EAST_WALL_ID = '01900000-0000-7000-8000-000000000006';
+  const EAST_PHOTO = '01900000-0000-7000-8000-0000000000d4';
+
+  beforeEach(() => {
+    jest.mocked(router.dismissTo).mockClear();
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  /** The kitchen with the north wall (2 photos) and the east wall (1 photo). */
+  function twoWalls() {
+    return store(
+      [
+        syntheticWall(NORTH_WALL_ID, KITCHEN_ID, 'Nordwand'),
+        syntheticWall(EAST_WALL_ID, KITCHEN_ID, 'Ostwand'),
+      ],
+      [...NORTH_PHOTOS, syntheticWallPhoto(EAST_PHOTO, KITCHEN_ID, EAST_WALL_ID)],
+    );
+  }
+
+  async function renderWithTrash(walls: FakeWallStore, trash: FakeTrash) {
+    await render(
+      <DataAccessProvider value={withTrash(walls.access, trash)}>
+        <RoomDetailScreen roomId={KITCHEN_ID} resolveUri={resolveUri} />
+      </DataAccessProvider>,
+    );
+  }
+
+  it('offers "Wand löschen" per wall, named for screen readers by the wall', async () => {
+    await renderWithTrash(twoWalls(), fakeTrash({}));
+
+    expect(screen.getAllByText('Wand löschen')).toHaveLength(2);
+    expect(screen.getByRole('button', { name: 'Nordwand löschen' })).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Ostwand löschen' })).toBeOnTheScreen();
+  });
+
+  it('names the wall and its photos, and after "Löschen" shows the room without it', async () => {
+    const walls = twoWalls();
+    const trash = fakeTrash({ photo: 2, material: 1 }, ({ id }) => walls.removeWall(id));
+    const alert = spyOnAlert();
+    await renderWithTrash(walls, trash);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Nordwand löschen' }));
+
+    expect(trash.calls).toEqual([`count wall ${NORTH_WALL_ID}`]);
+    expect(alert.last().title).toBe('„Nordwand“ löschen?');
+    expect(alert.last().message).toBe(
+      'Die Wand kommt mit allem, was zu ihr gehört, in den Papierkorb: 2 Fotos, 1 Material. Von dort lässt sich alles wiederherstellen.',
+    );
+    await alert.press('Löschen');
+
+    expect(trash.moved).toEqual([{ entity: 'wall', id: NORTH_WALL_ID }]);
+    expect(router.dismissTo).not.toHaveBeenCalled();
+    expect(screen.queryByText('Nordwand')).toBeNull();
+    expect(screen.getByRole('header', { name: 'Küche' })).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Ostwand, 1 Foto' })).toBeOnTheScreen();
+    expect(previewUri()).toBe(`${DOCUMENT}/data/files/photo/${EAST_PHOTO}.jpg`);
+  });
+
+  it('starts no wall dialog while the room dialog is open, and the room delete still goes Home', async () => {
+    const walls = twoWalls();
+    const trash = fakeTrash({ wall: 2 }, ({ id }) => walls.removeRoom(id));
+    const alert = spyOnAlert();
+    await renderWithTrash(walls, trash);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Raum löschen' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Nordwand löschen' }));
+
+    expect(alert.shown()).toHaveLength(1);
+    await alert.press('Löschen');
+    expect(trash.moved).toEqual([{ entity: 'room', id: KITCHEN_ID }]);
+    expect(router.dismissTo).toHaveBeenCalledWith('/');
+  });
+
+  it('says that a wall without photos has none', async () => {
+    const trash = fakeTrash({});
+    const alert = spyOnAlert();
+    await renderWithTrash(store(), trash);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Nordwand löschen' }));
+
+    expect(alert.last().message).toBe(
+      'Die Wand hat keine Fotos und kommt in den Papierkorb. Von dort lässt sie sich wiederherstellen.',
+    );
+    await alert.press('Abbrechen');
+  });
+
+  it.each([
+    ['"Abbrechen"', (alert: AlertSpy) => alert.press('Abbrechen')],
+    ['closing the dialog', (alert: AlertSpy) => alert.dismiss()],
+  ])('writes nothing and keeps the wall after %s', async (_how, cancel) => {
+    const trash = fakeTrash({ photo: 2 });
+    const alert = spyOnAlert();
+    await renderWithTrash(twoWalls(), trash);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Nordwand löschen' }));
+    await cancel(alert);
+
+    expect(trash.calls).toEqual([`count wall ${NORTH_WALL_ID}`]);
+    expect(trash.moved).toEqual([]);
+    expect(screen.getByRole('button', { name: 'Nordwand, 2 Fotos' })).toBeOnTheScreen();
+  });
+
+  it.each([
+    [
+      'a failed write',
+      new DatabaseError({
+        code: 'write-failed',
+        step: 'statement',
+        reason: 'error',
+        entity: 'wall',
+      }),
+      'Es wurde nichts geändert.',
+    ],
+    ['blocked writes', new WritesBlockedError(), 'Es wurde nichts gelöscht.'],
+  ])('after %s says that nothing was deleted and keeps the wall', async (_name, error, text) => {
+    const trash = fakeTrash({ photo: 2 });
+    trash.queueMoveFailure(error);
+    const alert = spyOnAlert();
+    await renderWithTrash(twoWalls(), trash);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Nordwand löschen' }));
+    await alert.press('Löschen');
+
+    expect(alert.last().title).toBe('Nicht gelöscht');
+    expect(alert.last().message).toContain(text);
+    await alert.press('Schließen');
+    expect(trash.moved).toEqual([]);
+    expect(screen.getByRole('button', { name: 'Nordwand, 2 Fotos' })).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Ostwand, 1 Foto' })).toBeOnTheScreen();
+  });
+
+  it('reads again after "Neu laden" when the wall was gone already', async () => {
+    const walls = twoWalls();
+    const trash = fakeTrash({});
+    trash.queueMoveFailure(
+      new DatabaseError({ code: 'entity-deleted', entity: 'wall', id: NORTH_WALL_ID }),
+    );
+    const alert = spyOnAlert();
+    await renderWithTrash(walls, trash);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Nordwand löschen' }));
+    // Meanwhile the wall went to the trash on another screen.
+    walls.removeWall(NORTH_WALL_ID);
+    await alert.press('Löschen');
+    await alert.press('Neu laden');
+
+    expect(screen.queryByText('Nordwand')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Ostwand, 1 Foto' })).toBeOnTheScreen();
   });
 });

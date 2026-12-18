@@ -121,6 +121,7 @@ describe('confirmAndDelete', () => {
     ['property', 'Das Zuhause kommt in den Papierkorb'],
     ['floor', 'Das Geschoss kommt in den Papierkorb'],
     ['room', 'Der Raum kommt in den Papierkorb'],
+    ['wall', 'Die Wand hat keine Fotos und kommt in den Papierkorb'],
   ] as const)('names a %s without content in its own words', async (kind, text) => {
     const trash = fakeTrash({});
     const { ask, shown } = fakeAsk('cancel');
@@ -135,6 +136,7 @@ describe('confirmAndDelete', () => {
     ['property', 'Das Zuhause kommt mit allem, was dazugehört, in den Papierkorb: 1 Geschoss.'],
     ['floor', 'Das Geschoss kommt mit allem, was darin ist, in den Papierkorb: 1 Geschoss.'],
     ['room', 'Der Raum kommt mit allem, was darin ist, in den Papierkorb: 1 Geschoss.'],
+    ['wall', 'Die Wand kommt mit allem, was zu ihr gehört, in den Papierkorb: 1 Geschoss.'],
   ] as const)('names the content of a %s', async (kind, text) => {
     const trash = fakeTrash({ floor: 1 });
     const { ask, shown } = fakeAsk('cancel');
@@ -217,7 +219,9 @@ describe('confirmAndDelete', () => {
     const outcome = await confirmAndDelete(trash.request('room', 'Küche'), { ask, t });
 
     expect(outcome).toEqual({ kind: 'failed', reload: true });
-    expect(shown[1]?.title).toBe(t('dataAccess.error.maybeSavedTitle'));
+    expect(shown[1]?.title).toBe('Löschen nicht bestätigt');
+    expect(shown[1]?.message).toBe(t('cascadeDelete.commitUncertain'));
+    expect(shown[1]?.message).not.toContain('speichern');
     expect(shown[1]?.dismissChoice).toBe('reload');
   });
 
@@ -257,7 +261,23 @@ describe('confirmAndDelete', () => {
     await confirmAndDelete(trash.request('room', 'Küche'), { ask, t });
 
     expect(shown[1]?.title).toBe('Nicht gelöscht');
-    expect(shown[1]?.message).toBe(t('dataAccess.error.writesBlocked'));
+    expect(shown[1]?.message).toBe(t('cascadeDelete.writesBlocked'));
+    expect(shown[1]?.message).toContain('Es wurde nichts gelöscht.');
+    expect(shown[1]?.message).not.toContain('speichern');
     expect(shown[1]?.buttons.map(({ choice }) => choice)).toEqual(['close', 'retry']);
+  });
+
+  it('names the photos, materials and events of a wall, and leaves out counts of zero', async () => {
+    const trash = fakeTrash({ photo: 3, material: 1, event: 0 });
+    const { ask, shown } = fakeAsk('cancel');
+
+    const outcome = await confirmAndDelete(trash.request('wall', 'Nordwand'), { ask, t });
+
+    expect(outcome).toEqual({ kind: 'cancelled' });
+    expect(trash.calls).toEqual(['count']);
+    expect(shown[0]?.title).toBe('„Nordwand“ löschen?');
+    expect(shown[0]?.message).toBe(
+      'Die Wand kommt mit allem, was zu ihr gehört, in den Papierkorb: 3 Fotos, 1 Material. Von dort lässt sich alles wiederherstellen.',
+    );
   });
 });

@@ -6,8 +6,9 @@
  * the room timeline come with their issues. An unknown ID shows an error with the way back to
  * Home. Back from renaming or from creating a Wall, the frame reads the Room, its Walls and their
  * photo summaries again (`RouteEntityScreen`), so the change shows without a restart. The screen's
- * only write is "Raum löschen" (#37): a dialog names how many Walls, Photos, … go along to the
- * trash (`features/trash/cascade-delete.ts`); after the delete the screen leads back to Home.
+ * writes are "Raum löschen" (#37) and "Wand löschen" per Wall (#163): a dialog names how many
+ * Walls, Photos, … go along to the trash (`features/trash/cascade-delete.ts`). After the Room's
+ * delete the screen leads back to Home; after a Wall's it reads the Room again.
  */
 import type { Room, Wall, WallPhotoSummary } from '@nordbrise/home-core';
 import { router } from 'expo-router';
@@ -88,7 +89,12 @@ function RoomDetail({
 }) {
   const { t } = useTranslation();
   const params = { roomId: room.id };
-  const startDelete = useCascadeDelete({ onDeleted: leaveToHome, onReload: reload });
+  // One flow for the Room and its Walls, so the screen never shows two delete dialogs. The Room's
+  // delete leads back to Home; a Wall's keeps the Room and reads its Walls and summaries again.
+  const startDelete = useCascadeDelete({
+    onDeleted: ({ kind }) => (kind === 'room' ? leaveToHome() : reload()),
+    onReload: reload,
+  });
   const root = { entity: 'room', id: room.id } as const;
   const deleteRoom = () =>
     startDelete({
@@ -97,6 +103,15 @@ function RoomDetail({
       countCascade: () => trash.countCascade(root),
       moveToTrash: () => trash.moveToTrash(root),
     });
+  const deleteWall = (wall: Wall) => {
+    const wallRoot = { entity: 'wall', id: wall.id } as const;
+    startDelete({
+      kind: 'wall',
+      name: wall.name,
+      countCascade: () => trash.countCascade(wallRoot),
+      moveToTrash: () => trash.moveToTrash(wallRoot),
+    });
+  };
   return (
     <ScrollView style={styles.scroll} contentContainerStyle={styles.detail}>
       <View style={styles.section}>
@@ -115,12 +130,14 @@ function RoomDetail({
         </Text>
         {walls.length === 0 ? <Text style={styles.noWalls}>{t('roomDetail.noWalls')}</Text> : null}
         {walls.map((wall) => (
-          <WallRow
-            key={wall.id}
-            wall={wall}
-            photos={wallPhotos.get(wall.id) ?? null}
-            resolveUri={resolveUri}
-          />
+          <View key={wall.id} style={styles.wallEntry}>
+            <WallRow wall={wall} photos={wallPhotos.get(wall.id) ?? null} resolveUri={resolveUri} />
+            <ActionButton
+              label={t('cascadeDelete.deleteWall')}
+              accessibilityLabel={t('cascadeDelete.deleteWallOf', { wall: wall.name })}
+              onPress={() => deleteWall(wall)}
+            />
+          </View>
         ))}
         <ActionButton
           label={t('roomDetail.createWall')}
@@ -225,6 +242,9 @@ const styles = StyleSheet.create({
   sectionTitle: { fontSize: 18, fontWeight: '600' },
   // 7.4:1 on white, as the secondary texts of the overview.
   noWalls: { color: '#555555' },
+  // A Wall's row with its "Wand löschen" below: a sibling, not inside the row's button, so a
+  // screen reader reaches both.
+  wallEntry: { gap: 8 },
   wall: {
     minHeight: MIN_TOUCH_TARGET,
     flexDirection: 'row',

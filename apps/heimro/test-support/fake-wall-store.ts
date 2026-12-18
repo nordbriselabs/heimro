@@ -110,12 +110,15 @@ export interface FakeWallStore {
   queuePhotoReadFailure(error: unknown): void;
   /** Takes the Room `id` out, as if it had gone to the trash on another screen. */
   removeRoom(id: EntityId): void;
+  /** Takes the Wall `id` and its Photos out, as its trash cascade does. */
+  removeWall(id: EntityId): void;
 }
 
 /** A store over `data` whose `newId` hands out `01900000-0000-7000-8000-00000000c<n>`. */
 export function fakeWallStore(data: FakeWallStoreData): FakeWallStore {
   const rooms = [...data.rooms];
   const walls = [...(data.walls ?? [])];
+  const photos = [...(data.photos ?? [])];
   const createCalls: WallCreateCall[] = [];
   const failures: QueuedFailure[] = [];
   const readFailures: unknown[] = [];
@@ -164,7 +167,7 @@ export function fakeWallStore(data: FakeWallStoreData): FakeWallStore {
     photo: {
       listWallSummariesByRoom: (roomId: EntityId) => {
         if (photoReadFailures.length > 0) throw photoReadFailures.shift();
-        return wallSummaries(data.photos ?? [], roomId);
+        return wallSummaries(photos, roomId);
       },
     },
   };
@@ -179,6 +182,13 @@ export function fakeWallStore(data: FakeWallStoreData): FakeWallStore {
     removeRoom: (id) => {
       const index = rooms.findIndex((room) => room.id === id);
       if (index >= 0) rooms.splice(index, 1);
+    },
+    removeWall: (id) => {
+      const index = walls.findIndex((wall) => wall.id === id);
+      if (index >= 0) walls.splice(index, 1);
+      for (let at = photos.length - 1; at >= 0; at -= 1) {
+        if (photos[at]?.wallId === id) photos.splice(at, 1);
+      }
     },
   };
 }

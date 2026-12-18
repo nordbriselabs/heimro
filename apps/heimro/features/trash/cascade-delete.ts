@@ -2,8 +2,8 @@
  * Deleting an item with everything below it, behind a dialog that names how many items go along
  * (#37; spec → "Edge cases": "Deleting a room, floor or property with content", A-F1-2). One flow
  * for every delete action that moves a cascade to the trash: the caller hands over the item's
- * kind and name and two calls – the preview and the move – so a Room (`TrashRepository`) and
- * later a Wall (`WallRepository`, #163) share the dialog without a copy.
+ * kind and name and two calls – the preview and the move – so a Property, Floor, Room and Wall
+ * (#163) share the dialog without a copy.
  *
  * The preview reads only; the move writes the whole cascade in one transaction or nothing
  * (home-core, #1). Cancelling ends the flow after the preview, so nothing is written. A failure
@@ -20,9 +20,9 @@ import type { AskDialog, Dialog, DialogButton } from '../../services/dialog';
 
 /**
  * The kinds of item this flow deletes, each with its own wording in `cascadeDelete.message`. A
- * new kind (the Wall of #163) joins this list and gets its texts.
+ * new kind joins this list and gets its texts.
  */
-export type DeletableKind = 'property' | 'floor' | 'room';
+export type DeletableKind = 'property' | 'floor' | 'room' | 'wall';
 
 /** One delete action. */
 export interface CascadeDeleteRequest {
@@ -131,9 +131,27 @@ function confirmDialog(
 
 type FailureChoice = 'retry' | 'reload' | 'close';
 
+/** The keys of `cascadeDelete` that reword a general text for a delete. */
+type CascadeDeleteKey =
+  | 'cascadeDelete.failedTitle'
+  | 'cascadeDelete.maybeDeletedTitle'
+  | 'cascadeDelete.writesBlocked'
+  | 'cascadeDelete.commitUncertain';
+
+/**
+ * The general texts of `dataAccess.error` that speak of saving ("Nicht gespeichert", "erneut
+ * speichern"), with their delete wording. Every other text fits a delete as it is.
+ */
+const DELETE_WORDING: Readonly<Partial<Record<ParseKeys, CascadeDeleteKey>>> = Object.freeze({
+  'dataAccess.error.notSavedTitle': 'cascadeDelete.failedTitle',
+  'dataAccess.error.maybeSavedTitle': 'cascadeDelete.maybeDeletedTitle',
+  'dataAccess.error.writesBlocked': 'cascadeDelete.writesBlocked',
+  'dataAccess.error.commitUncertain': 'cascadeDelete.commitUncertain',
+});
+
 /**
  * The message after `error`, mapped as every repository error (`repositoryErrorKeys`), with
- * delete wording where the general one would speak of saving: "Nicht gelöscht", and for a
+ * delete wording where the general one would speak of saving (`DELETE_WORDING`), and for a
  * missing or trashed item that it is gone already. Its button: "Erneut versuchen" next to
  * "Schließen"; "Neu laden" alone, since what is stored is open and closing reloads too; only
  * "Schließen" where no button helps (a restart, an update, or freeing storage, which the message
@@ -142,11 +160,10 @@ type FailureChoice = 'retry' | 'reload' | 'close';
 function failureDialog(error: unknown, t: TFunction): Dialog<FailureChoice> {
   const keys = repositoryErrorKeys(error);
   const gone = isGone(error);
-  const title =
-    gone || keys.title === 'dataAccess.error.notSavedTitle'
-      ? t('cascadeDelete.failedTitle')
-      : t(keys.title);
-  const message = gone ? t('cascadeDelete.alreadyGone') : t(keys.message);
+  const title = gone ? t('cascadeDelete.failedTitle') : t(DELETE_WORDING[keys.title] ?? keys.title);
+  const message = gone
+    ? t('cascadeDelete.alreadyGone')
+    : t(DELETE_WORDING[keys.message] ?? keys.message);
   const close: DialogButton<FailureChoice> = {
     choice: 'close',
     label: t('cascadeDelete.action.close'),
