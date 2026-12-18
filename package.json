@@ -7,10 +7,11 @@
     "node": ">=22.16.0"
   },
   "scripts": {
-    "build": "turbo run build",
-    "typecheck": "turbo run typecheck",
-    "test": "turbo run test && pnpm run test:home-core-check",
+    "build": "TURBO_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1 turbo run build",
+    "typecheck": "TURBO_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1 turbo run typecheck",
+    "test": "TURBO_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1 turbo run test && pnpm run test:home-core-check && pnpm run test:scripts",
     "test:home-core-check": "node --test \"scripts/home-core-check/*.test.mjs\"",
+    "test:scripts": "node --test \"scripts/*.test.mjs\"",
     "check:home-core": "node scripts/home-core-check/check.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check ."

@@ -126,6 +126,15 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   permission and `takePictureAsync`, and Android 8–10, and Android Go 11–12, fall back to the
   system document picker (ADR-0037).
 
+## Tooling
+
+- **No tool telemetry:** turbo sends usage telemetry to `telemetry.vercel.com` unless told not
+  to, which breaks hard limit 2 (no telemetry). The root scripts that run turbo (`build`,
+  `typecheck`, `test`) therefore set `TURBO_TELEMETRY_DISABLED=1` and `DO_NOT_TRACK=1` in front
+  of it, and `.npmrc` turns on `shell-emulator` so this also works on Windows;
+  `scripts/root-scripts.test.mjs` checks both. Call turbo through these scripts, not directly.
+  `turbo telemetry disable` is not enough, it only changes one machine's user config.
+
 ## Where things belong
 
 | I want to …                     | Location                      |
