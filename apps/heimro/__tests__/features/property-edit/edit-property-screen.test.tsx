@@ -508,7 +508,7 @@ describe('EditPropertyScreen: "Zuhause löschen" (#37)', () => {
     await fireEvent.press(screen.getByRole('button', { name: DELETE }));
     await alert.press('Löschen');
 
-    expect(alert.last().title).toBe('Speichern nicht bestätigt');
+    expect(alert.last().title).toBe('Löschen nicht bestätigt');
     await alert.press('Neu laden');
     expect(router.dismissTo).toHaveBeenCalledWith('/');
   });

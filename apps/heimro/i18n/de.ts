@@ -264,6 +264,16 @@ export const de = {
           'Der Raum kommt mit allem, was darin ist, in den Papierkorb: {{items}}. Von dort lässt sich alles wiederherstellen.',
         empty: 'Der Raum kommt in den Papierkorb. Von dort lässt er sich wiederherstellen.',
       },
+      // The dialog of a Wall always names its photos, also when there are none (#163):
+      // `withItemsNoPhotos` and `empty` say so, `withItems` has the photo count in `items`.
+      wall: {
+        withItems:
+          'Die Wand kommt mit allem, was zu ihr gehört, in den Papierkorb: {{items}}. Von dort lässt sich alles wiederherstellen.',
+        withItemsNoPhotos:
+          'Die Wand hat keine Fotos und kommt mit allem, was zu ihr gehört, in den Papierkorb: {{items}}. Von dort lässt sich alles wiederherstellen.',
+        empty:
+          'Die Wand hat keine Fotos und kommt in den Papierkorb. Von dort lässt sie sich wiederherstellen.',
+      },
     },
     count: {
       floor_one: '{{number}} Geschoss',
@@ -294,6 +304,14 @@ export const de = {
     },
     // Replaces `dataAccess.error.notSavedTitle` when deleting failed: nothing was deleted.
     failedTitle: 'Nicht gelöscht',
+    // Replaces `dataAccess.error.maybeSavedTitle` when the COMMIT of the delete reported an error.
+    maybeDeletedTitle: 'Löschen nicht bestätigt',
+    // Delete wording of `dataAccess.error.writesBlocked` and `dataAccess.error.commitUncertain`,
+    // which end in "erneut speichern".
+    writesBlocked:
+      'Gerade stellt Heimro Daten aus einem Backup wieder her oder schreibt die Daten für den Support. Solange das läuft, ändert Heimro keine Daten. Es wurde nichts gelöscht. Warten, bis der Vorgang abgeschlossen ist, dann erneut versuchen.',
+    commitUncertain:
+      'Beim Abschließen des Löschens hat das Gerät einen Fehler gemeldet. Der Eintrag liegt vielleicht trotzdem im Papierkorb. Neu laden und prüfen, ob er noch da ist. Ist er noch da, erneut löschen.',
     // The item was gone already (in the trash or deleted on another screen).
     alreadyGone:
       'Der Eintrag ist schon gelöscht oder liegt im Papierkorb. Es wurde nichts geändert. Neu laden, um den aktuellen Stand zu sehen.',
@@ -306,6 +324,9 @@ export const de = {
     deleteRoom: 'Raum löschen',
     deleteFloor: 'Löschen',
     deleteFloorOf: '{{floor}} löschen',
+    deleteWall: 'Wand löschen',
+    // What a screen reader says for "Wand löschen" of one Wall row.
+    deleteWallOf: '{{wall}} löschen',
   },
   // The four tabs of the spec ("Screens and navigation"), in their order. A tab whose area is
   // not built yet shows its `comingLater` text instead of content (founder decision Q1 (b), #204).
