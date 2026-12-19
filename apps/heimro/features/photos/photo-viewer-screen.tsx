@@ -2,9 +2,11 @@
  * A wall photo in full view (#140), opened from the wall detail (#43) with the photo's ID. It
  * shows the photo screen-filling with zoom (`ZoomablePhoto`), pages through the photos of the
  * same wall in the order of the wall detail, and shows stage, date and note. A photo whose file
- * is missing or unreadable gets a message with a retry instead; the viewer only reads, so no data
- * changes. An unknown ID, or a photo that belongs to no wall, gets the "not found" message of
- * `RouteEntityScreen` with the way back to Home.
+ * is missing or unreadable gets a message with a retry instead; showing a photo changes no data.
+ * "Foto löschen" moves the shown photo to the trash behind the shared delete dialog
+ * (`useCascadeDelete`, #164); its file stays until the purge. An unknown ID, or a photo that
+ * belongs to no wall, gets the "not found" message of `RouteEntityScreen` with the way back to
+ * Home.
  */
 import type { Photo } from '@nordbrise/home-core';
 import { router } from 'expo-router';
@@ -16,9 +18,11 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { format } from '../../i18n/format';
 import type { ResolveStoredFileUri } from '../../services/files/stored-file-uri';
+import type { Repositories } from '../../services/data-access/guarded-repositories';
 import type { FindEntity, RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
-import { stepPhoto, wallDetailOrder } from './photo-viewer';
+import { useCascadeDelete } from '../trash/use-cascade-delete';
+import { photoAfterDelete, stepPhoto, wallDetailOrder } from './photo-viewer';
 import type { SwipeDirection } from './photo-zoom';
 import { ZoomablePhoto } from './zoomable-photo';
 
@@ -56,11 +60,13 @@ export function PhotoViewerScreen({ photoId, resolveUri }: PhotoViewerScreenProp
       notFound={{ title: 'routeEntity.photo.notFoundTitle', message: 'routeEntity.photo.notFound' }}
       fill
     >
-      {(wallPhotos) => (
+      {(wallPhotos, access, reload) => (
         <PhotoViewer
           photos={wallPhotos.photos}
           initialIndex={wallPhotos.index}
           resolveUri={resolveUri}
+          photoRepository={access.repositories.photo}
+          reload={reload}
         />
       )}
     </RouteEntityScreen>
@@ -71,10 +77,20 @@ interface PhotoViewerProps {
   readonly photos: readonly Photo[];
   readonly initialIndex: number;
   readonly resolveUri: (filePath: string) => string | null;
+  /** Previews and moves a photo to the trash (#164). */
+  readonly photoRepository: Pick<Repositories['photo'], 'countCascade' | 'moveToTrash'>;
+  /** Reads the photos of the wall again. */
+  readonly reload: () => void;
 }
 
 /** The viewer over a non-empty list of photos. */
-function PhotoViewer({ photos, initialIndex, resolveUri }: PhotoViewerProps) {
+function PhotoViewer({
+  photos,
+  initialIndex,
+  resolveUri,
+  photoRepository,
+  reload,
+}: PhotoViewerProps) {
   const { t } = useTranslation();
   // By ID, so a read on return that changed the list keeps the photo the user looks at.
   const [shownId, setShownId] = useState(photos[initialIndex]?.id);
@@ -94,6 +110,21 @@ function PhotoViewer({ photos, initialIndex, resolveUri }: PhotoViewerProps) {
     [index, photos],
   );
 
+  // After the shown photo went to the trash: the next photo of the wall, else the previous one;
+  // without either, back to where the viewer was opened from. The route then names the photo
+  // shown; the changed param reads the wall again, so that read never looks for the one in the
+  // trash.
+  const afterDelete = useCallback(() => {
+    const neighbour = photoAfterDelete(photos, index);
+    if (neighbour === null) {
+      router.back();
+      return;
+    }
+    setShownId(neighbour.id);
+    router.setParams({ photoId: neighbour.id });
+  }, [photos, index]);
+  const startDelete = useCascadeDelete({ onDeleted: afterDelete, onReload: reload });
+
   if (photo === undefined) return null;
 
   const uri = resolveUri(photo.filePath);
@@ -104,6 +135,16 @@ function PhotoViewer({ photos, initialIndex, resolveUri }: PhotoViewerProps) {
   const date = format.date(photo.takenAt);
   const stage = t(`photoStage.${photo.stage}`);
 
+  const deletePhoto = (): void => {
+    const id = photo.id;
+    startDelete({
+      kind: 'photo',
+      // A photo has no name; the dialog's title names it by its date.
+      name: t('photoViewer.deleteName', { date }),
+      countCascade: () => photoRepository.countCascade(id),
+      moveToTrash: () => photoRepository.moveToTrash(id),
+    });
+  };
   const markFailed = (): void => {
     setFailedIds((previous) => new Set(previous).add(photo.id));
   };
@@ -121,7 +162,14 @@ function PhotoViewer({ photos, initialIndex, resolveUri }: PhotoViewerProps) {
       <SafeAreaView style={styles.root} edges={['top', 'bottom', 'left', 'right']}>
         <View style={styles.bar}>
           <Text style={styles.barText}>{t('photoViewer.position', { position, total })}</Text>
-          <ViewerButton label={t('photoViewer.close')} onPress={() => router.back()} />
+          <View style={styles.barActions}>
+            <ViewerButton
+              label={t('photoViewer.delete')}
+              accessibilityLabel={t('photoViewer.deleteLabel', { position, total })}
+              onPress={deletePhoto}
+            />
+            <ViewerButton label={t('photoViewer.close')} onPress={() => router.back()} />
+          </View>
         </View>
         <View style={styles.stage}>
           {unreadable ? (
@@ -169,16 +217,23 @@ function PhotoViewer({ photos, initialIndex, resolveUri }: PhotoViewerProps) {
 
 interface ViewerButtonProps {
   readonly label: string;
+  /** What a screen reader says, where it needs more than `label`; `label` otherwise. */
+  readonly accessibilityLabel?: string;
   readonly onPress: () => void;
   readonly disabled?: boolean;
 }
 
 /** A light text button on the dark viewer; at least 44 pt high, for fingers and screen readers. */
-function ViewerButton({ label, onPress, disabled = false }: ViewerButtonProps) {
+function ViewerButton({
+  label,
+  accessibilityLabel = label,
+  onPress,
+  disabled = false,
+}: ViewerButtonProps) {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={accessibilityLabel}
       accessibilityState={{ disabled }}
       disabled={disabled}
       onPress={onPress}
@@ -201,6 +256,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   barText: { color: LIGHT },
+  barActions: { flexDirection: 'row', gap: 8 },
   stage: { flex: 1 },
   message: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24 },
   messageTitle: { color: LIGHT, fontSize: 20, fontWeight: 'bold', textAlign: 'center' },

@@ -2,11 +2,13 @@
 // closing is checked as the call of `router.back`, gestures are driven with the gesture handler's
 // own `fireGestureHandler`. Here: which photo opens, paging by swipe and by button in the order of
 // the wall detail, zoom by double tap and pinch, panning a zoomed photo, stage, date and note,
-// and a missing file. Synthetic data only.
+// a missing file, and deleting a photo over the in-memory `fakePhotoStore` with its dialogs
+// answered through `spyOnAlert` (#164). Synthetic data only.
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { DatabaseError, type Photo } from '@nordbrise/home-core';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { router } from 'expo-router';
+import { useState } from 'react';
 import { StyleSheet } from 'react-native';
 import { fireGestureHandler, getByGestureTestId } from 'react-native-gesture-handler/jest-utils';
 import { State } from 'react-native-gesture-handler';
@@ -16,10 +18,12 @@ import { PHOTO_GESTURE_IDS, PHOTO_IMAGE_TEST_ID } from '../../../features/photos
 import { DataAccessProvider } from '../../../services/data-access/data-access-context';
 import type { DataAccess } from '../../../services/data-access/data-access';
 import type { Repositories } from '../../../services/data-access/guarded-repositories';
+import { spyOnAlert } from '../../../test-support/alert-spy';
+import { fakePhotoStore, type FakePhotoStore } from '../../../test-support/fake-photo-store';
 import { fakeReadAccess, syntheticPhoto } from '../../../test-support/fake-read-access';
 
 jest.mock('expo-router', () => ({
-  router: { push: jest.fn(), back: jest.fn(), dismissTo: jest.fn() },
+  router: { push: jest.fn(), back: jest.fn(), dismissTo: jest.fn(), setParams: jest.fn() },
   useFocusEffect: jest.requireActual<typeof import('../../../test-support/fake-focus')>(
     '../../../test-support/fake-focus',
   ).fakeUseFocusEffect,
@@ -329,6 +333,155 @@ describe('PhotoViewerScreen', () => {
 
     expect(screen.getByRole('header', { name: 'Foto nicht gefunden' })).toBeOnTheScreen();
     expect(screen.getByRole('button', { name: 'Zu Home' })).toBeOnTheScreen();
+  });
+
+  describe('deleting a photo (#164)', () => {
+    /**
+     * The viewer over `store`, opened on `photoId`; `router.setParams` changes the route's
+     * `photoId` as Expo Router would.
+     */
+    async function renderDeletable(store: FakePhotoStore, photoId: string) {
+      function Route() {
+        const [param, setParam] = useState(photoId);
+        jest.mocked(router.setParams).mockImplementation((params: object) => {
+          if ('photoId' in params && typeof params.photoId === 'string') setParam(params.photoId);
+        });
+        return <PhotoViewerScreen photoId={param} resolveUri={resolveUri} />;
+      }
+      await render(
+        <DataAccessProvider value={store.access}>
+          <Route />
+        </DataAccessProvider>,
+      );
+    }
+
+    const deleteButton = () => screen.getByRole('button', { name: /^Foto \d von \d löschen$/ });
+
+    beforeEach(() => {
+      jest.mocked(router.setParams).mockReset();
+      jest.restoreAllMocks();
+    });
+
+    it('offers "Foto löschen" with a label that names the photo for screen readers', async () => {
+      await renderDeletable(fakePhotoStore(PHOTOS), SHELL_SECOND.id);
+
+      expect(screen.getByText('Foto löschen')).toBeOnTheScreen();
+      expect(screen.getByRole('button', { name: 'Foto 2 von 3 löschen' })).toBeOnTheScreen();
+    });
+
+    it('asks first and names what is drawn on the photo; "Abbrechen" writes nothing', async () => {
+      const store = fakePhotoStore(PHOTOS, {
+        [SHELL_SECOND.id]: { annotation: 2, measurement: 1 },
+      });
+      const alert = spyOnAlert();
+      await renderDeletable(store, SHELL_SECOND.id);
+
+      await fireEvent.press(deleteButton());
+
+      expect(alert.last().title).toBe('„Foto vom 23.11.2025“ löschen?');
+      expect(alert.last().message).toBe(
+        'Das Foto kommt mit allem, was darauf eingezeichnet ist, in den Papierkorb: 2 Einzeichnungen, 1 Maß. Von dort lässt sich alles wiederherstellen.',
+      );
+
+      await alert.press('Abbrechen');
+
+      expect(store.calls).toEqual([`count ${SHELL_SECOND.id}`]);
+      expect(store.activeIds()).toContain(SHELL_SECOND.id);
+      expect(imageUri()).toBe(`file:///document/data/files/${SHELL_SECOND.filePath}`);
+      expect(router.back).not.toHaveBeenCalled();
+    });
+
+    it('after "Löschen" shows the next photo of the wall', async () => {
+      const store = fakePhotoStore(PHOTOS);
+      const alert = spyOnAlert();
+      await renderDeletable(store, SHELL_SECOND.id);
+
+      await fireEvent.press(deleteButton());
+      expect(alert.last().message).toBe(
+        'Das Foto kommt in den Papierkorb. Von dort lässt es sich wiederherstellen.',
+      );
+      await alert.press('Löschen');
+
+      expect(store.activeIds()).not.toContain(SHELL_SECOND.id);
+      expect(router.setParams).toHaveBeenCalledWith({ photoId: FINISHED.id });
+      expect(imageUri()).toBe(`file:///document/data/files/${FINISHED.filePath}`);
+      expect(screen.getByText('Foto 2 von 2')).toBeOnTheScreen();
+    });
+
+    it('shows the previous photo after deleting the last one of the wall', async () => {
+      const store = fakePhotoStore(PHOTOS);
+      const alert = spyOnAlert();
+      await renderDeletable(store, SHELL_FIRST.id);
+      await fireEvent.press(screen.getByRole('button', { name: 'Nächstes Foto' }));
+      await fireEvent.press(screen.getByRole('button', { name: 'Nächstes Foto' }));
+
+      await fireEvent.press(deleteButton());
+      await alert.press('Löschen');
+
+      expect(store.activeIds()).not.toContain(FINISHED.id);
+      expect(imageUri()).toBe(`file:///document/data/files/${SHELL_SECOND.filePath}`);
+      expect(screen.getByText('Foto 2 von 2')).toBeOnTheScreen();
+    });
+
+    it('closes the full view after deleting the only photo of the wall', async () => {
+      const store = fakePhotoStore([OTHER_WALL]);
+      const alert = spyOnAlert();
+      await renderDeletable(store, OTHER_WALL.id);
+
+      await fireEvent.press(deleteButton());
+      await alert.press('Löschen');
+
+      expect(store.activeIds()).toEqual([]);
+      expect(router.back).toHaveBeenCalledTimes(1);
+      expect(router.setParams).not.toHaveBeenCalled();
+    });
+
+    it('explains a failed write and keeps the photo as it was', async () => {
+      const store = fakePhotoStore(PHOTOS);
+      store.queueMoveFailure(
+        new DatabaseError({
+          code: 'write-failed',
+          step: 'statement',
+          reason: 'error',
+          entity: 'photo',
+        }),
+      );
+      const alert = spyOnAlert();
+      await renderDeletable(store, SHELL_SECOND.id);
+
+      await fireEvent.press(deleteButton());
+      await alert.press('Löschen');
+
+      expect(alert.last().title).toBe('Nicht gelöscht');
+      expect(alert.last().message).not.toContain('write-failed');
+      await alert.press('Schließen');
+
+      expect(store.activeIds()).toEqual(PHOTOS.map(({ id }) => id));
+      expect(imageUri()).toBe(`file:///document/data/files/${SHELL_SECOND.filePath}`);
+      expect(screen.getByText('Foto 2 von 3')).toBeOnTheScreen();
+      expect(router.back).not.toHaveBeenCalled();
+      expect(router.setParams).not.toHaveBeenCalled();
+    });
+
+    it('reads the wall again when the photo was gone already', async () => {
+      const store = fakePhotoStore(PHOTOS);
+      store.queueMoveFailure(
+        new DatabaseError({ code: 'entity-deleted', entity: 'photo', id: SHELL_FIRST.id }),
+      );
+      const alert = spyOnAlert();
+      await renderDeletable(store, SHELL_SECOND.id);
+      await fireEvent.press(screen.getByRole('button', { name: 'Vorheriges Foto' }));
+
+      await fireEvent.press(deleteButton());
+      await alert.press('Löschen');
+      expect(alert.last().message).toBe(
+        'Der Eintrag ist schon gelöscht oder liegt im Papierkorb. Es wurde nichts geändert. Neu laden, um den aktuellen Stand zu sehen.',
+      );
+      await alert.press('Neu laden');
+
+      expect(imageUri()).toBe(`file:///document/data/files/${SHELL_FIRST.filePath}`);
+      expect(screen.getByText('Foto 1 von 3')).toBeOnTheScreen();
+    });
   });
 
   it('maps a failed read to a message with a retry, never the raw error', async () => {
