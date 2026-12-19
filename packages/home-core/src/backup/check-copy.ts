@@ -321,9 +321,10 @@ function dropStatistics(db: SyncDatabase): void {
  * say, which could compute any version), has no column of that name, is empty, or the highest is
  * no safe integer ≥ 0 (such as a text, which sorts above every number). The table and the column
  * are looked up first, so a copy without them is a finding, not the `no such column` of SQLite,
- * which ADR-0013 §3 lists as `error`.
+ * which ADR-0013 §3 lists as `error`. Also read by the purge's file step on the live database
+ * (`purged-files.ts`), for the reference schema at its version.
  */
-function readSchemaVersion(db: SyncDatabase): number | null {
+export function readSchemaVersion(db: SyncDatabase): number | null {
   const [table] = db.all<{ readonly found: unknown }>(
     sql`SELECT count(*) AS found FROM main.sqlite_schema AS h
       WHERE h.type = 'table' AND h.name = ${HISTORY_TABLE} COLLATE NOCASE`,

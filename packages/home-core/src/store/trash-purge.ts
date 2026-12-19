@@ -14,7 +14,8 @@
  * code that holds the lock for "Papierkorb leeren" calls it.
  *
  * Deleting the purged rows' files (point 4) is the caller's next step: each returns the candidate
- * paths of every purged group, and the file step checks them again.
+ * paths of every purged group, and the file step checks them again with
+ * `selectPurgedFilesToDelete` (`src/backup/purged-files.ts`, D1's conditions).
  *
  * A run that purged at least one group runs the WAL checkpoint once, after its last `COMMIT` and
  * before it returns (ADR-0028 §2 "After a purge"), so the purged bytes leave `home.db` and `-wal`
