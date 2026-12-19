@@ -9,7 +9,9 @@ import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-librar
 import RootLayout from '../../app/_layout';
 import TabLayout from '../../app/(tabs)/_layout';
 import DocumentsTab from '../../app/(tabs)/documents';
-import MoreTab from '../../app/(tabs)/more';
+import * as MoreStackLayout from '../../app/(tabs)/more/_layout';
+import MoreTab from '../../app/(tabs)/more/index';
+import TrashRoute from '../../app/(tabs)/more/trash';
 import SearchTab from '../../app/(tabs)/search';
 import * as HomeStackLayout from '../../app/(tabs)/(home)/_layout';
 import EditFloorsRoute from '../../app/(tabs)/(home)/floor/edit';
@@ -56,6 +58,9 @@ jest.mock('../../services/data-access/live-data-access', () => {
   const editFakes = jest.requireActual<
     typeof import('../../test-support/fake-property-edit-store')
   >('../../test-support/fake-property-edit-store');
+  const trashFakes = jest.requireActual<typeof import('../../test-support/fake-trash')>(
+    '../../test-support/fake-trash',
+  );
   const houseId = '01900000-0000-7000-8000-0000000000a1';
   const groundId = '01900000-0000-7000-8000-0000000000b1';
   const properties = [fakes.syntheticProperty(houseId, 'Haus Muster')];
@@ -85,6 +90,15 @@ jest.mock('../../services/data-access/live-data-access', () => {
       const propertyStore = editFakes.fakePropertyEditStore({ properties });
       const photoAccess = fakes.fakeReadAccess({ photos });
       if (photoAccess.kind !== 'ready') throw new Error('expected a ready access');
+      // One room in the trash, for the trash screen of the More tab.
+      const trash = trashFakes.fakeTrashList([
+        {
+          root: { entity: 'room', id: '01900000-0000-7000-8000-0000000000e1' },
+          deletedAt: 1_700_000_000_000,
+          counts: { room: 1, wall: 2 },
+          label: { kind: 'name', name: 'Abstellraum' },
+        },
+      ]);
       return {
         ...store.access,
         repositories: {
@@ -92,6 +106,7 @@ jest.mock('../../services/data-access/live-data-access', () => {
           property: propertyStore.access.repositories.property,
           floor: floorStore.access.repositories.floor,
           wall: wallStore.access.repositories.wall,
+          trash: trash.repository,
           // The photo viewer reads `findById`/`listByWall`, the room screen
           // `listWallSummariesByRoom`.
           photo: {
@@ -145,7 +160,9 @@ const ROUTES = {
   '(tabs)/(home)/photo/[photoId]': PhotoViewerRoute,
   '(tabs)/search': SearchTab,
   '(tabs)/documents': DocumentsTab,
-  '(tabs)/more': MoreTab,
+  '(tabs)/more/_layout': MoreStackLayout,
+  '(tabs)/more/index': MoreTab,
+  '(tabs)/more/trash': TrashRoute,
 };
 
 describe('navigation', () => {
@@ -169,10 +186,6 @@ describe('navigation', () => {
       'Dokumente',
       'Dokumente, Geräte und Kontakte sind noch in Arbeit und kommen mit einem der nächsten Updates.',
     ],
-    [
-      'Mehr',
-      'Weitere Funktionen wie Einstellungen, Backup und Export sind noch in Arbeit und kommen mit einem der nächsten Updates.',
-    ],
   ])('shows the tab %s as a placeholder that says the area comes later', async (tab, text) => {
     await renderRouter(ROUTES);
 
@@ -180,6 +193,47 @@ describe('navigation', () => {
 
     expect(screen.getByRole('header', { name: tab })).toBeOnTheScreen();
     expect(screen.getByText(text)).toBeOnTheScreen();
+  });
+
+  it('shows the More tab with the entry "Papierkorb" and the note that more comes later', async () => {
+    const renderedRouter = await renderRouter(ROUTES);
+
+    await fireEvent.press(screen.getByLabelText('Mehr'));
+
+    expect(renderedRouter.getPathname()).toBe('/more');
+    // The title "Mehr" is in the stack's header, which the test navigator does not draw; its
+    // options are checked in more-layout.test.tsx.
+    expect(screen.getByRole('button', { name: 'Papierkorb' })).toBeOnTheScreen();
+    expect(
+      screen.getByText(
+        'Weitere Funktionen wie Einstellungen, Backup und Export sind noch in Arbeit und kommen mit einem der nächsten Updates.',
+      ),
+    ).toBeOnTheScreen();
+  });
+
+  it('opens the trash from the More tab, and back leads to the More tab', async () => {
+    const renderedRouter = await renderRouter(ROUTES);
+    await fireEvent.press(screen.getByLabelText('Mehr'));
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Papierkorb' }));
+
+    expect(renderedRouter.getPathname()).toBe('/more/trash');
+    expect(screen.getByLabelText('Raum Abstellraum, 2 Wände')).toBeOnTheScreen();
+
+    await act(() => router.back());
+
+    expect(renderedRouter.getPathname()).toBe('/more');
+  });
+
+  it('keeps the More list below the trash opened by a direct link', async () => {
+    const renderedRouter = await renderRouter(ROUTES, { initialUrl: '/more/trash' });
+
+    expect(screen.getByText('Raum Abstellraum')).toBeOnTheScreen();
+    expect(router.canGoBack()).toBe(true);
+
+    await act(() => router.back());
+
+    expect(renderedRouter.getPathname()).toBe('/more');
   });
 
   it('opens the room detail for a known room ID', async () => {

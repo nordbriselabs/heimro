@@ -343,6 +343,9 @@ export const de = {
     },
     more: {
       title: 'Mehr',
+      // The entries of the More tab (#189); `comingLater` stays below them.
+      trash: 'Papierkorb',
+      trashHint: 'Zeigt, was gelöscht wurde.',
       comingLater:
         'Weitere Funktionen wie Einstellungen, Backup und Export sind noch in Arbeit und kommen mit einem der nächsten Updates.',
     },
@@ -580,6 +583,40 @@ export const de = {
       manageStorage: 'Speicher verwalten',
       deletePreviousBackup: 'Vorheriges Backup löschen',
       emptyTrash: 'Papierkorb leeren',
+    },
+  },
+  // The trash screen (#189): one row per trash group, named by its root, with what went along
+  // (`cascadeDelete.count`). `named` takes the item's name as typed by the user.
+  trash: {
+    title: 'Papierkorb',
+    named: '{{kind}} {{name}}',
+    photo: 'Foto vom {{date}}, {{stage}}',
+    photoUndated: 'Foto, {{stage}}',
+    // What a screen reader says for a row with items that went along.
+    rowLabel: '{{title}}, {{contents}}',
+    emptyTitle: 'Der Papierkorb ist leer',
+    empty: 'Was gelöscht wird, kommt zuerst hierher. Gerade liegt nichts im Papierkorb.',
+    // The kind of a group's root, one per table.
+    kind: {
+      property: 'Zuhause',
+      floor: 'Geschoss',
+      room: 'Raum',
+      wall: 'Wand',
+      photo: 'Foto',
+      material: 'Material',
+      device: 'Gerät',
+      document: 'Dokument',
+      reminder: 'Erinnerung',
+      event: 'Ereignis',
+      contact: 'Kontakt',
+      annotation: 'Einzeichnung',
+      measurement: 'Maß',
+      calibration: 'Kalibrierung',
+      photoAlignment: 'Ausrichtung zweier Fotos',
+      eventPhoto: 'Verknüpfung eines Ereignisses mit einem Foto',
+      eventMaterial: 'Verknüpfung eines Ereignisses mit einem Material',
+      eventDocument: 'Verknüpfung eines Ereignisses mit einem Dokument',
+      setting: 'Einstellung',
     },
   },
   // "Endgültig löschen" of one trash group (ADR-0026 §1–§3, #165). Never a fixed date of final

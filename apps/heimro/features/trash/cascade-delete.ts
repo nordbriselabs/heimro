@@ -110,8 +110,12 @@ const PHOTO_COUNT_KEYS: Readonly<Partial<Record<SyncedEntity, CountKey>>> = Obje
 
 const PHOTO_NAMED_ENTITIES = Object.keys(PHOTO_COUNT_KEYS) as SyncedEntity[];
 
-/** The counts the dialog of `kind` names, or null if there are none. */
-function itemsText(kind: DeletableKind, counts: CascadeCounts, t: TFunction): string | null {
+/** The counts the dialog of `kind` names, or null if there are none; the trash screen's too. */
+export function cascadeItemsText(
+  kind: DeletableKind,
+  counts: CascadeCounts,
+  t: TFunction,
+): string | null {
   return kind === 'photo'
     ? countsText(counts, PHOTO_NAMED_ENTITIES, PHOTO_COUNT_KEYS, t)
     : cascadeCountsText(counts, t);
@@ -142,7 +146,7 @@ function confirmDialog(
   counts: CascadeCounts,
   t: TFunction,
 ): Dialog<ConfirmChoice> {
-  const items = itemsText(request.kind, counts, t);
+  const items = cascadeItemsText(request.kind, counts, t);
   let message: string;
   if (items === null) {
     message = t(`cascadeDelete.message.${request.kind}.empty`);
