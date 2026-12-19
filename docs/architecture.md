@@ -43,7 +43,10 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   value with `isStoredFilePath` on each call, resolves only against `files/`, accepts no link
   below it and only regular files, and returns failure kinds without paths. A write needs an open
   save of the open-save guard (`file-save-guard.ts`), which keeps a restore away while a save is
-  open or a step of an ended save still runs.
+  open or a step of an ended save still runs. Deleting one stored file is `deleteStoredFile`
+  (`stored-file-delete.ts`, #185, ADR-0026 §4): the same path rules, a `realpath` containment and
+  an `lstat` re-check of every folder and the file right before the `unlink` of the stored path;
+  never a folder, a link or recursively, and a result code without a path.
 - **Database:** the app opens `home.db` with expo-sqlite, wraps it with `drizzle-orm/expo-sqlite`
   and injects it. `home-core` is typed against Drizzle's synchronous SQLite type and never imports
   Expo code. Tests use better-sqlite3; a stand-in on `node:sqlite` keeps statements active the

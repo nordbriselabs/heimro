@@ -1,7 +1,8 @@
 /**
  * The file service for stored files under `data/files/` (#34, #10 rules 1–5, 7, 9; ADR-0011 §8,
  * ADR-0012 §1, ADR-0015, ADR-0035): it writes a new stored file durably and finds a stored file
- * for reading, and it does nothing else – no delete (#51, ADR-0026), no share or export (F6).
+ * for reading, and it does nothing else – no share or export (F6). Deleting one stored file is
+ * `deleteStoredFile` in `stored-file-delete.ts` (#185, ADR-0026 §4), under the same path rules.
  *
  * Rules every call follows:
  * - A path is checked with `isStoredFilePath` before any file access, on every call, also for a
@@ -329,9 +330,9 @@ const REFUSED_SEGMENTS: ReadonlySet<string> = new Set(['', '.', '..']);
 /**
  * True if `path` lies strictly inside `folder`: it starts with `folder + '/'` (never a bare
  * prefix, so `data/files-old/` is not inside `data/files/`) and has no empty, `.` or `..` segment
- * after it.
+ * after it. Exported for the delete (`stored-file-delete.ts`), which contains by the same rule.
  */
-function isInsideFolder(path: string, folder: string): boolean {
+export function isInsideFolder(path: string, folder: string): boolean {
   const prefix = `${folder}/`;
   if (!path.startsWith(prefix)) return false;
   return path
