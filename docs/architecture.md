@@ -82,7 +82,10 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   truncation, then the WAL checkpoint of ADR-0028 §2 if a group was purged, reported as
   `walCheckpoint`) with an in-memory skip counter, then the fixed slots in this order: purged files
   (#51, only after a purge that ran; which candidates may go decides home-core's
-  `selectPurgedFilesToDelete` under D1's conditions, #184), checkpoint retry (#114), orphan cleanup (#50). New steps
+  `selectPurgedFilesToDelete` under D1's conditions, #184; `createPurgedFilesStep` in
+  `services/housekeeping/purged-files-step.ts` deletes each freed path with `deleteStoredFile`,
+  #185, and returns counts only; the same step serves "Endgültig löschen", #188), checkpoint
+  retry (#114), orphan cleanup (#50). New steps
   fill these slots instead of adding their own lock or checks. A failing step stops no other; a
   `rollback-failed` closes the connection and skips every later step. The checkpoint retry
   (`createCheckpointRetry`) runs only when the purge ran no checkpoint of its own (clock guard
