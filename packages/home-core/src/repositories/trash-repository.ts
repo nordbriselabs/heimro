@@ -7,6 +7,7 @@ import {
   type CascadeCounts,
   type CascadeRoot,
 } from '../store/trash-cascade';
+import { describeTrashGroup, type TrashGroupSummary } from '../store/trash-group-summary';
 import { restoreGroup, type RestoreOutcome } from '../store/trash-restore';
 import { writeTransaction } from '../store/transaction';
 import { SYNCED_ENTITIES } from '../sync';
@@ -62,6 +63,22 @@ export interface TrashRepository {
    * @throws {Error} before any SQL if `root.entity` is no synced table (a programmer error).
    */
   restore(root: TrashGroupRoot): RestoreOutcome;
+
+  /**
+   * The trash group whose root is `root`, as the trash screen shows it (#165): the root's
+   * `deleted_at` (for "frühestens am …") and how many rows of each table the group holds, the
+   * root included (for the confirmation of "Endgültig löschen"). Reads only, outside a
+   * transaction; a write in between can change the numbers.
+   *
+   * Deleting the group for good is not part of the repository: it needs the data lock
+   * (`purgeTrashGroup`).
+   *
+   * @throws {DatabaseError} `entity-not-found` if `root` is no group root (missing, active, or a
+   *   member of another group); `read-failed` if the driver throws.
+   * @throws {EntityWriteRejectedError} `invalidId` before any SQL if `root.id` is no string.
+   * @throws {Error} before any SQL if `root.entity` is no synced table (a programmer error).
+   */
+  describeGroup(root: TrashGroupRoot): TrashGroupSummary;
 }
 
 /** Facade: the cascade and the restore over the write path of #47. */
@@ -83,9 +100,14 @@ export function createTrashRepository(context: RepositoryContext): TrashReposito
       refuseNonStringId(root.entity, 'id', root.id);
       return writeTransaction(context, (writer) => restoreGroup(writer, root));
     },
+
+    describeGroup(root) {
+      return describeTrashGroup(context.db, root);
+    },
   };
 }
 
 // Re-exported for the public API (`./index.ts`).
 export type { CascadeCounts, CascadeRoot, CascadeRootEntity } from '../store/trash-cascade';
 export type { ClearedAssignment, RestoreOutcome } from '../store/trash-restore';
+export type { TrashGroupSummary } from '../store/trash-group-summary';

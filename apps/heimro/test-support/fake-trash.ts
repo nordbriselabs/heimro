@@ -47,6 +47,9 @@ export function fakeTrash(
     restore: () => {
       throw new Error('not faked: fakeTrash has no restore');
     },
+    describeGroup: () => {
+      throw new Error('not faked: fakeTrash has no describeGroup');
+    },
   };
   return {
     repository,

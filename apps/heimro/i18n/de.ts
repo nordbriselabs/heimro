@@ -582,4 +582,81 @@ export const de = {
       emptyTrash: 'Papierkorb leeren',
     },
   },
+  // "Endgültig löschen" of one trash group (ADR-0026 §1–§3, #165). Never a fixed date of final
+  // deletion: a group can stay longer (clock guard, a block, an app not opened).
+  trashPurge: {
+    // Shown with each group in the trash: its root's deleted_at plus 30 days.
+    earliest: 'Wird frühestens am {{date}} endgültig gelöscht',
+    purgeGroup: 'Endgültig löschen',
+    confirmTitle: 'Endgültig löschen?',
+    // Always names the photos and documents, also when there are none (ADR-0026 §3).
+    confirmMessage:
+      'Der Eintrag wird mit {{photos}} und {{documents}} endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten ihn noch.',
+    count: {
+      photo_one: '{{number}} Foto',
+      photo_other: '{{number}} Fotos',
+      document_one: '{{number}} Dokument',
+      // Dative after "mit" in confirmMessage.
+      document_other: '{{number}} Dokumenten',
+    },
+    // Replaces `dataAccess.error.notSavedTitle`: nothing was deleted, the group is still there.
+    failedTitle: 'Nicht endgültig gelöscht',
+    // Replaces `dataAccess.error.maybeSavedTitle` when the COMMIT of the purge reported an error.
+    maybePurgedTitle: 'Endgültiges Löschen nicht bestätigt',
+    writeFailed:
+      'Beim endgültigen Löschen hat das Gerät einen Fehler gemeldet. Der Eintrag liegt unverändert im Papierkorb. Erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen und wieder öffnen.',
+    commitUncertain:
+      'Beim Abschließen des endgültigen Löschens hat das Gerät einen Fehler gemeldet. Der Eintrag ist vielleicht trotzdem gelöscht. Neu laden und prüfen, ob er noch im Papierkorb liegt. Ist er noch da, erneut endgültig löschen.',
+    writesBlocked:
+      'Gerade stellt Heimro Daten aus einem Backup wieder her oder schreibt die Daten für den Support. Solange das läuft, ändert Heimro keine Daten. Der Eintrag liegt unverändert im Papierkorb. Warten, bis der Vorgang abgeschlossen ist, dann erneut versuchen.',
+    // The group is no longer in the trash as listed (restored, purged, or changed meanwhile).
+    notInTrash:
+      'Der Eintrag liegt nicht mehr so im Papierkorb, wie er angezeigt wurde. Es wurde nichts gelöscht. Neu laden, um den aktuellen Stand zu sehen.',
+    // The database is not open normally (safe mode, or closed after an error).
+    notNormalMode:
+      'Heimro kann die Daten gerade nicht ändern. Der Eintrag liegt unverändert im Papierkorb. Heimro ganz schließen und wieder öffnen, dann erneut versuchen.',
+    // `restore.json` or `restore-rollback.json` exists: a restore is not finished.
+    restorePending:
+      'Eine Wiederherstellung aus einem Backup ist noch nicht abgeschlossen. Solange ändert Heimro keine Daten. Der Eintrag liegt unverändert im Papierkorb. Heimro ganz schließen und wieder öffnen, dann erneut versuchen.',
+    checkFailed:
+      'Heimro konnte nicht prüfen, ob gerade Daten geändert werden dürfen. Der Eintrag liegt unverändert im Papierkorb. Erneut versuchen.',
+    // The dialog of ADR-0026 §2 "Blocks": names the other item in words, never by table or ID,
+    // and never offers to delete it for good.
+    blockedTitle: 'Noch nicht endgültig löschbar',
+    blockedByTrashed:
+      'Ein anderer Eintrag im Papierkorb hängt noch an diesem: {{item}} im Papierkorb vom {{deletedOn}}. Er wird frühestens am {{earliest}} endgültig gelöscht. Danach lässt sich dieser Eintrag endgültig löschen. Es wurde nichts gelöscht.',
+    blockedByTrashedUndated:
+      'Ein anderer Eintrag im Papierkorb hängt noch an diesem: {{item}} im Papierkorb. Erst wenn er endgültig gelöscht ist, lässt sich dieser Eintrag endgültig löschen. Es wurde nichts gelöscht.',
+    blockedByActive:
+      'Ein anderer Eintrag, der nicht im Papierkorb liegt, hängt noch an diesem: {{item}}. Den Eintrag öffnen und ihm einen anderen Ort zuweisen, dann erneut versuchen. Es wurde nichts gelöscht.',
+    // The other item in words, by its kind.
+    item: {
+      property: 'ein Zuhause',
+      floor: 'ein Geschoss',
+      room: 'ein Raum',
+      wall: 'eine Wand',
+      photo: 'ein Foto',
+      material: 'ein Material',
+      device: 'ein Gerät',
+      document: 'ein Dokument',
+      reminder: 'eine Erinnerung',
+      event: 'ein Ereignis',
+      contact: 'ein Kontakt',
+      annotation: 'eine Einzeichnung',
+      measurement: 'ein Maß',
+      calibration: 'eine Kalibrierung',
+      photoAlignment: 'eine Ausrichtung zweier Fotos',
+      eventPhoto: 'die Verknüpfung eines Ereignisses mit einem Foto',
+      eventMaterial: 'die Verknüpfung eines Ereignisses mit einem Material',
+      eventDocument: 'die Verknüpfung eines Ereignisses mit einem Dokument',
+      setting: 'eine Einstellung',
+    },
+    action: {
+      cancel: 'Abbrechen',
+      purge: 'Endgültig löschen',
+      close: 'Schließen',
+      openInTrash: 'Im Papierkorb öffnen',
+      open: 'Öffnen',
+    },
+  },
 } as const;

@@ -99,7 +99,7 @@ function readTrashedRows(db: MigratedDatabase, entity: SyncedEntity): TrashedRow
  * `value` if it is a safe integer, else null. Drizzle hands a stored value on as it is, so damaged
  * data can put text or a real into an INTEGER column.
  */
-function asTimestamp(value: unknown): Timestamp | null {
+export function asTimestamp(value: unknown): Timestamp | null {
   return Number.isSafeInteger(value) ? (value as Timestamp) : null;
 }
 
