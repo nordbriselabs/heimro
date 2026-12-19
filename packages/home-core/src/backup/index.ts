@@ -26,6 +26,12 @@ export {
 } from './manifest-writer';
 export { isStoredFilePath } from './path-rule';
 export {
+  selectPurgedFilesToDelete,
+  type PurgedFilesHold,
+  type PurgedFilesSelection,
+  type SelectPurgedFilesOptions,
+} from './purged-files';
+export {
   createBackupSnapshot,
   type BackupSnapshot,
   type CreateBackupSnapshotOptions,

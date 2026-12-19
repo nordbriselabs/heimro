@@ -119,6 +119,7 @@ describe('public API (src/index.ts)', () => {
       'recordLastBackupAt',
       'runAutomaticPurge',
       'runMigrations',
+      'selectPurgedFilesToDelete',
       'setUpConnection',
       'softDelete',
       'storedZipCentralHeader',
