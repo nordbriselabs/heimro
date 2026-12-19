@@ -32,6 +32,7 @@ import {
 import type { DataLock } from '../backup/data-lock';
 import { RESTORE_MARKERS } from '../database/data-folder';
 import type { DatabaseStatus } from '../database/start-database';
+import type { PurgedFilesCounts } from '../housekeeping/purged-files-step';
 import type { WalCheckpointMissCounter } from '../housekeeping/wal-checkpoint-misses';
 import { reportingThatNeverThrows, type ReportError } from '../report-safely';
 
@@ -53,9 +54,12 @@ export interface ManualPurgeOptions {
   readonly documentNames: () => readonly string[];
   /**
    * Deletes the purged rows' files (ADR-0026, point 4; #51), after the purge committed, still under
-   * the lock. May throw or reject: the error is reported, and the purge stays done.
+   * the lock. May throw or reject: the error is reported, and the purge stays done. The step on the
+   * device is `createLivePurgedFilesStep`; its counts are not used yet (#167).
    */
-  readonly deletePurgedFiles: (input: ManualPurgeFilesInput) => void | Promise<void>;
+  readonly deletePurgedFiles: (
+    input: ManualPurgeFilesInput,
+  ) => PurgedFilesCounts | void | Promise<PurgedFilesCounts | void>;
   /** Where a miss of the purge's checkpoint is counted (ADR-0028 §2 "Counting"). */
   readonly checkpointMisses: WalCheckpointMissCounter;
   /** Closes `database` after a `rollback-failed`, so nothing writes on it until a restart. */

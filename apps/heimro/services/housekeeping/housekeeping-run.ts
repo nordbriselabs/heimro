@@ -2,9 +2,10 @@
  * The housekeeping round (ADR-0026, points 3–5; ADR-0028 §2; #112): the automatic purge with its
  * clock guard and `change_log` truncation (in home-core's `runAutomaticPurge`), followed by fixed
  * slots in a fixed order – the purged rows' files (#51), the checkpoint retry (#114) and the
- * orphan cleanup (#50). Pure over injected dependencies, like `start-cleanup.ts`; the slots of
- * #51 and #50 are placeholders (`PLACEHOLDER_SLOTS`) until those issues fill them, the checkpoint
- * retry is `createCheckpointRetry`, and starting the round at app start is #115.
+ * orphan cleanup (#50). Pure over injected dependencies, like `start-cleanup.ts`; the file slot is
+ * `createPurgedFilesStep` (`purged-files-step.ts`, on the device `createLivePurgedFilesStep`), the
+ * checkpoint retry is `createCheckpointRetry`, the orphan cleanup is a placeholder
+ * (`PLACEHOLDER_SLOTS`) until #50 fills it, and starting the round at app start is #115.
  *
  * Every WAL checkpoint of the round that misses – the purge's own (`purge.walCheckpoint`) or the
  * retry's – is counted in `checkpointMisses` (ADR-0028 §2 "Counting"): per outcome, with the time
@@ -39,6 +40,7 @@ import type { DataLock } from '../backup/data-lock';
 import { RESTORE_MARKERS } from '../database/data-folder';
 import type { DatabaseStatus } from '../database/start-database';
 import { reportingThatNeverThrows, type ReportError } from '../report-safely';
+import type { PurgedFilesCounts } from './purged-files-step';
 import type { WalCheckpointMissCounter } from './wal-checkpoint-misses';
 
 /** What every slot after the purge gets. */
@@ -63,9 +65,12 @@ export interface PurgedFilesStepInput {
 export interface HousekeepingSlots {
   /**
    * Deletes the purged rows' files (ADR-0026, point 4; #51). Called only when the purge ran: not
-   * after a clock guard skip (nothing was purged) and not after a failed purge.
+   * after a clock guard skip (nothing was purged) and not after a failed purge. The step on the
+   * device is `createLivePurgedFilesStep`; the round does not use its counts yet (#167).
    */
-  readonly deletePurgedFiles: (input: PurgedFilesStepInput) => void | Promise<void>;
+  readonly deletePurgedFiles: (
+    input: PurgedFilesStepInput,
+  ) => PurgedFilesCounts | void | Promise<PurgedFilesCounts | void>;
   /**
    * Retries the WAL checkpoint (ADR-0028 §2 "On start"; #114; `createCheckpointRetry`). Called
    * once per round when the purge ran no checkpoint of its own: after a clock guard skip, a purge
@@ -99,7 +104,11 @@ export function createCheckpointRetry(
   };
 }
 
-/** The slots until #51 and #50 fill them: each does nothing. Without the checkpoint retry too. */
+/**
+ * Slots that do nothing, for tests and until the round is wired at app start (#115), which passes
+ * `createLivePurgedFilesStep()` and `createCheckpointRetry` instead; the orphan cleanup stays a
+ * no-op until #50.
+ */
 export const PLACEHOLDER_SLOTS: HousekeepingSlots = Object.freeze({
   deletePurgedFiles: () => undefined,
   retryCheckpoint: () => undefined,
@@ -334,7 +343,7 @@ function slotAction(
   slot: HousekeepingSlotName,
   input: HousekeepingStepInput,
   slots: HousekeepingSlots,
-): (() => void | Promise<void>) | null {
+): (() => unknown) | null {
   switch (slot) {
     case 'purged-files': {
       const { purge } = input;
@@ -359,7 +368,7 @@ type SlotResult = { readonly failed: false } | { readonly failed: true; readonly
  */
 async function runSlot(
   slot: HousekeepingSlotName,
-  action: () => void | Promise<void>,
+  action: () => unknown,
   reportError: ReportError,
 ): Promise<SlotResult> {
   try {
