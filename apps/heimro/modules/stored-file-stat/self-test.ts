@@ -7,6 +7,9 @@
  *   only (iOS `#if DEBUG`, Android `src/debug/`). This file only reads and checks.
  * - The checks go through the same `FileStat` the backup uses (`loadStoredFileStat`), and through
  *   the raw native module where the native error itself is the subject.
+ * - `runSyncToStorageSelfTest` runs the device checks of `syncToStorage` (ADR-0035 §4) as a run of
+ *   its own, through the `FileSync` the file service uses (`loadStoredFileSync`), with the
+ *   scratch folder as the top folder; it records the time of one call for a 3 MB file.
  * - `removeSelfTestFixture` runs in a `finally` block after every run, a failed one included.
  * - Every result is a check name, passed or not, and a detail built from fixed words, entry types,
  *   sizes, error names and diagnostics – never a path.
@@ -14,6 +17,7 @@
  * Pure over its dependencies, so Jest runs it with fakes; `self-test-menu.ts` wires the device.
  */
 import type { EntryStat, FileStat } from '../../services/files/file-stat';
+import type { FileSync } from '../../services/files/file-sync';
 import { FileStatFailedError, FileStatPathRefusedError, nativeDiagnostic } from './index';
 
 /** The platforms the self-test knows the expected diagnostics of. */
@@ -40,15 +44,24 @@ export interface SelfTestFixture {
   /** A file of `unreadableFileSize` bytes with mode `000`. */
   readonly unreadableFile: string;
   readonly unreadableFileSize: number;
+  /** A link to `folder` (ADR-0035 §4: a link among the folders of a synced file). */
+  readonly folderLink: string;
+  /** `file`, reached through `folderLink`. */
+  readonly fileBelowFolderLink: string;
+  /** A regular file of `largeFileSize` bytes (3 MB), for the time of one `syncToStorage`. */
+  readonly largeFile: string;
+  readonly largeFileSize: number;
 }
 
 /**
- * The raw native module in a Debug build: the two functions of the port and the two of the
+ * The raw native module in a Debug build: the functions of the ports it checks and the two of the
  * self-test. Results are `unknown`: they cross the JS–native border.
  */
 export interface SelfTestNative {
   lstat(path: string): unknown;
   realpath(path: string): unknown;
+  /** Asynchronous; resolves or rejects (ADR-0035 §2). */
+  syncToStorage(filePath: string, topDirectory: string, expectedSize: number): unknown;
   createSelfTestFixture(): unknown;
   removeSelfTestFixture(): unknown;
 }
@@ -65,6 +78,14 @@ export interface SelfTestDeps {
   readonly dataDirectory: string;
   /** Opens `path` for reading as B6 does, and closes it again; throws if it cannot be opened. */
   openForReading(path: string): void;
+}
+
+/** What the `syncToStorage` part of the self-test runs on (ADR-0035 §4). */
+export interface SyncSelfTestDeps extends SelfTestDeps {
+  /** The port over `native`, as the file service uses it (`loadStoredFileSync`). */
+  readonly fileSync: FileSync;
+  /** A clock in milliseconds, for the time of one call. */
+  now(): number;
 }
 
 /** The checks, in the order they run. `setup` and `cleanup` frame the checks of ADR-0015 §6. */
@@ -84,7 +105,18 @@ export type SelfTestCheck =
   | 'trailing-slash-refused'
   | 'realpath-data-folder'
   | 'native-error-without-path'
-  | 'cleanup';
+  | 'cleanup'
+  // The `syncToStorage` part (ADR-0035 §4), a run of its own with its own setup and cleanup.
+  | 'sync-setup'
+  | 'sync-file'
+  | 'sync-large-file'
+  | 'sync-missing'
+  | 'sync-size-mismatch'
+  | 'sync-symlink-file'
+  | 'sync-directory-file'
+  | 'sync-symlink-folder'
+  | 'sync-native-error-without-path'
+  | 'sync-cleanup';
 
 /** The outcome of one check. `detail` never holds a path. */
 export interface SelfTestResult {
@@ -124,8 +156,22 @@ const FIXTURE_PATH_KEYS = [
   'missing',
   'unsearchableEntry',
   'unreadableFile',
+  'folderLink',
+  'fileBelowFolderLink',
+  'largeFile',
 ] as const;
-const FIXTURE_SIZE_KEYS = ['fileSize', 'unreadableFileSize'] as const;
+const FIXTURE_SIZE_KEYS = ['fileSize', 'unreadableFileSize', 'largeFileSize'] as const;
+
+/**
+ * The diagnostics of `syncToStorage` (ADR-0035 §2): errno names on both platforms (Android maps
+ * an `ErrnoException` to its errno name), and the module's fixed words for its own checks.
+ */
+const SYNC_DIAGNOSTICS = {
+  missing: 'ENOENT',
+  link: 'ELOOP',
+  notAFile: 'NotRegularFile',
+  sizeMismatch: 'SizeMismatch',
+} as const;
 
 /** An error name that can go into a detail: an identifier, so no part of a path comes through. */
 const PRINTABLE_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
@@ -223,6 +269,109 @@ const CASE_CHECKS: readonly CaseCheck[] = [
   },
 ];
 
+/** A device check of `syncToStorage` (ADR-0035 §4) over the cases. */
+interface SyncCaseCheck {
+  readonly check: SelfTestCheck;
+  run(fixture: SelfTestFixture, deps: SyncSelfTestDeps): Promise<Outcome>;
+}
+
+/** The scratch folder is the top folder of every sync, so nothing above it is synced. */
+const SYNC_CASE_CHECKS: readonly SyncCaseCheck[] = [
+  {
+    check: 'sync-file',
+    run: async (fixture, { fileSync }) => {
+      await fileSync.syncToStorage(fixture.file, fixture.root, fixture.fileSize);
+      return PASSED;
+    },
+  },
+  { check: 'sync-large-file', run: checkLargeFileTime },
+  {
+    check: 'sync-missing',
+    run: (fixture, { fileSync }) =>
+      expectSyncFailure(
+        () => fileSync.syncToStorage(fixture.missing, fixture.root, fixture.fileSize),
+        SYNC_DIAGNOSTICS.missing,
+      ),
+  },
+  {
+    check: 'sync-size-mismatch',
+    run: (fixture, { fileSync }) =>
+      expectSyncFailure(
+        () => fileSync.syncToStorage(fixture.file, fixture.root, fixture.fileSize + 1),
+        SYNC_DIAGNOSTICS.sizeMismatch,
+      ),
+  },
+  {
+    check: 'sync-symlink-file',
+    run: (fixture, { fileSync }) =>
+      expectSyncFailure(
+        () => fileSync.syncToStorage(fixture.link, fixture.root, fixture.fileSize),
+        SYNC_DIAGNOSTICS.link,
+      ),
+  },
+  {
+    check: 'sync-directory-file',
+    run: (fixture, { fileSync }) =>
+      expectSyncFailure(
+        () => fileSync.syncToStorage(fixture.folder, fixture.root, fixture.fileSize),
+        SYNC_DIAGNOSTICS.notAFile,
+      ),
+  },
+  {
+    // The file itself opens through the link; the folder walk must refuse the link.
+    check: 'sync-symlink-folder',
+    run: (fixture, { fileSync }) =>
+      expectSyncFailure(
+        () => fileSync.syncToStorage(fixture.fileBelowFolderLink, fixture.root, fixture.fileSize),
+        SYNC_DIAGNOSTICS.link,
+      ),
+  },
+  {
+    check: 'sync-native-error-without-path',
+    run: async (fixture, { native }) =>
+      allOf([
+        await expectPathFreeRejection(
+          () => native.syncToStorage(fixture.missing, fixture.root, fixture.fileSize),
+          fixture,
+          'missing',
+        ),
+        await expectPathFreeRejection(
+          () => native.syncToStorage(fixture.fileBelowFolderLink, fixture.root, fixture.fileSize),
+          fixture,
+          'folderLink',
+        ),
+      ]),
+  },
+];
+
+/**
+ * Runs the `syncToStorage` part of the self-test (ADR-0035 §4) as a run of its own: creates the
+ * cases, runs each check after the one before has settled and removes the cases again in a
+ * `finally` block, whatever happened before. Never rejects.
+ *
+ * @returns one result per check, `sync-setup` only if creating the cases failed, `sync-cleanup`
+ *   last. `sync-large-file` has the time of one call as `ms:<n>`.
+ */
+export async function runSyncToStorageSelfTest(
+  deps: SyncSelfTestDeps,
+): Promise<readonly SelfTestResult[]> {
+  const results: SelfTestResult[] = [];
+  let root: string | null = null;
+  try {
+    const fixture = toFixture(deps.native.createSelfTestFixture());
+    root = fixture.root;
+    for (const { check, run } of SYNC_CASE_CHECKS) {
+      // One after the other: the time of one call is measured alone.
+      results.push(await asyncResult(check, () => run(fixture, deps)));
+    }
+  } catch (error: unknown) {
+    results.push({ check: 'sync-setup', passed: false, detail: describeThrown(error) });
+  } finally {
+    results.push(cleanUp(deps, root, 'sync-cleanup'));
+  }
+  return results;
+}
+
 /**
  * Runs the self-test: creates the cases, runs every check of ADR-0015 §6 on them and removes them
  * again in a `finally` block, whatever happened before.
@@ -239,7 +388,7 @@ export function runStoredFileStatSelfTest(deps: SelfTestDeps): readonly SelfTest
   } catch (error: unknown) {
     results.push({ check: 'setup', passed: false, detail: describeThrown(error) });
   } finally {
-    results.push(cleanUp(deps, root));
+    results.push(cleanUp(deps, root, 'cleanup'));
   }
   return results;
 }
@@ -269,9 +418,25 @@ function result(check: SelfTestCheck, run: () => Outcome): SelfTestResult {
   }
 }
 
+/** Runs one asynchronous check; an error it did not expect fails the check, never the run. */
+async function asyncResult(
+  check: SelfTestCheck,
+  run: () => Promise<Outcome>,
+): Promise<SelfTestResult> {
+  try {
+    return { check, ...(await run()) };
+  } catch (error: unknown) {
+    return { check, passed: false, detail: describeThrown(error) };
+  }
+}
+
 /** Removes the cases and checks that the scratch folder is gone, if its path is known. */
-function cleanUp(deps: SelfTestDeps, root: string | null): SelfTestResult {
-  return result('cleanup', () => {
+function cleanUp(
+  deps: SelfTestDeps,
+  root: string | null,
+  check: 'cleanup' | 'sync-cleanup',
+): SelfTestResult {
+  return result(check, () => {
     deps.native.removeSelfTestFixture();
     if (root === null) return PASSED;
     return deps.fileStat.lstat(root) === null ? PASSED : failed('scratch-left');
@@ -313,6 +478,33 @@ function checkDataFolderResolved(_fixture: SelfTestFixture, deps: SelfTestDeps):
   return { passed: true, detail: canonical === dataDirectory ? 'unchanged' : 'resolved' };
 }
 
+/**
+ * The time of one `syncToStorage` of the 3 MB file, recorded as the detail (ADR-0035 §4). Passes
+ * once the call resolved; there is no limit to hold.
+ */
+async function checkLargeFileTime(
+  fixture: SelfTestFixture,
+  deps: SyncSelfTestDeps,
+): Promise<Outcome> {
+  const started = deps.now();
+  await deps.fileSync.syncToStorage(fixture.largeFile, fixture.root, fixture.largeFileSize);
+  const elapsed = Math.max(0, Math.round(deps.now() - started));
+  return { passed: true, detail: `ms:${elapsed}` };
+}
+
+/** `call` rejects with the port's `FileStatFailedError` carrying `diagnostic`. */
+async function expectSyncFailure(
+  call: () => Promise<unknown>,
+  diagnostic: string,
+): Promise<Outcome> {
+  try {
+    await call();
+  } catch (error: unknown) {
+    return outcomeOfFailure(error, diagnostic);
+  }
+  return failed('no-error');
+}
+
 /** `actual` is the entry expected; the detail names what came instead. */
 function expectEntry(actual: EntryStat | null, expected: EntryStat | null): Outcome {
   const found = describeEntry(actual);
@@ -324,12 +516,17 @@ function expectFailure(call: () => unknown, diagnostic: string): Outcome {
   try {
     call();
   } catch (error: unknown) {
-    if (!(error instanceof FileStatFailedError)) return failed(describeThrown(error));
-    return error.diagnostic === diagnostic
-      ? PASSED
-      : failed(`diagnostic:${error.diagnostic ?? 'none'}`);
+    return outcomeOfFailure(error, diagnostic);
   }
   return failed('no-error');
+}
+
+/** Passed if `error` is the port's `FileStatFailedError` with `diagnostic`. */
+function outcomeOfFailure(error: unknown, diagnostic: string): Outcome {
+  if (!(error instanceof FileStatFailedError)) return failed(describeThrown(error));
+  return error.diagnostic === diagnostic
+    ? PASSED
+    : failed(`diagnostic:${error.diagnostic ?? 'none'}`);
 }
 
 /** `call` is refused before any native call (ADR-0015 §1). */
@@ -355,12 +552,38 @@ function expectPathFreeError(
   try {
     call();
   } catch (error: unknown) {
-    if (nativeDiagnostic(error) === null) return failed(`not-file-stat-error:${errorName(error)}`);
-    const fragments = [lastSegment(fixture.root), lastSegment(fixture[key])];
-    const text = errorMessage(error);
-    return fragments.some((fragment) => text.includes(fragment)) ? failed('path-in-error') : PASSED;
+    return pathFreeOutcome(error, fixture, key);
   }
   return failed('no-error');
+}
+
+/** As `expectPathFreeError`, for an asynchronous native `call` that rejects (ADR-0035 §4). */
+async function expectPathFreeRejection(
+  call: () => unknown,
+  fixture: SelfTestFixture,
+  key: (typeof FIXTURE_PATH_KEYS)[number],
+): Promise<Outcome> {
+  try {
+    await call();
+  } catch (error: unknown) {
+    return pathFreeOutcome(error, fixture, key);
+  }
+  return failed('no-error');
+}
+
+/**
+ * Passed if `error` is an `ERR_FILE_STAT` error whose message names neither the scratch folder
+ * nor the case `key`.
+ */
+function pathFreeOutcome(
+  error: unknown,
+  fixture: SelfTestFixture,
+  key: (typeof FIXTURE_PATH_KEYS)[number],
+): Outcome {
+  if (nativeDiagnostic(error) === null) return failed(`not-file-stat-error:${errorName(error)}`);
+  const fragments = [lastSegment(fixture.root), lastSegment(fixture[key])];
+  const text = errorMessage(error);
+  return fragments.some((fragment) => text.includes(fragment)) ? failed('path-in-error') : PASSED;
 }
 
 /** The first failed outcome, or passed if all passed. */

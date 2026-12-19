@@ -176,30 +176,51 @@ describe('registerStoredFileStatSelfTest', () => {
 describe('runSelfTestAndLog', () => {
   it.each(['ios', 'android'] as const)(
     'runs every check on %s with the device folders and logs a passing report',
-    (platform) => {
+    async (platform) => {
       useDevice(platform);
 
-      runSelfTestAndLog();
+      await runSelfTestAndLog();
 
       expect(warn).not.toHaveBeenCalled();
       expect(info).toHaveBeenCalledTimes(1);
       const report = String(info.mock.calls[0]?.[0]);
-      expect(report).toContain(`stored-file-stat self-test (${platform}): 15 of 15 passed`);
+      expect(report).toContain(`stored-file-stat self-test (${platform}): 24 of 24 passed`);
+      expect(report).toContain('PASS cleanup (ok)');
+      expect(report).toMatch(/PASS sync-large-file \(ms:\d+\)/);
+      expect(report).toContain('PASS sync-cleanup (ok)');
       expect(report).not.toContain('/');
       // The mode-000 file was opened for reading, as B6 opens files.
       expect(holder.opened).toEqual([`r file://${device.fixture.unreadableFile}`]);
       expect(device.calls[0]).toBe('create');
+      // The sync part is a run of its own, after the stat part has cleaned up.
+      expect(device.calls.filter((call) => call === 'create' || call === 'remove')).toEqual([
+        'create',
+        'remove',
+        'create',
+        'remove',
+      ]);
     },
   );
 
-  it('logs a failing report as a warning, and closes a file that opened', () => {
-    device.unreadableOpens = true;
+  it('logs a failing sync check as a warning', async () => {
+    device.override('syncToStorage', device.fixture.link, { returns: undefined });
 
-    runSelfTestAndLog();
+    await runSelfTestAndLog();
 
     expect(info).not.toHaveBeenCalled();
     const report = String(warn.mock.calls[0]?.[0]);
-    expect(report).toContain('14 of 15 passed');
+    expect(report).toContain('23 of 24 passed');
+    expect(report).toContain('FAIL sync-symlink-file (no-error)');
+  });
+
+  it('logs a failing report as a warning, and closes a file that opened', async () => {
+    device.unreadableOpens = true;
+
+    await runSelfTestAndLog();
+
+    expect(info).not.toHaveBeenCalled();
+    const report = String(warn.mock.calls[0]?.[0]);
+    expect(report).toContain('23 of 24 passed');
     expect(report).toContain('FAIL read-unreadable-file (opened)');
     expect(holder.closed.map((uri) => fileUriToPath(uri))).toEqual([device.fixture.unreadableFile]);
   });
@@ -229,10 +250,17 @@ describe('runSelfTestAndLog', () => {
         holder.os = 'web';
       },
     ],
-  ])('says the build has no self-test when %s', (_name, arrange) => {
+    [
+      'the module has no syncToStorage (a build from before ADR-0035)',
+      () => {
+        const { syncToStorage: _sync, ...withoutSync } = device.native;
+        holder.native = withoutSync;
+      },
+    ],
+  ])('says the build has no self-test when %s', async (_name, arrange) => {
     arrange();
 
-    runSelfTestAndLog();
+    await runSelfTestAndLog();
 
     expect(info).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledWith(
