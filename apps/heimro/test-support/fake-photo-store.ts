@@ -3,9 +3,10 @@
  * `photo.listByWall` read the active Photos in memory, `photo.countCascade` answers with the
  * counts given per Photo, and `photo.moveToTrash` takes the Photo out of the active ones, as the
  * repository's cascade would. A queued failure is thrown before anything is moved, as a failed
- * write transaction leaves nothing behind. Every other method is missing, so a test that needs
- * more fails loudly. Outside `__tests__/`, because Jest runs every file there as a test file.
- * Import it from tests only. Synthetic data only.
+ * write transaction leaves nothing behind, unless it is queued as applied: then the Photo is
+ * moved first, as after a COMMIT that reported an error but landed (#179). Every other method is
+ * missing, so a test that needs more fails loudly. Outside `__tests__/`, because Jest runs every
+ * file there as a test file. Import it from tests only. Synthetic data only.
  */
 import type { CascadeCounts, EntityId, Photo } from '@nordbrise/home-core';
 
@@ -19,8 +20,13 @@ export interface FakePhotoStore {
   readonly calls: readonly string[];
   /** The IDs of the Photos that are still active, in the stored order. */
   activeIds(): readonly EntityId[];
-  /** Makes the next `moveToTrash` throw `error`, one entry per call. */
-  queueMoveFailure(error: unknown): void;
+  /**
+   * Makes the next `moveToTrash` throw `error`, one entry per call. With `applied`, the Photo is
+   * moved before the error is thrown.
+   */
+  queueMoveFailure(error: unknown, options?: { readonly applied?: boolean }): void;
+  /** Makes the next `findById` throw `error`, one entry per call. */
+  queueFindFailure(error: unknown): void;
 }
 
 /**
@@ -33,9 +39,13 @@ export function fakePhotoStore(
 ): FakePhotoStore {
   let active = [...photos];
   const calls: string[] = [];
-  const moveFailures: unknown[] = [];
+  const moveFailures: { readonly error: unknown; readonly applied: boolean }[] = [];
+  const findFailures: unknown[] = [];
   const photo = {
-    findById: (id: EntityId) => active.find((candidate) => candidate.id === id) ?? null,
+    findById: (id: EntityId) => {
+      if (findFailures.length > 0) throw findFailures.shift();
+      return active.find((candidate) => candidate.id === id) ?? null;
+    },
     listByWall: (wallId: EntityId) => active.filter((candidate) => candidate.wallId === wallId),
     countCascade: (id: EntityId) => {
       calls.push(`count ${id}`);
@@ -43,8 +53,10 @@ export function fakePhotoStore(
     },
     moveToTrash: (id: EntityId) => {
       calls.push(`move ${id}`);
-      if (moveFailures.length > 0) throw moveFailures.shift();
+      const failure = moveFailures.shift();
+      if (failure !== undefined && !failure.applied) throw failure.error;
       active = active.filter((candidate) => candidate.id !== id);
+      if (failure !== undefined) throw failure.error;
       return counts[id] ?? {};
     },
   };
@@ -60,6 +72,8 @@ export function fakePhotoStore(
     },
     calls,
     activeIds: () => active.map(({ id }) => id),
-    queueMoveFailure: (error) => moveFailures.push(error),
+    queueMoveFailure: (error, options = {}) =>
+      moveFailures.push({ error, applied: options.applied ?? false }),
+    queueFindFailure: (error) => findFailures.push(error),
   };
 }

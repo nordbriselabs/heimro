@@ -17,7 +17,10 @@ import { findWallPhotos, PhotoViewerScreen } from '../../../features/photos/phot
 import { PHOTO_GESTURE_IDS, PHOTO_IMAGE_TEST_ID } from '../../../features/photos/zoomable-photo';
 import { DataAccessProvider } from '../../../services/data-access/data-access-context';
 import type { DataAccess } from '../../../services/data-access/data-access';
-import type { Repositories } from '../../../services/data-access/guarded-repositories';
+import {
+  RestartRequiredError,
+  type Repositories,
+} from '../../../services/data-access/guarded-repositories';
 import { spyOnAlert } from '../../../test-support/alert-spy';
 import { fakePhotoStore, type FakePhotoStore } from '../../../test-support/fake-photo-store';
 import { fakeReadAccess, syntheticPhoto } from '../../../test-support/fake-read-access';
@@ -481,6 +484,122 @@ describe('PhotoViewerScreen', () => {
 
       expect(imageUri()).toBe(`file:///document/data/files/${SHELL_FIRST.filePath}`);
       expect(screen.getByText('Foto 1 von 3')).toBeOnTheScreen();
+    });
+
+    describe('after an uncertain commit (#179)', () => {
+      const commitUncertain = () =>
+        new DatabaseError({
+          code: 'write-failed',
+          step: 'commit',
+          reason: 'error',
+          entity: 'photo',
+        });
+
+      /** Deletes the shown photo, the COMMIT reports an error, and the user taps "Neu laden". */
+      async function deleteUncertain(alert: ReturnType<typeof spyOnAlert>) {
+        await fireEvent.press(deleteButton());
+        await alert.press('Löschen');
+        expect(alert.last().title).toBe('Löschen nicht bestätigt');
+        await alert.press('Neu laden');
+      }
+
+      it('shows the next photo when the photo of the route is gone', async () => {
+        const store = fakePhotoStore(PHOTOS);
+        store.queueMoveFailure(commitUncertain(), { applied: true });
+        const alert = spyOnAlert();
+        await renderDeletable(store, SHELL_SECOND.id);
+
+        await deleteUncertain(alert);
+
+        expect(store.activeIds()).not.toContain(SHELL_SECOND.id);
+        expect(screen.queryByText('Foto nicht gefunden')).toBeNull();
+        expect(router.setParams).toHaveBeenCalledWith({ photoId: FINISHED.id });
+        expect(imageUri()).toBe(`file:///document/data/files/${FINISHED.filePath}`);
+        expect(screen.getByText('Foto 2 von 2')).toBeOnTheScreen();
+      });
+
+      it('shows the previous photo when the last photo of the wall is gone', async () => {
+        const store = fakePhotoStore(PHOTOS);
+        store.queueMoveFailure(commitUncertain(), { applied: true });
+        const alert = spyOnAlert();
+        await renderDeletable(store, FINISHED.id);
+
+        await deleteUncertain(alert);
+
+        expect(screen.queryByText('Foto nicht gefunden')).toBeNull();
+        expect(router.setParams).toHaveBeenCalledWith({ photoId: SHELL_SECOND.id });
+        expect(imageUri()).toBe(`file:///document/data/files/${SHELL_SECOND.filePath}`);
+        expect(screen.getByText('Foto 2 von 2')).toBeOnTheScreen();
+      });
+
+      it('closes the full view when the only photo of the wall is gone', async () => {
+        const store = fakePhotoStore([OTHER_WALL]);
+        store.queueMoveFailure(commitUncertain(), { applied: true });
+        const alert = spyOnAlert();
+        await renderDeletable(store, OTHER_WALL.id);
+
+        await deleteUncertain(alert);
+
+        expect(store.activeIds()).toEqual([]);
+        expect(router.back).toHaveBeenCalledTimes(1);
+        expect(router.setParams).not.toHaveBeenCalled();
+      });
+
+      it('keeps the photo and writes nothing more when it is still there', async () => {
+        const store = fakePhotoStore(PHOTOS);
+        store.queueMoveFailure(commitUncertain());
+        const alert = spyOnAlert();
+        await renderDeletable(store, SHELL_SECOND.id);
+
+        await deleteUncertain(alert);
+
+        expect(store.calls).toEqual([`count ${SHELL_SECOND.id}`, `move ${SHELL_SECOND.id}`]);
+        expect(store.activeIds()).toContain(SHELL_SECOND.id);
+        expect(imageUri()).toBe(`file:///document/data/files/${SHELL_SECOND.filePath}`);
+        expect(screen.getByText('Foto 2 von 3')).toBeOnTheScreen();
+        expect(router.back).not.toHaveBeenCalled();
+        expect(router.setParams).not.toHaveBeenCalled();
+      });
+
+      it('explains a failed read and stays; "Erneut versuchen" checks again', async () => {
+        const store = fakePhotoStore(PHOTOS);
+        store.queueMoveFailure(commitUncertain(), { applied: true });
+        const alert = spyOnAlert();
+        await renderDeletable(store, SHELL_SECOND.id);
+        store.queueFindFailure(new DatabaseError({ code: 'read-failed', entity: 'photo' }));
+
+        await deleteUncertain(alert);
+
+        expect(alert.last().title).toBe('Daten nicht geladen');
+        expect(alert.last().message).not.toContain('read-failed');
+        expect(router.back).not.toHaveBeenCalled();
+        expect(router.setParams).not.toHaveBeenCalled();
+        expect(screen.queryByText('Foto nicht gefunden')).toBeNull();
+        expect(imageUri()).toBe(`file:///document/data/files/${SHELL_SECOND.filePath}`);
+
+        await alert.press('Erneut versuchen');
+
+        expect(router.setParams).toHaveBeenCalledWith({ photoId: FINISHED.id });
+        expect(imageUri()).toBe(`file:///document/data/files/${FINISHED.filePath}`);
+      });
+
+      it('leaves the view as it is when the user closes the read error', async () => {
+        const store = fakePhotoStore(PHOTOS);
+        store.queueMoveFailure(commitUncertain(), { applied: true });
+        const alert = spyOnAlert();
+        await renderDeletable(store, SHELL_SECOND.id);
+        store.queueFindFailure(new RestartRequiredError());
+
+        await deleteUncertain(alert);
+
+        expect(alert.last().title).toBe('Bitte Heimro neu starten');
+        expect(alert.last().buttons.map(({ text }) => text)).toEqual(['Schließen']);
+        await alert.press('Schließen');
+
+        expect(router.back).not.toHaveBeenCalled();
+        expect(router.setParams).not.toHaveBeenCalled();
+        expect(screen.getByText('Foto 2 von 3')).toBeOnTheScreen();
+      });
     });
   });
 
