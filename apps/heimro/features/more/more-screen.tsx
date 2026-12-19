@@ -13,14 +13,14 @@ export const TRASH_ROUTE = '/more/trash';
 /** Android's minimum touch target, as in `ActionButton`. */
 const MIN_TOUCH_TARGET = 48;
 
-/** The tab's title as heading, its entries, and the note on the areas still to come. */
+/**
+ * The tab's entries and the note on the areas still to come. The title is in the stack's header
+ * (`app/(tabs)/more/_layout.tsx`), which keeps it clear of the status bar.
+ */
 export function MoreScreen() {
   const { t } = useTranslation();
   return (
     <ScrollView contentContainerStyle={styles.screen}>
-      <Text accessibilityRole="header" style={styles.title}>
-        {t('tabs.more.title')}
-      </Text>
       <View style={styles.entries}>
         <Pressable
           accessibilityRole="button"
@@ -39,7 +39,6 @@ export function MoreScreen() {
 
 const styles = StyleSheet.create({
   screen: { padding: 16, gap: 16 },
-  title: { fontSize: 24, fontWeight: 'bold' },
   entries: { gap: 8 },
   entry: {
     minHeight: MIN_TOUCH_TARGET,

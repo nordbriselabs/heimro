@@ -16,7 +16,8 @@ describe('MoreScreen', () => {
   it('shows the entry "Papierkorb" above the note that more areas come later', async () => {
     await render(<MoreScreen />);
 
-    expect(screen.getByRole('header', { name: 'Mehr' })).toBeOnTheScreen();
+    // The title is in the stack's header: the screen draws none of its own under the status bar.
+    expect(screen.queryByRole('header')).toBeNull();
     const entry = screen.getByRole('button', { name: 'Papierkorb' });
     expect(entry.props.accessibilityHint).toBe('Zeigt, was gelöscht wurde.');
     expect(screen.getByText(COMING_LATER)).toBeOnTheScreen();

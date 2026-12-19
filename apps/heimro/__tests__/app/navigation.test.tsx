@@ -201,7 +201,8 @@ describe('navigation', () => {
     await fireEvent.press(screen.getByLabelText('Mehr'));
 
     expect(renderedRouter.getPathname()).toBe('/more');
-    expect(screen.getByRole('header', { name: 'Mehr' })).toBeOnTheScreen();
+    // The title "Mehr" is in the stack's header, which the test navigator does not draw; its
+    // options are checked in more-layout.test.tsx.
     expect(screen.getByRole('button', { name: 'Papierkorb' })).toBeOnTheScreen();
     expect(
       screen.getByText(
