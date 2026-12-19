@@ -23,6 +23,7 @@ import { PURGE_REFERENCE_RULES, type PurgeReferenceKind } from '../schema/purge-
 import { SYNCED_ENTITIES, type EntityId, type SyncedEntity } from '../sync';
 import { clearReferences, purgeRow, refuseNonStringId } from './entity-writes';
 import { SYNCED_TABLES } from './synced-tables';
+import { asTimestamp } from './trash-groups';
 import type { MigratedDatabase } from '../database/types';
 import { writeTransaction, type SyncResult, type WriteContext, type Writer } from './transaction';
 
@@ -30,6 +31,17 @@ import { writeTransaction, type SyncResult, type WriteContext, type Writer } fro
 export interface PurgeGroupRoot {
   readonly entity: SyncedEntity;
   readonly id: EntityId;
+}
+
+/**
+ * The state of a group the user confirmed (#165): the root's `deleted_at` and how many members each
+ * table holds, as `describeTrashGroup` read them for the confirmation. `TrashGroupSummary` is one.
+ */
+export interface ConfirmedGroupState {
+  /** The root's `deleted_at` as a safe integer, or null where the summary showed no date. */
+  readonly deletedAt: number | null;
+  /** Members per table, the root included; a table left out holds none. */
+  readonly counts: Readonly<Partial<Record<SyncedEntity, number>>>;
 }
 
 /** What `purgeGroup` did. Counts and paths only, no IDs. */
@@ -97,23 +109,34 @@ export const PURGE_TABLE_ORDER: readonly SyncedEntity[] = Object.freeze([
  * marker. A trashed row without a marker, or whose marker names no such root, is a group of its
  * own (robust reading, point 1); a `setting` row always is one in practice.
  *
- * Any error leaves the group and every other row as they were.
+ * With `confirmed` (#165), step 1 also checks, inside the transaction and before anything is
+ * written, that the group is still the one the user confirmed: the root's `deleted_at` and the
+ * members per table equal `confirmed`. A group restored and trashed again since, or one whose
+ * cascade grew or shrank, ends the purge with `entity-not-found`; nothing is written.
+ *
+ * Any error but `rollback-failed`, and `write-failed` at step `commit` (whose outcome is
+ * uncertain), leaves the group and every other row as they were.
  *
  * @throws {DatabaseError} `purge-blocked` (see its detail) with nothing written.
  *   `entity-not-found` if `root` is no group root: no such row, an active row, or a member of
- *   another group; nothing is written and the app reloads the trash. `write-failed` or
- *   `rollback-failed` from the transaction.
+ *   another group; or if the group differs from `confirmed`. Nothing is written and the app
+ *   reloads the trash. `write-failed` or `rollback-failed` from the transaction.
  * @throws {EntityWriteRejectedError} (internal) `invalidId` before any statement if `root.id` is
  *   no string.
  * @throws {Error} before any statement if `root.entity` is no synced table.
  */
-export function purgeGroup(context: WriteContext, root: PurgeGroupRoot): PurgeGroupOutcome {
+export function purgeGroup(
+  context: WriteContext,
+  root: PurgeGroupRoot,
+  confirmed?: ConfirmedGroupState,
+): PurgeGroupOutcome {
   refuseNonStringId(root.entity, 'id', root.id);
   // Called for its check only: a table off the allow-list throws before the transaction begins.
   tableOf(root.entity);
   return writeTransaction(context, (writer) => {
     deferForeignKeys(writer);
     const group = readGroup(writer, root);
+    if (confirmed !== undefined) requireConfirmedState(writer, group, confirmed);
     const clears = planClears(writer, group);
     const filePaths = readFilePaths(writer, group);
     for (const clear of clears) clearReferences(writer, clear.entity, clear.id, clear.columns);
@@ -298,6 +321,26 @@ export function readGroup(writer: GroupReader, root: PurgeGroupRoot): PurgeGroup
   }
   const partial = { root, marker, rootOnly: markerRoot === null };
   return { ...partial, members: readMembers(writer, partial) };
+}
+
+/**
+ * Step 1 with `confirmed`: the root's `deleted_at` (read as `describeTrashGroup` reads it) and the
+ * members per table equal what the user confirmed.
+ *
+ * @throws {DatabaseError} `entity-not-found` if they differ.
+ */
+function requireConfirmedState(
+  writer: GroupReader,
+  group: PurgeGroup,
+  confirmed: ConfirmedGroupState,
+): void {
+  const state = readTrashState(writer, group.root.entity, group.root.id);
+  const sameCounts = SYNCED_ENTITIES.every(
+    (entity) => (group.members.get(entity)?.length ?? 0) === (confirmed.counts[entity] ?? 0),
+  );
+  if (asTimestamp(state?.deletedAt) !== confirmed.deletedAt || !sameCounts) {
+    throw notAGroupRoot(group.root);
+  }
 }
 
 /**

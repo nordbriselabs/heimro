@@ -25,6 +25,7 @@ import {
 import { createUuidV7Generator } from '../uuid';
 import { ensureDeviceId } from './device-id';
 import { purgeGroup } from './purge-group';
+import { describeTrashGroup } from './trash-group-summary';
 import type { WriteContext } from './transaction';
 
 const PROPERTY_A = '019a8f3c-5e2b-7d41-9c3a-0000000000a1';
@@ -95,6 +96,26 @@ describe('purgeGroup on the expo-sqlite stand-in', () => {
     });
     expect(opened.activeStatements()).toBe(0);
     expect(opened.db.all(sql`SELECT id FROM property`)).toEqual([{ id: PROPERTY_B }]);
+  });
+
+  it('checks the confirmed state and leaves no statement active (#165)', () => {
+    const confirmed = describeTrashGroup(context.db, { entity: 'property', id: PROPERTY_A });
+    moveToTrash(context.db, 'photo', OTHER_PHOTO, { marker: PROPERTY_A });
+    const before = storedState(context.db);
+
+    const error = databaseErrorOf(() =>
+      purgeGroup(context, { entity: 'property', id: PROPERTY_A }, confirmed),
+    );
+
+    expect(error.detail.code).toBe('entity-not-found');
+    expect(storedState(context.db)).toEqual(before);
+    expect(opened.activeStatements()).toBe(0);
+
+    moveToTrash(context.db, 'photo', OTHER_PHOTO, { marker: OTHER_PHOTO });
+    expect(purgeGroup(context, { entity: 'property', id: PROPERTY_A }, confirmed)).toMatchObject({
+      purgedRows: 5,
+    });
+    expect(opened.activeStatements()).toBe(0);
   });
 
   it('rolls the whole group back when a foreign key fails at COMMIT', () => {

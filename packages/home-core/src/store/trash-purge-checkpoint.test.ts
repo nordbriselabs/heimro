@@ -26,13 +26,16 @@ import {
   photoRow,
   propertyRow,
   roomRow,
+  setColumn,
   storedRow,
+  storedState,
   TRASHED_AT,
   wallRow,
 } from '../testing/trash-seed';
 import { createUuidV7Generator } from '../uuid';
 import { ensureDeviceId } from './device-id';
 import { createInMemoryPurgeSkipCounter } from './purge-clock-guard';
+import { describeTrashGroup } from './trash-group-summary';
 import { TRASH_RETENTION_MS } from './trash-groups';
 import { databaseErrorOf } from '../testing/repository-test-kit';
 import {
@@ -491,6 +494,67 @@ describe('WAL checkpoint after a purge run', () => {
       expect(error.detail.code).toBe('write-failed');
       expect(storedRow(database, 'photo', PHOTO_A)).toMatchObject({ trash_group_id: PHOTO_A });
       expect(checkpoints()).toBe(0);
+    });
+
+    // Finding of the security review on #177: the confirmation's numbers are read outside the
+    // lock, so the purge checks inside its transaction that the group is still the one shown.
+    it('purges the group when it is still as confirmed', () => {
+      moveToTrash(database, 'photo', PHOTO_A, { marker: PHOTO_A });
+      const confirmed = describeTrashGroup(database, { entity: 'photo', id: PHOTO_A });
+
+      expect(purgeTrashGroup(context, { entity: 'photo', id: PHOTO_A }, confirmed)).toMatchObject({
+        purgedRows: 1,
+        walCheckpoint: 'truncated',
+      });
+      expect(exists('photo', PHOTO_A)).toBe(false);
+    });
+
+    it('deletes nothing and runs no checkpoint when the group was trashed again since', () => {
+      moveToTrash(database, 'photo', PHOTO_A, { marker: PHOTO_A });
+      const confirmed = describeTrashGroup(database, { entity: 'photo', id: PHOTO_A });
+      // Restored and trashed again after the dialog was shown: same root, a later deleted_at.
+      moveToTrash(database, 'photo', PHOTO_A, { marker: PHOTO_A, deletedAt: TRASHED_AT + DAY_MS });
+      const before = storedState(database);
+
+      const error = databaseErrorOf(() =>
+        purgeTrashGroup(context, { entity: 'photo', id: PHOTO_A }, confirmed),
+      );
+
+      expect(error.detail).toEqual({ code: 'entity-not-found', entity: 'photo', id: PHOTO_A });
+      expect(storedState(database)).toEqual(before);
+      expect(checkpoints()).toBe(0);
+    });
+
+    it('deletes nothing and runs no checkpoint when the group grew since', () => {
+      moveToTrash(database, 'photo', PHOTO_A, { marker: PHOTO_A });
+      const confirmed = describeTrashGroup(database, { entity: 'photo', id: PHOTO_A });
+      // A larger cascade under the same root and the same deleted_at.
+      moveToTrash(database, 'photo', PHOTO_B, { marker: PHOTO_A });
+      const before = storedState(database);
+
+      const error = databaseErrorOf(() =>
+        purgeTrashGroup(context, { entity: 'photo', id: PHOTO_A }, confirmed),
+      );
+
+      expect(error.detail).toEqual({ code: 'entity-not-found', entity: 'photo', id: PHOTO_A });
+      expect(storedState(database)).toEqual(before);
+      expect(exists('photo', PHOTO_B)).toBe(true);
+      expect(checkpoints()).toBe(0);
+    });
+
+    it('deletes nothing when the group shrank since', () => {
+      moveToTrash(database, 'photo', PHOTO_A, { marker: PHOTO_A });
+      moveToTrash(database, 'photo', PHOTO_B, { marker: PHOTO_A });
+      const confirmed = describeTrashGroup(database, { entity: 'photo', id: PHOTO_A });
+      setColumn(database, 'photo', PHOTO_B, 'trash_group_id', PHOTO_B);
+      const before = storedState(database);
+
+      const error = databaseErrorOf(() =>
+        purgeTrashGroup(context, { entity: 'photo', id: PHOTO_A }, confirmed),
+      );
+
+      expect(error.detail.code).toBe('entity-not-found');
+      expect(storedState(database)).toEqual(before);
     });
 
     it('reports failed when the checkpoint throws; the group stays purged', () => {

@@ -26,7 +26,7 @@ import {
   type MigratedDatabase,
   type RepositoryContext,
   type TrashGroupPurgeResult,
-  type TrashGroupRoot,
+  type TrashGroupSummary,
 } from '@nordbrise/home-core';
 
 import type { DataLock } from '../backup/data-lock';
@@ -78,25 +78,33 @@ export type ManualPurgeOutcome =
   /** The database status or the document directory could not be read: nothing ran. */
   | { readonly kind: 'check-failed' }
   /**
-   * The purge threw: `purge-blocked`, `entity-not-found`, `write-failed`, `rollback-failed`, or a
-   * programmer error. The group is still whole in the trash.
+   * The purge threw: `purge-blocked`, `entity-not-found` (also when the group is no longer the one
+   * the user confirmed), `write-failed`, `rollback-failed`, or a programmer error. The group is
+   * still whole in the trash, except after `rollback-failed` or a `write-failed` at step `commit`:
+   * then the outcome is uncertain, and the group may be purged or still in the trash.
    */
   | { readonly kind: 'failed'; readonly error: unknown };
 
 /**
  * Requests the data lock and, once it holds it, checks the mode and the restore markers, purges
- * the group of `root` and runs the file step. The returned promise never rejects.
+ * the group of `confirmed.root` and runs the file step. The returned promise never rejects.
+ *
+ * `confirmed` is the summary the confirmation showed. It was read outside the lock, so home-core
+ * checks it again inside the purge's transaction and refuses a group that changed since (restored
+ * and trashed again, or a larger or smaller cascade) with `entity-not-found`, deleting nothing.
  */
 export function purgeTrashGroupUnderLock(
-  root: TrashGroupRoot,
+  confirmed: TrashGroupSummary,
   options: ManualPurgeOptions,
 ): Promise<ManualPurgeOutcome> {
   const guarded = { ...options, reportError: reportingThatNeverThrows(options.reportError) };
-  return options.lock.runExclusive(() => purgeUnderLock(root, guarded), { blocksWrites: false });
+  return options.lock.runExclusive(() => purgeUnderLock(confirmed, guarded), {
+    blocksWrites: false,
+  });
 }
 
 async function purgeUnderLock(
-  root: TrashGroupRoot,
+  confirmed: TrashGroupSummary,
   options: ManualPurgeOptions,
 ): Promise<ManualPurgeOutcome> {
   const check = checkPreconditions(options);
@@ -105,7 +113,7 @@ async function purgeUnderLock(
 
   let purge: TrashGroupPurgeResult;
   try {
-    purge = purgeTrashGroup(context, root);
+    purge = purgeTrashGroup(context, confirmed.root, confirmed);
   } catch (error: unknown) {
     // A blocked group is no error to log: the dialog explains it.
     if (!isCode(error, 'purge-blocked')) {

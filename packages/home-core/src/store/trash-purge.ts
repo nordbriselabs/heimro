@@ -32,7 +32,12 @@ import {
   type PurgeSkipCounter,
   type PurgeSkipReason,
 } from './purge-clock-guard';
-import { purgeGroup, type PurgeGroupOutcome, type PurgeGroupRoot } from './purge-group';
+import {
+  purgeGroup,
+  type ConfirmedGroupState,
+  type PurgeGroupOutcome,
+  type PurgeGroupRoot,
+} from './purge-group';
 import { dueTrashGroups, listTrashGroups, type TrashGroup } from './trash-groups';
 import { readWriteTime, type WriteContext } from './transaction';
 
@@ -175,19 +180,28 @@ export interface TrashGroupPurgeResult extends PurgeGroupOutcome {
  * after `emptyTrash`; its throw is caught and reported as `walCheckpoint: 'failed'`. The caller
  * then hands `filePaths` to the file step (point 4).
  *
+ * `confirmed` is what the confirmation showed: the `TrashGroupSummary` the app read for it. The
+ * purge checks it inside its transaction, before anything is written, and refuses a group that
+ * changed since – restored and trashed again, or with a cascade that grew or shrank – so it never
+ * deletes more than the user saw. The app always passes it; without it the group is purged as it
+ * is at that moment.
+ *
  * The caller holds the data lock, runs it only in normal mode and never while `restore.json` or
  * `restore-rollback.json` exists (see the module comment).
  *
  * @throws {DatabaseError} as `purgeGroup`: `purge-blocked` (the app shows the dialog of point 2,
- *   never an offer to purge the blocking group), `entity-not-found`, `write-failed`,
- *   `rollback-failed`. Each leaves the group whole in the trash, and no checkpoint runs.
+ *   never an offer to purge the blocking group), `entity-not-found` (also for a group that differs
+ *   from `confirmed`), `write-failed`, `rollback-failed`. No checkpoint runs. Each leaves the group
+ *   whole in the trash, except `rollback-failed` and `write-failed` at step `commit`: after those
+ *   the outcome is uncertain: the group may be purged or still in the trash.
  * @throws {EntityWriteRejectedError} (internal) / {Error} before any statement, as `purgeGroup`.
  */
 export function purgeTrashGroup(
   context: WriteContext,
   root: PurgeGroupRoot,
+  confirmed?: ConfirmedGroupState,
 ): TrashGroupPurgeResult {
-  const outcome = purgeGroup(context, root);
+  const outcome = purgeGroup(context, root, confirmed);
   return { ...outcome, walCheckpoint: checkpointAfterPurge(context.db, { purgedGroups: 1 }) };
 }
 

@@ -5,11 +5,18 @@
  * (`services/trash/manual-purge.ts`), and the dialog of ADR-0026 §2 ("Blocks") when another item
  * still needs the group.
  *
- * Cancelling ends the flow before the purge, so nothing is written. A failure leaves the group
- * whole in the trash (home-core purges it in one transaction or not at all) and is explained in a
- * second dialog with the next step (`apps/heimro/CLAUDE.md` → "Error messages"): "Erneut
- * versuchen" starts over with a fresh summary, so the dialog never shows numbers that are out of
- * date; "Neu laden" tells the screen to read the trash again.
+ * Cancelling ends the flow before the purge, so nothing is written. The purge gets the summary the
+ * confirmation showed and deletes only that group: if it was restored and trashed again, or its
+ * cascade changed, after the dialog was read, home-core refuses it with `entity-not-found` and
+ * deletes nothing; the message says the item is no longer in the trash as shown, and "Neu laden"
+ * reads the trash again.
+ *
+ * A failure is explained in a second dialog with the next step (`apps/heimro/CLAUDE.md` → "Error
+ * messages"): "Erneut versuchen" starts over with a fresh summary, so the dialog never shows
+ * numbers that are out of date; "Neu laden" tells the screen to read the trash again. It leaves the
+ * group whole in the trash (home-core purges it in one transaction or not at all), except after
+ * `rollback-failed` or a `write-failed` at `COMMIT`, whose outcome is uncertain; their messages
+ * ask to restart or to reload.
  *
  * The blocked dialog names the other item in words (its kind, and for one in the trash the day it
  * was deleted), never by table or ID, and offers to open it: in the trash if it is trashed, where
@@ -69,8 +76,12 @@ export interface PurgeGroupRequest {
   readonly root: TrashGroupRoot;
   /** `TrashRepository.describeGroup`: reads only. Also asked for a trashed blocking item. */
   readonly describeGroup: (root: TrashGroupRoot) => TrashGroupSummary;
-  /** Deletes the group under the data lock (`purgeTrashGroupUnderLock`); never rejects. */
-  readonly purge: () => Promise<ManualPurgeOutcome>;
+  /**
+   * Deletes the group under the data lock (`purgeTrashGroupUnderLock`); never rejects. `confirmed`
+   * is the summary the confirmation showed: the purge refuses a group that changed since
+   * (`entity-not-found`) and deletes nothing.
+   */
+  readonly purge: (confirmed: TrashGroupSummary) => Promise<ManualPurgeOutcome>;
 }
 
 /** What the flow shows the dialogs with. */
@@ -348,7 +359,7 @@ async function attemptPurge(
   }
   const choice = await ask(confirmDialog(summary, t));
   if (choice !== 'purge') return { kind: 'cancelled' };
-  const outcome = await request.purge();
+  const outcome = await request.purge(summary);
   switch (outcome.kind) {
     case 'purged':
       return { kind: 'purged' };

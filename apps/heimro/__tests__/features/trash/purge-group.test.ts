@@ -48,6 +48,8 @@ function fakeCalls(counts: CascadeCounts) {
   const calls: string[] = [];
   const outcomes: ManualPurgeOutcome[] = [];
   const describeFailures: unknown[] = [];
+  /** The summary each purge was given: what its confirmation showed. */
+  const confirmed: TrashGroupSummary[] = [];
   let blockerSummary: TrashGroupSummary | Error = {
     root: { entity: 'photo', id: BLOCKER_ID },
     deletedAt: BLOCKER_DELETED_AT,
@@ -64,8 +66,9 @@ function fakeCalls(counts: CascadeCounts) {
       if (describeFailures.length > 0) throw describeFailures.shift();
       return { root, deletedAt: DELETED_AT, counts };
     },
-    purge: () => {
+    purge: (summary) => {
       calls.push('purge');
+      confirmed.push(summary);
       return Promise.resolve(
         outcomes.shift() ?? { kind: 'purged', purgedRows: 1, filesStep: 'done' },
       );
@@ -73,6 +76,7 @@ function fakeCalls(counts: CascadeCounts) {
   };
   return {
     calls,
+    confirmed,
     outcomes,
     describeFailures,
     request,
@@ -321,6 +325,41 @@ describe('confirmAndPurge', () => {
     });
     expect(shown[0]?.message).toContain('liegt nicht mehr so im Papierkorb');
     expect(fake.calls).toEqual(['describe room']);
+  });
+
+  // Security review on #177: the numbers are read outside the lock, so the purge gets what the
+  // dialog showed, and home-core refuses a group that changed since with entity-not-found.
+  it('hands the purge the summary it showed, so a changed group is refused', async () => {
+    const fake = fakeCalls({ room: 1, photo: 2 });
+    const { ask } = fakeAsk('purge');
+
+    await confirmAndPurge(fake.request, { ask, t });
+
+    expect(fake.confirmed).toEqual([
+      { root: ROOT, deletedAt: DELETED_AT, counts: { room: 1, photo: 2 } },
+    ]);
+  });
+
+  it('explains a group that changed after the confirmation and reads the trash again', async () => {
+    const fake = fakeCalls({ room: 1, photo: 2 });
+    fake.outcomes.push({
+      kind: 'failed',
+      error: new DatabaseError({ code: 'entity-not-found', entity: 'room', id: ROOT.id }),
+    });
+    const { ask, shown } = fakeAsk('purge', 'reload');
+
+    await expect(confirmAndPurge(fake.request, { ask, t })).resolves.toEqual({
+      kind: 'failed',
+      reload: true,
+    });
+    expect(shown[1]).toEqual({
+      title: 'Nicht endgültig gelöscht',
+      message:
+        'Der Eintrag liegt nicht mehr so im Papierkorb, wie er angezeigt wurde. Es wurde nichts gelöscht. Neu laden, um den aktuellen Stand zu sehen.',
+      buttons: [{ choice: 'reload', label: 'Neu laden', style: 'default' }],
+      dismissChoice: 'reload',
+    });
+    expect(fake.calls).toEqual(['describe room', 'purge']);
   });
 
   it('shows only Schließen where no button helps', async () => {

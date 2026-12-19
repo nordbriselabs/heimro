@@ -8,6 +8,7 @@ import {
   type DeviceId,
   type MigratedDatabase,
   type TrashGroupPurgeResult,
+  type TrashGroupSummary,
 } from '@nordbrise/home-core';
 
 import { createDataLock, type DataLock } from '../../../services/backup/data-lock';
@@ -31,6 +32,12 @@ const purgeMock = jest.mocked(purgeTrashGroup);
 
 const DEVICE_ID = '019a0000-0000-7000-8000-0000000000aa' as DeviceId;
 const ROOT = { entity: 'photo', id: '019a0000-0000-7000-8000-000000000001' } as const;
+/** What the confirmation showed of the group. */
+const CONFIRMED: TrashGroupSummary = {
+  root: ROOT,
+  deletedAt: 1_795_000_000_000,
+  counts: { photo: 1 },
+};
 const NOW_MS = 1_795_107_600_000;
 const clock = { now: () => new Date(NOW_MS) };
 const database = { fake: 'database' } as unknown as MigratedDatabase;
@@ -83,12 +90,17 @@ describe('purgeTrashGroupUnderLock', () => {
   it('purges the group, then hands its files to the file step', async () => {
     purgeMock.mockReturnValue(purged('truncated'));
 
-    await expect(purgeTrashGroupUnderLock(ROOT, options())).resolves.toEqual({
+    await expect(purgeTrashGroupUnderLock(CONFIRMED, options())).resolves.toEqual({
       kind: 'purged',
       purgedRows: 3,
       filesStep: 'done',
     });
-    expect(purgeMock).toHaveBeenCalledWith({ db: database, clock, deviceId: DEVICE_ID }, ROOT);
+    // The confirmed state goes along, so home-core refuses a group that changed since (#177).
+    expect(purgeMock).toHaveBeenCalledWith(
+      { db: database, clock, deviceId: DEVICE_ID },
+      ROOT,
+      CONFIRMED,
+    );
     expect(deletePurgedFiles).toHaveBeenCalledWith({
       context: { db: database, clock, deviceId: DEVICE_ID },
       purge: purged('truncated'),
@@ -104,7 +116,7 @@ describe('purgeTrashGroupUnderLock', () => {
       blocksWrites: false,
     });
 
-    const purge = purgeTrashGroupUnderLock(ROOT, options());
+    const purge = purgeTrashGroupUnderLock(CONFIRMED, options());
     await Promise.resolve();
     expect(purgeMock).not.toHaveBeenCalled();
 
@@ -118,7 +130,7 @@ describe('purgeTrashGroupUnderLock', () => {
   it('counts a checkpoint miss with the time of the purge', async () => {
     purgeMock.mockReturnValue(purged('blocked'));
 
-    await purgeTrashGroupUnderLock(ROOT, options());
+    await purgeTrashGroupUnderLock(CONFIRMED, options());
 
     expect(misses.read().blocked).toEqual({ count: 1, lastAt: NOW_MS });
   });
@@ -132,7 +144,7 @@ describe('purgeTrashGroupUnderLock', () => {
       },
     };
 
-    await purgeTrashGroupUnderLock(ROOT, options({ clock: brokenClock }));
+    await purgeTrashGroupUnderLock(CONFIRMED, options({ clock: brokenClock }));
 
     expect(misses.read().failed).toEqual({ count: 1, lastAt: null });
   });
@@ -141,7 +153,7 @@ describe('purgeTrashGroupUnderLock', () => {
     purgeMock.mockReturnValue(purged('truncated'));
     deletePurgedFiles.mockRejectedValue(new Error('synthetic file failure'));
 
-    await expect(purgeTrashGroupUnderLock(ROOT, options())).resolves.toEqual({
+    await expect(purgeTrashGroupUnderLock(CONFIRMED, options())).resolves.toEqual({
       kind: 'purged',
       purgedRows: 3,
       filesStep: 'failed',
@@ -154,7 +166,7 @@ describe('purgeTrashGroupUnderLock', () => {
 
   it('runs nothing outside normal mode', async () => {
     await expect(
-      purgeTrashGroupUnderLock(ROOT, options({ databaseStatus: () => safeMode })),
+      purgeTrashGroupUnderLock(CONFIRMED, options({ databaseStatus: () => safeMode })),
     ).resolves.toEqual({ kind: 'not-normal-mode' });
     expect(purgeMock).not.toHaveBeenCalled();
   });
@@ -163,7 +175,7 @@ describe('purgeTrashGroupUnderLock', () => {
     'runs nothing while %s exists',
     async (marker) => {
       await expect(
-        purgeTrashGroupUnderLock(ROOT, options({ documentNames: () => ['data', marker] })),
+        purgeTrashGroupUnderLock(CONFIRMED, options({ documentNames: () => ['data', marker] })),
       ).resolves.toEqual({ kind: 'restore-marker' });
       expect(purgeMock).not.toHaveBeenCalled();
     },
@@ -171,7 +183,7 @@ describe('purgeTrashGroupUnderLock', () => {
 
   it('runs nothing when the document directory cannot be listed', async () => {
     const outcome = await purgeTrashGroupUnderLock(
-      ROOT,
+      CONFIRMED,
       options({
         documentNames: () => {
           throw new Error('synthetic list failure');
@@ -198,7 +210,7 @@ describe('purgeTrashGroupUnderLock', () => {
       throw blocked;
     });
 
-    await expect(purgeTrashGroupUnderLock(ROOT, options())).resolves.toEqual({
+    await expect(purgeTrashGroupUnderLock(CONFIRMED, options())).resolves.toEqual({
       kind: 'failed',
       error: blocked,
     });
@@ -218,7 +230,7 @@ describe('purgeTrashGroupUnderLock', () => {
       throw failed;
     });
 
-    await expect(purgeTrashGroupUnderLock(ROOT, options())).resolves.toEqual({
+    await expect(purgeTrashGroupUnderLock(CONFIRMED, options())).resolves.toEqual({
       kind: 'failed',
       error: failed,
     });
@@ -236,7 +248,7 @@ describe('purgeTrashGroupUnderLock', () => {
       throw new Error('synthetic close failure');
     });
 
-    await expect(purgeTrashGroupUnderLock(ROOT, options())).resolves.toEqual({
+    await expect(purgeTrashGroupUnderLock(CONFIRMED, options())).resolves.toEqual({
       kind: 'failed',
       error: failed,
     });
@@ -254,7 +266,7 @@ describe('purgeTrashGroupUnderLock', () => {
       throw new Error('synthetic reporter failure');
     });
 
-    await expect(purgeTrashGroupUnderLock(ROOT, options())).resolves.toMatchObject({
+    await expect(purgeTrashGroupUnderLock(CONFIRMED, options())).resolves.toMatchObject({
       kind: 'failed',
     });
   });
