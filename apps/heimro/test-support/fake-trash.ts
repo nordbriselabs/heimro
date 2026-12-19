@@ -5,7 +5,12 @@
  * write transaction leaves nothing behind. `restore` is not faked. Outside `__tests__/`, because
  * Jest runs every file there as a test file. Import it from tests only.
  */
-import type { CascadeCounts, CascadeRoot, TrashRepository } from '@nordbrise/home-core';
+import type {
+  CascadeCounts,
+  CascadeRoot,
+  TrashGroupListItem,
+  TrashRepository,
+} from '@nordbrise/home-core';
 
 import type { ReadyDataAccess } from '../services/data-access/data-access';
 
@@ -63,7 +68,53 @@ export function fakeTrash(
   };
 }
 
+/** A fake trash for the trash screen (#189): `listGroups` and what the test steers. */
+export interface FakeTrashList {
+  readonly repository: TrashRepository;
+  /** How often `listGroups` was called. */
+  readonly listCalls: () => number;
+  /** What the next `listGroups` calls return. */
+  setGroups(groups: readonly TrashGroupListItem[]): void;
+  /** Makes the next `listGroups` throw `error`, one entry per call. */
+  queueListFailure(error: unknown): void;
+}
+
+/**
+ * A trash whose `listGroups` returns `groups` (a copy, as home-core returns a new array); every
+ * other method throws, since the trash screen only reads the list.
+ */
+export function fakeTrashList(groups: readonly TrashGroupListItem[]): FakeTrashList {
+  let current = groups;
+  let calls = 0;
+  const failures: unknown[] = [];
+  const notFaked = (): never => {
+    throw new Error('not faked: fakeTrashList answers only listGroups');
+  };
+  const repository: TrashRepository = {
+    countCascade: notFaked,
+    moveToTrash: notFaked,
+    restore: notFaked,
+    describeGroup: notFaked,
+    listGroups: () => {
+      calls += 1;
+      if (failures.length > 0) throw failures.shift();
+      return [...current];
+    },
+  };
+  return {
+    repository,
+    listCalls: () => calls,
+    setGroups: (next) => {
+      current = next;
+    },
+    queueListFailure: (error) => failures.push(error),
+  };
+}
+
 /** `access` with `trash` as its trash repository. */
-export function withTrash(access: ReadyDataAccess, trash: FakeTrash): ReadyDataAccess {
+export function withTrash(
+  access: ReadyDataAccess,
+  trash: Pick<FakeTrash, 'repository'>,
+): ReadyDataAccess {
   return { ...access, repositories: { ...access.repositories, trash: trash.repository } };
 }
