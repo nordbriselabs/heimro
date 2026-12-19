@@ -28,14 +28,18 @@ const dataAccess = liveDataAccess();
 // nothing here waits for it.
 void requestStartCleanup();
 
-// Development builds only: the dev-menu items of the `stored-file-stat` self-test (#205) and of
-// the `backup-exclusion` check (ADR-0039 §4), in one call, since each call replaces the items
-// before. A `require` inside `__DEV__`, so Metro drops both from release bundles. Registering
-// loads no native module of our own; only tapping an item does.
+// Development builds only: the dev-menu items of the `stored-file-stat` self-test (#205), its write
+// self-test (ADR-0040 §5) and the `backup-exclusion` check (ADR-0039 §4), in one call, since each
+// call replaces the items before. A `require` inside `__DEV__`, so Metro drops them all from
+// release bundles. Registering loads no native module of our own; only tapping an item does.
 if (__DEV__) {
   const selfTestMenu: typeof import('../modules/stored-file-stat/self-test-menu') = require('../modules/stored-file-stat/self-test-menu');
   const exclusionCheck: typeof import('../modules/backup-exclusion/check-menu') = require('../modules/backup-exclusion/check-menu');
-  selfTestMenu.registerStoredFileStatSelfTest([exclusionCheck.backupExclusionCheckItem]);
+  const writeSelfTest: typeof import('../modules/stored-file-stat/write-self-test-menu') = require('../modules/stored-file-stat/write-self-test-menu');
+  selfTestMenu.registerStoredFileStatSelfTest([
+    writeSelfTest.storedFileWriteSelfTestItem,
+    exclusionCheck.backupExclusionCheckItem,
+  ]);
 }
 
 /**

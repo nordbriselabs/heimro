@@ -231,6 +231,38 @@ iOS and on Android:
 - `realpath-data-folder` only reads `data/`. On iOS it passes only if the canonical path starts
   with `/private/var/`.
 
+### Write self-test of `createDirectory` and `writeNewFile` (ADR-0040 §5, #157)
+
+The device checks of the writing functions run as a second dev-menu item, on iOS and on Android –
+there on an **API 26 emulator** and on a current Android release:
+
+1. Install a development build (`--profile development`) and connect it to Metro as above.
+2. Open the dev menu and tap **Self-test: stored-file-stat writes**.
+3. Read the report in the Metro terminal: `stored-file-stat write self-test (<platform>): N of N
+passed`, then `PASS` or `FAIL` per check. It holds no paths.
+4. Post the result as a comment on #157: device, OS version, build, the summary line and the
+   detail of `write-3mb-duration` (`ms:<n>`, the time of writing 3 MB).
+
+What the checks prove:
+
+- `write-new-file`, `write-3mb-duration`: `writeNewFile` creates a regular file of 1 000 bytes and
+  of 3 MB whose bytes read back equal.
+- `write-refuses-file`, `-folder`, `-file-link`, `-folder-link`, `-dangling-link`: `writeNewFile`
+  rejects with `EEXIST` at a file, a folder, a link to a file, a link to a folder and a dangling
+  link, and leaves each as it was: same type, a file's bytes unchanged, the linked folder still
+  empty, nothing at the dangling link's target.
+- `create-directory`, `create-directory-refuses-existing`: `createDirectory` creates one empty
+  folder, and throws `EEXIST` at each of the five entries above, leaving them as they were.
+- `native-error-without-path`: the raw native errors of both functions name no path.
+
+The Debug-only native code (`ios/StoredFileWriteSelfTest.swift` inside `#if DEBUG`,
+`android/src/debug/…/StoredFileWriteSelfTest.kt`) creates the cases in
+`<cache>/stored-file-write-self-test/`, never in `data/`; the self-test deletes that folder in a
+`finally` block after every run. Release builds hold none of it (`android/src/release/` has an
+empty stub). After the new EAS build, check its privacy report: ADR-0040 §4 expects no new entry.
+The check of a link in a parent folder (ADR-0040 §5, last point) runs through the photo save and
+belongs to #35.
+
 ### Device checks of `list`, `unlink` and `mtimeMs` (ADR-0026 point 5, #48)
 
 The self-test does not cover these yet; until it does, run them by hand on iOS and Android in a

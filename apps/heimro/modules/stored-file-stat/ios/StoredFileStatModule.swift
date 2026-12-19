@@ -26,8 +26,8 @@ internal final class FileStatException: GenericException<String>, @unchecked Sen
 }
 
 /// The local Expo module `StoredFileStat` (ADR-0015, extended by ADR-0026 point 5). Four
-/// synchronous functions, nothing else; Debug builds add the two functions of the device self-test
-/// (ADR-0015 §7, #205).
+/// synchronous functions, plus `createDirectory` and the asynchronous `writeNewFile` of ADR-0040;
+/// Debug builds add the functions of the device self-tests (ADR-0015 §7, #205; ADR-0040 §5).
 public final class StoredFileStatModule: Module {
   public func definition() -> ModuleDefinition {
     Name("StoredFileStat")
@@ -48,6 +48,17 @@ public final class StoredFileStatModule: Module {
       try guarded { try unlinkEntry(path) }
     }
 
+    // ADR-0040: the writing functions of the live `StoredFileWrites` port.
+    Function("createDirectory") { (path: String) throws in
+      try guarded { try createDirectoryEntry(path) }
+    }
+
+    // `Data` is converted from the JS `Uint8Array` before the call, as a copy, so a change of the
+    // JS array during the write cannot change what is written (ADR-0040 §1).
+    AsyncFunction("writeNewFile") { (path: String, bytes: Data) throws in
+      try guarded { try writeNewFileEntry(path, bytes) }
+    }
+
     #if DEBUG
     // The device self-test's cases (`StoredFileStatSelfTest.swift`): Debug builds only, so a
     // release binary has neither these functions nor the code that creates links and changes modes.
@@ -57,6 +68,15 @@ public final class StoredFileStatModule: Module {
 
     Function("removeSelfTestFixture") { () throws in
       try guarded { try removeSelfTestFixture(root: selfTestScratchRoot(self.appContext)) }
+    }
+
+    // The cases of the write self-test (`StoredFileWriteSelfTest.swift`, ADR-0040 §5).
+    Function("createWriteSelfTestFixture") { () throws -> [String: Any] in
+      try guarded { try createWriteSelfTestFixture(root: writeSelfTestScratchRoot(self.appContext)) }
+    }
+
+    Function("removeWriteSelfTestFixture") { () throws in
+      try guarded { try removeWriteSelfTestFixture(root: writeSelfTestScratchRoot(self.appContext)) }
     }
     #endif
   }
@@ -239,6 +259,106 @@ private func canonicalPath(_ path: String) throws -> String {
   }
 }
 
+/// rwx for the owner only: the mode of a folder `createDirectory` creates (ADR-0040 §2).
+private let newDirectoryMode: mode_t = 0o700
+/// rw for the owner only: the mode of a file `writeNewFile` creates (ADR-0040 §2).
+private let newFileMode: mode_t = 0o600
+
+/// Creates the single folder at `path` with `mkdir(2)`, mode `0700` (ADR-0040 §2). Not recursive.
+/// `mkdir` never follows a link in the last component: any entry at `path`, a link or a dangling
+/// link included, gives `EEXIST`, which throws like every other error.
+private func createDirectoryEntry(_ path: String) throws {
+  try refuseNul(path)
+  // errno is read inside the closure, right after the failing call, before anything can change it.
+  let failure: Int32? = path.withCString { cPath in
+    mkdir(cPath, newDirectoryMode) == 0 ? nil : errno
+  }
+  if let failure {
+    throw FileStatException(errnoName(failure))
+  }
+}
+
+/// Creates a new regular file at `path` and writes all of `bytes` to it (ADR-0040 §2), on one
+/// descriptor that is closed on every way out:
+///
+/// 1. `open` with `O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC`, mode `0600`: any entry
+///    at `path` – a file, a folder, a link, a dangling link – fails with `EEXIST`, and nothing is
+///    followed. A link in a parent folder is the file service's to rule out (ADR-0040 §2 step 1).
+/// 2. Every byte is written, a short write continued, `EINTR` retried.
+/// 3. `fstat` of the descriptor: anything but a regular file of `bytes.count` bytes throws.
+/// 4. `close`; its error throws.
+///
+/// No `fsync`: `syncToStorage` makes the file durable. On failure after step 1 the partial file
+/// stays; this code never deletes anything.
+private func writeNewFileEntry(_ path: String, _ bytes: Data) throws {
+  try refuseNul(path)
+  // errno is read inside the closure, right after the failing call, before anything can change it.
+  let (descriptor, openFailure): (Int32, Int32) = path.withCString { cPath in
+    let opened = open(
+      cPath, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, newFileMode)
+    return (opened, opened < 0 ? errno : 0)
+  }
+  if descriptor < 0 {
+    throw FileStatException(errnoName(openFailure))
+  }
+  var isOpen = true
+  // Closes the descriptor on every way out that did not reach the checked `close` below.
+  defer {
+    if isOpen {
+      close(descriptor)
+    }
+  }
+  try writeAll(descriptor, bytes)
+  try checkWrittenFile(descriptor, expectedSize: bytes.count)
+  // The descriptor counts as closed whatever `close` returns: retrying it could close another
+  // descriptor that took the same number meanwhile.
+  isOpen = false
+  if close(descriptor) != 0 {
+    throw FileStatException(errnoName(errno))
+  }
+}
+
+/// Writes every byte of `bytes` to `descriptor`: continues after a short write and retries on
+/// `EINTR`; every other error throws. Zero bytes write nothing.
+private func writeAll(_ descriptor: Int32, _ bytes: Data) throws {
+  try bytes.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) in
+    guard let base = buffer.baseAddress else {
+      return
+    }
+    var offset = 0
+    while offset < buffer.count {
+      let written = write(descriptor, base + offset, buffer.count - offset)
+      if written < 0 {
+        let failure = errno
+        if failure == EINTR {
+          continue
+        }
+        throw FileStatException(errnoName(failure))
+      }
+      if written == 0 {
+        // `write` of more than zero bytes to a regular file never returns 0; looping on it would
+        // never end.
+        throw FileStatException("ShortWrite")
+      }
+      offset += written
+    }
+  }
+}
+
+/// `fstat(2)` of the written descriptor: a regular file of exactly `expectedSize` bytes, or throws.
+private func checkWrittenFile(_ descriptor: Int32, expectedSize: Int) throws {
+  var info = stat()
+  if fstat(descriptor, &info) != 0 {
+    throw FileStatException(errnoName(errno))
+  }
+  if info.st_mode & S_IFMT != S_IFREG {
+    throw FileStatException("NotRegularFile")
+  }
+  if Int64(info.st_size) != Int64(expectedSize) {
+    throw FileStatException("SizeMismatch")
+  }
+}
+
 /// The symbolic name of an errno value, the only diagnostic an error carries. Darwin has no
 /// function for it (`strerror` gives a sentence), so the values `lstat`, `realpath`, `open`,
 /// `readdir`, `fstatat` and `unlink` document are named here; any other is `ERRNO_<n>`. Internal,
@@ -263,6 +383,14 @@ internal func errnoName(_ value: Int32) -> String {
   case EBADF: return "EBADF"
   case EMFILE: return "EMFILE"
   case ENFILE: return "ENFILE"
+  // The values `mkdir`, `open` with `O_CREAT | O_EXCL`, `write` and `close` add (ADR-0040).
+  case EEXIST: return "EEXIST"
+  case ENOSPC: return "ENOSPC"
+  case EDQUOT: return "EDQUOT"
+  case EFBIG: return "EFBIG"
+  case EAGAIN: return "EAGAIN"
+  case EINTR: return "EINTR"
+  case EMLINK: return "EMLINK"
   default: return "ERRNO_\(value)"
   }
 }

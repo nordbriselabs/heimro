@@ -19,6 +19,7 @@ import android.system.OsConstants
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.io.FileDescriptor
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
@@ -47,8 +48,8 @@ internal class FileStatException(diagnostic: String) :
 
 /**
  * The local Expo module `StoredFileStat` (ADR-0015, extended by ADR-0026 point 5). Four synchronous
- * functions, nothing else; debug builds add the two functions of the device self-test (ADR-0015 §7,
- * #205).
+ * functions, plus `createDirectory` and the asynchronous `writeNewFile` of ADR-0040; debug builds
+ * add the functions of the device self-tests (ADR-0015 §7, #205; ADR-0040 §5).
  */
 class StoredFileStatModule : Module() {
   override fun definition() = ModuleDefinition {
@@ -70,9 +71,21 @@ class StoredFileStatModule : Module() {
       guarded { unlinkEntry(path) }
     }
 
+    // ADR-0040: the writing functions of the live `StoredFileWrites` port.
+    Function("createDirectory") { path: String ->
+      guarded { createDirectoryEntry(path) }
+    }
+
+    // The `ByteArray` is converted from the JS `Uint8Array` before the call, as a copy in Java
+    // memory, so a change of the JS array during the write cannot change what is written.
+    AsyncFunction("writeNewFile") { path: String, bytes: ByteArray ->
+      guarded { writeNewFileEntry(path, bytes) }
+    }
+
     // The device self-test's cases: `src/debug/` defines them, the empty stub in `src/release/`
     // keeps release builds free of them.
     selfTestFunctions { appContext.cacheDirectory }
+    writeSelfTestFunctions { appContext.cacheDirectory }
   }
 }
 
@@ -170,4 +183,89 @@ private fun unlinkEntry(path: String) {
 private fun canonicalPath(path: String): String {
   refuseNul(path)
   return Paths.get(path).toRealPath().toString()
+}
+
+// --- Writing stored files (ADR-0040 §2) ---
+//
+// Only `android.system.Os` and `OsConstants` of API 21: no `java.io.File`, `FileOutputStream` or
+// `FileChannel`, and never `OsConstants.O_CLOEXEC`, which exists from API 27 only (`minSdkVersion`
+// is 26). An `ErrnoException` leaves through `guarded` with its errno name (`EEXIST`).
+
+/** rwx for the owner only (`0700`): the mode of a folder `createDirectory` creates. */
+private val NEW_DIRECTORY_MODE = OsConstants.S_IRWXU
+
+/** rw for the owner only (`0600`): the mode of a file `writeNewFile` creates. */
+private val NEW_FILE_MODE = OsConstants.S_IRUSR or OsConstants.S_IWUSR
+
+/**
+ * Exclusive create that follows nothing: with `O_CREAT | O_EXCL` any entry at the path – a file, a
+ * folder, a link, a dangling link – fails with `EEXIST`; `O_NOFOLLOW` states the intent once more.
+ */
+private val NEW_FILE_FLAGS =
+  OsConstants.O_WRONLY or OsConstants.O_CREAT or OsConstants.O_EXCL or OsConstants.O_NOFOLLOW
+
+/**
+ * Creates the single folder at [path] with `mkdir(2)`, mode `0700`. Not recursive. `mkdir` never
+ * follows a link in the last component: any entry at [path] gives `EEXIST`, which throws.
+ */
+private fun createDirectoryEntry(path: String) {
+  refuseNul(path)
+  Os.mkdir(path, NEW_DIRECTORY_MODE)
+}
+
+/**
+ * Creates a new regular file at [path] and writes all of [bytes] to it, on one descriptor that is
+ * closed on every way out: exclusive `open` ([NEW_FILE_FLAGS], mode `0600`), every byte written,
+ * `fstat` (a regular file of `bytes.size` bytes), `close` (its error throws). No `fsync`:
+ * `syncToStorage` makes the file durable. On failure after the `open` the partial file stays; this
+ * code never deletes anything.
+ */
+private fun writeNewFileEntry(path: String, bytes: ByteArray) {
+  refuseNul(path)
+  val descriptor = Os.open(path, NEW_FILE_FLAGS, NEW_FILE_MODE)
+  try {
+    writeAll(descriptor, bytes)
+    checkWrittenFile(descriptor, bytes.size)
+  } catch (error: Throwable) {
+    closeAfterFailure(descriptor)
+    throw error
+  }
+  Os.close(descriptor)
+}
+
+/**
+ * Writes every byte of [bytes] to [descriptor]: continues after a short write and retries on
+ * `EINTR`; every other error throws. Zero bytes write nothing.
+ */
+private fun writeAll(descriptor: FileDescriptor, bytes: ByteArray) {
+  var offset = 0
+  while (offset < bytes.size) {
+    val written =
+      try {
+        Os.write(descriptor, bytes, offset, bytes.size - offset)
+      } catch (error: ErrnoException) {
+        if (error.errno == OsConstants.EINTR) continue
+        throw error
+      }
+    // `write` of more than zero bytes to a regular file never returns 0; looping on it would never
+    // end.
+    if (written <= 0) throw FileStatException("ShortWrite")
+    offset += written
+  }
+}
+
+/** `fstat(2)` of the written descriptor: a regular file of exactly [expectedSize] bytes, or throws. */
+private fun checkWrittenFile(descriptor: FileDescriptor, expectedSize: Int) {
+  val info = Os.fstat(descriptor)
+  if (!OsConstants.S_ISREG(info.st_mode)) throw FileStatException("NotRegularFile")
+  if (info.st_size != expectedSize.toLong()) throw FileStatException("SizeMismatch")
+}
+
+/** Closes [descriptor] after an earlier error, which is the one reported; its own error is not. */
+private fun closeAfterFailure(descriptor: FileDescriptor) {
+  try {
+    Os.close(descriptor)
+  } catch (ignored: ErrnoException) {
+    // The descriptor counts as closed either way; the earlier error says what went wrong.
+  }
 }

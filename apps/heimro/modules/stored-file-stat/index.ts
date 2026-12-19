@@ -17,10 +17,14 @@
  * as narrowed by ADR-0025). Only the app's wiring imports this file, and the module's own
  * development-only self-test (`self-test.ts`, #205), which loads the module when its dev-menu item
  * is tapped.
+ *
+ * ADR-0040 adds the writing functions `createDirectory` and `writeNewFile`, loaded on their own by
+ * `loadStoredFileWrites` (at the end of this file) with the same path refusal and error rules.
  */
 import { requireNativeModule } from 'expo';
 
 import type { EntryStat, EntryType, FileTree, ListedEntry } from '../../services/files/file-stat';
+import type { StoredFileWrites } from '../../services/files/stored-files';
 
 /** The name the Swift and Kotlin modules register under (`Name("StoredFileStat")`). */
 export const NATIVE_MODULE_NAME = 'StoredFileStat';
@@ -62,8 +66,12 @@ interface NativeStoredFileStat {
   unlink(path: string): unknown;
 }
 
-/** The operation that failed, for the error. Never the path. */
-export type FileStatOperation = 'lstat' | 'realpath' | 'list' | 'unlink';
+/**
+ * The operation that failed, for the error. Never the path. `createDirectory` and `writeNewFile`
+ * are the writing functions of ADR-0040 (`loadStoredFileWrites`).
+ */
+export type FileStatOperation =
+  'lstat' | 'realpath' | 'list' | 'unlink' | 'createDirectory' | 'writeNewFile';
 
 /**
  * A path was refused before any native call (ADR-0015, section 1). A wiring error, not user
@@ -80,7 +88,8 @@ export class FileStatPathRefusedError extends Error {
 
 /**
  * A native call failed, or returned something that is no valid result. The backup ends with
- * `snapshot-failed` `error` on it. `message` holds no path, and there is no
+ * `snapshot-failed` `error` on it; the file service maps a failed `createDirectory` or
+ * `writeNewFile` to `write-failed` (ADR-0040 §3). `message` holds no path, and there is no
  * `cause`: native messages can hold the path.
  */
 export class FileStatFailedError extends Error {
@@ -145,7 +154,7 @@ function requireStoredFileStat(): NativeStoredFileStat {
 
 /** Refuses a bad path, then runs the native call and replaces any error it throws. */
 function callNative(
-  operation: FileStatOperation,
+  operation: keyof NativeStoredFileStat,
   path: string,
   native: NativeStoredFileStat,
 ): unknown {
@@ -260,4 +269,96 @@ function toRealpath(result: unknown): string {
     throw new FileStatFailedError('realpath', null);
   }
   return result;
+}
+
+// --- Writing stored files (ADR-0040) ---
+
+/**
+ * The writing functions of the native module (ADR-0040 §1): `createDirectory` is a synchronous
+ * `Function`, `writeNewFile` an `AsyncFunction` that returns a promise. Results are `unknown`, as
+ * above.
+ */
+interface NativeStoredFileWrites {
+  createDirectory(path: string): unknown;
+  writeNewFile(path: string, bytes: Uint8Array): unknown;
+}
+
+/**
+ * `writeNewFile` was given bytes that are no `Uint8Array`, before any native call (ADR-0040 §1).
+ * A wiring error, not user input.
+ */
+export class FileStatBytesRefusedError extends Error {
+  override readonly name = 'FileStatBytesRefusedError';
+  readonly code = 'fileStatBytesRefused';
+
+  constructor() {
+    super('writeNewFile takes only a Uint8Array');
+  }
+}
+
+/**
+ * Loads the native module and returns the `StoredFileWrites` port over its writing functions
+ * (ADR-0040): `createDirectory` (`mkdir`, mode `0700`, never recursive) and `writeNewFile` (an
+ * exclusive `open` with `O_CREAT | O_EXCL | O_NOFOLLOW`, mode `0600`, all bytes written, no
+ * `fsync`). Both refuse a path that breaks ADR-0015 §1 before any native call – `createDirectory`
+ * with a throw, `writeNewFile` with a rejected promise – and turn every native error into
+ * `FileStatFailedError`.
+ *
+ * @throws {FileStatUnavailableError} if the native module cannot be loaded, or is a build from
+ *   before ADR-0040 without the two functions.
+ */
+export function loadStoredFileWrites(): StoredFileWrites {
+  const native = requireStoredFileWrites();
+  return {
+    createDirectory: (path) => {
+      if (!isAcceptedPath(path)) throw new FileStatPathRefusedError();
+      let result: unknown;
+      try {
+        result = native.createDirectory(path);
+      } catch (error: unknown) {
+        throw new FileStatFailedError('createDirectory', nativeDiagnostic(error));
+      }
+      if (!isNoResult(result)) throw new FileStatFailedError('createDirectory', null);
+    },
+    writeNewFile: async (path, bytes) => {
+      // An `async` function: every refusal below is a rejected promise, never a synchronous throw.
+      if (!isAcceptedPath(path)) throw new FileStatPathRefusedError();
+      if (!(bytes instanceof Uint8Array)) throw new FileStatBytesRefusedError();
+      let result: unknown;
+      try {
+        result = await native.writeNewFile(path, bytes);
+      } catch (error: unknown) {
+        throw new FileStatFailedError('writeNewFile', nativeDiagnostic(error));
+      }
+      if (!isNoResult(result)) throw new FileStatFailedError('writeNewFile', null);
+    },
+  };
+}
+
+function requireStoredFileWrites(): NativeStoredFileWrites {
+  let native: unknown;
+  try {
+    native = requireNativeModule(NATIVE_MODULE_NAME);
+  } catch {
+    // Dropped on purpose, as in `requireStoredFileStat`: nothing native leaves this wrapper.
+    throw new FileStatUnavailableError();
+  }
+  if (!hasWriteFunctions(native)) throw new FileStatUnavailableError();
+  return native;
+}
+
+/** True if the module has both writing functions; a build from before ADR-0040 has neither. */
+function hasWriteFunctions(native: unknown): native is NativeStoredFileWrites {
+  if (typeof native !== 'object' || native === null) return false;
+  const record = native as Readonly<Record<string, unknown>>;
+  return typeof record.createDirectory === 'function' && typeof record.writeNewFile === 'function';
+}
+
+/**
+ * True for the result of a native function that returns nothing: `undefined`, as Swift's `Void`
+ * reaches JS, or `null`, as Kotlin's `Unit` does (expo-modules-core converts `Unit` to `null`).
+ * Anything else is no valid result (ADR-0040 §1).
+ */
+function isNoResult(result: unknown): boolean {
+  return result === undefined || result === null;
 }
