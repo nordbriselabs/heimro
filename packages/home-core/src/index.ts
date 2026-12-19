@@ -82,6 +82,8 @@ export {
   type CascadeRootEntity,
   type ClearedAssignment,
   type RestoreOutcome,
+  type TrashGroupLabel,
+  type TrashGroupListItem,
   type TrashGroupRoot,
   type TrashGroupSummary,
   type TrashRepository,

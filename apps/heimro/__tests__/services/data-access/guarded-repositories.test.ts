@@ -98,6 +98,7 @@ const METHODS: readonly {
     access: 'read',
     args: [{ entity: 'room', id: ID }],
   },
+  { repository: 'trash', method: 'listGroups', access: 'read', args: [] },
 ];
 
 const WRITES = METHODS.filter(({ access }) => access === 'write');

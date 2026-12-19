@@ -250,5 +250,6 @@ function guardTrash(repository: TrashRepository, guard: CallGuard): TrashReposit
     moveToTrash: (root) => guard.write(() => repository.moveToTrash(root)),
     restore: (root) => guard.write(() => repository.restore(root)),
     describeGroup: (root) => guard.read(() => repository.describeGroup(root)),
+    listGroups: () => guard.read(() => repository.listGroups()),
   };
 }

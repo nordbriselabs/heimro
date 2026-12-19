@@ -7,6 +7,7 @@ import {
   type CascadeCounts,
   type CascadeRoot,
 } from '../store/trash-cascade';
+import { listTrashGroupsForScreen, type TrashGroupListItem } from '../store/trash-group-list';
 import { describeTrashGroup, type TrashGroupSummary } from '../store/trash-group-summary';
 import { restoreGroup, type RestoreOutcome } from '../store/trash-restore';
 import { writeTransaction } from '../store/transaction';
@@ -79,6 +80,18 @@ export interface TrashRepository {
    * @throws {Error} before any SQL if `root.entity` is no synced table (a programmer error).
    */
   describeGroup(root: TrashGroupRoot): TrashGroupSummary;
+
+  /**
+   * Every trash group, as the trash screen lists them (#186): newest first by the root's
+   * `deleted_at`, groups whose `deleted_at` is not readable last. Each item is the group's
+   * `describeGroup` summary plus a label: the name of a Property, Floor, Room or Wall root, the
+   * stage and `taken_at` of a Photo root, none for other tables. Groups are found as the purge and
+   * the restore find them (anchored by `trash_group_id`). Reads only, outside a transaction.
+   *
+   * @throws {DatabaseError} `read-failed` if the driver throws; `unknown-enum-value` for a Photo
+   *   root whose stored `stage` this version does not know (ADR-0011, point 10).
+   */
+  listGroups(): TrashGroupListItem[];
 }
 
 /** Facade: the cascade and the restore over the write path of #47. */
@@ -104,6 +117,10 @@ export function createTrashRepository(context: RepositoryContext): TrashReposito
     describeGroup(root) {
       return describeTrashGroup(context.db, root);
     },
+
+    listGroups() {
+      return listTrashGroupsForScreen(context.db);
+    },
   };
 }
 
@@ -111,3 +128,4 @@ export function createTrashRepository(context: RepositoryContext): TrashReposito
 export type { CascadeCounts, CascadeRoot, CascadeRootEntity } from '../store/trash-cascade';
 export type { ClearedAssignment, RestoreOutcome } from '../store/trash-restore';
 export type { TrashGroupSummary } from '../store/trash-group-summary';
+export type { TrashGroupLabel, TrashGroupListItem } from '../store/trash-group-list';

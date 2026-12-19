@@ -50,6 +50,9 @@ export function fakeTrash(
     describeGroup: () => {
       throw new Error('not faked: fakeTrash has no describeGroup');
     },
+    listGroups: () => {
+      throw new Error('not faked: fakeTrash has no listGroups');
+    },
   };
   return {
     repository,
