@@ -4,12 +4,15 @@
  * same wall in the order of the wall detail, and shows stage, date and note. A photo whose file
  * is missing or unreadable gets a message with a retry instead; showing a photo changes no data.
  * "Foto löschen" moves the shown photo to the trash behind the shared delete dialog
- * (`useCascadeDelete`, #164); its file stays until the purge. An unknown ID, or a photo that
+ * (`useCascadeDelete`, #164); its file stays until the purge. If a failed delete leaves open
+ * whether the photo went (an uncertain COMMIT), the view checks it and, if it is gone, moves on to
+ * a neighbour as after a delete (#179). An unknown ID, or a photo that
  * belongs to no wall, gets the "not found" message of `RouteEntityScreen` with the way back to
  * Home.
  */
 import type { Photo } from '@nordbrise/home-core';
 import { router } from 'expo-router';
+import type { TFunction } from 'i18next';
 import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -19,6 +22,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { format } from '../../i18n/format';
 import type { ResolveStoredFileUri } from '../../services/files/stored-file-uri';
 import type { Repositories } from '../../services/data-access/guarded-repositories';
+import { repositoryErrorKeys } from '../../services/data-access/repository-error-message';
+import { askWithAlert, type AskDialog, type DialogButton } from '../../services/dialog';
 import type { FindEntity, RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
 import { useCascadeDelete } from '../trash/use-cascade-delete';
@@ -77,8 +82,14 @@ interface PhotoViewerProps {
   readonly photos: readonly Photo[];
   readonly initialIndex: number;
   readonly resolveUri: (filePath: string) => string | null;
-  /** Previews and moves a photo to the trash (#164). */
-  readonly photoRepository: Pick<Repositories['photo'], 'countCascade' | 'moveToTrash'>;
+  /**
+   * Previews and moves a photo to the trash (#164), and checks after an open outcome whether the
+   * shown photo is still active (#179).
+   */
+  readonly photoRepository: Pick<
+    Repositories['photo'],
+    'countCascade' | 'moveToTrash' | 'findById'
+  >;
   /** Reads the photos of the wall again. */
   readonly reload: () => void;
 }
@@ -123,7 +134,23 @@ function PhotoViewer({
     setShownId(neighbour.id);
     router.setParams({ photoId: neighbour.id });
   }, [photos, index]);
-  const startDelete = useCascadeDelete({ onDeleted: afterDelete, onReload: reload });
+  // After a failed delete whose outcome is open (an uncertain COMMIT, or the photo was gone
+  // already): if the shown photo is gone, go on as after a delete (#179); reading the wall again
+  // would look for it by the route and end on "Foto nicht gefunden". If it is still there, read
+  // the wall again as before. A failed check is explained and leaves the view as it is.
+  const reloadAfterFailure = useCallback(() => {
+    if (shownId === undefined) {
+      reload();
+      return;
+    }
+    void checkShownPhoto(() => photoRepository.findById(shownId), {
+      onGone: afterDelete,
+      onPresent: reload,
+      ask: askWithAlert,
+      t,
+    });
+  }, [shownId, photoRepository, afterDelete, reload, t]);
+  const startDelete = useCascadeDelete({ onDeleted: afterDelete, onReload: reloadAfterFailure });
 
   if (photo === undefined) return null;
 
@@ -213,6 +240,58 @@ function PhotoViewer({
       </SafeAreaView>
     </GestureHandlerRootView>
   );
+}
+
+/** What `checkShownPhoto` does with the outcome of its read. */
+interface ShownPhotoCheck {
+  /** The photo is no longer active (in the trash or missing). */
+  readonly onGone: () => void;
+  /** The photo is still active. */
+  readonly onPresent: () => void;
+  readonly ask: AskDialog;
+  readonly t: TFunction;
+}
+
+type ReadFailureChoice = 'retry' | 'close';
+
+/**
+ * Reads whether the shown photo is still active and hands the outcome on. A failed read gets the
+ * message of every repository error (`repositoryErrorKeys`) with "Schließen", and the error's
+ * button where reading again can help; that button reads again, closing leaves the view as it is.
+ */
+async function checkShownPhoto(
+  read: () => Photo | null,
+  { onGone, onPresent, ask, t }: ShownPhotoCheck,
+): Promise<void> {
+  for (;;) {
+    let shown: Photo | null;
+    try {
+      shown = read();
+    } catch (error: unknown) {
+      const keys = repositoryErrorKeys(error);
+      const close: DialogButton<ReadFailureChoice> = {
+        choice: 'close',
+        label: t('photoViewer.close'),
+        style: 'cancel',
+      };
+      // A read never fails for lack of storage; should it anyhow, reading again is no fix.
+      const buttons: DialogButton<ReadFailureChoice>[] =
+        keys.action === null || keys.action.kind === 'manage-storage'
+          ? [close]
+          : [close, { choice: 'retry', label: t(keys.action.label), style: 'default' }];
+      const choice = await ask({
+        title: t(keys.title),
+        message: t(keys.message),
+        buttons,
+        dismissChoice: 'close',
+      });
+      if (choice === 'retry') continue;
+      return;
+    }
+    if (shown === null) onGone();
+    else onPresent();
+    return;
+  }
 }
 
 interface ViewerButtonProps {
