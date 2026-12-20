@@ -92,8 +92,9 @@ export function repositoryErrorKeys(error: unknown): RepositoryErrorKeys {
  * a message. The codes of the start, migration and backup paths never come from a repository
  * call; they get the general message. So do `purge-blocked`, which only the purge throws and whose
  * dialog (ADR-0026 §2) `features/trash/purge-group.ts` shows before it would get here (#165), and
- * `restore-blocked`, which only the trash restore throws: its dialog comes with the trash screen
- * (#55), which names the other item in plain words. And `checkpoint-failed`, which only
+ * `restore-blocked`, which only the trash restore throws and whose dialog
+ * `features/trash/restore-group.ts` shows before it would get here (#191), naming the other item
+ * in plain words. And `checkpoint-failed`, which only
  * `checkpointWal` throws; its callers catch it and never show it (ADR-0028 §2).
  */
 function databaseErrorKeys(detail: DatabaseErrorDetail): RepositoryErrorKeys {

@@ -10,7 +10,12 @@
  * (`use-purge-group.ts`); after a purge the trash is read again, so the group is gone. When another
  * item blocks the purge and the user opens it, a trashed item's group is shown here, highlighted
  * and scrolled to; an active one opens its own screen (`blocking-target.ts`), or nothing if it has
- * none. Restoring fills each row's place for further actions (`renderActions`) in its own issue.
+ * none.
+ *
+ * Each row offers "Wiederherstellen" (#191): the flow is `confirmAndRestore`'s
+ * (`use-restore-group.ts`) over the guarded `TrashRepository.restore`; afterwards the trash is read
+ * again, so the group is gone. Assignments the restore cleared are named in a calm note above the
+ * list; an active item that blocks the restore opens as for "Endgültig löschen".
  *
  * With `empty`, a trash that is not empty offers "Papierkorb leeren" above its rows (#166): the
  * flow is `confirmAndEmptyTrash`'s (`use-empty-trash.ts`). While it runs, the button is disabled
@@ -22,7 +27,7 @@
 import type { TrashGroupListItem, TrashGroupRoot } from '@nordbrise/home-core';
 import { router } from 'expo-router';
 import type { ParseKeys } from 'i18next';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ScrollView, StyleSheet, Text, View, type ScrollViewInstance } from 'react-native';
 
@@ -38,6 +43,7 @@ import { earliestPurgeText, type BlockingItem, type PurgeGroupRequest } from './
 import { loadTrashList, trashGroupContents, trashGroupTitle } from './trash-list';
 import { useEmptyTrash } from './use-empty-trash';
 import { usePurgeGroup } from './use-purge-group';
+import { useRestoreGroup } from './use-restore-group';
 
 /** A key the message view shows: the empty state, a repository error's or safe mode's. */
 type MessageKey = Extract<
@@ -52,11 +58,6 @@ type MessageKey = Extract<
 /** Props of `TrashScreen`. */
 export interface TrashScreenProps {
   /**
-   * Further actions of one row (restore), rendered below its text; `reload` reads the trash
-   * again. Left out, the rows show only "Endgültig löschen".
-   */
-  readonly renderActions?: (group: TrashGroupListItem, reload: () => void) => ReactNode;
-  /**
    * Deletes a confirmed group for good (`purgeTrashGroupLive` on the device). Left out, the rows
    * offer no "Endgültig löschen".
    */
@@ -67,8 +68,8 @@ export interface TrashScreenProps {
    */
   readonly empty?: EmptyTrashRequest['empty'];
   /**
-   * The dialogs of "Endgültig löschen" and "Papierkorb leeren"; the platform's `Alert` unless a
-   * test passes its own.
+   * The dialogs of "Wiederherstellen", "Endgültig löschen" and "Papierkorb leeren"; the
+   * platform's `Alert` unless a test passes its own.
    */
   readonly ask?: AskDialog;
   /**
@@ -85,14 +86,9 @@ function groupKey(root: TrashGroupRoot): string {
 }
 
 /** Shows the trash groups, or why it cannot, with a next step. */
-export function TrashScreen({
-  renderActions,
-  purge,
-  empty,
-  ask,
-  takePendingKeptFiles,
-}: TrashScreenProps) {
+export function TrashScreen({ purge, empty, ask, takePendingKeptFiles }: TrashScreenProps) {
   const [keptFiles, setKeptFiles] = usePendingKeptFiles(takePendingKeptFiles);
+  const [restoredNote, setRestoredNote] = useState<string | null>(null);
   return (
     <View style={styles.screen}>
       {keptFiles > 0 ? (
@@ -100,26 +96,37 @@ export function TrashScreen({
           <KeptFilesNote count={keptFiles} />
         </View>
       ) : null}
+      {restoredNote === null ? null : (
+        <View style={styles.noteArea}>
+          <View style={styles.note} accessibilityLiveRegion="polite">
+            <Text style={styles.rowContents}>{restoredNote}</Text>
+          </View>
+        </View>
+      )}
       <TrashContent
-        renderActions={renderActions}
         purge={purge}
         empty={empty}
         ask={ask}
         onPurged={setKeptFiles}
+        onRestored={setRestoredNote}
       />
     </View>
   );
 }
 
-/** The list, the empty state or the read failure; `onPurged` gets the files a purge left. */
+/**
+ * The list, the empty state or the read failure; `onPurged` gets the files a purge left,
+ * `onRestored` the note of a restore (null for none).
+ */
 function TrashContent({
-  renderActions,
   purge,
   empty,
   ask,
   onPurged,
+  onRestored,
 }: Omit<TrashScreenProps, 'takePendingKeptFiles'> & {
   readonly onPurged: (keptFiles: number) => void;
+  readonly onRestored: (note: string | null) => void;
 }) {
   const { t } = useTranslation();
   const access = useDataAccess();
@@ -151,6 +158,7 @@ function TrashContent({
   );
   const startPurge = usePurgeGroup({ onReload: reload, onPurged, onOpen: openBlocking, ask });
   const emptying = useEmptyTrash({ onReload: reload, onOpen: openBlocking, ask });
+  const startRestore = useRestoreGroup({ onReload: reload, onRestored, onOpen: openBlocking, ask });
 
   const scroll = useRef<ScrollViewInstance>(null);
   const rowTops = useRef(new Map<string, number>());
@@ -211,7 +219,16 @@ function TrashContent({
                           purge,
                         })
                 }
-                actions={renderActions?.(group, reload) ?? null}
+                onRestore={
+                  trash === null
+                    ? null
+                    : () =>
+                        startRestore({
+                          root: group.root,
+                          restore: (root) => trash.restore(root),
+                          listGroups: () => trash.listGroups(),
+                        })
+                }
               />
             );
           })}
@@ -240,13 +257,13 @@ function TrashGroupRow({
   focused,
   onLayout,
   onPurge,
-  actions,
+  onRestore,
 }: {
   readonly group: TrashGroupListItem;
   readonly focused: boolean;
   readonly onLayout: (top: number) => void;
   readonly onPurge: (() => void) | null;
-  readonly actions: ReactNode;
+  readonly onRestore: (() => void) | null;
 }) {
   const { t } = useTranslation();
   const title = trashGroupTitle(group, t);
@@ -271,9 +288,15 @@ function TrashGroupRow({
         {contents === null ? null : <Text style={styles.rowContents}>{contents}</Text>}
         {earliest === null ? null : <Text style={styles.rowContents}>{earliest}</Text>}
       </View>
-      {actions === null && onPurge === null ? null : (
+      {onRestore === null && onPurge === null ? null : (
         <View style={styles.actions}>
-          {actions}
+          {onRestore === null ? null : (
+            <ActionButton
+              label={t('restoreGroup.button')}
+              accessibilityLabel={t('restoreGroup.buttonLabel', { title })}
+              onPress={onRestore}
+            />
+          )}
           {onPurge === null ? null : (
             <ActionButton
               label={t('trashPurge.purgeGroup')}
@@ -328,6 +351,14 @@ function MessageView({ title, message, action = null }: MessageViewProps) {
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   noteArea: { paddingHorizontal: 16, paddingTop: 16 },
+  // The restore's calm note: as the kept-files note (`kept-files-note.tsx`), no warning colour.
+  note: {
+    padding: 12,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#B0B7C3',
+    backgroundColor: '#F4F6FA',
+  },
   list: { padding: 16, gap: 12 },
   row: {
     gap: 8,

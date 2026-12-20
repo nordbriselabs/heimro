@@ -12,7 +12,6 @@ import {
 } from '@nordbrise/home-core';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { router } from 'expo-router';
-import { Pressable, Text } from 'react-native';
 
 import { earliestPurgeText } from '../../../features/trash/purge-group';
 import { TrashScreen, type TrashScreenProps } from '../../../features/trash/trash-screen';
@@ -96,7 +95,8 @@ describe('TrashScreen', () => {
     expect(screen.getByText(photoTitle)).toBeOnTheScreen();
     expect(screen.getByLabelText(KITCHEN_LABEL)).toBeOnTheScreen();
     const labels = screen
-      .getAllByLabelText(/^(Raum|Foto)/)
+      // The rows' texts; their buttons' labels end in "wiederherstellen".
+      .getAllByLabelText(/^(Raum|Foto).*gelöscht$/)
       .map((row) => row.props.accessibilityLabel);
     expect(labels).toEqual([KITCHEN_LABEL, `${photoTitle}, ${photoEarliest}`]);
     expect(screen.queryByText(EMPTY_TITLE)).toBeNull();
@@ -119,33 +119,12 @@ describe('TrashScreen', () => {
     expect(screen.getByLabelText('Wand Nordwand')).toBeOnTheScreen();
   });
 
-  it('offers no "Endgültig löschen" and no other action without a purge', async () => {
+  it('offers only "Wiederherstellen" without a purge', async () => {
     await renderScreen(readyAccess(fakeTrashList([KITCHEN])));
 
-    expect(screen.queryByRole('button')).toBeNull();
-  });
-
-  it('gives each row a place for its actions, with the group and a reload', async () => {
-    const trash = fakeTrashList([KITCHEN, PHOTO]);
-    await renderScreen(readyAccess(trash), {
-      renderActions: (group, reload) => (
-        <Pressable accessibilityRole="button" onPress={reload}>
-          <Text>{`Aktion ${group.root.entity}`}</Text>
-        </Pressable>
-      ),
-    });
-
-    expect(screen.getByText('Aktion room')).toBeOnTheScreen();
-    expect(screen.getByText('Aktion photo')).toBeOnTheScreen();
-    // The action sits beside the row's text, so a screen reader reaches it on its own.
-    expect(screen.getByRole('button', { name: 'Aktion room' })).toBeOnTheScreen();
-
-    trash.setGroups([PHOTO]);
-    await fireEvent.press(screen.getByText('Aktion room'));
-
-    expect(screen.queryByText('Raum Küche')).toBeNull();
-    expect(screen.getByText('Aktion photo')).toBeOnTheScreen();
-    expect(trash.listCalls()).toBe(2);
+    expect(screen.getAllByRole('button').map((button) => button.props.accessibilityLabel)).toEqual([
+      'Raum Küche wiederherstellen',
+    ]);
   });
 
   it('shows a calm empty state for an empty trash', async () => {
@@ -672,5 +651,243 @@ describe('TrashScreen "Papierkorb leeren"', () => {
 
     expect(trash.listCalls()).toBe(2);
     expect(screen.getByRole('button', { name: EMPTY_BUTTON })).toBeEnabled();
+  });
+});
+
+describe('TrashScreen "Wiederherstellen" (#191)', () => {
+  const RESTORE_KITCHEN = 'Raum Küche wiederherstellen';
+  const RESTORE_WALL = 'Wand Nordwand wiederherstellen';
+  const PHOTO_TITLE = `Foto vom ${format.date(TAKEN_AT)}, Rohbau`;
+  const NORTH_WALL: TrashGroupListItem = {
+    root: { entity: 'wall', id: WALL_ID },
+    deletedAt: DELETED_AT - 2_000,
+    counts: { wall: 1 },
+    label: { kind: 'name', name: 'Nordwand' },
+  };
+
+  /** An `AskDialog` that answers with `choices` in turn and records every dialog. */
+  function recordingAsk(...choices: string[]) {
+    const dialogs: Dialog<string>[] = [];
+    const ask = ((dialog: Dialog<string>) => {
+      dialogs.push(dialog);
+      const choice = choices.shift();
+      if (choice === undefined) throw new Error('test: a dialog was shown that was not expected');
+      return Promise.resolve(choice);
+    }) as AskDialog;
+    return { ask, dialogs };
+  }
+
+  async function setUp(groups: readonly TrashGroupListItem[], ...choices: string[]) {
+    const trash = fakeTrashList(groups);
+    const recorded = recordingAsk(...choices);
+    await renderScreen(readyAccess(trash), { ask: recorded.ask });
+    return { trash, recorded };
+  }
+
+  const restoreBlocked = (
+    state: 'active' | 'trashed',
+    entity: SyncedEntity,
+    id: string,
+  ): { readonly error: DatabaseError } => ({
+    error: new DatabaseError({
+      code: 'restore-blocked',
+      entity: 'wall',
+      id: WALL_ID,
+      reference: state === 'trashed' ? { entity: 'wall', column: 'room_id' } : null,
+      blockedBy: { state, entity, id },
+    }),
+  });
+
+  it('restores the group without a dialog, and it leaves the list', async () => {
+    const { trash, recorded } = await setUp([KITCHEN, PHOTO]);
+
+    await fireEvent.press(screen.getByRole('button', { name: RESTORE_KITCHEN }));
+
+    expect(trash.restoreCalls).toEqual([KITCHEN.root]);
+    expect(recorded.dialogs).toEqual([]);
+    expect(screen.queryByText('Raum Küche')).toBeNull();
+    expect(screen.getByText(PHOTO_TITLE)).toBeOnTheScreen();
+  });
+
+  it('names a cleared assignment in a calm note, in words and without IDs', async () => {
+    const { trash } = await setUp([KITCHEN, PHOTO]);
+    trash.queueRestore({
+      restoredRows: 1,
+      movedLinkRows: 0,
+      clearedAssignments: [
+        { entity: 'photo', id: PHOTO_ID, column: 'wall_id', trashedIn: KITCHEN.root },
+      ],
+    });
+
+    await fireEvent.press(screen.getByRole('button', { name: `${PHOTO_TITLE} wiederherstellen` }));
+
+    const note = `${PHOTO_TITLE} ist jetzt ohne Wand. Die Wand liegt im Papierkorb bei Raum Küche.`;
+    expect(screen.getByText(note)).toBeOnTheScreen();
+    expect(screen.queryByText(new RegExp(PHOTO_ID))).toBeNull();
+    expect(screen.queryByText(/wall_id/)).toBeNull();
+    expect(screen.getByText('Raum Küche')).toBeOnTheScreen();
+  });
+
+  it('shows no note after a restore that cleared nothing', async () => {
+    await setUp([KITCHEN]);
+
+    await fireEvent.press(screen.getByRole('button', { name: RESTORE_KITCHEN }));
+
+    expect(screen.getByText(EMPTY_TITLE)).toBeOnTheScreen();
+    expect(screen.queryByText(/ist jetzt ohne/)).toBeNull();
+  });
+
+  it('keeps the group whole after write-failed and restores it on "Erneut versuchen"', async () => {
+    const { trash, recorded } = await setUp([KITCHEN], 'retry');
+    trash.queueRestore({
+      error: new DatabaseError(
+        { code: 'write-failed', step: 'statement', reason: 'error', entity: 'room' },
+        { cause: new Error('SQLITE_IOERR') },
+      ),
+    });
+
+    await fireEvent.press(screen.getByRole('button', { name: RESTORE_KITCHEN }));
+
+    const [failure] = recorded.dialogs;
+    expect(failure?.title).toBe('Nicht wiederhergestellt');
+    expect(failure?.message).toContain('Der Eintrag liegt unverändert im Papierkorb.');
+    expect(failure?.message).not.toContain('SQLITE_IOERR');
+    expect(failure?.buttons.map((button) => button.label)).toEqual([
+      'Schließen',
+      'Erneut versuchen',
+    ]);
+    expect(trash.restoreCalls).toEqual([KITCHEN.root, KITCHEN.root]);
+    expect(screen.getByText(EMPTY_TITLE)).toBeOnTheScreen();
+  });
+
+  it('leaves the group in the list after write-failed the user closed', async () => {
+    const { trash } = await setUp([KITCHEN], 'close');
+    trash.queueRestore({
+      error: new DatabaseError({
+        code: 'write-failed',
+        step: 'statement',
+        reason: 'error',
+        entity: 'room',
+      }),
+    });
+
+    await fireEvent.press(screen.getByRole('button', { name: RESTORE_KITCHEN }));
+
+    expect(screen.getByLabelText(KITCHEN_LABEL)).toBeOnTheScreen();
+    expect(trash.restoreCalls).toHaveLength(1);
+  });
+
+  it('explains a group no longer in the trash and reads the trash again', async () => {
+    const { trash, recorded } = await setUp([KITCHEN, PHOTO], 'reload');
+    // Restored elsewhere meanwhile: the list on the screen is out of date.
+    trash.setGroups([PHOTO]);
+
+    await fireEvent.press(screen.getByRole('button', { name: RESTORE_KITCHEN }));
+
+    expect(recorded.dialogs.map((dialog) => dialog.message)).toEqual([
+      'Der Eintrag liegt nicht mehr so im Papierkorb, wie er angezeigt wurde. Er wurde inzwischen wiederhergestellt oder endgültig gelöscht. Neu laden, um den aktuellen Stand zu sehen.',
+    ]);
+    expect(screen.queryByText('Raum Küche')).toBeNull();
+    expect(screen.getByText(PHOTO_TITLE)).toBeOnTheScreen();
+  });
+
+  it('asks for a restart after rollback-failed, without a retry', async () => {
+    const { trash, recorded } = await setUp([KITCHEN], 'close');
+    trash.queueRestore({ error: new DatabaseError({ code: 'rollback-failed' }) });
+
+    await fireEvent.press(screen.getByRole('button', { name: RESTORE_KITCHEN }));
+
+    expect(recorded.dialogs[0]?.title).toBe('Bitte Heimro neu starten');
+    expect(recorded.dialogs[0]?.buttons.map((button) => button.choice)).toEqual(['close']);
+    expect(trash.restoreCalls).toHaveLength(1);
+  });
+
+  it('names a trashed blocking group, changes nothing on close', async () => {
+    const { trash, recorded } = await setUp([KITCHEN, NORTH_WALL], 'close');
+    trash.queueRestore(restoreBlocked('trashed', 'room', KITCHEN_ID));
+
+    await fireEvent.press(screen.getByRole('button', { name: RESTORE_WALL }));
+
+    expect(recorded.dialogs[0]?.title).toBe('Nicht wiederhergestellt');
+    expect(recorded.dialogs[0]?.message).toBe(
+      'Wand Nordwand hängt an Raum Küche, und Raum Küche liegt selbst im Papierkorb. Erst wenn Raum Küche wiederhergestellt ist, kann der Eintrag zurück. Es wurde nichts verändert.',
+    );
+    expect(trash.restoreCalls).toEqual([NORTH_WALL.root]);
+    expect(screen.getByText('Raum Küche')).toBeOnTheScreen();
+    expect(screen.getByText('Wand Nordwand')).toBeOnTheScreen();
+  });
+
+  it('restores the blocking group first after its own confirmation, then the group', async () => {
+    const { trash, recorded } = await setUp([KITCHEN, NORTH_WALL], 'restore-first', 'restore');
+    trash.queueRestore(restoreBlocked('trashed', 'room', KITCHEN_ID));
+
+    await fireEvent.press(screen.getByRole('button', { name: RESTORE_WALL }));
+
+    expect(recorded.dialogs.map((dialog) => dialog.title)).toEqual([
+      'Nicht wiederhergestellt',
+      'Raum Küche wiederherstellen?',
+    ]);
+    expect(recorded.dialogs[0]?.buttons.map((button) => button.label)).toEqual([
+      'Schließen',
+      'Zuerst Raum Küche wiederherstellen',
+    ]);
+    expect(trash.restoreCalls).toEqual([NORTH_WALL.root, KITCHEN.root, NORTH_WALL.root]);
+    expect(screen.getByText(EMPTY_TITLE)).toBeOnTheScreen();
+  });
+
+  it('restores nothing when the user cancels the confirmation of the blocking group', async () => {
+    const { trash } = await setUp([KITCHEN, NORTH_WALL], 'restore-first', 'cancel');
+    trash.queueRestore(restoreBlocked('trashed', 'room', KITCHEN_ID));
+
+    await fireEvent.press(screen.getByRole('button', { name: RESTORE_WALL }));
+
+    expect(trash.restoreCalls).toEqual([NORTH_WALL.root]);
+    expect(screen.getByText('Raum Küche')).toBeOnTheScreen();
+    expect(screen.getByText('Wand Nordwand')).toBeOnTheScreen();
+  });
+
+  it('names an active blocking item and opens it where it has a screen', async () => {
+    const { trash, recorded } = await setUp([NORTH_WALL], 'open');
+    trash.queueRestore(restoreBlocked('active', 'room', KITCHEN_ID));
+
+    await fireEvent.press(screen.getByRole('button', { name: RESTORE_WALL }));
+
+    expect(recorded.dialogs[0]?.message).toBe(
+      'Wand Nordwand kann nicht zurück, weil an derselben Stelle schon ein Eintrag aktiv ist: ein Raum. Es kann nur einen davon geben. Es wurde nichts verändert.',
+    );
+    expect(router.push).toHaveBeenCalledWith({
+      pathname: '/room/[roomId]',
+      params: { roomId: KITCHEN_ID },
+    });
+    expect(screen.getByText('Wand Nordwand')).toBeOnTheScreen();
+  });
+
+  it('starts no second restore while a dialog is open', async () => {
+    const trash = fakeTrashList([KITCHEN]);
+    trash.queueRestore({
+      error: new DatabaseError({
+        code: 'write-failed',
+        step: 'statement',
+        reason: 'error',
+        entity: 'room',
+      }),
+    });
+    let answer: (choice: string) => void = () => undefined;
+    const ask = ((_dialog: Dialog<string>) =>
+      new Promise<string>((resolve) => {
+        answer = resolve;
+      })) as AskDialog;
+    await renderScreen(readyAccess(trash), { ask });
+
+    await fireEvent.press(screen.getByRole('button', { name: RESTORE_KITCHEN }));
+    await fireEvent.press(screen.getByRole('button', { name: RESTORE_KITCHEN }));
+    expect(trash.restoreCalls).toHaveLength(1);
+
+    await act(async () => {
+      answer('close');
+      await Promise.resolve();
+    });
+    await fireEvent.press(screen.getByRole('button', { name: RESTORE_KITCHEN }));
+    expect(trash.restoreCalls).toHaveLength(2);
   });
 });
