@@ -6,9 +6,9 @@
  * "Foto löschen" moves the shown photo to the trash behind the shared delete dialog
  * (`useCascadeDelete`, #164); its file stays until the purge. If a failed delete leaves open
  * whether the photo went (an uncertain COMMIT), the view checks it and, if it is gone, moves on to
- * a neighbour as after a delete (#179). An unknown ID, or a photo that
- * belongs to no wall, gets the "not found" message of `RouteEntityScreen` with the way back to
- * Home.
+ * a neighbour as after a delete (#179). "Markierungen" opens the shown photo in the photo editor
+ * (#219). An unknown ID, or a photo that belongs to no wall, gets the "not found" message of
+ * `RouteEntityScreen` with the way back to Home.
  */
 import type { Photo } from '@nordbrise/home-core';
 import { router } from 'expo-router';
@@ -26,6 +26,7 @@ import { repositoryErrorKeys } from '../../services/data-access/repository-error
 import { askWithAlert, type AskDialog, type DialogButton } from '../../services/dialog';
 import type { FindEntity, RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
+import { photoEditorHref } from '../photo-editor/photo-editor-screen';
 import { useCascadeDelete } from '../trash/use-cascade-delete';
 import { photoAfterDelete, stepPhoto, wallDetailOrder } from './photo-viewer';
 import type { SwipeDirection } from './photo-zoom';
@@ -190,6 +191,11 @@ function PhotoViewer({
         <View style={styles.bar}>
           <Text style={styles.barText}>{t('photoViewer.position', { position, total })}</Text>
           <View style={styles.barActions}>
+            <ViewerButton
+              label={t('photoViewer.markings')}
+              accessibilityLabel={t('photoViewer.markingsLabel', { position, total })}
+              onPress={() => router.push(photoEditorHref(photo.id))}
+            />
             <ViewerButton
               label={t('photoViewer.delete')}
               accessibilityLabel={t('photoViewer.deleteLabel', { position, total })}

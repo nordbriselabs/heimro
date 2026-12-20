@@ -6,6 +6,7 @@
  * its commit point. After a `rollback-failed` every call is refused until a restart (#403).
  */
 import {
+  createAnnotationRepository,
   createFloorRepository,
   createPhotoRepository,
   createPropertyRepository,
@@ -13,6 +14,7 @@ import {
   createTrashRepository,
   createWallRepository,
   DatabaseError,
+  type AnnotationRepository,
   type FloorRepository,
   type PhotoRepository,
   type PropertyRepository,
@@ -24,13 +26,15 @@ import {
 
 import type { DataLock } from '../backup/data-lock';
 
-/** Every repository a screen may use: one per entity of F1 and F2, and the trash. */
+/** Every repository a screen may use: one per entity of F1, F2 and F4, and the trash. */
 export interface Repositories {
   readonly property: PropertyRepository;
   readonly floor: FloorRepository;
   readonly room: RoomRepository;
   readonly wall: WallRepository;
   readonly photo: PhotoRepository;
+  /** The markings of a photo (F4, #219). */
+  readonly annotation: AnnotationRepository;
   /** Moves any cascade root to the trash with its cascade, and restores it (#1). */
   readonly trash: TrashRepository;
 }
@@ -96,6 +100,7 @@ export function createGuardedRepositories(
       room: createRoomRepository(context),
       wall: createWallRepository(context),
       photo: createPhotoRepository(context),
+      annotation: createAnnotationRepository(context),
       trash: createTrashRepository(context),
     },
     guards,
@@ -120,6 +125,7 @@ export function guardRepositories(
     room: guardRoom(repositories.room, guard),
     wall: guardWall(repositories.wall, guard),
     photo: guardPhoto(repositories.photo, guard),
+    annotation: guardAnnotation(repositories.annotation, guard),
     trash: guardTrash(repositories.trash, guard),
   };
 }
@@ -237,6 +243,14 @@ function guardPhoto(repository: PhotoRepository, guard: CallGuard): PhotoReposit
     countCascade: (id) => guard.read(() => repository.countCascade(id)),
     moveToTrash: (id) => guard.write(() => repository.moveToTrash(id)),
     restore: (id) => guard.write(() => repository.restore(id)),
+  };
+}
+
+function guardAnnotation(repository: AnnotationRepository, guard: CallGuard): AnnotationRepository {
+  return {
+    listByPhoto: (photoId) => guard.read(() => repository.listByPhoto(photoId)),
+    create: (id, input) => guard.write(() => repository.create(id, input)),
+    update: (id, patch) => guard.write(() => repository.update(id, patch)),
   };
 }
 

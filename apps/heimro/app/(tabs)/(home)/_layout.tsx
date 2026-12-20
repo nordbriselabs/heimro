@@ -15,8 +15,9 @@ export const unstable_settings = { anchor: 'index' };
  * detail, and the path down to a wall (spec "Screens and navigation": room detail, then wall
  * detail). Inside the tab, so the tab bar stays visible and the back button leads up the path.
  * From the wall detail, a wall photo opens in full view: a full-screen modal without header, with
- * its own close button; a photo's "Bearbeiten" opens its note and stage (#190). Every title goes
- * through i18n, so no header shows a route name.
+ * its own close button; a photo's "Bearbeiten" opens its note and stage (#190). "Markierungen" in
+ * the full view and the wall detail opens the photo editor (#219), also full screen. Every title
+ * goes through i18n, so no header shows a route name.
  */
 export default function HomeStackLayout() {
   const { t } = useTranslation();
@@ -37,6 +38,14 @@ export default function HomeStackLayout() {
         name="photo/[photoId]"
         options={{
           title: t('photoViewer.title'),
+          headerShown: false,
+          presentation: 'fullScreenModal',
+        }}
+      />
+      <Stack.Screen
+        name="photo/markings"
+        options={{
+          title: t('photoEditor.title'),
           headerShown: false,
           presentation: 'fullScreenModal',
         }}

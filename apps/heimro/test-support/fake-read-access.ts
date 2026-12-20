@@ -1,14 +1,25 @@
 /**
  * A `ready` data access for Jest whose repositories answer only the reads the screens use
  * (`property.list`, `floor.listByProperty`, `room.listByFloor`, `room.findById`, `wall.findById`,
- * `photo.findById`, `photo.listByWall`) from fixed lists. The lists stand for what a repository
- * returns: they come back in the order given, so a test passes them in the stored order
- * (`sortOrder`, for photos `takenAt`) with no row from the trash, as `home-core` reads them. No
+ * `photo.findById`, `photo.listByWall`, `annotation.listByPhoto`) from fixed lists. The lists
+ * stand for what a repository returns: they come back in the order given, so a test passes them in
+ * the stored order (`sortOrder`, for photos `takenAt`, for markings `createdAt`) with no row from
+ * the trash, as `home-core` reads them. No
  * other repository or method exists, and `newId` throws, so a test that needs more fails loudly.
  * Outside `__tests__/`, because Jest runs every file there as a test file. Import it from tests
  * only. Synthetic data only.
  */
-import type { EntityId, Floor, Photo, Property, Room, Wall } from '@nordbrise/home-core';
+import type {
+  Annotation,
+  AnnotationListEntry,
+  EntityId,
+  Floor,
+  InvalidAnnotationEntry,
+  Photo,
+  Property,
+  Room,
+  Wall,
+} from '@nordbrise/home-core';
 
 import type { DataAccess } from '../services/data-access/data-access';
 import type { Repositories } from '../services/data-access/guarded-repositories';
@@ -119,6 +130,47 @@ export interface FakeReadData {
   readonly walls?: readonly Wall[];
   /** In the stored order (`takenAt`, `createdAt`, `id`), as `listByWall` returns them. */
   readonly photos?: readonly Photo[];
+  /** In the stored order (`createdAt`, `id`), as `listByPhoto` returns them. */
+  readonly annotations?: readonly FakeAnnotationEntry[];
+}
+
+/**
+ * A marking of the fake: a valid entry as `listByPhoto` returns it, or a broken one with the Photo
+ * it lies on beside it (the repository's broken entry carries no Photo).
+ */
+export type FakeAnnotationEntry =
+  | Extract<AnnotationListEntry, { readonly status: 'valid' }>
+  | (InvalidAnnotationEntry & { readonly photoId: EntityId });
+
+/** The Photo an entry of `FakeReadData.annotations` lies on. */
+function photoOf(entry: FakeAnnotationEntry): EntityId {
+  return entry.status === 'valid' ? entry.annotation.photoId : entry.photoId;
+}
+
+/** A synthetic red power line from the left to the right edge, halfway down the Photo. */
+export function syntheticAnnotation(
+  id: EntityId,
+  photoId: EntityId,
+  fields: Partial<Omit<Annotation, 'id' | 'photoId'>> = {},
+): Annotation {
+  return {
+    id,
+    photoId,
+    kind: 'line',
+    utilityType: 'power',
+    points: [
+      { x: 0, y: 0.5 },
+      { x: 1, y: 0.5 },
+    ],
+    label: null,
+    note: null,
+    sourceAnnotationId: null,
+    isTransferred: false,
+    createdAt: SYNTHETIC_TIME,
+    updatedAt: SYNTHETIC_TIME,
+    deletedAt: null,
+    ...fields,
+  };
 }
 
 /** A `ready` data access over `data`. */
@@ -142,6 +194,10 @@ export function fakeReadAccess(data: FakeReadData): DataAccess {
       findById: (id: EntityId) => data.photos?.find((photo) => photo.id === id) ?? null,
       listByWall: (wallId: EntityId) =>
         (data.photos ?? []).filter((photo) => photo.wallId === wallId),
+    },
+    annotation: {
+      listByPhoto: (photoId: EntityId) =>
+        (data.annotations ?? []).filter((entry) => photoOf(entry) === photoId),
     },
   };
   return {

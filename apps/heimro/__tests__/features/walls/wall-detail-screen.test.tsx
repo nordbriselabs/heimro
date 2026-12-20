@@ -10,6 +10,7 @@ import { DatabaseError, type Photo } from '@nordbrise/home-core';
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import { router } from 'expo-router';
 
+import { photoEditorHref } from '../../../features/photo-editor/photo-editor-screen';
 import { editPhotoHref } from '../../../features/photos/edit-photo-screen';
 import { photoViewerHref } from '../../../features/photos/photo-viewer';
 import {
@@ -161,12 +162,15 @@ describe('WallDetailScreen', () => {
     ).toEqual([
       'Foto vom 22.11.2025, Rohbau',
       'Foto vom 22.11.2025, Rohbau, bearbeiten',
+      'Markierungen auf Foto vom 22.11.2025, Rohbau, ansehen',
       'Foto vom 22.11.2025, Rohbau, löschen',
       'Foto vom 23.11.2025, Rohbau',
       'Foto vom 23.11.2025, Rohbau, bearbeiten',
+      'Markierungen auf Foto vom 23.11.2025, Rohbau, ansehen',
       'Foto vom 23.11.2025, Rohbau, löschen',
       'Foto vom 22.11.2025, Fertig, Notiz: Steckdose 30 cm über dem Boden',
       'Foto vom 22.11.2025, Fertig, bearbeiten',
+      'Markierungen auf Foto vom 22.11.2025, Fertig, ansehen',
       'Foto vom 22.11.2025, Fertig, löschen',
     ]);
   });
@@ -181,6 +185,18 @@ describe('WallDetailScreen', () => {
     );
 
     expect(router.push).toHaveBeenCalledWith(editPhotoHref(SHELL_SECOND.id));
+  });
+
+  it('offers "Markierungen" below each photo, which opens it in the photo editor', async () => {
+    await renderScreen();
+
+    expect(screen.getAllByText('Markierungen')).toHaveLength(3);
+
+    await fireEvent.press(
+      screen.getByRole('button', { name: 'Markierungen auf Foto vom 22.11.2025, Fertig, ansehen' }),
+    );
+
+    expect(router.push).toHaveBeenCalledWith(photoEditorHref(FINISHED.id));
   });
 
   it('shows an edited photo in its new stage on return, without the group left empty', async () => {

@@ -27,6 +27,7 @@ import CreateWallRoute from '../../app/(tabs)/(home)/wall/new';
 import WallDetailScreen from '../../app/(tabs)/(home)/wall/[wallId]';
 import PhotoViewerRoute from '../../app/(tabs)/(home)/photo/[photoId]';
 import EditPhotoRoute from '../../app/(tabs)/(home)/photo/edit';
+import PhotoEditorRoute from '../../app/(tabs)/(home)/photo/markings';
 import { format } from '../../i18n/format';
 
 // The IDs of the synthetic room and wall in the start below.
@@ -117,6 +118,8 @@ jest.mock('../../services/data-access/live-data-access', () => {
             ...photoStore.access.repositories.photo,
             ...wallStore.access.repositories.photo,
           },
+          // The photo editor reads the markings of a photo; the synthetic one has none.
+          annotation: { listByPhoto: () => [] },
         },
       };
     }),
@@ -131,6 +134,19 @@ jest.mock('../../features/photos/zoomable-photo', () => {
     ZoomablePhoto: ({ uri, accessibilityLabel }: { uri: string; accessibilityLabel: string }) => (
       <Image source={{ uri }} accessibilityLabel={accessibilityLabel} />
     ),
+  };
+});
+// Likewise the photo editor's canvas, tested with its gestures in photo-editor-screen.test.tsx.
+jest.mock('../../features/photo-editor/photo-editor-canvas', () => {
+  const { Image } = jest.requireActual<typeof import('react-native')>('react-native');
+  return {
+    PhotoEditorCanvas: ({
+      uri,
+      accessibilityLabel,
+    }: {
+      uri: string;
+      accessibilityLabel: string;
+    }) => <Image source={{ uri }} accessibilityLabel={accessibilityLabel} />,
   };
 });
 // As in layout.test.tsx: the start cleanup and the dev-menu item are tested on their own.
@@ -163,6 +179,7 @@ const ROUTES = {
   '(tabs)/(home)/wall/[wallId]': WallDetailScreen,
   '(tabs)/(home)/photo/[photoId]': PhotoViewerRoute,
   '(tabs)/(home)/photo/edit': EditPhotoRoute,
+  '(tabs)/(home)/photo/markings': PhotoEditorRoute,
   '(tabs)/search': SearchTab,
   '(tabs)/documents': DocumentsTab,
   '(tabs)/more/_layout': MoreStackLayout,
@@ -278,6 +295,25 @@ describe('navigation', () => {
     await act(() => router.back());
 
     expect(renderedRouter.getPathname()).toBe('/');
+  });
+
+  it('opens the photo editor from the full view, and closing leads back to the photo', async () => {
+    const renderedRouter = await renderRouter(ROUTES, {
+      initialUrl: `/photo/${NORTH_WALL_PHOTO_ID}`,
+    });
+
+    await fireEvent.press(
+      screen.getByRole('button', { name: 'Markierungen auf Foto 1 von 1 ansehen' }),
+    );
+
+    expect(renderedRouter.getPathname()).toBe('/photo/markings');
+    expect(renderedRouter.getSearchParams()).toMatchObject({ photoId: NORTH_WALL_PHOTO_ID });
+    expect(screen.getByRole('header', { name: 'Markierungen' })).toBeOnTheScreen();
+    expect(screen.getByText('Auf diesem Foto ist noch nichts eingezeichnet.')).toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Schließen' }));
+
+    expect(renderedRouter.getPathname()).toBe(`/photo/${NORTH_WALL_PHOTO_ID}`);
   });
 
   it('opens the wall detail for a known wall ID', async () => {

@@ -13,6 +13,7 @@ import { StyleSheet } from 'react-native';
 import { fireGestureHandler, getByGestureTestId } from 'react-native-gesture-handler/jest-utils';
 import { State } from 'react-native-gesture-handler';
 
+import { photoEditorHref } from '../../../features/photo-editor/photo-editor-screen';
 import { findWallPhotos, PhotoViewerScreen } from '../../../features/photos/photo-viewer-screen';
 import { PHOTO_GESTURE_IDS, PHOTO_IMAGE_TEST_ID } from '../../../features/photos/zoomable-photo';
 import { DataAccessProvider } from '../../../services/data-access/data-access-context';
@@ -179,6 +180,17 @@ describe('PhotoViewerScreen', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Schließen' }));
 
     expect(router.back).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the shown photo in the photo editor with "Markierungen"', async () => {
+    jest.mocked(router.push).mockClear();
+    await renderViewer(SHELL_SECOND.id);
+
+    await fireEvent.press(
+      screen.getByRole('button', { name: 'Markierungen auf Foto 2 von 3 ansehen' }),
+    );
+
+    expect(router.push).toHaveBeenCalledWith(photoEditorHref(SHELL_SECOND.id));
   });
 
   it('shows no note line for a photo without a note', async () => {

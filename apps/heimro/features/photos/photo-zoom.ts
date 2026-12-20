@@ -19,10 +19,13 @@ const SWIPE_DISTANCE_SHARE = 0.25;
 /** A flick faster than this (points per second) pages even after a short move. */
 const SWIPE_VELOCITY = 500;
 
-/** `scale` within `MIN_SCALE` and `MAX_SCALE`; anything that is no finite number is `MIN_SCALE`. */
-export function clampScale(scale: number): number {
+/**
+ * `scale` within `MIN_SCALE` and `maxScale` (`MAX_SCALE` for the full view; the photo editor
+ * allows `EDITOR_MAX_SCALE`); anything that is no finite number is `MIN_SCALE`.
+ */
+export function clampScale(scale: number, maxScale: number = MAX_SCALE): number {
   if (!Number.isFinite(scale)) return MIN_SCALE;
-  return Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale));
+  return Math.min(maxScale, Math.max(MIN_SCALE, scale));
 }
 
 /**

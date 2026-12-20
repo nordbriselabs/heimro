@@ -64,7 +64,10 @@ footprint; the existing photo view (`features/photos/zoomable-photo.tsx`) alread
 3. **Allowed API (allowlist).** The app uses only the declarative shape elements: `Svg`, `G`,
    `Line`, `Polyline`, `Path`, `Circle`, `Rect`, `Text` and `TSpan`, and never passes user text
    as SVG markup. The implementing PR adds a Jest test that scans every source file under
-   `apps/heimro` (outside `node_modules` and `__tests__`). It parses each file with a real
+   `apps/heimro` (outside `node_modules` and `__tests__`). It skips `node_modules` at any depth,
+   but `__tests__` only directly in `apps/heimro`, together with the generated, git-ignored tool
+   folders `.expo` and `.turbo` there; every other folder is scanned, hidden ones and nested
+   `__tests__` included. It parses each file with a real
    parser (the TypeScript compiler API or the Babel parser), not with regular expressions, so
    multi-line imports and comments cannot hide an import. The test covers every module specifier
    that equals `react-native-svg` or starts with `react-native-svg/`, in every form: static
@@ -110,8 +113,8 @@ Checked on the published package `react-native-svg@15.16.0`, installed into an e
 `--ignore-scripts`, and on `node_modules/expo` 58.1.4 of this repo. These findings hold for that
 copy only; "Obligations of the implementing PR" below ties them to what the app really installs.
 
-- **License:** MIT (`package.json`, `LICENSE`). Its own dependencies include `css-select` 5
-  (BSD-2-Clause), `css-tree` 1.1.3 (MIT) and `warn-once` (MIT), and through them `css-what`,
+- **License:** MIT (`package.json`, `LICENSE`). Its own dependencies are `css-select` 5
+  (BSD-2-Clause) and `css-tree` 1.1.3 (MIT) (`pnpm-lock.yaml`), and through them `css-what`,
   `domelementtype`, `domhandler`, `domutils`, `entities`, `nth-check` (BSD-2-Clause),
   `dom-serializer` (MIT), `boolbase` (ISC), `mdn-data` (CC0-1.0), `source-map` 0.6
   (BSD-3-Clause). This list may be incomplete; the implementing PR completes it (below). All
