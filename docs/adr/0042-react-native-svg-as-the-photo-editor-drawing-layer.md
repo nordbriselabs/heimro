@@ -68,7 +68,8 @@ footprint; the existing photo view (`features/photos/zoomable-photo.tsx`) alread
    parser (the TypeScript compiler API or the Babel parser), not with regular expressions, so
    multi-line imports and comments cannot hide an import. The test covers every module specifier
    that equals `react-native-svg` or starts with `react-native-svg/`, in every form: static
-   `import`, `export … from`, `export * from`, `require(…)` and dynamic `import(…)`. Only the
+   `import`, `export … from`, `export * from`, `require(…)`, dynamic `import(…)` and the
+   TypeScript form `import X = require(…)`. Only the
    bare specifier `'react-native-svg'` is allowed, and only in a static `import` of:
    - named imports of exactly these nine names (`import { Svg, Line } from 'react-native-svg'`);
      the test checks the imported name, not the local alias, so `import { SvgUri as Svg }`
@@ -78,9 +79,21 @@ footprint; the existing photo view (`features/photos/zoomable-photo.tsx`) alread
 
    The test fails on any other imported name, on a namespace import (`import * as …`), on a
    default import under another name, on any subpath (`react-native-svg/…`) regardless of the
-   form, and on any `export … from`, `export * from`, `require(…)` or dynamic `import(…)` of the
-   package. For each of these forbidden forms the test contains a negative fixture that must
-   fail. New names come only through a change to this ADR.
+   form, and on any `export … from`, `export * from`, `require(…)`, dynamic `import(…)` or
+   `import X = require(…)` of the package.
+
+   **Catch-all.** Independent of this list of forms, the test also fails on every string
+   literal, and every template literal without expressions, whose value equals
+   `react-native-svg` or starts with `react-native-svg/`, unless that literal is the module
+   specifier of a static `import` allowed above. This also catches indirect loaders that the
+   list of forms does not name, such as `jest.requireActual(…)`, `require.resolve(…)`,
+   `module.require(…)` or `require` bound to another name
+   (`const load = require; load('react-native-svg')`).
+
+   For each forbidden form the test contains a negative fixture that must fail, including
+   `import X = require('react-native-svg')` and at least one fixture for the catch-all (for
+   example `jest.requireActual('react-native-svg')` and an aliased `require`). New names come
+   only through a change to this ADR.
 
    For explanation only (the test does not rely on this list): the parts that load content, and
    which the allowlist therefore excludes, are `SvgUri`, `SvgCssUri`, `SvgXml`, `SvgCss`,
@@ -168,8 +181,10 @@ copy only; "Obligations of the implementing PR" below ties them to what the app 
   normal dependency PR with a `security-reviewer` review.
 - The allowed API (decision 3) is an allowlist a test enforces, not something the library
   prevents: any name outside the nine allowed ones (checked by imported name), a namespace or
-  renamed default import, any subpath, `require`, dynamic `import()` or a re-export of
-  `react-native-svg` fails the test. Allowing a new name needs a change to this ADR and a
+  renamed default import, any subpath, `require`, dynamic `import()`, `import X = require(…)` or
+  a re-export of `react-native-svg` fails the test, and so does any other string or plain
+  template literal naming the package or a subpath outside an allowed static import (catch-all
+  for indirect loaders). Allowing a new name needs a change to this ADR and a
   `security-reviewer` review.
 - Markings are drawn in photo pixels (decision 2), so lines, points and labels keep their
   proportions on photos of any aspect ratio; their sizes are converted from screen points with
