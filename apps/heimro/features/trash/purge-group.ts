@@ -221,12 +221,14 @@ type BlockedChoice = 'open' | 'close';
 
 /**
  * The dialog of ADR-0026 §2 "Blocks" for `item`. For a trashed item it reads the item's group for
- * the day it was deleted; if that read fails, the dialog names the item without a date.
+ * the day it was deleted; if that read fails, the dialog names the item without a date. `title`
+ * replaces the usual title ("Papierkorb leeren" names the group that stays, #166).
  */
-function blockedDialog(
+export function blockedDialog(
   item: BlockingItem,
-  request: PurgeGroupRequest,
+  request: Pick<PurgeGroupRequest, 'describeGroup'>,
   t: TFunction,
+  title: string = t('trashPurge.blockedTitle'),
 ): Dialog<BlockedChoice> {
   const name = t(ITEM_KEYS[item.entity]);
   const close: DialogButton<BlockedChoice> = {
@@ -253,7 +255,7 @@ function blockedDialog(
     openLabel = t('trashPurge.action.openInTrash');
   }
   return {
-    title: t('trashPurge.blockedTitle'),
+    title,
     message,
     buttons: [close, { choice: 'open', label: openLabel, style: 'default' }],
     dismissChoice: 'close',
@@ -261,7 +263,10 @@ function blockedDialog(
 }
 
 /** The `deleted_at` of a trashed blocking item's group, or null if it cannot be read. */
-function deletedAtOf(item: BlockingItem, request: PurgeGroupRequest): Timestamp | null {
+function deletedAtOf(
+  item: BlockingItem,
+  request: Pick<PurgeGroupRequest, 'describeGroup'>,
+): Timestamp | null {
   try {
     return request.describeGroup({ entity: item.entity, id: item.id }).deletedAt;
   } catch {
@@ -374,7 +379,7 @@ function errorDialog(
 }
 
 /** The `purge-blocked` detail's blocking item, or null for any other error. */
-function blockingItemOf(error: unknown): BlockingItem | null {
+export function blockingItemOf(error: unknown): BlockingItem | null {
   if (!(error instanceof DatabaseError) || error.detail.code !== 'purge-blocked') return null;
   const { state, entity, id } = error.detail.blockedBy;
   return { state, entity, id };

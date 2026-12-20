@@ -100,12 +100,21 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   with the same checks as the housekeeping round, the same checkpoint miss counter and the file
   step of #188. Opening a blocking item shows a trashed one at its group in the trash and an active
   one on its screen (`features/trash/blocking-target.ts`).
+- **"Papierkorb leeren" (ADR-0026 point 3, #166):** a trash that is not empty offers the button
+  above its rows; the flow is `confirmAndEmptyTrash` (`features/trash/empty-trash.ts`), the run
+  `emptyTrashLive` (`services/trash/live-manual-purge.ts`): `emptyTrashUnderLock` calls
+  home-core's `emptyTrash` under the data lock with the same checks, one transaction per group, and
+  draws the progress between groups. It purges only the groups the confirmation counted, each only
+  as it was then (checked in its transaction): a group trashed or changed while the run waited for
+  the lock stays in the trash. At the end only the groups still blocked get the dialog of
+  ADR-0026 §2; the purged rows' files go to the file step of #188.
 - **Files that stay for now (ADR-0026 point 4, #167):** the purged rows' files the file step
   left (`kept + failed`; every distinct candidate if it threw) count in `sessionKeptPurgedFiles`
   (`services/housekeeping/kept-purged-files.ts`, in memory only, counts only): per manual and
   automatic purge for the support data (`purge_files_kept`), and the automatic purge's also as a
   pending count. "Endgültig löschen" shows the calm note (`features/trash/kept-files-note.tsx`)
   at once; the trash and the More tab take the pending count on each visit and show it once.
+  "Papierkorb leeren" does not count its files yet (#204).
 - **File facts (ADR-0015):** `lstat` without following links and `realpath` come from the local
   Expo module `apps/heimro/modules/stored-file-stat/`, because expo-file-system follows links and
   reports errors as "missing". Adapters get it injected as the `FileStat` interface

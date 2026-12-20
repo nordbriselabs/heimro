@@ -104,6 +104,7 @@ describe('public API (src/index.ts)', () => {
       'createUuidV7Generator',
       'createWall',
       'createWallRepository',
+      'emptyTrash',
       'encodeBackupManifest',
       'ensureDeviceId',
       'hasIntactEndRecord',

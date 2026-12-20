@@ -10,8 +10,9 @@
  * the public API (`src/index.ts`, #112) for the app's housekeeping round, which holds the lock and
  * checks the mode and the files first (`apps/heimro/services/housekeeping/`). `purgeTrashGroup` is
  * in it too (#165), for the app's manual purge, which does the same checks
- * (`apps/heimro/services/trash/`). `emptyTrash` stays out of it, like `purgeGroup`, until the app
- * code that holds the lock for "Papierkorb leeren" calls it.
+ * (`apps/heimro/services/trash/`), and so is `emptyTrash` (#166), for the app's "Papierkorb leeren",
+ * which does the same checks (`apps/heimro/services/trash/empty-trash.ts`). `purgeGroup` stays out
+ * of it.
  *
  * Deleting the purged rows' files (point 4) is the caller's next step: each returns the candidate
  * paths of every purged group, and the file step checks them again with
@@ -218,8 +219,26 @@ export interface EmptyTrashProgress {
   readonly purgedGroups: number;
 }
 
+/**
+ * One group the user confirmed for "Papierkorb leeren": its root and its state as the confirmation
+ * read it. `TrashGroupSummary` and the trash screen's `TrashGroupListItem` are one.
+ */
+export interface ConfirmedTrashGroup extends ConfirmedGroupState {
+  readonly root: PurgeGroupRoot;
+}
+
 /** What "Papierkorb leeren" needs besides the write context. */
 export interface EmptyTrashOptions {
+  /**
+   * The groups the confirmation showed (#166). With it, the run tries only these groups, and each
+   * only as it was confirmed: `purgeGroup` checks the root's `deleted_at` and the members per table
+   * inside the group's transaction, in every pass. A group trashed after the confirmation stays in
+   * the trash; a confirmed group that changed since (restored and trashed again, a cascade that grew
+   * or shrank) fails with `entity-not-found` and stays whole; one no longer in the trash is
+   * skipped. So the run never deletes more than the user saw. The app always passes it; without it
+   * every group is purged as it is at that moment.
+   */
+  readonly confirmed?: readonly ConfirmedTrashGroup[];
   /**
    * Called after each group. It may return a promise, which is awaited before the next group, so
    * the app can let the screen draw its progress between the transactions; no transaction is
@@ -230,11 +249,12 @@ export interface EmptyTrashOptions {
 
 /**
  * "Papierkorb leeren" (ADR-0026, point 3, "Manual purge" and "Empty trash"), after the user
- * confirmed it: every trash group, without the due check and without the clock guard, oldest
- * first, each in its own transaction. A group blocked by another trashed group may be freed once
- * that one is purged, so it repeats passes over the still blocked groups until a pass purges
- * nothing. It returns only the groups still blocked then (e.g. by an active row), for the dialog
- * of point 2, which never offers to purge the blocking group.
+ * confirmed it: every trash group – with `confirmed`, every confirmed group as it was confirmed –
+ * without the due check and without the clock guard, oldest first, each in its own transaction.
+ * A group blocked by another trashed group may be freed once that one is purged, so it repeats
+ * passes over the still blocked groups until a pass purges nothing. It returns only the groups
+ * still blocked then (e.g. by an active row), for the dialog of point 2, which never offers to
+ * purge the blocking group.
  *
  * A failed group (`write-failed`, …) is not tried again in this run. A `rollback-failed` stops
  * it. The `change_log` is not truncated: that belongs to the housekeeping round.
@@ -266,14 +286,20 @@ export async function emptyTrash(
 async function purgeEveryGroup(
   context: WriteContext,
   tally: Tally,
-  { onProgress }: EmptyTrashOptions,
+  { confirmed, onProgress }: EmptyTrashOptions,
 ): Promise<GroupsResult> {
+  const confirmedStates = confirmedByRoot(confirmed);
+  const stateOf = (group: TrashGroup): ConfirmedGroupState | undefined =>
+    confirmedStates?.get(rootKey(group));
   let pending = listTrashGroups(context.db);
+  if (confirmedStates !== undefined) {
+    pending = pending.filter((group) => confirmedStates.has(rootKey(group)));
+  }
   for (let pass = 1; pending.length > 0; pass += 1) {
     const purgedBefore = tally.purgedGroups();
     const stillBlocked: BlockedTrashGroup[] = [];
     for (const [index, group] of pending.entries()) {
-      const attempt = attemptPurge(context, group);
+      const attempt = attemptPurge(context, group, stateOf(group));
       if (attempt.kind === 'blocked') stillBlocked.push(attempt);
       else tally.add(attempt);
       if (stopsRun(attempt)) return tally.result(stillBlocked, true);
@@ -288,6 +314,21 @@ async function purgeEveryGroup(
     pending = stillBlocked.map((blocked) => blocked.group);
   }
   return tally.result([], false);
+}
+
+/** A key that tells group roots apart: table and `id`. */
+function rootKey({ entity, id }: PurgeGroupRoot): string {
+  return JSON.stringify([entity, id]);
+}
+
+/** The confirmed states by root, or undefined without a confirmation. */
+function confirmedByRoot(
+  confirmed: readonly ConfirmedTrashGroup[] | undefined,
+): ReadonlyMap<string, ConfirmedGroupState> | undefined {
+  if (confirmed === undefined) return undefined;
+  return new Map(
+    confirmed.map(({ root, deletedAt, counts }) => [rootKey(root), { deletedAt, counts }]),
+  );
 }
 
 /**
@@ -340,9 +381,13 @@ type PurgeAttempt =
  * Purges `group` in its own transaction. Every `DatabaseError` becomes an attempt, so the next
  * group still runs; any other error is a programmer error and is rethrown.
  */
-function attemptPurge(context: WriteContext, group: TrashGroup): PurgeAttempt {
+function attemptPurge(
+  context: WriteContext,
+  group: TrashGroup,
+  confirmed?: ConfirmedGroupState,
+): PurgeAttempt {
   try {
-    const outcome = purgeGroup(context, { entity: group.entity, id: group.id });
+    const outcome = purgeGroup(context, { entity: group.entity, id: group.id }, confirmed);
     return { kind: 'purged', group, outcome };
   } catch (error) {
     if (!(error instanceof DatabaseError)) throw error;

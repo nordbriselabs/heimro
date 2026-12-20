@@ -3,12 +3,17 @@
  * lock, the held database start, the app's clock, the names in the document directory (restore
  * markers), the session's checkpoint miss counter, the close after `rollback-failed`, and the file
  * step of #188 (`createLivePurgedFilesStep`), which deletes only files no row references any more.
+ * "Papierkorb leeren" (#166, `emptyTrashUnderLock`) gets the same wiring.
  *
  * Importing this file loads no native module: the file step loads its `FileTree` only when a purge
  * freed a file. Errors are logged in development builds only, as fixed identifiers (no path, no
  * ID, no message, no `cause`).
  */
-import { DatabaseError, type TrashGroupSummary } from '@nordbrise/home-core';
+import {
+  DatabaseError,
+  type EmptyTrashProgress,
+  type TrashGroupSummary,
+} from '@nordbrise/home-core';
 import { Paths } from 'expo-file-system';
 
 import { appDataLock } from '../backup/data-lock';
@@ -20,6 +25,7 @@ import {
 import { createLivePurgedFilesStep } from '../housekeeping/expo-purged-files-step';
 import { sessionKeptPurgedFiles } from '../housekeeping/kept-purged-files';
 import { sessionWalCheckpointMisses } from '../housekeeping/wal-checkpoint-misses';
+import { emptyTrashUnderLock, type EmptyTrashOutcome } from './empty-trash';
 import {
   ManualPurgeStepFailedError,
   purgeTrashGroupUnderLock,
@@ -38,6 +44,29 @@ export function purgeTrashGroupLive(confirmed: TrashGroupSummary): Promise<Manua
     keptFiles: sessionKeptPurgedFiles,
     onRollbackFailed: closeLiveDatabaseAfterRollbackFailed,
     reportError: reportInDevelopment,
+  });
+}
+
+/**
+ * "Papierkorb leeren" on the device (#166), with the same wiring as `purgeTrashGroupLive`, for the
+ * groups `confirmed` names, each as confirmed; `onProgress` gets the progress after each group.
+ * Never rejects.
+ */
+export function emptyTrashLive(
+  confirmed: readonly TrashGroupSummary[],
+  onProgress?: (progress: EmptyTrashProgress) => void | Promise<void>,
+): Promise<EmptyTrashOutcome> {
+  return emptyTrashUnderLock({
+    confirmed,
+    lock: appDataLock(),
+    databaseStatus: startLiveDatabase,
+    clock: liveSyncDeps.clock,
+    documentNames: () => Paths.document.list().map((entry) => entry.name),
+    deletePurgedFiles: createLivePurgedFilesStep(),
+    checkpointMisses: sessionWalCheckpointMisses,
+    onRollbackFailed: closeLiveDatabaseAfterRollbackFailed,
+    reportError: reportInDevelopment,
+    ...(onProgress === undefined ? {} : { onProgress }),
   });
 }
 

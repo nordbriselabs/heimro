@@ -100,9 +100,14 @@ export { recordLastBackupAt } from './store/last-backup';
 export { createInMemoryPurgeSkipCounter, type PurgeSkipCounter } from './store/purge-clock-guard';
 export { TRASH_RETENTION_MS } from './store/trash-groups';
 export {
+  emptyTrash,
   purgeTrashGroup,
   runAutomaticPurge,
   type AutomaticPurgeOutcome,
+  type BlockedTrashGroup,
+  type EmptyTrashOptions,
+  type EmptyTrashProgress,
+  type FailedTrashGroup,
   type PurgeWalCheckpoint,
   type TrashGroupPurgeResult,
   type TrashPurgeResult,

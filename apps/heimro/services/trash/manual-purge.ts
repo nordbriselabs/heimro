@@ -158,14 +158,19 @@ async function purgeUnderLock(
 }
 
 /** The write context to purge on, or the outcome that says why nothing runs. */
-type PreconditionCheck =
+export type PreconditionCheck =
   | { readonly kind: 'context'; readonly context: RepositoryContext }
   | { readonly kind: 'not-normal-mode' }
   | { readonly kind: 'restore-marker' }
   | { readonly kind: 'check-failed' };
 
-/** Normal mode and no restore marker. Never throws: in doubt nothing runs. */
-function checkPreconditions(options: ManualPurgeOptions): PreconditionCheck {
+/**
+ * Normal mode and no restore marker. Never throws: in doubt nothing runs. Shared with "Papierkorb
+ * leeren" (`empty-trash.ts`), which runs under the same rules.
+ */
+export function checkPreconditions(
+  options: Pick<ManualPurgeOptions, 'databaseStatus' | 'documentNames' | 'clock' | 'reportError'>,
+): PreconditionCheck {
   try {
     const status = options.databaseStatus();
     if (status.kind !== 'ready') return { kind: 'not-normal-mode' };
@@ -199,8 +204,31 @@ async function runFilesStep(
   }
 }
 
-/** Closes the connection after a `rollback-failed`. Never throws: an error is reported. */
-function closeConnection(database: MigratedDatabase, options: ManualPurgeOptions): void {
+/**
+ * Runs a file step after a purge committed; its throw or rejection is reported as `purged-files`,
+ * never thrown. Used by "Papierkorb leeren" (`empty-trash.ts`).
+ */
+export async function runReportedFilesStep(
+  step: () => unknown,
+  reportError: ReportError,
+): Promise<'done' | 'failed'> {
+  try {
+    await step();
+    return 'done';
+  } catch (error: unknown) {
+    reportError(new ManualPurgeStepFailedError('purged-files', error));
+    return 'failed';
+  }
+}
+
+/**
+ * Closes the connection after a `rollback-failed`. Never throws: an error is reported. Shared with
+ * "Papierkorb leeren".
+ */
+export function closeConnection(
+  database: MigratedDatabase,
+  options: Pick<ManualPurgeOptions, 'onRollbackFailed' | 'reportError'>,
+): void {
   try {
     options.onRollbackFailed(database);
   } catch (error: unknown) {
@@ -208,12 +236,13 @@ function closeConnection(database: MigratedDatabase, options: ManualPurgeOptions
   }
 }
 
-function isCode(error: unknown, code: DatabaseError['detail']['code']): boolean {
+/** Whether `error` is a `DatabaseError` with `code`. */
+export function isCode(error: unknown, code: DatabaseError['detail']['code']): boolean {
   return error instanceof DatabaseError && error.detail.code === code;
 }
 
 /** The clock's time in ms UTC, or NaN if it throws: a count never fails the purge. */
-function timeOf(clock: Clock): number {
+export function timeOf(clock: Clock): number {
   try {
     return clock.now().getTime();
   } catch {

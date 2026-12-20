@@ -30,6 +30,7 @@ import {
   createInMemoryPurgeSkipCounter,
   type PurgeSkipCounter,
 } from './purge-clock-guard';
+import { describeTrashGroup } from './trash-group-summary';
 import { TRASH_RETENTION_MS } from './trash-groups';
 import { emptyTrash, runAutomaticPurge, type EmptyTrashProgress } from './trash-purge';
 import { InvalidWriteDeviceIdError, type WriteContext } from './transaction';
@@ -468,6 +469,52 @@ describe('trash purge', () => {
       expect(progress).toEqual([]);
     });
 
+    it('rolls back a group that fails mid-run as a whole; the groups around it are purged', async () => {
+      // Oldest first: photo B, then the Room with its Wall and a photo on it, then photo A. The
+      // Room's DELETE comes last in its group (leaves first), so the Wall and the photo on it are
+      // deleted inside the transaction before it fails: the rollback must bring them back.
+      const photoOnWall = id('c5');
+      insertRow(
+        opened.database,
+        'photo',
+        photoRow(photoOnWall, { propertyId: PROPERTY_A, roomId: ROOM_A, wallId: WALL_A }),
+      );
+      moveToTrash(opened.database, 'photo', PHOTO_B, {
+        marker: PHOTO_B,
+        deletedAt: TRASHED_AT - 2,
+      });
+      for (const [table, rowId] of [
+        ['room', ROOM_A],
+        ['wall', WALL_A],
+        ['photo', photoOnWall],
+      ] as const) {
+        moveToTrash(opened.database, table, rowId, { marker: ROOM_A, deletedAt: TRASHED_AT - 1 });
+      }
+      moveToTrash(opened.database, 'photo', PHOTO_A, { marker: PHOTO_A });
+      opened.client.exec(
+        `CREATE TEMP TRIGGER fail_room_delete BEFORE DELETE ON main.room
+         WHEN OLD.id = '${ROOM_A}' BEGIN SELECT RAISE(ABORT, 'synthetic delete failure'); END`,
+      );
+      const groupBefore = [
+        storedRow(opened.database, 'room', ROOM_A),
+        storedRow(opened.database, 'wall', WALL_A),
+        storedRow(opened.database, 'photo', photoOnWall),
+      ];
+
+      const { result, progress } = await emptyWithProgress();
+
+      expect(result).toMatchObject({ purgedGroups: 2, blocked: [], stopped: false });
+      expect(result.failed.map((failed) => failed.group.id)).toEqual([ROOM_A]);
+      expect(purgedIds()).toEqual([PHOTO_B, PHOTO_A]);
+      expect([
+        storedRow(opened.database, 'room', ROOM_A),
+        storedRow(opened.database, 'wall', WALL_A),
+        storedRow(opened.database, 'photo', photoOnWall),
+      ]).toEqual(groupBefore);
+      expect(result.filePaths).toEqual([`photo/${PHOTO_A}.jpg`, `photo/${PHOTO_B}.jpg`].sort());
+      expect(progress.map((report) => report.purgedGroups)).toEqual([1, 1, 2]);
+    });
+
     it('works without a progress callback', async () => {
       moveToTrash(opened.database, 'photo', PHOTO_A, { marker: PHOTO_A });
 
@@ -487,6 +534,106 @@ describe('trash purge', () => {
         }),
       ).rejects.toBe(stop);
       expect(purgedIds()).toEqual([PHOTO_A]);
+    });
+
+    describe('with the confirmed groups', () => {
+      /** What the confirmation showed for the group whose root is `table` `rowId`. */
+      const confirmedOf = (table: 'room' | 'wall' | 'photo', rowId: string) =>
+        describeTrashGroup(opened.database, { entity: table, id: rowId });
+
+      const errorCodes = (result: Awaited<ReturnType<typeof emptyTrash>>): unknown[] =>
+        result.failed.map((failed) => [failed.group.id, failed.error.detail.code]);
+
+      it('leaves a group trashed after the confirmation in the trash', async () => {
+        moveToTrash(opened.database, 'photo', PHOTO_A, { marker: PHOTO_A });
+        const confirmed = [confirmedOf('photo', PHOTO_A)];
+        // Trashed while the run waited for the data lock: the user never confirmed it.
+        moveToTrash(opened.database, 'photo', PHOTO_B, {
+          marker: PHOTO_B,
+          deletedAt: TRASHED_AT - 1,
+        });
+        const before = storedRow(opened.database, 'photo', PHOTO_B);
+
+        const result = await emptyTrash(context, { confirmed });
+
+        expect(result).toMatchObject({ purgedGroups: 1, blocked: [], failed: [] });
+        expect(purgedIds()).toEqual([PHOTO_A]);
+        expect(storedRow(opened.database, 'photo', PHOTO_B)).toEqual(before);
+      });
+
+      it('purges nothing for an empty confirmation', async () => {
+        moveToTrash(opened.database, 'photo', PHOTO_A, { marker: PHOTO_A });
+        const before = storedState(opened.database);
+
+        const result = await emptyTrash(context, { confirmed: [] });
+
+        expect(result).toMatchObject({ purgedGroups: 0, walCheckpoint: 'skipped' });
+        expect(storedState(opened.database)).toEqual(before);
+      });
+
+      it('skips a confirmed group that left the trash since', async () => {
+        moveToTrash(opened.database, 'photo', PHOTO_A, { marker: PHOTO_A });
+        const confirmed = [confirmedOf('photo', PHOTO_A)];
+        opened.database.run(
+          sql`UPDATE photo SET deleted_at = NULL, trash_group_id = NULL WHERE id = ${PHOTO_A}`,
+        );
+
+        const result = await emptyTrash(context, { confirmed });
+
+        expect(result).toMatchObject({ purgedGroups: 0, blocked: [], failed: [] });
+        expect(exists('photo', PHOTO_A)).toBe(true);
+      });
+
+      it('refuses a confirmed group whose cascade grew since; it stays whole', async () => {
+        moveToTrash(opened.database, 'photo', PHOTO_A, { marker: PHOTO_A });
+        moveToTrash(opened.database, 'room', ROOM_A, { marker: ROOM_A });
+        const confirmed = [confirmedOf('photo', PHOTO_A), confirmedOf('room', ROOM_A)];
+        // Restored and trashed again, now with its Wall.
+        moveToTrash(opened.database, 'wall', WALL_A, { marker: ROOM_A });
+
+        const result = await emptyTrash(context, { confirmed });
+
+        expect(errorCodes(result)).toEqual([[ROOM_A, 'entity-not-found']]);
+        expect(purgedIds()).toEqual([PHOTO_A]);
+        expect(exists('room', ROOM_A)).toBe(true);
+        expect(exists('wall', WALL_A)).toBe(true);
+      });
+
+      it('refuses a confirmed group trashed again at another time', async () => {
+        moveToTrash(opened.database, 'photo', PHOTO_A, { marker: PHOTO_A });
+        const confirmed = [confirmedOf('photo', PHOTO_A)];
+        moveToTrash(opened.database, 'photo', PHOTO_A, {
+          marker: PHOTO_A,
+          deletedAt: TRASHED_AT + 1,
+        });
+
+        const result = await emptyTrash(context, { confirmed });
+
+        expect(errorCodes(result)).toEqual([[PHOTO_A, 'entity-not-found']]);
+        expect(exists('photo', PHOTO_A)).toBe(true);
+      });
+
+      it('checks the confirmed state again in a later pass', async () => {
+        // Pass 1: the Room is blocked by its trashed Wall, the Wall is purged. Before pass 2 the
+        // Room's group grows by a photo, so pass 2 must refuse it.
+        moveToTrash(opened.database, 'room', ROOM_A, { marker: ROOM_A });
+        moveToTrash(opened.database, 'wall', WALL_A, { marker: WALL_A });
+        const confirmed = [confirmedOf('room', ROOM_A), confirmedOf('wall', WALL_A)];
+
+        const result = await emptyTrash(context, {
+          confirmed,
+          onProgress: ({ pass, triedInPass }) => {
+            if (pass === 1 && triedInPass === 2) {
+              moveToTrash(opened.database, 'photo', PHOTO_A, { marker: ROOM_A });
+            }
+          },
+        });
+
+        expect(errorCodes(result)).toEqual([[ROOM_A, 'entity-not-found']]);
+        expect(purgedIds()).toEqual([WALL_A]);
+        expect(exists('room', ROOM_A)).toBe(true);
+        expect(exists('photo', PHOTO_A)).toBe(true);
+      });
     });
   });
 });
