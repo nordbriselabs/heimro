@@ -1,16 +1,18 @@
 /**
  * Wall detail (spec "Screens and navigation", F2; #187): the Wall's name and its Photos grouped by
  * stage (shell, before plastering, finished; inside a stage in the stored order), each with a
- * preview, its date and its note. A tap opens the full view (`/photo/[photoId]`). Back from it, the
- * frame (`RouteEntityScreen`) reads the Wall and its Photos again, so a photo deleted there is gone
- * here too. A Wall without Photos shows a short empty state. A failed Photo read – also a stage
- * this version does not know (ADR-0011 point 10) – shows a message with "Erneut versuchen" below the
- * Wall's name, never another stage and never the error's text. A preview whose file is missing or
- * unreadable shows a placeholder. Each Photo has "Foto löschen" beside it (#176): the shared delete
- * flow of the full view (`useCascadeDelete`, kind `'photo'`) asks first and moves it to the trash;
- * the screen then reads the Wall again, so the Photo, and a stage left without Photos, are gone.
- * "Abbrechen" writes nothing; a failure is explained by the flow and leaves the Photo as it is. The
- * file stays until the purge.
+ * preview, its date and its note. A tap opens the full view (`/photo/[photoId]`), "Bearbeiten"
+ * below a photo its note and stage (`/photo/edit`, #190). Back from either, the frame
+ * (`RouteEntityScreen`) reads the Wall and its Photos again, so a photo deleted there is gone here
+ * too, and an edited one shows in its new stage (a stage left without photos has no group). A Wall
+ * without Photos shows a short empty state. A failed Photo read – also a stage this version does
+ * not know (ADR-0011 point 10) – shows a message with "Erneut versuchen" below the Wall's name,
+ * never another stage and never the error's text. A preview whose file is missing or unreadable
+ * shows a placeholder. "Foto löschen" next to "Bearbeiten" (#176) runs the shared delete flow of
+ * the full view (`useCascadeDelete`, kind `'photo'`): it asks first and moves the photo to the
+ * trash; the screen then reads the Wall again, so the photo, and a stage left without photos, are
+ * gone. "Abbrechen" writes nothing; a failure is explained by the flow and leaves the photo as it
+ * is. The file stays until the purge. Nothing else is written here.
  */
 import type { Photo, Wall } from '@nordbrise/home-core';
 import { router } from 'expo-router';
@@ -24,6 +26,7 @@ import { repositoryErrorKeys } from '../../services/data-access/repository-error
 import type { ResolveStoredFileUri } from '../../services/files/stored-file-uri';
 import type { RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
+import { editPhotoHref } from '../photos/edit-photo-screen';
 import { photoViewerHref } from '../photos/photo-viewer';
 import { useCascadeDelete } from '../trash/use-cascade-delete';
 import { ActionButton } from '../ui/action-button';
@@ -222,13 +225,13 @@ function PhotoRow({
       ? t('wallDetail.photoLabel', { date, stage })
       : t('wallDetail.photoLabelWithNote', { date, stage, note: photo.note });
   return (
-    <View style={styles.photo}>
+    <View style={styles.photoEntry}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={label}
         accessibilityHint={t('wallDetail.photoHint')}
         onPress={() => router.push(photoViewerHref(photo.id))}
-        style={({ pressed }) => [styles.photoOpen, pressed ? styles.pressed : null]}
+        style={({ pressed }) => [styles.photo, pressed ? styles.photoPressed : null]}
       >
         <PhotoPreview photo={photo} resolveUri={resolveUri} />
         <View style={styles.photoText}>
@@ -236,14 +239,18 @@ function PhotoRow({
           {photo.note === null ? null : <Text style={styles.secondary}>{photo.note}</Text>}
         </View>
       </Pressable>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={t('wallDetail.deleteLabel', { date, stage })}
-        onPress={() => onDelete(photo, date)}
-        style={({ pressed }) => [styles.photoDelete, pressed ? styles.pressed : null]}
-      >
-        <Text style={styles.photoDeleteText}>{t('wallDetail.delete')}</Text>
-      </Pressable>
+      <View style={styles.photoActions}>
+        <ActionButton
+          label={t('wallDetail.edit')}
+          accessibilityLabel={t('wallDetail.editLabel', { date, stage })}
+          onPress={() => router.push(editPhotoHref(photo.id))}
+        />
+        <ActionButton
+          label={t('wallDetail.delete')}
+          accessibilityLabel={t('wallDetail.deleteLabel', { date, stage })}
+          onPress={() => onDelete(photo, date)}
+        />
+      </View>
     </View>
   );
 }
@@ -300,35 +307,21 @@ const styles = StyleSheet.create({
   secondary: { color: '#555555' },
   failure: { gap: 8 },
   failureTitle: { fontSize: 16, fontWeight: '600' },
+  photoEntry: { gap: 8 },
   photo: {
-    minHeight: MIN_TOUCH_TARGET,
-    flexDirection: 'row',
-    alignItems: 'stretch',
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#B0B7C3',
-    backgroundColor: '#F4F6FA',
-    overflow: 'hidden',
-  },
-  photoOpen: {
-    flex: 1,
     minHeight: MIN_TOUCH_TARGET,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
     padding: 8,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#B0B7C3',
+    backgroundColor: '#F4F6FA',
   },
-  photoDelete: {
-    minHeight: MIN_TOUCH_TARGET,
-    minWidth: MIN_TOUCH_TARGET,
-    justifyContent: 'center',
-    paddingHorizontal: 12,
-    borderLeftWidth: 1,
-    borderLeftColor: '#B0B7C3',
-  },
-  // Above 7:1 on the row's background, pressed or not.
-  photoDeleteText: { fontSize: 16, color: '#8A1C1C' },
-  pressed: { backgroundColor: '#DDE3EE' },
+  photoPressed: { backgroundColor: '#DDE3EE' },
+  // "Bearbeiten" and "Foto löschen" side by side, wrapping on a narrow screen.
+  photoActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   photoText: { flex: 1, gap: 2 },
   photoDate: { fontSize: 16, color: '#1A1A1A' },
   preview: {

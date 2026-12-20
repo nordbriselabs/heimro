@@ -10,6 +10,7 @@ import { DatabaseError, type Photo } from '@nordbrise/home-core';
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import { router } from 'expo-router';
 
+import { editPhotoHref } from '../../../features/photos/edit-photo-screen';
 import { photoViewerHref } from '../../../features/photos/photo-viewer';
 import {
   WALL_PHOTO_PREVIEW_TEST_ID,
@@ -155,11 +156,55 @@ describe('WallDetailScreen', () => {
       `file:///document/data/files/${SHELL_SECOND.filePath}`,
       `file:///document/data/files/${FINISHED.filePath}`,
     ]);
-    expect(openButtonLabels()).toEqual([
+    expect(
+      screen.getAllByRole('button').map((button) => button.props.accessibilityLabel as unknown),
+    ).toEqual([
       'Foto vom 22.11.2025, Rohbau',
+      'Foto vom 22.11.2025, Rohbau, bearbeiten',
+      'Foto vom 22.11.2025, Rohbau, löschen',
       'Foto vom 23.11.2025, Rohbau',
+      'Foto vom 23.11.2025, Rohbau, bearbeiten',
+      'Foto vom 23.11.2025, Rohbau, löschen',
       'Foto vom 22.11.2025, Fertig, Notiz: Steckdose 30 cm über dem Boden',
+      'Foto vom 22.11.2025, Fertig, bearbeiten',
+      'Foto vom 22.11.2025, Fertig, löschen',
     ]);
+  });
+
+  it('offers "Bearbeiten" below each photo, which opens its note and stage', async () => {
+    await renderScreen();
+
+    expect(screen.getAllByText('Bearbeiten')).toHaveLength(3);
+
+    await fireEvent.press(
+      screen.getByRole('button', { name: 'Foto vom 23.11.2025, Rohbau, bearbeiten' }),
+    );
+
+    expect(router.push).toHaveBeenCalledWith(editPhotoHref(SHELL_SECOND.id));
+  });
+
+  it('shows an edited photo in its new stage on return, without the group left empty', async () => {
+    const photos = [FINISHED, SHELL_FIRST, SHELL_SECOND];
+    const failing = failingPhotoAccess([], photos);
+    await renderScreen(WALL_ID, { access: failing.access });
+    // Both shell photos were moved on "Foto bearbeiten": one to finished, one before plastering.
+    photos.splice(
+      1,
+      2,
+      { ...SHELL_FIRST, stage: 'finished' },
+      {
+        ...SHELL_SECOND,
+        stage: 'before_plaster',
+        note: 'Leitungen gelegt',
+      },
+    );
+
+    await refocus();
+
+    expect(screen.queryByRole('header', { name: /^Rohbau/ })).toBeNull();
+    expect(screen.getByRole('header', { name: 'Vor dem Verputzen, 1 Foto' })).toBeOnTheScreen();
+    expect(screen.getByRole('header', { name: 'Fertig, 2 Fotos' })).toBeOnTheScreen();
+    expect(screen.getByText('Leitungen gelegt')).toBeOnTheScreen();
   });
 
   it("shows each photo's date and its note, if it has one", async () => {
@@ -303,8 +348,8 @@ describe('WallDetailScreen', () => {
       await renderScreen(WALL_ID, { access: deletableAccess(fakePhotoStore(PHOTOS)) });
 
       expect(screen.getAllByText('Foto löschen')).toHaveLength(3);
-      expect(deleteButton('Foto vom 23.11.2025, Rohbau löschen')).toBeOnTheScreen();
-      expect(deleteButton('Foto vom 22.11.2025, Fertig löschen')).toBeOnTheScreen();
+      expect(deleteButton('Foto vom 23.11.2025, Rohbau, löschen')).toBeOnTheScreen();
+      expect(deleteButton('Foto vom 22.11.2025, Fertig, löschen')).toBeOnTheScreen();
     });
 
     it('asks with the shared dialog; "Abbrechen" writes nothing', async () => {
@@ -314,7 +359,7 @@ describe('WallDetailScreen', () => {
       const alert = spyOnAlert();
       await renderScreen(WALL_ID, { access: deletableAccess(store) });
 
-      await fireEvent.press(deleteButton('Foto vom 23.11.2025, Rohbau löschen'));
+      await fireEvent.press(deleteButton('Foto vom 23.11.2025, Rohbau, löschen'));
 
       expect(alert.last().title).toBe('„Foto vom 23.11.2025“ löschen?');
       expect(alert.last().message).toBe(
@@ -334,7 +379,7 @@ describe('WallDetailScreen', () => {
       const alert = spyOnAlert();
       await renderScreen(WALL_ID, { access: deletableAccess(store) });
 
-      await fireEvent.press(deleteButton('Foto vom 23.11.2025, Rohbau löschen'));
+      await fireEvent.press(deleteButton('Foto vom 23.11.2025, Rohbau, löschen'));
       await alert.press('Löschen');
 
       expect(store.calls).toEqual([`count ${SHELL_SECOND.id}`, `move ${SHELL_SECOND.id}`]);
@@ -352,13 +397,13 @@ describe('WallDetailScreen', () => {
       const alert = spyOnAlert();
       await renderScreen(WALL_ID, { access: deletableAccess(store) });
 
-      await fireEvent.press(deleteButton('Foto vom 22.11.2025, Fertig löschen'));
+      await fireEvent.press(deleteButton('Foto vom 22.11.2025, Fertig, löschen'));
       await alert.press('Löschen');
 
       expect(screen.queryByText('Fertig')).toBeNull();
       expect(screen.getByRole('header', { name: 'Rohbau, 1 Foto' })).toBeOnTheScreen();
 
-      await fireEvent.press(deleteButton('Foto vom 22.11.2025, Rohbau löschen'));
+      await fireEvent.press(deleteButton('Foto vom 22.11.2025, Rohbau, löschen'));
       await alert.press('Löschen');
 
       expect(store.activeIds()).toEqual([]);
@@ -378,7 +423,7 @@ describe('WallDetailScreen', () => {
       const alert = spyOnAlert();
       await renderScreen(WALL_ID, { access: deletableAccess(store) });
 
-      await fireEvent.press(deleteButton('Foto vom 23.11.2025, Rohbau löschen'));
+      await fireEvent.press(deleteButton('Foto vom 23.11.2025, Rohbau, löschen'));
       await alert.press('Löschen');
 
       expect(alert.last().title).toBe('Nicht gelöscht');
@@ -405,7 +450,7 @@ describe('WallDetailScreen', () => {
       const alert = spyOnAlert();
       await renderScreen(WALL_ID, { access: deletableAccess(store) });
 
-      await fireEvent.press(deleteButton('Foto vom 23.11.2025, Rohbau löschen'));
+      await fireEvent.press(deleteButton('Foto vom 23.11.2025, Rohbau, löschen'));
       await alert.press('Löschen');
       await alert.press('Neu laden');
 

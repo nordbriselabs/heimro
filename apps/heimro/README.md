@@ -152,14 +152,15 @@ Expo Router, the routes in `app/` (spec → "Screens and navigation", #305):
   `property/edit?propertyId=…` (`features/property-edit/`), `floor/new?propertyId=…`,
   `floor/edit?propertyId=…` (sorting with up and down buttons, so a screen reader can do it) and
   `floor/rename?floorId=…` (`features/floors/`), `room/new?floorId=…` and `room/rename?roomId=…`
-  (`features/rooms/`), `room/[roomId]` and `wall/[wallId]`. The static `room/new` and
-  `room/rename` win over `room/[roomId]`. Its `unstable_settings.anchor` keeps the overview below a
+  (`features/rooms/`), `room/[roomId]` and `wall/[wallId]`, `photo/[photoId]` (full view) and
+  `photo/edit?photoId=…` (note and stage, `features/photos/`). The static `room/new` and
+  `room/rename` win over `room/[roomId]`, `photo/edit` over `photo/[photoId]`. Its `unstable_settings.anchor` keeps the overview below a
   screen opened by a direct link, so back leads to Home. A route with an ID renders through
   `RouteEntityScreen` (`features/objects/`): an unknown, empty or repeated ID, safe mode or a
   failed read shows an error with the way back to Home ("Zu Home"), and a retry where reading
   again can help. The overview and every `RouteEntityScreen` read again when the user comes back
   to them (`useReloadOnReturn`), so a change saved on a screen above shows at once – except the
-  forms `property/edit`, `room/new`, `room/rename`, `floor/new` and `floor/rename`
+  forms `property/edit`, `room/new`, `room/rename`, `floor/new`, `floor/rename` and `photo/edit`
   (`reloadOnReturn={false}`): a failed read there would replace the form and lose its input.
   `floor/edit` switches it off too and reads its list again itself, so a failed read keeps the
   lock after an uncertain or broken save.
