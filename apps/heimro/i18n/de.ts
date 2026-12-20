@@ -136,6 +136,9 @@ export const de = {
     deleteLabel: 'Foto vom {{date}}, {{stage}}, löschen',
     // A photo has no name; the dialog's title names it by its date, as in the full view.
     deleteName: 'Foto vom {{date}}',
+    // A photo's "Markierungen" (#219): opens the photo editor; read as "Bearbeiten".
+    markings: 'Markierungen',
+    markingsLabel: 'Markierungen auf Foto vom {{date}}, {{stage}}, ansehen',
   },
   // Changing a photo's note and stage from the wall detail (#190). The date stays as it is.
   photoEdit: {
@@ -184,6 +187,45 @@ export const de = {
     deleteLabel: 'Foto {{position}} von {{total}} löschen',
     // A photo has no name: the delete dialog's title names it by its date.
     deleteName: 'Foto vom {{date}}',
+    // Opens the photo editor with the markings of the shown photo (#219).
+    markings: 'Markierungen',
+    markingsLabel: 'Markierungen auf Foto {{position}} von {{total}} ansehen',
+  },
+  // The labels of a utility a marking shows (spec F4, `annotation.utility_type`); one per value
+  // of `UTILITY_TYPES`. Shown next to the colour, so the colour is never the only difference.
+  utilityType: {
+    power: 'Strom',
+    water_cold: 'Kaltwasser',
+    water_hot: 'Warmwasser',
+    heating: 'Heizung',
+    sewage: 'Abwasser',
+    network: 'Netzwerk',
+    gas: 'Gas',
+    other: 'Sonstige',
+  },
+  // The photo editor (#219): a wall photo with its markings, zoom and pan. Opened from the full
+  // view and the wall detail. The date comes formatted (`format.date`).
+  photoEditor: {
+    title: 'Markierungen',
+    close: 'Schließen',
+    imageLabel: 'Foto vom {{date}}, {{stage}}, mit seinen Markierungen',
+    imageHint:
+      'Mit zwei Fingern oder doppeltem Tippen vergrößern, vergrößert mit einem Finger verschieben.',
+    fileUnreadableTitle: 'Foto kann nicht angezeigt werden',
+    fileUnreadable:
+      'Die Bilddatei dieses Fotos fehlt auf dem Gerät oder lässt sich nicht lesen. Die Markierungen sind weiter gespeichert, Heimro hat nichts verändert. Erneut versuchen. Klappt es wieder nicht, den Support kontaktieren.',
+    retry: 'Erneut versuchen',
+    empty: 'Auf diesem Foto ist noch nichts eingezeichnet.',
+    legendTitle: 'Leitungen auf diesem Foto',
+    // One line of the legend: the utility's label next to its colour. `count` picks the plural
+    // form, `number` is the count formatted with `format.number`.
+    legendEntry_one: '{{utility}}: {{number}} Markierung',
+    legendEntry_other: '{{utility}}: {{number}} Markierungen',
+    // Markings whose stored points break their format (ADR-0041 §6): not drawn, nothing changed.
+    invalid_one:
+      'Eine Markierung auf diesem Foto ist beschädigt und wird nicht angezeigt. Das Foto und die anderen Markierungen sind unverändert. Heimro neu starten; bleibt der Hinweis, den Support kontaktieren.',
+    invalid_other:
+      '{{number}} Markierungen auf diesem Foto sind beschädigt und werden nicht angezeigt. Das Foto und die anderen Markierungen sind unverändert. Heimro neu starten; bleibt der Hinweis, den Support kontaktieren.',
   },
   // Creating the property with a template (spec "Core flows" → Onboarding, step 2). The UI calls
   // a Property "Zuhause", as the overview does. The floor names are stored as the floors' names.

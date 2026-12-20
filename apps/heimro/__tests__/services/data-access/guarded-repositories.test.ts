@@ -79,6 +79,17 @@ const METHODS: readonly {
   { repository: 'photo', method: 'countCascade', access: 'read', args: [ID] },
   { repository: 'photo', method: 'moveToTrash', access: 'write', args: [ID] },
   { repository: 'photo', method: 'restore', access: 'write', args: [ID] },
+  { repository: 'annotation', method: 'listByPhoto', access: 'read', args: [ID] },
+  {
+    repository: 'annotation',
+    method: 'create',
+    access: 'write',
+    args: [
+      ID,
+      { photoId: OTHER_ID, kind: 'point', utilityType: 'power', points: [{ x: 0.5, y: 0.5 }] },
+    ],
+  },
+  { repository: 'annotation', method: 'update', access: 'write', args: [ID, { label: 'Dose' }] },
   {
     repository: 'trash',
     method: 'countCascade',
@@ -427,6 +438,7 @@ describe('createGuardedRepositories', () => {
     const repositories = createGuardedRepositories(context(database), guards(createDataLock()));
 
     expect(Object.keys(repositories).sort()).toEqual([
+      'annotation',
       'floor',
       'photo',
       'property',

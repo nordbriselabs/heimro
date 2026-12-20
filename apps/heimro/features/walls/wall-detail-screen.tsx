@@ -26,6 +26,7 @@ import { repositoryErrorKeys } from '../../services/data-access/repository-error
 import type { ResolveStoredFileUri } from '../../services/files/stored-file-uri';
 import type { RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
+import { photoEditorHref } from '../photo-editor/photo-editor-screen';
 import { editPhotoHref } from '../photos/edit-photo-screen';
 import { photoViewerHref } from '../photos/photo-viewer';
 import { useCascadeDelete } from '../trash/use-cascade-delete';
@@ -244,6 +245,11 @@ function PhotoRow({
           label={t('wallDetail.edit')}
           accessibilityLabel={t('wallDetail.editLabel', { date, stage })}
           onPress={() => router.push(editPhotoHref(photo.id))}
+        />
+        <ActionButton
+          label={t('wallDetail.markings')}
+          accessibilityLabel={t('wallDetail.markingsLabel', { date, stage })}
+          onPress={() => router.push(photoEditorHref(photo.id))}
         />
         <ActionButton
           label={t('wallDetail.delete')}

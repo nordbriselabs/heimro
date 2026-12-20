@@ -21,6 +21,12 @@ describe('clampScale', () => {
   it('treats a scale that is no finite number as the minimum', () => {
     expect(clampScale(Number.NaN)).toBe(MIN_SCALE);
   });
+
+  it('takes another maximum where a screen allows more zoom', () => {
+    expect(clampScale(40, 5)).toBe(5);
+    expect(clampScale(4.5, 5)).toBe(4.5);
+    expect(clampScale(0.4, 5)).toBe(MIN_SCALE);
+  });
 });
 
 describe('clampOffset', () => {
