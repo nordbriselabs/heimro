@@ -727,13 +727,16 @@ export const de = {
     // Title of the blocked dialog of one group that stays: its name as in the trash list.
     blockedTitle: '{{title}} bleibt im Papierkorb',
     failedTitle: 'Papierkorb nicht vollständig geleert',
+    // Also a group that changed after the confirmation, which is left in the trash. After a failed
+    // commit it is not certain whether a group is still there, so the text claims no more.
     someFailed_one:
-      '{{number}} Eintrag ließ sich nicht endgültig löschen. Was endgültig gelöscht ist, bleibt gelöscht, kein Eintrag ist halb gelöscht. Neu laden, um zu sehen, was noch im Papierkorb liegt, dann erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen und wieder öffnen.',
+      '{{number}} Eintrag ließ sich nicht endgültig löschen oder hat sich seit der Bestätigung geändert. Was endgültig gelöscht ist, bleibt gelöscht. Neu laden, um zu sehen, was noch im Papierkorb liegt, dann erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen und wieder öffnen.',
     someFailed_other:
-      '{{number}} Einträge ließen sich nicht endgültig löschen. Was endgültig gelöscht ist, bleibt gelöscht, kein Eintrag ist halb gelöscht. Neu laden, um zu sehen, was noch im Papierkorb liegt, dann erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen und wieder öffnen.',
-    // A rollback failed: the connection is closed until the app restarts.
+      '{{number}} Einträge ließen sich nicht endgültig löschen oder haben sich seit der Bestätigung geändert. Was endgültig gelöscht ist, bleibt gelöscht. Neu laden, um zu sehen, was noch im Papierkorb liegt, dann erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen und wieder öffnen.',
+    // A rollback failed: the connection is closed until the app restarts, and the last group's
+    // state is not certain.
     stopped:
-      'Beim Leeren des Papierkorbs hat das Gerät einen Fehler gemeldet. Was endgültig gelöscht ist, bleibt gelöscht, alles andere liegt noch im Papierkorb. Bis zum Neustart ändert Heimro keine Daten. Heimro ganz schließen und wieder öffnen, dann erneut versuchen.',
+      'Beim Leeren des Papierkorbs hat das Gerät einen Fehler gemeldet. Was endgültig gelöscht ist, bleibt gelöscht. Bis zum Neustart ändert Heimro keine Daten. Heimro ganz schließen und wieder öffnen, dann im Papierkorb nachsehen, was noch darin liegt, und erneut versuchen.',
     // The run ended with an error before it went through every group.
     runFailed:
       'Beim Leeren des Papierkorbs ist ein Fehler aufgetreten. Was endgültig gelöscht ist, bleibt gelöscht, alles andere liegt unverändert im Papierkorb. Neu laden und erneut versuchen.',

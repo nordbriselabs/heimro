@@ -85,6 +85,8 @@ function fakeCalls(groups: readonly TrashGroupListItem[] = [ROOM, PHOTO]) {
   const outcomes: EmptyTrashOutcome[] = [];
   const listFailures: unknown[] = [];
   const reports: EmptyTrashProgressView[] = [];
+  /** The groups each run was told the user confirmed. */
+  const confirmed: (readonly TrashGroupListItem[])[] = [];
   const blockerSummary: TrashGroupSummary = {
     root: { entity: 'wall', id: id('9') },
     deletedAt: Date.UTC(2026, 11, 1),
@@ -100,13 +102,14 @@ function fakeCalls(groups: readonly TrashGroupListItem[] = [ROOM, PHOTO]) {
       calls.push('describe');
       return blockerSummary;
     },
-    empty: async (onProgress) => {
+    empty: async (confirmedGroups, onProgress) => {
       calls.push('empty');
+      confirmed.push(confirmedGroups);
       for (const report of reports) await onProgress(report);
       return outcomes.shift() ?? emptied();
     },
   };
-  return { calls, outcomes, listFailures, reports, request };
+  return { calls, outcomes, listFailures, reports, request, confirmed };
 }
 
 function deps(ask: AskDialog, seen: EmptyTrashProgressView[] = []) {
@@ -153,6 +156,16 @@ describe('confirmAndEmptyTrash', () => {
     expect(shown[0]?.buttons.map((button) => button.style)).toEqual(['cancel', 'destructive']);
     expect(shown).toHaveLength(1);
     expect(fake.calls).toEqual(['list', 'empty']);
+  });
+
+  it('empties only the groups the confirmation counted, as read for it', async () => {
+    const fake = fakeCalls([ROOM, PHOTO]);
+    const { ask } = fakeAsk('empty');
+
+    await confirmAndEmptyTrash(fake.request, deps(ask));
+
+    // A group trashed while the run waits for the data lock is not among them (ADR-0026 §2).
+    expect(fake.confirmed).toEqual([[ROOM, PHOTO]]);
   });
 
   it('names no photos and no documents as zero', async () => {
@@ -308,10 +321,14 @@ describe('confirmAndEmptyTrash', () => {
       kind: 'done',
       open: null,
     });
-    expect(shown[1]?.message.startsWith('2 Einträge ließen sich nicht endgültig löschen.')).toBe(
-      true,
-    );
-    expect(shown[1]?.message).toContain('kein Eintrag ist halb gelöscht');
+    expect(
+      shown[1]?.message.startsWith(
+        '2 Einträge ließen sich nicht endgültig löschen oder haben sich seit der Bestätigung geändert.',
+      ),
+    ).toBe(true);
+    // After a failed commit a group may or may not be gone: the text claims nothing about it.
+    expect(shown[1]?.message).not.toContain('halb gelöscht');
+    expect(shown[1]?.message).toContain('Neu laden, um zu sehen, was noch im Papierkorb liegt');
   });
 
   it('names one failed group in the singular', async () => {
@@ -331,7 +348,11 @@ describe('confirmAndEmptyTrash', () => {
 
     await confirmAndEmptyTrash(fake.request, deps(ask));
 
-    expect(shown[1]?.message.startsWith('1 Eintrag ließ sich nicht endgültig löschen.')).toBe(true);
+    expect(
+      shown[1]?.message.startsWith(
+        '1 Eintrag ließ sich nicht endgültig löschen oder hat sich seit der Bestätigung geändert.',
+      ),
+    ).toBe(true);
   });
 
   it('asks for a restart after a stopped run', async () => {
@@ -354,6 +375,8 @@ describe('confirmAndEmptyTrash', () => {
       open: null,
     });
     expect(shown[1]?.message).toContain('Bis zum Neustart ändert Heimro keine Daten.');
+    // The last group's state is not certain after `rollback-failed`.
+    expect(shown[1]?.message).not.toContain('alles andere liegt noch im Papierkorb');
     expect(shown).toHaveLength(2);
   });
 

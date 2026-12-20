@@ -46,13 +46,16 @@ export function purgeTrashGroupLive(confirmed: TrashGroupSummary): Promise<Manua
 }
 
 /**
- * "Papierkorb leeren" on the device (#166), with the same wiring as `purgeTrashGroupLive`;
- * `onProgress` gets the progress after each group. Never rejects.
+ * "Papierkorb leeren" on the device (#166), with the same wiring as `purgeTrashGroupLive`, for the
+ * groups `confirmed` names, each as confirmed; `onProgress` gets the progress after each group.
+ * Never rejects.
  */
 export function emptyTrashLive(
+  confirmed: readonly TrashGroupSummary[],
   onProgress?: (progress: EmptyTrashProgress) => void | Promise<void>,
 ): Promise<EmptyTrashOutcome> {
   return emptyTrashUnderLock({
+    confirmed,
     lock: appDataLock(),
     databaseStatus: startLiveDatabase,
     clock: liveSyncDeps.clock,

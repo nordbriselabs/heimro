@@ -4,7 +4,7 @@
  * flow runs starts nothing. Between two groups the run waits for the next macrotask, so React can
  * draw the progress; the screen stays usable meanwhile.
  */
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { askWithAlert, type AskDialog } from '../../services/dialog';
@@ -47,6 +47,15 @@ export function useEmptyTrash({
 }: EmptyTrashHandlers): EmptyTrashState {
   const { t } = useTranslation();
   const runningRef = useRef(false);
+  // A flow outlives the screen when the user leaves it during the run: then nothing navigates or
+  // reloads from wherever the user is now.
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<EmptyTrashProgressView | null>(null);
   const start = useCallback(
@@ -60,6 +69,7 @@ export function useEmptyTrash({
       };
       void confirmAndEmptyTrash(request, { ask, t, onProgress })
         .then((outcome) => {
+          if (!mountedRef.current) return;
           switch (outcome.kind) {
             case 'done':
               onReload();

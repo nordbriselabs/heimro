@@ -9,6 +9,7 @@ import {
   type DeviceId,
   type EmptyTrashProgress,
   type MigratedDatabase,
+  type TrashGroupSummary,
   type TrashPurgeResult,
 } from '@nordbrise/home-core';
 
@@ -42,6 +43,11 @@ const safeMode: DatabaseStatus = {
   storageFull: false,
   bytesNeeded: null,
 };
+
+/** What the confirmation showed: one photo. */
+const CONFIRMED: readonly TrashGroupSummary[] = [
+  { root: { entity: 'photo', id: PHOTO_ID }, deletedAt: NOW_MS - 60_000, counts: { photo: 1 } },
+];
 
 const writeFailed = new DatabaseError({
   code: 'write-failed',
@@ -77,6 +83,7 @@ describe('emptyTrashUnderLock', () => {
 
   function options(overrides: Partial<EmptyTrashOptions> = {}): EmptyTrashOptions {
     return {
+      confirmed: CONFIRMED,
       lock,
       databaseStatus: () => ready,
       clock,
@@ -124,7 +131,10 @@ describe('emptyTrashUnderLock', () => {
       stopped: false,
       filesStep: 'done',
     });
-    expect(emptyMock).toHaveBeenCalledWith(context, { onProgress: expect.any(Function) });
+    expect(emptyMock).toHaveBeenCalledWith(context, {
+      confirmed: CONFIRMED,
+      onProgress: expect.any(Function),
+    });
     expect(seen).toEqual([progress]);
     expect(deletePurgedFiles).toHaveBeenCalledWith({ context, purge: result() });
     expect(reportError).not.toHaveBeenCalled();
@@ -135,7 +145,8 @@ describe('emptyTrashUnderLock', () => {
 
     await emptyTrashUnderLock(options());
 
-    expect(emptyMock).toHaveBeenCalledWith(context, {});
+    // Only the confirmed groups, each as confirmed: home-core checks them under the lock.
+    expect(emptyMock).toHaveBeenCalledWith(context, { confirmed: CONFIRMED });
   });
 
   it('waits for an operation that holds the data lock, and does not block writes', async () => {

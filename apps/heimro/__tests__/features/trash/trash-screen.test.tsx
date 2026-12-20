@@ -21,6 +21,7 @@ import { format } from '../../../i18n/format';
 import type { DataAccess } from '../../../services/data-access/data-access';
 import { DataAccessProvider } from '../../../services/data-access/data-access-context';
 import type { AskDialog, Dialog } from '../../../services/dialog';
+import type { EmptyTrashOutcome } from '../../../services/trash/empty-trash';
 import type { ManualPurgeOutcome } from '../../../services/trash/manual-purge';
 import { refocus } from '../../../test-support/fake-focus';
 import { fakeReadAccess } from '../../../test-support/fake-read-access';
@@ -416,7 +417,7 @@ describe('TrashScreen "Papierkorb leeren"', () => {
   function fakeEmpty(trash: FakeTrashList, left: readonly TrashGroupListItem[] = []) {
     const runs: number[] = [];
     let gate: Promise<void> = Promise.resolve();
-    const empty: NonNullable<TrashScreenProps['empty']> = async (onProgress) => {
+    const empty: NonNullable<TrashScreenProps['empty']> = async (_confirmed, onProgress) => {
       runs.push(runs.length + 1);
       await onProgress({ pass: 1, triedInPass: 1, groupsInPass: 2, purgedGroups: 1 });
       await gate;
@@ -440,6 +441,21 @@ describe('TrashScreen "Papierkorb leeren"', () => {
       },
     };
   }
+
+  /** A run that leaves the Kitchen blocked by its active Wall. */
+  const blockedByActiveWall = (): EmptyTrashOutcome => ({
+    kind: 'emptied',
+    purgedGroups: 0,
+    blocked: [
+      {
+        group: { ...KITCHEN.root, deletedAt: KITCHEN.deletedAt },
+        error: blockedBy('active', 'wall', WALL_ID),
+      },
+    ],
+    failed: [],
+    stopped: false,
+    filesStep: 'skipped',
+  });
 
   it('offers it only for a trash that is not empty', async () => {
     const trash = fakeTrashList([]);
@@ -548,6 +564,49 @@ describe('TrashScreen "Papierkorb leeren"', () => {
     // The screen's read, the confirmation's, and the read after "Neu laden".
     expect(trash.listCalls()).toBe(3);
     expect(screen.getByLabelText(KITCHEN_LABEL)).toBeOnTheScreen();
+  });
+
+  it('opens nothing once the user left the screen during the run', async () => {
+    const trash = fakeTrashList([KITCHEN]);
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const empty: NonNullable<TrashScreenProps['empty']> = async () => {
+      await gate;
+      return blockedByActiveWall();
+    };
+    const dialogs = fakeAsk('empty', 'open');
+    const view = await render(
+      <DataAccessProvider value={readyAccess(trash)}>
+        <TrashScreen empty={empty} ask={dialogs.ask} />
+      </DataAccessProvider>,
+    );
+
+    await pressAndSettle(EMPTY_BUTTON);
+    await act(async () => {
+      view.unmount();
+    });
+    await act(async () => {
+      release();
+      await settle();
+    });
+
+    expect(dialogs.titles).toEqual(['Papierkorb leeren?', 'Raum Küche bleibt im Papierkorb']);
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it('opens an active blocker on its own screen while the screen is still shown', async () => {
+    const trash = fakeTrashList([KITCHEN]);
+    const empty: NonNullable<TrashScreenProps['empty']> = () =>
+      Promise.resolve(blockedByActiveWall());
+    const dialogs = fakeAsk('empty', 'open');
+    await renderScreen(readyAccess(trash), { empty, ask: dialogs.ask });
+
+    await pressAndSettle(EMPTY_BUTTON);
+
+    expect(router.push).toHaveBeenCalledWith({
+      pathname: '/wall/[wallId]',
+      params: { wallId: WALL_ID },
+    });
   });
 
   it('reads nothing again after a failure the user closed', async () => {

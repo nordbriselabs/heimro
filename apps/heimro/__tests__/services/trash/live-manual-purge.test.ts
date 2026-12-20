@@ -129,9 +129,12 @@ describe('emptyTrashLive', () => {
   it('empties the trash with the same live wiring as "Endgültig löschen"', async () => {
     const onProgress = jest.fn<() => void>();
 
-    await expect(emptyTrashLive(onProgress)).resolves.toMatchObject({ kind: 'emptied' });
+    await expect(emptyTrashLive([CONFIRMED], onProgress)).resolves.toMatchObject({
+      kind: 'emptied',
+    });
 
     const options = passedEmptyOptions();
+    expect(options.confirmed).toEqual([CONFIRMED]);
     expect(options.lock).toBe(appDataLock());
     expect(options.databaseStatus).toBe(startLiveDatabase);
     expect(options.clock).toBe(liveSyncDeps.clock);
@@ -145,7 +148,7 @@ describe('emptyTrashLive', () => {
   it('passes no progress callback when it gets none', async () => {
     emptyMock.mockClear();
 
-    await emptyTrashLive();
+    await emptyTrashLive([CONFIRMED]);
 
     expect(passedEmptyOptions()).not.toHaveProperty('onProgress');
   });

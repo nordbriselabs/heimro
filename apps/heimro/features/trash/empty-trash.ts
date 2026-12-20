@@ -40,8 +40,12 @@ export interface EmptyTrashRequest {
   readonly listGroups: () => readonly TrashGroupListItem[];
   /** `TrashRepository.describeGroup`: reads only; for a trashed blocking item's date. */
   readonly describeGroup: PurgeGroupRequest['describeGroup'];
-  /** Empties the trash under the data lock (`emptyTrashUnderLock`); never rejects. */
+  /**
+   * Empties the trash under the data lock (`emptyTrashUnderLock`); never rejects. `confirmed`: the
+   * groups the confirmation counted; only these are purged, each only as it was read then.
+   */
   readonly empty: (
+    confirmed: readonly TrashGroupListItem[],
     onProgress: (progress: EmptyTrashProgressView) => void | Promise<void>,
   ) => Promise<EmptyTrashOutcome>;
 }
@@ -168,7 +172,9 @@ export async function confirmAndEmptyTrash(
     if (groups.length === 0) return { kind: 'cancelled' };
     if ((await ask(confirmDialog(groups, t))) !== 'empty') return { kind: 'cancelled' };
 
-    const outcome = await request.empty(onProgress);
+    // The groups just counted: a group trashed or changed while the run waits for the data lock
+    // stays in the trash (ADR-0026 §2).
+    const outcome = await request.empty(groups, onProgress);
     switch (outcome.kind) {
       case 'not-normal-mode':
         await ask(closeOnly(t('trashEmpty.notNormalMode'), t));

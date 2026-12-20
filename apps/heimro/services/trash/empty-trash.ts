@@ -5,7 +5,9 @@
  * only in normal mode, never while `restore.json` or `restore-rollback.json` exists, and never
  * beside a backup, a restore or a support data write (ADR-0012 B1, R0).
  *
- * home-core purges every trash group in its own transaction, oldest first, in passes until nothing
+ * home-core purges every confirmed trash group, as it was confirmed, in its own transaction (a
+ * group trashed or changed after the confirmation stays in the trash), oldest first, in passes
+ * until nothing
  * more is freed. Between two groups it awaits `onProgress`, with no transaction open, so the screen
  * can draw its progress. A group is purged whole or not at all: whatever ends the run (an error, a
  * crash, the app being closed), groups purged before stay purged and every other group stays whole
@@ -25,6 +27,7 @@ import {
   type EmptyTrashProgress,
   type FailedTrashGroup,
   type RepositoryContext,
+  type TrashGroupSummary,
   type TrashPurgeResult,
 } from '@nordbrise/home-core';
 
@@ -48,6 +51,12 @@ export interface EmptyTrashFilesInput {
 
 /** What `emptyTrashUnderLock` needs: the options of the manual purge, with its own file step. */
 export interface EmptyTrashOptions extends Omit<ManualPurgeOptions, 'deletePurgedFiles'> {
+  /**
+   * The groups the confirmation showed, as read for it. The run purges only these, each only as it
+   * was confirmed (home-core checks it inside each group's transaction): a group trashed or changed
+   * while the run waited for the data lock is never deleted unconfirmed (ADR-0026 §2).
+   */
+  readonly confirmed: readonly TrashGroupSummary[];
   /** Deletes the purged rows' files after the run, still under the lock. May throw or reject. */
   readonly deletePurgedFiles: (
     input: EmptyTrashFilesInput,
@@ -109,10 +118,10 @@ async function emptyUnderLock(options: EmptyTrashOptions): Promise<EmptyTrashOut
 
   let purge: TrashPurgeResult;
   try {
-    purge = await emptyTrash(
-      context,
-      options.onProgress === undefined ? {} : { onProgress: options.onProgress },
-    );
+    purge = await emptyTrash(context, {
+      confirmed: options.confirmed,
+      ...(options.onProgress === undefined ? {} : { onProgress: options.onProgress }),
+    });
   } catch (error: unknown) {
     options.reportError(new ManualPurgeStepFailedError('purge', error));
     return { kind: 'failed', error };

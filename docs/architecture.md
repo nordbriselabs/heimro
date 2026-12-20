@@ -104,7 +104,9 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   above its rows; the flow is `confirmAndEmptyTrash` (`features/trash/empty-trash.ts`), the run
   `emptyTrashLive` (`services/trash/live-manual-purge.ts`): `emptyTrashUnderLock` calls
   home-core's `emptyTrash` under the data lock with the same checks, one transaction per group, and
-  draws the progress between groups. At the end only the groups still blocked get the dialog of
+  draws the progress between groups. It purges only the groups the confirmation counted, each only
+  as it was then (checked in its transaction): a group trashed or changed while the run waited for
+  the lock stays in the trash. At the end only the groups still blocked get the dialog of
   ADR-0026 §2; the purged rows' files go to the file step of #188.
 - **File facts (ADR-0015):** `lstat` without following links and `realpath` come from the local
   Expo module `apps/heimro/modules/stored-file-stat/`, because expo-file-system follows links and
