@@ -71,6 +71,7 @@ export {
 export * from './entities';
 export * from './migrations';
 export {
+  createAnnotationRepository,
   createCalibrationRepository,
   createFloorRepository,
   createPhotoRepository,
@@ -78,6 +79,8 @@ export {
   createRoomRepository,
   createTrashRepository,
   createWallRepository,
+  type AnnotationListEntry,
+  type AnnotationRepository,
   type CalibrationRepository,
   type CascadeCounts,
   type CascadeRoot,
@@ -90,6 +93,7 @@ export {
   type TrashGroupSummary,
   type TrashRepository,
   type FloorRepository,
+  type InvalidAnnotationEntry,
   type PhotoRepository,
   type PropertyRepository,
   type RepositoryContext,

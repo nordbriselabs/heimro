@@ -29,7 +29,7 @@ export {
   type RoomPatch,
 } from './room';
 export { createWall, type Wall, type WallInput, type WallPatch } from './wall';
-export type { Annotation } from './annotation';
+export type { Annotation, AnnotationInput } from './annotation';
 export type { Calibration, CalibrationInput, CalibrationInputError } from './calibration';
 export type { DrawingValueFormatError, NormalizedPoint } from './drawing-format';
 export {

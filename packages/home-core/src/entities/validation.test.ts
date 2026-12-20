@@ -3,6 +3,7 @@ import { TIMESTAMP_LIMIT } from '../schema/timestamp-columns';
 import {
   checkAddress,
   checkIfGiven,
+  checkLabel,
   checkMoment,
   checkName,
   checkNotes,
@@ -292,6 +293,30 @@ describe.each([
     expect(rule(field, `\u0000${'a'.repeat(max)}`)).toEqual({
       ok: false,
       error: { field, code: 'invalidCharacters', codePoints: [0x00] },
+    });
+  });
+});
+
+describe('checkLabel', () => {
+  it('turns a missing, blank or line-break-only label into null', () => {
+    for (const value of [undefined, null, '', '   ', '\r\n\t']) {
+      expect(checkLabel('label', value)).toEqual({ ok: true, value: null });
+    }
+  });
+
+  it('cleans a label like a name: line breaks become a space, NFC, trimmed', () => {
+    expectAccepted(checkLabel('label', ` ${KUECHE_NFD}\r\nLeitung `), `${KUECHE_NFC} Leitung`);
+  });
+
+  it('refuses characters a name refuses, and more than 120 code points', () => {
+    expect(checkLabel('label', `a${LINE_SEPARATOR}b`)).toEqual({
+      ok: false,
+      error: { field: 'label', code: 'invalidCharacters', codePoints: [0x2028] },
+    });
+    expectAccepted(checkLabel('label', HOUSE_EMOJI.repeat(120)), HOUSE_EMOJI.repeat(120));
+    expect(checkLabel('label', 'a'.repeat(121))).toEqual({
+      ok: false,
+      error: { field: 'label', code: 'tooLong', max: 120, actual: 121 },
     });
   });
 });

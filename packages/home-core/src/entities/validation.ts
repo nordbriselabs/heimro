@@ -274,6 +274,20 @@ export function checkName<F extends string>(
   return checkTextContent(field, text, NAME_RULE);
 }
 
+/**
+ * Rule for `Annotation.label`: an optional name. Cleaned like `checkName`; missing, blank or only
+ * line breaks becomes `null`. Otherwise the name rule: no control characters, U+2028/2029, bidi
+ * controls or lone surrogates (`invalidCharacters`), at most 120 code points (`tooLong`).
+ */
+export function checkLabel<F extends string>(
+  field: F,
+  value: string | null | undefined,
+): FieldCheck<string | null, F> {
+  const text = cleanName(value ?? '');
+  if (text === '') return passed(null);
+  return checkTextContent(field, text, NAME_RULE);
+}
+
 /** Rule for `Room.notes` and `Photo.note`: optional, up to 5,000 code points, multi-line. */
 export function checkNotes<F extends string>(
   field: F,

@@ -1,4 +1,10 @@
 /** The public part of the repositories, re-exported by `src/index.ts`. */
+export {
+  createAnnotationRepository,
+  type AnnotationListEntry,
+  type AnnotationRepository,
+  type InvalidAnnotationEntry,
+} from './annotation-repository';
 export { createCalibrationRepository, type CalibrationRepository } from './calibration-repository';
 export type { RepositoryContext } from './context';
 export { createFloorRepository, type FloorRepository } from './floor-repository';
