@@ -1,6 +1,6 @@
 /**
- * `AnnotationRepository` (#214): creating the markings of a Photo and listing them, with the
- * broken entries of ADR-0041 §6. On real SQLite, the list also on `openExpoLikeDatabase`, which
+ * `AnnotationRepository` (#214, #215): creating, changing and listing the markings of a Photo,
+ * with the broken entries of ADR-0041 §6. On real SQLite, also on `openExpoLikeDatabase`, which
  * keeps statements active as expo-sqlite does (#127). Synthetic data only; no real photo or file.
  */
 import { randomFillSync } from 'node:crypto';
@@ -9,13 +9,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setUpConnection } from '../database/connection';
-import type { AnnotationInput } from '../entities/annotation';
+import type { AnnotationInput, AnnotationPatch } from '../entities/annotation';
 import type { NormalizedPoint } from '../entities/drawing-format';
 import type { PhotoInput } from '../entities/photo';
 import { runMigrations } from '../migrations/runner';
 import { changeLog } from '../schema/change-log';
-import { annotation } from '../schema/drawing';
+import { annotation, calibration, measurement } from '../schema/drawing';
+import { photo } from '../schema/tables';
 import { ensureDeviceId } from '../store/device-id';
+import { insertEntity } from '../store/entity-writes';
+import { writeTransaction } from '../store/transaction';
+import { purgeTrashGroup } from '../store/trash-purge';
 import type { EntityId } from '../sync';
 import { openExpoLikeDatabase, vacuumIntoError } from '../testing/expo-like-database';
 import { openMigratedDatabase, type MigratedTestDatabase } from '../testing/migrated-database';
@@ -33,11 +37,13 @@ import {
 } from '../testing/repository-test-kit';
 import { createUuidV7Generator } from '../uuid';
 import { createAnnotationRepository, type AnnotationRepository } from './annotation-repository';
+import { createCalibrationRepository } from './calibration-repository';
 import type { RepositoryContext } from './context';
 import { createFloorRepository } from './floor-repository';
 import { createPhotoRepository } from './photo-repository';
 import { createPropertyRepository } from './property-repository';
 import { createRoomRepository } from './room-repository';
+import { createTrashRepository } from './trash-repository';
 import { createWallRepository } from './wall-repository';
 
 // PROPERTY > FLOOR > ROOM > WALL with PHOTO and OTHER_PHOTO.
@@ -52,6 +58,9 @@ const ANNOTATION_B = '019a8f3c-5e2b-7d41-9c3a-000000000a02';
 const ANNOTATION_C = '019a8f3c-5e2b-7d41-9c3a-000000000a03';
 const ANNOTATION_D = '019a8f3c-5e2b-7d41-9c3a-000000000a04';
 const MISSING_ID = '019a8f3c-5e2b-7d41-9c3a-0000000000ff';
+const CALIBRATION_ID = '019a8f3c-5e2b-7d41-9c3a-000000000c01';
+const MEASUREMENT_A = '019a8f3c-5e2b-7d41-9c3a-000000000d01';
+const MEASUREMENT_B = '019a8f3c-5e2b-7d41-9c3a-000000000d02';
 
 /** A moment in 2026, before the stepping clock's first reading. */
 const TAKEN_AT = 1_790_000_000_000;
@@ -328,6 +337,350 @@ describe('AnnotationRepository', () => {
     });
   });
 
+  describe('update', () => {
+    /** Everything an update must leave alone: photos, calibrations and measurements as stored. */
+    const neighbours = () => ({
+      photos: opened.database.select().from(photo).all(),
+      calibrations: opened.database.select().from(calibration).all(),
+      measurements: opened.database.select().from(measurement).all(),
+    });
+
+    /** A measurement of the annotation `annotationId`, through the write path. */
+    const seedMeasurement = (id: EntityId, annotationId: EntityId): void => {
+      writeTransaction(context, (writer) =>
+        insertEntity(writer, 'measurement', {
+          id,
+          annotationId,
+          reference: 'floor',
+          distanceCm: 42.5,
+          isEstimated: true,
+        }),
+      );
+    };
+
+    /** The stored row of `id`. */
+    const storedRow = (id: EntityId) => contents().annotations.find((row) => row.id === id) ?? null;
+
+    it('changes utility, label and note in one transaction with its update entry', () => {
+      const created = valueOf(annotations.create(ANNOTATION_A, line({ label: 'Herd' })));
+      const before = contents();
+
+      const updated = valueOf(
+        annotations.update(ANNOTATION_A, {
+          utilityType: 'network',
+          label: ' Router ',
+          note: 'Cat 7',
+        }),
+      );
+
+      const writtenAt = clock.readings.at(-1);
+      expect(updated).toStrictEqual({
+        ...created,
+        utilityType: 'network',
+        label: 'Router',
+        note: 'Cat 7',
+        updatedAt: writtenAt,
+      });
+      expect(writtenAt).toBeGreaterThan(created.updatedAt);
+      expect(storedRow(ANNOTATION_A)).toEqual(
+        asStoredRow({
+          ...updated,
+          points: '{"v":1,"points":[{"x":0.125,"y":0.5},{"x":0.75,"y":0.5}]}',
+        }),
+      );
+      expect(contents().changeLog).toHaveLength(before.changeLog.length + 1);
+      expect(contents().changeLog.at(-1)).toMatchObject({
+        entity: 'annotation',
+        entityId: ANNOTATION_A,
+        op: 'update',
+        changedFields: '["label","note","utility_type"]',
+        changedAt: writtenAt,
+        deviceId: opened.deviceId,
+      });
+    });
+
+    it('moves a marking: new points, rounded and stored as ADR-0041 text', () => {
+      valueOf(annotations.create(ANNOTATION_A, line()));
+
+      const moved = valueOf(
+        annotations.update(ANNOTATION_A, {
+          points: [{ x: 0.2000004, y: 0.25 }, { x: 0.8, y: 0.25, z: 3 } as NormalizedPoint],
+        }),
+      );
+
+      expect(moved.points).toEqual([
+        { x: 0.2, y: 0.25 },
+        { x: 0.8, y: 0.25 },
+      ]);
+      expect(moved.kind).toBe('line');
+      expect(storedRow(ANNOTATION_A)?.points).toBe(
+        '{"v":1,"points":[{"x":0.2,"y":0.25},{"x":0.8,"y":0.25}]}',
+      );
+      expect(contents().changeLog.at(-1)).toMatchObject({
+        op: 'update',
+        changedFields: '["points"]',
+      });
+    });
+
+    it('gives a polyline another number of points within its kind', () => {
+      valueOf(annotations.create(ANNOTATION_A, line({ kind: 'polyline' })));
+      const points = [START, { x: 0.5, y: 0.75 }, END];
+
+      expect(valueOf(annotations.update(ANNOTATION_A, { points })).points).toEqual(points);
+    });
+
+    it('keeps the stored kind and photo, whatever an untyped caller passes', () => {
+      valueOf(annotations.create(ANNOTATION_A, line()));
+      const patch = {
+        kind: 'point',
+        photoId: OTHER_PHOTO_ID,
+        isTransferred: true,
+        label: 'Neu',
+      } as AnnotationPatch;
+
+      const updated = valueOf(annotations.update(ANNOTATION_A, patch));
+
+      expect(updated).toMatchObject({
+        kind: 'line',
+        photoId: PHOTO_ID,
+        isTransferred: false,
+        label: 'Neu',
+      });
+      expect(storedRow(ANNOTATION_A)).toMatchObject({ kind: 'line', photoId: PHOTO_ID });
+    });
+
+    it('leaves the photo, other markings, calibrations and measurements untouched', () => {
+      valueOf(annotations.create(ANNOTATION_A, line()));
+      valueOf(annotations.create(ANNOTATION_B, line({ utilityType: 'gas' })));
+      valueOf(annotations.create(ANNOTATION_C, line({ photoId: OTHER_PHOTO_ID })));
+      valueOf(
+        createCalibrationRepository(context).set(CALIBRATION_ID, {
+          photoId: PHOTO_ID,
+          pointA: START,
+          pointB: END,
+          realLengthCm: 100,
+        }),
+      );
+      seedMeasurement(MEASUREMENT_A, ANNOTATION_A);
+      seedMeasurement(MEASUREMENT_B, ANNOTATION_B);
+      const others = contents().annotations.filter((row) => row.id !== ANNOTATION_A);
+      const before = neighbours();
+
+      valueOf(
+        annotations.update(ANNOTATION_A, {
+          utilityType: 'water_hot',
+          points: [
+            { x: 0, y: 0 },
+            { x: 1, y: 1 },
+          ],
+          label: 'Bad',
+          note: null,
+        }),
+      );
+
+      expect(neighbours()).toEqual(before);
+      expect(contents().annotations.filter((row) => row.id !== ANNOTATION_A)).toEqual(others);
+    });
+
+    it('writes nothing for a patch that changes no value', () => {
+      valueOf(annotations.create(ANNOTATION_A, line({ label: 'Herd' })));
+      const before = contents();
+
+      const updated = valueOf(
+        annotations.update(ANNOTATION_A, { points: LINE_POINTS, label: ' Herd ', note: '' }),
+      );
+
+      expect(contents()).toEqual(before);
+      expect(updated.updatedAt).toBe(before.annotations[0]?.updatedAt);
+    });
+
+    it('returns every invalid field, the points checked against the stored kind', () => {
+      valueOf(annotations.create(ANNOTATION_A, line({ kind: 'point', points: [START] })));
+      const before = contents();
+
+      const result = annotations.update(ANNOTATION_A, {
+        points: LINE_POINTS,
+        label: '\u0007',
+      });
+
+      expect(result).toStrictEqual({
+        ok: false,
+        error: {
+          kind: 'validation',
+          issues: [
+            { field: 'points', code: 'outOfRange', min: 1, max: 1 },
+            { field: 'label', code: 'invalidCharacters', codePoints: [7] },
+          ],
+        },
+      });
+      expect(contents()).toEqual(before);
+    });
+
+    it.each([
+      ['a coordinate above 1', [{ x: 0.5, y: 1.0000006 }, START]],
+      ['NaN', [{ x: Number.NaN, y: 0.5 }, START]],
+      ['no array', { 0: START, 1: END, length: 2 }],
+    ])('refuses %s as invalidJsonValue and writes nothing', (_case, points) => {
+      valueOf(annotations.create(ANNOTATION_A, line()));
+      const before = contents();
+
+      const error = rejectionOf(() =>
+        annotations.update(ANNOTATION_A, { points: points as NormalizedPoint[] }),
+      );
+
+      expect(error).toMatchObject({
+        code: 'invalidJsonValue',
+        entity: 'annotation',
+        column: 'points',
+      });
+      expect(contents()).toEqual(before);
+    });
+
+    it('refuses a utility type outside the list and writes nothing', () => {
+      valueOf(annotations.create(ANNOTATION_A, line()));
+      const before = contents();
+
+      const error = rejectionOf(() =>
+        annotations.update(ANNOTATION_A, { utilityType: 'steam' as 'power' }),
+      );
+
+      expect(error).toMatchObject({
+        code: 'unknownEnumValue',
+        entity: 'annotation',
+        column: 'utility_type',
+      });
+      expect(contents()).toEqual(before);
+    });
+
+    it('refuses a missing marking as entity-not-found and writes nothing', () => {
+      const before = contents();
+
+      const error = databaseErrorOf(() => annotations.update(MISSING_ID, { label: 'x' }));
+
+      expect(error.detail).toEqual({
+        code: 'entity-not-found',
+        entity: 'annotation',
+        id: MISSING_ID,
+      });
+      expect(contents()).toEqual(before);
+    });
+
+    it('refuses a marking in the trash as entity-deleted and writes nothing', () => {
+      valueOf(annotations.create(ANNOTATION_A, line()));
+      trashRow(context, 'annotation', ANNOTATION_A);
+      const before = contents();
+
+      const error = databaseErrorOf(() =>
+        annotations.update(ANNOTATION_A, { points: [START, START] }),
+      );
+
+      expect(error.detail).toEqual({
+        code: 'entity-deleted',
+        entity: 'annotation',
+        id: ANNOTATION_A,
+      });
+      expect(contents()).toEqual(before);
+    });
+
+    it.each(NON_STRING_IDS)('refuses %s as invalidId before any SQL', (_c, id) => {
+      opened.client.close();
+
+      const error = rejectionOf(() => annotations.update(id as EntityId, { label: 'x' }));
+
+      expect(error).toMatchObject({ code: 'invalidId', entity: 'annotation', column: 'id' });
+    });
+
+    it.each([
+      [
+        'a wrong number of points',
+        'line',
+        '{"v":1,"points":[{"x":0.25,"y":0.5}]}',
+        'wrong-point-count',
+      ],
+      ['an unknown version', 'polyline', '{"v":2,"points":[]}', 'unknown-version'],
+      ['text that is no JSON', 'point', 'not json 0.25', 'not-json'],
+    ])(
+      'refuses a marking with %s as invalid-stored-value and writes nothing',
+      (_c, kind, points, reason) => {
+        seedStored(ANNOTATION_A, kind, 'power', points);
+        const before = contents();
+
+        const error = databaseErrorOf(() => annotations.update(ANNOTATION_A, { label: 'Neu' }));
+
+        expect(error.detail).toEqual({
+          code: 'invalid-stored-value',
+          table: 'annotation',
+          id: ANNOTATION_A,
+          column: 'points',
+          reason,
+        });
+        expect(contents()).toEqual(before);
+      },
+    );
+
+    it('also refuses new points for a broken marking: they never overwrite it', () => {
+      seedStored(ANNOTATION_A, 'line', 'power', '{"v":2,"points":[]}');
+      const before = contents();
+
+      const error = databaseErrorOf(() =>
+        annotations.update(ANNOTATION_A, { points: LINE_POINTS }),
+      );
+
+      expect(error.detail).toMatchObject({
+        code: 'invalid-stored-value',
+        reason: 'unknown-version',
+      });
+      expect(contents()).toEqual(before);
+    });
+
+    it('fails with unknown-enum-value for an unknown stored utility type and writes nothing', () => {
+      seedStored(ANNOTATION_A, 'line', 'steam', '{"v":1,"points":[{"x":0,"y":0},{"x":1,"y":1}]}');
+      const before = contents();
+
+      const error = databaseErrorOf(() => annotations.update(ANNOTATION_A, { label: 'Neu' }));
+
+      expect(error.detail).toEqual({
+        code: 'unknown-enum-value',
+        table: 'annotation',
+        id: ANNOTATION_A,
+        column: 'utility_type',
+      });
+      expect(contents()).toEqual(before);
+    });
+
+    it('moves a broken marking to the trash, restores and purges it (ADR-0041 §6)', () => {
+      seedStored(ANNOTATION_A, 'line', 'power', 'not json 0.25');
+      const trash = createTrashRepository(context);
+      const root = { entity: 'annotation', id: ANNOTATION_A } as const;
+
+      trashRow(context, 'annotation', ANNOTATION_A);
+      expect(storedRow(ANNOTATION_A)?.deletedAt).not.toBeNull();
+      expect(trash.restore(root)).toMatchObject({ restoredRows: 1 });
+      expect(storedRow(ANNOTATION_A)?.deletedAt).toBeNull();
+      trashRow(context, 'annotation', ANNOTATION_A);
+      expect(purgeTrashGroup(context, root)).toMatchObject({ purgedRows: 1 });
+      expect(storedRow(ANNOTATION_A)).toBeNull();
+    });
+
+    it('leaves the row unchanged when its change_log entry fails', () => {
+      valueOf(annotations.create(ANNOTATION_A, line()));
+      const before = contents();
+      failChangeLogInserts(opened.client);
+
+      const error = databaseErrorOf(() =>
+        annotations.update(ANNOTATION_A, { points: [END, START] }),
+      );
+
+      expect(error.detail).toEqual({
+        code: 'write-failed',
+        step: 'statement',
+        reason: 'error',
+        entity: 'change_log',
+      });
+      expect(contents()).toEqual(before);
+    });
+  });
+
   describe('listByPhoto', () => {
     it('returns the active markings of the photo only, oldest first', () => {
       const first = valueOf(annotations.create(ANNOTATION_C, line()));
@@ -447,7 +800,7 @@ describe('AnnotationRepository on the expo-sqlite stand-in (#127)', () => {
     rmSync(directory, { recursive: true, force: true });
   });
 
-  it('creates and lists markings and leaves no statement active', () => {
+  it('creates, changes and lists markings and leaves no statement active', () => {
     const opened = openExpoLikeDatabase(join(directory, 'home.db'));
     try {
       setUpConnection(opened.db);
@@ -466,10 +819,18 @@ describe('AnnotationRepository on the expo-sqlite stand-in (#127)', () => {
       const annotations = createAnnotationRepository(context);
 
       valueOf(annotations.create(ANNOTATION_A, line()));
+      valueOf(annotations.update(ANNOTATION_A, { points: [END, START], label: 'Herd' }));
       const entries = annotations.listByPhoto(PHOTO_ID);
 
       expect(entries).toStrictEqual([
-        { status: 'valid', annotation: expect.objectContaining({ id: ANNOTATION_A }) },
+        {
+          status: 'valid',
+          annotation: expect.objectContaining({
+            id: ANNOTATION_A,
+            points: [END, START],
+            label: 'Herd',
+          }),
+        },
       ]);
       expect(opened.activeStatements()).toBe(0);
       expect(vacuumIntoError(opened.db, join(directory, 'probe.db'))).toBeNull();

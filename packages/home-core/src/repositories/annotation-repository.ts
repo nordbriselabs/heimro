@@ -3,11 +3,13 @@ import { DatabaseError } from '../database/errors';
 import {
   ANNOTATION_KINDS,
   checkAnnotationInput,
+  checkAnnotationPatch,
   isAnnotationKind,
   UTILITY_TYPES,
   type Annotation,
   type AnnotationInput,
   type AnnotationKind,
+  type AnnotationPatch,
 } from '../entities/annotation';
 import {
   encodeAnnotationPoints,
@@ -21,6 +23,7 @@ import {
   insertEntity,
   readActiveRow,
   refuseNonStringId,
+  updateEntity,
 } from '../store/entity-writes';
 import { readEnumValue } from '../store/enum-value';
 import type { SyncedRow } from '../store/synced-tables';
@@ -52,6 +55,9 @@ export interface InvalidAnnotationEntry {
   readonly reason: DrawingValueFormatError;
 }
 
+/** What `AnnotationRepository.update` returns: the stored Annotation, or every invalid field. */
+type UpdateResult = Result<Annotation, ValidationError<keyof AnnotationPatch>>;
+
 /** One marking of a list: a valid Annotation, or a typed broken entry (ADR-0041 §6). */
 export type AnnotationListEntry =
   { readonly status: 'valid'; readonly annotation: Annotation } | InvalidAnnotationEntry;
@@ -59,8 +65,8 @@ export type AnnotationListEntry =
 /**
  * Stores and reads the markings of a Photo (spec F4): lines, polylines and points with their
  * utility. Every read sees active rows only. A create checks first, in its transaction, that the
- * Photo and its chain are active. Changing, deleting, measurements and the calibration are not
- * part of it yet.
+ * Photo and its chain are active; an update checks only the row itself. Deleting, measurements
+ * and the calibration are not part of it yet.
  *
  * Every Annotation returned has its stored `kind` and `utility_type` checked (ADR-0011, point 10)
  * and its `points` parsed with the column schema and the count rule of its kind (ADR-0041).
@@ -97,6 +103,33 @@ export interface AnnotationRepository {
   ): Result<Annotation, ValidationError<keyof AnnotationInput>>;
 
   /**
+   * Changes the given fields of the active Annotation `id` (#215): its utility, its points (moving
+   * a marking means new points), its label or its note, with an `update` entry naming the changed
+   * columns, in one transaction. A patch that changes no value writes nothing. The `kind` and the
+   * Photo stay as stored; the row's Photo and chain are not checked (an `update` checks only the
+   * row itself). The Photo, the other markings, the calibration and the measurements stay
+   * untouched.
+   *
+   * Inside the transaction, first the stored row is read and checked like a single-row read
+   * (ADR-0041 §6), then the patch: `checkAnnotationPatch` against the stored `kind`, then the new
+   * points are encoded with the column schema (every coordinate rounded to 6 decimal places).
+   *
+   * @returns The stored Annotation, or every invalid field (a `points` count that does not fit the
+   *   stored `kind` is `outOfRange`); then nothing is written.
+   * @throws {EntityWriteRejectedError} `invalidId` before any SQL for an `id` that is no string.
+   *   Inside the transaction, before any write: `invalidJsonValue` (`points`) for points that are
+   *   no array or hold a coordinate that is no finite number in 0–1; `unknownEnumValue`
+   *   (`utility_type`) for a `utilityType` outside `UTILITY_TYPES`. Nothing is written.
+   * @throws {DatabaseError} `entity-not-found` or `entity-deleted` if `id` is missing or in the
+   *   trash. `invalid-stored-value` (`annotation`, `id`, `points`, with its reason) if the stored
+   *   points break their format, whatever the patch holds: new points never overwrite a broken
+   *   marking; the user deletes it. `unknown-enum-value` for a stored `kind` or `utility_type`
+   *   this version does not know. Nothing is written after any of them. `write-failed` or
+   *   `rollback-failed` from the write transaction.
+   */
+  update(id: EntityId, patch: AnnotationPatch): UpdateResult;
+
+  /**
    * Every active marking of the Photo `photoId`, ordered by `createdAt`, then `id`, each
    * ascending. A marking whose stored points break their format comes back as a typed broken
    * entry in its place, so one broken row never hides the others (ADR-0041 §6). Empty if there is
@@ -131,6 +164,20 @@ export function createAnnotationRepository(context: RepositoryContext): Annotati
         return requireValid(toEntry(row));
       });
       return { ok: true, value: stored };
+    },
+
+    update(id, patch) {
+      refuseNonStringId('annotation', annotation.id.name, id);
+      return writeTransaction<UpdateResult>(context, (writer) => {
+        const stored = requireValid(toEntry(readActiveRow(writer, 'annotation', id)));
+        const checked = checkAnnotationPatch(patch, stored.kind);
+        if (!checked.ok) return checked;
+        const { points, ...fields } = checked.value;
+        const values =
+          points === undefined ? fields : { ...fields, points: encodePoints(stored.kind, points) };
+        const { row } = updateEntity(writer, 'annotation', id, values);
+        return { ok: true, value: requireValid(toEntry(row)) };
+      });
     },
 
     listByPhoto(photoId) {

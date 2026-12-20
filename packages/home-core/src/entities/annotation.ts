@@ -1,6 +1,7 @@
 import type { EntityId, SyncFields } from '../sync';
 import { ANNOTATION_POINT_COUNTS, type NormalizedPoint } from './drawing-format';
 import {
+  checkIfGiven,
   checkLabel,
   checkNotes,
   checkParentId,
@@ -130,6 +131,61 @@ export function checkAnnotationInput(
     note: note.value,
   };
   return { ok: true, value: fields };
+}
+
+/**
+ * What an update of an Annotation may change (#215): its utility, its points (moving a marking
+ * means new points), its label and its note. A field left out or `undefined` keeps its stored
+ * value; `null` clears `label` or `note`. The `kind` stays as stored, and the marking stays on its
+ * Photo: neither is part of a patch, and an untyped caller's `kind` or `photoId` is dropped.
+ */
+export interface AnnotationPatch {
+  utilityType?: UtilityType;
+  /**
+   * In drawing order, normalised to the photo (ADR-0041 §1), as many as the stored `kind` takes
+   * (`ANNOTATION_POINT_COUNTS`). Rounded to 6 decimal places when stored.
+   */
+  points?: readonly NormalizedPoint[];
+  label?: string | null;
+  note?: string | null;
+}
+
+/**
+ * Checks the given fields of `patch` with the rules of `checkAnnotationInput`, the number of
+ * `points` against `kind`, the stored kind of the Annotation, and returns them cleaned, the
+ * left-out ones as `undefined`. On failure it reports every invalid field in field order:
+ * - `utilityType` or `points` given as `null` are `required`;
+ * - `points` whose number does not fit `kind` are `outOfRange`, with the allowed number as `min`
+ *   and `max`;
+ * - `label` follows the name rule, `note` the notes rule; blank becomes `null`.
+ *
+ * As in `checkAnnotationInput`, coordinates, points that are no array and a `utilityType` outside
+ * its list are left to the repository, which refuses them as programmer errors.
+ */
+export function checkAnnotationPatch(
+  patch: AnnotationPatch,
+  kind: AnnotationKind,
+): Result<AnnotationPatch, ValidationError<keyof AnnotationPatch>> {
+  const utilityType = checkIfGiven(patch.utilityType, (given) =>
+    checkRequired('utilityType', given),
+  );
+  const points = checkIfGiven(patch.points, (given) => checkPoints('points', kind, given));
+  const label = checkIfGiven(patch.label, (given) => checkLabel('label', given));
+  const note = checkIfGiven(patch.note, (given) => checkNotes('note', given));
+  if (!utilityType.ok || !points.ok || !label.ok || !note.ok) {
+    return validationFailure([utilityType, points, label, note]);
+  }
+
+  // Field by field, so `kind`, `photoId` and other extra properties never reach a stored row.
+  return {
+    ok: true,
+    value: {
+      utilityType: utilityType.value,
+      points: points.value,
+      label: label.value,
+      note: note.value,
+    },
+  };
 }
 
 /** Whether `value` is one of `ANNOTATION_KINDS`; false for anything else an untyped caller passes. */
