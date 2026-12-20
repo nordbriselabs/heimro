@@ -48,22 +48,39 @@ footprint; the existing photo view (`features/photos/zoomable-photo.tsx`) alread
    wrongly; a constant factor fixes neither. Each stored point is therefore converted when the
    layer renders, `x * photo.width_px` and `y * photo.height_px`. This runs once per render of
    the markings, not per gesture frame: zoom and pan only change the container's transform.
-   Stroke widths, point radii and label sizes stay constant on screen at every zoom level: they
-   are divided by the current zoom, or strokes use `vectorEffect="non-scaling-stroke"`.
+   **Sizes.** Stroke widths, point radii and font sizes are defined in screen points and stay
+   constant on screen at every zoom level. Two scalings lie between them and the screen: the
+   `viewBox` scaling inside the SVG (photo pixels to displayed points, factor
+   `displayedWidth_pt / photo.width_px`, where `displayedWidth_pt` is the width of the displayed
+   photo at zoom 1; the same factor holds for the height because the scaling is uniform) and the
+   zoom, which is a React Native transform on the container (`translateX`, `translateY`,
+   `scale`) that the SVG renderer does not know. Each size is therefore converted into `viewBox`
+   units with both: `size_viewBox = size_pt * (photo.width_px / displayedWidth_pt) / zoom`, for
+   stroke widths, radii and font sizes alike. Dividing by the zoom alone is wrong, because a
+   3000 px photo shown 400 pt wide already has the factor 7.5. `vectorEffect="non-scaling-stroke"`
+   is no alternative: it compensates only transforms inside the SVG (the `viewBox` part), not the
+   container's zoom, and does not touch radii or font sizes. If it is used for strokes, the stroke
+   width is still divided by the zoom; radii and font sizes always use the full formula.
 3. **Allowed API (allowlist).** The app uses only the declarative shape elements: `Svg`, `G`,
    `Line`, `Polyline`, `Path`, `Circle`, `Rect`, `Text` and `TSpan`, and never passes user text
    as SVG markup. The implementing PR adds a Jest test that scans every source file under
-   `apps/heimro` (outside `node_modules` and `__tests__`) and allows, for `react-native-svg`,
-   only:
-   - named imports of exactly these nine names (`import { Svg, Line } from 'react-native-svg'`),
+   `apps/heimro` (outside `node_modules` and `__tests__`). It parses each file with a real
+   parser (the TypeScript compiler API or the Babel parser), not with regular expressions, so
+   multi-line imports and comments cannot hide an import. The test covers every module specifier
+   that equals `react-native-svg` or starts with `react-native-svg/`, in every form: static
+   `import`, `export … from`, `export * from`, `require(…)` and dynamic `import(…)`. Only the
+   bare specifier `'react-native-svg'` is allowed, and only in a static `import` of:
+   - named imports of exactly these nine names (`import { Svg, Line } from 'react-native-svg'`);
+     the test checks the imported name, not the local alias, so `import { SvgUri as Svg }`
+     fails,
    - the default import only under the name `Svg` (it is the same component),
    - type-only imports (`import type { … }`, `import { type … }`).
 
    The test fails on any other imported name, on a namespace import (`import * as …`), on a
-   default import under another name, on `require('react-native-svg')` or a dynamic
-   `import('react-native-svg')` (also of a subpath such as `react-native-svg/…`), and on any
-   re-export from the package (`export … from 'react-native-svg'`). New names come only through
-   a change to this ADR.
+   default import under another name, on any subpath (`react-native-svg/…`) regardless of the
+   form, and on any `export … from`, `export * from`, `require(…)` or dynamic `import(…)` of the
+   package. For each of these forbidden forms the test contains a negative fixture that must
+   fail. New names come only through a change to this ADR.
 
    For explanation only (the test does not rely on this list): the parts that load content, and
    which the allowlist therefore excludes, are `SvgUri`, `SvgCssUri`, `SvgXml`, `SvgCss`,
@@ -150,14 +167,15 @@ copy only; "Obligations of the implementing PR" below ties them to what the app 
   (`npx expo install --check`), and the iOS and Android builds compile it. Renovating it is a
   normal dependency PR with a `security-reviewer` review.
 - The allowed API (decision 3) is an allowlist a test enforces, not something the library
-  prevents: any name outside the nine allowed ones, a namespace or renamed default import,
-  `require`, dynamic `import()` or a re-export of `react-native-svg` fails the test. Allowing a
-  new name needs a change to this ADR and a `security-reviewer` review.
+  prevents: any name outside the nine allowed ones (checked by imported name), a namespace or
+  renamed default import, any subpath, `require`, dynamic `import()` or a re-export of
+  `react-native-svg` fails the test. Allowing a new name needs a change to this ADR and a
+  `security-reviewer` review.
 - Markings are drawn in photo pixels (decision 2), so lines, points and labels keep their
-  proportions on photos of any aspect ratio.
+  proportions on photos of any aspect ratio; their sizes are converted from screen points with
+  the `viewBox` factor and the zoom.
 - **Hard limits:** no cost (MIT, no paid tier); no user data leaves the device and the allowed API
   makes no network request; no tracking or telemetry; nothing stored changes format.
 - **Re-check (new ADR)** when a version of `react-native-svg` adds a dependency, an install
   script or network code outside the excluded loader parts, when the editor needs a name outside
-  the allowlist, or when
-  the A-F4-2 device measurement shows SVG is too slow (then Skia, above).
+  the allowlist, or when the A-F4-2 device measurement shows SVG is too slow (then Skia, above).
