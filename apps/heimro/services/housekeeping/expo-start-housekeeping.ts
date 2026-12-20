@@ -1,0 +1,85 @@
+/**
+ * Wiring: the housekeeping round at app start on the device (#192; `start-housekeeping.ts`), over
+ * the app's data lock, the held database start, the app's clock, the names in the document
+ * directory (restore markers), the session's counters, the close after `rollback-failed`, the file
+ * step of #188 and the checkpoint retry (ADR-0028 §2). The orphan cleanup stays a no-op until #50.
+ * The root layout calls `requestStartHousekeeping` at module scope, right after
+ * `requestStartCleanup`.
+ *
+ * The files the file step left are counted in `sessionKeptPurgedFiles` (its pending count), which
+ * the trash and the More tab take for the calm note (#167).
+ *
+ * Importing this file loads no native module: the file step loads its `FileTree` only when a purge
+ * freed a file. Errors are logged in development builds only, through
+ * `describeHousekeepingError`: fixed identifiers, never a path, message or `cause`.
+ */
+import { createInMemoryPurgeSkipCounter, type PurgeSkipCounter } from '@nordbrise/home-core';
+import { Paths } from 'expo-file-system';
+
+import { appDataLock } from '../backup/data-lock';
+import {
+  closeLiveDatabaseAfterRollbackFailed,
+  liveSyncDeps,
+  startLiveDatabase,
+} from '../database/live-database';
+import { heldDatabase } from '../database/live-database-slot';
+import { createLivePurgedFilesStep } from './expo-purged-files-step';
+import {
+  createCheckpointRetry,
+  describeHousekeepingError,
+  PLACEHOLDER_SLOTS,
+  runHousekeeping,
+} from './housekeeping-run';
+import { sessionKeptPurgedFiles } from './kept-purged-files';
+import {
+  runHousekeepingAtStart,
+  startHousekeepingOnce,
+  type StartHousekeepingOutcome,
+} from './start-housekeeping';
+import { sessionWalCheckpointMisses } from './wal-checkpoint-misses';
+
+/**
+ * Where the clock guard counts its skips this session (ADR-0026 §3: device-local, in memory).
+ * The support data does not read it yet.
+ */
+export const sessionPurgeSkips: PurgeSkipCounter = createInMemoryPurgeSkipCounter();
+
+/**
+ * Requests the round once per runtime; a Fast Refresh re-run of the root layout gets the same run.
+ * Never throws, and the returned promise never rejects; nothing at start waits for it.
+ */
+export function requestStartHousekeeping(): Promise<StartHousekeepingOutcome> {
+  return startHousekeepingOnce(() =>
+    runHousekeepingAtStart({
+      heldStart: () => heldDatabase(),
+      documentNames: documentNames,
+      run: () =>
+        runHousekeeping({
+          lock: appDataLock(),
+          databaseStatus: startLiveDatabase,
+          clock: liveSyncDeps.clock,
+          documentNames: documentNames,
+          skipCounter: sessionPurgeSkips,
+          checkpointMisses: sessionWalCheckpointMisses,
+          keptFiles: sessionKeptPurgedFiles,
+          slots: {
+            deletePurgedFiles: createLivePurgedFilesStep(),
+            retryCheckpoint: createCheckpointRetry(sessionWalCheckpointMisses),
+            cleanUpOrphans: PLACEHOLDER_SLOTS.cleanUpOrphans,
+          },
+          onRollbackFailed: closeLiveDatabaseAfterRollbackFailed,
+          reportError: reportInDevelopment,
+        }),
+      reportError: reportInDevelopment,
+    }),
+  );
+}
+
+function documentNames(): string[] {
+  return Paths.document.list().map((entry) => entry.name);
+}
+
+/** Logs fixed identifiers of an error of the round, in development builds only. */
+export function reportInDevelopment(error: unknown): void {
+  if (__DEV__) console.error('Housekeeping reported an error', describeHousekeepingError(error));
+}

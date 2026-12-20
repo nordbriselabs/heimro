@@ -13,6 +13,7 @@ import {
 } from '../services/backup/expo-start-cleanup';
 import { DataAccessProvider } from '../services/data-access/data-access-context';
 import { liveDataAccess } from '../services/data-access/live-data-access';
+import { requestStartHousekeeping } from '../services/housekeeping/expo-start-housekeeping';
 
 // Opens the database and runs pending migrations before any screen renders (ADR-0011). It never
 // throws; the status stays in the `globalThis` slot, so a Fast Refresh re-run of this module does
@@ -27,6 +28,13 @@ const dataAccess = liveDataAccess();
 // first screen (the effect below) or 5 s at the latest. Once per runtime, never throws, and
 // nothing here waits for it.
 void requestStartCleanup();
+
+// The housekeeping round (#192; ADR-0026 §3–§4, ADR-0028 §2): the automatic purge after 30 days
+// with its clock guard, the purged rows' files and the WAL checkpoint retry. Requested right after
+// the start cleanup, so it waits behind it in the data lock's queue (without blocking writes), and
+// only on a normal start: not in safe mode, not after an interrupted restore. Once per runtime,
+// never throws, and nothing here waits for it.
+void requestStartHousekeeping();
 
 // Development builds only: the dev-menu items of the `stored-file-stat` self-test (#205), its write
 // self-test (ADR-0040 §5) and the `backup-exclusion` check (ADR-0039 §4), in one call, since each

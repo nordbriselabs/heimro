@@ -1,0 +1,110 @@
+/**
+ * The housekeeping round at app start (#192; ADR-0026 §3–§4, ADR-0028 §2): requested once per
+ * runtime, right after the database start and the start cleanup request (ADR-0025), in the
+ * background. Pure over injected dependencies; `expo-start-housekeeping.ts` wires the real ones.
+ *
+ * Order and the clock guard: the root layout calls it at module scope after `requestStartCleanup`,
+ * so the round takes its place in the data lock's queue behind the start cleanup and before every
+ * later operation, with `blocksWrites: false` (`runHousekeeping`). Its first database access is the
+ * purge's read of the newest stored time; the start before it writes no synced row and no
+ * `change_log` entry (ADR-0026 §3), which home-core's `start-writes-no-synced-row.test.ts` checks.
+ *
+ * Only a normal start requests the round: the database is `ready` after a data-folder check that
+ * found a normal start, and no restore marker or interrupted restore (a `restore-staging/` whose
+ * notice is still owed) is in the document directory. Safe mode, start-up recovery and a start
+ * after an interrupted restore start no round; the round checks normal mode and the markers again
+ * under the lock.
+ *
+ * Never throws, and the returned promise never rejects: nothing at start waits for the round, and
+ * an error of it never fails the start. Every error goes to `reportError` as a
+ * `HousekeepingStepFailedError`, which the wiring logs only through `describeHousekeepingError`.
+ */
+import type { StartedDatabase } from '../database/start-database';
+import { RESTORE_MARKERS } from '../database/data-folder';
+import { needsInterruptedRestoreNotice } from '../backup/restore-notice';
+import { reportingThatNeverThrows, type ReportError } from '../report-safely';
+import { HousekeepingStepFailedError, type HousekeepingOutcome } from './housekeeping-run';
+
+/** How the round at start ended. */
+export type StartHousekeepingOutcome =
+  | HousekeepingOutcome
+  | {
+      readonly kind: 'not-requested';
+      /**
+       * `not-normal-start`: safe mode, start-up recovery or an interrupted restore. `failed`: the
+       * check or the request threw, or the round rejected (reported).
+       */
+      readonly reason: 'not-normal-start' | 'failed';
+    };
+
+/** What `runHousekeepingAtStart` needs. */
+export interface StartHousekeepingOptions {
+  /** The database start held for this runtime (`heldDatabase`), or undefined before it. */
+  readonly heldStart: () => StartedDatabase | undefined;
+  /** The names in the document directory. May throw. */
+  readonly documentNames: () => readonly string[];
+  /** Requests the round (`runHousekeeping` with the live dependencies). */
+  readonly run: () => Promise<HousekeepingOutcome>;
+  /** Receives every error, for development logs (`describeHousekeepingError`). */
+  readonly reportError: ReportError;
+}
+
+/**
+ * Whether `held` and the document directory's `names` show a normal start the round may follow:
+ * the data-folder check found a normal start, the database is `ready`, no restore marker exists and
+ * no notice about an interrupted restore is owed.
+ */
+export function isNormalStartForHousekeeping(
+  held: StartedDatabase | undefined,
+  names: readonly string[],
+): boolean {
+  if (held?.dataFolder !== 'ready' || held.status.kind !== 'ready') return false;
+  if (names.some((name) => RESTORE_MARKERS.includes(name))) return false;
+  return !needsInterruptedRestoreNotice(names);
+}
+
+/**
+ * Checks for a normal start and, on one, requests the round in the same synchronous step, so it
+ * queues for the lock right behind what was requested before it. Never rejects.
+ */
+export async function runHousekeepingAtStart(
+  options: StartHousekeepingOptions,
+): Promise<StartHousekeepingOutcome> {
+  const reportError = reportingThatNeverThrows(options.reportError);
+  try {
+    if (!isNormalStartForHousekeeping(options.heldStart(), options.documentNames())) {
+      return { kind: 'not-requested', reason: 'not-normal-start' };
+    }
+    return await options.run();
+  } catch (error) {
+    reportError(new HousekeepingStepFailedError('start', error));
+    return { kind: 'not-requested', reason: 'failed' };
+  }
+}
+
+/** The `globalThis` property of the slot. Named for the app, so no library can collide with it. */
+const SLOT_PROPERTY = '__nordbriseHeimroStartHousekeeping';
+
+declare global {
+  /** The housekeeping round at start of this JavaScript runtime; see `start-housekeeping.ts`. */
+  var __nordbriseHeimroStartHousekeeping: Promise<StartHousekeepingOutcome> | undefined;
+}
+
+/** Where the slot lives: `globalThis` in the app, a plain object in tests. */
+export type StartHousekeepingScope = Partial<Pick<typeof globalThis, typeof SLOT_PROPERTY>>;
+
+/**
+ * Calls `start` once per runtime and returns its run; every later call, also from a module that
+ * Fast Refresh re-ran, returns the same run without calling `start`. In `globalThis`, like the
+ * start cleanup's slot: a module variable would be reset by Fast Refresh.
+ */
+export function startHousekeepingOnce(
+  start: () => Promise<StartHousekeepingOutcome>,
+  scope: StartHousekeepingScope = globalThis,
+): Promise<StartHousekeepingOutcome> {
+  const held = scope[SLOT_PROPERTY];
+  if (held !== undefined) return held;
+  const run = start();
+  scope[SLOT_PROPERTY] = run;
+  return run;
+}

@@ -5,7 +5,8 @@
  * orphan cleanup (#50). Pure over injected dependencies, like `start-cleanup.ts`; the file slot is
  * `createPurgedFilesStep` (`purged-files-step.ts`, on the device `createLivePurgedFilesStep`), the
  * checkpoint retry is `createCheckpointRetry`, the orphan cleanup is a placeholder
- * (`PLACEHOLDER_SLOTS`) until #50 fills it, and starting the round at app start is #115.
+ * (`PLACEHOLDER_SLOTS`) until #50 fills it. The app start requests the round once per runtime
+ * (`start-housekeeping.ts`, on the device `expo-start-housekeeping.ts`; #192).
  *
  * Every WAL checkpoint of the round that misses – the purge's own (`purge.walCheckpoint`) or the
  * retry's – is counted in `checkpointMisses` (ADR-0028 §2 "Counting"): per outcome, with the time
@@ -111,9 +112,9 @@ export function createCheckpointRetry(
 }
 
 /**
- * Slots that do nothing, for tests and until the round is wired at app start (#115), which passes
- * `createLivePurgedFilesStep()` and `createCheckpointRetry` instead; the orphan cleanup stays a
- * no-op until #50.
+ * Slots that do nothing, for tests. The round at app start (`expo-start-housekeeping.ts`) passes
+ * `createLivePurgedFilesStep()` and `createCheckpointRetry` instead and keeps only the orphan
+ * cleanup as a no-op until #50.
  */
 export const PLACEHOLDER_SLOTS: HousekeepingSlots = Object.freeze({
   deletePurgedFiles: () => undefined,
@@ -431,7 +432,9 @@ export type HousekeepingStep =
   | 'purge'
   | 'change-log-truncation'
   | HousekeepingSlotName
-  | 'close-connection';
+  | 'close-connection'
+  /** Requesting the round at app start threw before it ran (`start-housekeeping.ts`). */
+  | 'start';
 
 /**
  * A step of the round failed. `message` is fixed and holds no path; the original error is the
