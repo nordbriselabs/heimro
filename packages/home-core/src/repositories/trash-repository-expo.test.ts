@@ -10,8 +10,10 @@ import { ensureDeviceId } from '../store/device-id';
 import { openExpoLikeDatabase, type ExpoLikeDatabase } from '../testing/expo-like-database';
 import { steppingClock } from '../testing/repository-test-kit';
 import {
+  annotationRow,
   floorRow,
   insertRow,
+  measurementRow,
   photoRow,
   propertyRow,
   roomRow,
@@ -30,6 +32,8 @@ const ROOM = '019a8f3c-5e2b-7d41-9c3a-0000000000a3';
 const WALL = '019a8f3c-5e2b-7d41-9c3a-0000000000a4';
 const PHOTO = '019a8f3c-5e2b-7d41-9c3a-0000000000a5';
 const LONE_PHOTO = '019a8f3c-5e2b-7d41-9c3a-0000000000b5';
+const ANNOTATION = '019a8f3c-5e2b-7d41-9c3a-0000000000a6';
+const MEASUREMENT = '019a8f3c-5e2b-7d41-9c3a-0000000000a7';
 
 describe('TrashRepository on the expo-sqlite stand-in', () => {
   let opened: ExpoLikeDatabase;
@@ -104,5 +108,22 @@ describe('TrashRepository on the expo-sqlite stand-in', () => {
     expect(photos.restore(LONE_PHOTO)).toMatchObject({ restoredRows: 1 });
     expect(opened.activeStatements()).toBe(0);
     expect(storedRow(opened.db, 'photo', LONE_PHOTO)).toMatchObject({ deleted_at: null });
+  });
+
+  it('counts, trashes and restores an Annotation and leaves no statement active (#216)', () => {
+    const root = { entity: 'annotation', id: ANNOTATION } as const;
+    insertRow(opened.db, 'annotation', annotationRow(ANNOTATION, PHOTO));
+    insertRow(opened.db, 'measurement', measurementRow(MEASUREMENT, ANNOTATION));
+
+    expect(trash.countCascade(root)).toEqual({ measurement: 1 });
+    expect(opened.activeStatements()).toBe(0);
+    expect(trash.moveToTrash(root)).toEqual({ measurement: 1 });
+    expect(opened.activeStatements()).toBe(0);
+    expect(storedRow(opened.db, 'measurement', MEASUREMENT)).toMatchObject({
+      trash_group_id: ANNOTATION,
+    });
+    expect(trash.restore(root)).toMatchObject({ restoredRows: 2 });
+    expect(opened.activeStatements()).toBe(0);
+    expect(storedRow(opened.db, 'measurement', MEASUREMENT)).toMatchObject({ deleted_at: null });
   });
 });
