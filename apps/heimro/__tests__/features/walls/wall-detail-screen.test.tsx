@@ -2,7 +2,9 @@
 // (`fakeReadAccess`), opening the full view is checked as the call of `router.push`, and coming
 // back is played with `refocus`. Here: the photos grouped by stage with heading, preview, date and
 // note, the screen-reader labels, the empty state, a failed photo read (also an unknown stage) with
-// its retry, a missing file, and that the list is read again on return. Synthetic data only.
+// its retry, a missing file, that the list is read again on return, and deleting a photo over the
+// in-memory `fakePhotoStore` with its dialogs answered through `spyOnAlert` (#176). Synthetic data
+// only.
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { DatabaseError, type Photo } from '@nordbrise/home-core';
 import { fireEvent, render, screen } from '@testing-library/react-native';
@@ -21,7 +23,9 @@ import {
   type Repositories,
 } from '../../../services/data-access/guarded-repositories';
 import type { ResolveStoredFileUri } from '../../../services/files/stored-file-uri';
+import { spyOnAlert } from '../../../test-support/alert-spy';
 import { refocus } from '../../../test-support/fake-focus';
+import { fakePhotoStore, type FakePhotoStore } from '../../../test-support/fake-photo-store';
 import {
   fakeReadAccess,
   syntheticPhoto,
@@ -124,6 +128,14 @@ function previewUris(): unknown[] {
   });
 }
 
+/** The labels of the buttons that open a photo's full view, in screen order. */
+function openButtonLabels(): unknown[] {
+  return screen
+    .getAllByRole('button')
+    .filter((button) => button.props.accessibilityHint === 'Öffnet das Foto in der Vollansicht.')
+    .map((button) => button.props.accessibilityLabel as unknown);
+}
+
 describe('WallDetailScreen', () => {
   beforeEach(() => {
     jest.mocked(router.push).mockClear();
@@ -143,9 +155,7 @@ describe('WallDetailScreen', () => {
       `file:///document/data/files/${SHELL_SECOND.filePath}`,
       `file:///document/data/files/${FINISHED.filePath}`,
     ]);
-    expect(
-      screen.getAllByRole('button').map((button) => button.props.accessibilityLabel as unknown),
-    ).toEqual([
+    expect(openButtonLabels()).toEqual([
       'Foto vom 22.11.2025, Rohbau',
       'Foto vom 23.11.2025, Rohbau',
       'Foto vom 22.11.2025, Fertig, Notiz: Steckdose 30 cm über dem Boden',
@@ -270,5 +280,137 @@ describe('WallDetailScreen', () => {
     await renderScreen(MISSING_ID);
 
     expect(screen.getByRole('header', { name: 'Wand nicht gefunden' })).toBeOnTheScreen();
+  });
+
+  describe('deleting a photo (#176)', () => {
+    /** The walls of the read fake with the photos of `store`, which can go to the trash. */
+    function deletableAccess(store: FakePhotoStore): DataAccess {
+      const repositories = readyRepositories([]);
+      return {
+        kind: 'ready',
+        newId: () => '',
+        repositories: { ...repositories, photo: store.access.repositories.photo },
+      };
+    }
+
+    const deleteButton = (name: string) => screen.getByRole('button', { name });
+
+    beforeEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it('offers "Foto löschen" per photo, labelled for screen readers', async () => {
+      await renderScreen(WALL_ID, { access: deletableAccess(fakePhotoStore(PHOTOS)) });
+
+      expect(screen.getAllByText('Foto löschen')).toHaveLength(3);
+      expect(deleteButton('Foto vom 23.11.2025, Rohbau löschen')).toBeOnTheScreen();
+      expect(deleteButton('Foto vom 22.11.2025, Fertig löschen')).toBeOnTheScreen();
+    });
+
+    it('asks with the shared dialog; "Abbrechen" writes nothing', async () => {
+      const store = fakePhotoStore(PHOTOS, {
+        [SHELL_SECOND.id]: { annotation: 2, measurement: 1 },
+      });
+      const alert = spyOnAlert();
+      await renderScreen(WALL_ID, { access: deletableAccess(store) });
+
+      await fireEvent.press(deleteButton('Foto vom 23.11.2025, Rohbau löschen'));
+
+      expect(alert.last().title).toBe('„Foto vom 23.11.2025“ löschen?');
+      expect(alert.last().message).toBe(
+        'Das Foto kommt mit allem, was darauf eingezeichnet ist, in den Papierkorb: 2 Einzeichnungen, 1 Maß. Von dort lässt sich alles wiederherstellen.',
+      );
+
+      await alert.press('Abbrechen');
+
+      expect(store.calls).toEqual([`count ${SHELL_SECOND.id}`]);
+      expect(store.activeIds()).toEqual(PHOTOS.map(({ id }) => id));
+      expect(screen.getByRole('header', { name: 'Rohbau, 2 Fotos' })).toBeOnTheScreen();
+      expect(router.push).not.toHaveBeenCalled();
+    });
+
+    it('after "Löschen" no longer shows the photo', async () => {
+      const store = fakePhotoStore(PHOTOS);
+      const alert = spyOnAlert();
+      await renderScreen(WALL_ID, { access: deletableAccess(store) });
+
+      await fireEvent.press(deleteButton('Foto vom 23.11.2025, Rohbau löschen'));
+      await alert.press('Löschen');
+
+      expect(store.calls).toEqual([`count ${SHELL_SECOND.id}`, `move ${SHELL_SECOND.id}`]);
+      expect(store.activeIds()).not.toContain(SHELL_SECOND.id);
+      expect(screen.getByRole('header', { name: 'Rohbau, 1 Foto' })).toBeOnTheScreen();
+      expect(openButtonLabels()).toEqual([
+        'Foto vom 22.11.2025, Rohbau',
+        'Foto vom 22.11.2025, Fertig, Notiz: Steckdose 30 cm über dem Boden',
+      ]);
+      expect(router.push).not.toHaveBeenCalled();
+    });
+
+    it('drops a stage that is empty after the delete, then shows the empty state', async () => {
+      const store = fakePhotoStore([FINISHED, SHELL_FIRST]);
+      const alert = spyOnAlert();
+      await renderScreen(WALL_ID, { access: deletableAccess(store) });
+
+      await fireEvent.press(deleteButton('Foto vom 22.11.2025, Fertig löschen'));
+      await alert.press('Löschen');
+
+      expect(screen.queryByText('Fertig')).toBeNull();
+      expect(screen.getByRole('header', { name: 'Rohbau, 1 Foto' })).toBeOnTheScreen();
+
+      await fireEvent.press(deleteButton('Foto vom 22.11.2025, Rohbau löschen'));
+      await alert.press('Löschen');
+
+      expect(store.activeIds()).toEqual([]);
+      expect(screen.getByText('An dieser Wand gibt es noch keine Fotos.')).toBeOnTheScreen();
+    });
+
+    it('explains a failed write and keeps the photo as it was', async () => {
+      const store = fakePhotoStore(PHOTOS);
+      store.queueMoveFailure(
+        new DatabaseError({
+          code: 'write-failed',
+          step: 'statement',
+          reason: 'error',
+          entity: 'photo',
+        }),
+      );
+      const alert = spyOnAlert();
+      await renderScreen(WALL_ID, { access: deletableAccess(store) });
+
+      await fireEvent.press(deleteButton('Foto vom 23.11.2025, Rohbau löschen'));
+      await alert.press('Löschen');
+
+      expect(alert.last().title).toBe('Nicht gelöscht');
+      expect(alert.last().message).not.toContain('write-failed');
+      await alert.press('Schließen');
+
+      expect(store.activeIds()).toEqual(PHOTOS.map(({ id }) => id));
+      expect(screen.getByRole('header', { name: 'Rohbau, 2 Fotos' })).toBeOnTheScreen();
+      expect(screen.getByRole('button', { name: 'Foto vom 23.11.2025, Rohbau' })).toBeOnTheScreen();
+    });
+
+    it('reads the wall again after a failure whose outcome is open', async () => {
+      const store = fakePhotoStore(PHOTOS);
+      // The COMMIT reported an error but landed (#179).
+      store.queueMoveFailure(
+        new DatabaseError({
+          code: 'write-failed',
+          step: 'commit',
+          reason: 'error',
+          entity: 'photo',
+        }),
+        { applied: true },
+      );
+      const alert = spyOnAlert();
+      await renderScreen(WALL_ID, { access: deletableAccess(store) });
+
+      await fireEvent.press(deleteButton('Foto vom 23.11.2025, Rohbau löschen'));
+      await alert.press('Löschen');
+      await alert.press('Neu laden');
+
+      expect(store.activeIds()).not.toContain(SHELL_SECOND.id);
+      expect(screen.getByRole('header', { name: 'Rohbau, 1 Foto' })).toBeOnTheScreen();
+    });
   });
 });

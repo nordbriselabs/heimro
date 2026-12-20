@@ -128,6 +128,12 @@ export const de = {
     // In place of the preview when its file is missing or cannot be read; nothing is lost.
     previewUnavailable: 'Vorschau nicht verfügbar',
     retry: 'Erneut versuchen',
+    // Moves one photo to the trash behind the shared delete dialog (#176).
+    delete: 'Foto löschen',
+    // What a screen reader says for "Foto löschen": which photo, by date and stage.
+    deleteLabel: 'Foto vom {{date}}, {{stage}} löschen',
+    // A photo has no name; the dialog's title names it by its date, as in the full view.
+    deleteName: 'Foto vom {{date}}',
   },
   // The labels of a photo's stage (spec F2, `photo.stage`); one per value of `PHOTO_STAGES`.
   photoStage: {
