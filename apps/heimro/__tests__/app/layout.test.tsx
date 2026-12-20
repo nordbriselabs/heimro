@@ -16,6 +16,7 @@ import {
 import type { DataAccess } from '../../services/data-access/data-access';
 import { useDataAccess } from '../../services/data-access/data-access-context';
 import { liveDataAccess } from '../../services/data-access/live-data-access';
+import { requestStartHousekeeping } from '../../services/housekeeping/expo-start-housekeeping';
 
 // The real start opens native modules; its wiring is tested in live-data-access.test.ts and
 // live-database.test.ts. The factory runs before the imports above, so it holds its own value.
@@ -28,6 +29,11 @@ jest.mock('../../services/backup/expo-start-cleanup', () => ({
   requestStartCleanup: jest.fn(() => Promise.resolve('done')),
   markFirstScreenShown: jest.fn(),
   onInterruptedRestoreNotice: jest.fn(() => () => undefined),
+}));
+// The real round takes the data lock and the live database; its wiring is tested in
+// expo-start-housekeeping.test.ts.
+jest.mock('../../services/housekeeping/expo-start-housekeeping', () => ({
+  requestStartHousekeeping: jest.fn(() => new Promise(() => undefined)),
 }));
 // The real registration talks to expo-dev-client; its wiring is tested in
 // stored-file-stat-self-test-menu.test.ts.
@@ -68,6 +74,19 @@ describe('RootLayout', () => {
     await render(<RootLayout />);
 
     expect(requestStartCleanup).toHaveBeenCalledTimes(1);
+  });
+
+  it('requests the housekeeping round once, after the database start and the start cleanup, without waiting for it (#192)', async () => {
+    expect(requestStartHousekeeping).toHaveBeenCalledTimes(1);
+    expect(jest.mocked(requestStartCleanup).mock.invocationCallOrder[0] ?? 0).toBeLessThan(
+      jest.mocked(requestStartHousekeeping).mock.invocationCallOrder[0] ?? 0,
+    );
+
+    // The mocked round never settles, and the first screen renders all the same.
+    await render(<RootLayout />);
+
+    expect(Slot).toHaveBeenCalled();
+    expect(requestStartHousekeeping).toHaveBeenCalledTimes(1);
   });
 
   it('gives the start cleanup the signal "first screen shown" when it mounts', async () => {

@@ -28,6 +28,7 @@ import { CHANGE_LOG_RETENTION_MS } from './change-log-truncation';
 import {
   CLOCK_GUARD_THRESHOLD_MS,
   createInMemoryPurgeSkipCounter,
+  readNewestStoredTime,
   type PurgeSkipCounter,
 } from './purge-clock-guard';
 import { describeTrashGroup } from './trash-group-summary';
@@ -232,6 +233,81 @@ describe('trash purge', () => {
       );
       expect(lastGuardRead).toBeGreaterThanOrEqual(0);
       expect(firstWrite).toBeGreaterThan(lastGuardRead);
+    });
+
+    describe('with the newest stored time read at start', () => {
+      const FAR_AHEAD = RUN_AT + 365 * DAY_MS;
+
+      it('still skips after an edit under a far-forward clock since that read', () => {
+        writtenAt(RUN_AT - DAY_MS);
+        moveToTrash(opened.database, 'photo', PHOTO_A, { marker: PHOTO_A });
+        const atStart = readNewestStoredTime(opened.database);
+        // A user edit between the request and the purge stamps a synced row with the jumped clock.
+        insertRow(opened.database, 'contact', {
+          ...contactRow(id('c2')),
+          created_at: FAR_AHEAD,
+          updated_at: FAR_AHEAD,
+        });
+        const farAhead = { ...context, clock: clockFrom(FAR_AHEAD) };
+        const before = storedState(opened.database);
+
+        const outcome = runAutomaticPurge(farAhead, {
+          skipCounter,
+          newestStoredTimeAtStart: atStart,
+        });
+
+        expect(outcome).toEqual({ kind: 'skipped', reason: 'clock', cause: undefined });
+        expect(storedState(opened.database)).toEqual(before);
+        expect(skipCounter.read()).toEqual({
+          count: 1,
+          lastSkippedAt: FAR_AHEAD,
+          lastReason: 'clock',
+        });
+        // Without the value read at start, that edit would lift the guard.
+        expect(runAutomaticPurge(farAhead, { skipCounter }).kind).toBe('ran');
+        expect(exists('photo', PHOTO_A)).toBe(false);
+      });
+
+      it('purges when the value read at start is recent, as without it', () => {
+        writtenAt(RUN_AT - DAY_MS);
+        moveToTrash(opened.database, 'photo', PHOTO_A, { marker: PHOTO_A });
+
+        const outcome = runAutomaticPurge(context, {
+          skipCounter,
+          newestStoredTimeAtStart: readNewestStoredTime(opened.database),
+        });
+
+        expect(outcome.kind).toBe('ran');
+        expect(exists('photo', PHOTO_A)).toBe(false);
+      });
+
+      it('uses the value read under the lock when it is older', () => {
+        writtenAt(RUN_AT - CLOCK_GUARD_THRESHOLD_MS - 1);
+        moveToTrash(opened.database, 'photo', PHOTO_A, { marker: PHOTO_A });
+
+        const outcome = runAutomaticPurge(context, {
+          skipCounter,
+          newestStoredTimeAtStart: { readable: true, newest: RUN_AT },
+        });
+
+        expect(outcome).toEqual({ kind: 'skipped', reason: 'clock', cause: undefined });
+        expect(exists('photo', PHOTO_A)).toBe(true);
+      });
+
+      it('skips as unreadable when the read at start failed, with its cause', () => {
+        writtenAt(RUN_AT - DAY_MS);
+        moveToTrash(opened.database, 'photo', PHOTO_A, { marker: PHOTO_A });
+        const cause = new Error('synthetic read failure');
+
+        const outcome = runAutomaticPurge(context, {
+          skipCounter,
+          newestStoredTimeAtStart: { readable: false, cause },
+        });
+
+        expect(outcome).toEqual({ kind: 'skipped', reason: 'unreadable', cause });
+        expect(exists('photo', PHOTO_A)).toBe(true);
+        expect(skipCounter.read().lastReason).toBe('unreadable');
+      });
     });
 
     it('skips a blocked group and purges it on the next run, once its blocker is gone', () => {

@@ -5,7 +5,8 @@
  * orphan cleanup (#50). Pure over injected dependencies, like `start-cleanup.ts`; the file slot is
  * `createPurgedFilesStep` (`purged-files-step.ts`, on the device `createLivePurgedFilesStep`), the
  * checkpoint retry is `createCheckpointRetry`, the orphan cleanup is a placeholder
- * (`PLACEHOLDER_SLOTS`) until #50 fills it, and starting the round at app start is #115.
+ * (`PLACEHOLDER_SLOTS`) until #50 fills it. The app start requests the round once per runtime
+ * (`start-housekeeping.ts`, on the device `expo-start-housekeeping.ts`; #192).
  *
  * Every WAL checkpoint of the round that misses – the purge's own (`purge.walCheckpoint`) or the
  * retry's – is counted in `checkpointMisses` (ADR-0028 §2 "Counting"): per outcome, with the time
@@ -31,6 +32,7 @@ import {
   type AutomaticPurgeOutcome,
   type Clock,
   type MigratedDatabase,
+  type NewestStoredTime,
   type PurgeSkipCounter,
   type RepositoryContext,
   type TrashPurgeResult,
@@ -111,9 +113,9 @@ export function createCheckpointRetry(
 }
 
 /**
- * Slots that do nothing, for tests and until the round is wired at app start (#115), which passes
- * `createLivePurgedFilesStep()` and `createCheckpointRetry` instead; the orphan cleanup stays a
- * no-op until #50.
+ * Slots that do nothing, for tests. The round at app start (`expo-start-housekeeping.ts`) passes
+ * `createLivePurgedFilesStep()` and `createCheckpointRetry` instead and keeps only the orphan
+ * cleanup as a no-op until #50.
  */
 export const PLACEHOLDER_SLOTS: HousekeepingSlots = Object.freeze({
   deletePurgedFiles: () => undefined,
@@ -180,6 +182,13 @@ export interface HousekeepingOptions {
   /** Where the clock guard counts its skips: in memory for the session (ADR-0026, point 4). */
   readonly skipCounter: PurgeSkipCounter;
   /**
+   * The newest stored time read when the round was requested, before the lock
+   * (`runHousekeepingAtStart`, #192): the purge's clock guard checks against the earlier of it and
+   * the value it reads itself, so a write while the round waits for the lock cannot lift the guard.
+   * Passed on to `runAutomaticPurge` as it is.
+   */
+  readonly newestStoredTimeAtStart?: NewestStoredTime;
+  /**
    * Where the purge's own checkpoint counts a miss (`purge.walCheckpoint` other than `truncated`
    * or `skipped`): in memory for the session (`sessionWalCheckpointMisses`). Pass the same counter
    * to `createCheckpointRetry`.
@@ -209,7 +218,9 @@ export interface HousekeepingOptions {
  *    none.
  *
  * Writes nothing itself before the purge has read the newest stored time (ADR-0026, point 3): the
- * purge is its first database access. The returned promise never rejects.
+ * purge is its first database access under the lock. Other writes may land while it waits, since
+ * it does not block them; `newestStoredTimeAtStart` keeps those from lifting the clock guard. The
+ * returned promise never rejects.
  */
 export function runHousekeeping(options: HousekeepingOptions): Promise<HousekeepingOutcome> {
   // A throwing reporter must not turn a caught error into a rejected round.
@@ -290,7 +301,10 @@ interface PurgeStepResult {
 function runPurgeStep(context: RepositoryContext, options: HousekeepingOptions): PurgeStepResult {
   let outcome: AutomaticPurgeOutcome;
   try {
-    outcome = runAutomaticPurge(context, { skipCounter: options.skipCounter });
+    outcome = runAutomaticPurge(context, {
+      skipCounter: options.skipCounter,
+      newestStoredTimeAtStart: options.newestStoredTimeAtStart,
+    });
   } catch (error) {
     options.reportError(new HousekeepingStepFailedError('purge', error));
     return { outcome: null, stopsDatabaseSteps: isRollbackFailed(error) };
@@ -431,7 +445,9 @@ export type HousekeepingStep =
   | 'purge'
   | 'change-log-truncation'
   | HousekeepingSlotName
-  | 'close-connection';
+  | 'close-connection'
+  /** Requesting the round at app start threw before it ran (`start-housekeeping.ts`). */
+  | 'start';
 
 /**
  * A step of the round failed. `message` is fixed and holds no path; the original error is the

@@ -10,6 +10,7 @@ import {
   CLOCK_GUARD_THRESHOLD_MS,
   clockGuardVerdict,
   createInMemoryPurgeSkipCounter,
+  earlierStoredTime,
   readNewestStoredTime,
 } from './purge-clock-guard';
 
@@ -110,6 +111,30 @@ describe('clockGuardVerdict', () => {
 
   it('uses a threshold of 14 days in ms', () => {
     expect(CLOCK_GUARD_THRESHOLD_MS).toBe(14 * 86_400_000);
+  });
+});
+
+describe('earlierStoredTime', () => {
+  const read = { readable: true, newest: SEEDED_AT } as const;
+
+  it('keeps the value read when no earlier value was given', () => {
+    expect(earlierStoredTime(read, undefined)).toBe(read);
+  });
+
+  it('takes the smaller of two readable values', () => {
+    const before = { readable: true, newest: SEEDED_AT - 1 } as const;
+    expect(earlierStoredTime(read, before)).toEqual(before);
+    const after = { readable: true, newest: SEEDED_AT + 1 } as const;
+    expect(earlierStoredTime(read, after)).toEqual(read);
+  });
+
+  it('is unreadable when either value is, keeping that value and its cause', () => {
+    const cause = new Error('synthetic');
+    const unreadable = { readable: false, cause } as const;
+    expect(earlierStoredTime(read, unreadable)).toBe(unreadable);
+    expect(earlierStoredTime(unreadable, read)).toBe(unreadable);
+    const empty = { readable: false, cause: undefined } as const;
+    expect(earlierStoredTime(unreadable, empty)).toBe(unreadable);
   });
 });
 

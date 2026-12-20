@@ -196,6 +196,32 @@ describe('runHousekeeping', () => {
     );
   });
 
+  it('hands the purge the newest stored time read at start, also after a write while queued', async () => {
+    const atStart = { readable: true, newest: NOW_MS - 86_400_000 } as const;
+    let releaseEarlier: () => void = () => undefined;
+    void lock.runExclusive(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseEarlier = resolve;
+        }),
+      { blocksWrites: false },
+    );
+
+    const round = runHousekeeping(options({ newestStoredTimeAtStart: atStart }));
+    await settle();
+    // The round waits without blocking writes, so a user edit may land now; the value read at
+    // start still bounds the clock guard (home-core's `runAutomaticPurge` checks the earlier one).
+    expect(lock.writesBlocked()).toBe(false);
+    expect(purgeMock).not.toHaveBeenCalled();
+    releaseEarlier();
+    await round;
+
+    expect(purgeMock).toHaveBeenCalledWith(
+      { db: database, clock, deviceId: DEVICE_ID },
+      { skipCounter, newestStoredTimeAtStart: atStart },
+    );
+  });
+
   it('hands the file step the purge result and the other slots the whole outcome', async () => {
     const result = purgeResult();
     purgeMock.mockReturnValue(ran(result));
