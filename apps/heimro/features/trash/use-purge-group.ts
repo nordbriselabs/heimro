@@ -14,6 +14,11 @@ import { confirmAndPurge, type BlockingItem, type PurgeGroupRequest } from './pu
 export interface PurgeGroupHandlers {
   /** The group is deleted for good, or a failure asked to read the trash again. */
   readonly onReload: () => void;
+  /**
+   * The group is deleted for good and `keptFiles` of its files stay on the device for now (0 if
+   * none), for the calm note (#167). Called before `onReload`.
+   */
+  readonly onPurged?: (keptFiles: number) => void;
   /** The user chose to open the item that blocks the purge. */
   readonly onOpen: (item: BlockingItem) => void;
   /** The dialogs; the platform's `Alert` unless a test passes its own. */
@@ -26,6 +31,7 @@ export interface PurgeGroupHandlers {
  */
 export function usePurgeGroup({
   onReload,
+  onPurged,
   onOpen,
   ask = askWithAlert,
 }: PurgeGroupHandlers): (request: PurgeGroupRequest) => void {
@@ -39,6 +45,7 @@ export function usePurgeGroup({
         .then((outcome) => {
           switch (outcome.kind) {
             case 'purged':
+              onPurged?.(outcome.keptFiles);
               onReload();
               break;
             case 'failed':
@@ -55,6 +62,6 @@ export function usePurgeGroup({
           running.current = false;
         });
     },
-    [ask, t, onReload, onOpen],
+    [ask, t, onReload, onPurged, onOpen],
   );
 }

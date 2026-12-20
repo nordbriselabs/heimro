@@ -12,6 +12,7 @@ import {
   startLiveDatabase,
 } from '../../../services/database/live-database';
 import { createLivePurgedFilesStep } from '../../../services/housekeeping/expo-purged-files-step';
+import { sessionKeptPurgedFiles } from '../../../services/housekeeping/kept-purged-files';
 import { sessionWalCheckpointMisses } from '../../../services/housekeeping/wal-checkpoint-misses';
 import {
   ManualPurgeStepFailedError,
@@ -45,7 +46,7 @@ jest.mock('../../../services/trash/manual-purge', () => {
   return {
     ...actual,
     purgeTrashGroupUnderLock: jest.fn(() =>
-      Promise.resolve({ kind: 'purged', purgedRows: 1, filesStep: 'done' }),
+      Promise.resolve({ kind: 'purged', purgedRows: 1, filesStep: 'done', keptFiles: 0 }),
     ),
   };
 });
@@ -96,6 +97,7 @@ describe('purgeTrashGroupLive', () => {
       kind: 'purged',
       purgedRows: 1,
       filesStep: 'done',
+      keptFiles: 0,
     });
 
     expect(purgeMock).toHaveBeenCalledWith(CONFIRMED, expect.anything());
@@ -107,6 +109,7 @@ describe('purgeTrashGroupLive', () => {
     expect(options.deletePurgedFiles).toBe(mockFilesStep);
     expect(createLivePurgedFilesStep).toHaveBeenCalled();
     expect(options.checkpointMisses).toBe(sessionWalCheckpointMisses);
+    expect(options.keptFiles).toBe(sessionKeptPurgedFiles);
     expect(options.onRollbackFailed).toBe(closeLiveDatabaseAfterRollbackFailed);
   });
 

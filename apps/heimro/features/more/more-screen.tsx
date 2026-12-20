@@ -7,20 +7,35 @@ import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { KeptFilesNote, usePendingKeptFiles } from '../trash/kept-files-note';
+
 /** The route of the trash screen, in the More tab's stack. */
 export const TRASH_ROUTE = '/more/trash';
 
 /** Android's minimum touch target, as in `ActionButton`. */
 const MIN_TOUCH_TARGET = 48;
 
+/** Props of `MoreScreen`. */
+export interface MoreScreenProps {
+  /**
+   * Takes the automatic purge's pending count of files left on the device and resets it
+   * (`sessionKeptPurgedFiles.takePending` on the device), for the calm note shown once (#167).
+   * Must be stable. Left out, no note is shown.
+   */
+  readonly takePendingKeptFiles?: () => number;
+}
+
 /**
- * The tab's entries and the note on the areas still to come. The title is in the stack's header
+ * The tab's entries and the note on the areas still to come; above them, once after an automatic
+ * purge left files on the device, the calm note of ADR-0026 §4. The title is in the stack's header
  * (`app/(tabs)/more/_layout.tsx`), which keeps it clear of the status bar.
  */
-export function MoreScreen() {
+export function MoreScreen({ takePendingKeptFiles }: MoreScreenProps) {
   const { t } = useTranslation();
+  const [keptFiles] = usePendingKeptFiles(takePendingKeptFiles);
   return (
     <ScrollView contentContainerStyle={styles.screen}>
+      <KeptFilesNote count={keptFiles} />
       <View style={styles.entries}>
         <Pressable
           accessibilityRole="button"

@@ -49,8 +49,14 @@ export interface EmptyTrashFilesInput {
   readonly purge: TrashPurgeResult;
 }
 
-/** What `emptyTrashUnderLock` needs: the options of the manual purge, with its own file step. */
-export interface EmptyTrashOptions extends Omit<ManualPurgeOptions, 'deletePurgedFiles'> {
+/**
+ * What `emptyTrashUnderLock` needs: the options of the manual purge, with its own file step. It
+ * does not count the files it left yet (`keptFiles`; follow-up #204).
+ */
+export interface EmptyTrashOptions extends Omit<
+  ManualPurgeOptions,
+  'deletePurgedFiles' | 'keptFiles'
+> {
   /**
    * The groups the confirmation showed, as read for it. The run purges only these, each only as it
    * was confirmed (home-core checks it inside each group's transaction): a group trashed or changed

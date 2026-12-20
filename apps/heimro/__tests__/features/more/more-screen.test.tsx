@@ -6,8 +6,18 @@ import { router } from 'expo-router';
 import { StyleSheet } from 'react-native';
 
 import { MoreScreen } from '../../../features/more/more-screen';
+import { createKeptPurgedFilesCounter } from '../../../services/housekeeping/kept-purged-files';
+import { refocus } from '../../../test-support/fake-focus';
 
-jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
+jest.mock('expo-router', () => ({
+  router: { push: jest.fn() },
+  useFocusEffect: jest.requireActual<typeof import('../../../test-support/fake-focus')>(
+    '../../../test-support/fake-focus',
+  ).fakeUseFocusEffect,
+}));
+
+const NOTE_THREE =
+  '3 Dateien bleiben vorerst auf dem Gerät, deine Einträge sind gelöscht. Es ist nichts zu tun.';
 
 const COMING_LATER =
   'Weitere Funktionen wie Einstellungen, Backup und Export sind noch in Arbeit und kommen mit einem der nächsten Updates.';
@@ -51,6 +61,31 @@ describe('MoreScreen', () => {
 
     expect(atRest.minHeight).toBeGreaterThanOrEqual(48);
     expect(entryStyle().backgroundColor).not.toBe(atRest.backgroundColor);
+  });
+
+  it('shows no note on files without a pending count (#167)', async () => {
+    await render(<MoreScreen takePendingKeptFiles={() => 0} />);
+
+    expect(screen.queryByText(/bleib/)).toBeNull();
+  });
+
+  it("shows the automatic purge's pending note once, above the entries (#167)", async () => {
+    const counter = createKeptPurgedFilesCounter();
+    counter.recordAutomatic(3);
+    const take = () => counter.takePending();
+
+    await render(<MoreScreen takePendingKeptFiles={take} />);
+
+    expect(screen.getByText(NOTE_THREE)).toBeOnTheScreen();
+    expect(counter.read().pending).toBe(0);
+    const texts = screen
+      .getAllByText(/^(Papierkorb|3 Dateien)/)
+      .map((node) => String(node.props.children));
+    expect(texts).toEqual([NOTE_THREE, 'Papierkorb']);
+
+    // The next visit: the count was reset, so the note is gone.
+    await refocus();
+    expect(screen.queryByText(NOTE_THREE)).toBeNull();
   });
 
   it('opens the trash screen', async () => {

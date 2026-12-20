@@ -15,6 +15,7 @@ import {
 } from '../../../services/backup/support-data';
 import { holdDatabase, releaseDatabase } from '../../../services/database/live-database-slot';
 import type { SyncDatabase } from '../../../services/database/start-database';
+import { sessionKeptPurgedFiles } from '../../../services/housekeeping/kept-purged-files';
 
 /** The in-memory stand-in for expo-file-system and the native module, keyed by plain path. */
 interface FakePlatform {
@@ -188,6 +189,18 @@ describe('writeLiveSupportData', () => {
     const zip = fake.tree.get(written.path);
     if (!(zip instanceof Uint8Array)) throw new Error('no ZIP written');
     expect(String.fromCharCode(...zip)).toContain('"wal_checkpoint":"no-connection"');
+  });
+
+  it("records the session's files the purges left, without taking the pending note (#167)", async () => {
+    sessionKeptPurgedFiles.recordManual(2);
+
+    const written = await writeLiveSupportData('snapshot-damaged');
+
+    const zip = fake.tree.get(written.path);
+    if (!(zip instanceof Uint8Array)) throw new Error('no ZIP written');
+    expect(String.fromCharCode(...zip)).toContain(
+      '"purge_files_kept":{"manual":2,"automatic":0,"pending":0}',
+    );
   });
 
   it('checkpoints the connection the slot holds and records the outcome', async () => {

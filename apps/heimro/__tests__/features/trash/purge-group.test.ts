@@ -71,7 +71,7 @@ function fakeCalls(counts: CascadeCounts, rootEntity: TrashGroupRoot['entity'] =
       calls.push('purge');
       confirmed.push(summary);
       return Promise.resolve(
-        outcomes.shift() ?? { kind: 'purged', purgedRows: 1, filesStep: 'done' },
+        outcomes.shift() ?? { kind: 'purged', purgedRows: 1, filesStep: 'done', keptFiles: 0 },
       );
     },
   };
@@ -122,11 +122,25 @@ describe('earliestPurgeAt and earliestPurgeText', () => {
 });
 
 describe('confirmAndPurge', () => {
+  it('passes on how many files stay on the device (#167)', async () => {
+    const fake = fakeCalls({ photo: 1 });
+    fake.outcomes.push({ kind: 'purged', purgedRows: 1, filesStep: 'done', keptFiles: 2 });
+    const { ask } = fakeAsk('purge');
+
+    await expect(confirmAndPurge(fake.request, { ask, t })).resolves.toEqual({
+      kind: 'purged',
+      keptFiles: 2,
+    });
+  });
+
   it('names the photos and documents and that earlier backups still hold them', async () => {
     const fake = fakeCalls({ room: 1, wall: 2, photo: 3, document: 1 });
     const { ask, shown } = fakeAsk('purge');
 
-    await expect(confirmAndPurge(fake.request, { ask, t })).resolves.toEqual({ kind: 'purged' });
+    await expect(confirmAndPurge(fake.request, { ask, t })).resolves.toEqual({
+      kind: 'purged',
+      keptFiles: 0,
+    });
 
     expect(shown[0]).toEqual({
       title: 'Endgültig löschen?',
@@ -319,7 +333,10 @@ describe('confirmAndPurge', () => {
     fake.outcomes.push({ kind: 'failed', error: writeFailed() });
     const { ask, shown } = fakeAsk('purge', 'retry', 'purge');
 
-    await expect(confirmAndPurge(fake.request, { ask, t })).resolves.toEqual({ kind: 'purged' });
+    await expect(confirmAndPurge(fake.request, { ask, t })).resolves.toEqual({
+      kind: 'purged',
+      keptFiles: 0,
+    });
 
     expect(shown[1]).toEqual({
       title: 'Nicht endgültig gelöscht',

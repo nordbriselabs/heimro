@@ -93,8 +93,11 @@ export interface PurgeGroupDeps {
 
 /** How the flow ended. */
 export type PurgeGroupFlowOutcome =
-  /** The group is deleted for good: the screen reads the trash again. */
-  | { readonly kind: 'purged' }
+  /**
+   * The group is deleted for good: the screen reads the trash again. `keptFiles`: its files that
+   * stay on the device for now, for the calm note (#167); 0 shows none.
+   */
+  | { readonly kind: 'purged'; readonly keptFiles: number }
   /** The user cancelled; nothing was written. */
   | { readonly kind: 'cancelled' }
   /**
@@ -412,7 +415,7 @@ async function attemptPurge(
   ask: AskDialog,
   t: TFunction,
 ): Promise<
-  | { readonly kind: 'purged' }
+  | { readonly kind: 'purged'; readonly keptFiles: number }
   | { readonly kind: 'cancelled' }
   | { readonly kind: 'failure'; readonly failure: Failure }
 > {
@@ -427,7 +430,7 @@ async function attemptPurge(
   const outcome = await request.purge(summary);
   switch (outcome.kind) {
     case 'purged':
-      return { kind: 'purged' };
+      return { kind: 'purged', keptFiles: outcome.keptFiles };
     case 'failed':
       return { kind: 'failure', failure: { kind: 'error', error: outcome.error } };
     case 'not-normal-mode':

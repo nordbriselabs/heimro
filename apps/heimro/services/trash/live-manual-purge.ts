@@ -23,6 +23,7 @@ import {
   startLiveDatabase,
 } from '../database/live-database';
 import { createLivePurgedFilesStep } from '../housekeeping/expo-purged-files-step';
+import { sessionKeptPurgedFiles } from '../housekeeping/kept-purged-files';
 import { sessionWalCheckpointMisses } from '../housekeeping/wal-checkpoint-misses';
 import { emptyTrashUnderLock, type EmptyTrashOutcome } from './empty-trash';
 import {
@@ -40,6 +41,7 @@ export function purgeTrashGroupLive(confirmed: TrashGroupSummary): Promise<Manua
     documentNames: () => Paths.document.list().map((entry) => entry.name),
     deletePurgedFiles: createLivePurgedFilesStep(),
     checkpointMisses: sessionWalCheckpointMisses,
+    keptFiles: sessionKeptPurgedFiles,
     onRollbackFailed: closeLiveDatabaseAfterRollbackFailed,
     reportError: reportInDevelopment,
   });

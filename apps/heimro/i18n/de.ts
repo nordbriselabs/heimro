@@ -619,6 +619,15 @@ export const de = {
       setting: 'Einstellung',
     },
   },
+  // The calm note after a purge left files on the device (ADR-0026 §4, #167): no error, nothing
+  // to do. Shown after "Endgültig löschen", and once in the trash or the More tab after the
+  // automatic purge. Never a path or an ID.
+  keptFiles: {
+    note_one:
+      '{{number}} Datei bleibt vorerst auf dem Gerät, deine Einträge sind gelöscht. Es ist nichts zu tun.',
+    note_other:
+      '{{number}} Dateien bleiben vorerst auf dem Gerät, deine Einträge sind gelöscht. Es ist nichts zu tun.',
+  },
   // "Endgültig löschen" of one trash group (ADR-0026 §1–§3, #165). Never a fixed date of final
   // deletion: a group can stay longer (clock guard, a block, an app not opened).
   trashPurge: {
