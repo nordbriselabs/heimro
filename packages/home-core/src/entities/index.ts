@@ -39,7 +39,12 @@ export {
   type LengthEstimateError,
   type PhotoSize,
 } from './length-estimate';
-export type { Measurement } from './measurement';
+export type {
+  Measurement,
+  MeasurementInput,
+  MeasurementPatch,
+  MeasurementReference,
+} from './measurement';
 export {
   checkPhotoPatch,
   PHOTO_STAGES,
