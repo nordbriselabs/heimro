@@ -98,6 +98,8 @@ export function encodeAnnotationPoints(
   points: readonly NormalizedPoint[],
 ): Result<string, DrawingPointsInputError> {
   if (!Array.isArray(points)) return failure('invalid-format');
+  // Refused before the copy below, so an oversized array is never walked or rounded.
+  if (points.length > ANNOTATION_POINTS_MAX) return failure('invalid-format');
   const value = { v: DRAWING_FORMAT_VERSION, points: points.map(roundedPoint) };
   const checked = checkAnnotationPoints(kind, value);
   if (!checked.ok) return checked;

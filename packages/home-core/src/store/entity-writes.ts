@@ -847,6 +847,12 @@ function checkFilePath(entity: SyncedEntity, columnName: string, value: unknown)
 /**
  * Refuses a value of the JSON column `columnName` unless it passes the column's registered
  * schema, before it reaches SQL. The error names the column, never the value.
+ *
+ * This checks only the column schema: for `annotation.points` not the point count per kind,
+ * not a patch that changes only `kind`, and not the exact text (extra keys or unrounded
+ * coordinates pass). That is enough because the repositories write the drawing columns only as
+ * text from `encodeAnnotationPoints` and `encodeCalibrationPoint` (ADR-0041 §2, §4), which round,
+ * keep only the format's keys and enforce the per-kind rule.
  */
 function checkJsonValue(entity: SyncedEntity, columnName: string, value: unknown): void {
   const rejection = checkJsonColumnValue({ table: entity, column: columnName }, value);

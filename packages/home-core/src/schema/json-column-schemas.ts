@@ -21,7 +21,12 @@ export type JsonColumnKey = `${string}.${string}`;
 /** The Zod schemas by column; a schema checks the parsed JSON, not the text. */
 export type JsonColumnSchemas = Readonly<Partial<Record<JsonColumnKey, z.ZodMiniType>>>;
 
-/** The registered schemas (see the file comment). Frozen: it is a security list. */
+/**
+ * The registered schemas (see the file comment). Frozen: it is a security list. A drawing schema
+ * checks one column alone, not the point count per annotation kind; the repositories write those
+ * columns only through `encodeAnnotationPoints` and `encodeCalibrationPoint` (ADR-0041 §2, §4),
+ * which enforce it.
+ */
 export const JSON_COLUMN_SCHEMAS: JsonColumnSchemas = Object.freeze({
   'annotation.points': annotationPointsSchema,
   'calibration.point_a': calibrationPointSchema,

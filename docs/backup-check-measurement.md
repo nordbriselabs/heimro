@@ -28,12 +28,14 @@ timestamps and files, so every run measures the same data.
 - Text columns hold synthetic German words of realistic length; every stored file is 256
   synthetic bytes, since R4 (d) and R6 read the database, not the files.
 - Not generated yet: `annotation` (200,000), `measurement` (50,000), `calibration` (300),
-  `photo_alignment` (20,000) and `setting`. Their JSON columns have no schema until M3
-  (drawings) and M4 or M5 (`setting.value`), and R6 rejects every row in them until then
-  (`packages/home-core/CLAUDE.md`). The PR that registers a schema adds the table to the
-  generator (#80). Until then a measurement measures a backup without these rows: its result is
-  **preliminary and does not meet the criterion of ADR-0018 §3**, which asks for the full data
-  set. Only a measurement with all tables, after #80, counts for the threshold.
+  `photo_alignment` (20,000) and `setting`. The drawing columns of `annotation` and
+  `calibration` have their schemas since schema version 5 (ADR-0041), so R6 accepts valid rows
+  there; the generator does not write them yet (#80). `photo_alignment` (F7) and `setting.value`
+  (M4 or M5) have no schema yet, and R6 rejects every row in them until then
+  (`packages/home-core/CLAUDE.md`). Until #80 adds these tables to the generator, a measurement
+  measures a backup without these rows: its result is **preliminary and does not meet the
+  criterion of ADR-0018 §3**, which asks for the full data set. Only a
+  measurement with all tables, after #80, counts for the threshold.
 - ADR-0018 §3 asks for a database of at least 256 MiB (`page_count` × `page_size`). The generator
   adds `change_log` entries until the database reaches it and reports how many it used.
 

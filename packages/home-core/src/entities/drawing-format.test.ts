@@ -205,6 +205,17 @@ describe('encodeAnnotationPoints', () => {
     },
   );
 
+  it('refuses more than ANNOTATION_POINTS_MAX points before reading any of them', () => {
+    const points = pointsOf(ANNOTATION_POINTS_MAX + 1);
+    const read = vi.fn(() => ({ x: 0.5, y: 0.5 }));
+    Object.defineProperty(points, 0, { get: read });
+    expect(encodeAnnotationPoints('polyline', points)).toEqual({
+      ok: false,
+      error: 'invalid-format',
+    });
+    expect(read).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['point', 1, true],
     ['point', 2, false],
