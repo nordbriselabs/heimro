@@ -1,6 +1,10 @@
 import { TrashScreen } from '../../../features/trash/trash-screen';
+import { purgeTrashGroupLive } from '../../../services/trash/live-manual-purge';
 
-/** The trash (`/more/trash`), reached from the More tab: every trash group (#189). */
+/**
+ * The trash (`/more/trash`), reached from the More tab: every trash group (#189), each with
+ * "Endgültig löschen" on the device (#178).
+ */
 export default function TrashRoute() {
-  return <TrashScreen />;
+  return <TrashScreen purge={purgeTrashGroupLive} />;
 }

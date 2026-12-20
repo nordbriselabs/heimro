@@ -5,11 +5,12 @@
  * write transaction leaves nothing behind. `restore` is not faked. Outside `__tests__/`, because
  * Jest runs every file there as a test file. Import it from tests only.
  */
-import type {
-  CascadeCounts,
-  CascadeRoot,
-  TrashGroupListItem,
-  TrashRepository,
+import {
+  DatabaseError,
+  type CascadeCounts,
+  type CascadeRoot,
+  type TrashGroupListItem,
+  type TrashRepository,
 } from '@nordbrise/home-core';
 
 import type { ReadyDataAccess } from '../services/data-access/data-access';
@@ -80,21 +81,30 @@ export interface FakeTrashList {
 }
 
 /**
- * A trash whose `listGroups` returns `groups` (a copy, as home-core returns a new array); every
- * other method throws, since the trash screen only reads the list.
+ * A trash whose `listGroups` returns `groups` (a copy, as home-core returns a new array) and whose
+ * `describeGroup` summarises a listed group (`entity-not-found` for any other root, as home-core);
+ * every other method throws, since the trash screen only reads.
  */
 export function fakeTrashList(groups: readonly TrashGroupListItem[]): FakeTrashList {
   let current = groups;
   let calls = 0;
   const failures: unknown[] = [];
   const notFaked = (): never => {
-    throw new Error('not faked: fakeTrashList answers only listGroups');
+    throw new Error('not faked: fakeTrashList answers only listGroups and describeGroup');
   };
   const repository: TrashRepository = {
     countCascade: notFaked,
     moveToTrash: notFaked,
     restore: notFaked,
-    describeGroup: notFaked,
+    describeGroup: (root) => {
+      const group = current.find(
+        (item) => item.root.entity === root.entity && item.root.id === root.id,
+      );
+      if (group === undefined) {
+        throw new DatabaseError({ code: 'entity-not-found', entity: root.entity, id: root.id });
+      }
+      return { root: group.root, deletedAt: group.deletedAt, counts: group.counts };
+    },
     listGroups: () => {
       calls += 1;
       if (failures.length > 0) throw failures.shift();

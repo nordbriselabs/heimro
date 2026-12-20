@@ -44,7 +44,8 @@ function fakeAsk(...choices: string[]) {
 }
 
 /** Fake calls: the group's counts, the blocker's summary, queued outcomes and read failures. */
-function fakeCalls(counts: CascadeCounts) {
+function fakeCalls(counts: CascadeCounts, rootEntity: TrashGroupRoot['entity'] = ROOT.entity) {
+  const root: TrashGroupRoot = { entity: rootEntity, id: ROOT.id };
   const calls: string[] = [];
   const outcomes: ManualPurgeOutcome[] = [];
   const describeFailures: unknown[] = [];
@@ -56,7 +57,7 @@ function fakeCalls(counts: CascadeCounts) {
     counts: { photo: 1 },
   };
   const request: PurgeGroupRequest = {
-    root: ROOT,
+    root,
     describeGroup: (root) => {
       calls.push(`describe ${root.entity}`);
       if (root.id !== ROOT.id) {
@@ -148,6 +149,62 @@ describe('confirmAndPurge', () => {
 
     expect(shown[0]?.message).toContain('mit 0 Fotos und 0 Dokumenten endgültig gelöscht');
   });
+
+  it.each([
+    [
+      'a photo alone',
+      'photo',
+      { photo: 1 },
+      'Dieses Foto wird endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch.',
+    ],
+    [
+      'a photo with documents',
+      'photo',
+      { photo: 1, document: 2, annotation: 3 },
+      'Dieses Foto wird mit 2 Dokumenten endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch.',
+    ],
+    [
+      'a photo with another photo and a document',
+      'photo',
+      { photo: 2, document: 1 },
+      'Dieses Foto wird mit 1 weiteren Foto und 1 Dokument endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch.',
+    ],
+    [
+      'a document alone',
+      'document',
+      { document: 1 },
+      'Dieses Dokument wird endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch.',
+    ],
+    [
+      'a document with photos and other documents',
+      'document',
+      { document: 3, photo: 1 },
+      'Dieses Dokument wird mit 1 Foto und 2 weiteren Dokumenten endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch.',
+    ],
+    [
+      'a document with one other document',
+      'document',
+      { document: 2 },
+      'Dieses Dokument wird mit 1 weiteren Dokument endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch.',
+    ],
+    [
+      'a photo whose counts miss itself',
+      'photo',
+      {},
+      'Dieses Foto wird endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch.',
+    ],
+  ] as const)(
+    'names %s as the item itself and only other counts that are not zero',
+    async (_case, entity, counts, message) => {
+      const fake = fakeCalls(counts, entity);
+      const { ask, shown } = fakeAsk('purge');
+
+      await confirmAndPurge(fake.request, { ask, t });
+
+      expect(shown[0]?.title).toBe('Endgültig löschen?');
+      expect(shown[0]?.message).toBe(message);
+    },
+  );
 
   it.each(['cancel'])('writes nothing on %s', async (choice) => {
     const fake = fakeCalls({ photo: 1 });

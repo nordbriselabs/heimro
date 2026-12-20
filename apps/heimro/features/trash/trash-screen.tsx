@@ -1,23 +1,33 @@
 /**
  * The trash screen (#189; spec → Screen "Trash"), reached from the More tab: every trash group as
- * a row, newest first, named by its root with what went along (`trash-list.ts`). An empty trash
- * shows a calm empty state; a failed read explains itself with a next step, never the error text
- * (`apps/heimro/CLAUDE.md` → "Error messages"). Coming back to the screen reads the trash again.
+ * a row, newest first, named by its root with what went along (`trash-list.ts`), and the day it is
+ * deleted for good at the earliest (`earliestPurgeText`, ADR-0026 §1; none for an unreadable
+ * `deleted_at`). An empty trash shows a calm empty state; a failed read explains itself with a
+ * next step, never the error text (`apps/heimro/CLAUDE.md` → "Error messages"). Coming back to the
+ * screen reads the trash again.
  *
- * It shows no "frühestens" date and no actions yet: restoring and "Endgültig löschen" fill each
- * row's place for actions (`renderActions`) in their own issues.
+ * With `purge`, each row offers "Endgültig löschen" (#178): the flow is `confirmAndPurge`'s
+ * (`use-purge-group.ts`); after a purge the trash is read again, so the group is gone. When another
+ * item blocks the purge and the user opens it, a trashed item's group is shown here, highlighted
+ * and scrolled to; an active one opens its own screen (`blocking-target.ts`), or nothing if it has
+ * none. Restoring fills each row's place for further actions (`renderActions`) in its own issue.
  */
-import type { TrashGroupListItem } from '@nordbrise/home-core';
+import type { TrashGroupListItem, TrashGroupRoot } from '@nordbrise/home-core';
+import { router } from 'expo-router';
 import type { ParseKeys } from 'i18next';
-import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View, type ScrollViewInstance } from 'react-native';
 
 import { useDataAccess } from '../../services/data-access/data-access-context';
 import { repositoryErrorKeys } from '../../services/data-access/repository-error-message';
+import type { AskDialog } from '../../services/dialog';
 import { useReloadOnReturn } from '../navigation/use-reload-on-return';
 import { ActionButton } from '../ui/action-button';
+import { blockingTarget } from './blocking-target';
+import { earliestPurgeText, type BlockingItem, type PurgeGroupRequest } from './purge-group';
 import { loadTrashList, trashGroupContents, trashGroupTitle } from './trash-list';
+import { usePurgeGroup } from './use-purge-group';
 
 /** A key the message view shows: the empty state, a repository error's or safe mode's. */
 type MessageKey = Extract<
@@ -32,14 +42,26 @@ type MessageKey = Extract<
 /** Props of `TrashScreen`. */
 export interface TrashScreenProps {
   /**
-   * The actions of one row (restore, "Endgültig löschen"), rendered below its text; `reload`
-   * reads the trash again. Left out, the rows show no actions.
+   * Further actions of one row (restore), rendered below its text; `reload` reads the trash
+   * again. Left out, the rows show only "Endgültig löschen".
    */
   readonly renderActions?: (group: TrashGroupListItem, reload: () => void) => ReactNode;
+  /**
+   * Deletes a confirmed group for good (`purgeTrashGroupLive` on the device). Left out, the rows
+   * offer no "Endgültig löschen".
+   */
+  readonly purge?: PurgeGroupRequest['purge'];
+  /** The dialogs of "Endgültig löschen"; the platform's `Alert` unless a test passes its own. */
+  readonly ask?: AskDialog;
+}
+
+/** The key of a group, as its row's React key and to find the highlighted row. */
+function groupKey(root: TrashGroupRoot): string {
+  return `${root.entity}:${root.id}`;
 }
 
 /** Shows the trash groups, or why it cannot, with a next step. */
-export function TrashScreen({ renderActions }: TrashScreenProps) {
+export function TrashScreen({ renderActions, purge, ask }: TrashScreenProps) {
   const access = useDataAccess();
   // A retry or a return to the screen bumps `attempt`; being a dependency, it makes the memo read
   // the trash again.
@@ -52,21 +74,69 @@ export function TrashScreen({ renderActions }: TrashScreenProps) {
   const reload = useCallback(() => setAttempt((previous) => previous + 1), []);
   useReloadOnReturn(reload);
 
+  // The group a blocked dialog asked to open in the trash.
+  const [focused, setFocused] = useState<string | null>(null);
+  const openBlocking = useCallback(
+    (item: BlockingItem) => {
+      const target = blockingTarget(item);
+      if (target === null) return;
+      if (target.kind === 'trash-group') {
+        setFocused(groupKey(target.root));
+        reload();
+      } else {
+        router.push(target.href);
+      }
+    },
+    [reload],
+  );
+  const startPurge = usePurgeGroup({ onReload: reload, onOpen: openBlocking, ask });
+
+  const scroll = useRef<ScrollViewInstance>(null);
+  const rowTops = useRef(new Map<string, number>());
+  const scrollToRow = useCallback((key: string) => {
+    const top = rowTops.current.get(key);
+    if (top !== undefined) scroll.current?.scrollTo({ y: top, animated: true });
+  }, []);
+  useEffect(() => {
+    if (focused !== null) scrollToRow(focused);
+  }, [focused, scrollToRow]);
+
   switch (load.kind) {
-    case 'ready':
-      return load.groups.length === 0 ? (
-        <MessageView title="trash.emptyTitle" message="trash.empty" />
-      ) : (
-        <ScrollView contentContainerStyle={styles.list}>
-          {load.groups.map((group) => (
-            <TrashGroupRow
-              key={`${group.root.entity}:${group.root.id}`}
-              group={group}
-              actions={renderActions?.(group, reload) ?? null}
-            />
-          ))}
+    case 'ready': {
+      if (load.groups.length === 0) {
+        return <MessageView title="trash.emptyTitle" message="trash.empty" />;
+      }
+      const { trash } = access.kind === 'ready' ? access.repositories : { trash: null };
+      return (
+        <ScrollView ref={scroll} contentContainerStyle={styles.list}>
+          {load.groups.map((group) => {
+            const key = groupKey(group.root);
+            return (
+              <TrashGroupRow
+                key={key}
+                group={group}
+                focused={key === focused}
+                onLayout={(top) => {
+                  rowTops.current.set(key, top);
+                  if (key === focused) scrollToRow(key);
+                }}
+                onPurge={
+                  purge === undefined || trash === null
+                    ? null
+                    : () =>
+                        startPurge({
+                          root: group.root,
+                          describeGroup: (root) => trash.describeGroup(root),
+                          purge,
+                        })
+                }
+                actions={renderActions?.(group, reload) ?? null}
+              />
+            );
+          })}
         </ScrollView>
       );
+    }
     case 'data-unavailable':
       return (
         <MessageView
@@ -80,30 +150,58 @@ export function TrashScreen({ renderActions }: TrashScreenProps) {
 }
 
 /**
- * One trash group: what it is and what went along with it, read by a screen reader as one text,
- * and below it the place for the row's actions (siblings of the text, so a reader reaches each).
+ * One trash group: what it is, what went along with it and when it goes for good at the earliest,
+ * read by a screen reader as one text, and below it the row's actions (siblings of the text, so a
+ * reader reaches each). A row a blocked dialog asked to open is highlighted and marked selected.
  */
 function TrashGroupRow({
   group,
+  focused,
+  onLayout,
+  onPurge,
   actions,
 }: {
   readonly group: TrashGroupListItem;
+  readonly focused: boolean;
+  readonly onLayout: (top: number) => void;
+  readonly onPurge: (() => void) | null;
   readonly actions: ReactNode;
 }) {
   const { t } = useTranslation();
   const title = trashGroupTitle(group, t);
   const contents = trashGroupContents(group, t);
+  const earliest = earliestPurgeText(group.deletedAt, t);
+  const label = [contents, earliest].reduce<string>(
+    (text, part) => (part === null ? text : t('trash.rowLabel', { title: text, contents: part })),
+    title,
+  );
   return (
-    <View style={styles.row}>
+    <View
+      style={[styles.row, focused ? styles.rowFocused : null]}
+      onLayout={(event) => onLayout(event.nativeEvent.layout.y)}
+    >
       <View
         accessible
-        accessibilityLabel={contents === null ? title : t('trash.rowLabel', { title, contents })}
+        accessibilityLabel={label}
+        accessibilityState={{ selected: focused }}
         style={styles.rowText}
       >
         <Text style={styles.rowTitle}>{title}</Text>
         {contents === null ? null : <Text style={styles.rowContents}>{contents}</Text>}
+        {earliest === null ? null : <Text style={styles.rowContents}>{earliest}</Text>}
       </View>
-      {actions === null ? null : <View style={styles.actions}>{actions}</View>}
+      {actions === null && onPurge === null ? null : (
+        <View style={styles.actions}>
+          {actions}
+          {onPurge === null ? null : (
+            <ActionButton
+              label={t('trashPurge.purgeGroup')}
+              accessibilityLabel={t('trashPurge.purgeGroupLabel', { title })}
+              onPress={onPurge}
+            />
+          )}
+        </View>
+      )}
     </View>
   );
 }
@@ -156,6 +254,8 @@ const styles = StyleSheet.create({
     borderColor: '#B0B7C3',
     backgroundColor: '#F4F6FA',
   },
+  // The group a blocked dialog opened: the button's dark blue as a thicker border.
+  rowFocused: { borderWidth: 3, borderColor: '#0B5CAD' },
   rowText: { gap: 2 },
   rowTitle: { fontSize: 16, fontWeight: '500', color: '#1A1A1A' },
   // 7.4:1 on white; on the row's #F4F6FA still above 6.8:1, as the room detail's wall rows.

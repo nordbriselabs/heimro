@@ -2,20 +2,32 @@
 // the empty state, a failed read with "Erneut versuchen", safe mode, the read on return and the
 // place for each row's actions. The route from the More tab is tested in
 // __tests__/app/navigation.test.tsx.
-import { describe, expect, it, jest } from '@jest/globals';
-import { DatabaseError, type TrashGroupListItem } from '@nordbrise/home-core';
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import {
+  DatabaseError,
+  TRASH_RETENTION_MS,
+  type SyncedEntity,
+  type TrashGroupListItem,
+  type TrashGroupSummary,
+} from '@nordbrise/home-core';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { router } from 'expo-router';
 import { Pressable, Text } from 'react-native';
 
+import { earliestPurgeText } from '../../../features/trash/purge-group';
 import { TrashScreen, type TrashScreenProps } from '../../../features/trash/trash-screen';
+import { i18n } from '../../../i18n';
 import { format } from '../../../i18n/format';
 import type { DataAccess } from '../../../services/data-access/data-access';
 import { DataAccessProvider } from '../../../services/data-access/data-access-context';
+import type { AskDialog, Dialog } from '../../../services/dialog';
+import type { ManualPurgeOutcome } from '../../../services/trash/manual-purge';
 import { refocus } from '../../../test-support/fake-focus';
 import { fakeReadAccess } from '../../../test-support/fake-read-access';
 import { fakeTrashList, withTrash, type FakeTrashList } from '../../../test-support/fake-trash';
 
 jest.mock('expo-router', () => ({
+  router: { push: jest.fn() },
   useFocusEffect: jest.requireActual<typeof import('../../../test-support/fake-focus')>(
     '../../../test-support/fake-focus',
   ).fakeUseFocusEffect,
@@ -23,6 +35,7 @@ jest.mock('expo-router', () => ({
 
 const KITCHEN_ID = '01900000-0000-7000-8000-000000000001';
 const PHOTO_ID = '01900000-0000-7000-8000-000000000002';
+const WALL_ID = '01900000-0000-7000-8000-000000000003';
 const DELETED_AT = Date.UTC(2026, 11, 15, 9, 0, 0);
 const TAKEN_AT = Date.UTC(2026, 2, 12, 10, 0, 0);
 
@@ -41,6 +54,20 @@ const PHOTO: TrashGroupListItem = {
 };
 
 const EMPTY_TITLE = 'Der Papierkorb ist leer';
+
+beforeEach(() => {
+  jest.mocked(router.push).mockClear();
+});
+
+const t = i18n.t.bind(i18n);
+
+function earliestText(deletedAt: number | null): string {
+  const text = earliestPurgeText(deletedAt, t);
+  if (text === null) throw new Error('expected a date');
+  return text;
+}
+
+const KITCHEN_LABEL = `Raum Küche, 2 Wände, 5 Fotos, ${earliestText(DELETED_AT)}`;
 
 function readyAccess(trash: FakeTrashList): DataAccess {
   const ready = fakeReadAccess({});
@@ -61,22 +88,38 @@ describe('TrashScreen', () => {
     await renderScreen(readyAccess(fakeTrashList([KITCHEN, PHOTO])));
 
     const photoTitle = `Foto vom ${format.date(TAKEN_AT)}, Rohbau`;
+    const photoEarliest = earliestText(PHOTO.deletedAt);
     expect(screen.getByText('Raum Küche')).toBeOnTheScreen();
     expect(screen.getByText('2 Wände, 5 Fotos')).toBeOnTheScreen();
     expect(screen.getByText(photoTitle)).toBeOnTheScreen();
-    expect(screen.getByLabelText('Raum Küche, 2 Wände, 5 Fotos')).toBeOnTheScreen();
-    expect(screen.getByLabelText(photoTitle)).toBeOnTheScreen();
+    expect(screen.getByLabelText(KITCHEN_LABEL)).toBeOnTheScreen();
     const labels = screen
       .getAllByLabelText(/^(Raum|Foto)/)
       .map((row) => row.props.accessibilityLabel);
-    expect(labels).toEqual(['Raum Küche, 2 Wände, 5 Fotos', photoTitle]);
+    expect(labels).toEqual([KITCHEN_LABEL, `${photoTitle}, ${photoEarliest}`]);
     expect(screen.queryByText(EMPTY_TITLE)).toBeNull();
   });
 
-  it('shows no "frühestens" date and no actions yet', async () => {
+  it('shows each group\'s "frühestens" date, and none for an unreadable deleted_at', async () => {
+    const undated: TrashGroupListItem = {
+      root: { entity: 'wall', id: WALL_ID },
+      deletedAt: null,
+      counts: { wall: 1 },
+      label: { kind: 'name', name: 'Nordwand' },
+    };
+    await renderScreen(readyAccess(fakeTrashList([KITCHEN, undated])));
+
+    expect(screen.getByText(earliestText(DELETED_AT))).toBeOnTheScreen();
+    expect(earliestText(DELETED_AT)).toBe(
+      `Wird frühestens am ${format.date(DELETED_AT + TRASH_RETENTION_MS)} endgültig gelöscht`,
+    );
+    expect(screen.getAllByText(/frühestens/)).toHaveLength(1);
+    expect(screen.getByLabelText('Wand Nordwand')).toBeOnTheScreen();
+  });
+
+  it('offers no "Endgültig löschen" and no other action without a purge', async () => {
     await renderScreen(readyAccess(fakeTrashList([KITCHEN])));
 
-    expect(screen.queryByText(/frühestens/)).toBeNull();
     expect(screen.queryByRole('button')).toBeNull();
   });
 
@@ -161,5 +204,191 @@ describe('TrashScreen', () => {
 
     expect(screen.getByRole('header', { name: EMPTY_TITLE })).toBeOnTheScreen();
     expect(trash.listCalls()).toBe(2);
+  });
+});
+
+/** An `AskDialog` that answers with `choices` in turn and records the title of every dialog. */
+function fakeAsk(...choices: string[]) {
+  const titles: string[] = [];
+  const ask = ((dialog: Dialog<string>) => {
+    titles.push(dialog.title);
+    const choice = choices.shift();
+    if (choice === undefined)
+      throw new Error('test: the dialog was shown more often than answered');
+    return Promise.resolve(choice);
+  }) as AskDialog;
+  return { ask, titles };
+}
+
+const blockedBy = (state: 'active' | 'trashed', entity: SyncedEntity, id: string): DatabaseError =>
+  new DatabaseError({
+    code: 'purge-blocked',
+    entity: 'room',
+    id: KITCHEN_ID,
+    reference: { entity, column: 'room_id' },
+    blockedBy: { state, entity, id },
+  });
+
+/**
+ * A purge over `trash`: every call records the confirmed root; a queued outcome answers it, else
+ * the group leaves the list and the purge succeeds.
+ */
+function fakePurge(trash: FakeTrashList, groups: readonly TrashGroupListItem[]) {
+  const outcomes: ManualPurgeOutcome[] = [];
+  const confirmed: TrashGroupSummary[] = [];
+  const purge = (summary: TrashGroupSummary): Promise<ManualPurgeOutcome> => {
+    confirmed.push(summary);
+    const queued = outcomes.shift();
+    if (queued !== undefined) return Promise.resolve(queued);
+    trash.setGroups(groups.filter((group) => group.root.id !== summary.root.id));
+    return Promise.resolve({ kind: 'purged', purgedRows: 1, filesStep: 'done' });
+  };
+  return { purge, outcomes, confirmed };
+}
+
+describe('TrashScreen "Endgültig löschen"', () => {
+  const PURGE_KITCHEN = 'Raum Küche endgültig löschen';
+
+  async function setUp(groups: readonly TrashGroupListItem[], ...choices: string[]) {
+    const trash = fakeTrashList(groups);
+    const fake = fakePurge(trash, groups);
+    const dialogs = fakeAsk(...choices);
+    await renderScreen(readyAccess(trash), { purge: fake.purge, ask: dialogs.ask });
+    return { trash, fake, dialogs };
+  }
+
+  it('offers it on each row, named for a screen reader', async () => {
+    await setUp([KITCHEN, PHOTO]);
+
+    expect(screen.getByRole('button', { name: PURGE_KITCHEN })).toBeOnTheScreen();
+    expect(screen.getAllByText('Endgültig löschen')).toHaveLength(2);
+  });
+
+  it('removes the group from the list after the confirmed purge', async () => {
+    const { trash, fake, dialogs } = await setUp([KITCHEN, PHOTO], 'purge');
+
+    await fireEvent.press(screen.getByRole('button', { name: PURGE_KITCHEN }));
+
+    expect(dialogs.titles).toEqual(['Endgültig löschen?']);
+    expect(fake.confirmed).toEqual([
+      { root: KITCHEN.root, deletedAt: KITCHEN.deletedAt, counts: KITCHEN.counts },
+    ]);
+    expect(screen.queryByText('Raum Küche')).toBeNull();
+    expect(screen.getByText(`Foto vom ${format.date(TAKEN_AT)}, Rohbau`)).toBeOnTheScreen();
+    expect(trash.listCalls()).toBe(2);
+  });
+
+  it('leaves the group as it is on cancel and purges nothing', async () => {
+    const { trash, fake } = await setUp([KITCHEN], 'cancel');
+
+    await fireEvent.press(screen.getByRole('button', { name: PURGE_KITCHEN }));
+
+    expect(fake.confirmed).toEqual([]);
+    expect(screen.getByLabelText(KITCHEN_LABEL)).toBeOnTheScreen();
+    expect(trash.listCalls()).toBe(1);
+  });
+
+  it('leaves the group visible after a failure the user closed', async () => {
+    const { trash, fake, dialogs } = await setUp([KITCHEN], 'purge', 'close');
+    fake.outcomes.push({
+      kind: 'failed',
+      error: new DatabaseError({
+        code: 'write-failed',
+        step: 'statement',
+        reason: 'error',
+        entity: 'room',
+      }),
+    });
+
+    await fireEvent.press(screen.getByRole('button', { name: PURGE_KITCHEN }));
+
+    expect(dialogs.titles).toEqual(['Endgültig löschen?', 'Nicht endgültig gelöscht']);
+    expect(screen.getByLabelText(KITCHEN_LABEL)).toBeOnTheScreen();
+    expect(trash.listCalls()).toBe(1);
+  });
+
+  it('reads the trash again after a failure answered with "Neu laden"', async () => {
+    const { trash, fake } = await setUp([KITCHEN], 'purge', 'reload');
+    fake.outcomes.push({
+      kind: 'failed',
+      error: new DatabaseError({ code: 'entity-not-found', entity: 'room', id: KITCHEN_ID }),
+    });
+
+    await fireEvent.press(screen.getByRole('button', { name: PURGE_KITCHEN }));
+
+    expect(screen.getByLabelText(KITCHEN_LABEL)).toBeOnTheScreen();
+    expect(trash.listCalls()).toBe(2);
+  });
+
+  it('shows a blocking group of the trash at its row when the user opens it', async () => {
+    const { fake } = await setUp([KITCHEN, PHOTO], 'purge', 'open');
+    fake.outcomes.push({ kind: 'failed', error: blockedBy('trashed', 'photo', PHOTO_ID) });
+    const photoLabel = `Foto vom ${format.date(TAKEN_AT)}, Rohbau, ${earliestText(PHOTO.deletedAt)}`;
+    expect(screen.getByLabelText(photoLabel)).not.toBeSelected();
+
+    await fireEvent.press(screen.getByRole('button', { name: PURGE_KITCHEN }));
+
+    expect(screen.getByLabelText(photoLabel)).toBeSelected();
+    expect(screen.getByLabelText(KITCHEN_LABEL)).not.toBeSelected();
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it('opens an active blocking Room on its screen', async () => {
+    const { fake } = await setUp([KITCHEN], 'purge', 'open');
+    fake.outcomes.push({ kind: 'failed', error: blockedBy('active', 'room', WALL_ID) });
+
+    await fireEvent.press(screen.getByRole('button', { name: PURGE_KITCHEN }));
+
+    expect(router.push).toHaveBeenCalledWith({
+      pathname: '/room/[roomId]',
+      params: { roomId: WALL_ID },
+    });
+    expect(screen.getByLabelText(KITCHEN_LABEL)).toBeOnTheScreen();
+  });
+
+  it('ends without navigation for an active blocking item that has no screen', async () => {
+    const { fake, dialogs } = await setUp([KITCHEN], 'purge', 'open');
+    fake.outcomes.push({ kind: 'failed', error: blockedBy('active', 'material', WALL_ID) });
+
+    await fireEvent.press(screen.getByRole('button', { name: PURGE_KITCHEN }));
+
+    expect(dialogs.titles).toEqual(['Endgültig löschen?', 'Noch nicht endgültig löschbar']);
+    expect(router.push).not.toHaveBeenCalled();
+    expect(screen.getByLabelText(KITCHEN_LABEL)).toBeOnTheScreen();
+  });
+
+  it('opens nothing when the user closes the blocked dialog', async () => {
+    const { fake } = await setUp([KITCHEN, PHOTO], 'purge', 'close');
+    fake.outcomes.push({ kind: 'failed', error: blockedBy('trashed', 'photo', PHOTO_ID) });
+
+    await fireEvent.press(screen.getByRole('button', { name: PURGE_KITCHEN }));
+
+    expect(screen.getByLabelText(KITCHEN_LABEL)).not.toBeSelected();
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it('starts no second flow while a dialog is open', async () => {
+    const trash = fakeTrashList([KITCHEN]);
+    const fake = fakePurge(trash, [KITCHEN]);
+    let answer: (choice: string) => void = () => undefined;
+    const titles: string[] = [];
+    const ask = ((dialog: Dialog<string>) => {
+      titles.push(dialog.title);
+      return new Promise<string>((resolve) => {
+        answer = resolve;
+      });
+    }) as AskDialog;
+    await renderScreen(readyAccess(trash), { purge: fake.purge, ask });
+
+    await fireEvent.press(screen.getByRole('button', { name: PURGE_KITCHEN }));
+    await fireEvent.press(screen.getByRole('button', { name: PURGE_KITCHEN }));
+    expect(titles).toEqual(['Endgültig löschen?']);
+
+    await act(async () => {
+      answer('cancel');
+      await Promise.resolve();
+    });
+    await fireEvent.press(screen.getByRole('button', { name: PURGE_KITCHEN }));
+    expect(titles).toEqual(['Endgültig löschen?', 'Endgültig löschen?']);
   });
 });
