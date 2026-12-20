@@ -3,13 +3,14 @@
 - **Status:** Proposed
 - **Date:** 2026-12-20
 - **Scope:** heimro (photo editor, milestone "Leitungen einzeichnen")
-- **Decided by:** pending – architect (agent) after review by pr-reviewer and security-reviewer
+- **Decided by:** planner (agent), after review by reviewer, security-reviewer
 - **Founder gate:** no – an offline runtime dependency without cost, account or network traffic
   (ADR-0033 point 3, "Offline dependencies")
 - **Related:** issue #212, milestone proposal #205,
   [ADR-0002](0002-react-native-expo-eas.md), [ADR-0022](0022-consumer-apps-without-servers.md),
-  [ADR-0038](0038-review-tiers-and-leaner-adrs.md) §2 (c) and §3, ADR-0041 (JSON format of
-  annotation points, proposed in PR #228)
+  [ADR-0027](0027-camera-import-and-photo-processing.md) (planned Skia for F4),
+  [ADR-0038](0038-review-tiers-and-leaner-adrs.md) §2 (c) and §3,
+  [ADR-0041](0041-json-format-of-annotation-points-and-calibration-points.md)
 
 ## Context
 
@@ -37,30 +38,55 @@ footprint; the existing photo view (`features/photos/zoomable-photo.tsx`) alread
    sits above it inside the same transformed container, so pinch and pan move both together
    through the existing `react-native-gesture-handler` gestures; `react-native-reanimated`
    (already a dependency) may drive the transform on the UI thread if the device check of
-   A-F4-2 needs it. No other gesture or zoom library is added. The SVG uses a `viewBox` in the
-   normalized 0–1 photo coordinates of ADR-0041 (scaled by a constant factor if stroke widths
-   need it), so stored points are drawn without converting them per frame, and stroke widths are
-   divided by the zoom so lines keep their on-screen thickness.
-3. **Allowed API.** The app uses only the declarative shape elements: `Svg`, `G`, `Line`,
-   `Polyline`, `Path`, `Circle`, `Rect` and `Text`/`TSpan`. It never uses the parts that load
-   content: `SvgUri`, `SvgCssUri`, `SvgXml`, `SvgCss`, `SvgFromUri`, `SvgFromXml`, `LocalSvg`,
-   `WithLocalSvg` or the SVG `Image` element, and it never passes user text as SVG markup. The
-   implementing PR adds a Jest test that fails when any file under `apps/heimro` (outside
-   `node_modules` and `__tests__`) imports one of these names from `react-native-svg`.
+   A-F4-2 needs it. No other gesture or zoom library is added.
+   **Coordinates.** The SVG uses a `viewBox` in pixels of the stored photo file,
+   `0 0 photo.width_px photo.height_px`, and scales it uniformly so that it covers exactly the
+   area where the photo is shown (same aspect ratio as the displayed photo, no
+   `preserveAspectRatio="none"`). ADR-0041 normalises `x` on the width and `y` on the height
+   separately, so a `viewBox` in normalised 0–1 values would either distort a photo that is not
+   square (uneven stroke widths, circles drawn as ellipses, distorted text) or place points
+   wrongly; a constant factor fixes neither. Each stored point is therefore converted when the
+   layer renders, `x * photo.width_px` and `y * photo.height_px`. This runs once per render of
+   the markings, not per gesture frame: zoom and pan only change the container's transform.
+   Stroke widths, point radii and label sizes stay constant on screen at every zoom level: they
+   are divided by the current zoom, or strokes use `vectorEffect="non-scaling-stroke"`.
+3. **Allowed API (allowlist).** The app uses only the declarative shape elements: `Svg`, `G`,
+   `Line`, `Polyline`, `Path`, `Circle`, `Rect`, `Text` and `TSpan`, and never passes user text
+   as SVG markup. The implementing PR adds a Jest test that scans every source file under
+   `apps/heimro` (outside `node_modules` and `__tests__`) and allows, for `react-native-svg`,
+   only:
+   - named imports of exactly these nine names (`import { Svg, Line } from 'react-native-svg'`),
+   - the default import only under the name `Svg` (it is the same component),
+   - type-only imports (`import type { … }`, `import { type … }`).
+
+   The test fails on any other imported name, on a namespace import (`import * as …`), on a
+   default import under another name, on `require('react-native-svg')` or a dynamic
+   `import('react-native-svg')` (also of a subpath such as `react-native-svg/…`), and on any
+   re-export from the package (`export … from 'react-native-svg'`). New names come only through
+   a change to this ADR.
+
+   For explanation only (the test does not rely on this list): the parts that load content, and
+   which the allowlist therefore excludes, are `SvgUri`, `SvgCssUri`, `SvgXml`, `SvgCss`,
+   `SvgWithCss`, `SvgWithCssUri`, `SvgFromUri`, `SvgFromXml`, `SvgAst`, `LocalSvg`,
+   `WithLocalSvg`, `loadLocalRawResource`, `fetchText`, `parse`, the SVG `Image` element,
+   `FeImage` and `ForeignObject`.
+
 4. The dependency stays in the app (`packages/home-core` imports no UI library). Nothing it draws
    is stored: the stored format is ADR-0041's JSON, never SVG markup.
 
 ### What was checked (2026-12-20)
 
 Checked on the published package `react-native-svg@15.16.0`, installed into an empty folder with
-`--ignore-scripts`, and on `node_modules/expo` 58.1.4 of this repo:
+`--ignore-scripts`, and on `node_modules/expo` 58.1.4 of this repo. These findings hold for that
+copy only; "Obligations of the implementing PR" below ties them to what the app really installs.
 
-- **License:** MIT (`package.json`, `LICENSE`). Its own dependencies: `css-select` 5
-  (BSD-2-Clause), `css-tree` 1.1.3 (MIT), and through them `css-what`, `domelementtype`,
-  `domhandler`, `domutils`, `entities`, `nth-check` (BSD-2-Clause), `dom-serializer` (MIT),
-  `boolbase` (ISC), `mdn-data` (CC0-1.0), `source-map` 0.6 (BSD-3-Clause). All are compatible
-  with shipping the app under PolyForm Noncommercial (ADR-0032); their license notices go
-  wherever the app lists its other open-source licenses.
+- **License:** MIT (`package.json`, `LICENSE`). Its own dependencies include `css-select` 5
+  (BSD-2-Clause), `css-tree` 1.1.3 (MIT) and `warn-once` (MIT), and through them `css-what`,
+  `domelementtype`, `domhandler`, `domutils`, `entities`, `nth-check` (BSD-2-Clause),
+  `dom-serializer` (MIT), `boolbase` (ISC), `mdn-data` (CC0-1.0), `source-map` 0.6
+  (BSD-3-Clause). This list may be incomplete; the implementing PR completes it (below). All
+  licenses named are compatible with shipping the app under PolyForm Noncommercial (ADR-0032);
+  their license notices go wherever the app lists its other open-source licenses.
 - **No paid part:** no account, key, license server or paid tier; maintained in the open by
   Software Mansion (the maintainers of `react-native-gesture-handler` and
   `react-native-reanimated`, which the app already uses).
@@ -69,12 +95,13 @@ Checked on the published package `react-native-svg@15.16.0`, installed into an e
 - **Network:** no analytics, telemetry or crash reporting in its JavaScript, iOS (`apple/`) or
   Android code, nor in its dependencies (pure CSS selector and parser code; `domutils`'s
   `fetch` is a local helper, not the network). The only code that can reach the network loads
-  content on request: `SvgUri`/`SvgCssUri` call `fetch(uri)` (`src/utils/fetchData.ts`), and the
-  SVG `Image` element loads its `href` through React Native's image loader (Fresco with OkHttp on
-  Android, which React Native already ships). Decision 3 forbids these, so with the allowed API
-  the library makes no network request. `NSData dataWithContentsOfURL` in
-  `apple/Filters/MetalCI/RNSVGCustomFilter.mm` reads a Metal kernel from the app bundle, not the
-  network.
+  content on request: `SvgUri`/`SvgCssUri`/`SvgWithCssUri` and the exported `fetchText` call
+  `fetch(uri)` (`src/utils/fetchData.ts`), and the SVG `Image` element and the filter primitive
+  `FeImage` load their `href` through React Native's image loader (Fresco with OkHttp on
+  Android, which React Native already ships), also from a remote URL. Decision 3's allowlist
+  excludes all of them, so with the allowed API the library makes no network request.
+  `NSData dataWithContentsOfURL` in `apple/Filters/MetalCI/RNSVGCustomFilter.mm` reads a Metal
+  kernel from the app bundle, not the network.
 - **Expo SDK:** `expo@58.1.4` lists `react-native-svg` 15.16.0 (and `@shopify/react-native-skia`
   2.14.0) in `bundledNativeModules.json`; the package declares `react` and `react-native` as
   peers with `*`. It ships Fabric (new architecture) components through codegen and works with
@@ -84,15 +111,27 @@ Checked on the published package `react-native-svg@15.16.0`, installed into an e
   into a small library on top of the platform's own 2D graphics (Core Graphics on iOS,
   `android.graphics.Canvas` on Android); it brings no renderer of its own.
 
+### Obligations of the implementing PR
+
+- It compares the integrity hashes of `react-native-svg` and each of its dependencies in
+  `pnpm-lock.yaml` with the checked versions and records the result in the PR text; the
+  `security-reviewer` reviews the lockfile diff.
+- It lists the complete `dependencies` of the `package.json` of `react-native-svg` 15.16.0 (or
+  proves them from `pnpm-lock.yaml`), with their licenses, in this ADR or in the PR text.
+- It adds the allowlist test of decision 3.
+
 ## Alternatives
 
 - **`@shopify/react-native-skia`** (Expo lists 2.14.0) – a GPU-backed canvas with very good
   performance for many paths and with its own Reanimated integration. Not chosen: it bundles the
   whole Skia renderer into the app as prebuilt native binaries, several MB per architecture, a
   larger and harder-to-review supply-chain surface on every upgrade (not measured for 2.14.0;
-  the decision does not depend on the exact figure). The editor draws a few dozen lines and points per photo, well within
-  what the platform's 2D graphics handle. Re-check if the device measurement of A-F4-2 fails
-  with SVG.
+  the decision does not depend on the exact figure). The editor draws a few dozen lines and
+  points per photo, well within what the platform's 2D graphics handle. Re-check if the device
+  measurement of A-F4-2 fails with SVG. The former spec (`docs/archiv/spec-heimro.md`, tech
+  stack) and ADR-0027 had planned Skia as F4's drawing layer; with this ADR Skia does not come,
+  so ADR-0027's re-check trigger for `expo-image-manipulator` ("Skia arrives in M3 and covers
+  the job") applies only if a later ADR introduces Skia.
 - **Plain React Native views** – no new dependency: a line as a thin rotated `View`, a point as a
   round `View`. Not chosen: a polyline needs one view per segment with its own rotation and
   joins, hit areas and dashes are hand-made, and anti-aliasing of rotated views differs per
@@ -110,10 +149,15 @@ Checked on the published package `react-native-svg@15.16.0`, installed into an e
 - One more native module: every Expo SDK upgrade moves it to the version that SDK lists
   (`npx expo install --check`), and the iOS and Android builds compile it. Renovating it is a
   normal dependency PR with a `security-reviewer` review.
-- The forbidden loader API (decision 3) is a rule a test enforces, not something the library
-  prevents; a reviewer who sees a new import from `react-native-svg` checks it against the list.
+- The allowed API (decision 3) is an allowlist a test enforces, not something the library
+  prevents: any name outside the nine allowed ones, a namespace or renamed default import,
+  `require`, dynamic `import()` or a re-export of `react-native-svg` fails the test. Allowing a
+  new name needs a change to this ADR and a `security-reviewer` review.
+- Markings are drawn in photo pixels (decision 2), so lines, points and labels keep their
+  proportions on photos of any aspect ratio.
 - **Hard limits:** no cost (MIT, no paid tier); no user data leaves the device and the allowed API
   makes no network request; no tracking or telemetry; nothing stored changes format.
 - **Re-check (new ADR)** when a version of `react-native-svg` adds a dependency, an install
-  script or network code outside the loader API, when the editor needs the forbidden API, or when
+  script or network code outside the excluded loader parts, when the editor needs a name outside
+  the allowlist, or when
   the A-F4-2 device measurement shows SVG is too slow (then Skia, above).
