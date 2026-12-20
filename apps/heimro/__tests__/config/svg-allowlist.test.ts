@@ -61,9 +61,16 @@ const SCRIPT_KINDS: Readonly<Record<string, ts.ScriptKind>> = {
   '.cjs': ts.ScriptKind.JS,
 };
 
-/** Folders the scan skips: dependencies, the tests themselves, and hidden tool folders. */
-function skipsFolder(name: string): boolean {
-  return name === 'node_modules' || name === '__tests__' || name.startsWith('.');
+/**
+ * Folders directly in `apps/heimro` the scan skips: the tests themselves and the generated,
+ * git-ignored output of Expo and turbo. Any folder with these names deeper down is scanned.
+ */
+const SKIPPED_TOP_LEVEL_FOLDERS: ReadonlySet<string> = new Set(['__tests__', '.expo', '.turbo']);
+
+/** Whether the scan skips the folder `name` at `depth` (0: directly in `apps/heimro`). */
+function skipsFolder(name: string, depth: number): boolean {
+  if (name === 'node_modules') return true;
+  return depth === 0 && SKIPPED_TOP_LEVEL_FOLDERS.has(name);
 }
 
 /** Whether `text` names the package or one of its subpaths. */
@@ -135,12 +142,39 @@ function svgImportProblems(fileName: string, text: string): string[] {
 }
 
 /** Every source file below `folder`, skipping the folders of `skipsFolder`. */
-function sourceFiles(folder: string): string[] {
-  return readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
+function sourceFiles(
+  folder: string,
+  readdir: NodeFs['readdirSync'] = readdirSync,
+  depth = 0,
+): string[] {
+  return readdir(folder, { withFileTypes: true }).flatMap((entry) => {
     const path = join(folder, entry.name);
-    if (entry.isDirectory()) return skipsFolder(entry.name) ? [] : sourceFiles(path);
+    if (entry.isDirectory()) {
+      return skipsFolder(entry.name, depth) ? [] : sourceFiles(path, readdir, depth + 1);
+    }
     return entry.isFile() && extname(entry.name) in SCRIPT_KINDS ? [path] : [];
   });
+}
+
+/** A `readdirSync` over a fake folder tree: a string is a file, an object a folder. */
+function fakeReaddir(tree: FakeTree): NodeFs['readdirSync'] {
+  return (path) => {
+    let folder: FakeTree = { root: tree };
+    for (const part of path.split('/')) {
+      const next = folder[part];
+      if (next === undefined || typeof next === 'string') throw new Error(`no folder ${path}`);
+      folder = next;
+    }
+    return Object.entries(folder).map(([name, value]) => ({
+      name,
+      isDirectory: () => typeof value !== 'string',
+      isFile: () => typeof value === 'string',
+    }));
+  };
+}
+
+interface FakeTree {
+  [name: string]: FakeTree | string;
 }
 
 /** `apps/heimro`: two folders above this test file. */
@@ -165,6 +199,32 @@ describe('react-native-svg allowlist (ADR-0042 decision 3)', () => {
     expect(files.map((file) => relative(root, file))).toContain(
       join('features', 'photo-editor', 'marking-layer.tsx'),
     );
+  });
+
+  it('scans hidden and nested test folders, and skips only the listed top-level folders', () => {
+    const tree: FakeTree = {
+      'index.ts': '',
+      features: {
+        '.svg': { 'loader.ts': '' },
+        __tests__: { 'helper.ts': '' },
+        '.expo': { 'types.ts': '' },
+        node_modules: { 'dep.js': '' },
+      },
+      '.hidden': { 'hidden.tsx': '' },
+      __tests__: { 'a.test.ts': '' },
+      '.expo': { 'router.d.ts': '' },
+      '.turbo': { 'cache.js': '' },
+      node_modules: { 'dep.js': '' },
+      'notes.md': '',
+    };
+
+    expect(sourceFiles('root', fakeReaddir(tree)).sort()).toEqual([
+      'root/.hidden/hidden.tsx',
+      'root/features/.expo/types.ts',
+      'root/features/.svg/loader.ts',
+      'root/features/__tests__/helper.ts',
+      'root/index.ts',
+    ]);
   });
 
   it.each([
