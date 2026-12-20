@@ -21,6 +21,7 @@ import { format } from '../../../i18n/format';
 import type { DataAccess } from '../../../services/data-access/data-access';
 import { DataAccessProvider } from '../../../services/data-access/data-access-context';
 import type { AskDialog, Dialog } from '../../../services/dialog';
+import { createKeptPurgedFilesCounter } from '../../../services/housekeeping/kept-purged-files';
 import type { ManualPurgeOutcome } from '../../../services/trash/manual-purge';
 import { refocus } from '../../../test-support/fake-focus';
 import { fakeReadAccess } from '../../../test-support/fake-read-access';
@@ -241,10 +242,37 @@ function fakePurge(trash: FakeTrashList, groups: readonly TrashGroupListItem[]) 
     const queued = outcomes.shift();
     if (queued !== undefined) return Promise.resolve(queued);
     trash.setGroups(groups.filter((group) => group.root.id !== summary.root.id));
-    return Promise.resolve({ kind: 'purged', purgedRows: 1, filesStep: 'done' });
+    return Promise.resolve({ kind: 'purged', purgedRows: 1, filesStep: 'done', keptFiles: 0 });
   };
   return { purge, outcomes, confirmed };
 }
+
+describe("TrashScreen: the automatic purge's pending note (#167)", () => {
+  const NOTE_ONE =
+    '1 Datei bleibt vorerst auf dem Gerät, deine Einträge sind gelöscht. Es ist nichts zu tun.';
+
+  it('shows the pending count once on the visit, above the list, and resets it', async () => {
+    const counter = createKeptPurgedFilesCounter();
+    counter.recordAutomatic(1);
+    const take = () => counter.takePending();
+
+    await renderScreen(readyAccess(fakeTrashList([KITCHEN])), { takePendingKeptFiles: take });
+
+    expect(screen.getByText(NOTE_ONE)).toBeOnTheScreen();
+    expect(screen.getByLabelText(KITCHEN_LABEL)).toBeOnTheScreen();
+    expect(counter.read()).toEqual({ manual: 0, automatic: 1, pending: 0 });
+
+    await refocus();
+    expect(screen.queryByText(NOTE_ONE)).toBeNull();
+  });
+
+  it('shows nothing for a pending count of 0', async () => {
+    await renderScreen(readyAccess(fakeTrashList([])), { takePendingKeptFiles: () => 0 });
+
+    expect(screen.getByText(EMPTY_TITLE)).toBeOnTheScreen();
+    expect(screen.queryByText(/vorerst/)).toBeNull();
+  });
+});
 
 describe('TrashScreen "Endgültig löschen"', () => {
   const PURGE_KITCHEN = 'Raum Küche endgültig löschen';
@@ -365,6 +393,30 @@ describe('TrashScreen "Endgültig löschen"', () => {
 
     expect(screen.getByLabelText(KITCHEN_LABEL)).not.toBeSelected();
     expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it('shows the calm note after a purge that left files, also over the empty trash (#167)', async () => {
+    const { fake } = await setUp([KITCHEN], 'purge');
+    fake.outcomes.push({ kind: 'purged', purgedRows: 1, filesStep: 'done', keptFiles: 2 });
+
+    await fireEvent.press(screen.getByRole('button', { name: PURGE_KITCHEN }));
+
+    expect(
+      screen.getByText(
+        '2 Dateien bleiben vorerst auf dem Gerät, deine Einträge sind gelöscht. Es ist nichts zu tun.',
+      ),
+    ).toBeOnTheScreen();
+    // A note, no error: no dialog beyond the confirmation, no button of its own.
+    expect(screen.getAllByRole('button', { name: PURGE_KITCHEN })).toHaveLength(1);
+  });
+
+  it('shows no note after a purge that removed every file', async () => {
+    await setUp([KITCHEN], 'purge');
+
+    await fireEvent.press(screen.getByRole('button', { name: PURGE_KITCHEN }));
+
+    expect(screen.getByText(EMPTY_TITLE)).toBeOnTheScreen();
+    expect(screen.queryByText(/vorerst/)).toBeNull();
   });
 
   it('starts no second flow while a dialog is open', async () => {

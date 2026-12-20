@@ -13,7 +13,8 @@
  * 2. checkpoint the live connection (ADR-0028 §2), if one is open and its setup ran, so
  *    `home.db-wal` holds no superseded frames of purged rows; its outcome goes into the manifest
  *    as `wal_checkpoint`, and no outcome, not even a throw, stops the support data (ADR-0012 §9);
- *    the counts of earlier checkpoints that missed go in as `wal_checkpoint_misses`;
+ *    the counts of earlier checkpoints that missed go in as `wal_checkpoint_misses`, and the
+ *    purged rows' files the purges left on the device as `purge_files_kept` (ADR-0026 §4);
  * 3. find the files and check the space: archive size plus the 200 MB reserve, before anything is
  *    written;
  * 4. read every file once for its CRC-32, each size compared with what `lstat` reported;
@@ -45,6 +46,7 @@ import {
 
 import type { EntryKind } from '../database/data-folder';
 import { joinPath } from '../database/paths';
+import type { KeptPurgedFilesCounts } from '../housekeeping/kept-purged-files';
 import {
   WAL_CHECKPOINT_MISSES,
   type WalCheckpointMissCount,
@@ -215,6 +217,12 @@ export interface WriteSupportDataOptions {
    * the checkpoint before packing, which it does not count.
    */
   readonly walCheckpointMisses: () => WalCheckpointMissCounts;
+  /**
+   * The purged rows' files the purges of this session left on the device (ADR-0026 §4; #167;
+   * `sessionKeptPurgedFiles`), for the manifest's `purge_files_kept`. Called once; reading never
+   * resets the pending note.
+   */
+  readonly purgeFilesKept: () => KeptPurgedFilesCounts;
 }
 
 /** A finished support data file, ready for `shareAsync`. */
@@ -314,8 +322,12 @@ class SupportArchiveMismatchError extends Error {
  * `not-wal`, `failed`), each `{ "count": <n>, "last_at": <ms UTC or null> }`: counts and times
  * only, never an ID, a path or an error text (ADR-0028 §2).
  *
+ * `purge_files_kept` is `{ "manual": <n>, "automatic": <n>, "pending": <n> }`: the purged rows'
+ * files the purges of this session left on the device, and those of the automatic purge whose
+ * note is not shown yet (ADR-0026 §4; #167). Counts only.
+ *
  * @throws {RangeError} if `createdAt` is no safe integer ≥ 0, or `state`, `walCheckpoint`,
- *   a count of `walCheckpointMisses` or an `app` field is not of its form.
+ *   a count of `walCheckpointMisses` or `purgeFilesKept` or an `app` field is not of its form.
  */
 export function encodeSupportDataManifest(input: {
   readonly app: SupportDataApp;
@@ -323,8 +335,9 @@ export function encodeSupportDataManifest(input: {
   readonly state: SupportDataState;
   readonly walCheckpoint: SupportWalCheckpoint;
   readonly walCheckpointMisses: WalCheckpointMissCounts;
+  readonly purgeFilesKept: KeptPurgedFilesCounts;
 }): Uint8Array {
-  const { app, createdAt, state, walCheckpoint, walCheckpointMisses } = input;
+  const { app, createdAt, state, walCheckpoint, walCheckpointMisses, purgeFilesKept } = input;
   if (!Number.isSafeInteger(createdAt) || createdAt < 0) {
     throw new RangeError('created_at must be a non-negative safe integer');
   }
@@ -346,6 +359,7 @@ export function encodeSupportDataManifest(input: {
     state,
     wal_checkpoint: walCheckpoint,
     wal_checkpoint_misses: encodedMisses(walCheckpointMisses),
+    purge_files_kept: encodedKeptFiles(purgeFilesKept),
   });
   // Every character is ASCII (checked above), so one character is one UTF-8 byte.
   return Uint8Array.from(json, (character) => character.charCodeAt(0));
@@ -373,6 +387,19 @@ function encodedMisses(
     encoded[outcome] = { count: miss.count, last_at: miss.lastAt };
   }
   return encoded;
+}
+
+/**
+ * The manifest's `purge_files_kept`, built from the three known counts only.
+ *
+ * @throws {RangeError} if a count is no safe integer ≥ 0.
+ */
+function encodedKeptFiles(kept: KeptPurgedFilesCounts): KeptPurgedFilesCounts {
+  const { manual, automatic, pending } = kept;
+  if (!isCount(manual) || !isCount(automatic) || !isCount(pending)) {
+    throw new RangeError('purge_files_kept must hold three counts');
+  }
+  return { manual, automatic, pending };
 }
 
 /** A safe integer ≥ 0. */
@@ -526,6 +553,7 @@ async function writeSteps(options: WriteSupportDataOptions): Promise<WrittenSupp
     state: options.state,
     walCheckpoint,
     walCheckpointMisses: options.walCheckpointMisses(),
+    purgeFilesKept: options.purgeFilesKept(),
   });
   const sources = findSupportDataSources(options.documentDirectory, files);
   const checkedSize = checkSpace(manifest, sources, files);

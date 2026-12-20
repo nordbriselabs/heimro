@@ -41,6 +41,10 @@ import {
 import type { EntryKind } from '../../../services/database/data-folder';
 import type { FileStat } from '../../../services/files/file-stat';
 import {
+  createKeptPurgedFilesCounter,
+  type KeptPurgedFilesCounts,
+} from '../../../services/housekeeping/kept-purged-files';
+import {
   createWalCheckpointMissCounter,
   type WalCheckpointMissCounts,
 } from '../../../services/housekeeping/wal-checkpoint-misses';
@@ -305,6 +309,7 @@ function options(overrides: Partial<WriteSupportDataOptions> = {}): WriteSupport
     fileBaseName: FILE_BASE_NAME,
     liveDatabase: () => null,
     walCheckpointMisses: () => createWalCheckpointMissCounter().read(),
+    purgeFilesKept: () => createKeptPurgedFilesCounter().read(),
     ...overrides,
   };
 }
@@ -502,7 +507,24 @@ describe('writeSupportData: the manifest (AC 2)', () => {
         'not-wal': { count: 0, last_at: null },
         failed: { count: 0, last_at: null },
       },
+      purge_files_kept: { manual: 0, automatic: 0, pending: 0 },
     });
+  });
+
+  it('writes the files the purges of this session left (#167)', async () => {
+    const counter = createKeptPurgedFilesCounter();
+    counter.recordManual(2);
+    counter.recordAutomatic(3);
+    counter.takePending();
+    counter.recordAutomatic(1);
+
+    const written = await writeSupportData(options({ purgeFilesKept: () => counter.read() }));
+
+    expect(manifestAt(written.path)).toMatchObject({
+      purge_files_kept: { manual: 2, automatic: 4, pending: 1 },
+    });
+    // Reading it for the support data never resets the note.
+    expect(counter.read().pending).toBe(1);
   });
 
   it('is written for backup-too-large even when the data folder is over the entries cap of format v1', async () => {
@@ -624,7 +646,38 @@ describe('encodeSupportDataManifest', () => {
     state: 'restore-recovery-failed' as SupportDataState,
     walCheckpoint: 'truncated' as SupportWalCheckpoint,
     walCheckpointMisses: createWalCheckpointMissCounter().read(),
+    purgeFilesKept: createKeptPurgedFilesCounter().read(),
   };
+
+  it('writes only the three counts of the files the purges left', () => {
+    const kept = {
+      manual: 1,
+      automatic: 2,
+      pending: 0,
+      path: SECRET_TEXT,
+    } as unknown as KeptPurgedFilesCounts;
+
+    const text = String.fromCharCode(
+      ...encodeSupportDataManifest({ ...input, purgeFilesKept: kept }),
+    );
+
+    expect(text).not.toContain(SECRET_TEXT);
+    expect(JSON.parse(text).purge_files_kept).toEqual({ manual: 1, automatic: 2, pending: 0 });
+  });
+
+  it.each([
+    ['a negative count', { manual: -1 }],
+    ['a fractional count', { automatic: 0.5 }],
+    ['a count as text', { pending: '1' }],
+    ['a missing count', { pending: undefined }],
+  ])('refuses kept files with %s', (_label, change) => {
+    const kept = {
+      ...createKeptPurgedFilesCounter().read(),
+      ...change,
+    } as unknown as KeptPurgedFilesCounts;
+
+    expect(() => encodeSupportDataManifest({ ...input, purgeFilesKept: kept })).toThrow(RangeError);
+  });
 
   it('writes the checkpoint misses per outcome: counts and times only', () => {
     const counter = createWalCheckpointMissCounter();

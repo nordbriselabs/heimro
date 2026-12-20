@@ -32,6 +32,11 @@ import {
 import type { DataLock } from '../backup/data-lock';
 import { RESTORE_MARKERS } from '../database/data-folder';
 import type { DatabaseStatus } from '../database/start-database';
+import {
+  keptFileCount,
+  unremovedCandidateCount,
+  type KeptPurgedFilesCounter,
+} from '../housekeeping/kept-purged-files';
 import type { PurgedFilesCounts } from '../housekeeping/purged-files-step';
 import type { WalCheckpointMissCounter } from '../housekeeping/wal-checkpoint-misses';
 import { reportingThatNeverThrows, type ReportError } from '../report-safely';
@@ -55,13 +60,18 @@ export interface ManualPurgeOptions {
   /**
    * Deletes the purged rows' files (ADR-0026, point 4; #51), after the purge committed, still under
    * the lock. May throw or reject: the error is reported, and the purge stays done. The step on the
-   * device is `createLivePurgedFilesStep`; its counts are not used yet (#167).
+   * device is `createLivePurgedFilesStep`; its `kept + failed` become `keptFiles` (#167).
    */
   readonly deletePurgedFiles: (
     input: ManualPurgeFilesInput,
   ) => PurgedFilesCounts | void | Promise<PurgedFilesCounts | void>;
   /** Where a miss of the purge's checkpoint is counted (ADR-0028 §2 "Counting"). */
   readonly checkpointMisses: WalCheckpointMissCounter;
+  /**
+   * Where the files the purge left are counted for the support data (`sessionKeptPurgedFiles`;
+   * ADR-0026 §4). A manual purge never adds to the pending note: its screen shows it at once.
+   */
+  readonly keptFiles: KeptPurgedFilesCounter;
   /** Closes `database` after a `rollback-failed`, so nothing writes on it until a restart. */
   readonly onRollbackFailed: (database: MigratedDatabase) => void;
   /**
@@ -73,8 +83,17 @@ export interface ManualPurgeOptions {
 
 /** How the manual purge ended. Counts only: no ID, no path. */
 export type ManualPurgeOutcome =
-  /** The group is deleted for good. `filesStep`: whether the file step ran without a throw. */
-  | { readonly kind: 'purged'; readonly purgedRows: number; readonly filesStep: 'done' | 'failed' }
+  /**
+   * The group is deleted for good. `filesStep`: whether the file step ran without a throw.
+   * `keptFiles`: the purged rows' files that stay on the device for now (`kept + failed` of the
+   * step, or every distinct candidate if it threw), for the calm note of #167; 0 shows none.
+   */
+  | {
+      readonly kind: 'purged';
+      readonly purgedRows: number;
+      readonly filesStep: 'done' | 'failed';
+      readonly keptFiles: number;
+    }
   /** The database is not `ready` (safe mode, or closed after a `rollback-failed`): nothing ran. */
   | { readonly kind: 'not-normal-mode' }
   /** `restore.json` or `restore-rollback.json` exists: nothing ran. */
@@ -128,8 +147,14 @@ async function purgeUnderLock(
   }
   // `truncated` counts nothing; a miss never fails the purge (ADR-0028 §2).
   options.checkpointMisses.record(purge.walCheckpoint, timeOf(options.clock));
-  const filesStep = await runFilesStep({ context, purge }, options);
-  return { kind: 'purged', purgedRows: purge.purgedRows, filesStep };
+  const files = await runFilesStep({ context, purge }, options);
+  options.keptFiles.recordManual(files.keptFiles);
+  return {
+    kind: 'purged',
+    purgedRows: purge.purgedRows,
+    filesStep: files.status,
+    keptFiles: files.keptFiles,
+  };
 }
 
 /** The write context to purge on, or the outcome that says why nothing runs. */
@@ -157,17 +182,20 @@ function checkPreconditions(options: ManualPurgeOptions): PreconditionCheck {
   }
 }
 
-/** The file step; its error is reported, never thrown. */
+/**
+ * The file step and the files it left; its error is reported, never thrown. A throw deleted
+ * nothing (`purged-files-step.ts`), so every distinct candidate stays.
+ */
 async function runFilesStep(
   input: ManualPurgeFilesInput,
   options: ManualPurgeOptions,
-): Promise<'done' | 'failed'> {
+): Promise<{ readonly status: 'done' | 'failed'; readonly keptFiles: number }> {
   try {
-    await options.deletePurgedFiles(input);
-    return 'done';
+    const counts = await options.deletePurgedFiles(input);
+    return { status: 'done', keptFiles: keptFileCount(counts) };
   } catch (error: unknown) {
     options.reportError(new ManualPurgeStepFailedError('purged-files', error));
-    return 'failed';
+    return { status: 'failed', keptFiles: unremovedCandidateCount(input.purge) };
   }
 }
 

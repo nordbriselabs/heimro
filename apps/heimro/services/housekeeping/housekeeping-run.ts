@@ -40,6 +40,11 @@ import type { DataLock } from '../backup/data-lock';
 import { RESTORE_MARKERS } from '../database/data-folder';
 import type { DatabaseStatus } from '../database/start-database';
 import { reportingThatNeverThrows, type ReportError } from '../report-safely';
+import {
+  keptFileCount,
+  unremovedCandidateCount,
+  type KeptPurgedFilesCounter,
+} from './kept-purged-files';
 import type { PurgedFilesCounts } from './purged-files-step';
 import type { WalCheckpointMissCounter } from './wal-checkpoint-misses';
 
@@ -66,7 +71,8 @@ export interface HousekeepingSlots {
   /**
    * Deletes the purged rows' files (ADR-0026, point 4; #51). Called only when the purge ran: not
    * after a clock guard skip (nothing was purged) and not after a failed purge. The step on the
-   * device is `createLivePurgedFilesStep`; the round does not use its counts yet (#167).
+   * device is `createLivePurgedFilesStep`; the round counts its `kept + failed` in `keptFiles`
+   * (#167).
    */
   readonly deletePurgedFiles: (
     input: PurgedFilesStepInput,
@@ -179,6 +185,11 @@ export interface HousekeepingOptions {
    * to `createCheckpointRetry`.
    */
   readonly checkpointMisses: WalCheckpointMissCounter;
+  /**
+   * Where the files the purge left are counted, also as pending for the calm note the trash and
+   * the More tab show once (`sessionKeptPurgedFiles`; ADR-0026 §4; #167).
+   */
+  readonly keptFiles: KeptPurgedFilesCounter;
   readonly slots: HousekeepingSlots;
   /**
    * Closes `database` after a `rollback-failed` (`closeLiveDatabaseAfterRollbackFailed`), so
@@ -219,7 +230,9 @@ async function housekeepUnderLock(options: HousekeepingOptions): Promise<Houseke
   const input: HousekeepingStepInput = { context, purge: purge.outcome };
   const slots: HousekeepingSlotRecord[] = [];
   for (const slot of HOUSEKEEPING_SLOT_ORDER) {
-    const action = connectionClosed ? null : slotAction(slot, input, options.slots);
+    const action = connectionClosed
+      ? null
+      : slotAction(slot, input, options.slots, options.keptFiles);
     if (action === null) {
       slots.push({ slot, status: 'skipped' });
       continue;
@@ -338,17 +351,39 @@ function isRollbackFailed(error: unknown): boolean {
   return error instanceof DatabaseError && error.detail.code === 'rollback-failed';
 }
 
+/**
+ * The file slot, counting the files it left (`kept + failed`) as pending for the calm note
+ * (ADR-0026 §4; #167). A throw deleted nothing, so every distinct candidate counts, and the error
+ * goes on to the round.
+ */
+async function deletePurgedFiles(
+  input: PurgedFilesStepInput,
+  slots: HousekeepingSlots,
+  keptFiles: KeptPurgedFilesCounter,
+): Promise<void> {
+  let counts: PurgedFilesCounts | void;
+  try {
+    counts = await slots.deletePurgedFiles(input);
+  } catch (error) {
+    keptFiles.recordAutomatic(unremovedCandidateCount(input.purge));
+    throw error;
+  }
+  keptFiles.recordAutomatic(keptFileCount(counts));
+}
+
 /** The call of `slot`, or null if its precondition does not hold. */
 function slotAction(
   slot: HousekeepingSlotName,
   input: HousekeepingStepInput,
   slots: HousekeepingSlots,
+  keptFiles: KeptPurgedFilesCounter,
 ): (() => unknown) | null {
   switch (slot) {
     case 'purged-files': {
       const { purge } = input;
       if (purge === null || purge.kind !== 'ran') return null;
-      return () => slots.deletePurgedFiles({ context: input.context, purge: purge.purge });
+      return () =>
+        deletePurgedFiles({ context: input.context, purge: purge.purge }, slots, keptFiles);
     }
     case 'checkpoint-retry':
       // One checkpoint per round: the purge's own already ran (ADR-0028 §2 "On start").
