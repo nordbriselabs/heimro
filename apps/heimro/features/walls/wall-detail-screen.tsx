@@ -8,21 +8,27 @@
  * without Photos shows a short empty state. A failed Photo read – also a stage this version does
  * not know (ADR-0011 point 10) – shows a message with "Erneut versuchen" below the Wall's name,
  * never another stage and never the error's text. A preview whose file is missing or unreadable
- * shows a placeholder. The screen only reads; it writes nothing itself.
+ * shows a placeholder. "Foto löschen" next to "Bearbeiten" (#176) runs the shared delete flow of
+ * the full view (`useCascadeDelete`, kind `'photo'`): it asks first and moves the photo to the
+ * trash; the screen then reads the Wall again, so the photo, and a stage left without photos, are
+ * gone. "Abbrechen" writes nothing; a failure is explained by the flow and leaves the photo as it
+ * is. The file stays until the purge. Nothing else is written here.
  */
 import type { Photo, Wall } from '@nordbrise/home-core';
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { format } from '../../i18n/format';
+import type { Repositories } from '../../services/data-access/guarded-repositories';
 import { repositoryErrorKeys } from '../../services/data-access/repository-error-message';
 import type { ResolveStoredFileUri } from '../../services/files/stored-file-uri';
 import type { RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
 import { editPhotoHref } from '../photos/edit-photo-screen';
 import { photoViewerHref } from '../photos/photo-viewer';
+import { useCascadeDelete } from '../trash/use-cascade-delete';
 import { ActionButton } from '../ui/action-button';
 import {
   canRetryPhotoRead,
@@ -58,11 +64,12 @@ export function WallDetailScreen({ wallId, resolveUri }: WallDetailScreenProps) 
       find={findWallWithPhotos}
       notFound={{ title: 'routeEntity.wall.notFoundTitle', message: 'routeEntity.wall.notFound' }}
     >
-      {(found, _access, reload) => (
+      {(found, access, reload) => (
         <WallDetail
           wall={found.wall}
           photos={found.photos}
           resolveUri={resolveUri}
+          photoRepository={access.repositories.photo}
           reload={reload}
         />
       )}
@@ -70,18 +77,41 @@ export function WallDetailScreen({ wallId, resolveUri }: WallDetailScreenProps) 
   );
 }
 
+/** What deleting a Photo needs from the repository: the preview and the move to the trash. */
+type PhotoDeleteRepository = Pick<Repositories['photo'], 'countCascade' | 'moveToTrash'>;
+
+/** Moves one Photo to the trash; the dialog's title names it by `date`. */
+type DeletePhoto = (photo: Photo, date: string) => void;
+
 function WallDetail({
   wall,
   photos,
   resolveUri,
+  photoRepository,
   reload,
 }: {
   readonly wall: Wall;
   readonly photos: WallPhotosRead;
   readonly resolveUri: ResolveStoredFileUri;
+  readonly photoRepository: PhotoDeleteRepository;
   readonly reload: () => void;
 }) {
   const { t } = useTranslation();
+  // After a delete, and after a failure whose outcome is open, the Wall is read again: what is
+  // stored decides what the screen shows.
+  const startDelete = useCascadeDelete({ onDeleted: reload, onReload: reload });
+  const deletePhoto = useCallback<DeletePhoto>(
+    (photo, date) => {
+      const id = photo.id;
+      startDelete({
+        kind: 'photo',
+        name: t('wallDetail.deleteName', { date }),
+        countCascade: () => photoRepository.countCascade(id),
+        moveToTrash: () => photoRepository.moveToTrash(id),
+      });
+    },
+    [startDelete, photoRepository, t],
+  );
   return (
     <ScrollView style={styles.scroll} contentContainerStyle={styles.detail}>
       <Text accessibilityRole="header" style={styles.name}>
@@ -97,7 +127,12 @@ function WallDetail({
           <Text style={styles.secondary}>{t('wallDetail.noPhotos')}</Text>
         ) : (
           groupByStage(photos.photos).map((group) => (
-            <StageSection key={group.stage} group={group} resolveUri={resolveUri} />
+            <StageSection
+              key={group.stage}
+              group={group}
+              resolveUri={resolveUri}
+              onDelete={deletePhoto}
+            />
           ))
         )}
       </View>
@@ -132,9 +167,11 @@ function PhotoReadFailure({
 function StageSection({
   group,
   resolveUri,
+  onDelete,
 }: {
   readonly group: StageGroup;
   readonly resolveUri: ResolveStoredFileUri;
+  readonly onDelete: DeletePhoto;
 }) {
   const { t } = useTranslation();
   const stage = t(`photoStage.${group.stage}`);
@@ -153,24 +190,33 @@ function StageSection({
         {stage}
       </Text>
       {group.photos.map((photo) => (
-        <PhotoRow key={photo.id} photo={photo} stage={stage} resolveUri={resolveUri} />
+        <PhotoRow
+          key={photo.id}
+          photo={photo}
+          stage={stage}
+          resolveUri={resolveUri}
+          onDelete={onDelete}
+        />
       ))}
     </View>
   );
 }
 
 /**
- * A Photo as a row with its preview, date and note; tapping it opens the full view. One button for
- * screen readers, labelled with date, stage and note.
+ * A Photo as a row with its preview, date and note; tapping it opens the full view. For screen
+ * readers one button labelled with date, stage and note, and beside it "Foto löschen", labelled
+ * with date and stage. Two buttons side by side, never one inside the other.
  */
 function PhotoRow({
   photo,
   stage,
   resolveUri,
+  onDelete,
 }: {
   readonly photo: Photo;
   readonly stage: string;
   readonly resolveUri: ResolveStoredFileUri;
+  readonly onDelete: DeletePhoto;
 }) {
   const { t } = useTranslation();
   const date = format.date(photo.takenAt);
@@ -193,11 +239,18 @@ function PhotoRow({
           {photo.note === null ? null : <Text style={styles.secondary}>{photo.note}</Text>}
         </View>
       </Pressable>
-      <ActionButton
-        label={t('wallDetail.edit')}
-        accessibilityLabel={t('wallDetail.editLabel', { date, stage })}
-        onPress={() => router.push(editPhotoHref(photo.id))}
-      />
+      <View style={styles.photoActions}>
+        <ActionButton
+          label={t('wallDetail.edit')}
+          accessibilityLabel={t('wallDetail.editLabel', { date, stage })}
+          onPress={() => router.push(editPhotoHref(photo.id))}
+        />
+        <ActionButton
+          label={t('wallDetail.delete')}
+          accessibilityLabel={t('wallDetail.deleteLabel', { date, stage })}
+          onPress={() => onDelete(photo, date)}
+        />
+      </View>
     </View>
   );
 }
@@ -267,6 +320,8 @@ const styles = StyleSheet.create({
     backgroundColor: '#F4F6FA',
   },
   photoPressed: { backgroundColor: '#DDE3EE' },
+  // "Bearbeiten" and "Foto löschen" side by side, wrapping on a narrow screen.
+  photoActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   photoText: { flex: 1, gap: 2 },
   photoDate: { fontSize: 16, color: '#1A1A1A' },
   preview: {

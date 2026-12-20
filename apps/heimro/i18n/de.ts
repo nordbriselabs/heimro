@@ -131,6 +131,11 @@ export const de = {
     // A photo's "Bearbeiten" (#190); a screen reader names the photo by its date and stage.
     edit: 'Bearbeiten',
     editLabel: 'Foto vom {{date}}, {{stage}}, bearbeiten',
+    // A photo's "Foto löschen" (#176), behind the shared delete dialog; read as "Bearbeiten".
+    delete: 'Foto löschen',
+    deleteLabel: 'Foto vom {{date}}, {{stage}}, löschen',
+    // A photo has no name; the dialog's title names it by its date, as in the full view.
+    deleteName: 'Foto vom {{date}}',
   },
   // Changing a photo's note and stage from the wall detail (#190). The date stays as it is.
   photoEdit: {
