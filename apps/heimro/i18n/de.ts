@@ -111,6 +111,24 @@ export const de = {
       required: 'Der Name fehlt. Einen Namen eingeben, zum Beispiel „Nordwand“.',
     },
   },
+  // The photos of the wall detail (F2, #187), grouped by stage; a tap opens the full view. The
+  // date comes formatted (`format.date`); the note is shown as it is, never through t().
+  wallDetail: {
+    photosTitle: 'Fotos',
+    noPhotos: 'An dieser Wand gibt es noch keine Fotos.',
+    // Read by screen readers for a stage's heading: the stage and its number of photos. `count`
+    // picks the plural form, `number` is the count formatted with `format.number`.
+    stageLabel_one: '{{stage}}, {{number}} Foto',
+    stageLabel_other: '{{stage}}, {{number}} Fotos',
+    takenAt: 'Aufgenommen am {{date}}',
+    // Read by screen readers for a photo's whole row; `note` only where the photo has one.
+    photoLabel: 'Foto vom {{date}}, {{stage}}',
+    photoLabelWithNote: 'Foto vom {{date}}, {{stage}}, Notiz: {{note}}',
+    photoHint: 'Öffnet das Foto in der Vollansicht.',
+    // In place of the preview when its file is missing or cannot be read; nothing is lost.
+    previewUnavailable: 'Vorschau nicht verfügbar',
+    retry: 'Erneut versuchen',
+  },
   // The labels of a photo's stage (spec F2, `photo.stage`); one per value of `PHOTO_STAGES`.
   photoStage: {
     shell: 'Rohbau',

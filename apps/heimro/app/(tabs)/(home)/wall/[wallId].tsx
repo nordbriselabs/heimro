@@ -1,34 +1,20 @@
-import type { Wall } from '@nordbrise/home-core';
+import { Paths } from 'expo-file-system';
 import { useLocalSearchParams } from 'expo-router';
-import { StyleSheet, Text } from 'react-native';
 
-import type { FindEntity } from '../../../../features/objects/route-entity';
-import { RouteEntityScreen } from '../../../../features/objects/route-entity-screen';
+import { WallDetailScreen } from '../../../../features/walls/wall-detail-screen';
+import { storedFileUri } from '../../../../services/files/stored-file-uri';
 
-/** Module level, so the screen's lookup runs once per ID, not on every render. */
-const findWall: FindEntity<Wall> = (repositories, id) => repositories.wall.findById(id);
-
-/**
- * Wall detail (spec "Screens and navigation", F2). For now only the wall's name: the photos by
- * stage come with their issue. An unknown ID shows an error with the way back to Home.
- */
-export default function WallDetailScreen() {
-  const { wallId } = useLocalSearchParams<{ wallId: string }>();
-  return (
-    <RouteEntityScreen
-      param={wallId}
-      find={findWall}
-      notFound={{ title: 'routeEntity.wall.notFoundTitle', message: 'routeEntity.wall.notFound' }}
-    >
-      {(wall) => (
-        <Text accessibilityRole="header" style={styles.name}>
-          {wall.name}
-        </Text>
-      )}
-    </RouteEntityScreen>
-  );
+/** The URI of a stored photo file below the app's document directory, read on the device. */
+function resolveOnDevice(filePath: string): string | null {
+  return storedFileUri(Paths.document.uri, filePath);
 }
 
-const styles = StyleSheet.create({
-  name: { fontSize: 24, fontWeight: 'bold' },
-});
+/**
+ * The wall detail (`/wall/<wallId>`, spec "Screens and navigation", F2), reached from a wall's row
+ * in the room detail: its photos by stage, each opening the full view (#187). Works offline: the
+ * files are read from the device.
+ */
+export default function WallDetailRoute() {
+  const { wallId } = useLocalSearchParams<{ wallId: string }>();
+  return <WallDetailScreen wallId={wallId} resolveUri={resolveOnDevice} />;
+}
