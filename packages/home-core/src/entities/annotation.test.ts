@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   ANNOTATION_KINDS,
   checkAnnotationInput,
+  checkAnnotationPatch,
   isAnnotationKind,
   type AnnotationInput,
   type AnnotationKind,
+  type AnnotationPatch,
 } from './annotation';
 import { ANNOTATION_POINTS_MAX, type NormalizedPoint } from './drawing-format';
 
@@ -124,6 +126,76 @@ describe('checkAnnotationInput', () => {
     ];
 
     expect(checkAnnotationInput(lineInput({ points }))).toMatchObject({ ok: true });
+  });
+});
+
+describe('checkAnnotationPatch', () => {
+  it('passes the given fields cleaned, left-out ones as undefined, extra keys dropped', () => {
+    const points = pointsOf(3);
+    const patch = {
+      points,
+      label: ' Herd ',
+      note: '  ',
+      kind: 'point',
+      photoId: PHOTO_ID,
+    } as AnnotationPatch;
+
+    expect(checkAnnotationPatch(patch, 'polyline')).toStrictEqual({
+      ok: true,
+      value: { utilityType: undefined, points, label: 'Herd', note: null },
+    });
+  });
+
+  it('passes an empty patch and a cleared label and note', () => {
+    expect(checkAnnotationPatch({}, 'line')).toStrictEqual({
+      ok: true,
+      value: { utilityType: undefined, points: undefined, label: undefined, note: undefined },
+    });
+    expect(checkAnnotationPatch({ label: null, note: null }, 'point')).toMatchObject({
+      ok: true,
+      value: { label: null, note: null },
+    });
+  });
+
+  it('reports every invalid field in field order', () => {
+    const patch = {
+      utilityType: null,
+      points: null,
+      label: '\u0007',
+      note: 'x'.repeat(5_001),
+    } as unknown as AnnotationPatch;
+
+    expect(checkAnnotationPatch(patch, 'line')).toStrictEqual({
+      ok: false,
+      error: {
+        kind: 'validation',
+        issues: [
+          { field: 'utilityType', code: 'required' },
+          { field: 'points', code: 'required' },
+          { field: 'label', code: 'invalidCharacters', codePoints: [7] },
+          expect.objectContaining({ field: 'note', code: 'tooLong' }),
+        ],
+      },
+    });
+  });
+
+  it.each([
+    ['point', 2, 1, 1],
+    ['line', 1, 2, 2],
+    ['line', 3, 2, 2],
+    ['polyline', 1, 2, ANNOTATION_POINTS_MAX],
+    ['polyline', ANNOTATION_POINTS_MAX + 1, 2, ANNOTATION_POINTS_MAX],
+  ] as const)('refuses points that do not fit the stored kind %s (%i)', (kind, count, min, max) => {
+    expect(checkAnnotationPatch({ points: pointsOf(count) }, kind)).toStrictEqual({
+      ok: false,
+      error: { kind: 'validation', issues: [{ field: 'points', code: 'outOfRange', min, max }] },
+    });
+  });
+
+  it('passes points that are no array on for the repository to refuse', () => {
+    const points = { length: 2 } as unknown as NormalizedPoint[];
+
+    expect(checkAnnotationPatch({ points }, 'line')).toMatchObject({ ok: true, value: { points } });
   });
 });
 
