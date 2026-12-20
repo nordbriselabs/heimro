@@ -30,8 +30,15 @@ export {
 } from './room';
 export { createWall, type Wall, type WallInput, type WallPatch } from './wall';
 export type { Annotation, AnnotationInput } from './annotation';
-export type { Calibration } from './calibration';
+export type { Calibration, CalibrationInput, CalibrationInputError } from './calibration';
 export type { DrawingValueFormatError, NormalizedPoint } from './drawing-format';
+export {
+  estimateLengthCm,
+  type CalibrationReference,
+  type LengthEstimate,
+  type LengthEstimateError,
+  type PhotoSize,
+} from './length-estimate';
 export type { Measurement } from './measurement';
 export {
   checkPhotoPatch,

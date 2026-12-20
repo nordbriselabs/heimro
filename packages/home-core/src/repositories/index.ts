@@ -5,6 +5,7 @@ export {
   type AnnotationRepository,
   type InvalidAnnotationEntry,
 } from './annotation-repository';
+export { createCalibrationRepository, type CalibrationRepository } from './calibration-repository';
 export type { RepositoryContext } from './context';
 export { createFloorRepository, type FloorRepository } from './floor-repository';
 export {
