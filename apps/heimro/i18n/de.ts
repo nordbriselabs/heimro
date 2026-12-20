@@ -629,13 +629,30 @@ export const de = {
     // Always names the photos and documents, also when there are none (ADR-0026 §3).
     confirmMessage:
       'Der Eintrag wird mit {{photos}} und {{documents}} endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten ihn noch.',
+    // A Photo or Document root names itself and only other photos or documents that are not
+    // zero (#178).
+    confirmPhoto:
+      'Dieses Foto wird endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch.',
+    confirmPhotoWith:
+      'Dieses Foto wird mit {{items}} endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch.',
+    confirmDocument:
+      'Dieses Dokument wird endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch.',
+    confirmDocumentWith:
+      'Dieses Dokument wird mit {{items}} endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch.',
+    joinTwo: '{{first}} und {{second}}',
     count: {
       photo_one: '{{number}} Foto',
       photo_other: '{{number}} Fotos',
       document_one: '{{number}} Dokument',
       // Dative after "mit" in confirmMessage.
       document_other: '{{number}} Dokumenten',
+      otherPhoto_one: '{{number}} weiteren Foto',
+      otherPhoto_other: '{{number}} weiteren Fotos',
+      otherDocument_one: '{{number}} weiteren Dokument',
+      otherDocument_other: '{{number}} weiteren Dokumenten',
     },
+    // The button of a trash row; a screen reader also hears which group it deletes.
+    purgeGroupLabel: '{{title}} endgültig löschen',
     // Replaces `dataAccess.error.notSavedTitle`: nothing was deleted, the group is still there.
     failedTitle: 'Nicht endgültig gelöscht',
     // Replaces `dataAccess.error.maybeSavedTitle` when the COMMIT of the purge reported an error.

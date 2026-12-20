@@ -133,25 +133,85 @@ const ITEM_KEYS: Readonly<Record<SyncedEntity, ItemKey>> = Object.freeze({
 
 type ConfirmChoice = 'purge' | 'cancel';
 
-/** The confirmation: the photos and documents of the group, and that earlier backups hold them. */
+/**
+ * The confirmation: the photos and documents of the group, and that earlier backups hold them.
+ * A Photo or Document root is named as the item itself ("Dieses Foto …"), with only the other
+ * photos and documents that are not zero (#178).
+ */
 function confirmDialog(summary: TrashGroupSummary, t: TFunction): Dialog<ConfirmChoice> {
-  const photos = summary.counts.photo ?? 0;
-  const documents = summary.counts.document ?? 0;
   return {
     title: t('trashPurge.confirmTitle'),
-    message: t('trashPurge.confirmMessage', {
-      photos: t('trashPurge.count.photo', { count: photos, number: format.number(photos) }),
-      documents: t('trashPurge.count.document', {
-        count: documents,
-        number: format.number(documents),
-      }),
-    }),
+    message: confirmMessage(summary, t),
     buttons: [
       { choice: 'cancel', label: t('trashPurge.action.cancel'), style: 'cancel' },
       { choice: 'purge', label: t('trashPurge.action.purge'), style: 'destructive' },
     ],
     dismissChoice: 'cancel',
   };
+}
+
+/** The message of the confirmation for `summary`. */
+function confirmMessage(summary: TrashGroupSummary, t: TFunction): string {
+  const photos = summary.counts.photo ?? 0;
+  const documents = summary.counts.document ?? 0;
+  switch (summary.root.entity) {
+    case 'photo':
+      return itemConfirmMessage(
+        'photo',
+        [otherCount('trashPurge.count.otherPhoto', photos - 1, t), documentCount(documents, t)],
+        t,
+      );
+    case 'document':
+      return itemConfirmMessage(
+        'document',
+        [photoCount(photos, t), otherCount('trashPurge.count.otherDocument', documents - 1, t)],
+        t,
+      );
+    default:
+      return t('trashPurge.confirmMessage', {
+        photos: t('trashPurge.count.photo', { count: photos, number: format.number(photos) }),
+        documents: t('trashPurge.count.document', {
+          count: documents,
+          number: format.number(documents),
+        }),
+      });
+  }
+}
+
+/** "Dieses Foto wird [mit …] endgültig gelöscht …"; `parts` are null where a count is zero. */
+function itemConfirmMessage(
+  kind: 'photo' | 'document',
+  parts: readonly (string | null)[],
+  t: TFunction,
+): string {
+  const items = parts.filter((part): part is string => part !== null);
+  const [first, second] = items;
+  if (first === undefined) {
+    return kind === 'photo' ? t('trashPurge.confirmPhoto') : t('trashPurge.confirmDocument');
+  }
+  const joined = second === undefined ? first : t('trashPurge.joinTwo', { first, second });
+  return kind === 'photo'
+    ? t('trashPurge.confirmPhotoWith', { items: joined })
+    : t('trashPurge.confirmDocumentWith', { items: joined });
+}
+
+/** "2 Fotos", or null for none. */
+function photoCount(count: number, t: TFunction): string | null {
+  return count > 0 ? t('trashPurge.count.photo', { count, number: format.number(count) }) : null;
+}
+
+/** "2 Dokumenten", or null for none. */
+function documentCount(count: number, t: TFunction): string | null {
+  return count > 0 ? t('trashPurge.count.document', { count, number: format.number(count) }) : null;
+}
+
+/** "1 weiteren Foto", or null for none. */
+function otherCount(
+  key: 'trashPurge.count.otherPhoto' | 'trashPurge.count.otherDocument',
+  count: number,
+  t: TFunction,
+): string | null {
+  return count > 0 ? t(key, { count, number: format.number(count) }) : null;
 }
 
 type BlockedChoice = 'open' | 'close';

@@ -93,6 +93,13 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   that is not `truncated` counts in `sessionWalCheckpointMisses`
   (`services/housekeeping/wal-checkpoint-misses.ts`: per outcome, time of the last one), which the
   support data writes as `wal_checkpoint_misses`. Counters stay in memory.
+- **"Endgültig löschen" (ADR-0026 point 3, #178):** each row of the trash screen
+  (`apps/heimro/features/trash/trash-screen.tsx`) shows the "frühestens" date and the button; the
+  flow is `confirmAndPurge` (`features/trash/purge-group.ts`), the purge `purgeTrashGroupLive`
+  (`services/trash/live-manual-purge.ts`): `purgeTrashGroupUnderLock` under the app's data lock
+  with the same checks as the housekeeping round, the same checkpoint miss counter and the file
+  step of #188. Opening a blocking item shows a trashed one at its group in the trash and an active
+  one on its screen (`features/trash/blocking-target.ts`).
 - **File facts (ADR-0015):** `lstat` without following links and `realpath` come from the local
   Expo module `apps/heimro/modules/stored-file-stat/`, because expo-file-system follows links and
   reports errors as "missing". Adapters get it injected as the `FileStat` interface

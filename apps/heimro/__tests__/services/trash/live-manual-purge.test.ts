@@ -1,0 +1,125 @@
+// The live wiring of "Endgültig löschen" (#178): `purgeTrashGroupUnderLock` gets the app's data
+// lock, the live database start, the app's clock, the document directory's names, the session's
+// checkpoint miss counter, the close after `rollback-failed` and the file step of #188; errors are
+// logged as fixed identifiers only.
+import { afterEach, describe, expect, it, jest } from '@jest/globals';
+import { DatabaseError, type TrashGroupSummary } from '@nordbrise/home-core';
+
+import { appDataLock } from '../../../services/backup/data-lock';
+import {
+  closeLiveDatabaseAfterRollbackFailed,
+  liveSyncDeps,
+  startLiveDatabase,
+} from '../../../services/database/live-database';
+import { createLivePurgedFilesStep } from '../../../services/housekeeping/expo-purged-files-step';
+import { sessionWalCheckpointMisses } from '../../../services/housekeeping/wal-checkpoint-misses';
+import {
+  ManualPurgeStepFailedError,
+  purgeTrashGroupUnderLock,
+  type ManualPurgeOptions,
+} from '../../../services/trash/manual-purge';
+import {
+  describeManualPurgeError,
+  purgeTrashGroupLive,
+} from '../../../services/trash/live-manual-purge';
+
+jest.mock('expo-file-system', () => ({
+  Paths: { document: { list: () => [{ name: 'data' }, { name: 'restore.json' }] } },
+}));
+// The real start and file step open native modules; their wiring is tested on its own.
+jest.mock('../../../services/database/live-database', () => ({
+  startLiveDatabase: jest.fn(),
+  closeLiveDatabaseAfterRollbackFailed: jest.fn(),
+  liveSyncDeps: { clock: { now: () => new Date(0) }, newId: () => 'synthetic-id' },
+}));
+const mockFilesStep = jest.fn();
+jest.mock('../../../services/housekeeping/expo-purged-files-step', () => ({
+  createLivePurgedFilesStep: jest.fn(() => mockFilesStep),
+}));
+jest.mock('../../../services/trash/manual-purge', () => {
+  const actual = jest.requireActual<typeof import('../../../services/trash/manual-purge')>(
+    '../../../services/trash/manual-purge',
+  );
+  return {
+    ...actual,
+    purgeTrashGroupUnderLock: jest.fn(() =>
+      Promise.resolve({ kind: 'purged', purgedRows: 1, filesStep: 'done' }),
+    ),
+  };
+});
+
+const CONFIRMED: TrashGroupSummary = {
+  root: { entity: 'room', id: '019a0000-0000-7000-8000-000000000001' },
+  deletedAt: Date.UTC(2026, 11, 15),
+  counts: { room: 1 },
+};
+
+const purgeMock = jest.mocked(purgeTrashGroupUnderLock);
+
+function passedOptions(): ManualPurgeOptions {
+  const call = purgeMock.mock.calls[0];
+  if (call === undefined) throw new Error('expected a purge');
+  return call[1];
+}
+
+afterEach(() => {
+  globalThis.__nordbriseWalloryDataLock = undefined;
+  jest.restoreAllMocks();
+});
+
+describe('purgeTrashGroupLive', () => {
+  it('purges under the app data lock with the live dependencies and the file step of #188', async () => {
+    await expect(purgeTrashGroupLive(CONFIRMED)).resolves.toEqual({
+      kind: 'purged',
+      purgedRows: 1,
+      filesStep: 'done',
+    });
+
+    expect(purgeMock).toHaveBeenCalledWith(CONFIRMED, expect.anything());
+    const options = passedOptions();
+    expect(options.lock).toBe(appDataLock());
+    expect(options.databaseStatus).toBe(startLiveDatabase);
+    expect(options.clock).toBe(liveSyncDeps.clock);
+    expect(options.documentNames()).toEqual(['data', 'restore.json']);
+    expect(options.deletePurgedFiles).toBe(mockFilesStep);
+    expect(createLivePurgedFilesStep).toHaveBeenCalled();
+    expect(options.checkpointMisses).toBe(sessionWalCheckpointMisses);
+    expect(options.onRollbackFailed).toBe(closeLiveDatabaseAfterRollbackFailed);
+  });
+
+  it('logs only fixed identifiers of an error', async () => {
+    const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    await purgeTrashGroupLive(CONFIRMED);
+
+    passedOptions().reportError(new ManualPurgeStepFailedError('purge', new Error('/secret/path')));
+
+    expect(log).toHaveBeenCalledWith('Manual purge reported an error', {
+      name: 'ManualPurgeStepFailedError',
+      code: 'manualPurgeStepFailed',
+      step: 'purge',
+    });
+    expect(JSON.stringify(log.mock.calls)).not.toContain('secret');
+  });
+});
+
+describe('describeManualPurgeError', () => {
+  it('adds the code of a database error that caused the step to fail', () => {
+    const cause = new DatabaseError({
+      code: 'write-failed',
+      step: 'commit',
+      reason: 'error',
+      entity: 'room',
+    });
+    expect(describeManualPurgeError(new ManualPurgeStepFailedError('purge', cause))).toEqual({
+      name: 'ManualPurgeStepFailedError',
+      code: 'manualPurgeStepFailed',
+      step: 'purge',
+      causeCode: 'write-failed',
+    });
+  });
+
+  it('names any other error only by its kind', () => {
+    expect(describeManualPurgeError(new TypeError('/secret'))).toEqual({ name: 'Error' });
+    expect(describeManualPurgeError('text')).toEqual({ name: 'string' });
+  });
+});

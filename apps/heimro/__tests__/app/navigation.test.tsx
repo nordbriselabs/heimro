@@ -3,6 +3,7 @@
 // screen opens at start, the four tabs of the spec, the room and wall routes with an ID, and the
 // floor and room screens below the overview.
 import { describe, expect, it, jest } from '@jest/globals';
+import { TRASH_RETENTION_MS } from '@nordbrise/home-core';
 import { router } from 'expo-router';
 import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-library';
 
@@ -26,6 +27,7 @@ import CreateWallRoute from '../../app/(tabs)/(home)/wall/new';
 import WallDetailScreen from '../../app/(tabs)/(home)/wall/[wallId]';
 import PhotoViewerRoute from '../../app/(tabs)/(home)/photo/[photoId]';
 import { photoViewerHref } from '../../features/photos/photo-viewer';
+import { format } from '../../i18n/format';
 
 // The IDs of the synthetic room and wall in the start below.
 const KITCHEN_ID = '01900000-0000-7000-8000-000000000001';
@@ -218,7 +220,15 @@ describe('navigation', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Papierkorb' }));
 
     expect(renderedRouter.getPathname()).toBe('/more/trash');
-    expect(screen.getByLabelText('Raum Abstellraum, 2 Wände')).toBeOnTheScreen();
+    expect(
+      screen.getByLabelText(
+        `Raum Abstellraum, 2 Wände, Wird frühestens am ${format.date(1_700_000_000_000 + TRASH_RETENTION_MS)} endgültig gelöscht`,
+      ),
+    ).toBeOnTheScreen();
+    // The route wires "Endgültig löschen" (#178).
+    expect(
+      screen.getByRole('button', { name: 'Raum Abstellraum endgültig löschen' }),
+    ).toBeOnTheScreen();
 
     await act(() => router.back());
 
