@@ -93,7 +93,7 @@ function runAll(db: SyncDatabase, statements: readonly SQL[]): void {
 /**
  * Valid rows in most tables, a trashed photo, a `change_log` entry (and so a `sqlite_sequence`
  * row) and a `device_local` row: a copy that passes every check. No row in a table with a JSON
- * column, which every value fails until M3, M4 or M5.
+ * column; the drawing columns get their own tests below.
  */
 const VALID_ROWS: readonly SQL[] = [
   sql`INSERT INTO property (id, name, created_at, updated_at) VALUES ('p1', 'Haus', 1, 1)`,
@@ -346,6 +346,54 @@ describe.each(DRIVERS)('checkStoredValues on %s', (_driver, open) => {
 
     expect(checkStoredValues(copy.db, reference)).toEqual(failure('json', 'setting', 'value', 2));
     expect(copy.activeStatements()).toBe(0);
+  });
+
+  describe('the drawing columns with their ADR-0041 schemas', () => {
+    const annotationRow = (id: string, points: string, deletedAt: number | null = null): SQL =>
+      sql`INSERT INTO annotation (id, photo_id, kind, utility_type, points, created_at,
+          updated_at, deleted_at)
+        VALUES (${id}, 'ph1', 'line', 'power', ${points}, 1, 1, ${deletedAt})`;
+    const calibrationRow = (pointA: string, pointB: string): SQL =>
+      sql`INSERT INTO calibration (id, photo_id, point_a, point_b, real_length_cm, created_at,
+          updated_at)
+        VALUES ('c1', 'ph1', ${pointA}, ${pointB}, 100, 1, 1)`;
+    const POINT = '{"v":1,"x":0.1,"y":0.9}';
+
+    it('passes format version 1, extra keys and a wrong count per kind (not part of R6)', () => {
+      runAll(copy.db, [
+        annotationRow('a1', '{"v":1,"points":[{"x":0,"y":1},{"x":1,"y":0}]}'),
+        annotationRow('a2', '{"v":1,"points":[{"x":0.5,"y":0.5,"z":1}],"tool":"pen"}'),
+        calibrationRow(POINT, '{"v":1,"x":0.9,"y":0.9,"extra":[1,2]}'),
+      ]);
+
+      expect(checkStoredValues(copy.db, reference)).toBeNull();
+    });
+
+    it.each([
+      ['an unknown v', '{"v":2,"points":[{"x":0.5,"y":0.5}]}'],
+      ['no v', '[{"x":0.5,"y":0.5}]'],
+      ['a coordinate above 1', '{"v":1,"points":[{"x":1.5,"y":0.5}]}'],
+      ['201 points', `{"v":1,"points":[${Array(201).fill('{"x":0,"y":0}').join(',')}]}`],
+      ['no JSON', '{"v":1,'],
+    ])('reports annotation.points with %s, also in the trash', (_case, points) => {
+      runAll(copy.db, [
+        annotationRow('a1', '{"v":1,"points":[{"x":0.5,"y":0.5}]}'),
+        annotationRow('a2', points),
+        annotationRow('a3', points, 2),
+      ]);
+
+      expect(checkStoredValues(copy.db, reference)).toEqual(
+        failure('json', 'annotation', 'points', 2),
+      );
+    });
+
+    it('reports a calibration.point_b with an unknown v', () => {
+      runAll(copy.db, [calibrationRow(POINT, '{"v":2,"x":0.9,"y":0.9}')]);
+
+      expect(checkStoredValues(copy.db, reference)).toEqual(
+        failure('json', 'calibration', 'point_b', 1),
+      );
+    });
   });
 
   /** A registry with a synthetic schema for `setting.value`, as M4 or M5 will fill it. */

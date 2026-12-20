@@ -3,12 +3,16 @@
  * column goes through. For home-core only, like `json-columns.ts`.
  *
  * Default-reject (`packages/home-core/CLAUDE.md` → "Database", rule (a)): a column of
- * `JSON_COLUMNS` without an entry in `JSON_COLUMN_SCHEMAS` accepts no value at all. Until M3 the
- * registry is empty, so no JSON value can be written. The M3 PR that fixes a structure adds its
- * schema here; `JSON_COLUMNS` stays the single list of JSON columns, and a test fails for a key
+ * `JSON_COLUMNS` without an entry in `JSON_COLUMN_SCHEMAS` accepts no value at all. The drawing
+ * columns `annotation.points`, `calibration.point_a` and `calibration.point_b` have their schemas
+ * since schema version 5 (ADR-0041, migration `0005_drawing_json_format`); `photo_alignment`
+ * (F7) and `setting.value` (M4 or M5) have none yet, so they still refuse every value. The PR
+ * that fixes a structure adds its schema here, with a migration that raises the schema version
+ * (rule (b)); `JSON_COLUMNS` stays the single list of JSON columns, and a test fails for a key
  * here that is not in it.
  */
 import type * as z from 'zod/mini';
+import { annotationPointsSchema, calibrationPointSchema } from '../entities/drawing-format';
 import type { SchemaColumnRef } from './json-columns';
 
 /** A registry key: `<table>.<column>`, by their stored SQLite names. */
@@ -17,8 +21,12 @@ export type JsonColumnKey = `${string}.${string}`;
 /** The Zod schemas by column; a schema checks the parsed JSON, not the text. */
 export type JsonColumnSchemas = Readonly<Partial<Record<JsonColumnKey, z.ZodMiniType>>>;
 
-/** The registered schemas. Empty until M3 (see the file comment). Frozen: it is a security list. */
-export const JSON_COLUMN_SCHEMAS: JsonColumnSchemas = Object.freeze({});
+/** The registered schemas (see the file comment). Frozen: it is a security list. */
+export const JSON_COLUMN_SCHEMAS: JsonColumnSchemas = Object.freeze({
+  'annotation.points': annotationPointsSchema,
+  'calibration.point_a': calibrationPointSchema,
+  'calibration.point_b': calibrationPointSchema,
+});
 
 /** The registry key of `ref`. */
 export function jsonColumnKey(ref: SchemaColumnRef): JsonColumnKey {

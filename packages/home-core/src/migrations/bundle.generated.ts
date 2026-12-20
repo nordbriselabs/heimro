@@ -33,5 +33,11 @@ export const bundledMigrations: readonly Migration[] = [
     "name": "trash_group_id",
     "sql": "ALTER TABLE `annotation` ADD `trash_group_id` text;--> statement-breakpoint\nALTER TABLE `calibration` ADD `trash_group_id` text;--> statement-breakpoint\nALTER TABLE `contact` ADD `trash_group_id` text;--> statement-breakpoint\nALTER TABLE `device` ADD `trash_group_id` text;--> statement-breakpoint\nALTER TABLE `document` ADD `trash_group_id` text;--> statement-breakpoint\nALTER TABLE `event` ADD `trash_group_id` text;--> statement-breakpoint\nALTER TABLE `event_document` ADD `trash_group_id` text;--> statement-breakpoint\nALTER TABLE `event_material` ADD `trash_group_id` text;--> statement-breakpoint\nALTER TABLE `event_photo` ADD `trash_group_id` text;--> statement-breakpoint\nALTER TABLE `floor` ADD `trash_group_id` text;--> statement-breakpoint\nALTER TABLE `material` ADD `trash_group_id` text;--> statement-breakpoint\nALTER TABLE `measurement` ADD `trash_group_id` text;--> statement-breakpoint\nALTER TABLE `photo` ADD `trash_group_id` text;--> statement-breakpoint\nALTER TABLE `photo_alignment` ADD `trash_group_id` text;--> statement-breakpoint\nALTER TABLE `property` ADD `trash_group_id` text;--> statement-breakpoint\nALTER TABLE `reminder` ADD `trash_group_id` text;--> statement-breakpoint\nALTER TABLE `room` ADD `trash_group_id` text;--> statement-breakpoint\nALTER TABLE `setting` ADD `trash_group_id` text;--> statement-breakpoint\nALTER TABLE `wall` ADD `trash_group_id` text;",
     "checksum": "12b4072d4e23d1c86f4dd52cba7a8ebfbb31f813f4f5d62f4c9cf5f25b2e9682"
+  },
+  {
+    "version": 5,
+    "name": "drawing_json_format",
+    "sql": "-- Comment-only migration (ADR-0041 section 7, packages/home-core/CLAUDE.md rule (b)).\n-- It changes no table. It raises the schema version to 5 because from this version on\n-- annotation.points, calibration.point_a and calibration.point_b hold JSON of format version 1.\n-- An older app then rejects a database or backup that may hold such rows as newer.\n",
+    "checksum": "a1237b1211cce07c650032090363a571a0e63584fe1240e393229b6cb09ccd57"
   }
 ];

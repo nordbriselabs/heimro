@@ -9,9 +9,10 @@
  * Booleans are `INTEGER NOT NULL DEFAULT 0` (#40). The default is the SQL literal 0, so the DDL
  * holds exactly `DEFAULT 0` whatever Drizzle does with a JavaScript `false`.
  *
- * JSON columns are `TEXT NOT NULL`. Their structure is fixed by the first code that writes them
- * (M3), together with its Zod schema; until then no value exists (`packages/home-core/CLAUDE.md`
- * → "Database").
+ * JSON columns are `TEXT NOT NULL`. Their structure is fixed by the first code that writes them,
+ * together with its Zod schema; until then no value exists (`packages/home-core/CLAUDE.md` →
+ * "Database"). `annotation.points` and `calibration.point_a`/`point_b` are fixed by ADR-0041
+ * (`src/entities/drawing-format.ts`); the columns of `photo_alignment` are not yet (F7).
  */
 import { isNull, sql } from 'drizzle-orm';
 import {
@@ -39,8 +40,8 @@ export const annotation = sqliteTable(
     kind: text('kind', { enum: ANNOTATION_KINDS }).notNull(),
     utilityType: text('utility_type', { enum: UTILITY_TYPES }).notNull(),
     /**
-     * JSON: the points in coordinates normalised to 0–1 relative to the photo (spec → "Data
-     * model"). The exact structure is fixed by its first writer in M3; until then no value exists.
+     * JSON `{"v":1,"points":[{"x":…,"y":…}, …]}`: 1–200 points normalised to 0–1 relative to the
+     * stored photo file (ADR-0041 §1, §2; `annotationPointsSchema`).
      */
     points: text('points').notNull(),
     label: text('label'),
@@ -104,11 +105,11 @@ export const calibration = sqliteTable(
       .notNull()
       .references(() => photo.id),
     /**
-     * JSON `{x, y}` with values in 0–1 (spec → "Field types and conventions"). The exact
-     * structure is fixed by its first writer in M3; until then no value exists.
+     * JSON `{"v":1,"x":…,"y":…}` with `x` and `y` in 0–1 (spec → "Field types and conventions";
+     * ADR-0041 §3, `calibrationPointSchema`).
      */
     pointA: text('point_a').notNull(),
-    /** JSON `{x, y}` with values in 0–1, like `point_a`. */
+    /** JSON `{"v":1,"x":…,"y":…}`, like `point_a`. */
     pointB: text('point_b').notNull(),
     realLengthCm: real('real_length_cm').notNull(),
     ...syncTimestamps(),
@@ -140,10 +141,10 @@ export const photoAlignment = sqliteTable(
       .references(() => photo.id),
     /**
      * JSON with `tx`, `ty`, `scale` and `rotation` (spec → "Data model"). The exact structure is
-     * fixed by its first writer in M3; until then no value exists.
+     * fixed by its first writer (F7); until then no value exists.
      */
     transform: text('transform').notNull(),
-    /** JSON: the control points of the alignment. Structure fixed in M3, like `transform`. */
+    /** JSON: the control points of the alignment. Structure fixed in F7, like `transform`. */
     controlPoints: text('control_points').notNull(),
     errorPx: real('error_px').notNull(),
     ...syncTimestamps(),

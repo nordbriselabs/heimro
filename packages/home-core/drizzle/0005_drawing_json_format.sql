@@ -1,0 +1,4 @@
+-- Comment-only migration (ADR-0041 section 7, packages/home-core/CLAUDE.md rule (b)).
+-- It changes no table. It raises the schema version to 5 because from this version on
+-- annotation.points, calibration.point_a and calibration.point_b hold JSON of format version 1.
+-- An older app then rejects a database or backup that may hold such rows as newer.

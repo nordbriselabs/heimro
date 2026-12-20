@@ -58,6 +58,10 @@ const GOLDEN_BACKUPS: readonly GoldenBackup[] = Object.freeze([
     schemaVersion: 4,
     sha256: 'df158e492e89e6cc3151084ed4dad931af8bebf2286018260c243c307bcaf617',
   },
+  {
+    schemaVersion: 5,
+    sha256: '396f594df932e97845d356aa4549a7eb90c8897683eee295c7cf0e766e7d159c',
+  },
 ]);
 
 const PACKAGE_ROOT = join(import.meta.dirname, '..', '..');
@@ -70,6 +74,9 @@ const TARGET_DEVICE_ID = '019a8f3c-5e2b-7d41-9c3a-0000000000c3';
 
 /** The schema version whose migration (0004) added `trash_group_id` (ADR-0026, point 1). */
 const TRASH_GROUP_SCHEMA_VERSION = 4;
+
+/** The schema version whose migration (0005) fixed the drawing JSON format (ADR-0041). */
+const DRAWING_FORMAT_SCHEMA_VERSION = 5;
 
 /** R1's estimate for the whole restore; only `insufficient-storage` would report it. */
 const BYTES_NEEDED = 50_000_000;
@@ -321,6 +328,35 @@ describe('the trash group markers of the golden backup at version 4', () => {
         trashed: 1,
         marker: 'event-trashed',
       },
+    ]);
+  });
+});
+
+// ADR-0041 §7: the golden backup at version 5 holds drawing rows of format version 1, one with
+// extra keys. R6 accepts them, and the restore keeps the stored text exactly (ADR-0041 §4).
+describe('the drawing rows of the golden backup at version 5', () => {
+  it.each(DRIVERS)('restores them with their JSON text unchanged (%s)', async (driver) => {
+    const archive = readFileSync(
+      join(PACKAGE_ROOT, GOLDEN_BACKUP_FOLDER, goldenBackupFileName(DRAWING_FORMAT_SCHEMA_VERSION)),
+    );
+
+    const { backedUp } = await expectRestoredAsBackedUp(archive, driver);
+
+    expect(backedUp.rowCounts).toMatchObject({ annotation: 3, measurement: 2, calibration: 1 });
+    const restored = readDatabase(
+      join(directory, 'target', 'restore-staging', 'home.db'),
+      (client) => ({
+        points: client.prepare('SELECT id, points FROM annotation ORDER BY id').all(),
+        calibration: client.prepare('SELECT point_a, point_b FROM calibration').all(),
+      }),
+    );
+    expect(restored.points).toContainEqual({
+      id: 'annotation-line',
+      points:
+        '{"v":1,"points":[{"x":0.125,"y":0.5,"pressure":0.3},{"x":0.75,"y":0.5}],"tool":"pen"}',
+    });
+    expect(restored.calibration).toEqual([
+      { point_a: '{"v":1,"x":0.1,"y":0.9}', point_b: '{"v":1,"x":0.9,"y":0.9}' },
     ]);
   });
 });
