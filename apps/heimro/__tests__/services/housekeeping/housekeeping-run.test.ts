@@ -24,6 +24,10 @@ import {
   type HousekeepingSlots,
 } from '../../../services/housekeeping/housekeeping-run';
 import {
+  createKeptPurgedFilesCounter,
+  type KeptPurgedFilesCounter,
+} from '../../../services/housekeeping/kept-purged-files';
+import {
   createWalCheckpointMissCounter,
   type WalCheckpointMissCounter,
 } from '../../../services/housekeeping/wal-checkpoint-misses';
@@ -112,6 +116,7 @@ describe('runHousekeeping', () => {
   let onRollbackFailed: jest.Mock<(database: MigratedDatabase) => void>;
   let skipCounter: PurgeSkipCounter;
   let checkpointMisses: WalCheckpointMissCounter;
+  let keptFiles: KeptPurgedFilesCounter;
 
   function options(overrides: Partial<HousekeepingOptions> = {}): HousekeepingOptions {
     return {
@@ -121,6 +126,7 @@ describe('runHousekeeping', () => {
       documentNames: () => ['data', 'backups'],
       skipCounter,
       checkpointMisses,
+      keptFiles,
       slots,
       onRollbackFailed,
       reportError,
@@ -137,6 +143,7 @@ describe('runHousekeeping', () => {
     });
     skipCounter = createInMemoryPurgeSkipCounter();
     checkpointMisses = createWalCheckpointMissCounter();
+    keptFiles = createKeptPurgedFilesCounter();
     checkpointMock.mockReset();
     checkpointMock.mockImplementation(() => {
       calls.push('checkpoint');
@@ -698,6 +705,64 @@ describe('runHousekeeping', () => {
       slots: HOUSEKEEPING_SLOT_ORDER.map((slot) => ({ slot, status: 'done' })),
     });
     expect(Object.isFrozen(PLACEHOLDER_SLOTS)).toBe(true);
+    expect(keptFiles.read()).toEqual({ manual: 0, automatic: 0, pending: 0 });
+  });
+
+  describe('files the file step left (#167)', () => {
+    it('adds kept and failed files to the pending count', async () => {
+      purgeMock.mockReturnValue(ran(purgedOne('truncated')));
+      slots.deletePurgedFiles.mockReturnValue({
+        deleted: 1,
+        missing: 1,
+        kept: 2,
+        failed: 1,
+        heldBy: null,
+      });
+
+      await runHousekeeping(options());
+
+      expect(keptFiles.read()).toEqual({ manual: 0, automatic: 3, pending: 3 });
+    });
+
+    it('counts nothing when every file was removed', async () => {
+      purgeMock.mockReturnValue(ran(purgedOne('truncated')));
+      slots.deletePurgedFiles.mockResolvedValue({
+        deleted: 1,
+        missing: 0,
+        kept: 0,
+        failed: 0,
+        heldBy: null,
+      });
+
+      await runHousekeeping(options());
+
+      expect(keptFiles.read().pending).toBe(0);
+    });
+
+    it('counts every distinct candidate when the file step throws, and still reports it', async () => {
+      const paths = ['photo/a.jpg', 'photo/b.jpg', 'photo/a.jpg'];
+      purgeMock.mockReturnValue(ran(purgeResult({ purgedGroups: 1, filePaths: paths })));
+      slots.deletePurgedFiles.mockRejectedValue(new Error('synthetic file failure'));
+
+      const outcome = await runHousekeeping(options());
+
+      expect(keptFiles.read()).toEqual({ manual: 0, automatic: 2, pending: 2 });
+      expect(outcome).toMatchObject({
+        slots: [{ slot: 'purged-files', status: 'failed' }, expect.anything(), expect.anything()],
+      });
+      expect((reportError.mock.calls[0]?.[0] as HousekeepingStepFailedError).step).toBe(
+        'purged-files',
+      );
+    });
+
+    it('counts nothing when the purge was skipped by the clock guard', async () => {
+      purgeMock.mockReturnValue({ kind: 'skipped', reason: 'clock', cause: undefined });
+
+      await runHousekeeping(options());
+
+      expect(slots.deletePurgedFiles).not.toHaveBeenCalled();
+      expect(keptFiles.read().pending).toBe(0);
+    });
   });
 });
 

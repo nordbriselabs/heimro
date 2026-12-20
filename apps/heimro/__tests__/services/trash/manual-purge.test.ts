@@ -14,6 +14,10 @@ import {
 import { createDataLock, type DataLock } from '../../../services/backup/data-lock';
 import type { DatabaseStatus } from '../../../services/database/start-database';
 import {
+  createKeptPurgedFilesCounter,
+  type KeptPurgedFilesCounter,
+} from '../../../services/housekeeping/kept-purged-files';
+import {
   createWalCheckpointMissCounter,
   type WalCheckpointMissCounter,
 } from '../../../services/housekeeping/wal-checkpoint-misses';
@@ -63,6 +67,7 @@ describe('purgeTrashGroupUnderLock', () => {
   let onRollbackFailed: jest.Mock<(database: MigratedDatabase) => void>;
   let reportError: jest.Mock<(error: unknown) => void>;
   let misses: WalCheckpointMissCounter;
+  let keptFiles: KeptPurgedFilesCounter;
 
   function options(overrides: Partial<ManualPurgeOptions> = {}): ManualPurgeOptions {
     return {
@@ -72,6 +77,7 @@ describe('purgeTrashGroupUnderLock', () => {
       documentNames: () => ['data', 'backups'],
       deletePurgedFiles,
       checkpointMisses: misses,
+      keptFiles,
       onRollbackFailed,
       reportError,
       ...overrides,
@@ -85,6 +91,7 @@ describe('purgeTrashGroupUnderLock', () => {
     onRollbackFailed = jest.fn();
     reportError = jest.fn();
     misses = createWalCheckpointMissCounter();
+    keptFiles = createKeptPurgedFilesCounter();
   });
 
   it('purges the group, then hands its files to the file step', async () => {
@@ -94,6 +101,7 @@ describe('purgeTrashGroupUnderLock', () => {
       kind: 'purged',
       purgedRows: 3,
       filesStep: 'done',
+      keptFiles: 0,
     });
     // The confirmed state goes along, so home-core refuses a group that changed since (#177).
     expect(purgeMock).toHaveBeenCalledWith(
@@ -157,11 +165,34 @@ describe('purgeTrashGroupUnderLock', () => {
       kind: 'purged',
       purgedRows: 3,
       filesStep: 'failed',
+      // The step deleted nothing: its one candidate stays (#167).
+      keptFiles: 1,
     });
+    expect(keptFiles.read()).toEqual({ manual: 1, automatic: 0, pending: 0 });
     expect(reportError).toHaveBeenCalledWith(expect.any(ManualPurgeStepFailedError));
     expect((reportError.mock.calls[0]?.[0] as ManualPurgeStepFailedError).step).toBe(
       'purged-files',
     );
+  });
+
+  it('returns and counts the files the file step left, never as pending (#167)', async () => {
+    purgeMock.mockReturnValue(purged('truncated'));
+    deletePurgedFiles.mockReturnValue({
+      deleted: 1,
+      missing: 1,
+      kept: 2,
+      failed: 1,
+      heldBy: null,
+    });
+
+    await expect(purgeTrashGroupUnderLock(CONFIRMED, options())).resolves.toEqual({
+      kind: 'purged',
+      purgedRows: 3,
+      filesStep: 'done',
+      keptFiles: 3,
+    });
+    // The screen shows the note right away; the pending count is the automatic purge's only.
+    expect(keptFiles.read()).toEqual({ manual: 3, automatic: 0, pending: 0 });
   });
 
   it('runs nothing outside normal mode', async () => {

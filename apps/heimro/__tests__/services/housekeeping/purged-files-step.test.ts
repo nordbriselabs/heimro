@@ -30,6 +30,7 @@ import {
   createPurgedFilesStep,
   type PurgedFilesStepDeps,
 } from '../../../services/housekeeping/purged-files-step';
+import { createKeptPurgedFilesCounter } from '../../../services/housekeeping/kept-purged-files';
 import { createWalCheckpointMissCounter } from '../../../services/housekeeping/wal-checkpoint-misses';
 import { purgeTrashGroupUnderLock } from '../../../services/trash/manual-purge';
 import { createFakeFileTree, type FakeFileTree } from '../../../test-support/fake-file-tree';
@@ -321,12 +322,13 @@ describe('the file step under the data lock', () => {
       documentNames: () => ['data'],
       deletePurgedFiles: createPurgedFilesStep(deps()),
       checkpointMisses: createWalCheckpointMissCounter(),
+      keptFiles: createKeptPurgedFilesCounter(),
       onRollbackFailed: jest.fn(),
       reportError: jest.fn(),
     });
     await lock.runExclusive(() => Promise.resolve(), { blocksWrites: false });
 
-    expect(outcome).toEqual({ kind: 'purged', purgedRows: 1, filesStep: 'done' });
+    expect(outcome).toEqual({ kind: 'purged', purgedRows: 1, filesStep: 'done', keptFiles: 0 });
     expect(events).toEqual([
       'purge',
       'select busy=true',
@@ -352,6 +354,7 @@ describe('the file step under the data lock', () => {
       documentNames: () => ['data'],
       skipCounter: createInMemoryPurgeSkipCounter(),
       checkpointMisses: createWalCheckpointMissCounter(),
+      keptFiles: createKeptPurgedFilesCounter(),
       slots: { ...PLACEHOLDER_SLOTS, deletePurgedFiles: createPurgedFilesStep(deps()) },
       onRollbackFailed: jest.fn(),
       reportError,
@@ -376,6 +379,7 @@ describe('the file step under the data lock', () => {
     });
     automaticPurgeMock.mockReturnValue(ranWith([PURGED]));
     const reported: unknown[] = [];
+    const keptFiles = createKeptPurgedFilesCounter();
 
     await runHousekeeping({
       lock,
@@ -384,6 +388,7 @@ describe('the file step under the data lock', () => {
       documentNames: () => ['data'],
       skipCounter: createInMemoryPurgeSkipCounter(),
       checkpointMisses: createWalCheckpointMissCounter(),
+      keptFiles,
       slots: { ...PLACEHOLDER_SLOTS, deletePurgedFiles: createPurgedFilesStep(deps()) },
       onRollbackFailed: jest.fn(),
       reportError: (error) => reported.push(error),
@@ -393,5 +398,7 @@ describe('the file step under the data lock', () => {
       { name: 'HousekeepingStepFailedError', code: 'housekeepingStepFailed', step: 'purged-files' },
     ]);
     expect(tree.calls).toEqual([]);
+    // Nothing was deleted: the one candidate stays and waits for the calm note (#167).
+    expect(keptFiles.read()).toEqual({ manual: 0, automatic: 1, pending: 1 });
   });
 });

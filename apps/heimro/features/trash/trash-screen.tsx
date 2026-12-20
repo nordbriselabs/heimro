@@ -11,6 +11,9 @@
  * item blocks the purge and the user opens it, a trashed item's group is shown here, highlighted
  * and scrolled to; an active one opens its own screen (`blocking-target.ts`), or nothing if it has
  * none. Restoring fills each row's place for further actions (`renderActions`) in its own issue.
+ *
+ * Above the content, the calm note of ADR-0026 §4 (#167, `kept-files-note.tsx`): after a purge
+ * that left files on the device, and once per visit for the automatic purge's pending count.
  */
 import type { TrashGroupListItem, TrashGroupRoot } from '@nordbrise/home-core';
 import { router } from 'expo-router';
@@ -25,6 +28,7 @@ import type { AskDialog } from '../../services/dialog';
 import { useReloadOnReturn } from '../navigation/use-reload-on-return';
 import { ActionButton } from '../ui/action-button';
 import { blockingTarget } from './blocking-target';
+import { KeptFilesNote, usePendingKeptFiles } from './kept-files-note';
 import { earliestPurgeText, type BlockingItem, type PurgeGroupRequest } from './purge-group';
 import { loadTrashList, trashGroupContents, trashGroupTitle } from './trash-list';
 import { usePurgeGroup } from './use-purge-group';
@@ -53,6 +57,12 @@ export interface TrashScreenProps {
   readonly purge?: PurgeGroupRequest['purge'];
   /** The dialogs of "Endgültig löschen"; the platform's `Alert` unless a test passes its own. */
   readonly ask?: AskDialog;
+  /**
+   * Takes the automatic purge's pending count of files left on the device and resets it
+   * (`sessionKeptPurgedFiles.takePending` on the device), for the calm note on each visit (#167).
+   * Must be stable. Left out, only "Endgültig löschen" shows the note.
+   */
+  readonly takePendingKeptFiles?: () => number;
 }
 
 /** The key of a group, as its row's React key and to find the highlighted row. */
@@ -61,7 +71,29 @@ function groupKey(root: TrashGroupRoot): string {
 }
 
 /** Shows the trash groups, or why it cannot, with a next step. */
-export function TrashScreen({ renderActions, purge, ask }: TrashScreenProps) {
+export function TrashScreen({ renderActions, purge, ask, takePendingKeptFiles }: TrashScreenProps) {
+  const [keptFiles, setKeptFiles] = usePendingKeptFiles(takePendingKeptFiles);
+  return (
+    <View style={styles.screen}>
+      {keptFiles > 0 ? (
+        <View style={styles.noteArea}>
+          <KeptFilesNote count={keptFiles} />
+        </View>
+      ) : null}
+      <TrashContent renderActions={renderActions} purge={purge} ask={ask} onPurged={setKeptFiles} />
+    </View>
+  );
+}
+
+/** The list, the empty state or the read failure; `onPurged` gets the files a purge left. */
+function TrashContent({
+  renderActions,
+  purge,
+  ask,
+  onPurged,
+}: Omit<TrashScreenProps, 'takePendingKeptFiles'> & {
+  readonly onPurged: (keptFiles: number) => void;
+}) {
   const access = useDataAccess();
   // A retry or a return to the screen bumps `attempt`; being a dependency, it makes the memo read
   // the trash again.
@@ -89,7 +121,7 @@ export function TrashScreen({ renderActions, purge, ask }: TrashScreenProps) {
     },
     [reload],
   );
-  const startPurge = usePurgeGroup({ onReload: reload, onOpen: openBlocking, ask });
+  const startPurge = usePurgeGroup({ onReload: reload, onPurged, onOpen: openBlocking, ask });
 
   const scroll = useRef<ScrollViewInstance>(null);
   const rowTops = useRef(new Map<string, number>());
@@ -245,6 +277,8 @@ function MessageView({ title, message, action = null }: MessageViewProps) {
 }
 
 const styles = StyleSheet.create({
+  screen: { flex: 1 },
+  noteArea: { paddingHorizontal: 16, paddingTop: 16 },
   list: { padding: 16, gap: 12 },
   row: {
     gap: 8,
