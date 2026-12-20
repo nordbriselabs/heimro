@@ -59,3 +59,4 @@ All architecture decisions of Nordbrise Labs live here – for all products and 
 | 0038 | [Review tiers and leaner ADRs](0038-review-tiers-and-leaner-adrs.md)                                                            | org       | Accepted   |
 | 0039 | [Exclude the backup folders from the iOS device backup](0039-exclude-backup-folders-from-the-ios-device-backup.md)              | heimro    | Accepted   |
 | 0040 | [The native module creates and writes stored files itself](0040-native-exclusive-write-of-stored-files.md)                      | heimro    | Proposed   |
+| 0042 | [`react-native-svg` as the drawing layer of the photo editor](0042-react-native-svg-as-the-photo-editor-drawing-layer.md)       | heimro    | Proposed   |

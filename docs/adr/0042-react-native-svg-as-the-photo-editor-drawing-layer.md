@@ -1,0 +1,119 @@
+# ADR-0042: `react-native-svg` as the drawing layer of the photo editor
+
+- **Status:** Proposed
+- **Date:** 2026-12-20
+- **Scope:** heimro (photo editor, milestone "Leitungen einzeichnen")
+- **Decided by:** pending – architect (agent) after review by pr-reviewer and security-reviewer
+- **Founder gate:** no – an offline runtime dependency without cost, account or network traffic
+  (ADR-0033 point 3, "Offline dependencies")
+- **Related:** issue #212, milestone proposal #205,
+  [ADR-0002](0002-react-native-expo-eas.md), [ADR-0022](0022-consumer-apps-without-servers.md),
+  [ADR-0038](0038-review-tiers-and-leaner-adrs.md) §2 (c) and §3, ADR-0041 (JSON format of
+  annotation points, proposed in PR #228)
+
+## Context
+
+The photo editor (spec F4) draws lines, polylines and points per line type on top of a wall
+photo, shows measures next to them and has to follow the photo when the user zooms and pans
+(A-F4-2: 1× to 5× without stutter). The app has no drawing primitive today: React Native views
+can only draw rectangles and rounded rectangles, so a slanted line or a polyline needs a vector
+layer. A new runtime dependency needs an ADR on `main` before the code that uses it (ADR-0038 §3,
+ADR-0033 "Offline dependencies"), and the ADR has to name how "offline" was checked.
+
+Constraints: no cost, no network, no telemetry (hard limits 1–2); the version must be the one the
+used Expo SDK supports (`apps/heimro/CLAUDE.md`: packages only through `npx expo install`); small
+footprint; the existing photo view (`features/photos/zoomable-photo.tsx`) already zooms with
+`react-native-gesture-handler`.
+
+## Decision
+
+1. We add `react-native-svg` **15.16.0** to `apps/heimro` as the drawing layer of the photo
+   editor, installed with `npx expo install react-native-svg` and checked with
+   `npx expo install --check`. 15.16.0 is the version that `expo@58.1.4` (the version in
+   `pnpm-lock.yaml`) lists in `bundledNativeModules.json`. A later Expo SDK upgrade moves it to
+   the version that SDK lists; that needs no new ADR, a major version of `react-native-svg` with
+   a new dependency does (re-check below).
+2. **Layering.** The photo stays an `Image` as today. One `<Svg>` sized to the displayed photo
+   sits above it inside the same transformed container, so pinch and pan move both together
+   through the existing `react-native-gesture-handler` gestures; `react-native-reanimated`
+   (already a dependency) may drive the transform on the UI thread if the device check of
+   A-F4-2 needs it. No other gesture or zoom library is added. The SVG uses a `viewBox` in the
+   normalized 0–1 photo coordinates of ADR-0041 (scaled by a constant factor if stroke widths
+   need it), so stored points are drawn without converting them per frame, and stroke widths are
+   divided by the zoom so lines keep their on-screen thickness.
+3. **Allowed API.** The app uses only the declarative shape elements: `Svg`, `G`, `Line`,
+   `Polyline`, `Path`, `Circle`, `Rect` and `Text`/`TSpan`. It never uses the parts that load
+   content: `SvgUri`, `SvgCssUri`, `SvgXml`, `SvgCss`, `SvgFromUri`, `SvgFromXml`, `LocalSvg`,
+   `WithLocalSvg` or the SVG `Image` element, and it never passes user text as SVG markup. The
+   implementing PR adds a Jest test that fails when any file under `apps/heimro` (outside
+   `node_modules` and `__tests__`) imports one of these names from `react-native-svg`.
+4. The dependency stays in the app (`packages/home-core` imports no UI library). Nothing it draws
+   is stored: the stored format is ADR-0041's JSON, never SVG markup.
+
+### What was checked (2026-12-20)
+
+Checked on the published package `react-native-svg@15.16.0`, installed into an empty folder with
+`--ignore-scripts`, and on `node_modules/expo` 58.1.4 of this repo:
+
+- **License:** MIT (`package.json`, `LICENSE`). Its own dependencies: `css-select` 5
+  (BSD-2-Clause), `css-tree` 1.1.3 (MIT), and through them `css-what`, `domelementtype`,
+  `domhandler`, `domutils`, `entities`, `nth-check` (BSD-2-Clause), `dom-serializer` (MIT),
+  `boolbase` (ISC), `mdn-data` (CC0-1.0), `source-map` 0.6 (BSD-3-Clause). All are compatible
+  with shipping the app under PolyForm Noncommercial (ADR-0032); their license notices go
+  wherever the app lists its other open-source licenses.
+- **No paid part:** no account, key, license server or paid tier; maintained in the open by
+  Software Mansion (the maintainers of `react-native-gesture-handler` and
+  `react-native-reanimated`, which the app already uses).
+- **No install scripts:** `package.json` has no `preinstall`, `install` or `postinstall`;
+  `prepare` runs only in the package's own repository, not on install from the registry.
+- **Network:** no analytics, telemetry or crash reporting in its JavaScript, iOS (`apple/`) or
+  Android code, nor in its dependencies (pure CSS selector and parser code; `domutils`'s
+  `fetch` is a local helper, not the network). The only code that can reach the network loads
+  content on request: `SvgUri`/`SvgCssUri` call `fetch(uri)` (`src/utils/fetchData.ts`), and the
+  SVG `Image` element loads its `href` through React Native's image loader (Fresco with OkHttp on
+  Android, which React Native already ships). Decision 3 forbids these, so with the allowed API
+  the library makes no network request. `NSData dataWithContentsOfURL` in
+  `apple/Filters/MetalCI/RNSVGCustomFilter.mm` reads a Metal kernel from the app bundle, not the
+  network.
+- **Expo SDK:** `expo@58.1.4` lists `react-native-svg` 15.16.0 (and `@shopify/react-native-skia`
+  2.14.0) in `bundledNativeModules.json`; the package declares `react` and `react-native` as
+  peers with `*`. It ships Fabric (new architecture) components through codegen and works with
+  Expo prebuild/EAS without a config plugin.
+- **Size:** 7.8 MB unpacked, of which about 4 MB is prebuilt JavaScript (`lib/`), 1.2 MB iOS and
+  1 MB Android sources and 0.8 MB Windows sources that are never built. The native part compiles
+  into a small library on top of the platform's own 2D graphics (Core Graphics on iOS,
+  `android.graphics.Canvas` on Android); it brings no renderer of its own.
+
+## Alternatives
+
+- **`@shopify/react-native-skia`** (Expo lists 2.14.0) – a GPU-backed canvas with very good
+  performance for many paths and with its own Reanimated integration. Not chosen: it bundles the
+  whole Skia renderer into the app as prebuilt native binaries, several MB per architecture, a
+  larger and harder-to-review supply-chain surface on every upgrade (not measured for 2.14.0;
+  the decision does not depend on the exact figure). The editor draws a few dozen lines and points per photo, well within
+  what the platform's 2D graphics handle. Re-check if the device measurement of A-F4-2 fails
+  with SVG.
+- **Plain React Native views** – no new dependency: a line as a thin rotated `View`, a point as a
+  round `View`. Not chosen: a polyline needs one view per segment with its own rotation and
+  joins, hit areas and dashes are hand-made, and anti-aliasing of rotated views differs per
+  platform. It would grow into a small renderer of our own, more code to test than the
+  dependency.
+- **Drawing into the photo (burned-in pixels)** – rejected outright: the original photo must stay
+  byte-identical (#205, A-F4-3), and markings must stay editable.
+- **WebView with an HTML canvas** – rejected: a browser engine for a few lines, more memory, and
+  a web context is a network-capable surface we would have to lock down.
+
+## Consequences
+
+- The editor can draw lines, polylines, points and labels in photo coordinates and follows zoom
+  and pan without a new gesture library.
+- One more native module: every Expo SDK upgrade moves it to the version that SDK lists
+  (`npx expo install --check`), and the iOS and Android builds compile it. Renovating it is a
+  normal dependency PR with a `security-reviewer` review.
+- The forbidden loader API (decision 3) is a rule a test enforces, not something the library
+  prevents; a reviewer who sees a new import from `react-native-svg` checks it against the list.
+- **Hard limits:** no cost (MIT, no paid tier); no user data leaves the device and the allowed API
+  makes no network request; no tracking or telemetry; nothing stored changes format.
+- **Re-check (new ADR)** when a version of `react-native-svg` adds a dependency, an install
+  script or network code outside the loader API, when the editor needs the forbidden API, or when
+  the A-F4-2 device measurement shows SVG is too slow (then Skia, above).
