@@ -92,6 +92,7 @@ describe('public API (src/index.ts)', () => {
       'checkpointWal',
       'copyBackupEntries',
       'crc32',
+      'createAnnotationRepository',
       'createBackupSnapshot',
       'createEntity',
       'createFloor',
