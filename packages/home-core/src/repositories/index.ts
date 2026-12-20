@@ -1,4 +1,5 @@
 /** The public part of the repositories, re-exported by `src/index.ts`. */
+export { createCalibrationRepository, type CalibrationRepository } from './calibration-repository';
 export type { RepositoryContext } from './context';
 export { createFloorRepository, type FloorRepository } from './floor-repository';
 export {
