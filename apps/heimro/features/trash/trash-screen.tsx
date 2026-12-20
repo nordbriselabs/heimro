@@ -11,6 +11,10 @@
  * item blocks the purge and the user opens it, a trashed item's group is shown here, highlighted
  * and scrolled to; an active one opens its own screen (`blocking-target.ts`), or nothing if it has
  * none. Restoring fills each row's place for further actions (`renderActions`) in its own issue.
+ *
+ * With `empty`, a trash that is not empty offers "Papierkorb leeren" above its rows (#166): the
+ * flow is `confirmAndEmptyTrash`'s (`use-empty-trash.ts`). While it runs, the button is disabled
+ * and the progress shows below it; afterwards the trash is read again.
  */
 import type { TrashGroupListItem, TrashGroupRoot } from '@nordbrise/home-core';
 import { router } from 'expo-router';
@@ -25,8 +29,10 @@ import type { AskDialog } from '../../services/dialog';
 import { useReloadOnReturn } from '../navigation/use-reload-on-return';
 import { ActionButton } from '../ui/action-button';
 import { blockingTarget } from './blocking-target';
+import { emptyTrashProgressText, type EmptyTrashRequest } from './empty-trash';
 import { earliestPurgeText, type BlockingItem, type PurgeGroupRequest } from './purge-group';
 import { loadTrashList, trashGroupContents, trashGroupTitle } from './trash-list';
+import { useEmptyTrash } from './use-empty-trash';
 import { usePurgeGroup } from './use-purge-group';
 
 /** A key the message view shows: the empty state, a repository error's or safe mode's. */
@@ -51,7 +57,15 @@ export interface TrashScreenProps {
    * offer no "Endgültig löschen".
    */
   readonly purge?: PurgeGroupRequest['purge'];
-  /** The dialogs of "Endgültig löschen"; the platform's `Alert` unless a test passes its own. */
+  /**
+   * Empties the trash under the data lock (`emptyTrashLive` on the device). Left out, the screen
+   * offers no "Papierkorb leeren".
+   */
+  readonly empty?: EmptyTrashRequest['empty'];
+  /**
+   * The dialogs of "Endgültig löschen" and "Papierkorb leeren"; the platform's `Alert` unless a
+   * test passes its own.
+   */
   readonly ask?: AskDialog;
 }
 
@@ -61,7 +75,8 @@ function groupKey(root: TrashGroupRoot): string {
 }
 
 /** Shows the trash groups, or why it cannot, with a next step. */
-export function TrashScreen({ renderActions, purge, ask }: TrashScreenProps) {
+export function TrashScreen({ renderActions, purge, empty, ask }: TrashScreenProps) {
+  const { t } = useTranslation();
   const access = useDataAccess();
   // A retry or a return to the screen bumps `attempt`; being a dependency, it makes the memo read
   // the trash again.
@@ -90,6 +105,7 @@ export function TrashScreen({ renderActions, purge, ask }: TrashScreenProps) {
     [reload],
   );
   const startPurge = usePurgeGroup({ onReload: reload, onOpen: openBlocking, ask });
+  const emptying = useEmptyTrash({ onReload: reload, onOpen: openBlocking, ask });
 
   const scroll = useRef<ScrollViewInstance>(null);
   const rowTops = useRef(new Map<string, number>());
@@ -109,6 +125,26 @@ export function TrashScreen({ renderActions, purge, ask }: TrashScreenProps) {
       const { trash } = access.kind === 'ready' ? access.repositories : { trash: null };
       return (
         <ScrollView ref={scroll} contentContainerStyle={styles.list}>
+          {empty === undefined || trash === null ? null : (
+            <View style={styles.emptyTrash}>
+              <ActionButton
+                label={t('trashEmpty.button')}
+                disabled={emptying.running}
+                onPress={() =>
+                  emptying.start({
+                    listGroups: () => trash.listGroups(),
+                    describeGroup: (root) => trash.describeGroup(root),
+                    empty,
+                  })
+                }
+              />
+              {emptying.progress === null ? null : (
+                <Text accessibilityLiveRegion="polite" style={styles.rowContents}>
+                  {emptyTrashProgressText(emptying.progress, t)}
+                </Text>
+              )}
+            </View>
+          )}
           {load.groups.map((group) => {
             const key = groupKey(group.root);
             return (
@@ -261,6 +297,7 @@ const styles = StyleSheet.create({
   // 7.4:1 on white; on the row's #F4F6FA still above 6.8:1, as the room detail's wall rows.
   rowContents: { fontSize: 14, color: '#555555' },
   actions: { gap: 8 },
+  emptyTrash: { gap: 8 },
   message: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24 },
   messageTitle: { fontSize: 20, fontWeight: 'bold', textAlign: 'center' },
   messageText: { textAlign: 'center' },

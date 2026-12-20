@@ -468,6 +468,52 @@ describe('trash purge', () => {
       expect(progress).toEqual([]);
     });
 
+    it('rolls back a group that fails mid-run as a whole; the groups around it are purged', async () => {
+      // Oldest first: photo B, then the Room with its Wall and a photo on it, then photo A. The
+      // Room's DELETE comes last in its group (leaves first), so the Wall and the photo on it are
+      // deleted inside the transaction before it fails: the rollback must bring them back.
+      const photoOnWall = id('c5');
+      insertRow(
+        opened.database,
+        'photo',
+        photoRow(photoOnWall, { propertyId: PROPERTY_A, roomId: ROOM_A, wallId: WALL_A }),
+      );
+      moveToTrash(opened.database, 'photo', PHOTO_B, {
+        marker: PHOTO_B,
+        deletedAt: TRASHED_AT - 2,
+      });
+      for (const [table, rowId] of [
+        ['room', ROOM_A],
+        ['wall', WALL_A],
+        ['photo', photoOnWall],
+      ] as const) {
+        moveToTrash(opened.database, table, rowId, { marker: ROOM_A, deletedAt: TRASHED_AT - 1 });
+      }
+      moveToTrash(opened.database, 'photo', PHOTO_A, { marker: PHOTO_A });
+      opened.client.exec(
+        `CREATE TEMP TRIGGER fail_room_delete BEFORE DELETE ON main.room
+         WHEN OLD.id = '${ROOM_A}' BEGIN SELECT RAISE(ABORT, 'synthetic delete failure'); END`,
+      );
+      const groupBefore = [
+        storedRow(opened.database, 'room', ROOM_A),
+        storedRow(opened.database, 'wall', WALL_A),
+        storedRow(opened.database, 'photo', photoOnWall),
+      ];
+
+      const { result, progress } = await emptyWithProgress();
+
+      expect(result).toMatchObject({ purgedGroups: 2, blocked: [], stopped: false });
+      expect(result.failed.map((failed) => failed.group.id)).toEqual([ROOM_A]);
+      expect(purgedIds()).toEqual([PHOTO_B, PHOTO_A]);
+      expect([
+        storedRow(opened.database, 'room', ROOM_A),
+        storedRow(opened.database, 'wall', WALL_A),
+        storedRow(opened.database, 'photo', photoOnWall),
+      ]).toEqual(groupBefore);
+      expect(result.filePaths).toEqual([`photo/${PHOTO_A}.jpg`, `photo/${PHOTO_B}.jpg`].sort());
+      expect(progress.map((report) => report.purgedGroups)).toEqual([1, 1, 2]);
+    });
+
     it('works without a progress callback', async () => {
       moveToTrash(opened.database, 'photo', PHOTO_A, { marker: PHOTO_A });
 

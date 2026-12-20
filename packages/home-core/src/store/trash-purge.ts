@@ -10,8 +10,9 @@
  * the public API (`src/index.ts`, #112) for the app's housekeeping round, which holds the lock and
  * checks the mode and the files first (`apps/heimro/services/housekeeping/`). `purgeTrashGroup` is
  * in it too (#165), for the app's manual purge, which does the same checks
- * (`apps/heimro/services/trash/`). `emptyTrash` stays out of it, like `purgeGroup`, until the app
- * code that holds the lock for "Papierkorb leeren" calls it.
+ * (`apps/heimro/services/trash/`), and so is `emptyTrash` (#166), for the app's "Papierkorb leeren",
+ * which does the same checks (`apps/heimro/services/trash/empty-trash.ts`). `purgeGroup` stays out
+ * of it.
  *
  * Deleting the purged rows' files (point 4) is the caller's next step: each returns the candidate
  * paths of every purged group, and the file step checks them again with

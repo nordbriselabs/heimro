@@ -18,8 +18,10 @@ import {
   purgeTrashGroupUnderLock,
   type ManualPurgeOptions,
 } from '../../../services/trash/manual-purge';
+import { emptyTrashUnderLock, type EmptyTrashOptions } from '../../../services/trash/empty-trash';
 import {
   describeManualPurgeError,
+  emptyTrashLive,
   purgeTrashGroupLive,
 } from '../../../services/trash/live-manual-purge';
 
@@ -47,6 +49,27 @@ jest.mock('../../../services/trash/manual-purge', () => {
     ),
   };
 });
+
+jest.mock('../../../services/trash/empty-trash', () => ({
+  emptyTrashUnderLock: jest.fn(() =>
+    Promise.resolve({
+      kind: 'emptied',
+      purgedGroups: 1,
+      blocked: [],
+      failed: [],
+      stopped: false,
+      filesStep: 'done',
+    }),
+  ),
+}));
+
+const emptyMock = jest.mocked(emptyTrashUnderLock);
+
+function passedEmptyOptions(): EmptyTrashOptions {
+  const call = emptyMock.mock.calls[0];
+  if (call === undefined) throw new Error('expected a run');
+  return call[0];
+}
 
 const CONFIRMED: TrashGroupSummary = {
   root: { entity: 'room', id: '019a0000-0000-7000-8000-000000000001' },
@@ -99,6 +122,32 @@ describe('purgeTrashGroupLive', () => {
       step: 'purge',
     });
     expect(JSON.stringify(log.mock.calls)).not.toContain('secret');
+  });
+});
+
+describe('emptyTrashLive', () => {
+  it('empties the trash with the same live wiring as "Endgültig löschen"', async () => {
+    const onProgress = jest.fn<() => void>();
+
+    await expect(emptyTrashLive(onProgress)).resolves.toMatchObject({ kind: 'emptied' });
+
+    const options = passedEmptyOptions();
+    expect(options.lock).toBe(appDataLock());
+    expect(options.databaseStatus).toBe(startLiveDatabase);
+    expect(options.clock).toBe(liveSyncDeps.clock);
+    expect(options.documentNames()).toEqual(['data', 'restore.json']);
+    expect(options.deletePurgedFiles).toBe(mockFilesStep);
+    expect(options.checkpointMisses).toBe(sessionWalCheckpointMisses);
+    expect(options.onRollbackFailed).toBe(closeLiveDatabaseAfterRollbackFailed);
+    expect(options.onProgress).toBe(onProgress);
+  });
+
+  it('passes no progress callback when it gets none', async () => {
+    emptyMock.mockClear();
+
+    await emptyTrashLive();
+
+    expect(passedEmptyOptions()).not.toHaveProperty('onProgress');
   });
 });
 

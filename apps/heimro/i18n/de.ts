@@ -713,4 +713,41 @@ export const de = {
       open: 'Öffnen',
     },
   },
+  // "Papierkorb leeren" (ADR-0026 §3, #166): every group in the trash, each deleted for good on
+  // its own. The blocked dialog reuses `trashPurge.blocked*` with the group's name as its title.
+  trashEmpty: {
+    button: 'Papierkorb leeren',
+    confirmTitle: 'Papierkorb leeren?',
+    // Always names the photos and documents of the whole trash, also when there are none.
+    confirmMessage:
+      'Alles im Papierkorb wird mit {{photos}} und {{documents}} endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch.',
+    // Shown while the run is going; `pass` counts from 1.
+    progress:
+      'Papierkorb wird geleert. Durchgang {{pass}}: {{tried}} von {{total}} Einträgen geprüft, {{purged}} endgültig gelöscht.',
+    // Title of the blocked dialog of one group that stays: its name as in the trash list.
+    blockedTitle: '{{title}} bleibt im Papierkorb',
+    failedTitle: 'Papierkorb nicht vollständig geleert',
+    someFailed_one:
+      '{{number}} Eintrag ließ sich nicht endgültig löschen. Was endgültig gelöscht ist, bleibt gelöscht, kein Eintrag ist halb gelöscht. Neu laden, um zu sehen, was noch im Papierkorb liegt, dann erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen und wieder öffnen.',
+    someFailed_other:
+      '{{number}} Einträge ließen sich nicht endgültig löschen. Was endgültig gelöscht ist, bleibt gelöscht, kein Eintrag ist halb gelöscht. Neu laden, um zu sehen, was noch im Papierkorb liegt, dann erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen und wieder öffnen.',
+    // A rollback failed: the connection is closed until the app restarts.
+    stopped:
+      'Beim Leeren des Papierkorbs hat das Gerät einen Fehler gemeldet. Was endgültig gelöscht ist, bleibt gelöscht, alles andere liegt noch im Papierkorb. Bis zum Neustart ändert Heimro keine Daten. Heimro ganz schließen und wieder öffnen, dann erneut versuchen.',
+    // The run ended with an error before it went through every group.
+    runFailed:
+      'Beim Leeren des Papierkorbs ist ein Fehler aufgetreten. Was endgültig gelöscht ist, bleibt gelöscht, alles andere liegt unverändert im Papierkorb. Neu laden und erneut versuchen.',
+    notNormalMode:
+      'Heimro kann die Daten gerade nicht ändern. Der Papierkorb ist unverändert. Heimro ganz schließen und wieder öffnen, dann erneut versuchen.',
+    restorePending:
+      'Eine Wiederherstellung aus einem Backup ist noch nicht abgeschlossen. Solange ändert Heimro keine Daten. Der Papierkorb ist unverändert. Heimro ganz schließen und wieder öffnen, dann erneut versuchen.',
+    checkFailed:
+      'Heimro konnte nicht prüfen, ob gerade Daten geändert werden dürfen. Der Papierkorb ist unverändert. Erneut versuchen.',
+    readFailed:
+      'Heimro konnte den Papierkorb nicht lesen. Es wurde nichts gelöscht. Erneut versuchen.',
+    action: {
+      empty: 'Papierkorb leeren',
+      reload: 'Neu laden',
+    },
+  },
 } as const;

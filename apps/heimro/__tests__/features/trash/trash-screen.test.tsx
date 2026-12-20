@@ -392,3 +392,174 @@ describe('TrashScreen "Endgültig löschen"', () => {
     expect(titles).toEqual(['Endgültig löschen?', 'Endgültig löschen?']);
   });
 });
+
+describe('TrashScreen "Papierkorb leeren"', () => {
+  const EMPTY_BUTTON = 'Papierkorb leeren';
+  const PHOTO_LABEL = `Foto vom ${format.date(TAKEN_AT)}, Rohbau, ${earliestText(PHOTO.deletedAt)}`;
+
+  /** Waits a little, so the flow runs its awaits and the run's pauses between groups. */
+  const settle = (): Promise<void> =>
+    new Promise<void>((resolve) => setTimeout(() => resolve(), 10));
+
+  /** Presses `name` and lets the flow run its awaits and timers. */
+  async function pressAndSettle(name: string) {
+    await act(async () => {
+      fireEvent.press(screen.getByRole('button', { name }));
+      await settle();
+    });
+  }
+
+  /**
+   * A run over `trash`: reports one progress through the screen's callback, waits for the gate a
+   * test may set with `hold`, then leaves `left` in the trash and answers with `emptied`.
+   */
+  function fakeEmpty(trash: FakeTrashList, left: readonly TrashGroupListItem[] = []) {
+    const runs: number[] = [];
+    let gate: Promise<void> = Promise.resolve();
+    const empty: NonNullable<TrashScreenProps['empty']> = async (onProgress) => {
+      runs.push(runs.length + 1);
+      await onProgress({ pass: 1, triedInPass: 1, groupsInPass: 2, purgedGroups: 1 });
+      await gate;
+      trash.setGroups(left);
+      return {
+        kind: 'emptied',
+        purgedGroups: 2,
+        blocked: [],
+        failed: [],
+        stopped: false,
+        filesStep: 'done',
+      };
+    };
+    return {
+      empty,
+      runs,
+      hold: () => {
+        let release: () => void = () => undefined;
+        gate = new Promise<void>((resolve) => (release = resolve));
+        return () => release();
+      },
+    };
+  }
+
+  it('offers it only for a trash that is not empty', async () => {
+    const trash = fakeTrashList([]);
+    await renderScreen(readyAccess(trash), { empty: fakeEmpty(trash).empty });
+
+    expect(screen.queryByRole('button', { name: EMPTY_BUTTON })).toBeNull();
+  });
+
+  it('offers nothing without an empty call', async () => {
+    await renderScreen(readyAccess(fakeTrashList([KITCHEN])));
+
+    expect(screen.queryByRole('button', { name: EMPTY_BUTTON })).toBeNull();
+  });
+
+  it('empties the trash after the confirmation, then shows the empty trash', async () => {
+    const trash = fakeTrashList([KITCHEN, PHOTO]);
+    const fake = fakeEmpty(trash);
+    const dialogs = fakeAsk('empty');
+    await renderScreen(readyAccess(trash), { empty: fake.empty, ask: dialogs.ask });
+
+    await pressAndSettle(EMPTY_BUTTON);
+
+    expect(dialogs.titles).toEqual(['Papierkorb leeren?']);
+    expect(fake.runs).toEqual([1]);
+    expect(screen.getByRole('header', { name: EMPTY_TITLE })).toBeOnTheScreen();
+  });
+
+  it('shows the progress while the run goes and starts no second run', async () => {
+    const trash = fakeTrashList([KITCHEN, PHOTO]);
+    const fake = fakeEmpty(trash);
+    const release = fake.hold();
+    const dialogs = fakeAsk('empty');
+    await renderScreen(readyAccess(trash), { empty: fake.empty, ask: dialogs.ask });
+
+    await pressAndSettle(EMPTY_BUTTON);
+
+    expect(
+      screen.getByText(
+        'Papierkorb wird geleert. Durchgang 1: 1 von 2 Einträgen geprüft, 1 endgültig gelöscht.',
+      ),
+    ).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: EMPTY_BUTTON })).toBeDisabled();
+    // The rows stay on the screen meanwhile.
+    expect(screen.getByLabelText(KITCHEN_LABEL)).toBeOnTheScreen();
+    await pressAndSettle(EMPTY_BUTTON);
+    expect(fake.runs).toEqual([1]);
+    expect(dialogs.titles).toEqual(['Papierkorb leeren?']);
+
+    await act(async () => {
+      release();
+      await settle();
+    });
+    expect(screen.queryByText(/Papierkorb wird geleert/)).toBeNull();
+    expect(screen.getByRole('header', { name: EMPTY_TITLE })).toBeOnTheScreen();
+  });
+
+  it('leaves the trash as it is on cancel', async () => {
+    const trash = fakeTrashList([KITCHEN]);
+    const fake = fakeEmpty(trash);
+    const dialogs = fakeAsk('cancel');
+    await renderScreen(readyAccess(trash), { empty: fake.empty, ask: dialogs.ask });
+
+    await pressAndSettle(EMPTY_BUTTON);
+
+    expect(fake.runs).toEqual([]);
+    expect(screen.getByLabelText(KITCHEN_LABEL)).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: EMPTY_BUTTON })).toBeEnabled();
+    // The screen's read and the confirmation's; no read after the cancel.
+    expect(trash.listCalls()).toBe(2);
+  });
+
+  it('shows a group still blocked and opens its blocker in the trash', async () => {
+    const trash = fakeTrashList([KITCHEN, PHOTO]);
+    const empty: NonNullable<TrashScreenProps['empty']> = () =>
+      Promise.resolve({
+        kind: 'emptied',
+        purgedGroups: 0,
+        blocked: [
+          {
+            group: { ...KITCHEN.root, deletedAt: KITCHEN.deletedAt },
+            error: blockedBy('trashed', 'photo', PHOTO_ID),
+          },
+        ],
+        failed: [],
+        stopped: false,
+        filesStep: 'skipped',
+      });
+    const dialogs = fakeAsk('empty', 'open');
+    await renderScreen(readyAccess(trash), { empty, ask: dialogs.ask });
+
+    await pressAndSettle(EMPTY_BUTTON);
+
+    expect(dialogs.titles).toEqual(['Papierkorb leeren?', 'Raum Küche bleibt im Papierkorb']);
+    expect(screen.getByLabelText(PHOTO_LABEL)).toBeSelected();
+  });
+
+  it('reads the trash again after a failure answered with "Neu laden"', async () => {
+    const trash = fakeTrashList([KITCHEN]);
+    const empty: NonNullable<TrashScreenProps['empty']> = () =>
+      Promise.resolve({ kind: 'failed', error: new Error('synthetic run failure') });
+    const dialogs = fakeAsk('empty', 'reload');
+    await renderScreen(readyAccess(trash), { empty, ask: dialogs.ask });
+
+    await pressAndSettle(EMPTY_BUTTON);
+
+    // The screen's read, the confirmation's, and the read after "Neu laden".
+    expect(trash.listCalls()).toBe(3);
+    expect(screen.getByLabelText(KITCHEN_LABEL)).toBeOnTheScreen();
+  });
+
+  it('reads nothing again after a failure the user closed', async () => {
+    const trash = fakeTrashList([KITCHEN]);
+    const empty: NonNullable<TrashScreenProps['empty']> = () =>
+      Promise.resolve({ kind: 'not-normal-mode' });
+    const dialogs = fakeAsk('empty', 'close');
+    await renderScreen(readyAccess(trash), { empty, ask: dialogs.ask });
+
+    await pressAndSettle(EMPTY_BUTTON);
+
+    expect(trash.listCalls()).toBe(2);
+    expect(screen.getByRole('button', { name: EMPTY_BUTTON })).toBeEnabled();
+  });
+});

@@ -1,0 +1,84 @@
+/**
+ * The trash screen's side of `confirmAndEmptyTrash` (#166): runs one "Papierkorb leeren" flow at a
+ * time, keeps its progress for the screen and tells the screen how it ended. A second tap while a
+ * flow runs starts nothing. Between two groups the run waits for the next macrotask, so React can
+ * draw the progress; the screen stays usable meanwhile.
+ */
+import { useCallback, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+
+import { askWithAlert, type AskDialog } from '../../services/dialog';
+import {
+  confirmAndEmptyTrash,
+  type EmptyTrashProgressView,
+  type EmptyTrashRequest,
+} from './empty-trash';
+import type { BlockingItem } from './purge-group';
+
+/** What the screen does after the flow. */
+export interface EmptyTrashHandlers {
+  /** The run went through, or a failure asked to read the trash again. */
+  readonly onReload: () => void;
+  /** The user chose to open the item that blocks a group. */
+  readonly onOpen: (item: BlockingItem) => void;
+  /** The dialogs; the platform's `Alert` unless a test passes its own. */
+  readonly ask?: AskDialog;
+}
+
+/** The flow's state for the screen. */
+export interface EmptyTrashState {
+  /** Starts the flow unless one is running. */
+  readonly start: (request: EmptyTrashRequest) => void;
+  /** Whether a flow is running: the button is disabled then. */
+  readonly running: boolean;
+  /** The progress of the running run, or null before its first group. */
+  readonly progress: EmptyTrashProgressView | null;
+}
+
+/** Resolves on the next macrotask, after React had the chance to draw. */
+function nextFrame(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+export function useEmptyTrash({
+  onReload,
+  onOpen,
+  ask = askWithAlert,
+}: EmptyTrashHandlers): EmptyTrashState {
+  const { t } = useTranslation();
+  const runningRef = useRef(false);
+  const [running, setRunning] = useState(false);
+  const [progress, setProgress] = useState<EmptyTrashProgressView | null>(null);
+  const start = useCallback(
+    (request: EmptyTrashRequest) => {
+      if (runningRef.current) return;
+      runningRef.current = true;
+      setRunning(true);
+      const onProgress = (next: EmptyTrashProgressView): Promise<void> => {
+        setProgress(next);
+        return nextFrame();
+      };
+      void confirmAndEmptyTrash(request, { ask, t, onProgress })
+        .then((outcome) => {
+          switch (outcome.kind) {
+            case 'done':
+              onReload();
+              if (outcome.open !== null) onOpen(outcome.open);
+              break;
+            case 'failed':
+              if (outcome.reload) onReload();
+              break;
+            case 'cancelled':
+              break;
+          }
+        })
+        .finally(() => {
+          runningRef.current = false;
+          setRunning(false);
+          setProgress(null);
+        });
+    },
+    [ask, t, onReload, onOpen],
+  );
+  return { start, running, progress };
+}
