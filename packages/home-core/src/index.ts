@@ -71,12 +71,14 @@ export {
 export * from './entities';
 export * from './migrations';
 export {
+  createCalibrationRepository,
   createFloorRepository,
   createPhotoRepository,
   createPropertyRepository,
   createRoomRepository,
   createTrashRepository,
   createWallRepository,
+  type CalibrationRepository,
   type CascadeCounts,
   type CascadeRoot,
   type CascadeRootEntity,
