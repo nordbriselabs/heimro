@@ -78,12 +78,14 @@ describe('public API (src/index.ts)', () => {
       'CHANGE_OPERATIONS',
       'DatabaseError',
       'END_RECORDS_MAX_LENGTH',
+      'PHOTO_STAGES',
       'SQLITE_HEADER_BYTES',
       'STORAGE_RESERVE_BYTES',
       'SYNCED_ENTITIES',
       'TRASH_RETENTION_MS',
       'ZIP_READ_CHUNK_BYTES',
       'checkBackupManifestCaps',
+      'checkPhotoPatch',
       'checkPropertyPatch',
       'checkRoomPatch',
       'checkStagedBackup',
@@ -146,6 +148,18 @@ describe('public API (src/index.ts)', () => {
       value: { name: 'Bad', notes: undefined },
     });
     expect(publicApi.checkRoomPatch({ name: ' ' }).ok).toBe(false);
+  });
+
+  // The same for a Photo's note and stage (heimro, "Foto bearbeiten" in the wall detail, #190): a
+  // blank note is stored as null. The stages are the form's choices, in the order of building.
+  it('cleans a photo patch as the repository stores it, and lists the stages', () => {
+    expect(publicApi.checkPhotoPatch({ stage: 'finished', note: ' \n ' })).toStrictEqual({
+      ok: true,
+      value: { stage: 'finished', takenAt: undefined, note: null },
+    });
+    expect(publicApi.checkPhotoPatch({ note: 'a'.repeat(5_001) }).ok).toBe(false);
+    expect(publicApi.PHOTO_STAGES).toEqual(['shell', 'before_plaster', 'finished']);
+    expect(Object.isFrozen(publicApi.PHOTO_STAGES)).toBe(true);
   });
 
   // The app reads at most 1 MiB at a time (Android reserves the requested size) and passes the

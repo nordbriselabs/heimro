@@ -29,4 +29,11 @@ export {
   type RoomPatch,
 } from './room';
 export { createWall, type Wall, type WallInput, type WallPatch } from './wall';
-export type { Photo, PhotoInput, PhotoPatch, PhotoStage } from './photo';
+export {
+  checkPhotoPatch,
+  PHOTO_STAGES,
+  type Photo,
+  type PhotoInput,
+  type PhotoPatch,
+  type PhotoStage,
+} from './photo';

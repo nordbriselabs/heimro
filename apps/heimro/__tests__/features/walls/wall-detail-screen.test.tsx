@@ -8,6 +8,7 @@ import { DatabaseError, type Photo } from '@nordbrise/home-core';
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import { router } from 'expo-router';
 
+import { editPhotoHref } from '../../../features/photos/edit-photo-screen';
 import { photoViewerHref } from '../../../features/photos/photo-viewer';
 import {
   WALL_PHOTO_PREVIEW_TEST_ID,
@@ -147,9 +148,48 @@ describe('WallDetailScreen', () => {
       screen.getAllByRole('button').map((button) => button.props.accessibilityLabel as unknown),
     ).toEqual([
       'Foto vom 22.11.2025, Rohbau',
+      'Foto vom 22.11.2025, Rohbau, bearbeiten',
       'Foto vom 23.11.2025, Rohbau',
+      'Foto vom 23.11.2025, Rohbau, bearbeiten',
       'Foto vom 22.11.2025, Fertig, Notiz: Steckdose 30 cm über dem Boden',
+      'Foto vom 22.11.2025, Fertig, bearbeiten',
     ]);
+  });
+
+  it('offers "Bearbeiten" below each photo, which opens its note and stage', async () => {
+    await renderScreen();
+
+    expect(screen.getAllByText('Bearbeiten')).toHaveLength(3);
+
+    await fireEvent.press(
+      screen.getByRole('button', { name: 'Foto vom 23.11.2025, Rohbau, bearbeiten' }),
+    );
+
+    expect(router.push).toHaveBeenCalledWith(editPhotoHref(SHELL_SECOND.id));
+  });
+
+  it('shows an edited photo in its new stage on return, without the group left empty', async () => {
+    const photos = [FINISHED, SHELL_FIRST, SHELL_SECOND];
+    const failing = failingPhotoAccess([], photos);
+    await renderScreen(WALL_ID, { access: failing.access });
+    // Both shell photos were moved on "Foto bearbeiten": one to finished, one before plastering.
+    photos.splice(
+      1,
+      2,
+      { ...SHELL_FIRST, stage: 'finished' },
+      {
+        ...SHELL_SECOND,
+        stage: 'before_plaster',
+        note: 'Leitungen gelegt',
+      },
+    );
+
+    await refocus();
+
+    expect(screen.queryByRole('header', { name: /^Rohbau/ })).toBeNull();
+    expect(screen.getByRole('header', { name: 'Vor dem Verputzen, 1 Foto' })).toBeOnTheScreen();
+    expect(screen.getByRole('header', { name: 'Fertig, 2 Fotos' })).toBeOnTheScreen();
+    expect(screen.getByText('Leitungen gelegt')).toBeOnTheScreen();
   });
 
   it("shows each photo's date and its note, if it has one", async () => {

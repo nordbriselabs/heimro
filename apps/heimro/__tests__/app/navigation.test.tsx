@@ -26,6 +26,7 @@ import RoomDetailScreen from '../../app/(tabs)/(home)/room/[roomId]';
 import CreateWallRoute from '../../app/(tabs)/(home)/wall/new';
 import WallDetailScreen from '../../app/(tabs)/(home)/wall/[wallId]';
 import PhotoViewerRoute from '../../app/(tabs)/(home)/photo/[photoId]';
+import EditPhotoRoute from '../../app/(tabs)/(home)/photo/edit';
 import { format } from '../../i18n/format';
 
 // The IDs of the synthetic room and wall in the start below.
@@ -62,6 +63,9 @@ jest.mock('../../services/data-access/live-data-access', () => {
   const trashFakes = jest.requireActual<typeof import('../../test-support/fake-trash')>(
     '../../test-support/fake-trash',
   );
+  const photoEditFakes = jest.requireActual<
+    typeof import('../../test-support/fake-photo-edit-store')
+  >('../../test-support/fake-photo-edit-store');
   const houseId = '01900000-0000-7000-8000-0000000000a1';
   const groundId = '01900000-0000-7000-8000-0000000000b1';
   const properties = [fakes.syntheticProperty(houseId, 'Haus Muster')];
@@ -89,8 +93,7 @@ jest.mock('../../services/data-access/live-data-access', () => {
       const wallStore = wallFakes.fakeWallStore({ rooms, walls });
       const floorStore = floorFakes.fakeFloorStore({ properties, floors });
       const propertyStore = editFakes.fakePropertyEditStore({ properties });
-      const photoAccess = fakes.fakeReadAccess({ photos });
-      if (photoAccess.kind !== 'ready') throw new Error('expected a ready access');
+      const photoStore = photoEditFakes.fakePhotoEditStore(photos);
       // One room in the trash, for the trash screen of the More tab.
       const trash = trashFakes.fakeTrashList([
         {
@@ -108,10 +111,10 @@ jest.mock('../../services/data-access/live-data-access', () => {
           floor: floorStore.access.repositories.floor,
           wall: wallStore.access.repositories.wall,
           trash: trash.repository,
-          // The photo viewer reads `findById`/`listByWall`, the room screen
-          // `listWallSummariesByRoom`.
+          // The photo viewer reads `findById`/`listByWall`, "Foto bearbeiten" also `update`, the
+          // room screen `listWallSummariesByRoom`.
           photo: {
-            ...photoAccess.repositories.photo,
+            ...photoStore.access.repositories.photo,
             ...wallStore.access.repositories.photo,
           },
         },
@@ -159,6 +162,7 @@ const ROUTES = {
   '(tabs)/(home)/wall/new': CreateWallRoute,
   '(tabs)/(home)/wall/[wallId]': WallDetailScreen,
   '(tabs)/(home)/photo/[photoId]': PhotoViewerRoute,
+  '(tabs)/(home)/photo/edit': EditPhotoRoute,
   '(tabs)/search': SearchTab,
   '(tabs)/documents': DocumentsTab,
   '(tabs)/more/_layout': MoreStackLayout,
@@ -440,6 +444,28 @@ describe('navigation', () => {
 
     expect(renderedRouter.getPathname()).toBe('/');
     expect(screen.getByRole('header', { name: 'Haus Muster' })).toBeOnTheScreen();
+  });
+
+  // Near the end: it changes the stored note and stage of the wall photo for the rest of the file.
+  it('edits a wall photo from the wall detail, which then shows it in its new stage', async () => {
+    const renderedRouter = await renderRouter(ROUTES, { initialUrl: `/wall/${NORTH_WALL_ID}` });
+    expect(screen.getByRole('header', { name: 'Rohbau, 1 Foto' })).toBeOnTheScreen();
+
+    await fireEvent.press(
+      screen.getByRole('button', { name: /^Foto vom .*, Rohbau, bearbeiten$/ }),
+    );
+    expect(renderedRouter.getPathname()).toBe('/photo/edit');
+    expect(renderedRouter.getSearchParams()).toMatchObject({ photoId: NORTH_WALL_PHOTO_ID });
+
+    await fireEvent.changeText(screen.getByLabelText('Notiz (freiwillig)'), 'Kabel verputzt');
+    await fireEvent.press(screen.getByRole('radio', { name: 'Fertig' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Speichern' }));
+
+    // Back on the wall detail, which read again on its return: the shell group is gone.
+    expect(renderedRouter.getPathname()).toBe(`/wall/${NORTH_WALL_ID}`);
+    expect(await screen.findByRole('header', { name: 'Fertig, 1 Foto' })).toBeOnTheScreen();
+    expect(screen.queryByRole('header', { name: 'Rohbau, 1 Foto' })).toBeNull();
+    expect(screen.getByText('Kabel verputzt')).toBeOnTheScreen();
   });
 
   // Last: it changes the stored name for the rest of the file.

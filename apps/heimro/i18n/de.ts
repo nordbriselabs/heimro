@@ -128,6 +128,29 @@ export const de = {
     // In place of the preview when its file is missing or cannot be read; nothing is lost.
     previewUnavailable: 'Vorschau nicht verfügbar',
     retry: 'Erneut versuchen',
+    // A photo's "Bearbeiten" (#190); a screen reader names the photo by its date and stage.
+    edit: 'Bearbeiten',
+    editLabel: 'Foto vom {{date}}, {{stage}}, bearbeiten',
+  },
+  // Changing a photo's note and stage from the wall detail (#190). The date stays as it is.
+  photoEdit: {
+    title: 'Foto bearbeiten',
+    intro: 'Notiz und Stufe ändern. Ein leeres Notizfeld entfernt die Notiz.',
+    noteLabel: 'Notiz (freiwillig)',
+    stageLabel: 'Stufe',
+    save: 'Speichern',
+    cancel: 'Abbrechen',
+    // After "Neu laden" found that an uncertain save did not land; saving is open again.
+    notSaved:
+      'Nicht gespeichert. Heimro hat nachgesehen: Die Änderungen sind noch nicht übernommen. Erneut „Speichern“ tippen.',
+    noteIssue: {
+      tooLong:
+        'Die Notiz ist {{actual}} Zeichen lang, erlaubt sind höchstens {{max}}. Die Notiz kürzen.',
+      invalidCharacters:
+        'Die Notiz enthält unsichtbare Steuerzeichen, die Heimro nicht speichern kann, zum Beispiel aus einem kopierten Text. Die Notiz neu eintippen.',
+      invalid: 'Heimro kann diese Notiz nicht speichern. Die Notiz ändern und erneut versuchen.',
+    },
+    stageIssue: 'Heimro kann das Foto ohne Stufe nicht speichern. Eine Stufe wählen.',
   },
   // The labels of a photo's stage (spec F2, `photo.stage`); one per value of `PHOTO_STAGES`.
   photoStage: {

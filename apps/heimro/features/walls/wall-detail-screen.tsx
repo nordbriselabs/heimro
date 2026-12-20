@@ -1,12 +1,14 @@
 /**
  * Wall detail (spec "Screens and navigation", F2; #187): the Wall's name and its Photos grouped by
  * stage (shell, before plastering, finished; inside a stage in the stored order), each with a
- * preview, its date and its note. A tap opens the full view (`/photo/[photoId]`). Back from it, the
- * frame (`RouteEntityScreen`) reads the Wall and its Photos again, so a photo deleted there is gone
- * here too. A Wall without Photos shows a short empty state. A failed Photo read – also a stage
- * this version does not know (ADR-0011 point 10) – shows a message with "Erneut versuchen" below the
- * Wall's name, never another stage and never the error's text. A preview whose file is missing or
- * unreadable shows a placeholder. The screen only reads; nothing is written.
+ * preview, its date and its note. A tap opens the full view (`/photo/[photoId]`), "Bearbeiten"
+ * below a photo its note and stage (`/photo/edit`, #190). Back from either, the frame
+ * (`RouteEntityScreen`) reads the Wall and its Photos again, so a photo deleted there is gone here
+ * too, and an edited one shows in its new stage (a stage left without photos has no group). A Wall
+ * without Photos shows a short empty state. A failed Photo read – also a stage this version does
+ * not know (ADR-0011 point 10) – shows a message with "Erneut versuchen" below the Wall's name,
+ * never another stage and never the error's text. A preview whose file is missing or unreadable
+ * shows a placeholder. The screen only reads; it writes nothing itself.
  */
 import type { Photo, Wall } from '@nordbrise/home-core';
 import { router } from 'expo-router';
@@ -19,6 +21,7 @@ import { repositoryErrorKeys } from '../../services/data-access/repository-error
 import type { ResolveStoredFileUri } from '../../services/files/stored-file-uri';
 import type { RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
+import { editPhotoHref } from '../photos/edit-photo-screen';
 import { photoViewerHref } from '../photos/photo-viewer';
 import { ActionButton } from '../ui/action-button';
 import {
@@ -176,19 +179,26 @@ function PhotoRow({
       ? t('wallDetail.photoLabel', { date, stage })
       : t('wallDetail.photoLabelWithNote', { date, stage, note: photo.note });
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityHint={t('wallDetail.photoHint')}
-      onPress={() => router.push(photoViewerHref(photo.id))}
-      style={({ pressed }) => [styles.photo, pressed ? styles.photoPressed : null]}
-    >
-      <PhotoPreview photo={photo} resolveUri={resolveUri} />
-      <View style={styles.photoText}>
-        <Text style={styles.photoDate}>{t('wallDetail.takenAt', { date })}</Text>
-        {photo.note === null ? null : <Text style={styles.secondary}>{photo.note}</Text>}
-      </View>
-    </Pressable>
+    <View style={styles.photoEntry}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        accessibilityHint={t('wallDetail.photoHint')}
+        onPress={() => router.push(photoViewerHref(photo.id))}
+        style={({ pressed }) => [styles.photo, pressed ? styles.photoPressed : null]}
+      >
+        <PhotoPreview photo={photo} resolveUri={resolveUri} />
+        <View style={styles.photoText}>
+          <Text style={styles.photoDate}>{t('wallDetail.takenAt', { date })}</Text>
+          {photo.note === null ? null : <Text style={styles.secondary}>{photo.note}</Text>}
+        </View>
+      </Pressable>
+      <ActionButton
+        label={t('wallDetail.edit')}
+        accessibilityLabel={t('wallDetail.editLabel', { date, stage })}
+        onPress={() => router.push(editPhotoHref(photo.id))}
+      />
+    </View>
   );
 }
 
@@ -244,6 +254,7 @@ const styles = StyleSheet.create({
   secondary: { color: '#555555' },
   failure: { gap: 8 },
   failureTitle: { fontSize: 16, fontWeight: '600' },
+  photoEntry: { gap: 8 },
   photo: {
     minHeight: MIN_TOUCH_TARGET,
     flexDirection: 'row',
