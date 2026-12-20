@@ -11,7 +11,12 @@ import { JSON_COLUMNS } from './json-columns';
 
 const POINT_A = { table: 'calibration', column: 'point_a' } as const;
 
-/** A registry as M3 will fill it, with a synthetic schema for one column. */
+/** The JSON columns whose structure is not fixed yet (F7, M4 or M5): default-reject. */
+const UNREGISTERED = JSON_COLUMNS.filter(
+  ({ table }) => table !== 'annotation' && table !== 'calibration',
+);
+
+/** A synthetic registry with a schema for one column only. */
 const POINT_SCHEMAS: JsonColumnSchemas = Object.freeze({
   'calibration.point_a': z.object({ x: z.number(), y: z.number() }),
 });
@@ -22,8 +27,12 @@ describe('JSON_COLUMN_SCHEMAS', () => {
     for (const key of Object.keys(JSON_COLUMN_SCHEMAS)) expect(listed).toContain(key);
   });
 
-  it('is empty until M3 fixes the first JSON structure', () => {
-    expect(Object.keys(JSON_COLUMN_SCHEMAS)).toEqual([]);
+  it('registers the drawing columns of ADR-0041 and nothing else yet', () => {
+    expect(Object.keys(JSON_COLUMN_SCHEMAS)).toEqual([
+      'annotation.points',
+      'calibration.point_a',
+      'calibration.point_b',
+    ]);
   });
 
   it('is frozen, so no caller can register a schema at runtime', () => {
@@ -42,7 +51,7 @@ describe('registeredJsonSchema', () => {
     expect(registeredJsonSchema(POINT_A, POINT_SCHEMAS)).toBe(POINT_SCHEMAS['calibration.point_a']);
   });
 
-  it.each(JSON_COLUMNS)('has none for $table.$column today', (ref) => {
+  it.each(UNREGISTERED)('has none for $table.$column today', (ref) => {
     expect(registeredJsonSchema(ref)).toBeUndefined();
   });
 
@@ -54,8 +63,13 @@ describe('registeredJsonSchema', () => {
 });
 
 describe('checkJsonColumnValue', () => {
-  it.each(JSON_COLUMNS)('refuses every value for $table.$column today', (ref) => {
+  it.each(UNREGISTERED)('refuses every value for $table.$column today', (ref) => {
     expect(checkJsonColumnValue(ref, '{"x":0.5,"y":0.5}')).toBe('unregistered');
+  });
+
+  it('checks the registered drawing columns with their ADR-0041 schemas', () => {
+    expect(checkJsonColumnValue(POINT_A, '{"v":1,"x":0.5,"y":0.5}')).toBeNull();
+    expect(checkJsonColumnValue(POINT_A, '{"x":0.5,"y":0.5}')).toBe('invalid');
   });
 
   it('refuses a column without a schema even if another one has one', () => {

@@ -1,7 +1,8 @@
 /**
  * Test-only: seeding rows and trash groups by raw SQL for the cascade, restore and purge tests
- * (ADR-0026). `annotation`, `photo_alignment` and `setting` cannot be written through the helpers
- * before M3 to M5 register their JSON schemas, so the tests build every row by hand; group markers
+ * (ADR-0026). `photo_alignment` and `setting` cannot be written through the helpers before F7 and
+ * M4 or M5 register their JSON schemas, and raw SQL also writes rows the helpers would refuse, so
+ * the tests build every row by hand, `annotation` included; group markers
  * come from the cascade (`trash-cascade.ts`) or, for the purge tests and the damaged rows only
  * foreign data holds, by hand (`moveToTrash` below).
  * Works on every `SyncDatabase`, the expo-sqlite stand-in included. Synthetic data only; import it

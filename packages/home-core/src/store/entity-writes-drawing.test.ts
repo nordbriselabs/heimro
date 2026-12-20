@@ -1,12 +1,14 @@
 /**
- * The write helpers on the drawing tables of migration 0001. Until M3 registers a Zod schema for
- * a JSON column, every value for it is refused (`packages/home-core/CLAUDE.md` → "Database",
- * rule (a)). Rows the helpers cannot insert yet are inserted here with raw SQL, which tests may
- * use, to check the columns without JSON.
+ * The write helpers on the drawing tables of migration 0001. `annotation.points` and
+ * `calibration.point_a`/`point_b` pass only values of their ADR-0041 schemas; the JSON columns of
+ * `photo_alignment` have no schema yet, so every value for them is refused
+ * (`packages/home-core/CLAUDE.md` → "Database", rule (a)). Rows the helpers cannot insert are
+ * inserted here with raw SQL, which tests may use.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { changeLog } from '../schema/change-log';
-import { annotation, measurement, photoAlignment } from '../schema/drawing';
+import { encodeAnnotationPoints, type NormalizedPoint } from '../entities/drawing-format';
+import { annotation, calibration, measurement, photoAlignment } from '../schema/drawing';
 import { checkJsonColumnValue } from '../schema/json-column-schemas';
 import { TEXT_VALUE_MAX_BYTES } from '../schema/text-value-limit';
 import type { Clock } from '../sync';
@@ -15,7 +17,7 @@ import { encodeChangedFields } from './changed-fields';
 import { EntityWriteRejectedError, insertEntity, updateEntity, type NewRow } from './entity-writes';
 import { writeTransaction, type SyncResult, type WriteContext, type Writer } from './transaction';
 
-// The real check, wrapped so the tests at the end can act as if M3 had registered a schema.
+// The real check, wrapped so the tests at the end can pin the order of the checks.
 vi.mock('../schema/json-column-schemas', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../schema/json-column-schemas')>();
   return { ...actual, checkJsonColumnValue: vi.fn(actual.checkJsonColumnValue) };
@@ -31,8 +33,10 @@ const ANNOTATION_ID = '019a8f3c-5e2b-7d41-9c3a-000000000a01';
 const MEASUREMENT_ID = '019a8f3c-5e2b-7d41-9c3a-000000000b01';
 const CALIBRATION_ID = '019a8f3c-5e2b-7d41-9c3a-000000000c01';
 const ALIGNMENT_ID = '019a8f3c-5e2b-7d41-9c3a-000000000d01';
-/** A synthetic JSON value, so a test can check that no error repeats it. */
-const POINTS_JSON = '[{"x":0.125,"y":0.875}]';
+/** A synthetic JSON value of ADR-0041, so a test can check that no error repeats it. */
+const POINTS_JSON = '{"v":1,"points":[{"x":0.125,"y":0.875},{"x":0.5,"y":0.875}]}';
+/** The same points without a format version: the spec's form, which ADR-0041 refuses. */
+const UNVERSIONED_POINTS_JSON = '[{"x":0.125,"y":0.875}]';
 const TRANSFORM_JSON = '{"tx":0.5,"ty":0.25,"scale":1.5,"rotation":0.75}';
 
 function steppingClock(): Clock {
@@ -85,7 +89,7 @@ describe('entity writes on the drawing tables', () => {
 
   const changeLogCount = (): number => opened.database.select().from(changeLog).all().length;
 
-  /** Inserts a row with raw SQL, as the helpers cannot before M3. */
+  /** Inserts a row with raw SQL, as the helpers cannot for every table. */
   const insertRaw = (statement: string, ...values: unknown[]): void => {
     opened.client.prepare(statement).run(...values);
   };
@@ -121,16 +125,59 @@ describe('entity writes on the drawing tables', () => {
     if (opened.client.open) opened.client.close();
   });
 
-  describe('before M3 registers a JSON schema', () => {
-    it('refuses an annotation before SQL: no row, no change_log entry, no value in the error', () => {
+  describe('the ADR-0041 schemas of annotation and calibration', () => {
+    const calibrationRow = (pointA: string, pointB: string): NewRow<'calibration'> => ({
+      id: CALIBRATION_ID,
+      photoId: PHOTO_ID,
+      pointA,
+      pointB,
+      realLengthCm: 100,
+    });
+
+    it('inserts an annotation whose points pass the schema, with its change_log entry', () => {
+      const entriesBefore = changeLogCount();
+
+      const stored = write((writer) => insertEntity(writer, 'annotation', annotationRow()));
+
+      expect(stored).toMatchObject({ id: ANNOTATION_ID, points: POINTS_JSON });
+      expect(opened.database.select().from(annotation).all()).toHaveLength(1);
+      expect(changeLogCount()).toBe(entriesBefore + 1);
+    });
+
+    it('stores the text an encoder builds with exactly the keys of the format', () => {
+      const encoded = encodeAnnotationPoints('line', [
+        { x: 0.25, y: 0.5, label: 'Synthetic' } as NormalizedPoint,
+        { x: 0.75, y: 0.5 },
+      ]);
+      if (!encoded.ok) throw new Error(encoded.error);
+
+      write((writer) =>
+        insertEntity(writer, 'annotation', { ...annotationRow(), points: encoded.value }),
+      );
+
+      const [row] = opened.database.select().from(annotation).all();
+      const stored = JSON.parse(row?.points ?? 'null') as { points: object[] };
+      expect(Object.keys(stored)).toEqual(['v', 'points']);
+      expect(stored.points.map((point) => Object.keys(point))).toEqual([
+        ['x', 'y'],
+        ['x', 'y'],
+      ]);
+    });
+
+    it('refuses unversioned points before SQL: no row, no change_log entry, no value in the error', () => {
       const entriesBefore = changeLogCount();
 
       const rejection = rejectionOf(() =>
-        write((writer) => insertEntity(writer, 'annotation', annotationRow())),
+        write((writer) =>
+          insertEntity(writer, 'annotation', {
+            ...annotationRow(),
+            points: UNVERSIONED_POINTS_JSON,
+          }),
+        ),
       );
 
       expect(rejection).toMatchObject({
-        code: 'unvalidatedJsonColumn',
+        code: 'invalidJsonValue',
         entity: 'annotation',
         column: 'points',
       });
@@ -139,22 +186,48 @@ describe('entity writes on the drawing tables', () => {
       expect(changeLogCount()).toBe(entriesBefore);
     });
 
-    it('refuses a calibration for its first JSON point', () => {
+    it('inserts a calibration whose points pass the schema', () => {
+      const stored = write((writer) =>
+        insertEntity(
+          writer,
+          'calibration',
+          calibrationRow('{"v":1,"x":0.25,"y":0.5}', '{"v":1,"x":0.75,"y":0.5}'),
+        ),
+      );
+
+      expect(stored).toMatchObject({ pointA: '{"v":1,"x":0.25,"y":0.5}' });
+    });
+
+    it.each([
+      ['point_a', '{"x":0.25,"y":0.5}', '{"v":1,"x":0.75,"y":0.5}'],
+      ['point_b', '{"v":1,"x":0.25,"y":0.5}', '{"v":2,"x":0.75,"y":0.5}'],
+    ])('refuses a calibration with a broken %s', (column, pointA, pointB) => {
+      const rejection = rejectionOf(() =>
+        write((writer) => insertEntity(writer, 'calibration', calibrationRow(pointA, pointB))),
+      );
+
+      expect(rejection).toMatchObject({ code: 'invalidJsonValue', column });
+      expect(opened.database.select().from(calibration).all()).toEqual([]);
+    });
+
+    it('refuses an update to points out of range and leaves the row as it was', () => {
+      insertAnnotationRaw();
+      const before = opened.database.select().from(annotation).all();
+
       const rejection = rejectionOf(() =>
         write((writer) =>
-          insertEntity(writer, 'calibration', {
-            id: CALIBRATION_ID,
-            photoId: PHOTO_ID,
-            pointA: '{"x":0.25,"y":0.5}',
-            pointB: '{"x":0.75,"y":0.5}',
-            realLengthCm: 100,
+          updateEntity(writer, 'annotation', ANNOTATION_ID, {
+            points: '{"v":1,"points":[{"x":1.5,"y":0.5}]}',
           }),
         ),
       );
 
-      expect(rejection).toMatchObject({ code: 'unvalidatedJsonColumn', column: 'point_a' });
+      expect(rejection).toMatchObject({ code: 'invalidJsonValue', column: 'points' });
+      expect(opened.database.select().from(annotation).all()).toEqual(before);
     });
+  });
 
+  describe('a JSON column without a registered schema (photo_alignment, F7)', () => {
     it('refuses an update that sets photo_alignment.transform and leaves the row as it was', () => {
       insertRaw(
         `INSERT INTO photo_alignment (id, base_photo_id, overlay_photo_id, transform,
@@ -340,7 +413,7 @@ describe('entity writes on the drawing tables', () => {
     });
   });
 
-  describe('once M3 has registered a JSON schema', () => {
+  describe('the JSON check (mocked)', () => {
     it('writes the value the schema accepts, after checking the column', () => {
       vi.mocked(checkJsonColumnValue).mockReturnValueOnce(null);
 

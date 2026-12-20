@@ -29,6 +29,10 @@ export {
   type RoomPatch,
 } from './room';
 export { createWall, type Wall, type WallInput, type WallPatch } from './wall';
+export type { Annotation } from './annotation';
+export type { Calibration } from './calibration';
+export type { DrawingValueFormatError, NormalizedPoint } from './drawing-format';
+export type { Measurement } from './measurement';
 export {
   checkPhotoPatch,
   PHOTO_STAGES,

@@ -80,8 +80,9 @@ export const UNBUNDLED_VERSION: BackupCorruptedDetail = Object.freeze({
  * 3. `trusted_schema` reads back 0 and `cell_size_check` 1 (`requireHardenedConnection`);
  * 4. `setUpConnection`;
  * 5. the reference schema built at `options.schemaVersion` (its scratch database closed again);
- * 6. R4 (c)–(e) (`checkCopyStructure`): (c) refuses a copy at any other version, as its schema
- *    differs, and (e) a history with any row beyond that version.
+ * 6. R4 (c)–(e) (`checkCopyStructure`): (c) refuses a copy at any other version whose schema
+ *    differs, and (e) a history that is not exactly that version's, so also a copy at a version
+ *    that only a comment-only migration (ADR-0041 §7) separates from it.
  *
  * Steps 3–6 run inside `options.runStep`: 3 and 4 as `setup`, 5 as `reference`, and each check of
  * step 6 as its own `DatabaseCheck`. Steps 1 and 2 run no SQL and are not wrapped.

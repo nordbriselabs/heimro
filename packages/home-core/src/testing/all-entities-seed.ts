@@ -5,11 +5,15 @@
  * (#163, `src/testing/golden-backup.ts`) seed the same data. Synthetic data only. Runs on Node
  * only; import it from `*.test.ts`, never from source or `src/index.ts`.
  *
- * Not stored today, so not part of the seed: `annotation`, `measurement`, `calibration`,
- * `photo_alignment` and `setting`. Their JSON columns have no Zod schema until M3 (drawings) and
- * M4 or M5 (`setting.value`), so R6 rejects every row (`packages/home-core/CLAUDE.md`). The PR
- * that registers a schema adds its rows here. A golden backup that is checked in keeps the data it
- * was created with; a change here reaches only the golden backups created after it.
+ * Not stored today, so not part of the seed: `photo_alignment` and `setting`. Their JSON columns
+ * have no Zod schema until F7 and M4 or M5 (`setting.value`), so R6 rejects every row
+ * (`packages/home-core/CLAUDE.md`). The PR that registers a schema adds its rows here. A golden
+ * backup that is checked in keeps the data it was created with; a change here reaches only the
+ * golden backups created after it.
+ *
+ * The drawing rows (schema version 5 on, ADR-0041) hold JSON of format version 1: every kind, the
+ * edges 0 and 1, a value with more digits than a writer stores and one with extra keys, which R6
+ * accepts and the restore keeps as stored text (ADR-0041 §4).
  *
  * The trash group markers (`trash_group_id`, ADR-0026, point 1; schema version 4 on) are set by
  * hand: groups of one and a cascade as the write path leaves them, and markers only foreign or
@@ -61,6 +65,9 @@ export const SEEDED_TABLES = [
   'event_photo',
   'event_material',
   'event_document',
+  'annotation',
+  'measurement',
+  'calibration',
   'change_log',
 ] as const;
 
@@ -99,7 +106,68 @@ export function fillPropertyWithAllEntities(client: Database.Database): void {
   fillPhotos(client);
   fillRecords(client);
   fillEvents(client);
+  fillDrawings(client);
   fillChangeLog(client);
+}
+
+/**
+ * Drawings on the wall photo (ADR-0041): a point, a line with a measurement, a polyline in the
+ * trash with its measurement, and a calibration.
+ */
+function fillDrawings(client: Database.Database): void {
+  const drawing = (id: string, kind: string, points: string, trashed = false): RawRow => ({
+    ...syncFields(id, trashed),
+    photo_id: 'photo-wall',
+    kind,
+    utility_type: 'power',
+    points,
+  });
+  insertRawRow(client, 'annotation', {
+    ...drawing('annotation-point', 'point', '{"v":1,"points":[{"x":0,"y":1}]}'),
+    label: 'Steckdose',
+  });
+  // Extra keys at every level: R6 accepts them, reads ignore them (ADR-0041 §4).
+  insertRawRow(client, 'annotation', {
+    ...drawing(
+      'annotation-line',
+      'line',
+      '{"v":1,"points":[{"x":0.125,"y":0.5,"pressure":0.3},{"x":0.75,"y":0.5}],"tool":"pen"}',
+    ),
+    utility_type: 'water_cold',
+    note: 'Leitung hinter Fliesen',
+  });
+  insertRawRow(client, 'annotation', {
+    ...drawing(
+      'annotation-trashed',
+      'polyline',
+      '{"v":1,"points":[{"x":0.1,"y":0.2},{"x":0.123456789,"y":0.4},{"x":0.5,"y":0.4}]}',
+      true,
+    ),
+    utility_type: 'heating',
+    trash_group_id: 'annotation-trashed',
+  });
+  insertRawRow(client, 'measurement', {
+    ...syncFields('measurement-1'),
+    annotation_id: 'annotation-line',
+    reference: 'floor',
+    distance_cm: 30.5,
+    is_estimated: 0,
+  });
+  insertRawRow(client, 'measurement', {
+    ...syncFields('measurement-trashed', true),
+    annotation_id: 'annotation-trashed',
+    reference: 'ceiling',
+    distance_cm: 12,
+    is_estimated: 1,
+    trash_group_id: 'annotation-trashed',
+  });
+  insertRawRow(client, 'calibration', {
+    ...syncFields('calibration-1'),
+    photo_id: 'photo-wall',
+    point_a: '{"v":1,"x":0.1,"y":0.9}',
+    point_b: '{"v":1,"x":0.9,"y":0.9}',
+    real_length_cm: 100,
+  });
 }
 
 function fillHierarchy(client: Database.Database): void {

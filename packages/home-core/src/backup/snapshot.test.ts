@@ -75,7 +75,8 @@ const EXPECTED_FILES = [
 /**
  * Valid rows at the app's schema: a hierarchy, an active and a trashed photo, a document whose
  * file is missing, a `change_log` entry and a `device_local` row. No row in a table with a JSON
- * column, which R6 rejects until M3, M4 or M5.
+ * column: R6 checks those against their schemas (ADR-0041 for the drawing columns), and
+ * `photo_alignment` and `setting` have none yet, so R6 rejects every row there.
  */
 const VALID_ROWS: readonly string[] = [
   `INSERT INTO property (id, name, created_at, updated_at) VALUES ('p1', 'Haus', 1, 1)`,

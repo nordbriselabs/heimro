@@ -16,10 +16,10 @@
  * a lowercase UUID v7 (ADR-0007): it is stored for good, in the row and in `change_log`.
  *
  * A value for a JSON column (`JSON_COLUMNS`) must pass the column's registered Zod schema
- * (`JSON_COLUMN_SCHEMAS`); a column without one refuses every value. Until M3 registers the
- * first schema, no row of `annotation`, `calibration` or `photo_alignment` can be inserted (their
- * JSON columns are NOT NULL), and so no `measurement` either (it needs an `annotation`). That is
- * intended: no JSON is stored before its structure is fixed and checked.
+ * (`JSON_COLUMN_SCHEMAS`); a column without one refuses every value. The drawing columns of
+ * `annotation` and `calibration` have their schemas (ADR-0041); until `photo_alignment` (F7) and
+ * `setting.value` get theirs, no row of those tables can be inserted (their JSON columns are NOT
+ * NULL). That is intended: no JSON is stored before its structure is fixed and checked.
  *
  * ADR-0012 R6 checks every backup against storage rules, and one stored value that breaks them
  * makes every later backup fail until the value is gone. The helpers enforce these of them,
@@ -225,8 +225,8 @@ export class EntityWriteRejectedError extends Error {
  * was still replayed from the WAL after a crash, the retry then throws `entity-exists` instead of
  * storing the entity twice: the app can treat that as "already saved".
  *
- * Until M3 registers their JSON schemas, every insert into `annotation`, `calibration` and
- * `photo_alignment` is refused, at the latest with `unvalidatedJsonColumn` (see the file comment).
+ * Until their JSON schemas are registered, every insert into `photo_alignment` and `setting` is
+ * refused, at the latest with `unvalidatedJsonColumn` (see the file comment).
  *
  * @throws {EntityWriteRejectedError} before any statement: `unknownField` (also for
  *   `createdAt`, `updatedAt`, `deletedAt` or `trashGroupId` in `row`), `missingField`, `wrongValueType`,
@@ -847,6 +847,12 @@ function checkFilePath(entity: SyncedEntity, columnName: string, value: unknown)
 /**
  * Refuses a value of the JSON column `columnName` unless it passes the column's registered
  * schema, before it reaches SQL. The error names the column, never the value.
+ *
+ * This checks only the column schema: for `annotation.points` not the point count per kind,
+ * not a patch that changes only `kind`, and not the exact text (extra keys or unrounded
+ * coordinates pass). That is enough because the repositories write the drawing columns only as
+ * text from `encodeAnnotationPoints` and `encodeCalibrationPoint` (ADR-0041 §2, §4), which round,
+ * keep only the format's keys and enforce the per-kind rule.
  */
 function checkJsonValue(entity: SyncedEntity, columnName: string, value: unknown): void {
   const rejection = checkJsonColumnValue({ table: entity, column: columnName }, value);

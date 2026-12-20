@@ -11,11 +11,13 @@
  * seeded generator.
  *
  * Not generated today, though ADR-0018 §3 lists them: `annotation` (200,000), `measurement`
- * (50,000), `calibration` (300) and `photo_alignment` (20,000), whose JSON columns have no Zod
- * schema until M3, and `setting`, whose `value` has none until M4 or M5. R6 rejects every row of
- * such a table (`packages/home-core/CLAUDE.md`), so a backup with them could not be measured. The
- * PR that registers a schema adds its table here. Until then the database stays smaller than
- * the counts suggest, and `minimumDatabaseBytes` makes up the size with `change_log` rows.
+ * (50,000), `calibration` (300), `photo_alignment` (20,000) and `setting`. The drawing columns of
+ * `annotation` and `calibration` have their Zod schemas since schema version 5 (ADR-0041), so R6
+ * accepts valid rows there, but this generator does not write them yet (#80). `photo_alignment`
+ * (F7) and `setting.value` (M4 or M5) have no schema yet, and R6 rejects every row of those
+ * tables (`packages/home-core/CLAUDE.md`). Until #80 adds the tables here, the database stays
+ * smaller than the counts suggest, and `minimumDatabaseBytes` makes up the size with `change_log`
+ * rows.
  *
  * Trash: in every table with `deleted_at`, a row whose parent is in the trash is in the trash too,
  * in the parent's trash group (ADR-0026, point 1), and further rows are trashed in their own group

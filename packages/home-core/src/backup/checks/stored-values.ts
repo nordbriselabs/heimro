@@ -137,7 +137,9 @@ export const JSON_PAGE_MAX_BYTES = TEXT_VALUE_MAX_BYTES;
 /**
  * R6: every JSON column (`JSON_COLUMNS`) passes its Zod schema (`checkJsonColumnValue`). A column
  * without a registered schema rejects every row, and only its rows are counted, no value read:
- * until M3, M4 or M5 that is every JSON column, so a `setting` row fails. A failure is `json` with
+ * today `photo_alignment.transform`/`control_points` (F7) and `setting.value` (M4 or M5), so a
+ * `setting` row fails; the drawing columns of `annotation` and `calibration` have their schemas
+ * since schema version 5 (ADR-0041). A failure is `json` with
  * the first column in the list's order that has a rejected row, and how many rows it has.
  *
  * With a schema, the values are read in pages by rowid (at most `JSON_PAGE_ROWS` rows and

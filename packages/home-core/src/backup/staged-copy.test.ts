@@ -33,6 +33,12 @@ const LATEST_VERSION = bundledMigrations.length - 1;
 
 const BUNDLED_VERSIONS = bundledMigrations.map(({ version }) => version);
 
+/** A version whose migration (0004, `trash_group_id`) changes the schema. */
+const SCHEMA_CHANGING_VERSION = 4;
+
+/** A version whose migration (0005, ADR-0041) holds only comments: the schema stays the same. */
+const COMMENT_ONLY_VERSION = 5;
+
 /** The size of a crafted name far beyond anything the checks read: 1 MiB. */
 const HUGE_NAME_BYTES = 1024 * 1024;
 
@@ -184,23 +190,42 @@ describe('checkStagedCopy on a copy at the manifest version', () => {
 });
 
 describe('checkStagedCopy: the copy has exactly the manifest version', () => {
-  it('fails a copy at the latest version whose manifest names an older one', async () => {
-    writeStagedCopy(LATEST_VERSION);
+  // Migration 0004 changes the schema, so a copy at 4 and a manifest at 3 (or the reverse) differ
+  // in R4 (c).
+  it('fails a copy at a version whose manifest names an older schema', async () => {
+    writeStagedCopy(SCHEMA_CHANGING_VERSION);
 
-    expect(checkAt(await openStagedCopy(), LATEST_VERSION - 1)).toMatchObject({
+    expect(checkAt(await openStagedCopy(), SCHEMA_CHANGING_VERSION - 1)).toMatchObject({
       code: 'backup-corrupted',
       reason: 'schema',
     });
   });
 
-  it('fails a copy at an older version whose manifest names the latest', async () => {
-    writeStagedCopy(LATEST_VERSION - 1);
+  it('fails a copy at an older version whose manifest names a newer schema', async () => {
+    writeStagedCopy(SCHEMA_CHANGING_VERSION - 1);
 
-    expect(checkAt(await openStagedCopy(), LATEST_VERSION)).toMatchObject({
+    expect(checkAt(await openStagedCopy(), SCHEMA_CHANGING_VERSION)).toMatchObject({
       code: 'backup-corrupted',
       reason: 'schema',
     });
   });
+
+  // Migration 0005 is comment-only (ADR-0041 §7): the schemas of 4 and 5 are the same, so only the
+  // history tells the versions apart, and it must.
+  it.each([
+    ['at 5 whose manifest names 4', COMMENT_ONLY_VERSION, COMMENT_ONLY_VERSION - 1],
+    ['at 4 whose manifest names 5', COMMENT_ONLY_VERSION - 1, COMMENT_ONLY_VERSION],
+  ])(
+    'fails a copy %s, across a comment-only migration, by its history',
+    async (_case, copyVersion, manifestVersion) => {
+      writeStagedCopy(copyVersion);
+
+      expect(checkAt(await openStagedCopy(), manifestVersion)).toMatchObject({
+        code: 'backup-corrupted',
+        reason: 'history',
+      });
+    },
+  );
 
   it('fails a history with a row beyond the manifest version, which R4 (c) passes', async () => {
     const latest = bundledMigrations[LATEST_VERSION];
