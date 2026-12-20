@@ -26,7 +26,6 @@ import RoomDetailScreen from '../../app/(tabs)/(home)/room/[roomId]';
 import CreateWallRoute from '../../app/(tabs)/(home)/wall/new';
 import WallDetailScreen from '../../app/(tabs)/(home)/wall/[wallId]';
 import PhotoViewerRoute from '../../app/(tabs)/(home)/photo/[photoId]';
-import { photoViewerHref } from '../../features/photos/photo-viewer';
 import { format } from '../../i18n/format';
 
 // The IDs of the synthetic room and wall in the start below.
@@ -283,10 +282,10 @@ describe('navigation', () => {
     expect(screen.getByRole('header', { name: 'Nordwand' })).toBeOnTheScreen();
   });
 
-  it('opens a wall photo in full view, and closing leads back to where it was opened', async () => {
+  it('opens a tapped wall photo in full view, and closing leads back to the wall', async () => {
     const renderedRouter = await renderRouter(ROUTES, { initialUrl: `/wall/${NORTH_WALL_ID}` });
 
-    await act(() => router.push(photoViewerHref(NORTH_WALL_PHOTO_ID)));
+    await fireEvent.press(screen.getByRole('button', { name: /^Foto vom .*, Rohbau$/ }));
 
     expect(renderedRouter.getPathname()).toBe(`/photo/${NORTH_WALL_PHOTO_ID}`);
     expect(screen.getByText('Foto 1 von 1')).toBeOnTheScreen();
