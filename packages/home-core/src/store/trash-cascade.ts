@@ -18,6 +18,8 @@
  * - Photo → annotations, measurements, calibration, alignments (as base **or** overlay), event
  *   links; the Event itself stays (#162). Document → reminders, event links; Event and Material
  *   → their event links.
+ * - Annotation → its Measurements (#216); the Photo and every other Annotation stay, a copy
+ *   (`source_annotation_id`, a `link`) included.
  *
  * A cascade selects only active rows, so a row already in the trash keeps its own group (ADR-0026,
  * point 1). Which tables may be a root is `CASCADE_ROOT_ENTITIES`; a new root only joins that
@@ -37,13 +39,14 @@ import { readActiveRow, refuseNonStringId, softDeleteEntity, updateEntity } from
 import { PURGE_REFERENCES, PURGE_TABLE_ORDER, tableOf } from './purge-group';
 import type { Writer } from './transaction';
 
-/** The tables whose rows may be the root of a cascade today (#1, #162). */
+/** The tables whose rows may be the root of a cascade today (#1, #162, #216). */
 export const CASCADE_ROOT_ENTITIES = Object.freeze([
   'property',
   'floor',
   'room',
   'wall',
   'photo',
+  'annotation',
 ] as const satisfies readonly SyncedEntity[]);
 
 /** A table whose rows may be the root of a cascade. */
