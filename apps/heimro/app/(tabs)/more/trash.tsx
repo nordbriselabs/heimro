@@ -7,8 +7,8 @@ const takePendingKeptFiles = () => sessionKeptPurgedFiles.takePending();
 
 /**
  * The trash (`/more/trash`), reached from the More tab: every trash group (#189), each with
- * "Endgültig löschen" on the device (#178), "Papierkorb leeren" for all of them (#166), and the
- * calm note on files that stay for now (#167).
+ * "Wiederherstellen" (#191) and "Endgültig löschen" on the device (#178), "Papierkorb leeren" for
+ * all of them (#166), and the calm note on files that stay for now (#167).
  */
 export default function TrashRoute() {
   return (

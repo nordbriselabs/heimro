@@ -740,6 +740,74 @@ export const de = {
       open: 'Öffnen',
     },
   },
+  // "Wiederherstellen" of one trash group (ADR-0026 §6, #191). Names items in words, never by
+  // table, column or ID. `title` and `blocker` are group names as in the trash list.
+  restoreGroup: {
+    button: 'Wiederherstellen',
+    // The button of a trash row; a screen reader also hears which group it restores.
+    buttonLabel: '{{title}} wiederherstellen',
+    // Stands in for a group name the list does not show (it could not be read).
+    thisItem: 'Dieser Eintrag',
+    failedTitle: 'Nicht wiederhergestellt',
+    // Replaces `dataAccess.error.maybeSavedTitle` when the COMMIT of the restore reported an error.
+    maybeRestoredTitle: 'Wiederherstellen nicht bestätigt',
+    writeFailed:
+      'Beim Wiederherstellen hat das Gerät einen Fehler gemeldet. Der Eintrag liegt unverändert im Papierkorb. Erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen und wieder öffnen.',
+    commitUncertain:
+      'Beim Abschließen des Wiederherstellens hat das Gerät einen Fehler gemeldet. Der Eintrag ist vielleicht trotzdem wiederhergestellt. Neu laden und prüfen, ob er noch im Papierkorb liegt. Ist er noch da, erneut wiederherstellen.',
+    writesBlocked:
+      'Gerade stellt Heimro Daten aus einem Backup wieder her oder schreibt die Daten für den Support. Solange das läuft, ändert Heimro keine Daten. Der Eintrag liegt unverändert im Papierkorb. Warten, bis der Vorgang abgeschlossen ist, dann erneut versuchen.',
+    // The group is no longer in the trash as listed (restored or deleted for good meanwhile).
+    notInTrash:
+      'Der Eintrag liegt nicht mehr so im Papierkorb, wie er angezeigt wurde. Er wurde inzwischen wiederhergestellt oder endgültig gelöscht. Neu laden, um den aktuellen Stand zu sehen.',
+    // `restore-blocked` by a row in another trash group that the list shows.
+    blockedByTrashed:
+      '{{title}} hängt an {{blocker}}, und {{blocker}} liegt selbst im Papierkorb. Erst wenn {{blocker}} wiederhergestellt ist, kann der Eintrag zurück. Es wurde nichts verändert.',
+    // `restore-blocked` by a trashed row whose group has no root, so it cannot be restored here.
+    blockedByTrashedUnlisted:
+      '{{title}} hängt an einem Eintrag, der selbst im Papierkorb liegt: {{item}}. Solange das so ist, kann der Eintrag nicht zurück. Es wurde nichts verändert.',
+    // `restore-blocked` by an active row with the same key (one calibration per photo …).
+    blockedByActive:
+      '{{title}} kann nicht zurück, weil an derselben Stelle schon ein Eintrag aktiv ist: {{item}}. Es kann nur einen davon geben. Es wurde nichts verändert.',
+    restoreFirstTitle: '{{blocker}} wiederherstellen?',
+    restoreFirstMessage:
+      '{{blocker}} kommt zuerst aus dem Papierkorb zurück. Danach versucht Heimro erneut, den Eintrag wiederherzustellen.',
+    // The calm note after a restore that cleared assignments: what is now without Room, Wall or
+    // home (`items`: "2 Fotos", or the group's name), then where that lies.
+    cleared: {
+      room_one: '{{items}} ist jetzt ohne Raum.',
+      room_other: '{{items}} sind jetzt ohne Raum.',
+      wall_one: '{{items}} ist jetzt ohne Wand.',
+      wall_other: '{{items}} sind jetzt ohne Wand.',
+      property_one: '{{items}} ist jetzt ohne Zuhause.',
+      property_other: '{{items}} sind jetzt ohne Zuhause.',
+      other_one: '{{items}} ist jetzt ohne Zuordnung.',
+      other_other: '{{items}} sind jetzt ohne Zuordnung.',
+    },
+    clearedWhere: {
+      room: 'Der Raum liegt im Papierkorb bei {{group}}.',
+      wall: 'Die Wand liegt im Papierkorb bei {{group}}.',
+      property: 'Das Zuhause liegt im Papierkorb bei {{group}}.',
+      other: 'Die Zuordnung liegt im Papierkorb bei {{group}}.',
+    },
+    clearedWhereUnnamed: {
+      room: 'Der Raum liegt im Papierkorb.',
+      wall: 'Die Wand liegt im Papierkorb.',
+      property: 'Das Zuhause liegt im Papierkorb.',
+      other: 'Die Zuordnung liegt im Papierkorb.',
+    },
+    count: {
+      other_one: '{{number}} Eintrag',
+      other_other: '{{number}} Einträge',
+    },
+    action: {
+      cancel: 'Abbrechen',
+      close: 'Schließen',
+      open: 'Öffnen',
+      restore: 'Wiederherstellen',
+      restoreFirst: 'Zuerst {{blocker}} wiederherstellen',
+    },
+  },
   // "Papierkorb leeren" (ADR-0026 §3, #166): every group in the trash, each deleted for good on
   // its own. The blocked dialog reuses `trashPurge.blocked*` with the group's name as its title.
   trashEmpty: {
