@@ -4,7 +4,8 @@
  * directory (restore markers), the session's counters, the close after `rollback-failed`, the file
  * step of #188 and the checkpoint retry (ADR-0028 §2). The orphan cleanup stays a no-op until #50.
  * The root layout calls `requestStartHousekeeping` at module scope, right after
- * `requestStartCleanup`.
+ * `requestStartCleanup`; on a normal start it reads the newest stored time on the live database
+ * right then, before the first screen, for the purge's clock guard (`start-housekeeping.ts`).
  *
  * The files the file step left are counted in `sessionKeptPurgedFiles` (its pending count), which
  * the trash and the More tab take for the calm note (#167).
@@ -13,7 +14,11 @@
  * freed a file. Errors are logged in development builds only, through
  * `describeHousekeepingError`: fixed identifiers, never a path, message or `cause`.
  */
-import { createInMemoryPurgeSkipCounter, type PurgeSkipCounter } from '@nordbrise/home-core';
+import {
+  createInMemoryPurgeSkipCounter,
+  readNewestStoredTime,
+  type PurgeSkipCounter,
+} from '@nordbrise/home-core';
 import { Paths } from 'expo-file-system';
 
 import { appDataLock } from '../backup/data-lock';
@@ -53,8 +58,10 @@ export function requestStartHousekeeping(): Promise<StartHousekeepingOutcome> {
     runHousekeepingAtStart({
       heldStart: () => heldDatabase(),
       documentNames: documentNames,
-      run: () =>
+      readNewestStoredTime,
+      run: (newestStoredTimeAtStart) =>
         runHousekeeping({
+          newestStoredTimeAtStart,
           lock: appDataLock(),
           databaseStatus: startLiveDatabase,
           clock: liveSyncDeps.clock,

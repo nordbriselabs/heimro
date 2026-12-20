@@ -99,8 +99,12 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   normal start (`start-housekeeping.ts`: database `ready`, no restore marker, no owed notice about
   an interrupted restore). It wires the file step of #188, `createCheckpointRetry` and a no-op
   orphan cleanup until #50; the files the step leaves go to `sessionKeptPurgedFiles` for #167.
-  The database start writes no synced row and no `change_log` entry before the purge reads the
-  newest stored time (home-core `start-writes-no-synced-row.test.ts`).
+  The database start writes no synced row and no `change_log` entry before the request reads the
+  newest stored time (home-core `start-writes-no-synced-row.test.ts`). That read
+  (`readNewestStoredTime`) happens synchronously at the request, before the first screen, since
+  the round itself waits for the start cleanup without blocking writes; the purge's clock guard
+  checks against the earlier of it and the value read under the lock (`newestStoredTimeAtStart`),
+  so a user edit under a clock jumped forward cannot lift the guard.
 - **"Endgültig löschen" (ADR-0026 point 3, #178):** each row of the trash screen
   (`apps/heimro/features/trash/trash-screen.tsx`) shows the "frühestens" date and the button; the
   flow is `confirmAndPurge` (`features/trash/purge-group.ts`), the purge `purgeTrashGroupLive`

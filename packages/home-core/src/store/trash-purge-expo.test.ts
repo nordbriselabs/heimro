@@ -22,7 +22,7 @@ import {
 } from '../testing/trash-seed';
 import { createUuidV7Generator } from '../uuid';
 import { ensureDeviceId } from './device-id';
-import { createInMemoryPurgeSkipCounter } from './purge-clock-guard';
+import { createInMemoryPurgeSkipCounter, readNewestStoredTime } from './purge-clock-guard';
 import { TRASH_RETENTION_MS } from './trash-groups';
 import { emptyTrash, runAutomaticPurge } from './trash-purge';
 import type { WriteContext } from './transaction';
@@ -86,6 +86,21 @@ describe('trash purge on the expo-sqlite stand-in', () => {
     });
     expect(opened.activeStatements()).toBe(0);
     expect(opened.db.all(sql`SELECT id FROM wall`)).toEqual([]);
+  });
+
+  it('reads the newest stored time at start on its own and leaves no statement active', () => {
+    const atStart = readNewestStoredTime(context.db);
+
+    expect(atStart).toEqual({ readable: true, newest: RUN_AT - 86_400_000 });
+    expect(opened.activeStatements()).toBe(0);
+
+    const outcome = runAutomaticPurge(context, {
+      skipCounter: createInMemoryPurgeSkipCounter(),
+      newestStoredTimeAtStart: atStart,
+    });
+
+    expect(outcome.kind).toBe('ran');
+    expect(opened.activeStatements()).toBe(0);
   });
 
   it('empties the trash in two passes and leaves no statement active', async () => {

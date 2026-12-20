@@ -30,7 +30,9 @@ import type { Timestamp } from '../sync';
 import { truncateChangeLog } from './change-log-truncation';
 import {
   clockGuardVerdict,
+  earlierStoredTime,
   readNewestStoredTime,
+  type NewestStoredTime,
   type PurgeSkipCounter,
   type PurgeSkipReason,
 } from './purge-clock-guard';
@@ -99,6 +101,14 @@ type GroupsResult = Omit<TrashPurgeResult, 'walCheckpoint'>;
 export interface AutomaticPurgeOptions {
   /** Where a skip of the clock guard is counted. */
   readonly skipCounter: PurgeSkipCounter;
+  /**
+   * The newest stored time read earlier with `readNewestStoredTime`, before anything of this start
+   * could write a synced row (#192: when the app requests the round, before the first screen).
+   * The guard then checks against the earlier of it and the value read in step 1, so an edit
+   * between that read and the run, stamped by a clock jumped forward, cannot lift the guard. If it
+   * is unreadable, the run skips as `unreadable`. Without it only the value of step 1 counts.
+   */
+  readonly newestStoredTimeAtStart?: NewestStoredTime;
 }
 
 /** What one automatic purge run did. */
@@ -134,7 +144,9 @@ export type AutomaticPurgeOutcome =
  *    truncation's `COMMIT`; its outcome goes into `purge.walCheckpoint`, a throw as `failed`.
  *
  * The caller writes no synced row and no `change_log` entry on start before this function has
- * returned from step 1 – in practice: before it runs.
+ * returned from step 1 – in practice: before it runs – or, where it cannot hold off every write
+ * that long, reads the newest stored time before the first one could happen and passes it as
+ * `newestStoredTimeAtStart`; step 2 then checks against the earlier of the two values.
  *
  * @throws {DatabaseError} `read-failed` if listing the groups fails, with nothing written.
  * @throws {InvalidWriteTimeError} (internal) if the clock returns a time out of range, before
@@ -145,10 +157,10 @@ export type AutomaticPurgeOutcome =
  */
 export function runAutomaticPurge(
   context: WriteContext,
-  { skipCounter }: AutomaticPurgeOptions,
+  { skipCounter, newestStoredTimeAtStart }: AutomaticPurgeOptions,
 ): AutomaticPurgeOutcome {
   const now = readWriteTime(context.clock);
-  const stored = readNewestStoredTime(context.db);
+  const stored = earlierStoredTime(readNewestStoredTime(context.db), newestStoredTimeAtStart);
   const verdict = clockGuardVerdict(now, stored);
   if (!verdict.purge) {
     skipCounter.record(verdict.reason, now);

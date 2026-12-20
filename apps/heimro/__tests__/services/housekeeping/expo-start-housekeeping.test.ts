@@ -1,15 +1,18 @@
 // The live wiring of the housekeeping round at app start (#192): the real round
 // (`runHousekeeping`) over the app's data lock, the held database start, the session's counters,
-// the file step of #188 and the checkpoint retry. Only the purge and the checkpoint are replaced:
-// they need a migrated SQLite database, which the app's Jest setup has not.
+// the file step of #188 and the checkpoint retry. Only the read of the newest stored time, the
+// purge and the checkpoint are replaced: they need a migrated SQLite database, which the app's Jest
+// setup has not.
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import {
   checkpointWal,
   DatabaseError,
+  readNewestStoredTime,
   runAutomaticPurge,
   type AutomaticPurgeOutcome,
   type DeviceId,
   type MigratedDatabase,
+  type NewestStoredTime,
   type TrashPurgeResult,
 } from '@nordbrise/home-core';
 
@@ -37,7 +40,12 @@ jest.mock('expo-file-system', () => ({
 }));
 jest.mock('@nordbrise/home-core', () => {
   const actual = jest.requireActual<typeof import('@nordbrise/home-core')>('@nordbrise/home-core');
-  return { ...actual, checkpointWal: jest.fn(), runAutomaticPurge: jest.fn() };
+  return {
+    ...actual,
+    checkpointWal: jest.fn(),
+    readNewestStoredTime: jest.fn(),
+    runAutomaticPurge: jest.fn(),
+  };
 });
 // The real start opens native modules; its wiring is tested in live-database.test.ts. The round
 // reads the status the slot holds, as `startLiveDatabase` does once the start ran.
@@ -58,6 +66,8 @@ jest.mock('../../../services/housekeeping/expo-purged-files-step', () => ({
 
 const purgeMock = jest.mocked(runAutomaticPurge);
 const checkpointMock = jest.mocked(checkpointWal);
+const readNewestMock = jest.mocked(readNewestStoredTime);
+const AT_START: NewestStoredTime = { readable: true, newest: 1_795_000_000_000 };
 
 const DEVICE_ID = '019a0000-0000-7000-8000-0000000000aa' as DeviceId;
 const SECRET_PATH = '/private/var/mobile/Containers/Data/secret/photo/a.jpg';
@@ -105,6 +115,8 @@ beforeEach(() => {
   mockNames.current = ['data', 'snapshots'];
   purgeMock.mockReset();
   purgeMock.mockReturnValue(ran(purgeResult()));
+  readNewestMock.mockReset();
+  readNewestMock.mockReturnValue(AT_START);
   checkpointMock.mockReset();
   checkpointMock.mockReturnValue('truncated');
   mockFilesStep.mockReset();
@@ -125,7 +137,7 @@ async function settle(): Promise<void> {
 }
 
 describe('requestStartHousekeeping', () => {
-  it('queues the round behind the start cleanup without blocking writes, the purge as its first database access', async () => {
+  it('queues the round behind the start cleanup without blocking writes, reading the newest stored time before it', async () => {
     holdStart(readyStatus());
     const lock = appDataLock();
     let releaseStartCleanup: () => void = () => undefined;
@@ -145,6 +157,11 @@ describe('requestStartHousekeeping', () => {
     });
 
     const round = requestStartHousekeeping();
+
+    // Synchronously, at the root layout's module scope: before the first screen and any edit.
+    expect(readNewestMock).toHaveBeenCalledTimes(1);
+    // `toBe`: an equality matcher would read properties of the proxy and count them as accesses.
+    expect(readNewestMock.mock.calls[0]?.[0]).toBe(database);
     await settle();
 
     expect(runExclusive).toHaveBeenCalledTimes(1);
@@ -162,7 +179,9 @@ describe('requestStartHousekeeping', () => {
     expect(context?.deviceId).toBe(DEVICE_ID);
     expect(context?.clock).toBe(liveSyncDeps.clock);
     expect(purgeOptions?.skipCounter).toBe(sessionPurgeSkips);
-    // The wiring itself never touches the database; only the (mocked) purge and checkpoint would.
+    expect(purgeOptions?.newestStoredTimeAtStart).toBe(AT_START);
+    // The wiring itself never touches the database; only the (mocked) read, purge and checkpoint
+    // would.
     expect(databaseAccesses).toEqual([]);
   });
 
@@ -212,6 +231,7 @@ describe('requestStartHousekeeping', () => {
     });
     expect(runExclusive).not.toHaveBeenCalled();
     expect(purgeMock).not.toHaveBeenCalled();
+    expect(readNewestMock).not.toHaveBeenCalled();
   });
 
   it('starts no round after an interrupted restore', async () => {

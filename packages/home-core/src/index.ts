@@ -99,7 +99,12 @@ export {
 } from './repositories';
 export { ensureDeviceId, type DeviceId } from './store/device-id';
 export { recordLastBackupAt } from './store/last-backup';
-export { createInMemoryPurgeSkipCounter, type PurgeSkipCounter } from './store/purge-clock-guard';
+export {
+  createInMemoryPurgeSkipCounter,
+  readNewestStoredTime,
+  type NewestStoredTime,
+  type PurgeSkipCounter,
+} from './store/purge-clock-guard';
 export { TRASH_RETENTION_MS } from './store/trash-groups';
 export {
   emptyTrash,

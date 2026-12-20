@@ -6,7 +6,9 @@
  *
  * The skips are counted on the device only (point 4, "Counters"): how many, when the last one
  * happened and why – never an ID. `PurgeSkipCounter` and `createInMemoryPurgeSkipCounter` are in
- * the public API (`src/index.ts`) with `runAutomaticPurge` (#112); the guard itself is not.
+ * the public API (`src/index.ts`) with `runAutomaticPurge` (#112), and so is `readNewestStoredTime`
+ * with `NewestStoredTime` (#192), for the app's read when it requests the round at start; the
+ * guard's verdict itself is not.
  */
 import { sql } from 'drizzle-orm';
 import type { MigratedDatabase } from '../database/types';
@@ -64,6 +66,21 @@ export function readNewestStoredTime(db: MigratedDatabase): NewestStoredTime {
   }
   const newest = newestOf(largest);
   return newest === null ? { readable: false, cause: undefined } : { readable: true, newest };
+}
+
+/**
+ * The earlier of the newest stored time `read` now and the one read `before` (if given), for the
+ * clock guard: a row written in between under a clock jumped forward cannot lift the guard then
+ * (#192). Unreadable if either is, keeping that value and its `cause` (`read` first): in doubt the
+ * run skips. Two readable values give the smaller one.
+ */
+export function earlierStoredTime(
+  read: NewestStoredTime,
+  before: NewestStoredTime | undefined,
+): NewestStoredTime {
+  if (before === undefined || !read.readable) return read;
+  if (!before.readable) return before;
+  return before.newest < read.newest ? before : read;
 }
 
 /**

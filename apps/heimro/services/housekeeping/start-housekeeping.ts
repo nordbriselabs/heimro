@@ -5,9 +5,15 @@
  *
  * Order and the clock guard: the root layout calls it at module scope after `requestStartCleanup`,
  * so the round takes its place in the data lock's queue behind the start cleanup and before every
- * later operation, with `blocksWrites: false` (`runHousekeeping`). Its first database access is the
- * purge's read of the newest stored time; the start before it writes no synced row and no
- * `change_log` entry (ADR-0026 §3), which home-core's `start-writes-no-synced-row.test.ts` checks.
+ * later operation, with `blocksWrites: false` (`runHousekeeping`). The round runs only once the
+ * start cleanup is done, after the first screen or 5 s at the latest, and neither of them blocks
+ * writes: a user edit in that window can stamp a synced row with a clock jumped forward before the
+ * purge reads the newest stored time, which would lift the clock guard (ADR-0026 §3). So the
+ * request itself reads that time first (`readNewestStoredTime`), in the same synchronous step at
+ * module scope, before the first screen and so before any user edit, and hands it to the round;
+ * the purge checks against the earlier of it and the value it reads under the lock. The start
+ * before that read writes no synced row and no `change_log` entry, which home-core's
+ * `start-writes-no-synced-row.test.ts` checks.
  *
  * Only a normal start requests the round: the database is `ready` after a data-folder check that
  * found a normal start, and no restore marker or interrupted restore (a `restore-staging/` whose
@@ -19,7 +25,9 @@
  * an error of it never fails the start. Every error goes to `reportError` as a
  * `HousekeepingStepFailedError`, which the wiring logs only through `describeHousekeepingError`.
  */
-import type { StartedDatabase } from '../database/start-database';
+import type { MigratedDatabase, NewestStoredTime } from '@nordbrise/home-core';
+
+import type { DatabaseStatus, StartedDatabase } from '../database/start-database';
 import { RESTORE_MARKERS } from '../database/data-folder';
 import { needsInterruptedRestoreNotice } from '../backup/restore-notice';
 import { reportingThatNeverThrows, type ReportError } from '../report-safely';
@@ -37,14 +45,25 @@ export type StartHousekeepingOutcome =
       readonly reason: 'not-normal-start' | 'failed';
     };
 
+/** The status of a database the round may run on. */
+type ReadyStatus = Extract<DatabaseStatus, { readonly kind: 'ready' }>;
+
 /** What `runHousekeepingAtStart` needs. */
 export interface StartHousekeepingOptions {
   /** The database start held for this runtime (`heldDatabase`), or undefined before it. */
   readonly heldStart: () => StartedDatabase | undefined;
   /** The names in the document directory. May throw. */
   readonly documentNames: () => readonly string[];
-  /** Requests the round (`runHousekeeping` with the live dependencies). */
-  readonly run: () => Promise<HousekeepingOutcome>;
+  /**
+   * Reads the newest stored time of the ready database (home-core's `readNewestStoredTime`, which
+   * reports a failed read as unreadable instead of throwing). Called only on a normal start.
+   */
+  readonly readNewestStoredTime: (database: MigratedDatabase) => NewestStoredTime;
+  /**
+   * Requests the round (`runHousekeeping` with the live dependencies), with the newest stored time
+   * read just before as its `newestStoredTimeAtStart`.
+   */
+  readonly run: (newestStoredTimeAtStart: NewestStoredTime) => Promise<HousekeepingOutcome>;
   /** Receives every error, for development logs (`describeHousekeepingError`). */
   readonly reportError: ReportError;
 }
@@ -57,25 +76,29 @@ export interface StartHousekeepingOptions {
 export function isNormalStartForHousekeeping(
   held: StartedDatabase | undefined,
   names: readonly string[],
-): boolean {
+): held is StartedDatabase & { readonly status: ReadyStatus } {
   if (held?.dataFolder !== 'ready' || held.status.kind !== 'ready') return false;
   if (names.some((name) => RESTORE_MARKERS.includes(name))) return false;
   return !needsInterruptedRestoreNotice(names);
 }
 
 /**
- * Checks for a normal start and, on one, requests the round in the same synchronous step, so it
- * queues for the lock right behind what was requested before it. Never rejects.
+ * Checks for a normal start and, on one, reads the newest stored time and requests the round with
+ * it, all in the same synchronous step: the read comes before any user edit, and the round queues
+ * for the lock right behind what was requested before it. A read that throws starts no round.
+ * Never rejects.
  */
 export async function runHousekeepingAtStart(
   options: StartHousekeepingOptions,
 ): Promise<StartHousekeepingOutcome> {
   const reportError = reportingThatNeverThrows(options.reportError);
   try {
-    if (!isNormalStartForHousekeeping(options.heldStart(), options.documentNames())) {
+    const held = options.heldStart();
+    if (!isNormalStartForHousekeeping(held, options.documentNames())) {
       return { kind: 'not-requested', reason: 'not-normal-start' };
     }
-    return await options.run();
+    const newestStoredTimeAtStart = options.readNewestStoredTime(held.status.database);
+    return await options.run(newestStoredTimeAtStart);
   } catch (error) {
     reportError(new HousekeepingStepFailedError('start', error));
     return { kind: 'not-requested', reason: 'failed' };

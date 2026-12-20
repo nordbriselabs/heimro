@@ -32,8 +32,10 @@ void requestStartCleanup();
 // The housekeeping round (#192; ADR-0026 §3–§4, ADR-0028 §2): the automatic purge after 30 days
 // with its clock guard, the purged rows' files and the WAL checkpoint retry. Requested right after
 // the start cleanup, so it waits behind it in the data lock's queue (without blocking writes), and
-// only on a normal start: not in safe mode, not after an interrupted restore. Once per runtime,
-// never throws, and nothing here waits for it.
+// only on a normal start: not in safe mode, not after an interrupted restore. The request reads the
+// newest stored time right here, before the first screen and so before any user edit, so an edit
+// while the round waits cannot lift the purge's clock guard. Once per runtime, never throws, and
+// nothing here waits for it.
 void requestStartHousekeeping();
 
 // Development builds only: the dev-menu items of the `stored-file-stat` self-test (#205), its write

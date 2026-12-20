@@ -32,6 +32,7 @@ import {
   type AutomaticPurgeOutcome,
   type Clock,
   type MigratedDatabase,
+  type NewestStoredTime,
   type PurgeSkipCounter,
   type RepositoryContext,
   type TrashPurgeResult,
@@ -181,6 +182,13 @@ export interface HousekeepingOptions {
   /** Where the clock guard counts its skips: in memory for the session (ADR-0026, point 4). */
   readonly skipCounter: PurgeSkipCounter;
   /**
+   * The newest stored time read when the round was requested, before the lock
+   * (`runHousekeepingAtStart`, #192): the purge's clock guard checks against the earlier of it and
+   * the value it reads itself, so a write while the round waits for the lock cannot lift the guard.
+   * Passed on to `runAutomaticPurge` as it is.
+   */
+  readonly newestStoredTimeAtStart?: NewestStoredTime;
+  /**
    * Where the purge's own checkpoint counts a miss (`purge.walCheckpoint` other than `truncated`
    * or `skipped`): in memory for the session (`sessionWalCheckpointMisses`). Pass the same counter
    * to `createCheckpointRetry`.
@@ -210,7 +218,9 @@ export interface HousekeepingOptions {
  *    none.
  *
  * Writes nothing itself before the purge has read the newest stored time (ADR-0026, point 3): the
- * purge is its first database access. The returned promise never rejects.
+ * purge is its first database access under the lock. Other writes may land while it waits, since
+ * it does not block them; `newestStoredTimeAtStart` keeps those from lifting the clock guard. The
+ * returned promise never rejects.
  */
 export function runHousekeeping(options: HousekeepingOptions): Promise<HousekeepingOutcome> {
   // A throwing reporter must not turn a caught error into a rejected round.
@@ -291,7 +301,10 @@ interface PurgeStepResult {
 function runPurgeStep(context: RepositoryContext, options: HousekeepingOptions): PurgeStepResult {
   let outcome: AutomaticPurgeOutcome;
   try {
-    outcome = runAutomaticPurge(context, { skipCounter: options.skipCounter });
+    outcome = runAutomaticPurge(context, {
+      skipCounter: options.skipCounter,
+      newestStoredTimeAtStart: options.newestStoredTimeAtStart,
+    });
   } catch (error) {
     options.reportError(new HousekeepingStepFailedError('purge', error));
     return { outcome: null, stopsDatabaseSteps: isRollbackFailed(error) };

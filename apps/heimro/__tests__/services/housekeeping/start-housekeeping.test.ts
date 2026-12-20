@@ -1,5 +1,5 @@
 import { describe, expect, it, jest } from '@jest/globals';
-import type { DeviceId, MigratedDatabase } from '@nordbrise/home-core';
+import type { DeviceId, MigratedDatabase, NewestStoredTime } from '@nordbrise/home-core';
 
 import type { DataFolderCheck } from '../../../services/database/data-folder';
 import type { DatabaseStatus, StartedDatabase } from '../../../services/database/start-database';
@@ -26,6 +26,7 @@ const safeMode: DatabaseStatus = {
   storageFull: false,
   bytesNeeded: null,
 };
+const AT_START: NewestStoredTime = { readable: true, newest: 1_795_000_000_000 };
 const RAN: HousekeepingOutcome = {
   kind: 'ran',
   purge: { status: 'failed' },
@@ -76,6 +77,7 @@ describe('runHousekeepingAtStart', () => {
     return {
       heldStart: () => started(ready),
       documentNames: () => ['data'],
+      readNewestStoredTime: jest.fn(() => AT_START),
       run: jest.fn(() => Promise.resolve(RAN)),
       reportError: jest.fn(),
       ...overrides,
@@ -91,6 +93,63 @@ describe('runHousekeepingAtStart', () => {
     expect(opts.run).toHaveBeenCalledTimes(1);
     await expect(result).resolves.toEqual(RAN);
     expect(opts.reportError).not.toHaveBeenCalled();
+  });
+
+  it('reads the newest stored time in that step, before the round, and hands it to the round', () => {
+    const calls: string[] = [];
+    const opts = options({
+      readNewestStoredTime: jest.fn(() => {
+        calls.push('read');
+        return AT_START;
+      }),
+      run: jest.fn(() => {
+        calls.push('run');
+        return Promise.resolve(RAN);
+      }),
+    });
+
+    void runHousekeepingAtStart(opts);
+
+    // Synchronously: before the first screen, so no user edit can come before the read.
+    expect(calls).toEqual(['read', 'run']);
+    expect(opts.readNewestStoredTime).toHaveBeenCalledWith(database);
+    expect(opts.run).toHaveBeenCalledWith(AT_START);
+  });
+
+  it('hands an unreadable time on as it is, so the purge skips', async () => {
+    const unreadable = { readable: false, cause: new Error('/private/secret/path') } as const;
+    const opts = options({ readNewestStoredTime: () => unreadable });
+
+    await runHousekeepingAtStart(opts);
+
+    expect(opts.run).toHaveBeenCalledWith(unreadable);
+  });
+
+  it('starts no round and reports when reading the newest stored time throws', async () => {
+    const opts = options({
+      readNewestStoredTime: () => {
+        throw new Error('/private/secret/path');
+      },
+    });
+
+    await expect(runHousekeepingAtStart(opts)).resolves.toEqual({
+      kind: 'not-requested',
+      reason: 'failed',
+    });
+    expect(opts.run).not.toHaveBeenCalled();
+    expect(describeHousekeepingError(jest.mocked(opts.reportError).mock.calls[0]?.[0])).toEqual({
+      name: 'HousekeepingStepFailedError',
+      code: 'housekeepingStepFailed',
+      step: 'start',
+    });
+  });
+
+  it('reads nothing when it starts no round', async () => {
+    const opts = options({ heldStart: () => started(safeMode, 'ready') });
+
+    await runHousekeepingAtStart(opts);
+
+    expect(opts.readNewestStoredTime).not.toHaveBeenCalled();
   });
 
   it('starts no round in safe mode', async () => {
