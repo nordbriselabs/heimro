@@ -9,6 +9,9 @@
  *   versuchen" saves the same points again, "Neu laden" reads what is stored. "Verschieben
  *   verwerfen" shows the marking where it is stored. Until then no other marking is selected,
  *   moved or deleted.
+ * - After an error whose button is "Neu laden" (an uncertain commit, the marking gone) what is
+ *   stored is open (`needsRecheck`): the move may have landed. Then there is no "Verschieben
+ *   verwerfen", which would show the old place without knowing it; only "Neu laden" leads out.
  * - After an error without a button (a failed rollback, a restart needed) nothing saves again,
  *   as in the forms (`save-lock.ts`).
  * - Nothing else is touched: each move and each delete is its own transaction; the photo and its
@@ -24,7 +27,7 @@ import type { ReadyDataAccess } from '../../services/data-access/data-access';
 import type { RepositoryErrorKeys } from '../../services/data-access/repository-error-message';
 import type { AskDialog } from '../../services/dialog';
 import { useCascadeDelete } from '../trash/use-cascade-delete';
-import { saveFailureKeys, type FailedSave } from '../ui/save-lock';
+import { needsRecheck, saveFailureKeys, type FailedSave } from '../ui/save-lock';
 import { saveMove, type MoveRequest } from './save-move';
 
 interface SelectionState {
@@ -60,6 +63,11 @@ export interface MarkingSelection {
   readonly locked: boolean;
   /** Whether the selected marking may be dragged, deleted, or another one selected now. */
   readonly free: boolean;
+  /**
+   * Whether "Verschieben verwerfen" may drop the waiting move: one waits, and its failure leaves
+   * nothing open (not after an error without a button, nor one whose button is "Neu laden").
+   */
+  readonly canDiscard: boolean;
   readonly select: (id: EntityId | null) => void;
   /** The finger lifted after dragging the marking `markingId` to `points`: save them. */
   readonly move: (request: MoveRequest) => void;
@@ -94,6 +102,9 @@ export function useMarkingSelection({
   const isFree = ({ pending, outcome }: SelectionState): boolean =>
     pending === null && !isLocked(outcome);
 
+  const mayDiscard = ({ pending, outcome }: SelectionState): boolean =>
+    pending !== null && !isLocked(outcome) && !needsRecheck(outcome);
+
   const startDelete = useCascadeDelete({
     onDeleted: () => {
       update({ selectedId: null });
@@ -122,6 +133,7 @@ export function useMarkingSelection({
     failure: saveFailureKeys(outcome),
     locked,
     free: isFree(state),
+    canDiscard: mayDiscard(state),
     select: (id) => {
       if (!isFree(current.current)) return;
       update({ selectedId: id });
@@ -141,7 +153,7 @@ export function useMarkingSelection({
       onReload();
     },
     discardMove: () => {
-      if (isLocked(current.current.outcome)) return;
+      if (!mayDiscard(current.current)) return;
       update({ pending: null, outcome: null });
     },
     deleteSelected: (name) => {

@@ -43,27 +43,65 @@ jest.mock('expo-router', () => ({
   ).fakeUseFocusEffect,
 }));
 
-// Every use of the file system is recorded: the editor must never write, move or delete a file.
+// An in-memory file system: `files` maps a URI to its bytes, and every call is recorded. A write,
+// delete, move or copy changes `files` as on a device, so a photo file the editor touched would no
+// longer hold its bytes.
 jest.mock('expo-file-system', () => {
   const calls: string[] = [];
-  const record =
-    (name: string) =>
-    (...args: unknown[]): void => {
-      calls.push(`${name} ${JSON.stringify(args)}`);
-    };
+  const files = new Map<string, Uint8Array>();
+  const uriOf = (parts: readonly unknown[]): string =>
+    parts
+      .map((part) =>
+        typeof part === 'object' && part !== null ? (part as { uri: string }).uri : String(part),
+      )
+      .join('/');
   class File {
-    constructor(...args: unknown[]) {
-      record('new File')(...args);
+    readonly uri: string;
+    constructor(...parts: unknown[]) {
+      this.uri = uriOf(parts);
+      calls.push(`new File ${this.uri}`);
     }
-    write = record('File.write');
-    delete = record('File.delete');
-    move = record('File.move');
-    copy = record('File.copy');
-    create = record('File.create');
-    open = record('File.open');
+    get exists(): boolean {
+      calls.push(`exists ${this.uri}`);
+      return files.has(this.uri);
+    }
+    bytesSync(): Uint8Array {
+      calls.push(`bytesSync ${this.uri}`);
+      return Uint8Array.from(files.get(this.uri) ?? []);
+    }
+    write(content: Uint8Array | string): void {
+      calls.push(`write ${this.uri}`);
+      // A text write replaces the bytes as well; its exact encoding does not matter here.
+      files.set(
+        this.uri,
+        typeof content === 'string'
+          ? Uint8Array.from(content, (char) => char.charCodeAt(0) & 0xff)
+          : Uint8Array.from(content),
+      );
+    }
+    create(): void {
+      calls.push(`create ${this.uri}`);
+      files.set(this.uri, new Uint8Array());
+    }
+    delete(): void {
+      calls.push(`delete ${this.uri}`);
+      files.delete(this.uri);
+    }
+    move(target: { uri: string }): void {
+      calls.push(`move ${this.uri} ${target.uri}`);
+      const bytes = files.get(this.uri);
+      files.delete(this.uri);
+      if (bytes !== undefined) files.set(target.uri, bytes);
+    }
+    copy(target: { uri: string }): void {
+      calls.push(`copy ${this.uri} ${target.uri}`);
+      const bytes = files.get(this.uri);
+      if (bytes !== undefined) files.set(target.uri, Uint8Array.from(bytes));
+    }
   }
   return {
     calls,
+    files,
     File,
     Directory: File,
     Paths: { document: { uri: 'file:///document/' } },
@@ -471,6 +509,24 @@ describe('moving a marking in the photo editor', () => {
     expect(lineY(POWER_LINE.id)).toBe(600);
   });
 
+  it('saves nothing for a drag that ends where it began', async () => {
+    await renderEditor();
+    await selectLine();
+
+    await act(() => {
+      fireGestureHandler(getByGestureTestId(EDITOR_GESTURE_IDS.pan), [
+        { state: State.BEGAN, x: 200, y: 400, translationX: 0, translationY: 0 },
+        { state: State.ACTIVE, x: 200, y: 400, translationX: 0, translationY: 0 },
+        { state: State.ACTIVE, x: 200, y: 430, translationX: 0, translationY: 30 },
+        { state: State.ACTIVE, x: 200, y: 400, translationX: 0, translationY: 0 },
+        { state: State.END, x: 200, y: 400, translationX: 0, translationY: 0 },
+      ]);
+    });
+
+    expect(store.updates).toEqual([]);
+    expect(lineY(POWER_LINE.id)).toBe(600);
+  });
+
   it('moves nothing without a selection', async () => {
     await renderEditor();
     await choose('Auswählen');
@@ -529,6 +585,9 @@ describe('moving a marking in the photo editor', () => {
     await drag(200, 400, 0, 30);
 
     expect(screen.getByText('Speichern nicht bestätigt')).toBeOnTheScreen();
+    // Whether the move landed is open: no way to drop it, and no claim that it is not stored.
+    expect(screen.queryByRole('button', { name: 'Verschieben verwerfen' })).toBeNull();
+    expect(screen.queryByText(/^Die neue Lage ist nicht gespeichert/)).toBeNull();
 
     await press('Neu laden');
 
@@ -621,8 +680,14 @@ describe('the original photo', () => {
   });
 
   it('stays byte-identical, its row unchanged, through select, move and delete', async () => {
-    const fileSystem = jest.requireMock<{ calls: string[] }>('expo-file-system');
-    const before = Uint8Array.from(PHOTO_BYTES);
+    const fileSystem = jest.requireMock<{
+      calls: string[];
+      files: Map<string, Uint8Array>;
+    }>('expo-file-system');
+    const uri = resolveUri(PHOTO.filePath) ?? '';
+    // The stored file holds its own copy, so only a write through the file system changes it.
+    fileSystem.files.set(uri, Uint8Array.from(PHOTO_BYTES));
+    fileSystem.calls.length = 0;
     const rowBefore = structuredClone(PHOTO);
     await renderEditor();
 
@@ -634,8 +699,24 @@ describe('the original photo', () => {
     expect(store.updates).toHaveLength(1);
     expect(store.trashed()).toHaveLength(1);
     expect(fileSystem.calls).toEqual([]);
-    expect(PHOTO_BYTES).toHaveLength(before.length);
-    expect(PHOTO_BYTES.every((byte, index) => byte === before[index])).toBe(true);
+    expect([...fileSystem.files.keys()]).toEqual([uri]);
+    const after = fileSystem.files.get(uri) ?? new Uint8Array();
+    expect(after).toHaveLength(PHOTO_BYTES.length);
+    expect(after.every((byte, index) => byte === PHOTO_BYTES[index])).toBe(true);
     expect(PHOTO).toEqual(rowBefore);
+  });
+
+  it('would notice a write: the fake file system changes the bytes of a written file', () => {
+    const fileSystem = jest.requireMock<{
+      files: Map<string, Uint8Array>;
+      File: new (uri: string) => { write: (bytes: Uint8Array) => void };
+    }>('expo-file-system');
+    const uri = 'file:///document/test-only.jpg';
+    fileSystem.files.set(uri, Uint8Array.from(PHOTO_BYTES));
+
+    new fileSystem.File(uri).write(Uint8Array.from([0xff, 0xd8]));
+
+    expect(fileSystem.files.get(uri)).toEqual(Uint8Array.from([0xff, 0xd8]));
+    fileSystem.files.delete(uri);
   });
 });

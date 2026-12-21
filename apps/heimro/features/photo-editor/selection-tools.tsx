@@ -31,7 +31,9 @@ export function SelectionTools({ selection, selected }: SelectionToolsProps) {
           utility: t(`utilityType.${selected.utilityType}`),
           kind: t(`photoEditor.draw.kind.${selected.kind}`),
         };
-  const { failure, free, locked, pendingMove } = selection;
+  // The hint that the move is not stored, and "Verschieben verwerfen", only while that is known:
+  // never after an uncertain save, whose only way out is "Neu laden".
+  const { failure, free, canDiscard } = selection;
 
   return (
     <View style={styles.tools}>
@@ -44,9 +46,7 @@ export function SelectionTools({ selection, selected }: SelectionToolsProps) {
       {failure === null ? null : (
         <SaveFailure keys={failure} onRetry={selection.retry} onReload={selection.reload} />
       )}
-      {pendingMove === null || locked ? null : (
-        <Text style={styles.text}>{t('photoEditor.select.movePending')}</Text>
-      )}
+      {canDiscard ? <Text style={styles.text}>{t('photoEditor.select.movePending')}</Text> : null}
       <View style={styles.actions}>
         {names === null || !free ? null : (
           <>
@@ -60,7 +60,7 @@ export function SelectionTools({ selection, selected }: SelectionToolsProps) {
             />
           </>
         )}
-        {pendingMove === null || locked ? null : (
+        {!canDiscard ? null : (
           <ActionButton
             label={t('photoEditor.select.discardMove')}
             onPress={selection.discardMove}

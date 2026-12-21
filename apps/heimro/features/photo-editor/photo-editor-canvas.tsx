@@ -146,7 +146,7 @@ export function PhotoEditorCanvas({
     const ended = drag.current;
     drag.current = null;
     setDragged(null);
-    if (ended === null || canceled || ended.points === ended.from) return;
+    if (ended === null || canceled || samePoints(ended.points, ended.from)) return;
     onMove?.({ markingId: ended.markingId, points: ended.points });
   };
 
@@ -297,6 +297,14 @@ export function PhotoEditorCanvas({
         </Animated.View>
       </View>
     </GestureDetector>
+  );
+}
+
+/** Whether `a` and `b` hold the same points in the same order: a drag that ended where it began. */
+function samePoints(a: readonly NormalizedPoint[], b: readonly NormalizedPoint[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((point, index) => point.x === b[index]?.x && point.y === b[index]?.y)
   );
 }
 

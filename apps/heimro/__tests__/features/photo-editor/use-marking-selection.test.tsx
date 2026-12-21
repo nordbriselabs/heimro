@@ -76,6 +76,72 @@ describe('useMarkingSelection', () => {
     expect(countCascade).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [
+      'an uncertain commit',
+      new DatabaseError({ code: 'write-failed', entity: null, step: 'commit', reason: 'error' }),
+    ],
+    [
+      'the marking gone',
+      new DatabaseError({ code: 'entity-deleted', entity: 'annotation', id: LINE.id }),
+    ],
+  ])('keeps a move open after %s: no discard, only "Neu laden"', async (_case, error) => {
+    const { hook, onReload } = setUp(() => {
+      throw error;
+    });
+    const { result } = await hook;
+    await act(() => {
+      result.current.select(LINE.id);
+    });
+    await act(() => {
+      result.current.move({ markingId: LINE.id, points: POINTS });
+    });
+    expect(result.current.failure?.action?.kind).toBe('reload');
+    expect(result.current.canDiscard).toBe(false);
+
+    await act(() => {
+      result.current.discardMove();
+    });
+
+    expect(result.current.pendingMove).toEqual({ markingId: LINE.id, points: POINTS });
+    expect(result.current.failure).not.toBeNull();
+    expect(result.current.free).toBe(false);
+
+    await act(() => {
+      result.current.reload();
+    });
+
+    expect(onReload).toHaveBeenCalledTimes(1);
+    expect(result.current.pendingMove).toBeNull();
+    expect(result.current.free).toBe(true);
+  });
+
+  it('may drop a move whose save failed before it was stored', async () => {
+    const { hook } = setUp(() => {
+      throw new DatabaseError({
+        code: 'write-failed',
+        entity: 'annotation',
+        step: 'statement',
+        reason: 'error',
+      });
+    });
+    const { result } = await hook;
+    await act(() => {
+      result.current.select(LINE.id);
+    });
+    await act(() => {
+      result.current.move({ markingId: LINE.id, points: POINTS });
+    });
+    expect(result.current.canDiscard).toBe(true);
+
+    await act(() => {
+      result.current.discardMove();
+    });
+
+    expect(result.current.pendingMove).toBeNull();
+    expect(result.current.canDiscard).toBe(false);
+  });
+
   it('writes and reads nothing more after a failed rollback', async () => {
     const { hook, updateSpy, countCascade, onReload, onMoved } = setUp(() => {
       throw new DatabaseError({ code: 'rollback-failed' });
