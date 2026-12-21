@@ -6,14 +6,17 @@
  * base and overlay are never the same Photo; "Fotos tauschen" swaps the roles. For the chosen
  * pair the screen loads the stored alignment (`getByPair`, ADR-0043) and says whether there is
  * one, none, or one it cannot read (never used, ADR-0043 §6); a failed read is explained with
- * "Erneut versuchen" where it can help. Back on the screen, the frame reads the Wall and its
- * Photos again; a chosen Photo that is gone is replaced (`resolvePair`). Nothing is written here.
- * Opacity, swipe comparison, control points and the transfer of markings come with later issues.
+ * "Erneut versuchen" where it can help. The pair is compared above the lists
+ * (`OverlayComparison`, #253), aligned if a usable alignment is stored. Back on the screen, the
+ * frame reads the Wall and its Photos again, and with them the alignment; a chosen Photo that is
+ * gone is replaced (`resolvePair`). Nothing is written here. Control points and the transfer of
+ * markings come with later issues.
  */
 import type { Photo, Wall } from '@nordbrise/home-core';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { format } from '../../i18n/format';
 import type { Repositories } from '../../services/data-access/guarded-repositories';
@@ -24,6 +27,8 @@ import { RouteEntityScreen } from '../objects/route-entity-screen';
 import { ActionButton } from '../ui/action-button';
 import { canRetryPhotoRead, findWallWithPhotos, type WallPhotosRead } from '../walls/wall-detail';
 import { PhotoPreview, PhotoReadFailure } from '../walls/wall-detail-screen';
+import { OverlayComparison } from './overlay-comparison';
+import { shownAlignment, type ShownAlignment } from './overlay-placement';
 import {
   choosePhoto,
   readAlignment,
@@ -87,44 +92,95 @@ function OverlaySelection({
   const [chosen, setChosen] = useState<OverlayPair | null>(null);
   const pair = photos.kind === 'read' ? resolvePair(photos.photos, chosen) : null;
   return (
-    <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
-      <Text accessibilityRole="header" style={styles.name}>
-        {wall.name}
-      </Text>
-      {photos.kind === 'failed' ? (
-        <PhotoReadFailure error={photos.error} onRetry={reload} />
-      ) : pair === null ? (
-        <View style={styles.section}>
-          <Text accessibilityRole="header" style={styles.sectionTitle}>
-            {t('overlay.tooFewPhotosTitle')}
-          </Text>
-          <Text>{t('overlay.tooFewPhotos')}</Text>
-        </View>
-      ) : (
-        <PairChooser
-          photos={photos.photos}
-          pair={pair}
-          onChange={setChosen}
-          alignments={alignments}
-          resolveUri={resolveUri}
-        />
-      )}
-    </ScrollView>
+    <GestureHandlerRootView style={styles.scroll}>
+      <ScrollView contentContainerStyle={styles.content}>
+        <Text accessibilityRole="header" style={styles.name}>
+          {wall.name}
+        </Text>
+        {photos.kind === 'failed' ? (
+          <PhotoReadFailure error={photos.error} onRetry={reload} />
+        ) : pair === null ? (
+          <View style={styles.section}>
+            <Text accessibilityRole="header" style={styles.sectionTitle}>
+              {t('overlay.tooFewPhotosTitle')}
+            </Text>
+            <Text>{t('overlay.tooFewPhotos')}</Text>
+          </View>
+        ) : (
+          <>
+            <PairComparison
+              photos={photos.photos}
+              pair={pair}
+              alignments={alignments}
+              resolveUri={resolveUri}
+            />
+            <PairChooser
+              photos={photos.photos}
+              pair={pair}
+              onChange={setChosen}
+              resolveUri={resolveUri}
+            />
+          </>
+        )}
+      </ScrollView>
+    </GestureHandlerRootView>
   );
 }
 
-/** The two photo lists, the swap and the state of the pair's alignment. */
-function PairChooser({
+/**
+ * The comparison of the pair and the state of its alignment. The alignment is read again for every
+ * pair, on a retry, and whenever the frame has read the Photos again (`photos` is a new list then),
+ * so one saved on another screen shows on return.
+ */
+function PairComparison({
   photos,
-  pair,
-  onChange,
+  pair: { baseId, overlayId },
   alignments,
   resolveUri,
 }: {
   readonly photos: readonly Photo[];
   readonly pair: OverlayPair;
-  readonly onChange: (pair: OverlayPair) => void;
   readonly alignments: AlignmentReader;
+  readonly resolveUri: ResolveStoredFileUri;
+}) {
+  // A retry bumps `attempt`; being a dependency, it makes the memo read again.
+  const [attempt, setAttempt] = useState(0);
+  const read = useMemo<AlignmentRead>(
+    () => readAlignment(alignments, { baseId, overlayId }),
+    // `photos` and `attempt` are not read inside on purpose: they only trigger another read.
+    [alignments, baseId, overlayId, photos, attempt],
+  );
+  const base = photos.find((photo) => photo.id === baseId);
+  const overlay = photos.find((photo) => photo.id === overlayId);
+  // `resolvePair` only names Photos of the list; this is for the type.
+  if (base === undefined || overlay === undefined) return null;
+  const alignment = shownAlignment(read, base, overlay);
+  return (
+    <>
+      <OverlayComparison
+        base={base}
+        overlay={overlay}
+        transform={alignment.kind === 'stored' ? alignment.alignment.transform : null}
+        resolveUri={resolveUri}
+      />
+      <AlignmentState
+        alignment={alignment}
+        onRetry={() => setAttempt((previous) => previous + 1)}
+      />
+    </>
+  );
+}
+
+/** The two photo lists and the swap. */
+function PairChooser({
+  photos,
+  pair,
+  onChange,
+  resolveUri,
+}: {
+  readonly photos: readonly Photo[];
+  readonly pair: OverlayPair;
+  readonly onChange: (pair: OverlayPair) => void;
   readonly resolveUri: ResolveStoredFileUri;
 }) {
   const { t } = useTranslation();
@@ -147,7 +203,6 @@ function PairChooser({
         onChoose={choose}
         resolveUri={resolveUri}
       />
-      <AlignmentState alignments={alignments} baseId={pair.baseId} overlayId={pair.overlayId} />
     </View>
   );
 }
@@ -208,42 +263,32 @@ function PhotoChoice({
   );
 }
 
-/** Whether the pair has a stored alignment; read again for every pair and on a retry. */
+/** The text for every state of the alignment but a failed read. */
+const ALIGNMENT_TEXTS = {
+  stored: 'overlay.alignmentStored',
+  none: 'overlay.alignmentNone',
+  invalid: 'overlay.alignmentInvalid',
+  'invalid-photo-size': 'overlay.alignmentInvalidPhotoSize',
+} as const;
+
+/** Whether the pair has a stored alignment and whether the comparison uses it. */
 function AlignmentState({
-  alignments,
-  baseId,
-  overlayId,
+  alignment,
+  onRetry,
 }: {
-  readonly alignments: AlignmentReader;
-  readonly baseId: string;
-  readonly overlayId: string;
+  readonly alignment: ShownAlignment;
+  readonly onRetry: () => void;
 }) {
   const { t } = useTranslation();
-  // A retry bumps `attempt`; being a dependency, it makes the memo read again.
-  const [attempt, setAttempt] = useState(0);
-  const read = useMemo<AlignmentRead>(
-    () => readAlignment(alignments, { baseId, overlayId }),
-    // `attempt` is not read inside on purpose: it is only the retry trigger.
-    [alignments, baseId, overlayId, attempt],
-  );
   return (
     <View style={styles.section}>
       <Text accessibilityRole="header" style={styles.sectionTitle}>
         {t('overlay.alignmentTitle')}
       </Text>
-      {read.kind === 'failed' ? (
-        <AlignmentReadFailure
-          error={read.error}
-          onRetry={() => setAttempt((previous) => previous + 1)}
-        />
+      {alignment.kind === 'failed' ? (
+        <AlignmentReadFailure error={alignment.error} onRetry={onRetry} />
       ) : (
-        <Text>
-          {read.kind === 'stored'
-            ? t('overlay.alignmentStored')
-            : read.kind === 'none'
-              ? t('overlay.alignmentNone')
-              : t('overlay.alignmentInvalid')}
-        </Text>
+        <Text>{t(ALIGNMENT_TEXTS[alignment.kind])}</Text>
       )}
     </View>
   );

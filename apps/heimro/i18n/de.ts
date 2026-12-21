@@ -166,6 +166,27 @@ export const de = {
     // ADR-0043 §6: a broken stored alignment is never used; setting it again replaces it.
     alignmentInvalid:
       'Heimro kann die gespeicherte Ausrichtung dieser beiden Fotos nicht lesen und verwendet sie deshalb nicht. Die Fotos sind unverändert. Die beiden Fotos neu ausrichten.',
+    // ADR-0043 §1: aligning again is refused while a photo has no valid size, so no such advice.
+    alignmentInvalidPhotoSize:
+      'Heimro kann die gespeicherte Ausrichtung nicht verwenden, weil zu einem der beiden Fotos keine gültige Größe gespeichert ist. Die Fotos liegen deshalb ohne Ausrichtung übereinander. Ein anderes Foto wählen.',
+    // The comparison (#253): both photos on each other, faded or split by a divider.
+    compareTitle: 'Vergleich',
+    mode: { opacity: 'Deckkraft', swipe: 'Wischvergleich' },
+    // Read for the two photos; `base` and `overlay` are their `optionLabel`.
+    imageLabel: 'Basisfoto: {{base}}. Darüber das Überlagerungsfoto: {{overlay}}.',
+    opacityLabel: 'Deckkraft des Überlagerungsfotos',
+    opacityValue: 'Deckkraft des Überlagerungsfotos: {{percent}} %',
+    dividerLabel: 'Trennlinie: links das Überlagerungsfoto, rechts das Basisfoto',
+    swipeHint:
+      'Links das Überlagerungsfoto, rechts das Basisfoto. Die Trennlinie mit dem Finger nach links oder rechts ziehen.',
+    // The value a screen reader reads for the opacity and the divider.
+    percent: '{{percent}} %',
+    fileUnreadableTitle: {
+      base: 'Basisfoto kann nicht angezeigt werden',
+      overlay: 'Überlagerungsfoto kann nicht angezeigt werden',
+    },
+    fileUnreadable:
+      'Die Bilddatei dieses Fotos fehlt auf dem Gerät oder lässt sich nicht lesen. Heimro hat nichts verändert. Erneut versuchen oder unten ein anderes Foto wählen.',
     retry: 'Erneut versuchen',
   },
   // Changing a photo's note and stage from the wall detail (#190). The date stays as it is.
