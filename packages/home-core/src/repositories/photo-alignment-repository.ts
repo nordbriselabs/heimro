@@ -17,6 +17,8 @@ import {
 import type { NormalizedPoint } from '../entities/drawing-format';
 import type { PhotoSize } from '../entities/length-estimate';
 import type {
+  AnnotationTransfer,
+  AnnotationTransferError,
   PhotoAlignment,
   PhotoAlignmentError,
   PhotoAlignmentInput,
@@ -34,7 +36,8 @@ import {
 } from '../store/entity-writes';
 import type { SyncedRow } from '../store/synced-tables';
 import { writeTransaction, type Writer } from '../store/transaction';
-import type { EntityId } from '../sync';
+import type { EntityId, IdGenerator } from '../sync';
+import { transferAnnotations, type AlignedSizes } from './annotation-transfer';
 import { requireActiveAssignment } from './chain';
 import type { RepositoryContext } from './context';
 import { entityColumns, readRows, whereActive } from './reads';
@@ -135,6 +138,39 @@ export interface PhotoAlignmentRepository {
    *   naming `base_photo_id` or `overlay_photo_id`.
    */
   getByPair(basePhotoId: EntityId, overlayPhotoId: EntityId): PhotoAlignment | null;
+
+  /**
+   * Transfers the markings of the overlay photo of the active alignment `id` to its base photo
+   * (spec F7, A-F7-2, ADR-0043 §7), all of them or none, in one transaction with every
+   * `change_log` entry. Inside it, in this order: the alignment is read and checked like a single
+   * read (a broken one transfers nothing, ADR-0043 §6); both photos and the base photo's chain
+   * are active and consistent, on the same wall (`different-walls`), with valid sizes
+   * (`invalid-photo-size`, ADR-0043 §1); then every active marking of the overlay photo is
+   * mapped and stored as a new marking of the base photo, with copies of its active
+   * measurements as estimates ("ca."), unless the base photo holds it already, its stored points
+   * are broken, or a point would land outside the base photo (each counted in the result). So a
+   * second transfer creates no duplicates; a copy the user moved to the trash is transferred
+   * again. Undoing is moving the new markings to the trash, one by one.
+   *
+   * `newId` gives a lowercase UUID v7 (ADR-0007) for each new row; any other is refused by
+   * `insertEntity` (`invalidId`) and the transaction rolls back. A retry after a failed transfer
+   * may pass the same generator: what landed before counts as already transferred.
+   *
+   * @returns What was transferred and skipped; or, with nothing written, an
+   *   `AnnotationTransferError`.
+   * @throws {EntityWriteRejectedError} `invalidId` before any SQL for an `id` that is no string;
+   *   `invalidId` (`annotation` or `measurement`) for an ID from `newId` that is no UUID v7.
+   * @throws {DatabaseError} `entity-not-found` or `entity-deleted` for the alignment, a photo or
+   *   the base photo's chain; `assignment-mismatch` for an inconsistent chain;
+   *   `invalid-stored-value` (`photo_alignment`) for a broken alignment; `unknown-enum-value` for
+   *   a stored enum value this version does not know; `entity-exists` for an ID from `newId` that
+   *   is stored already; `write-failed` or `rollback-failed` from the write transaction. Nothing
+   *   is written after any of them.
+   */
+  transferAnnotations(
+    id: EntityId,
+    newId: IdGenerator,
+  ): Result<AnnotationTransfer, AnnotationTransferError>;
 }
 
 /** Facade: the alignment repository over the write path of #47, the chain checks and reads. */
@@ -228,6 +264,19 @@ export function createPhotoAlignmentRepository(
       const [row] = rows;
       return row === undefined ? null : toAlignment(row);
     },
+
+    transferAnnotations(id, newId) {
+      refuseNonStringId('photo_alignment', photoAlignment.id.name, id);
+      return writeTransaction<Result<AnnotationTransfer, AnnotationTransferError>>(
+        context,
+        (writer) => {
+          const stored = toAlignment(readActiveRow(writer, 'photo_alignment', id));
+          const photos = requireAlignablePhotos(writer, stored.basePhotoId, stored.overlayPhotoId);
+          if (!photos.ok) return photos;
+          return success(transferAnnotations(writer, stored, photos.value, newId));
+        },
+      );
+    },
   };
 }
 
@@ -241,7 +290,7 @@ function requireAlignablePhotos(
   writer: Writer,
   basePhotoId: EntityId,
   overlayPhotoId: EntityId,
-): Result<{ readonly baseSize: PhotoSize; readonly overlaySize: PhotoSize }, PhotoAlignmentError> {
+): Result<AlignedSizes, AnnotationTransferError> {
   const base = readActiveRow(writer, 'photo', basePhotoId);
   requireActiveAssignment(writer, 'photo', base);
   const overlay = readActiveRow(writer, 'photo', overlayPhotoId);
