@@ -40,10 +40,13 @@ export {
 } from './alignment-geometry';
 export type { AlignmentValueFormatError, StoredErrorPxError } from './alignment-format';
 export type {
+  AnnotationTransfer,
+  AnnotationTransferError,
   PhotoAlignment,
   PhotoAlignmentError,
   PhotoAlignmentInput,
   PhotoAlignmentPatch,
+  TransferredAnnotation,
 } from './photo-alignment';
 export type { Annotation, AnnotationInput, AnnotationPatch } from './annotation';
 export type { Calibration, CalibrationInput, CalibrationInputError } from './calibration';

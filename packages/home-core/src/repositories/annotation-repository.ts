@@ -37,7 +37,7 @@ import { entityColumns, readRows, whereActive } from './reads';
  * The order of the markings of a photo: oldest first, equal ones by ID. So a marking drawn later
  * lies above an earlier one, and the order never depends on the database's choice.
  */
-const LIST_ORDER = [asc(annotation.createdAt), asc(annotation.id)];
+export const LIST_ORDER = [asc(annotation.createdAt), asc(annotation.id)];
 
 /**
  * A marking whose stored points break their format (ADR-0041 §6): it does not parse, fails the
@@ -219,7 +219,7 @@ function encodePoints(kind: AnnotationKind, points: AnnotationInput['points']): 
  *
  * @throws {DatabaseError} `unknown-enum-value` naming the table, the row's ID and the column.
  */
-function toEntry(row: SyncedRow<'annotation'>): AnnotationListEntry {
+export function toEntry(row: SyncedRow<'annotation'>): AnnotationListEntry {
   const kind = readEnumValue({
     table: 'annotation',
     id: row.id,
@@ -248,7 +248,7 @@ function toEntry(row: SyncedRow<'annotation'>): AnnotationListEntry {
  * @throws {DatabaseError} `invalid-stored-value` (`annotation`, the row's ID, `points`) with the
  *   entry's reason for a broken one (ADR-0041 §6, single-row reads).
  */
-function requireValid(entry: AnnotationListEntry): Annotation {
+export function requireValid(entry: AnnotationListEntry): Annotation {
   if (entry.status === 'valid') return entry.annotation;
   throw new DatabaseError({
     code: 'invalid-stored-value',

@@ -26,7 +26,7 @@ import type { RepositoryContext } from './context';
 import { entityColumns, readRows, whereActive } from './reads';
 
 /** The order of the measurements of a marking: oldest first, equal ones by ID. */
-const LIST_ORDER = [asc(measurement.createdAt), asc(measurement.id)];
+export const LIST_ORDER = [asc(measurement.createdAt), asc(measurement.id)];
 
 /** What `MeasurementRepository.update` returns: the stored Measurement, or every invalid field. */
 type UpdateResult = Result<Measurement, ValidationError<keyof MeasurementPatch>>;
@@ -156,7 +156,7 @@ function refuseUnknownReference(reference: unknown): void {
  *
  * @throws {DatabaseError} `unknown-enum-value` naming the table, the row's ID and the column.
  */
-function toMeasurement(row: SyncedRow<'measurement'>): Measurement {
+export function toMeasurement(row: SyncedRow<'measurement'>): Measurement {
   const reference = readEnumValue({
     table: 'measurement',
     id: row.id,
