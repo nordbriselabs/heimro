@@ -1,5 +1,7 @@
 import type { EntityId, SyncFields } from '../sync';
 import type { AlignmentTransform, ControlPointPair } from './alignment-geometry';
+import type { Annotation } from './annotation';
+import type { Measurement } from './measurement';
 import type { ValidationError } from './validation';
 
 /**
@@ -69,3 +71,39 @@ export type PhotoAlignmentError =
   | { readonly kind: 'points-too-close'; readonly photo: 'base' | 'overlay' }
   | { readonly kind: 'transform-out-of-range' }
   | { readonly kind: 'invalid-computed-error-px' };
+
+/** A marking transferred to the base photo, with the measurements copied along. */
+export interface TransferredAnnotation {
+  /** The new marking of the base photo: `sourceAnnotationId` set, `isTransferred` true. */
+  readonly annotation: Annotation;
+  /** Copies of the source marking's active measurements, each `isEstimated` true ("ca."). */
+  readonly measurements: readonly Measurement[];
+}
+
+/**
+ * What a transfer of the overlay photo's markings to the base photo did (spec F7, A-F7-2,
+ * ADR-0043 §7). Every active marking of the overlay photo is counted in exactly one field.
+ */
+export interface AnnotationTransfer {
+  /** The new markings of the base photo, in the order of the overlay photo's markings. */
+  readonly transferred: readonly TransferredAnnotation[];
+  /**
+   * Markings the base photo holds already: an active marking of the base photo was transferred
+   * from it, or it was itself transferred from an active marking of the base photo.
+   */
+  readonly alreadyTransferred: number;
+  /** Markings with a point that would land outside the base photo; never clamped (ADR-0043 §7). */
+  readonly skippedOutside: number;
+  /** Markings whose stored points break their format (ADR-0041 §6); never transferred. */
+  readonly skippedInvalid: number;
+}
+
+/**
+ * Why nothing was transferred (ADR-0043 §1, §7), for developers: a code, never a value or a size.
+ *
+ * - `different-walls`: the photos no longer belong to the same wall, or one belongs to no wall.
+ * - `invalid-photo-size`: a photo's stored `width_px` or `height_px` is no finite number above 0;
+ *   the alignment counts as faulty.
+ */
+export type AnnotationTransferError =
+  { readonly kind: 'different-walls' } | { readonly kind: 'invalid-photo-size' };
