@@ -56,6 +56,15 @@ export function shownAlignment(
 }
 
 /**
+ * Whether both photos have a valid stored size. Without one home-core refuses every alignment of
+ * the pair (ADR-0043 §1), so the app does not offer to set it.
+ */
+export function haveValidSizes(base: PhotoPixelSize, overlay: PhotoPixelSize): boolean {
+  // `fittedPhotoBox` is the one check of a photo's size here; it is null for an invalid one.
+  return [base, overlay].every((photo) => fittedPhotoBox({ width: 1, height: 1 }, photo) !== null);
+}
+
+/**
  * Both photos in `frame`: the base photo fitted, the overlay photo where `transform` puts it.
  * Without a transform, or with one that a photo's size makes unusable, both photos are fitted into
  * the frame, unturned. Null before the first layout.

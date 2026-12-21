@@ -18,6 +18,9 @@
  * on the selected marking moves it instead of the photo; it is shown at its new place while the
  * finger moves and reported once with `onMove` when the finger lifts. A cancelled drag reports
  * nothing and shows the marking where it was.
+ *
+ * Aligning two photos (#254) shows its control points here (`controlPoints`); a drag that starts on
+ * one moves it the same way and reports it with `onMoveControlPoint`.
  */
 import type { Annotation, EntityId, NormalizedPoint } from '@nordbrise/home-core';
 import { useMemo, useRef, useState } from 'react';
@@ -97,11 +100,23 @@ export interface PhotoEditorCanvasProps {
   readonly labels?: ReadonlyMap<EntityId, string>;
   /** The points of the reference measure to show (#223), above the markings; null for none. */
   readonly reference?: readonly NormalizedPoint[] | null;
+  /** The control points of an alignment (#254), above the markings; null for none. */
+  readonly controlPoints?: readonly NormalizedPoint[] | null;
+  /**
+   * The control point `index` was dragged to `point` and the finger lifted (#254). Left out, a
+   * drag on it pans the photo as everywhere else.
+   */
+  readonly onMoveControlPoint?: (index: number, point: NormalizedPoint) => void;
 }
 
-/** The marking being dragged: its points when the drag started and where it is now. */
+/** What a drag moves: the selected marking, or a control point by its position (#254). */
+type DragTarget =
+  | { readonly kind: 'marking'; readonly markingId: EntityId }
+  | { readonly kind: 'control-point'; readonly index: number };
+
+/** What is being dragged: its points when the drag started and where it is now. */
 interface Drag {
-  readonly markingId: EntityId;
+  readonly target: DragTarget;
   readonly from: readonly NormalizedPoint[];
   points: readonly NormalizedPoint[];
 }
@@ -121,6 +136,8 @@ export function PhotoEditorCanvas({
   onMove,
   labels,
   reference = null,
+  controlPoints = null,
+  onMoveControlPoint,
 }: PhotoEditorCanvasProps) {
   const scale = useRef(new Animated.Value(MIN_SCALE)).current;
   const translateX = useRef(new Animated.Value(0)).current;
@@ -132,19 +149,39 @@ export function PhotoEditorCanvas({
   const frameRef = useRef<Size>(frame);
   // The zoom the drawing layer sizes its lines for; set when a gesture ends, not per frame.
   const [layerZoom, setLayerZoom] = useState(MIN_SCALE);
-  // The marking being dragged (#222), and its points as shown while the finger moves.
+  // What is being dragged (#222, #254), and its points as shown while the finger moves.
   const drag = useRef<Drag | null>(null);
-  const [dragged, setDragged] = useState<MoveRequest | null>(null);
+  const [dragged, setDragged] = useState<Pick<Drag, 'target' | 'points'> | null>(null);
 
-  /** Starts a drag of the selected marking if `start` (where the finger went down) is on it. */
+  /** Starts a drag of the control point nearest to `start`; false if none is under the finger. */
+  const startControlPointDrag = (start: { x: number; y: number }): boolean => {
+    if (onMoveControlPoint === undefined || controlPoints === null) return false;
+    const targets = controlPoints.map((point, index) => ({ id: String(index), points: [point] }));
+    const id = nearestMarking(start, targets, photo, frameRef.current, shown.current);
+    const index = targets.findIndex((target) => target.id === id);
+    const point = controlPoints[index];
+    if (point === undefined) return false;
+    drag.current = { target: { kind: 'control-point', index }, from: [point], points: [point] };
+    return true;
+  };
+
+  /**
+   * Starts a drag of a control point or of the selected marking if `start` (where the finger went
+   * down) is on it.
+   */
   const startDrag = (start: { x: number; y: number }): void => {
     drag.current = null;
+    if (startControlPointDrag(start)) return;
     if (onMove === undefined || selectedId === null) return;
     const marking = markings.find((candidate) => candidate.id === selectedId);
     if (marking === undefined) return;
     const distance = screenDistance(start, marking.points, photo, frameRef.current, shown.current);
     if (distance > HIT_RADIUS_PT) return;
-    drag.current = { markingId: marking.id, from: marking.points, points: marking.points };
+    drag.current = {
+      target: { kind: 'marking', markingId: marking.id },
+      from: marking.points,
+      points: marking.points,
+    };
   };
 
   /** Ends the drag: reports the new points unless it was cancelled or moved nothing. */
@@ -153,7 +190,13 @@ export function PhotoEditorCanvas({
     drag.current = null;
     setDragged(null);
     if (ended === null || canceled || samePoints(ended.points, ended.from)) return;
-    onMove?.({ markingId: ended.markingId, points: ended.points });
+    const { target, points } = ended;
+    if (target.kind === 'marking') {
+      onMove?.({ markingId: target.markingId, points });
+      return;
+    }
+    const [point] = points;
+    if (point !== undefined) onMoveControlPoint?.(target.index, point);
   };
 
   const show = (next: ViewTransform): void => {
@@ -211,7 +254,7 @@ export function PhotoEditorCanvas({
         );
         if (delta === null) return;
         moving.points = movedPoints(moving.from, delta);
-        setDragged({ markingId: moving.markingId, points: moving.points });
+        setDragged({ target: moving.target, points: moving.points });
         return;
       }
       const start = atStart.current;
@@ -266,6 +309,14 @@ export function PhotoEditorCanvas({
     [translateX, translateY, scale],
   );
   const box = fittedPhotoBox(frame, photo);
+  const draggedMarking: MoveRequest | null =
+    dragged?.target.kind === 'marking'
+      ? { markingId: dragged.target.markingId, points: dragged.points }
+      : null;
+  const draggedIndex = dragged?.target.kind === 'control-point' ? dragged.target.index : null;
+  const shownControlPoints = controlPoints?.map((point, index) =>
+    index === draggedIndex ? (dragged?.points[0] ?? point) : point,
+  );
 
   return (
     <GestureDetector gesture={gestures}>
@@ -291,7 +342,7 @@ export function PhotoEditorCanvas({
                 ]}
               />
               <MarkingLayer
-                markings={withMovedPoints(markings, dragged)}
+                markings={withMovedPoints(markings, draggedMarking)}
                 photo={photo}
                 box={box}
                 zoom={layerZoom}
@@ -299,6 +350,7 @@ export function PhotoEditorCanvas({
                 selectedId={selectedId}
                 labels={labels}
                 reference={reference}
+                controlPoints={shownControlPoints}
               />
             </>
           )}

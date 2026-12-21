@@ -18,6 +18,9 @@ import type { WallPhotosRead } from '../walls/wall-detail';
 /** The route of the overlay; static, so Expo Router matches it before `wall/[wallId]`. */
 const OVERLAY_ROUTE = '/wall/overlay';
 
+/** The route of aligning two photos (#254); static, as `OVERLAY_ROUTE`. */
+const ALIGN_ROUTE = '/wall/align';
+
 /** The fewest photos an overlay needs: a base and a different overlay photo. */
 const MIN_PHOTOS = 2;
 
@@ -35,6 +38,11 @@ export function canOpenOverlay(photos: WallPhotosRead): boolean {
 export interface OverlayPair {
   readonly baseId: EntityId;
   readonly overlayId: EntityId;
+}
+
+/** Where "Fotos ausrichten" and "Neu ausrichten" lead: setting the control points of `pair`. */
+export function alignHref(wallId: EntityId, { baseId, overlayId }: OverlayPair) {
+  return { pathname: ALIGN_ROUTE, params: { wallId, baseId, overlayId } } as const;
 }
 
 /** Which of the two Photos a choice sets. */
