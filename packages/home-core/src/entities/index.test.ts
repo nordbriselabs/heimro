@@ -105,6 +105,7 @@ describe('public API (src/index.ts)', () => {
       'createFloorRepository',
       'createInMemoryPurgeSkipCounter',
       'createMeasurementRepository',
+      'createPhotoAlignmentRepository',
       'createPhotoRepository',
       'createProperty',
       'createPropertyRepository',

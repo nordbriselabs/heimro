@@ -9,6 +9,7 @@
  * id, column), never stored user data.
  */
 
+import type { AlignmentValueFormatError, StoredErrorPxError } from '../entities/alignment-format';
 import type { DrawingValueFormatError } from '../entities/drawing-format';
 import type { ChangedFieldsFormatError } from '../store/changed-fields';
 import type { EntityId, SyncedEntity } from '../sync';
@@ -300,16 +301,22 @@ export type DatabaseErrorDetail =
   | ({ readonly code: 'unknown-enum-value' } & StoredValueLocation)
   /**
    * A stored value breaks its documented format, e.g. `change_log.changed_fields` or a drawing
-   * JSON column (`annotation.points`, `calibration.point_a`/`point_b`, ADR-0041 §6).
+   * JSON column (`annotation.points`, `calibration.point_a`/`point_b`, ADR-0041 §6), or a column of
+   * `photo_alignment` (`transform`, `control_points`, `error_px`; ADR-0043 §6).
    */
   | ({
       readonly code: 'invalid-stored-value';
       /**
        * Which rule of the format the value breaks, for developers: a code, never the value. Set
-       * for `change_log.changed_fields` (`ChangedFieldsFormatError`) and the drawing JSON columns
-       * (`DrawingValueFormatError`).
+       * for `change_log.changed_fields` (`ChangedFieldsFormatError`), the drawing JSON columns
+       * (`DrawingValueFormatError`), `photo_alignment.transform`/`control_points`
+       * (`AlignmentValueFormatError`) and `photo_alignment.error_px` (`StoredErrorPxError`).
        */
-      readonly reason?: ChangedFieldsFormatError | DrawingValueFormatError;
+      readonly reason?:
+        | ChangedFieldsFormatError
+        | DrawingValueFormatError
+        | AlignmentValueFormatError
+        | StoredErrorPxError;
     } & StoredValueLocation)
   /**
    * The `device_local` row `device_id` is missing, or its value is not a lowercase UUID v7, after

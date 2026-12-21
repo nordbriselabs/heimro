@@ -38,8 +38,13 @@ export {
   type AlignmentTransform,
   type ControlPointPair,
 } from './alignment-geometry';
-export type { AlignmentValueFormatError } from './alignment-format';
-export type { PhotoAlignment } from './photo-alignment';
+export type { AlignmentValueFormatError, StoredErrorPxError } from './alignment-format';
+export type {
+  PhotoAlignment,
+  PhotoAlignmentError,
+  PhotoAlignmentInput,
+  PhotoAlignmentPatch,
+} from './photo-alignment';
 export type { Annotation, AnnotationInput, AnnotationPatch } from './annotation';
 export type { Calibration, CalibrationInput, CalibrationInputError } from './calibration';
 export type { DrawingValueFormatError, NormalizedPoint } from './drawing-format';

@@ -17,9 +17,12 @@
  *
  * A value for a JSON column (`JSON_COLUMNS`) must pass the column's registered Zod schema
  * (`JSON_COLUMN_SCHEMAS`); a column without one refuses every value. The drawing columns of
- * `annotation` and `calibration` have their schemas (ADR-0041); until `photo_alignment` (F7) and
- * `setting.value` get theirs, no row of those tables can be inserted (their JSON columns are NOT
- * NULL). That is intended: no JSON is stored before its structure is fixed and checked.
+ * `annotation` and `calibration` have their schemas (ADR-0041), `photo_alignment` since schema
+ * version 6 (ADR-0043); until `setting.value` gets its schema, no `setting` row can be inserted
+ * (the column is NOT NULL). That is intended: no JSON is stored before its structure is fixed and
+ * checked. These helpers accept any finite `photo_alignment.error_px`, so only
+ * `PhotoAlignmentRepository` inserts or updates that table, computing it (ADR-0043 §4;
+ * `src/repositories/photo-alignment-writers.test.ts`).
  *
  * ADR-0012 R6 checks every backup against storage rules, and one stored value that breaks them
  * makes every later backup fail until the value is gone. The helpers enforce these of them,
@@ -225,8 +228,8 @@ export class EntityWriteRejectedError extends Error {
  * was still replayed from the WAL after a crash, the retry then throws `entity-exists` instead of
  * storing the entity twice: the app can treat that as "already saved".
  *
- * Until their JSON schemas are registered, every insert into `photo_alignment` and `setting` is
- * refused, at the latest with `unvalidatedJsonColumn` (see the file comment).
+ * Until the schema of `setting.value` is registered, every insert into `setting` is refused, at
+ * the latest with `unvalidatedJsonColumn` (see the file comment).
  *
  * @throws {EntityWriteRejectedError} before any statement: `unknownField` (also for
  *   `createdAt`, `updatedAt`, `deletedAt` or `trashGroupId` in `row`), `missingField`, `wrongValueType`,
