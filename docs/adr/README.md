@@ -61,3 +61,4 @@ All architecture decisions of Nordbrise Labs live here – for all products and 
 | 0040 | [The native module creates and writes stored files itself](0040-native-exclusive-write-of-stored-files.md)                      | heimro    | Proposed   |
 | 0041 | [JSON format of annotation points and calibration points](0041-json-format-of-annotation-points-and-calibration-points.md)      | home-core | Proposed   |
 | 0042 | [`react-native-svg` as the drawing layer of the photo editor](0042-react-native-svg-as-the-photo-editor-drawing-layer.md)       | heimro    | Proposed   |
+| 0043 | [Storage format of photo alignment](0043-storage-format-of-photo-alignment.md)                                                  | home-core | Proposed   |
