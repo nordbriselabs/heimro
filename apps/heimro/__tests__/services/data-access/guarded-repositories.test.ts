@@ -90,6 +90,14 @@ const METHODS: readonly {
     ],
   },
   { repository: 'annotation', method: 'update', access: 'write', args: [ID, { label: 'Dose' }] },
+  { repository: 'measurement', method: 'listByAnnotation', access: 'read', args: [ID] },
+  {
+    repository: 'measurement',
+    method: 'create',
+    access: 'write',
+    args: [ID, { annotationId: OTHER_ID, reference: 'floor', distanceCm: 30 }],
+  },
+  { repository: 'measurement', method: 'update', access: 'write', args: [ID, { distanceCm: 31 }] },
   {
     repository: 'trash',
     method: 'countCascade',
@@ -440,6 +448,7 @@ describe('createGuardedRepositories', () => {
     expect(Object.keys(repositories).sort()).toEqual([
       'annotation',
       'floor',
+      'measurement',
       'photo',
       'property',
       'room',

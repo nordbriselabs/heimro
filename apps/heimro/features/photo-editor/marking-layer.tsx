@@ -9,14 +9,18 @@
  * The selected marking (#222) gets a wide white outline instead of the dark one, so the choice
  * shows by its shape and not by a colour alone.
  *
- * Only the shape elements ADR-0042 allows (`Svg`, `G`, `Line`, `Polyline`, `Circle`); no user
- * text reaches the layer. It takes no touches and is hidden from screen readers: the legend below
- * the photo names what is drawn.
+ * The distances of a marking (#224) are written next to it, above its highest point, as one line
+ * of text the editor builds from stored numbers (`labels`), white with a dark outline.
+ *
+ * Only elements ADR-0042 allows (`Svg`, `G`, `Line`, `Polyline`, `Circle`, `Text`); no text the
+ * user typed reaches the layer. It takes no touches and is hidden from screen readers: the legend
+ * and the distances below the photo name what is drawn.
  */
 import type { Annotation, NormalizedPoint } from '@nordbrise/home-core';
-import { Circle, G, Line, Polyline, Svg } from 'react-native-svg';
+import { Circle, G, Line, Polyline, Svg, Text } from 'react-native-svg';
 
 import {
+  labelPlacement,
   photoViewBox,
   polylinePoints,
   sizeInViewBox,
@@ -53,6 +57,20 @@ export const SELECTED_OUTLINE_PT = 4;
 /** The selected marking's outline colour: white, so the choice shows by more than its colour. */
 export const SELECTED_OUTLINE_COLOR = '#ffffff';
 
+/** The font size of a marking's distances on screen, in points (#224). */
+export const LABEL_FONT_PT = 14;
+
+/** The space between a marking's highest point and its distances, on screen, in points. */
+export const LABEL_GAP_PT = POINT_RADIUS_PT + 4;
+
+/** The colour of a marking's distances; the dark outline keeps it readable on a light wall. */
+export const LABEL_COLOR = '#ffffff';
+
+/** The test ID of the distances written next to the marking `id`. */
+export function labelTestId(id: string): string {
+  return `photo-editor-label-${id}`;
+}
+
 /** Props of `MarkingLayer`. */
 export interface MarkingLayerProps {
   /** The valid markings of the photo, in drawing order (a later one lies above). */
@@ -66,6 +84,8 @@ export interface MarkingLayerProps {
   readonly draft?: DraftStroke | null;
   /** The selected marking (#222), drawn with a wide white outline; null for none. */
   readonly selectedId?: string | null;
+  /** The text written next to each marking, by its ID: its distances (#224). */
+  readonly labels?: ReadonlyMap<string, string>;
 }
 
 /** A stroke being drawn: its utility and the points set so far, in drawing order. */
@@ -82,6 +102,7 @@ export function MarkingLayer({
   zoom,
   draft = null,
   selectedId = null,
+  labels = NO_LABELS,
 }: MarkingLayerProps) {
   const toViewBox = (sizePt: number): number => sizeInViewBox(sizePt, photo, box.width, zoom);
   const sizes: MarkingSizes = {
@@ -118,12 +139,74 @@ export function MarkingLayer({
           />
         </G>
       ))}
+      {markings.map((marking) => {
+        const text = labels.get(marking.id);
+        if (text === undefined) return null;
+        return (
+          <Label
+            key={marking.id}
+            id={marking.id}
+            text={text}
+            points={marking.points}
+            photo={photo}
+            toViewBox={toViewBox}
+          />
+        );
+      })}
       {draft === null || draft.points.length === 0 ? null : (
         <G testID={DRAFT_TEST_ID}>
           <Draft draft={draft} photo={photo} sizes={sizes} />
         </G>
       )}
     </Svg>
+  );
+}
+
+/** No text next to any marking. Module level, so the default stays the same object. */
+const NO_LABELS: ReadonlyMap<string, string> = new Map();
+
+/**
+ * The text next to one marking, above every marking so no line covers it: a dark outline below,
+ * the white text above.
+ */
+function Label({
+  id,
+  text,
+  points,
+  photo,
+  toViewBox,
+}: {
+  readonly id: string;
+  readonly text: string;
+  readonly points: readonly NormalizedPoint[];
+  readonly photo: PhotoPixelSize;
+  readonly toViewBox: (sizePt: number) => number;
+}) {
+  const fontSize = toViewBox(LABEL_FONT_PT);
+  const place = labelPlacement(points, photo, toViewBox(LABEL_GAP_PT), fontSize);
+  if (place === null) return null;
+  const shared = {
+    x: place.x,
+    y: place.y,
+    fontSize,
+    fontWeight: 'bold',
+    textAnchor: place.anchor,
+  } as const;
+  return (
+    <G testID={labelTestId(id)}>
+      <Text
+        {...shared}
+        fill={OUTLINE_COLOR}
+        stroke={OUTLINE_COLOR}
+        strokeWidth={toViewBox(2 * OUTLINE_PT)}
+        strokeLinejoin="round"
+      >
+        {text}
+      </Text>
+      <Text {...shared} fill={LABEL_COLOR}>
+        {text}
+      </Text>
+    </G>
   );
 }
 

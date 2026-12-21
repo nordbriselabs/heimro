@@ -39,11 +39,13 @@ export {
   type LengthEstimateError,
   type PhotoSize,
 } from './length-estimate';
-export type {
-  Measurement,
-  MeasurementInput,
-  MeasurementPatch,
-  MeasurementReference,
+export {
+  MEASUREMENT_DISTANCE_MAX_CM,
+  MEASUREMENT_REFERENCES,
+  type Measurement,
+  type MeasurementInput,
+  type MeasurementPatch,
+  type MeasurementReference,
 } from './measurement';
 export {
   checkPhotoPatch,

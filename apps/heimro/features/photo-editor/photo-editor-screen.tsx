@@ -11,12 +11,16 @@
  * the trash after a confirmation. The mode switches only between strokes and moves, never while
  * one waits for its save. The reference measure comes with its own issue.
  *
+ * For the selected marking the user types in its distances to the floor, the ceiling or a wall
+ * edge in centimetres (#224, `use-marking-distances.ts`); each is saved in its own transaction,
+ * and the stored ones are written next to their marking on the photo and listed below it.
+ *
  * Reading changes no data and never touches the photo file. A photo whose file is missing or
  * unreadable gets a message with a retry, like the full view; markings whose stored points break
  * their format (ADR-0041 §6) are not drawn and are counted in a note. An unknown ID gets the "not
  * found" message of `RouteEntityScreen` with the way back to Home, and a failed read its message.
  */
-import type { Annotation, EntityId, Photo } from '@nordbrise/home-core';
+import type { Annotation, EntityId, Measurement, Photo } from '@nordbrise/home-core';
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -29,10 +33,12 @@ import type { ReadyDataAccess } from '../../services/data-access/data-access';
 import type { ResolveStoredFileUri } from '../../services/files/stored-file-uri';
 import type { FindEntity, RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
+import { latestByReference } from './distance-input';
 import { DrawingTools, KindOption } from './drawing-tools';
 import { PhotoEditorCanvas } from './photo-editor-canvas';
 import { withMovedPoints } from './save-move';
 import { SelectionTools } from './selection-tools';
+import { useMarkingDistances } from './use-marking-distances';
 import { useMarkingSelection } from './use-marking-selection';
 import { useStrokeDrawing } from './use-stroke-drawing';
 import { countByUtility, UTILITY_COLORS } from './utility-colors';
@@ -52,11 +58,16 @@ export interface PhotoMarkings {
   readonly markings: readonly Annotation[];
   /** How many markings are broken (ADR-0041 §6) and not drawn. */
   readonly invalidCount: number;
+  /**
+   * The shown distances of each valid marking that has any (#224), one per reference
+   * (`latestByReference`), by the marking's ID.
+   */
+  readonly distances: ReadonlyMap<EntityId, readonly Measurement[]>;
 }
 
 /**
- * Reads the Photo `id` and its markings. Null for a Photo that is missing or in the trash. Module
- * level, so the lookup runs once per ID.
+ * Reads the Photo `id`, its markings and their distances. Null for a Photo that is missing or in
+ * the trash. Module level, so the lookup runs once per ID.
  */
 export const findPhotoMarkings: FindEntity<PhotoMarkings> = (repositories, id) => {
   const photo = repositories.photo.findById(id);
@@ -67,8 +78,16 @@ export const findPhotoMarkings: FindEntity<PhotoMarkings> = (repositories, id) =
     if (entry.status === 'valid') markings.push(entry.annotation);
     else invalidCount += 1;
   }
-  return { photo, markings, invalidCount };
+  const distances = new Map<EntityId, readonly Measurement[]>();
+  for (const marking of markings) {
+    const shown = latestByReference(repositories.measurement.listByAnnotation(marking.id));
+    if (shown.length > 0) distances.set(marking.id, shown);
+  }
+  return { photo, markings, invalidCount, distances };
 };
+
+/** No distances: the shown list of a marking without any. */
+const NO_DISTANCES: readonly Measurement[] = [];
 
 /** Props of `PhotoEditorScreen`. */
 export interface PhotoEditorScreenProps {
@@ -112,6 +131,19 @@ export function withSavedMarkings(
     if (!ids.has(marking.id)) shown.push(marking);
   }
   return shown;
+}
+
+/**
+ * The text written next to each marking with distances (#224): the text of each shown distance
+ * (`describe`), in the order of `latestByReference`, separated by two spaces.
+ */
+export function distanceLabels(
+  distances: ReadonlyMap<EntityId, readonly Measurement[]>,
+  describe: (measurement: Measurement) => string,
+): ReadonlyMap<EntityId, string> {
+  const labels = new Map<EntityId, string>();
+  for (const [id, shown] of distances) labels.set(id, shown.map(describe).join('  '));
+  return labels;
 }
 
 /** What a tap on the photo does (#222). */
@@ -164,8 +196,23 @@ function PhotoEditor({
   // A selected marking that a new read no longer holds (deleted, or gone) is no longer selected.
   const selected = markings.find((marking) => marking.id === selection.selectedId) ?? null;
   const selecting = mode === 'select';
+  const storedDistances =
+    selected === null ? NO_DISTANCES : (found.distances.get(selected.id) ?? NO_DISTANCES);
+  const distances = useMarkingDistances({
+    access,
+    annotationId: selecting ? (selected?.id ?? null) : null,
+    stored: storedDistances,
+    onReload: reload,
+  });
+  // A waiting distance keeps its marking selected, as a waiting move does.
+  const selectionFree = selection.free && distances.free;
+  const labels = distanceLabels(found.distances, (measurement) =>
+    t(`photoEditor.distance.onPhoto.${measurement.reference}`, {
+      number: format.number(measurement.distanceCm),
+    }),
+  );
   const canSwitchTo = (next: EditorMode): boolean =>
-    next === 'select' ? drawing.points.length === 0 && !drawing.waiting : selection.free;
+    next === 'select' ? drawing.points.length === 0 && !drawing.waiting : selectionFree;
   const switchMode = (next: EditorMode): void => {
     if (next === mode || !canSwitchTo(next)) return;
     if (next === 'draw') selection.select(null);
@@ -214,8 +261,9 @@ function PhotoEditor({
               draft={drawing.draft}
               onTapPoint={!selecting && drawing.drawing ? drawing.tapPoint : undefined}
               selectedId={selected?.id ?? null}
-              onSelect={selecting && selection.free ? selection.select : undefined}
-              onMove={selecting && selection.free ? selection.move : undefined}
+              onSelect={selecting && selectionFree ? selection.select : undefined}
+              onMove={selecting && selectionFree ? selection.move : undefined}
+              labels={labels}
             />
           )}
         </View>
@@ -233,7 +281,12 @@ function PhotoEditor({
             ))}
           </View>
           {selecting ? (
-            <SelectionTools selection={selection} selected={selected} />
+            <SelectionTools
+              selection={selection}
+              selected={selected}
+              distances={distances}
+              stored={storedDistances}
+            />
           ) : (
             <DrawingTools drawing={drawing} />
           )}

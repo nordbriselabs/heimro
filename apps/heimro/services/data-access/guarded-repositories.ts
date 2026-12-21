@@ -8,6 +8,7 @@
 import {
   createAnnotationRepository,
   createFloorRepository,
+  createMeasurementRepository,
   createPhotoRepository,
   createPropertyRepository,
   createRoomRepository,
@@ -16,6 +17,7 @@ import {
   DatabaseError,
   type AnnotationRepository,
   type FloorRepository,
+  type MeasurementRepository,
   type PhotoRepository,
   type PropertyRepository,
   type RepositoryContext,
@@ -35,6 +37,8 @@ export interface Repositories {
   readonly photo: PhotoRepository;
   /** The markings of a photo (F4, #219). */
   readonly annotation: AnnotationRepository;
+  /** The distances of a marking to floor, ceiling or a wall edge (F4, #224). */
+  readonly measurement: MeasurementRepository;
   /** Moves any cascade root to the trash with its cascade, and restores it (#1). */
   readonly trash: TrashRepository;
 }
@@ -101,6 +105,7 @@ export function createGuardedRepositories(
       wall: createWallRepository(context),
       photo: createPhotoRepository(context),
       annotation: createAnnotationRepository(context),
+      measurement: createMeasurementRepository(context),
       trash: createTrashRepository(context),
     },
     guards,
@@ -126,6 +131,7 @@ export function guardRepositories(
     wall: guardWall(repositories.wall, guard),
     photo: guardPhoto(repositories.photo, guard),
     annotation: guardAnnotation(repositories.annotation, guard),
+    measurement: guardMeasurement(repositories.measurement, guard),
     trash: guardTrash(repositories.trash, guard),
   };
 }
@@ -249,6 +255,17 @@ function guardPhoto(repository: PhotoRepository, guard: CallGuard): PhotoReposit
 function guardAnnotation(repository: AnnotationRepository, guard: CallGuard): AnnotationRepository {
   return {
     listByPhoto: (photoId) => guard.read(() => repository.listByPhoto(photoId)),
+    create: (id, input) => guard.write(() => repository.create(id, input)),
+    update: (id, patch) => guard.write(() => repository.update(id, patch)),
+  };
+}
+
+function guardMeasurement(
+  repository: MeasurementRepository,
+  guard: CallGuard,
+): MeasurementRepository {
+  return {
+    listByAnnotation: (annotationId) => guard.read(() => repository.listByAnnotation(annotationId)),
     create: (id, input) => guard.write(() => repository.create(id, input)),
     update: (id, patch) => guard.write(() => repository.update(id, patch)),
   };

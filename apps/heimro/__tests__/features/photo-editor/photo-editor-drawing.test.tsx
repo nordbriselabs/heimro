@@ -132,6 +132,8 @@ function fakeDrawingStore(initial: readonly Annotation[]) {
           .map((annotation) => ({ status: 'valid' as const, annotation })),
       create,
     },
+    // No distances here (#224); the editor reads them with every marking.
+    measurement: { listByAnnotation: () => [] },
   };
   const access: ReadyDataAccess = {
     kind: 'ready',

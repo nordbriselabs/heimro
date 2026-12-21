@@ -201,6 +201,8 @@ function fakeSelectionStore(initial: readonly Annotation[]) {
       },
       update,
     },
+    // No distances here (#224); the editor reads them with every marking.
+    measurement: { listByAnnotation: () => [] },
     trash: {
       countCascade: (root: CascadeRoot) => {
         trashCalls.push(`count ${root.entity} ${root.id}`);

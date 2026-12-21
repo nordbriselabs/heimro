@@ -93,6 +93,8 @@ export interface PhotoEditorCanvasProps {
    * on it pans the photo as everywhere else.
    */
   readonly onMove?: (request: MoveRequest) => void;
+  /** The text written next to each marking, by its ID: its distances (#224). */
+  readonly labels?: ReadonlyMap<EntityId, string>;
 }
 
 /** The marking being dragged: its points when the drag started and where it is now. */
@@ -115,6 +117,7 @@ export function PhotoEditorCanvas({
   selectedId = null,
   onSelect,
   onMove,
+  labels,
 }: PhotoEditorCanvasProps) {
   const scale = useRef(new Animated.Value(MIN_SCALE)).current;
   const translateX = useRef(new Animated.Value(0)).current;
@@ -291,6 +294,7 @@ export function PhotoEditorCanvas({
                 zoom={layerZoom}
                 draft={draft}
                 selectedId={selectedId}
+                labels={labels}
               />
             </>
           )}

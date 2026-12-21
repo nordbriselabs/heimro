@@ -158,7 +158,9 @@ Expo Router, the routes in `app/` (spec → "Screens and navigation", #305):
   drawn by tapping and saved after each stroke, and a point named Steckdose, Anschluss or Ventil is
   set and saved with one tap; in the mode "Auswählen" a marking is selected by tap, moved by
   dragging and saved when the finger lifts, or moved to the trash with its measurements after a
-  confirmation, `features/photo-editor/`; drawn with `react-native-svg`
+  confirmation; for the selected marking its distances to floor, ceiling or a wall edge are typed
+  in centimetres and saved one at a time, and the stored ones are written next to the marking,
+  `features/photo-editor/`; drawn with `react-native-svg`
   within the allowlist of ADR-0042, enforced by `__tests__/config/svg-allowlist.test.ts`). The
   static `room/new` and `room/rename` win over `room/[roomId]`, `photo/edit` and `photo/markings`
   over `photo/[photoId]`. Its `unstable_settings.anchor` keeps the overview below a
