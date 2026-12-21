@@ -1,7 +1,11 @@
 // One fixed colour per utility and the legend's counts (#219).
 import { describe, expect, it } from '@jest/globals';
 
-import { countByUtility, UTILITY_COLORS } from '../../../features/photo-editor/utility-colors';
+import {
+  countByUtility,
+  UTILITY_COLORS,
+  UTILITY_ORDER,
+} from '../../../features/photo-editor/utility-colors';
 import { de } from '../../../i18n/de';
 
 describe('UTILITY_COLORS', () => {
@@ -13,6 +17,21 @@ describe('UTILITY_COLORS', () => {
 
   it('has a label for every utility it colours, so colour is never the only difference', () => {
     expect(Object.keys(de.utilityType).sort()).toEqual(Object.keys(UTILITY_COLORS).sort());
+  });
+});
+
+describe('UTILITY_ORDER', () => {
+  it('offers all eight utilities in the order of their colours (#220)', () => {
+    expect(UTILITY_ORDER).toEqual([
+      'power',
+      'water_cold',
+      'water_hot',
+      'heating',
+      'sewage',
+      'network',
+      'gas',
+      'other',
+    ]);
   });
 });
 

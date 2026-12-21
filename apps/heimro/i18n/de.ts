@@ -226,6 +226,35 @@ export const de = {
       'Eine Markierung auf diesem Foto ist beschädigt und wird nicht angezeigt. Das Foto und die anderen Markierungen sind unverändert. Heimro neu starten; bleibt der Hinweis, den Support kontaktieren.',
     invalid_other:
       '{{number}} Markierungen auf diesem Foto sind beschädigt und werden nicht angezeigt. Das Foto und die anderen Markierungen sind unverändert. Heimro neu starten; bleibt der Hinweis, den Support kontaktieren.',
+    // Drawing a line or polyline (#220): the utility and shape to choose, what the next tap does,
+    // and the steps after a save that did not land. A failed save itself uses `dataAccess.error`.
+    draw: {
+      title: 'Leitung einzeichnen',
+      utilityLabel: 'Leitungstyp',
+      kindLabel: 'Form',
+      kind: {
+        line: 'Linie',
+        polyline: 'Polylinie',
+      },
+      hint: {
+        chooseUtility: 'Einen Leitungstyp wählen, dann auf das Foto tippen.',
+        lineStart: 'Auf den Anfang der Leitung tippen.',
+        lineEnd: 'Auf das Ende der Leitung tippen. Die Linie wird dann gespeichert.',
+        polylineStart: 'Auf den Anfang der Leitung tippen, dann auf jede Ecke.',
+        // `count` picks the plural form, `number` is the count formatted with `format.number`.
+        polylineNext_one:
+          '{{number}} Punkt gesetzt. Auf die nächste Ecke oder das Ende der Leitung tippen.',
+        polylineNext_other:
+          '{{number}} Punkte gesetzt. Auf die nächste Ecke tippen oder mit „Fertig“ speichern.',
+        polylineFull:
+          'Eine Polylinie hat höchstens {{max}} Punkte. Mit „Fertig“ speichern und den Rest als neue Polylinie zeichnen.',
+      },
+      finish: 'Fertig',
+      discard: 'Verwerfen',
+      saveAgain: 'Erneut speichern',
+      notSaved:
+        'Die Leitung ist nicht gespeichert, die anderen Markierungen sind unverändert. Erneut speichern oder verwerfen.',
+    },
   },
   // Creating the property with a template (spec "Core flows" → Onboarding, step 2). The UI calls
   // a Property "Zuhause", as the overview does. The floor names are stored as the floors' names.

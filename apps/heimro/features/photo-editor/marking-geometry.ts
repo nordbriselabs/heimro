@@ -123,6 +123,44 @@ export function toScreenPoint(
   };
 }
 
+/**
+ * The stored point under the screen point `screen` (relative to the frame's top left corner, as a
+ * tap reports it) when the photo is shown in `frame` with `transform`: the inverse of
+ * `toScreenPoint`, so a point drawn by a tap lies on the photo pixel under the finger at every
+ * zoom and offset (#220). Null for a tap beside the photo (outside 0–1, ADR-0041 §1), before the
+ * frame is laid out, and for a zoom that is no positive finite number.
+ */
+export function toPhotoPoint(
+  screen: Point,
+  photo: PhotoPixelSize,
+  frame: Size,
+  transform: ViewTransform,
+): NormalizedPoint | null {
+  const box = fittedPhotoBox(frame, photo);
+  if (box === null || !isPositive(transform.scale)) return null;
+  const centreX = frame.width / 2;
+  const centreY = frame.height / 2;
+  const localX = centreX + (screen.x - centreX - transform.x) / transform.scale;
+  const localY = centreY + (screen.y - centreY - transform.y) / transform.scale;
+  const x = toUnit((localX - box.x) / box.width);
+  const y = toUnit((localY - box.y) / box.height);
+  return x === null || y === null ? null : { x, y };
+}
+
+/**
+ * How far outside 0–1 a coordinate may come out and still count as the edge: the inverse
+ * transform is floating point arithmetic, so a tap on the edge can land a few ulps beyond it.
+ */
+const EDGE_TOLERANCE = 1e-9;
+
+/** `value` on the photo (0 and 1 are its edges, ADR-0041 §1), or null if it lies beside it. */
+function toUnit(value: number): number | null {
+  if (!Number.isFinite(value) || value < -EDGE_TOLERANCE || value > 1 + EDGE_TOLERANCE) {
+    return null;
+  }
+  return Math.min(1, Math.max(0, value));
+}
+
 function isPositive(value: number): boolean {
   return Number.isFinite(value) && value > 0;
 }

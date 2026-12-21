@@ -10,7 +10,7 @@
  * text reaches the layer. It takes no touches and is hidden from screen readers: the legend below
  * the photo names what is drawn.
  */
-import type { Annotation } from '@nordbrise/home-core';
+import type { Annotation, NormalizedPoint } from '@nordbrise/home-core';
 import { Circle, G, Line, Polyline, Svg } from 'react-native-svg';
 
 import {
@@ -21,7 +21,7 @@ import {
   type Box,
   type PhotoPixelSize,
 } from './marking-geometry';
-import { UTILITY_COLORS } from './utility-colors';
+import { UTILITY_COLORS, type UtilityType } from './utility-colors';
 
 /** The test ID of the drawing layer. */
 export const MARKING_LAYER_TEST_ID = 'photo-editor-markings';
@@ -31,6 +31,12 @@ export const LINE_WIDTH_PT = 3;
 
 /** The radius of a point on screen, in points. */
 export const POINT_RADIUS_PT = 7;
+
+/** The radius of a point of the stroke being drawn, on screen, in points (#220). */
+export const DRAFT_CORNER_RADIUS_PT = 4;
+
+/** The test ID of the stroke being drawn. */
+export const DRAFT_TEST_ID = 'photo-editor-draft';
 
 /** The dark outline around every line and point, in points on each side. */
 export const OUTLINE_PT = 1.5;
@@ -47,16 +53,25 @@ export interface MarkingLayerProps {
   readonly box: Box;
   /** The zoom the sizes are converted for. */
   readonly zoom: number;
+  /** The stroke being drawn and not yet saved (#220), above every marking; null for none. */
+  readonly draft?: DraftStroke | null;
 }
 
-/** The markings over the photo's box. */
-export function MarkingLayer({ markings, photo, box, zoom }: MarkingLayerProps) {
+/** A stroke being drawn: its utility and the points set so far, in drawing order. */
+export interface DraftStroke {
+  readonly utility: UtilityType;
+  readonly points: readonly NormalizedPoint[];
+}
+
+/** The markings over the photo's box, and the stroke being drawn above them. */
+export function MarkingLayer({ markings, photo, box, zoom, draft = null }: MarkingLayerProps) {
   const toViewBox = (sizePt: number): number => sizeInViewBox(sizePt, photo, box.width, zoom);
   const sizes: MarkingSizes = {
     line: toViewBox(LINE_WIDTH_PT),
     outline: toViewBox(LINE_WIDTH_PT + 2 * OUTLINE_PT),
     radius: toViewBox(POINT_RADIUS_PT),
     pointOutline: toViewBox(OUTLINE_PT),
+    corner: toViewBox(DRAFT_CORNER_RADIUS_PT),
   };
   return (
     <Svg
@@ -74,6 +89,11 @@ export function MarkingLayer({ markings, photo, box, zoom }: MarkingLayerProps) 
           <Marking marking={marking} photo={photo} sizes={sizes} />
         </G>
       ))}
+      {draft === null || draft.points.length === 0 ? null : (
+        <G testID={DRAFT_TEST_ID}>
+          <Draft draft={draft} photo={photo} sizes={sizes} />
+        </G>
+      )}
     </Svg>
   );
 }
@@ -89,6 +109,64 @@ interface MarkingSizes {
   readonly outline: number;
   readonly radius: number;
   readonly pointOutline: number;
+  /** The radius of a point of the stroke being drawn. */
+  readonly corner: number;
+}
+
+/**
+ * The stroke being drawn: its path so far, drawn like a polyline, and a small dot on each point
+ * set, so the first tap already shows where the stroke starts.
+ */
+function Draft({
+  draft,
+  photo,
+  sizes,
+}: {
+  readonly draft: DraftStroke;
+  readonly photo: PhotoPixelSize;
+  readonly sizes: MarkingSizes;
+}) {
+  const color = UTILITY_COLORS[draft.utility];
+  const path = polylinePoints(draft.points, photo);
+  return (
+    <>
+      {draft.points.length < 2 ? null : (
+        <>
+          <Polyline
+            points={path}
+            fill="none"
+            stroke={OUTLINE_COLOR}
+            strokeWidth={sizes.outline}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <Polyline
+            points={path}
+            fill="none"
+            stroke={color}
+            strokeWidth={sizes.line}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </>
+      )}
+      {draft.points.map((point, index) => {
+        const centre = toPhotoPixels(point, photo);
+        return (
+          <Circle
+            // The points of a stroke only grow at its end, so the position names each one.
+            key={index}
+            cx={centre.x}
+            cy={centre.y}
+            r={sizes.corner}
+            fill={color}
+            stroke={OUTLINE_COLOR}
+            strokeWidth={sizes.pointOutline}
+          />
+        );
+      })}
+    </>
+  );
 }
 
 /** One marking: its outline below, its colour above. */

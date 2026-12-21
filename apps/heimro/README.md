@@ -154,7 +154,8 @@ Expo Router, the routes in `app/` (spec → "Screens and navigation", #305):
   `floor/rename?floorId=…` (`features/floors/`), `room/new?floorId=…` and `room/rename?roomId=…`
   (`features/rooms/`), `room/[roomId]` and `wall/[wallId]`, `photo/[photoId]` (full view) and
   `photo/edit?photoId=…` (note and stage, `features/photos/`), `photo/markings?photoId=…` (the
-  photo editor with the stored markings, `features/photo-editor/`; drawn with `react-native-svg`
+  photo editor with the stored markings, where a line or polyline of one of the eight utilities is
+  drawn by tapping and saved after each stroke, `features/photo-editor/`; drawn with `react-native-svg`
   within the allowlist of ADR-0042, enforced by `__tests__/config/svg-allowlist.test.ts`). The
   static `room/new` and `room/rename` win over `room/[roomId]`, `photo/edit` and `photo/markings`
   over `photo/[photoId]`. Its `unstable_settings.anchor` keeps the overview below a

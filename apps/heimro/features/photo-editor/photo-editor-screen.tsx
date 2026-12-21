@@ -2,8 +2,10 @@
  * The photo editor (#219, spec F4), opened from the full view of a wall photo and from the wall
  * detail with the photo's ID. It shows the photo with zoom and pan (`PhotoEditorCanvas`) and draws
  * every stored marking in the colour of its utility on top; a legend below names each utility
- * shown, so the colour is never the only difference. Drawing, selecting and the reference measure
- * come with their own issues; this screen only reads.
+ * shown, so the colour is never the only difference. Below the photo the user picks a utility and
+ * a shape and draws a line or polyline by tapping (#220, `drawing-tools.tsx`,
+ * `use-stroke-drawing.ts`); each finished stroke is saved at once in its own transaction.
+ * Points, selecting and the reference measure come with their own issues.
  *
  * Reading changes no data and never touches the photo file. A photo whose file is missing or
  * unreadable gets a message with a retry, like the full view; markings whose stored points break
@@ -19,10 +21,13 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { format } from '../../i18n/format';
+import type { ReadyDataAccess } from '../../services/data-access/data-access';
 import type { ResolveStoredFileUri } from '../../services/files/stored-file-uri';
 import type { FindEntity, RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
+import { DrawingTools } from './drawing-tools';
 import { PhotoEditorCanvas } from './photo-editor-canvas';
+import { useStrokeDrawing } from './use-stroke-drawing';
 import { countByUtility, UTILITY_COLORS } from './utility-colors';
 
 /** The route of the photo editor; `photoId` is filled in with the Photo's. */
@@ -75,24 +80,52 @@ export function PhotoEditorScreen({ photoId, resolveUri }: PhotoEditorScreenProp
       notFound={{ title: 'routeEntity.photo.notFoundTitle', message: 'routeEntity.photo.notFound' }}
       fill
     >
-      {(found) => <PhotoEditor found={found} resolveUri={resolveUri} />}
+      {(found, access, reload) => (
+        <PhotoEditor found={found} access={access} reload={reload} resolveUri={resolveUri} />
+      )}
     </RouteEntityScreen>
   );
+}
+
+/**
+ * `stored` with every marking of `added` that it does not hold yet, by ID, at the end: the
+ * markings saved in the editor stay shown until a new read of the photo holds them too.
+ */
+export function withSavedMarkings(
+  stored: readonly Annotation[],
+  added: readonly Annotation[],
+): readonly Annotation[] {
+  const ids = new Set(stored.map((marking) => marking.id));
+  const missing = added.filter((marking) => !ids.has(marking.id));
+  return missing.length === 0 ? stored : [...stored, ...missing];
 }
 
 /** The editor over a found photo. */
 function PhotoEditor({
   found,
+  access,
+  reload,
   resolveUri,
 }: {
   readonly found: PhotoMarkings;
+  readonly access: ReadyDataAccess;
+  readonly reload: () => void;
   readonly resolveUri: ResolveStoredFileUri;
 }) {
   const { t } = useTranslation();
-  const { photo, markings, invalidCount } = found;
+  const { photo, invalidCount } = found;
   // Whether the file failed to load, and a retry counter that loads the image anew.
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  // The markings saved here since the photo was read (#220), in the order they were saved.
+  const [added, setAdded] = useState<readonly Annotation[]>([]);
+  const markings = withSavedMarkings(found.markings, added);
+  const drawing = useStrokeDrawing({
+    access,
+    photoId: photo.id,
+    onSaved: (annotation) => setAdded((previous) => [...previous, annotation]),
+    onReload: reload,
+  });
 
   const uri = resolveUri(photo.filePath);
   const unreadable = uri === null || failed;
@@ -133,10 +166,13 @@ function PhotoEditor({
               accessibilityLabel={t('photoEditor.imageLabel', { date, stage })}
               accessibilityHint={t('photoEditor.imageHint')}
               onError={() => setFailed(true)}
+              draft={drawing.draft}
+              onTapPoint={drawing.drawing ? drawing.tapPoint : undefined}
             />
           )}
         </View>
         <ScrollView style={styles.details} contentContainerStyle={styles.detailsContent}>
+          <DrawingTools drawing={drawing} />
           <Legend markings={markings} />
           {invalidCount === 0 ? null : (
             <Text style={styles.text}>

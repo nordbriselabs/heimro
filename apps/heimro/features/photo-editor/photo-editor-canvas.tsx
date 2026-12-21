@@ -8,12 +8,17 @@
  * so a move renders no React tree. When a pinch or double tap ends, the zoom is handed to the
  * drawing layer once, which then draws its lines and points at their size on screen again. The
  * photo file is only read; a file that fails to load is reported with `onError`.
+ *
+ * A single tap reports the stored point under the finger (`toPhotoPoint`, #220), for drawing; it
+ * waits until the double tap has failed, so a double tap only zooms. The stroke being drawn is
+ * shown above the markings.
  */
-import type { Annotation } from '@nordbrise/home-core';
+import type { Annotation, NormalizedPoint } from '@nordbrise/home-core';
 import { useMemo, useRef, useState } from 'react';
 import { Animated, Image, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 import {
   GestureDetector,
+  useExclusiveGestures,
   usePanGesture,
   usePinchGesture,
   useSimultaneousGestures,
@@ -24,17 +29,19 @@ import { clampOffset, clampScale, MIN_SCALE, toggledScale } from '../photos/phot
 import {
   EDITOR_MAX_SCALE,
   fittedPhotoBox,
+  toPhotoPoint,
   type PhotoPixelSize,
   type Size,
   type ViewTransform,
 } from './marking-geometry';
-import { MarkingLayer } from './marking-layer';
+import { MarkingLayer, type DraftStroke } from './marking-layer';
 
 /** The test IDs of the gestures, for `getByGestureTestId` in the tests. */
 export const EDITOR_GESTURE_IDS = {
   pinch: 'photo-editor-pinch',
   pan: 'photo-editor-pan',
   doubleTap: 'photo-editor-double-tap',
+  tap: 'photo-editor-tap',
 } as const;
 
 /** The test ID of the photo itself. */
@@ -55,6 +62,13 @@ export interface PhotoEditorCanvasProps {
   readonly accessibilityHint: string;
   /** The file could not be loaded (missing, unreadable, no image). */
   readonly onError: () => void;
+  /** The stroke being drawn (#220), above the markings; null for none. */
+  readonly draft?: DraftStroke | null;
+  /**
+   * A single tap on the photo, with the stored point under the finger (#220). Left out, single
+   * taps do nothing. A tap beside the photo is not reported, and a double tap still zooms.
+   */
+  readonly onTapPoint?: (point: NormalizedPoint) => void;
 }
 
 /** The photo with its markings, fitted into the view. Give it a `key` per load attempt. */
@@ -65,6 +79,8 @@ export function PhotoEditorCanvas({
   accessibilityLabel,
   accessibilityHint,
   onError,
+  draft = null,
+  onTapPoint,
 }: PhotoEditorCanvasProps) {
   const scale = useRef(new Animated.Value(MIN_SCALE)).current;
   const translateX = useRef(new Animated.Value(0)).current;
@@ -135,7 +151,21 @@ export function PhotoEditorCanvas({
     },
   });
 
-  const gestures = useSimultaneousGestures(pinch, pan, doubleTap);
+  // A single tap sets a point; it waits until the double tap has failed, so zooming by double tap
+  // never sets one.
+  const tap = useTapGesture({
+    testID: EDITOR_GESTURE_IDS.tap,
+    runOnJS: true,
+    disableReanimated: true,
+    enabled: onTapPoint !== undefined,
+    onActivate: (event) => {
+      const point = toPhotoPoint(event, photo, frameRef.current, shown.current);
+      if (point !== null) onTapPoint?.(point);
+    },
+  });
+
+  const taps = useExclusiveGestures(doubleTap, tap);
+  const gestures = useSimultaneousGestures(pinch, pan, taps);
 
   const onLayout = (event: LayoutChangeEvent): void => {
     const { width, height } = event.nativeEvent.layout;
@@ -174,7 +204,13 @@ export function PhotoEditorCanvas({
                   { left: box.x, top: box.y, width: box.width, height: box.height },
                 ]}
               />
-              <MarkingLayer markings={markings} photo={photo} box={box} zoom={layerZoom} />
+              <MarkingLayer
+                markings={markings}
+                photo={photo}
+                box={box}
+                zoom={layerZoom}
+                draft={draft}
+              />
             </>
           )}
         </Animated.View>

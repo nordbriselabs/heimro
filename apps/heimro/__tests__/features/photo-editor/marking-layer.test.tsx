@@ -6,6 +6,7 @@ import type { Annotation } from '@nordbrise/home-core';
 import { render, screen } from '@testing-library/react-native';
 
 import {
+  DRAFT_TEST_ID,
   MARKING_LAYER_TEST_ID,
   MarkingLayer,
   markingTestId,
@@ -66,5 +67,32 @@ describe('MarkingLayer', () => {
 
     expect(shapeCount(POINT.id)).toBe(0);
     expect(shapeCount(LINE.id)).toBe(0);
+  });
+
+  it('draws the stroke being drawn above the markings: a dot per point, a path from two (#220)', async () => {
+    const draft = (count: number) => ({
+      utility: 'heating' as const,
+      points: [
+        { x: 0.1, y: 0.1 },
+        { x: 0.5, y: 0.1 },
+        { x: 0.5, y: 0.9 },
+      ].slice(0, count),
+    });
+
+    await render(
+      <MarkingLayer markings={[LINE]} photo={PHOTO} box={BOX} zoom={1} draft={draft(1)} />,
+    );
+    expect(screen.getByTestId(DRAFT_TEST_ID, HIDDEN).children).toHaveLength(1);
+
+    await render(
+      <MarkingLayer markings={[LINE]} photo={PHOTO} box={BOX} zoom={1} draft={draft(3)} />,
+    );
+    // Outline and colour of the path, then three dots.
+    expect(screen.getByTestId(DRAFT_TEST_ID, HIDDEN).children).toHaveLength(5);
+
+    await render(
+      <MarkingLayer markings={[LINE]} photo={PHOTO} box={BOX} zoom={1} draft={draft(0)} />,
+    );
+    expect(screen.queryByTestId(DRAFT_TEST_ID, HIDDEN)).toBeNull();
   });
 });
