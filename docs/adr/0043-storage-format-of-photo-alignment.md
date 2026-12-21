@@ -54,14 +54,20 @@ and compatibility with existing data and backups.
   xb = bx / Wb                      yb = by / Hb
   ```
 
-- Before any use of the formula, the geometry, the warning check of §5 and the transfer of §7
-  verify that `Wb`, `Hb`, `Wo`, `Ho` are positive finite numbers (a number, `Number.isFinite`
-  and `> 0`, as `isPositiveFinite` in `packages/home-core/src/entities/length-estimate.ts`). R6 checks `photo.width_px` and
+- Before any use of the formula, the geometry, the warning check of §5, the transfer of §7 and
+  the repository on every create and update (§3, §4) verify that `Wb`, `Hb`, `Wo`, `Ho` are
+  positive finite numbers (a number, `Number.isFinite` and `> 0`, as `isPositiveFinite` in
+  `packages/home-core/src/entities/length-estimate.ts`). R6 checks `photo.width_px` and
   `height_px` only for their storage type, not for `>= 1`, so a crafted backup or damage outside
-  home-core can hold `0`, a negative or a non-finite size. If one check fails, the alignment
-  counts as faulty, exactly like a broken row (§6): no overlay placement, no warning check, no
-  transfer, and "set again" stays possible. It returns a typed result and never throws at
-  runtime, and never divides by such a size.
+  home-core can hold `0`, a negative or a non-finite size.
+- If the check fails in the geometry, the warning check or the transfer, the alignment counts as
+  faulty, like a broken row (§6): no overlay placement, no warning check, no transfer. It returns
+  a typed result, never throws at runtime and never divides by such a size.
+- If the check fails in the repository, create and update are refused with a typed error
+  (`invalid-photo-size`, without the size) and nothing is written. So setting the alignment again
+  stays refused as long as one of the two photos has an invalid size; the UI says so once and
+  offers no retry, so there is no loop. The user can pick another photo, or bring back a valid
+  size by restoring a sound backup. Moving the alignment to the trash stays possible (§6).
 - `y` points downwards, so a positive `rotation` turns the overlay clockwise on screen.
 - The inverse exists for every stored value, since `scale > 0`; display and transfer may use
   either direction, both computed from the stored four numbers.
@@ -81,8 +87,8 @@ and compatibility with existing data and backups.
   becomes `180`); readers accept `-180` (same meaning as `180`).
 - Writers round `tx`, `ty`, `scale` to 6 decimal places and `rotation` to 4 decimal places
   (`Math.round(v * 10 ** n) / 10 ** n`), then normalise `rotation`, then validate; readers never
-  round. At the bounds of
-  ADR-0027 (3000 px long edge) the rounding moves a point by well under 1 px.
+  round. At the bounds of ADR-0027 (3000 px long edge) the rounding moves a point by well under
+  1 px.
 - Degrees instead of radians: the bounds are exact numbers, and a value rounded to 4 places never
   leaves them (a rounded `π` would be `3.141593 > Math.PI`).
 - A transform the two control points yield outside these bounds (points almost on top of each
@@ -106,9 +112,12 @@ and compatibility with existing data and backups.
 - Each point follows ADR-0041 §1 (finite, `0 <= value <= 1`, origin top left, 6 decimal places
   when written), normalised to **its own** photo: `base` to the base photo, `overlay` to the
   overlay photo.
-- The repository refuses, on write, two points of the same photo that are less than 1 % of that
-  photo's long edge apart in pixels: the transform divides by their distance and becomes unstable
-  below that. A stored pair closer than that (only from a crafted backup) is read as it is; the
+- On create and update the repository first runs the size check of §1 for both photos (refused
+  with `invalid-photo-size`, nothing written), then refuses two points of the same photo that are
+  less than 1 % of that photo's long edge apart in pixels: the transform divides by their distance
+  and becomes unstable below that. The check is NaN-safe: a pair is accepted only if
+  `distance >= 0.01 * max(W, H)` is true, never refused only if `distance < 0.01 * max(W, H)`,
+  which is false for `NaN` and would let it through. A stored pair closer than that (only from a crafted backup) is read as it is; the
   transform is never recomputed on read.
 - Four-point perspective correction would be a version `2` with 4 pairs and a different
   `transform`, through a new ADR (see Alternatives).
@@ -124,8 +133,11 @@ and compatibility with existing data and backups.
   photos' perspective difference, which two points cannot detect; that is what the scale and
   rotation warnings of §5 are for.
 - The repository computes `error_px` in the same transaction from the values it writes (rounded
-  transform, control points, both photos' `width_px`/`height_px`), on every create and update;
-  callers never pass it. It is a finite number `>= 0` and rounded to 2 decimal places.
+  transform, control points, both photos' `width_px`/`height_px`, checked as in §1 and §3), on
+  every create and update; callers never pass it. It is rounded to 2 decimal places and then
+  checked NaN-safe as `Number.isFinite(value) && value >= 0`; if that is false, the write is
+  refused with a typed error and nothing is written, so the repository never creates a broken
+  row itself.
 - Readers use the stored value. A negative or non-finite `error_px` makes the row broken (§6),
   with `reason` `invalid-error-px`. It can come only from damage outside home-core or from a
   crafted backup: R6 checks REAL columns only for `typeof = 'real'`
@@ -206,12 +218,16 @@ values or Zod messages. In particular:
   tests for every bound (just inside, just outside, `1e400`, `-0`), `rotation` of `-180` and
   `180`, 1, 2 and 3 pairs, an unknown and a missing `v`, extra keys, non-JSON and deeply nested
   JSON. The repository PR tests the 1 % minimum distance, `error_px` after setting points (below
-  1 px) and after a hand change, a broken row as in §6, and a restored row (through R6) with
-  `error_px` of `-1` and of `Infinity` that reads as `invalid-stored-value` (single read and list
-  entry) and can be moved to the trash. The geometry PR tests A-F7-1, and a photo with
-  `width_px = 0` (and a negative and a non-finite size) for which geometry, warning check and
-  transfer return the faulty alignment of §1 without throwing, and a mapped `NaN` coordinate that
-  is skipped by the transfer.
+  1 px) and after a hand change, create and update with a base or overlay photo of
+  `width_px = 0` and of `width_px = NaN` (refused with `invalid-photo-size`, no row written or
+  changed), a broken row as in §6, and a restored row (through R6) with `error_px` of `-1` and of
+  `Infinity` that reads as `invalid-stored-value` (single read and list entry) and can be moved
+  to the trash.
+- A photo with `width_px = 0`, a negative and a non-finite size yields the faulty alignment of §1
+  without throwing; each PR tests this for the part it builds. The geometry PR (#248) tests
+  A-F7-1 and the size check of the geometry; the warning check PR (#256) tests the thresholds of
+  §5 and the size check of the warning check; the transfer PR (#251) tests the size check of the
+  transfer and a mapped `NaN` coordinate that is skipped.
 
 ## Alternatives
 
@@ -248,8 +264,9 @@ values or Zod messages. In particular:
 - **Residual risk:** R6 checks `error_px` and the photos' `width_px`/`height_px` only for their
   storage type, so a crafted backup can restore a negative or non-finite `error_px` or a size of
   `0`, a negative or a non-finite size. Effect: the alignment reads as broken (§4, §6) or faulty
-  (§1); nothing throws, no other data is affected, and the user can move it to the trash or set
-  it again. A range rule in R6 for these REAL columns would be its own change.
+  (§1); nothing throws, no other data is affected, and the user can move it to the trash. Setting
+  it again works for a broken `error_px`, but is refused while a photo size is invalid (§1). A
+  range rule in R6 for these REAL columns would be its own change.
 - **Residual risk:** unknown keys survive in the stored text after a restore, as in ADR-0041
   (Consequences), bounded by `TEXT_VALUE_MAX_BYTES`.
 - **Public API:** the alignment entity, its errors (`invalid-stored-value` reasons for these
