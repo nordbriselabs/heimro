@@ -13,7 +13,7 @@ import { UTILITY_COLORS, UTILITY_ORDER, type UtilityType } from './utility-color
 /** Props of `LayerToggles`. */
 export interface LayerTogglesProps {
   readonly hidden: HiddenLayers;
-  /** Whether no layer may switch now (a move waits for its save). */
+  /** Whether no layer may switch now (a move or a distance waits for its save). */
   readonly disabled: boolean;
   /** Shows (`visible`) or hides the layer `utility`. */
   readonly onChange: (utility: UtilityType, visible: boolean) => void;

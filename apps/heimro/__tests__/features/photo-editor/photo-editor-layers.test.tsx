@@ -2,7 +2,8 @@
 // an in-memory store that records every call made to it, taps and drags are driven with the gesture
 // handler's own `fireGestureHandler`. Here: one switch per utility, a hidden marking neither drawn
 // nor selectable, a switch that writes nothing to the database, the switches waiting while a move
-// waits, and a stroke saved in a hidden utility showing its layer again. Synthetic data only.
+// or a distance waits, and a stroke saved in a hidden utility showing its layer again. Synthetic
+// data only.
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import {
   DatabaseError,
@@ -89,6 +90,12 @@ const WRITE_FAILED = new DatabaseError({
   step: 'statement',
   reason: 'error',
 });
+const MEASUREMENT_WRITE_FAILED = new DatabaseError({
+  code: 'write-failed',
+  entity: 'measurement',
+  step: 'statement',
+  reason: 'error',
+});
 
 /**
  * A store of markings over `PHOTO` that records every repository call as `entity.method`, so a
@@ -98,6 +105,7 @@ function fakeRecordingStore(initial: readonly Annotation[]) {
   const stored: Annotation[] = [...initial];
   const calls: string[] = [];
   const failUpdates: unknown[] = [];
+  const failCreates: unknown[] = [];
   let nextId = 0;
 
   const record =
@@ -138,8 +146,13 @@ function fakeRecordingStore(initial: readonly Annotation[]) {
       }),
     },
     calibration: { getByPhoto: record('calibration.getByPhoto', () => null) },
-    // No marking has distances here (#224, photo-editor-distances tests).
-    measurement: { listByAnnotation: record('measurement.listByAnnotation', () => []) },
+    // No marking has distances here (#224, photo-editor-distances tests); a new one only fails.
+    measurement: {
+      listByAnnotation: record('measurement.listByAnnotation', () => []),
+      create: record('measurement.create', () => {
+        throw failCreates.shift() ?? new Error('only failing distance saves are faked here');
+      }),
+    },
   };
   const access: ReadyDataAccess = {
     kind: 'ready',
@@ -155,6 +168,7 @@ function fakeRecordingStore(initial: readonly Annotation[]) {
     calls,
     stored: () => [...stored],
     failNextUpdate: (error: unknown) => failUpdates.push(error),
+    failNextMeasurementCreate: (error: unknown) => failCreates.push(error),
   };
 }
 
@@ -317,6 +331,22 @@ describe('layers in the photo editor', () => {
     store.failNextUpdate(WRITE_FAILED);
 
     await drag(200, 400, 0, 30);
+
+    expect(screen.getByText('Nicht gespeichert')).toBeOnTheScreen();
+    expect(layer('Strom')).toBeDisabled();
+    await toggle('Strom');
+    expect(layer('Strom')).toBeChecked();
+    expect(drawn(POWER_LINE.id)).toBe(true);
+  });
+
+  it('keeps the switches still while a distance waits for its save', async () => {
+    await renderEditor();
+    await choose('Auswählen');
+    await tap(200, 410);
+    store.failNextMeasurementCreate(MEASUREMENT_WRITE_FAILED);
+
+    await fireEvent.changeText(screen.getByLabelText('Abstand zum Boden in cm'), '30');
+    await fireEvent.press(screen.getByRole('button', { name: 'Abstand speichern' }));
 
     expect(screen.getByText('Nicht gespeichert')).toBeOnTheScreen();
     expect(layer('Strom')).toBeDisabled();
