@@ -305,7 +305,8 @@ describe('PhotoEditorScreen', () => {
     expect(screen.getByText('Leitungen auf diesem Foto')).toBeOnTheScreen();
     expect(screen.getByText('Strom: 2 Markierungen')).toBeOnTheScreen();
     expect(screen.getByText('Heizung: 1 Markierung')).toBeOnTheScreen();
-    expect(screen.queryByText(/Gas/)).toBeNull();
+    // "Gas" alone is an option of the drawing tools (#220), not a legend entry.
+    expect(screen.queryByText(/Gas:/)).toBeNull();
   });
 
   it('says so when nothing is drawn on the photo', async () => {

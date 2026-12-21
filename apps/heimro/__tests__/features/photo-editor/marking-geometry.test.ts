@@ -10,6 +10,7 @@ import {
   polylinePoints,
   sizeInViewBox,
   toPhotoPixels,
+  toPhotoPoint,
   toScreenPoint,
   type Box,
   type PhotoPixelSize,
@@ -186,6 +187,62 @@ describe('toScreenPoint', () => {
         { width: 0, height: 0 },
         { scale: 1, x: 0, y: 0 },
       ),
+    ).toBeNull();
+  });
+});
+
+describe('toPhotoPoint', () => {
+  it('finds the stored point under a tap when the photo is not zoomed', () => {
+    const unzoomed = { scale: 1, x: 0, y: 0 };
+    expect(toPhotoPoint({ x: 200, y: 400 }, LANDSCAPE, PHONE, unzoomed)).toEqual({
+      x: 0.5,
+      y: 0.5,
+    });
+    expect(toPhotoPoint({ x: 0, y: 250 }, LANDSCAPE, PHONE, unzoomed)).toEqual({ x: 0, y: 0 });
+    expect(toPhotoPoint({ x: 400, y: 550 }, LANDSCAPE, PHONE, unzoomed)).toEqual({ x: 1, y: 1 });
+  });
+
+  it('undoes toScreenPoint at every zoom from 1× to 5× and every offset', () => {
+    const points = [
+      { x: 0, y: 0 },
+      { x: 1, y: 1 },
+      { x: 0.123456, y: 0.654321 },
+      { x: 0.9, y: 0.05 },
+    ];
+    for (const photo of [LANDSCAPE, PORTRAIT]) {
+      for (const scale of [1, 1.5, 2.5, 4, EDITOR_MAX_SCALE]) {
+        for (const offset of [-300, 0, 120]) {
+          const transform = { scale, x: offset, y: -offset / 2 };
+          for (const point of points) {
+            const shown = toScreenPoint(point, photo, PHONE, transform);
+            if (shown === null) throw new Error('expected a screen point');
+            const found = toPhotoPoint(shown, photo, PHONE, transform);
+            expect(found?.x).toBeCloseTo(point.x, 9);
+            expect(found?.y).toBeCloseTo(point.y, 9);
+          }
+        }
+      }
+    }
+  });
+
+  it('finds no point for a tap beside the photo', () => {
+    const unzoomed = { scale: 1, x: 0, y: 0 };
+    // Above and below the photo's box (250 to 550 pt).
+    expect(toPhotoPoint({ x: 200, y: 100 }, LANDSCAPE, PHONE, unzoomed)).toBeNull();
+    expect(toPhotoPoint({ x: 200, y: 551 }, LANDSCAPE, PHONE, unzoomed)).toBeNull();
+    // Left and right of a portrait photo in a landscape frame (250 to 550 pt).
+    const wide = { width: 800, height: 400 };
+    expect(toPhotoPoint({ x: 249, y: 200 }, PORTRAIT, wide, unzoomed)).toBeNull();
+    expect(toPhotoPoint({ x: 551, y: 200 }, PORTRAIT, wide, unzoomed)).toBeNull();
+  });
+
+  it('finds no point before the frame is laid out or for a transform without a zoom', () => {
+    expect(
+      toPhotoPoint({ x: 1, y: 1 }, LANDSCAPE, { width: 0, height: 0 }, { scale: 1, x: 0, y: 0 }),
+    ).toBeNull();
+    expect(toPhotoPoint({ x: 200, y: 400 }, LANDSCAPE, PHONE, { scale: 0, x: 0, y: 0 })).toBeNull();
+    expect(
+      toPhotoPoint({ x: 200, y: 400 }, LANDSCAPE, PHONE, { scale: Number.NaN, x: 0, y: 0 }),
     ).toBeNull();
   });
 });

@@ -25,8 +25,8 @@ export const UTILITY_COLORS: Readonly<Record<UtilityType, string>> = Object.free
   other: '#AB47BC',
 });
 
-/** The utilities in the order of `UTILITY_COLORS`. */
-const UTILITY_ORDER = Object.keys(UTILITY_COLORS) as readonly UtilityType[];
+/** The utilities in the order of `UTILITY_COLORS`: the legend's and the selection's (#220). */
+export const UTILITY_ORDER = Object.keys(UTILITY_COLORS) as readonly UtilityType[];
 
 /** One line of the legend: a utility and how many markings show it. */
 export interface UtilityCount {
