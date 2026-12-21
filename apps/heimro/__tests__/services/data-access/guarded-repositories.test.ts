@@ -113,6 +113,35 @@ const METHODS: readonly {
       },
     ],
   },
+  { repository: 'photoAlignment', method: 'getByPair', access: 'read', args: [ID, OTHER_ID] },
+  {
+    repository: 'photoAlignment',
+    method: 'set',
+    access: 'write',
+    args: [
+      ID,
+      {
+        basePhotoId: OTHER_ID,
+        overlayPhotoId: ID,
+        controlPoints: [
+          { base: { x: 0.25, y: 0.5 }, overlay: { x: 0.2, y: 0.5 } },
+          { base: { x: 0.75, y: 0.5 }, overlay: { x: 0.7, y: 0.5 } },
+        ],
+      },
+    ],
+  },
+  {
+    repository: 'photoAlignment',
+    method: 'update',
+    access: 'write',
+    args: [ID, { transform: { tx: 0, ty: 0, scale: 1, rotation: 0 } }],
+  },
+  {
+    repository: 'photoAlignment',
+    method: 'transferAnnotations',
+    access: 'write',
+    args: [ID, () => OTHER_ID],
+  },
   {
     repository: 'trash',
     method: 'countCascade',
@@ -466,6 +495,7 @@ describe('createGuardedRepositories', () => {
       'floor',
       'measurement',
       'photo',
+      'photoAlignment',
       'property',
       'room',
       'trash',

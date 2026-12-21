@@ -61,6 +61,7 @@ describe('dataAccessFor', () => {
       'floor',
       'measurement',
       'photo',
+      'photoAlignment',
       'property',
       'room',
       'trash',

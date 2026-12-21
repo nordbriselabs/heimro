@@ -10,6 +10,7 @@ import {
   createCalibrationRepository,
   createFloorRepository,
   createMeasurementRepository,
+  createPhotoAlignmentRepository,
   createPhotoRepository,
   createPropertyRepository,
   createRoomRepository,
@@ -20,6 +21,7 @@ import {
   type CalibrationRepository,
   type FloorRepository,
   type MeasurementRepository,
+  type PhotoAlignmentRepository,
   type PhotoRepository,
   type PropertyRepository,
   type RepositoryContext,
@@ -30,7 +32,7 @@ import {
 
 import type { DataLock } from '../backup/data-lock';
 
-/** Every repository a screen may use: one per entity of F1, F2 and F4, and the trash. */
+/** Every repository a screen may use: one per entity of F1, F2, F4 and F7, and the trash. */
 export interface Repositories {
   readonly property: PropertyRepository;
   readonly floor: FloorRepository;
@@ -43,6 +45,8 @@ export interface Repositories {
   readonly measurement: MeasurementRepository;
   /** The reference measure of a photo (F4, #223). */
   readonly calibration: CalibrationRepository;
+  /** How an overlay photo lies on a base photo of the same wall (F7, ADR-0043, #252). */
+  readonly photoAlignment: PhotoAlignmentRepository;
   /** Moves any cascade root to the trash with its cascade, and restores it (#1). */
   readonly trash: TrashRepository;
 }
@@ -111,6 +115,7 @@ export function createGuardedRepositories(
       annotation: createAnnotationRepository(context),
       measurement: createMeasurementRepository(context),
       calibration: createCalibrationRepository(context),
+      photoAlignment: createPhotoAlignmentRepository(context),
       trash: createTrashRepository(context),
     },
     guards,
@@ -138,6 +143,7 @@ export function guardRepositories(
     annotation: guardAnnotation(repositories.annotation, guard),
     measurement: guardMeasurement(repositories.measurement, guard),
     calibration: guardCalibration(repositories.calibration, guard),
+    photoAlignment: guardPhotoAlignment(repositories.photoAlignment, guard),
     trash: guardTrash(repositories.trash, guard),
   };
 }
@@ -284,6 +290,20 @@ function guardCalibration(
   return {
     getByPhoto: (photoId) => guard.read(() => repository.getByPhoto(photoId)),
     set: (id, input) => guard.write(() => repository.set(id, input)),
+  };
+}
+
+function guardPhotoAlignment(
+  repository: PhotoAlignmentRepository,
+  guard: CallGuard,
+): PhotoAlignmentRepository {
+  return {
+    getByPair: (basePhotoId, overlayPhotoId) =>
+      guard.read(() => repository.getByPair(basePhotoId, overlayPhotoId)),
+    set: (id, input) => guard.write(() => repository.set(id, input)),
+    update: (id, patch) => guard.write(() => repository.update(id, patch)),
+    transferAnnotations: (id, newId) =>
+      guard.write(() => repository.transferAnnotations(id, newId)),
   };
 }
 

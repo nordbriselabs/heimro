@@ -2,11 +2,11 @@
  * A `ready` data access for Jest whose repositories answer only the reads the screens use
  * (`property.list`, `floor.listByProperty`, `room.listByFloor`, `room.findById`, `wall.findById`,
  * `photo.findById`, `photo.listByWall`, `annotation.listByPhoto`, `measurement.listByAnnotation`,
- * `calibration.getByPhoto`) from fixed lists. The lists stand for what a repository returns: they
- * come back in the order given, so a test passes them in the stored order (`sortOrder`, for photos
- * `takenAt`, for markings and distances `createdAt`) with no row from the trash, as `home-core`
- * reads them. No other repository or method exists, and `newId` throws, so a test that needs more
- * fails loudly.
+ * `calibration.getByPhoto`, `photoAlignment.getByPair`) from fixed lists. The lists stand for what
+ * a repository returns: they come back in the order given, so a test passes them in the stored
+ * order (`sortOrder`, for photos `takenAt`, for markings and distances `createdAt`) with no row
+ * from the trash, as `home-core` reads them. No other repository or method exists, and `newId`
+ * throws, so a test that needs more fails loudly.
  * Outside `__tests__/`, because Jest runs every file there as a test file. Import it from tests
  * only. Synthetic data only.
  */
@@ -19,6 +19,7 @@ import type {
   InvalidAnnotationEntry,
   Measurement,
   Photo,
+  PhotoAlignment,
   Property,
   Room,
   Wall,
@@ -139,6 +140,8 @@ export interface FakeReadData {
   readonly measurements?: readonly Measurement[];
   /** The active reference measures, at most one per Photo, as `getByPhoto` returns them. */
   readonly calibrations?: readonly Calibration[];
+  /** The active alignments, at most one per ordered pair, as `getByPair` returns them. */
+  readonly alignments?: readonly PhotoAlignment[];
 }
 
 /**
@@ -213,6 +216,13 @@ export function fakeReadAccess(data: FakeReadData): DataAccess {
     calibration: {
       getByPhoto: (photoId: EntityId) =>
         data.calibrations?.find((calibration) => calibration.photoId === photoId) ?? null,
+    },
+    photoAlignment: {
+      getByPair: (basePhotoId: EntityId, overlayPhotoId: EntityId) =>
+        data.alignments?.find(
+          (alignment) =>
+            alignment.basePhotoId === basePhotoId && alignment.overlayPhotoId === overlayPhotoId,
+        ) ?? null,
     },
   };
   return {
