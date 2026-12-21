@@ -7,14 +7,16 @@
  * photo is never the only sign of the choice. A selected line or polyline also shows its
  * estimated length as "ca. X cm" when the photo has a reference measure (#223).
  */
-import type { Annotation } from '@nordbrise/home-core';
+import type { Annotation, Measurement } from '@nordbrise/home-core';
 import { useTranslation } from 'react-i18next';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { format } from '../../i18n/format';
 import { ActionButton } from '../ui/action-button';
 import { SaveFailure } from '../ui/save-failure';
+import { DistanceTools } from './distance-tools';
 import { roundedLengthCm } from './reference-length';
+import type { MarkingDistances } from './use-marking-distances';
 import type { MarkingSelection } from './use-marking-selection';
 
 /** Props of `SelectionTools`. */
@@ -27,10 +29,23 @@ export interface SelectionToolsProps {
    * point, without a selection, or without a usable reference measure: then no length is shown.
    */
   readonly lengthCm?: number | null;
+  /** The distances input of the selected marking (#224). */
+  readonly distances: MarkingDistances;
+  /** The shown distances of the selected marking (`latestByReference`). */
+  readonly stored: readonly Measurement[];
 }
 
-/** The tools for `selection`. */
-export function SelectionTools({ selection, selected, lengthCm = null }: SelectionToolsProps) {
+/**
+ * The tools for `selection`, and the distances of the selected marking (#224). While a distance
+ * waits for its save, the marking is neither deleted nor deselected.
+ */
+export function SelectionTools({
+  selection,
+  selected,
+  lengthCm = null,
+  distances,
+  stored,
+}: SelectionToolsProps) {
   const { t } = useTranslation();
   const names =
     selected === null
@@ -61,7 +76,7 @@ export function SelectionTools({ selection, selected, lengthCm = null }: Selecti
       )}
       {canDiscard ? <Text style={styles.text}>{t('photoEditor.select.movePending')}</Text> : null}
       <View style={styles.actions}>
-        {names === null || !free ? null : (
+        {names === null || !free || !distances.free ? null : (
           <>
             <ActionButton
               label={t('photoEditor.select.delete')}
@@ -80,6 +95,9 @@ export function SelectionTools({ selection, selected, lengthCm = null }: Selecti
           />
         )}
       </View>
+      {selected === null ? null : (
+        <DistanceTools distances={distances} stored={stored} enabled={free} />
+      )}
     </View>
   );
 }

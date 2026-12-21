@@ -341,6 +341,44 @@ export const de = {
       movePending:
         'Die neue Lage ist nicht gespeichert, die anderen Markierungen sind unverändert. Erneut versuchen oder das Verschieben verwerfen.',
     },
+    // The distances of the selected marking (#224). `number` is a distance formatted with
+    // `format.number`, `max` the largest one. A failed save uses `dataAccess.error`.
+    distance: {
+      title: 'Abstände',
+      none: 'Für diese Markierung ist noch kein Abstand eingegeben.',
+      entry: '{{reference}}: {{number}} cm',
+      referenceLabel: 'Gemessen ab',
+      reference: {
+        floor: 'Boden',
+        ceiling: 'Decke',
+        left: 'linke Wandkante',
+        right: 'rechte Wandkante',
+      },
+      inputLabel: {
+        floor: 'Abstand zum Boden in cm',
+        ceiling: 'Abstand zur Decke in cm',
+        left: 'Abstand zur linken Wandkante in cm',
+        right: 'Abstand zur rechten Wandkante in cm',
+      },
+      save: 'Abstand speichern',
+      // Next to the marking on the photo: short, with an arrow towards the edge.
+      onPhoto: {
+        floor: '↓ {{number}} cm',
+        ceiling: '↑ {{number}} cm',
+        left: '← {{number}} cm',
+        right: '→ {{number}} cm',
+      },
+      problem: {
+        empty:
+          'Kein Abstand eingegeben. Den Abstand in Zentimetern eingeben, zum Beispiel 30 oder 30,5.',
+        notANumber:
+          'Der Abstand ist keine Zahl. Nur Ziffern und höchstens ein Komma eingeben, ohne Einheit und ohne Tausenderpunkt, zum Beispiel 30,5.',
+        negative: 'Ein Abstand kann nicht negativ sein. Einen Wert ab 0 cm eingeben.',
+        tooLarge: 'Der Abstand ist größer als {{max}} cm. Einen Wert bis {{max}} cm eingeben.',
+        tooPrecise:
+          'Der Abstand hat mehr als eine Nachkommastelle oder einen Tausenderpunkt. Auf Millimeter genau eingeben, zum Beispiel 30,5 oder 1234.',
+      },
+    },
   },
   // Creating the property with a template (spec "Core flows" → Onboarding, step 2). The UI calls
   // a Property "Zuhause", as the overview does. The floor names are stored as the floors' names.

@@ -78,6 +78,8 @@ describe('public API (src/index.ts)', () => {
       'CHANGE_OPERATIONS',
       'DatabaseError',
       'END_RECORDS_MAX_LENGTH',
+      'MEASUREMENT_DISTANCE_MAX_CM',
+      'MEASUREMENT_REFERENCES',
       'PHOTO_STAGES',
       'SQLITE_HEADER_BYTES',
       'STORAGE_RESERVE_BYTES',
@@ -165,6 +167,13 @@ describe('public API (src/index.ts)', () => {
     expect(publicApi.checkPhotoPatch({ note: 'a'.repeat(5_001) }).ok).toBe(false);
     expect(publicApi.PHOTO_STAGES).toEqual(['shell', 'before_plaster', 'finished']);
     expect(Object.isFrozen(publicApi.PHOTO_STAGES)).toBe(true);
+  });
+
+  // The references and the largest distance the photo editor offers and checks (heimro, #224).
+  it('lists the references of a distance and its largest value', () => {
+    expect(publicApi.MEASUREMENT_REFERENCES).toEqual(['floor', 'ceiling', 'left', 'right']);
+    expect(Object.isFrozen(publicApi.MEASUREMENT_REFERENCES)).toBe(true);
+    expect(publicApi.MEASUREMENT_DISTANCE_MAX_CM).toBe(10_000);
   });
 
   // The app reads at most 1 MiB at a time (Android reserves the requested size) and passes the

@@ -138,6 +138,8 @@ function fakeRecordingStore(initial: readonly Annotation[]) {
       }),
     },
     calibration: { getByPhoto: record('calibration.getByPhoto', () => null) },
+    // No marking has distances here (#224, photo-editor-distances tests).
+    measurement: { listByAnnotation: record('measurement.listByAnnotation', () => []) },
   };
   const access: ReadyDataAccess = {
     kind: 'ready',

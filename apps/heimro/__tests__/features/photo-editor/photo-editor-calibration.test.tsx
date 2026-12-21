@@ -161,6 +161,8 @@ function fakeCalibrationStore({ markings = [POWER_LINE, SOCKET], calibration = n
           .filter((marking) => marking.photoId === photoId)
           .map((annotation) => ({ status: 'valid' as const, annotation })),
     },
+    // No distances here (#224); the editor reads them with every marking.
+    measurement: { listByAnnotation: () => [] },
     calibration: {
       getByPhoto: (photoId: EntityId) => {
         if (photoId !== PHOTO.id) return null;

@@ -298,3 +298,31 @@ function limitedShift(values: readonly number[], shift: number): number {
 function clampUnit(value: number): number {
   return Math.min(1, Math.max(0, value));
 }
+
+/** Where a marking's text sits, in photo pixels: its baseline point and which end lies there. */
+export interface LabelPlacement extends Point {
+  readonly anchor: 'start' | 'end';
+}
+
+/**
+ * Where the distances of a marking are written on the photo (#224), in photo pixels: above its
+ * highest point, `gap` away, or below it when the text of height `height` would leave the photo
+ * at the top. On the left half the text runs to the right of that point, on the right half to the
+ * left, so it stays on the photo. Null for a marking without points.
+ */
+export function labelPlacement(
+  points: readonly NormalizedPoint[],
+  photo: PhotoPixelSize,
+  gap: number,
+  height: number,
+): LabelPlacement | null {
+  let top: Point | null = null;
+  for (const point of points) {
+    const pixels = toPhotoPixels(point, photo);
+    if (top === null || pixels.y < top.y) top = pixels;
+  }
+  if (top === null) return null;
+  const above = top.y - gap;
+  const y = above - height >= 0 ? above : top.y + gap + height;
+  return { x: top.x, y, anchor: top.x <= photo.widthPx / 2 ? 'start' : 'end' };
+}

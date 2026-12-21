@@ -90,6 +90,14 @@ const METHODS: readonly {
     ],
   },
   { repository: 'annotation', method: 'update', access: 'write', args: [ID, { label: 'Dose' }] },
+  { repository: 'measurement', method: 'listByAnnotation', access: 'read', args: [ID] },
+  {
+    repository: 'measurement',
+    method: 'create',
+    access: 'write',
+    args: [ID, { annotationId: OTHER_ID, reference: 'floor', distanceCm: 30 }],
+  },
+  { repository: 'measurement', method: 'update', access: 'write', args: [ID, { distanceCm: 31 }] },
   { repository: 'calibration', method: 'getByPhoto', access: 'read', args: [ID] },
   {
     repository: 'calibration',
@@ -456,6 +464,7 @@ describe('createGuardedRepositories', () => {
       'annotation',
       'calibration',
       'floor',
+      'measurement',
       'photo',
       'property',
       'room',
