@@ -127,8 +127,10 @@ export const calibration = sqliteTable(
 
 /**
  * Spec entity PhotoAlignment: how an overlay photo lies on a base photo of the same wall (F7). At
- * most one active alignment per ordered pair, held by a partial unique index; the repository
- * checks that both photos differ and belong to the same wall.
+ * most one active alignment per ordered pair, held by a partial unique index. Only
+ * `PhotoAlignmentRepository` (`src/repositories/photo-alignment-repository.ts`) inserts or
+ * updates rows: it checks that both photos differ and belong to the same wall, and computes
+ * `error_px`.
  */
 export const photoAlignment = sqliteTable(
   'photo_alignment',
@@ -142,15 +144,16 @@ export const photoAlignment = sqliteTable(
       .references(() => photo.id),
     /**
      * JSON with `v`, `tx`, `ty`, `scale` and `rotation` (spec → "Data model"); format in ADR-0043
-     * §2 and `alignmentTransformSchema` (`src/entities/alignment-format.ts`). Not registered in
-     * `JSON_COLUMN_SCHEMAS` yet, so no value exists.
+     * §2 and `alignmentTransformSchema` (`src/entities/alignment-format.ts`), registered in
+     * `JSON_COLUMN_SCHEMAS` since schema version 6.
      */
     transform: text('transform').notNull(),
     /**
      * JSON: the two control point pairs of the alignment; format in ADR-0043 §3 and
-     * `alignmentControlPointsSchema`. Not registered yet, like `transform`.
+     * `alignmentControlPointsSchema`, registered like `transform`.
      */
     controlPoints: text('control_points').notNull(),
+    /** The error at the control points in base pixels (ADR-0043 §4); computed, never given. */
     errorPx: real('error_px').notNull(),
     ...syncTimestamps(),
     ...trashGroupColumn(),

@@ -10,6 +10,10 @@ export type { RepositoryContext } from './context';
 export { createFloorRepository, type FloorRepository } from './floor-repository';
 export { createMeasurementRepository, type MeasurementRepository } from './measurement-repository';
 export {
+  createPhotoAlignmentRepository,
+  type PhotoAlignmentRepository,
+} from './photo-alignment-repository';
+export {
   createPhotoRepository,
   type PhotoRepository,
   type WallPhotoSummary,
