@@ -29,6 +29,15 @@ export {
   type RoomPatch,
 } from './room';
 export { createWall, type Wall, type WallInput, type WallPatch } from './wall';
+export {
+  alignmentErrorPx,
+  applyAlignmentTransform,
+  computeAlignmentTransform,
+  invertAlignmentTransform,
+  type AlignmentGeometryError,
+  type AlignmentTransform,
+  type ControlPointPair,
+} from './alignment-geometry';
 export type { Annotation, AnnotationInput, AnnotationPatch } from './annotation';
 export type { Calibration, CalibrationInput, CalibrationInputError } from './calibration';
 export type { DrawingValueFormatError, NormalizedPoint } from './drawing-format';
