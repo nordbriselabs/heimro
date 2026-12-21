@@ -39,5 +39,11 @@ export const bundledMigrations: readonly Migration[] = [
     "name": "drawing_json_format",
     "sql": "-- Comment-only migration (ADR-0041 section 7, packages/home-core/CLAUDE.md rule (b)).\n-- It changes no table. It raises the schema version to 5 because from this version on\n-- annotation.points, calibration.point_a and calibration.point_b hold JSON of format version 1.\n-- An older app then rejects a database or backup that may hold such rows as newer.\n",
     "checksum": "a1237b1211cce07c650032090363a571a0e63584fe1240e393229b6cb09ccd57"
+  },
+  {
+    "version": 6,
+    "name": "photo_alignment_json_format",
+    "sql": "-- Comment-only migration (ADR-0043 section 8, packages/home-core/CLAUDE.md rule (b)).\n-- It changes no table. It raises the schema version to 6 because from this version on\n-- photo_alignment.transform and photo_alignment.control_points hold JSON of format version 1.\n-- An older app then rejects a database or backup that may hold such rows as newer.\n",
+    "checksum": "0917ccc5a13f6a449b0d6cd941d37de841b25fabc12d40ed2b3b1d6e73b50291"
   }
 ];

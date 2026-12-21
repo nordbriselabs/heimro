@@ -1,0 +1,4 @@
+-- Comment-only migration (ADR-0043 section 8, packages/home-core/CLAUDE.md rule (b)).
+-- It changes no table. It raises the schema version to 6 because from this version on
+-- photo_alignment.transform and photo_alignment.control_points hold JSON of format version 1.
+-- An older app then rejects a database or backup that may hold such rows as newer.

@@ -8,10 +8,9 @@
  * and no key is ever added. A change is a new version `2`, a union of both readers here, and a
  * migration that raises the schema version.
  *
- * The two JSON schemas are not registered in `JSON_COLUMN_SCHEMAS` yet: registering them changes
- * what the write helpers and the backup check (ADR-0012 R6) accept, so it comes with the
- * migration that raises the schema version and the golden backup (ADR-0043 §8, rule (b) in
- * `packages/home-core/CLAUDE.md`). Until then every `photo_alignment` value stays refused.
+ * The two JSON schemas are registered in `JSON_COLUMN_SCHEMAS` since schema version 6 (migration
+ * `0006_photo_alignment_json_format`, ADR-0043 §8, rule (b) in `packages/home-core/CLAUDE.md`):
+ * the write helpers and the backup check (ADR-0012 R6) accept exactly what they accept.
  *
  * Nothing here corrects a value: invalid input is a fixed error code, never a value or a Zod
  * message. The only change a writer makes is the rounding of ADR-0043 §2–§4 and turning a
