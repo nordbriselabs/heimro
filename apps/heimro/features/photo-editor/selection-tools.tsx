@@ -4,14 +4,17 @@
  * with its next step. The state lives in `useMarkingSelection`; this only shows it.
  *
  * The selected marking is named by its utility and shape in words, so its white outline on the
- * photo is never the only sign of the choice.
+ * photo is never the only sign of the choice. A selected line or polyline also shows its
+ * estimated length as "ca. X cm" when the photo has a reference measure (#223).
  */
 import type { Annotation } from '@nordbrise/home-core';
 import { useTranslation } from 'react-i18next';
 import { StyleSheet, Text, View } from 'react-native';
 
+import { format } from '../../i18n/format';
 import { ActionButton } from '../ui/action-button';
 import { SaveFailure } from '../ui/save-failure';
+import { roundedLengthCm } from './reference-length';
 import type { MarkingSelection } from './use-marking-selection';
 
 /** Props of `SelectionTools`. */
@@ -19,10 +22,15 @@ export interface SelectionToolsProps {
   readonly selection: MarkingSelection;
   /** The selected marking as shown, or null while none is selected. */
   readonly selected: Annotation | null;
+  /**
+   * The estimated length of the selected line or polyline in cm, not rounded (#223); null for a
+   * point, without a selection, or without a usable reference measure: then no length is shown.
+   */
+  readonly lengthCm?: number | null;
 }
 
 /** The tools for `selection`. */
-export function SelectionTools({ selection, selected }: SelectionToolsProps) {
+export function SelectionTools({ selection, selected, lengthCm = null }: SelectionToolsProps) {
   const { t } = useTranslation();
   const names =
     selected === null
@@ -43,6 +51,11 @@ export function SelectionTools({ selection, selected }: SelectionToolsProps) {
       <Text accessibilityLiveRegion="polite" style={styles.text}>
         {names === null ? t('photoEditor.select.hint') : t('photoEditor.select.selected', names)}
       </Text>
+      {selected === null || lengthCm === null ? null : (
+        <Text style={styles.text}>
+          {t('photoEditor.select.length', { length: format.number(roundedLengthCm(lengthCm)) })}
+        </Text>
+      )}
       {failure === null ? null : (
         <SaveFailure keys={failure} onRetry={selection.retry} onReload={selection.reload} />
       )}

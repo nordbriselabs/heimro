@@ -120,6 +120,8 @@ jest.mock('../../services/data-access/live-data-access', () => {
           },
           // The photo editor reads the markings of a photo; the synthetic one has none.
           annotation: { listByPhoto: () => [] },
+          // ... and its reference measure; it has none.
+          calibration: { getByPhoto: () => null },
         },
       };
     }),
