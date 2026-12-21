@@ -196,6 +196,14 @@ export const de = {
       },
       replaces:
         'Die gespeicherten Punkte sind geladen. Speichern ersetzt die bisherige Ausrichtung dieser beiden Fotos.',
+      // A retry found a stored alignment after the user had set points, which are kept.
+      replacesKept:
+        'Für diese beiden Fotos ist schon eine Ausrichtung gespeichert. Die neu gesetzten Punkte bleiben, und Speichern ersetzt die bisherige Ausrichtung. Um sie zu behalten, ohne Speichern schließen.',
+      replacesInvalid:
+        'Die gespeicherte Ausrichtung dieser beiden Fotos ist beschädigt und lässt sich nicht laden. Die Punkte neu setzen. Speichern ersetzt sie.',
+      // Whether there is one is not known, as the read failed.
+      replacesUnread:
+        'Heimro konnte nicht lesen, ob für diese beiden Fotos schon eine Ausrichtung gespeichert ist. Gibt es eine, ist sie unverändert. Speichern ersetzt sie.',
       clear: 'Punkte dieses Fotos entfernen',
       save: 'Ausrichtung speichern',
       notSaved:

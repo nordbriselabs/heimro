@@ -18,6 +18,7 @@ import {
 } from '@nordbrise/home-core';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { router } from 'expo-router';
+import { AccessibilityInfo } from 'react-native';
 import { State } from 'react-native-gesture-handler';
 import { fireGestureHandler, getByGestureTestId } from 'react-native-gesture-handler/jest-utils';
 
@@ -30,7 +31,10 @@ import {
 } from '../../../features/photo-editor/photo-editor-canvas';
 import type { ReadyDataAccess } from '../../../services/data-access/data-access';
 import { DataAccessProvider } from '../../../services/data-access/data-access-context';
-import type { Repositories } from '../../../services/data-access/guarded-repositories';
+import {
+  RestartRequiredError,
+  type Repositories,
+} from '../../../services/data-access/guarded-repositories';
 import { refocus } from '../../../test-support/fake-focus';
 import { syntheticPhoto, syntheticWall } from '../../../test-support/fake-read-access';
 
@@ -105,6 +109,13 @@ const COMMIT_FAILED = new DatabaseError({
 });
 const ROLLBACK_FAILED = new DatabaseError({ code: 'rollback-failed' });
 const READ_FAILED = new DatabaseError({ code: 'read-failed', entity: 'photo_alignment' });
+const DAMAGED = new DatabaseError({
+  code: 'invalid-stored-value',
+  table: 'photo_alignment',
+  id: OLD.id,
+  column: 'transform',
+  reason: 'not-json',
+});
 
 /** How the next `photoAlignment.set` ends instead of storing, or after it (a landed commit). */
 type QueuedSet =
@@ -367,12 +378,6 @@ describe('setting the points', () => {
     expect(store.active()?.controlPoints[1].overlay).toEqual({ x: 0.75, y: 0.5 });
   });
 
-  it('starts without points when the stored alignment cannot be read', async () => {
-    await renderAlign({ stored: OLD, prepare: () => store.failNextRead(READ_FAILED) });
-
-    expect(screen.getByRole('radio', { name: 'Basisfoto: 0 von 2 Punkten' })).toBeOnTheScreen();
-  });
-
   it('keeps the points when the user comes back, without reading again', async () => {
     await renderAlign();
     await setAllPoints();
@@ -381,6 +386,118 @@ describe('setting the points', () => {
 
     expect(store.photoReads()).toBe(reads);
     expect(screen.getByRole('radio', { name: /^Basisfoto: 2 von 2/ })).toBeOnTheScreen();
+  });
+});
+
+describe('a stored alignment that cannot be read', () => {
+  const NOT_READ = /^Heimro konnte nicht lesen, ob .* Speichern ersetzt sie\.$/;
+  const LOADED = /^Die gespeicherten Punkte sind geladen/;
+  const KEPT = /^Für diese beiden Fotos ist schon eine Ausrichtung gespeichert\. Die neu gesetzten/;
+
+  it('says that saving replaces it and loads its points on "Erneut versuchen"', async () => {
+    await renderAlign({ stored: OLD, prepare: () => store.failNextRead(READ_FAILED) });
+    expect(screen.getByText(NOT_READ)).toBeOnTheScreen();
+    expect(screen.getByRole('radio', { name: 'Basisfoto: 0 von 2 Punkten' })).toBeOnTheScreen();
+
+    await press('Erneut versuchen');
+
+    expect(screen.queryByText(NOT_READ)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Erneut versuchen' })).toBeNull();
+    expect(screen.getByText(LOADED)).toBeOnTheScreen();
+    expect(screen.getByRole('radio', { name: 'Basisfoto: 2 von 2 Punkten' })).toBeOnTheScreen();
+    expect(
+      screen.getByRole('radio', { name: 'Überlagerungsfoto: 2 von 2 Punkten' }),
+    ).toBeOnTheScreen();
+    expect(store.calls).toHaveLength(0);
+  });
+
+  it('keeps the points already set when the retry finds an alignment, and says so', async () => {
+    await renderAlign({ stored: OLD, prepare: () => store.failNextRead(READ_FAILED) });
+    await setAllPoints();
+    await press('Erneut versuchen');
+
+    expect(screen.getByText(KEPT)).toBeOnTheScreen();
+    expect(screen.queryByText(LOADED)).toBeNull();
+    await press(SAVE);
+    // The user's point, not the stored one at 0.5.
+    expect(store.active()?.controlPoints[0].overlay.y).toBeCloseTo(0.4);
+  });
+
+  it('reads once on a double tap, so the loaded points do not count as set', async () => {
+    await renderAlign({ stored: OLD, prepare: () => store.failNextRead(READ_FAILED) });
+    const button = screen.getByRole('button', { name: 'Erneut versuchen' });
+    const onPress = (button.props as { onClick: (event: { stopPropagation: () => void }) => void })
+      .onClick;
+    await act(() => {
+      onPress({ stopPropagation: () => undefined });
+      onPress({ stopPropagation: () => undefined });
+    });
+
+    expect(screen.getByText(LOADED)).toBeOnTheScreen();
+  });
+
+  it('keeps the notice, the button and the points when the retry fails as well', async () => {
+    await renderAlign({ stored: OLD, prepare: () => store.failNextRead(READ_FAILED) });
+    await layOut();
+    await tap(100, 400);
+    store.failNextRead(READ_FAILED);
+    await press('Erneut versuchen');
+
+    expect(screen.getByText(NOT_READ)).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Erneut versuchen' })).toBeOnTheScreen();
+    expect(screen.getByRole('radio', { name: 'Basisfoto: 1 von 2 Punkten' })).toBeOnTheScreen();
+  });
+
+  it('drops the notice when the retry finds no alignment', async () => {
+    await renderAlign({ prepare: () => store.failNextRead(READ_FAILED) });
+    await press('Erneut versuchen');
+
+    expect(screen.queryByText(NOT_READ)).toBeNull();
+    expect(screen.queryByText(/Speichern ersetzt/)).toBeNull();
+  });
+
+  it('says that a damaged one is replaced, without a retry that cannot help', async () => {
+    await renderAlign({ stored: OLD, prepare: () => store.failNextRead(DAMAGED) });
+
+    expect(
+      screen.getByText(
+        /^Die gespeicherte Ausrichtung .* ist beschädigt.* Speichern ersetzt sie\.$/,
+      ),
+    ).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Erneut versuchen' })).toBeNull();
+    await setAllPoints();
+    await press(SAVE);
+    expect(store.active()?.id).not.toBe(OLD.id);
+  });
+
+  it('asks for a restart instead of a retry where only that helps', async () => {
+    // A mock of React Native's test setup that keeps the calls of the tests before.
+    const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
+    announce.mockClear();
+    await renderAlign({
+      stored: OLD,
+      prepare: () => store.failNextRead(new RestartRequiredError()),
+    });
+
+    expect(screen.getByText(/^Bitte Heimro neu starten/)).toBeOnTheScreen();
+    // No save works before the restart, so nothing promises that saving replaces it.
+    expect(screen.queryByText(NOT_READ)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Erneut versuchen' })).toBeNull();
+    // The tests run as iOS, where VoiceOver reads no live regions.
+    expect(announce).toHaveBeenCalledTimes(1);
+    expect(announce).toHaveBeenCalledWith(expect.stringMatching(/^Bitte Heimro neu starten/));
+  });
+
+  it('leaves "Erneut versuchen" to a failed save, so the two are never mixed up', async () => {
+    await renderAlign({ stored: OLD, prepare: () => store.failNextRead(READ_FAILED) });
+    await setAllPoints();
+    store.queue({ kind: 'throw', error: WRITE_FAILED });
+    await press(SAVE);
+
+    expect(screen.getByText(NOT_READ)).toBeOnTheScreen();
+    await press('Erneut versuchen');
+    expect(store.calls).toHaveLength(2);
+    expect(router.back).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -573,6 +690,8 @@ describe('photos that cannot be aligned', () => {
 
     expect(screen.getByRole('header', { name: title })).toBeOnTheScreen();
     expect(screen.queryByRole('button', { name: SAVE })).toBeNull();
+    await press('Schließen');
+    // A second tap would leave the overlay below as well.
     await press('Schließen');
     expect(router.back).toHaveBeenCalledTimes(1);
   });

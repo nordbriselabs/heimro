@@ -19,6 +19,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { format } from '../../i18n/format';
 import type { ReadyDataAccess } from '../../services/data-access/data-access';
+import { repositoryErrorKeys } from '../../services/data-access/repository-error-message';
 import type { ResolveStoredFileUri } from '../../services/files/stored-file-uri';
 import type { RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
@@ -26,10 +27,10 @@ import { KindOption } from '../photo-editor/drawing-tools';
 import { PhotoEditorCanvas } from '../photo-editor/photo-editor-canvas';
 import { ActionButton } from '../ui/action-button';
 import { failureAnnouncement, SaveFailure, useAnnouncement } from '../ui/save-failure';
-import { findWallWithPhotos, type WallPhotosRead } from '../walls/wall-detail';
+import { canRetryPhotoRead, findWallWithPhotos, type WallPhotosRead } from '../walls/wall-detail';
 import { PhotoReadFailure } from '../walls/wall-detail-screen';
 import { haveValidSizes } from './overlay-placement';
-import { readAlignment, type OverlayPair, type OverlayRole } from './overlay-selection';
+import type { OverlayPair, OverlayRole } from './overlay-selection';
 import { POINTS_PER_PHOTO, useAlignmentPoints, type AlignmentPoints } from './use-alignment-points';
 
 const ROLES: readonly OverlayRole[] = ['base', 'overlay'];
@@ -108,6 +109,16 @@ function PhotosToAlign({
   return <AlignEditor photos={{ base, overlay }} access={access} resolveUri={resolveUri} />;
 }
 
+/** Goes back once: a second tap on "Schließen" would leave the overlay below as well. */
+function useGoBackOnce(): () => void {
+  const left = useRef(false);
+  return () => {
+    if (left.current) return;
+    left.current = true;
+    router.back();
+  };
+}
+
 /** Why the photos cannot be aligned, with the way back to the overlay. */
 function Explanation({
   title,
@@ -117,6 +128,7 @@ function Explanation({
   readonly children: ReactNode;
 }) {
   const { t } = useTranslation();
+  const leave = useGoBackOnce();
   return (
     <SafeAreaView style={styles.explanation}>
       {title === undefined ? null : (
@@ -125,7 +137,7 @@ function Explanation({
         </Text>
       )}
       {children}
-      <ActionButton label={t('overlay.align.close')} onPress={() => router.back()} />
+      <ActionButton label={t('overlay.align.close')} onPress={leave} />
     </SafeAreaView>
   );
 }
@@ -141,20 +153,8 @@ function AlignEditor({
 }) {
   const { t } = useTranslation();
   const pair: OverlayPair = { baseId: photos.base.id, overlayId: photos.overlay.id };
-  // Read once: what the user sets must not change under the finger. One that is broken or cannot
-  // be read is no reason to stop; the user sets the points anew and saving replaces it.
-  const [stored] = useState(() => {
-    const read = readAlignment(access.repositories.photoAlignment, pair);
-    return read.kind === 'stored' ? read.alignment : null;
-  });
-  // Once: a second tap on "Schließen" would leave the overlay below as well.
-  const left = useRef(false);
-  const leave = (): void => {
-    if (left.current) return;
-    left.current = true;
-    router.back();
-  };
-  const editing = useAlignmentPoints({ access, pair, stored, leave });
+  const leave = useGoBackOnce();
+  const editing = useAlignmentPoints({ access, pair, leave });
   const { role, points, lock } = editing;
 
   return (
@@ -189,7 +189,7 @@ function AlignEditor({
               />
             ))}
           </View>
-          <AlignTools editing={editing} hasStored={stored !== null} />
+          <AlignTools editing={editing} />
         </ScrollView>
       </SafeAreaView>
     </GestureHandlerRootView>
@@ -246,13 +246,7 @@ function PhotoWithPoints({
 const NO_MARKINGS: readonly never[] = [];
 
 /** What the next step is, what the last save led to, and the buttons. */
-function AlignTools({
-  editing,
-  hasStored,
-}: {
-  readonly editing: AlignmentPoints;
-  readonly hasStored: boolean;
-}) {
+function AlignTools({ editing }: { readonly editing: AlignmentPoints }) {
   const { t } = useTranslation();
   const { role, points, lock, editable } = editing;
   const { outcome, failure } = lock;
@@ -266,9 +260,7 @@ function AlignTools({
           {t(`overlay.align.hint.${hintKey(points, role)}`)}
         </Text>
       ) : null}
-      {hasStored && editable ? (
-        <Text style={styles.text}>{t('overlay.align.replaces')}</Text>
-      ) : null}
+      {editable ? <StoredNotice editing={editing} /> : null}
       {issue === null ? null : (
         <Text accessibilityLiveRegion="polite" style={styles.issue}>
           {issue}
@@ -296,6 +288,49 @@ function AlignTools({
       ) : null}
     </>
   );
+}
+
+/** The text for every state of the stored alignment but none and a failed read. */
+const STORED_TEXTS = {
+  stored: 'overlay.align.replaces',
+  kept: 'overlay.align.replacesKept',
+  invalid: 'overlay.align.replacesInvalid',
+} as const;
+
+/**
+ * That saving replaces a stored alignment, also one that could not be read, with "Erneut
+ * versuchen" where reading again can help. A failed save has a button of that name, too, so while
+ * it is shown this one is left out: nobody saves who only meant to read.
+ */
+function StoredNotice({ editing }: { readonly editing: AlignmentPoints }) {
+  const { t } = useTranslation();
+  const { stored, retryStored, lock } = editing;
+  const canRetry = stored.kind === 'failed' && canRetryPhotoRead(stored.error);
+  const text = storedText(stored, canRetry, t);
+  useAnnouncement(stored, text);
+  if (text === null) return null;
+  return (
+    <>
+      <Text accessibilityLiveRegion="polite" style={styles.text}>
+        {text}
+      </Text>
+      {canRetry && lock.failure === null ? (
+        <ActionButton label={t('overlay.retry')} onPress={retryStored} />
+      ) : null}
+    </>
+  );
+}
+
+function storedText(
+  stored: AlignmentPoints['stored'],
+  canRetry: boolean,
+  t: ReturnType<typeof useTranslation>['t'],
+): string | null {
+  if (stored.kind === 'none') return null;
+  if (stored.kind !== 'failed') return t(STORED_TEXTS[stored.kind]);
+  // Where reading again cannot help (a restart is needed), saving cannot work either.
+  if (!canRetry) return failureAnnouncement(repositoryErrorKeys(stored.error), t);
+  return t('overlay.align.replacesUnread');
 }
 
 /** What to do next: the shown photo's next point, the other photo, or saving. */

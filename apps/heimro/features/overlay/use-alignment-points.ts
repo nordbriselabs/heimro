@@ -4,6 +4,9 @@
  * next point of the shown photo, a drag moves one; with two set, a tap does nothing. Saving is one
  * `photoAlignment.set` (`save-alignment.ts`), and nothing is written before it.
  *
+ * - The stored alignment is read once at the start, and its points are the first ones. One that
+ *   cannot be read, or is damaged, is reported in `stored`; a retry of a failed read loads its
+ *   points only while the user has set none, and otherwise keeps the user's.
  * - Missing points, and points home-core refuses, are explained and stay to be corrected; the
  *   screen shows the photo they belong to.
  * - A failed save keeps the points; what may follow is the forms' rule (`save-lock.ts`). While what
@@ -22,7 +25,12 @@ import { useRef, useState } from 'react';
 
 import type { ReadyDataAccess } from '../../services/data-access/data-access';
 import { useSaveLock, type SaveLock } from '../ui/save-lock';
-import type { OverlayPair, OverlayRole } from './overlay-selection';
+import {
+  readAlignment,
+  type AlignmentRead,
+  type OverlayPair,
+  type OverlayRole,
+} from './overlay-selection';
 import { recheckAlignment, saveAlignment, type AlignmentSaveOutcome } from './save-alignment';
 
 /** How many points each photo takes (ADR-0043 §3). */
@@ -37,12 +45,16 @@ export type AlignmentOutcome =
   /** The photo `photo` has fewer than two points; nothing was tried. */
   | { readonly kind: 'missing-points'; readonly photo: OverlayRole };
 
+/**
+ * What reading the stored alignment found, as the screen shows it; `kept`: a retry found one, but
+ * the user had already set points, which stay.
+ */
+export type StoredAlignment = AlignmentRead | { readonly kind: 'kept' };
+
 /** Options of `useAlignmentPoints`. */
 export interface AlignmentPointsOptions {
   readonly access: ReadyDataAccess;
   readonly pair: OverlayPair;
-  /** The stored alignment, whose points the user starts with; null to start without. */
-  readonly stored: PhotoAlignment | null;
   /** Leaves the screen; called at most once. */
   readonly leave: () => void;
 }
@@ -52,6 +64,9 @@ export interface AlignmentPoints {
   /** The photo shown now. */
   readonly role: OverlayRole;
   readonly points: PointsByRole;
+  readonly stored: StoredAlignment;
+  /** Reads the stored alignment again after a failed read; never drops points the user set. */
+  readonly retryStored: () => void;
   readonly lock: SaveLock<AlignmentOutcome>;
   /** Whether the points can be changed and saved now. */
   readonly editable: boolean;
@@ -71,23 +86,44 @@ export interface AlignmentPoints {
 export function useAlignmentPoints({
   access,
   pair,
-  stored,
   leave,
 }: AlignmentPointsOptions): AlignmentPoints {
   const [role, setRole] = useState<OverlayRole>('base');
-  const [points, setPoints] = useState<PointsByRole>(() => storedPoints(stored));
+  const [stored, setStored] = useState<StoredAlignment>(() =>
+    readAlignment(access.repositories.photoAlignment, pair),
+  );
+  // In a ref as well, as the points: a double tap on the retry reads once.
+  const storedNow = useRef(stored);
+  const [points, setPoints] = useState<PointsByRole>(() =>
+    storedPoints(stored.kind === 'stored' ? stored.alignment : null),
+  );
   const current = useRef(points);
   // Created on the first save and kept for every retry.
   const alignmentId = useRef<EntityId | null>(null);
   const lock = useSaveLock<AlignmentOutcome>({ leave });
   const { outcome } = lock;
 
-  const change = (next: readonly NormalizedPoint[]): void => {
-    if (!lock.mayWrite()) return;
-    current.current = { ...current.current, [role]: next };
-    setPoints(current.current);
+  const replacePoints = (next: PointsByRole): void => {
+    current.current = next;
+    setPoints(next);
     // The message was about the old points; they are checked again on the next save.
     if (outcome?.kind === 'refused' || outcome?.kind === 'missing-points') lock.show(null);
+  };
+
+  const change = (next: readonly NormalizedPoint[]): void => {
+    if (lock.mayWrite()) replacePoints({ ...current.current, [role]: next });
+  };
+
+  const retryStored = (): void => {
+    if (storedNow.current.kind !== 'failed' || !lock.mayWrite()) return;
+    const read = readAlignment(access.repositories.photoAlignment, pair);
+    const { base, overlay } = current.current;
+    const hasOwnPoints = base.length + overlay.length > 0;
+    storedNow.current = read.kind === 'stored' && hasOwnPoints ? { kind: 'kept' } : read;
+    setStored(storedNow.current);
+    if (storedNow.current.kind === 'stored') {
+      replacePoints(storedPoints(storedNow.current.alignment));
+    }
   };
 
   const request = () => {
@@ -119,6 +155,8 @@ export function useAlignmentPoints({
   return {
     role,
     points,
+    stored,
+    retryStored,
     lock,
     editable: !lock.writesHidden && !isFinal(outcome),
     showPhoto: setRole,
