@@ -8,15 +8,25 @@
  * (#221); each finished stroke or point is saved at once in its own transaction. In the mode
  * "Auswählen" (#222) a tap selects the nearest marking, dragging it moves it (saved when the finger
  * lifts, `use-marking-selection.ts`), and "Markierung löschen" moves it with its measurements to
- * the trash after a confirmation. The mode switches only between strokes and moves, never while
- * one waits for its save. The reference measure comes with its own issue.
+ * the trash after a confirmation. In the mode "Referenzmaß" (#223) two taps mark a known length
+ * and the user types it in cm (`use-calibration.ts`); saving replaces the photo's reference measure
+ * in one transaction. With a reference measure, a selected line or polyline shows its estimated
+ * length as "ca. X cm"; without one, or with a broken one, no length is shown. The mode switches
+ * only between strokes and moves, never while one of them or a reference measure waits for its
+ * save.
  *
  * Reading changes no data and never touches the photo file. A photo whose file is missing or
  * unreadable gets a message with a retry, like the full view; markings whose stored points break
  * their format (ADR-0041 §6) are not drawn and are counted in a note. An unknown ID gets the "not
  * found" message of `RouteEntityScreen` with the way back to Home, and a failed read its message.
  */
-import type { Annotation, EntityId, Photo } from '@nordbrise/home-core';
+import type {
+  Annotation,
+  Calibration,
+  EntityId,
+  NormalizedPoint,
+  Photo,
+} from '@nordbrise/home-core';
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -26,13 +36,18 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { format } from '../../i18n/format';
 import type { ReadyDataAccess } from '../../services/data-access/data-access';
+import type { Repositories } from '../../services/data-access/guarded-repositories';
 import type { ResolveStoredFileUri } from '../../services/files/stored-file-uri';
 import type { FindEntity, RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
+import { CalibrationTools } from './calibration-tools';
 import { DrawingTools, KindOption } from './drawing-tools';
 import { PhotoEditorCanvas } from './photo-editor-canvas';
+import { markingLengthCm } from './reference-length';
+import { isInvalidStoredValue } from './save-calibration';
 import { withMovedPoints } from './save-move';
 import { SelectionTools } from './selection-tools';
+import { useCalibration } from './use-calibration';
 import { useMarkingSelection } from './use-marking-selection';
 import { useStrokeDrawing } from './use-stroke-drawing';
 import { countByUtility, UTILITY_COLORS } from './utility-colors';
@@ -52,11 +67,16 @@ export interface PhotoMarkings {
   readonly markings: readonly Annotation[];
   /** How many markings are broken (ADR-0041 §6) and not drawn. */
   readonly invalidCount: number;
+  /**
+   * The photo's reference measure (#223), `'invalid'` if its stored points break their format
+   * (ADR-0041 §6: no lengths, the user can set it again), or null for none.
+   */
+  readonly calibration: Calibration | 'invalid' | null;
 }
 
 /**
- * Reads the Photo `id` and its markings. Null for a Photo that is missing or in the trash. Module
- * level, so the lookup runs once per ID.
+ * Reads the Photo `id`, its markings and its reference measure. Null for a Photo that is missing
+ * or in the trash. Module level, so the lookup runs once per ID.
  */
 export const findPhotoMarkings: FindEntity<PhotoMarkings> = (repositories, id) => {
   const photo = repositories.photo.findById(id);
@@ -67,8 +87,21 @@ export const findPhotoMarkings: FindEntity<PhotoMarkings> = (repositories, id) =
     if (entry.status === 'valid') markings.push(entry.annotation);
     else invalidCount += 1;
   }
-  return { photo, markings, invalidCount };
+  return { photo, markings, invalidCount, calibration: readCalibration(repositories, photo.id) };
 };
+
+/** The reference measure of the Photo `photoId`; a broken one is `'invalid'`, not an error. */
+function readCalibration(
+  repositories: Pick<Repositories, 'calibration'>,
+  photoId: EntityId,
+): Calibration | 'invalid' | null {
+  try {
+    return repositories.calibration.getByPhoto(photoId);
+  } catch (error: unknown) {
+    if (isInvalidStoredValue(error)) return 'invalid';
+    throw error;
+  }
+}
 
 /** Props of `PhotoEditorScreen`. */
 export interface PhotoEditorScreenProps {
@@ -115,9 +148,15 @@ export function withSavedMarkings(
 }
 
 /** What a tap on the photo does (#222). */
-type EditorMode = 'draw' | 'select';
+type EditorMode = 'draw' | 'select' | 'calibrate';
 
-const EDITOR_MODES: readonly EditorMode[] = ['draw', 'select'];
+const EDITOR_MODES: readonly EditorMode[] = ['draw', 'select', 'calibrate'];
+
+/** The reference measure saved in the editor over the read `read` (#223). */
+interface CalibrationSince {
+  readonly read: PhotoMarkings;
+  readonly calibration: Calibration | null;
+}
 
 /** The markings saved in the editor over the read `read`. */
 interface SavedSince {
@@ -160,17 +199,56 @@ function PhotoEditor({
     onReload: reload,
   });
   const selection = useMarkingSelection({ access, onMoved: addSaved, onReload: reload });
+  // The reference measure saved here since the photo was read (#223); a new read holds it.
+  const [savedCalibration, setSavedCalibration] = useState<CalibrationSince>({
+    read: found,
+    calibration: null,
+  });
+  const calibrationSaved = savedCalibration.read === found ? savedCalibration.calibration : null;
+  const calibration = calibrationSaved ?? found.calibration;
+  // A broken reference measure estimates nothing and is not drawn (ADR-0041 §6).
+  const usableCalibration = calibration === 'invalid' ? null : calibration;
+  const calibrating = useCalibration({
+    access,
+    photoId: photo.id,
+    onSaved: (stored) => setSavedCalibration({ read: found, calibration: stored }),
+    onReload: reload,
+  });
   const markings = withMovedPoints(withSavedMarkings(found.markings, saved), selection.pendingMove);
   // A selected marking that a new read no longer holds (deleted, or gone) is no longer selected.
   const selected = markings.find((marking) => marking.id === selection.selectedId) ?? null;
+  const selectedLength =
+    selected === null ? null : markingLengthCm(selected, photo, usableCalibration);
   const selecting = mode === 'select';
-  const canSwitchTo = (next: EditorMode): boolean =>
-    next === 'select' ? drawing.points.length === 0 && !drawing.waiting : selection.free;
+  const calibrateMode = mode === 'calibrate';
+  // A mode is left only while nothing in it waits: no stroke being drawn or saved, no move, and
+  // no reference measure waiting for its save.
+  const canLeave = (from: EditorMode): boolean => {
+    switch (from) {
+      case 'draw':
+        return drawing.points.length === 0 && !drawing.waiting;
+      case 'select':
+        return selection.free;
+      case 'calibrate':
+        return !calibrating.waiting;
+    }
+  };
+  const canSwitchTo = (next: EditorMode): boolean => next === mode || canLeave(mode);
   const switchMode = (next: EditorMode): void => {
     if (next === mode || !canSwitchTo(next)) return;
-    if (next === 'draw') selection.select(null);
+    if (mode === 'select') selection.select(null);
     setMode(next);
   };
+  // The reference measure is drawn only in its mode: the points being set, else the stored one.
+  let reference: readonly NormalizedPoint[] | null = null;
+  if (calibrateMode && calibrating.points.length > 0) reference = calibrating.points;
+  else if (calibrateMode && usableCalibration !== null) {
+    reference = [usableCalibration.pointA, usableCalibration.pointB];
+  }
+  // What a tap on the photo sets: a point of the reference measure, or of a stroke.
+  let onTapPoint: ((point: NormalizedPoint) => void) | undefined;
+  if (calibrateMode) onTapPoint = calibrating.tapping ? calibrating.tapPoint : undefined;
+  else if (!selecting && drawing.drawing) onTapPoint = drawing.tapPoint;
 
   const uri = resolveUri(photo.filePath);
   const unreadable = uri === null || failed;
@@ -211,8 +289,9 @@ function PhotoEditor({
               accessibilityLabel={t('photoEditor.imageLabel', { date, stage })}
               accessibilityHint={t('photoEditor.imageHint')}
               onError={() => setFailed(true)}
-              draft={drawing.draft}
-              onTapPoint={!selecting && drawing.drawing ? drawing.tapPoint : undefined}
+              draft={calibrateMode ? null : drawing.draft}
+              reference={reference}
+              onTapPoint={onTapPoint}
               selectedId={selected?.id ?? null}
               onSelect={selecting && selection.free ? selection.select : undefined}
               onMove={selecting && selection.free ? selection.move : undefined}
@@ -232,11 +311,13 @@ function PhotoEditor({
               />
             ))}
           </View>
-          {selecting ? (
-            <SelectionTools selection={selection} selected={selected} />
-          ) : (
-            <DrawingTools drawing={drawing} />
-          )}
+          {mode === 'select' ? (
+            <SelectionTools selection={selection} selected={selected} lengthCm={selectedLength} />
+          ) : null}
+          {mode === 'draw' ? <DrawingTools drawing={drawing} /> : null}
+          {mode === 'calibrate' ? (
+            <CalibrationTools editing={calibrating} stored={calibration} />
+          ) : null}
           <Legend markings={markings} />
           {invalidCount === 0 ? null : (
             <Text style={styles.text}>

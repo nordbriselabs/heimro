@@ -66,7 +66,21 @@ export interface MarkingLayerProps {
   readonly draft?: DraftStroke | null;
   /** The selected marking (#222), drawn with a wide white outline; null for none. */
   readonly selectedId?: string | null;
+  /**
+   * The points of the reference measure (#223), one or two, drawn above everything as a white
+   * dashed line with a dot on each end, so it never looks like a utility; null for none.
+   */
+  readonly reference?: readonly NormalizedPoint[] | null;
 }
+
+/** The test ID of the reference measure. */
+export const REFERENCE_TEST_ID = 'photo-editor-reference';
+
+/** The reference measure's colour: white, dashed, unlike every utility colour. */
+const REFERENCE_COLOR = '#ffffff';
+
+/** The length of a dash and of a gap of the reference measure, on screen, in points. */
+export const REFERENCE_DASH_PT = 8;
 
 /** A stroke being drawn: its utility and the points set so far, in drawing order. */
 export interface DraftStroke {
@@ -82,6 +96,7 @@ export function MarkingLayer({
   zoom,
   draft = null,
   selectedId = null,
+  reference = null,
 }: MarkingLayerProps) {
   const toViewBox = (sizePt: number): number => sizeInViewBox(sizePt, photo, box.width, zoom);
   const sizes: MarkingSizes = {
@@ -121,6 +136,16 @@ export function MarkingLayer({
       {draft === null || draft.points.length === 0 ? null : (
         <G testID={DRAFT_TEST_ID}>
           <Draft draft={draft} photo={photo} sizes={sizes} />
+        </G>
+      )}
+      {reference === null || reference.length === 0 ? null : (
+        <G testID={REFERENCE_TEST_ID}>
+          <Reference
+            points={reference}
+            photo={photo}
+            sizes={sizes}
+            dash={toViewBox(REFERENCE_DASH_PT)}
+          />
         </G>
       )}
     </Svg>
@@ -196,6 +221,61 @@ function Draft({
           />
         );
       })}
+    </>
+  );
+}
+
+/** The reference measure: a white dashed line over a dark outline, a dot on each point. */
+function Reference({
+  points,
+  photo,
+  sizes,
+  dash,
+}: {
+  readonly points: readonly NormalizedPoint[];
+  readonly photo: PhotoPixelSize;
+  readonly sizes: MarkingSizes;
+  readonly dash: number;
+}) {
+  const [start, end] = points.map((point) => toPhotoPixels(point, photo));
+  return (
+    <>
+      {start === undefined || end === undefined ? null : (
+        <>
+          <Line
+            x1={start.x}
+            y1={start.y}
+            x2={end.x}
+            y2={end.y}
+            stroke={OUTLINE_COLOR}
+            strokeWidth={sizes.outline}
+            strokeLinecap="round"
+          />
+          <Line
+            x1={start.x}
+            y1={start.y}
+            x2={end.x}
+            y2={end.y}
+            stroke={REFERENCE_COLOR}
+            strokeWidth={sizes.line}
+            strokeDasharray={[dash, dash]}
+          />
+        </>
+      )}
+      {[start, end].map((centre, index) =>
+        centre === undefined ? null : (
+          <Circle
+            // At most two points, in a fixed order: the position names each one.
+            key={index}
+            cx={centre.x}
+            cy={centre.y}
+            r={sizes.corner}
+            fill={REFERENCE_COLOR}
+            stroke={OUTLINE_COLOR}
+            strokeWidth={sizes.pointOutline}
+          />
+        ),
+      )}
     </>
   );
 }

@@ -132,6 +132,8 @@ function fakeDrawingStore(initial: readonly Annotation[]) {
           .map((annotation) => ({ status: 'valid' as const, annotation })),
       create,
     },
+    // The photo has no reference measure here (#223, photo-editor-calibration.test.tsx).
+    calibration: { getByPhoto: () => null },
   };
   const access: ReadyDataAccess = {
     kind: 'ready',

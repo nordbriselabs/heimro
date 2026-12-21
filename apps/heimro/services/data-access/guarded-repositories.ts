@@ -7,6 +7,7 @@
  */
 import {
   createAnnotationRepository,
+  createCalibrationRepository,
   createFloorRepository,
   createPhotoRepository,
   createPropertyRepository,
@@ -15,6 +16,7 @@ import {
   createWallRepository,
   DatabaseError,
   type AnnotationRepository,
+  type CalibrationRepository,
   type FloorRepository,
   type PhotoRepository,
   type PropertyRepository,
@@ -35,6 +37,8 @@ export interface Repositories {
   readonly photo: PhotoRepository;
   /** The markings of a photo (F4, #219). */
   readonly annotation: AnnotationRepository;
+  /** The reference measure of a photo (F4, #223). */
+  readonly calibration: CalibrationRepository;
   /** Moves any cascade root to the trash with its cascade, and restores it (#1). */
   readonly trash: TrashRepository;
 }
@@ -101,6 +105,7 @@ export function createGuardedRepositories(
       wall: createWallRepository(context),
       photo: createPhotoRepository(context),
       annotation: createAnnotationRepository(context),
+      calibration: createCalibrationRepository(context),
       trash: createTrashRepository(context),
     },
     guards,
@@ -126,6 +131,7 @@ export function guardRepositories(
     wall: guardWall(repositories.wall, guard),
     photo: guardPhoto(repositories.photo, guard),
     annotation: guardAnnotation(repositories.annotation, guard),
+    calibration: guardCalibration(repositories.calibration, guard),
     trash: guardTrash(repositories.trash, guard),
   };
 }
@@ -251,6 +257,16 @@ function guardAnnotation(repository: AnnotationRepository, guard: CallGuard): An
     listByPhoto: (photoId) => guard.read(() => repository.listByPhoto(photoId)),
     create: (id, input) => guard.write(() => repository.create(id, input)),
     update: (id, patch) => guard.write(() => repository.update(id, patch)),
+  };
+}
+
+function guardCalibration(
+  repository: CalibrationRepository,
+  guard: CallGuard,
+): CalibrationRepository {
+  return {
+    getByPhoto: (photoId) => guard.read(() => repository.getByPhoto(photoId)),
+    set: (id, input) => guard.write(() => repository.set(id, input)),
   };
 }
 

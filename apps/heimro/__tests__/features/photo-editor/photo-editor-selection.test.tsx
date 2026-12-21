@@ -201,6 +201,8 @@ function fakeSelectionStore(initial: readonly Annotation[]) {
       },
       update,
     },
+    // The photo has no reference measure here (#223, photo-editor-calibration.test.tsx).
+    calibration: { getByPhoto: () => null },
     trash: {
       countCascade: (root: CascadeRoot) => {
         trashCalls.push(`count ${root.entity} ${root.id}`);

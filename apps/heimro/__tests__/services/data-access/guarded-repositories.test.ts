@@ -90,6 +90,21 @@ const METHODS: readonly {
     ],
   },
   { repository: 'annotation', method: 'update', access: 'write', args: [ID, { label: 'Dose' }] },
+  { repository: 'calibration', method: 'getByPhoto', access: 'read', args: [ID] },
+  {
+    repository: 'calibration',
+    method: 'set',
+    access: 'write',
+    args: [
+      ID,
+      {
+        photoId: OTHER_ID,
+        pointA: { x: 0.25, y: 0.5 },
+        pointB: { x: 0.75, y: 0.5 },
+        realLengthCm: 100,
+      },
+    ],
+  },
   {
     repository: 'trash',
     method: 'countCascade',
@@ -439,6 +454,7 @@ describe('createGuardedRepositories', () => {
 
     expect(Object.keys(repositories).sort()).toEqual([
       'annotation',
+      'calibration',
       'floor',
       'photo',
       'property',

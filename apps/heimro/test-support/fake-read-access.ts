@@ -1,10 +1,10 @@
 /**
  * A `ready` data access for Jest whose repositories answer only the reads the screens use
  * (`property.list`, `floor.listByProperty`, `room.listByFloor`, `room.findById`, `wall.findById`,
- * `photo.findById`, `photo.listByWall`, `annotation.listByPhoto`) from fixed lists. The lists
- * stand for what a repository returns: they come back in the order given, so a test passes them in
- * the stored order (`sortOrder`, for photos `takenAt`, for markings `createdAt`) with no row from
- * the trash, as `home-core` reads them. No
+ * `photo.findById`, `photo.listByWall`, `annotation.listByPhoto`, `calibration.getByPhoto`) from
+ * fixed lists. The lists stand for what a repository returns: they come back in the order given,
+ * so a test passes them in the stored order (`sortOrder`, for photos `takenAt`, for markings
+ * `createdAt`) with no row from the trash, as `home-core` reads them. No
  * other repository or method exists, and `newId` throws, so a test that needs more fails loudly.
  * Outside `__tests__/`, because Jest runs every file there as a test file. Import it from tests
  * only. Synthetic data only.
@@ -12,6 +12,7 @@
 import type {
   Annotation,
   AnnotationListEntry,
+  Calibration,
   EntityId,
   Floor,
   InvalidAnnotationEntry,
@@ -132,6 +133,8 @@ export interface FakeReadData {
   readonly photos?: readonly Photo[];
   /** In the stored order (`createdAt`, `id`), as `listByPhoto` returns them. */
   readonly annotations?: readonly FakeAnnotationEntry[];
+  /** The active reference measures, at most one per Photo, as `getByPhoto` returns them. */
+  readonly calibrations?: readonly Calibration[];
 }
 
 /**
@@ -198,6 +201,10 @@ export function fakeReadAccess(data: FakeReadData): DataAccess {
     annotation: {
       listByPhoto: (photoId: EntityId) =>
         (data.annotations ?? []).filter((entry) => photoOf(entry) === photoId),
+    },
+    calibration: {
+      getByPhoto: (photoId: EntityId) =>
+        data.calibrations?.find((calibration) => calibration.photoId === photoId) ?? null,
     },
   };
   return {
