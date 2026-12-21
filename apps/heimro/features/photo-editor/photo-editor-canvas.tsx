@@ -95,6 +95,8 @@ export interface PhotoEditorCanvasProps {
   readonly onMove?: (request: MoveRequest) => void;
   /** The text written next to each marking, by its ID: its distances (#224). */
   readonly labels?: ReadonlyMap<EntityId, string>;
+  /** The points of the reference measure to show (#223), above the markings; null for none. */
+  readonly reference?: readonly NormalizedPoint[] | null;
 }
 
 /** The marking being dragged: its points when the drag started and where it is now. */
@@ -118,6 +120,7 @@ export function PhotoEditorCanvas({
   onSelect,
   onMove,
   labels,
+  reference = null,
 }: PhotoEditorCanvasProps) {
   const scale = useRef(new Animated.Value(MIN_SCALE)).current;
   const translateX = useRef(new Animated.Value(0)).current;
@@ -295,6 +298,7 @@ export function PhotoEditorCanvas({
                 draft={draft}
                 selectedId={selectedId}
                 labels={labels}
+                reference={reference}
               />
             </>
           )}

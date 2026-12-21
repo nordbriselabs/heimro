@@ -183,6 +183,8 @@ function fakeDistanceStore(data: StoreData) {
       create,
       update,
     },
+    // The photo has no reference measure here (#223, photo-editor-calibration.test.tsx).
+    calibration: { getByPhoto: () => null },
   };
   const access: ReadyDataAccess = {
     kind: 'ready',

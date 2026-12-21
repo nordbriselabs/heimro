@@ -203,6 +203,8 @@ function fakeSelectionStore(initial: readonly Annotation[]) {
     },
     // No distances here (#224); the editor reads them with every marking.
     measurement: { listByAnnotation: () => [] },
+    // The photo has no reference measure here (#223, photo-editor-calibration.test.tsx).
+    calibration: { getByPhoto: () => null },
     trash: {
       countCascade: (root: CascadeRoot) => {
         trashCalls.push(`count ${root.entity} ${root.id}`);

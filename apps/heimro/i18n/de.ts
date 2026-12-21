@@ -273,6 +273,47 @@ export const de = {
     mode: {
       draw: 'Zeichnen',
       select: 'Auswählen',
+      calibrate: 'Referenzmaß',
+    },
+    // Setting the reference measure of a photo (#223): two points on a known length and that
+    // length in cm. Numbers come formatted (`format.number`). A failed save uses
+    // `dataAccess.error`.
+    calibrate: {
+      title: 'Referenzmaß setzen',
+      none: 'Dieses Foto hat noch kein Referenzmaß. Ohne Referenzmaß zeigt Heimro keine Längen.',
+      current:
+        'Gespeichertes Referenzmaß: {{length}} cm. Ein neues ersetzt es, das bisherige liegt dann im Papierkorb.',
+      invalid:
+        'Das gespeicherte Referenzmaß ist beschädigt, deshalb zeigt Heimro keine Längen. Die Markierungen sind unverändert. Das Referenzmaß neu setzen.',
+      hint: {
+        start:
+          'Auf den Anfang eines bekannten Maßes im Foto tippen, zum Beispiel auf einen Zollstock.',
+        end: 'Auf das Ende des bekannten Maßes tippen.',
+        length:
+          'Die Länge zwischen den beiden Punkten eingeben und speichern. Ein weiterer Tipp auf das Foto setzt die Punkte neu.',
+      },
+      lengthLabel: 'Länge in cm',
+      lengthPlaceholder: 'zum Beispiel 100',
+      save: 'Referenzmaß speichern',
+      saveAgain: 'Erneut speichern',
+      discard: 'Verwerfen',
+      notSaved:
+        'Das Referenzmaß ist nicht gespeichert, das bisherige ist unverändert. Erneut speichern oder verwerfen.',
+      issue: {
+        points:
+          'Es fehlen Punkte. Auf Anfang und Ende des bekannten Maßes im Foto tippen, dann speichern.',
+        samePoints:
+          'Beide Punkte liegen an derselben Stelle. Auf das Foto tippen und Anfang und Ende neu setzen.',
+        required: 'Die Länge fehlt. Die Länge zwischen den beiden Punkten in cm eingeben.',
+        invalid:
+          'Die Länge ist keine Zahl. Nur Ziffern und höchstens ein Komma eingeben, zum Beispiel 12,5.',
+        notPositive:
+          'Die Länge muss größer als 0 cm sein. Die Länge zwischen den beiden Punkten eingeben.',
+        outOfRange:
+          'Die Länge muss zwischen {{min}} und {{max}} cm liegen. Die Länge anpassen oder ein anderes Maß wählen.',
+        other:
+          'Heimro kann dieses Referenzmaß nicht speichern. Die Punkte neu setzen und erneut speichern.',
+      },
     },
     // Selecting, moving and deleting a marking (#222). A failed move uses `dataAccess.error`.
     select: {
@@ -283,6 +324,9 @@ export const de = {
         'Ausgewählt: {{utility}}, {{kind}}. Zum Verschieben mit einem Finger ziehen. Beim Loslassen wird die neue Lage gespeichert.',
       // The title of the delete dialog: „{{name}}“ löschen?
       deleteName: '{{utility}}, {{kind}}',
+      // The estimated length of a selected line or polyline (#223), from the photo's reference
+      // measure, rounded and formatted with `format.number`. Never shown without one.
+      length: 'Länge: ca. {{length}} cm',
       delete: 'Markierung löschen',
       deselect: 'Auswahl aufheben',
       discardMove: 'Verschieben verwerfen',

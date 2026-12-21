@@ -134,6 +134,8 @@ function fakeDrawingStore(initial: readonly Annotation[]) {
     },
     // No distances here (#224); the editor reads them with every marking.
     measurement: { listByAnnotation: () => [] },
+    // The photo has no reference measure here (#223, photo-editor-calibration.test.tsx).
+    calibration: { getByPhoto: () => null },
   };
   const access: ReadyDataAccess = {
     kind: 'ready',
