@@ -1,7 +1,8 @@
 /**
  * The state of drawing a stroke in the photo editor (#220): the chosen utility and shape, the
  * points set so far, and the save of each finished stroke with what may follow it. The rules of a
- * stroke live in `stroke-drawing.ts`, the save in `save-stroke.ts`.
+ * stroke live in `stroke-drawing.ts`, the save in `save-stroke.ts`. A point (#221) is a stroke of
+ * one tap; it needs a chosen label first, whose German text is stored as its `label`.
  *
  * - Each finished stroke is saved at once, with one repository call under an ID created when it
  *   is finished. A failed save keeps the stroke on the photo with the message and its button:
@@ -16,6 +17,7 @@
  */
 import type { Annotation, EntityId, NormalizedPoint } from '@nordbrise/home-core';
 import { useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import type { ReadyDataAccess } from '../../services/data-access/data-access';
 import type { RepositoryErrorKeys } from '../../services/data-access/repository-error-message';
@@ -26,6 +28,7 @@ import {
   addStrokePoint,
   canFinishStroke,
   canSwitchStrokeKind,
+  type PointLabel,
   type StrokeKind,
 } from './stroke-drawing';
 import type { UtilityType } from './utility-colors';
@@ -35,6 +38,8 @@ interface DrawingState {
   /** The utility of the next stroke; null until the user picks one, and no tap draws before. */
   readonly utility: UtilityType | null;
   readonly kind: StrokeKind;
+  /** The label of the next point (#221); null until the user picks one, and no tap sets one before. */
+  readonly pointLabel: PointLabel | null;
   /** The points of the stroke being drawn. */
   readonly points: readonly NormalizedPoint[];
   /** A finished stroke whose save failed or is open; null while none waits. */
@@ -48,6 +53,7 @@ interface DrawingState {
 const INITIAL: DrawingState = {
   utility: null,
   kind: 'line',
+  pointLabel: null,
   points: [],
   pending: null,
   outcome: null,
@@ -68,6 +74,8 @@ export interface StrokeDrawingOptions {
 export interface StrokeDrawing {
   readonly utility: UtilityType | null;
   readonly kind: StrokeKind;
+  /** The label of the next point, or null while none is chosen. */
+  readonly pointLabel: PointLabel | null;
   /** The points of the stroke being drawn, or of the finished stroke that waits for its save. */
   readonly points: readonly NormalizedPoint[];
   /** What the drawing layer shows above the markings; null while nothing is drawn. */
@@ -88,6 +96,7 @@ export interface StrokeDrawing {
   readonly canSwitchTo: (kind: StrokeKind) => boolean;
   readonly selectUtility: (utility: UtilityType) => void;
   readonly selectKind: (kind: StrokeKind) => void;
+  readonly selectPointLabel: (label: PointLabel) => void;
   readonly tapPoint: (point: NormalizedPoint) => void;
   readonly finish: () => void;
   readonly discard: () => void;
@@ -104,6 +113,7 @@ export function useStrokeDrawing({
   onSaved,
   onReload,
 }: StrokeDrawingOptions): StrokeDrawing {
+  const { t } = useTranslation();
   const [state, setState] = useState<DrawingState>(INITIAL);
   const current = useRef(state);
 
@@ -131,9 +141,14 @@ export function useStrokeDrawing({
   };
 
   const finishWith = (points: readonly NormalizedPoint[]): void => {
-    const { utility, kind } = current.current;
+    const { utility, kind, pointLabel } = current.current;
     if (utility === null) return;
-    save({ strokeId: access.newId(), photoId, stroke: { kind, utility, points } });
+    // The text is fixed here and kept in the request, so every retry stores the same label.
+    const label =
+      kind === 'point' && pointLabel !== null
+        ? t(`photoEditor.draw.pointLabel.${pointLabel}`)
+        : null;
+    save({ strokeId: access.newId(), photoId, stroke: { kind, utility, points, label } });
   };
 
   const recheck = (): void => {
@@ -157,12 +172,18 @@ export function useStrokeDrawing({
     }
   };
 
+  /** Whether a point would miss its label: in point mode, no point is set before one is chosen. */
+  const missesLabel = ({ kind, pointLabel }: DrawingState): boolean =>
+    kind === 'point' && pointLabel === null;
+
   const mayDraw = (): boolean => {
     const { utility, pending, outcome } = current.current;
-    return utility !== null && pending === null && !isLocked(outcome);
+    return (
+      utility !== null && pending === null && !isLocked(outcome) && !missesLabel(current.current)
+    );
   };
 
-  const { utility, kind, points, pending, outcome, recheckPending } = state;
+  const { utility, kind, pointLabel, points, pending, outcome, recheckPending } = state;
   const locked = isLocked(outcome);
   const shownPoints = pending?.stroke.points ?? points;
   const shownUtility = pending?.stroke.utility ?? utility;
@@ -170,6 +191,7 @@ export function useStrokeDrawing({
   return {
     utility,
     kind,
+    pointLabel,
     points: shownPoints,
     draft:
       shownUtility === null || shownPoints.length === 0
@@ -179,7 +201,7 @@ export function useStrokeDrawing({
     failure: saveFailureKeys(outcome),
     notSaved: outcome?.kind === 'not-saved',
     locked,
-    drawing: utility !== null && pending === null && !locked,
+    drawing: utility !== null && pending === null && !locked && !missesLabel(state),
     canFinish: pending === null && !locked && canFinishStroke(kind, points),
     canDiscard: shownPoints.length > 0 && !recheckPending && !locked,
     canSwitchTo: (to) => pending === null && canSwitchStrokeKind(to, points),
@@ -191,6 +213,10 @@ export function useStrokeDrawing({
       const now = current.current;
       if (now.pending !== null || !canSwitchStrokeKind(next, now.points)) return;
       update({ kind: next });
+    },
+    selectPointLabel: (next) => {
+      if (current.current.pending !== null) return;
+      update({ pointLabel: next });
     },
     tapPoint: (point) => {
       if (!mayDraw()) return;

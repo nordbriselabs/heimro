@@ -1,12 +1,13 @@
 // The rules of drawing a stroke (#220): a line ends with its second point, a polyline takes up to
 // 200 points and ends with "Fertig", and switching the shape keeps every point the new shape can
-// take. Synthetic points only.
+// take. A point (#221) ends with its one tap and carries its label. Synthetic points only.
 import { describe, expect, it } from '@jest/globals';
 
 import {
   addStrokePoint,
   canFinishStroke,
   canSwitchStrokeKind,
+  POINT_LABELS,
   POLYLINE_MAX_POINTS,
   STROKE_KINDS,
   strokeInput,
@@ -22,9 +23,16 @@ function pointsAlongTop(count: number) {
 }
 
 describe('STROKE_KINDS', () => {
-  it('offers a line and a polyline, in that order', () => {
-    expect(STROKE_KINDS).toEqual(['line', 'polyline']);
+  it('offers a line, a polyline and a point, in that order', () => {
+    expect(STROKE_KINDS).toEqual(['line', 'polyline', 'point']);
     expect(Object.isFrozen(STROKE_KINDS)).toBe(true);
+  });
+});
+
+describe('POINT_LABELS', () => {
+  it('offers socket, connection and valve, in that order (#221)', () => {
+    expect(POINT_LABELS).toEqual(['socket', 'connection', 'valve']);
+    expect(Object.isFrozen(POINT_LABELS)).toBe(true);
   });
 });
 
@@ -51,6 +59,10 @@ describe('addStrokePoint', () => {
     expect(next.finished).toBe(false);
   });
 
+  it('ends a point with its only point (#221)', () => {
+    expect(addStrokePoint('point', [], A)).toEqual({ points: [A], finished: true });
+  });
+
   it('accepts the same point twice, as ADR-0041 §2 allows', () => {
     expect(addStrokePoint('line', [A], A)).toEqual({ points: [A, A], finished: true });
   });
@@ -62,6 +74,7 @@ describe('canFinishStroke', () => {
     expect(canFinishStroke('polyline', [A])).toBe(false);
     expect(canFinishStroke('polyline', [A, B])).toBe(true);
     expect(canFinishStroke('line', [A])).toBe(false);
+    expect(canFinishStroke('point', [A])).toBe(false);
   });
 });
 
@@ -72,6 +85,11 @@ describe('canSwitchStrokeKind', () => {
     expect(canSwitchStrokeKind('line', [])).toBe(true);
     expect(canSwitchStrokeKind('line', [A])).toBe(true);
     expect(canSwitchStrokeKind('line', [A, B])).toBe(false);
+  });
+
+  it('switches to a point only while no point is set, so none is dropped (#221)', () => {
+    expect(canSwitchStrokeKind('point', [])).toBe(true);
+    expect(canSwitchStrokeKind('point', [A])).toBe(false);
   });
 });
 
@@ -89,5 +107,39 @@ describe('strokeInput', () => {
       utilityType: 'heating',
       points: [A, B, C],
     });
+  });
+
+  it('adds the label of a point, and null for a point without one (#221)', () => {
+    expect(
+      strokeInput('01900000-0000-7000-8000-0000000000a1', {
+        kind: 'point',
+        utility: 'power',
+        points: [A],
+        label: 'Steckdose',
+      }),
+    ).toEqual({
+      photoId: '01900000-0000-7000-8000-0000000000a1',
+      kind: 'point',
+      utilityType: 'power',
+      points: [A],
+      label: 'Steckdose',
+    });
+    expect(
+      strokeInput('01900000-0000-7000-8000-0000000000a1', {
+        kind: 'point',
+        utility: 'gas',
+        points: [A],
+      }).label,
+    ).toBeNull();
+  });
+
+  it('gives a line no label, even if one is set', () => {
+    const input = strokeInput('01900000-0000-7000-8000-0000000000a1', {
+      kind: 'line',
+      utility: 'gas',
+      points: [A, B],
+      label: 'Ventil',
+    });
+    expect('label' in input).toBe(false);
   });
 });

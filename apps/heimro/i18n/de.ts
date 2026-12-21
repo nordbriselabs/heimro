@@ -226,8 +226,9 @@ export const de = {
       'Eine Markierung auf diesem Foto ist beschädigt und wird nicht angezeigt. Das Foto und die anderen Markierungen sind unverändert. Heimro neu starten; bleibt der Hinweis, den Support kontaktieren.',
     invalid_other:
       '{{number}} Markierungen auf diesem Foto sind beschädigt und werden nicht angezeigt. Das Foto und die anderen Markierungen sind unverändert. Heimro neu starten; bleibt der Hinweis, den Support kontaktieren.',
-    // Drawing a line or polyline (#220): the utility and shape to choose, what the next tap does,
-    // and the steps after a save that did not land. A failed save itself uses `dataAccess.error`.
+    // Drawing a line or polyline (#220) or setting a point (#221): the utility and shape to choose,
+    // what the next tap does, and the steps after a save that did not land. A failed save itself
+    // uses `dataAccess.error`.
     draw: {
       title: 'Leitung einzeichnen',
       utilityLabel: 'Leitungstyp',
@@ -235,6 +236,14 @@ export const de = {
       kind: {
         line: 'Linie',
         polyline: 'Polylinie',
+        point: 'Punkt',
+      },
+      // A point's label (#221); the chosen text is stored as the marking's `label`.
+      pointLabelLabel: 'Bezeichnung',
+      pointLabel: {
+        socket: 'Steckdose',
+        connection: 'Anschluss',
+        valve: 'Ventil',
       },
       hint: {
         chooseUtility: 'Einen Leitungstyp wählen, dann auf das Foto tippen.',
@@ -248,12 +257,16 @@ export const de = {
           '{{number}} Punkte gesetzt. Auf die nächste Ecke tippen oder mit „Fertig“ speichern.',
         polylineFull:
           'Eine Polylinie hat höchstens {{max}} Punkte. Mit „Fertig“ speichern und den Rest als neue Polylinie zeichnen.',
+        pointChooseLabel: 'Eine Bezeichnung wählen, dann auf die Stelle im Foto tippen.',
+        point: 'Auf die Stelle im Foto tippen. Der Punkt wird dann gespeichert.',
       },
       finish: 'Fertig',
       discard: 'Verwerfen',
       saveAgain: 'Erneut speichern',
       notSaved:
         'Die Leitung ist nicht gespeichert, die anderen Markierungen sind unverändert. Erneut speichern oder verwerfen.',
+      notSavedPoint:
+        'Der Punkt ist nicht gespeichert, die anderen Markierungen sind unverändert. Erneut speichern oder verwerfen.',
     },
   },
   // Creating the property with a template (spec "Core flows" → Onboarding, step 2). The UI calls

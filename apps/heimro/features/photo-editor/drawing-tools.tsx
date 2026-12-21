@@ -1,7 +1,8 @@
 /**
- * The tools of the photo editor below the photo (#220): the eight utilities and the two shapes to
- * choose, a hint what the next tap does, "Fertig" for a polyline, "Verwerfen", and what a failed
- * save says with its next step. The state lives in `useStrokeDrawing`; this only shows it.
+ * The tools of the photo editor below the photo (#220): the eight utilities and the shapes to
+ * choose (line, polyline, point), for a point its label (#221), a hint what the next tap does,
+ * "Fertig" for a polyline, "Verwerfen", and what a failed save says with its next step. The state
+ * lives in `useStrokeDrawing`; this only shows it.
  *
  * Each utility is named with its label from `utilityType.*` next to its colour, so the colour is
  * never the only difference. Utility and shape are radio buttons for screen readers.
@@ -12,7 +13,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { format } from '../../i18n/format';
 import { ActionButton } from '../ui/action-button';
 import { SaveFailure } from '../ui/save-failure';
-import { POLYLINE_MAX_POINTS, STROKE_KINDS } from './stroke-drawing';
+import { POINT_LABELS, POLYLINE_MAX_POINTS, STROKE_KINDS } from './stroke-drawing';
 import type { StrokeDrawing } from './use-stroke-drawing';
 import { UTILITY_COLORS, UTILITY_ORDER, type UtilityType } from './utility-colors';
 
@@ -55,6 +56,22 @@ export function DrawingTools({ drawing }: { readonly drawing: StrokeDrawing }) {
           />
         ))}
       </View>
+      {drawing.kind === 'point' ? (
+        <>
+          <Text style={styles.label}>{t('photoEditor.draw.pointLabelLabel')}</Text>
+          <View accessibilityRole="radiogroup" style={styles.options}>
+            {POINT_LABELS.map((label) => (
+              <KindOption
+                key={label}
+                label={t(`photoEditor.draw.pointLabel.${label}`)}
+                selected={drawing.pointLabel === label}
+                disabled={drawing.waiting}
+                onPress={() => drawing.selectPointLabel(label)}
+              />
+            ))}
+          </View>
+        </>
+      ) : null}
       {drawing.waiting || drawing.locked ? null : (
         <Text accessibilityLiveRegion="polite" style={styles.text}>
           {hintText(drawing, t)}
@@ -65,7 +82,11 @@ export function DrawingTools({ drawing }: { readonly drawing: StrokeDrawing }) {
       )}
       {drawing.notSaved ? (
         <Text accessibilityLiveRegion="polite" style={styles.text}>
-          {t('photoEditor.draw.notSaved')}
+          {t(
+            drawing.kind === 'point'
+              ? 'photoEditor.draw.notSavedPoint'
+              : 'photoEditor.draw.notSaved',
+          )}
         </Text>
       ) : null}
       <View style={styles.actions}>
@@ -94,6 +115,11 @@ type Translate = ReturnType<typeof useTranslation>['t'];
 function hintText(drawing: StrokeDrawing, t: Translate): string {
   const count = drawing.points.length;
   if (drawing.utility === null) return t('photoEditor.draw.hint.chooseUtility');
+  if (drawing.kind === 'point') {
+    return drawing.pointLabel === null
+      ? t('photoEditor.draw.hint.pointChooseLabel')
+      : t('photoEditor.draw.hint.point');
+  }
   if (drawing.kind === 'line') {
     return count === 0 ? t('photoEditor.draw.hint.lineStart') : t('photoEditor.draw.hint.lineEnd');
   }
@@ -137,7 +163,7 @@ function UtilityOption({
   );
 }
 
-/** One shape to choose, as a radio button. */
+/** One shape, or one label of a point, to choose, as a radio button. */
 function KindOption({
   label,
   selected,

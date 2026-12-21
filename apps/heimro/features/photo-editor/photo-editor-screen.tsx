@@ -4,8 +4,9 @@
  * every stored marking in the colour of its utility on top; a legend below names each utility
  * shown, so the colour is never the only difference. Below the photo the user picks a utility and
  * a shape and draws a line or polyline by tapping (#220, `drawing-tools.tsx`,
- * `use-stroke-drawing.ts`); each finished stroke is saved at once in its own transaction.
- * Points, selecting and the reference measure come with their own issues.
+ * `use-stroke-drawing.ts`), or sets a point named Steckdose, Anschluss or Ventil with one tap
+ * (#221); each finished stroke or point is saved at once in its own transaction. Selecting and
+ * the reference measure come with their own issues.
  *
  * Reading changes no data and never touches the photo file. A photo whose file is missing or
  * unreadable gets a message with a retry, like the full view; markings whose stored points break
