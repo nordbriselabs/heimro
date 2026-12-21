@@ -5,15 +5,15 @@
  * (#163, `src/testing/golden-backup.ts`) seed the same data. Synthetic data only. Runs on Node
  * only; import it from `*.test.ts`, never from source or `src/index.ts`.
  *
- * Not stored today, so not part of the seed: `photo_alignment` and `setting`. Their JSON columns
- * have no Zod schema until F7 and M4 or M5 (`setting.value`), so R6 rejects every row
- * (`packages/home-core/CLAUDE.md`). The PR that registers a schema adds its rows here. A golden
- * backup that is checked in keeps the data it was created with; a change here reaches only the
- * golden backups created after it.
+ * Not stored today, so not part of the seed: `setting`. Its JSON column has no Zod schema until
+ * M4 or M5, so R6 rejects every row (`packages/home-core/CLAUDE.md`). The PR that registers a
+ * schema adds its rows here. A golden backup that is checked in keeps the data it was created
+ * with; a change here reaches only the golden backups created after it.
  *
  * The drawing rows (schema version 5 on, ADR-0041) hold JSON of format version 1: every kind, the
  * edges 0 and 1, a value with more digits than a writer stores and one with extra keys, which R6
- * accepts and the restore keeps as stored text (ADR-0041 §4).
+ * accepts and the restore keeps as stored text (ADR-0041 §4). The alignment rows (schema version 6
+ * on, ADR-0043) do the same for `photo_alignment`.
  *
  * The trash group markers (`trash_group_id`, ADR-0026, point 1; schema version 4 on) are set by
  * hand: groups of one and a cascade as the write path leaves them, and markers only foreign or
@@ -43,6 +43,7 @@ export const SOURCE_FILES: Readonly<Record<string, Uint8Array>> = {
   'photo/label.jpg': syntheticBytes(1_500, 3),
   'document/invoice.pdf': syntheticBytes(4_000, 4),
   'photo/orphan.jpg': syntheticBytes(500, 5),
+  'photo/shell.jpg': syntheticBytes(2_500, 6),
 };
 /** The stored file of `SOURCE_FILES` that no row references, so no backup holds it. */
 export const ORPHAN_FILE = 'photo/orphan.jpg';
@@ -68,6 +69,7 @@ export const SEEDED_TABLES = [
   'annotation',
   'measurement',
   'calibration',
+  'photo_alignment',
   'change_log',
 ] as const;
 
@@ -107,7 +109,38 @@ export function fillPropertyWithAllEntities(client: Database.Database): void {
   fillRecords(client);
   fillEvents(client);
   fillDrawings(client);
+  fillAlignments(client);
   fillChangeLog(client);
+}
+
+/**
+ * Alignments of the wall photo (ADR-0043): the shell photo laid over it with the values of the
+ * ADR's examples, and one with the trashed photo in that photo's trash group, as the cascade
+ * leaves it – with a rotation of `-180` (read as `180`) and extra keys at every level, which R6
+ * accepts and the restore keeps as stored text.
+ */
+function fillAlignments(client: Database.Database): void {
+  insertRawRow(client, 'photo_alignment', {
+    ...syncFields('alignment-1'),
+    base_photo_id: 'photo-wall',
+    overlay_photo_id: 'photo-shell',
+    transform: '{"v":1,"tx":0.031,"ty":-0.0125,"scale":1.042,"rotation":-2.35}',
+    control_points:
+      '{"v":1,"pairs":[{"base":{"x":0.12,"y":0.4},"overlay":{"x":0.1,"y":0.42}},' +
+      '{"base":{"x":0.88,"y":0.35},"overlay":{"x":0.9,"y":0.33}}]}',
+    error_px: 0.37,
+  });
+  insertRawRow(client, 'photo_alignment', {
+    ...syncFields('alignment-trashed', true),
+    base_photo_id: 'photo-wall',
+    overlay_photo_id: 'photo-trashed',
+    transform: '{"v":1,"tx":-0.5,"ty":0,"scale":0.5,"rotation":-180,"shear":0}',
+    control_points:
+      '{"v":1,"pairs":[{"base":{"x":0,"y":1},"overlay":{"x":1,"y":0},"label":"Ecke"},' +
+      '{"base":{"x":0.5,"y":0.5,"z":1},"overlay":{"x":0.25,"y":0.75}}],"tool":"pinch"}',
+    error_px: 12.5,
+    trash_group_id: 'photo-trashed',
+  });
 }
 
 /**
@@ -221,6 +254,13 @@ function fillPhotos(client: Database.Database): void {
     trash_group_id: 'photo-trashed',
   });
   insertRawRow(client, 'photo', { ...photo('photo-label', 'photo/label.jpg'), wall_id: null });
+  // The shell photo of the same wall, smaller and upright: the overlay of an alignment (F7).
+  insertRawRow(client, 'photo', {
+    ...photo('photo-shell', 'photo/shell.jpg'),
+    width_px: 1500,
+    height_px: 2000,
+    stage: 'shell',
+  });
   client
     .prepare('UPDATE "property" SET "cover_photo_id" = ? WHERE "id" = ?')
     .run('photo-wall', 'property-1');

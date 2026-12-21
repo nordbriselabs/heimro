@@ -5,13 +5,18 @@
  * Default-reject (`packages/home-core/CLAUDE.md` → "Database", rule (a)): a column of
  * `JSON_COLUMNS` without an entry in `JSON_COLUMN_SCHEMAS` accepts no value at all. The drawing
  * columns `annotation.points`, `calibration.point_a` and `calibration.point_b` have their schemas
- * since schema version 5 (ADR-0041, migration `0005_drawing_json_format`); `photo_alignment`
- * (F7) and `setting.value` (M4 or M5) have none yet, so they still refuse every value. The PR
- * that fixes a structure adds its schema here, with a migration that raises the schema version
- * (rule (b)); `JSON_COLUMNS` stays the single list of JSON columns, and a test fails for a key
- * here that is not in it.
+ * since schema version 5 (ADR-0041, migration `0005_drawing_json_format`), the alignment columns
+ * `photo_alignment.transform` and `photo_alignment.control_points` since schema version 6
+ * (ADR-0043, migration `0006_photo_alignment_json_format`); `setting.value` (M4 or M5) has none
+ * yet, so it still refuses every value. The PR that fixes a structure adds its schema here, with
+ * a migration that raises the schema version (rule (b)); `JSON_COLUMNS` stays the single list of
+ * JSON columns, and a test fails for a key here that is not in it.
  */
 import type * as z from 'zod/mini';
+import {
+  alignmentControlPointsSchema,
+  alignmentTransformSchema,
+} from '../entities/alignment-format';
 import { annotationPointsSchema, calibrationPointSchema } from '../entities/drawing-format';
 import type { SchemaColumnRef } from './json-columns';
 
@@ -25,12 +30,16 @@ export type JsonColumnSchemas = Readonly<Partial<Record<JsonColumnKey, z.ZodMini
  * The registered schemas (see the file comment). Frozen: it is a security list. A drawing schema
  * checks one column alone, not the point count per annotation kind; the repositories write those
  * columns only through `encodeAnnotationPoints` and `encodeCalibrationPoint` (ADR-0041 §2, §4),
- * which enforce it.
+ * which enforce it. The alignment schemas check the format of each column alone (ADR-0043 §2,
+ * §3); the 1 % minimum distance of the control points needs the photo sizes and is the
+ * repository's check on write, never R6's.
  */
 export const JSON_COLUMN_SCHEMAS: JsonColumnSchemas = Object.freeze({
   'annotation.points': annotationPointsSchema,
   'calibration.point_a': calibrationPointSchema,
   'calibration.point_b': calibrationPointSchema,
+  'photo_alignment.transform': alignmentTransformSchema,
+  'photo_alignment.control_points': alignmentControlPointsSchema,
 });
 
 /** The registry key of `ref`. */

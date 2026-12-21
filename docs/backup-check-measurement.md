@@ -29,10 +29,11 @@ timestamps and files, so every run measures the same data.
   synthetic bytes, since R4 (d) and R6 read the database, not the files.
 - Not generated yet: `annotation` (200,000), `measurement` (50,000), `calibration` (300),
   `photo_alignment` (20,000) and `setting`. The drawing columns of `annotation` and
-  `calibration` have their schemas since schema version 5 (ADR-0041), so R6 accepts valid rows
-  there; the generator does not write them yet (#80). `photo_alignment` (F7) and `setting.value`
-  (M4 or M5) have no schema yet, and R6 rejects every row in them until then
-  (`packages/home-core/CLAUDE.md`). Until #80 adds these tables to the generator, a measurement
+  `calibration` have their schemas since schema version 5 (ADR-0041), the columns of
+  `photo_alignment` since schema version 6 (ADR-0043), so R6 accepts valid rows there; the
+  generator does not write them yet (#80). `setting.value` (M4 or M5) has no schema yet, and R6
+  rejects every row in it until then (`packages/home-core/CLAUDE.md`). Until #80 adds these
+  tables to the generator, a measurement
   measures a backup without these rows: its result is **preliminary and does not meet the
   criterion of ADR-0018 §3**, which asks for the full data set. Only a
   measurement with all tables, after #80, counts for the threshold.

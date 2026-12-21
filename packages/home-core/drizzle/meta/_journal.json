@@ -43,6 +43,13 @@
       "when": 1797761153447,
       "tag": "0005_drawing_json_format",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1797867217669,
+      "tag": "0006_photo_alignment_json_format",
+      "breakpoints": true
     }
   ]
 }

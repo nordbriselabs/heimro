@@ -93,7 +93,7 @@ function runAll(db: SyncDatabase, statements: readonly SQL[]): void {
 /**
  * Valid rows in most tables, a trashed photo, a `change_log` entry (and so a `sqlite_sequence`
  * row) and a `device_local` row: a copy that passes every check. No row in a table with a JSON
- * column; the drawing columns get their own tests below.
+ * column; the drawing and alignment columns get their own tests below.
  */
 const VALID_ROWS: readonly SQL[] = [
   sql`INSERT INTO property (id, name, created_at, updated_at) VALUES ('p1', 'Haus', 1, 1)`,
@@ -393,6 +393,103 @@ describe.each(DRIVERS)('checkStoredValues on %s', (_driver, open) => {
       expect(checkStoredValues(copy.db, reference)).toEqual(
         failure('json', 'calibration', 'point_b', 1),
       );
+    });
+  });
+
+  describe('the photo_alignment columns with their ADR-0043 schemas', () => {
+    const TRANSFORM = '{"v":1,"tx":0.031,"ty":-0.0125,"scale":1.042,"rotation":-2.35}';
+    const PAIR = '{"base":{"x":0.12,"y":0.4},"overlay":{"x":0.1,"y":0.42}}';
+    const CONTROL_POINTS = `{"v":1,"pairs":[${PAIR},${PAIR}]}`;
+
+    /** An alignment of ph1 over ph2; trashed rows may repeat the pair (partial unique index). */
+    const alignmentRow = (
+      id: string,
+      values: { transform?: string; controlPoints?: string; errorPx?: SQL } = {},
+      deletedAt: number | null = null,
+    ): SQL =>
+      sql`INSERT INTO photo_alignment (id, base_photo_id, overlay_photo_id, transform,
+          control_points, error_px, created_at, updated_at, deleted_at)
+        VALUES (${id}, 'ph1', 'ph2', ${values.transform ?? TRANSFORM},
+          ${values.controlPoints ?? CONTROL_POINTS}, ${values.errorPx ?? sql`0.25`}, 1, 1,
+          ${deletedAt})`;
+
+    it('passes format version 1 at the bounds, with extra keys and in the trash', () => {
+      runAll(copy.db, [
+        alignmentRow('al1'),
+        alignmentRow(
+          'al2',
+          {
+            transform: '{"v":1,"tx":-100,"ty":100,"scale":0.01,"rotation":-180,"shear":0}',
+            controlPoints: `{"v":1,"pairs":[{"base":{"x":0,"y":1},"overlay":{"x":1,"y":0},"n":1},${PAIR}],"tool":"pinch"}`,
+          },
+          2,
+        ),
+        alignmentRow('al3', { transform: '{"v":1,"tx":0,"ty":-0,"scale":100,"rotation":180}' }, 2),
+      ]);
+
+      expect(checkStoredValues(copy.db, reference)).toBeNull();
+      expect(copy.activeStatements()).toBe(0);
+    });
+
+    // ADR-0043 §4: R6 checks error_px only for its storage type; the repository reads catch the
+    // rest. Pinned so a range rule in R6 comes only as its own change.
+    it('passes an error_px of -1, which only the repository reads refuse', () => {
+      runAll(copy.db, [alignmentRow('al1', { errorPx: sql`-1.0` })]);
+
+      expect(checkStoredValues(copy.db, reference)).toBeNull();
+    });
+
+    it.each([
+      ['an unknown v', '{"v":2,"tx":0,"ty":0,"scale":1,"rotation":0}'],
+      ['no v', '{"tx":0,"ty":0,"scale":1,"rotation":0}'],
+      ['a scale below 0.01', '{"v":1,"tx":0,"ty":0,"scale":0.009999,"rotation":0}'],
+      ['a rotation above 180', '{"v":1,"tx":0,"ty":0,"scale":1,"rotation":180.0001}'],
+      ['a tx of 1e400', '{"v":1,"tx":1e400,"ty":0,"scale":1,"rotation":0}'],
+      ['no JSON', '{"v":1,'],
+      ['deeply nested JSON', `${'['.repeat(200_000)}${']'.repeat(200_000)}`],
+    ])('reports photo_alignment.transform with %s, also in the trash', (_case, transform) => {
+      runAll(copy.db, [
+        alignmentRow('al1'),
+        alignmentRow('al2', { transform }, 2),
+        alignmentRow('al3', { transform }, 3),
+      ]);
+
+      expect(checkStoredValues(copy.db, reference)).toEqual(
+        failure('json', 'photo_alignment', 'transform', 2),
+      );
+      expect(copy.activeStatements()).toBe(0);
+    });
+
+    it.each([
+      ['an unknown v', `{"v":2,"pairs":[${PAIR},${PAIR}]}`],
+      ['1 pair', `{"v":1,"pairs":[${PAIR}]}`],
+      ['3 pairs', `{"v":1,"pairs":[${PAIR},${PAIR},${PAIR}]}`],
+      [
+        'a coordinate above 1',
+        `{"v":1,"pairs":[${PAIR},{"base":{"x":1.000001,"y":0},"overlay":{"x":0,"y":0}}]}`,
+      ],
+      ['no JSON', '[{"base":'],
+    ])('reports photo_alignment.control_points with %s', (_case, controlPoints) => {
+      runAll(copy.db, [alignmentRow('al1', { controlPoints })]);
+
+      expect(checkStoredValues(copy.db, reference)).toEqual(
+        failure('json', 'photo_alignment', 'control_points', 1),
+      );
+    });
+
+    it('reports transform first when both columns of a row break the format', () => {
+      runAll(copy.db, [alignmentRow('al1', { transform: '{}', controlPoints: '[]' })]);
+
+      expect(checkStoredValues(copy.db, reference)).toEqual(
+        failure('json', 'photo_alignment', 'transform', 1),
+      );
+    });
+
+    it('carries no stored value in the failure', () => {
+      const transform = `{"v":2,"tx":0,"ty":0,"scale":1,"rotation":0,"note":"${MARKER}"}`;
+      runAll(copy.db, [alignmentRow('al1', { transform })]);
+
+      expect(JSON.stringify(checkStoredValues(copy.db, reference))).not.toContain(MARKER);
     });
   });
 

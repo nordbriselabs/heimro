@@ -1,9 +1,9 @@
 /**
  * The write helpers on the drawing tables of migration 0001. `annotation.points` and
- * `calibration.point_a`/`point_b` pass only values of their ADR-0041 schemas; the JSON columns of
- * `photo_alignment` have no schema yet, so every value for them is refused
- * (`packages/home-core/CLAUDE.md` → "Database", rule (a)). Rows the helpers cannot insert are
- * inserted here with raw SQL, which tests may use.
+ * `calibration.point_a`/`point_b` pass only values of their ADR-0041 schemas, and
+ * `photo_alignment.transform`/`control_points` only values of their ADR-0043 schemas (since schema
+ * version 6). Rows with values the helpers refuse are inserted here with raw SQL, which tests may
+ * use.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { changeLog } from '../schema/change-log';
@@ -37,7 +37,13 @@ const ALIGNMENT_ID = '019a8f3c-5e2b-7d41-9c3a-000000000d01';
 const POINTS_JSON = '{"v":1,"points":[{"x":0.125,"y":0.875},{"x":0.5,"y":0.875}]}';
 /** The same points without a format version: the spec's form, which ADR-0041 refuses. */
 const UNVERSIONED_POINTS_JSON = '[{"x":0.125,"y":0.875}]';
+/** A transform without a format version: the spec's form, which ADR-0043 refuses. */
 const TRANSFORM_JSON = '{"tx":0.5,"ty":0.25,"scale":1.5,"rotation":0.75}';
+/** A transform and control points of ADR-0043, format version 1. */
+const ALIGNMENT_TRANSFORM_JSON = '{"v":1,"tx":0.031,"ty":-0.0125,"scale":1.042,"rotation":-2.35}';
+const CONTROL_POINTS_JSON =
+  '{"v":1,"pairs":[{"base":{"x":0.12,"y":0.4},"overlay":{"x":0.1,"y":0.42}},' +
+  '{"base":{"x":0.88,"y":0.35},"overlay":{"x":0.9,"y":0.33}}]}';
 
 function steppingClock(): Clock {
   let time = CREATED_AT;
@@ -227,37 +233,70 @@ describe('entity writes on the drawing tables', () => {
     });
   });
 
-  describe('a JSON column without a registered schema (photo_alignment, F7)', () => {
-    it('refuses an update that sets photo_alignment.transform and leaves the row as it was', () => {
+  describe('the JSON columns of photo_alignment with their ADR-0043 schemas', () => {
+    const insertAlignmentRaw = (): void =>
       insertRaw(
         `INSERT INTO photo_alignment (id, base_photo_id, overlay_photo_id, transform,
            control_points, error_px, created_at, updated_at)
-         VALUES (?, ?, ?, '{}', '[]', 1.5, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, 1.5, ?, ?)`,
         ALIGNMENT_ID,
         PHOTO_ID,
         OVERLAY_PHOTO_ID,
+        ALIGNMENT_TRANSFORM_JSON,
+        CONTROL_POINTS_JSON,
         CREATED_AT,
         CREATED_AT,
       );
-      const before = opened.database.select().from(photoAlignment).all();
+
+    it('inserts a row of format version 1 with its change_log entry', () => {
       const entriesBefore = changeLogCount();
 
-      const rejection = rejectionOf(() =>
-        write((writer) =>
-          updateEntity(writer, 'photo_alignment', ALIGNMENT_ID, { transform: TRANSFORM_JSON }),
-        ),
+      write((writer) =>
+        insertEntity(writer, 'photo_alignment', {
+          id: ALIGNMENT_ID,
+          basePhotoId: PHOTO_ID,
+          overlayPhotoId: OVERLAY_PHOTO_ID,
+          transform: ALIGNMENT_TRANSFORM_JSON,
+          controlPoints: CONTROL_POINTS_JSON,
+          errorPx: 0.25,
+        }),
       );
 
-      expect(rejection).toMatchObject({
-        code: 'unvalidatedJsonColumn',
-        entity: 'photo_alignment',
-        column: 'transform',
-      });
-      expect(rejection.message).not.toContain('scale');
-      expect(rejection.message).not.toContain('0.75');
-      expect(opened.database.select().from(photoAlignment).all()).toEqual(before);
-      expect(changeLogCount()).toBe(entriesBefore);
+      expect(opened.database.select().from(photoAlignment).all()).toMatchObject([
+        {
+          id: ALIGNMENT_ID,
+          transform: ALIGNMENT_TRANSFORM_JSON,
+          controlPoints: CONTROL_POINTS_JSON,
+        },
+      ]);
+      expect(changeLogCount()).toBe(entriesBefore + 1);
     });
+
+    it.each([
+      ['transform', { transform: TRANSFORM_JSON }],
+      ['control_points', { controlPoints: '{"v":1,"pairs":[]}' }],
+    ] as const)(
+      'refuses an update that sets %s to a value without the format and leaves the row as it was',
+      (column, patch) => {
+        insertAlignmentRaw();
+        const before = opened.database.select().from(photoAlignment).all();
+        const entriesBefore = changeLogCount();
+
+        const rejection = rejectionOf(() =>
+          write((writer) => updateEntity(writer, 'photo_alignment', ALIGNMENT_ID, patch)),
+        );
+
+        expect(rejection).toMatchObject({
+          code: 'invalidJsonValue',
+          entity: 'photo_alignment',
+          column,
+        });
+        expect(rejection.message).not.toContain('scale');
+        expect(rejection.message).not.toContain('0.75');
+        expect(opened.database.select().from(photoAlignment).all()).toEqual(before);
+        expect(changeLogCount()).toBe(entriesBefore);
+      },
+    );
 
     it('still updates the other columns of a table with JSON', () => {
       insertAnnotationRaw();

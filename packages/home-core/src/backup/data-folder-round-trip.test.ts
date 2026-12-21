@@ -284,7 +284,7 @@ describe('backup → empty data folder → restore (#139)', () => {
     expect(after.properties).toEqual(['property-1', 'property-2', 'property-trashed']);
     expect(after.rooms).toBe(3);
     expect(after.walls).toBe(3);
-    expect(after.photos).toBe(6);
+    expect(after.photos).toBe(7);
     expect(after.trashedPhotos).toEqual(['photo-attic-trashed', 'photo-trashed']);
     // R7: the reinstalled device keeps the ID it created for itself.
     expect(after.deviceLocal).toEqual([{ key: 'device_id', value: REINSTALLED_DEVICE_ID }]);

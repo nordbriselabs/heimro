@@ -62,6 +62,10 @@ const GOLDEN_BACKUPS: readonly GoldenBackup[] = Object.freeze([
     schemaVersion: 5,
     sha256: '396f594df932e97845d356aa4549a7eb90c8897683eee295c7cf0e766e7d159c',
   },
+  {
+    schemaVersion: 6,
+    sha256: '270879f4a58af3eb49dd4481b0a9ba30e3efbe13893737af3699cf9668f673fe',
+  },
 ]);
 
 const PACKAGE_ROOT = join(import.meta.dirname, '..', '..');
@@ -77,6 +81,9 @@ const TRASH_GROUP_SCHEMA_VERSION = 4;
 
 /** The schema version whose migration (0005) fixed the drawing JSON format (ADR-0041). */
 const DRAWING_FORMAT_SCHEMA_VERSION = 5;
+
+/** The schema version whose migration (0006) fixed the alignment JSON format (ADR-0043). */
+const ALIGNMENT_FORMAT_SCHEMA_VERSION = 6;
 
 /** R1's estimate for the whole restore; only `insufficient-storage` would report it. */
 const BYTES_NEEDED = 50_000_000;
@@ -357,6 +364,58 @@ describe('the drawing rows of the golden backup at version 5', () => {
     });
     expect(restored.calibration).toEqual([
       { point_a: '{"v":1,"x":0.1,"y":0.9}', point_b: '{"v":1,"x":0.9,"y":0.9}' },
+    ]);
+  });
+});
+
+// ADR-0043 §8: the golden backup at version 6 holds photo_alignment rows of format version 1, one in
+// the trash with a rotation of -180 and extra keys. R6 accepts them, and the restore keeps the
+// stored text and error_px exactly (ADR-0041 §4, ADR-0043 §6).
+describe('the alignment rows of the golden backup at version 6', () => {
+  it.each(DRIVERS)('restores them with their JSON text unchanged (%s)', async (driver) => {
+    const archive = readFileSync(
+      join(
+        PACKAGE_ROOT,
+        GOLDEN_BACKUP_FOLDER,
+        goldenBackupFileName(ALIGNMENT_FORMAT_SCHEMA_VERSION),
+      ),
+    );
+
+    const { backedUp } = await expectRestoredAsBackedUp(archive, driver);
+
+    expect(backedUp.rowCounts).toMatchObject({ photo_alignment: 2 });
+    const restored = readDatabase(
+      join(directory, 'target', 'restore-staging', 'home.db'),
+      (client) =>
+        client
+          .prepare(
+            `SELECT id, transform, control_points, error_px, typeof(error_px) AS error_px_type,
+               deleted_at IS NOT NULL AS trashed
+             FROM photo_alignment ORDER BY id`,
+          )
+          .all(),
+    );
+    expect(restored).toEqual([
+      {
+        id: 'alignment-1',
+        transform: '{"v":1,"tx":0.031,"ty":-0.0125,"scale":1.042,"rotation":-2.35}',
+        control_points:
+          '{"v":1,"pairs":[{"base":{"x":0.12,"y":0.4},"overlay":{"x":0.1,"y":0.42}},' +
+          '{"base":{"x":0.88,"y":0.35},"overlay":{"x":0.9,"y":0.33}}]}',
+        error_px: 0.37,
+        error_px_type: 'real',
+        trashed: 0,
+      },
+      {
+        id: 'alignment-trashed',
+        transform: '{"v":1,"tx":-0.5,"ty":0,"scale":0.5,"rotation":-180,"shear":0}',
+        control_points:
+          '{"v":1,"pairs":[{"base":{"x":0,"y":1},"overlay":{"x":1,"y":0},"label":"Ecke"},' +
+          '{"base":{"x":0.5,"y":0.5,"z":1},"overlay":{"x":0.25,"y":0.75}}],"tool":"pinch"}',
+        error_px: 12.5,
+        error_px_type: 'real',
+        trashed: 1,
+      },
     ]);
   });
 });

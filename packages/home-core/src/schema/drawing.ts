@@ -12,7 +12,8 @@
  * JSON columns are `TEXT NOT NULL`. Their structure is fixed by the first code that writes them,
  * together with its Zod schema; until then no value exists (`packages/home-core/CLAUDE.md` →
  * "Database"). `annotation.points` and `calibration.point_a`/`point_b` are fixed by ADR-0041
- * (`src/entities/drawing-format.ts`); the columns of `photo_alignment` are not yet (F7).
+ * (`src/entities/drawing-format.ts`), the columns of `photo_alignment` by ADR-0043
+ * (`src/entities/alignment-format.ts`, schema version 6).
  */
 import { isNull, sql } from 'drizzle-orm';
 import {
