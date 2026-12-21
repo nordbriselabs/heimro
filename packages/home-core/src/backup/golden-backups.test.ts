@@ -420,6 +420,34 @@ describe('the alignment rows of the golden backup at version 6', () => {
   });
 });
 
+// #259: a backup from before the alignment format holds no alignment and no transferred marking. It
+// restores as it was backed up, and the migrations up to today's schema add neither.
+describe.each(
+  GOLDEN_BACKUPS.filter(({ schemaVersion }) => schemaVersion < ALIGNMENT_FORMAT_SCHEMA_VERSION),
+)('the golden backup at schema version $schemaVersion, before alignments', ({ schemaVersion }) => {
+  it.each(DRIVERS)('restores with no alignment and no transferred marking (%s)', async (driver) => {
+    const archive = readFileSync(
+      join(PACKAGE_ROOT, GOLDEN_BACKUP_FOLDER, goldenBackupFileName(schemaVersion)),
+    );
+
+    const { backedUp } = await expectRestoredAsBackedUp(archive, driver);
+
+    expect(backedUp.rowCounts).toMatchObject({ photo_alignment: 0 });
+    const restored = readDatabase(
+      join(directory, 'target', 'restore-staging', 'home.db'),
+      (client) => ({
+        alignments: client.prepare('SELECT id FROM photo_alignment').all(),
+        transferred: client
+          .prepare(
+            'SELECT id FROM annotation WHERE is_transferred <> 0 OR source_annotation_id IS NOT NULL',
+          )
+          .all(),
+      }),
+    );
+    expect(restored).toEqual({ alignments: [], transferred: [] });
+  });
+});
+
 describe('createGoldenBackup', () => {
   it.each(DRIVERS)(
     'writes a fully checked backup at the latest schema with every seeded entity, restorable as it was backed up (%s)',
