@@ -7,6 +7,7 @@
 import { describe, expect, it, jest } from '@jest/globals';
 import { DatabaseError, type Photo, type PhotoAlignment } from '@nordbrise/home-core';
 import { fireEvent, render, screen } from '@testing-library/react-native';
+import { router } from 'expo-router';
 
 import { OverlayScreen } from '../../../features/overlay/overlay-screen';
 import type { DataAccess } from '../../../services/data-access/data-access';
@@ -245,6 +246,8 @@ describe('OverlayScreen', () => {
       ),
     ).toBeOnTheScreen();
     expect(screen.queryByText(STORED_TEXT)).toBeNull();
+    // Setting it again replaces the broken one (ADR-0043 §6).
+    expect(screen.getByRole('button', { name: 'Neu ausrichten' })).toBeOnTheScreen();
     // The photos can still be chosen.
     expect(checkedLabel('base')).toBe(FINISHED_LABEL);
   });
@@ -259,6 +262,7 @@ describe('OverlayScreen', () => {
     await renderScreen(accessOver({ getByPair }));
 
     expect(screen.queryByText(STORED_TEXT)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Neu ausrichten' })).toBeNull();
     await fireEvent.press(screen.getByRole('button', { name: 'Erneut versuchen' }));
 
     expect(screen.getByText(STORED_TEXT)).toBeOnTheScreen();
@@ -274,6 +278,37 @@ describe('OverlayScreen', () => {
     expect(screen.queryByRole('button', { name: 'Erneut versuchen' })).toBeNull();
     expect(screen.queryByText(STORED_TEXT)).toBeNull();
     expect(screen.queryByText(NONE_TEXT)).toBeNull();
+  });
+
+  it.each([
+    ['Fotos ausrichten', []],
+    ['Neu ausrichten', [ALIGNMENT]],
+  ])('opens aligning the shown pair with "%s"', async (name, alignments) => {
+    jest.mocked(router.push).mockClear();
+    await renderScreen(accessOver({ alignments }));
+
+    await fireEvent.press(screen.getByRole('button', { name }));
+
+    expect(jest.mocked(router.push).mock.calls).toEqual([
+      [
+        {
+          pathname: '/wall/align',
+          params: { wallId: WALL_ID, baseId: FINISHED.id, overlayId: SHELL.id },
+        },
+      ],
+    ]);
+  });
+
+  it('offers no aligning, and says why, while a photo has no valid size', async () => {
+    await renderScreen(accessOver({ photos: () => [{ ...SHELL, heightPx: 0 }, FINISHED] }));
+
+    expect(
+      screen.getByText(
+        'Diese beiden Fotos lassen sich nicht ausrichten, weil zu einem davon keine gültige Größe gespeichert ist. Ein anderes Foto wählen.',
+      ),
+    ).toBeOnTheScreen();
+    expect(screen.queryByText(NONE_TEXT)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Fotos ausrichten' })).toBeNull();
   });
 
   it('explains that the overlay needs two photos', async () => {

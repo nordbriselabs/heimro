@@ -9,10 +9,12 @@
  * "Erneut versuchen" where it can help. The pair is compared above the lists
  * (`OverlayComparison`, #253), aligned if a usable alignment is stored. Back on the screen, the
  * frame reads the Wall and its Photos again, and with them the alignment; a chosen Photo that is
- * gone is replaced (`resolvePair`). Nothing is written here. Control points and the transfer of
- * markings come with later issues.
+ * gone is replaced (`resolvePair`). "Fotos ausrichten", or "Neu ausrichten" for a stored or broken
+ * alignment, opens `AlignScreen` for the pair (#254); an alignment saved there shows on return.
+ * Nothing is written here. The transfer of markings comes with a later issue.
  */
 import type { Photo, Wall } from '@nordbrise/home-core';
+import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -28,8 +30,9 @@ import { ActionButton } from '../ui/action-button';
 import { canRetryPhotoRead, findWallWithPhotos, type WallPhotosRead } from '../walls/wall-detail';
 import { PhotoPreview, PhotoReadFailure } from '../walls/wall-detail-screen';
 import { OverlayComparison } from './overlay-comparison';
-import { shownAlignment, type ShownAlignment } from './overlay-placement';
+import { haveValidSizes, shownAlignment, type ShownAlignment } from './overlay-placement';
 import {
+  alignHref,
   choosePhoto,
   readAlignment,
   resolvePair,
@@ -113,6 +116,7 @@ function OverlaySelection({
               pair={pair}
               alignments={alignments}
               resolveUri={resolveUri}
+              onAlign={() => router.push(alignHref(wall.id, pair))}
             />
             <PairChooser
               photos={photos.photos}
@@ -137,11 +141,13 @@ function PairComparison({
   pair: { baseId, overlayId },
   alignments,
   resolveUri,
+  onAlign,
 }: {
   readonly photos: readonly Photo[];
   readonly pair: OverlayPair;
   readonly alignments: AlignmentReader;
   readonly resolveUri: ResolveStoredFileUri;
+  readonly onAlign: () => void;
 }) {
   // A retry bumps `attempt`; being a dependency, it makes the memo read again.
   const [attempt, setAttempt] = useState(0);
@@ -165,6 +171,8 @@ function PairComparison({
       />
       <AlignmentState
         alignment={alignment}
+        alignable={haveValidSizes(base, overlay)}
+        onAlign={onAlign}
         onRetry={() => setAttempt((previous) => previous + 1)}
       />
     </>
@@ -271,15 +279,25 @@ const ALIGNMENT_TEXTS = {
   'invalid-photo-size': 'overlay.alignmentInvalidPhotoSize',
 } as const;
 
-/** Whether the pair has a stored alignment and whether the comparison uses it. */
+/**
+ * Whether the pair has a stored alignment and whether the comparison uses it, with the button that
+ * sets it. No button where a photo's size makes every alignment impossible (ADR-0043 §1), nor
+ * after a failed read, whose own step comes first.
+ */
 function AlignmentState({
   alignment,
+  alignable,
+  onAlign,
   onRetry,
 }: {
   readonly alignment: ShownAlignment;
+  /** Whether both photos have a valid size. */
+  readonly alignable: boolean;
+  readonly onAlign: () => void;
   readonly onRetry: () => void;
 }) {
   const { t } = useTranslation();
+  const impossible = !alignable && alignment.kind !== 'invalid-photo-size';
   return (
     <View style={styles.section}>
       <Text accessibilityRole="header" style={styles.sectionTitle}>
@@ -288,7 +306,17 @@ function AlignmentState({
       {alignment.kind === 'failed' ? (
         <AlignmentReadFailure error={alignment.error} onRetry={onRetry} />
       ) : (
-        <Text>{t(ALIGNMENT_TEXTS[alignment.kind])}</Text>
+        <>
+          <Text>
+            {t(impossible ? 'overlay.alignmentImpossible' : ALIGNMENT_TEXTS[alignment.kind])}
+          </Text>
+          {alignable ? (
+            <ActionButton
+              label={t(alignment.kind === 'none' ? 'overlay.alignStart' : 'overlay.alignAgain')}
+              onPress={onAlign}
+            />
+          ) : null}
+        </>
       )}
     </View>
   );

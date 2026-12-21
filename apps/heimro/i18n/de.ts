@@ -169,6 +169,72 @@ export const de = {
     // ADR-0043 §1: aligning again is refused while a photo has no valid size, so no such advice.
     alignmentInvalidPhotoSize:
       'Heimro kann die gespeicherte Ausrichtung nicht verwenden, weil zu einem der beiden Fotos keine gültige Größe gespeichert ist. Die Fotos liegen deshalb ohne Ausrichtung übereinander. Ein anderes Foto wählen.',
+    // Instead of the texts above while no alignment can be set at all (ADR-0043 §1).
+    alignmentImpossible:
+      'Diese beiden Fotos lassen sich nicht ausrichten, weil zu einem davon keine gültige Größe gespeichert ist. Ein anderes Foto wählen.',
+    alignStart: 'Fotos ausrichten',
+    alignAgain: 'Neu ausrichten',
+    // Setting two control points on both photos (#254). A failed save uses `dataAccess.error`.
+    align: {
+      title: 'Fotos ausrichten',
+      close: 'Schließen',
+      // The choice of the photo to show; `number` is how many points it has.
+      photo: {
+        base: 'Basisfoto: {{number}} von 2 Punkten',
+        overlay: 'Überlagerungsfoto: {{number}} von 2 Punkten',
+      },
+      imageHint:
+        'Auf das Foto tippen, um einen Punkt zu setzen. Einen Punkt mit einem Finger ziehen, um ihn zu verschieben. Mit zwei Fingern oder doppeltem Tippen vergrößern.',
+      hint: {
+        first:
+          'Punkt 1: Auf eine Stelle tippen, die auf beiden Fotos zu sehen ist, zum Beispiel eine Fensterecke.',
+        second:
+          'Punkt 2: Auf eine zweite Stelle tippen, die auf beiden Fotos zu sehen ist, möglichst weit von Punkt 1 entfernt.',
+        other:
+          'Dieselben zwei Stellen in derselben Reihenfolge auch auf dem anderen Foto antippen. Dafür oben das andere Foto wählen.',
+        done: 'Alle Punkte sind gesetzt. Einen Punkt zum Verschieben mit dem Finger ziehen, dann die Ausrichtung speichern.',
+      },
+      replaces:
+        'Die gespeicherten Punkte sind geladen. Speichern ersetzt die bisherige Ausrichtung dieser beiden Fotos.',
+      // A retry found a stored alignment after the user had set points, which are kept.
+      replacesKept:
+        'Für diese beiden Fotos ist schon eine Ausrichtung gespeichert. Die neu gesetzten Punkte bleiben, und Speichern ersetzt die bisherige Ausrichtung. Um sie zu behalten, ohne Speichern schließen.',
+      replacesInvalid:
+        'Die gespeicherte Ausrichtung dieser beiden Fotos ist beschädigt und lässt sich nicht laden. Die Punkte neu setzen. Speichern ersetzt sie.',
+      // Whether there is one is not known, as the read failed.
+      replacesUnread:
+        'Heimro konnte nicht lesen, ob für diese beiden Fotos schon eine Ausrichtung gespeichert ist. Gibt es eine, ist sie unverändert. Speichern ersetzt sie.',
+      clear: 'Punkte dieses Fotos entfernen',
+      save: 'Ausrichtung speichern',
+      notSaved:
+        'Die Ausrichtung ist nicht gespeichert, eine frühere ist unverändert. Erneut speichern.',
+      issue: {
+        missing: {
+          base: 'Auf dem Basisfoto fehlen Punkte. Zwei Punkte setzen und dann speichern.',
+          overlay:
+            'Auf dem Überlagerungsfoto fehlen Punkte. Zwei Punkte setzen und dann speichern.',
+        },
+        tooClose: {
+          base: 'Die beiden Punkte auf dem Basisfoto liegen zu nah beieinander. Einen davon weiter weg ziehen und erneut speichern.',
+          overlay:
+            'Die beiden Punkte auf dem Überlagerungsfoto liegen zu nah beieinander. Einen davon weiter weg ziehen und erneut speichern.',
+        },
+        'transform-out-of-range':
+          'Aus diesen Punkten lässt sich keine brauchbare Ausrichtung berechnen. Die Punkte auf beiden Fotos weiter auseinander setzen und erneut speichern.',
+        'invalid-photo-size':
+          'Heimro kann diese beiden Fotos nicht ausrichten, weil zu einem davon keine gültige Größe gespeichert ist. Es wurde nichts geändert. Schließen und ein anderes Foto wählen.',
+        'different-walls':
+          'Heimro kann diese beiden Fotos nicht ausrichten, denn sie gehören nicht mehr zur selben Wand. Es wurde nichts geändert. Schließen und die Fotos neu wählen.',
+        other:
+          'Heimro kann die Ausrichtung mit diesen Punkten nicht speichern. Die Punkte neu setzen und erneut speichern.',
+      },
+      notFoundTitle: 'Fotos nicht gefunden',
+      notFound:
+        'Eines der beiden Fotos gibt es an dieser Wand nicht mehr, zum Beispiel weil es gelöscht wurde. Schließen und die Fotos neu wählen.',
+      impossibleTitle: 'Ausrichten nicht möglich',
+      fileUnreadable:
+        'Die Bilddatei dieses Fotos fehlt auf dem Gerät oder lässt sich nicht lesen. Heimro hat nichts verändert. Schließen und ein anderes Foto wählen.',
+    },
     // The comparison (#253): both photos on each other, faded or split by a divider.
     compareTitle: 'Vergleich',
     mode: { opacity: 'Deckkraft', swipe: 'Wischvergleich' },

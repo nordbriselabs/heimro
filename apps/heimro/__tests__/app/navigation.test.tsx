@@ -25,6 +25,7 @@ import RenameRoomRoute from '../../app/(tabs)/(home)/room/rename';
 import RoomDetailScreen from '../../app/(tabs)/(home)/room/[roomId]';
 import CreateWallRoute from '../../app/(tabs)/(home)/wall/new';
 import WallDetailScreen from '../../app/(tabs)/(home)/wall/[wallId]';
+import AlignRoute from '../../app/(tabs)/(home)/wall/align';
 import OverlayRoute from '../../app/(tabs)/(home)/wall/overlay';
 import PhotoViewerRoute from '../../app/(tabs)/(home)/photo/[photoId]';
 import EditPhotoRoute from '../../app/(tabs)/(home)/photo/edit';
@@ -181,6 +182,7 @@ const ROUTES = {
   '(tabs)/(home)/wall/new': CreateWallRoute,
   '(tabs)/(home)/wall/[wallId]': WallDetailScreen,
   '(tabs)/(home)/wall/overlay': OverlayRoute,
+  '(tabs)/(home)/wall/align': AlignRoute,
   '(tabs)/(home)/photo/[photoId]': PhotoViewerRoute,
   '(tabs)/(home)/photo/edit': EditPhotoRoute,
   '(tabs)/(home)/photo/markings': PhotoEditorRoute,
@@ -329,6 +331,16 @@ describe('navigation', () => {
     expect(screen.getByRole('header', { name: 'Nordwand' })).toBeOnTheScreen();
     // The synthetic wall has one photo; the wall detail offers no overlay for it.
     expect(screen.getByRole('header', { name: 'Zu wenige Fotos' })).toBeOnTheScreen();
+  });
+
+  it('opens aligning two photos on its static route, with every ID of the link', async () => {
+    const renderedRouter = await renderRouter(ROUTES, {
+      initialUrl: `/wall/align?wallId=${NORTH_WALL_ID}&baseId=${NORTH_WALL_PHOTO_ID}&overlayId=x`,
+    });
+
+    expect(renderedRouter.getPathname()).toBe('/wall/align');
+    // The synthetic wall has one photo, so there is no pair to align.
+    expect(screen.getByRole('header', { name: 'Fotos nicht gefunden' })).toBeOnTheScreen();
   });
 
   it('opens the wall detail for a known wall ID', async () => {

@@ -91,6 +91,22 @@ export interface MarkingLayerProps {
    * dashed line with a dot on each end, so it never looks like a utility; null for none.
    */
   readonly reference?: readonly NormalizedPoint[] | null;
+  /**
+   * The control points of an alignment (#254), drawn above everything as numbered rings that leave
+   * the spot below them visible, in the order set; null for none.
+   */
+  readonly controlPoints?: readonly NormalizedPoint[] | null;
+}
+
+/** The radius of a control point's ring on screen, in points (#254). */
+const CONTROL_RING_PT = 12;
+
+/** The radius of the dot in the middle of a control point, on screen, in points. */
+const CONTROL_DOT_PT = 2;
+
+/** The test ID of the control point at `index`. */
+export function controlPointTestId(index: number): string {
+  return `photo-editor-control-point-${String(index)}`;
 }
 
 /** The test ID of the reference measure. */
@@ -118,6 +134,7 @@ export function MarkingLayer({
   selectedId = null,
   labels = NO_LABELS,
   reference = null,
+  controlPoints = null,
 }: MarkingLayerProps) {
   const toViewBox = (sizePt: number): number => sizeInViewBox(sizePt, photo, box.width, zoom);
   const sizes: MarkingSizes = {
@@ -183,6 +200,18 @@ export function MarkingLayer({
           />
         </G>
       )}
+      {controlPoints?.map((point, index) => (
+        // At most two points, in a fixed order: the position names each one.
+        <G key={index} testID={controlPointTestId(index)}>
+          <ControlPoint
+            point={point}
+            number={index + 1}
+            photo={photo}
+            sizes={sizes}
+            toViewBox={toViewBox}
+          />
+        </G>
+      ))}
     </Svg>
   );
 }
@@ -190,25 +219,72 @@ export function MarkingLayer({
 /** No text next to any marking. Module level, so the default stays the same object. */
 const NO_LABELS: ReadonlyMap<string, string> = new Map();
 
+/** The text next to one marking, above every marking so no line covers it. */
+function Label({ id, ...text }: { readonly id: string } & PlacedTextProps) {
+  return (
+    <G testID={labelTestId(id)}>
+      <PlacedText {...text} />
+    </G>
+  );
+}
+
 /**
- * The text next to one marking, above every marking so no line covers it: a dark outline below,
- * the white text above.
+ * One control point (#254): a white ring over a dark one, a dot on the exact spot, and its number,
+ * which tells the user which points of the two photos belong together.
  */
-function Label({
-  id,
-  text,
-  points,
+function ControlPoint({
+  point,
+  number,
   photo,
+  sizes,
   toViewBox,
 }: {
-  readonly id: string;
+  readonly point: NormalizedPoint;
+  readonly number: number;
+  readonly photo: PhotoPixelSize;
+  readonly sizes: MarkingSizes;
+  readonly toViewBox: (sizePt: number) => number;
+}) {
+  const { x, y } = toPhotoPixels(point, photo);
+  const ring = { cx: x, cy: y, r: toViewBox(CONTROL_RING_PT), fill: 'none' } as const;
+  return (
+    <>
+      <Circle {...ring} stroke={OUTLINE_COLOR} strokeWidth={sizes.outline} />
+      <Circle {...ring} stroke={LABEL_COLOR} strokeWidth={sizes.line} />
+      <Circle
+        cx={x}
+        cy={y}
+        r={toViewBox(CONTROL_DOT_PT)}
+        fill={LABEL_COLOR}
+        stroke={OUTLINE_COLOR}
+        strokeWidth={sizes.pointOutline}
+      />
+      <PlacedText
+        text={String(number)}
+        points={[point]}
+        photo={photo}
+        toViewBox={toViewBox}
+        gapPt={CONTROL_RING_PT + 4}
+      />
+    </>
+  );
+}
+
+/** Props of `PlacedText`. */
+interface PlacedTextProps {
   readonly text: string;
+  /** The points the text belongs to; it is written next to the highest one. */
   readonly points: readonly NormalizedPoint[];
   readonly photo: PhotoPixelSize;
   readonly toViewBox: (sizePt: number) => number;
-}) {
+  /** The space between that point and the text, on screen, in points. */
+  readonly gapPt?: number;
+}
+
+/** A text next to `points` (`labelPlacement`): a dark outline below, the white text above. */
+function PlacedText({ text, points, photo, toViewBox, gapPt = LABEL_GAP_PT }: PlacedTextProps) {
   const fontSize = toViewBox(LABEL_FONT_PT);
-  const place = labelPlacement(points, photo, toViewBox(LABEL_GAP_PT), fontSize);
+  const place = labelPlacement(points, photo, toViewBox(gapPt), fontSize);
   if (place === null) return null;
   const shared = {
     x: place.x,
@@ -218,7 +294,7 @@ function Label({
     textAnchor: place.anchor,
   } as const;
   return (
-    <G testID={labelTestId(id)}>
+    <>
       <Text
         {...shared}
         fill={OUTLINE_COLOR}
@@ -231,7 +307,7 @@ function Label({
       <Text {...shared} fill={LABEL_COLOR}>
         {text}
       </Text>
-    </G>
+    </>
   );
 }
 

@@ -511,6 +511,30 @@ describe('PhotoAlignmentRepository', () => {
       expect(contents()).toStrictEqual(before);
     });
 
+    it.each([
+      ['base', BASE_ID],
+      ['overlay', OVERLAY_ID],
+    ] as const)(
+      'stores nothing for a %s photo so large that its distances overflow, the old one unchanged',
+      (_photo, id) => {
+        // Finite and above 0, so it passes the size check, but a distance in pixels is Infinity.
+        valueOf(alignments.set(ALIGNMENT_A, alignment()));
+        setPhotoSize(id, 'width_px', Number.MAX_VALUE);
+        setPhotoSize(id, 'height_px', Number.MAX_VALUE);
+        const controlPoints: readonly [ControlPointPair, ControlPointPair] = [
+          { base: { x: 0, y: 0 }, overlay: { x: 0, y: 0 } },
+          { base: { x: 1, y: 1 }, overlay: { x: 1, y: 1 } },
+        ];
+        const before = contents();
+
+        expect(alignments.set(ALIGNMENT_B, alignment({ controlPoints }))).toEqual({
+          ok: false,
+          error: { kind: 'transform-out-of-range' },
+        });
+        expect(contents()).toStrictEqual(before);
+      },
+    );
+
     it('lets the trash refuse to restore a replaced alignment while another is active', () => {
       valueOf(alignments.set(ALIGNMENT_A, alignment()));
       valueOf(alignments.set(ALIGNMENT_B, alignment()));
