@@ -302,6 +302,8 @@ function guardPhotoAlignment(
       guard.read(() => repository.getByPair(basePhotoId, overlayPhotoId)),
     set: (id, input) => guard.write(() => repository.set(id, input)),
     update: (id, patch) => guard.write(() => repository.update(id, patch)),
+    transferAnnotations: (id, newId) =>
+      guard.write(() => repository.transferAnnotations(id, newId)),
   };
 }
 

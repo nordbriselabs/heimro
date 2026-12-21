@@ -137,6 +137,12 @@ const METHODS: readonly {
     args: [ID, { transform: { tx: 0, ty: 0, scale: 1, rotation: 0 } }],
   },
   {
+    repository: 'photoAlignment',
+    method: 'transferAnnotations',
+    access: 'write',
+    args: [ID, () => OTHER_ID],
+  },
+  {
     repository: 'trash',
     method: 'countCascade',
     access: 'read',
