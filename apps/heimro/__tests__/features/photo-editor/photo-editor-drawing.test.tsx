@@ -1,4 +1,5 @@
-// Drawing a line or polyline in the photo editor (#220) without a navigator: the repositories are
+// Drawing a line or polyline (#220) or setting a point with its label (#221) in the photo editor
+// without a navigator: the repositories are
 // an in-memory store whose `annotation.create` stores a marking like the real one (one call, all
 // or nothing) or fails as queued, taps are driven with the gesture handler's own
 // `fireGestureHandler`. Here: choosing utility and shape, a line saved with its second point, a
@@ -110,6 +111,7 @@ function fakeDrawingStore(initial: readonly Annotation[]) {
       kind: input.kind,
       utilityType: input.utilityType,
       points: input.points,
+      label: input.label ?? null,
     });
     stored.push(annotation);
     if (failure?.kind === 'landThenFail') throw failure.error;
@@ -561,5 +563,141 @@ describe('drawing in the photo editor', () => {
     await press('Neu laden');
 
     expect(screen.getByText('Foto nicht gefunden')).toBeOnTheScreen();
+  });
+});
+
+describe('setting a point in the photo editor (#221)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('asks for a label first and sets nothing before one is chosen', async () => {
+    await renderEditor();
+    await choose('Strom');
+    expect(screen.queryByRole('radio', { name: 'Steckdose' })).toBeNull();
+
+    await choose('Punkt');
+
+    for (const name of ['Steckdose', 'Anschluss', 'Ventil']) {
+      expect(screen.getByRole('radio', { name })).not.toBeChecked();
+    }
+    expect(
+      screen.getByText('Eine Bezeichnung wählen, dann auf die Stelle im Foto tippen.'),
+    ).toBeOnTheScreen();
+
+    await tap(100, 325);
+
+    expect(draftDots()).toEqual([]);
+    expect(store.calls).toEqual([]);
+  });
+
+  it('saves a point with its label at the tapped position, in one call, and shows it at once', async () => {
+    await renderEditor();
+    await choose('Strom');
+    await choose('Punkt');
+    await choose('Steckdose');
+    expect(screen.getByRole('radio', { name: 'Steckdose' })).toBeChecked();
+    expect(
+      screen.getByText('Auf die Stelle im Foto tippen. Der Punkt wird dann gespeichert.'),
+    ).toBeOnTheScreen();
+
+    await tap(100, 325);
+
+    expect(store.calls).toEqual([
+      {
+        id: '01900000-0000-7000-8000-0000000c0001',
+        input: {
+          photoId: PHOTO.id,
+          kind: 'point',
+          utilityType: 'power',
+          points: [{ x: 0.25, y: 0.25 }],
+          label: 'Steckdose',
+        },
+      },
+    ]);
+    expect(store.stored()[1]?.label).toBe('Steckdose');
+    expect(
+      screen.getByTestId(markingTestId('01900000-0000-7000-8000-0000000c0001'), HIDDEN),
+    ).toBeOnTheScreen();
+    expect(screen.getByText('Strom: 2 Markierungen')).toBeOnTheScreen();
+    expect(draftDots()).toEqual([]);
+
+    // Utility and label stay chosen: the next tap sets the next point.
+    await choose('Ventil');
+    await tap(300, 475);
+
+    expect(store.calls[1]?.input).toMatchObject({
+      kind: 'point',
+      points: [{ x: 0.75, y: 0.75 }],
+      label: 'Ventil',
+    });
+  });
+
+  it('offers a point only while no point of a line is set', async () => {
+    await renderEditor();
+    await choose('Netzwerk');
+    await tap(100, 325);
+
+    expect(screen.getByRole('radio', { name: 'Punkt' })).toBeDisabled();
+
+    await press('Verwerfen');
+    await choose('Punkt');
+    await choose('Anschluss');
+    expect(screen.queryByRole('button', { name: 'Fertig' })).toBeNull();
+    await tap(100, 325);
+
+    expect(store.calls[0]?.input).toMatchObject({ kind: 'point', label: 'Anschluss' });
+  });
+
+  it('keeps every marking and the point after a failed save, and saves it again under the same ID', async () => {
+    await renderEditor();
+    store.queue({ kind: 'throw', error: WRITE_FAILED });
+    await choose('Gas');
+    await choose('Punkt');
+    await choose('Ventil');
+
+    await tap(100, 325);
+
+    expect(screen.getByText('Nicht gespeichert')).toBeOnTheScreen();
+    expect(store.stored()).toEqual([POWER_LINE]);
+    expect(screen.getByTestId(markingTestId(POWER_LINE.id), HIDDEN)).toBeOnTheScreen();
+    expect(draftDots()).toEqual([{ cx: 400, cy: 300 }]);
+    // No other label and no new point while the point waits for its save.
+    expect(screen.getByRole('radio', { name: 'Steckdose' })).toBeDisabled();
+    await choose('Steckdose');
+    await tap(300, 475);
+    expect(draftDots()).toHaveLength(1);
+
+    await press('Erneut versuchen');
+
+    expect(store.calls.map((call) => call.id)).toEqual([
+      '01900000-0000-7000-8000-0000000c0001',
+      '01900000-0000-7000-8000-0000000c0001',
+    ]);
+    expect(store.calls[1]?.input.label).toBe('Ventil');
+    expect(screen.getByText('Gas: 1 Markierung')).toBeOnTheScreen();
+    expect(draftDots()).toEqual([]);
+  });
+
+  it('says the point is not stored when "Neu laden" finds it missing', async () => {
+    await renderEditor();
+    store.queue({ kind: 'throw', error: COMMIT_FAILED });
+    await choose('Heizung');
+    await choose('Punkt');
+    await choose('Ventil');
+    await tap(100, 325);
+
+    await press('Neu laden');
+
+    expect(
+      screen.getByText(
+        'Der Punkt ist nicht gespeichert, die anderen Markierungen sind unverändert. Erneut speichern oder verwerfen.',
+      ),
+    ).toBeOnTheScreen();
+
+    await press('Verwerfen');
+
+    expect(draftDots()).toEqual([]);
+    expect(store.stored()).toEqual([POWER_LINE]);
   });
 });
