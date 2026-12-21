@@ -159,12 +159,20 @@ function checkAnnotationPoints(
   return success(points);
 }
 
-/**
- * Parses `text` and checks its version: too large, no JSON (a `SyntaxError`, or the `RangeError`
- * of deeply nested input) and an object without the known `v` each get their reason; anything
- * else goes on to the column schema.
- */
 function parseVersioned(text: string): Result<unknown, DrawingValueFormatError> {
+  return parseVersionedJson(text, DRAWING_FORMAT_VERSION);
+}
+
+/**
+ * Parses the stored text of a versioned JSON column and checks its `v` against `version`: too
+ * large, no JSON (a `SyntaxError`, or the `RangeError` of deeply nested input) and an object
+ * without that `v` each get their reason; anything else goes on to the column schema. For
+ * home-core only (also used by `alignment-format.ts`), not exported from `src/index.ts`.
+ */
+export function parseVersionedJson(
+  text: string,
+  version: number,
+): Result<unknown, Exclude<DrawingValueFormatError, 'wrong-point-count'>> {
   if (typeof text !== 'string') return failure('invalid-format');
   if (exceedsTextValueLimit(text)) return failure('too-large');
   let value: unknown;
@@ -175,13 +183,14 @@ function parseVersioned(text: string): Result<unknown, DrawingValueFormatError> 
     if (error instanceof SyntaxError || error instanceof RangeError) return failure('not-json');
     throw error;
   }
-  if (isPlainObject(value) && !(Object.hasOwn(value, 'v') && value.v === DRAWING_FORMAT_VERSION)) {
+  if (isPlainObject(value) && !(Object.hasOwn(value, 'v') && value.v === version)) {
     return failure('unknown-version');
   }
   return success(value);
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
+/** True for a JSON object: not `null`, not an array. */
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
