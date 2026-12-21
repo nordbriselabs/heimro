@@ -268,6 +268,28 @@ export const de = {
       notSavedPoint:
         'Der Punkt ist nicht gespeichert, die anderen Markierungen sind unverändert. Erneut speichern oder verwerfen.',
     },
+    // What a tap on the photo does (#222): draw, or select a marking.
+    modeLabel: 'Modus',
+    mode: {
+      draw: 'Zeichnen',
+      select: 'Auswählen',
+    },
+    // Selecting, moving and deleting a marking (#222). A failed move uses `dataAccess.error`.
+    select: {
+      title: 'Markierung bearbeiten',
+      hint: 'Auf eine Markierung tippen, um sie auszuwählen.',
+      // The selected marking, named by its utility and shape.
+      selected:
+        'Ausgewählt: {{utility}}, {{kind}}. Zum Verschieben mit einem Finger ziehen. Beim Loslassen wird die neue Lage gespeichert.',
+      // The title of the delete dialog: „{{name}}“ löschen?
+      deleteName: '{{utility}}, {{kind}}',
+      delete: 'Markierung löschen',
+      deselect: 'Auswahl aufheben',
+      discardMove: 'Verschieben verwerfen',
+      // A move that did not land: the marking stays shown at its new place until one of these.
+      movePending:
+        'Die neue Lage ist nicht gespeichert, die anderen Markierungen sind unverändert. Erneut versuchen oder das Verschieben verwerfen.',
+    },
   },
   // Creating the property with a template (spec "Core flows" → Onboarding, step 2). The UI calls
   // a Property "Zuhause", as the overview does. The floor names are stored as the floors' names.
@@ -378,6 +400,13 @@ export const de = {
         withItems:
           'Das Foto kommt mit allem, was darauf eingezeichnet ist, in den Papierkorb: {{items}}. Von dort lässt sich alles wiederherstellen.',
         empty: 'Das Foto kommt in den Papierkorb. Von dort lässt es sich wiederherstellen.',
+      },
+      // A marking's dialog names its measurements (#222); the photo stays as it is.
+      annotation: {
+        withItems:
+          'Die Markierung kommt mit ihren Maßen in den Papierkorb: {{items}}. Das Foto bleibt unverändert. Vom Papierkorb aus lässt sich alles wiederherstellen.',
+        empty:
+          'Die Markierung kommt in den Papierkorb. Das Foto bleibt unverändert. Von dort lässt sie sich wiederherstellen.',
       },
       property: {
         withItems:

@@ -163,8 +163,8 @@ function UtilityOption({
   );
 }
 
-/** One shape, or one label of a point, to choose, as a radio button. */
-function KindOption({
+/** One shape, one label of a point, or the editor's mode (#222), to choose, as a radio button. */
+export function KindOption({
   label,
   selected,
   disabled,

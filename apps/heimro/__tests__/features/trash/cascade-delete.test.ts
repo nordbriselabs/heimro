@@ -179,6 +179,31 @@ describe('confirmAndDelete', () => {
     expect(trash.calls).toEqual(['count']);
   });
 
+  it('names only the measurements a marking takes along, and that the photo stays (#222)', async () => {
+    const trash = fakeTrash({ measurement: 2 });
+    const { ask, shown } = fakeAsk('delete');
+
+    const outcome = await confirmAndDelete(trash.request('annotation', 'Strom, Linie'), { ask, t });
+
+    expect(shown[0]?.title).toBe('„Strom, Linie“ löschen?');
+    expect(shown[0]?.message).toBe(
+      'Die Markierung kommt mit ihren Maßen in den Papierkorb: 2 Maße. Das Foto bleibt unverändert. Vom Papierkorb aus lässt sich alles wiederherstellen.',
+    );
+    expect(outcome).toEqual({ kind: 'deleted' });
+  });
+
+  it('names a marking without measurements in its own words (#222)', async () => {
+    const trash = fakeTrash({});
+    const { ask, shown } = fakeAsk('cancel');
+
+    await confirmAndDelete(trash.request('annotation', 'Gas, Punkt'), { ask, t });
+
+    expect(shown[0]?.message).toBe(
+      'Die Markierung kommt in den Papierkorb. Das Foto bleibt unverändert. Von dort lässt sie sich wiederherstellen.',
+    );
+    expect(trash.calls).toEqual(['count']);
+  });
+
   it('after a failed write says what now, and "Erneut versuchen" counts and asks again', async () => {
     const trash = fakeTrash({ wall: 2, photo: 5 });
     trash.moveFailures.push(writeFailed());

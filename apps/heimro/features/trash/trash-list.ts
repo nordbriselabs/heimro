@@ -84,7 +84,8 @@ export function trashGroupTitle(group: TrashGroupListItem, t: TFunction): string
 
 /**
  * What lies in the trash with the root, as the delete dialog names it ("2 Wände, 5 Fotos"; for a
- * Photo what is drawn on it), or null if nothing that the dialog names went along. The root itself
+ * Photo what is drawn on it, for a marking its measurements), or null if nothing that the dialog
+ * names went along. The root itself
  * is not counted: the summary counts it with its table.
  */
 export function trashGroupContents(group: TrashGroupListItem, t: TFunction): string | null {
@@ -93,5 +94,7 @@ export function trashGroupContents(group: TrashGroupListItem, t: TFunction): str
     ...group.counts,
     [entity]: (group.counts[entity] ?? 0) - 1,
   };
-  return entity === 'photo' ? cascadeItemsText('photo', counts, t) : cascadeCountsText(counts, t);
+  return entity === 'photo' || entity === 'annotation'
+    ? cascadeItemsText(entity, counts, t)
+    : cascadeCountsText(counts, t);
 }

@@ -6,6 +6,9 @@
  * widths and radii are given in screen points and converted with `sizeInViewBox`, so they look
  * the same at every zoom once the gesture ends.
  *
+ * The selected marking (#222) gets a wide white outline instead of the dark one, so the choice
+ * shows by its shape and not by a colour alone.
+ *
  * Only the shape elements ADR-0042 allows (`Svg`, `G`, `Line`, `Polyline`, `Circle`); no user
  * text reaches the layer. It takes no touches and is hidden from screen readers: the legend below
  * the photo names what is drawn.
@@ -44,6 +47,12 @@ export const OUTLINE_PT = 1.5;
 /** The outline's colour: dark, half transparent, so a light line shows on a light wall. */
 const OUTLINE_COLOR = 'rgba(0, 0, 0, 0.6)';
 
+/** The outline of the selected marking (#222), in points on each side; wider than `OUTLINE_PT`. */
+export const SELECTED_OUTLINE_PT = 4;
+
+/** The selected marking's outline colour: white, so the choice shows by more than its colour. */
+export const SELECTED_OUTLINE_COLOR = '#ffffff';
+
 /** Props of `MarkingLayer`. */
 export interface MarkingLayerProps {
   /** The valid markings of the photo, in drawing order (a later one lies above). */
@@ -55,6 +64,8 @@ export interface MarkingLayerProps {
   readonly zoom: number;
   /** The stroke being drawn and not yet saved (#220), above every marking; null for none. */
   readonly draft?: DraftStroke | null;
+  /** The selected marking (#222), drawn with a wide white outline; null for none. */
+  readonly selectedId?: string | null;
 }
 
 /** A stroke being drawn: its utility and the points set so far, in drawing order. */
@@ -64,14 +75,28 @@ export interface DraftStroke {
 }
 
 /** The markings over the photo's box, and the stroke being drawn above them. */
-export function MarkingLayer({ markings, photo, box, zoom, draft = null }: MarkingLayerProps) {
+export function MarkingLayer({
+  markings,
+  photo,
+  box,
+  zoom,
+  draft = null,
+  selectedId = null,
+}: MarkingLayerProps) {
   const toViewBox = (sizePt: number): number => sizeInViewBox(sizePt, photo, box.width, zoom);
   const sizes: MarkingSizes = {
     line: toViewBox(LINE_WIDTH_PT),
     outline: toViewBox(LINE_WIDTH_PT + 2 * OUTLINE_PT),
+    outlineColor: OUTLINE_COLOR,
     radius: toViewBox(POINT_RADIUS_PT),
     pointOutline: toViewBox(OUTLINE_PT),
     corner: toViewBox(DRAFT_CORNER_RADIUS_PT),
+  };
+  const selectedSizes: MarkingSizes = {
+    ...sizes,
+    outline: toViewBox(LINE_WIDTH_PT + 2 * SELECTED_OUTLINE_PT),
+    outlineColor: SELECTED_OUTLINE_COLOR,
+    pointOutline: toViewBox(SELECTED_OUTLINE_PT),
   };
   return (
     <Svg
@@ -86,7 +111,11 @@ export function MarkingLayer({ markings, photo, box, zoom, draft = null }: Marki
     >
       {markings.map((marking) => (
         <G key={marking.id} testID={markingTestId(marking.id)}>
-          <Marking marking={marking} photo={photo} sizes={sizes} />
+          <Marking
+            marking={marking}
+            photo={photo}
+            sizes={marking.id === selectedId ? selectedSizes : sizes}
+          />
         </G>
       ))}
       {draft === null || draft.points.length === 0 ? null : (
@@ -107,6 +136,8 @@ export function markingTestId(id: string): string {
 interface MarkingSizes {
   readonly line: number;
   readonly outline: number;
+  /** The colour of the outline: dark, or white for the selected marking. */
+  readonly outlineColor: string;
   readonly radius: number;
   readonly pointOutline: number;
   /** The radius of a point of the stroke being drawn. */
@@ -135,7 +166,7 @@ function Draft({
           <Polyline
             points={path}
             fill="none"
-            stroke={OUTLINE_COLOR}
+            stroke={sizes.outlineColor}
             strokeWidth={sizes.outline}
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -160,7 +191,7 @@ function Draft({
             cy={centre.y}
             r={sizes.corner}
             fill={color}
-            stroke={OUTLINE_COLOR}
+            stroke={sizes.outlineColor}
             strokeWidth={sizes.pointOutline}
           />
         );
@@ -191,7 +222,7 @@ function Marking({
           cy={centre.y}
           r={sizes.radius}
           fill={color}
-          stroke={OUTLINE_COLOR}
+          stroke={sizes.outlineColor}
           strokeWidth={sizes.pointOutline}
         />
       );
@@ -208,7 +239,7 @@ function Marking({
             y1={from.y}
             x2={to.x}
             y2={to.y}
-            stroke={OUTLINE_COLOR}
+            stroke={sizes.outlineColor}
             strokeWidth={sizes.outline}
             strokeLinecap="round"
           />
@@ -231,7 +262,7 @@ function Marking({
           <Polyline
             points={points}
             fill="none"
-            stroke={OUTLINE_COLOR}
+            stroke={sizes.outlineColor}
             strokeWidth={sizes.outline}
             strokeLinecap="round"
             strokeLinejoin="round"

@@ -22,7 +22,7 @@ import type { AskDialog, Dialog, DialogButton } from '../../services/dialog';
  * The kinds of item this flow deletes, each with its own wording in `cascadeDelete.message`. A
  * new kind joins this list and gets its texts.
  */
-export type DeletableKind = 'property' | 'floor' | 'room' | 'wall' | 'photo';
+export type DeletableKind = 'property' | 'floor' | 'room' | 'wall' | 'photo' | 'annotation';
 
 /** One delete action. */
 export interface CascadeDeleteRequest {
@@ -110,15 +110,27 @@ const PHOTO_COUNT_KEYS: Readonly<Partial<Record<SyncedEntity, CountKey>>> = Obje
 
 const PHOTO_NAMED_ENTITIES = Object.keys(PHOTO_COUNT_KEYS) as SyncedEntity[];
 
+/** What the dialog of a marking names (#222): its measurements, the only rows that go along. */
+const ANNOTATION_COUNT_KEYS: Readonly<Partial<Record<SyncedEntity, CountKey>>> = Object.freeze({
+  measurement: 'cascadeDelete.count.measurement',
+});
+
+const ANNOTATION_NAMED_ENTITIES = Object.keys(ANNOTATION_COUNT_KEYS) as SyncedEntity[];
+
 /** The counts the dialog of `kind` names, or null if there are none; the trash screen's too. */
 export function cascadeItemsText(
   kind: DeletableKind,
   counts: CascadeCounts,
   t: TFunction,
 ): string | null {
-  return kind === 'photo'
-    ? countsText(counts, PHOTO_NAMED_ENTITIES, PHOTO_COUNT_KEYS, t)
-    : cascadeCountsText(counts, t);
+  switch (kind) {
+    case 'photo':
+      return countsText(counts, PHOTO_NAMED_ENTITIES, PHOTO_COUNT_KEYS, t);
+    case 'annotation':
+      return countsText(counts, ANNOTATION_NAMED_ENTITIES, ANNOTATION_COUNT_KEYS, t);
+    default:
+      return cascadeCountsText(counts, t);
+  }
 }
 
 /** The counts of `entities` in this order with their texts in `keys`, without zeros. */
