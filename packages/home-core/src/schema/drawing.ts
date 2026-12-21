@@ -140,11 +140,15 @@ export const photoAlignment = sqliteTable(
       .notNull()
       .references(() => photo.id),
     /**
-     * JSON with `tx`, `ty`, `scale` and `rotation` (spec → "Data model"). The exact structure is
-     * fixed by its first writer (F7); until then no value exists.
+     * JSON with `v`, `tx`, `ty`, `scale` and `rotation` (spec → "Data model"); format in ADR-0043
+     * §2 and `alignmentTransformSchema` (`src/entities/alignment-format.ts`). Not registered in
+     * `JSON_COLUMN_SCHEMAS` yet, so no value exists.
      */
     transform: text('transform').notNull(),
-    /** JSON: the control points of the alignment. Structure fixed in F7, like `transform`. */
+    /**
+     * JSON: the two control point pairs of the alignment; format in ADR-0043 §3 and
+     * `alignmentControlPointsSchema`. Not registered yet, like `transform`.
+     */
     controlPoints: text('control_points').notNull(),
     errorPx: real('error_px').notNull(),
     ...syncTimestamps(),
