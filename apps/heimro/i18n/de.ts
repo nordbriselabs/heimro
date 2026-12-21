@@ -268,6 +268,13 @@ export const de = {
       notSavedPoint:
         'Der Punkt ist nicht gespeichert, die anderen Markierungen sind unverändert. Erneut speichern oder verwerfen.',
     },
+    // One switch per utility (#225): shows or hides its markings in the editor only; nothing is
+    // stored. `utility` is the label from `utilityType.*`.
+    layers: {
+      title: 'Ebenen',
+      shown: '{{utility}} (sichtbar)',
+      hidden: '{{utility}} (ausgeblendet)',
+    },
     // What a tap on the photo does (#222): draw, or select a marking.
     modeLabel: 'Modus',
     mode: {

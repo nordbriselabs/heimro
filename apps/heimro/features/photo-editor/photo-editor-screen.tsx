@@ -13,7 +13,11 @@
  * in one transaction. With a reference measure, a selected line or polyline shows its estimated
  * length as "ca. X cm"; without one, or with a broken one, no length is shown. The mode switches
  * only between strokes and moves, never while one of them or a reference measure waits for its
- * save.
+ * save. One switch per utility (#225, `layer-toggles.tsx`) hides its markings: a hidden marking is
+ * neither drawn nor selectable, and a selected one is no longer selected; while a move or a
+ * distance waits for its save, the switches wait too. The choice is editor state only, never
+ * stored, and every layer is shown again when the editor opens; a stroke saved in a hidden utility
+ * shows that layer again, so a new marking never vanishes from under the finger.
  *
  * For the selected marking the user types in its distances to the floor, the ceiling or a wall
  * edge in centimetres (#224, `use-marking-distances.ts`); each is saved in its own transaction,
@@ -48,6 +52,13 @@ import { RouteEntityScreen } from '../objects/route-entity-screen';
 import { CalibrationTools } from './calibration-tools';
 import { latestByReference } from './distance-input';
 import { DrawingTools, KindOption } from './drawing-tools';
+import { LayerToggles } from './layer-toggles';
+import {
+  ALL_LAYERS_SHOWN,
+  visibleMarkings,
+  withLayer,
+  type HiddenLayers,
+} from './layer-visibility';
 import { PhotoEditorCanvas } from './photo-editor-canvas';
 import { markingLengthCm } from './reference-length';
 import { isInvalidStoredValue } from './save-calibration';
@@ -57,7 +68,7 @@ import { useCalibration } from './use-calibration';
 import { useMarkingDistances } from './use-marking-distances';
 import { useMarkingSelection } from './use-marking-selection';
 import { useStrokeDrawing } from './use-stroke-drawing';
-import { countByUtility, UTILITY_COLORS } from './utility-colors';
+import { countByUtility, UTILITY_COLORS, type UtilityType } from './utility-colors';
 
 /** The route of the photo editor; `photoId` is filled in with the Photo's. */
 const PHOTO_EDITOR_ROUTE = '/photo/markings';
@@ -226,10 +237,18 @@ function PhotoEditor({
     }));
   };
   const [mode, setMode] = useState<EditorMode>('draw');
+  // The hidden layers (#225): editor state only, never stored.
+  const [hidden, setHidden] = useState<HiddenLayers>(ALL_LAYERS_SHOWN);
+  const setLayer = (utility: UtilityType, visible: boolean): void => {
+    setHidden((previous) => withLayer(previous, utility, visible));
+  };
   const drawing = useStrokeDrawing({
     access,
     photoId: photo.id,
-    onSaved: addSaved,
+    onSaved: (annotation) => {
+      addSaved(annotation);
+      setLayer(annotation.utilityType, true);
+    },
     onReload: reload,
   });
   const selection = useMarkingSelection({ access, onMoved: addSaved, onReload: reload });
@@ -249,8 +268,11 @@ function PhotoEditor({
     onReload: reload,
   });
   const markings = withMovedPoints(withSavedMarkings(found.markings, saved), selection.pendingMove);
-  // A selected marking that a new read no longer holds (deleted, or gone) is no longer selected.
-  const selected = markings.find((marking) => marking.id === selection.selectedId) ?? null;
+  // Only the shown layers reach the canvas, so a hidden marking is neither drawn nor hit (#225).
+  const shown = visibleMarkings(markings, hidden);
+  // A selected marking that a new read no longer holds (deleted, or gone) or whose layer is hidden
+  // is no longer selected.
+  const selected = shown.find((marking) => marking.id === selection.selectedId) ?? null;
   const selectedLength =
     selected === null ? null : markingLengthCm(selected, photo, usableCalibration);
   const selecting = mode === 'select';
@@ -264,6 +286,14 @@ function PhotoEditor({
   });
   // A waiting distance keeps its marking selected, as a waiting move does.
   const selectionFree = selection.free && distances.free;
+  // A layer switches only while no move or distance waits for its save, so nothing waiting hides.
+  // Hiding the selected marking's layer ends the selection, so showing it again does not select it
+  // anew.
+  const toggleLayer = (utility: UtilityType, visible: boolean): void => {
+    if (!selectionFree) return;
+    if (!visible && selected?.utilityType === utility) selection.select(null);
+    setLayer(utility, visible);
+  };
   const labels = distanceLabels(found.distances, (measurement) =>
     t(`photoEditor.distance.onPhoto.${measurement.reference}`, {
       number: format.number(measurement.distanceCm),
@@ -334,7 +364,7 @@ function PhotoEditor({
               key={String(attempt)}
               uri={uri}
               photo={photo}
-              markings={markings}
+              markings={shown}
               accessibilityLabel={t('photoEditor.imageLabel', { date, stage })}
               accessibilityHint={t('photoEditor.imageHint')}
               onError={() => setFailed(true)}
@@ -374,6 +404,7 @@ function PhotoEditor({
           {mode === 'calibrate' ? (
             <CalibrationTools editing={calibrating} stored={calibration} />
           ) : null}
+          <LayerToggles hidden={hidden} disabled={!selectionFree} onChange={toggleLayer} />
           <Legend markings={markings} />
           {invalidCount === 0 ? null : (
             <Text style={styles.text}>
