@@ -59,6 +59,7 @@ describe('dataAccessFor', () => {
       'annotation',
       'calibration',
       'floor',
+      'measurement',
       'photo',
       'property',
       'room',

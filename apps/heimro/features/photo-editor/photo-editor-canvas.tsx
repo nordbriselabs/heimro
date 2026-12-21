@@ -93,6 +93,8 @@ export interface PhotoEditorCanvasProps {
    * on it pans the photo as everywhere else.
    */
   readonly onMove?: (request: MoveRequest) => void;
+  /** The text written next to each marking, by its ID: its distances (#224). */
+  readonly labels?: ReadonlyMap<EntityId, string>;
   /** The points of the reference measure to show (#223), above the markings; null for none. */
   readonly reference?: readonly NormalizedPoint[] | null;
 }
@@ -117,6 +119,7 @@ export function PhotoEditorCanvas({
   selectedId = null,
   onSelect,
   onMove,
+  labels,
   reference = null,
 }: PhotoEditorCanvasProps) {
   const scale = useRef(new Animated.Value(MIN_SCALE)).current;
@@ -294,6 +297,7 @@ export function PhotoEditorCanvas({
                 zoom={layerZoom}
                 draft={draft}
                 selectedId={selectedId}
+                labels={labels}
                 reference={reference}
               />
             </>

@@ -6,6 +6,7 @@ import { describe, expect, it } from '@jest/globals';
 import {
   EDITOR_MAX_SCALE,
   fittedPhotoBox,
+  labelPlacement,
   photoViewBox,
   polylinePoints,
   sizeInViewBox,
@@ -244,5 +245,37 @@ describe('toPhotoPoint', () => {
     expect(
       toPhotoPoint({ x: 200, y: 400 }, LANDSCAPE, PHONE, { scale: Number.NaN, x: 0, y: 0 }),
     ).toBeNull();
+  });
+});
+
+describe('labelPlacement', () => {
+  it('writes above the highest point, running right on the left half', () => {
+    const points = [
+      { x: 0.25, y: 0.5 },
+      { x: 0.25, y: 0.25 },
+      { x: 0.5, y: 0.75 },
+    ];
+
+    expect(labelPlacement(points, LANDSCAPE, 10, 40)).toEqual({ x: 400, y: 290, anchor: 'start' });
+  });
+
+  it('runs left on the right half', () => {
+    expect(labelPlacement([{ x: 0.75, y: 0.5 }], LANDSCAPE, 10, 40)).toEqual({
+      x: 1200,
+      y: 590,
+      anchor: 'end',
+    });
+  });
+
+  it('writes below a point too close to the top edge', () => {
+    expect(labelPlacement([{ x: 0.5, y: 0.02 }], LANDSCAPE, 10, 40)).toEqual({
+      x: 800,
+      y: 24 + 10 + 40,
+      anchor: 'start',
+    });
+  });
+
+  it('has no place for a marking without points', () => {
+    expect(labelPlacement([], LANDSCAPE, 10, 40)).toBeNull();
   });
 });

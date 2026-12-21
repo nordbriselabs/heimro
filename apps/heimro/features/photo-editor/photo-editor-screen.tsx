@@ -15,6 +15,10 @@
  * only between strokes and moves, never while one of them or a reference measure waits for its
  * save.
  *
+ * For the selected marking the user types in its distances to the floor, the ceiling or a wall
+ * edge in centimetres (#224, `use-marking-distances.ts`); each is saved in its own transaction,
+ * and the stored ones are written next to their marking on the photo and listed below it.
+ *
  * Reading changes no data and never touches the photo file. A photo whose file is missing or
  * unreadable gets a message with a retry, like the full view; markings whose stored points break
  * their format (ADR-0041 §6) are not drawn and are counted in a note. An unknown ID gets the "not
@@ -24,6 +28,7 @@ import type {
   Annotation,
   Calibration,
   EntityId,
+  Measurement,
   NormalizedPoint,
   Photo,
 } from '@nordbrise/home-core';
@@ -41,6 +46,7 @@ import type { ResolveStoredFileUri } from '../../services/files/stored-file-uri'
 import type { FindEntity, RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
 import { CalibrationTools } from './calibration-tools';
+import { latestByReference } from './distance-input';
 import { DrawingTools, KindOption } from './drawing-tools';
 import { PhotoEditorCanvas } from './photo-editor-canvas';
 import { markingLengthCm } from './reference-length';
@@ -48,6 +54,7 @@ import { isInvalidStoredValue } from './save-calibration';
 import { withMovedPoints } from './save-move';
 import { SelectionTools } from './selection-tools';
 import { useCalibration } from './use-calibration';
+import { useMarkingDistances } from './use-marking-distances';
 import { useMarkingSelection } from './use-marking-selection';
 import { useStrokeDrawing } from './use-stroke-drawing';
 import { countByUtility, UTILITY_COLORS } from './utility-colors';
@@ -72,11 +79,16 @@ export interface PhotoMarkings {
    * (ADR-0041 §6: no lengths, the user can set it again), or null for none.
    */
   readonly calibration: Calibration | 'invalid' | null;
+  /**
+   * The shown distances of each valid marking that has any (#224), one per reference
+   * (`latestByReference`), by the marking's ID.
+   */
+  readonly distances: ReadonlyMap<EntityId, readonly Measurement[]>;
 }
 
 /**
- * Reads the Photo `id`, its markings and its reference measure. Null for a Photo that is missing
- * or in the trash. Module level, so the lookup runs once per ID.
+ * Reads the Photo `id`, its markings with their distances and its reference measure. Null for a
+ * Photo that is missing or in the trash. Module level, so the lookup runs once per ID.
  */
 export const findPhotoMarkings: FindEntity<PhotoMarkings> = (repositories, id) => {
   const photo = repositories.photo.findById(id);
@@ -87,8 +99,17 @@ export const findPhotoMarkings: FindEntity<PhotoMarkings> = (repositories, id) =
     if (entry.status === 'valid') markings.push(entry.annotation);
     else invalidCount += 1;
   }
-  return { photo, markings, invalidCount, calibration: readCalibration(repositories, photo.id) };
+  const distances = new Map<EntityId, readonly Measurement[]>();
+  for (const marking of markings) {
+    const shown = latestByReference(repositories.measurement.listByAnnotation(marking.id));
+    if (shown.length > 0) distances.set(marking.id, shown);
+  }
+  const calibration = readCalibration(repositories, photo.id);
+  return { photo, markings, invalidCount, calibration, distances };
 };
+
+/** No distances: the shown list of a marking without any. */
+const NO_DISTANCES: readonly Measurement[] = [];
 
 /** The reference measure of the Photo `photoId`; a broken one is `'invalid'`, not an error. */
 function readCalibration(
@@ -145,6 +166,19 @@ export function withSavedMarkings(
     if (!ids.has(marking.id)) shown.push(marking);
   }
   return shown;
+}
+
+/**
+ * The text written next to each marking with distances (#224): the text of each shown distance
+ * (`describe`), in the order of `latestByReference`, separated by two spaces.
+ */
+export function distanceLabels(
+  distances: ReadonlyMap<EntityId, readonly Measurement[]>,
+  describe: (measurement: Measurement) => string,
+): ReadonlyMap<EntityId, string> {
+  const labels = new Map<EntityId, string>();
+  for (const [id, shown] of distances) labels.set(id, shown.map(describe).join('  '));
+  return labels;
 }
 
 /** What a tap on the photo does (#222). */
@@ -220,15 +254,30 @@ function PhotoEditor({
   const selectedLength =
     selected === null ? null : markingLengthCm(selected, photo, usableCalibration);
   const selecting = mode === 'select';
+  const storedDistances =
+    selected === null ? NO_DISTANCES : (found.distances.get(selected.id) ?? NO_DISTANCES);
+  const distances = useMarkingDistances({
+    access,
+    annotationId: selecting ? (selected?.id ?? null) : null,
+    stored: storedDistances,
+    onReload: reload,
+  });
+  // A waiting distance keeps its marking selected, as a waiting move does.
+  const selectionFree = selection.free && distances.free;
+  const labels = distanceLabels(found.distances, (measurement) =>
+    t(`photoEditor.distance.onPhoto.${measurement.reference}`, {
+      number: format.number(measurement.distanceCm),
+    }),
+  );
   const calibrateMode = mode === 'calibrate';
   // A mode is left only while nothing in it waits: no stroke being drawn or saved, no move, and
-  // no reference measure waiting for its save.
+  // no reference measure or distance waiting for its save.
   const canLeave = (from: EditorMode): boolean => {
     switch (from) {
       case 'draw':
         return drawing.points.length === 0 && !drawing.waiting;
       case 'select':
-        return selection.free;
+        return selectionFree;
       case 'calibrate':
         return !calibrating.waiting;
     }
@@ -293,8 +342,9 @@ function PhotoEditor({
               reference={reference}
               onTapPoint={onTapPoint}
               selectedId={selected?.id ?? null}
-              onSelect={selecting && selection.free ? selection.select : undefined}
-              onMove={selecting && selection.free ? selection.move : undefined}
+              onSelect={selecting && selectionFree ? selection.select : undefined}
+              onMove={selecting && selectionFree ? selection.move : undefined}
+              labels={labels}
             />
           )}
         </View>
@@ -312,7 +362,13 @@ function PhotoEditor({
             ))}
           </View>
           {mode === 'select' ? (
-            <SelectionTools selection={selection} selected={selected} lengthCm={selectedLength} />
+            <SelectionTools
+              selection={selection}
+              selected={selected}
+              lengthCm={selectedLength}
+              distances={distances}
+              stored={storedDistances}
+            />
           ) : null}
           {mode === 'draw' ? <DrawingTools drawing={drawing} /> : null}
           {mode === 'calibrate' ? (
