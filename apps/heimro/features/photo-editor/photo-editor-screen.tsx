@@ -5,8 +5,11 @@
  * shown, so the colour is never the only difference. Below the photo the user picks a utility and
  * a shape and draws a line or polyline by tapping (#220, `drawing-tools.tsx`,
  * `use-stroke-drawing.ts`), or sets a point named Steckdose, Anschluss or Ventil with one tap
- * (#221); each finished stroke or point is saved at once in its own transaction. Selecting and
- * the reference measure come with their own issues.
+ * (#221); each finished stroke or point is saved at once in its own transaction. In the mode
+ * "Auswählen" (#222) a tap selects the nearest marking, dragging it moves it (saved when the finger
+ * lifts, `use-marking-selection.ts`), and "Markierung löschen" moves it with its measurements to
+ * the trash after a confirmation. The mode switches only between strokes and moves, never while
+ * one waits for its save. The reference measure comes with its own issue.
  *
  * Reading changes no data and never touches the photo file. A photo whose file is missing or
  * unreadable gets a message with a retry, like the full view; markings whose stored points break
@@ -26,8 +29,11 @@ import type { ReadyDataAccess } from '../../services/data-access/data-access';
 import type { ResolveStoredFileUri } from '../../services/files/stored-file-uri';
 import type { FindEntity, RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
-import { DrawingTools } from './drawing-tools';
+import { DrawingTools, KindOption } from './drawing-tools';
 import { PhotoEditorCanvas } from './photo-editor-canvas';
+import { withMovedPoints } from './save-move';
+import { SelectionTools } from './selection-tools';
+import { useMarkingSelection } from './use-marking-selection';
 import { useStrokeDrawing } from './use-stroke-drawing';
 import { countByUtility, UTILITY_COLORS } from './utility-colors';
 
@@ -89,16 +95,34 @@ export function PhotoEditorScreen({ photoId, resolveUri }: PhotoEditorScreenProp
 }
 
 /**
- * `stored` with every marking of `added` that it does not hold yet, by ID, at the end: the
- * markings saved in the editor stay shown until a new read of the photo holds them too.
+ * `stored` with the markings saved in the editor since it was read: one of `saved` that `stored`
+ * holds replaces it in its place (a move, #222), the others follow at the end in the order they
+ * were saved (a new stroke, #220). A later save of the same ID wins. So what was saved stays shown
+ * until a new read of the photo holds it too.
  */
 export function withSavedMarkings(
   stored: readonly Annotation[],
-  added: readonly Annotation[],
+  saved: readonly Annotation[],
 ): readonly Annotation[] {
+  if (saved.length === 0) return stored;
+  const latest = new Map(saved.map((marking) => [marking.id, marking]));
+  const shown = stored.map((marking) => latest.get(marking.id) ?? marking);
   const ids = new Set(stored.map((marking) => marking.id));
-  const missing = added.filter((marking) => !ids.has(marking.id));
-  return missing.length === 0 ? stored : [...stored, ...missing];
+  for (const marking of latest.values()) {
+    if (!ids.has(marking.id)) shown.push(marking);
+  }
+  return shown;
+}
+
+/** What a tap on the photo does (#222). */
+type EditorMode = 'draw' | 'select';
+
+const EDITOR_MODES: readonly EditorMode[] = ['draw', 'select'];
+
+/** The markings saved in the editor over the read `read`. */
+interface SavedSince {
+  readonly read: PhotoMarkings;
+  readonly saved: readonly Annotation[];
 }
 
 /** The editor over a found photo. */
@@ -118,15 +142,35 @@ function PhotoEditor({
   // Whether the file failed to load, and a retry counter that loads the image anew.
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  // The markings saved here since the photo was read (#220), in the order they were saved.
-  const [added, setAdded] = useState<readonly Annotation[]>([]);
-  const markings = withSavedMarkings(found.markings, added);
+  // The markings saved here since the photo was read (#220, #222), in the order they were saved.
+  // They belong to the read they were saved over: a new read holds them, so they are dropped.
+  const [local, setLocal] = useState<SavedSince>({ read: found, saved: [] });
+  const saved = local.read === found ? local.saved : [];
+  const addSaved = (annotation: Annotation): void => {
+    setLocal((previous) => ({
+      read: found,
+      saved: [...(previous.read === found ? previous.saved : []), annotation],
+    }));
+  };
+  const [mode, setMode] = useState<EditorMode>('draw');
   const drawing = useStrokeDrawing({
     access,
     photoId: photo.id,
-    onSaved: (annotation) => setAdded((previous) => [...previous, annotation]),
+    onSaved: addSaved,
     onReload: reload,
   });
+  const selection = useMarkingSelection({ access, onMoved: addSaved, onReload: reload });
+  const markings = withMovedPoints(withSavedMarkings(found.markings, saved), selection.pendingMove);
+  // A selected marking that a new read no longer holds (deleted, or gone) is no longer selected.
+  const selected = markings.find((marking) => marking.id === selection.selectedId) ?? null;
+  const selecting = mode === 'select';
+  const canSwitchTo = (next: EditorMode): boolean =>
+    next === 'select' ? drawing.points.length === 0 && !drawing.waiting : selection.free;
+  const switchMode = (next: EditorMode): void => {
+    if (next === mode || !canSwitchTo(next)) return;
+    if (next === 'draw') selection.select(null);
+    setMode(next);
+  };
 
   const uri = resolveUri(photo.filePath);
   const unreadable = uri === null || failed;
@@ -168,12 +212,31 @@ function PhotoEditor({
               accessibilityHint={t('photoEditor.imageHint')}
               onError={() => setFailed(true)}
               draft={drawing.draft}
-              onTapPoint={drawing.drawing ? drawing.tapPoint : undefined}
+              onTapPoint={!selecting && drawing.drawing ? drawing.tapPoint : undefined}
+              selectedId={selected?.id ?? null}
+              onSelect={selecting && selection.free ? selection.select : undefined}
+              onMove={selecting && selection.free ? selection.move : undefined}
             />
           )}
         </View>
         <ScrollView style={styles.details} contentContainerStyle={styles.detailsContent}>
-          <DrawingTools drawing={drawing} />
+          <Text style={styles.label}>{t('photoEditor.modeLabel')}</Text>
+          <View accessibilityRole="radiogroup" style={styles.modes}>
+            {EDITOR_MODES.map((option) => (
+              <KindOption
+                key={option}
+                label={t(`photoEditor.mode.${option}`)}
+                selected={mode === option}
+                disabled={mode !== option && !canSwitchTo(option)}
+                onPress={() => switchMode(option)}
+              />
+            ))}
+          </View>
+          {selecting ? (
+            <SelectionTools selection={selection} selected={selected} />
+          ) : (
+            <DrawingTools drawing={drawing} />
+          )}
           <Legend markings={markings} />
           {invalidCount === 0 ? null : (
             <Text style={styles.text}>
@@ -258,6 +321,8 @@ const styles = StyleSheet.create({
   message: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24 },
   messageTitle: { color: LIGHT, fontSize: 20, fontWeight: 'bold', textAlign: 'center' },
   text: { color: LIGHT },
+  label: { color: LIGHT, fontWeight: '600' },
+  modes: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   details: { flexGrow: 0, maxHeight: '35%' },
   detailsContent: { gap: 8, paddingHorizontal: 16, paddingVertical: 8 },
   legend: { gap: 4 },

@@ -144,4 +144,12 @@ describe('trashGroupContents', () => {
 
     expect(trashGroupContents(photo, t)).toBe('3 Einzeichnungen, 1 Maß');
   });
+
+  it('names the measurements of a marking, as its delete dialog does (#222)', () => {
+    const marking = group('annotation', { kind: 'none' }, { annotation: 1, measurement: 2 });
+
+    expect(trashGroupTitle(marking, t)).toBe('Einzeichnung');
+    expect(trashGroupContents(marking, t)).toBe('2 Maße');
+    expect(trashGroupContents(group('annotation', { kind: 'none' }), t)).toBeNull();
+  });
 });

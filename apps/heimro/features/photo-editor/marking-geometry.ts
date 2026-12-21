@@ -2,7 +2,8 @@
  * The arithmetic of the photo editor (#219, ADR-0042 decision 2): where the photo sits in its
  * frame, how a stored point (normalised to the photo file, ADR-0041 §1) becomes a coordinate of
  * the drawing layer, how large a stroke or radius is in that layer at a zoom, and where a point
- * ends up on the screen. Pure, so the components only feed in sizes and the tests need no layout.
+ * ends up on the screen, which marking a tap hits and where a dragged marking lands (#222). Pure,
+ * so the components only feed in sizes and the tests need no layout.
  *
  * The drawing layer's `viewBox` is the photo file in pixels (`0 0 widthPx heightPx`) and is laid
  * over exactly the box the photo is shown in, inside the same transformed view as the photo. So a
@@ -103,7 +104,7 @@ export function sizeInViewBox(
  * Where the stored `point` is on the screen, relative to the frame's top left corner, when the
  * photo is shown in `frame` with `transform`; null while the frame has no size. The same formula
  * holds for the photo pixel under the point, which is what keeps markings and photo together; the
- * selection of a marking (#222) will hit-test with it.
+ * selection of a marking (#222) hit-tests with it (`nearestMarking`).
  */
 export function toScreenPoint(
   point: NormalizedPoint,
@@ -163,4 +164,137 @@ function toUnit(value: number): number | null {
 
 function isPositive(value: number): boolean {
   return Number.isFinite(value) && value > 0;
+}
+
+/**
+ * The radius of the zone around a marking in which a tap selects it, in screen points (#222): the
+ * same at every zoom, since it is measured on the screen. 22 pt each side makes the 44 pt touch
+ * target of the platform guidelines.
+ */
+export const HIT_RADIUS_PT = 22;
+
+/** The distance from `point` to the segment `from`–`to`, in the points' unit. */
+export function distanceToSegment(point: Point, from: Point, to: Point): number {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const lengthSquared = dx * dx + dy * dy;
+  const along =
+    lengthSquared === 0
+      ? 0
+      : Math.min(
+          1,
+          Math.max(0, ((point.x - from.x) * dx + (point.y - from.y) * dy) / lengthSquared),
+        );
+  return Math.hypot(point.x - (from.x + along * dx), point.y - (from.y + along * dy));
+}
+
+/**
+ * How far the screen point `screen` lies from the marking with the stored `points`, on the screen:
+ * to the point itself, or to the nearest segment of a line or polyline. Infinity for no points or
+ * a frame that is not laid out.
+ */
+export function screenDistance(
+  screen: Point,
+  points: readonly NormalizedPoint[],
+  photo: PhotoPixelSize,
+  frame: Size,
+  transform: ViewTransform,
+): number {
+  const shown: Point[] = [];
+  for (const point of points) {
+    const onScreen = toScreenPoint(point, photo, frame, transform);
+    if (onScreen === null) return Number.POSITIVE_INFINITY;
+    shown.push(onScreen);
+  }
+  const [first, ...rest] = shown;
+  if (first === undefined) return Number.POSITIVE_INFINITY;
+  if (rest.length === 0) return Math.hypot(screen.x - first.x, screen.y - first.y);
+  let nearest = Number.POSITIVE_INFINITY;
+  let from = first;
+  for (const to of rest) {
+    nearest = Math.min(nearest, distanceToSegment(screen, from, to));
+    from = to;
+  }
+  return nearest;
+}
+
+/** A marking as far as the hit test needs it. */
+export interface HitTarget {
+  readonly id: string;
+  readonly points: readonly NormalizedPoint[];
+}
+
+/**
+ * The ID of the marking nearest to the screen point `screen` within `HIT_RADIUS_PT`, or null if
+ * none lies that close. Of two at the same distance the later one wins: it is drawn above.
+ */
+export function nearestMarking(
+  screen: Point,
+  markings: readonly HitTarget[],
+  photo: PhotoPixelSize,
+  frame: Size,
+  transform: ViewTransform,
+): string | null {
+  let found: string | null = null;
+  let nearest = HIT_RADIUS_PT;
+  for (const marking of markings) {
+    const distance = screenDistance(screen, marking.points, photo, frame, transform);
+    if (distance <= nearest) {
+      found = marking.id;
+      nearest = distance;
+    }
+  }
+  return found;
+}
+
+/**
+ * A move of the finger by `delta` screen points as a move of stored points (ADR-0041 §1): divided
+ * by the size of the photo on the screen at the zoom of `transform`. Null while the frame is not
+ * laid out or the zoom is no positive finite number.
+ */
+export function toPhotoDelta(
+  delta: Point,
+  photo: PhotoPixelSize,
+  frame: Size,
+  transform: ViewTransform,
+): Point | null {
+  const box = fittedPhotoBox(frame, photo);
+  if (box === null || !isPositive(transform.scale)) return null;
+  return {
+    x: delta.x / (box.width * transform.scale),
+    y: delta.y / (box.height * transform.scale),
+  };
+}
+
+/**
+ * `points` moved together by `delta` (stored units), so the marking keeps its shape; the move is
+ * limited so that every point stays on the photo (0–1, ADR-0041 §1). A marking at an edge slides
+ * along it instead of leaving the photo.
+ */
+export function movedPoints(
+  points: readonly NormalizedPoint[],
+  delta: Point,
+): readonly NormalizedPoint[] {
+  if (points.length === 0) return points;
+  const dx = limitedShift(
+    points.map((point) => point.x),
+    delta.x,
+  );
+  const dy = limitedShift(
+    points.map((point) => point.y),
+    delta.y,
+  );
+  return points.map((point) => ({ x: clampUnit(point.x + dx), y: clampUnit(point.y + dy) }));
+}
+
+/** `shift` limited so that no value of `values` leaves 0–1; 0 for a shift that is no number. */
+function limitedShift(values: readonly number[], shift: number): number {
+  if (!Number.isFinite(shift)) return 0;
+  const lowest = Math.min(...values);
+  const highest = Math.max(...values);
+  return Math.min(1 - highest, Math.max(-lowest, shift));
+}
+
+function clampUnit(value: number): number {
+  return Math.min(1, Math.max(0, value));
 }

@@ -1,0 +1,81 @@
+/**
+ * The tools of the photo editor below the photo while selecting (#222): what a tap does, which
+ * marking is selected, "Markierung löschen" and "Auswahl aufheben", and what a failed move says
+ * with its next step. The state lives in `useMarkingSelection`; this only shows it.
+ *
+ * The selected marking is named by its utility and shape in words, so its white outline on the
+ * photo is never the only sign of the choice.
+ */
+import type { Annotation } from '@nordbrise/home-core';
+import { useTranslation } from 'react-i18next';
+import { StyleSheet, Text, View } from 'react-native';
+
+import { ActionButton } from '../ui/action-button';
+import { SaveFailure } from '../ui/save-failure';
+import type { MarkingSelection } from './use-marking-selection';
+
+/** Props of `SelectionTools`. */
+export interface SelectionToolsProps {
+  readonly selection: MarkingSelection;
+  /** The selected marking as shown, or null while none is selected. */
+  readonly selected: Annotation | null;
+}
+
+/** The tools for `selection`. */
+export function SelectionTools({ selection, selected }: SelectionToolsProps) {
+  const { t } = useTranslation();
+  const names =
+    selected === null
+      ? null
+      : {
+          utility: t(`utilityType.${selected.utilityType}`),
+          kind: t(`photoEditor.draw.kind.${selected.kind}`),
+        };
+  const { failure, free, locked, pendingMove } = selection;
+
+  return (
+    <View style={styles.tools}>
+      <Text accessibilityRole="header" style={styles.heading}>
+        {t('photoEditor.select.title')}
+      </Text>
+      <Text accessibilityLiveRegion="polite" style={styles.text}>
+        {names === null ? t('photoEditor.select.hint') : t('photoEditor.select.selected', names)}
+      </Text>
+      {failure === null ? null : (
+        <SaveFailure keys={failure} onRetry={selection.retry} onReload={selection.reload} />
+      )}
+      {pendingMove === null || locked ? null : (
+        <Text style={styles.text}>{t('photoEditor.select.movePending')}</Text>
+      )}
+      <View style={styles.actions}>
+        {names === null || !free ? null : (
+          <>
+            <ActionButton
+              label={t('photoEditor.select.delete')}
+              onPress={() => selection.deleteSelected(t('photoEditor.select.deleteName', names))}
+            />
+            <ActionButton
+              label={t('photoEditor.select.deselect')}
+              onPress={() => selection.select(null)}
+            />
+          </>
+        )}
+        {pendingMove === null || locked ? null : (
+          <ActionButton
+            label={t('photoEditor.select.discardMove')}
+            onPress={selection.discardMove}
+          />
+        )}
+      </View>
+    </View>
+  );
+}
+
+const LIGHT = '#ffffff';
+
+const styles = StyleSheet.create({
+  tools: { gap: 8 },
+  heading: { color: LIGHT, fontWeight: 'bold' },
+  text: { color: LIGHT },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+});

@@ -12,8 +12,14 @@
  * A single tap reports the stored point under the finger (`toPhotoPoint`, #220), for drawing; it
  * waits until the double tap has failed, so a double tap only zooms. The stroke being drawn is
  * shown above the markings.
+ *
+ * Selecting (#222): without `onTapPoint`, a single tap reports the marking nearest to the finger
+ * within `HIT_RADIUS_PT` screen points (`nearestMarking`), or null. A one-finger drag that starts
+ * on the selected marking moves it instead of the photo; it is shown at its new place while the
+ * finger moves and reported once with `onMove` when the finger lifts. A cancelled drag reports
+ * nothing and shows the marking where it was.
  */
-import type { Annotation, NormalizedPoint } from '@nordbrise/home-core';
+import type { Annotation, EntityId, NormalizedPoint } from '@nordbrise/home-core';
 import { useMemo, useRef, useState } from 'react';
 import { Animated, Image, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 import {
@@ -29,12 +35,18 @@ import { clampOffset, clampScale, MIN_SCALE, toggledScale } from '../photos/phot
 import {
   EDITOR_MAX_SCALE,
   fittedPhotoBox,
+  HIT_RADIUS_PT,
+  movedPoints,
+  nearestMarking,
+  screenDistance,
+  toPhotoDelta,
   toPhotoPoint,
   type PhotoPixelSize,
   type Size,
   type ViewTransform,
 } from './marking-geometry';
 import { MarkingLayer, type DraftStroke } from './marking-layer';
+import { withMovedPoints, type MoveRequest } from './save-move';
 
 /** The test IDs of the gestures, for `getByGestureTestId` in the tests. */
 export const EDITOR_GESTURE_IDS = {
@@ -69,6 +81,25 @@ export interface PhotoEditorCanvasProps {
    * taps do nothing. A tap beside the photo is not reported, and a double tap still zooms.
    */
   readonly onTapPoint?: (point: NormalizedPoint) => void;
+  /** The selected marking (#222), outlined; null for none. */
+  readonly selectedId?: EntityId | null;
+  /**
+   * A single tap while `onTapPoint` is left out (#222): the marking nearest to the finger within
+   * the hit zone, or null for a tap beside every marking. Left out, such taps do nothing.
+   */
+  readonly onSelect?: (id: EntityId | null) => void;
+  /**
+   * The selected marking was dragged to new points and the finger lifted (#222). Left out, a drag
+   * on it pans the photo as everywhere else.
+   */
+  readonly onMove?: (request: MoveRequest) => void;
+}
+
+/** The marking being dragged: its points when the drag started and where it is now. */
+interface Drag {
+  readonly markingId: EntityId;
+  readonly from: readonly NormalizedPoint[];
+  points: readonly NormalizedPoint[];
 }
 
 /** The photo with its markings, fitted into the view. Give it a `key` per load attempt. */
@@ -81,6 +112,9 @@ export function PhotoEditorCanvas({
   onError,
   draft = null,
   onTapPoint,
+  selectedId = null,
+  onSelect,
+  onMove,
 }: PhotoEditorCanvasProps) {
   const scale = useRef(new Animated.Value(MIN_SCALE)).current;
   const translateX = useRef(new Animated.Value(0)).current;
@@ -92,6 +126,29 @@ export function PhotoEditorCanvas({
   const frameRef = useRef<Size>(frame);
   // The zoom the drawing layer sizes its lines for; set when a gesture ends, not per frame.
   const [layerZoom, setLayerZoom] = useState(MIN_SCALE);
+  // The marking being dragged (#222), and its points as shown while the finger moves.
+  const drag = useRef<Drag | null>(null);
+  const [dragged, setDragged] = useState<MoveRequest | null>(null);
+
+  /** Starts a drag of the selected marking if `start` (where the finger went down) is on it. */
+  const startDrag = (start: { x: number; y: number }): void => {
+    drag.current = null;
+    if (onMove === undefined || selectedId === null) return;
+    const marking = markings.find((candidate) => candidate.id === selectedId);
+    if (marking === undefined) return;
+    const distance = screenDistance(start, marking.points, photo, frameRef.current, shown.current);
+    if (distance > HIT_RADIUS_PT) return;
+    drag.current = { markingId: marking.id, from: marking.points, points: marking.points };
+  };
+
+  /** Ends the drag: reports the new points unless it was cancelled or moved nothing. */
+  const endDrag = (canceled: boolean): void => {
+    const ended = drag.current;
+    drag.current = null;
+    setDragged(null);
+    if (ended === null || canceled || ended.points === ended.from) return;
+    onMove?.({ markingId: ended.markingId, points: ended.points });
+  };
 
   const show = (next: ViewTransform): void => {
     shown.current = next;
@@ -133,10 +190,29 @@ export function PhotoEditorCanvas({
     disableReanimated: true,
     // Two fingers pinch; a pan with them would fight the pinch over the offset.
     maxPointers: 1,
-    onActivate: startGesture,
+    onActivate: (event) => {
+      startGesture();
+      startDrag({ x: event.x - event.translationX, y: event.y - event.translationY });
+    },
     onUpdate: (event) => {
+      const moving = drag.current;
+      if (moving !== null) {
+        const delta = toPhotoDelta(
+          { x: event.translationX, y: event.translationY },
+          photo,
+          frameRef.current,
+          shown.current,
+        );
+        if (delta === null) return;
+        moving.points = movedPoints(moving.from, delta);
+        setDragged({ markingId: moving.markingId, points: moving.points });
+        return;
+      }
       const start = atStart.current;
       show(clamped(start.scale, start.x + event.translationX, start.y + event.translationY));
+    },
+    onDeactivate: (event) => {
+      endDrag(event.canceled);
     },
   });
 
@@ -157,10 +233,14 @@ export function PhotoEditorCanvas({
     testID: EDITOR_GESTURE_IDS.tap,
     runOnJS: true,
     disableReanimated: true,
-    enabled: onTapPoint !== undefined,
+    enabled: onTapPoint !== undefined || onSelect !== undefined,
     onActivate: (event) => {
+      if (onTapPoint === undefined) {
+        onSelect?.(nearestMarking(event, markings, photo, frameRef.current, shown.current));
+        return;
+      }
       const point = toPhotoPoint(event, photo, frameRef.current, shown.current);
-      if (point !== null) onTapPoint?.(point);
+      if (point !== null) onTapPoint(point);
     },
   });
 
@@ -205,11 +285,12 @@ export function PhotoEditorCanvas({
                 ]}
               />
               <MarkingLayer
-                markings={markings}
+                markings={withMovedPoints(markings, dragged)}
                 photo={photo}
                 box={box}
                 zoom={layerZoom}
                 draft={draft}
+                selectedId={selectedId}
               />
             </>
           )}
