@@ -12,7 +12,9 @@
  * the full view (`useCascadeDelete`, kind `'photo'`): it asks first and moves the photo to the
  * trash; the screen then reads the Wall again, so the photo, and a stage left without photos, are
  * gone. "Abbrechen" writes nothing; a failure is explained by the flow and leaves the photo as it
- * is. The file stays until the purge. Nothing else is written here.
+ * is. The file stays until the purge. With at least two Photos read, "Überlagerung" below the
+ * section heading opens the before/after overlay of the Wall (`/wall/overlay`, #252). Nothing else
+ * is written here.
  */
 import type { Photo, Wall } from '@nordbrise/home-core';
 import { router } from 'expo-router';
@@ -26,6 +28,7 @@ import { repositoryErrorKeys } from '../../services/data-access/repository-error
 import type { ResolveStoredFileUri } from '../../services/files/stored-file-uri';
 import type { RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
+import { canOpenOverlay, overlayHref } from '../overlay/overlay-selection';
 import { photoEditorHref } from '../photo-editor/photo-editor-screen';
 import { editPhotoHref } from '../photos/edit-photo-screen';
 import { photoViewerHref } from '../photos/photo-viewer';
@@ -122,6 +125,12 @@ function WallDetail({
         <Text accessibilityRole="header" style={styles.sectionTitle}>
           {t('wallDetail.photosTitle')}
         </Text>
+        {canOpenOverlay(photos) ? (
+          <ActionButton
+            label={t('wallDetail.overlay')}
+            onPress={() => router.push(overlayHref(wall.id))}
+          />
+        ) : null}
         {photos.kind === 'failed' ? (
           <PhotoReadFailure error={photos.error} onRetry={reload} />
         ) : photos.photos.length === 0 ? (
@@ -141,8 +150,11 @@ function WallDetail({
   );
 }
 
-/** What went wrong reading the Photos, what now, and "Erneut versuchen" where it can help. */
-function PhotoReadFailure({
+/**
+ * What went wrong reading the Photos, what now, and "Erneut versuchen" where it can help. Also
+ * used by the overlay (#252), which reads the same Photos.
+ */
+export function PhotoReadFailure({
   error,
   onRetry,
 }: {
@@ -264,9 +276,9 @@ function PhotoRow({
 /**
  * A Photo's preview, or a placeholder when the stored path names no file (`resolveUri` returns
  * null) or the file fails to load (missing or unreadable): never a crash, and nothing is written.
- * Hidden from screen readers; the row's label says what matters.
+ * Hidden from screen readers; the row's label says what matters. Also used by the overlay (#252).
  */
-function PhotoPreview({
+export function PhotoPreview({
   photo,
   resolveUri,
 }: {

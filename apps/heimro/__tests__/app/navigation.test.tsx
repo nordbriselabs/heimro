@@ -25,6 +25,7 @@ import RenameRoomRoute from '../../app/(tabs)/(home)/room/rename';
 import RoomDetailScreen from '../../app/(tabs)/(home)/room/[roomId]';
 import CreateWallRoute from '../../app/(tabs)/(home)/wall/new';
 import WallDetailScreen from '../../app/(tabs)/(home)/wall/[wallId]';
+import OverlayRoute from '../../app/(tabs)/(home)/wall/overlay';
 import PhotoViewerRoute from '../../app/(tabs)/(home)/photo/[photoId]';
 import EditPhotoRoute from '../../app/(tabs)/(home)/photo/edit';
 import PhotoEditorRoute from '../../app/(tabs)/(home)/photo/markings';
@@ -179,6 +180,7 @@ const ROUTES = {
   '(tabs)/(home)/room/[roomId]': RoomDetailScreen,
   '(tabs)/(home)/wall/new': CreateWallRoute,
   '(tabs)/(home)/wall/[wallId]': WallDetailScreen,
+  '(tabs)/(home)/wall/overlay': OverlayRoute,
   '(tabs)/(home)/photo/[photoId]': PhotoViewerRoute,
   '(tabs)/(home)/photo/edit': EditPhotoRoute,
   '(tabs)/(home)/photo/markings': PhotoEditorRoute,
@@ -316,6 +318,17 @@ describe('navigation', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Schließen' }));
 
     expect(renderedRouter.getPathname()).toBe(`/photo/${NORTH_WALL_PHOTO_ID}`);
+  });
+
+  it('opens the overlay of a wall on its static route, never as a wall ID', async () => {
+    const renderedRouter = await renderRouter(ROUTES, {
+      initialUrl: `/wall/overlay?wallId=${NORTH_WALL_ID}`,
+    });
+
+    expect(renderedRouter.getPathname()).toBe('/wall/overlay');
+    expect(screen.getByRole('header', { name: 'Nordwand' })).toBeOnTheScreen();
+    // The synthetic wall has one photo; the wall detail offers no overlay for it.
+    expect(screen.getByRole('header', { name: 'Zu wenige Fotos' })).toBeOnTheScreen();
   });
 
   it('opens the wall detail for a known wall ID', async () => {

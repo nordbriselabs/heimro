@@ -139,6 +139,34 @@ export const de = {
     // A photo's "Markierungen" (#219): opens the photo editor; read as "Bearbeiten".
     markings: 'Markierungen',
     markingsLabel: 'Markierungen auf Foto vom {{date}}, {{stage}}, ansehen',
+    // Opens the before/after overlay (#252); shown only with at least two photos.
+    overlay: 'Überlagerung',
+  },
+  // The before/after overlay of a wall (spec F7, #252): choosing base and overlay photo.
+  overlay: {
+    title: 'Überlagerung',
+    intro:
+      'Zwei Fotos dieser Wand wählen: das Basisfoto, meist die fertige Wand, und das Überlagerungsfoto, das darübergelegt wird, meist der Rohbau.',
+    baseTitle: 'Basisfoto',
+    overlayTitle: 'Überlagerungsfoto',
+    // A photo to choose; a screen reader names it by its date and stage.
+    optionLabel: 'Foto vom {{date}}, {{stage}}',
+    // Read for the photo that is already the other one of the pair, which cannot be chosen:
+    // `option` is the photo's `optionLabel`, `reason` one of the two texts below.
+    optionTakenLabel: '{{option}}, {{reason}}',
+    usedAsBase: 'Schon als Basisfoto gewählt',
+    usedAsOverlay: 'Schon als Überlagerungsfoto gewählt',
+    swap: 'Fotos tauschen',
+    tooFewPhotosTitle: 'Zu wenige Fotos',
+    tooFewPhotos:
+      'Für die Überlagerung braucht diese Wand mindestens zwei Fotos. Ein weiteres Foto dieser Wand aufnehmen und die Überlagerung dann erneut öffnen.',
+    alignmentTitle: 'Ausrichtung',
+    alignmentStored: 'Für diese beiden Fotos ist eine Ausrichtung gespeichert und geladen.',
+    alignmentNone: 'Diese beiden Fotos sind noch nicht aufeinander ausgerichtet.',
+    // ADR-0043 §6: a broken stored alignment is never used; setting it again replaces it.
+    alignmentInvalid:
+      'Heimro kann die gespeicherte Ausrichtung dieser beiden Fotos nicht lesen und verwendet sie deshalb nicht. Die Fotos sind unverändert. Die beiden Fotos neu ausrichten.',
+    retry: 'Erneut versuchen',
   },
   // Changing a photo's note and stage from the wall detail (#190). The date stays as it is.
   photoEdit: {

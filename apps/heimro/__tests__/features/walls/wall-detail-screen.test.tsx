@@ -10,6 +10,7 @@ import { DatabaseError, type Photo } from '@nordbrise/home-core';
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import { router } from 'expo-router';
 
+import { overlayHref } from '../../../features/overlay/overlay-selection';
 import { photoEditorHref } from '../../../features/photo-editor/photo-editor-screen';
 import { editPhotoHref } from '../../../features/photos/edit-photo-screen';
 import { photoViewerHref } from '../../../features/photos/photo-viewer';
@@ -160,6 +161,8 @@ describe('WallDetailScreen', () => {
     expect(
       screen.getAllByRole('button').map((button) => button.props.accessibilityLabel as unknown),
     ).toEqual([
+      // "Überlagerung" (#252), read by its label.
+      undefined,
       'Foto vom 22.11.2025, Rohbau',
       'Foto vom 22.11.2025, Rohbau, bearbeiten',
       'Markierungen auf Foto vom 22.11.2025, Rohbau, ansehen',
@@ -472,6 +475,35 @@ describe('WallDetailScreen', () => {
 
       expect(store.activeIds()).not.toContain(SHELL_SECOND.id);
       expect(screen.getByRole('header', { name: 'Rohbau, 1 Foto' })).toBeOnTheScreen();
+    });
+  });
+
+  describe('the overlay (#252)', () => {
+    it('opens the overlay of the wall with at least two photos', async () => {
+      await renderScreen();
+
+      await fireEvent.press(screen.getByRole('button', { name: 'Überlagerung' }));
+
+      expect(router.push).toHaveBeenCalledWith(overlayHref(WALL_ID));
+    });
+
+    it('offers no overlay with one photo or none', async () => {
+      await renderScreen(WALL_ID, {
+        access: { kind: 'ready', repositories: readyRepositories([FINISHED]), newId: () => '' },
+      });
+      expect(screen.queryByRole('button', { name: 'Überlagerung' })).toBeNull();
+
+      await renderScreen(EMPTY_WALL_ID);
+      expect(screen.queryByRole('button', { name: 'Überlagerung' })).toBeNull();
+    });
+
+    it('offers no overlay while the photos cannot be read', async () => {
+      const { access } = failingPhotoAccess([
+        new DatabaseError({ code: 'read-failed', entity: 'photo' }),
+      ]);
+      await renderScreen(WALL_ID, { access });
+
+      expect(screen.queryByRole('button', { name: 'Überlagerung' })).toBeNull();
     });
   });
 });
