@@ -2,8 +2,8 @@
  * The backup screen (#284, ADR-0012, ADR-0044): creates a checked backup and hands it to the share
  * dialog. What the backup holds and that it is unencrypted stands above every button that leads to
  * sharing. After a failure it offers the ways out of ADR-0012 §9: every finished manual backup,
- * support data and the support. It needs no data access, so it also works when the database did not
- * start.
+ * a copy of each safety backup, support data and the support. It needs no data access,
+ * so it also works when the database did not start.
  */
 import { router } from 'expo-router';
 import type { TFunction } from 'i18next';
@@ -32,9 +32,11 @@ import { TRASH_ROUTE } from '../more/more-screen';
 import { ActionButton } from '../ui/action-button';
 import { useAnnouncement } from '../ui/save-failure';
 import { announcementOf, MessageBox, type Message, type MessageButton } from './message-box';
+import { SafetyBackupSection, SafetyBackupWaitNote } from './safety-backup-section';
 import { SupportDataSection, SupportDataWaitNote } from './support-data-section';
 import { useBackup, type BackupService, type BackupView, type ShareProgress } from './use-backup';
-import { useSupportData } from './use-support-data';
+import { useSafetyBackup, type SafetyBackupProgress } from './use-safety-backup';
+import { useSupportData, type SupportDataProgress } from './use-support-data';
 
 /** Props of `BackupScreen`. */
 export interface BackupScreenProps {
@@ -48,17 +50,23 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
   const { t } = useTranslation();
   const { view, create, cancel, share } = useBackup(service, ask);
   const supportData = useSupportData(service, ask);
-  const supportBusy =
-    supportData.progress.kind === 'writing' || supportData.progress.kind === 'sharing';
+  const safetyBackup = useSafetyBackup(service);
+  const copyBusy = isCopyBusy(supportData.progress.kind) || isCopyBusy(safetyBackup.progress.kind);
+  const startBackup = (): void => {
+    // Otherwise the old failure would show again below a new backup that fails too.
+    safetyBackup.clearFailure();
+    create();
+  };
   const manageStorage = useManageStorage(service, ask);
   const message = useMessage({
     view,
     service,
     manageStorage,
-    create,
+    create: startBackup,
     share,
-    supportBusy,
+    copyBusy,
     supportFileOnDevice: supportData.file !== null,
+    safetyCopyOnDevice: safetyBackup.copy !== null,
   });
   const supportState = supportStateOf(view, t);
   useAnnouncement(view, announcementOf(message));
@@ -75,10 +83,20 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
         </View>
       ) : null}
       {message === null ? null : <MessageBox message={message} />}
+      {view.kind !== 'failed' || supportState === null ? null : (
+        <SafetyBackupSection
+          backups={view.safetyBackups}
+          progress={safetyBackup.progress}
+          disabled={copyBusy || isSharing(view)}
+          onShare={safetyBackup.share}
+          manageStorage={manageStorage}
+        />
+      )}
+      <SafetyBackupWaitNote copy={safetyBackup.copy} />
       {supportState === null ? null : (
         <SupportDataSection
           progress={supportData.progress}
-          disabled={supportBusy || isSharing(view)}
+          disabled={copyBusy || isSharing(view)}
           onShare={() => supportData.share(supportState)}
           manageStorage={manageStorage}
         />
@@ -87,7 +105,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
       {offersCreate(view) ? (
         <View style={styles.section}>
           <Text style={styles.secondary}>{t('backup.replaces')}</Text>
-          <ActionButton label={t('backup.create')} onPress={create} />
+          <ActionButton label={t('backup.create')} onPress={startBackup} />
         </View>
       ) : null}
       <Text style={styles.secondary}>{t('backup.restoreLater')}</Text>
@@ -110,6 +128,11 @@ function offersCreate(view: BackupView): boolean {
     case 'unavailable':
       return false;
   }
+}
+
+/** Whether support data or the copy of a safety backup is being written or shared. */
+function isCopyBusy(progress: SupportDataProgress['kind'] | SafetyBackupProgress['kind']): boolean {
+  return progress === 'writing' || progress === 'copying' || progress === 'sharing';
 }
 
 /** Whether the share dialog of a backup is open. */
@@ -146,10 +169,12 @@ interface MessageInput {
   readonly manageStorage: (() => void) | null;
   readonly create: () => void;
   readonly share: (zipPath: string) => void;
-  /** Whether support data is being written or shared: no backup or other share starts then. */
-  readonly supportBusy: boolean;
+  /** Whether a file in the cache is being written or shared: no backup or other share starts then. */
+  readonly copyBusy: boolean;
   /** Whether a support data file still takes up storage. */
   readonly supportFileOnDevice: boolean;
+  /** Whether the copy of a safety backup still takes up storage. */
+  readonly safetyCopyOnDevice: boolean;
 }
 
 /** Opens the device's storage settings, or says how to get there; null where nothing can. */
@@ -173,7 +198,7 @@ function useManageStorage(service: BackupService, ask: AskDialog): (() => void) 
 
 /** The message for `view`, or null while there is nothing to say. */
 function useMessage(input: MessageInput): Message | null {
-  const { view, service, manageStorage, create, share, supportBusy, supportFileOnDevice } = input;
+  const { view, service, manageStorage, create, share, copyBusy } = input;
   const { t } = useTranslation();
 
   const supportButton = (diagnosis?: SupportDiagnosis): MessageButton => ({
@@ -202,7 +227,7 @@ function useMessage(input: MessageInput): Message | null {
       };
       const buttons = actions.flatMap(({ action, label }): MessageButton[] => {
         const onPress = handlers[action];
-        const disabled = action === 'retry' && supportBusy;
+        const disabled = action === 'retry' && copyBusy;
         return onPress === null ? [] : [{ key: action, label, onPress, disabled }];
       });
       const error = {
@@ -212,9 +237,12 @@ function useMessage(input: MessageInput): Message | null {
       } as const;
       if (!waysOut) {
         // Said, never done here: the app the file was shared with may still be reading it.
-        const frees =
-          supportFileOnDevice && actions.some(({ action }) => action === 'manage-storage');
-        const lines = frees ? [...error.lines, t('supportData.takesStorage')] : error.lines;
+        const isFull = actions.some(({ action }) => action === 'manage-storage');
+        const lines = [
+          ...error.lines,
+          ...(isFull && input.safetyCopyOnDevice ? [t('backup.safety.takesStorage')] : []),
+          ...(isFull && input.supportFileOnDevice ? [t('supportData.takesStorage')] : []),
+        ];
         return { ...error, lines, buttons };
       }
       const { finished } = view;
@@ -229,7 +257,7 @@ function useMessage(input: MessageInput): Message | null {
           ...buttons,
           ...finished.map(({ takenAt, shareablePath }) => ({
             ...sharePreviousButton(shareablePath, momentOf(takenAt, t), { t, share }),
-            disabled: supportBusy,
+            disabled: copyBusy,
           })),
           supportButton(backupFailureDiagnosis(failure)),
         ],

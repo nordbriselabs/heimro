@@ -91,7 +91,7 @@ export interface ProtectedBackups {
 export interface UnprotectedBackup extends ProtectingFailed {
   /**
    * Every intact manual backup, newest first. Not the safety backup of a restore: it may be shared
-   * only as a one-time copy (ADR-0044), which is not built, and no restore can have made one yet.
+   * only as a one-time copy (ADR-0044), which the screen offers next to these.
    */
   readonly shareable: readonly ShareableManualBackup[];
 }

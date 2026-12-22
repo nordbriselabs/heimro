@@ -74,8 +74,10 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   the end-record check in `shareable-zip.ts` can create. After a failure with ways out (ADR-0012 §9)
   the screen also shares every finished manual backup and support data (`use-support-data.ts`,
   `expo-share-support-data.ts`). The support data is deleted when the screen loses the focus, also
-  for another tab, and at every start. Still open: the one-time copy of `safety.zip` and
-  `pending.zip` (ADR-0044).
+  for another tab, and at every start. `safety.zip` and `pending.zip` are never shared themselves:
+  `safety-backup-copy.ts` makes a verified copy at a new random path in `<cache>/shared-backup/` for
+  each share, directly under the data lock, and it is deleted like the support data (start cleanup
+  step 1b). `cache-copies.ts` holds the one link-safe removal rule for both folders.
 - **Manual-backup folders (ADR-0034):** every path that erases folders in `backups/manual/` judges
   them first with `manual-backup-folders.ts` (marked, unmarked, unjudged; the kept sets) and erases
   each one on its own with `removeOrClearFolder` (`manual-backup-folder-removal.ts`), which clears

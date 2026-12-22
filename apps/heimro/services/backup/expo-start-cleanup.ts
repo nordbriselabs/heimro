@@ -1,9 +1,10 @@
 /**
  * Wiring: the start cleanup run on the device (ADR-0025), over the app's data lock and capture
  * lock, the held database start, expo-file-system, expo-constants, the link-safe support data
- * removal (#250), the link-safe emptying of `<cache>/photo-pipeline/` (ADR-0027 §8) and the
- * link-safe leftover adapter (#175), and the iOS device backup exclusion (ADR-0039). The
- * root layout calls `requestStartCleanup` at module scope, directly after the database start, and
+ * removal (#250), the link-safe emptying of `<cache>/photo-pipeline/` (ADR-0027 §8), the link-safe
+ * removal of shared backup copies (ADR-0044), the link-safe leftover adapter (#175) and the iOS
+ * device backup exclusion (ADR-0039). The root layout calls
+ * `requestStartCleanup` at module scope, directly after the database start, and
  * `markFirstScreenShown` from its mount effect.
  *
  * The native `FileStat` module is loaded only by the first `FileStat` call inside the run, through
@@ -28,6 +29,7 @@ import { emptyPhotoPipelineFolder } from '../photos/photo-pipeline-cleanup';
 import { RESTORE_INTERRUPTED_NOTICED_FILE } from './backup-layout';
 import { appDataLock } from './data-lock';
 import { createExpoLeftoverFiles } from './expo-leftover-files';
+import { discardSafetyBackupCopyAtStart } from './expo-safety-backup-copy';
 import { createExpoSupportDataFiles, discardSupportDataAtStart } from './expo-support-data';
 import { runLeftoverCleanup } from './leftover-cleanup';
 import { raiseInterruptedRestoreNotice, showInterruptedRestoreNotice } from './restore-notice';
@@ -66,6 +68,7 @@ export function requestStartCleanup(): Promise<StartCleanupOutcome> {
       // The support data adapter has exactly the cache access step 1a needs: the cache directory,
       // a lazily loaded `FileStat`, `list`, the single-file delete and the empty-folder delete.
       emptyPhotoPipeline: () => emptyPhotoPipelineFolder(createExpoSupportDataFiles()),
+      removeSharedBackups: discardSafetyBackupCopyAtStart,
       runLeftoverCleanup: (reportError) =>
         runLeftoverCleanup({
           files: createExpoLeftoverFiles(loadStoredFileStat),

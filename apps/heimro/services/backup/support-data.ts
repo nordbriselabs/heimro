@@ -44,14 +44,21 @@ import {
   type SyncDatabase,
 } from '@nordbrise/home-core';
 
-import type { EntryKind } from '../database/data-folder';
-import { joinPath, nameOf, parentOf } from '../database/paths';
+import { joinPath } from '../database/paths';
 import type { KeptPurgedFilesCounts } from '../housekeeping/kept-purged-files';
 import {
   WAL_CHECKPOINT_MISSES,
   type WalCheckpointMissCount,
   type WalCheckpointMissCounts,
 } from '../housekeeping/wal-checkpoint-misses';
+import { PARTIAL_SUFFIX, ZIP_SUFFIX } from './backup-layout';
+import {
+  cacheCopyKind,
+  isCacheCopyZipPath,
+  randomFolderName,
+  removeCacheCopies,
+  type CacheCopyFiles,
+} from './cache-copies';
 import type { DataLock } from './data-lock';
 import { FileTruncatedError, readFileChunks, type ReadableFileHandle } from './file-digest';
 import { checkedFreeStorage } from './snapshot-files';
@@ -74,12 +81,6 @@ export const SUPPORT_DATA_FORMAT_VERSION = 1;
 /** The first entry, as in a backup, so a reader finds the `format` where it looks first. */
 const MANIFEST_ENTRY = 'manifest.json';
 
-/** Bytes of the random folder name: 128 bits (ADR-0012 §6). */
-const RANDOM_NAME_BYTES = 16;
-
-/** The random folder name: 32 lower-case hex characters. */
-const RANDOM_FOLDER_NAME = /^[0-9a-f]{32}$/;
-
 /**
  * Every base name support data has ever been written under (`<name>.zip`, `<name>.zip.partial`),
  * one per UI text `supportData.fileName` of any locale and app version. Append-only: never
@@ -94,30 +95,17 @@ export const SUPPORT_FILE_BASE_NAMES: readonly string[] = Object.freeze([
   'Heimro-Supportdaten-kein-Backup',
 ]);
 
-const ZIP_SUFFIX = '.zip';
-const PARTIAL_SUFFIX = '.partial';
 const SEPARATOR = '/';
 
-/** The names support data may leave in its folder: a finished or a partial ZIP. */
-const SUPPORT_FILE_NAMES: ReadonlySet<string> = new Set(
-  SUPPORT_FILE_BASE_NAMES.flatMap((baseName) => [
-    `${baseName}${ZIP_SUFFIX}`,
-    `${baseName}${ZIP_SUFFIX}${PARTIAL_SUFFIX}`,
-  ]),
-);
+/** The support data files in the cache, finished or partial. */
+const SUPPORT_COPIES = cacheCopyKind(SUPPORT_FOLDER, SUPPORT_FILE_BASE_NAMES);
 
 /**
  * Whether `path` names a finished support data ZIP, `<cache>/support/<32 hex>/<known name>.zip`. By
  * its name only: it reads nothing.
  */
 export function isSupportDataZipPath(cacheDirectory: string, path: string): boolean {
-  const folder = parentOf(path);
-  return (
-    parentOf(folder) === joinPath(cacheDirectory, SUPPORT_FOLDER) &&
-    RANDOM_FOLDER_NAME.test(nameOf(folder)) &&
-    SUPPORT_FILE_NAMES.has(nameOf(path)) &&
-    path.endsWith(ZIP_SUFFIX)
-  );
+  return isCacheCopyZipPath(SUPPORT_COPIES, cacheDirectory, path);
 }
 
 /**
@@ -176,13 +164,7 @@ export interface WritableFile {
  * Adapter: the file access of support data, over expo-file-system on the device and an in-memory
  * fake in tests. Paths are plain absolute paths; each call throws if it fails.
  */
-export interface SupportDataFiles extends SupportDataSourceFiles {
-  /** The app's cache directory, a plain absolute path without trailing `/`. */
-  readonly cacheDirectory: string;
-  /** Deletes the regular file `path`. */
-  removeFile(path: string): void;
-  /** Deletes the empty folder `path`. */
-  removeEmptyDirectory(path: string): void;
+export interface SupportDataFiles extends SupportDataSourceFiles, CacheCopyFiles {
   /** Creates the folder `path`, whose parent exists; throws if anything sits at `path`. */
   createDirectory(path: string): void;
   /** The free bytes on the volume (`Paths.availableDiskSpace`); null if unknown. */
@@ -466,70 +448,15 @@ export function discardSupportData(files: SupportDataFiles, lock: DataLock): Pro
 
 /**
  * Deletes every support data file and folder under `<cache>/support/`, then the folder itself;
- * nothing else, and never through a link. Every entry is checked with `fileStat.lstat`, which
- * never follows a link: only a 32-hex `directory` is entered, only a `file` of a support data name
- * is deleted, and `<cache>/support` must have the real path `realpath(<cache>)/support`. A link
- * anywhere is left as it is, and nothing behind it is deleted. Call it under the data lock.
+ * nothing else, and never through a link (`removeCacheCopies`). Call it under the data lock.
  *
  * @throws {SupportFolderUnexpectedError} `not-a-folder` (nothing deleted) or `unknown-entry`
  *   (every known entry deleted).
  * @throws whatever the file operations throw.
  */
 export function removeSupportData(files: SupportDataFiles): void {
-  const supportPath = joinPath(files.cacheDirectory, SUPPORT_FOLDER);
-  const supportType = lstatType(files.fileStat, supportPath);
-  if (supportType === 'missing') return;
-  if (supportType !== 'directory') throw new SupportFolderUnexpectedError('not-a-folder');
-  confirmSupportFolder(files, supportPath);
-  let unexpected = false;
-  for (const name of files.list(supportPath)) {
-    const folderPath = joinPath(supportPath, name);
-    if (!RANDOM_FOLDER_NAME.test(name) || lstatType(files.fileStat, folderPath) !== 'directory') {
-      unexpected = true;
-      continue;
-    }
-    if (!removeSupportFolder(files, folderPath)) unexpected = true;
-  }
-  if (unexpected) throw new SupportFolderUnexpectedError('unknown-entry');
-  files.removeEmptyDirectory(supportPath);
-}
-
-/** What an entry is to the removal; `other` is a link or another type, never entered or deleted. */
-type SupportEntryType = EntryKind | 'other';
-
-/**
- * Throws if `<cache>/support`, which `lstat` saw as a folder, is not the folder it names: its real
- * path must be `realpath(<cache>)/support`, so a link in a parent folder is refused too.
- */
-function confirmSupportFolder(files: SupportDataFiles, supportPath: string): void {
-  const { fileStat } = files;
-  const expected = joinPath(fileStat.realpath(files.cacheDirectory), SUPPORT_FOLDER);
-  if (fileStat.realpath(supportPath) !== expected) {
-    throw new SupportFolderUnexpectedError('not-a-folder');
-  }
-}
-
-/** Deletes the known files of one random folder and, if that empties it, the folder. */
-function removeSupportFolder(files: SupportDataFiles, folderPath: string): boolean {
-  let unexpected = false;
-  for (const name of files.list(folderPath)) {
-    const filePath = joinPath(folderPath, name);
-    if (!SUPPORT_FILE_NAMES.has(name) || lstatType(files.fileStat, filePath) !== 'file') {
-      unexpected = true;
-      continue;
-    }
-    files.removeFile(filePath);
-  }
-  if (unexpected) return false;
-  files.removeEmptyDirectory(folderPath);
-  return true;
-}
-
-/** What `lstat` says, never following a link: a link or another type is `other`. */
-function lstatType(fileStat: SupportDataFiles['fileStat'], path: string): SupportEntryType {
-  const entry = fileStat.lstat(path);
-  if (entry === null) return 'missing';
-  return entry.type === 'directory' || entry.type === 'file' ? entry.type : 'other';
+  const removal = removeCacheCopies(files, SUPPORT_COPIES);
+  if (removal !== 'removed') throw new SupportFolderUnexpectedError(removal);
 }
 
 /**
@@ -758,13 +685,6 @@ class FollowUpFailedError extends Error {
   ) {
     super('cleaning up after a support data failure failed too');
   }
-}
-
-/** 32 lower-case hex characters from 128 random bits. */
-function randomFolderName(randomValues: (array: Uint8Array) => void): string {
-  const bytes = new Uint8Array(RANDOM_NAME_BYTES);
-  randomValues(bytes);
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
 /**

@@ -13,6 +13,7 @@ import {
   firstScreenSignal,
   PhotoPipelineCleanupFailedError,
   runStartCleanup,
+  SharedBackupAtStartError,
   type FirstScreenSignal,
   startCleanupOnce,
   SupportDataAtStartError,
@@ -77,6 +78,7 @@ describe('runStartCleanup', () => {
   let removeSupportData: jest.Mock<() => void>;
   let captureLock: CaptureLock;
   let emptyPhotoPipeline: jest.Mock<() => void>;
+  let removeSharedBackups: jest.Mock<() => void>;
   let excludeFromDeviceBackup: jest.Mock<(report: ReportDeviceBackup) => void>;
 
   /** The options of a normal start whose first screen shows once `markShown` is called. */
@@ -92,6 +94,7 @@ describe('runStartCleanup', () => {
       removeSupportData,
       captureLock,
       emptyPhotoPipeline,
+      removeSharedBackups,
       runLeftoverCleanup,
       excludeFromDeviceBackup,
       reportError,
@@ -127,6 +130,11 @@ describe('runStartCleanup', () => {
       // Step 1a runs behind the guard and holds the capture lock (ADR-0027 §8).
       expect(guardFile.text).toBe(JSON.stringify({ build: BUILD, attempts: 1 }));
       expect(captureLock.isBusy()).toBe(true);
+    });
+    removeSharedBackups = jest.fn<() => void>(() => {
+      // Step 1b runs behind the guard and under the data lock (ADR-0044).
+      expect(guardFile.text).toBe(JSON.stringify({ build: BUILD, attempts: 1 }));
+      expect(lock.isBusy()).toBe(true);
     });
   });
 
@@ -339,6 +347,55 @@ describe('runStartCleanup', () => {
       await expect(runStartCleanup(options())).resolves.toBe('skipped-by-guard');
 
       expect(removeSupportData).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('emptying <cache>/shared-backup/ (ADR-0044, step 1b)', () => {
+    it.each([true, false])('runs after step 1a, on a normal start: %s', async (normal) => {
+      normalStart = normal;
+      markShown();
+
+      await runStartCleanup(options());
+
+      expect(removeSharedBackups).toHaveBeenCalledTimes(1);
+      const [step1b = 0] = removeSharedBackups.mock.invocationCallOrder;
+      expect(emptyPhotoPipeline.mock.invocationCallOrder[0]).toBeLessThan(step1b);
+      const [step2] = runLeftoverCleanup.mock.invocationCallOrder;
+      if (normal) expect(step1b).toBeLessThan(step2 ?? 0);
+      expect(reportError).not.toHaveBeenCalled();
+    });
+
+    it('runs after failed earlier steps, and its own failure skips no other step', async () => {
+      const fail = (): void => {
+        throw new Error(`${SECRET}: EIO`);
+      };
+      removeSupportData.mockImplementation(fail);
+      emptyPhotoPipeline.mockImplementation(fail);
+      removeSharedBackups.mockImplementation(fail);
+      markShown();
+
+      await expect(runStartCleanup(options())).resolves.toBe('done');
+
+      expect(removeSharedBackups).toHaveBeenCalledTimes(1);
+      expect(runLeftoverCleanup).toHaveBeenCalledTimes(1);
+      expect(excludeFromDeviceBackup).toHaveBeenCalledTimes(1);
+      expect(guardFile.text).toBeNull();
+      const reported = reportError.mock.calls.at(-1)?.[0];
+      expect(reported).toBeInstanceOf(SharedBackupAtStartError);
+      expect(describeStartCleanupError(reported)).toEqual({
+        name: 'SharedBackupAtStartError',
+        code: 'sharedBackupAtStartFailed',
+        step: 'shared-backup',
+      });
+    });
+
+    it('is not done when the guard skips the run', async () => {
+      guardFile.text = JSON.stringify({ build: BUILD, attempts: 2 });
+      markShown();
+
+      await expect(runStartCleanup(options())).resolves.toBe('skipped-by-guard');
+
+      expect(removeSharedBackups).not.toHaveBeenCalled();
     });
   });
 

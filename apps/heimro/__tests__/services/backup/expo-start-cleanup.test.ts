@@ -241,8 +241,8 @@ describe('requestStartCleanup', () => {
     markFirstScreenShown();
 
     await expect(run).resolves.toBe('done');
-    // Once by the support data removal, step 1a, the leftover cleanup and step 3, each on first use.
-    expect(mockedLoad).toHaveBeenCalledTimes(4);
+    // Once by each of steps 1, 1a, 1b, 2 and 3, on first use.
+    expect(mockedLoad).toHaveBeenCalledTimes(5);
     expect(entriesBelow(`${DOCUMENTS}/restore-staging`)).toEqual([]);
     expect(fake.tree.has(GUARD_URI)).toBe(false);
     expect(entriesBelow(DATA)).toEqual([`${DOCS}/data`, `${DOCS}/data/home.db`]);
@@ -256,8 +256,33 @@ describe('requestStartCleanup', () => {
 
     expect(requestStartCleanup()).toBe(first);
     await first;
-    expect(mockedLoad).toHaveBeenCalledTimes(4);
+    expect(mockedLoad).toHaveBeenCalledTimes(5);
   });
+
+  it.each([
+    ['without a restore marker', 'ready', 'done'],
+    ['with a restore marker', 'unexpected', 'not-a-normal-start'],
+  ] as const)(
+    'deletes a shared backup copy at a start %s (ADR-0044)',
+    async (_case, state, end) => {
+      holdStart(state);
+      const folder = `${CACHES}/shared-backup`;
+      addFile(`${folder}/${'a'.repeat(32)}/Heimro-Sicherheits-Backup.zip`);
+      addFile(`${folder}/${'b'.repeat(32)}/Heimro-Sicherheits-Backup.zip.partial`);
+      const pending = `${DOCUMENTS}/backups/safety/pending.zip`;
+      if (state !== 'ready') {
+        addFile(`${DOCUMENTS}/restore.json`);
+        addFile(pending);
+      }
+      markFirstScreenShown();
+
+      await expect(requestStartCleanup()).resolves.toBe(end);
+
+      expect(entriesBelow(folder)).toEqual([]);
+      expect(fake.tree.has(pathToFileUri(pending))).toBe(state !== 'ready');
+      expect(consoleError).not.toHaveBeenCalled();
+    },
+  );
 
   describe('the iOS device backup (ADR-0039 §3, step 3)', () => {
     const BACKUPS = `${DOCUMENTS}/backups`;
@@ -551,7 +576,7 @@ describe('requestStartCleanup', () => {
 
     await expect(requestStartCleanup()).resolves.toBe('done');
 
-    expect(mockedLoad).toHaveBeenCalledTimes(4);
+    expect(mockedLoad).toHaveBeenCalledTimes(5);
     expect(fake.tree.has(GUARD_URI)).toBe(false);
   });
 

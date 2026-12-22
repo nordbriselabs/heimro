@@ -1,0 +1,395 @@
+// Sharing a safety backup from the backup screen (#284, ADR-0044), with a fake service: which ones are
+// offered, the order of copying and sharing, the errors, and that the copy is deleted and never shared
+// once the user left. Synthetic data only.
+import { afterEach, describe, expect, it, jest } from '@jest/globals';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
+
+import { BackupScreen } from '../../../features/backup/backup-screen';
+import type { BackupService } from '../../../features/backup/use-backup';
+import type { CancelSignal } from '../../../services/backup/backup-service';
+import type { CreateBackupOutcome } from '../../../services/backup/manual-backup';
+import { SafetyBackupCopyError } from '../../../services/backup/safety-backup-copy';
+import { blur, refocus } from '../../../test-support/fake-focus';
+
+jest.mock('expo-router', () => ({
+  router: { push: jest.fn() },
+  useFocusEffect: jest.requireActual<typeof import('../../../test-support/fake-focus')>(
+    '../../../test-support/fake-focus',
+  ).fakeUseFocusEffect,
+}));
+
+/** What the next frame waits for, or null for the real one. */
+const mockFrame: { pending: Promise<void> | null } = { pending: null };
+
+jest.mock('../../../features/backup/next-frame', () => {
+  const actual = jest.requireActual<typeof import('../../../features/backup/next-frame')>(
+    '../../../features/backup/next-frame',
+  );
+  return { nextFrame: () => mockFrame.pending ?? actual.nextFrame() };
+});
+
+const SHARE = 'Sicherheits-Backup teilen';
+const SHARE_PENDING = 'Sicherheits-Backup der unterbrochenen Wiederherstellung teilen';
+const RETRY = 'Erneut versuchen';
+const FAILED_TITLE = 'Sicherheits-Backup nicht geteilt';
+const COPYING = /^Eine Kopie des Sicherheits-Backups wird erstellt/;
+const LEAVE_LATER = /^Heimro löscht die Kopie des Sicherheits-Backups, sobald/;
+const TAKES_STORAGE = /^Auch die Kopie des Sicherheits-Backups belegt noch Speicher/;
+const PREVIOUS_ZIP = '/documents/backups/manual/1000/Heimro-Backup.zip';
+const COPY = '/cache/shared-backup/a/copy.zip';
+
+const DAMAGED: CreateBackupOutcome = {
+  status: 'failed',
+  failure: {
+    code: 'snapshot-damaged',
+    check: 'integrity',
+    table: null,
+    column: null,
+    count: null,
+  },
+};
+const NO_SPACE: CreateBackupOutcome = {
+  status: 'failed',
+  failure: { code: 'insufficient-storage', bytesNeeded: 512_000_001, bytesAvailable: 1 },
+};
+/** A previous backup could not be protected (ADR-0048 §3). */
+const UNPROTECTED: CreateBackupOutcome = {
+  status: 'failed',
+  failure: { code: 'archive-failed', step: 'B8', reason: 'error' },
+  unprotected: { takenAt: 1000, shareable: [] },
+};
+
+const button = (name: string | RegExp) => screen.getByRole('button', { name });
+const isDisabled = (name: string | RegExp): unknown =>
+  button(name).props.accessibilityState.disabled;
+
+/** Runs timers of 0 ms and promises until the flow waits for something else. */
+async function settle(): Promise<void> {
+  await act(async () => {
+    for (let round = 0; round < 3; round += 1) {
+      await new Promise<void>((resolve) => setTimeout(() => resolve(), 0));
+    }
+  });
+}
+
+async function press(name: string): Promise<void> {
+  await fireEvent.press(button(name));
+  await settle();
+}
+
+/** A promise the test settles. */
+function deferred<T>(): { readonly promise: Promise<T>; resolve(value: T): void } {
+  let settleWith: (value: T) => void = () => undefined;
+  const promise = new Promise<T>((resolve) => {
+    settleWith = resolve;
+  });
+  return { promise, resolve: (value) => settleWith(value) };
+}
+
+/** The screen after a failed backup; the service records its safety backup calls in `calls`. */
+async function renderFailed(overrides: Partial<BackupService> = {}) {
+  const calls: string[] = [];
+  const service: BackupService = {
+    noBackupReason: () => null,
+    create: () => Promise.resolve(DAMAGED),
+    share: () => Promise.resolve(),
+    finishedBackups: () => [{ takenAt: 1000, shareablePath: PREVIOUS_ZIP }],
+    finishedSafetyBackups: () => ['safety'],
+    contactSupport: () => Promise.resolve(),
+    openStorageSettings: () => Promise.resolve(true),
+    writeSupportData: () => Promise.resolve('/cache/support/a/support.zip'),
+    shareSupportData: () => Promise.resolve(),
+    discardSupportData: () => Promise.resolve(),
+    discardSafetyBackupCopy: () => {
+      calls.push('discard');
+      return Promise.resolve();
+    },
+    ...overrides,
+    copySafetyBackup: (kind, signal) => {
+      calls.push(`copy ${kind}`);
+      return overrides.copySafetyBackup?.(kind, signal) ?? Promise.resolve(COPY);
+    },
+    shareSafetyBackupCopy: (zipPath, signal) => {
+      calls.push(`share ${zipPath}`);
+      return overrides.shareSafetyBackupCopy?.(zipPath, signal) ?? Promise.resolve();
+    },
+  };
+  const { unmount } = await render(<BackupScreen service={service} />);
+  await press('Backup erstellen');
+  return { calls, unmount };
+}
+
+afterEach(() => {
+  mockFrame.pending = null;
+  jest.restoreAllMocks();
+});
+
+describe('which safety backups are offered', () => {
+  it('offers none when there is none', async () => {
+    await renderFailed({ finishedSafetyBackups: () => [] });
+
+    expect(screen.queryByText(/Sicherheits-Backup/)).toBeNull();
+  });
+
+  it('shares the one the user chose', async () => {
+    const { calls } = await renderFailed({ finishedSafetyBackups: () => ['pending', 'safety'] });
+
+    expect(screen.getByText(/inzwischen endgültig gelöscht sind\. Heimro teilt/)).toBeOnTheScreen();
+    // No start is promised for the deletion, as for the support data.
+    expect(
+      screen.getByText(/versucht Heimro es bei einem späteren Start noch einmal/),
+    ).toBeOnTheScreen();
+    await press(SHARE_PENDING);
+    await press(SHARE);
+
+    expect(calls).toEqual(['copy pending', `share ${COPY}`, 'copy safety', `share ${COPY}`]);
+  });
+
+  it('offers it too when a previous backup could not be protected (ADR-0048 §3)', async () => {
+    const { calls } = await renderFailed({ create: () => Promise.resolve(UNPROTECTED) });
+
+    await press(SHARE);
+
+    expect(calls).toEqual(['copy safety', `share ${COPY}`]);
+  });
+
+  it('offers none where there are no ways out', async () => {
+    await renderFailed({ create: () => Promise.resolve(NO_SPACE) });
+
+    expect(screen.queryByRole('button', { name: SHARE })).toBeNull();
+  });
+});
+
+describe('sharing one', () => {
+  it('starts nothing else while it copies and shares, then says to stay', async () => {
+    const copied = deferred<string | null>();
+    const dialog = deferred<void>();
+    const { calls } = await renderFailed({
+      copySafetyBackup: () => copied.promise,
+      shareSafetyBackupCopy: () => dialog.promise,
+    });
+    const others = [SHARE, RETRY, /^Backup vom .* teilen$/, 'Daten für den Support teilen'];
+
+    await press(SHARE);
+    expect(screen.getByText(COPYING)).toBeOnTheScreen();
+    expect(others.map(isDisabled)).toEqual([true, true, true, true]);
+
+    copied.resolve(COPY);
+    await settle();
+    expect(screen.queryByText(COPYING)).toBeNull();
+    expect(others.map(isDisabled)).toEqual([true, true, true, true]);
+    expect(screen.queryByText(LEAVE_LATER)).toBeNull();
+
+    dialog.resolve();
+    await settle();
+    expect(others.map(isDisabled)).toEqual([false, false, false, false]);
+    expect(screen.getByText(LEAVE_LATER)).toBeOnTheScreen();
+    expect(calls).toEqual(['copy safety', `share ${COPY}`]);
+  });
+
+  it('is locked while another backup is being shared', async () => {
+    await renderFailed({ share: () => new Promise(() => undefined) });
+
+    await fireEvent.press(button(/^Backup vom .* teilen$/));
+    await settle();
+
+    expect(isDisabled(SHARE)).toBe(true);
+  });
+
+  it('copies once for two taps at the same time', async () => {
+    const { calls } = await renderFailed();
+    const shareButton = button(SHARE);
+
+    await act(() => {
+      shareButton.props.onClick?.();
+      shareButton.props.onClick?.();
+    });
+    await settle();
+
+    expect(calls).toHaveLength(2);
+  });
+
+  it('explains a failed share and tries again with a new copy', async () => {
+    const share = jest
+      .fn<() => Promise<void>>()
+      .mockRejectedValueOnce(new Error('test: /secret/path'))
+      .mockResolvedValue(undefined);
+    const { calls } = await renderFailed({ shareSafetyBackupCopy: share });
+
+    await press(SHARE);
+    expect(screen.getByText(FAILED_TITLE)).toBeOnTheScreen();
+    expect(
+      screen.getByText(/das Teilen nicht öffnen oder die Kopie nicht lesen/),
+    ).toBeOnTheScreen();
+    expect(screen.queryByText(/secret/)).toBeNull();
+    await press(SHARE);
+
+    expect(calls.filter((call) => call.startsWith('copy'))).toHaveLength(2);
+    expect(screen.queryByText(FAILED_TITLE)).toBeNull();
+  });
+
+  it.each([
+    ['a known failure', new SafetyBackupCopyError({ code: 'copy-failed' })],
+    ['an error nobody expected', new Error('test: a bug')],
+  ])('explains %s of the copy', async (_case, error) => {
+    const { calls } = await renderFailed({ copySafetyBackup: () => Promise.reject(error) });
+
+    await press(SHARE);
+
+    expect(screen.getByText(FAILED_TITLE)).toBeOnTheScreen();
+    expect(screen.getByText(/nicht lesen oder keine vollständige Kopie/)).toBeOnTheScreen();
+    expect(isDisabled(SHARE)).toBe(false);
+    expect(calls).toEqual(['copy safety']);
+  });
+
+  it.each<[string, Partial<BackupService>]>([
+    ['share', { shareSafetyBackupCopy: () => Promise.reject(new Error('test: no dialog')) }],
+    ['copy', { copySafetyBackup: () => Promise.reject(new Error('test: a bug')) }],
+  ])(
+    'forgets a failed %s when a new backup starts, also if that fails too',
+    async (_case, service) => {
+      await renderFailed(service);
+      await press(SHARE);
+      expect(screen.getByText(FAILED_TITLE)).toBeOnTheScreen();
+
+      await press(RETRY);
+
+      expect(button(SHARE)).toBeOnTheScreen();
+      expect(screen.queryByText(FAILED_TITLE)).toBeNull();
+    },
+  );
+});
+
+describe('too little storage', () => {
+  const full = () =>
+    Promise.reject(
+      new SafetyBackupCopyError({
+        code: 'insufficient-storage',
+        bytesNeeded: 512_000_001,
+        bytesAvailable: 1,
+      }),
+    );
+
+  it('offers the storage settings only, never to delete a backup', async () => {
+    const openStorageSettings = jest.fn(() => Promise.resolve(true));
+    const { calls } = await renderFailed({ copySafetyBackup: full, openStorageSettings });
+
+    await press(SHARE);
+
+    expect(screen.getByText(/mindestens 513 MB frei/)).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: /löschen/ })).toBeNull();
+    await press('Speicher verwalten');
+    expect(openStorageSettings).toHaveBeenCalledTimes(1);
+    expect(calls).toEqual(['copy safety']);
+  });
+
+  it('leaves out the button where the platform cannot open the settings', async () => {
+    await renderFailed({ copySafetyBackup: full, openStorageSettings: null });
+
+    await press(SHARE);
+
+    expect(screen.getByText(/mindestens 513 MB frei/)).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Speicher verwalten' })).toBeNull();
+  });
+
+  it('says that the copy takes storage when the next backup has too little', async () => {
+    const create = jest
+      .fn<BackupService['create']>()
+      .mockResolvedValueOnce(DAMAGED)
+      .mockResolvedValue(NO_SPACE);
+    const { calls } = await renderFailed({ create });
+    await press(SHARE);
+
+    await press(RETRY);
+
+    expect(screen.getByText(TAKES_STORAGE)).toBeOnTheScreen();
+    expect(screen.getByText(LEAVE_LATER)).toBeOnTheScreen();
+    // Never on its own: the target may still be reading the copy.
+    expect(calls).not.toContain('discard');
+    await blur();
+    expect(calls.at(-1)).toBe('discard');
+    expect(screen.queryByText(TAKES_STORAGE)).toBeNull();
+  });
+});
+
+describe('leaving the screen', () => {
+  it('deletes the copy when the screen closes', async () => {
+    const { calls, unmount } = await renderFailed();
+    await press(SHARE);
+    await unmount();
+    expect(calls.at(-1)).toBe('discard');
+  });
+
+  it('deletes on every leave, in case deleting the copy of an earlier visit failed', async () => {
+    const { calls } = await renderFailed();
+    await press(SHARE);
+    await blur();
+    await refocus();
+    expect(calls.filter((call) => call === 'discard')).toHaveLength(1);
+
+    await blur();
+
+    expect(calls.filter((call) => call === 'discard')).toHaveLength(2);
+  });
+
+  it('aborts a running copy, deletes it and never shares it', async () => {
+    const copied = deferred<string | null>();
+    let signal: CancelSignal = { aborted: false };
+    const { calls } = await renderFailed({
+      copySafetyBackup: (_kind, given) => {
+        signal = given;
+        return copied.promise;
+      },
+    });
+    await press(SHARE);
+    expect(signal.aborted).toBe(false);
+
+    await blur();
+    expect(signal.aborted).toBe(true);
+    // The copy was finished just before it saw the signal.
+    copied.resolve(COPY);
+    await settle();
+    await refocus();
+
+    expect(calls).toEqual(['copy safety', 'discard']);
+    expect(screen.queryByText(COPYING)).toBeNull();
+    expect(isDisabled(SHARE)).toBe(false);
+  });
+
+  it('shares nothing when the copy stopped', async () => {
+    const { calls } = await renderFailed({ copySafetyBackup: () => Promise.resolve(null) });
+
+    await press(SHARE);
+
+    expect(calls).toEqual(['copy safety']);
+  });
+
+  it('aborts the signal of a share that has not opened the dialog yet', async () => {
+    let signal: CancelSignal = { aborted: false };
+    const { unmount } = await renderFailed({
+      shareSafetyBackupCopy: (_zipPath, given) => {
+        signal = given;
+        return new Promise(() => undefined);
+      },
+    });
+    await press(SHARE);
+    expect(signal.aborted).toBe(false);
+
+    await unmount();
+
+    expect(signal.aborted).toBe(true);
+  });
+
+  it('copies nothing if the user left before the first step', async () => {
+    const { calls } = await renderFailed();
+    const frame = deferred<void>();
+    mockFrame.pending = frame.promise;
+    await press(SHARE);
+
+    await blur();
+    frame.resolve();
+    await settle();
+
+    expect(calls).toEqual(['discard']);
+  });
+});
