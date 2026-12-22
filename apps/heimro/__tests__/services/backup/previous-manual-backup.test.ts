@@ -211,6 +211,7 @@ describe('findPreviousManualBackup', () => {
       manualFolder: MANUAL,
       newFolder,
       mode: 'safe',
+      protectedFolders: [],
       reportError: () => undefined,
     });
 
@@ -376,6 +377,7 @@ describe('findPreviousManualBackup', () => {
       manualFolder: MANUAL,
       newFolder,
       mode: 'safe',
+      protectedFolders: [],
       reportError: () => undefined,
     });
 

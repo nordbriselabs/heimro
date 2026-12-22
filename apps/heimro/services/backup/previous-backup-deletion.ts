@@ -3,12 +3,15 @@
  * by the backup service once the new ZIP is renamed and its end record reads back intact.
  *
  * Which folders go depends on the mode the new backup was taken in:
- * - **Normal mode** replaces every other judged `<ms>` folder, marked, unmarked and unjudged: the
- *   live data was opened in normal mode, and the new backup carries the marker.
+ * - **Normal mode** replaces every other unprotected `<ms>` folder, marked, unmarked and unjudged:
+ *   the live data was opened in normal mode, and the new backup carries the marker.
  * - **Safe mode** keeps the folders `keepMarked` and `keepUnjudged` keep among the others
  *   (`foldersReplacedInSafeMode`, ADR-0034 §3) and replaces every other one: the newest backup
  *   from normal mode stays the way back, and a folder whose marker cannot be judged is never
  *   deleted or cleared.
+ *
+ * No mode deletes or clears a protected folder (ADR-0048 §2): one with a `keep.mark`, or one the
+ * backup protected before its rename, even if this judgement no longer finds its `keep.mark`.
  *
  * Every folder is judged before anything is deleted; a judgement that throws deletes nothing.
  * Each folder is then erased on its own by the rule the leftover cleanup shares
@@ -17,6 +20,7 @@
 import { removeOrClearFolder } from './manual-backup-folder-removal';
 import {
   foldersReplacedInSafeMode,
+  isProtected,
   judgeManualBackupFolders,
   type ManualBackupFolder,
 } from './manual-backup-folders';
@@ -33,6 +37,8 @@ export interface PreviousBackupDeletionOptions {
   /** The path of the new backup's `<ms>/` folder, which is never touched. */
   readonly newFolder: string;
   readonly mode: PreviousBackupDeletionMode;
+  /** The paths of the folders found or made protected before the rename (ADR-0048 §3). */
+  readonly protectedFolders: readonly string[];
   /**
    * Receives every error B8 goes on after: each failed read of the judgement (an unjudged folder,
    * a skipped `<ms>` entry, an unreadable ZIP end), each refusal and each entry clearing refused,
@@ -69,7 +75,12 @@ export function deletePreviousManualBackups(options: PreviousBackupDeletionOptio
     files,
     manualFolder: options.manualFolder,
     reportReadError: reportError,
-  }).filter((folder) => folder.path !== options.newFolder);
+  })
+    .filter((folder) => folder.path !== options.newFolder)
+    // Before the rule runs, so such a folder also pushes no other backup out of a kept set.
+    .map((folder): ManualBackupFolder =>
+      options.protectedFolders.includes(folder.path) ? { ...folder, keepMark: 'present' } : folder,
+    );
   let failed = false;
   for (const folder of replacedFolders(previous, options.mode)) {
     if (removeOrClearFolder(files, folder.path, reportError) === 'failed') failed = true;
@@ -78,14 +89,14 @@ export function deletePreviousManualBackups(options: PreviousBackupDeletionOptio
 }
 
 /**
- * The folders among `previous` that the new backup replaces, in their order: all of them in normal
- * mode; in safe mode all but those in `keepMarked` and `keepUnjudged` (`foldersReplacedInSafeMode`,
- * which the safe-mode confirmation shares).
+ * The folders among `previous` that the new backup replaces, in their order: in normal mode all but
+ * the protected ones; in safe mode also not those in `keepMarked` and `keepUnjudged`
+ * (`foldersReplacedInSafeMode`, which the safe-mode confirmation shares).
  */
 function replacedFolders(
   previous: readonly ManualBackupFolder[],
   mode: PreviousBackupDeletionMode,
 ): readonly ManualBackupFolder[] {
-  if (mode === 'normal') return previous;
+  if (mode === 'normal') return previous.filter((folder) => !isProtected(folder));
   return foldersReplacedInSafeMode(previous);
 }

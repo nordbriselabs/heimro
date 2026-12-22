@@ -18,12 +18,12 @@ import {
   CANCELLED,
   nameOfError,
   runManualBackup,
+  type BackupStepFiles,
   type BackupSteps,
   type BackupStepsFailure,
   type BackupStepsOutcome,
   type CancelSignal,
   type LiveDataMode,
-  type ManualBackupFiles,
   type ReportBackup,
 } from './backup-service';
 import type { DataLock } from './data-lock';
@@ -89,7 +89,7 @@ export type CreateBackupOutcome =
 export interface CreateBackupDeps {
   readonly lock: DataLock;
   readonly cleanup: Omit<LeftoverCleanupOptions, 'files'>;
-  readonly files: ManualBackupFiles;
+  readonly files: BackupStepFiles;
   /** What this backup reads, decided once, when the user tapped. */
   readonly source: BackupSource;
   readonly steps: BackupSteps;

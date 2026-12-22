@@ -14,7 +14,7 @@ import {
   systemClock,
   type SyncDatabase,
 } from '@nordbrise/home-core';
-import { File, Paths } from 'expo-file-system';
+import { File, FileMode, Paths } from 'expo-file-system';
 
 import { loadStoredFileStat } from '../../modules/stored-file-stat';
 import { createExpoDatabaseFiles } from '../database/expo-database-files';
@@ -22,7 +22,7 @@ import { fileUriToPath, parentOf, pathToFileUri } from '../database/paths';
 import { lazyFileStat } from '../files/lazy-file-stat';
 import { writeBackupArchive } from './backup-archive';
 import { readBackBackupArchive } from './backup-read-back';
-import { FOLDER_FAILURE, type BackupSteps, type ManualBackupFiles } from './backup-service';
+import { FOLDER_FAILURE, type BackupStepFiles, type BackupSteps } from './backup-service';
 import { createExpoBackupArchiveFiles } from './expo-backup-archive-files';
 import { createExpoBackupSnapshotFiles } from './expo-backup-snapshot-files';
 import { createExpoOpenCheckCopy, openExpoScratchDatabase } from './expo-check-copy';
@@ -86,13 +86,13 @@ export class NewEntryRefusedError extends Error {
 
 /**
  * The file operations of a backup on the device: those of the leftover cleanup plus creating a
- * folder and the marker file. Both first check with `lstat` that the path is free and its parent a
- * folder, so neither ever writes over an entry or through a link; `create` refuses an existing
- * entry once more.
+ * folder or a marker file and opening a file read-only. The two that create first check with
+ * `lstat` that the path is free and its parent a folder, so neither ever writes over an entry or
+ * through a link; `create` refuses an existing entry once more.
  *
  * @throws {InvalidFileUriError} if the document directory is no `file://` URI.
  */
-export function createExpoManualBackupFiles(): ManualBackupFiles {
+export function createExpoManualBackupFiles(): BackupStepFiles {
   const files = createExpoLeftoverFiles(loadStoredFileStat);
   const databaseFiles = createExpoDatabaseFiles();
   const assertCanBeCreated = (path: string): void => {
@@ -110,5 +110,6 @@ export function createExpoManualBackupFiles(): ManualBackupFiles {
       assertCanBeCreated(path);
       new File(pathToFileUri(path)).create();
     },
+    openForReading: (path) => new File(pathToFileUri(path)).open(FileMode.ReadOnly),
   };
 }

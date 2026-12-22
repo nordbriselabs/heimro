@@ -57,7 +57,7 @@ import { checkedFreeStorage, STORED_FILES_FOLDER } from './snapshot-files';
  */
 const MANIFEST_ENTRY = 'manifest.json';
 const DATABASE_ENTRY = 'database.sqlite';
-const FILES_PREFIX = 'files/';
+export const FILES_PREFIX = 'files/';
 
 /** The CRC-32 B5 plans with: the archive's size does not depend on it. */
 const UNKNOWN_CRC32 = 0;

@@ -40,6 +40,7 @@ import { cutShortZip, storedZip } from '../../../test-support/stored-zip';
 const MANUAL = `${FAKE_DOCUMENT_DIRECTORY}/backups/manual`;
 const ZIP = 'Wallory-Backup.zip';
 const MARKER = 'normal-mode.mark';
+const KEEP_MARK = 'keep.mark';
 
 /** A named layout of `backups/manual/` and what the rule keeps of it. */
 interface GoldenLayout {
@@ -51,6 +52,8 @@ interface GoldenLayout {
   readonly keepUnmarked: readonly number[];
   /** The `<ms>` of the folders in `keepUnjudged`, in listing order. */
   readonly keepUnjudged: readonly number[];
+  /** The `<ms>` of the folders in `keepProtected` (ADR-0048 §2), in listing order; none if left out. */
+  readonly keepProtected?: readonly number[];
   /** How many failed reads the judgement reports: each unjudged folder or skipped entry once. */
   readonly reported: number;
   /**
@@ -100,11 +103,32 @@ function mark(files: FakeLeftoverFiles, takenAt: number): void {
   files.addFile(`${MANUAL}/${takenAt}/${MARKER}`);
 }
 
+/** The protection of ADR-0048 §2. */
+function keep(files: FakeLeftoverFiles, takenAt: number): void {
+  files.addFile(`${MANUAL}/${takenAt}/${KEEP_MARK}`);
+}
+
 /** The marker sits there, but its `kind` throws (a link, another entry type, a failed lstat). */
 function unreadableMarker(files: FakeLeftoverFiles, takenAt: number): void {
   mark(files, takenAt);
   files.failOn('kind', `${MANUAL}/${takenAt}/${MARKER}`);
 }
+
+/** Everything in the layout whose folders all have a `keep.mark` in doubt. */
+const ALL_IN_DOUBT: readonly string[] = [
+  '1000',
+  `1000/${KEEP_MARK}`,
+  `1000/${ZIP}`,
+  '2000',
+  `2000/${KEEP_MARK}`,
+  `2000/${ZIP}`,
+  '3000',
+  `3000/${ZIP}`,
+  '4000',
+  `4000/${KEEP_MARK}`,
+  `4000/${MARKER}`,
+  `4000/${ZIP}`,
+];
 
 const GOLDEN_LAYOUTS: readonly GoldenLayout[] = [
   {
@@ -511,6 +535,120 @@ const GOLDEN_LAYOUTS: readonly GoldenLayout[] = [
     // The judgement, the refused delete, and the marker clearing refused.
     normalModeB8: { after: ['5000', `5000/${MARKER}`], reported: 3 },
   },
+  {
+    // ADR-0048 §2: the protected folders are the newest of their kind and still push nothing out.
+    // Every path keeps them, B8 in normal mode included; only the cleanup removes a `*.partial`.
+    name: 'a protected marked, unmarked and cut-short folder next to older unprotected ones',
+    arrange: (files) => {
+      mark(files, 1000);
+      intactZip(files, 1000);
+      intactZip(files, 2000);
+      mark(files, 3000);
+      intactZip(files, 3000);
+      keep(files, 3000);
+      partial(files, 3000);
+      intactZip(files, 4000);
+      keep(files, 4000);
+      cutShort(files, 5000);
+      keep(files, 5000);
+    },
+    keepMarked: [1000],
+    keepUnmarked: [2000],
+    keepUnjudged: [],
+    keepProtected: [3000, 4000, 5000],
+    reported: 0,
+    afterCleanup: [
+      '1000',
+      `1000/${MARKER}`,
+      `1000/${ZIP}`,
+      '2000',
+      `2000/${ZIP}`,
+      '3000',
+      `3000/${KEEP_MARK}`,
+      `3000/${MARKER}`,
+      `3000/${ZIP}`,
+      '4000',
+      `4000/${KEEP_MARK}`,
+      `4000/${ZIP}`,
+      '5000',
+      `5000/${KEEP_MARK}`,
+      `5000/${ZIP}`,
+    ],
+    safeModeB8: {
+      after: [
+        '1000',
+        `1000/${MARKER}`,
+        `1000/${ZIP}`,
+        '3000',
+        `3000/${KEEP_MARK}`,
+        `3000/${MARKER}`,
+        `3000/${ZIP}`,
+        `3000/${ZIP}.partial`,
+        '4000',
+        `4000/${KEEP_MARK}`,
+        `4000/${ZIP}`,
+        '5000',
+        `5000/${KEEP_MARK}`,
+        `5000/${ZIP}`,
+      ],
+      reported: 0,
+    },
+    normalModeB8: {
+      after: [
+        '3000',
+        `3000/${KEEP_MARK}`,
+        `3000/${MARKER}`,
+        `3000/${ZIP}`,
+        `3000/${ZIP}.partial`,
+        '4000',
+        `4000/${KEEP_MARK}`,
+        `4000/${ZIP}`,
+        '5000',
+        `5000/${KEEP_MARK}`,
+        `5000/${ZIP}`,
+      ],
+      reported: 0,
+    },
+  },
+  {
+    // In doubt a folder is protected: a folder, a link or a failing check at `keep.mark` (the last
+    // two reported once each), also in an unjudged folder, which reports its marker as well.
+    name: 'keep.mark as a folder, as a link, with a failing check and in an unjudged folder',
+    arrange: (files) => {
+      intactZip(files, 1000);
+      files.addDirectory(`${MANUAL}/1000/${KEEP_MARK}`);
+      intactZip(files, 2000);
+      files.addLink(`${MANUAL}/2000/${KEEP_MARK}`);
+      intactZip(files, 3000);
+      files.failOn('kind', `${MANUAL}/3000/${KEEP_MARK}`);
+      unreadableMarker(files, 4000);
+      intactZip(files, 4000);
+      keep(files, 4000);
+    },
+    keepMarked: [],
+    keepUnmarked: [],
+    keepUnjudged: [],
+    keepProtected: [1000, 2000, 3000, 4000],
+    reported: 3,
+    afterCleanup: ALL_IN_DOUBT,
+    safeModeB8: { after: ALL_IN_DOUBT, reported: 3 },
+    normalModeB8: { after: ALL_IN_DOUBT, reported: 3 },
+  },
+  {
+    // Without an entry named `*.zip`, `keep.mark` protects nothing: the rules of ADR-0034 decide.
+    name: 'keep.mark without a ZIP',
+    arrange: (files) => {
+      keep(files, 1000);
+      partial(files, 1000);
+    },
+    keepMarked: [],
+    keepUnmarked: [],
+    keepUnjudged: [],
+    reported: 0,
+    afterCleanup: [],
+    safeModeB8: { after: [], reported: 0 },
+    normalModeB8: { after: [], reported: 0 },
+  },
 ];
 
 /** Judges `backups/manual/` and returns the folders and how many reads failed. */
@@ -572,6 +710,7 @@ function expectB8Run(
     manualFolder: MANUAL,
     newFolder,
     mode,
+    protectedFolders: [],
     reportError: (error) => reported.push(error),
   });
 
@@ -605,6 +744,7 @@ describe('golden layouts of backups/manual/ (ADR-0034 §5)', () => {
         expect(takenAtOf(sets.keepMarked)).toEqual(layout.keepMarked);
         expect(takenAtOf(sets.keepUnmarked)).toEqual(layout.keepUnmarked);
         expect(takenAtOf(sets.keepUnjudged)).toEqual(layout.keepUnjudged);
+        expect(takenAtOf(sets.keepProtected)).toEqual(layout.keepProtected ?? []);
         expect(reported).toBe(layout.reported);
       });
 

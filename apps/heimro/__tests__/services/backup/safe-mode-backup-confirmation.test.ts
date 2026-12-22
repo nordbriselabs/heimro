@@ -112,7 +112,7 @@ describe('safeModeBackupConfirmation', () => {
 
     expect(dialog?.title).toBe(CONFIRMATION_TITLE);
     expect(dialog?.message).toBe(
-      'Auf diesem Gerät liegt ein Backup vom Dienstag, 1. Dezember 2026. Ein neues Backup löscht es. Diese Version von Heimro kann das neue Backup vielleicht nicht wiederherstellen, das vorherige vielleicht schon. Das vorherige deshalb zuerst teilen und sicher ablegen, zum Beispiel auf einem Computer.',
+      'Auf diesem Gerät liegt ein Backup vom Dienstag, 1. Dezember 2026. Ein neues Backup löscht es, außer es enthält vielleicht Fotos oder Dokumente, die auf dem Gerät fehlen. Diese Version von Heimro kann das neue Backup vielleicht nicht wiederherstellen, das vorherige vielleicht schon. Das vorherige deshalb zuerst teilen und sicher ablegen, zum Beispiel auf einem Computer.',
     );
     // Android's order: neutral, negative, positive.
     expect(labelsOf(dialog)).toEqual([
@@ -143,7 +143,7 @@ describe('safeModeBackupConfirmation', () => {
 
     expect(dialog?.title).toBe(CONFIRMATION_TITLE);
     expect(dialog?.message).toBe(
-      `Auf diesem Gerät liegen ein Backup vom Dienstag, 1. Dezember 2026 und ein älteres vom Sonntag, 1. November 2026. Ein neues Backup löscht die vorherigen Backups. Diese Version von Heimro kann das neue Backup vielleicht nicht wiederherstellen, die vorherigen vielleicht schon. Heimro kann das Backup vom Dienstag, 1. Dezember 2026 gerade nicht lesen und deshalb nicht zum Teilen anbieten. Das ältere vom Sonntag, 1. November 2026 deshalb zuerst teilen und sicher ablegen, zum Beispiel auf einem Computer. Um auch das vom Dienstag, 1. Dezember 2026 zu behalten, abbrechen und ${CLOSE_HEIMRO} und das Backup erneut starten.`,
+      `Auf diesem Gerät liegen ein Backup vom Dienstag, 1. Dezember 2026 und ein älteres vom Sonntag, 1. November 2026. Ein neues Backup löscht die vorherigen Backups, außer sie enthalten vielleicht Fotos oder Dokumente, die auf dem Gerät fehlen. Diese Version von Heimro kann das neue Backup vielleicht nicht wiederherstellen, die vorherigen vielleicht schon. Heimro kann das Backup vom Dienstag, 1. Dezember 2026 gerade nicht lesen und deshalb nicht zum Teilen anbieten. Das ältere vom Sonntag, 1. November 2026 deshalb zuerst teilen und sicher ablegen, zum Beispiel auf einem Computer. Um auch das vom Dienstag, 1. Dezember 2026 zu behalten, abbrechen und ${CLOSE_HEIMRO} und das Backup erneut starten.`,
     );
     expect(labelsOf(dialog)).toEqual([
       ['share-previous', 'Älteres teilen', 'default'],
@@ -157,7 +157,7 @@ describe('safeModeBackupConfirmation', () => {
     const dialog = safeModeBackupConfirmation({ kind: 'unknown' }, TEXTS);
 
     expect(dialog?.message).toBe(
-      `Heimro konnte nicht prüfen, ob auf diesem Gerät schon ein Backup liegt. Ein neues Backup löscht ein vorheriges. Diese Version von Heimro kann das neue Backup vielleicht nicht wiederherstellen. Um ein vorheriges Backup zu behalten, abbrechen und ${CLOSE_HEIMRO} und das Backup erneut starten.`,
+      `Heimro konnte nicht prüfen, ob auf diesem Gerät schon ein Backup liegt. Ein neues Backup löscht ein vorheriges, außer es enthält vielleicht Fotos oder Dokumente, die auf dem Gerät fehlen. Diese Version von Heimro kann das neue Backup vielleicht nicht wiederherstellen. Um ein vorheriges Backup zu behalten, abbrechen und ${CLOSE_HEIMRO} und das Backup erneut starten.`,
     );
     expect(labelsOf(dialog)?.map(([choice]) => choice)).toEqual(['cancel', 'create-backup']);
   });
@@ -178,7 +178,7 @@ describe('afterShareConfirmation', () => {
 
     expect(dialog.title).toBe(AFTER_SHARE_TITLE);
     expect(dialog.message).toBe(
-      'Ist das Backup vom Dienstag, 1. Dezember 2026 sicher abgelegt, zum Beispiel auf einem Computer? Erst dann das neue Backup erstellen. Es löscht das vorherige auf diesem Gerät.',
+      'Ist das Backup vom Dienstag, 1. Dezember 2026 sicher abgelegt, zum Beispiel auf einem Computer? Erst dann das neue Backup erstellen. Es löscht das vorherige auf diesem Gerät, außer es enthält vielleicht Fotos oder Dokumente, die auf dem Gerät fehlen.',
     );
     expect(labelsOf(dialog)).toEqual([
       ['share-previous', 'Erneut teilen', 'default'],
@@ -193,7 +193,7 @@ describe('afterShareConfirmation', () => {
 
     expect(dialog.title).toBe(AFTER_SHARE_TITLE);
     expect(dialog.message).toBe(
-      'Ist das Backup vom Sonntag, 1. November 2026 sicher abgelegt, zum Beispiel auf einem Computer? Erst dann das neue Backup erstellen. Es löscht die vorherigen Backups auf diesem Gerät.',
+      'Ist das Backup vom Sonntag, 1. November 2026 sicher abgelegt, zum Beispiel auf einem Computer? Erst dann das neue Backup erstellen. Es löscht die vorherigen Backups auf diesem Gerät, außer sie enthalten vielleicht Fotos oder Dokumente, die auf dem Gerät fehlen.',
     );
     expect(labelsOf(dialog)?.map(([choice]) => choice)).toEqual([
       'share-previous',

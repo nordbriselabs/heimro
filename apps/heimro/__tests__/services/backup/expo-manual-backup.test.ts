@@ -251,6 +251,24 @@ describe('createLiveManualBackup', () => {
     expect(zips.map(inDocuments)).toEqual([second.zipPath]);
   });
 
+  it('keeps the backup that holds a photo missing now, also after the next start (ADR-0048)', async () => {
+    service.liveNoBackupReason();
+    seed();
+    const first = createdBackup(await service.createLiveManualBackup(request()));
+    removeTree(inDocuments(`data/files/photo/${PHOTO_ID}.jpg`));
+
+    const second = createdBackup(await service.createLiveManualBackup(request()));
+    const third = createdBackup(await service.createLiveManualBackup(request()));
+
+    expect(second.missingFiles).toBe(2);
+    expect(isIntact(first.zipPath)).toBe(true);
+    const entries = container().documentEntries();
+    expect(entries).toContain(`backups/manual/${first.takenAt}/keep.mark`);
+    expect(entries.filter((path) => path.endsWith('.zip')).map(inDocuments)).toEqual(
+      [first.zipPath, third.zipPath].sort(),
+    );
+  });
+
   it('writes nothing and keeps the lock free after a cancel', async () => {
     const outcome = await service.createLiveManualBackup(request({ signal: { aborted: true } }));
 

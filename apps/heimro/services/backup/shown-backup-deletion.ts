@@ -41,7 +41,7 @@ import {
 
 /** What the screen showed when the user chose a delete, each entry by its `<ms>`. */
 export interface ShownManualBackups {
-  /** The `<ms>` of each backup shown as a backup (from `keepMarked` and `keepUnmarked`). */
+  /** The `<ms>` of each backup shown as a backup (`keepMarked`, `keepUnmarked`, `keepProtected`). */
   readonly backups: readonly number[];
   /** The `<ms>` of each further copy shown (an unjudged folder with a regular `*.zip`). */
   readonly furtherCopies: readonly number[];

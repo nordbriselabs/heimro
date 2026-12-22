@@ -6,7 +6,9 @@
  * 0. **No handle on `data/home.db`** (R0 lets a restore start then): `reopen` opens it once more,
  *    with ADR-0011's connection setup and no migration. Still no handle: nothing can be backed up,
  *    so the outcome offers the folder fallback, which the app confirms a second time.
- * 1. B2–B9 into `pending.zip`. No step after the rename: the old `safety.zip` is never deleted or
+ * 1. B2–B9 into `pending.zip`. If files are missing, the manual backups that may hold them are
+ *    protected before the rename, so before R9 (ADR-0048 §1); a failure there stops the restore.
+ *    No step after the rename: the old `safety.zip` is never deleted or
  *    overwritten here (P2 replaces it once the restore passed), and `last_backup_at` is a manual
  *    backup's.
  * 2. **`snapshot-damaged` on the first copy:** wait until `createBackupSnapshot` settled (its copy's
@@ -21,11 +23,12 @@
  *    with a retry. Lack of space and a B3 timeout among them, so neither ever leads to the folder
  *    fallback.
  *
- * Crash safety. R8 only writes `backups/`, `backups/safety/`, `backup-work/` and
- * `pending.zip(.partial)`; `data/` is only read, under the restore's data lock. `pending.zip`
- * appears only by B8's rename after the read-back, so its name always means complete and
- * verified. Every leftover of a crash or failure (`backup-work/`, `*.partial`, `pending.zip`) is
- * one the leftover cleanup of the next start or R0 deletes; `safety.zip` and the manual backup
+ * Crash safety. R8 only writes `backups/`, `backups/safety/`, `backup-work/`,
+ * `pending.zip(.partial)` and an empty `keep.mark` in the folder of a manual backup; `data/` is
+ * only read, under the restore's data lock. `pending.zip` appears only by B8's rename after the
+ * read-back, so its name always means complete and verified. Every leftover of a crash or failure
+ * (`backup-work/`, `*.partial`, `pending.zip`) is one the leftover cleanup of the next start or R0
+ * deletes; `safety.zip` and the manual backup
  * stay. Until R9 writes the marker, a crash anywhere leaves `data/` as it was.
  *
  * The caller holds the data lock and ran R0–R7; it writes the marker (R9) with `safety` `zip` after
