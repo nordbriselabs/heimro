@@ -14,7 +14,8 @@
  * `FineTuneScreen` (#255); an alignment saved there shows on return. A stored alignment beyond a
  * threshold of ADR-0043 §5 gets a calm warning that blocks nothing (#256). With a usable stored
  * alignment, "Markierungen übertragen" copies the markings of the overlay photo to the base photo
- * after a confirmation (`TransferSection`, #257), the only thing written here.
+ * after a confirmation (`TransferSection`, #257). Above the comparison, a tip on taking shell photos
+ * shows until the user closes it (`PhotoTip`, #258). Nothing else is written here.
  */
 import {
   alignmentWarnings,
@@ -51,6 +52,7 @@ import {
   type OverlayPair,
   type OverlayRole,
 } from './overlay-selection';
+import { PhotoTip, usePhotoTip, type PhotoTipState } from './photo-tip';
 import { TransferSection } from './transfer-section';
 
 /** Android's minimum touch target, as in `ActionButton`. */
@@ -66,6 +68,8 @@ export interface OverlayScreenProps {
 
 /** The overlay of the Wall `wallId`, or why it cannot be shown. */
 export function OverlayScreen({ wallId, resolveUri }: OverlayScreenProps) {
+  // Here, not below the frame, so a read that fails on return cannot bring a closed tip back.
+  const tip = usePhotoTip();
   return (
     <RouteEntityScreen
       param={wallId}
@@ -79,6 +83,7 @@ export function OverlayScreen({ wallId, resolveUri }: OverlayScreenProps) {
           access={access}
           resolveUri={resolveUri}
           reload={reload}
+          tip={tip}
         />
       )}
     </RouteEntityScreen>
@@ -91,12 +96,14 @@ function OverlaySelection({
   access,
   resolveUri,
   reload,
+  tip,
 }: {
   readonly wall: Wall;
   readonly photos: WallPhotosRead;
   readonly access: ReadyDataAccess;
   readonly resolveUri: ResolveStoredFileUri;
   readonly reload: () => void;
+  readonly tip: PhotoTipState;
 }) {
   const { t } = useTranslation();
   // What the user chose; null until the first choice, then `resolvePair` starts with the default.
@@ -119,6 +126,7 @@ function OverlaySelection({
           </View>
         ) : (
           <>
+            <PhotoTip tip={tip} />
             <PairComparison
               photos={photos.photos}
               pair={pair}

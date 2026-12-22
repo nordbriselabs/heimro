@@ -160,6 +160,12 @@ export const de = {
     tooFewPhotosTitle: 'Zu wenige Fotos',
     tooFewPhotos:
       'Für die Überlagerung braucht diese Wand mindestens zwei Fotos. Ein weiteres Foto dieser Wand aufnehmen und die Überlagerung dann erneut öffnen.',
+    // Shown until the user closes it, then never again on this device (#258).
+    photoTip: {
+      title: 'Tipp für Rohbaufotos',
+      text: 'Rohbaufotos möglichst frontal und immer vom selben Standort aufnehmen. Dann passen sie in der Überlagerung besser zum Foto der fertigen Wand.',
+      close: 'Verstanden',
+    },
     alignmentTitle: 'Ausrichtung',
     alignmentStored: 'Für diese beiden Fotos ist eine Ausrichtung gespeichert und geladen.',
     alignmentNone: 'Diese beiden Fotos sind noch nicht aufeinander ausgerichtet.',
