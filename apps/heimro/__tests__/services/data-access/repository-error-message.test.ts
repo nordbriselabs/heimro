@@ -175,6 +175,15 @@ describe('repositoryErrorKeys', () => {
       },
     ],
     [
+      'a failed read of device_local, which names no entity',
+      { code: 'read-failed', entity: null },
+      {
+        title: 'dataAccess.error.notLoadedTitle',
+        message: 'dataAccess.error.readFailed',
+        action: { kind: 'retry', label: 'dataAccess.error.action.retry' },
+      },
+    ],
+    [
       'a failed ROLLBACK, after which nothing may retry',
       { code: 'rollback-failed' },
       {

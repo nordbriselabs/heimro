@@ -8,6 +8,12 @@ export {
 export { createCalibrationRepository, type CalibrationRepository } from './calibration-repository';
 export type { RepositoryContext } from './context';
 export { createFloorRepository, type FloorRepository } from './floor-repository';
+export {
+  createHintRepository,
+  HINT_KEYS,
+  type HintKey,
+  type HintRepository,
+} from './hint-repository';
 export { createMeasurementRepository, type MeasurementRepository } from './measurement-repository';
 export {
   createPhotoAlignmentRepository,

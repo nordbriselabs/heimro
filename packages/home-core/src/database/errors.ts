@@ -339,9 +339,10 @@ export type DatabaseErrorDetail =
       /**
        * The table of the failing statement, such as `room` or `change_log`; null for `begin` and
        * `commit`, and for `device_local` (written outside the entity tables). So `statement`
-       * with null is the device setup at start (`ensureDeviceId`) or storing the last backup
-       * time after a manual backup (`recordLastBackupAt`), not a save by the user: the app words
-       * it differently from "Speichern fehlgeschlagen", by the call that threw.
+       * with null is the device setup at start (`ensureDeviceId`), storing the last backup time
+       * after a manual backup (`recordLastBackupAt`) or marking a hint as seen
+       * (`HintRepository.markSeen`), not a save by the user: the app words it differently from
+       * "Speichern fehlgeschlagen", by the call that threw.
        */
       readonly entity: SyncedEntity | 'change_log' | null;
     }
@@ -392,11 +393,12 @@ export type DatabaseErrorDetail =
   | { readonly code: 'assignment-mismatch'; readonly entity: SyncedEntity; readonly column: string }
   /**
    * A repository read did not happen: the driver threw while selecting rows of `entity` outside
-   * a write transaction. Nothing was written. The driver's error is the hidden `cause`; the
-   * detail never carries a stored value or an ID. The app offers to try again; if the retry fails
-   * too, it offers a backup (ADR-0012) and a restart of the app, never a dead end.
+   * a write transaction; null stands for `device_local` (`HintRepository.isSeen`), as in
+   * `write-failed`. Nothing was written. The driver's error is the hidden `cause`; the detail
+   * never carries a stored value or an ID. The app offers to try again; if the retry fails too, it
+   * offers a backup (ADR-0012) and a restart of the app, never a dead end.
    */
-  | { readonly code: 'read-failed'; readonly entity: SyncedEntity }
+  | { readonly code: 'read-failed'; readonly entity: SyncedEntity | null }
   /**
    * A purge refused to delete a trash group for good, because a row outside the group still
    * references one of its members (ADR-0026, point 2): through a NOT NULL `parent` reference, or

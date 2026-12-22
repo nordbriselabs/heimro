@@ -5,6 +5,8 @@ import type Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { APP_SCHEMA_VERSION } from '../migrations/bundle-version';
 import { runMigrations } from '../migrations/runner';
+import { createHintRepository, type HintRepository } from '../repositories/hint-repository';
+import { ensureDeviceId } from '../store/device-id';
 import type { Clock } from '../sync';
 import {
   fillPropertyWithAllEntities,
@@ -114,6 +116,16 @@ async function restore(archive: Uint8Array, driver: CheckCopyDriver) {
   return { ok: true as const, value: { ...staged.value, checked } };
 }
 
+/** The hints of `db`, which already has the app's schema and a device ID. */
+function hintsOf(db: TestDatabase): HintRepository {
+  const { database } = runMigrations(db, noCopy);
+  if (database === null) throw new Error('expected a database at the latest schema');
+  const deviceId = ensureDeviceId(database, () => {
+    throw new Error('expected a stored device ID');
+  });
+  return createHintRepository({ db: database, clock, deviceId });
+}
+
 /** Every table of `client` but `device_local`, which R7 replaces with the device's own rows. */
 function digestsWithoutDeviceLocal(client: Database.Database): Record<string, string> {
   const { device_local: _deviceLocal, ...rest } = tableDigests(client);
@@ -184,6 +196,25 @@ describe.each<CheckCopyDriver>(['better-sqlite3', 'expo-like'])(
       expect(fileDigests(join(stagingDir, 'files'))).toEqual(referencedFiles);
       expect(restored.value.verdict.manifest.missingFiles).toEqual([MISSING_FILE]);
       expect(tableDigests(target.$client)).toEqual(targetBefore);
+    });
+
+    it("keeps the device's seen hints, not those of the backup (R7)", async () => {
+      hintsOf(source).markSeen('hint_seen.first_drawing');
+      hintsOf(target).markSeen('hint_seen.overlay_photo_tip');
+      const archive = await backUp(driver);
+
+      const restored = await restore(archive.bytes, driver);
+
+      expect(restored).toMatchObject({ ok: true, value: { checked: { deviceLocalRows: 2 } } });
+      if (!restored.ok) return;
+      const staged = openFileDatabase(restored.value.stagedPath);
+      try {
+        const hints = hintsOf(staged);
+        expect(hints.isSeen('hint_seen.overlay_photo_tip')).toBe(true);
+        expect(hints.isSeen('hint_seen.first_drawing')).toBe(false);
+      } finally {
+        staged.$client.close();
+      }
     });
 
     it.each([DATABASE_ENTRY, `${FILES_PREFIX}photo/trashed.jpg`])(
