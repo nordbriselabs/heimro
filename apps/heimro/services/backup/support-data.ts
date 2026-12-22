@@ -323,8 +323,8 @@ class SupportArchiveMismatchError extends Error {
  * only, never an ID, a path or an error text (ADR-0028 §2).
  *
  * `purge_files_kept` is `{ "manual": <n>, "automatic": <n>, "pending": <n> }`: the purged rows'
- * files the purges of this session left on the device, and those of the automatic purge whose
- * note is not shown yet (ADR-0026 §4; #167). Counts only.
+ * files the purges of this session left on the device, and those whose note is not shown yet
+ * (ADR-0026 §4; #167). Counts only.
  *
  * @throws {RangeError} if `createdAt` is no safe integer ≥ 0, or `state`, `walCheckpoint`,
  *   a count of `walCheckpointMisses` or `purgeFilesKept` or an `app` field is not of its form.

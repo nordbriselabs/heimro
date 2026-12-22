@@ -61,6 +61,7 @@ const emptied = (
   failed: [],
   stopped: false,
   filesStep: 'done',
+  keptFiles: 0,
   ...overrides,
 });
 
@@ -145,6 +146,7 @@ describe('confirmAndEmptyTrash', () => {
     await expect(confirmAndEmptyTrash(fake.request, deps(ask))).resolves.toEqual({
       kind: 'done',
       open: null,
+      keptFiles: 0,
     });
 
     expect(shown[0]).toMatchObject({
@@ -320,6 +322,7 @@ describe('confirmAndEmptyTrash', () => {
     await expect(confirmAndEmptyTrash(fake.request, deps(ask))).resolves.toEqual({
       kind: 'done',
       open: null,
+      keptFiles: 0,
     });
     expect(
       shown[1]?.message.startsWith(
@@ -373,6 +376,7 @@ describe('confirmAndEmptyTrash', () => {
     await expect(confirmAndEmptyTrash(fake.request, deps(ask))).resolves.toEqual({
       kind: 'done',
       open: null,
+      keptFiles: 0,
     });
     expect(shown[1]?.message).toContain('Bis zum Neustart ändert Heimro keine Daten.');
     // The last group's state is not certain after `rollback-failed`.
@@ -390,6 +394,7 @@ describe('confirmAndEmptyTrash', () => {
     await expect(confirmAndEmptyTrash(fake.request, deps(ask))).resolves.toEqual({
       kind: 'done',
       open: null,
+      keptFiles: 0,
     });
     expect(shown.map((dialog) => dialog.title)).toEqual([
       'Papierkorb leeren?',
@@ -415,9 +420,36 @@ describe('confirmAndEmptyTrash', () => {
     await expect(confirmAndEmptyTrash(fake.request, deps(ask))).resolves.toEqual({
       kind: 'done',
       open: { state: 'trashed', entity: 'wall', id: id('9') },
+      keptFiles: 0,
     });
     expect(shown).toHaveLength(2);
   });
+
+  it.each([['close'], ['open']])(
+    'hands on the files that stay, whatever failed or is blocked (%s)',
+    async (answer) => {
+      const fake = fakeCalls();
+      fake.outcomes.push(
+        emptied({
+          keptFiles: 3,
+          blocked: [blockedGroup(ROOM, 'active')],
+          failed: [
+            {
+              group: { ...PHOTO.root, deletedAt: DELETED_AT },
+              error: new DatabaseError({ code: 'entity-not-found', entity: 'photo', id: id('2') }),
+            },
+          ],
+        }),
+      );
+      const { ask, shown } = fakeAsk('empty', 'reload', answer);
+
+      await expect(confirmAndEmptyTrash(fake.request, deps(ask))).resolves.toMatchObject({
+        kind: 'done',
+        keptFiles: 3,
+      });
+      expect(shown).toHaveLength(3);
+    },
+  );
 
   it('names a blocked group the list no longer has by its kind', async () => {
     const fake = fakeCalls([PHOTO]);

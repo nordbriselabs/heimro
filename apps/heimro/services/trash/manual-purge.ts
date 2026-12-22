@@ -69,7 +69,7 @@ export interface ManualPurgeOptions {
   readonly checkpointMisses: WalCheckpointMissCounter;
   /**
    * Where the files the purge left are counted for the support data (`sessionKeptPurgedFiles`;
-   * ADR-0026 §4). A manual purge never adds to the pending note: its screen shows it at once.
+   * ADR-0026 §4). It adds nothing to the pending note: the screen shows the outcome's count.
    */
   readonly keptFiles: KeptPurgedFilesCounter;
   /** Closes `database` after a `rollback-failed`, so nothing writes on it until a restart. */
@@ -147,7 +147,11 @@ async function purgeUnderLock(
   }
   // `truncated` counts nothing; a miss never fails the purge (ADR-0028 §2).
   options.checkpointMisses.record(purge.walCheckpoint, timeOf(options.clock));
-  const files = await runFilesStep({ context, purge }, options);
+  const files = await runFilesStep(
+    () => options.deletePurgedFiles({ context, purge }),
+    purge,
+    options.reportError,
+  );
   options.keptFiles.recordManual(files.keptFiles);
   return {
     kind: 'purged',
@@ -188,36 +192,21 @@ export function checkPreconditions(
 }
 
 /**
- * The file step and the files it left; its error is reported, never thrown. A throw deleted
- * nothing (`purged-files-step.ts`), so every distinct candidate stays.
+ * Runs the file step after `purge` committed and counts the files it left; its throw or rejection
+ * is reported as `purged-files`, never thrown. A throw deleted nothing (`purged-files-step.ts`),
+ * so every distinct candidate stays. Shared with "Papierkorb leeren" (`empty-trash.ts`).
  */
-async function runFilesStep(
-  input: ManualPurgeFilesInput,
-  options: ManualPurgeOptions,
+export async function runFilesStep(
+  step: () => PurgedFilesCounts | void | Promise<PurgedFilesCounts | void>,
+  purge: { readonly filePaths: readonly string[] },
+  reportError: ReportError,
 ): Promise<{ readonly status: 'done' | 'failed'; readonly keptFiles: number }> {
   try {
-    const counts = await options.deletePurgedFiles(input);
+    const counts = await step();
     return { status: 'done', keptFiles: keptFileCount(counts) };
   } catch (error: unknown) {
-    options.reportError(new ManualPurgeStepFailedError('purged-files', error));
-    return { status: 'failed', keptFiles: unremovedCandidateCount(input.purge) };
-  }
-}
-
-/**
- * Runs a file step after a purge committed; its throw or rejection is reported as `purged-files`,
- * never thrown. Used by "Papierkorb leeren" (`empty-trash.ts`).
- */
-export async function runReportedFilesStep(
-  step: () => unknown,
-  reportError: ReportError,
-): Promise<'done' | 'failed'> {
-  try {
-    await step();
-    return 'done';
-  } catch (error: unknown) {
     reportError(new ManualPurgeStepFailedError('purged-files', error));
-    return 'failed';
+    return { status: 'failed', keptFiles: unremovedCandidateCount(purge) };
   }
 }
 

@@ -19,6 +19,13 @@ import type { BlockingItem } from './purge-group';
 export interface EmptyTrashHandlers {
   /** The run went through, or a failure asked to read the trash again. */
   readonly onReload: () => void;
+  /**
+   * A run ended: `keptFiles` of its files stay on the device for now (0 if none, or if the run
+   * broke off and the number is not known), for the calm note (#285). `open`: the item `onOpen`
+   * gets next, or null. Called before `onReload`, and also when the user has left the screen, so
+   * the note can wait for the next visit.
+   */
+  readonly onEmptied: (keptFiles: number, open: BlockingItem | null) => void;
   /** The user chose to open the item that blocks a group. */
   readonly onOpen: (item: BlockingItem) => void;
   /** The dialogs; the platform's `Alert` unless a test passes its own. */
@@ -42,6 +49,7 @@ function nextFrame(): Promise<void> {
 
 export function useEmptyTrash({
   onReload,
+  onEmptied,
   onOpen,
   ask = askWithAlert,
 }: EmptyTrashHandlers): EmptyTrashState {
@@ -69,6 +77,8 @@ export function useEmptyTrash({
       };
       void confirmAndEmptyTrash(request, { ask, t, onProgress })
         .then((outcome) => {
+          if (outcome.kind === 'done') onEmptied(outcome.keptFiles, outcome.open);
+          else if (outcome.kind === 'failed' && outcome.reload) onEmptied(0, null);
           if (!mountedRef.current) return;
           switch (outcome.kind) {
             case 'done':
@@ -88,7 +98,7 @@ export function useEmptyTrash({
           setProgress(null);
         });
     },
-    [ask, t, onReload, onOpen],
+    [ask, t, onReload, onEmptied, onOpen],
   );
   return { start, running, progress };
 }
