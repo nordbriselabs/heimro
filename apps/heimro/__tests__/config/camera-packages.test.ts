@@ -138,6 +138,8 @@ function readGradleBuild(source: string): GradleBuild {
   ) {
     unknown.push('another form of force');
   }
+  // Another script can add dependencies this reader never sees.
+  if (/\bapply\b[\s({[]*from\b/.test(rest)) unknown.push('apply from another script');
 
   let cameraxVersion: string | null = null;
   const switchOfConfiguration = new Map<string, string>();
@@ -367,6 +369,9 @@ describe('build.gradle of expo-camera (ADR-0037 §4 point 3)', () => {
     ['a second forced artifact', outside('resolutionStrategy.force "com.google.a:b:1.0"')],
     ['a force block', outside('resolutionStrategy { force "com.google.a:b:1.0" }')],
     ['a second dependencies block', outside('dependencies {\n  implementation "a:b:1"\n}')],
+    ['another script', outside("apply from: 'x.gradle'")],
+    ['another script in a call', outside("apply(from: 'x.gradle')")],
+    ['another script in a block', outside("apply {\n  from 'x.gradle'\n}")],
     ['no dependencies block', source.replace('dependencies {', 'other {')],
     ['no forced artifact', source.replace('resolutionStrategy.force', 'println')],
   ])('fails on %s', (_case, changed) => {
