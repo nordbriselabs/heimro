@@ -12,8 +12,9 @@
  * gone is replaced (`resolvePair`). "Fotos ausrichten", or "Neu ausrichten" for a stored or broken
  * alignment, opens `AlignScreen` for the pair (#254), and "Von Hand feinjustieren" for a stored one
  * `FineTuneScreen` (#255); an alignment saved there shows on return. A stored alignment beyond a
- * threshold of ADR-0043 §5 gets a calm warning that blocks nothing (#256). Nothing is written here.
- * The transfer of markings comes with a later issue.
+ * threshold of ADR-0043 §5 gets a calm warning that blocks nothing (#256). With a usable stored
+ * alignment, "Markierungen übertragen" copies the markings of the overlay photo to the base photo
+ * after a confirmation (`TransferSection`, #257), the only thing written here.
  */
 import {
   alignmentWarnings,
@@ -28,7 +29,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { format } from '../../i18n/format';
-import type { Repositories } from '../../services/data-access/guarded-repositories';
+import type { ReadyDataAccess } from '../../services/data-access/data-access';
 import { repositoryErrorKeys } from '../../services/data-access/repository-error-message';
 import type { ResolveStoredFileUri } from '../../services/files/stored-file-uri';
 import type { RouteParam } from '../objects/route-entity';
@@ -50,12 +51,10 @@ import {
   type OverlayPair,
   type OverlayRole,
 } from './overlay-selection';
+import { TransferSection } from './transfer-section';
 
 /** Android's minimum touch target, as in `ActionButton`. */
 const MIN_TOUCH_TARGET = 48;
-
-/** What the overlay reads of the alignments. */
-type AlignmentReader = Pick<Repositories['photoAlignment'], 'getByPair'>;
 
 /** Props of `OverlayScreen`. */
 export interface OverlayScreenProps {
@@ -77,7 +76,7 @@ export function OverlayScreen({ wallId, resolveUri }: OverlayScreenProps) {
         <OverlaySelection
           wall={found.wall}
           photos={found.photos}
-          alignments={access.repositories.photoAlignment}
+          access={access}
           resolveUri={resolveUri}
           reload={reload}
         />
@@ -89,13 +88,13 @@ export function OverlayScreen({ wallId, resolveUri }: OverlayScreenProps) {
 function OverlaySelection({
   wall,
   photos,
-  alignments,
+  access,
   resolveUri,
   reload,
 }: {
   readonly wall: Wall;
   readonly photos: WallPhotosRead;
-  readonly alignments: AlignmentReader;
+  readonly access: ReadyDataAccess;
   readonly resolveUri: ResolveStoredFileUri;
   readonly reload: () => void;
 }) {
@@ -123,7 +122,8 @@ function OverlaySelection({
             <PairComparison
               photos={photos.photos}
               pair={pair}
-              alignments={alignments}
+              access={access}
+              reload={reload}
               resolveUri={resolveUri}
               onAlign={() => router.push(alignHref(wall.id, pair))}
               onFineTune={() => router.push(fineTuneHref(wall.id, pair))}
@@ -149,18 +149,22 @@ function OverlaySelection({
 function PairComparison({
   photos,
   pair: { baseId, overlayId },
-  alignments,
+  access,
+  reload,
   resolveUri,
   onAlign,
   onFineTune,
 }: {
   readonly photos: readonly Photo[];
   readonly pair: OverlayPair;
-  readonly alignments: AlignmentReader;
+  readonly access: ReadyDataAccess;
+  /** Reads the wall and its photos again. */
+  readonly reload: () => void;
   readonly resolveUri: ResolveStoredFileUri;
   readonly onAlign: () => void;
   readonly onFineTune: () => void;
 }) {
+  const alignments = access.repositories.photoAlignment;
   // A retry bumps `attempt`; being a dependency, it makes the memo read again.
   const [attempt, setAttempt] = useState(0);
   const read = useMemo<AlignmentRead>(
@@ -193,6 +197,11 @@ function PairComparison({
         onAlign={onAlign}
         onFineTune={onFineTune}
         onRetry={() => setAttempt((previous) => previous + 1)}
+      />
+      <TransferSection
+        access={access}
+        alignment={alignment.kind === 'stored' ? alignment.alignment : null}
+        onReload={reload}
       />
     </>
   );

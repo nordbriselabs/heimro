@@ -163,6 +163,8 @@ function fakeDistanceStore(data: StoreData) {
       ...current,
       reference: patch.reference ?? current.reference,
       distanceCm: patch.distanceCm ?? current.distanceCm,
+      // As home-core: a typed distance is no estimate.
+      isEstimated: patch.distanceCm === undefined && current.isEstimated,
     };
     data.measurements = data.measurements.map((stored) => (stored.id === id ? changed : stored));
     if (failure !== undefined) throw failure.error;
@@ -305,6 +307,23 @@ describe('the distances of a marking in the photo editor', () => {
     expect(screen.getByText('Decke: 120 cm')).toBeOnTheScreen();
     expect(screen.getAllByRole('radio', { name: /Wandkante|Boden|Decke/ })).toHaveLength(4);
     expect(screen.getByRole('radio', { name: 'Boden' })).toBeChecked();
+  });
+
+  it('shows a transferred distance with "ca." until the user types a new one (#257)', async () => {
+    const floor = distance('01900000-0000-7000-8000-0000000000c2', POWER_LINE.id, 'floor', 30.5);
+    data = { measurements: [LINE_CEILING, { ...floor, isEstimated: true }] };
+    await renderEditor();
+    expect(label(POWER_LINE.id)).toBe('↓ ca. 30,5 cm  ↑ 120 cm');
+
+    await selectLine();
+    expect(screen.getByText('Boden: ca. 30,5 cm')).toBeOnTheScreen();
+    expect(screen.getByText('Decke: 120 cm')).toBeOnTheScreen();
+
+    await type(FLOOR_INPUT, '31');
+    await press('Abstand speichern');
+
+    expect(screen.getByText('Boden: 31 cm')).toBeOnTheScreen();
+    expect(label(POWER_LINE.id)).toBe('↓ 31 cm  ↑ 120 cm');
   });
 
   it('says so for a marking without distances', async () => {
