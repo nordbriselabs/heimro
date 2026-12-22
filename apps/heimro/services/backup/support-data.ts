@@ -45,7 +45,7 @@ import {
 } from '@nordbrise/home-core';
 
 import type { EntryKind } from '../database/data-folder';
-import { joinPath } from '../database/paths';
+import { joinPath, nameOf, parentOf } from '../database/paths';
 import type { KeptPurgedFilesCounts } from '../housekeeping/kept-purged-files';
 import {
   WAL_CHECKPOINT_MISSES,
@@ -105,6 +105,20 @@ const SUPPORT_FILE_NAMES: ReadonlySet<string> = new Set(
     `${baseName}${ZIP_SUFFIX}${PARTIAL_SUFFIX}`,
   ]),
 );
+
+/**
+ * Whether `path` names a finished support data ZIP, `<cache>/support/<32 hex>/<known name>.zip`. By
+ * its name only: it reads nothing.
+ */
+export function isSupportDataZipPath(cacheDirectory: string, path: string): boolean {
+  const folder = parentOf(path);
+  return (
+    parentOf(folder) === joinPath(cacheDirectory, SUPPORT_FOLDER) &&
+    RANDOM_FOLDER_NAME.test(nameOf(folder)) &&
+    SUPPORT_FILE_NAMES.has(nameOf(path)) &&
+    path.endsWith(ZIP_SUFFIX)
+  );
+}
 
 /**
  * The dead ends of ADR-0012 §9 that offer support data, in the order of the list in ADR-0019 §2
@@ -434,14 +448,19 @@ export function writeSupportData(options: WriteSupportDataOptions): Promise<Writ
 /**
  * Deletes every support data file and folder under `<cache>/support/`, under `lock`, so it never
  * runs in the middle of a write and a write that started before it is deleted too. For leaving
- * the screen. Decides with `fileStat` like `removeSupportData`.
+ * the screen. Decides with `fileStat` like `removeSupportData`. A failed delete is tried once more,
+ * still under the same lock: a second turn could delete the file of a write queued in between.
  *
  * @throws {SupportFolderUnexpectedError} as `removeSupportData` does.
  * @throws whatever the file operations throw.
  */
 export function discardSupportData(files: SupportDataFiles, lock: DataLock): Promise<void> {
   return lock.runExclusive(async () => {
-    removeSupportData(files);
+    try {
+      removeSupportData(files);
+    } catch {
+      removeSupportData(files);
+    }
   }, LETS_WRITES_THROUGH);
 }
 

@@ -71,7 +71,11 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   is `services/backup/manual-backup.ts`, its device wiring `expo-manual-backup.ts`; the steps B2–B8
   on the device are `expo-backup-steps.ts`, which the safety backup of a restore reuses. Only
   `expo-share-zip.ts` imports `expo-sharing`, and it takes only a `ShareableZip`, which nothing but
-  the end-record check in `shareable-zip.ts` can create.
+  the end-record check in `shareable-zip.ts` can create. After a failure with ways out (ADR-0012 §9)
+  the screen also shares every finished manual backup and support data (`use-support-data.ts`,
+  `expo-share-support-data.ts`). The support data is deleted when the screen loses the focus, also
+  for another tab, and at every start. Still open: the one-time copy of `safety.zip` and
+  `pending.zip` (ADR-0044).
 - **Manual-backup folders (ADR-0034):** every path that erases folders in `backups/manual/` judges
   them first with `manual-backup-folders.ts` (marked, unmarked, unjudged; the kept sets) and erases
   each one on its own with `removeOrClearFolder` (`manual-backup-folder-removal.ts`), which clears

@@ -1,9 +1,9 @@
 /**
  * Wiring: support data on the device (ADR-0012 §6, #162), over expo-file-system, the `FileStat`
- * module, expo-crypto and the app's data lock. The screen with the ways out (#61) calls
- * `writeLiveSupportData` and hands the path to `shareAsync`, and calls `discardLiveSupportData`
- * when the user leaves it; the start cleanup run (`expo-start-cleanup.ts`) calls
- * `discardSupportDataAtStart` on every start.
+ * module, expo-crypto and the app's data lock. The backup screen calls `writeLiveSupportData`,
+ * shares the path with `shareLiveSupportData` (`expo-share-support-data.ts`) and calls
+ * `discardLiveSupportData` when the user leaves it; the start cleanup run
+ * (`expo-start-cleanup.ts`) calls `discardSupportDataAtStart` on every start.
  *
  * Every delete decides with the native `FileStat` module, loaded on its first use, so nothing is
  * deleted through a link: at app start only inside the start cleanup run (ADR-0025 §2).

@@ -1340,6 +1340,43 @@ describe('removeSupportData and discardSupportData (AC 4)', () => {
     expect(supportEntries()).toEqual([]);
   });
 
+  it('tries a failed delete once more, before a write queued behind it', async () => {
+    await writeSupportData(options());
+    let failures = 1;
+    const discarding = discardSupportData(
+      {
+        ...files,
+        removeFile: (path) => {
+          if (failures > 0) {
+            failures -= 1;
+            throw new Error('fake: busy');
+          }
+          files.removeFile(path);
+        },
+      },
+      lock,
+    );
+    // The user came back at once and shares again: this file has to stay.
+    const next = writeSupportData(options());
+
+    await discarding;
+    const { path } = await next;
+
+    expect(failures).toBe(0);
+    expect(files.tree.has(path)).toBe(true);
+  });
+
+  it('gives up after the second failed delete', async () => {
+    await writeSupportData(options());
+    const removeFile = jest.fn(() => {
+      throw new Error('fake: busy');
+    });
+
+    await expect(discardSupportData({ ...files, removeFile }, lock)).rejects.toThrow('fake: busy');
+
+    expect(removeFile).toHaveBeenCalledTimes(2);
+  });
+
   it('never deletes through a 32-hex folder that is a link, e.g. to a manual backup', async () => {
     const backupFolder = `${DOCUMENTS}/backups/manual/1798761600000`;
     files.addFile(`${backupFolder}/${FILE_BASE_NAME}.zip`, bytes('a backup with that name'));
