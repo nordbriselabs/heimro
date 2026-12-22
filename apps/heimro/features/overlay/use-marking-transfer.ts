@@ -7,8 +7,10 @@
  * - What may follow a failure is the forms' rule (`save-lock.ts`): after an uncertain commit
  *   nothing transfers until "Neu laden" has read whether the copies are stored. The lock ends with
  *   the section (another pair, leaving the screen); transferring again is still safe then, since
- *   home-core skips every marking whose copy is on the base photo.
- * - "Erneut versuchen" follows only a try that wrote nothing, so it does not ask again.
+ *   home-core skips every marking whose copy is on the base photo. The exception is a copy in the
+ *   trash: it does not count as on the photo, so a new confirmation creates that copy again.
+ * - "Erneut versuchen" follows only a try that wrote nothing, so it does not ask again. It works
+ *   only while that failed try is the last one: a second tap before the next render does nothing.
  */
 import type { EntityId, PhotoAlignment } from '@nordbrise/home-core';
 import type { TFunction } from 'i18next';
@@ -17,7 +19,7 @@ import { useTranslation } from 'react-i18next';
 
 import type { ReadyDataAccess } from '../../services/data-access/data-access';
 import { askWithAlert, type Dialog } from '../../services/dialog';
-import { useSaveLock, type SaveLock } from '../ui/save-lock';
+import { saveFailureKeys, useSaveLock, type SaveLock } from '../ui/save-lock';
 import { recheckTransfer, transferMarkings, type TransferOutcome } from './transfer-markings';
 
 /** What the section shows: the last transfer, or that "Neu laden" found it stored after all. */
@@ -56,6 +58,8 @@ export function useMarkingTransfer({
   const asking = useRef(false);
   const mounted = useRef(false);
   const givenIds = useRef<readonly EntityId[]>([]);
+  // A ref, not the shown outcome: it closes at once, before the next render.
+  const retryOpen = useRef(false);
 
   useEffect(() => {
     mounted.current = true;
@@ -68,6 +72,7 @@ export function useMarkingTransfer({
     if (!mounted.current || !lock.mayWrite()) return;
     const attempt = transferMarkings(access, alignment.id);
     givenIds.current = attempt.givenIds;
+    retryOpen.current = saveFailureKeys(attempt.outcome)?.action?.kind === 'retry';
     lock.show(attempt.outcome);
   };
 
@@ -84,7 +89,9 @@ export function useMarkingTransfer({
           asking.current = false;
         });
     },
-    retry: transfer,
+    retry: () => {
+      if (retryOpen.current) transfer();
+    },
     reload: () => {
       const found = recheckTransfer(access.repositories, alignment, givenIds.current);
       if (found.kind === 'landed') lock.show(found);

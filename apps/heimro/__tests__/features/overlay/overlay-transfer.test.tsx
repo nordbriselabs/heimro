@@ -11,7 +11,7 @@ import {
   type EntityId,
   type PhotoAlignment,
 } from '@nordbrise/home-core';
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
 
 import { OverlayScreen } from '../../../features/overlay/overlay-screen';
 import type { ReadyDataAccess } from '../../../services/data-access/data-access';
@@ -143,6 +143,18 @@ const button = () => screen.getByRole('button', { name: BUTTON });
 
 async function press(name: string) {
   await fireEvent.press(screen.getByRole('button', { name }));
+}
+
+/** A click as a screen reader's activation sends it; see `pressTwiceBeforeRender`. */
+const CLICK = { nativeEvent: {}, isDefaultPrevented: () => false, stopPropagation() {} };
+
+/** Taps the button `name` twice before React renders again, as a fast double tap can. */
+async function pressTwiceBeforeRender(name: string) {
+  const pressed = screen.getByRole('button', { name });
+  await act(() => {
+    pressed.props.onClick(CLICK);
+    pressed.props.onClick(CLICK);
+  });
 }
 
 /** Taps the button and confirms. */
@@ -286,6 +298,37 @@ describe('transferring the markings on the overlay screen', () => {
     expect(store.copies).toHaveLength(2);
     expect(screen.getByText(DONE)).toBeOnTheScreen();
     expect(screen.queryByText('Nicht übertragen')).toBeNull();
+  });
+
+  it('keeps the result when "Erneut versuchen" is tapped twice before the next render', async () => {
+    await renderScreen();
+    store.queue.push({ landed: false, error: writeFailed('statement') });
+    await transferConfirmed();
+
+    await pressTwiceBeforeRender('Erneut versuchen');
+
+    // The failed try and one retry; the second tap found no failed try to repeat.
+    expect(store.transfer).toHaveBeenCalledTimes(2);
+    expect(store.copies).toHaveLength(2);
+    expect(screen.getByText(DONE)).toBeOnTheScreen();
+    expect(screen.queryByText('Es wurde keine Markierung neu übertragen.')).toBeNull();
+  });
+
+  it('offers "Erneut versuchen" again when the retry fails as well', async () => {
+    await renderScreen();
+    store.queue.push(
+      { landed: false, error: writeFailed('statement') },
+      { landed: false, error: writeFailed('statement') },
+    );
+    await transferConfirmed();
+    await press('Erneut versuchen');
+
+    expect(screen.getByText('Nicht übertragen')).toBeOnTheScreen();
+
+    await press('Erneut versuchen');
+
+    expect(store.transfer).toHaveBeenCalledTimes(3);
+    expect(screen.getByText(DONE)).toBeOnTheScreen();
   });
 
   it('words a blocked write for the transfer', async () => {
