@@ -62,3 +62,4 @@ All architecture decisions of Nordbrise Labs live here – for all products and 
 | 0041 | [JSON format of annotation points and calibration points](0041-json-format-of-annotation-points-and-calibration-points.md)      | home-core | Proposed   |
 | 0042 | [`react-native-svg` as the drawing layer of the photo editor](0042-react-native-svg-as-the-photo-editor-drawing-layer.md)       | heimro    | Proposed   |
 | 0043 | [Storage format of photo alignment](0043-storage-format-of-photo-alignment.md)                                                  | home-core | Proposed   |
+| 0044 | [Document picker and sharing for the backup screen](0044-document-picker-and-sharing-for-the-backup-screen.md)                  | heimro    | Proposed   |
