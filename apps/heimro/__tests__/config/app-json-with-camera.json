@@ -1,0 +1,82 @@
+{
+  "expo": {
+    "name": "Heimro",
+    "slug": "wallory",
+    "version": "0.1.0",
+    "scheme": "heimro",
+    "platforms": ["ios", "android"],
+    "locales": {
+      "de": "./locales/de.json"
+    },
+    "ios": {
+      "bundleIdentifier": "de.nordbriselabs.wallory",
+      "infoPlist": {
+        "NSLocalNetworkUsageDescription": "Nur in der Entwicklungsversion: Der Expo Dev Launcher sucht im lokalen Netzwerk nach dem Entwicklungsserver auf deinem Computer."
+      },
+      "privacyManifests": {
+        "NSPrivacyAccessedAPITypes": [
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryFileTimestamp",
+            "NSPrivacyAccessedAPITypeReasons": ["C617.1"]
+          }
+        ]
+      }
+    },
+    "android": {
+      "package": "de.nordbriselabs.wallory",
+      "allowBackup": false,
+      "blockedPermissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VIDEO",
+        "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
+        "android.permission.ACCESS_NETWORK_STATE"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-router",
+        {
+          "sitemap": false
+        }
+      ],
+      "expo-localization",
+      "expo-sqlite",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "minSdkVersion": 26
+          }
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Heimro nimmt mit der Kamera Fotos von deinen Wänden auf. Die Fotos bleiben auf deinem Gerät.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false,
+          "barcodeScannerEnabled": false
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": false,
+          "cameraPermission": "Heimro nimmt mit der Kamera Fotos von deinen Wänden auf. Die Fotos bleiben auf deinem Gerät.",
+          "microphonePermission": false
+        }
+      ],
+      "./plugins/with-camera-offline"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "e91a57db-7131-4c94-ab59-40895094ef28"
+      }
+    },
+    "owner": "waschndolos"
+  }
+}
