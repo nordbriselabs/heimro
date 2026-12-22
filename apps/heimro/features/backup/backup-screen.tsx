@@ -52,12 +52,17 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
   const supportData = useSupportData(service, ask);
   const safetyBackup = useSafetyBackup(service);
   const copyBusy = isCopyBusy(supportData.progress.kind) || isCopyBusy(safetyBackup.progress.kind);
+  const startBackup = (): void => {
+    // Otherwise the old failure would show again below a new backup that fails too.
+    safetyBackup.clearFailure();
+    create();
+  };
   const manageStorage = useManageStorage(service, ask);
   const message = useMessage({
     view,
     service,
     manageStorage,
-    create,
+    create: startBackup,
     share,
     copyBusy,
     supportFileOnDevice: supportData.file !== null,
@@ -100,7 +105,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
       {offersCreate(view) ? (
         <View style={styles.section}>
           <Text style={styles.secondary}>{t('backup.replaces')}</Text>
-          <ActionButton label={t('backup.create')} onPress={create} />
+          <ActionButton label={t('backup.create')} onPress={startBackup} />
         </View>
       ) : null}
       <Text style={styles.secondary}>{t('backup.restoreLater')}</Text>

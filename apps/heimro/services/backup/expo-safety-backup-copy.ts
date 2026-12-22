@@ -47,7 +47,10 @@ export function copyLiveSafetyBackup(
       Crypto.getRandomValues(array);
     },
     createSha256: createNobleSha256,
-    fileBaseName: i18n.t('backup.safety.fileName'),
+    fileBaseName:
+      kind === 'pending'
+        ? i18n.t('backup.safety.pendingFileName')
+        : i18n.t('backup.safety.fileName'),
     report: reportBackupInDevelopment,
   });
 }

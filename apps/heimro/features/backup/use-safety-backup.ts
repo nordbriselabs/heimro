@@ -56,14 +56,14 @@ export interface SafetyBackupSharing {
   readonly copy: SafetyBackupCopyOnDevice | null;
   /** Copies and shares; a tap while one runs starts nothing. */
   readonly share: (kind: SafetyBackupKind) => void;
+  /** Forgets that the last try failed, for a new backup; a running one goes on. */
+  readonly clearFailure: () => void;
 }
 
 /** One stay of the user on the screen. Whatever outlives it changes nothing any more. */
 interface Visit {
   aborted: boolean;
   running: boolean;
-  /** Whether a copy may exist, so leaving has something to delete. */
-  copied: boolean;
 }
 
 const NONE: SafetyBackupProgress = Object.freeze({ kind: 'none' });
@@ -78,14 +78,15 @@ export function useSafetyBackup(service: SafetyBackupService): SafetyBackupShari
 
   useFocusEffect(
     useCallback(() => {
-      const visit: Visit = { aborted: false, running: false, copied: false };
+      const visit: Visit = { aborted: false, running: false };
       current.current = visit;
       return () => {
         visit.aborted = true;
         current.current = null;
         setProgress(NONE);
         setCopy(null);
-        if (visit.copied) void service.discardSafetyBackupCopy();
+        // Also without a copy of this visit: deleting one of an earlier visit may have failed.
+        void service.discardSafetyBackupCopy();
       };
     }, [service]),
   );
@@ -106,7 +107,6 @@ export function useSafetyBackup(service: SafetyBackupService): SafetyBackupShari
         // The first steps block the JS thread, so the screen draws its busy state before them.
         await nextFrame();
         if (visit.aborted) return;
-        visit.copied = true;
         // Copying deletes the previous copy first.
         showCopy(null);
         let zipPath: string | null;
@@ -141,5 +141,11 @@ export function useSafetyBackup(service: SafetyBackupService): SafetyBackupShari
     [service],
   );
 
-  return { progress, copy, share };
+  const clearFailure = useCallback(() => {
+    setProgress((shown) =>
+      shown.kind === 'not-copied' || shown.kind === 'not-shared' ? NONE : shown,
+    );
+  }, []);
+
+  return { progress, copy, share, clearFailure };
 }

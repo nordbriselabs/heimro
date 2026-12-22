@@ -897,12 +897,15 @@ export const de = {
     },
     // The backups a restore makes of the data before it, shared only as a one-time copy (ADR-0044).
     safety: {
-      // The copy's file name, without `.zip`. Renaming it: append the new name to
-      // `SHARED_BACKUP_BASE_NAMES` in `services/backup/safety-backup-copy.ts` and never remove the
-      // old one, or copies written under it stay in the cache. Plain ASCII.
+      // The copies' file names, without `.zip`; the second is for an interrupted restore. Renaming
+      // one: append the new name to `SHARED_BACKUP_BASE_NAMES` in
+      // `services/backup/safety-backup-copy.ts` and never remove the old one, or copies written
+      // under it stay in the cache. Plain ASCII.
       fileName: 'Heimro-Sicherheits-Backup',
+      pendingFileName: 'Heimro-Sicherheits-Backup-unterbrochene-Wiederherstellung',
+      // No start is promised for the deletion: a start can skip its clean-up (ADR-0025 §5).
       intro:
-        'Vor dem Wiederherstellen legt Heimro ein Sicherheits-Backup der bisherigen Daten an. Es kann Einträge enthalten, die inzwischen endgültig gelöscht sind. Heimro teilt davon eine Kopie und löscht sie, sobald diese Seite verlassen wird. Das Sicherheits-Backup selbst bleibt auf dem Gerät.',
+        'Vor dem Wiederherstellen legt Heimro ein Sicherheits-Backup der bisherigen Daten an. Es kann Einträge enthalten, die inzwischen endgültig gelöscht sind. Heimro teilt davon eine Kopie und löscht sie vom Gerät, sobald diese Seite verlassen wird. Klappt das nicht, versucht Heimro es bei einem späteren Start noch einmal. Das Sicherheits-Backup selbst bleibt auf dem Gerät.',
       share: 'Sicherheits-Backup teilen',
       sharePending: 'Sicherheits-Backup der unterbrochenen Wiederherstellung teilen',
       copying:

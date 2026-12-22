@@ -174,6 +174,12 @@ jest.mock('../../services/backup/expo-manual-backup', () => ({
   ),
   shareLiveManualBackup: jest.fn(() => Promise.resolve()),
 }));
+// Likewise the copy of a safety backup, deleted on every leave (safety-backup-copy.test.ts).
+jest.mock('../../services/backup/expo-safety-backup-copy', () => ({
+  finishedLiveSafetyBackups: jest.fn(() => []),
+  copyLiveSafetyBackup: jest.fn(() => Promise.resolve(null)),
+  discardLiveSafetyBackupCopy: jest.fn(() => Promise.resolve()),
+}));
 jest.mock('../../modules/stored-file-stat/self-test-menu', () => ({
   registerStoredFileStatSelfTest: jest.fn(),
 }));

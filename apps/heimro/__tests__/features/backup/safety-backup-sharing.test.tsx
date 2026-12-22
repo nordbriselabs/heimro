@@ -135,6 +135,10 @@ describe('which safety backups are offered', () => {
     const { calls } = await renderFailed({ finishedSafetyBackups: () => ['pending', 'safety'] });
 
     expect(screen.getByText(/inzwischen endgültig gelöscht sind\. Heimro teilt/)).toBeOnTheScreen();
+    // No start is promised for the deletion, as for the support data.
+    expect(
+      screen.getByText(/versucht Heimro es bei einem späteren Start noch einmal/),
+    ).toBeOnTheScreen();
     await press(SHARE_PENDING);
     await press(SHARE);
 
@@ -237,6 +241,23 @@ describe('sharing one', () => {
     expect(isDisabled(SHARE)).toBe(false);
     expect(calls).toEqual(['copy safety']);
   });
+
+  it.each<[string, Partial<BackupService>]>([
+    ['share', { shareSafetyBackupCopy: () => Promise.reject(new Error('test: no dialog')) }],
+    ['copy', { copySafetyBackup: () => Promise.reject(new Error('test: a bug')) }],
+  ])(
+    'forgets a failed %s when a new backup starts, also if that fails too',
+    async (_case, service) => {
+      await renderFailed(service);
+      await press(SHARE);
+      expect(screen.getByText(FAILED_TITLE)).toBeOnTheScreen();
+
+      await press(RETRY);
+
+      expect(button(SHARE)).toBeOnTheScreen();
+      expect(screen.queryByText(FAILED_TITLE)).toBeNull();
+    },
+  );
 });
 
 describe('too little storage', () => {
@@ -292,15 +313,23 @@ describe('too little storage', () => {
 });
 
 describe('leaving the screen', () => {
-  it('deletes the copy when the screen closes, and nothing without one', async () => {
-    const without = await renderFailed();
-    await without.unmount();
-    expect(without.calls).toEqual([]);
-
+  it('deletes the copy when the screen closes', async () => {
     const { calls, unmount } = await renderFailed();
     await press(SHARE);
     await unmount();
     expect(calls.at(-1)).toBe('discard');
+  });
+
+  it('deletes on every leave, in case deleting the copy of an earlier visit failed', async () => {
+    const { calls } = await renderFailed();
+    await press(SHARE);
+    await blur();
+    await refocus();
+    expect(calls.filter((call) => call === 'discard')).toHaveLength(1);
+
+    await blur();
+
+    expect(calls.filter((call) => call === 'discard')).toHaveLength(2);
   });
 
   it('aborts a running copy, deletes it and never shares it', async () => {
@@ -361,6 +390,6 @@ describe('leaving the screen', () => {
     frame.resolve();
     await settle();
 
-    expect(calls).toEqual([]);
+    expect(calls).toEqual(['discard']);
   });
 });

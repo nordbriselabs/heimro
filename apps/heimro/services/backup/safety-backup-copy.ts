@@ -48,12 +48,14 @@ import { checkedFreeStorage } from './snapshot-files';
 import type { ReadableFile, SupportDataFiles } from './support-data';
 
 /**
- * Every base name the copy was ever written under, one per UI text `backup.safety.fileName` of any
- * locale and app version. Append-only, like `SUPPORT_FILE_BASE_NAMES`: a removed name would leave
- * its copies, unencrypted full backups, in the cache.
+ * Every base name the copy was ever written under, one per UI text `backup.safety.fileName` and
+ * `backup.safety.pendingFileName` of any locale and app version. Append-only, like
+ * `SUPPORT_FILE_BASE_NAMES`: a removed name would leave its copies, unencrypted full backups, in the
+ * cache.
  */
 export const SHARED_BACKUP_BASE_NAMES: readonly string[] = Object.freeze([
   'Heimro-Sicherheits-Backup',
+  'Heimro-Sicherheits-Backup-unterbrochene-Wiederherstellung',
 ]);
 
 /** `<cache>/shared-backup/`: the one folder of the copies. */

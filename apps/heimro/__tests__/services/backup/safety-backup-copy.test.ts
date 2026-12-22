@@ -238,7 +238,16 @@ describe('the data lock', () => {
 
       const path = await live.copyLiveSafetyBackup('pending', STAYS);
 
-      expect(path === null ? null : readBytesOf(path)).toEqual(PENDING_BYTES);
+      if (path === null) throw new Error('test: no copy');
+      expect(readBytesOf(path)).toEqual(PENDING_BYTES);
+      // Another name than the copy of safety.zip, which the path check and the clean-up know too.
+      expect(path.endsWith('/Heimro-Sicherheits-Backup-unterbrochene-Wiederherstellung.zip')).toBe(
+        true,
+      );
+      await shareLiveSafetyBackupCopy(path, STAYS);
+      expect(shareAsync).toHaveBeenCalledTimes(1);
+      await live.discardLiveSafetyBackupCopy();
+      expect(cacheEntries()).toEqual([]);
       expect(container().documentEntries()).toEqual(before);
       expect(readBytesOf(inDocuments('backups/safety/pending.zip'))).toEqual(PENDING_BYTES);
     },
@@ -500,6 +509,9 @@ describe('SHARED_BACKUP_BASE_NAMES', () => {
     for (const language of languages) {
       expect(SHARED_BACKUP_BASE_NAMES).toContain(
         i18n.getFixedT(language)('backup.safety.fileName'),
+      );
+      expect(SHARED_BACKUP_BASE_NAMES).toContain(
+        i18n.getFixedT(language)('backup.safety.pendingFileName'),
       );
     }
     for (const name of SHARED_BACKUP_BASE_NAMES) expect(name).toMatch(/^[A-Za-z0-9][A-Za-z0-9-]*$/);

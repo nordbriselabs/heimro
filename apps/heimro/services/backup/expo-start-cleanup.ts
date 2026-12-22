@@ -2,8 +2,9 @@
  * Wiring: the start cleanup run on the device (ADR-0025), over the app's data lock and capture
  * lock, the held database start, expo-file-system, expo-constants, the link-safe support data
  * removal (#250), the link-safe emptying of `<cache>/photo-pipeline/` (ADR-0027 §8), the link-safe
- * removal of shared backup copies (ADR-0044) and the link-safe leftover adapter (#175), and the iOS device backup exclusion (ADR-0039). The
- * root layout calls `requestStartCleanup` at module scope, directly after the database start, and
+ * removal of shared backup copies (ADR-0044), the link-safe leftover adapter (#175) and the iOS
+ * device backup exclusion (ADR-0039). The root layout calls
+ * `requestStartCleanup` at module scope, directly after the database start, and
  * `markFirstScreenShown` from its mount effect.
  *
  * The native `FileStat` module is loaded only by the first `FileStat` call inside the run, through

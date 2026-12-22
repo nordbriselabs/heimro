@@ -1,9 +1,9 @@
 /**
  * What may go into the system's share dialog (ADR-0012 §6, ADR-0044 "Allowed use"): only a finished
  * manual backup, one-time copy of a safety backup or support data ZIP whose end record was just read
- * back intact, never `safety.zip` or `pending.zip` themselves. `expo-sharing` itself accepts any path the app can read, `home.db` included, so the share adapter
- * (`expo-share-zip.ts`) takes a `ShareableZip`, never a string, and only the checks here can create
- * one.
+ * back intact, never `safety.zip` or `pending.zip` themselves. `expo-sharing` itself accepts any
+ * path the app can read, `home.db` included, so the share adapter (`expo-share-zip.ts`) takes a
+ * `ShareableZip`, never a string, and only the checks here can create one.
  */
 import { END_RECORDS_MAX_LENGTH, hasIntactEndRecord } from '@nordbrise/home-core';
 
