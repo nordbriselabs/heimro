@@ -158,8 +158,8 @@ describe('sharing support data', () => {
     await press(SHARE);
     await unmount();
 
-    // Nothing was written, so leaving has nothing to delete either.
-    expect(calls).toEqual([]);
+    // Leaving deletes all the same: a file of an earlier visit may still be there.
+    expect(calls).toEqual(['discard']);
   });
 
   it('starts no backup, share or second file while it writes and shares', async () => {
@@ -228,6 +228,23 @@ describe('sharing support data', () => {
     expect(screen.queryByText(FAILED_TITLE)).toBeNull();
   });
 });
+
+it.each<[string, Partial<BackupService>]>([
+  ['share', { shareSupportData: () => Promise.reject(new Error('test: no dialog')) }],
+  ['write', { writeSupportData: () => Promise.reject(new Error('test: a bug')) }],
+])(
+  'forgets a failed %s when a new backup starts, also if that fails too',
+  async (_case, service) => {
+    await renderFailed(service);
+    await press(SHARE);
+    expect(screen.getByText(FAILED_TITLE)).toBeOnTheScreen();
+
+    await press('Erneut versuchen');
+
+    expect(button(SHARE)).toBeOnTheScreen();
+    expect(screen.queryByText(FAILED_TITLE)).toBeNull();
+  },
+);
 
 describe('support data that could not be written', () => {
   const STORAGE_FULL: SupportDataFailure = {
@@ -457,7 +474,7 @@ describe('leaving the screen', () => {
     frame.resolve();
     await settle();
 
-    expect(calls).toEqual([]);
+    expect(calls).toEqual(['discard']);
   });
 
   it('writes nothing if the user left before the answer', async () => {
@@ -473,6 +490,40 @@ describe('leaving the screen', () => {
     answer.resolve();
     await settle();
 
-    expect(calls).toEqual([]);
+    expect(calls).toEqual(['discard']);
+  });
+
+  it('deletes on every leave, in case deleting the file of an earlier visit failed', async () => {
+    const { calls } = await renderFailed();
+    await press(SHARE);
+    await blur();
+    await refocus();
+    expect(calls.filter((call) => call === 'discard')).toHaveLength(1);
+
+    await blur();
+
+    expect(calls.filter((call) => call === 'discard')).toHaveLength(2);
+  });
+
+  it.each([
+    ['with a shared file', true],
+    ['without one', false],
+  ])('cancels a running backup, which the deletion waits for, %s', async (_case, shares) => {
+    const signals: CancelSignal[] = [];
+    const { calls } = await renderFailed({
+      create: (request) => {
+        signals.push(request.signal);
+        return signals.length === 1 ? Promise.resolve(DAMAGED) : new Promise(() => undefined);
+      },
+    });
+    if (shares) await press(SHARE);
+    await press('Erneut versuchen');
+    expect(signals.at(-1)?.aborted).toBe(false);
+
+    await blur();
+
+    expect(signals).toHaveLength(2);
+    expect(signals.at(-1)?.aborted).toBe(true);
+    expect(calls.at(-1)).toBe('discard');
   });
 });

@@ -57,14 +57,14 @@ export interface SupportDataSharing {
   readonly file: SupportDataOnDevice | null;
   /** Asks, writes and shares; a tap while one runs starts nothing. */
   readonly share: (state: SupportDataState) => void;
+  /** Forgets that the last try failed, for a new backup; a running one goes on. */
+  readonly clearFailure: () => void;
 }
 
 /** One stay of the user on the screen. Whatever outlives it changes nothing any more. */
 interface Visit {
   aborted: boolean;
   running: boolean;
-  /** Whether a file may exist, so leaving has something to delete. */
-  wrote: boolean;
   /** The file to share again and the dead end its manifest names, or null to write a new one. */
   file: { readonly state: SupportDataState; readonly zipPath: string } | null;
 }
@@ -85,14 +85,15 @@ export function useSupportData(service: SupportDataService, ask: AskDialog): Sup
 
   useFocusEffect(
     useCallback(() => {
-      const visit: Visit = { aborted: false, running: false, wrote: false, file: null };
+      const visit: Visit = { aborted: false, running: false, file: null };
       current.current = visit;
       return () => {
         visit.aborted = true;
         current.current = null;
         setProgress(NONE);
         setFile(null);
-        if (visit.wrote) void service.discardSupportData();
+        // Also without a file of this visit: deleting one of an earlier visit may have failed.
+        void service.discardSupportData();
       };
     }, [service]),
   );
@@ -115,7 +116,6 @@ export function useSupportData(service: SupportDataService, ask: AskDialog): Sup
         // The first steps block the JS thread, so the screen draws its busy state before them.
         await nextFrame();
         if (visit.aborted) return null;
-        visit.wrote = true;
         // Writing deletes the previous file first.
         showFile(null);
         try {
@@ -164,5 +164,11 @@ export function useSupportData(service: SupportDataService, ask: AskDialog): Sup
     [service, ask, t],
   );
 
-  return { progress, file, share };
+  const clearFailure = useCallback(() => {
+    setProgress((shown) =>
+      shown.kind === 'not-written' || shown.kind === 'not-shared' ? NONE : shown,
+    );
+  }, []);
+
+  return { progress, file, share, clearFailure };
 }

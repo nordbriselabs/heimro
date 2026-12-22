@@ -332,6 +332,25 @@ describe('leaving the screen', () => {
     expect(calls.filter((call) => call === 'discard')).toHaveLength(2);
   });
 
+  it('cancels a running backup, which the deletion waits for', async () => {
+    const signals: CancelSignal[] = [];
+    const { calls } = await renderFailed({
+      create: (request) => {
+        signals.push(request.signal);
+        return signals.length === 1 ? Promise.resolve(DAMAGED) : new Promise(() => undefined);
+      },
+    });
+    await press(SHARE);
+    await press(RETRY);
+    expect(signals.at(-1)?.aborted).toBe(false);
+
+    await blur();
+
+    expect(signals).toHaveLength(2);
+    expect(signals.at(-1)?.aborted).toBe(true);
+    expect(calls.at(-1)).toBe('discard');
+  });
+
   it('aborts a running copy, deletes it and never shares it', async () => {
     const copied = deferred<string | null>();
     let signal: CancelSignal = { aborted: false };

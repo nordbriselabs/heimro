@@ -1,8 +1,14 @@
 /**
  * The backup screen's state (#284): one backup at a time, its phases, its cancel, how it ended, and
- * sharing it or a previous one. A tap while a backup or a share runs starts nothing. Leaving the screen
- * cancels a running backup, and whatever ends after that changes nothing any more.
+ * sharing it or a previous one. A tap while a backup or a share runs starts nothing.
+ *
+ * Leaving the screen, also for another tab or a screen on top, cancels a running backup, as its text
+ * says: it holds the data lock, and deleting the unencrypted copies in the cache waits for that lock
+ * (#322). A cancelled backup leaves the previous one as it was, and one that was already done stays.
+ * The user sees which of the two it was after coming back; once the screen is closed, nothing changes
+ * it any more.
  */
+import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { BackupArchiveFailure } from '../../services/backup/backup-archive';
@@ -179,6 +185,8 @@ export function useBackup(service: BackupService, ask: AskDialog): BackupState {
     running.current.aborted = true;
     setView((shown) => (shown.kind === 'busy' ? { ...shown, cancelling: true } : shown));
   }, []);
+  // The cleanup runs when the screen loses the focus.
+  useFocusEffect(useCallback(() => cancel, [cancel]));
 
   const share = useCallback(
     (zipPath: string) => {

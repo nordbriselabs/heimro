@@ -82,6 +82,7 @@ function runLiveManualBackup(request: CreateBackupRequest): Promise<CreateBackup
     steps: createExpoBackupSteps({
       liveDatabase: () => connectionIfStillHeld(started),
       onStuck: markCheckStuck,
+      signal: request.signal,
     }),
     deviceBackup: {
       fileStat: lazyFileStat(loadStoredFileStat),

@@ -852,7 +852,8 @@ export const de = {
     restoreLater:
       'Das Wiederherstellen aus einem Backup ist noch in Arbeit und kommt mit einem der nächsten Updates.',
     create: 'Backup erstellen',
-    waiting: 'Heimro beendet noch einen anderen Vorgang. Das Backup beginnt gleich danach.',
+    waiting:
+      'Heimro beendet noch einen anderen Vorgang. Das Backup beginnt gleich danach. Diese Seite geöffnet lassen: Wer sie verlässt, bricht das Backup ab.',
     working:
       'Das Backup wird erstellt und geprüft. Das kann bei vielen Fotos einige Minuten dauern. Diese Seite so lange geöffnet lassen: Wer sie verlässt, bricht das Backup ab.',
     cancel: 'Abbrechen',
