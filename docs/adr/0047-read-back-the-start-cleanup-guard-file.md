@@ -38,8 +38,15 @@ of ADR-0025 §5 stays unchanged, as do the file's name and format.
 ## Consequences
 
 - A crash in the module costs at most two starts per build, also with a file that can never be read.
-- While the file cannot be read back, the start cleanup does not run on any start: support data and
-  leftovers stay in the app's private storage, as ADR-0025 accepts for every skipped run.
+  A gap remains: if at every start only the first read of the old file fails while the read-back
+  succeeds, or the file vanishes between starts, every start writes the same counter and runs, so
+  the limit is not reached. This is derived from the code; no realistic trigger is known, and the gap
+  existed before this ADR.
+- While the file cannot be read back, the start cleanup does not run on any start. Support data,
+  `<cache>/photo-pipeline/` (ADR-0027 §8) and other leftovers stay in the app's private storage, and
+  step 3 of ADR-0039 §3 is skipped: `backups/` and `snapshots/` do not get the attribute that keeps
+  them out of the iOS device backup, and one on `data/` is not cleared. An attribute already set
+  stays. ADR-0025 accepts the same for every run its guard skips.
 - A start skipped this way leaves its counter behind. If the file is readable again later, that start
   counts as an unfinished run, so the limit can be reached early. A backup or restore whose cleanup
   ended `done`, or a new build, starts the count again (ADR-0025 §5).

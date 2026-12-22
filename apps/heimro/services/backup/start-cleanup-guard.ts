@@ -1,9 +1,9 @@
 /**
- * The crash guard of the start cleanup run (ADR-0025 §5, ADR-0047). The run is the first code at app start
- * that loads the native `FileStat` module. A JavaScript error there is caught, a native crash is
- * not: if one happened on every start, the user could never reach their data again. So the run
- * counts its unfinished attempts per app build in the guard file and skips itself once two runs of
- * the same build did not end.
+ * The crash guard of the start cleanup run (ADR-0025 §5, ADR-0047). The run is the first code at
+ * app start that loads the native `FileStat` module. A JavaScript error there is caught, a native
+ * crash is not: if one happened on every start, the user could never reach their data again. So the
+ * run counts its unfinished attempts per app build in the guard file and skips itself once two runs
+ * of the same build did not end.
  *
  * The guard file is a single file in the document directory, written, read and deleted only as a
  * single file (`GuardFile`, `removeGuardFileAfterCleanup`), never through a folder delete.
