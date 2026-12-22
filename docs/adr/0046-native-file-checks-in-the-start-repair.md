@@ -8,8 +8,8 @@
 - **Founder gate:** no
 - **Amends:** [ADR-0025](0025-lazy-file-stat-in-the-start-cleanup.md) §1, §2 and §4;
   [ADR-0015](0015-local-native-module-for-file-facts.md) §1 and §4;
-  [ADR-0012](0012-backup-format-and-restore.md) §5 and §6; and, for one rare start,
-  [ADR-0027](0027-camera-import-and-photo-processing.md) §8 and
+  [ADR-0012](0012-backup-format-and-restore.md) §4, §5 and §6; and, for every start on which the
+  guard stops the repair, [ADR-0027](0027-camera-import-and-photo-processing.md) §8 and
   [ADR-0039](0039-exclude-backup-folders-from-the-ios-device-backup.md) §3 – see section 8. None of
   them is edited; marking them "amended by ADR-0046" is a founder edit.
 - **Related:** #302, #282, PR #301 (`restore-recovery.ts`), #303 to #305 (implementation), #287
@@ -72,7 +72,9 @@ without `home.db` and without these names stays `data-folder-unexpected`.
 5. It runs `recoverInterruptedRestore`. The steps and the table of ADR-0012 §5 do not change.
 6. It hands over the connection of a passed check, or opens the database normally once after
    `restored` without a connection, `undone` or `not-needed`. After `failed` it opens nothing.
-7. It releases the latch unless a connection may still be open, then deletes the guard file.
+7. It releases the latch unless a connection may still be open, then deletes the guard file. A run
+   that found the latch held skips steps 5 and 6, does not release the latch, and puts the guard
+   file back instead of deleting it (section 3).
 
 The start cleanup and the housekeeping are requested only after the run. If the guard stopped the
 run, the start cleanup is **not requested at all** on this start: it would load the same module and
@@ -99,9 +101,16 @@ it also covers a crash in expo-sqlite.
   is left for a user or a system that simply ends the app.
 - **"Do not run"** means: nothing is loaded, changed or opened, and the start ends as
   `restore-recovery-failed`.
-- **At the end of a run**, whatever its outcome, the file is deleted. If it stays (the delete
-  failed, or the app ended just before), the leftover cleanup deletes it as a single file; that
-  cleanup never runs with a marker. So an old counter does not block a later repair.
+- **At the end of a run**, whatever its outcome, the file is deleted, with one exception:
+- **A run that found the latch held** (section 5) did no repair step, so it proves nothing and must
+  not reset the counter. It puts back what it found: no file if there was none, else the earlier
+  build and counter (counter 1 of this build for an unreadable file). A file it did not write, as in
+  a retry at the limit, stays as it is. If putting it back fails, that is only reported.
+- **A file that stays** (the delete failed, or the app ended just before) is deleted by the leftover
+  cleanup as a single file; that cleanup never runs with a marker. If this delete fails too, it is
+  only reported, as for `start-cleanup.started` in `data-operation.ts`: the cleanup does not end as
+  `failed` because of it, and backup and restore still run. The worst result is that a later repair
+  starts with an old counter or does not run by itself; "Erneut versuchen" then still runs it.
 
 ### 4. Failures and "Erneut versuchen"
 
@@ -111,7 +120,7 @@ it also covers a crash in expo-sqlite.
   because the user asked for it. At the limit it leaves the guard file as it is; below the limit it
   counts like an automatic run. If the file cannot be written, it runs without it. If it crashes at
   the limit, the next start shows the message again instead of looping. A retry never resets the
-  counter; only a run that ends deletes the file.
+  counter by itself; only a run that ends, and did not find the latch held, deletes the file.
 - **Not after `restartRequired: true`.** If the guard stopped the run after a reload, the start
   does not know about the latch and offers the retry. The retry then takes the latch first, finds it
   held, touches nothing and asks for the restart.
@@ -133,7 +142,8 @@ releaseRestoreLatch(): void;
 - **Released** once the connection is the app's one handle in the database slot, or once no
   connection is open. After `restartRequired: true` it stays held.
 - **Already held:** a connection or a native call of an earlier runtime may still be alive. The run
-  ends as `restore-recovery-failed` with `restartRequired: true` and touches nothing.
+  ends as `restore-recovery-failed` with `restartRequired: true` and touches nothing. The guard file
+  keeps its earlier state (section 3).
 - **Not known** (module missing, call failed, run stopped by the guard): nothing is opened.
 - **Failed release:** reported only. A later run in this process then asks for a restart.
 - **After a real restart** the memory is gone and the latch is free. No file records it, so none
@@ -152,7 +162,8 @@ names of section 1, which leads to a run that asks the latch first:
 
 Within one runtime, `restartRequired` in the database slot also stops the retry of safe mode. The
 running restore (#287) takes the same latch before it writes the marker, does not start if the latch
-is held, and releases it by the same rule.
+is held, and releases it by the same rule. A free latch does not prove that no earlier runtime left
+a connection open; #287 has to close that gap (see "Consequences").
 
 **What the user does:** the message asks to close the app completely. Android may keep the process
 after the app is swiped away; the message then still appears. So it also names restarting the phone,
@@ -168,7 +179,13 @@ The result of the repair replaces the notice of ADR-0025 §4 for the same restor
   `restore-staging/` is still there, checked in the same synchronous step. Otherwise the file could
   outlive its restore and hide a later notice.
 - If the app ends before the result was shown, the next normal start shows the notice of
-  ADR-0025 §4. It is true then as well: the restore was interrupted, the data is unchanged.
+  ADR-0025 §4 only if `restore-staging/` is still there. That can happen only after an `undone`
+  without a rollback (`undoRestore`: unreadable marker, before or between R11's renames), and only
+  until the cleanup has deleted the folder. The notice is true then: the restore was interrupted, the
+  data is unchanged.
+- In every other case the message is lost: after `restored` the folder has become `data/`, and after
+  a rollback it has become `data.failed/` and is deleted. The result is not stored for a later
+  start (see "Consequences").
 - `not-needed` shows nothing, except after a failed run of the same runtime that had already
   finished the restore (only `restore-check.started` was left): then the app says "restored" (#303).
 
@@ -194,14 +211,17 @@ crash never leaves partial data; what has to be shown is that the starts end.
 - **ADR-0025 §2:** "not start-up recovery" no longer holds. The module is loaded at start in the
   start cleanup run and in the repair, nowhere else.
 - **ADR-0025 §1:** after a repair, the cleanup run is requested after it, not directly after
-  `startLiveDatabase()`, and not at all if the guard stopped the repair. On that start the steps
-  that otherwise run on every start are left out too: support data (ADR-0025 §1, ADR-0012 §5),
+  `startLiveDatabase()`, and not at all if the guard stopped the repair. On every such start the
+  steps that otherwise run on every start are left out too: support data (ADR-0025 §1, ADR-0012 §5),
   `<cache>/photo-pipeline/` (ADR-0027 §8) and the iOS backup attribute (ADR-0039 §3).
 - **ADR-0025 §4:** the notice does not appear for a restore whose repair result was shown.
 - **ADR-0015 §4:** the module may be loaded in the repair. "App start never depends on the module"
   gets one exception: a start that needs a repair does not open the database without it.
 - **ADR-0015 §1:** the module gets the two latch functions, which take no path and touch no file.
-- **ADR-0012 §5:** the leftover cleanup also deletes `restore-recovery.started`. A start with only
+- **ADR-0012 §4:** the running restore (#287) does not start while the latch is held, takes it
+  before it writes the marker (R9), and releases it by the rule of section 5.
+- **ADR-0012 §5:** the leftover cleanup also deletes `restore-recovery.started`; a failure there is
+  only reported and does not make the cleanup `failed` (section 3). A start with only
   `restore-check.started` asks the latch before it is a normal start; the table stays.
 - **ADR-0012 §6:** the folder layout gets `restore-recovery.started`. It is not a marker.
 
@@ -217,8 +237,12 @@ With the fake file system and a fake latch that outlives a simulated reload but 
 - **Trigger:** each name of section 1 alone and combined with `data/`; a normal start loads no
   native module; a failed listing opens nothing.
 - **Guard:** every row of the table in section 3, including a file that cannot be read back; written
-  before the first native call; deleted after every outcome; a leftover file is deleted by the
-  cleanup, and never with a marker.
+  before the first native call; deleted after every outcome except with the latch held; a leftover
+  file is deleted by the cleanup, and never with a marker; if that delete fails, it is reported, the
+  cleanup ends as `done`, and backup and restore run.
+- **Guard with the latch held:** the run leaves the guard file as it was before: absent, counter 1
+  or 2, another build, and counter 3 in a retry; an unreadable file becomes counter 1. If it cannot
+  be put back, that is only reported. The latch stays held.
 - **Crash** at every native call, on every start: at most three crashes, then the message; the old
   or the new data is complete; nothing is loaded at the limit, by the start cleanup neither.
 - **Crash in the check:** the next start rolls back before the limit is reached.
@@ -231,8 +255,11 @@ With the fake file system and a fake latch that outlives a simulated reload but 
   after the handover, after `undone` and after `failed` without an open connection.
 - **Wait:** the run starts when the notice is drawn, or after 5 seconds.
 - **Message:** no second notice after `undone`, on this start and the next;
-  `restore-interrupted.noticed` is not created once `restore-staging/` is gone; if the app ends
-  before the result was shown, the notice comes at the next start.
+  `restore-interrupted.noticed` is not created once `restore-staging/` is gone.
+- **App ended before the result was shown:** after `undoRestore` with `restore-staging/` still
+  there, the notice comes at the next start; after `undoRestore` with the folder already cleaned
+  up, after a rollback and after `restored`, no notice comes, the start is normal and the data is
+  complete.
 - **On a device (#115), iOS and Android:** the latch is held after a reload and free after the
   process has ended; whether swiping the app away ends the process on Android.
 
@@ -269,8 +296,22 @@ With the fake file system and a fake latch that outlives a simulated reload but 
   failed although it is gone, the connection cannot be shown closed, and the runtime is reloaded,
   the start opens the database. That needs three faults at once, and the app itself never triggers a
   reload.
-- When the guard stops the run, support data and photo leftovers stay in the private cache until a
-  later start. ADR-0025 accepts the same while its own guard skips the run.
+- **Residual risk – an old connection after a reload:** the latch is released once the connection is
+  in the database slot. If expo-sqlite fails to close that connection on a later reload, the new
+  runtime does not know, and a restore started in the same process (#287) could rename `data/` under
+  it. This gap exists after any normal start; this ADR does not cause it and does not close it. #287
+  has to close it before the running restore ships. One way is a second value in process memory, "a
+  runtime with an open database already existed in this process", on which a restore first asks for
+  a restart.
+- **Residual risk – the result message is lost:** if the app ends after the repair and before its
+  result was shown, the user is told nothing, except in the one case of section 6. The data is
+  complete, old or new; only the message is missing. ADR-0012 §9 wants "restored" or "undone"
+  reported, but stores no result either. Accepted, so that no further file is needed.
+- When the guard stops the run, support data and photo leftovers stay in the private cache, and step
+  3 of ADR-0039 §3 is skipped: `backups/` and `snapshots/` do not get the attribute that keeps them
+  out of the iOS device backup, and one on `data/` is not cleared. An attribute already set stays.
+  This lasts until a later start whose repair is not stopped; if the module always crashes, until an
+  update. ADR-0025 accepts the same while its own guard skips the run.
 - The module gets more native code that CI does not run; the device checks go to #115.
 - Re-examine if expo-file-system gets a non-following `lstat`, if expo-sqlite reports failed closes
   on teardown, or if expo-constants gives the Android `versionCode`.
