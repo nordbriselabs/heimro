@@ -1,9 +1,9 @@
 /**
- * The crash guard of the start cleanup run (ADR-0025 §5). The run is the first code at app start
- * that loads the native `FileStat` module. A JavaScript error there is caught, a native crash is
- * not: if one happened on every start, the user could never reach their data again. So the run
- * counts its unfinished attempts per app build in the guard file and skips itself once two runs of
- * the same build did not end.
+ * The crash guard of the start cleanup run (ADR-0025 §5, ADR-0047). The run is the first code at
+ * app start that loads the native `FileStat` module. A JavaScript error there is caught, a native
+ * crash is not: if one happened on every start, the user could never reach their data again. So the
+ * run counts its unfinished attempts per app build in the guard file and skips itself once two runs
+ * of the same build did not end.
  *
  * The guard file is a single file in the document directory, written, read and deleted only as a
  * single file (`GuardFile`, `removeGuardFileAfterCleanup`), never through a folder delete.
@@ -91,14 +91,17 @@ function isGuardRecord(value: unknown): value is GuardRecord {
   );
 }
 
-/** A step of the guard failed; `message` is fixed and holds no path, the original is the `cause`. */
+/**
+ * A step of the guard failed; `message` is fixed and holds no path, the original is the `cause`.
+ * `guard-read-back` has no `cause` if the file could be read but held something else.
+ */
 export class StartCleanupGuardError extends Error {
   override readonly name = 'StartCleanupGuardError';
   readonly code = 'startCleanupGuardFailed';
 
   constructor(
-    readonly step: 'guard-read' | 'guard-write' | 'guard-delete',
-    cause: unknown,
+    readonly step: 'guard-read' | 'guard-write' | 'guard-read-back' | 'guard-delete',
+    cause?: unknown,
   ) {
     super(`start cleanup guard step failed: ${step}`, { cause });
   }
@@ -113,26 +116,60 @@ export interface EnterGuardOptions {
 }
 
 /**
- * Reads the guard file and writes the next record before the run uses `FileStat`. Never throws.
- * A failed read counts as `unreadable`. To update the file it deletes it and creates it anew, so
- * it never writes into an existing entry.
+ * Reads the guard file, writes the next record before the run uses `FileStat` and reads it back.
+ * Never throws. A failed first read counts as `unreadable`. To update the file it deletes it and
+ * creates it anew, so it never writes into an existing entry.
  *
  * @returns true if the run may go on; false to skip this start: two runs of this build did not
- *   end, or the old file could not be deleted (step `guard-delete`) or the new one not written
- *   (step `guard-write`).
+ *   end, or the old file could not be deleted (step `guard-delete`), or the new one not written
+ *   (step `guard-write`) or not read back exactly (step `guard-read-back`, ADR-0047). Without the
+ *   read-back, a file that can be written but never read would count as one unfinished run on every
+ *   start, and the limit would never be reached.
  */
 export function enterGuard({ file, build, reportError }: EnterGuardOptions): boolean {
   const reading = readGuard(file, reportError);
   const next = nextGuardRecord(reading, build);
   if (next === null) return false;
   if (reading.kind !== 'absent' && !removeGuard(file, reportError)) return false;
+  return writeGuard(file, next, reportError);
+}
+
+/**
+ * Creates the guard file with `record` and reads it back (ADR-0047): only a file that holds exactly
+ * this build and counter counts the run. Never throws: a failure is reported as step `guard-write`
+ * or `guard-read-back`. The file is not deleted then, so an earlier unfinished run is not forgotten.
+ *
+ * @returns whether the file now holds `record`.
+ */
+function writeGuard(
+  file: GuardFile,
+  record: GuardRecord,
+  reportError: (error: StartCleanupGuardError) => void,
+): boolean {
   try {
-    file.create(JSON.stringify(next));
-    return true;
+    file.create(JSON.stringify(record));
   } catch (error) {
     reportError(new StartCleanupGuardError('guard-write', error));
     return false;
   }
+  try {
+    if (holdsRecord(file.read(), record)) return true;
+    reportError(new StartCleanupGuardError('guard-read-back'));
+  } catch (error) {
+    reportError(new StartCleanupGuardError('guard-read-back', error));
+  }
+  return false;
+}
+
+/** Whether `text` is a guard record with exactly the build and counter of `expected`. */
+function holdsRecord(text: string | null, expected: GuardRecord): boolean {
+  if (text === null) return false;
+  const reading = parseGuardRecord(text);
+  return (
+    reading.kind === 'record' &&
+    reading.record.build === expected.build &&
+    reading.record.attempts === expected.attempts
+  );
 }
 
 /**

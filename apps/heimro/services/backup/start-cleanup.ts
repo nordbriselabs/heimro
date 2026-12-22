@@ -31,7 +31,10 @@ export const FIRST_SCREEN_WAIT_CAP_MS = 5_000;
 
 /** How the start cleanup run ended. */
 export type StartCleanupOutcome =
-  /** Two runs of this build did not end, or the guard file could not be written: nothing ran. */
+  /**
+   * Two runs of this build did not end, or the guard file could not be deleted, written or read
+   * back exactly: nothing ran.
+   */
   | 'skipped-by-guard'
   /**
    * This start's data-folder check did not return `ready`: a state start-up recovery owns, so the
