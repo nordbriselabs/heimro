@@ -61,7 +61,8 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
 - **Backup and restore (ADR-0012):** format v1 is a ZIP of stored entries – `manifest.json` first,
   a `VACUUM INTO` snapshot, every referenced file. Format, ZIP container, path rule and the checks
   of a staged backup live in `packages/home-core/src/backup`; file access, hashing, staging, the
-  folder swap and start-up recovery in `apps/heimro/services/backup`. A restore replaces `data/`
+  folder swap and start-up recovery (`restore-recovery.ts`, which reuses the swap's steps and is
+  not called at the app start yet) in `apps/heimro/services/backup`. A restore replaces `data/`
   by renames behind one commit point, after a verified safety backup. Only the schema load of a
   staged copy runs off the JS thread with a timeout; the checks after it run synchronously, a
   residual risk with a device threshold of 5 s that applies only to that block (R4 (b)–R7) and to
