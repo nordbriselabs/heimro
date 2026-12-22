@@ -70,6 +70,7 @@ const ALL_REASONS = Object.keys({
   'migration-failed': true,
   'snapshot-failed': true,
   'data-folder-unexpected': true,
+  'restore-recovery-failed': true,
   'connection-setup-failed': true,
   unexpected: true,
   'snapshot-damaged': true,
@@ -334,6 +335,23 @@ describe('safeModeMessageKeys', () => {
     expect(keys.actions).toEqual([]);
   });
 
+  it('shows the texts of data-folder-unexpected for a failed repair, never with a button', () => {
+    for (const restartRequired of [false, true]) {
+      for (const storageFull of [false, true]) {
+        for (const hasConnection of [false, true]) {
+          const status = failedStatus('restore-recovery-failed', { restartRequired, storageFull });
+
+          expect(safeModeMessageKeys({ status, hasConnection })).toEqual({
+            title: 'safeMode.title.cannotOpen',
+            message: 'safeMode.message.dataFolderUnexpected',
+            actions: [],
+          });
+          expect(retryCanHelp(status)).toBe(false);
+        }
+      }
+    }
+  });
+
   it('offers retry and restore, but no backup, when opening failed without a connection', () => {
     const keys = safeModeMessageKeys({
       status: failedStatus('unexpected'),
@@ -388,7 +406,8 @@ describe('safeModeMessageKeys', () => {
         expect(textsOf(keys).message).toContain(BACKUP_REPLACES);
       }
     }
-    expect(offered).toBe(ALL_REASONS.length - 1);
+    // All but `data-folder-unexpected` and `restore-recovery-failed`.
+    expect(offered).toBe(ALL_REASONS.length - 2);
   });
 
   it.each<StartFailureReason>([

@@ -52,6 +52,12 @@ export type StartFailureReason =
    * renamed, deleted or created; the start-up recovery (#59) takes over these states.
    */
   | 'data-folder-unexpected'
+  /**
+   * An interrupted restore could not be finished (ADR-0046). Never a result of `startDatabase`:
+   * `hold-restore-recovery-failed.ts` puts it into the slot, and neither the start nor the retry
+   * of safe mode opens `data/home.db` while it is there.
+   */
+  | 'restore-recovery-failed'
   /** Any other error, e.g. a wiring or file system error. */
   | 'unexpected';
 
@@ -75,7 +81,8 @@ export type DatabaseStatus =
        * True if a ROLLBACK failed, so the connection may still be inside a transaction: the start
        * closed it, and only a full restart of the app helps (`SnapshotKeptReason` in home-core).
        * The retry of safe mode sets it too when it could not close the held connection
-       * (`retry-database-start.ts`).
+       * (`retry-database-start.ts`), and `restore-recovery-failed` when one may still be open
+       * (`hold-restore-recovery-failed.ts`).
        */
       readonly restartRequired: boolean;
       /** True if SQLite ran out of storage (`storage-full`): freeing storage and retrying helps. */
@@ -91,12 +98,16 @@ export type DatabaseStatus =
 /** The start's status plus the connection it holds open, if any. */
 export interface StartedDatabase {
   readonly status: DatabaseStatus;
-  /** Null when opening failed or the connection was closed after a failed ROLLBACK. */
+  /**
+   * Null when opening failed or the connection was closed after a failed ROLLBACK. With
+   * `restartRequired`, a connection named here may still be open, and nothing uses it any more.
+   */
   readonly connection: OpenedDatabase | null;
   /**
    * What this start's data-folder check (`prepareDataFolder`) returned, or null if the start
    * ended before the check returned. The start cleanup runs the leftover cleanup only after
-   * `ready` (ADR-0025 §1); every other state belongs to start-up recovery.
+   * `ready` (ADR-0025 §1); every other state belongs to start-up recovery. Always `unexpected`
+   * with `restore-recovery-failed`.
    */
   readonly dataFolder: DataFolderCheck | null;
 }
