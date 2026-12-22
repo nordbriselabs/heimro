@@ -205,6 +205,8 @@ function fakeSelectionStore(initial: readonly Annotation[]) {
     measurement: { listByAnnotation: () => [] },
     // The photo has no reference measure here (#223, photo-editor-calibration.test.tsx).
     calibration: { getByPhoto: () => null },
+    // The notice before the first drawing was confirmed (#286, first-drawing-notice.test.tsx).
+    hint: { isSeen: () => true },
     trash: {
       countCascade: (root: CascadeRoot) => {
         trashCalls.push(`count ${root.entity} ${root.id}`);
