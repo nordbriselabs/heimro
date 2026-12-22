@@ -38,7 +38,13 @@ export {
   type AlignmentTransform,
   type ControlPointPair,
 } from './alignment-geometry';
-export type { AlignmentValueFormatError, StoredErrorPxError } from './alignment-format';
+export {
+  ALIGNMENT_SCALE_MAX,
+  ALIGNMENT_SCALE_MIN,
+  ALIGNMENT_TRANSLATION_LIMIT,
+  type AlignmentValueFormatError,
+  type StoredErrorPxError,
+} from './alignment-format';
 export type {
   AnnotationTransfer,
   AnnotationTransferError,

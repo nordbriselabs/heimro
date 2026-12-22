@@ -235,6 +235,46 @@ export const de = {
       fileUnreadable:
         'Die Bilddatei dieses Fotos fehlt auf dem Gerät oder lässt sich nicht lesen. Heimro hat nichts verändert. Schließen und ein anderes Foto wählen.',
     },
+    // Adjusting the stored alignment by hand (#255). A failed save uses `dataAccess.error`.
+    fineTune: {
+      title: 'Feinjustieren',
+      // The button on the overlay screen, shown only for a stored alignment.
+      open: 'Von Hand feinjustieren',
+      cancel: 'Abbrechen',
+      save: 'Speichern',
+      reset: 'Zurücksetzen',
+      hint: 'Das Überlagerungsfoto mit einem Finger verschieben, mit zwei Fingern vergrößern, verkleinern und drehen.',
+      stepsTitle: 'In kleinen Schritten',
+      step: {
+        left: 'Nach links',
+        right: 'Nach rechts',
+        up: 'Nach oben',
+        down: 'Nach unten',
+        smaller: 'Kleiner',
+        larger: 'Größer',
+        turnLeft: 'Nach links drehen',
+        turnRight: 'Nach rechts drehen',
+      },
+      notSaved:
+        'Die Änderung ist nicht gespeichert, die bisherige Ausrichtung ist unverändert. Erneut „Speichern“ tippen.',
+      issue: {
+        'invalid-photo-size':
+          'Heimro kann die Änderung nicht speichern, weil zu einem der beiden Fotos keine gültige Größe gespeichert ist. Die bisherige Ausrichtung ist unverändert. Abbrechen und ein anderes Foto wählen.',
+        // Only an alignment from a changed backup has such points (ADR-0043 §3).
+        'points-too-close':
+          'Heimro kann die Änderung nicht speichern, weil die gespeicherten Punkte dieser Ausrichtung zu nah beieinander liegen. Die bisherige Ausrichtung ist unverändert. Abbrechen und die Fotos neu ausrichten.',
+        other:
+          'Heimro kann das Überlagerungsfoto an dieser Stelle nicht speichern. Die bisherige Ausrichtung ist unverändert. Zurücksetzen, neu justieren und erneut speichern.',
+      },
+      impossibleTitle: 'Feinjustieren nicht möglich',
+      impossible: {
+        none: 'Diese beiden Fotos sind noch nicht aufeinander ausgerichtet. Schließen und zuerst die Fotos ausrichten.',
+        invalid:
+          'Heimro kann die gespeicherte Ausrichtung dieser beiden Fotos nicht lesen. Die Fotos sind unverändert. Schließen und die Fotos neu ausrichten.',
+      },
+      fileUnreadable:
+        'Die Bilddatei dieses Fotos fehlt auf dem Gerät oder lässt sich nicht lesen. Heimro hat nichts verändert. Abbrechen und ein anderes Foto wählen.',
+    },
     // The comparison (#253): both photos on each other, faded or split by a divider.
     compareTitle: 'Vergleich',
     mode: { opacity: 'Deckkraft', swipe: 'Wischvergleich' },

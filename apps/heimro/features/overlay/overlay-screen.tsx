@@ -10,8 +10,9 @@
  * (`OverlayComparison`, #253), aligned if a usable alignment is stored. Back on the screen, the
  * frame reads the Wall and its Photos again, and with them the alignment; a chosen Photo that is
  * gone is replaced (`resolvePair`). "Fotos ausrichten", or "Neu ausrichten" for a stored or broken
- * alignment, opens `AlignScreen` for the pair (#254); an alignment saved there shows on return.
- * Nothing is written here. The transfer of markings comes with a later issue.
+ * alignment, opens `AlignScreen` for the pair (#254), and "Von Hand feinjustieren" for a stored one
+ * `FineTuneScreen` (#255); an alignment saved there shows on return. Nothing is written here. The
+ * transfer of markings comes with a later issue.
  */
 import type { Photo, Wall } from '@nordbrise/home-core';
 import { router } from 'expo-router';
@@ -34,6 +35,7 @@ import { haveValidSizes, shownAlignment, type ShownAlignment } from './overlay-p
 import {
   alignHref,
   choosePhoto,
+  fineTuneHref,
   readAlignment,
   resolvePair,
   swapPair,
@@ -117,6 +119,7 @@ function OverlaySelection({
               alignments={alignments}
               resolveUri={resolveUri}
               onAlign={() => router.push(alignHref(wall.id, pair))}
+              onFineTune={() => router.push(fineTuneHref(wall.id, pair))}
             />
             <PairChooser
               photos={photos.photos}
@@ -142,12 +145,14 @@ function PairComparison({
   alignments,
   resolveUri,
   onAlign,
+  onFineTune,
 }: {
   readonly photos: readonly Photo[];
   readonly pair: OverlayPair;
   readonly alignments: AlignmentReader;
   readonly resolveUri: ResolveStoredFileUri;
   readonly onAlign: () => void;
+  readonly onFineTune: () => void;
 }) {
   // A retry bumps `attempt`; being a dependency, it makes the memo read again.
   const [attempt, setAttempt] = useState(0);
@@ -173,6 +178,7 @@ function PairComparison({
         alignment={alignment}
         alignable={haveValidSizes(base, overlay)}
         onAlign={onAlign}
+        onFineTune={onFineTune}
         onRetry={() => setAttempt((previous) => previous + 1)}
       />
     </>
@@ -280,20 +286,22 @@ const ALIGNMENT_TEXTS = {
 } as const;
 
 /**
- * Whether the pair has a stored alignment and whether the comparison uses it, with the button that
- * sets it. No button where a photo's size makes every alignment impossible (ADR-0043 §1), nor
- * after a failed read, whose own step comes first.
+ * Whether the pair has a stored alignment and whether the comparison uses it, with the buttons that
+ * adjust and set it. No button where a photo's size makes every alignment impossible (ADR-0043 §1),
+ * nor after a failed read, whose own step comes first.
  */
 function AlignmentState({
   alignment,
   alignable,
   onAlign,
+  onFineTune,
   onRetry,
 }: {
   readonly alignment: ShownAlignment;
   /** Whether both photos have a valid size. */
   readonly alignable: boolean;
   readonly onAlign: () => void;
+  readonly onFineTune: () => void;
   readonly onRetry: () => void;
 }) {
   const { t } = useTranslation();
@@ -310,6 +318,9 @@ function AlignmentState({
           <Text>
             {t(impossible ? 'overlay.alignmentImpossible' : ALIGNMENT_TEXTS[alignment.kind])}
           </Text>
+          {alignment.kind === 'stored' ? (
+            <ActionButton label={t('overlay.fineTune.open')} onPress={onFineTune} />
+          ) : null}
           {alignable ? (
             <ActionButton
               label={t(alignment.kind === 'none' ? 'overlay.alignStart' : 'overlay.alignAgain')}

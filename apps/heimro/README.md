@@ -166,19 +166,21 @@ Expo Router, the routes in `app/` (spec → "Screens and navigation", #305):
   view and from taps, only for as long as the editor is open, without writing anything,
   `features/photo-editor/`; drawn with `react-native-svg`
   within the allowlist of ADR-0042, enforced by `__tests__/config/svg-allowlist.test.ts`),
-  `wall/overlay?wallId=…` (the before/after overlay of two photos of a wall) and
+  `wall/overlay?wallId=…` (the before/after overlay of two photos of a wall),
   `wall/align?wallId=…&baseId=…&overlayId=…` (two control points per photo, set by tapping and
   moved by dragging; saving computes and stores the alignment, replacing an earlier one in one
-  transaction, `features/overlay/`). The static `room/new` and `room/rename` win over
-  `room/[roomId]`, `wall/overlay` and `wall/align` over `wall/[wallId]`, `photo/edit` and
+  transaction, `features/overlay/`) and `wall/fine-tune` with the same parameters (moving, zooming
+  and turning the overlay photo by hand; saving updates the transform and its error in one
+  transaction). The static `room/new` and `room/rename` win over `room/[roomId]`, `wall/overlay`,
+  `wall/align` and `wall/fine-tune` over `wall/[wallId]`, `photo/edit` and
   `photo/markings` over `photo/[photoId]`. Its `unstable_settings.anchor` keeps the overview below a
   screen opened by a direct link, so back leads to Home. A route with an ID renders through
   `RouteEntityScreen` (`features/objects/`): an unknown, empty or repeated ID, safe mode or a
   failed read shows an error with the way back to Home ("Zu Home"), and a retry where reading
   again can help. The overview and every `RouteEntityScreen` read again when the user comes back
   to them (`useReloadOnReturn`), so a change saved on a screen above shows at once – except the
-  forms `property/edit`, `room/new`, `room/rename`, `floor/new`, `floor/rename`, `photo/edit` and
-  `wall/align` (`reloadOnReturn={false}`): a failed read there would replace the form and lose its input.
+  forms `property/edit`, `room/new`, `room/rename`, `floor/new`, `floor/rename`, `photo/edit`,
+  `wall/align` and `wall/fine-tune` (`reloadOnReturn={false}`): a failed read there would replace the form and lose its input.
   `floor/edit` switches it off too and reads its list again itself, so a failed read keeps the
   lock after an uncertain or broken save.
 - `features/ui/action-button.tsx`: the app's button (touch target of at least 48, AA contrast),

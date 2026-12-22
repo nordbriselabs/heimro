@@ -7,11 +7,11 @@
  * in `useAlignmentPoints`; this shows it.
  *
  * Nothing is written before "Ausrichtung speichern", and the photo files are only read. Photos that
- * are gone, belong to another wall or have no valid size are explained, with the way back.
+ * cannot be aligned are explained by the frame (`PairScreen`).
  */
 import type { Photo } from '@nordbrise/home-core';
-import { router } from 'expo-router';
-import { useRef, useState, type ReactNode } from 'react';
+import type { TFunction } from 'i18next';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -21,124 +21,23 @@ import { format } from '../../i18n/format';
 import type { ReadyDataAccess } from '../../services/data-access/data-access';
 import { repositoryErrorKeys } from '../../services/data-access/repository-error-message';
 import type { ResolveStoredFileUri } from '../../services/files/stored-file-uri';
-import type { RouteParam } from '../objects/route-entity';
-import { RouteEntityScreen } from '../objects/route-entity-screen';
 import { KindOption } from '../photo-editor/drawing-tools';
 import { PhotoEditorCanvas } from '../photo-editor/photo-editor-canvas';
 import { ActionButton } from '../ui/action-button';
 import { failureAnnouncement, SaveFailure, useAnnouncement } from '../ui/save-failure';
-import { canRetryPhotoRead, findWallWithPhotos, type WallPhotosRead } from '../walls/wall-detail';
-import { PhotoReadFailure } from '../walls/wall-detail-screen';
-import { haveValidSizes } from './overlay-placement';
+import { canRetryPhotoRead } from '../walls/wall-detail';
 import type { OverlayPair, OverlayRole } from './overlay-selection';
+import { PairScreen, useGoBackOnce, type PairRouteProps, type PhotosByRole } from './pair-screen';
 import { POINTS_PER_PHOTO, useAlignmentPoints, type AlignmentPoints } from './use-alignment-points';
 
 const ROLES: readonly OverlayRole[] = ['base', 'overlay'];
 
-/** Props of `AlignScreen`: the route's parameters, as `useLocalSearchParams` hands them over. */
-export interface AlignScreenProps {
-  readonly wallId: RouteParam;
-  readonly baseId: RouteParam;
-  readonly overlayId: RouteParam;
-  /** Where a stored photo file lies on the device (`storedFileUri` over the document directory). */
-  readonly resolveUri: ResolveStoredFileUri;
-}
-
 /** Aligning two photos of the Wall `wallId`, or why it is not possible. */
-export function AlignScreen({ wallId, baseId, overlayId, resolveUri }: AlignScreenProps) {
+export function AlignScreen({ resolveUri, ...route }: PairRouteProps) {
   return (
-    <RouteEntityScreen
-      param={wallId}
-      find={findWallWithPhotos}
-      notFound={{ title: 'routeEntity.wall.notFoundTitle', message: 'routeEntity.wall.notFound' }}
-      // As the forms: a failed read on return would replace the screen and lose the points.
-      reloadOnReturn={false}
-      fill
-    >
-      {({ photos }, access, reload) => (
-        <PhotosToAlign
-          photos={photos}
-          baseId={baseId}
-          overlayId={overlayId}
-          access={access}
-          reload={reload}
-          resolveUri={resolveUri}
-        />
-      )}
-    </RouteEntityScreen>
-  );
-}
-
-/** The editor for the two photos if both are active photos of the wall with a valid size. */
-function PhotosToAlign({
-  photos,
-  baseId,
-  overlayId,
-  access,
-  reload,
-  resolveUri,
-}: Omit<AlignScreenProps, 'wallId'> & {
-  readonly photos: WallPhotosRead;
-  readonly access: ReadyDataAccess;
-  readonly reload: () => void;
-}) {
-  const { t } = useTranslation();
-  if (photos.kind === 'failed') {
-    return (
-      <Explanation>
-        <PhotoReadFailure error={photos.error} onRetry={reload} />
-      </Explanation>
-    );
-  }
-  const base = photos.photos.find((photo) => photo.id === baseId);
-  const overlay = photos.photos.find((photo) => photo.id === overlayId);
-  if (base === undefined || overlay === undefined || base === overlay) {
-    return (
-      <Explanation title={t('overlay.align.notFoundTitle')}>
-        <Text>{t('overlay.align.notFound')}</Text>
-      </Explanation>
-    );
-  }
-  if (!haveValidSizes(base, overlay)) {
-    return (
-      <Explanation title={t('overlay.align.impossibleTitle')}>
-        <Text>{t('overlay.align.issue.invalid-photo-size')}</Text>
-      </Explanation>
-    );
-  }
-  return <AlignEditor photos={{ base, overlay }} access={access} resolveUri={resolveUri} />;
-}
-
-/** Goes back once: a second tap on "Schließen" would leave the overlay below as well. */
-function useGoBackOnce(): () => void {
-  const left = useRef(false);
-  return () => {
-    if (left.current) return;
-    left.current = true;
-    router.back();
-  };
-}
-
-/** Why the photos cannot be aligned, with the way back to the overlay. */
-function Explanation({
-  title,
-  children,
-}: {
-  readonly title?: string;
-  readonly children: ReactNode;
-}) {
-  const { t } = useTranslation();
-  const leave = useGoBackOnce();
-  return (
-    <SafeAreaView style={styles.explanation}>
-      {title === undefined ? null : (
-        <Text accessibilityRole="header" style={styles.explanationTitle}>
-          {title}
-        </Text>
-      )}
-      {children}
-      <ActionButton label={t('overlay.align.close')} onPress={leave} />
-    </SafeAreaView>
+    <PairScreen {...route}>
+      {(photos, access) => <AlignEditor photos={photos} access={access} resolveUri={resolveUri} />}
+    </PairScreen>
   );
 }
 
@@ -147,7 +46,7 @@ function AlignEditor({
   access,
   resolveUri,
 }: {
-  readonly photos: Readonly<Record<OverlayRole, Photo>>;
+  readonly photos: PhotosByRole;
   readonly access: ReadyDataAccess;
   readonly resolveUri: ResolveStoredFileUri;
 }) {
@@ -324,7 +223,7 @@ function StoredNotice({ editing }: { readonly editing: AlignmentPoints }) {
 function storedText(
   stored: AlignmentPoints['stored'],
   canRetry: boolean,
-  t: ReturnType<typeof useTranslation>['t'],
+  t: TFunction,
 ): string | null {
   if (stored.kind === 'none') return null;
   if (stored.kind !== 'failed') return t(STORED_TEXTS[stored.kind]);
@@ -344,10 +243,7 @@ function hintKey(
 }
 
 /** Why the points or photos were refused, and what now; null for every other outcome. */
-function issueText(
-  outcome: AlignmentPoints['lock']['outcome'],
-  t: ReturnType<typeof useTranslation>['t'],
-): string | null {
+function issueText(outcome: AlignmentPoints['lock']['outcome'], t: TFunction): string | null {
   if (outcome?.kind === 'missing-points') return t(`overlay.align.issue.missing.${outcome.photo}`);
   if (outcome?.kind !== 'refused') return null;
   const { refusal } = outcome;
@@ -376,6 +272,4 @@ const styles = StyleSheet.create({
   details: { flexGrow: 0, maxHeight: '40%' },
   detailsContent: { gap: 8, paddingHorizontal: 16, paddingVertical: 8 },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  explanation: { flex: 1, justifyContent: 'center', gap: 12, padding: 24 },
-  explanationTitle: { fontSize: 20, fontWeight: 'bold' },
 });

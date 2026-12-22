@@ -6,6 +6,7 @@
  * shows it.
  */
 import type { Calibration } from '@nordbrise/home-core';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 
@@ -89,10 +90,7 @@ export function CalibrationTools({ editing, stored }: CalibrationToolsProps) {
   );
 }
 
-/** The translate function, as far as these texts need it. */
-type Translate = ReturnType<typeof useTranslation>['t'];
-
-function storedText(stored: CalibrationToolsProps['stored'], t: Translate): string {
+function storedText(stored: CalibrationToolsProps['stored'], t: TFunction): string {
   if (stored === null) return t('photoEditor.calibrate.none');
   if (stored === 'invalid') return t('photoEditor.calibrate.invalid');
   return t('photoEditor.calibrate.current', { length: format.number(stored.realLengthCm) });
@@ -104,7 +102,7 @@ function hintKey(count: number): 'start' | 'end' | 'length' {
 }
 
 /** The issue of the typed length, shown below the field; null for an issue about the points. */
-function lengthIssueText(issue: CalibrationIssue, t: Translate): string | null {
+function lengthIssueText(issue: CalibrationIssue, t: TFunction): string | null {
   switch (issue.kind) {
     case 'required':
     case 'invalid':
@@ -121,7 +119,7 @@ function lengthIssueText(issue: CalibrationIssue, t: Translate): string | null {
 }
 
 /** The issue about the points, or one the user cannot fix by typing, shown below the hint. */
-function otherIssueText(issue: CalibrationIssue, t: Translate): string {
+function otherIssueText(issue: CalibrationIssue, t: TFunction): string {
   switch (issue.kind) {
     case 'points':
     case 'samePoints':
