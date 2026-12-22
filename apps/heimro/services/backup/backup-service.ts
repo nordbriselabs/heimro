@@ -7,8 +7,9 @@
  * B2–B4 (`BackupSteps.createSnapshot`), B5–B7 (`writeArchive`), B8's read-back (`readBack`), if
  * files are missing the protection of the manual backups that may hold them (ADR-0048), the rename
  * to the final name, the caller's steps after the rename, B9. Each step starts only after
- * the one before has settled, so a cancel never cuts a running call short: it is honoured once
- * that call has returned (B2 waits for `VACUUM INTO` and the check copy's close, ADR-0012 B2).
+ * the one before has settled, so nothing here cuts a running call short: a cancel is honoured once
+ * that call has returned (B2 waits for `VACUUM INTO` and the check copy's close, ADR-0012 B2). On
+ * the device B6–B8 return early by failing at their next read (`cancellable-reads.ts`).
  *
  * The rename is the line ADR-0020 draws:
  * - **Before it**, a failure ends the backup with the code of its step and a cancel ends it
@@ -102,7 +103,10 @@ export interface BackupSteps {
   readBack(snapshot: BackupSnapshot, archive: WrittenBackupArchive): Promise<void>;
 }
 
-/** Whether the user asked to cancel; an `AbortSignal` fits. Read between steps only. */
+/**
+ * Whether the user asked to cancel; an `AbortSignal` fits. Read between steps, and on the device
+ * before each read of B6–B8 (`cancellable-reads.ts`).
+ */
 export interface CancelSignal {
   readonly aborted: boolean;
 }

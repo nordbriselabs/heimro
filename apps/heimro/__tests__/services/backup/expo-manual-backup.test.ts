@@ -71,6 +71,9 @@ const service = jest.requireActual<Service>('../../../services/backup/expo-manua
 const supportData = jest.requireActual<typeof import('../../../services/backup/expo-support-data')>(
   '../../../services/backup/expo-support-data',
 );
+const safetyBackupCopy = jest.requireActual<
+  typeof import('../../../services/backup/expo-safety-backup-copy')
+>('../../../services/backup/expo-safety-backup-copy');
 const shareSupportData = jest.requireActual<
   typeof import('../../../services/backup/expo-share-support-data')
 >('../../../services/backup/expo-share-support-data');
@@ -285,6 +288,49 @@ describe('createLiveManualBackup', () => {
         .some((path) => path.startsWith('backups')),
     ).toBe(false);
     expect(appDataLock().isBusy()).toBe(false);
+  });
+
+  it('stops within a step on a cancel, so the copies in the cache go at once (#322)', async () => {
+    service.liveNoBackupReason();
+    seed();
+    const first = createdBackup(await service.createLiveManualBackup(request()));
+    const { path: supportFile } = await supportData.writeLiveSupportData('snapshot-damaged');
+    const copy = `${container().caches}/shared-backup/${'a'.repeat(32)}/Heimro-Sicherheits-Backup.zip`;
+    makeFolder(`${container().caches}/shared-backup`);
+    makeFolder(copy.slice(0, copy.lastIndexOf('/')));
+    writeBytes(copy, storedZip());
+    container().changes.length = 0;
+    const { File } =
+      jest.requireMock<ReturnType<Platform['createNodeFileSystem']>>('expo-file-system');
+    const open = jest.spyOn(File.prototype, 'open');
+    // Aborted once B7 has created the partial file, in the middle of `writeArchive`.
+    const signal = {
+      get aborted() {
+        return container().changes.some((path) => path.endsWith('.zip.partial'));
+      },
+    };
+
+    const backup = service.createLiveManualBackup(request({ signal }));
+    const discarded = Promise.all([
+      supportData.discardLiveSupportData(),
+      safetyBackupCopy.discardLiveSafetyBackupCopy(),
+    ]);
+
+    expect(await backup).toEqual({ status: 'cancelled' });
+    // B6 read the photo; B7 stopped before it and B8 never ran.
+    const photo = inDocuments(`data/files/photo/${PHOTO_ID}.jpg`);
+    const opened = open.mock.contexts.map((file) => (file as { readonly path: string }).path);
+    expect(opened.filter((path) => path === photo)).toHaveLength(1);
+    await discarded;
+    expect(() => readBytesOf(supportFile)).toThrow();
+    expect(() => readBytesOf(copy)).toThrow();
+    // The previous backup stays, and nothing half-written does.
+    expect(isIntact(first.zipPath)).toBe(true);
+    const entries = container().documentEntries();
+    expect(entries.filter((path) => path.includes('.zip')).map(inDocuments)).toEqual([
+      first.zipPath,
+    ]);
+    expect(entries).not.toContain('backup-work');
   });
 
   it('waits for the data lock and says so', async () => {

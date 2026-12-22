@@ -22,7 +22,13 @@ import { fileUriToPath, parentOf, pathToFileUri } from '../database/paths';
 import { lazyFileStat } from '../files/lazy-file-stat';
 import { writeBackupArchive } from './backup-archive';
 import { readBackBackupArchive } from './backup-read-back';
-import { FOLDER_FAILURE, type BackupStepFiles, type BackupSteps } from './backup-service';
+import {
+  FOLDER_FAILURE,
+  type BackupStepFiles,
+  type BackupSteps,
+  type CancelSignal,
+} from './backup-service';
+import { cancellableReads } from './cancellable-reads';
 import { createExpoBackupArchiveFiles } from './expo-backup-archive-files';
 import { createExpoBackupSnapshotFiles } from './expo-backup-snapshot-files';
 import { createExpoOpenCheckCopy, openExpoScratchDatabase } from './expo-check-copy';
@@ -38,6 +44,11 @@ export interface ExpoBackupStepsOptions {
   readonly liveDatabase: () => SyncDatabase | null;
   /** The check of the copy hangs for good: the app asks the user to close it (`check-copy.ts`). */
   readonly onStuck: () => void;
+  /**
+   * The signal of the backup these steps belong to, the same one `runBackupSteps` gets: once aborted,
+   * B6 to B8 stop at their next read. B2–B4 always run to their end (ADR-0012 B2).
+   */
+  readonly signal: CancelSignal;
 }
 
 /**
@@ -48,7 +59,10 @@ export interface ExpoBackupStepsOptions {
  */
 export function createExpoBackupSteps(options: ExpoBackupStepsOptions): BackupSteps {
   const documentDirectory = fileUriToPath(Paths.document.uri);
-  const archiveFiles = createExpoBackupArchiveFiles(lazyFileStat(loadStoredFileStat));
+  const archiveFiles = cancellableReads(
+    createExpoBackupArchiveFiles(lazyFileStat(loadStoredFileStat)),
+    options.signal,
+  );
   const createSha256 = createNobleSha256;
   return {
     createSnapshot: async (snapshotPath) => {

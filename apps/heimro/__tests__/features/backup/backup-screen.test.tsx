@@ -33,6 +33,7 @@ import {
   fileStatOverKind,
 } from '../../../test-support/fake-backup-exclusion';
 import { fakeMarkerFiles } from '../../../test-support/fake-backup-step-files';
+import { blur, refocus } from '../../../test-support/fake-focus';
 import {
   createFakeLeftoverFiles,
   FAKE_DOCUMENT_DIRECTORY,
@@ -426,6 +427,59 @@ describe('while a backup runs', () => {
     expect(signal.aborted).toBe(true);
     outcome.resolve(CREATED);
     await settle();
+  });
+
+  it('is cancelled for another tab too, says so after coming back and can start again', async () => {
+    const requests: CreateBackupRequest[] = [];
+    const outcome = deferred<CreateBackupOutcome>();
+    const create = (request: CreateBackupRequest): Promise<CreateBackupOutcome> => {
+      requests.push(request);
+      return requests.length === 1 ? outcome.promise : Promise.resolve(CREATED);
+    };
+    await render(<BackupScreen service={fakeService({ create })} />);
+    await press(CREATE);
+    expect(screen.getByText(/Wer sie verlässt, bricht das Backup ab/)).toBeOnTheScreen();
+
+    await blur();
+    expect(requests[0]?.signal.aborted).toBe(true);
+    await refocus();
+    expect(screen.getByText(/wird abgebrochen/)).toBeOnTheScreen();
+    outcome.resolve({ status: 'cancelled' });
+    await settle();
+    expect(screen.getByText(/^Backup abgebrochen/)).toBeOnTheScreen();
+
+    await press(CREATE);
+    expect(requests[1]?.signal.aborted).toBe(false);
+    expect(screen.getByText('Backup erstellt und geprüft')).toBeOnTheScreen();
+  });
+
+  it('says before it starts that leaving cancels it, while it waits', async () => {
+    const create = (request: CreateBackupRequest): Promise<CreateBackupOutcome> => {
+      request.onPhase('waiting');
+      return new Promise(() => undefined);
+    };
+    await render(<BackupScreen service={fakeService({ create })} />);
+
+    await press(CREATE);
+
+    expect(screen.getByText(/^Heimro beendet noch .* bricht das Backup ab\.$/)).toBeOnTheScreen();
+  });
+
+  it('shows a backup that was already done when the user left', async () => {
+    const outcome = deferred<CreateBackupOutcome>();
+    await render(<BackupScreen service={fakeService({ create: () => outcome.promise })} />);
+    await press(CREATE);
+
+    await blur();
+    outcome.resolve(CREATED);
+    await settle();
+    await refocus();
+
+    expect(screen.getByText('Backup erstellt und geprüft')).toBeOnTheScreen();
+    // Leaving with nothing running changes nothing.
+    await blur();
+    await refocus();
+    expect(screen.getByText('Backup erstellt und geprüft')).toBeOnTheScreen();
   });
 });
 

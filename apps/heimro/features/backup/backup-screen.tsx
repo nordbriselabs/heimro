@@ -53,7 +53,8 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
   const safetyBackup = useSafetyBackup(service);
   const copyBusy = isCopyBusy(supportData.progress.kind) || isCopyBusy(safetyBackup.progress.kind);
   const startBackup = (): void => {
-    // Otherwise the old failure would show again below a new backup that fails too.
+    // Otherwise an old failure would show again below a new backup that fails too.
+    supportData.clearFailure();
     safetyBackup.clearFailure();
     create();
   };
