@@ -159,7 +159,10 @@ export type RestoreSwapStep =
   | 'R11-previous'
   /** R11: `restore-staging/` → `data/`. */
   | 'R11-staging'
-  /** Start-up recovery at R12 only: the marker in place, and P1's and P2's targets free. */
+  /**
+   * Start-up recovery at R12 only: the marker in place, and either `restore-check.started` a
+   * regular file (the check crashed, so it rolls back) or P1's and P2's targets free.
+   */
   | 'R12-start'
   /** `data.previous/` → `data.discard/` or `data.damaged-<created_at>/`. */
   | 'P1'
@@ -283,7 +286,8 @@ const CLOSE_STEP = 'close-before-restart';
  * or the request to close the app completely.
  *
  * `from` is for start-up recovery only, where the steps before it are done already. Wherever it
- * starts, nothing is touched unless the marker is in place and P1's and P2's targets are free.
+ * starts, nothing is touched unless the marker is in place and P1's and P2's targets are free. Only
+ * the rollback after a crashed check (`R12-start`) goes on with a target taken: it never uses them.
  */
 export async function swapRestoredData<Connection>(
   options: SwapRestoredDataOptions<Connection>,
@@ -294,6 +298,7 @@ export async function swapRestoredData<Connection>(
     options,
     connection: null,
     notClosed: null,
+    checkCrashed: false,
   };
   const swapFailure = runSteps(renameIntoPlace(run, from));
   if (swapFailure !== null) return restartRequired(run, swapFailure, false);
@@ -414,6 +419,8 @@ interface SwapRun<Connection> extends StepContext {
   connection: Connection | null;
   /** The error that says a connection may still be open; null while there is none. */
   notClosed: { readonly error: unknown } | null;
+  /** True if `R12-start` found a crashed check: P1's and P2's targets are unchecked, so roll back. */
+  checkCrashed: boolean;
 }
 
 /** One step: a single rename or delete (or the close of the rollback), in a fixed order. */
@@ -458,6 +465,10 @@ function stepsFrom(steps: readonly SwapStep[], from: RestoreSwapStep): readonly 
  * renaming `data/` without it would leave a state the start-up table does not know. P1's target
  * (and for a zip P2 (b)'s) must be free too, checked before anything moves: found only after R12
  * passed, it would stop the pass with both data sets already swapped.
+ *
+ * Only `R12-start` skips the targets, and only if a check crashed: the rollback that follows never
+ * uses them. `run.checkCrashed` keeps that decision, so the pass can no longer be reached. A
+ * `restore-check.started` that is no regular file at its path fails the step.
  */
 function renameIntoPlace<Connection>(
   run: SwapRun<Connection>,
@@ -468,6 +479,10 @@ function renameIntoPlace<Connection>(
     step: from,
     action: () => {
       entries.confirm(paths.marker, 'file');
+      if (from === 'R12-start' && entries.isPresent(paths.checkStarted, 'file')) {
+        run.checkCrashed = true;
+        return;
+      }
       for (const target of oldDataTargets(run)) entries.confirmAbsent(target);
     },
   };
@@ -502,7 +517,7 @@ async function checkRestoredData<Connection>(
   const { files, database, marker } = run.options;
   let reason: RestoreCheckFailure = 'started';
   try {
-    if (files.fileStat.lstat(paths.checkStarted) !== null) {
+    if (run.checkCrashed || files.fileStat.lstat(paths.checkStarted) !== null) {
       return { passed: false, reason: 'check-crashed', error: null };
     }
     files.createEmptyFile(paths.checkStarted);

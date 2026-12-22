@@ -545,6 +545,103 @@ describe('recoverInterruptedRestore – safety backup missing (ADR-0029 §8)', (
   });
 });
 
+describe('recoverInterruptedRestore – crashed check with data.damaged-<created_at>/ taken (#306)', () => {
+  const KEPT_FILE = `${DAMAGED}/home.db`;
+  const KEPT_SIZE = 321;
+
+  /** The R12 row after a crash during the check, with P1's or P2's target taken. */
+  async function crashedCheck(setup: Setup): Promise<Device> {
+    const device = createDevice(setup);
+    await device.swap(3);
+    expect(startUpRow(device.stat)).toBe('R12');
+    expect(sizeOf(device.stat, CHECK_STARTED)).toBe(0);
+    device.stat.addFile(real(KEPT_FILE), KEPT_SIZE);
+    device.reports.length = 0;
+    return device;
+  }
+
+  function expectRolledBack(device: Device): void {
+    expect(dataSetAt(device.stat, DATA)).toBe('old');
+    expect(sizeOf(device.stat, KEPT_FILE)).toBe(KEPT_SIZE);
+    expect(sizeOf(device.stat, SAFETY)).toBe(SAFETY_ZIP_SIZE);
+    expectNoMarkers(device.stat);
+  }
+
+  it.each([{ safety: 'zip' as const }, { safety: 'folder' as const }])(
+    'safety $safety: rolls back, also after a crash at every step of the rollback',
+    async (setup) => {
+      const complete = await crashedCheck(setup);
+      expect(await complete.recover()).toEqual({ status: 'undone' });
+      expect(complete.log()).not.toContain('open');
+      expect(complete.log().filter((entry) => entry.includes('data.damaged-'))).toEqual([]);
+      expectRolledBack(complete);
+      const steps = complete.log().length;
+      expect(steps).toBe(setup.safety === 'zip' ? 7 : 6);
+
+      for (let crash = 0; crash < steps; crash += 1) {
+        const device = await crashedCheck(setup);
+        expect((await device.recover(crash)).status).toBe('failed');
+        expect([crash, sizeOf(device.stat, KEPT_FILE)]).toEqual([crash, KEPT_SIZE]);
+        expect([crash, await device.recover()]).toEqual([crash, { status: 'undone' }]);
+        expectRolledBack(device);
+        runNormalStartCleanup(device);
+        expect(dataSetAt(device.stat, DATA)).toBe('old');
+        expect(sizeOf(device.stat, KEPT_FILE)).toBe(KEPT_SIZE);
+      }
+    },
+  );
+
+  it('safety folder without restore-check.started: touches nothing', async () => {
+    const device = await deviceIn('R12', { safety: 'folder' });
+    device.stat.addFile(real(KEPT_FILE), KEPT_SIZE);
+    const before = snapshotOf(device.stat);
+
+    expect(await device.recover()).toMatchObject({ status: 'failed', failure: 'R12-start' });
+    expect(device.log()).toEqual([]);
+    expect(snapshotOf(device.stat)).toEqual(before);
+  });
+
+  it.each([
+    { type: 'symlink' as const, taken: true },
+    { type: 'symlink' as const, taken: false },
+    { type: 'directory' as const, taken: true },
+    { type: 'directory' as const, taken: false },
+  ])(
+    'touches nothing if restore-check.started is a $type (target taken: $taken)',
+    async ({ type, taken }) => {
+      const device = await deviceIn('R12');
+      if (taken) device.stat.addFile(real(KEPT_FILE), KEPT_SIZE);
+      if (type === 'symlink') device.stat.addSymlink(real(CHECK_STARTED), real(SAFETY));
+      else device.stat.addDirectory(real(CHECK_STARTED));
+      const before = snapshotOf(device.stat);
+
+      expect(await device.recover()).toEqual({
+        status: 'failed',
+        row: 'R12',
+        failure: 'R12-start',
+        restartRequired: false,
+      });
+      expect(device.log()).toEqual([]);
+      expect(snapshotOf(device.stat)).toEqual(before);
+      expect(device.stat.lstat(CHECK_STARTED)?.type).toBe(type);
+    },
+  );
+
+  it('still rolls back if restore-check.started vanishes after the target check was skipped', async () => {
+    const device = await crashedCheck({});
+    const realpath = device.stat.realpath;
+    device.stat.realpath = (path) => {
+      const resolved = realpath(path);
+      if (path === CHECK_STARTED) device.stat.remove(real(CHECK_STARTED));
+      return resolved;
+    };
+
+    expect(await device.recover()).toEqual({ status: 'undone' });
+    expect(device.log()).not.toContain('open');
+    expectRolledBack(device);
+  });
+});
+
 describe('recoverInterruptedRestore – every other state', () => {
   /** Expects `restore-recovery-failed` with nothing renamed, deleted or created. */
   async function expectUntouched(
