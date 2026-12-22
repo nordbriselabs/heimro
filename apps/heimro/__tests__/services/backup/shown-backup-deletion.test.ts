@@ -150,6 +150,21 @@ describe('deleteShownBackup', () => {
     expect(files.entries()).toContain(`backups/manual/700/${MARKER}`);
   });
 
+  it('keeps an unshown protected backup and deletes a chosen protected one (ADR-0048 §2)', async () => {
+    const files = twoBackups();
+    for (const takenAt of [500, 600]) {
+      intact(files, takenAt);
+      files.addFile(`${folder(takenAt)}/keep.mark`);
+    }
+
+    // 600 is protected but was not shown.
+    await deleteShown(files, 2000, { backups: [500, 1000, 2000], furtherCopies: [] });
+    expect(manualEntries(files)).toEqual(['1000', '500', '600']);
+
+    await deleteShown(files, 500, { backups: [500, 1000], furtherCopies: [] });
+    expect(manualEntries(files)).toEqual(['1000', '600']);
+  });
+
   it('leaves an unjudged further copy intact', async () => {
     const files = twoBackups();
     furtherCopy(files, 3000);

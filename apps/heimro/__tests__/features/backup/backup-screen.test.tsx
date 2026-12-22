@@ -30,6 +30,7 @@ import {
   createFakeBackupExclusion,
   fileStatOverKind,
 } from '../../../test-support/fake-backup-exclusion';
+import { fakeMarkerFiles } from '../../../test-support/fake-backup-step-files';
 import {
   createFakeLeftoverFiles,
   FAKE_DOCUMENT_DIRECTORY,
@@ -127,8 +128,8 @@ describe('from the tap to the shared file', () => {
       cleanup: { now: () => NOW, reportError: () => undefined, snapshotWritesSettled: () => true },
       files: {
         ...files,
+        ...fakeMarkerFiles(files),
         createDirectory: files.addDirectory,
-        createEmptyFile: (path) => files.addFile(path),
       },
       source,
       steps,

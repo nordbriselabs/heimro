@@ -5,8 +5,9 @@
  * each final-named ZIP, and never renames, deletes or writes anything.
  *
  * Which folders a new backup replaces is decided by the one rule B8 deletes by
- * (`foldersReplacedInSafeMode`, ADR-0034 §3): the kept marked backup (`keepMarked`) and every
- * unjudged folder (`keepUnjudged`) stay, so neither is ever named as replaced. Among the folders
+ * (`foldersReplacedInSafeMode`, ADR-0034 §3): the kept marked backup (`keepMarked`), every unjudged
+ * folder (`keepUnjudged`) and every protected one (`keepProtected`, ADR-0048 §2) stay, so none is
+ * ever named as replaced. A named one stays too if the backup then protects it. Among the folders
  * that go, only one that may hold a finished backup counts: a ZIP whose end record is intact,
  * judged in one place with the leftover cleanup (`manual-backup-folders.ts`) – without `fsync`, a
  * power loss right after B8's rename can cut it short, and only such a ZIP is ever passed to

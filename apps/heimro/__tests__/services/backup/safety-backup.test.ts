@@ -16,6 +16,8 @@ import {
   type SafetyBackupOptions,
   type SafetyBackupSource,
 } from '../../../services/backup/safety-backup';
+import { fakeMarkerFiles } from '../../../test-support/fake-backup-step-files';
+import { storedZip } from '../../../test-support/stored-zip';
 import {
   createFakeLeftoverFiles,
   FAKE_DOCUMENT_DIRECTORY,
@@ -86,6 +88,7 @@ function safetyFiles(): FakeFiles {
   const hooks: FileHooks = { failCreateDirectory: new Set(), failRenameTo: new Set() };
   return {
     ...fake,
+    ...fakeMarkerFiles(fake),
     hooks,
     createDirectory: (path) => {
       if (hooks.failCreateDirectory.has(path)) throw new Error('fake: createDirectory failed');
@@ -223,6 +226,53 @@ const EARLIER_BACKUPS = [
 
 /** The entries after a run that wrote `pending.zip` next to the earlier backups. */
 const WITH_PENDING = [...EARLIER_BACKUPS.slice(0, 5), relative(PENDING_ZIP), relative(SAFETY_ZIP)];
+
+describe('runSafetyBackup when files are missing (ADR-0048)', () => {
+  const KEEP_MARK = `${BACKUPS}/manual/1796083200000/keep.mark`;
+
+  it('protects the manual backup that holds a missing file before pending.zip gets its name', async () => {
+    const files = safetyFiles();
+    files.addFile(MANUAL_ZIP, storedZip({ files: SNAPSHOT.missingFiles }));
+    files.hooks.failRenameTo.add(PENDING_ZIP);
+    const { options } = safetyOptions(files, withHandle(fakeSteps(files)));
+
+    expect((await runSafetyBackup(options)).status).toBe('failed');
+    expect(files.kind(KEEP_MARK)).toBe('file');
+
+    files.hooks.failRenameTo.clear();
+    expect(await runSafetyBackup(options)).toMatchObject({ status: 'done', missingFiles: 1 });
+  });
+
+  it('protects nothing when the manual backup lacks the missing file', async () => {
+    const files = safetyFiles();
+    files.addFile(MANUAL_ZIP, storedZip({ missingFiles: SNAPSHOT.missingFiles }));
+    const { options } = safetyOptions(files, withHandle(fakeSteps(files)));
+
+    expect((await runSafetyBackup(options)).status).toBe('done');
+    expect(files.kind(KEEP_MARK)).toBe('missing');
+  });
+
+  it('stops the restore without a pending.zip when protecting fails', async () => {
+    const files = safetyFiles();
+    const manual = storedZip({ files: SNAPSHOT.missingFiles });
+    files.addFile(MANUAL_ZIP, manual);
+    const { options } = safetyOptions(files, withHandle(fakeSteps(files)));
+    const full: BackupStepFiles = {
+      ...files,
+      createEmptyFile: () => {
+        throw new Error('fake: storage full');
+      },
+    };
+
+    expect(await runSafetyBackup({ ...options, files: full })).toEqual({
+      status: 'failed',
+      failure: { code: 'archive-failed', step: 'B8', reason: 'error' },
+    });
+    expect(files.kind(PENDING_ZIP)).toBe('missing');
+    expect(files.kind(PENDING_PARTIAL)).toBe('missing');
+    expect(files.bytesOf(MANUAL_ZIP)).toEqual(manual);
+  });
+});
 
 describe('runSafetyBackup with a handle', () => {
   it('writes the verified safety backup to backups/safety/pending.zip and keeps safety.zip', async () => {

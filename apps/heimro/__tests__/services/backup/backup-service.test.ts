@@ -1,4 +1,4 @@
-import { describe, expect, it, jest } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { DatabaseError, type BackupSnapshot, type DatabaseErrorDetail } from '@nordbrise/home-core';
 
 import { i18n } from '../../../i18n';
@@ -17,7 +17,6 @@ import {
   type BackupStepFiles,
   type BackupSteps,
   type LiveDataMode,
-  type ManualBackupFiles,
   type ManualBackupOptions,
 } from '../../../services/backup/backup-service';
 import { createDataLock, type DataLock } from '../../../services/backup/data-lock';
@@ -33,6 +32,7 @@ import {
   fileStatOverKind,
   type FakeBackupExclusion,
 } from '../../../test-support/fake-backup-exclusion';
+import { fakeMarkerFiles } from '../../../test-support/fake-backup-step-files';
 import { storedZip } from '../../../test-support/stored-zip';
 
 // Synthetic data only. The steps B2–B8 are fakes here: home-core's snapshot, the archive writer
@@ -65,6 +65,9 @@ const SNAPSHOT: BackupSnapshot = Object.freeze({
   missingFiles: ['photo/0194f3a2-7c1e-7abc-8def-0123456789ab.jpg'],
 });
 
+/** What the fake B2–B4 return: a snapshot with a missing file, unless a describe changes it. */
+let snapshotOfRun = SNAPSHOT;
+
 const B8_FAILED: BackupArchiveFailure = { code: 'archive-failed', step: 'B8', reason: 'error' };
 const B2_FOLDER_FAILED = {
   code: 'snapshot-failed',
@@ -83,23 +86,18 @@ interface FileHooks {
   createEmptyFile: ((path: string, createEmptyFile: (path: string) => void) => void) | null;
 }
 
-type FakeBackupFiles = FakeLeftoverFiles & ManualBackupFiles & { readonly hooks: FileHooks };
+type FakeBackupFiles = FakeLeftoverFiles & BackupStepFiles & { readonly hooks: FileHooks };
 
-/** The fake leftover files plus `createDirectory` and `createEmptyFile`, with live data. */
+/** The fake leftover files plus the operations only a backup needs, with live data. */
 function backupFiles(): FakeBackupFiles {
   const fake = createFakeLeftoverFiles();
   fake.addFile(LIVE_DATABASE, LIVE_BYTES);
   const hooks: FileHooks = { rename: null, failCreateDirectory: new Set(), createEmptyFile: null };
-  const createEmptyFile = (path: string): void => {
-    if (fake.kind(path.slice(0, path.lastIndexOf('/'))) !== 'directory') {
-      throw new Error('fake: no parent folder');
-    }
-    if (fake.kind(path) !== 'missing') throw new Error('fake: entry exists');
-    fake.addFile(path);
-  };
+  const { createEmptyFile, openForReading } = fakeMarkerFiles(fake);
   return {
     ...fake,
     hooks,
+    openForReading,
     createDirectory: (path) => {
       if (hooks.failCreateDirectory.has(path)) throw new Error('fake: createDirectory failed');
       if (fake.kind(path.slice(0, path.lastIndexOf('/'))) !== 'directory') {
@@ -154,7 +152,7 @@ function fakeSteps(files: FakeBackupFiles, overrides: Partial<BackupSteps> = {})
       calls.push('B2-B4');
       // Like `VACUUM INTO`: reads the live database and writes the copy beside nothing else.
       files.addFile(snapshotPath, Uint8Array.from(files.bytesOf(LIVE_DATABASE) ?? []));
-      return Promise.resolve(SNAPSHOT);
+      return Promise.resolve(snapshotOfRun);
     },
     writeArchive: (_snapshot, partialPath) => {
       calls.push('B5-B7');
@@ -1113,6 +1111,14 @@ describe('runManualBackup', () => {
   });
 
   describe('B8 deletes the previous backups by ADR-0034 §2', () => {
+    // No file is missing, so nothing is protected (`manual-backup-protection.test.ts`, ADR-0048).
+    beforeEach(() => {
+      snapshotOfRun = { ...SNAPSHOT, missingFiles: [] };
+    });
+    afterEach(() => {
+      snapshotOfRun = SNAPSHOT;
+    });
+
     const OLDER_MS = PREVIOUS_MS - 1000;
     const OLDER_FOLDER = `${MANUAL}/${OLDER_MS}`;
     const OLDER_ZIP = `${OLDER_FOLDER}/Wallory-Backup-2026-11-30.zip`;
@@ -1137,7 +1143,7 @@ describe('runManualBackup', () => {
 
     const DONE_WITHOUT_WARNINGS = {
       status: 'done',
-      value: { status: 'done', zipPath: ZIP, missingFiles: 1, warnings: [] },
+      value: { status: 'done', zipPath: ZIP, missingFiles: 0, warnings: [] },
     };
 
     const DONE_WITH_B8_WARNING = {
@@ -1145,7 +1151,7 @@ describe('runManualBackup', () => {
       value: {
         status: 'done',
         zipPath: ZIP,
-        missingFiles: 1,
+        missingFiles: 0,
         warnings: [{ step: 'previous-backup', code: 'error' }],
       },
     };

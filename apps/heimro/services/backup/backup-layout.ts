@@ -26,6 +26,14 @@ export const PENDING_ZIP = 'pending.zip';
  */
 export const NORMAL_MODE_MARKER_FILE = 'normal-mode.mark';
 
+/**
+ * Empty regular file in a `backups/manual/<ms>/` folder: that manual backup holds, or may hold,
+ * files that are missing on the device, so the app never deletes it on its own (ADR-0048 §2). Its
+ * existence is the whole signal. Name and meaning are permanent: a later version may keep more,
+ * never less.
+ */
+export const KEEP_MARKER_FILE = 'keep.mark';
+
 /** The snapshot while a backup runs (B2–B9). */
 export const BACKUP_WORK_FOLDER = 'backup-work';
 

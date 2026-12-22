@@ -327,9 +327,10 @@ function removePartialFiles(files: LeftoverFiles, directory: string): void {
 /**
  * Keeps the folders of `keptManualBackupFolders` (ADR-0034 §3) and deletes every other judged
  * `<ms>` folder: the newest marked and the newest unmarked backup by the rule of today
- * (`keepNewest`, each applied to its kind), and every unjudged folder. Every kept folder loses
- * its `*.partial` files; the `*.zip` files of an unjudged folder stay. Without any marker, all
- * folders are unmarked and the cleanup keeps exactly what it kept before ADR-0034.
+ * (`keepNewest`, each applied to its kind), every unjudged folder, and every protected one
+ * (`keep.mark`, ADR-0048 §2). Every kept folder loses its `*.partial` files; the `*.zip` files of
+ * an unjudged folder stay. Without any marker, all folders are unmarked and the cleanup keeps
+ * exactly what it kept before ADR-0034.
  *
  * Entries whose name is no `<ms>`, and `<ms>` entries whose kind cannot be checked, are not
  * judged and stay. Every folder is listed and read before anything is deleted, so a failed

@@ -2,10 +2,11 @@
  * The one place that judges the folders in `backups/manual/` (ADR-0012 §5, §6; ADR-0034 §1):
  * which `<ms>` folders are the app's, whether each carries the marker `normal-mode.mark`, and
  * whether each holds a finished manual backup, and which of them the leftover cleanup keeps
- * (`keptManualBackupFolders`, ADR-0034 §3). The leftover cleanup (`leftover-cleanup.ts`) deletes
- * every judged folder outside the kept sets, B8 (`previous-backup-deletion.ts`) deletes the
- * folders a new backup replaces (ADR-0034 §2; in safe mode `foldersReplacedInSafeMode`), and the
- * safe mode (`previous-manual-backup.ts`) names the newest of those same folders.
+ * (`keptManualBackupFolders`, ADR-0034 §3, ADR-0048 §2). The leftover cleanup
+ * (`leftover-cleanup.ts`) deletes every judged folder outside the kept sets, B8
+ * (`previous-backup-deletion.ts`) deletes the folders a new backup replaces (ADR-0034 §2; in safe
+ * mode `foldersReplacedInSafeMode`), and the safe mode (`previous-manual-backup.ts`) names the
+ * newest of those same folders.
  *
  * A manual backup counts as finished only if a ZIP with its final name has an intact end record
  * (founder decision on PR #172): without `fsync`, a power loss right after B8's rename can cut it
@@ -14,7 +15,8 @@
 import { END_RECORDS_MAX_LENGTH, hasIntactEndRecord } from '@nordbrise/home-core';
 
 import { joinPath } from '../database/paths';
-import { NORMAL_MODE_MARKER_FILE, ZIP_SUFFIX } from './backup-layout';
+import { KEEP_MARKER_FILE, NORMAL_MODE_MARKER_FILE, ZIP_SUFFIX } from './backup-layout';
+import { EntryTypeRefusedError } from './entry-errors';
 import type { LeftoverFiles } from './leftover-cleanup';
 
 /** The `<ms>` names of manual-backup folders: a decimal number without sign or leading zeros. */
@@ -48,6 +50,12 @@ interface ManualBackupFolderPlace {
   readonly path: string;
   /** The `<ms>` of the folder name: the clock at B1. */
   readonly takenAt: number;
+  /**
+   * What the check for `keep.mark` found in a folder with an entry named `*.zip` (ADR-0048 §2):
+   * `present` for an entry of any type, a link included, `unchecked` if the check failed. Both
+   * protect the folder (`isProtected`). Absent if nothing sits there or the folder has no `*.zip`.
+   */
+  readonly keepMark?: 'present' | 'unchecked';
 }
 
 /**
@@ -67,6 +75,8 @@ export interface JudgedManualBackupFolder extends ManualBackupFolderPlace {
  */
 export interface UnjudgedManualBackupFolder extends ManualBackupFolderPlace {
   readonly marking: 'unjudged';
+  /** Whether it has an entry named `*.zip`, of any type: it may then hold a backup. */
+  readonly hasZip: boolean;
 }
 
 /** A `<ms>` folder in `backups/manual/`, judged or not. */
@@ -79,10 +89,15 @@ export interface JudgeManualBackupFoldersOptions {
   readonly manualFolder: string;
   /**
    * Receives every failed read the judgement goes on after: the error of every ZIP whose end
-   * could not be read, of every `<ms>` entry whose kind could not be checked (it is skipped), and
-   * of every unjudged folder (once per folder).
+   * could not be read, of every `<ms>` entry whose kind could not be checked (it is skipped), of
+   * every unjudged folder (once per folder), and of every `keep.mark` that could not be checked.
    */
   readonly reportReadError: (error: unknown) => void;
+  /**
+   * Also receives the path and error of every skipped `<ms>` entry, so a caller can tell a foreign
+   * link (`EntryTypeRefusedError`) from an entry that may hide a real backup (ADR-0048 §3).
+   */
+  readonly onSkippedEntry?: (path: string, error: unknown) => void;
 }
 
 /**
@@ -98,13 +113,19 @@ export function judgeManualBackupFolders({
   files,
   manualFolder,
   reportReadError,
+  onSkippedEntry,
 }: JudgeManualBackupFoldersOptions): ManualBackupFolder[] {
   if (files.kind(manualFolder) !== 'directory') return [];
   return files
     .list(manualFolder)
     .filter(isManualBackupFolderName)
     .map((name) => ({ path: joinPath(manualFolder, name), takenAt: Number(name) }))
-    .filter((folder) => isDirectory(files, folder.path, reportReadError))
+    .filter((folder) =>
+      isDirectory(files, folder.path, (error) => {
+        reportReadError(error);
+        onSkippedEntry?.(folder.path, error);
+      }),
+    )
     .map((folder) => judgeFolder(files, folder, reportReadError));
 }
 
@@ -118,18 +139,43 @@ function judgeFolder(
   reportReadError: (error: unknown) => void,
 ): ManualBackupFolder {
   const names = files.list(folder.path);
+  const hasZip = names.some((name) => name.endsWith(ZIP_SUFFIX));
+  const keepMark = hasZip ? checkKeepMark(files, folder.path, reportReadError) : null;
+  const place = keepMark === null ? folder : { ...folder, keepMark };
   let checked: CheckedEntries;
   try {
     checked = checkEntries(files, folder.path, names);
   } catch (error) {
     reportReadError(error);
-    return { ...folder, marking: 'unjudged' };
+    return { ...place, marking: 'unjudged', hasZip };
   }
   return {
-    ...folder,
+    ...place,
     marking: checked.marking,
     state: zipState(files, checked.zips, reportReadError),
   };
+}
+
+/**
+ * What sits at `keep.mark` in `folder`, or null if nothing does. A check that fails is reported and
+ * leaves the folder's marking and state alone; a link counts as an entry and is never followed.
+ */
+function checkKeepMark(
+  files: ManualBackupFolderFiles,
+  folder: string,
+  reportReadError: (error: unknown) => void,
+): 'present' | 'unchecked' | null {
+  try {
+    return files.kind(joinPath(folder, KEEP_MARKER_FILE)) === 'missing' ? null : 'present';
+  } catch (error) {
+    reportReadError(error);
+    return error instanceof EntryTypeRefusedError ? 'present' : 'unchecked';
+  }
+}
+
+/** Whether the app never deletes `folder` on its own (ADR-0048 §2); in doubt it is protected. */
+export function isProtected(folder: ManualBackupFolder): boolean {
+  return folder.keepMark !== undefined;
 }
 
 /** The marking of a folder and its regular files named `*.zip`. */
@@ -247,23 +293,31 @@ function keptNextTo(
 }
 
 /**
- * The kept sets of ADR-0034 §3. They never overlap: each folder is in at most one of them.
- * Every list keeps the order of the folders it was computed from.
+ * The kept sets of ADR-0034 §3 and ADR-0048 §2. They never overlap: each folder is in at most one
+ * of them. Every list keeps the order of the folders it was computed from.
  */
 export interface KeptManualBackupFolders {
-  /** `keepNewest` of the folders judged marked (`normal-mode.mark` is a regular file). */
+  /**
+   * `keepNewest` of the unprotected folders judged marked (`normal-mode.mark` is a regular file).
+   */
   readonly keepMarked: readonly JudgedManualBackupFolder[];
-  /** `keepNewest` of the folders judged unmarked. */
+  /** `keepNewest` of the unprotected folders judged unmarked. */
   readonly keepUnmarked: readonly JudgedManualBackupFolder[];
-  /** Every unjudged folder, finished or not; none of them takes part in the two sets above. */
+  /** Every unprotected unjudged folder, finished or not; none takes part in the two sets above. */
   readonly keepUnjudged: readonly UnjudgedManualBackupFolder[];
-  /** The union of the three sets: every folder the leftover cleanup keeps. */
+  /**
+   * Every protected folder (`isProtected`), judged or not. None takes part in the other sets, so it
+   * never pushes another backup out of them.
+   */
+  readonly keepProtected: readonly ManualBackupFolder[];
+  /** The union of the four sets: every folder the leftover cleanup keeps. */
   readonly kept: readonly ManualBackupFolder[];
 }
 
 /**
- * The one place of the keep rule for manual-backup folders (ADR-0034 §3): `keepNewest` of the
- * marked folders, `keepNewest` of the unmarked folders, every unjudged folder, and their union.
+ * The one place of the keep rule for manual-backup folders (ADR-0034 §3, ADR-0048 §2): every
+ * protected folder; of the others, `keepNewest` of the marked folders, `keepNewest` of the unmarked
+ * folders and every unjudged folder; and their union.
  * The union always contains `keepNewest` of all folders judged at their real state, the set the
  * cleanup kept before ADR-0034, so the rule can only keep more. An unjudged folder never competes
  * with a judged one, so it can never push the newest folder of either kind out of its set.
@@ -271,20 +325,22 @@ export interface KeptManualBackupFolders {
 export function keptManualBackupFolders(
   folders: readonly ManualBackupFolder[],
 ): KeptManualBackupFolders {
-  const judged = folders.filter(isJudged);
+  const keepProtected = folders.filter(isProtected);
+  const unprotected = folders.filter((folder) => !isProtected(folder));
+  const judged = unprotected.filter(isJudged);
   const keepMarked = keepNewest(judged.filter((folder) => folder.marking === 'marked'));
   const keepUnmarked = keepNewest(judged.filter((folder) => folder.marking === 'unmarked'));
-  const keepUnjudged = folders.filter(isUnjudged);
+  const keepUnjudged = unprotected.filter(isUnjudged);
   const keptPaths = new Set(
-    [...keepMarked, ...keepUnmarked, ...keepUnjudged].map((folder) => folder.path),
+    [...keepMarked, ...keepUnmarked, ...keepUnjudged, ...keepProtected].map(({ path }) => path),
   );
   const kept = folders.filter((folder) => keptPaths.has(folder.path));
-  return { keepMarked, keepUnmarked, keepUnjudged, kept };
+  return { keepMarked, keepUnmarked, keepUnjudged, keepProtected, kept };
 }
 
 /**
  * The folders among `folders` that a manual backup in safe mode replaces (ADR-0034 §2), in their
- * order: every folder outside `keepMarked` and `keepUnjudged`. B8 deletes exactly these
+ * order: every folder outside `keepMarked`, `keepUnjudged` and `keepProtected`. B8 deletes these
  * (`previous-backup-deletion.ts`), and the safe-mode confirmation names the newest of them
  * (`previous-manual-backup.ts`, ADR-0034 §4), so the dialog and the deletion follow one rule.
  * Every unjudged folder is in `keepUnjudged`, so only judged folders are ever replaced.
@@ -294,7 +350,9 @@ export function foldersReplacedInSafeMode(
 ): JudgedManualBackupFolder[] {
   const { keepMarked } = keptManualBackupFolders(folders);
   const keptMarkedPaths = new Set(keepMarked.map((folder) => folder.path));
-  return folders.filter(isJudged).filter((folder) => !keptMarkedPaths.has(folder.path));
+  return folders
+    .filter(isJudged)
+    .filter((folder) => !isProtected(folder) && !keptMarkedPaths.has(folder.path));
 }
 
 function isJudged(folder: ManualBackupFolder): folder is JudgedManualBackupFolder {

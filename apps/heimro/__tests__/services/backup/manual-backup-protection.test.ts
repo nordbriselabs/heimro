@@ -1,0 +1,574 @@
+import { describe, expect, it, jest } from '@jest/globals';
+import type { BackupSnapshot } from '@nordbrise/home-core';
+
+import {
+  runManualBackup,
+  type BackupReport,
+  type BackupStepFiles,
+  type BackupStepsOutcome,
+  type CancelSignal,
+  type LiveDataMode,
+} from '../../../services/backup/backup-service';
+import { createDataLock } from '../../../services/backup/data-lock';
+import { runLeftoverCleanup } from '../../../services/backup/leftover-cleanup';
+import {
+  KeepMarkNotConfirmedError,
+  planProtection,
+  writeKeepMarks,
+  type ProtectionPlan,
+} from '../../../services/backup/manual-backup-protection';
+import {
+  createFakeBackupExclusion,
+  fileStatOverKind,
+} from '../../../test-support/fake-backup-exclusion';
+import {
+  fakeMarkerFiles,
+  type FakeMarkerFiles,
+} from '../../../test-support/fake-backup-step-files';
+import {
+  createFakeLeftoverFiles,
+  FAKE_DOCUMENT_DIRECTORY,
+  type FakeLeftoverFiles,
+} from '../../../test-support/fake-leftover-files';
+import {
+  cutShortZip,
+  storedZip,
+  storedZipWithManifest,
+  type StoredZipContent,
+} from '../../../test-support/stored-zip';
+
+// Synthetic data only. The tests of ADR-0048 §7 for a manual backup: which folders are protected,
+// and whole backups one after the other through `runManualBackup`, with fake steps B2–B8 that write
+// real ZIPs, so each backup is the previous one of the next. R8 is in `safety-backup.test.ts`, the
+// judgement and B8's rule in `manual-backup-golden-layouts.test.ts`.
+
+const MANUAL = `${FAKE_DOCUMENT_DIRECTORY}/backups/manual`;
+const PHOTO_A = 'photo/a.jpg';
+const PHOTO_B = 'photo/b.jpg';
+const ZIP = 'Heimro-Backup.zip';
+/** Newer than any schema this app version knows. */
+const NEWER_SCHEMA = 9000;
+
+const B8_FAILED = {
+  status: 'failed',
+  failure: { code: 'archive-failed', step: 'B8', reason: 'error' },
+} as const;
+
+type FakeFiles = FakeLeftoverFiles & BackupStepFiles & FakeMarkerFiles;
+
+function backupFiles(): FakeFiles {
+  const fake = createFakeLeftoverFiles();
+  return { ...fake, ...fakeMarkerFiles(fake), createDirectory: fake.addDirectory };
+}
+
+const folderOf = (takenAt: number): string => `${MANUAL}/${takenAt}`;
+const zipOf = (takenAt: number): string => `${folderOf(takenAt)}/${ZIP}`;
+const keepMarkOf = (takenAt: number): string => `${folderOf(takenAt)}/keep.mark`;
+
+/** The `<ms>` folders in `backups/manual/`, sorted; those with a `keep.mark` end in `+keep`. */
+function backupsIn(files: FakeLeftoverFiles): string[] {
+  const entries = files.entries();
+  return entries
+    .filter((entry) => /^backups[/]manual[/][0-9]+$/.test(entry))
+    .map((entry) => {
+      const name = entry.slice('backups/manual/'.length);
+      return entries.includes(`${entry}/keep.mark`) ? `${name}+keep` : name;
+    });
+}
+
+describe('planProtection', () => {
+  interface Planned {
+    readonly plan: ProtectionPlan;
+    readonly errors: unknown[];
+  }
+
+  async function plan(files: FakeFiles, newFolder = folderOf(9000)): Promise<Planned> {
+    const errors: unknown[] = [];
+    const planned = await planProtection({
+      files,
+      manualFolder: MANUAL,
+      newFolder,
+      missingFiles: [PHOTO_A],
+      reportError: (error) => errors.push(error),
+    });
+    expect(files.openCount()).toBe(0);
+    return { plan: planned, errors };
+  }
+
+  const NOTHING: ProtectionPlan = { alreadyProtected: [], toProtect: [] };
+  const PROTECT_1000: ProtectionPlan = { alreadyProtected: [], toProtect: [folderOf(1000)] };
+
+  const zips: [string, Uint8Array, ProtectionPlan][] = [
+    ['holds the missing file', storedZip({ files: [PHOTO_A, PHOTO_B] }), PROTECT_1000],
+    [
+      'holds it, with a schema newer than the app',
+      storedZip({ files: [PHOTO_A], schemaVersion: NEWER_SCHEMA }),
+      PROTECT_1000,
+    ],
+    ['missed it already', storedZip({ files: [PHOTO_B], missingFiles: [PHOTO_A] }), NOTHING],
+    ['is older than the file, so it does not name it', storedZip({ files: [PHOTO_B] }), NOTHING],
+    [
+      'lacks it, with a schema newer than the app',
+      storedZip({ files: [PHOTO_B], schemaVersion: NEWER_SCHEMA }),
+      NOTHING,
+    ],
+    ['has no manifest at its start', storedZipWithBrokenStart(), PROTECT_1000],
+    ['has an invalid manifest', storedZipWithManifest('no json'), PROTECT_1000],
+    [
+      'has a newer format that names no schema version',
+      storedZipWithManifest('{"format":"nordbrise-home-backup","format_version":99}'),
+      PROTECT_1000,
+    ],
+    [
+      'has a newer format with a schema version',
+      storedZipWithManifest(
+        '{"format":"nordbrise-home-backup","format_version":99,"schema_version":3}',
+      ),
+      PROTECT_1000,
+    ],
+    ['is cut short', cutShortZip(4, { files: [PHOTO_A] }), NOTHING],
+  ];
+
+  function storedZipWithBrokenStart(): Uint8Array {
+    const zip = storedZip();
+    zip[0] = 0;
+    return zip;
+  }
+
+  it.each(zips)('judges a backup that %s', async (_name, zip, expected) => {
+    const files = backupFiles();
+    files.addFile(zipOf(1000), zip);
+
+    expect(await plan(files)).toEqual({ plan: expected, errors: [] });
+  });
+
+  it('protects a backup whose end or start cannot be read, and reports it', async () => {
+    const files = backupFiles();
+    files.addFile(zipOf(1000), storedZip());
+    files.failOn('readEnd', zipOf(1000));
+    files.addFile(zipOf(2000), storedZip());
+    const unreadable: FakeFiles = {
+      ...files,
+      openForReading: () => {
+        throw new Error('fake: cannot open');
+      },
+    };
+
+    const { plan: planned, errors } = await plan(unreadable);
+
+    expect(planned.toProtect).toEqual([folderOf(1000), folderOf(2000)]);
+    expect(errors).toHaveLength(2);
+  });
+
+  it('closes a backup it cannot read to the end and protects it', async () => {
+    const files = backupFiles();
+    files.addFile(zipOf(1000), storedZip());
+    const failing: FakeFiles = {
+      ...files,
+      openForReading: (path) =>
+        Object.assign(files.openForReading(path), {
+          readBytes: () => Promise.reject(new Error('fake: read failed')),
+        }),
+    };
+
+    expect((await plan(failing)).plan).toEqual(PROTECT_1000);
+  });
+
+  it('protects an unjudged folder only if it has an entry named *.zip', async () => {
+    const files = backupFiles();
+    files.addLink(`${folderOf(1000)}/${ZIP}`);
+    files.addLink(`${folderOf(2000)}/normal-mode.mark`);
+    files.addFile(`${folderOf(3000)}/${ZIP}.partial`);
+
+    expect((await plan(files)).plan).toEqual(PROTECT_1000);
+  });
+
+  it('skips the new folder and reads no manifest of a protected one', async () => {
+    const files = backupFiles();
+    files.addFile(zipOf(1000), storedZip({ files: [PHOTO_A] }));
+    files.addLink(keepMarkOf(1000));
+    files.addFile(zipOf(2000), storedZip({ files: [PHOTO_A] }));
+    const open = jest.spyOn(files, 'openForReading');
+
+    const { plan: planned } = await plan(files, folderOf(2000));
+
+    expect(planned).toEqual({ alreadyProtected: [folderOf(1000)], toProtect: [] });
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('throws for a keep.mark it cannot check only where the backup needs one', async () => {
+    const files = backupFiles();
+    files.addFile(zipOf(1000), storedZip());
+    files.failOn('kind', keepMarkOf(1000));
+
+    expect((await plan(files)).plan).toEqual(NOTHING);
+
+    files.addFile(zipOf(1000), storedZip({ files: [PHOTO_A] }));
+    await expect(plan(files)).rejects.toThrow(KeepMarkNotConfirmedError);
+  });
+
+  it('skips a <ms> link but throws for a <ms> entry that cannot be read', async () => {
+    const files = backupFiles();
+    files.addFile(zipOf(1000), storedZip({ files: [PHOTO_A] }));
+    files.addLink(folderOf(2000));
+
+    const { plan: planned, errors } = await plan(files);
+    expect(planned).toEqual(PROTECT_1000);
+    expect(errors).toHaveLength(1);
+
+    // The new folder itself never counts.
+    files.addDirectory(folderOf(3000));
+    files.failOn('kind', folderOf(3000));
+    expect((await plan(files, folderOf(3000))).plan).toEqual(PROTECT_1000);
+    await expect(plan(files)).rejects.toThrow('fake: kind failed');
+  });
+});
+
+describe('writeKeepMarks', () => {
+  it('returns every protected folder and writes only the marks that are not there', () => {
+    const files = backupFiles();
+    files.addDirectory(folderOf(2000));
+
+    expect(
+      writeKeepMarks(files, {
+        alreadyProtected: [folderOf(1000)],
+        toProtect: [folderOf(2000)],
+      }),
+    ).toEqual([folderOf(1000), folderOf(2000)]);
+    expect(files.kind(keepMarkOf(2000))).toBe('file');
+    expect(files.kind(folderOf(1000))).toBe('missing');
+  });
+
+  it('throws if a mark is not there after writing it', () => {
+    const files = { ...backupFiles(), createEmptyFile: () => undefined };
+
+    expect(() =>
+      writeKeepMarks(files, { alreadyProtected: [], toProtect: [folderOf(1000)] }),
+    ).toThrow(KeepMarkNotConfirmedError);
+  });
+});
+
+/** What the live data of one backup holds. */
+interface Data extends StoredZipContent {
+  readonly mode?: LiveDataMode['kind'];
+}
+
+interface BackupRun {
+  readonly outcome: BackupStepsOutcome;
+  readonly reports: BackupReport[];
+}
+
+/** B1–B9 of a manual backup of `data` at `now`, over `files`. */
+async function backUp(
+  files: FakeFiles,
+  now: number,
+  { mode = 'normal', ...content }: Data,
+  signal: CancelSignal = { aborted: false },
+): Promise<BackupRun> {
+  const reports: BackupReport[] = [];
+  const snapshot: BackupSnapshot = {
+    databasePath: `${FAKE_DOCUMENT_DIRECTORY}/backup-work/database.sqlite`,
+    createdAt: now,
+    schemaVersion: content.schemaVersion ?? 1,
+    checks: 'full',
+    files: [],
+    missingFiles: content.missingFiles ?? [],
+  };
+  const outcome = await runManualBackup({
+    lock: createDataLock(),
+    cleanup: { now: () => now, reportError: () => undefined, snapshotWritesSettled: () => true },
+    files,
+    steps: {
+      createSnapshot: () => Promise.resolve(snapshot),
+      writeArchive: (_snapshot, partialPath) => {
+        const bytes = storedZip(content);
+        files.addFile(partialPath, bytes);
+        return Promise.resolve({ partialPath, entries: [], archiveSize: bytes.length });
+      },
+      readBack: () => Promise.resolve(),
+    },
+    now: () => now,
+    fileName: ZIP,
+    mode:
+      mode === 'safe' ? { kind: 'safe' } : { kind: 'normal', recordLastBackupAt: () => undefined },
+    deviceBackup: {
+      fileStat: fileStatOverKind(files.kind),
+      exclusion: createFakeBackupExclusion(),
+    },
+    signal,
+    report: (report) => reports.push(report),
+  });
+  if (outcome.status !== 'done') throw new Error('test: the backup did not start');
+  return { outcome: outcome.value, reports };
+}
+
+/** The leftover cleanup of the next app start. */
+function restart(files: FakeFiles): void {
+  runLeftoverCleanup({
+    files,
+    now: () => 0,
+    reportError: () => undefined,
+    snapshotWritesSettled: () => true,
+  });
+}
+
+const BOTH: Data = { files: [PHOTO_A, PHOTO_B] };
+const WITHOUT_A: Data = { files: [PHOTO_B], missingFiles: [PHOTO_A] };
+const WITHOUT_BOTH: Data = { missingFiles: [PHOTO_A, PHOTO_B] };
+
+describe.each(['normal', 'safe'] as const)('manual backups in %s mode', (mode) => {
+  // The first backup comes from the same mode. In safe mode that is an unmarked one, which without
+  // protection every later backup replaces.
+  it('keeps the backup that holds a file missing now, then only that one', async () => {
+    const files = backupFiles();
+    await backUp(files, 1000, { ...BOTH, mode });
+
+    const { outcome } = await backUp(files, 2000, { ...WITHOUT_A, mode });
+    expect(outcome).toMatchObject({ status: 'done', missingFiles: 1, warnings: [] });
+    expect(backupsIn(files)).toEqual(['1000+keep', '2000']);
+
+    await backUp(files, 3000, { ...WITHOUT_A, mode });
+    await backUp(files, 4000, { ...WITHOUT_A, mode });
+    expect(backupsIn(files)).toEqual(['1000+keep', '4000']);
+    expect(files.bytesOf(zipOf(1000))).toEqual(storedZip(BOTH));
+  });
+
+  it('replaces the previous backup when the missing file was added after it', async () => {
+    const files = backupFiles();
+    await backUp(files, 1000, { files: [PHOTO_B], mode });
+
+    await backUp(files, 2000, { ...WITHOUT_A, mode });
+
+    expect(backupsIn(files)).toEqual(['2000']);
+  });
+
+  it('keeps one more for a second lost file, and all of them after a complete backup', async () => {
+    const files = backupFiles();
+    await backUp(files, 1000, { ...BOTH, mode });
+    await backUp(files, 2000, { ...WITHOUT_A, mode });
+    await backUp(files, 3000, { ...WITHOUT_BOTH, mode });
+    expect(backupsIn(files)).toEqual(['1000+keep', '2000+keep', '3000']);
+
+    await backUp(files, 4000, { ...BOTH, mode });
+
+    expect(backupsIn(files)).toEqual(['1000+keep', '2000+keep', '4000']);
+  });
+
+  it('works as before without a missing file: no manifest read, no keep.mark', async () => {
+    const files = backupFiles();
+    await backUp(files, 1000, { ...BOTH, mode });
+    const open = jest.spyOn(files, 'openForReading');
+    const mark = jest.spyOn(files, 'createEmptyFile');
+
+    const { reports } = await backUp(files, 2000, { ...BOTH, mode });
+
+    expect(backupsIn(files)).toEqual(['2000']);
+    expect(open).not.toHaveBeenCalled();
+    expect(mark.mock.calls.map(([path]) => path)).not.toContain(keepMarkOf(1000));
+    expect(reports).toEqual([]);
+  });
+});
+
+describe('a manual backup that misses files', () => {
+  it('keeps two when a normal-mode and a safe-mode backup both hold the file', async () => {
+    const files = backupFiles();
+    await backUp(files, 1000, BOTH);
+    await backUp(files, 2000, { ...BOTH, mode: 'safe' });
+
+    await backUp(files, 3000, { ...WITHOUT_A, mode: 'safe' });
+    await backUp(files, 4000, { ...WITHOUT_A, mode: 'safe' });
+
+    expect(backupsIn(files)).toEqual(['1000+keep', '2000+keep', '4000']);
+  });
+
+  it('does not grow in safe mode with a database newer than the app, whatever its versions', async () => {
+    const files = backupFiles();
+    const at = (schemaVersion: number, data: Data): Data => ({
+      ...data,
+      mode: 'safe',
+      schemaVersion,
+    });
+    await backUp(files, 1000, at(NEWER_SCHEMA, BOTH));
+
+    await backUp(files, 2000, at(NEWER_SCHEMA + 1, WITHOUT_A));
+    await backUp(files, 3000, at(NEWER_SCHEMA + 2, WITHOUT_A));
+    await backUp(files, 4000, at(NEWER_SCHEMA + 2, WITHOUT_A));
+
+    expect(backupsIn(files)).toEqual(['1000+keep', '4000']);
+  });
+
+  it('writes no mark when the user cancelled while the manifests were read', async () => {
+    const files = backupFiles();
+    await backUp(files, 1000, BOTH);
+    const signal = { aborted: false };
+    const cancelling: FakeFiles = {
+      ...files,
+      openForReading: (path) => {
+        signal.aborted = true;
+        return files.openForReading(path);
+      },
+    };
+
+    const { outcome } = await backUp(cancelling, 2000, WITHOUT_A, signal);
+
+    expect(outcome).toEqual({ status: 'cancelled' });
+    expect(backupsIn(files)).toEqual(['1000']);
+  });
+
+  const failures: [string, (files: FakeFiles) => FakeFiles][] = [
+    [
+      'writing keep.mark fails, as with full storage',
+      (files) => ({
+        ...files,
+        createEmptyFile: (path) => {
+          if (path.endsWith('/keep.mark')) throw new Error('fake: storage full');
+          files.createEmptyFile(path);
+        },
+      }),
+    ],
+    [
+      'keep.mark is not there after writing it',
+      (files) => ({
+        ...files,
+        createEmptyFile: (path) => {
+          if (!path.endsWith('/keep.mark')) files.createEmptyFile(path);
+        },
+      }),
+    ],
+    [
+      'keep.mark cannot be checked',
+      (files) => {
+        files.failOn('kind', keepMarkOf(1000));
+        return files;
+      },
+    ],
+    [
+      'a <ms> entry cannot be read',
+      (files) => {
+        files.addDirectory(folderOf(500));
+        files.failOn('kind', folderOf(500));
+        return files;
+      },
+    ],
+  ];
+
+  it.each(failures)('fails before the rename and deletes nothing when %s', async (_name, fail) => {
+    const files = backupFiles();
+    await backUp(files, 1000, BOTH);
+
+    const { outcome } = await backUp(fail(files), 2000, WITHOUT_A);
+
+    expect(outcome).toEqual(B8_FAILED);
+    expect(files.bytesOf(zipOf(1000))).toEqual(storedZip(BOTH));
+    expect(files.kind(folderOf(2000))).toBe('missing');
+  });
+
+  it('fails when the folders cannot be judged, and deletes nothing', async () => {
+    const files = backupFiles();
+    await backUp(files, 1000, BOTH);
+    // Only after B1, whose cleanup fails on the same listing and starts nothing.
+    let started = false;
+    const failing: FakeFiles = {
+      ...files,
+      createDirectory: (path) => {
+        started = true;
+        files.createDirectory(path);
+      },
+      list: (path) => {
+        if (started && path === folderOf(1000)) throw new Error('fake: list failed');
+        return files.list(path);
+      },
+    };
+
+    expect((await backUp(failing, 2000, WITHOUT_A)).outcome).toEqual(B8_FAILED);
+    expect(backupsIn(files)).toEqual(['1000']);
+  });
+
+  it('passes on the next try once the user deleted the backup that cannot be protected', async () => {
+    const files = backupFiles();
+    await backUp(files, 1000, BOTH);
+    files.failOn('kind', keepMarkOf(1000));
+    expect((await backUp(files, 2000, WITHOUT_A)).outcome).toEqual(B8_FAILED);
+
+    files.removeDirectory(folderOf(1000));
+
+    expect((await backUp(files, 3000, WITHOUT_A)).outcome.status).toBe('done');
+    expect(backupsIn(files)).toEqual(['3000']);
+  });
+
+  it('keeps the mark when the rename then fails', async () => {
+    const files = backupFiles();
+    await backUp(files, 1000, BOTH);
+    files.failOn('rename', `${zipOf(2000)}.partial`);
+
+    expect((await backUp(files, 2000, WITHOUT_A)).outcome).toEqual(B8_FAILED);
+    expect(backupsIn(files)).toEqual(['1000+keep']);
+  });
+
+  it('keeps the folder when its new keep.mark is gone before B8 judges again', async () => {
+    const files = backupFiles();
+    await backUp(files, 1000, BOTH);
+    const losing: FakeFiles = {
+      ...files,
+      rename: (from, to) => {
+        files.rename(from, to);
+        files.removeFile(keepMarkOf(1000));
+      },
+    };
+
+    await backUp(losing, 2000, WITHOUT_A);
+
+    expect(backupsIn(files)).toEqual(['1000', '2000']);
+  });
+
+  /** Thrown to stop a run where the app would crash; nothing after it touches the files. */
+  function crashingFiles(files: FakeFiles, after: (path: string) => boolean): FakeFiles {
+    let crashed = false;
+    const alive = (): void => {
+      if (crashed) throw new Error('test: crashed');
+    };
+    return {
+      ...files,
+      kind: (path) => {
+        alive();
+        return files.kind(path);
+      },
+      readEnd: (path, maxLength) => {
+        alive();
+        return files.readEnd(path, maxLength);
+      },
+      createEmptyFile: (path) => {
+        alive();
+        files.createEmptyFile(path);
+        crashed = after(path);
+      },
+      rename: (from, to) => {
+        alive();
+        files.rename(from, to);
+        crashed = after(to);
+      },
+    };
+  }
+
+  it.each([
+    ['the first keep.mark', keepMarkOf(1000), ['1000+keep', '2000']],
+    ['the second keep.mark', keepMarkOf(2000), ['1000+keep', '2000+keep']],
+    ['the rename', zipOf(3000), ['1000+keep', '2000+keep', '3000']],
+  ])('loses no backup when the app crashes after %s', async (_name, last, expected) => {
+    const files = backupFiles();
+    await backUp(files, 1000, BOTH);
+    await backUp(files, 2000, { ...BOTH, mode: 'safe' });
+
+    await backUp(
+      crashingFiles(files, (path) => path === last),
+      3000,
+      WITHOUT_A,
+    );
+    restart(files);
+
+    expect(backupsIn(files)).toEqual(expected);
+    for (const takenAt of [1000, 2000]) {
+      expect(files.bytesOf(zipOf(takenAt))).toEqual(storedZip(BOTH));
+    }
+  });
+});

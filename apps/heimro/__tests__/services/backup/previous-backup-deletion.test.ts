@@ -44,7 +44,11 @@ interface Run {
   readonly reported: unknown[];
 }
 
-function run(files: FakeLeftoverFiles, mode: PreviousBackupDeletionMode): Run {
+function run(
+  files: FakeLeftoverFiles,
+  mode: PreviousBackupDeletionMode,
+  protectedFolders: readonly string[] = [],
+): Run {
   const reported: unknown[] = [];
   let thrown: unknown = null;
   try {
@@ -53,6 +57,7 @@ function run(files: FakeLeftoverFiles, mode: PreviousBackupDeletionMode): Run {
       manualFolder: MANUAL,
       newFolder: NEW_FOLDER,
       mode,
+      protectedFolders,
       reportError: (error) => reported.push(error),
     });
   } catch (error) {
@@ -71,6 +76,32 @@ function previousFolders(files: FakeLeftoverFiles): string[] {
 }
 
 describe('deletePreviousManualBackups', () => {
+  describe('with protected folders (ADR-0048)', () => {
+    it.each(['normal', 'safe'] as const)(
+      'keeps a folder handed over as protected although its keep.mark is gone, in %s mode',
+      (mode) => {
+        const files = withNewBackup(mode);
+        intact(files, 1000);
+        intact(files, 2000);
+
+        expect(run(files, mode, [`${MANUAL}/1000`])).toEqual({ thrown: null, reported: [] });
+        expect(previousFolders(files)).toEqual(['1000']);
+      },
+    );
+
+    it('lets a protected marked folder push no older marked one out in safe mode', () => {
+      const files = withNewBackup('safe');
+      for (const takenAt of [1000, 2000, 3000]) {
+        mark(files, takenAt);
+        intact(files, takenAt);
+      }
+
+      run(files, 'safe', [`${MANUAL}/3000`]);
+
+      expect(previousFolders(files)).toEqual(['2000', '3000']);
+    });
+  });
+
   describe('in safe mode', () => {
     it('keeps the newest marked folder and deletes older marked and every unmarked folder', () => {
       const files = withNewBackup('safe');

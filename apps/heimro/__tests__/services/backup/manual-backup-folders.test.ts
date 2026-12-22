@@ -217,7 +217,7 @@ describe('judgeManualBackupFolders', () => {
       const readEnd = jest.spyOn(files, 'readEnd');
 
       expect(judge(files)).toEqual({
-        folders: [{ path: `${MANUAL}/1000`, takenAt: 1000, marking: 'unjudged' }],
+        folders: [{ path: `${MANUAL}/1000`, takenAt: 1000, marking: 'unjudged', hasZip: true }],
         errors: [new Error('fake: kind failed')],
       });
       // Its ZIP is not read: an unjudged folder is kept whatever its ZIP.
@@ -240,7 +240,7 @@ describe('judgeManualBackupFolders', () => {
 
     expect(judge(files)).toEqual({
       folders: [
-        { path: `${MANUAL}/1000`, takenAt: 1000, marking: 'unjudged' },
+        { path: `${MANUAL}/1000`, takenAt: 1000, marking: 'unjudged', hasZip: true },
         {
           path: `${MANUAL}/2000`,
           takenAt: 2000,
@@ -259,7 +259,7 @@ describe('judgeManualBackupFolders', () => {
     files.failOn('kind', `${MANUAL}/1000/a.zip`);
 
     expect(judge(files)).toEqual({
-      folders: [{ path: `${MANUAL}/1000`, takenAt: 1000, marking: 'unjudged' }],
+      folders: [{ path: `${MANUAL}/1000`, takenAt: 1000, marking: 'unjudged', hasZip: true }],
       errors: [new Error('fake: kind failed')],
     });
   });
@@ -285,6 +285,43 @@ describe('judgeManualBackupFolders', () => {
     // Never followed: the skipped entry is not listed.
     expect(list.mock.calls.map(([path]) => path)).not.toContain(`${MANUAL}/2000`);
   });
+
+  it('checks keep.mark only next to a *.zip and leaves marking and state alone (ADR-0048 §2)', () => {
+    const files = createFakeLeftoverFiles();
+    files.addFile(`${MANUAL}/1000/normal-mode.mark`);
+    files.addFile(`${MANUAL}/1000/a.zip`, cutShortZip());
+    files.addLink(`${MANUAL}/1000/keep.mark`);
+    files.addFile(`${MANUAL}/2000/a.zip`, cutShortZip());
+    files.failOn('kind', `${MANUAL}/2000/keep.mark`);
+    files.addFile(`${MANUAL}/3000/a.zip.partial`);
+    files.failOn('kind', `${MANUAL}/3000/keep.mark`);
+
+    const { folders, errors } = judge(files);
+
+    expect(folders).toEqual([
+      {
+        path: `${MANUAL}/1000`,
+        takenAt: 1000,
+        keepMark: 'present',
+        marking: 'marked',
+        state: { kind: 'not-intact' },
+      },
+      {
+        path: `${MANUAL}/2000`,
+        takenAt: 2000,
+        keepMark: 'unchecked',
+        marking: 'unmarked',
+        state: { kind: 'not-intact' },
+      },
+      {
+        path: `${MANUAL}/3000`,
+        takenAt: 3000,
+        marking: 'unmarked',
+        state: { kind: 'unfinished' },
+      },
+    ]);
+    expect(errors).toHaveLength(2);
+  });
 });
 
 describe('intactZipPathOf', () => {
@@ -305,7 +342,7 @@ describe('intactZipPathOf', () => {
   );
 
   it('gives null for an unjudged folder', () => {
-    expect(intactZipPathOf({ ...place, marking: 'unjudged' })).toBeNull();
+    expect(intactZipPathOf({ ...place, marking: 'unjudged', hasZip: true })).toBeNull();
   });
 });
 
@@ -374,6 +411,7 @@ describe('keptManualBackupFolders (ADR-0034 §3)', () => {
       keepMarked: [],
       keepUnmarked: [],
       keepUnjudged: [],
+      keepProtected: [],
       kept: [],
     });
   });
@@ -383,6 +421,7 @@ describe('keptManualBackupFolders (ADR-0034 §3)', () => {
       path: `${MANUAL}/6000`,
       takenAt: 6000,
       marking: 'unjudged',
+      hasZip: true,
     };
     const folders: ManualBackupFolder[] = [
       judgedFolder(1000, 'marked', INTACT(1000)),
@@ -409,6 +448,7 @@ describe('keptManualBackupFolders (ADR-0034 §3)', () => {
       path: `${MANUAL}/${takenAt}`,
       takenAt,
       marking: 'unjudged',
+      hasZip: true,
     });
     const folders: ManualBackupFolder[] = [
       unjudged(9000),
@@ -454,7 +494,7 @@ describe('keptManualBackupFolders (ADR-0034 §3)', () => {
           );
           const seen: ManualBackupFolder[] = [a, b, c].map(({ takenAt, marking, state }) =>
             marking === 'unjudged'
-              ? { path: `${MANUAL}/${takenAt}`, takenAt, marking }
+              ? { path: `${MANUAL}/${takenAt}`, takenAt, marking, hasZip: true }
               : judgedFolder(takenAt, marking, state),
           );
 
@@ -479,6 +519,7 @@ describe('foldersReplacedInSafeMode (ADR-0034 §2)', () => {
       path: `${MANUAL}/6000`,
       takenAt: 6000,
       marking: 'unjudged',
+      hasZip: true,
     };
     const folders: ManualBackupFolder[] = [
       judgedFolder(4000, 'unmarked', UNREADABLE),

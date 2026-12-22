@@ -81,12 +81,14 @@ export interface ReadBackupManifestAtSchemaVersionOptions extends ReadBackupMani
  * `backup-newer` without the manifest, and B8 could not compare names, sizes and digests. Every
  * other rule of the manifest's format version applies unchanged.
  *
- * Only for B8, never for a picked file: a restore judges a backup by the app's schema version
- * (`readBackupManifest`). Pass the `schemaVersion` of the snapshot result the backup was written
- * from. B8 wrote this manifest itself, so anything else than exactly that is a broken backup: a
- * `schema_version` other than `schemaVersion` (older or newer) and a `format_version` above the
- * supported one both fail as `backup-corrupted` (reason `manifest`); there is no migration and
- * no `backup-newer` outcome.
+ * Never for a picked file and never to decide on a restore, which judges a backup by the app's
+ * schema version (`readBackupManifest`). For B8, pass the `schemaVersion` of the snapshot result the
+ * backup was written from. It may also list the files of a backup on the device that
+ * `readBackupManifest` calls newer (ADR-0048 §1); pass the `schemaVersion` of that `backup-newer`.
+ * The caller names the version this manifest must have, so anything else than exactly that is a
+ * broken backup: a `schema_version` other than `schemaVersion` (older or newer) and a
+ * `format_version` above the supported one both fail as `backup-corrupted` (reason `manifest`);
+ * there is no migration and no `backup-newer` outcome.
  *
  * @throws {RangeError} if `fileSize` or `schemaVersion` is not a non-negative safe integer (a bug
  *   in the caller).

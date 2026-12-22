@@ -60,8 +60,8 @@ const MANAGE_STORAGE: SafeModeMessageKeys['actions'][number] = {
   label: 'safeMode.action.manageStorage',
 };
 
-/** The sentence every message that offers the backup must carry (ADR-0012 B8). */
-const BACKUP_REPLACES = 'ersetzt ein früheres Backup auf diesem Gerät';
+/** What every message that offers the backup must say (ADR-0012 B8); only "kann" (ADR-0048 §5). */
+const BACKUP_REPLACES = 'kann ein früheres Backup auf diesem Gerät ersetzen';
 
 /** Every reason of a failed start; a `Record` so a new code fails the type check until listed. */
 const ALL_REASONS = Object.keys({
