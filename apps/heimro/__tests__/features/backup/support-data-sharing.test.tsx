@@ -19,6 +19,16 @@ jest.mock('expo-router', () => ({
   ).fakeUseFocusEffect,
 }));
 
+/** What the next frame waits for, or null for the real one. */
+const mockFrame: { pending: Promise<void> | null } = { pending: null };
+
+jest.mock('../../../features/backup/next-frame', () => {
+  const actual = jest.requireActual<typeof import('../../../features/backup/next-frame')>(
+    '../../../features/backup/next-frame',
+  );
+  return { nextFrame: () => mockFrame.pending ?? actual.nextFrame() };
+});
+
 const SHARE = 'Daten für den Support teilen';
 const FAILED_TITLE = 'Daten für den Support nicht geteilt';
 const FILE = '/cache/support/a/support.zip';
@@ -111,6 +121,7 @@ const notWritten = (detail: SupportDataFailure) => () =>
   Promise.reject(new SupportDataError(detail));
 
 afterEach(() => {
+  mockFrame.pending = null;
   jest.restoreAllMocks();
 });
 
@@ -129,6 +140,7 @@ describe('sharing support data', () => {
       'nicht verschlüsselt',
       'alle Fotos und Dokumente',
       'Reste endgültig gelöschter Einträge',
+      'versucht Heimro es bei einem späteren Start noch einmal',
     ]) {
       expect(dialogs[0]?.message).toContain(fact);
     }
@@ -273,6 +285,108 @@ describe('support data that could not be written', () => {
   });
 });
 
+describe('a new backup while the shared file is still there', () => {
+  const CREATED: CreateBackupOutcome = {
+    status: 'created',
+    backup: {
+      zipPath: PREVIOUS_ZIP,
+      takenAt: 1000,
+      size: 1,
+      missingFiles: 0,
+      protectedBackups: null,
+    },
+  };
+  const NO_SPACE: CreateBackupOutcome = {
+    status: 'failed',
+    failure: { code: 'insufficient-storage', bytesNeeded: 512_000_001, bytesAvailable: 1 },
+  };
+  const NO_SPACE_SNAPSHOT: CreateBackupOutcome = {
+    status: 'failed',
+    failure: {
+      code: 'snapshot-failed',
+      step: 'B2',
+      reason: 'storage-full',
+      bytesNeeded: 512_000_001,
+    },
+  };
+  const TIMEOUT = {
+    status: 'failed',
+    failure: { code: 'snapshot-failed', step: 'B3', reason: 'timeout' },
+  } as CreateBackupOutcome;
+  const TAKES_STORAGE = /^Auch die Datei für den Support belegt noch Speicher/;
+
+  /** A service whose first backup fails with ways out and whose second ends with `second`. */
+  const thenEnding = (second: Promise<CreateBackupOutcome>) =>
+    jest.fn<BackupService['create']>().mockResolvedValueOnce(DAMAGED).mockReturnValueOnce(second);
+
+  it('keeps saying to stay, during the backup and after it, until the user leaves', async () => {
+    const second = deferred<CreateBackupOutcome>();
+    const { calls } = await renderFailed({ create: thenEnding(second.promise) });
+    await press(SHARE);
+
+    await press('Erneut versuchen');
+    expect(screen.getByText(/^Das Backup wird erstellt und geprüft/)).toBeOnTheScreen();
+    expect(screen.getByText(LEAVE_LATER)).toBeOnTheScreen();
+    second.resolve(CREATED);
+    await settle();
+    expect(screen.getByText('Backup erstellt und geprüft')).toBeOnTheScreen();
+    expect(screen.getByText(LEAVE_LATER)).toBeOnTheScreen();
+    expect(calls).not.toContain('discard');
+
+    await blur();
+    expect(screen.queryByText(LEAVE_LATER)).toBeNull();
+  });
+
+  it.each([
+    ['the archive', NO_SPACE],
+    ['the snapshot', NO_SPACE_SNAPSHOT],
+  ])('says how to free its storage when there is too little for %s', async (_case, outcome) => {
+    const { calls } = await renderFailed({ create: thenEnding(Promise.resolve(outcome)) });
+    await press(SHARE);
+
+    await press('Erneut versuchen');
+
+    expect(screen.getByText(/mindestens 513 MB frei/)).toBeOnTheScreen();
+    expect(screen.getByText(TAKES_STORAGE)).toBeOnTheScreen();
+    // Never on its own: the target may still be reading the file.
+    expect(calls).not.toContain('discard');
+    await blur();
+    expect(calls.at(-1)).toBe('discard');
+    expect(screen.queryByText(TAKES_STORAGE)).toBeNull();
+  });
+
+  it('says so too for a file whose share failed, without asking to wait for it', async () => {
+    await renderFailed({
+      create: thenEnding(Promise.resolve(NO_SPACE)),
+      shareSupportData: () => Promise.reject(new Error('test: no dialog')),
+    });
+    await press(SHARE);
+    expect(screen.queryByText(LEAVE_LATER)).toBeNull();
+
+    await press('Erneut versuchen');
+
+    expect(screen.getByText(TAKES_STORAGE)).toBeOnTheScreen();
+    expect(screen.queryByText(LEAVE_LATER)).toBeNull();
+  });
+
+  it('says nothing about storage without a file', async () => {
+    const { calls } = await renderFailed({ create: thenEnding(Promise.resolve(NO_SPACE)) });
+    await press('Erneut versuchen');
+    expect(screen.queryByText(TAKES_STORAGE)).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  it('says nothing about storage after a timeout', async () => {
+    await renderFailed({ create: thenEnding(Promise.resolve(TIMEOUT)) });
+    await press(SHARE);
+
+    await press('Erneut versuchen');
+
+    expect(screen.queryByText(TAKES_STORAGE)).toBeNull();
+    expect(screen.getByText(LEAVE_LATER)).toBeOnTheScreen();
+  });
+});
+
 describe('leaving the screen', () => {
   it('deletes the file when the screen closes', async () => {
     const { calls, unmount } = await renderFailed();
@@ -328,7 +442,21 @@ describe('leaving the screen', () => {
     expect(signal.aborted).toBe(true);
   });
 
-  it('writes nothing if the user left before the answer or before the first step', async () => {
+  it('writes nothing if the user left after the yes and before the first step', async () => {
+    const { calls } = await renderFailed();
+    const frame = deferred<void>();
+    mockFrame.pending = frame.promise;
+    await press(SHARE);
+    expect(screen.getByText(WRITING)).toBeOnTheScreen();
+
+    await blur();
+    frame.resolve();
+    await settle();
+
+    expect(calls).toEqual([]);
+  });
+
+  it('writes nothing if the user left before the answer', async () => {
     const answer = deferred<void>();
     const ask = (async (dialog: Dialog<string>) => {
       await answer.promise;

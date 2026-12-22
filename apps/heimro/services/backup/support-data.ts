@@ -448,14 +448,19 @@ export function writeSupportData(options: WriteSupportDataOptions): Promise<Writ
 /**
  * Deletes every support data file and folder under `<cache>/support/`, under `lock`, so it never
  * runs in the middle of a write and a write that started before it is deleted too. For leaving
- * the screen. Decides with `fileStat` like `removeSupportData`.
+ * the screen. Decides with `fileStat` like `removeSupportData`. A failed delete is tried once more,
+ * still under the same lock: a second turn could delete the file of a write queued in between.
  *
  * @throws {SupportFolderUnexpectedError} as `removeSupportData` does.
  * @throws whatever the file operations throw.
  */
 export function discardSupportData(files: SupportDataFiles, lock: DataLock): Promise<void> {
   return lock.runExclusive(async () => {
-    removeSupportData(files);
+    try {
+      removeSupportData(files);
+    } catch {
+      removeSupportData(files);
+    }
   }, LETS_WRITES_THROUGH);
 }
 

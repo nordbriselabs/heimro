@@ -561,6 +561,19 @@ describe('protected backups after a backup with missing files', () => {
   });
 });
 
+describe('a failed share of the new backup next to a protected one', () => {
+  it('says that it was the new backup', async () => {
+    const protectedBackups = { count: 1, takenAt: PREVIOUS_MS, shareablePath: PREVIOUS_ZIP };
+    await endWith(createdWith({ missingFiles: 1, protectedBackups }), {
+      share: () => Promise.reject(new Error('test: no dialog')),
+    });
+
+    await press(SHARE_NEW);
+
+    expect(screen.getByText(/oder das neue Backup nicht lesen/)).toBeOnTheScreen();
+  });
+});
+
 describe('a previous backup that could not be protected', () => {
   const OTHER_ZIP = `${DOCUMENTS}/backups/manual/1000/Heimro-Backup.zip`;
   const SHARE_OTHER = /^Backup vom Donnerstag, 1[.] Januar 1970, .* teilen/;

@@ -908,6 +908,8 @@ export const de = {
       title: 'Backup nicht geteilt',
       message:
         'Heimro konnte das Teilen nicht öffnen oder die Backup-Datei nicht lesen. Die Daten in Heimro sind unverändert. Erneut teilen. Klappt es wieder nicht, ein neues Backup erstellen.',
+      // The same next to a protected backup, where "die Backup-Datei" could mean either one.
+      new: 'Heimro konnte das Teilen nicht öffnen oder das neue Backup nicht lesen. Die Daten in Heimro sind unverändert. Erneut teilen. Klappt es wieder nicht, noch ein Backup erstellen.',
       previous:
         'Heimro konnte das Teilen nicht öffnen oder das Backup vom {{moment}} nicht lesen. Die Daten in Heimro sind unverändert. Erneut teilen. Klappt es wieder nicht, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und das Backup erneut erstellen.',
       // Above the message of a failed backup, which says what to do if it fails again.
@@ -983,11 +985,12 @@ export const de = {
     intro:
       'Klappt kein Backup, lassen sich alle Daten als Datei für den Support teilen. Diese Datei ist kein Backup.',
     share: 'Daten für den Support teilen',
-    // What the file is, before it is written (ADR-0012 §6).
+    // What the file is, before it is written (ADR-0012 §6). No start is promised for the deletion: a
+    // start can skip its clean-up (ADR-0025 §5).
     confirm: {
       title: 'Daten für den Support teilen?',
       message:
-        'Die Datei ist kein Backup und lässt sich nicht wiederherstellen. Sie ist nicht verschlüsselt und enthält alles aus Heimro: alle Fotos und Dokumente, alle Einträge mit Papierkorb und Verlauf, ältere Datenbestände auf diesem Gerät und Reste endgültig gelöschter Einträge. Wer die Datei hat, kann alles lesen. Heimro löscht sie vom Gerät, sobald diese Seite verlassen wird.',
+        'Die Datei ist kein Backup und lässt sich nicht wiederherstellen. Sie ist nicht verschlüsselt und enthält alles aus Heimro: alle Fotos und Dokumente, alle Einträge mit Papierkorb und Verlauf, ältere Datenbestände auf diesem Gerät und Reste endgültig gelöschter Einträge. Wer die Datei hat, kann alles lesen. Heimro löscht sie vom Gerät, sobald diese Seite verlassen wird. Klappt das nicht, versucht Heimro es bei einem späteren Start noch einmal.',
       share: 'Teilen',
       cancel: 'Abbrechen',
     },
@@ -996,6 +999,9 @@ export const de = {
     // After sharing: the target app may still be reading the file, which leaving the screen deletes.
     shared:
       'Heimro löscht die Datei für den Support, sobald diese Seite verlassen wird. Deshalb die Seite erst verlassen, wenn die Datei am Ziel angekommen ist.',
+    // Below a backup that failed for too little storage while the file is still there.
+    takesStorage:
+      'Auch die Datei für den Support belegt noch Speicher. Heimro löscht sie, wenn diese Seite verlassen wird. Wurde sie geteilt, damit warten, bis sie am Ziel angekommen ist. Danach hierher zurückkehren und das Backup erneut erstellen.',
     // The title of Android's share dialog.
     shareDialogTitle: 'Daten für den Support teilen',
     failed: {

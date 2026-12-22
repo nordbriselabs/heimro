@@ -12,7 +12,7 @@ import { megabytesRoundedUp } from '../../services/storage-megabytes';
 import { ActionButton } from '../ui/action-button';
 import { useAnnouncement } from '../ui/save-failure';
 import { announcementOf, MessageBox, type Message } from './message-box';
-import type { SupportDataProgress } from './use-support-data';
+import type { SupportDataOnDevice, SupportDataProgress } from './use-support-data';
 
 /** Props of `SupportDataSection`. */
 export interface SupportDataSectionProps {
@@ -44,6 +44,18 @@ export function SupportDataSection(props: SupportDataSectionProps) {
   );
 }
 
+/**
+ * After sharing: stay until the file arrived, since leaving deletes it. The screen shows it as long
+ * as the file is there, also while a new backup runs and after it.
+ */
+export function SupportDataWaitNote({ file }: { readonly file: SupportDataOnDevice | null }) {
+  const { t } = useTranslation();
+  const text = file?.shared === true ? t('supportData.shared') : null;
+  useAnnouncement(file, text);
+  if (text === null) return null;
+  return <MessageBox message={{ tone: 'plain', title: null, lines: [text], buttons: [] }} />;
+}
+
 function messageOf(
   progress: SupportDataProgress,
   manageStorage: (() => void) | null,
@@ -54,8 +66,6 @@ function messageOf(
     case 'writing':
     case 'sharing':
       return null;
-    case 'shared':
-      return { tone: 'plain', title: null, lines: [t('supportData.shared')], buttons: [] };
     case 'not-shared':
       return {
         tone: 'error',

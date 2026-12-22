@@ -32,7 +32,7 @@ import { TRASH_ROUTE } from '../more/more-screen';
 import { ActionButton } from '../ui/action-button';
 import { useAnnouncement } from '../ui/save-failure';
 import { announcementOf, MessageBox, type Message, type MessageButton } from './message-box';
-import { SupportDataSection } from './support-data-section';
+import { SupportDataSection, SupportDataWaitNote } from './support-data-section';
 import { useBackup, type BackupService, type BackupView, type ShareProgress } from './use-backup';
 import { useSupportData } from './use-support-data';
 
@@ -51,7 +51,15 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
   const supportBusy =
     supportData.progress.kind === 'writing' || supportData.progress.kind === 'sharing';
   const manageStorage = useManageStorage(service, ask);
-  const message = useMessage({ view, service, manageStorage, create, share, supportBusy });
+  const message = useMessage({
+    view,
+    service,
+    manageStorage,
+    create,
+    share,
+    supportBusy,
+    supportFileOnDevice: supportData.file !== null,
+  });
   const supportState = supportStateOf(view, t);
   useAnnouncement(view, announcementOf(message));
 
@@ -75,6 +83,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
           manageStorage={manageStorage}
         />
       )}
+      <SupportDataWaitNote file={supportData.file} />
       {offersCreate(view) ? (
         <View style={styles.section}>
           <Text style={styles.secondary}>{t('backup.replaces')}</Text>
@@ -139,6 +148,8 @@ interface MessageInput {
   readonly share: (zipPath: string) => void;
   /** Whether support data is being written or shared: no backup or other share starts then. */
   readonly supportBusy: boolean;
+  /** Whether a support data file still takes up storage. */
+  readonly supportFileOnDevice: boolean;
 }
 
 /** Opens the device's storage settings, or says how to get there; null where nothing can. */
@@ -162,7 +173,7 @@ function useManageStorage(service: BackupService, ask: AskDialog): (() => void) 
 
 /** The message for `view`, or null while there is nothing to say. */
 function useMessage(input: MessageInput): Message | null {
-  const { view, service, manageStorage, create, share, supportBusy } = input;
+  const { view, service, manageStorage, create, share, supportBusy, supportFileOnDevice } = input;
   const { t } = useTranslation();
 
   const supportButton = (diagnosis?: SupportDiagnosis): MessageButton => ({
@@ -199,7 +210,13 @@ function useMessage(input: MessageInput): Message | null {
         title: unprotected === undefined ? title : t('backupFailure.notCreatedTitle'),
         lines: unprotected === undefined ? [message] : unprotectedLines(unprotected, t),
       } as const;
-      if (!waysOut) return { ...error, buttons };
+      if (!waysOut) {
+        // Said, never done here: the app the file was shared with may still be reading it.
+        const frees =
+          supportFileOnDevice && actions.some(({ action }) => action === 'manage-storage');
+        const lines = frees ? [...error.lines, t('supportData.takesStorage')] : error.lines;
+        return { ...error, lines, buttons };
+      }
       const { finished } = view;
       return {
         ...error,
@@ -313,14 +330,15 @@ function createdMessage(
   if (progress.state !== 'failed') {
     return { tone: 'plain', title: t('backup.created.title'), lines, buttons };
   }
-  const reason =
-    newFailed || protectedBackups === null
-      ? t('backup.shareFailed.message')
-      : t('backup.shareFailed.previous', { moment: momentOf(protectedBackups.takenAt, t) });
+  const reason = (): string => {
+    if (protectedBackups === null) return t('backup.shareFailed.message');
+    if (newFailed) return t('backup.shareFailed.new');
+    return t('backup.shareFailed.previous', { moment: momentOf(protectedBackups.takenAt, t) });
+  };
   return {
     tone: 'error',
     title: t('backup.shareFailed.title'),
-    lines: [reason, ...lines],
+    lines: [reason(), ...lines],
     buttons,
   };
 }

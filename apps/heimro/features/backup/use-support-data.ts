@@ -41,14 +41,20 @@ export type SupportDataProgress =
   | { readonly kind: 'none' }
   | { readonly kind: 'writing' }
   | { readonly kind: 'sharing' }
-  /** The dialog opened and closed, so an app may still be reading the file. */
-  | { readonly kind: 'shared' }
   | { readonly kind: 'not-written'; readonly failure: SupportDataFailure }
   | { readonly kind: 'not-shared' };
 
-/** The progress and what the button does. */
+/** A finished support data file that lies in the cache until the user leaves the screen. */
+export interface SupportDataOnDevice {
+  /** Whether a share dialog opened and closed for it, so an app may still be reading it. */
+  readonly shared: boolean;
+}
+
+/** The progress, the file and what the button does. */
 export interface SupportDataSharing {
   readonly progress: SupportDataProgress;
+  /** The file on the device, or null; it outlives a retry of the backup. */
+  readonly file: SupportDataOnDevice | null;
   /** Asks, writes and shares; a tap while one runs starts nothing. */
   readonly share: (state: SupportDataState) => void;
 }
@@ -59,7 +65,7 @@ interface Visit {
   running: boolean;
   /** Whether a file may exist, so leaving has something to delete. */
   wrote: boolean;
-  /** The finished file and the dead end its manifest names, or null. */
+  /** The file to share again and the dead end its manifest names, or null to write a new one. */
   file: { readonly state: SupportDataState; readonly zipPath: string } | null;
 }
 
@@ -74,6 +80,7 @@ const UNEXPECTED_FAILURE: SupportDataFailure = Object.freeze({
 export function useSupportData(service: SupportDataService, ask: AskDialog): SupportDataSharing {
   const { t } = useTranslation();
   const [progress, setProgress] = useState<SupportDataProgress>(NONE);
+  const [file, setFile] = useState<SupportDataOnDevice | null>(null);
   const current = useRef<Visit | null>(null);
 
   useFocusEffect(
@@ -84,6 +91,7 @@ export function useSupportData(service: SupportDataService, ask: AskDialog): Sup
         visit.aborted = true;
         current.current = null;
         setProgress(NONE);
+        setFile(null);
         if (visit.wrote) void service.discardSupportData();
       };
     }, [service]),
@@ -96,6 +104,9 @@ export function useSupportData(service: SupportDataService, ask: AskDialog): Sup
       const show = (next: SupportDataProgress): void => {
         if (!visit.aborted) setProgress(next);
       };
+      const showFile = (next: SupportDataOnDevice | null): void => {
+        if (!visit.aborted) setFile(next);
+      };
 
       const writtenFile = async (): Promise<string | null> => {
         // Shared again as it is: the target of the first share may still be reading it.
@@ -105,9 +116,12 @@ export function useSupportData(service: SupportDataService, ask: AskDialog): Sup
         await nextFrame();
         if (visit.aborted) return null;
         visit.wrote = true;
+        // Writing deletes the previous file first.
+        showFile(null);
         try {
           const zipPath = await service.writeSupportData(state);
           visit.file = { state, zipPath };
+          showFile({ shared: false });
           return zipPath;
         } catch (error) {
           visit.file = null;
@@ -133,7 +147,8 @@ export function useSupportData(service: SupportDataService, ask: AskDialog): Sup
         show({ kind: 'sharing' });
         try {
           await service.shareSupportData(zipPath, visit);
-          show({ kind: 'shared' });
+          show(NONE);
+          showFile({ shared: true });
         } catch {
           // The next try writes a new file, in case this one cannot be read.
           visit.file = null;
@@ -149,5 +164,5 @@ export function useSupportData(service: SupportDataService, ask: AskDialog): Sup
     [service, ask, t],
   );
 
-  return { progress, share };
+  return { progress, file, share };
 }
