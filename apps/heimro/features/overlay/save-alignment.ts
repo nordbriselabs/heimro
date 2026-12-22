@@ -62,7 +62,8 @@ export function saveAlignment(
   }
 }
 
-function refusalOf(error: PhotoAlignmentError): AlignmentRefusal {
+/** What the app says about `error`; also for fine-tuning (`save-fine-tuning.ts`). */
+export function refusalOf(error: PhotoAlignmentError): AlignmentRefusal {
   switch (error.kind) {
     case 'points-too-close':
     case 'transform-out-of-range':

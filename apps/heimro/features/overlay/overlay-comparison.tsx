@@ -1,6 +1,6 @@
 /**
  * The comparison of the before/after overlay (spec F7, #253): the overlay photo lies on the base
- * photo where the stored alignment puts it (`placeOverlay`), or unturned without one. Either an
+ * photo where the stored alignment puts it (`PhotoStack`), or unturned without one. Either an
  * opacity slider fades the overlay photo in and out, or a divider the user drags shows the overlay
  * photo on its left and the base photo on its right. Mode, opacity and divider are kept when the
  * user chooses other photos, and are never stored. The files are only read; one that is missing
@@ -9,23 +9,23 @@
 import type { AlignmentTransform, Photo } from '@nordbrise/home-core';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { format } from '../../i18n/format';
 import type { ResolveStoredFileUri } from '../../services/files/stored-file-uri';
-import type { Size } from '../photo-editor/marking-geometry';
-import { ActionButton } from '../ui/action-button';
-import { frameAspectRatio, placeOverlay, type PlacedPhoto } from './overlay-placement';
-import type { OverlayRole } from './overlay-selection';
+import { frameAspectRatio } from './overlay-placement';
 import { PercentDrag } from './percent-drag';
+import {
+  PhotoStack,
+  STACK_TEST_IDS,
+  UNKNOWN_FRAME,
+  UnreadablePhotoFile,
+  usePhotoFiles,
+} from './photo-stack';
 
 /** Test IDs of the comparison. */
 export const COMPARISON_TEST_IDS = {
-  frame: 'overlay-frame',
-  base: 'overlay-base-image',
-  overlay: 'overlay-overlay-image',
-  /** The part of the frame that shows the overlay photo. */
-  clip: 'overlay-clip',
+  ...STACK_TEST_IDS,
   opacity: 'overlay-opacity',
   divider: 'overlay-divider',
 } as const;
@@ -86,7 +86,7 @@ export function OverlayComparison({
         ))}
       </View>
       {/* Another pair starts without the load errors of the one before. */}
-      <PhotoStack
+      <ComparedPhotos
         key={`${base.id} ${overlay.id}`}
         base={base}
         overlay={overlay}
@@ -105,8 +105,8 @@ export function OverlayComparison({
   );
 }
 
-/** The frame with both photos, or why one of them cannot be shown. */
-function PhotoStack({
+/** The frame with both photos and the divider, or why one of them cannot be shown. */
+function ComparedPhotos({
   base,
   overlay,
   transform,
@@ -122,72 +122,23 @@ function PhotoStack({
   readonly onDividerChange: (percent: number) => void;
 }) {
   const { t } = useTranslation();
-  const [frame, setFrame] = useState<Size>({ width: 0, height: 0 });
-  const [failed, setFailed] = useState<OverlayRole | null>(null);
-  const baseUri = resolveUri(base.filePath);
-  const overlayUri = resolveUri(overlay.filePath);
-
-  if (baseUri === null || overlayUri === null || failed !== null) {
-    const role = failed ?? (baseUri === null ? 'base' : 'overlay');
-    return (
-      <View style={styles.section}>
-        <Text style={styles.failureTitle}>{t(`overlay.fileUnreadableTitle.${role}`)}</Text>
-        <Text>{t('overlay.fileUnreadable')}</Text>
-        {/* Without a valid path there is no file to load again. */}
-        {failed === null ? null : (
-          <ActionButton label={t('overlay.retry')} onPress={() => setFailed(null)} />
-        )}
-      </View>
-    );
+  const [frame, setFrame] = useState(UNKNOWN_FRAME);
+  const files = usePhotoFiles(base, overlay, resolveUri);
+  if (files.kind === 'unreadable') {
+    return <UnreadablePhotoFile files={files} text={t('overlay.fileUnreadable')} />;
   }
-
-  const placement = placeOverlay(frame, base, overlay, transform);
-  const describe = (photo: Photo): string =>
-    t('overlay.optionLabel', {
-      date: format.date(photo.takenAt),
-      stage: t(`photoStage.${photo.stage}`),
-    });
   return (
-    <View
-      testID={COMPARISON_TEST_IDS.frame}
-      style={[styles.frame, { aspectRatio: frameAspectRatio(base) }]}
-      onLayout={(event) => {
-        const { width, height } = event.nativeEvent.layout;
-        setFrame({ width, height });
-      }}
+    <PhotoStack
+      base={base}
+      overlay={overlay}
+      files={files}
+      transform={transform}
+      opacity={opacity}
+      clip={divider ?? 100}
+      style={{ aspectRatio: frameAspectRatio(base) }}
+      frame={frame}
+      onFrame={setFrame}
     >
-      {placement === null ? null : (
-        <View
-          style={StyleSheet.absoluteFill}
-          accessible
-          accessibilityRole="image"
-          accessibilityLabel={t('overlay.imageLabel', {
-            base: describe(base),
-            overlay: describe(overlay),
-          })}
-        >
-          <PlacedImage
-            testID={COMPARISON_TEST_IDS.base}
-            uri={baseUri}
-            placed={placement.base}
-            opacity={1}
-            onError={() => setFailed('base')}
-          />
-          {/* Starts at the frame's left edge, so the photo inside keeps its place in the frame. */}
-          <View
-            testID={COMPARISON_TEST_IDS.clip}
-            style={[styles.clip, { width: (frame.width * (divider ?? 100)) / 100 }]}
-          >
-            <PlacedImage
-              testID={COMPARISON_TEST_IDS.overlay}
-              uri={overlayUri}
-              placed={placement.overlay}
-              opacity={opacity / 100}
-              onError={() => setFailed('overlay')}
-            />
-          </View>
-        </View>
-      )}
       {divider === null ? null : (
         <PercentDrag
           testID={COMPARISON_TEST_IDS.divider}
@@ -201,48 +152,12 @@ function PhotoStack({
           </View>
         </PercentDrag>
       )}
-    </View>
+    </PhotoStack>
   );
 }
 
-/** One photo in its place in the frame. */
-function PlacedImage({
-  testID,
-  uri,
-  placed,
-  opacity,
-  onError,
-}: {
-  readonly testID: string;
-  readonly uri: string;
-  readonly placed: PlacedPhoto;
-  readonly opacity: number;
-  readonly onError: () => void;
-}) {
-  return (
-    <Image
-      testID={testID}
-      source={{ uri }}
-      resizeMode="contain"
-      accessibilityIgnoresInvertColors
-      // Android fades every new image in by itself; here only the slider changes the opacity.
-      fadeDuration={0}
-      onError={onError}
-      style={{
-        position: 'absolute',
-        left: placed.x,
-        top: placed.y,
-        width: placed.width,
-        height: placed.height,
-        opacity,
-        transform: [{ rotate: `${placed.rotation}deg` }],
-      }}
-    />
-  );
-}
-
-/** The overlay photo's opacity from 0 to 100 percent. */
-function OpacitySlider({
+/** The overlay photo's opacity from 0 to 100 percent; also used by fine-tuning (#255). */
+export function OpacitySlider({
   percent,
   onChange,
 }: {
@@ -277,7 +192,6 @@ const DARK = '#1A1A1A';
 const styles = StyleSheet.create({
   section: { gap: 8 },
   title: { fontSize: 18, fontWeight: '600' },
-  failureTitle: { fontSize: 16, fontWeight: '600' },
   modes: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   mode: {
     minHeight: MIN_TOUCH_TARGET,
@@ -291,8 +205,6 @@ const styles = StyleSheet.create({
   // As the chosen Photo in the lists: a thick frame, so the choice shows by more than its colour.
   modeSelected: { borderWidth: 3, borderColor: BLUE, backgroundColor: '#DDE3EE' },
   modeText: { fontSize: 16, color: DARK },
-  frame: { alignSelf: 'stretch', overflow: 'hidden', backgroundColor: DARK },
-  clip: { position: 'absolute', left: 0, top: 0, bottom: 0, overflow: 'hidden' },
   // White with a dark edge, so the line shows on light and on dark walls.
   divider: {
     position: 'absolute',

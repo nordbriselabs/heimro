@@ -7,6 +7,7 @@
  * Each utility is named with its label from `utilityType.*` next to its colour, so the colour is
  * never the only difference. Utility and shape are radio buttons for screen readers.
  */
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -108,11 +109,8 @@ export function DrawingTools({ drawing }: { readonly drawing: StrokeDrawing }) {
   );
 }
 
-/** The translate function, as far as the hint needs it. */
-type Translate = ReturnType<typeof useTranslation>['t'];
-
 /** What the next tap on the photo does. */
-function hintText(drawing: StrokeDrawing, t: Translate): string {
+function hintText(drawing: StrokeDrawing, t: TFunction): string {
   const count = drawing.points.length;
   if (drawing.utility === null) return t('photoEditor.draw.hint.chooseUtility');
   if (drawing.kind === 'point') {

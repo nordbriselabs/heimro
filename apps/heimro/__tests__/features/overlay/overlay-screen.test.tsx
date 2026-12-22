@@ -299,6 +299,25 @@ describe('OverlayScreen', () => {
     ]);
   });
 
+  it('opens fine-tuning the shown pair, only with a stored alignment', async () => {
+    jest.mocked(router.push).mockClear();
+    await renderScreen(accessOver({ alignments: [ALIGNMENT] }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Von Hand feinjustieren' }));
+
+    expect(jest.mocked(router.push).mock.calls).toEqual([
+      [
+        {
+          pathname: '/wall/fine-tune',
+          params: { wallId: WALL_ID, baseId: FINISHED.id, overlayId: SHELL.id },
+        },
+      ],
+    ]);
+
+    // The pair the other way round has no alignment.
+    await fireEvent.press(screen.getByRole('button', { name: 'Fotos tauschen' }));
+    expect(screen.queryByRole('button', { name: 'Von Hand feinjustieren' })).toBeNull();
+  });
+
   it('offers no aligning, and says why, while a photo has no valid size', async () => {
     await renderScreen(accessOver({ photos: () => [{ ...SHELL, heightPx: 0 }, FINISHED] }));
 

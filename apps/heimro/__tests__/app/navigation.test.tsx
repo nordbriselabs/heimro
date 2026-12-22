@@ -26,6 +26,7 @@ import RoomDetailScreen from '../../app/(tabs)/(home)/room/[roomId]';
 import CreateWallRoute from '../../app/(tabs)/(home)/wall/new';
 import WallDetailScreen from '../../app/(tabs)/(home)/wall/[wallId]';
 import AlignRoute from '../../app/(tabs)/(home)/wall/align';
+import FineTuneRoute from '../../app/(tabs)/(home)/wall/fine-tune';
 import OverlayRoute from '../../app/(tabs)/(home)/wall/overlay';
 import PhotoViewerRoute from '../../app/(tabs)/(home)/photo/[photoId]';
 import EditPhotoRoute from '../../app/(tabs)/(home)/photo/edit';
@@ -183,6 +184,7 @@ const ROUTES = {
   '(tabs)/(home)/wall/[wallId]': WallDetailScreen,
   '(tabs)/(home)/wall/overlay': OverlayRoute,
   '(tabs)/(home)/wall/align': AlignRoute,
+  '(tabs)/(home)/wall/fine-tune': FineTuneRoute,
   '(tabs)/(home)/photo/[photoId]': PhotoViewerRoute,
   '(tabs)/(home)/photo/edit': EditPhotoRoute,
   '(tabs)/(home)/photo/markings': PhotoEditorRoute,
@@ -340,6 +342,15 @@ describe('navigation', () => {
 
     expect(renderedRouter.getPathname()).toBe('/wall/align');
     // The synthetic wall has one photo, so there is no pair to align.
+    expect(screen.getByRole('header', { name: 'Fotos nicht gefunden' })).toBeOnTheScreen();
+  });
+
+  it('opens fine-tuning an alignment on its static route', async () => {
+    const renderedRouter = await renderRouter(ROUTES, {
+      initialUrl: `/wall/fine-tune?wallId=${NORTH_WALL_ID}&baseId=${NORTH_WALL_PHOTO_ID}&overlayId=x`,
+    });
+
+    expect(renderedRouter.getPathname()).toBe('/wall/fine-tune');
     expect(screen.getByRole('header', { name: 'Fotos nicht gefunden' })).toBeOnTheScreen();
   });
 

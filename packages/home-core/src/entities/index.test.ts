@@ -74,6 +74,9 @@ describe('public API (src/index.ts)', () => {
   // addition or removal a visible change in review; the field rule helpers stay internal.
   it('exports exactly the intended runtime values', () => {
     expect(Object.keys(publicApi).sort()).toEqual([
+      'ALIGNMENT_SCALE_MAX',
+      'ALIGNMENT_SCALE_MIN',
+      'ALIGNMENT_TRANSLATION_LIMIT',
       'BackupError',
       'CHANGE_OPERATIONS',
       'DatabaseError',

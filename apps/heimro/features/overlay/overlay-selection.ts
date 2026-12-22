@@ -21,6 +21,9 @@ const OVERLAY_ROUTE = '/wall/overlay';
 /** The route of aligning two photos (#254); static, as `OVERLAY_ROUTE`. */
 const ALIGN_ROUTE = '/wall/align';
 
+/** The route of adjusting an alignment by hand (#255); static, as `OVERLAY_ROUTE`. */
+const FINE_TUNE_ROUTE = '/wall/fine-tune';
+
 /** The fewest photos an overlay needs: a base and a different overlay photo. */
 const MIN_PHOTOS = 2;
 
@@ -43,6 +46,11 @@ export interface OverlayPair {
 /** Where "Fotos ausrichten" and "Neu ausrichten" lead: setting the control points of `pair`. */
 export function alignHref(wallId: EntityId, { baseId, overlayId }: OverlayPair) {
   return { pathname: ALIGN_ROUTE, params: { wallId, baseId, overlayId } } as const;
+}
+
+/** Where "Von Hand feinjustieren" leads: adjusting the stored alignment of `pair` (#255). */
+export function fineTuneHref(wallId: EntityId, { baseId, overlayId }: OverlayPair) {
+  return { pathname: FINE_TUNE_ROUTE, params: { wallId, baseId, overlayId } } as const;
 }
 
 /** Which of the two Photos a choice sets. */

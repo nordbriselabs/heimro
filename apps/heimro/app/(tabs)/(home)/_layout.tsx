@@ -18,8 +18,8 @@ export const unstable_settings = { anchor: 'index' };
  * its own close button; a photo's "Bearbeiten" opens its note and stage (#190). "Markierungen" in
  * the full view and the wall detail opens the photo editor (#219), also full screen. "Überlagerung"
  * in the wall detail opens the before/after overlay of the wall (#252), and from there aligning its
- * two photos (#254), full screen as the photo editor. Every title goes through i18n, so no header
- * shows a route name.
+ * two photos (#254) and adjusting a stored alignment by hand (#255), full screen as the photo
+ * editor. Every title goes through i18n, so no header shows a route name.
  */
 export default function HomeStackLayout() {
   const { t } = useTranslation();
@@ -40,6 +40,14 @@ export default function HomeStackLayout() {
         name="wall/align"
         options={{
           title: t('overlay.align.title'),
+          headerShown: false,
+          presentation: 'fullScreenModal',
+        }}
+      />
+      <Stack.Screen
+        name="wall/fine-tune"
+        options={{
+          title: t('overlay.fineTune.title'),
           headerShown: false,
           presentation: 'fullScreenModal',
         }}
