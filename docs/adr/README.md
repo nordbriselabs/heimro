@@ -66,3 +66,4 @@ All architecture decisions of Nordbrise Labs live here – for all products and 
 | 0045 | [Block the network state permission in release builds only](0045-block-network-state-in-release-builds-only.md)                 | heimro    | Proposed   |
 | 0046 | [Native file checks and crash protection in the start repair](0046-native-file-checks-in-the-start-repair.md)                   | heimro    | Proposed   |
 | 0047 | [Read back the guard file of the start cleanup](0047-read-back-the-start-cleanup-guard-file.md)                                 | heimro    | Proposed   |
+| 0048 | [Keep a manual backup that holds files missing now](0048-keep-a-backup-that-holds-missing-files.md)                             | heimro    | Proposed   |
