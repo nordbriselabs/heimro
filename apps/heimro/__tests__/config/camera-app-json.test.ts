@@ -133,7 +133,8 @@ describe('the prepared app.json (ADR-0027 §1, ADR-0037 §1)', () => {
     expect(native.manifest.manifest.$['xmlns:tools']).toBe('http://schemas.android.com/tools');
   });
 
-  it('asks for the camera and blocks microphone, media, storage and network state', () => {
+  // The network state permission is not here: only release builds block it (ADR-0045).
+  it('asks for the camera and blocks microphone, media, storage and overlay', () => {
     const permissions = native.manifest.manifest['uses-permission'] ?? [];
     const byNode = (removed: boolean) =>
       permissions
@@ -147,7 +148,6 @@ describe('the prepared app.json (ADR-0027 §1, ADR-0037 §1)', () => {
       'android.permission.VIBRATE',
     ]);
     expect(byNode(true)).toEqual([
-      'android.permission.ACCESS_NETWORK_STATE',
       'android.permission.READ_EXTERNAL_STORAGE',
       'android.permission.READ_MEDIA_IMAGES',
       'android.permission.READ_MEDIA_VIDEO',
