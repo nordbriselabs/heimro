@@ -22,7 +22,8 @@
  * and the progress shows below it; afterwards the trash is read again.
  *
  * Above the content, the calm note of ADR-0026 §4 (#167, `kept-files-note.tsx`): after a purge
- * that left files on the device, and once per visit for the automatic purge's pending count.
+ * or "Papierkorb leeren" (#285) that left files on the device, and once per visit for the pending
+ * count. If the user left the screen while the trash was emptied, the note waits in that count.
  */
 import type { TrashGroupListItem, TrashGroupRoot } from '@nordbrise/home-core';
 import { router } from 'expo-router';
@@ -38,7 +39,7 @@ import { useReloadOnReturn } from '../navigation/use-reload-on-return';
 import { ActionButton } from '../ui/action-button';
 import { blockingTarget } from './blocking-target';
 import { emptyTrashProgressText, type EmptyTrashRequest } from './empty-trash';
-import { KeptFilesNote, usePendingKeptFiles } from './kept-files-note';
+import { KeptFilesNote, usePendingKeptFiles, useShowOrDeferKeptFiles } from './kept-files-note';
 import { earliestPurgeText, type BlockingItem, type PurgeGroupRequest } from './purge-group';
 import { loadTrashList, trashGroupContents, trashGroupTitle } from './trash-list';
 import { useEmptyTrash } from './use-empty-trash';
@@ -73,11 +74,17 @@ export interface TrashScreenProps {
    */
   readonly ask?: AskDialog;
   /**
-   * Takes the automatic purge's pending count of files left on the device and resets it
+   * Takes the pending count of files left on the device and resets it
    * (`sessionKeptPurgedFiles.takePending` on the device), for the calm note on each visit (#167).
-   * Must be stable. Left out, only "Endgültig löschen" shows the note.
+   * Must be stable. Left out, only "Endgültig löschen" and "Papierkorb leeren" show the note.
    */
   readonly takePendingKeptFiles?: () => number;
+  /**
+   * Adds the files "Papierkorb leeren" left to the pending count when the user does not see the
+   * screen at its end (`sessionKeptPurgedFiles.deferNote` on the device; #285). Left out, that
+   * note is dropped.
+   */
+  readonly deferKeptFilesNote?: (count: number) => void;
 }
 
 /** The key of a group, as its row's React key and to find the highlighted row. */
@@ -86,8 +93,15 @@ function groupKey(root: TrashGroupRoot): string {
 }
 
 /** Shows the trash groups, or why it cannot, with a next step. */
-export function TrashScreen({ purge, empty, ask, takePendingKeptFiles }: TrashScreenProps) {
+export function TrashScreen({
+  purge,
+  empty,
+  ask,
+  takePendingKeptFiles,
+  deferKeptFilesNote,
+}: TrashScreenProps) {
   const [keptFiles, setKeptFiles] = usePendingKeptFiles(takePendingKeptFiles);
+  const showOrDefer = useShowOrDeferKeptFiles(setKeptFiles, deferKeptFilesNote);
   const [restoredNote, setRestoredNote] = useState<string | null>(null);
   return (
     <View style={styles.screen}>
@@ -108,6 +122,7 @@ export function TrashScreen({ purge, empty, ask, takePendingKeptFiles }: TrashSc
         empty={empty}
         ask={ask}
         onPurged={setKeptFiles}
+        onEmptied={showOrDefer}
         onRestored={setRestoredNote}
       />
     </View>
@@ -116,16 +131,19 @@ export function TrashScreen({ purge, empty, ask, takePendingKeptFiles }: TrashSc
 
 /**
  * The list, the empty state or the read failure; `onPurged` gets the files a purge left,
- * `onRestored` the note of a restore (null for none).
+ * `onEmptied` those "Papierkorb leeren" left and whether another screen opens next, `onRestored`
+ * the note of a restore (null for none).
  */
 function TrashContent({
   purge,
   empty,
   ask,
   onPurged,
+  onEmptied,
   onRestored,
-}: Omit<TrashScreenProps, 'takePendingKeptFiles'> & {
+}: Omit<TrashScreenProps, 'takePendingKeptFiles' | 'deferKeptFilesNote'> & {
   readonly onPurged: (keptFiles: number) => void;
+  readonly onEmptied: (keptFiles: number, leaving: boolean) => void;
   readonly onRestored: (note: string | null) => void;
 }) {
   const { t } = useTranslation();
@@ -157,7 +175,17 @@ function TrashContent({
     [reload],
   );
   const startPurge = usePurgeGroup({ onReload: reload, onPurged, onOpen: openBlocking, ask });
-  const emptying = useEmptyTrash({ onReload: reload, onOpen: openBlocking, ask });
+  const emptied = useCallback(
+    (keptFiles: number, open: BlockingItem | null) =>
+      onEmptied(keptFiles, open !== null && blockingTarget(open)?.kind === 'route'),
+    [onEmptied],
+  );
+  const emptying = useEmptyTrash({
+    onReload: reload,
+    onEmptied: emptied,
+    onOpen: openBlocking,
+    ask,
+  });
   const startRestore = useRestoreGroup({ onReload: reload, onRestored, onOpen: openBlocking, ask });
 
   const scroll = useRef<ScrollViewInstance>(null);

@@ -57,6 +57,17 @@ describe('createKeptPurgedFilesCounter', () => {
     expect(counter.takePending()).toBe(0);
   });
 
+  it('adds a deferred note to the pending count only, never again to a total', () => {
+    const counter = createKeptPurgedFilesCounter();
+
+    counter.recordManual(2);
+    counter.deferNote(2);
+    counter.recordAutomatic(1);
+
+    expect(counter.read()).toEqual({ manual: 2, automatic: 1, pending: 3 });
+    expect(counter.takePending()).toBe(3);
+  });
+
   it('adds automatic purges to the session total and to the pending note', () => {
     const counter = createKeptPurgedFilesCounter();
 
@@ -82,6 +93,7 @@ describe('createKeptPurgedFilesCounter', () => {
 
       counter.recordManual(count);
       counter.recordAutomatic(count);
+      counter.deferNote(count);
 
       expect(counter.read()).toEqual({ manual: 0, automatic: 0, pending: 0 });
     },

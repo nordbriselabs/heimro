@@ -64,6 +64,7 @@ export function emptyTrashLive(
     documentNames: () => Paths.document.list().map((entry) => entry.name),
     deletePurgedFiles: createLivePurgedFilesStep(),
     checkpointMisses: sessionWalCheckpointMisses,
+    keptFiles: sessionKeptPurgedFiles,
     onRollbackFailed: closeLiveDatabaseAfterRollbackFailed,
     reportError: reportInDevelopment,
     ...(onProgress === undefined ? {} : { onProgress }),

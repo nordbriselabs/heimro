@@ -60,6 +60,7 @@ jest.mock('../../../services/trash/empty-trash', () => ({
       failed: [],
       stopped: false,
       filesStep: 'done',
+      keptFiles: 0,
     }),
   ),
 }));
@@ -145,6 +146,7 @@ describe('emptyTrashLive', () => {
     expect(options.deletePurgedFiles).toBe(mockFilesStep);
     expect(options.checkpointMisses).toBe(sessionWalCheckpointMisses);
     expect(options.onRollbackFailed).toBe(closeLiveDatabaseAfterRollbackFailed);
+    expect(options.keptFiles).toBe(sessionKeptPurgedFiles);
     expect(options.onProgress).toBe(onProgress);
   });
 

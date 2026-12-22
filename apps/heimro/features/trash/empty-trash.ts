@@ -65,9 +65,14 @@ export type EmptyTrashFlowOutcome =
   | { readonly kind: 'cancelled' }
   /**
    * The run went through. The screen reads the trash again. `open`: a blocking item the user chose
-   * to open from a blocked dialog, or null.
+   * to open from a blocked dialog, or null. `keptFiles`: the deleted files that stay on the device
+   * for now, for the calm note (#285); 0 shows none.
    */
-  | { readonly kind: 'done'; readonly open: BlockingItem | null }
+  | {
+      readonly kind: 'done';
+      readonly open: BlockingItem | null;
+      readonly keptFiles: number;
+    }
   /** A step failed and the user closed its message. `reload`: read the trash again. */
   | { readonly kind: 'failed'; readonly reload: boolean };
 
@@ -204,6 +209,7 @@ async function reportEmptied(
   ask: AskDialog,
   t: TFunction,
 ): Promise<EmptyTrashFlowOutcome> {
+  const { keptFiles } = outcome;
   if (outcome.stopped) {
     await ask(closeOnly(t('trashEmpty.stopped'), t));
   } else if (outcome.failed.length > 0) {
@@ -217,9 +223,9 @@ async function reportEmptied(
     const root = { entity: group.entity, id: group.id };
     const title = t('trashEmpty.blockedTitle', { title: groupTitle(root, groups, t) });
     const choice = await ask(blockedDialog(item, request, t, title));
-    if (choice === 'open') return { kind: 'done', open: item };
+    if (choice === 'open') return { kind: 'done', open: item, keptFiles };
   }
-  return { kind: 'done', open: null };
+  return { kind: 'done', open: null, keptFiles };
 }
 
 /** The group's name as the trash list shows it, or its kind if the list no longer has it. */

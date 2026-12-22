@@ -130,9 +130,11 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   left (`kept + failed`; every distinct candidate if it threw) count in `sessionKeptPurgedFiles`
   (`services/housekeeping/kept-purged-files.ts`, in memory only, counts only): per manual and
   automatic purge for the support data (`purge_files_kept`), and the automatic purge's also as a
-  pending count. "Endgültig löschen" shows the calm note (`features/trash/kept-files-note.tsx`)
-  at once; the trash and the More tab take the pending count on each visit and show it once.
-  "Papierkorb leeren" does not count its files yet (#204).
+  pending count. "Endgültig löschen" and "Papierkorb leeren" (#285) show the calm note
+  (`features/trash/kept-files-note.tsx`) at once; the trash and the More tab take the pending count
+  on each visit and show it once. If the user left the trash while it was emptied, the note goes
+  into the pending count. A run that breaks off (`stopped`, `failed`) names and counts no files:
+  they are left to the orphan cleanup.
 - **File facts (ADR-0015):** `lstat` without following links and `realpath` come from the local
   Expo module `apps/heimro/modules/stored-file-stat/`, because expo-file-system follows links and
   reports errors as "missing". Adapters get it injected as the `FileStat` interface

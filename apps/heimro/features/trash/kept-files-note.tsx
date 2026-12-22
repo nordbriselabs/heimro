@@ -1,11 +1,12 @@
 /**
  * The calm note of ADR-0026 §4 (#167): "N Dateien bleiben vorerst auf dem Gerät, deine Einträge
  * sind gelöscht." It is no error – nothing needs doing – so it has no button and no error colours.
- * The trash shows it after "Endgültig löschen" left files; the trash and the More tab show the
- * automatic purge's pending count once, on their next visit (`usePendingKeptFiles`).
+ * The trash shows it after "Endgültig löschen" or "Papierkorb leeren" (#285) left files; the trash
+ * and the More tab show the pending count – the automatic purge's, and that of a "Papierkorb
+ * leeren" whose note nobody saw – once, on their next visit (`usePendingKeptFiles`).
  */
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { StyleSheet, Text, View } from 'react-native';
 
@@ -39,6 +40,34 @@ export function usePendingKeptFiles(
     }, [takePending]),
   );
   return [count, setCount];
+}
+
+/**
+ * Returns `show`, which shows `count` with `setCount` while the user sees the screen. Otherwise –
+ * the screen is closed, another one is in front, or `leaving` says one comes next – it hands the
+ * count to `defer`, so the next visit shows it: a count set now would be gone by then
+ * (`usePendingKeptFiles` sets it anew on every focus).
+ */
+export function useShowOrDeferKeptFiles(
+  setCount: (count: number) => void,
+  defer: ((count: number) => void) | undefined,
+): (count: number, leaving: boolean) => void {
+  const focused = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      focused.current = true;
+      return () => {
+        focused.current = false;
+      };
+    }, []),
+  );
+  return useCallback(
+    (count: number, leaving: boolean) => {
+      if (focused.current && !leaving) setCount(count);
+      else defer?.(count);
+    },
+    [setCount, defer],
+  );
 }
 
 const styles = StyleSheet.create({

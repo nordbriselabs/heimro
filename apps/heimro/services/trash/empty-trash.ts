@@ -37,7 +37,7 @@ import {
   checkPreconditions,
   closeConnection,
   ManualPurgeStepFailedError,
-  runReportedFilesStep,
+  runFilesStep,
   timeOf,
   type ManualPurgeOptions,
 } from './manual-purge';
@@ -49,14 +49,8 @@ export interface EmptyTrashFilesInput {
   readonly purge: TrashPurgeResult;
 }
 
-/**
- * What `emptyTrashUnderLock` needs: the options of the manual purge, with its own file step. It
- * does not count the files it left yet (`keptFiles`; follow-up #204).
- */
-export interface EmptyTrashOptions extends Omit<
-  ManualPurgeOptions,
-  'deletePurgedFiles' | 'keptFiles'
-> {
+/** What `emptyTrashUnderLock` needs: the options of the manual purge, with its own file step. */
+export interface EmptyTrashOptions extends Omit<ManualPurgeOptions, 'deletePurgedFiles'> {
   /**
    * The groups the confirmation showed, as read for it. The run purges only these, each only as it
    * was confirmed (home-core checks it inside each group's transaction): a group trashed or changed
@@ -87,6 +81,10 @@ export type EmptyTrashOutcome =
    * oldest first (for the dialog of ADR-0026 §2). `failed`: groups whose purge failed and rolled
    * back; each is whole in the trash, except after `rollback-failed` or a `write-failed` at
    * `commit`. `stopped`: a `rollback-failed` ended the run early and the connection was closed.
+   * `keptFiles`: the purged rows' files that stay on the device for now, counted as for
+   * "Endgültig löschen" (`ManualPurgeOutcome`), for the calm note (#285); 0 shows none. Also 0
+   * without a file step: after a `stopped` run the number is not known, and the files are left to
+   * the orphan cleanup.
    */
   | {
       readonly kind: 'emptied';
@@ -95,6 +93,7 @@ export type EmptyTrashOutcome =
       readonly failed: readonly FailedTrashGroup[];
       readonly stopped: boolean;
       readonly filesStep: EmptyTrashFilesStep;
+      readonly keptFiles: number;
     }
   /** The database is not `ready` (safe mode, or closed after a `rollback-failed`): nothing ran. */
   | { readonly kind: 'not-normal-mode' }
@@ -138,15 +137,20 @@ async function emptyUnderLock(options: EmptyTrashOptions): Promise<EmptyTrashOut
   // `truncated` and `skipped` count nothing; a miss never fails the purge (ADR-0028 §2).
   options.checkpointMisses.record(purge.walCheckpoint, timeOf(options.clock));
   let filesStep: EmptyTrashFilesStep = 'skipped';
+  let keptFiles = 0;
   if (purge.stopped) {
     // After `rollback-failed` the connection's state is unknown: nothing more runs on it, and the
     // files of the groups purged before are left to the orphan cleanup.
     closeConnection(context.db, options);
   } else if (purge.purgedGroups > 0) {
-    filesStep = await runReportedFilesStep(
+    const files = await runFilesStep(
       () => options.deletePurgedFiles({ context, purge }),
+      purge,
       options.reportError,
     );
+    filesStep = files.status;
+    keptFiles = files.keptFiles;
+    options.keptFiles.recordManual(keptFiles);
   }
   return {
     kind: 'emptied',
@@ -155,5 +159,6 @@ async function emptyUnderLock(options: EmptyTrashOptions): Promise<EmptyTrashOut
     failed: purge.failed,
     stopped: purge.stopped,
     filesStep,
+    keptFiles,
   };
 }

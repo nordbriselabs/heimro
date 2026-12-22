@@ -23,7 +23,7 @@ import type { AskDialog, Dialog } from '../../../services/dialog';
 import { createKeptPurgedFilesCounter } from '../../../services/housekeeping/kept-purged-files';
 import type { EmptyTrashOutcome } from '../../../services/trash/empty-trash';
 import type { ManualPurgeOutcome } from '../../../services/trash/manual-purge';
-import { refocus } from '../../../test-support/fake-focus';
+import { blur, refocus } from '../../../test-support/fake-focus';
 import { fakeReadAccess } from '../../../test-support/fake-read-access';
 import { fakeTrashList, withTrash, type FakeTrashList } from '../../../test-support/fake-trash';
 
@@ -460,6 +460,7 @@ describe('TrashScreen "Papierkorb leeren"', () => {
         failed: [],
         stopped: false,
         filesStep: 'done',
+        keptFiles: 0,
       };
     };
     return {
@@ -474,7 +475,7 @@ describe('TrashScreen "Papierkorb leeren"', () => {
   }
 
   /** A run that leaves the Kitchen blocked by its active Wall. */
-  const blockedByActiveWall = (): EmptyTrashOutcome => ({
+  const blockedByActiveWall = (): Extract<EmptyTrashOutcome, { kind: 'emptied' }> => ({
     kind: 'emptied',
     purgedGroups: 0,
     blocked: [
@@ -486,6 +487,7 @@ describe('TrashScreen "Papierkorb leeren"', () => {
     failed: [],
     stopped: false,
     filesStep: 'skipped',
+    keptFiles: 0,
   });
 
   it('offers it only for a trash that is not empty', async () => {
@@ -573,6 +575,7 @@ describe('TrashScreen "Papierkorb leeren"', () => {
         failed: [],
         stopped: false,
         filesStep: 'skipped',
+        keptFiles: 0,
       });
     const dialogs = fakeAsk('empty', 'open');
     await renderScreen(readyAccess(trash), { empty, ask: dialogs.ask });
@@ -637,6 +640,146 @@ describe('TrashScreen "Papierkorb leeren"', () => {
     expect(router.push).toHaveBeenCalledWith({
       pathname: '/wall/[wallId]',
       params: { wallId: WALL_ID },
+    });
+  });
+
+  describe('the calm note on files that stay for now (#285)', () => {
+    const NOTE_TWO =
+      '2 Dateien bleiben vorerst auf dem Gerät, deine Einträge sind gelöscht. Es ist nichts zu tun.';
+
+    const emptied = (
+      overrides: Partial<Extract<EmptyTrashOutcome, { kind: 'emptied' }>> = {},
+    ): EmptyTrashOutcome => ({
+      kind: 'emptied',
+      purgedGroups: 1,
+      blocked: [],
+      failed: [],
+      stopped: false,
+      filesStep: 'done',
+      keptFiles: 2,
+      ...overrides,
+    });
+
+    /**
+     * The screen wired to a counter as on the device. Every run waits for `release` and answers
+     * with the next of `outcomes`.
+     */
+    async function setUp(outcomes: EmptyTrashOutcome[], ...choices: string[]) {
+      const trash = fakeTrashList([KITCHEN]);
+      const counter = createKeptPurgedFilesCounter();
+      let open: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => (open = resolve));
+      const empty: NonNullable<TrashScreenProps['empty']> = async () => {
+        await gate;
+        const outcome = outcomes.shift();
+        if (outcome === undefined) throw new Error('test: more runs than outcomes');
+        return outcome;
+      };
+      const takePending = () => counter.takePending();
+      const view = await render(
+        <DataAccessProvider value={readyAccess(trash)}>
+          <TrashScreen
+            empty={empty}
+            ask={fakeAsk(...choices).ask}
+            takePendingKeptFiles={takePending}
+            deferKeptFilesNote={(count) => counter.deferNote(count)}
+          />
+        </DataAccessProvider>,
+      );
+      const release = () =>
+        act(async () => {
+          open();
+          await settle();
+        });
+      return { trash, counter, view, release };
+    }
+
+    it('shows the number after the run, also over the empty trash, and only once', async () => {
+      const { trash, counter, release } = await setUp([emptied()], 'empty');
+      await pressAndSettle(EMPTY_BUTTON);
+      expect(screen.queryByText(/vorerst/)).toBeNull();
+
+      trash.setGroups([]);
+      await release();
+
+      expect(screen.getByText(NOTE_TWO)).toBeOnTheScreen();
+      expect(screen.getByText(EMPTY_TITLE)).toBeOnTheScreen();
+      expect(counter.read().pending).toBe(0);
+      await refocus();
+      expect(screen.queryByText(/vorerst/)).toBeNull();
+    });
+
+    it('shows nothing when no file stays', async () => {
+      const { release } = await setUp([emptied({ keptFiles: 0 })], 'empty');
+      await release();
+
+      await pressAndSettle(EMPTY_BUTTON);
+
+      expect(screen.queryByText(/vorerst/)).toBeNull();
+    });
+
+    it('shows it beside a group that stays blocked', async () => {
+      const { blocked } = blockedByActiveWall();
+      const { release } = await setUp([emptied({ blocked })], 'empty', 'close');
+      await release();
+
+      await pressAndSettle(EMPTY_BUTTON);
+
+      expect(screen.getByText(NOTE_TWO)).toBeOnTheScreen();
+      expect(screen.getByLabelText(KITCHEN_LABEL)).toBeOnTheScreen();
+    });
+
+    it.each<[string, EmptyTrashOutcome, string]>([
+      ['threw', { kind: 'failed', error: new Error('synthetic run failure') }, 'reload'],
+      ['stopped', emptied({ stopped: true, filesStep: 'skipped', keptFiles: 0 }), 'close'],
+    ])(
+      'shows no number after a run that %s, not even the last one',
+      async (_name, outcome, choice) => {
+        const { release } = await setUp([emptied(), outcome], 'empty', 'empty', choice);
+        await release();
+        await pressAndSettle(EMPTY_BUTTON);
+        expect(screen.getByText(NOTE_TWO)).toBeOnTheScreen();
+
+        await pressAndSettle(EMPTY_BUTTON);
+
+        expect(screen.queryByText(/vorerst/)).toBeNull();
+      },
+    );
+
+    it('keeps it for the next visit when the screen was closed during the run', async () => {
+      const { counter, view, release } = await setUp([emptied()], 'empty');
+      await pressAndSettle(EMPTY_BUTTON);
+      await act(async () => {
+        view.unmount();
+      });
+
+      await release();
+
+      expect(counter.read().pending).toBe(2);
+    });
+
+    it('shows it when the user comes back from another tab', async () => {
+      const { release } = await setUp([emptied()], 'empty');
+      await pressAndSettle(EMPTY_BUTTON);
+      await blur();
+
+      await release();
+      await refocus();
+
+      expect(screen.getByText(NOTE_TWO)).toBeOnTheScreen();
+    });
+
+    it('keeps it for the return when the user opens the blocking item', async () => {
+      const { blocked } = blockedByActiveWall();
+      const { counter, release } = await setUp([emptied({ blocked })], 'empty', 'open');
+      await release();
+
+      await pressAndSettle(EMPTY_BUTTON);
+
+      expect(router.push).toHaveBeenCalledTimes(1);
+      expect(counter.read().pending).toBe(2);
+      await refocus();
+      expect(screen.getByText(NOTE_TWO)).toBeOnTheScreen();
     });
   });
 

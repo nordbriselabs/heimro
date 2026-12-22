@@ -16,6 +16,10 @@ import {
 import { createDataLock, type DataLock } from '../../../services/backup/data-lock';
 import type { DatabaseStatus } from '../../../services/database/start-database';
 import {
+  createKeptPurgedFilesCounter,
+  type KeptPurgedFilesCounter,
+} from '../../../services/housekeeping/kept-purged-files';
+import {
   createWalCheckpointMissCounter,
   type WalCheckpointMissCounter,
 } from '../../../services/housekeeping/wal-checkpoint-misses';
@@ -80,6 +84,7 @@ describe('emptyTrashUnderLock', () => {
   let onRollbackFailed: jest.Mock<(database: MigratedDatabase) => void>;
   let reportError: jest.Mock<(error: unknown) => void>;
   let misses: WalCheckpointMissCounter;
+  let keptFiles: KeptPurgedFilesCounter;
 
   function options(overrides: Partial<EmptyTrashOptions> = {}): EmptyTrashOptions {
     return {
@@ -90,6 +95,7 @@ describe('emptyTrashUnderLock', () => {
       documentNames: () => ['data', 'backups'],
       deletePurgedFiles,
       checkpointMisses: misses,
+      keptFiles,
       onRollbackFailed,
       reportError,
       ...overrides,
@@ -106,6 +112,7 @@ describe('emptyTrashUnderLock', () => {
     onRollbackFailed = jest.fn();
     reportError = jest.fn();
     misses = createWalCheckpointMissCounter();
+    keptFiles = createKeptPurgedFilesCounter();
   });
 
   it('empties the trash with progress, then hands the files to the file step', async () => {
@@ -130,6 +137,7 @@ describe('emptyTrashUnderLock', () => {
       failed: [],
       stopped: false,
       filesStep: 'done',
+      keptFiles: 0,
     });
     expect(emptyMock).toHaveBeenCalledWith(context, {
       confirmed: CONFIRMED,
@@ -214,8 +222,12 @@ describe('emptyTrashUnderLock', () => {
       result({ purgedGroups: 0, filePaths: [], walCheckpoint: 'skipped' }),
     );
 
-    await expect(emptyTrashUnderLock(options())).resolves.toMatchObject({ filesStep: 'skipped' });
+    await expect(emptyTrashUnderLock(options())).resolves.toMatchObject({
+      filesStep: 'skipped',
+      keptFiles: 0,
+    });
     expect(deletePurgedFiles).not.toHaveBeenCalled();
+    expect(keptFiles.read().manual).toBe(0);
   });
 
   it('closes the connection after rollback-failed and runs no file step', async () => {
@@ -235,21 +247,53 @@ describe('emptyTrashUnderLock', () => {
       kind: 'emptied',
       stopped: true,
       filesStep: 'skipped',
+      // No made-up number: these files are left to the orphan cleanup.
+      keptFiles: 0,
     });
+    expect(keptFiles.read().manual).toBe(0);
     expect(onRollbackFailed).toHaveBeenCalledWith(database);
     expect(deletePurgedFiles).not.toHaveBeenCalled();
     expect(steps()).toEqual(['purge', 'close-connection']);
   });
 
-  it('keeps the purge when the file step throws, and reports it', async () => {
-    emptyMock.mockResolvedValue(result());
+  it('counts the files the step left, also beside blocked and failed groups', async () => {
+    const group = { entity: 'photo', id: PHOTO_ID, deletedAt: NOW_MS } as const;
+    emptyMock.mockResolvedValue(
+      result({
+        blocked: [{ group, error: blocked }],
+        failed: [{ group, error: writeFailed }],
+      }),
+    );
+    deletePurgedFiles.mockResolvedValue({
+      deleted: 4,
+      missing: 1,
+      kept: 2,
+      failed: 1,
+      heldBy: null,
+    });
+
+    await expect(emptyTrashUnderLock(options())).resolves.toMatchObject({
+      kind: 'emptied',
+      filesStep: 'done',
+      keptFiles: 3,
+    });
+    // The screen shows the note at once, so nothing is pending.
+    expect(keptFiles.read()).toEqual({ manual: 3, automatic: 0, pending: 0 });
+  });
+
+  it('keeps the purge when the file step throws, reports it and counts each file once', async () => {
+    emptyMock.mockResolvedValue(
+      result({ filePaths: ['photo/a.jpg', 'photo/b.jpg', 'photo/a.jpg'] }),
+    );
     deletePurgedFiles.mockRejectedValue(new Error('synthetic file failure'));
 
     await expect(emptyTrashUnderLock(options())).resolves.toMatchObject({
       kind: 'emptied',
       purgedGroups: 2,
       filesStep: 'failed',
+      keptFiles: 2,
     });
+    expect(keptFiles.read()).toEqual({ manual: 2, automatic: 0, pending: 0 });
     expect(steps()).toEqual(['purged-files']);
   });
 
@@ -261,6 +305,7 @@ describe('emptyTrashUnderLock', () => {
       kind: 'failed',
       error: failure,
     });
+    expect(keptFiles.read().manual).toBe(0);
     expect(steps()).toEqual(['purge']);
     expect(deletePurgedFiles).not.toHaveBeenCalled();
   });
