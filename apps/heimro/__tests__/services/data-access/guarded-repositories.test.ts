@@ -162,6 +162,8 @@ const METHODS: readonly {
     args: [{ entity: 'room', id: ID }],
   },
   { repository: 'trash', method: 'listGroups', access: 'read', args: [] },
+  { repository: 'hint', method: 'isSeen', access: 'read', args: ['hint_seen.first_drawing'] },
+  { repository: 'hint', method: 'markSeen', access: 'write', args: ['hint_seen.first_drawing'] },
 ];
 
 const WRITES = METHODS.filter(({ access }) => access === 'write');
@@ -493,6 +495,7 @@ describe('createGuardedRepositories', () => {
       'annotation',
       'calibration',
       'floor',
+      'hint',
       'measurement',
       'photo',
       'photoAlignment',
@@ -521,6 +524,7 @@ describe('createGuardedRepositories', () => {
     expect(() => repositories.property.create(ID, { name: 'Haus' })).toThrow(WritesBlockedError);
     expect(() => repositories.room.reorder(OTHER_ID, [ID])).toThrow(WritesBlockedError);
     expect(() => repositories.photo.setCoverPhoto(OTHER_ID, null)).toThrow(WritesBlockedError);
+    expect(() => repositories.hint.markSeen('hint_seen.first_drawing')).toThrow(WritesBlockedError);
     // No transaction was opened, no statement prepared: the database was never reached.
     expect(accessed).toEqual([]);
 

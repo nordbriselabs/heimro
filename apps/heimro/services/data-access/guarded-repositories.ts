@@ -9,6 +9,7 @@ import {
   createAnnotationRepository,
   createCalibrationRepository,
   createFloorRepository,
+  createHintRepository,
   createMeasurementRepository,
   createPhotoAlignmentRepository,
   createPhotoRepository,
@@ -20,6 +21,7 @@ import {
   type AnnotationRepository,
   type CalibrationRepository,
   type FloorRepository,
+  type HintRepository,
   type MeasurementRepository,
   type PhotoAlignmentRepository,
   type PhotoRepository,
@@ -32,7 +34,10 @@ import {
 
 import type { DataLock } from '../backup/data-lock';
 
-/** Every repository a screen may use: one per entity of F1, F2, F4 and F7, and the trash. */
+/**
+ * Every repository a screen may use: one per entity of F1, F2, F4 and F7, the trash, and the hints
+ * seen on this device.
+ */
 export interface Repositories {
   readonly property: PropertyRepository;
   readonly floor: FloorRepository;
@@ -49,6 +54,8 @@ export interface Repositories {
   readonly photoAlignment: PhotoAlignmentRepository;
   /** Moves any cascade root to the trash with its cascade, and restores it (#1). */
   readonly trash: TrashRepository;
+  /** Which one-time hints the user has closed on this device (`device_local`, #275). */
+  readonly hint: HintRepository;
 }
 
 /** What the guard asks before every write: the app's data lock (`data-lock.ts`). */
@@ -117,6 +124,7 @@ export function createGuardedRepositories(
       calibration: createCalibrationRepository(context),
       photoAlignment: createPhotoAlignmentRepository(context),
       trash: createTrashRepository(context),
+      hint: createHintRepository(context),
     },
     guards,
   );
@@ -145,6 +153,7 @@ export function guardRepositories(
     calibration: guardCalibration(repositories.calibration, guard),
     photoAlignment: guardPhotoAlignment(repositories.photoAlignment, guard),
     trash: guardTrash(repositories.trash, guard),
+    hint: guardHint(repositories.hint, guard),
   };
 }
 
@@ -318,5 +327,12 @@ function guardTrash(repository: TrashRepository, guard: CallGuard): TrashReposit
     restore: (root) => guard.write(() => repository.restore(root)),
     describeGroup: (root) => guard.read(() => repository.describeGroup(root)),
     listGroups: () => guard.read(() => repository.listGroups()),
+  };
+}
+
+function guardHint(repository: HintRepository, guard: CallGuard): HintRepository {
+  return {
+    isSeen: (key) => guard.read(() => repository.isSeen(key)),
+    markSeen: (key) => guard.write(() => repository.markSeen(key)),
   };
 }

@@ -42,13 +42,13 @@ export function entityColumns<T extends SQLiteTable>(
 }
 
 /**
- * Runs `read`, a select on the table of `entity` outside a write transaction, and returns its
- * result.
+ * Runs `read`, a select on the table of `entity` (null for `device_local`, which is no synced
+ * table) outside a write transaction, and returns its result.
  *
  * @throws {DatabaseError} `read-failed` if `read` throws. Its error becomes the hidden `cause`
  *   only: a driver's message can name the bound parameters, such as an ID.
  */
-export function readRows<T>(entity: SyncedEntity, read: () => T): T {
+export function readRows<T>(entity: SyncedEntity | null, read: () => T): T {
   try {
     return read();
   } catch (error) {

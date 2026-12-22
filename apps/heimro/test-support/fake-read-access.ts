@@ -2,11 +2,11 @@
  * A `ready` data access for Jest whose repositories answer only the reads the screens use
  * (`property.list`, `floor.listByProperty`, `room.listByFloor`, `room.findById`, `wall.findById`,
  * `photo.findById`, `photo.listByWall`, `annotation.listByPhoto`, `measurement.listByAnnotation`,
- * `calibration.getByPhoto`, `photoAlignment.getByPair`) from fixed lists. The lists stand for what
- * a repository returns: they come back in the order given, so a test passes them in the stored
- * order (`sortOrder`, for photos `takenAt`, for markings and distances `createdAt`) with no row
- * from the trash, as `home-core` reads them. No other repository or method exists, and `newId`
- * throws, so a test that needs more fails loudly.
+ * `calibration.getByPhoto`, `photoAlignment.getByPair`, `hint.isSeen`) from fixed lists. The lists
+ * stand for what a repository returns: they come back in the order given, so a test passes them in
+ * the stored order (`sortOrder`, for photos `takenAt`, for markings and distances `createdAt`) with
+ * no row from the trash, as `home-core` reads them. No other repository or method exists, and
+ * `newId` throws, so a test that needs more fails loudly.
  * Outside `__tests__/`, because Jest runs every file there as a test file. Import it from tests
  * only. Synthetic data only.
  */
@@ -16,6 +16,7 @@ import type {
   Calibration,
   EntityId,
   Floor,
+  HintKey,
   InvalidAnnotationEntry,
   Measurement,
   Photo,
@@ -142,6 +143,8 @@ export interface FakeReadData {
   readonly calibrations?: readonly Calibration[];
   /** The active alignments, at most one per ordered pair, as `getByPair` returns them. */
   readonly alignments?: readonly PhotoAlignment[];
+  /** The hints already seen on the device; by default none, as on a fresh install. */
+  readonly seenHints?: readonly HintKey[];
 }
 
 /**
@@ -224,6 +227,7 @@ export function fakeReadAccess(data: FakeReadData): DataAccess {
             alignment.basePhotoId === basePhotoId && alignment.overlayPhotoId === overlayPhotoId,
         ) ?? null,
     },
+    hint: { isSeen: (key: HintKey) => data.seenHints?.includes(key) ?? false },
   };
   return {
     kind: 'ready',

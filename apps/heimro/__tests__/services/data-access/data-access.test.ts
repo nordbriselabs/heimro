@@ -59,6 +59,7 @@ describe('dataAccessFor', () => {
       'annotation',
       'calibration',
       'floor',
+      'hint',
       'measurement',
       'photo',
       'photoAlignment',
