@@ -64,6 +64,18 @@ describe('shareZip', () => {
     expect(shareAsync).not.toHaveBeenCalled();
   });
 
+  it('opens nothing once the user left the screen', async () => {
+    const signal = { aborted: false };
+    jest.mocked(isAvailableAsync).mockImplementation(() => {
+      signal.aborted = true;
+      return Promise.resolve(true);
+    });
+
+    await shareZip(checkedZip(), 'Backup teilen', signal);
+
+    expect(shareAsync).not.toHaveBeenCalled();
+  });
+
   it('opens nothing where sharing is not available', async () => {
     jest.mocked(isAvailableAsync).mockResolvedValue(false);
 

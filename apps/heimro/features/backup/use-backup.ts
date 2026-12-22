@@ -16,17 +16,25 @@ import type {
   NoBackupReason,
   UnprotectedBackup,
 } from '../../services/backup/manual-backup';
+import type { ShareableManualBackup } from '../../services/backup/previous-manual-backup';
 import type { AskDialog } from '../../services/dialog';
 import type { SupportDiagnosis } from '../../services/support/contact-support';
+import { nextFrame } from './next-frame';
+import type { SupportDataService } from './use-support-data';
 
 /** What the screen needs from the device; must be stable. */
-export interface BackupService {
+export interface BackupService extends SupportDataService {
   /** Why no backup can be made right now, or null if one can. */
   noBackupReason(): NoBackupReason | null;
   /** Creates a manual backup (`createManualBackup`). */
   create(request: CreateBackupRequest): Promise<CreateBackupOutcome>;
   /** Checks the finished manual backup at `zipPath` and opens the share dialog; rejects if it cannot. */
   share(zipPath: string): Promise<void>;
+  /**
+   * Every intact manual backup on the device, newest first, for the ways out of a failed backup
+   * (ADR-0012 §9); never throws.
+   */
+  finishedBackups(): readonly ShareableManualBackup[];
   /** Opens the email draft; never rejects. */
   contactSupport(diagnosis?: SupportDiagnosis): Promise<void>;
   /**
@@ -59,8 +67,10 @@ export type BackupView =
   | {
       readonly kind: 'failed';
       readonly failure: BackupStepsFailure;
-      /** Set if a previous backup could not be protected; the user can then share the backups. */
+      /** Set if a previous backup could not be protected. */
       readonly unprotected?: UnprotectedBackup;
+      /** The finished backups the screen offers to share where there are ways out. */
+      readonly finished: readonly ShareableManualBackup[];
       readonly share: ShareProgress;
     }
   | { readonly kind: 'blocked'; readonly blocked: BlockedBackup }
@@ -89,17 +99,12 @@ const NOT_SHARED: ShareProgress = Object.freeze({ state: 'ready', zipPath: null,
 
 const WORKING: BackupView = Object.freeze({ kind: 'busy', phase: 'working', cancelling: false });
 
-/** Resolves on the next macrotask, after React had the chance to draw. */
-function nextFrame(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 0));
-}
-
 function initialView(service: BackupService): BackupView {
   const reason = service.noBackupReason();
   return reason === null ? { kind: 'idle' } : { kind: 'unavailable', reason };
 }
 
-function viewOf(outcome: CreateBackupOutcome): BackupView {
+function viewOf(outcome: CreateBackupOutcome, service: BackupService): BackupView {
   switch (outcome.status) {
     case 'created':
       return { kind: 'created', backup: outcome.backup, share: NOT_SHARED };
@@ -107,7 +112,8 @@ function viewOf(outcome: CreateBackupOutcome): BackupView {
       return { kind: 'cancelled' };
     case 'failed': {
       const { failure, unprotected } = outcome;
-      return { kind: 'failed', failure, unprotected, share: NOT_SHARED };
+      const finished = unprotected?.shareable ?? service.finishedBackups();
+      return { kind: 'failed', failure, unprotected, finished, share: NOT_SHARED };
     }
     case 'unavailable':
       return { kind: 'unavailable', reason: outcome.reason };
@@ -155,9 +161,12 @@ export function useBackup(service: BackupService, ask: AskDialog): BackupState {
     void nextFrame()
       .then(() => service.create(request))
       .then(
-        (outcome) => end(viewOf(outcome)),
-        () => end({ kind: 'failed', failure: UNEXPECTED_FAILURE, share: NOT_SHARED }),
-      );
+        (outcome) => outcome,
+        (): CreateBackupOutcome => ({ status: 'failed', failure: UNEXPECTED_FAILURE }),
+      )
+      .then((outcome) => {
+        if (isCurrent()) end(viewOf(outcome, service));
+      });
   }, [service, ask]);
 
   const cancel = useCallback(() => {

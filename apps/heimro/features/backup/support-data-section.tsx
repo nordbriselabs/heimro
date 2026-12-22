@@ -1,0 +1,99 @@
+/**
+ * "Daten für den Support teilen" below a failed backup (ADR-0012 §9): what the file is, the button,
+ * and how writing and sharing it went.
+ */
+import type { TFunction } from 'i18next';
+import { useTranslation } from 'react-i18next';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+
+import { format } from '../../i18n/format';
+import type { SupportDataFailure } from '../../services/backup/support-data';
+import { megabytesRoundedUp } from '../../services/storage-megabytes';
+import { ActionButton } from '../ui/action-button';
+import { useAnnouncement } from '../ui/save-failure';
+import { announcementOf, MessageBox, type Message } from './message-box';
+import type { SupportDataProgress } from './use-support-data';
+
+/** Props of `SupportDataSection`. */
+export interface SupportDataSectionProps {
+  readonly progress: SupportDataProgress;
+  readonly disabled: boolean;
+  readonly onShare: () => void;
+  /** Opens the storage settings, or null where nothing can. */
+  readonly manageStorage: (() => void) | null;
+}
+
+export function SupportDataSection(props: SupportDataSectionProps) {
+  const { progress, disabled, onShare, manageStorage } = props;
+  const { t } = useTranslation();
+  const message = messageOf(progress, manageStorage, t);
+  useAnnouncement(progress, announcementOf(message));
+
+  return (
+    <View style={styles.section}>
+      <Text>{t('supportData.intro')}</Text>
+      {progress.kind === 'writing' ? (
+        <>
+          <ActivityIndicator accessible={false} />
+          <Text accessibilityLiveRegion="polite">{t('supportData.writing')}</Text>
+        </>
+      ) : null}
+      {message === null ? null : <MessageBox message={message} />}
+      <ActionButton label={t('supportData.share')} onPress={onShare} disabled={disabled} />
+    </View>
+  );
+}
+
+function messageOf(
+  progress: SupportDataProgress,
+  manageStorage: (() => void) | null,
+  t: TFunction,
+): Message | null {
+  switch (progress.kind) {
+    case 'none':
+    case 'writing':
+    case 'sharing':
+      return null;
+    case 'shared':
+      return { tone: 'plain', title: null, lines: [t('supportData.shared')], buttons: [] };
+    case 'not-shared':
+      return {
+        tone: 'error',
+        title: t('supportData.failed.title'),
+        lines: [t('supportData.failed.notShared')],
+        buttons: [],
+      };
+    case 'not-written': {
+      const { failure } = progress;
+      // Only this button, never one to delete a backup: it may be the only copy (ADR-0012 §7).
+      const buttons =
+        failure.code === 'insufficient-storage' && manageStorage !== null
+          ? [
+              {
+                key: 'manage-storage',
+                label: t('backup.manageStorage'),
+                onPress: manageStorage,
+              },
+            ]
+          : [];
+      return {
+        tone: 'error',
+        title: t('supportData.failed.title'),
+        lines: [failureText(failure, t)],
+        buttons,
+      };
+    }
+  }
+}
+
+function failureText(failure: SupportDataFailure, t: TFunction): string {
+  if (failure.code === 'insufficient-storage') {
+    const megabytes = format.number(megabytesRoundedUp(failure.bytesNeeded));
+    return t('supportData.failed.storageFull', { megabytes });
+  }
+  return failure.reason === 'file-changed'
+    ? t('supportData.failed.fileChanged')
+    : t('supportData.failed.error');
+}
+
+const styles = StyleSheet.create({ section: { gap: 12 } });

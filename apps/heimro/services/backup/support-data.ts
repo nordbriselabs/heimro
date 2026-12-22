@@ -45,7 +45,7 @@ import {
 } from '@nordbrise/home-core';
 
 import type { EntryKind } from '../database/data-folder';
-import { joinPath } from '../database/paths';
+import { joinPath, nameOf, parentOf } from '../database/paths';
 import type { KeptPurgedFilesCounts } from '../housekeeping/kept-purged-files';
 import {
   WAL_CHECKPOINT_MISSES,
@@ -105,6 +105,20 @@ const SUPPORT_FILE_NAMES: ReadonlySet<string> = new Set(
     `${baseName}${ZIP_SUFFIX}${PARTIAL_SUFFIX}`,
   ]),
 );
+
+/**
+ * Whether `path` names a finished support data ZIP, `<cache>/support/<32 hex>/<known name>.zip`. By
+ * its name only: it reads nothing.
+ */
+export function isSupportDataZipPath(cacheDirectory: string, path: string): boolean {
+  const folder = parentOf(path);
+  return (
+    parentOf(folder) === joinPath(cacheDirectory, SUPPORT_FOLDER) &&
+    RANDOM_FOLDER_NAME.test(nameOf(folder)) &&
+    SUPPORT_FILE_NAMES.has(nameOf(path)) &&
+    path.endsWith(ZIP_SUFFIX)
+  );
+}
 
 /**
  * The dead ends of ADR-0012 §9 that offer support data, in the order of the list in ADR-0019 §2

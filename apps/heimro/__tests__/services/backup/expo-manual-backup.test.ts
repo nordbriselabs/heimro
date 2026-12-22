@@ -68,6 +68,12 @@ const PROPERTY_ID = '01900000-0000-7000-8000-0000000000a1';
 const PHOTO_BYTES = Uint8Array.from('synthetic photo bytes', (char) => char.charCodeAt(0));
 
 const service = jest.requireActual<Service>('../../../services/backup/expo-manual-backup');
+const supportData = jest.requireActual<typeof import('../../../services/backup/expo-support-data')>(
+  '../../../services/backup/expo-support-data',
+);
+const shareSupportData = jest.requireActual<
+  typeof import('../../../services/backup/expo-share-support-data')
+>('../../../services/backup/expo-share-support-data');
 
 function container(): NodeContainer {
   if (mockCurrent.container === null) throw new Error('test: no container');
@@ -444,6 +450,63 @@ describe('shareLiveManualBackup', () => {
         code: 'zipNotShareable',
       });
     }
+    expect(shareAsync).not.toHaveBeenCalled();
+  });
+});
+
+describe('the ways out', () => {
+  it('lists the finished manual backups only, newest first', async () => {
+    service.liveNoBackupReason();
+    const created = createdBackup(await service.createLiveManualBackup(request()));
+    makeFolder(inDocuments('backups/manual/1000'));
+    writeBytes(inDocuments('backups/manual/1000/Heimro-Backup.zip'), storedZip());
+    makeFolder(inDocuments('backups/manual/2000'));
+    writeBytes(inDocuments('backups/manual/2000/Heimro-Backup.zip'), PHOTO_BYTES);
+    makeFolder(inDocuments('backups/safety'));
+    writeBytes(inDocuments('backups/safety/safety.zip'), storedZip());
+
+    expect(service.finishedLiveManualBackups().map(({ shareablePath }) => shareablePath)).toEqual([
+      created.zipPath,
+      inDocuments('backups/manual/1000/Heimro-Backup.zip'),
+    ]);
+  });
+
+  it('writes support data, shares exactly that file and leaves nothing after the discard', async () => {
+    service.liveNoBackupReason();
+    seed();
+    const { path } = await supportData.writeLiveSupportData('snapshot-damaged');
+
+    await shareSupportData.shareLiveSupportData(path, { aborted: false });
+
+    expect(jest.mocked(shareAsync).mock.calls).toEqual([
+      [`file://${encodeURI(path)}`, { dialogTitle: 'Daten für den Support teilen' }],
+    ]);
+    expect(isIntact(path)).toBe(true);
+
+    await supportData.discardLiveSupportData();
+    expect(() => readBytesOf(path)).toThrow();
+    await expect(
+      shareSupportData.shareLiveSupportData(path, { aborted: false }),
+    ).rejects.toMatchObject({ code: 'zipNotShareable' });
+  });
+
+  it('deletes support data whose write was still running when the user left', async () => {
+    service.liveNoBackupReason();
+    const writing = supportData.writeLiveSupportData('snapshot-damaged');
+    const discarding = supportData.discardLiveSupportData();
+
+    const { path } = await writing;
+    await discarding;
+
+    expect(() => readBytesOf(path)).toThrow();
+  });
+
+  it('never shares another file as support data', async () => {
+    service.liveNoBackupReason();
+
+    await expect(
+      shareSupportData.shareLiveSupportData(inDocuments('data/home.db'), { aborted: false }),
+    ).rejects.toMatchObject({ code: 'zipNotShareable' });
     expect(shareAsync).not.toHaveBeenCalled();
   });
 });

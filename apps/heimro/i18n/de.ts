@@ -868,30 +868,39 @@ export const de = {
         '{{count}} Fotos oder Dokumente fehlen auf diesem Gerät und sind deshalb nicht im Backup. Alles andere ist enthalten.',
       shareBeforeLeaving:
         'Dieses Backup jetzt teilen: Nach dem Verlassen dieser Seite lässt es sich vorerst nicht mehr teilen.',
+      // The same next to a protected backup, where "dieses" could mean either one.
+      shareNewBeforeLeaving:
+        'Das neue Backup jetzt teilen: Nach dem Verlassen dieser Seite lässt es sich vorerst nicht mehr teilen.',
       // After sharing: the target app may still be reading the file, which a new backup deletes.
       waitForArrival:
-        'Erst ein neues Backup erstellen, wenn die Datei am Ziel angekommen ist. Ein neues Backup kann dieses löschen, und die Übertragung könnte abbrechen.',
+        'Erst ein neues Backup erstellen, wenn die Datei am Ziel angekommen ist. Ein neues Backup kann das zuletzt erstellte löschen, und die Übertragung könnte abbrechen.',
       // Previous backups with a `keep.mark` (ADR-0048 §5); `moment` is `backup.moment`.
       protected_one:
         'Das Backup vom {{moment}} bleibt auf diesem Gerät, weil es vielleicht fehlende Fotos oder Dokumente enthält. Heimro löscht es nicht von selbst.',
       protected_other:
         '{{count}} frühere Backups bleiben auf diesem Gerät, weil sie vielleicht fehlende Fotos oder Dokumente enthalten. Heimro löscht sie nicht von selbst. Das neueste davon ist vom {{moment}}.',
       share: 'Teilen',
+      shareNew: 'Neues Backup teilen',
     },
     // With the time, so two backups of the same day are not mixed up.
     moment: '{{date}}, {{time}} Uhr',
     sharePrevious: 'Backup vom {{moment}} teilen',
+    // The finished backups that stay on the device, next to the buttons that share them.
+    previous: {
+      share:
+        'Frühere Backups lassen sich hier teilen. Am besten jetzt an einem anderen Ort ablegen, zum Beispiel auf einem Computer.',
+      holdsDeleted:
+        'Frühere Backups können Einträge enthalten, die inzwischen endgültig gelöscht sind.',
+      // After sharing: the target app may still be reading the file, which a new backup can delete.
+      waitForArrival:
+        'Erst erneut versuchen, wenn die Datei am Ziel angekommen ist. Ein neues Backup kann ein früheres löschen, und die Übertragung könnte abbrechen.',
+    },
     // A previous backup may hold missing files, and Heimro could not protect it (ADR-0048 §3).
     protectingFailed: {
       message:
         'Auf diesem Gerät fehlen Fotos oder Dokumente. Heimro konnte nicht sicherstellen, dass ein früheres Backup erhalten bleibt, das sie vielleicht noch enthält. Deshalb wurde kein neues Backup gespeichert und kein früheres ersetzt. Die Daten sind unverändert.',
       affected: 'Betroffen ist das Backup vom {{moment}}.',
       next: 'Erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und das Backup erneut erstellen. Hilft auch das nicht, den Support kontaktieren.',
-      share:
-        'Frühere Backups lassen sich hier teilen. Am besten jetzt an einem anderen Ort ablegen, zum Beispiel auf einem Computer.',
-      // After sharing: the target app may still be reading the file, which a new backup can delete.
-      waitForArrival:
-        'Erst erneut versuchen, wenn die Datei am Ziel angekommen ist. Ein neues Backup kann ein früheres löschen, und die Übertragung könnte abbrechen.',
     },
     // The title of Android's share dialog.
     shareDialogTitle: 'Backup teilen',
@@ -901,6 +910,9 @@ export const de = {
         'Heimro konnte das Teilen nicht öffnen oder die Backup-Datei nicht lesen. Die Daten in Heimro sind unverändert. Erneut teilen. Klappt es wieder nicht, ein neues Backup erstellen.',
       previous:
         'Heimro konnte das Teilen nicht öffnen oder das Backup vom {{moment}} nicht lesen. Die Daten in Heimro sind unverändert. Erneut teilen. Klappt es wieder nicht, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und das Backup erneut erstellen.',
+      // Above the message of a failed backup, which says what to do if it fails again.
+      previousAfterFailure:
+        'Heimro konnte das Teilen nicht öffnen oder das Backup vom {{moment}} nicht lesen. Erneut teilen.',
       retry: 'Erneut teilen',
     },
     // No backup can be made now (`NoBackupReason`).
@@ -968,6 +980,35 @@ export const de = {
     // `services/backup/support-data.ts` and never remove the old one, or the start stops deleting
     // support data written under it. Plain ASCII, and never a name a backup could have.
     fileName: 'Heimro-Supportdaten-kein-Backup',
+    intro:
+      'Klappt kein Backup, lassen sich alle Daten als Datei für den Support teilen. Diese Datei ist kein Backup.',
+    share: 'Daten für den Support teilen',
+    // What the file is, before it is written (ADR-0012 §6).
+    confirm: {
+      title: 'Daten für den Support teilen?',
+      message:
+        'Die Datei ist kein Backup und lässt sich nicht wiederherstellen. Sie ist nicht verschlüsselt und enthält alles aus Heimro: alle Fotos und Dokumente, alle Einträge mit Papierkorb und Verlauf, ältere Datenbestände auf diesem Gerät und Reste endgültig gelöschter Einträge. Wer die Datei hat, kann alles lesen. Heimro löscht sie vom Gerät, sobald diese Seite verlassen wird.',
+      share: 'Teilen',
+      cancel: 'Abbrechen',
+    },
+    writing:
+      'Die Datei für den Support wird erstellt. Das kann bei vielen Fotos einige Minuten dauern. So lange kann Heimro nichts speichern. Diese Seite geöffnet lassen: Wer sie verlässt, bricht das Teilen ab.',
+    // After sharing: the target app may still be reading the file, which leaving the screen deletes.
+    shared:
+      'Heimro löscht die Datei für den Support, sobald diese Seite verlassen wird. Deshalb die Seite erst verlassen, wenn die Datei am Ziel angekommen ist.',
+    // The title of Android's share dialog.
+    shareDialogTitle: 'Daten für den Support teilen',
+    failed: {
+      title: 'Daten für den Support nicht geteilt',
+      storageFull:
+        'Auf dem Gerät ist zu wenig Speicher frei. Für die Datei müssen mindestens {{megabytes}} MB frei sein. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut teilen. Heimro selbst und die Daten von Heimro dabei nicht löschen, sonst gehen die Daten verloren.',
+      fileChanged:
+        'Eine Datei hat sich geändert, während Heimro sie gelesen hat. Die Daten in Heimro sind nicht betroffen. Erneut teilen.',
+      error:
+        'Beim Erstellen der Datei ist ein unerwarteter Fehler aufgetreten. Heimro hat an den Daten nichts verändert. Erneut teilen. Klappt es wieder nicht, den Support kontaktieren.',
+      notShared:
+        'Heimro konnte das Teilen nicht öffnen oder die Datei nicht lesen. Heimro hat an den Daten nichts verändert. Erneut teilen. Klappt es wieder nicht, den Support kontaktieren.',
+    },
   },
   // The email draft of "Support kontaktieren" (#351, ADR-0012 §9). Fixed text only: the draft
   // adds error codes and counts below `diagnosisHeading`, never content (no names, addresses,

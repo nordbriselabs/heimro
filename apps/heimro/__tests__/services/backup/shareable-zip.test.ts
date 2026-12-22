@@ -1,6 +1,7 @@
 import { describe, expect, it } from '@jest/globals';
 
 import { ShareableZip, ZipNotShareableError } from '../../../services/backup/shareable-zip';
+import { createFakeFileStat } from '../../../test-support/fake-file-stat';
 import {
   createFakeLeftoverFiles,
   FAKE_DOCUMENT_DIRECTORY,
@@ -19,6 +20,71 @@ function filesWith(path: string, bytes = storedZip()): FakeLeftoverFiles {
   files.addFile(path, bytes);
   return files;
 }
+
+describe('ShareableZip.ofSupportData', () => {
+  const CACHE = '/app/Caches';
+  const RANDOM = '5a'.repeat(16);
+  const NAME = 'Heimro-Supportdaten-kein-Backup.zip';
+  const SUPPORT_ZIP = `${CACHE}/support/${RANDOM}/${NAME}`;
+
+  /** Support data files with `bytes` at `path`. */
+  function supportFilesWith(path: string, bytes = storedZip()) {
+    const fileStat = createFakeFileStat();
+    fileStat.addDirectory(CACHE);
+    fileStat.addFile(path, bytes.length);
+    const readEnd = (_path: string, maxLength: number) => ({
+      size: bytes.length,
+      tail: bytes.slice(-maxLength),
+    });
+    return { cacheDirectory: CACHE, fileStat, readEnd };
+  }
+
+  it('accepts a finished support data ZIP with an intact end record', () => {
+    expect(ShareableZip.ofSupportData(supportFilesWith(SUPPORT_ZIP), SUPPORT_ZIP).path).toBe(
+      SUPPORT_ZIP,
+    );
+  });
+
+  it.each([
+    ['the live database', `${DOCUMENTS}/data/home.db`],
+    ['a manual backup', ZIP],
+    ['the safety backup', `${DOCUMENTS}/backups/safety/safety.zip`],
+    ['a partial ZIP', `${SUPPORT_ZIP}.partial`],
+    ['an unknown name', `${CACHE}/support/${RANDOM}/a.zip`],
+    ['a folder that is not random', `${CACHE}/support/notes/${NAME}`],
+    ['a ZIP elsewhere in the cache', `${CACHE}/other/${RANDOM}/${NAME}`],
+  ])('refuses %s', (_case, path) => {
+    expect(() => ShareableZip.ofSupportData(supportFilesWith(path), path)).toThrow(
+      ZipNotShareableError,
+    );
+  });
+
+  it('refuses a ZIP cut short, a deleted one and a failed read', () => {
+    const deleted = supportFilesWith(`${CACHE}/other`);
+    const unreadable = {
+      ...supportFilesWith(SUPPORT_ZIP),
+      readEnd: () => {
+        throw new Error(SUPPORT_ZIP);
+      },
+    };
+
+    for (const files of [supportFilesWith(SUPPORT_ZIP, cutShortZip()), deleted, unreadable]) {
+      expect(() => ShareableZip.ofSupportData(files, SUPPORT_ZIP)).toThrow(ZipNotShareableError);
+    }
+  });
+
+  it('refuses a link at the ZIP and one on the way to it', () => {
+    const target = `${DOCUMENTS}/data/home.db`;
+    const linkedZip = supportFilesWith(target);
+    linkedZip.fileStat.addSymlink(SUPPORT_ZIP, target);
+    const linkedFolder = supportFilesWith(`${DOCUMENTS}/data/${NAME}`);
+    linkedFolder.fileStat.addSymlink(`${CACHE}/support/${RANDOM}`, `${DOCUMENTS}/data`);
+
+    for (const files of [linkedZip, linkedFolder]) {
+      expect(() => ShareableZip.ofSupportData(files, SUPPORT_ZIP)).toThrow(ZipNotShareableError);
+    }
+  });
+});
 
 describe('ShareableZip.ofManualBackup', () => {
   it('accepts a finished manual backup with an intact end record', () => {

@@ -40,7 +40,12 @@ import {
 } from '../../../test-support/fake-leftover-files';
 import { storedZip } from '../../../test-support/stored-zip';
 
-jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
+jest.mock('expo-router', () => ({
+  router: { push: jest.fn() },
+  useFocusEffect: jest.requireActual<typeof import('../../../test-support/fake-focus')>(
+    '../../../test-support/fake-focus',
+  ).fakeUseFocusEffect,
+}));
 jest.mock('expo-sharing', () => ({
   isAvailableAsync: jest.fn(() => Promise.resolve(true)),
   shareAsync: jest.fn(() => Promise.resolve()),
@@ -58,6 +63,10 @@ const SHARE_PREVIOUS = `Backup vom ${PREVIOUS_MOMENT} teilen`;
 const STAYS =
   'bleibt auf diesem Gerät, weil es vielleicht fehlende Fotos oder Dokumente enthält. Heimro löscht es nicht von selbst.';
 
+const HOLDS_DELETED =
+  'Frühere Backups können Einträge enthalten, die inzwischen endgültig gelöscht sind.';
+const SHARE_NEW = 'Neues Backup teilen';
+const SHARE_SUPPORT_DATA = 'Daten für den Support teilen';
 const CREATE = 'Backup erstellen';
 const SUPPORT = 'Support kontaktieren';
 const WAIT_FOR_ARRIVAL = /^Erst ein neues Backup erstellen, wenn die Datei am Ziel/;
@@ -326,6 +335,10 @@ function fakeService(overrides: Partial<BackupService> = {}): BackupService {
     noBackupReason: () => null,
     create: () => Promise.resolve(CREATED),
     share: () => Promise.resolve(),
+    finishedBackups: () => [],
+    writeSupportData: () => Promise.reject(new Error('test: no support data expected')),
+    shareSupportData: () => Promise.reject(new Error('test: no support data expected')),
+    discardSupportData: () => Promise.resolve(),
     contactSupport: () => Promise.resolve(),
     openStorageSettings: () => Promise.resolve(true),
     ...overrides,
@@ -509,6 +522,11 @@ describe('protected backups after a backup with missing files', () => {
     expect(screen.getByText(/^2 frühere Backups bleiben auf diesem Gerät/)).toBeOnTheScreen();
     expect(screen.getByText(new RegExp(`ist vom ${PREVIOUS_MOMENT}`))).toBeOnTheScreen();
     expect(button(SHARE_PREVIOUS)).toBeOnTheScreen();
+    expect(screen.getByText(HOLDS_DELETED)).toBeOnTheScreen();
+    // Two backups are on the screen, so neither the text nor the button says just "this one".
+    expect(screen.getByText(/^Das neue Backup jetzt teilen/)).toBeOnTheScreen();
+    expect(button(SHARE_NEW)).toBeOnTheScreen();
+    expect(noButton('Teilen')).toBeNull();
   });
 
   it('names one that is not intact without offering to share it', async () => {
@@ -518,7 +536,8 @@ describe('protected backups after a backup with missing files', () => {
 
     expect(screen.getByText(`Das Backup vom ${PREVIOUS_MOMENT} ${STAYS}`)).toBeOnTheScreen();
     expect(noButton(SHARE_PREVIOUS)).toBeNull();
-    expect(button('Teilen')).toBeOnTheScreen();
+    expect(screen.queryByText(HOLDS_DELETED)).toBeNull();
+    expect(button(SHARE_NEW)).toBeOnTheScreen();
   });
 
   it('says which share failed, and never that a new backup could delete the protected one', async () => {
@@ -533,7 +552,7 @@ describe('protected backups after a backup with missing files', () => {
     expect(
       screen.getByText(new RegExp(`oder das Backup vom ${PREVIOUS_MOMENT} nicht lesen`)),
     ).toBeOnTheScreen();
-    expect(button('Teilen')).toBeOnTheScreen();
+    expect(button(SHARE_NEW)).toBeOnTheScreen();
     await press(SHARE_PREVIOUS);
 
     expect(share.mock.calls).toEqual([[PREVIOUS_ZIP], [PREVIOUS_ZIP]]);
@@ -594,6 +613,9 @@ describe('a previous backup that could not be protected', () => {
       screen.getByText(new RegExp(`oder das Backup vom ${PREVIOUS_MOMENT} nicht lesen`)),
     ).toBeOnTheScreen();
     expect(screen.getByText(`Betroffen ist das Backup vom ${PREVIOUS_MOMENT}.`)).toBeOnTheScreen();
+    // How to restart Heimro stands there once, not again for the failed share.
+    expect(screen.getAllByText(/nach oben wegwischen/)).toHaveLength(1);
+    expect(screen.getByText(HOLDS_DELETED)).toBeOnTheScreen();
     await press(SUPPORT);
     expect(contactSupport).toHaveBeenCalledWith({ code: 'archive-failed' });
   });
@@ -604,8 +626,57 @@ describe('a previous backup that could not be protected', () => {
     expect(screen.getByText(/Heimro ganz schließen.*den Support kontaktieren/)).toBeOnTheScreen();
     expect(screen.queryByText(/^Betroffen/)).toBeNull();
     expect(screen.queryByText(/^Frühere Backups lassen sich/)).toBeNull();
-    expect(screen.queryByRole('button', { name: /teilen/ })).toBeNull();
+    expect(screen.queryByText(HOLDS_DELETED)).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Backup vom .* teilen/ })).toBeNull();
     expect(button('Erneut versuchen')).toBeOnTheScreen();
+  });
+});
+
+describe('the ways out of a failed backup', () => {
+  const FINISHED = [{ takenAt: PREVIOUS_MS, shareablePath: PREVIOUS_ZIP }];
+
+  it('shares every finished backup, and offers no retry while the dialog is open', async () => {
+    const dialog = deferred<void>();
+    const share = jest.fn(() => dialog.promise);
+    await endWith(DAMAGED, { share, finishedBackups: () => FINISHED });
+    expect(screen.getByText(/^Frühere Backups lassen sich hier teilen/)).toBeOnTheScreen();
+    expect(screen.getByText(HOLDS_DELETED)).toBeOnTheScreen();
+
+    await press(SHARE_PREVIOUS);
+    expect(noButton('Erneut versuchen')).toBeNull();
+    expect(button(SHARE_SUPPORT_DATA).props.accessibilityState).toEqual({ disabled: true });
+    dialog.resolve();
+    await settle();
+
+    expect(share.mock.calls).toEqual([[PREVIOUS_ZIP]]);
+    expect(button('Erneut versuchen')).toBeOnTheScreen();
+    expect(screen.getByText(/^Erst erneut versuchen, wenn die Datei am Ziel/)).toBeOnTheScreen();
+  });
+
+  it('says which share failed', async () => {
+    const share = () => Promise.reject(new Error('test: no dialog'));
+    await endWith(DAMAGED, { share, finishedBackups: () => FINISHED });
+
+    await press(SHARE_PREVIOUS);
+
+    expect(
+      screen.getByText(new RegExp(`oder das Backup vom ${PREVIOUS_MOMENT} nicht lesen`)),
+    ).toBeOnTheScreen();
+    expect(screen.getByText('Backup nicht erstellt')).toBeOnTheScreen();
+  });
+
+  it.each([
+    ['too little storage', STORAGE_FULL],
+    [
+      'a timeout',
+      failed({ code: 'snapshot-failed', step: 'B3', reason: 'timeout' } as BackupStepsFailure),
+    ],
+  ])('are not offered after %s', async (_case, outcome) => {
+    await endWith(outcome, { finishedBackups: () => FINISHED });
+
+    expect(noButton(SHARE_PREVIOUS)).toBeNull();
+    expect(noButton(SHARE_SUPPORT_DATA)).toBeNull();
+    expect(noButton(SUPPORT)).toBeNull();
   });
 });
 

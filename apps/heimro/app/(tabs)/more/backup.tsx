@@ -2,9 +2,15 @@ import { BackupScreen } from '../../../features/backup/backup-screen';
 import type { BackupService } from '../../../features/backup/use-backup';
 import {
   createLiveManualBackup,
+  finishedLiveManualBackups,
   liveNoBackupReason,
   shareLiveManualBackup,
 } from '../../../services/backup/expo-manual-backup';
+import { shareLiveSupportData } from '../../../services/backup/expo-share-support-data';
+import {
+  discardLiveSupportData,
+  writeLiveSupportData,
+} from '../../../services/backup/expo-support-data';
 import { storageSettingsOpener } from '../../../services/storage-settings';
 import { contactSupport } from '../../../services/support/contact-support';
 
@@ -13,6 +19,10 @@ const liveBackupService: BackupService = {
   noBackupReason: liveNoBackupReason,
   create: createLiveManualBackup,
   share: shareLiveManualBackup,
+  finishedBackups: finishedLiveManualBackups,
+  writeSupportData: (state) => writeLiveSupportData(state).then(({ path }) => path),
+  shareSupportData: shareLiveSupportData,
+  discardSupportData: discardLiveSupportData,
   contactSupport: (diagnosis) => contactSupport({ diagnosis }).then(() => undefined),
   openStorageSettings: storageSettingsOpener(),
 };

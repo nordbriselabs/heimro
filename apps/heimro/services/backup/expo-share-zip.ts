@@ -7,6 +7,7 @@ import { isAvailableAsync, shareAsync } from 'expo-sharing';
 import { Platform } from 'react-native';
 
 import { pathToFileUri } from '../database/paths';
+import type { CancelSignal } from './backup-service';
 import { ShareableZip } from './shareable-zip';
 
 /** The type Android offers the file under; on iOS it is never passed (see `shareZip`). */
@@ -32,9 +33,15 @@ export class ShareFailedError extends Error {
  * iOS gets only the title: with a `mimeType` or `UTI` the package may put a second, unencrypted
  * copy of the backup into the cache (ADR-0044, fact 9).
  *
+ * Resolves without opening anything if `signal` is aborted right before the dialog would open.
+ *
  * @throws {ShareFailedError} if sharing is not available or the package rejects.
  */
-export async function shareZip(zip: ShareableZip, dialogTitle: string): Promise<void> {
+export async function shareZip(
+  zip: ShareableZip,
+  dialogTitle: string,
+  signal?: CancelSignal,
+): Promise<void> {
   // The type already asks for it; this also stops a value forced past the type check.
   if (!(zip instanceof ShareableZip)) throw new ShareFailedError();
   const options =
@@ -42,6 +49,7 @@ export async function shareZip(zip: ShareableZip, dialogTitle: string): Promise<
   let opened: boolean;
   try {
     opened = await isAvailableAsync();
+    if (signal?.aborted === true) return;
     if (opened) await shareAsync(pathToFileUri(zip.path), options);
   } catch {
     opened = false;

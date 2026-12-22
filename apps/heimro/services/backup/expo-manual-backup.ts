@@ -26,6 +26,7 @@ import {
   type CreateBackupRequest,
   type NoBackupReason,
 } from './manual-backup';
+import { findShareableManualBackups, type ShareableManualBackup } from './previous-manual-backup';
 import { ShareableZip } from './shareable-zip';
 
 /**
@@ -90,6 +91,18 @@ function runLiveManualBackup(request: CreateBackupRequest): Promise<CreateBackup
     share: shareLiveManualBackup,
     t: i18n.t,
     formatDate: format.dateLong,
+    report: reportBackupInDevelopment,
+  });
+}
+
+/**
+ * Every intact manual backup on the device, newest first, for the ways out of ADR-0012 §9. Not
+ * `safety.zip` and `pending.zip`: they may be shared only as a one-time copy (ADR-0044), which is
+ * not built yet, and no restore can have made one.
+ */
+export function finishedLiveManualBackups(): readonly ShareableManualBackup[] {
+  return findShareableManualBackups({
+    files: createExpoManualBackupFiles(),
     report: reportBackupInDevelopment,
   });
 }
