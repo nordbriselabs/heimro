@@ -168,7 +168,9 @@ Expo Router, the routes in `app/` (spec → "Screens and navigation", #305):
   within the allowlist of ADR-0042, enforced by `__tests__/config/svg-allowlist.test.ts`),
   `wall/overlay?wallId=…` (the before/after overlay of two photos of a wall, with a calm warning
   that blocks nothing when the stored alignment is beyond a threshold of ADR-0043 §5; fine-tuning
-  shows the same warning live),
+  shows the same warning live; with a usable stored alignment, "Markierungen übertragen" copies the
+  overlay photo's markings to the base photo in one transaction after a confirmation, and the photo
+  editor shows the copied distances with "ca."),
   `wall/align?wallId=…&baseId=…&overlayId=…` (two control points per photo, set by tapping and
   moved by dragging; saving computes and stores the alignment, replacing an earlier one in one
   transaction, `features/overlay/`) and `wall/fine-tune` with the same parameters (moving, zooming

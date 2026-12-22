@@ -287,6 +287,65 @@ export const de = {
       fileUnreadable:
         'Die Bilddatei dieses Fotos fehlt auf dem Gerät oder lässt sich nicht lesen. Heimro hat nichts verändert. Abbrechen und ein anderes Foto wählen.',
     },
+    // Copying the markings of the overlay photo to the base photo (#257). `count` picks the plural
+    // form, `number` is the count formatted with `format.number`.
+    transfer: {
+      title: 'Markierungen',
+      intro:
+        'Die Markierungen des Überlagerungsfotos mit ihren Maßen auf das Basisfoto kopieren. Ihre Lage dort folgt der gespeicherten Ausrichtung.',
+      needsAlignment:
+        'Zum Übertragen braucht Heimro eine gespeicherte Ausrichtung dieser beiden Fotos, die es verwenden kann.',
+      start: 'Markierungen übertragen',
+      confirmTitle: 'Markierungen übertragen?',
+      confirm:
+        'Heimro kopiert alle Markierungen des Überlagerungsfotos auf das Basisfoto. Ihre Maße stehen dort mit „ca.“. Vorhandene Markierungen auf beiden Fotos bleiben unverändert. Zurücknehmen lässt sich das nur einzeln, indem die Kopien auf dem Basisfoto gelöscht werden.',
+      confirmAction: 'Übertragen',
+      cancel: 'Abbrechen',
+      done_one:
+        '{{number}} Markierung übertragen. Unter „Markierungen“ des Basisfotos prüfen, ob die Lage passt.',
+      done_other:
+        '{{number}} Markierungen übertragen. Unter „Markierungen“ des Basisfotos prüfen, ob die Lage passt.',
+      noneNew: 'Es wurde keine Markierung neu übertragen.',
+      empty:
+        'Auf dem Überlagerungsfoto ist nichts eingezeichnet. Es wurde nichts übertragen. Zuerst dort Leitungen einzeichnen oder die Fotos tauschen.',
+      // Why markings were left out; each line stands below `done` or `noneNew`.
+      left: {
+        already_one:
+          '{{number}} Markierung war schon auf dem Basisfoto und wurde nicht noch einmal übertragen.',
+        already_other:
+          '{{number}} Markierungen waren schon auf dem Basisfoto und wurden nicht noch einmal übertragen.',
+        outside_one:
+          '{{number}} Markierung läge außerhalb des Basisfotos und wurde nicht übertragen. Auf dem Überlagerungsfoto ist sie unverändert.',
+        outside_other:
+          '{{number}} Markierungen lägen außerhalb des Basisfotos und wurden nicht übertragen. Auf dem Überlagerungsfoto sind sie unverändert.',
+        invalid_one:
+          '{{number}} Markierung ist beschädigt und wurde nicht übertragen. Heimro hat sie nicht verändert.',
+        invalid_other:
+          '{{number}} Markierungen sind beschädigt und wurden nicht übertragen. Heimro hat sie nicht verändert.',
+      },
+      // What "Neu laden" found after an uncertain transfer.
+      landed:
+        'Die Markierungen sind doch übertragen. Unter „Markierungen“ des Basisfotos prüfen, ob die Lage passt.',
+      notTransferred:
+        'Die Markierungen sind nicht übertragen, auf beiden Fotos ist alles unverändert. Erneut „Markierungen übertragen“ tippen.',
+      refused: {
+        'different-walls':
+          'Heimro kann die Markierungen nicht übertragen, denn die beiden Fotos gehören nicht mehr zur selben Wand. Es wurde nichts geändert. Zur Wand zurückgehen und die Überlagerung erneut öffnen.',
+        'invalid-photo-size':
+          'Heimro kann die Markierungen nicht übertragen, weil zu einem der beiden Fotos keine gültige Größe gespeichert ist. Es wurde nichts geändert. Ein anderes Foto wählen.',
+      },
+      // Replace the texts of `dataAccess.error` that speak of saving one entry.
+      failure: {
+        title: 'Nicht übertragen',
+        uncertainTitle: 'Übertragung nicht bestätigt',
+        uncertain:
+          'Beim Abschließen der Übertragung hat das Gerät einen Fehler gemeldet. Die Markierungen sind vielleicht trotzdem übertragen. Neu laden, dann prüft Heimro, ob sie auf dem Basisfoto sind.',
+        writesBlocked:
+          'Gerade stellt Heimro Daten aus einem Backup wieder her oder schreibt die Daten für den Support. Solange das läuft, ändert Heimro keine Daten. Es wurde nichts übertragen. Warten, bis der Vorgang abgeschlossen ist, dann erneut versuchen.',
+        changed:
+          'Die beiden Fotos, ihre Ausrichtung oder ihre Wand haben sich inzwischen geändert. Es wurde nichts übertragen. Neu laden, um den aktuellen Stand zu sehen.',
+      },
+    },
     // The comparison (#253): both photos on each other, faded or split by a divider.
     compareTitle: 'Vergleich',
     mode: { opacity: 'Deckkraft', swipe: 'Wischvergleich' },
@@ -514,6 +573,9 @@ export const de = {
       title: 'Abstände',
       none: 'Für diese Markierung ist noch kein Abstand eingegeben.',
       entry: '{{reference}}: {{number}} cm',
+      // Takes the place of `number` in `entry` and `onPhoto` for a distance that came with a
+      // transferred marking (#257).
+      estimated: 'ca. {{number}}',
       referenceLabel: 'Gemessen ab',
       reference: {
         floor: 'Boden',

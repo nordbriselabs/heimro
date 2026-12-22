@@ -13,9 +13,17 @@ import type {
 } from '../../services/data-access/repository-error-message';
 import { ActionButton } from './action-button';
 
+/** The title and message of a failure, already translated. */
+export interface SaveFailureTexts {
+  readonly title: string;
+  readonly message: string;
+}
+
 /** Props of `SaveFailure`. */
 export interface SaveFailureProps {
   readonly keys: RepositoryErrorKeys;
+  /** Shown instead of the texts of `keys`, where those do not fit what failed (#257). */
+  readonly texts?: SaveFailureTexts;
   /** "Erneut versuchen": saves again with the same input – or, after a failed read, reads again. */
   readonly onRetry: () => void;
   /** "Neu laden": checks the stored state. */
@@ -27,7 +35,7 @@ export interface SaveFailureProps {
  * names the fix and the form's save button stays: there is no screen of the device's storage
  * settings to open yet.
  */
-export function SaveFailure({ keys, onRetry, onReload }: SaveFailureProps) {
+export function SaveFailure({ keys, texts, onRetry, onReload }: SaveFailureProps) {
   const { t } = useTranslation();
   const { title, message, action } = keys;
   const handlers: Readonly<Record<RepositoryErrorAction, (() => void) | null>> = {
@@ -39,9 +47,9 @@ export function SaveFailure({ keys, onRetry, onReload }: SaveFailureProps) {
   return (
     <View accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.failure}>
       <Text accessibilityRole="header" style={styles.failureTitle}>
-        {t(title)}
+        {texts?.title ?? t(title)}
       </Text>
-      <Text>{t(message)}</Text>
+      <Text>{texts?.message ?? t(message)}</Text>
       {action === null || onPress === null ? null : (
         <ActionButton label={t(action.label)} onPress={onPress} />
       )}

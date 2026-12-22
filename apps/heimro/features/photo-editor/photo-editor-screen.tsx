@@ -21,7 +21,8 @@
  *
  * For the selected marking the user types in its distances to the floor, the ceiling or a wall
  * edge in centimetres (#224, `use-marking-distances.ts`); each is saved in its own transaction,
- * and the stored ones are written next to their marking on the photo and listed below it.
+ * and the stored ones are written next to their marking on the photo and listed below it, those of
+ * a transferred marking with "ca." (#257).
  *
  * Reading changes no data and never touches the photo file. A photo whose file is missing or
  * unreadable gets a message with a retry, like the full view; markings whose stored points break
@@ -51,6 +52,7 @@ import type { FindEntity, RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
 import { CalibrationTools } from './calibration-tools';
 import { latestByReference } from './distance-input';
+import { distanceNumber } from './distance-tools';
 import { DrawingTools, KindOption } from './drawing-tools';
 import { LayerToggles } from './layer-toggles';
 import {
@@ -296,7 +298,7 @@ function PhotoEditor({
   };
   const labels = distanceLabels(found.distances, (measurement) =>
     t(`photoEditor.distance.onPhoto.${measurement.reference}`, {
-      number: format.number(measurement.distanceCm),
+      number: distanceNumber(measurement, t),
     }),
   );
   const calibrateMode = mode === 'calibrate';

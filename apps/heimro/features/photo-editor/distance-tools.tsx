@@ -11,6 +11,7 @@ import {
   MEASUREMENT_REFERENCES,
   type Measurement,
 } from '@nordbrise/home-core';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 
@@ -19,6 +20,18 @@ import { ActionButton } from '../ui/action-button';
 import { SaveFailure } from '../ui/save-failure';
 import { KindOption } from './drawing-tools';
 import type { MarkingDistances } from './use-marking-distances';
+
+/**
+ * The number of a distance as shown on the photo and in the list: with "ca." for an estimate, which
+ * only a transfer stores (F7, #257); a distance the user types in is none.
+ */
+export function distanceNumber(
+  { distanceCm, isEstimated }: Pick<Measurement, 'distanceCm' | 'isEstimated'>,
+  t: TFunction,
+): string {
+  const number = format.number(distanceCm);
+  return isEstimated ? t('photoEditor.distance.estimated', { number }) : number;
+}
 
 /** Props of `DistanceTools`. */
 export interface DistanceToolsProps {
@@ -53,7 +66,7 @@ export function DistanceTools({ distances, stored, enabled }: DistanceToolsProps
           <Text key={measurement.id} style={styles.text}>
             {t('photoEditor.distance.entry', {
               reference: t(`photoEditor.distance.reference.${measurement.reference}`),
-              number: format.number(measurement.distanceCm),
+              number: distanceNumber(measurement, t),
             })}
           </Text>
         ))
