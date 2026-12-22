@@ -39,6 +39,12 @@ export {
   type ControlPointPair,
 } from './alignment-geometry';
 export {
+  adjustedAlignmentWarnings,
+  alignmentWarnings,
+  type AlignmentWarning,
+  type AlignmentWarningError,
+} from './alignment-warnings';
+export {
   ALIGNMENT_SCALE_MAX,
   ALIGNMENT_SCALE_MIN,
   ALIGNMENT_TRANSLATION_LIMIT,

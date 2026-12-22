@@ -3,12 +3,17 @@
  * alignment: the overlay photo lies half transparent on the base photo as stored, and the user
  * moves it with one finger, zooms and turns it with two, or takes small steps with the buttons,
  * which also work without gestures. "Speichern" stores the new transform; "Abbrechen" leaves the
- * stored one as it is. The state lives in `useFineTuning`; this shows it.
+ * stored one as it is. The state lives in `useFineTuning`; this shows it, with the warning of
+ * ADR-0043 §5 for the place the overlay photo has now (#256).
  *
  * Without a usable stored alignment there is nothing to adjust; the screen says so. The photo
  * files are only read, and while one cannot be shown nothing can be adjusted or saved.
  */
-import type { PhotoAlignment } from '@nordbrise/home-core';
+import {
+  adjustedAlignmentWarnings,
+  type AlignmentTransform,
+  type PhotoAlignment,
+} from '@nordbrise/home-core';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -32,6 +37,7 @@ import {
   useAnnouncement,
 } from '../ui/save-failure';
 import { PhotoReadFailure } from '../walls/wall-detail-screen';
+import { AlignmentNotice, alignmentNoticeText } from './alignment-notice';
 import { pixelMove, toBaseMove, toBasePoint, type TransformChange } from './fine-tune-geometry';
 import { OpacitySlider } from './overlay-comparison';
 import { readAlignment } from './overlay-selection';
@@ -147,7 +153,10 @@ function FineTuneEditor({
           </View>
         ) : (
           <>
-            <MovablePhoto photos={photos} files={files} tuning={tuning} opacity={opacity} />
+            <View style={styles.stage}>
+              <MovablePhoto photos={photos} files={files} tuning={tuning} opacity={opacity} />
+              <LiveWarning photos={photos} alignment={alignment} transform={tuning.transform} />
+            </View>
             <ScrollView style={styles.tools} contentContainerStyle={styles.toolsContent}>
               <SaveTools tuning={tuning} />
               <OpacitySlider percent={opacity} onChange={setOpacity} />
@@ -226,6 +235,32 @@ function MovablePhoto({
         />
       </View>
     </GestureDetector>
+  );
+}
+
+/**
+ * The warning the overlay would show if the alignment were saved as it lies now (ADR-0043 §5). It
+ * lies on top of the photos and lets every touch through: it comes and goes in the middle of a
+ * gesture, and must neither resize the photos nor move a button away from under the finger.
+ */
+function LiveWarning({
+  photos: { base, overlay },
+  alignment: { controlPoints },
+  transform,
+}: {
+  readonly photos: PhotosByRole;
+  readonly alignment: PhotoAlignment;
+  readonly transform: AlignmentTransform;
+}) {
+  const { t } = useTranslation();
+  const result = adjustedAlignmentWarnings(transform, controlPoints, base, overlay);
+  const warnings = result.ok ? result.value : [];
+  const text = alignmentNoticeText(warnings, t);
+  useAnnouncement(text, text);
+  return (
+    <View pointerEvents="none" style={styles.warning}>
+      <AlignmentNotice warnings={warnings} />
+    </View>
   );
 }
 
@@ -321,6 +356,7 @@ const styles = StyleSheet.create({
   title: { fontSize: 18, fontWeight: 'bold' },
   sectionTitle: { fontSize: 16, fontWeight: '600' },
   stage: { flex: 1 },
+  warning: { position: 'absolute', top: 8, left: 8, right: 8 },
   message: { flex: 1, justifyContent: 'center', padding: 24 },
   tools: { flexGrow: 0, maxHeight: '45%' },
   toolsContent: { gap: 12, paddingHorizontal: 16, paddingVertical: 8 },

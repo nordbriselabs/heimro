@@ -174,6 +174,18 @@ export const de = {
       'Diese beiden Fotos lassen sich nicht ausrichten, weil zu einem davon keine gültige Größe gespeichert ist. Ein anderes Foto wählen.',
     alignStart: 'Fotos ausrichten',
     alignAgain: 'Neu ausrichten',
+    // A calm hint for values beyond the thresholds of ADR-0043 §5 (#256). It blocks nothing, and no
+    // text ever calls an alignment right or safe (LEITLINIE). The title is read before the reasons.
+    warning: {
+      title: 'Die Ausrichtung könnte ungenau sein',
+      reason: {
+        error: 'An den gesetzten Punkten weichen die beiden Fotos deutlich voneinander ab.',
+        scale: 'Das Überlagerungsfoto ist stark vergrößert oder verkleinert.',
+        rotation: 'Das Überlagerungsfoto ist stark gedreht.',
+      },
+      advice:
+        'Im Vergleich nachsehen, ob beide Fotos dieselbe Stelle zeigen. Bei Bedarf feinjustieren oder neu ausrichten.',
+    },
     // Setting two control points on both photos (#254). A failed save uses `dataAccess.error`.
     align: {
       title: 'Fotos ausrichten',

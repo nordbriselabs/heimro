@@ -217,13 +217,15 @@ function isPositiveFinite(value: unknown): value is number {
   return isFiniteNumber(value) && value > 0;
 }
 
-function isPhotoSize(size: unknown): size is PhotoSize {
+/** The size check of ADR-0043 §1: width and height are finite numbers above 0. */
+export function isPhotoSize(size: unknown): size is PhotoSize {
   if (typeof size !== 'object' || size === null) return false;
   const { widthPx, heightPx } = size as Record<string, unknown>;
   return isPositiveFinite(widthPx) && isPositiveFinite(heightPx);
 }
 
-function isTransform(transform: unknown): transform is AlignmentTransform {
+/** Whether all four numbers are finite and `scale` is above 0, so an inverse exists. */
+export function isTransform(transform: unknown): transform is AlignmentTransform {
   if (typeof transform !== 'object' || transform === null) return false;
   const { tx, ty, scale, rotation } = transform as Record<string, unknown>;
   return (

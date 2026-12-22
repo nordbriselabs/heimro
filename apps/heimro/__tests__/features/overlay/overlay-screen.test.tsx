@@ -78,6 +78,17 @@ const ALIGNMENT: PhotoAlignment = {
   deletedAt: null,
 };
 
+const WARNING_TITLE = 'Die Ausrichtung könnte ungenau sein';
+const WARNING_REASONS = {
+  error: 'An den gesetzten Punkten weichen die beiden Fotos deutlich voneinander ab.',
+  scale: 'Das Überlagerungsfoto ist stark vergrößert oder verkleinert.',
+  rotation: 'Das Überlagerungsfoto ist stark gedreht.',
+};
+
+function transform(scale: number, rotation: number): PhotoAlignment['transform'] {
+  return { tx: 0, ty: 0, scale, rotation };
+}
+
 const resolveUri: ResolveStoredFileUri = (filePath) => `file:///document/data/files/${filePath}`;
 
 type GetByPair = Repositories['photoAlignment']['getByPair'];
@@ -316,6 +327,60 @@ describe('OverlayScreen', () => {
     // The pair the other way round has no alignment.
     await fireEvent.press(screen.getByRole('button', { name: 'Fotos tauschen' }));
     expect(screen.queryByRole('button', { name: 'Von Hand feinjustieren' })).toBeNull();
+  });
+
+  // The thresholds themselves are home-core's (ADR-0043 §5); here their edges reach the screen.
+  // Both photos are 1600 × 1200 px, so 2 % of the width are 32 px.
+  it.each<[string, Partial<PhotoAlignment>, readonly string[]]>([
+    ['at every threshold', { errorPx: 32, transform: transform(2, -15) }, []],
+    ['with a larger error', { errorPx: 32.01 }, [WARNING_REASONS.error]],
+    ['more than twice as large', { transform: transform(2.000001, 0) }, [WARNING_REASONS.scale]],
+    ['less than half as large', { transform: transform(0.499999, 0) }, [WARNING_REASONS.scale]],
+    ['turned further', { transform: transform(1, 15.0001) }, [WARNING_REASONS.rotation]],
+    [
+      'beyond all of them',
+      { errorPx: 500, transform: transform(3, -90) },
+      Object.values(WARNING_REASONS),
+    ],
+  ])('warns calmly of an alignment %s, which stays usable', async (_name, change, expected) => {
+    await renderScreen(accessOver({ alignments: [{ ...ALIGNMENT, ...change }] }));
+
+    const shown = Object.values(WARNING_REASONS).filter((text) => screen.queryByText(text));
+    expect(shown).toEqual(expected);
+    expect(screen.queryAllByText(WARNING_TITLE)).toHaveLength(expected.length === 0 ? 0 : 1);
+    // It only informs: the alignment is loaded and every step stays offered.
+    expect(screen.getByText(STORED_TEXT)).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Von Hand feinjustieren' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Neu ausrichten' })).toBeEnabled();
+  });
+
+  it('drops the warning once the values fit, and for a pair without an alignment', async () => {
+    let stored: PhotoAlignment = { ...ALIGNMENT, errorPx: 100 };
+    const getByPair: GetByPair = (baseId) => (baseId === stored.basePhotoId ? stored : null);
+    await renderScreen(accessOver({ getByPair }));
+    expect(screen.getByText(WARNING_TITLE)).toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Fotos tauschen' }));
+    expect(screen.queryByText(WARNING_TITLE)).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Fotos tauschen' }));
+    expect(screen.getByText(WARNING_TITLE)).toBeOnTheScreen();
+
+    // Adjusted on another screen in the meantime.
+    stored = ALIGNMENT;
+    await refocus();
+    expect(screen.queryByText(WARNING_TITLE)).toBeNull();
+  });
+
+  it('shows a faulty alignment instead of a warning while a photo has no valid size', async () => {
+    await renderScreen(
+      accessOver({
+        photos: () => [{ ...SHELL, widthPx: 0 }, FINISHED],
+        alignments: [{ ...ALIGNMENT, errorPx: 500 }],
+      }),
+    );
+
+    expect(screen.getByText(/keine gültige Größe gespeichert/)).toBeOnTheScreen();
+    expect(screen.queryByText(WARNING_TITLE)).toBeNull();
   });
 
   it('offers no aligning, and says why, while a photo has no valid size', async () => {
