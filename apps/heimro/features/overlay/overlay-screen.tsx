@@ -11,10 +11,16 @@
  * frame reads the Wall and its Photos again, and with them the alignment; a chosen Photo that is
  * gone is replaced (`resolvePair`). "Fotos ausrichten", or "Neu ausrichten" for a stored or broken
  * alignment, opens `AlignScreen` for the pair (#254), and "Von Hand feinjustieren" for a stored one
- * `FineTuneScreen` (#255); an alignment saved there shows on return. Nothing is written here. The
- * transfer of markings comes with a later issue.
+ * `FineTuneScreen` (#255); an alignment saved there shows on return. A stored alignment beyond a
+ * threshold of ADR-0043 §5 gets a calm warning that blocks nothing (#256). Nothing is written here.
+ * The transfer of markings comes with a later issue.
  */
-import type { Photo, Wall } from '@nordbrise/home-core';
+import {
+  alignmentWarnings,
+  type AlignmentWarning,
+  type Photo,
+  type Wall,
+} from '@nordbrise/home-core';
 import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -30,6 +36,7 @@ import { RouteEntityScreen } from '../objects/route-entity-screen';
 import { ActionButton } from '../ui/action-button';
 import { canRetryPhotoRead, findWallWithPhotos, type WallPhotosRead } from '../walls/wall-detail';
 import { PhotoPreview, PhotoReadFailure } from '../walls/wall-detail-screen';
+import { AlignmentNotice } from './alignment-notice';
 import { OverlayComparison } from './overlay-comparison';
 import { haveValidSizes, shownAlignment, type ShownAlignment } from './overlay-placement';
 import {
@@ -166,6 +173,11 @@ function PairComparison({
   // `resolvePair` only names Photos of the list; this is for the type.
   if (base === undefined || overlay === undefined) return null;
   const alignment = shownAlignment(read, base, overlay);
+  // Computed on every read, never stored. An alignment without a usable size is no `stored` one.
+  const warnings: ReturnType<typeof alignmentWarnings> =
+    alignment.kind === 'stored'
+      ? alignmentWarnings(alignment.alignment, base, overlay)
+      : { ok: true, value: [] };
   return (
     <>
       <OverlayComparison
@@ -176,6 +188,7 @@ function PairComparison({
       />
       <AlignmentState
         alignment={alignment}
+        warnings={warnings.ok ? warnings.value : []}
         alignable={haveValidSizes(base, overlay)}
         onAlign={onAlign}
         onFineTune={onFineTune}
@@ -292,12 +305,15 @@ const ALIGNMENT_TEXTS = {
  */
 function AlignmentState({
   alignment,
+  warnings,
   alignable,
   onAlign,
   onFineTune,
   onRetry,
 }: {
   readonly alignment: ShownAlignment;
+  /** What lies beyond its threshold (ADR-0043 §5); informs only, every button stays. */
+  readonly warnings: readonly AlignmentWarning[];
   /** Whether both photos have a valid size. */
   readonly alignable: boolean;
   readonly onAlign: () => void;
@@ -318,6 +334,7 @@ function AlignmentState({
           <Text>
             {t(impossible ? 'overlay.alignmentImpossible' : ALIGNMENT_TEXTS[alignment.kind])}
           </Text>
+          <AlignmentNotice warnings={warnings} advice={t('overlay.warning.advice')} />
           {alignment.kind === 'stored' ? (
             <ActionButton label={t('overlay.fineTune.open')} onPress={onFineTune} />
           ) : null}

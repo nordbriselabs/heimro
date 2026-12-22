@@ -14,7 +14,7 @@ import {
 } from '@nordbrise/home-core';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react-native';
 import { router } from 'expo-router';
-import { StyleSheet, type ViewStyle } from 'react-native';
+import { AccessibilityInfo, StyleSheet, type ViewStyle } from 'react-native';
 import { State } from 'react-native-gesture-handler';
 import { fireGestureHandler, getByGestureTestId } from 'react-native-gesture-handler/jest-utils';
 
@@ -316,6 +316,63 @@ describe('adjusting the overlay photo', () => {
     await press(SAVE);
 
     expect(store.active()?.transform).toEqual(OLD.transform);
+  });
+});
+
+describe('the warning while adjusting (ADR-0043 §5)', () => {
+  const TITLE = 'Die Ausrichtung könnte ungenau sein';
+  const FAR = 'An den gesetzten Punkten weichen die beiden Fotos deutlich voneinander ab.';
+  const SCALED = 'Das Überlagerungsfoto ist stark vergrößert oder verkleinert.';
+  const TURNED = 'Das Überlagerungsfoto ist stark gedreht.';
+
+  // 2 % of the base photo's width are 32 px, 8 pt in this frame.
+  it('comes when the photo is moved too far and goes when it is back', async () => {
+    await renderEditor();
+    await drag(8, 0);
+    expect(screen.queryByText(TITLE)).toBeNull();
+
+    await drag(1, 0);
+    expect(screen.getByText(TITLE)).toBeOnTheScreen();
+    expect(screen.getByText(FAR)).toBeOnTheScreen();
+    expect(screen.queryByText(SCALED)).toBeNull();
+    expect(screen.queryByText(TURNED)).toBeNull();
+
+    await drag(-1, 0);
+    expect(screen.queryByText(TITLE)).toBeNull();
+  });
+
+  it('names a strong zoom and turn, and goes on "Zurücksetzen"', async () => {
+    await renderEditor();
+    await act(() => {
+      fire('pinch', { scale: 1, focalX: 200, focalY: 150 }, { scale: 2.1 });
+      fire('rotation', { rotation: 0, anchorX: 200, anchorY: 150 }, { rotation: Math.PI / 6 });
+    });
+    expect(screen.getByText(SCALED)).toBeOnTheScreen();
+    expect(screen.getByText(TURNED)).toBeOnTheScreen();
+
+    await press('Zurücksetzen');
+    expect(screen.queryByText(TITLE)).toBeNull();
+  });
+
+  it('shows at once for a stored alignment beyond a threshold, and never blocks saving', async () => {
+    await renderEditor({ ...OLD, transform: { ...OLD.transform, rotation: 20 } });
+    expect(screen.getByText(TURNED)).toBeOnTheScreen();
+
+    await press(SAVE);
+    expect(store.calls).toHaveLength(1);
+    expect(router.back).toHaveBeenCalledTimes(1);
+  });
+
+  it('is read out by VoiceOver once when it comes, not with every move', async () => {
+    const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
+    announce.mockClear();
+    await renderEditor();
+    expect(announce).not.toHaveBeenCalled();
+
+    await drag(9, 0);
+    await drag(1, 0);
+
+    expect(announce.mock.calls).toEqual([[`${TITLE}. ${FAR}`]]);
   });
 });
 
