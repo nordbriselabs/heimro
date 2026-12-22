@@ -64,3 +64,19 @@ overrides:
   # calls only `transform`/`transformSync` with options esbuild 0.25 still accepts. Dev tooling
   # only. Remove once drizzle-kit drops @esbuild-kit or core-utils requires esbuild >=0.25.0.
   '@esbuild-kit/core-utils>esbuild': ^0.25.12
+  # The next four entries (#278) are major versions that are ES modules only; their CommonJS
+  # parents load them with `require`, which every Node version Expo SDK 58 supports can do.
+  # `scripts/dependency-overrides.test.mjs` runs each parent on its override.
+  # GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942 and GHSA-9j36-46c5-8qff: css-select 5 (from
+  # react-native-svg, also in 15.16.2) asks for css-what 6; 8.1.0 fixes all three. Only
+  # `react-native-svg/css` loads css-select, and ADR-0042 forbids that subpath, so it is not in the
+  # app bundle. Remove once react-native-svg brings a css-select that requires css-what >=8.1.0.
+  css-select>css-what: ^8.1.0
+  # GHSA-rwwr-mcmf-whxp: xcode 4 (from @expo/config-plugins, iOS prebuild only) brings simple-plist
+  # with plist 3, which has no binary parser and so not the vulnerable code; 5.0.1 clears the
+  # finding. Remove once simple-plist requires plist >=5.0.1 or xcode drops it.
+  simple-plist>plist: ^5.0.1
+  # GHSA-wp8c-jm64-5g84: jest-environment-jsdom (from jest-expo, tests only) brings jsdom 26 and
+  # @types/jsdom 21 with parse5 7; 8.1.1 fixes it. Remove once both require parse5 >=8.1.1.
+  jsdom>parse5: ^8.1.1
+  '@types/jsdom>parse5': ^8.1.1
