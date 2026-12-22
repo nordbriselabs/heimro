@@ -229,8 +229,10 @@ iOS and Android builds run on EAS (ADR-0002); there is no Mac. The profiles live
 **Check the permissions** on a release variant: build a preview APK
 (`npx eas-cli@latest build --profile preview --platform android`) and run
 `aapt2 dump permissions <apk>`. Expect `INTERNET`, `VIBRATE` and what React Native and Expo core
-merge in – no storage permissions. A permission we do not need belongs in
-`android.blockedPermissions` in `app.json`. Do not check the development APK: the dev launcher's
+merge in – no storage permissions and no `ACCESS_NETWORK_STATE`. A permission we do not need belongs
+in `android.blockedPermissions` in `app.json`. The exception is `ACCESS_NETWORK_STATE`: the
+development build needs it, so `plugins/with-camera-offline.js` blocks it in release builds only
+(ADR-0045). Do not check the development APK: the dev launcher's
 debug-only manifests add `CHANGE_WIFI_MULTICAST_STATE`, `ACCESS_NETWORK_STATE` and
 `SYSTEM_ALERT_WINDOW`. That is expected there and no reason to change `blockedPermissions`.
 
