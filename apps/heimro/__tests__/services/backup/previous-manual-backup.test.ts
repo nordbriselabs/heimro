@@ -2,7 +2,10 @@ import { describe, expect, it, jest } from '@jest/globals';
 
 import type { BackupReport } from '../../../services/backup/backup-service';
 import { deletePreviousManualBackups } from '../../../services/backup/previous-backup-deletion';
-import { findPreviousManualBackup } from '../../../services/backup/previous-manual-backup';
+import {
+  findPreviousManualBackup,
+  findShareableManualBackups,
+} from '../../../services/backup/previous-manual-backup';
 import {
   createFakeLeftoverFiles,
   FAKE_DOCUMENT_DIRECTORY,
@@ -31,6 +34,61 @@ function find(files: FakeLeftoverFiles) {
   expect(files.entries()).toEqual(before);
   return { previous, reports };
 }
+
+describe('findShareableManualBackups', () => {
+  function shareable(files: FakeLeftoverFiles) {
+    const before = files.entries();
+    const reports: BackupReport[] = [];
+    const backups = findShareableManualBackups({ files, report: (report) => reports.push(report) });
+    expect(files.entries()).toEqual(before);
+    return { backups, reports };
+  }
+
+  const OLDER = { takenAt: OLDER_MS, shareablePath: OLDER_ZIP };
+  const NEWER = { takenAt: NEWER_MS, shareablePath: NEWER_ZIP };
+
+  it('lists every intact backup, newest first, whatever its marks', () => {
+    const files = createFakeLeftoverFiles();
+    files.addFile(OLDER_ZIP, storedZip());
+    mark(files, OLDER_MS);
+    files.addFile(NEWER_ZIP, storedZip());
+    files.addFile(`${MANUAL}/${NEWER_MS}/keep.mark`);
+
+    expect(shareable(files)).toEqual({ backups: [NEWER, OLDER], reports: [] });
+  });
+
+  it('leaves out what may not be shared: cut short, unfinished or behind a link', () => {
+    const files = createFakeLeftoverFiles();
+    files.addFile(`${MANUAL}/1000/Heimro-Backup.zip`, cutShortZip());
+    files.addFile(`${MANUAL}/2000/Heimro-Backup.zip.partial`, storedZip());
+    files.addLink(`${MANUAL}/3000/Heimro-Backup.zip`);
+    files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/backups/safety/safety.zip`, storedZip());
+
+    expect(shareable(files).backups).toEqual([]);
+  });
+
+  it('still lists the others when one folder cannot be listed', () => {
+    const files = createFakeLeftoverFiles();
+    files.addFile(OLDER_ZIP, storedZip());
+    files.addFile(NEWER_ZIP, storedZip());
+    files.failOn('list', `${MANUAL}/${NEWER_MS}`);
+
+    expect(shareable(files)).toEqual({
+      backups: [OLDER],
+      reports: [{ name: 'Error', code: 'error', step: 'previous-backup-lookup' }],
+    });
+  });
+
+  it('lists nothing when backups/manual/ cannot be checked', () => {
+    const files = createFakeLeftoverFiles();
+    files.addFile(OLDER_ZIP, storedZip());
+    files.failOn('kind', MANUAL);
+
+    const { backups, reports } = shareable(files);
+    expect(backups).toEqual([]);
+    expect(reports).toHaveLength(1);
+  });
+});
 
 describe('findPreviousManualBackup', () => {
   it('finds nothing without backups/manual/', () => {

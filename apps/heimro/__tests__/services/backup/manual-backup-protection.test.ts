@@ -5,6 +5,7 @@ import {
   runManualBackup,
   type BackupReport,
   type BackupStepFiles,
+  type BackupSteps,
   type BackupStepsOutcome,
   type CancelSignal,
   type LiveDataMode,
@@ -17,6 +18,7 @@ import {
   writeKeepMarks,
   type ProtectionPlan,
 } from '../../../services/backup/manual-backup-protection';
+import { runSafetyBackup } from '../../../services/backup/safety-backup';
 import {
   createFakeBackupExclusion,
   fileStatOverKind,
@@ -204,7 +206,11 @@ describe('planProtection', () => {
     expect((await plan(files)).plan).toEqual(NOTHING);
 
     files.addFile(zipOf(1000), storedZip({ files: [PHOTO_A] }));
-    await expect(plan(files)).rejects.toThrow(KeepMarkNotConfirmedError);
+    await expect(plan(files)).rejects.toMatchObject({
+      name: 'FolderNotProtectedError',
+      takenAt: 1000,
+      cause: expect.any(KeepMarkNotConfirmedError),
+    });
   });
 
   it('skips a <ms> link but throws for a <ms> entry that cannot be read', async () => {
@@ -220,7 +226,23 @@ describe('planProtection', () => {
     files.addDirectory(folderOf(3000));
     files.failOn('kind', folderOf(3000));
     expect((await plan(files, folderOf(3000))).plan).toEqual(PROTECT_1000);
-    await expect(plan(files)).rejects.toThrow('fake: kind failed');
+    await expect(plan(files)).rejects.toMatchObject({
+      name: 'FolderNotProtectedError',
+      takenAt: 3000,
+    });
+  });
+
+  it('names no backup when the folder of all backups or the new one cannot be listed', async () => {
+    for (const path of [MANUAL, folderOf(9000)]) {
+      const files = backupFiles();
+      files.addFile(zipOf(1000), storedZip({ files: [PHOTO_A] }));
+      files.addDirectory(folderOf(9000));
+      files.failOn('list', path);
+
+      const error: unknown = await plan(files).catch((thrown: unknown) => thrown);
+
+      expect(error).toEqual(new Error('fake: list failed'));
+    }
   });
 });
 
@@ -239,12 +261,20 @@ describe('writeKeepMarks', () => {
     expect(files.kind(folderOf(1000))).toBe('missing');
   });
 
-  it('throws if a mark is not there after writing it', () => {
+  it('names the backup whose mark is not there after writing it', () => {
     const files = { ...backupFiles(), createEmptyFile: () => undefined };
 
-    expect(() =>
-      writeKeepMarks(files, { alreadyProtected: [], toProtect: [folderOf(1000)] }),
-    ).toThrow(KeepMarkNotConfirmedError);
+    let error: unknown;
+    try {
+      writeKeepMarks(files, { alreadyProtected: [folderOf(500)], toProtect: [folderOf(1000)] });
+    } catch (thrown) {
+      error = thrown;
+    }
+    expect(error).toMatchObject({
+      name: 'FolderNotProtectedError',
+      takenAt: 1000,
+      cause: expect.any(KeepMarkNotConfirmedError),
+    });
   });
 });
 
@@ -258,14 +288,8 @@ interface BackupRun {
   readonly reports: BackupReport[];
 }
 
-/** B1–B9 of a manual backup of `data` at `now`, over `files`. */
-async function backUp(
-  files: FakeFiles,
-  now: number,
-  { mode = 'normal', ...content }: Data,
-  signal: CancelSignal = { aborted: false },
-): Promise<BackupRun> {
-  const reports: BackupReport[] = [];
+/** Fake steps B2–B8 that write a real ZIP with `content`. */
+function stepsWriting(files: FakeFiles, now: number, content: StoredZipContent): BackupSteps {
   const snapshot: BackupSnapshot = {
     databasePath: `${FAKE_DOCUMENT_DIRECTORY}/backup-work/database.sqlite`,
     createdAt: now,
@@ -274,19 +298,30 @@ async function backUp(
     files: [],
     missingFiles: content.missingFiles ?? [],
   };
+  return {
+    createSnapshot: () => Promise.resolve(snapshot),
+    writeArchive: (_snapshot, partialPath) => {
+      const bytes = storedZip(content);
+      files.addFile(partialPath, bytes);
+      return Promise.resolve({ partialPath, entries: [], archiveSize: bytes.length });
+    },
+    readBack: () => Promise.resolve(),
+  };
+}
+
+/** B1–B9 of a manual backup of `data` at `now`, over `files`. */
+async function backUp(
+  files: FakeFiles,
+  now: number,
+  { mode = 'normal', ...content }: Data,
+  signal: CancelSignal = { aborted: false },
+): Promise<BackupRun> {
+  const reports: BackupReport[] = [];
   const outcome = await runManualBackup({
     lock: createDataLock(),
     cleanup: { now: () => now, reportError: () => undefined, snapshotWritesSettled: () => true },
     files,
-    steps: {
-      createSnapshot: () => Promise.resolve(snapshot),
-      writeArchive: (_snapshot, partialPath) => {
-        const bytes = storedZip(content);
-        files.addFile(partialPath, bytes);
-        return Promise.resolve({ partialPath, entries: [], archiveSize: bytes.length });
-      },
-      readBack: () => Promise.resolve(),
-    },
+    steps: stepsWriting(files, now, content),
     now: () => now,
     fileName: ZIP,
     mode:
@@ -324,7 +359,12 @@ describe.each(['normal', 'safe'] as const)('manual backups in %s mode', (mode) =
     await backUp(files, 1000, { ...BOTH, mode });
 
     const { outcome } = await backUp(files, 2000, { ...WITHOUT_A, mode });
-    expect(outcome).toMatchObject({ status: 'done', missingFiles: 1, warnings: [] });
+    expect(outcome).toMatchObject({
+      status: 'done',
+      missingFiles: 1,
+      protectedFolders: [folderOf(1000)],
+      warnings: [],
+    });
     expect(backupsIn(files)).toEqual(['1000+keep', '2000']);
 
     await backUp(files, 3000, { ...WITHOUT_A, mode });
@@ -397,6 +437,32 @@ describe('a manual backup that misses files', () => {
     expect(backupsIn(files)).toEqual(['1000+keep', '4000']);
   });
 
+  // The restore flow itself is not built yet: R8 is real, and the restored data is what the next
+  // backup reads.
+  it('keeps a newer protected backup after an older one was restored and backed up', async () => {
+    const files = backupFiles();
+    await backUp(files, 1000, { files: [PHOTO_B] });
+    await backUp(files, 2000, { ...BOTH, mode: 'safe' });
+
+    const safety = await runSafetyBackup({
+      files,
+      source: { kind: 'handle', steps: stepsWriting(files, 3000, WITHOUT_A) },
+      deviceBackup: {
+        fileStat: fileStatOverKind(files.kind),
+        exclusion: createFakeBackupExclusion(),
+      },
+      signal: { aborted: false },
+      report: () => undefined,
+    });
+    expect(safety).toMatchObject({ status: 'done', protectedFolders: [folderOf(2000)] });
+
+    // The backup of 1000 never knew photo A, so nothing is missing any more.
+    await backUp(files, 4000, { files: [PHOTO_B] });
+
+    expect(backupsIn(files)).toEqual(['2000+keep', '4000']);
+    expect(files.bytesOf(zipOf(2000))).toEqual(storedZip(BOTH));
+  });
+
   it('writes no mark when the user cancelled while the manifests were read', async () => {
     const files = backupFiles();
     await backUp(files, 1000, BOTH);
@@ -415,7 +481,8 @@ describe('a manual backup that misses files', () => {
     expect(backupsIn(files)).toEqual(['1000']);
   });
 
-  const failures: [string, (files: FakeFiles) => FakeFiles][] = [
+  /** What fails, how, and the `<ms>` the failure names. */
+  const failures: [string, (files: FakeFiles) => FakeFiles, number][] = [
     [
       'writing keep.mark fails, as with full storage',
       (files) => ({
@@ -425,6 +492,7 @@ describe('a manual backup that misses files', () => {
           files.createEmptyFile(path);
         },
       }),
+      1000,
     ],
     [
       'keep.mark is not there after writing it',
@@ -434,6 +502,7 @@ describe('a manual backup that misses files', () => {
           if (!path.endsWith('/keep.mark')) files.createEmptyFile(path);
         },
       }),
+      1000,
     ],
     [
       'keep.mark cannot be checked',
@@ -441,6 +510,7 @@ describe('a manual backup that misses files', () => {
         files.failOn('kind', keepMarkOf(1000));
         return files;
       },
+      1000,
     ],
     [
       'a <ms> entry cannot be read',
@@ -449,21 +519,28 @@ describe('a manual backup that misses files', () => {
         files.failOn('kind', folderOf(500));
         return files;
       },
+      500,
     ],
   ];
 
-  it.each(failures)('fails before the rename and deletes nothing when %s', async (_name, fail) => {
-    const files = backupFiles();
-    await backUp(files, 1000, BOTH);
+  it.each(failures)(
+    'fails before the rename, names the backup and deletes nothing when %s',
+    async (_name, fail, takenAt) => {
+      const files = backupFiles();
+      await backUp(files, 1000, BOTH);
 
-    const { outcome } = await backUp(fail(files), 2000, WITHOUT_A);
+      const { outcome } = await backUp(fail(files), 2000, WITHOUT_A);
 
-    expect(outcome).toEqual(B8_FAILED);
-    expect(files.bytesOf(zipOf(1000))).toEqual(storedZip(BOTH));
-    expect(files.kind(folderOf(2000))).toBe('missing');
-  });
+      expect(outcome).toEqual({ ...B8_FAILED, protectingFailed: { takenAt } });
+      expect(files.bytesOf(zipOf(1000))).toEqual(storedZip(BOTH));
+      expect(files.kind(folderOf(2000))).toBe('missing');
+    },
+  );
 
-  it('fails when the folders cannot be judged, and deletes nothing', async () => {
+  it.each([
+    ['one folder', folderOf(1000), 1000],
+    ['the folder of all backups', MANUAL, null],
+  ])('fails when %s cannot be listed, and deletes nothing', async (_name, unlistable, takenAt) => {
     const files = backupFiles();
     await backUp(files, 1000, BOTH);
     // Only after B1, whose cleanup fails on the same listing and starts nothing.
@@ -475,12 +552,15 @@ describe('a manual backup that misses files', () => {
         files.createDirectory(path);
       },
       list: (path) => {
-        if (started && path === folderOf(1000)) throw new Error('fake: list failed');
+        if (started && path === unlistable) throw new Error('fake: list failed');
         return files.list(path);
       },
     };
 
-    expect((await backUp(failing, 2000, WITHOUT_A)).outcome).toEqual(B8_FAILED);
+    const { outcome, reports } = await backUp(failing, 2000, WITHOUT_A);
+    expect(outcome).toEqual({ ...B8_FAILED, protectingFailed: { takenAt } });
+    // The log names the error behind the failure, not its wrapper.
+    expect(reports).toContainEqual({ name: 'Error', code: 'archive-failed', step: 'B8' });
     expect(backupsIn(files)).toEqual(['1000']);
   });
 
@@ -488,7 +568,7 @@ describe('a manual backup that misses files', () => {
     const files = backupFiles();
     await backUp(files, 1000, BOTH);
     files.failOn('kind', keepMarkOf(1000));
-    expect((await backUp(files, 2000, WITHOUT_A)).outcome).toEqual(B8_FAILED);
+    expect((await backUp(files, 2000, WITHOUT_A)).outcome).toMatchObject(B8_FAILED);
 
     files.removeDirectory(folderOf(1000));
 

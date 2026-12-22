@@ -59,6 +59,7 @@ import {
   type BackupStepsFailure,
   type BackupWarning,
   type CancelSignal,
+  type ProtectingFailed,
   type ReportBackup,
   type SnapshotStepFailure,
 } from './backup-service';
@@ -106,6 +107,8 @@ export type SafetyBackupOutcome =
       readonly zipPath: string;
       /** How many referenced files were missing (B4); the user is told how many. */
       readonly missingFiles: number;
+      /** The manual backups protected before R9, as in `BackupStepsOutcome` (ADR-0048 §3). */
+      readonly protectedFolders: readonly string[];
       /** Steps after the rename (only B9 here) that did not do their work. */
       readonly warnings: readonly BackupWarning[];
     }
@@ -121,7 +124,12 @@ export type SafetyBackupOutcome =
    * The safety backup failed; the restore stops with a retry (ADR-0013 §6, point 4). A
    * `snapshot-damaged` here means the damage came back on the fresh copy (point 3).
    */
-  | { readonly status: 'failed'; readonly failure: BackupStepsFailure };
+  | {
+      readonly status: 'failed';
+      readonly failure: BackupStepsFailure;
+      /** A manual backup could not be protected, as in `BackupStepsOutcome` (ADR-0048 §3). */
+      readonly protectingFailed?: ProtectingFailed;
+    };
 
 /** A failure of R8 before B2 starts: always `snapshot-failed` in step B2. */
 type PreparationFailure = Extract<SnapshotStepFailure, { readonly code: 'snapshot-failed' }>;
