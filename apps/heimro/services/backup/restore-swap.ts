@@ -53,6 +53,15 @@
  * link or another entry type fails the step; nothing is renamed, deleted or created through it.
  * The `RestoreSwapFiles` adapter confirms that again right before it acts.
  *
+ * **Start-up recovery** (`restore-recovery.ts`, ADR-0012 §5) runs these same steps from the state a
+ * crash left: `swapRestoredData` with a `from`, `finishRestorePass`, `rollBackRestore` and
+ * `undoRestore`. It decides which one applies; this module only runs the steps.
+ *
+ * **A connection that may still be open.** `data/` is never renamed under one: closing SQLite's
+ * last handle on `home.db` deletes `home.db-wal` by its path, which after the renames would be the
+ * old data's. So if R12's connection could not be shown closed, also after a failed open, the
+ * rollback stops before its first folder rename, and only a restart of the process goes on.
+ *
  * **Logs.** Only `name`, `code` and `step` through `report`; never a `cause`, a `message`, a path
  * or a file name (ADR-0012 §11, ADR-0025 §6).
  */
@@ -109,7 +118,8 @@ export interface RestoreSwapFiles {
 export interface RestoredDatabase<Connection> {
   /**
    * Opens `data/home.db` with `useNewConnection: true` through ADR-0011 points 5 and 4, so no
-   * cached handle on the old file can answer. Throws if it fails, and then leaves nothing open.
+   * cached handle on the old file can answer. Throws if it fails, and then leaves nothing open;
+   * if it cannot show that, it throws `RestoredConnectionNotClosedError`.
    */
   open(): Promise<Connection>;
   /** Runs `PRAGMA quick_check`; true only if it returns the single row `ok`. */
@@ -119,6 +129,19 @@ export interface RestoredDatabase<Connection> {
    * afterwards); throws if it could not be shown closed.
    */
   close(connection: Connection): void;
+}
+
+/**
+ * A connection could not be shown closed: `isInTransactionSync()` still answered after
+ * `closeSync()`, or closing threw. Only a restart of the app closes it for sure.
+ */
+export class RestoredConnectionNotClosedError extends Error {
+  override readonly name = 'RestoredConnectionNotClosedError';
+  readonly code = 'restoredConnectionNotClosed';
+
+  constructor(options?: { readonly cause: unknown }) {
+    super('the restored database connection could not be shown closed', options);
+  }
 }
 
 /** What `swapRestoredData` needs. */
@@ -136,6 +159,8 @@ export type RestoreSwapStep =
   | 'R11-previous'
   /** R11: `restore-staging/` → `data/`. */
   | 'R11-staging'
+  /** Start-up recovery at R12 only: the marker in place, and P1's and P2's targets free. */
+  | 'R12-start'
   /** `data.previous/` → `data.discard/` or `data.damaged-<created_at>/`. */
   | 'P1'
   /**
@@ -154,7 +179,26 @@ export type RestoreSwapStep =
   /** `data.previous/` → `data/`. */
   | 'rollback-previous'
   /** `data.failed/`, `pending.zip` and `restore-check.started` deleted, then the marker. */
-  | 'rollback-cleanup';
+  | 'rollback-cleanup'
+  /** Unreadable marker between R11's renames: `data.previous/` → `data/`. */
+  | 'undo-previous'
+  /** Unreadable marker before R12: the marker deleted. */
+  | 'undo-marker';
+
+/** Where `swapRestoredData` starts: at R11, at R11's second rename, or at R12. */
+export type RestoreSwapStart = Extract<
+  RestoreSwapStep,
+  'R11-previous' | 'R11-staging' | 'R12-start'
+>;
+
+/** Where `rollBackRestore` starts. */
+export type RestoreRollbackStart = Extract<
+  RestoreSwapStep,
+  'rollback-marker' | 'rollback-failed' | 'rollback-previous' | 'rollback-cleanup'
+>;
+
+/** Where `undoRestore` starts. */
+export type RestoreUndoStart = Extract<RestoreSwapStep, 'undo-previous' | 'undo-marker'>;
 
 /** Why the R12 check failed; a fixed identifier, never a value or a path. */
 export type RestoreCheckFailure =
@@ -178,8 +222,8 @@ export type SwapRestoredDataOutcome<Connection> =
   /** The check failed and was rolled back: the old data is in `data/` again, unchanged. */
   | { readonly status: 'undone'; readonly check: RestoreCheckFailure }
   /**
-   * A step failed at runtime. No connection is open; the app asks for a restart, and start-up
-   * recovery finishes from the state `step` left (ADR-0012 §5).
+   * A step failed at runtime. The app asks for a restart, and start-up recovery finishes from the
+   * state `step` left (ADR-0012 §5). No connection is open, except with `connectionMayBeOpen`.
    */
   | {
       readonly status: 'restart-required';
@@ -190,6 +234,11 @@ export type SwapRestoredDataOutcome<Connection> =
        * complete.
        */
       readonly restored: boolean;
+      /**
+       * Set if R12's connection could not be shown closed: this process must neither open
+       * `data/home.db` nor run another recovery step.
+       */
+      readonly connectionMayBeOpen?: true;
     };
 
 /** Why the swap refused an entry; a fixed identifier, never the path. */
@@ -232,20 +281,82 @@ const CLOSE_STEP = 'close-before-restart';
  * The caller holds the data lock, has written the marker (R9) and closed the live connection
  * (R10). It hands the outcome to the UI: "restored", "undone" (with "Erneut wiederherstellen"),
  * or the request to close the app completely.
+ *
+ * `from` is for start-up recovery only, where the steps before it are done already. Wherever it
+ * starts, nothing is touched unless the marker is in place and P1's and P2's targets are free.
  */
 export async function swapRestoredData<Connection>(
   options: SwapRestoredDataOptions<Connection>,
+  from: RestoreSwapStart = 'R11-previous',
 ): Promise<SwapRestoredDataOutcome<Connection>> {
   const run: SwapRun<Connection> = {
+    ...stepContext(options.files),
     options,
-    paths: swapPaths(options.files.documentDirectory),
-    entries: confirmingEntries(options.files),
     connection: null,
+    notClosed: null,
   };
-  const swapFailure = runSteps(renameIntoPlace(run));
+  const swapFailure = runSteps(renameIntoPlace(run, from));
   if (swapFailure !== null) return restartRequired(run, swapFailure, false);
   const check = await checkRestoredData(run);
   return check.passed ? finishPass(run, check.connection) : rollBack(run, check);
+}
+
+/** What the steps without a connection need. */
+export interface RestoreStepsOptions {
+  readonly files: RestoreSwapFiles;
+  readonly report: ReportBackup;
+}
+
+/**
+ * P2 and P3 after P1 is done (the "finish the pass" row, ADR-0012 §5 with ADR-0029 §1).
+ * `createdAt` names `data.damaged-<ms>/` in P2 (b): the marker's `created_at`, or the current time
+ * if the marker is unreadable.
+ *
+ * @returns null if every step passed, else the step that failed (reported).
+ */
+export function finishRestorePass(
+  options: RestoreStepsOptions & { readonly createdAt: number },
+): RestoreSwapStep | null {
+  const context = stepContext(options.files);
+  const damaged = `${context.paths.damagedPrefix}${options.createdAt}`;
+  return runReported(passStepsAfterP1(context, damaged), options.report);
+}
+
+/**
+ * The rollback from `from` on, with no connection open. The R12 row with an unreadable marker
+ * starts at `rollback-marker`, the rows of `restore-rollback.json` later.
+ *
+ * @returns null if every step passed, else the step that failed (reported).
+ */
+export function rollBackRestore(
+  options: RestoreStepsOptions,
+  from: RestoreRollbackStart,
+): RestoreSwapStep | null {
+  const context = stepContext(options.files);
+  const steps = [rollbackMarkerStep(context), ...rollbackFolderSteps(context)];
+  return runReported(stepsFrom(steps, from), options.report);
+}
+
+/**
+ * Undoes a restore whose marker is unreadable before or between R11's renames (ADR-0012 §5):
+ * `data.previous/` back to `data/` if `from` asks for it, then the marker deleted. The normal
+ * start's cleanup removes the rest; an interrupted undo stays in one of the two R11 rows.
+ *
+ * @returns null if every step passed, else the step that failed (reported).
+ */
+export function undoRestore(
+  options: RestoreStepsOptions,
+  from: RestoreUndoStart,
+): RestoreSwapStep | null {
+  const { paths, entries } = stepContext(options.files);
+  const steps: SwapStep[] = [
+    {
+      step: 'undo-previous',
+      action: () => entries.rename(paths.previous, paths.data, 'directory'),
+    },
+    { step: 'undo-marker', action: () => entries.removeIfPresent(paths.marker, 'file') },
+  ];
+  return runReported(stepsFrom(steps, from), options.report);
 }
 
 /** The paths of one run. */
@@ -286,13 +397,23 @@ function swapPaths(documentDirectory: string): SwapPaths {
   };
 }
 
-/** The state of one run. */
-interface SwapRun<Connection> {
-  readonly options: SwapRestoredDataOptions<Connection>;
+/** What every step works with. */
+interface StepContext {
   readonly paths: SwapPaths;
   readonly entries: ConfirmingEntries;
+}
+
+function stepContext(files: RestoreSwapFiles): StepContext {
+  return { paths: swapPaths(files.documentDirectory), entries: confirmingEntries(files) };
+}
+
+/** The state of one run. */
+interface SwapRun<Connection> extends StepContext {
+  readonly options: SwapRestoredDataOptions<Connection>;
   /** R12's connection while it is open and not handed over; null before and after. */
   connection: Connection | null;
+  /** The error that says a connection may still be open; null while there is none. */
+  notClosed: { readonly error: unknown } | null;
 }
 
 /** One step: a single rename or delete (or the close of the rollback), in a fixed order. */
@@ -319,28 +440,48 @@ function runSteps(steps: readonly SwapStep[]): StepFailure | null {
   return null;
 }
 
+/** `runSteps`, with a failure reported and its step returned; null if every step passed. */
+function runReported(steps: readonly SwapStep[], report: ReportBackup): RestoreSwapStep | null {
+  const failure = runSteps(steps);
+  if (failure === null) return null;
+  report({ name: nameOf(failure.error), code: STEP_FAILED_CODE, step: failure.step });
+  return failure.step;
+}
+
+/** `steps` from the step `from` on. */
+function stepsFrom(steps: readonly SwapStep[], from: RestoreSwapStep): readonly SwapStep[] {
+  return steps.slice(steps.findIndex(({ step }) => step === from));
+}
+
 /**
- * R11. The marker must be in place first: renaming `data/` without it would leave a state the
- * start-up table does not know. P1's target (and for a zip P2 (b)'s) must be free too, checked
- * before anything moves: found only after R12 passed, it would stop the pass with both data sets
- * already swapped.
+ * R11 from `from` on; from `R12-start` on, only its checks. The marker must be in place first:
+ * renaming `data/` without it would leave a state the start-up table does not know. P1's target
+ * (and for a zip P2 (b)'s) must be free too, checked before anything moves: found only after R12
+ * passed, it would stop the pass with both data sets already swapped.
  */
-function renameIntoPlace<Connection>(run: SwapRun<Connection>): SwapStep[] {
+function renameIntoPlace<Connection>(
+  run: SwapRun<Connection>,
+  from: RestoreSwapStart,
+): readonly SwapStep[] {
   const { paths, entries } = run;
-  return [
+  const confirmStart: SwapStep = {
+    step: from,
+    action: () => {
+      entries.confirm(paths.marker, 'file');
+      for (const target of oldDataTargets(run)) entries.confirmAbsent(target);
+    },
+  };
+  const renames: SwapStep[] = [
     {
       step: 'R11-previous',
-      action: () => {
-        entries.confirm(paths.marker, 'file');
-        for (const target of oldDataTargets(run)) entries.confirmAbsent(target);
-        entries.rename(paths.data, paths.previous, 'directory');
-      },
+      action: () => entries.rename(paths.data, paths.previous, 'directory'),
     },
     {
       step: 'R11-staging',
       action: () => entries.rename(paths.staging, paths.data, 'directory'),
     },
   ];
+  return [confirmStart, ...(from === 'R12-start' ? [] : stepsFrom(renames, from))];
 }
 
 /** How R12 ended. */
@@ -381,6 +522,7 @@ async function checkRestoredData<Connection>(
     for (const file of marker.files) checkStoredFile(run, file);
     return { passed: true, connection };
   } catch (error) {
+    if (error instanceof RestoredConnectionNotClosedError) run.notClosed = { error };
     return { passed: false, reason, error };
   }
 }
@@ -407,7 +549,15 @@ function finishPass<Connection>(
     },
   ]);
   if (p1Failure !== null) return restartRequired(run, p1Failure, false);
-  const failure = runSteps([
+  const failure = runSteps(passStepsAfterP1(run, damagedTarget(run)));
+  if (failure !== null) return restartRequired(run, failure, true);
+  run.connection = null;
+  return { status: 'restored', connection };
+}
+
+/** P2 and P3; `damaged` is P2 (b)'s target. */
+function passStepsAfterP1({ paths, entries }: StepContext, damaged: string): SwapStep[] {
+  return [
     {
       step: 'P2',
       action: () => {
@@ -419,7 +569,7 @@ function finishPass<Connection>(
         }
         // (b) No safety backup of the old data: keep it out of the cleanup's reach (ADR-0029).
         if (entries.isPresent(paths.discard, 'directory')) {
-          entries.rename(paths.discard, damagedTarget(run), 'directory');
+          entries.rename(paths.discard, damaged, 'directory');
         }
         // (c) Otherwise nothing.
       },
@@ -431,10 +581,7 @@ function finishPass<Connection>(
         entries.removeIfPresent(paths.checkStarted, 'file');
       },
     },
-  ]);
-  if (failure !== null) return restartRequired(run, failure, true);
-  run.connection = null;
-  return { status: 'restored', connection };
+  ];
 }
 
 /** P1's target: `data.discard/`, or `data.damaged-<created_at>/` after the folder fallback. */
@@ -466,18 +613,30 @@ function rollBack<Connection>(
   run: SwapRun<Connection>,
   check: Extract<CheckResult<Connection>, { readonly passed: false }>,
 ): SwapRestoredDataOutcome<Connection> {
-  const { paths, entries, options } = run;
-  options.report({
+  run.options.report({
     name: check.error === null ? CHECK_FAILURE_NAME : nameOf(check.error),
     code: check.reason,
     step: CHECK_STEP,
   });
   const failure = runSteps([
-    {
-      step: 'rollback-marker',
-      action: () => entries.rename(paths.marker, paths.rollbackMarker, 'file'),
-    },
+    rollbackMarkerStep(run),
     { step: 'rollback-close', action: () => closeConnection(run) },
+    ...rollbackFolderSteps(run),
+  ]);
+  if (failure !== null) return restartRequired(run, failure, false);
+  return { status: 'undone', check: check.reason };
+}
+
+function rollbackMarkerStep({ paths, entries }: StepContext): SwapStep {
+  return {
+    step: 'rollback-marker',
+    action: () => entries.rename(paths.marker, paths.rollbackMarker, 'file'),
+  };
+}
+
+/** The rollback after its marker is renamed and the connection closed. */
+function rollbackFolderSteps({ paths, entries }: StepContext): SwapStep[] {
+  return [
     {
       step: 'rollback-failed',
       action: () => entries.rename(paths.data, paths.failed, 'directory'),
@@ -496,21 +655,30 @@ function rollBack<Connection>(
         entries.removeIfPresent(paths.rollbackMarker, 'file');
       },
     },
-  ]);
-  if (failure !== null) return restartRequired(run, failure, false);
-  return { status: 'undone', check: check.reason };
+  ];
 }
 
-/** Closes R12's connection if it is open; it counts as closed afterwards even if closing threw. */
+/**
+ * Closes R12's connection if it is open. Throws if it, or one a failed open left, could not be
+ * shown closed; `run.notClosed` keeps that, and closing is never tried twice.
+ */
 function closeConnection<Connection>(run: SwapRun<Connection>): void {
   const connection = run.connection;
   run.connection = null;
-  if (connection !== null) run.options.database.close(connection);
+  if (connection !== null) {
+    try {
+      run.options.database.close(connection);
+    } catch (error) {
+      run.notClosed = { error };
+    }
+  }
+  if (run.notClosed !== null) throw run.notClosed.error;
 }
 
 /**
  * Reports the failed step, closes an open R12 connection and asks for a restart. A failure to
- * close is reported only: the app is closed completely next, which closes the connection anyway.
+ * close is reported and returned as `connectionMayBeOpen`: only closing the app completely closes
+ * the connection then.
  */
 function restartRequired<Connection>(
   run: SwapRun<Connection>,
@@ -519,12 +687,15 @@ function restartRequired<Connection>(
 ): SwapRestoredDataOutcome<Connection> {
   const { report } = run.options;
   report({ name: nameOf(error), code: STEP_FAILED_CODE, step });
-  try {
-    closeConnection(run);
-  } catch (closeError) {
-    report({ name: nameOf(closeError), code: STEP_FAILED_CODE, step: CLOSE_STEP });
+  if (run.connection !== null) {
+    try {
+      closeConnection(run);
+    } catch (closeError) {
+      report({ name: nameOf(closeError), code: STEP_FAILED_CODE, step: CLOSE_STEP });
+    }
   }
-  return { status: 'restart-required', step, restored };
+  const outcome = { status: 'restart-required', step, restored } as const;
+  return run.notClosed === null ? outcome : { ...outcome, connectionMayBeOpen: true };
 }
 
 /** The entry types the swap renames and deletes. */

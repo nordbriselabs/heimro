@@ -32,7 +32,10 @@ import { UnsupportedDocumentPathError, type SyncDatabase } from '../database/sta
 import type { FileStat } from '../files/file-stat';
 import { UnexpectedEntryKindError } from './expo-leftover-files';
 import { confirmNamedEntry, type NamedEntryCheck } from './named-entry';
-import type { RestoredDatabase } from './restore-swap';
+import { RestoredConnectionNotClosedError, type RestoredDatabase } from './restore-swap';
+
+/** Part of the port's contract (`restore-swap.ts`); re-exported so existing imports keep working. */
+export { RestoredConnectionNotClosedError };
 
 /**
  * A new connection, never expo's cached one for the same name, which could still be the old
@@ -71,19 +74,6 @@ export interface ExpoRestoredDatabaseOptions {
    * runs only after P3, or not at all.
    */
   setUp(database: SyncDatabase): void;
-}
-
-/**
- * A connection could not be shown closed: `isInTransactionSync()` still answered after
- * `closeSync()`, or closing threw. Only a restart of the app closes it for sure.
- */
-export class RestoredConnectionNotClosedError extends Error {
-  override readonly name = 'RestoredConnectionNotClosedError';
-  readonly code = 'restoredConnectionNotClosed';
-
-  constructor(options?: { readonly cause: unknown }) {
-    super('the restored database connection could not be shown closed', options);
-  }
 }
 
 /**
