@@ -346,6 +346,7 @@ describe('data', () => {
     await refocus();
 
     expect([...called].sort()).toEqual([
+      'hint.isSeen',
       'photo.listByWall',
       'photoAlignment.getByPair',
       'wall.findById',
