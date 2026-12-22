@@ -1,0 +1,304 @@
+/**
+ * The parts of expo-file-system, expo-sqlite and our native modules that backups use, over a real
+ * folder and real SQLite of Node, so a test can run the device wiring from end to end: real files,
+ * a real `VACUUM INTO`, a real ZIP. Each `create…` function returns a module for `jest.mock`.
+ * It proves the wiring, not the platform: links, `fsync`, timing and the statements expo-sqlite
+ * leaves active need a check on a device.
+ *
+ * Outside `__tests__/`, because Jest runs every file there as a test file. Import it from tests
+ * only. The app's types leave Node out (`tsconfig.json`), so the few calls used are typed here.
+ */
+import { jest } from '@jest/globals';
+
+interface NodeStats {
+  readonly size: number;
+  isDirectory(): boolean;
+  isFile(): boolean;
+  isSymbolicLink(): boolean;
+}
+
+interface NodeFs {
+  closeSync(fd: number): void;
+  existsSync(path: string): boolean;
+  fstatSync(fd: number): NodeStats;
+  lstatSync(path: string, options: { throwIfNoEntry: false }): NodeStats | undefined;
+  mkdirSync(path: string): void;
+  mkdtempSync(prefix: string): string;
+  openSync(path: string, flags: string): number;
+  readFileSync(path: string): Uint8Array;
+  readSync(
+    fd: number,
+    buffer: Uint8Array,
+    offset: number,
+    length: number,
+    position: number,
+  ): number;
+  readdirSync(path: string): string[];
+  realpathSync(path: string): string;
+  renameSync(from: string, to: string): void;
+  rmSync(path: string, options: { recursive: true; force?: boolean }): void;
+  statSync(path: string): NodeStats;
+  symlinkSync(target: string, path: string): void;
+  unlinkSync(path: string): void;
+  writeSync(
+    fd: number,
+    buffer: Uint8Array,
+    offset: number,
+    length: number,
+    position: number,
+  ): number;
+}
+
+type SqlValue = string | number | null | Uint8Array;
+
+interface NodeStatement {
+  all(...params: SqlValue[]): unknown[];
+  setReturnArrays(enabled: boolean): void;
+}
+
+interface NodeDatabase {
+  prepare(source: string): NodeStatement;
+  close(): void;
+}
+
+interface NodeSqlite {
+  readonly DatabaseSync: new (
+    path: string,
+    options: { enableForeignKeyConstraints: boolean },
+  ) => NodeDatabase;
+}
+
+const fs = jest.requireActual<NodeFs>('node:fs');
+const { tmpdir } = jest.requireActual<{ tmpdir(): string }>('node:os');
+const { DatabaseSync } = jest.requireActual<NodeSqlite>('node:sqlite');
+
+const nameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
+const parentOf = (path: string): string => path.slice(0, path.lastIndexOf('/'));
+const pathOf = (uri: string): string =>
+  decodeURIComponent(uri.replace('file://', '')).replace(/(.)\/$/, '$1');
+
+/** One app container on disk; `documents` and `caches` are its two folders. */
+export interface NodeContainer {
+  readonly root: string;
+  readonly documents: string;
+  readonly caches: string;
+  /** What `Paths.availableDiskSpace` returns. */
+  freeBytes: number | null;
+  /** Every path written, created, renamed to or deleted, in order. */
+  readonly changes: string[];
+  /** Folders whose iOS backup exclusion was set. */
+  readonly excluded: string[];
+  /** Every entry below the document directory, relative to it, sorted. */
+  documentEntries(): string[];
+  /** Deletes the container. */
+  remove(): void;
+}
+
+/** A new container in the temp folder, with an empty document and cache directory. */
+export function createNodeContainer(): NodeContainer {
+  const root = fs.realpathSync(fs.mkdtempSync(`${tmpdir()}/heimro-container-`));
+  const documents = `${root}/Documents`;
+  const caches = `${root}/Caches`;
+  fs.mkdirSync(documents);
+  fs.mkdirSync(caches);
+  const below = (folder: string): string[] =>
+    fs.readdirSync(folder).flatMap((name) => {
+      const path = `${folder}/${name}`;
+      const isFolder = fs.lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
+      return isFolder ? [path, ...below(path)] : [path];
+    });
+  return {
+    root,
+    documents,
+    caches,
+    freeBytes: 10_000_000_000,
+    changes: [],
+    excluded: [],
+    documentEntries: () =>
+      below(documents)
+        .map((path) => path.slice(documents.length + 1))
+        .sort(),
+    remove: () => fs.rmSync(root, { recursive: true, force: true }),
+  };
+}
+
+/** Deletes the file or folder at `path` with everything in it. */
+export function removeTree(path: string): void {
+  fs.rmSync(path, { recursive: true });
+}
+
+/** Creates a symbolic link at `path` to `target`. */
+export function makeLink(path: string, target: string): void {
+  fs.symlinkSync(target, path);
+}
+
+/** Creates the folder `path` in a folder that exists. */
+export function makeFolder(path: string): void {
+  fs.mkdirSync(path);
+}
+
+/** Creates the file `path` with `bytes`. */
+export function writeBytes(path: string, bytes: Uint8Array): void {
+  const fd = fs.openSync(path, 'wx');
+  fs.writeSync(fd, bytes, 0, bytes.length, 0);
+  fs.closeSync(fd);
+}
+
+/** The bytes of the file at `path`. */
+export function readBytesOf(path: string): Uint8Array {
+  return Uint8Array.from(fs.readFileSync(path));
+}
+
+/** `expo-file-system` over `container`: `File`, `Directory`, `Paths` and `FileMode`. */
+export function createNodeFileSystem(container: NodeContainer) {
+  class Entry {
+    path: string;
+    constructor(...parts: (string | { readonly uri: string })[]) {
+      const [first = '', ...names] = parts.map((part) =>
+        typeof part === 'string' ? part : part.uri,
+      );
+      this.path = [pathOf(first), ...names].join('/');
+    }
+    get name(): string {
+      return nameOf(this.path);
+    }
+    get uri(): string {
+      return `file://${this.path}`;
+    }
+    rename(name: string): void {
+      const target = `${parentOf(this.path)}/${name}`;
+      if (fs.existsSync(target)) throw new Error('fake: target exists');
+      fs.renameSync(this.path, target);
+      container.changes.push(target);
+      this.path = target;
+    }
+  }
+  class File extends Entry {
+    get exists(): boolean {
+      return fs.existsSync(this.path) && fs.statSync(this.path).isFile();
+    }
+    create(): void {
+      fs.closeSync(fs.openSync(this.path, 'wx'));
+      container.changes.push(this.path);
+    }
+    delete(): void {
+      fs.unlinkSync(this.path);
+      container.changes.push(this.path);
+    }
+    open(mode: string) {
+      const fd = fs.openSync(this.path, mode === 'r' ? 'r' : 'r+');
+      const handle = {
+        offset: 0,
+        get size(): number {
+          return fs.fstatSync(fd).size;
+        },
+        readBytesSync(length: number): Uint8Array {
+          const buffer = new Uint8Array(length);
+          const read = length === 0 ? 0 : fs.readSync(fd, buffer, 0, length, handle.offset);
+          handle.offset += read;
+          return buffer.subarray(0, read);
+        },
+        readBytes: (length: number) => Promise.resolve(handle.readBytesSync(length)),
+        writeBytes: (bytes: Uint8Array): Promise<void> => {
+          handle.offset += fs.writeSync(fd, bytes, 0, bytes.length, handle.offset);
+          return Promise.resolve();
+        },
+        close: () => fs.closeSync(fd),
+      };
+      return handle;
+    }
+  }
+  class Directory extends Entry {
+    list(): Entry[] {
+      return fs.readdirSync(this.path).map((name) => new Entry(`file://${this.path}/${name}`));
+    }
+    create(): void {
+      fs.mkdirSync(this.path);
+      container.changes.push(this.path);
+    }
+    delete(): void {
+      fs.rmSync(this.path, { recursive: true });
+      container.changes.push(this.path);
+    }
+  }
+  const Paths = {
+    document: { uri: `file://${container.documents}/` },
+    cache: { uri: `file://${container.caches}/` },
+    get availableDiskSpace(): number | null {
+      return container.freeBytes;
+    },
+    info: (uri: string) => {
+      const path = pathOf(uri);
+      if (!fs.existsSync(path)) return { exists: false, isDirectory: null };
+      return { exists: true, isDirectory: fs.statSync(path).isDirectory() };
+    },
+  };
+  return { File, Directory, Paths, FileMode: { ReadOnly: 'r', WriteOnly: 'w' } };
+}
+
+/** `requireNativeModule` for `StoredFileStat` and `BackupExclusion` over `container`. */
+export function createNodeNativeModules(container: NodeContainer) {
+  const modules: Readonly<Record<string, unknown>> = {
+    StoredFileStat: {
+      lstat: (path: string) => {
+        const stats = fs.lstatSync(path, { throwIfNoEntry: false });
+        if (stats === undefined) return null;
+        if (stats.isFile()) return { type: 'file', size: stats.size, mtimeMs: 0 };
+        if (stats.isDirectory()) return { type: 'directory' };
+        return { type: stats.isSymbolicLink() ? 'symlink' : 'other' };
+      },
+      realpath: (path: string) => fs.realpathSync(path),
+    },
+    BackupExclusion: {
+      setExcludedFromBackup: (path: string, excluded: boolean) => {
+        if (excluded) container.excluded.push(path);
+      },
+      isExcludedFromBackup: (path: string) => container.excluded.includes(path),
+    },
+  };
+  return (name: string): unknown => {
+    const found = modules[name];
+    if (found === undefined) throw new Error(`fake: no native module ${name}`);
+    return found;
+  };
+}
+
+/** `expo-sqlite` over Node's SQLite: the calls Drizzle's expo driver and our adapters make. */
+export function createNodeSqlite() {
+  const open = (name: string, directory: string | undefined) => {
+    const path = directory === undefined ? name : `${directory}/${name}`;
+    // expo-sqlite starts with SQLite's default, foreign keys off; Node turns them on.
+    const database = new DatabaseSync(path, { enableForeignKeyConstraints: false });
+    const rows = (source: string, params: SqlValue[], raw: boolean): unknown[] => {
+      const statement = database.prepare(source);
+      statement.setReturnArrays(raw);
+      return statement.all(...params);
+    };
+    const execute = (source: string, params: SqlValue[], raw: boolean) => {
+      const result = rows(source, params, raw);
+      return {
+        changes: 0,
+        lastInsertRowId: 0,
+        getAllSync: () => result,
+        getFirstSync: () => result[0] ?? null,
+      };
+    };
+    return {
+      prepareSync: (source: string) => ({
+        executeSync: (params: SqlValue[] = []) => execute(source, params, false),
+        executeForRawResultSync: (params: SqlValue[] = []) => execute(source, params, true),
+      }),
+      runAsync: async (source: string) => void rows(source, [], false),
+      getFirstAsync: async (source: string) => rows(source, [], false)[0] ?? null,
+      interruptSync: () => undefined,
+      closeSync: () => database.close(),
+      closeAsync: async () => database.close(),
+    };
+  };
+  return {
+    openDatabaseSync: (name: string, _options?: unknown, directory?: string) =>
+      open(name, directory),
+    openDatabaseAsync: async (name: string, _options?: unknown, directory?: string) =>
+      open(name, directory),
+  };
+}

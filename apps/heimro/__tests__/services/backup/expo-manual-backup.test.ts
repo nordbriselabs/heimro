@@ -1,0 +1,458 @@
+// The backup screen's service as it is wired for the device (#284): the real database start, B1–B9
+// and the share adapter, over real files and real SQLite in a temp folder
+// (`test-support/node-expo-platform.ts`). Only the platform modules are replaced. Synthetic data.
+import { afterAll, afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { END_RECORDS_MAX_LENGTH, hasIntactEndRecord } from '@nordbrise/home-core';
+import { sql } from 'drizzle-orm';
+import { shareAsync } from 'expo-sharing';
+
+import { appDataLock } from '../../../services/backup/data-lock';
+import type { CancelSignal } from '../../../services/backup/backup-service';
+import type { BackupPhase, CreateBackupOutcome } from '../../../services/backup/manual-backup';
+import {
+  heldDatabase,
+  holdDatabase,
+  releaseDatabase,
+} from '../../../services/database/live-database-slot';
+import type { DatabaseStatus } from '../../../services/database/start-database';
+import type { AskDialog } from '../../../services/dialog';
+import {
+  makeFolder,
+  makeLink,
+  readBytesOf,
+  removeTree,
+  writeBytes,
+  type NodeContainer,
+} from '../../../test-support/node-expo-platform';
+import { storedZip } from '../../../test-support/stored-zip';
+
+type Platform = typeof import('../../../test-support/node-expo-platform');
+type Service = typeof import('../../../services/backup/expo-manual-backup');
+
+/** The container of the running test; the module mocks below read it on every call. */
+const mockCurrent: { container: NodeContainer | null } = { container: null };
+
+jest.mock('expo', () => {
+  const actual = jest.requireActual<typeof import('expo')>('expo');
+  return {
+    ...actual,
+    requireNativeModule: (name: string) => {
+      if (name !== 'StoredFileStat' && name !== 'BackupExclusion') {
+        return actual.requireNativeModule(name);
+      }
+      const platform = jest.requireActual<Platform>('../../../test-support/node-expo-platform');
+      if (mockCurrent.container === null) throw new Error('test: no container');
+      return platform.createNodeNativeModules(mockCurrent.container)(name);
+    },
+  };
+});
+jest.mock('expo-file-system', () => {
+  const platform = jest.requireActual<Platform>('../../../test-support/node-expo-platform');
+  mockCurrent.container ??= platform.createNodeContainer();
+  return platform.createNodeFileSystem(mockCurrent.container);
+});
+jest.mock('expo-sqlite', () =>
+  jest.requireActual<Platform>('../../../test-support/node-expo-platform').createNodeSqlite(),
+);
+jest.mock('expo-crypto', () => ({
+  getRandomValues: (array: Uint8Array) => array.fill(0x5a),
+}));
+jest.mock('expo-sharing', () => ({
+  isAvailableAsync: jest.fn(() => Promise.resolve(true)),
+  shareAsync: jest.fn(() => Promise.resolve()),
+}));
+
+const PHOTO_ID = '01900000-0000-7000-8000-0000000000c1';
+const MISSING_PHOTO_ID = '01900000-0000-7000-8000-0000000000c2';
+const PROPERTY_ID = '01900000-0000-7000-8000-0000000000a1';
+const PHOTO_BYTES = Uint8Array.from('synthetic photo bytes', (char) => char.charCodeAt(0));
+
+const service = jest.requireActual<Service>('../../../services/backup/expo-manual-backup');
+
+function container(): NodeContainer {
+  if (mockCurrent.container === null) throw new Error('test: no container');
+  return mockCurrent.container;
+}
+
+const inDocuments = (path: string): string => `${container().documents}/${path}`;
+
+/** Runs `statement` on the live database. */
+function execute(statement: ReturnType<typeof sql>): unknown[] {
+  const connection = heldDatabase()?.connection;
+  if (connection == null) throw new Error('test: no connection');
+  return connection.database.all(statement);
+}
+
+/** One property with two photos, one of whose files is missing. */
+function seed(): void {
+  execute(
+    sql`INSERT INTO property (id, name, created_at, updated_at) VALUES (${PROPERTY_ID}, 'Synthetic house', 1, 1)`,
+  );
+  for (const id of [PHOTO_ID, MISSING_PHOTO_ID]) {
+    execute(
+      sql`INSERT INTO photo (id, property_id, file_path, width_px, height_px, stage, taken_at, created_at, updated_at) VALUES (${id}, ${PROPERTY_ID}, ${`photo/${id}.jpg`}, 4, 3, 'shell', 1, 1, 1)`,
+    );
+  }
+  makeFolder(inDocuments('data/files'));
+  makeFolder(inDocuments('data/files/photo'));
+  writeBytes(inDocuments(`data/files/photo/${PHOTO_ID}.jpg`), PHOTO_BYTES);
+}
+
+const neverAsk: AskDialog = () => {
+  throw new Error('test: no dialog expected');
+};
+
+function request(overrides: { signal?: CancelSignal; ask?: AskDialog } = {}) {
+  return {
+    signal: { aborted: false },
+    onPhase: jest.fn<(phase: BackupPhase) => void>(),
+    onStuck: jest.fn<() => void>(),
+    ask: neverAsk,
+    ...overrides,
+  };
+}
+
+function createdBackup(outcome: CreateBackupOutcome) {
+  if (outcome.status !== 'created') throw new Error(`test: ended ${JSON.stringify(outcome)}`);
+  return outcome.backup;
+}
+
+/** Replaces the held start by a failed one, as a failed migration leaves it. */
+function failStart(
+  overrides: Partial<Extract<DatabaseStatus, { kind: 'failed' }>> = {},
+  keepConnection = true,
+): void {
+  service.liveNoBackupReason();
+  const held = releaseDatabase();
+  if (held === undefined) throw new Error('test: no start');
+  if (!keepConnection) held.connection?.close();
+  holdDatabase({
+    status: {
+      kind: 'failed',
+      reason: 'migration-failed',
+      restartRequired: false,
+      storageFull: false,
+      bytesNeeded: null,
+      ...overrides,
+    },
+    connection: keepConnection ? held.connection : null,
+    dataFolder: held.dataFolder,
+  });
+}
+
+const isIntact = (path: string): boolean => {
+  const bytes = readBytesOf(path);
+  return hasIntactEndRecord(bytes.slice(-END_RECORDS_MAX_LENGTH), bytes.length);
+};
+
+const lastBackupAt = (): unknown[] =>
+  execute(sql`SELECT value FROM device_local WHERE key = 'last_backup_at'`);
+
+beforeEach(() => {
+  // The start and the backup steps log what they report in development builds, which Jest is.
+  jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+  jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  jest.mocked(shareAsync).mockClear();
+  container().freeBytes = 10_000_000_000;
+});
+
+afterEach(() => {
+  releaseDatabase()?.connection?.close();
+  for (const entry of container()
+    .documentEntries()
+    .filter((path) => !path.includes('/'))) {
+    removeTree(inDocuments(entry));
+  }
+  container().changes.length = 0;
+  container().excluded.length = 0;
+  jest.restoreAllMocks();
+});
+
+afterAll(() => container().remove());
+
+describe('createLiveManualBackup', () => {
+  it('serves every step B1 to B9 on the device and shares the verified ZIP', async () => {
+    expect(service.liveNoBackupReason()).toBeNull();
+    seed();
+    // B1: a leftover of an interrupted backup that the cleanup has to remove first.
+    makeFolder(inDocuments('backup-work'));
+    writeBytes(inDocuments('backup-work/database.sqlite'), PHOTO_BYTES);
+    const running = request();
+
+    const backup = createdBackup(await service.createLiveManualBackup(running));
+
+    const folder = `backups/manual/${backup.takenAt}`;
+    const name = backup.zipPath.slice(backup.zipPath.lastIndexOf('/') + 1);
+    expect(backup.zipPath).toBe(inDocuments(`${folder}/${name}`));
+    expect(name).toMatch(/^Heimro-Backup-\d{4}-\d{2}-\d{2}\.zip$/);
+    expect(running.onPhase.mock.calls).toEqual([['working']]);
+
+    // B2–B4: the snapshot and the missing file. B5–B7: a ZIP with the database and the photo.
+    expect(backup.missingFiles).toBe(1);
+    const zip = readBytesOf(backup.zipPath);
+    expect(backup.size).toBe(zip.length);
+    const text = Array.from(zip, (byte) => String.fromCharCode(byte)).join('');
+    expect(text).toContain('"format":"nordbrise-home-backup"');
+    expect(text).toContain('SQLite format 3');
+    expect(text).toContain('Synthetic house');
+    expect(text).toContain(`files/photo/${PHOTO_ID}.jpg`);
+    expect(text).toContain('synthetic photo bytes');
+    // B8: read back, renamed from the partial name, and only then the date is stored.
+    expect(isIntact(backup.zipPath)).toBe(true);
+    const { changes } = container();
+    expect(changes).toContain(`${backup.zipPath}.partial`);
+    expect(changes.indexOf(backup.zipPath)).toBeGreaterThan(
+      changes.indexOf(`${backup.zipPath}.partial`),
+    );
+    expect(lastBackupAt()).toEqual([expect.objectContaining({ value: String(backup.takenAt) })]);
+    // B9: nothing but the ZIP and its marker stays; the folders are out of the device backup.
+    expect(
+      container()
+        .documentEntries()
+        .filter((path) => !path.startsWith('data')),
+    ).toEqual([
+      'backups',
+      'backups/manual',
+      folder,
+      `${folder}/${name}`,
+      `${folder}/normal-mode.mark`,
+      'snapshots',
+    ]);
+    expect(container().excluded).toEqual([inDocuments('backups'), inDocuments('backup-work')]);
+
+    await service.shareLiveManualBackup(backup.zipPath);
+
+    expect(shareAsync).toHaveBeenCalledTimes(1);
+    expect(shareAsync).toHaveBeenCalledWith(`file://${encodeURI(backup.zipPath)}`, {
+      dialogTitle: 'Backup teilen',
+    });
+  });
+
+  it('replaces the previous backup only once the new one is verified', async () => {
+    service.liveNoBackupReason();
+    const first = createdBackup(await service.createLiveManualBackup(request()));
+    // Too little storage: the second backup fails, and the first one stays.
+    container().freeBytes = 1_000_000;
+
+    const failed = await service.createLiveManualBackup(request());
+
+    expect(failed).toMatchObject({
+      status: 'failed',
+      failure: { code: 'snapshot-failed', step: 'B2', reason: 'storage-full' },
+    });
+    expect(isIntact(first.zipPath)).toBe(true);
+
+    container().freeBytes = 10_000_000_000;
+    const second = createdBackup(await service.createLiveManualBackup(request()));
+
+    const zips = container()
+      .documentEntries()
+      .filter((path) => path.endsWith('.zip'));
+    expect(zips.map(inDocuments)).toEqual([second.zipPath]);
+  });
+
+  it('writes nothing and keeps the lock free after a cancel', async () => {
+    const outcome = await service.createLiveManualBackup(request({ signal: { aborted: true } }));
+
+    expect(outcome).toEqual({ status: 'cancelled' });
+    expect(
+      container()
+        .documentEntries()
+        .some((path) => path.startsWith('backups')),
+    ).toBe(false);
+    expect(appDataLock().isBusy()).toBe(false);
+  });
+
+  it('waits for the data lock and says so', async () => {
+    service.liveNoBackupReason();
+    let release = (): void => undefined;
+    const other = appDataLock().runExclusive(
+      () => new Promise<void>((resolve) => (release = resolve)),
+      { blocksWrites: false },
+    );
+    const running = request();
+    const backup = service.createLiveManualBackup(running);
+    await Promise.resolve();
+    expect(running.onPhase.mock.calls).toEqual([['waiting']]);
+
+    release();
+    await other;
+
+    expect((await backup).status).toBe('created');
+    expect(running.onPhase.mock.calls).toEqual([['waiting'], ['working']]);
+  });
+
+  it('fails instead of reading a connection that was replaced while it waited', async () => {
+    service.liveNoBackupReason();
+    let release = (): void => undefined;
+    const other = appDataLock().runExclusive(
+      () => new Promise<void>((resolve) => (release = resolve)),
+      { blocksWrites: false },
+    );
+    const backup = service.createLiveManualBackup(request());
+    await Promise.resolve();
+    failStart({ reason: 'rollback-failed', restartRequired: true });
+    release();
+    await other;
+
+    expect(await backup).toEqual({
+      status: 'failed',
+      failure: { code: 'snapshot-failed', step: 'B2', reason: 'error', resultCode: null },
+    });
+    expect(
+      container()
+        .documentEntries()
+        .some((path) => path.endsWith('.zip')),
+    ).toBe(false);
+  });
+
+  it('never creates a folder or file over an entry, through a link or without a parent', () => {
+    const files = jest
+      .requireActual<typeof import('../../../services/backup/expo-backup-steps')>(
+        '../../../services/backup/expo-backup-steps',
+      )
+      .createExpoManualBackupFiles();
+    writeBytes(inDocuments('taken'), PHOTO_BYTES);
+    makeFolder(inDocuments('target'));
+    makeLink(inDocuments('link'), inDocuments('target'));
+
+    for (const path of ['taken', 'link', 'link/new', 'taken/new', 'missing/new']) {
+      expect(() => files.createDirectory(inDocuments(path))).toThrow();
+      expect(() => files.createEmptyFile(inDocuments(path))).toThrow();
+    }
+
+    expect(readBytesOf(inDocuments('taken'))).toEqual(PHOTO_BYTES);
+    expect(container().documentEntries()).toEqual(['link', 'taken', 'target']);
+  });
+
+  it('starts nothing while a restore is unfinished', async () => {
+    service.liveNoBackupReason();
+    writeBytes(inDocuments('restore.json'), PHOTO_BYTES);
+
+    expect(await service.createLiveManualBackup(request())).toEqual({
+      status: 'restart-required',
+    });
+  });
+
+  it('reports a leftover it cannot remove as a backup that did not start', async () => {
+    service.liveNoBackupReason();
+    // A link the cleanup never follows or deletes (#175).
+    makeLink(inDocuments('restore-staging'), inDocuments('data'));
+
+    expect(await service.createLiveManualBackup(request())).toMatchObject({
+      status: 'cleanup-failed',
+      failedSteps: ['restore-staging'],
+    });
+    expect(container().documentEntries()).toContain('data/home.db');
+  });
+});
+
+describe('a backup after a failed database start', () => {
+  const PREVIOUS = 'backups/manual/1796083200000';
+
+  function addPreviousBackup(): string {
+    for (const folder of ['backups', 'backups/manual', PREVIOUS]) makeFolder(inDocuments(folder));
+    const path = inDocuments(`${PREVIOUS}/Heimro-Backup-2026-12-01.zip`);
+    writeBytes(path, storedZip());
+    return path;
+  }
+
+  it('asks before it replaces a previous backup, shares it first and never writes the date', async () => {
+    failStart();
+    const previous = addPreviousBackup();
+    const answers = ['share-previous', 'create-backup'];
+    const titles: string[] = [];
+    const ask: AskDialog = (dialog) => {
+      titles.push(dialog.title);
+      const answer = answers.shift();
+      const button = dialog.buttons.find(({ choice }) => choice === answer);
+      return Promise.resolve(button?.choice ?? dialog.dismissChoice);
+    };
+
+    const backup = createdBackup(await service.createLiveManualBackup(request({ ask })));
+
+    expect(titles).toEqual(['Vorheriges Backup ersetzen?', 'Vorheriges Backup sicher abgelegt?']);
+    expect(shareAsync).toHaveBeenCalledWith(`file://${encodeURI(previous)}`, expect.anything());
+    expect(isIntact(backup.zipPath)).toBe(true);
+    expect(lastBackupAt()).toEqual([]);
+    expect(
+      container()
+        .documentEntries()
+        .filter((path) => path.startsWith('backups/')),
+    ).toEqual([
+      'backups/manual',
+      `backups/manual/${backup.takenAt}`,
+      expect.stringMatching(/\.zip$/),
+    ]);
+  });
+
+  it('leaves everything as it is when the user says no', async () => {
+    failStart();
+    const previous = addPreviousBackup();
+    const ask: AskDialog = (dialog) => Promise.resolve(dialog.dismissChoice);
+
+    expect(await service.createLiveManualBackup(request({ ask }))).toEqual({
+      status: 'cancelled',
+    });
+    expect(isIntact(previous)).toBe(true);
+  });
+
+  const reasons: [string, Parameters<typeof failStart>, string | null][] = [
+    ['an open connection', [], null],
+    ['no connection', [{ reason: 'unexpected' }, false], 'not-opened'],
+    ['a failed rollback', [{ restartRequired: true, storageFull: true }], 'not-opened'],
+    ['a full storage', [{ storageFull: true }], 'storage-full'],
+  ];
+
+  it.each(reasons)('offers a backup only where it can work: %s', async (_case, start, reason) => {
+    failStart(...start);
+
+    expect(service.liveNoBackupReason()).toBe(reason);
+    if (reason !== null) {
+      expect(await service.createLiveManualBackup(request())).toEqual({
+        status: 'unavailable',
+        reason,
+      });
+    }
+  });
+});
+
+describe('shareLiveManualBackup', () => {
+  it('never shares the database or another file', async () => {
+    service.liveNoBackupReason();
+
+    for (const path of ['data/home.db', 'backups/safety/safety.zip']) {
+      await expect(service.shareLiveManualBackup(inDocuments(path))).rejects.toMatchObject({
+        code: 'zipNotShareable',
+      });
+    }
+    expect(shareAsync).not.toHaveBeenCalled();
+  });
+});
+
+// Last: from then on this runtime refuses every backup, as the app does until it is closed.
+describe('a check of the copy that hangs', () => {
+  it('tells the screen once and refuses every later backup until the restart', async () => {
+    service.liveNoBackupReason();
+    const checkCopy = jest.requireActual<typeof import('../../../services/backup/expo-check-copy')>(
+      '../../../services/backup/expo-check-copy',
+    );
+    let stuck = (): void => undefined;
+    jest.spyOn(checkCopy, 'createExpoOpenCheckCopy').mockImplementation(({ onStuck }) => {
+      stuck = onStuck;
+      return () => new Promise(() => undefined);
+    });
+    const running = request();
+    void service.createLiveManualBackup(running);
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 0));
+
+    stuck();
+
+    expect(running.onStuck).toHaveBeenCalledTimes(1);
+    expect(service.liveNoBackupReason()).toBe('check-stuck');
+    expect(await service.createLiveManualBackup(request())).toEqual({
+      status: 'unavailable',
+      reason: 'check-stuck',
+    });
+  });
+});

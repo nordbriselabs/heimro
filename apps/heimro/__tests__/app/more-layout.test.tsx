@@ -26,7 +26,7 @@ function optionsOf(name: string): Record<string, unknown> | undefined {
 }
 
 describe('MoreStackLayout', () => {
-  it('shows the stack header with the title on the list and on the trash', async () => {
+  it('shows the stack header with the title on the list, the backup and the trash', async () => {
     mockScreens.length = 0;
 
     await render(<MoreStackLayout />);
@@ -34,6 +34,7 @@ describe('MoreStackLayout', () => {
     // The tabs draw no header: without the stack's, the list's title would sit under the status
     // bar and the notch.
     expect(optionsOf('index')).toEqual({ title: 'Mehr' });
+    expect(optionsOf('backup')).toEqual({ title: 'Backup und Wiederherstellung' });
     expect(optionsOf('trash')).toEqual({ title: 'Papierkorb' });
   });
 });

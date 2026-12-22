@@ -1,0 +1,545 @@
+// The backup screen (#284) without a navigator. The first block runs the whole way from the tap to
+// the shared file: the screen, `createManualBackup`, `runManualBackup` and the share check are
+// real, and the files, the steps B2–B8 and the share dialog are fakes. The rest gives the screen a
+// fake service and checks what it shows and offers. Synthetic data only.
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import type { BackupSnapshot } from '@nordbrise/home-core';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { router } from 'expo-router';
+import { shareAsync } from 'expo-sharing';
+
+import { BackupScreen } from '../../../features/backup/backup-screen';
+import type { BackupService } from '../../../features/backup/use-backup';
+import { i18n } from '../../../i18n';
+import { format } from '../../../i18n/format';
+import type { BackupSteps, BackupStepsFailure } from '../../../services/backup/backup-service';
+import { createDataLock } from '../../../services/backup/data-lock';
+import { shareZip } from '../../../services/backup/expo-share-zip';
+import {
+  backupFileName,
+  createManualBackup,
+  type BackupSource,
+  type CreateBackupDeps,
+  type CreateBackupOutcome,
+  type CreateBackupRequest,
+} from '../../../services/backup/manual-backup';
+import { ShareableZip } from '../../../services/backup/shareable-zip';
+import type { AskDialog } from '../../../services/dialog';
+import { spyOnAlert } from '../../../test-support/alert-spy';
+import {
+  createFakeBackupExclusion,
+  fileStatOverKind,
+} from '../../../test-support/fake-backup-exclusion';
+import {
+  createFakeLeftoverFiles,
+  FAKE_DOCUMENT_DIRECTORY,
+  type FakeLeftoverFiles,
+} from '../../../test-support/fake-leftover-files';
+import { storedZip } from '../../../test-support/stored-zip';
+
+jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
+jest.mock('expo-sharing', () => ({
+  isAvailableAsync: jest.fn(() => Promise.resolve(true)),
+  shareAsync: jest.fn(() => Promise.resolve()),
+}));
+
+const DOCUMENTS = FAKE_DOCUMENT_DIRECTORY;
+/** 2027-01-01, 12:00 on the device, whatever its time zone. */
+const NOW = new Date(2027, 0, 1, 12).getTime();
+const ZIP = `${DOCUMENTS}/backups/manual/${NOW}/Heimro-Backup-2027-01-01.zip`;
+const PREVIOUS_ZIP = `${DOCUMENTS}/backups/manual/1796083200000/Heimro-Backup-2026-12-01.zip`;
+
+const CREATE = 'Backup erstellen';
+const SUPPORT = 'Support kontaktieren';
+const UNENCRYPTED = /nicht verschlüsselt und enthält alles/;
+
+const button = (name: string) => screen.getByRole('button', { name });
+const noButton = (name: string) => screen.queryByRole('button', { name });
+
+/** Presses `name` and lets everything that can run without a further event run. */
+async function press(name: string): Promise<void> {
+  await fireEvent.press(button(name));
+  await settle();
+}
+
+/** Runs timers of 0 ms and promises until the flow waits for something else. */
+async function settle(): Promise<void> {
+  await act(async () => {
+    for (let round = 0; round < 3; round += 1) {
+      await new Promise<void>((resolve) => setTimeout(() => resolve(), 0));
+    }
+  });
+}
+
+/** A promise the test settles. */
+function deferred<T>(): { readonly promise: Promise<T>; resolve(value: T): void } {
+  let settleWith: (value: T) => void = () => undefined;
+  const promise = new Promise<T>((resolve) => {
+    settleWith = resolve;
+  });
+  return { promise, resolve: (value) => settleWith(value) };
+}
+
+beforeEach(() => {
+  jest.mocked(shareAsync).mockClear();
+  jest.mocked(router.push).mockClear();
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
+describe('from the tap to the shared file', () => {
+  const SNAPSHOT: BackupSnapshot = {
+    databasePath: `${DOCUMENTS}/backup-work/database.sqlite`,
+    createdAt: NOW,
+    schemaVersion: 6,
+    checks: 'full',
+    files: [],
+    missingFiles: ['photo/a.jpg', 'photo/b.jpg'],
+  };
+
+  /** The real flow over `files`, whose archive step waits for `gate`. */
+  function realService(
+    files: FakeLeftoverFiles,
+    source: BackupSource,
+    gate: Promise<void> = Promise.resolve(),
+  ): BackupService {
+    const steps: BackupSteps = {
+      createSnapshot: (path) => {
+        files.addFile(path);
+        return Promise.resolve(SNAPSHOT);
+      },
+      writeArchive: async (_snapshot, partialPath) => {
+        await gate;
+        const bytes = storedZip();
+        files.addFile(partialPath, bytes);
+        return { partialPath, entries: [], archiveSize: bytes.length };
+      },
+      readBack: () => Promise.resolve(),
+    };
+    const share = (zipPath: string): Promise<void> =>
+      shareZip(ShareableZip.ofManualBackup(files, zipPath), 'Backup teilen');
+    const deps: CreateBackupDeps = {
+      lock: createDataLock(),
+      cleanup: { now: () => NOW, reportError: () => undefined, snapshotWritesSettled: () => true },
+      files: {
+        ...files,
+        createDirectory: files.addDirectory,
+        createEmptyFile: (path) => files.addFile(path),
+      },
+      source,
+      steps,
+      deviceBackup: {
+        fileStat: fileStatOverKind(files.kind),
+        exclusion: createFakeBackupExclusion(),
+      },
+      now: () => NOW,
+      share,
+      t: i18n.t,
+      formatDate: format.dateLong,
+      report: () => undefined,
+    };
+    return fakeService({ create: (request) => createManualBackup(request, deps), share });
+  }
+
+  it('creates a checked backup and hands exactly that ZIP to the share dialog', async () => {
+    const files = createFakeLeftoverFiles();
+    const recorded: number[] = [];
+    const source: BackupSource = {
+      kind: 'normal',
+      recordLastBackupAt: (backedUpAt) => recorded.push(backedUpAt),
+    };
+    await render(<BackupScreen service={realService(files, source)} />);
+
+    expect(screen.getByText(UNENCRYPTED)).toBeOnTheScreen();
+    await press(CREATE);
+
+    expect(screen.getByText('Backup erstellt und geprüft')).toBeOnTheScreen();
+    expect(screen.getByText('Backup vom Freitag, 1. Januar 2027')).toBeOnTheScreen();
+    expect(screen.getByText('Größe: 1 MB')).toBeOnTheScreen();
+    expect(screen.getByText(/^2 Fotos oder Dokumente fehlen/)).toBeOnTheScreen();
+    expect(recorded).toEqual([NOW]);
+    // The warning is still there when the user can share.
+    expect(screen.getByText(UNENCRYPTED)).toBeOnTheScreen();
+    expect(shareAsync).not.toHaveBeenCalled();
+
+    await press('Teilen');
+
+    expect(jest.mocked(shareAsync).mock.calls).toEqual([
+      [`file://${ZIP}`, { dialogTitle: 'Backup teilen' }],
+    ]);
+  });
+
+  it('is still a finished backup when only its size cannot be read', async () => {
+    const files = createFakeLeftoverFiles();
+    const unsized: FakeLeftoverFiles = {
+      ...files,
+      readEnd: (path, maxLength) => {
+        if (maxLength === 0) throw new Error('fake: no size');
+        return files.readEnd(path, maxLength);
+      },
+    };
+    const source: BackupSource = { kind: 'normal', recordLastBackupAt: () => undefined };
+    await render(<BackupScreen service={realService(unsized, source)} />);
+
+    await press(CREATE);
+
+    expect(screen.getByText('Backup erstellt und geprüft')).toBeOnTheScreen();
+    expect(screen.queryByText(/^Größe/)).toBeNull();
+  });
+
+  it('cancels before the check is done: no backup stays, and the previous one is untouched', async () => {
+    const files = createFakeLeftoverFiles();
+    files.addFile(PREVIOUS_ZIP, storedZip());
+    const gate = deferred<void>();
+    const source: BackupSource = { kind: 'normal', recordLastBackupAt: () => undefined };
+    await render(<BackupScreen service={realService(files, source, gate.promise)} />);
+
+    await press(CREATE);
+    await press('Abbrechen');
+    expect(screen.getByText(/wird abgebrochen/)).toBeOnTheScreen();
+    expect(button('Abbrechen').props.accessibilityState).toEqual({ disabled: true });
+    gate.resolve();
+    await settle();
+
+    expect(screen.getByText(/^Backup abgebrochen/)).toBeOnTheScreen();
+    expect(files.bytesOf(PREVIOUS_ZIP)).toBeDefined();
+    expect(files.entries().filter((path) => path.endsWith('.zip'))).toHaveLength(1);
+    expect(button(CREATE)).toBeOnTheScreen();
+  });
+
+  it('asks in safe mode before it replaces a previous backup', async () => {
+    const files = createFakeLeftoverFiles();
+    files.addFile(PREVIOUS_ZIP, storedZip());
+    const alert = spyOnAlert();
+    await render(<BackupScreen service={realService(files, { kind: 'safe' })} />);
+
+    await press(CREATE);
+    expect(alert.last().title).toBe('Vorheriges Backup ersetzen?');
+    await alert.press('Vorheriges teilen');
+    await settle();
+    expect(shareAsync).toHaveBeenCalledWith(`file://${PREVIOUS_ZIP}`, expect.anything());
+    await alert.press('Neues Backup erstellen');
+    await settle();
+
+    expect(screen.getByText('Backup erstellt und geprüft')).toBeOnTheScreen();
+    expect(files.bytesOf(PREVIOUS_ZIP)).toBeUndefined();
+    expect(files.bytesOf(ZIP)).toBeDefined();
+  });
+
+  it('starts nothing and asks nothing more once the user left the screen', async () => {
+    const files = createFakeLeftoverFiles();
+    files.addFile(PREVIOUS_ZIP, storedZip());
+    const answer = deferred<void>();
+    const ask = jest.fn(async (dialog: Parameters<AskDialog>[0]) => {
+      await answer.promise;
+      return dialog.buttons.at(-1)?.choice ?? dialog.dismissChoice;
+    });
+    const service = realService(files, { kind: 'safe' });
+    const { unmount } = await render(<BackupScreen service={service} ask={ask as AskDialog} />);
+
+    await press(CREATE);
+    await unmount();
+    answer.resolve();
+    await settle();
+
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(files.bytesOf(PREVIOUS_ZIP)).toBeDefined();
+    expect(files.bytesOf(ZIP)).toBeUndefined();
+  });
+});
+
+const CREATED: CreateBackupOutcome = {
+  status: 'created',
+  backup: { zipPath: ZIP, takenAt: NOW, size: 12_300_000, missingFiles: 0 },
+};
+
+/** A service whose calls do nothing unless `overrides` says so. */
+function fakeService(overrides: Partial<BackupService> = {}): BackupService {
+  return {
+    noBackupReason: () => null,
+    create: () => Promise.resolve(CREATED),
+    share: () => Promise.resolve(),
+    contactSupport: () => Promise.resolve(),
+    openStorageSettings: () => Promise.resolve(true),
+    ...overrides,
+  };
+}
+
+/** Renders the screen, whose backup ends with `outcome`, and taps "Backup erstellen". */
+async function endWith(
+  outcome: CreateBackupOutcome,
+  overrides: Partial<BackupService> = {},
+): Promise<void> {
+  const service = fakeService({ create: () => Promise.resolve(outcome), ...overrides });
+  await render(<BackupScreen service={service} />);
+  await press(CREATE);
+}
+
+const failed = (failure: BackupStepsFailure): CreateBackupOutcome => ({
+  status: 'failed',
+  failure,
+});
+
+const DAMAGED = failed({
+  code: 'snapshot-damaged',
+  check: 'integrity',
+  table: null,
+  column: null,
+  count: null,
+});
+const STORAGE_FULL = failed({
+  code: 'insufficient-storage',
+  bytesNeeded: 512_000_001,
+  bytesAvailable: 1,
+});
+
+describe('while a backup runs', () => {
+  it('says whether it waits or works, and a second tap starts nothing', async () => {
+    let request: CreateBackupRequest | null = null;
+    const create = jest.fn((given: CreateBackupRequest) => {
+      request = given;
+      return new Promise<CreateBackupOutcome>(() => undefined);
+    });
+    await render(<BackupScreen service={fakeService({ create })} />);
+    const createButton = button(CREATE);
+    await act(() => {
+      createButton.props.onClick?.();
+      createButton.props.onClick?.();
+    });
+    await settle();
+
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(noButton(CREATE)).toBeNull();
+    expect(screen.getByText(/^Das Backup wird erstellt und geprüft/)).toBeOnTheScreen();
+
+    const running = request as CreateBackupRequest | null;
+    await act(() => running?.onPhase('waiting'));
+    expect(screen.getByText(/^Heimro beendet noch einen anderen Vorgang/)).toBeOnTheScreen();
+    await act(() => running?.onPhase('working'));
+    expect(screen.getByText(/^Das Backup wird erstellt und geprüft/)).toBeOnTheScreen();
+
+    await act(() => running?.onStuck());
+    expect(screen.getByText(/reagiert nicht mehr/)).toBeOnTheScreen();
+    expect(noButton(CREATE)).toBeNull();
+    // Nothing of that run changes the screen any more.
+    await act(() => running?.onPhase('working'));
+    expect(screen.getByText(/reagiert nicht mehr/)).toBeOnTheScreen();
+  });
+
+  it('is cancelled when the user leaves the screen', async () => {
+    let signal = { aborted: false } as CreateBackupRequest['signal'];
+    const outcome = deferred<CreateBackupOutcome>();
+    const create = (request: CreateBackupRequest): Promise<CreateBackupOutcome> => {
+      signal = request.signal;
+      return outcome.promise;
+    };
+    const { unmount } = await render(<BackupScreen service={fakeService({ create })} />);
+    await press(CREATE);
+    expect(signal.aborted).toBe(false);
+
+    await unmount();
+
+    expect(signal.aborted).toBe(true);
+    outcome.resolve(CREATED);
+    await settle();
+  });
+});
+
+describe('sharing', () => {
+  it('opens one dialog at a time and offers no new backup meanwhile', async () => {
+    const dialog = deferred<void>();
+    const share = jest.fn(() => dialog.promise);
+    await endWith(CREATED, { share });
+    expect(screen.getByText('Größe: 13 MB')).toBeOnTheScreen();
+    expect(screen.queryByText(/fehl(t|en) auf diesem Gerät/)).toBeNull();
+
+    await press('Teilen');
+    await press('Teilen');
+
+    expect(share.mock.calls).toEqual([[ZIP]]);
+    expect(noButton(CREATE)).toBeNull();
+    dialog.resolve();
+    await settle();
+    expect(button(CREATE)).toBeOnTheScreen();
+  });
+
+  it('explains a failed share and tries again', async () => {
+    const share = jest
+      .fn<BackupService['share']>()
+      .mockRejectedValueOnce(new Error('test: no dialog'))
+      .mockResolvedValue(undefined);
+    await endWith(CREATED, { share });
+
+    await press('Teilen');
+    expect(screen.getByText('Backup nicht geteilt')).toBeOnTheScreen();
+    await press('Erneut teilen');
+
+    expect(share).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('Backup erstellt und geprüft')).toBeOnTheScreen();
+  });
+
+  it('changes nothing when it ends after the user left', async () => {
+    const dialog = deferred<void>();
+    const service = fakeService({ share: () => dialog.promise });
+    const { unmount } = await render(<BackupScreen service={service} />);
+    await press(CREATE);
+    await press('Teilen');
+
+    await unmount();
+    dialog.resolve();
+    await settle();
+  });
+
+  it('leaves out a size it could not read', async () => {
+    await endWith({
+      status: 'created',
+      backup: { zipPath: ZIP, takenAt: NOW, size: null, missingFiles: 1 },
+    });
+
+    expect(screen.queryByText(/^Größe/)).toBeNull();
+    expect(screen.getByText(/^1 Foto oder Dokument fehlt/)).toBeOnTheScreen();
+  });
+});
+
+describe('a backup that failed', () => {
+  it('offers a retry and the support with codes only', async () => {
+    const contactSupport = jest.fn<BackupService['contactSupport']>().mockResolvedValue();
+    const create = jest
+      .fn<BackupService['create']>()
+      .mockResolvedValueOnce(DAMAGED)
+      .mockResolvedValue(CREATED);
+    await render(<BackupScreen service={fakeService({ create, contactSupport })} />);
+    await press(CREATE);
+
+    expect(screen.getByText('Backup nicht erstellt')).toBeOnTheScreen();
+    await press(SUPPORT);
+    expect(contactSupport).toHaveBeenCalledWith({
+      code: 'snapshot-damaged',
+      details: ['integrity'],
+      counts: { count: null },
+    });
+
+    await press('Erneut versuchen');
+    expect(screen.getByText('Backup erstellt und geprüft')).toBeOnTheScreen();
+  });
+
+  it('opens the storage settings, never offers to delete a backup, and has no ways out', async () => {
+    const openStorageSettings = jest.fn(() => Promise.resolve(true));
+    await endWith(STORAGE_FULL, { openStorageSettings });
+
+    expect(screen.getByText(/mindestens 513 MB frei/)).toBeOnTheScreen();
+    expect(noButton('Vorheriges Backup löschen')).toBeNull();
+    expect(noButton(SUPPORT)).toBeNull();
+    await press('Speicher verwalten');
+
+    expect(openStorageSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it('says how to go on when the storage settings do not open', async () => {
+    const alert = spyOnAlert();
+    await endWith(STORAGE_FULL, { openStorageSettings: () => Promise.resolve(false) });
+
+    await press('Speicher verwalten');
+
+    expect(alert.last().title).toBe('Einstellungen nicht geöffnet');
+    await alert.press('Schließen');
+  });
+
+  it('leaves out the storage button where the platform cannot open the settings', async () => {
+    await endWith(STORAGE_FULL, { openStorageSettings: null });
+
+    expect(noButton('Speicher verwalten')).toBeNull();
+    expect(button('Erneut versuchen')).toBeOnTheScreen();
+  });
+
+  it('leads to the trash when the backup is too large', async () => {
+    await endWith(
+      failed({ code: 'backup-too-large', cap: 'entries', actual: 100_002, limit: 100_000 }),
+    );
+
+    await press('Papierkorb leeren');
+
+    expect(router.push).toHaveBeenCalledWith('/more/trash');
+    expect(button(SUPPORT)).toBeOnTheScreen();
+  });
+
+  it('shows the general message for an error nobody expected', async () => {
+    const create = () => Promise.reject(new Error('test: a bug'));
+    await render(<BackupScreen service={fakeService({ create })} />);
+
+    await press(CREATE);
+
+    expect(screen.getByText('Backup fehlgeschlagen')).toBeOnTheScreen();
+    expect(screen.queryByText(/a bug/)).toBeNull();
+    expect(button('Erneut versuchen')).toBeOnTheScreen();
+  });
+});
+
+describe('a backup that did not start', () => {
+  it('offers a retry and the support after a failed cleanup', async () => {
+    const contactSupport = jest.fn<BackupService['contactSupport']>().mockResolvedValue();
+    await endWith(
+      { status: 'cleanup-failed', code: 'leftoverCleanupFailed', failedSteps: ['pending-zip'] },
+      { contactSupport },
+    );
+
+    expect(screen.getByText('Backup nicht gestartet')).toBeOnTheScreen();
+    expect(button('Erneut versuchen')).toBeOnTheScreen();
+    await press(SUPPORT);
+    expect(contactSupport).toHaveBeenCalledWith({
+      code: 'leftoverCleanupFailed',
+      details: ['pending-zip'],
+    });
+  });
+
+  it('asks for a restart while a restore is unfinished, without a button', async () => {
+    await endWith({ status: 'restart-required' });
+
+    expect(screen.getByText('Bitte Heimro neu starten')).toBeOnTheScreen();
+    expect(screen.queryAllByRole('button')).toHaveLength(0);
+  });
+
+  it('shows why as soon as the database cannot be read any more', async () => {
+    await endWith({ status: 'unavailable', reason: 'not-opened' });
+
+    expect(screen.getByText('Backup gerade nicht möglich')).toBeOnTheScreen();
+  });
+});
+
+describe('when no backup can be made', () => {
+  it.each([
+    ['storage-full', /zu wenig Speicher frei/, true],
+    ['not-opened', /beim Start nicht öffnen/, false],
+    ['check-stuck', /reagiert nicht mehr/, false],
+  ] as const)('says so at once: %s', async (reason, text, storage) => {
+    const contactSupport = jest.fn<BackupService['contactSupport']>().mockResolvedValue();
+    const openStorageSettings = jest.fn(() => Promise.resolve(true));
+    const service = fakeService({
+      noBackupReason: () => reason,
+      contactSupport,
+      openStorageSettings,
+    });
+    await render(<BackupScreen service={service} />);
+
+    expect(screen.getByText(text)).toBeOnTheScreen();
+    expect(noButton(CREATE)).toBeNull();
+    await press(SUPPORT);
+    expect(contactSupport).toHaveBeenCalledWith(undefined);
+    if (storage) {
+      await press('Speicher verwalten');
+      expect(openStorageSettings).toHaveBeenCalledTimes(1);
+    } else {
+      expect(noButton('Speicher verwalten')).toBeNull();
+    }
+  });
+});
+
+describe('backupFileName', () => {
+  it('is the text plus the local date in plain ASCII', () => {
+    const march = new Date(2027, 2, 4, 23, 59).getTime();
+
+    expect(backupFileName(i18n.t('backup.fileName'), march)).toBe('Heimro-Backup-2027-03-04.zip');
+  });
+});

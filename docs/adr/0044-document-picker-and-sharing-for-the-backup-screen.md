@@ -10,6 +10,11 @@
 - **Amends** (none of them is edited; marking them "amended by ADR-0044" is a founder edit):
   - [ADR-0012](0012-backup-format-and-restore.md) §4 R9 and §5 (when the picked file's copy is
     deleted) and §6 (`safety.zip` and `pending.zip` are shared as a one-time copy)
+  - ADR-0012 §7 (the one-time copy gets its own space check) and §9 (the ways out share a safety
+    backup only as that copy; with too little storage for it the app offers "Speicher verwalten"
+    only, never deleting a backup, since in a dead end a backup may be the only restorable copy)
+  - ADR-0012 "Follow-up work": "Delete all data", when it comes, also removes
+    `<cache>/shared-backup/`
   - [ADR-0025](0025-lazy-file-stat-in-the-start-cleanup.md) §1 (new step 1b of the start cleanup run)
   - [ADR-0037](0037-camera-without-google-scanner-modules.md) §1 point 3 and §5 (`buildFromSource`
     holds more than `["expo-camera"]`)
@@ -64,8 +69,8 @@ system's share dialog; to get it back in, the system's file dialog. ADR-0012 nam
     §7. It is shared only if its size and SHA-256 equal the source's and its end record is intact.
   - The copy is deleted before the next one is made, when the user leaves the screen and at every start
     (step 1b below), not when `shareAsync` resolves.
-  - If there is no space for the copy, the app offers "Speicher verwalten". It never falls back to the
-    fixed path.
+  - If there is no space for the copy, the app offers "Speicher verwalten" only, never deleting a
+    backup. It never falls back to the fixed path.
 - It never gets a database path (`home.db`, `home.db-wal`, `snapshots/`, `backup-work/`), a folder, a
   `*.partial` file, an unverified ZIP, a single photo or invoice, or a URL that is not `file://`. **The
   packages do not enforce this:** on both platforms the module accepts any path in the app's document

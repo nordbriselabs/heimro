@@ -1,0 +1,26 @@
+import { BackupScreen } from '../../../features/backup/backup-screen';
+import type { BackupService } from '../../../features/backup/use-backup';
+import {
+  createLiveManualBackup,
+  liveNoBackupReason,
+  shareLiveManualBackup,
+} from '../../../services/backup/expo-manual-backup';
+import { storageSettingsOpener } from '../../../services/storage-settings';
+import { contactSupport } from '../../../services/support/contact-support';
+
+/** The backup screen's service on the device; stable, as its hook needs. */
+const liveBackupService: BackupService = {
+  noBackupReason: liveNoBackupReason,
+  create: createLiveManualBackup,
+  share: shareLiveManualBackup,
+  contactSupport: (diagnosis) => contactSupport({ diagnosis }).then(() => undefined),
+  openStorageSettings: storageSettingsOpener(),
+};
+
+/**
+ * The backup (`/more/backup`), reached from the More tab: create a checked backup and share it
+ * (#284). It works without a started database, so it never asks for the data access.
+ */
+export default function BackupRoute() {
+  return <BackupScreen service={liveBackupService} />;
+}
