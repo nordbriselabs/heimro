@@ -31,11 +31,13 @@ const mockNames = { current: ['data', 'snapshots'] as string[] | Error };
 jest.mock('expo-file-system', () => ({
   Paths: {
     document: {
+      uri: 'file:///docs/',
       list: () => {
         if (mockNames.current instanceof Error) throw mockNames.current;
         return mockNames.current.map((name) => ({ name }));
       },
     },
+    info: () => ({ exists: true, isDirectory: true }),
   },
 }));
 jest.mock('@nordbrise/home-core', () => {
@@ -285,6 +287,18 @@ describe('requestStartHousekeeping', () => {
       step: 'start',
     });
     expect(JSON.stringify(log.mock.calls)).not.toContain('secret');
+  });
+
+  it('starts no round when the document directory is wrongly listed as empty (#333)', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    holdStart(readyStatus());
+    mockNames.current = [];
+
+    await expect(requestStartHousekeeping()).resolves.toEqual({
+      kind: 'not-requested',
+      reason: 'failed',
+    });
+    expect(purgeMock).not.toHaveBeenCalled();
   });
 
   it('logs nothing in a release build', async () => {

@@ -238,16 +238,21 @@ export function createNodeFileSystem(container: NodeContainer) {
 
 /** `requireNativeModule` for `StoredFileStat` and `BackupExclusion` over `container`. */
 export function createNodeNativeModules(container: NodeContainer) {
+  const lstat = (path: string) => {
+    const stats = fs.lstatSync(path, { throwIfNoEntry: false });
+    if (stats === undefined) return null;
+    if (stats.isFile()) return { type: 'file', size: stats.size, mtimeMs: 0 };
+    if (stats.isDirectory()) return { type: 'directory' };
+    return { type: stats.isSymbolicLink() ? 'symlink' : 'other' };
+  };
   const modules: Readonly<Record<string, unknown>> = {
     StoredFileStat: {
-      lstat: (path: string) => {
-        const stats = fs.lstatSync(path, { throwIfNoEntry: false });
-        if (stats === undefined) return null;
-        if (stats.isFile()) return { type: 'file', size: stats.size, mtimeMs: 0 };
-        if (stats.isDirectory()) return { type: 'directory' };
-        return { type: stats.isSymbolicLink() ? 'symlink' : 'other' };
-      },
+      lstat,
       realpath: (path: string) => fs.realpathSync(path),
+      list: (path: string) => {
+        if (lstat(path)?.type !== 'directory') throw new Error('fake: ENOTDIR');
+        return fs.readdirSync(path).map((name) => ({ name, type: lstat(`${path}/${name}`)?.type }));
+      },
     },
     BackupExclusion: {
       setExcludedFromBackup: (path: string, excluded: boolean) => {

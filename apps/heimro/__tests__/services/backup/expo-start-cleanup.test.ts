@@ -15,11 +15,12 @@ import { pathToFileUri } from '../../../services/database/paths';
 import type { DataFolderCheck } from '../../../services/database/data-folder';
 import type { StartCleanupOutcome } from '../../../services/backup/start-cleanup';
 import type { BackupExclusion } from '../../../services/files/backup-exclusion';
-import type { FileStat } from '../../../services/files/file-stat';
+import type { ListingFileStat } from '../../../services/files/file-stat';
 import {
   createFakeBackupExclusion,
   type FakeBackupExclusion,
 } from '../../../test-support/fake-backup-exclusion';
+import { withExpoListing } from '../../../test-support/expo-listing';
 import { createFakeFileStat, type FakeFileStat } from '../../../test-support/fake-file-stat';
 
 /** The in-memory stand-in for expo-file-system, keyed by `file://` URI. */
@@ -125,8 +126,8 @@ jest.mock('../../../modules/backup-exclusion', () => ({
 }));
 
 const fake = jest.requireMock<{ __fake: FakeFileSystem }>('expo-file-system').__fake;
-// The start cleanup uses the module only as a `FileStat`; the fake implements that much.
-const mockedLoad = jest.mocked<() => FileStat>(loadStoredFileStat);
+// The start cleanup uses the module only as a `ListingFileStat`; the fake implements that much.
+const mockedLoad = jest.mocked<() => ListingFileStat>(loadStoredFileStat);
 const mockedLoadExclusion = jest.mocked<() => BackupExclusion>(loadBackupExclusion);
 const constants = Constants as unknown as {
   expoConfig: { version: string } | null;
@@ -210,7 +211,7 @@ describe('requestStartCleanup', () => {
     fake.documentUri = DOCS;
     fake.cacheUri = pathToFileUri(CACHES);
     stat = createFakeFileStat();
-    mockedLoad.mockImplementation(() => stat);
+    mockedLoad.mockImplementation(() => withExpoListing(stat));
     exclusion = createFakeBackupExclusion();
     mockedLoadExclusion.mockImplementation(() => exclusion);
     constants.expoConfig = { version: '1.4.0' };

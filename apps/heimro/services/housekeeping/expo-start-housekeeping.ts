@@ -19,9 +19,9 @@ import {
   readNewestStoredTime,
   type PurgeSkipCounter,
 } from '@nordbrise/home-core';
-import { Paths } from 'expo-file-system';
 
 import { appDataLock } from '../backup/data-lock';
+import { listDocumentNames } from '../database/expo-database-files';
 import {
   closeLiveDatabaseAfterRollbackFailed,
   liveSyncDeps,
@@ -57,7 +57,7 @@ export function requestStartHousekeeping(): Promise<StartHousekeepingOutcome> {
   return startHousekeepingOnce(() =>
     runHousekeepingAtStart({
       heldStart: () => heldDatabase(),
-      documentNames: documentNames,
+      documentNames: listDocumentNames,
       readNewestStoredTime,
       run: (newestStoredTimeAtStart) =>
         runHousekeeping({
@@ -65,7 +65,7 @@ export function requestStartHousekeeping(): Promise<StartHousekeepingOutcome> {
           lock: appDataLock(),
           databaseStatus: startLiveDatabase,
           clock: liveSyncDeps.clock,
-          documentNames: documentNames,
+          documentNames: listDocumentNames,
           skipCounter: sessionPurgeSkips,
           checkpointMisses: sessionWalCheckpointMisses,
           keptFiles: sessionKeptPurgedFiles,
@@ -80,10 +80,6 @@ export function requestStartHousekeeping(): Promise<StartHousekeepingOutcome> {
       reportError: reportInDevelopment,
     }),
   );
-}
-
-function documentNames(): string[] {
-  return Paths.document.list().map((entry) => entry.name);
 }
 
 /** Logs fixed identifiers of an error of the round, in development builds only. */

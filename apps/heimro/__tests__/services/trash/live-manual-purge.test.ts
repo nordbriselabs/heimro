@@ -11,6 +11,7 @@ import {
   liveSyncDeps,
   startLiveDatabase,
 } from '../../../services/database/live-database';
+import { DirectoryListingFailedError } from '../../../services/database/expo-database-files';
 import { createLivePurgedFilesStep } from '../../../services/housekeeping/expo-purged-files-step';
 import { sessionKeptPurgedFiles } from '../../../services/housekeeping/kept-purged-files';
 import { sessionWalCheckpointMisses } from '../../../services/housekeeping/wal-checkpoint-misses';
@@ -26,8 +27,12 @@ import {
   purgeTrashGroupLive,
 } from '../../../services/trash/live-manual-purge';
 
+const mockNames = { current: ['data', 'restore.json'] };
 jest.mock('expo-file-system', () => ({
-  Paths: { document: { list: () => [{ name: 'data' }, { name: 'restore.json' }] } },
+  Paths: {
+    document: { uri: 'file:///docs/', list: () => mockNames.current.map((name) => ({ name })) },
+    info: () => ({ exists: true, isDirectory: true }),
+  },
 }));
 // The real start and file step open native modules; their wiring is tested on its own.
 jest.mock('../../../services/database/live-database', () => ({
@@ -112,6 +117,19 @@ describe('purgeTrashGroupLive', () => {
     expect(options.checkpointMisses).toBe(sessionWalCheckpointMisses);
     expect(options.keptFiles).toBe(sessionKeptPurgedFiles);
     expect(options.onRollbackFailed).toBe(closeLiveDatabaseAfterRollbackFailed);
+  });
+
+  it('does not take an unreadable document directory for one without a marker (#333)', async () => {
+    await purgeTrashGroupLive(CONFIRMED);
+    await emptyTrashLive([CONFIRMED]);
+    mockNames.current = [];
+    try {
+      expect(() => passedOptions().documentNames()).toThrow(DirectoryListingFailedError);
+      expect(() => passedEmptyOptions().documentNames()).toThrow(DirectoryListingFailedError);
+    } finally {
+      mockNames.current = ['data', 'restore.json'];
+      emptyMock.mockClear();
+    }
   });
 
   it('logs only fixed identifiers of an error', async () => {

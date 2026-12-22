@@ -16,6 +16,7 @@ import Constants from 'expo-constants';
 import { File, Paths } from 'expo-file-system';
 
 import { loadStoredFileStat } from '../../modules/stored-file-stat';
+import { listDocumentNames } from '../database/expo-database-files';
 import { heldDatabase } from '../database/live-database-slot';
 import { fileUriToPath } from '../database/paths';
 import {
@@ -61,7 +62,7 @@ export function requestStartCleanup(): Promise<StartCleanupOutcome> {
       normalStart: () => heldDatabase()?.dataFolder === 'ready',
       guardFile: createExpoGuardFile(),
       build: installedBuild,
-      documentNames: () => Paths.document.list().map((entry) => entry.name),
+      documentNames: listDocumentNames,
       raiseRestoreNotice: () => raiseInterruptedRestoreNotice(),
       removeSupportData: discardSupportDataAtStart,
       captureLock: appCaptureLock(),

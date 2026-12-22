@@ -14,9 +14,9 @@ import {
   type EmptyTrashProgress,
   type TrashGroupSummary,
 } from '@nordbrise/home-core';
-import { Paths } from 'expo-file-system';
 
 import { appDataLock } from '../backup/data-lock';
+import { listDocumentNames } from '../database/expo-database-files';
 import {
   closeLiveDatabaseAfterRollbackFailed,
   liveSyncDeps,
@@ -38,7 +38,7 @@ export function purgeTrashGroupLive(confirmed: TrashGroupSummary): Promise<Manua
     lock: appDataLock(),
     databaseStatus: startLiveDatabase,
     clock: liveSyncDeps.clock,
-    documentNames: () => Paths.document.list().map((entry) => entry.name),
+    documentNames: listDocumentNames,
     deletePurgedFiles: createLivePurgedFilesStep(),
     checkpointMisses: sessionWalCheckpointMisses,
     keptFiles: sessionKeptPurgedFiles,
@@ -61,7 +61,7 @@ export function emptyTrashLive(
     lock: appDataLock(),
     databaseStatus: startLiveDatabase,
     clock: liveSyncDeps.clock,
-    documentNames: () => Paths.document.list().map((entry) => entry.name),
+    documentNames: listDocumentNames,
     deletePurgedFiles: createLivePurgedFilesStep(),
     checkpointMisses: sessionWalCheckpointMisses,
     keptFiles: sessionKeptPurgedFiles,

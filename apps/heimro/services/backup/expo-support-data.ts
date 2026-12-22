@@ -17,7 +17,7 @@ import { checkpointConnection } from '../database/checkpoint-connection';
 import { createExpoDatabaseFiles } from '../database/expo-database-files';
 import { heldDatabase } from '../database/live-database-slot';
 import { fileUriToPath, pathToFileUri } from '../database/paths';
-import type { FileStat } from '../files/file-stat';
+import type { ListingFileStat } from '../files/file-stat';
 import { sessionKeptPurgedFiles } from '../housekeeping/kept-purged-files';
 import { sessionWalCheckpointMisses } from '../housekeeping/wal-checkpoint-misses';
 import { BACKUP_APP } from './backup-app';
@@ -32,31 +32,38 @@ import {
 } from './support-data';
 
 /**
- * The file access of support data on the device. `list`, `rename` and the one-file delete are
- * those of the database start (`expo-database-files.ts`, with the limits documented there).
- * `fileStat` loads the native module on first use.
+ * The file access of support data on the device. `rename` and the one-file delete are those of the
+ * database start (`expo-database-files.ts`, with the limits documented there). `list` is the native
+ * one, which throws on every error: expo-file-system reports an unreadable folder as empty on
+ * Android (#333). `fileStat` and `list` load the native module on first use.
  *
  * @throws {InvalidFileUriError} if the document or cache directory is no `file://` URI.
  */
 export function createExpoSupportDataFiles(
-  loadFileStat: () => FileStat = loadStoredFileStat,
+  loadFileStat: () => ListingFileStat = loadStoredFileStat,
 ): SupportDataFiles {
   const databaseFiles = createExpoDatabaseFiles();
-  let fileStat: FileStat | null = null;
+  let loaded: ListingFileStat | null = null;
+  const fileStat = (): ListingFileStat => {
+    loaded ??= loadFileStat();
+    return loaded;
+  };
+  const list = (path: string): readonly string[] =>
+    fileStat()
+      .list(path)
+      .map((entry) => entry.name);
   return {
     cacheDirectory: fileUriToPath(Paths.cache.uri),
     get fileStat() {
-      fileStat ??= loadFileStat();
-      return fileStat;
+      return fileStat();
     },
-    list: (path) => databaseFiles.list(path),
+    list,
     removeFile: (path) => databaseFiles.remove(path),
     removeEmptyDirectory: (path) => {
       // Only an empty folder: `Directory.delete()` deletes recursively, and on Android it would
       // follow a link inside (see `expo-leftover-files.ts`).
-      const directory = new Directory(pathToFileUri(path));
-      if (directory.list().length > 0) throw new DirectoryNotEmptyError();
-      directory.delete();
+      if (list(path).length > 0) throw new DirectoryNotEmptyError();
+      new Directory(pathToFileUri(path)).delete();
     },
     createDirectory: (path) => databaseFiles.createDirectory(path),
     availableDiskSpace: () => Paths.availableDiskSpace,
