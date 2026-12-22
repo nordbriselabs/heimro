@@ -146,6 +146,8 @@ function fakeRecordingStore(initial: readonly Annotation[]) {
       }),
     },
     calibration: { getByPhoto: record('calibration.getByPhoto', () => null) },
+    // The notice before the first drawing was confirmed (#286, first-drawing-notice.test.tsx).
+    hint: { isSeen: record('hint.isSeen', () => true) },
     // No marking has distances here (#224, photo-editor-distances tests); a new one only fails.
     measurement: {
       listByAnnotation: record('measurement.listByAnnotation', () => []),

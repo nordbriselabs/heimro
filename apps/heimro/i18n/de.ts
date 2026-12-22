@@ -458,6 +458,13 @@ export const de = {
       'Eine Markierung auf diesem Foto ist beschädigt und wird nicht angezeigt. Das Foto und die anderen Markierungen sind unverändert. Heimro neu starten; bleibt der Hinweis, den Support kontaktieren.',
     invalid_other:
       '{{number}} Markierungen auf diesem Foto sind beschädigt und werden nicht angezeigt. Das Foto und die anderen Markierungen sind unverändert. Heimro neu starten; bleibt der Hinweis, den Support kontaktieren.',
+    // Shown instead of the drawing tools until confirmed, then never again on this device (#286).
+    // It never says that a place is safe to drill (LEITLINIE.md).
+    firstDrawing: {
+      title: 'Vor der ersten Zeichnung',
+      text: 'Die Zeichnung ist die eigene Dokumentation. Leitungen können in der Wand anders liegen als eingezeichnet. Vor dem Bohren die Stelle immer mit einem Leitungssucher prüfen.',
+      confirm: 'Verstanden',
+    },
     // Drawing a line or polyline (#220) or setting a point (#221): the utility and shape to choose,
     // what the next tap does, and the steps after a save that did not land. A failed save itself
     // uses `dataAccess.error`.

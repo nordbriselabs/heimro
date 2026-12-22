@@ -163,7 +163,8 @@ Expo Router, the routes in `app/` (spec → "Screens and navigation", #305):
   the mode "Referenzmaß" two taps and a length in cm set the photo's reference measure, which
   replaces the old one in one transaction, and from then on a selected line or polyline shows its
   estimated length as "ca. X cm"; one switch per utility under "Ebenen" hides its markings from
-  view and from taps, only for as long as the editor is open, without writing anything,
+  view and from taps, only for as long as the editor is open, without writing anything; before the
+  first drawing a notice has to be confirmed once, which is remembered on this device only,
   `features/photo-editor/`; drawn with `react-native-svg`
   within the allowlist of ADR-0042, enforced by `__tests__/config/svg-allowlist.test.ts`),
   `wall/overlay?wallId=…` (the before/after overlay of two photos of a wall, with a calm warning

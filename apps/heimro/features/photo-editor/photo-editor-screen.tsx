@@ -24,6 +24,10 @@
  * and the stored ones are written next to their marking on the photo and listed below it, those of
  * a transferred marking with "ca." (#257).
  *
+ * Before the first drawing on this device the mode "Zeichnen" shows a notice to confirm instead of
+ * its tools, and no tap sets a point (#286, `first-drawing-notice.tsx`); viewing, "Auswählen" and
+ * "Referenzmaß" work without it.
+ *
  * Reading changes no data and never touches the photo file. A photo whose file is missing or
  * unreadable gets a message with a retry, like the full view; markings whose stored points break
  * their format (ADR-0041 §6) are not drawn and are counted in a note. An unknown ID gets the "not
@@ -54,6 +58,11 @@ import { CalibrationTools } from './calibration-tools';
 import { latestByReference } from './distance-input';
 import { distanceNumber } from './distance-tools';
 import { DrawingTools, KindOption } from './drawing-tools';
+import {
+  FirstDrawingNotice,
+  useFirstDrawingNotice,
+  type FirstDrawingNoticeState,
+} from './first-drawing-notice';
 import { LayerToggles } from './layer-toggles';
 import {
   ALL_LAYERS_SHOWN,
@@ -147,6 +156,7 @@ export interface PhotoEditorScreenProps {
 
 /** The photo editor for the photo the route names, or an error with the way back to Home. */
 export function PhotoEditorScreen({ photoId, resolveUri }: PhotoEditorScreenProps) {
+  const notice = useFirstDrawingNotice();
   return (
     <RouteEntityScreen
       param={photoId}
@@ -155,7 +165,13 @@ export function PhotoEditorScreen({ photoId, resolveUri }: PhotoEditorScreenProp
       fill
     >
       {(found, access, reload) => (
-        <PhotoEditor found={found} access={access} reload={reload} resolveUri={resolveUri} />
+        <PhotoEditor
+          found={found}
+          access={access}
+          reload={reload}
+          resolveUri={resolveUri}
+          notice={notice}
+        />
       )}
     </RouteEntityScreen>
   );
@@ -217,11 +233,13 @@ function PhotoEditor({
   access,
   reload,
   resolveUri,
+  notice,
 }: {
   readonly found: PhotoMarkings;
   readonly access: ReadyDataAccess;
   readonly reload: () => void;
   readonly resolveUri: ResolveStoredFileUri;
+  readonly notice: FirstDrawingNoticeState;
 }) {
   const { t } = useTranslation();
   const { photo, invalidCount } = found;
@@ -326,10 +344,11 @@ function PhotoEditor({
   else if (calibrateMode && usableCalibration !== null) {
     reference = [usableCalibration.pointA, usableCalibration.pointB];
   }
-  // What a tap on the photo sets: a point of the reference measure, or of a stroke.
+  // What a tap on the photo sets: a point of the reference measure, or of a stroke (none before
+  // the notice is confirmed, #286).
   let onTapPoint: ((point: NormalizedPoint) => void) | undefined;
   if (calibrateMode) onTapPoint = calibrating.tapping ? calibrating.tapPoint : undefined;
-  else if (!selecting && drawing.drawing) onTapPoint = drawing.tapPoint;
+  else if (!selecting && !notice.visible && drawing.drawing) onTapPoint = drawing.tapPoint;
 
   const uri = resolveUri(photo.filePath);
   const unreadable = uri === null || failed;
@@ -402,7 +421,10 @@ function PhotoEditor({
               stored={storedDistances}
             />
           ) : null}
-          {mode === 'draw' ? <DrawingTools drawing={drawing} /> : null}
+          {mode === 'draw' && notice.visible ? (
+            <FirstDrawingNotice onConfirm={() => notice.confirm(access)} />
+          ) : null}
+          {mode === 'draw' && !notice.visible ? <DrawingTools drawing={drawing} /> : null}
           {mode === 'calibrate' ? (
             <CalibrationTools editing={calibrating} stored={calibration} />
           ) : null}
