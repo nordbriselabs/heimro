@@ -33,6 +33,8 @@ export interface Formatters {
   dateLong(value: Date | number): string;
   /** Short date, e.g. "22.11.2026" in `de-DE`. */
   date(value: Date | number): string;
+  /** Time of day on the device, e.g. "14:05" in `de-DE`. */
+  time(value: Date | number): string;
   /** Number with grouping, e.g. "1.234,5" in `de-DE`. */
   number(value: number): string;
   /** Money stored as integer cents, always EUR in v1.0 (spec → "Field types"), e.g. "1.234,56 €". */
@@ -55,11 +57,17 @@ export function createFormatters(locale: string | undefined): Formatters {
     month: '2-digit',
     year: 'numeric',
   });
+  const time = new Intl.DateTimeFormat(locale, {
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  });
   const number = new Intl.NumberFormat(locale);
   const money = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
   return {
     dateLong: (value) => dateLong.format(value),
     date: (value) => date.format(value),
+    time: (value) => time.format(value),
     number: (value) => number.format(value),
     money: (cents) => money.format(cents / 100),
   };

@@ -79,7 +79,12 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   and the leftover cleanup use both, and so does the backup screen's delete
   (`shown-backup-deletion.ts`): it takes the data lock without the leftover cleanup (that would
   judge without knowing what the screen showed) and acts only on the `<ms>` the screen showed. A
-  new path ("Delete all data") uses both too.
+  new path ("Delete all data") uses both too. A folder with a `keep.mark` is protected (ADR-0048): it
+  may hold the last copy of a file missing on the device. `manual-backup-protection.ts` writes the
+  mark before a backup with missing files gets its final name, and the judgement puts the folder into
+  the kept set `keepProtected`. No path deletes or clears it on its own; only the user does. The
+  screen names the newest protected backup, or the one that could not be protected, and offers to
+  share it (`findShareableManualBackups`).
 - **Housekeeping round (ADR-0026 points 3–5, ADR-0028 §2):** `runHousekeeping`
   (`apps/heimro/services/housekeeping/housekeeping-run.ts`) is a round of its own next to the
   start cleanup run of ADR-0025, never a step of it. Inside the data lock (without blocking

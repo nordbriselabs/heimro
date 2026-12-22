@@ -267,6 +267,7 @@ describe('runSafetyBackup when files are missing (ADR-0048)', () => {
     expect(await runSafetyBackup({ ...options, files: full })).toEqual({
       status: 'failed',
       failure: { code: 'archive-failed', step: 'B8', reason: 'error' },
+      protectingFailed: { takenAt: 1_796_083_200_000 },
     });
     expect(files.kind(PENDING_ZIP)).toBe('missing');
     expect(files.kind(PENDING_PARTIAL)).toBe('missing');
@@ -287,6 +288,7 @@ describe('runSafetyBackup with a handle', () => {
       status: 'done',
       zipPath: PENDING_ZIP,
       missingFiles: 1,
+      protectedFolders: [],
       warnings: [],
     });
     // The read-back saw the partial file before pending.zip existed; B9 removed backup-work/.
@@ -494,6 +496,7 @@ describe('runSafetyBackup and the iOS device backup (ADR-0039 §3)', () => {
       status: 'done',
       zipPath: PENDING_ZIP,
       missingFiles: 1,
+      protectedFolders: [],
       warnings: [],
     });
     expect(files.bytesOf(PENDING_ZIP)).toEqual(ARCHIVE_BYTES);
@@ -520,6 +523,7 @@ describe('runSafetyBackup after snapshot-damaged (ADR-0013 §6)', () => {
       status: 'done',
       zipPath: PENDING_ZIP,
       missingFiles: 1,
+      protectedFolders: [],
       warnings: [],
     });
     // The rerun found backup-work/ empty: the first copy was deleted before it started.

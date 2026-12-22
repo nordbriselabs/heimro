@@ -256,7 +256,7 @@ describe('runManualBackup', () => {
 
     expect(outcome).toEqual({
       status: 'done',
-      value: { status: 'done', zipPath: ZIP, missingFiles: 1, warnings: [] },
+      value: { status: 'done', zipPath: ZIP, missingFiles: 1, protectedFolders: [], warnings: [] },
     });
     // The read-back saw the partial file before any final name existed.
     expect(steps.calls).toEqual(['B2-B4', 'B5-B7', 'B8 file missing']);
@@ -319,6 +319,7 @@ describe('runManualBackup', () => {
         status: 'done',
         zipPath: ZIP,
         missingFiles: 1,
+        protectedFolders: [],
         warnings: [{ step: 'previous-backup', code: 'end-record-not-intact' }],
       },
     });
@@ -340,7 +341,13 @@ describe('runManualBackup', () => {
 
       expect(outcome).toEqual({
         status: 'done',
-        value: { status: 'done', zipPath: ZIP, missingFiles: 1, warnings: [] },
+        value: {
+          status: 'done',
+          zipPath: ZIP,
+          missingFiles: 1,
+          protectedFolders: [],
+          warnings: [],
+        },
       });
       expect(files.bytesOf(LIVE_DATABASE)).toEqual(before);
       expect(files.entries().filter((entry) => entry.startsWith('data'))).toEqual([
@@ -525,7 +532,13 @@ describe('runManualBackup', () => {
 
       expect(outcome).toEqual({
         status: 'done',
-        value: { status: 'done', zipPath: ZIP, missingFiles: 1, warnings: [] },
+        value: {
+          status: 'done',
+          zipPath: ZIP,
+          missingFiles: 1,
+          protectedFolders: [],
+          warnings: [],
+        },
       });
       expect(backupEntries(files)).toEqual(ONLY_NEW_BACKUP);
       expect(mode.recorded).toEqual([NOW]);
@@ -599,6 +612,7 @@ describe('runManualBackup', () => {
             status: 'done',
             zipPath: ZIP,
             missingFiles: 1,
+            protectedFolders: [],
             warnings: [{ step, code: 'error' }],
           },
         });
@@ -1143,7 +1157,7 @@ describe('runManualBackup', () => {
 
     const DONE_WITHOUT_WARNINGS = {
       status: 'done',
-      value: { status: 'done', zipPath: ZIP, missingFiles: 0, warnings: [] },
+      value: { status: 'done', zipPath: ZIP, missingFiles: 0, protectedFolders: [], warnings: [] },
     };
 
     const DONE_WITH_B8_WARNING = {
@@ -1152,6 +1166,7 @@ describe('runManualBackup', () => {
         status: 'done',
         zipPath: ZIP,
         missingFiles: 0,
+        protectedFolders: [],
         warnings: [{ step: 'previous-backup', code: 'error' }],
       },
     };
@@ -1525,7 +1540,7 @@ describe('runManualBackup and the iOS device backup (ADR-0039 §3)', () => {
 
     expect(outcome).toEqual({
       status: 'done',
-      value: { status: 'done', zipPath: ZIP, missingFiles: 1, warnings: [] },
+      value: { status: 'done', zipPath: ZIP, missingFiles: 1, protectedFolders: [], warnings: [] },
     });
     expect(backupEntries(files)).toEqual(ONLY_NEW_BACKUP);
     expect(reports).toEqual([
@@ -1573,6 +1588,7 @@ describe('runBackupSteps', () => {
       status: 'done',
       zipPath: PENDING_ZIP,
       missingFiles: 1,
+      protectedFolders: [],
       warnings: [{ step: 'B9', code: 'error' }],
     });
     expect(files.kind(PENDING_ZIP)).toBe('file');
@@ -1652,6 +1668,7 @@ describe('runBackupSteps', () => {
       status: 'done',
       zipPath: PENDING_ZIP,
       missingFiles: 1,
+      protectedFolders: [],
       warnings: [{ step: 'previous-backup', code: 'error' }],
     });
     expect(reports).toEqual([{ name: 'string', code: 'error', step: 'previous-backup' }]);

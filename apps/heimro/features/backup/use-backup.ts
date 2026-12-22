@@ -1,6 +1,6 @@
 /**
  * The backup screen's state (#284): one backup at a time, its phases, its cancel, how it ended, and
- * sharing the finished one. A tap while a backup or a share runs starts nothing. Leaving the screen
+ * sharing it or a previous one. A tap while a backup or a share runs starts nothing. Leaving the screen
  * cancels a running backup, and whatever ends after that changes nothing any more.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -14,6 +14,7 @@ import type {
   CreateBackupRequest,
   CreatedBackup,
   NoBackupReason,
+  UnprotectedBackup,
 } from '../../services/backup/manual-backup';
 import type { AskDialog } from '../../services/dialog';
 import type { SupportDiagnosis } from '../../services/support/contact-support';
@@ -24,7 +25,7 @@ export interface BackupService {
   noBackupReason(): NoBackupReason | null;
   /** Creates a manual backup (`createManualBackup`). */
   create(request: CreateBackupRequest): Promise<CreateBackupOutcome>;
-  /** Checks the finished backup at `zipPath` and opens the share dialog; rejects if it cannot. */
+  /** Checks the finished manual backup at `zipPath` and opens the share dialog; rejects if it cannot. */
   share(zipPath: string): Promise<void>;
   /** Opens the email draft; never rejects. */
   contactSupport(diagnosis?: SupportDiagnosis): Promise<void>;
@@ -35,8 +36,15 @@ export interface BackupService {
   readonly openStorageSettings: (() => Promise<boolean>) | null;
 }
 
-/** Sharing the finished backup: not running, running, or the last try failed. */
-export type ShareState = 'ready' | 'sharing' | 'failed';
+/** Sharing the backups the screen offers, one at a time. */
+export interface ShareProgress {
+  /** Not running, running, or the last try failed. */
+  readonly state: 'ready' | 'sharing' | 'failed';
+  /** The ZIP of the last try, or null before the first. */
+  readonly zipPath: string | null;
+  /** The ZIPs whose share dialog opened and closed at least once, so an app may still read them. */
+  readonly shared: readonly string[];
+}
 
 /** What the screen shows. */
 export type BackupView =
@@ -46,11 +54,15 @@ export type BackupView =
   | {
       readonly kind: 'created';
       readonly backup: CreatedBackup;
-      readonly share: ShareState;
-      /** The share dialog opened and closed at least once, so an app may still read the ZIP. */
-      readonly shared: boolean;
+      readonly share: ShareProgress;
     }
-  | { readonly kind: 'failed'; readonly failure: BackupStepsFailure }
+  | {
+      readonly kind: 'failed';
+      readonly failure: BackupStepsFailure;
+      /** Set if a previous backup could not be protected; the user can then share the backups. */
+      readonly unprotected?: UnprotectedBackup;
+      readonly share: ShareProgress;
+    }
   | { readonly kind: 'blocked'; readonly blocked: BlockedBackup }
   | { readonly kind: 'unavailable'; readonly reason: NoBackupReason };
 
@@ -59,7 +71,8 @@ export interface BackupState {
   readonly view: BackupView;
   readonly create: () => void;
   readonly cancel: () => void;
-  readonly share: () => void;
+  /** Shares the backup at `zipPath`, one that `view` offers. */
+  readonly share: (zipPath: string) => void;
 }
 
 /**
@@ -71,6 +84,8 @@ const UNEXPECTED_FAILURE: BackupArchiveFailure = Object.freeze({
   step: 'B8',
   reason: 'error',
 });
+
+const NOT_SHARED: ShareProgress = Object.freeze({ state: 'ready', zipPath: null, shared: [] });
 
 const WORKING: BackupView = Object.freeze({ kind: 'busy', phase: 'working', cancelling: false });
 
@@ -87,11 +102,13 @@ function initialView(service: BackupService): BackupView {
 function viewOf(outcome: CreateBackupOutcome): BackupView {
   switch (outcome.status) {
     case 'created':
-      return { kind: 'created', backup: outcome.backup, share: 'ready', shared: false };
+      return { kind: 'created', backup: outcome.backup, share: NOT_SHARED };
     case 'cancelled':
       return { kind: 'cancelled' };
-    case 'failed':
-      return { kind: 'failed', failure: outcome.failure };
+    case 'failed': {
+      const { failure, unprotected } = outcome;
+      return { kind: 'failed', failure, unprotected, share: NOT_SHARED };
+    }
     case 'unavailable':
       return { kind: 'unavailable', reason: outcome.reason };
     case 'restart-required':
@@ -139,7 +156,7 @@ export function useBackup(service: BackupService, ask: AskDialog): BackupState {
       .then(() => service.create(request))
       .then(
         (outcome) => end(viewOf(outcome)),
-        () => end({ kind: 'failed', failure: UNEXPECTED_FAILURE }),
+        () => end({ kind: 'failed', failure: UNEXPECTED_FAILURE, share: NOT_SHARED }),
       );
   }, [service, ask]);
 
@@ -149,29 +166,32 @@ export function useBackup(service: BackupService, ask: AskDialog): BackupState {
     setView((shown) => (shown.kind === 'busy' ? { ...shown, cancelling: true } : shown));
   }, []);
 
-  const zipPath = view.kind === 'created' ? view.backup.zipPath : null;
-  const share = useCallback(() => {
-    if (zipPath === null || sharing.current || running.current !== null) return;
-    sharing.current = true;
-    const show = (state: ShareState): void => {
-      if (!mounted.current) return;
-      setView((shown) =>
-        shown.kind === 'created'
-          ? { ...shown, share: state, shared: shown.shared || state === 'ready' }
-          : shown,
-      );
-    };
-    show('sharing');
-    void service
-      .share(zipPath)
-      .then(
-        () => show('ready'),
-        () => show('failed'),
-      )
-      .finally(() => {
-        sharing.current = false;
-      });
-  }, [service, zipPath]);
+  const share = useCallback(
+    (zipPath: string) => {
+      if (sharing.current || running.current !== null) return;
+      sharing.current = true;
+      const show = (state: ShareProgress['state']): void => {
+        if (!mounted.current) return;
+        setView((shown) => {
+          if (shown.kind !== 'created' && shown.kind !== 'failed') return shown;
+          const { shared } = shown.share;
+          const next = state === 'ready' ? [...shared, zipPath] : shared;
+          return { ...shown, share: { state, zipPath, shared: next } };
+        });
+      };
+      show('sharing');
+      void service
+        .share(zipPath)
+        .then(
+          () => show('ready'),
+          () => show('failed'),
+        )
+        .finally(() => {
+          sharing.current = false;
+        });
+    },
+    [service],
+  );
 
   return { view, create, cancel, share };
 }

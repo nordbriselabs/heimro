@@ -60,7 +60,12 @@ import {
   type LeftoverFiles,
 } from './leftover-cleanup';
 import { isManualBackupFolderName } from './manual-backup-folders';
-import { planProtection, writeKeepMarks, type ProtectionPlan } from './manual-backup-protection';
+import {
+  FolderNotProtectedError,
+  planProtection,
+  writeKeepMarks,
+  type ProtectionPlan,
+} from './manual-backup-protection';
 import { deletePreviousManualBackups } from './previous-backup-deletion';
 
 /**
@@ -132,6 +137,12 @@ export interface BackupWarning {
   readonly code: 'end-record-not-intact' | 'error';
 }
 
+/** Protecting the manual backups that may hold missing files failed (ADR-0048 §3). In memory only. */
+export interface ProtectingFailed {
+  /** The `<ms>` of the backup that could not be protected, or null if no single one caused it. */
+  readonly takenAt: number | null;
+}
+
 /** How the backup steps ended. */
 export type BackupStepsOutcome =
   /** The ZIP is verified under its final name; `warnings` lists the steps after it that failed. */
@@ -140,12 +151,22 @@ export type BackupStepsOutcome =
       readonly zipPath: string;
       /** How many referenced files were missing (B4); the user is told how many. */
       readonly missingFiles: number;
+      /**
+       * The paths of the manual backups found or made protected before the rename (ADR-0048 §3);
+       * empty if no file was missing.
+       */
+      readonly protectedFolders: readonly string[];
       readonly warnings: readonly BackupWarning[];
     }
   /** The user cancelled before the rename; the partial outputs are deleted. */
   | { readonly status: 'cancelled' }
   /** A step up to and including the rename failed; the partial outputs are deleted. */
-  | { readonly status: 'failed'; readonly failure: BackupStepsFailure };
+  | {
+      readonly status: 'failed';
+      readonly failure: BackupStepsFailure;
+      /** Set only if protecting failed: the user then gets the message of ADR-0048 §3. */
+      readonly protectingFailed?: ProtectingFailed;
+    };
 
 /**
  * What a dev log may hold of a failure or warning: the error's `name` (or its type), a code and
@@ -227,8 +248,8 @@ const WARNING_WITHOUT_ERROR = 'BackupWarning';
 
 /**
  * The rename at the end of B8 failed (ADR-0020 §1), or protecting the manual backups before it did,
- * full storage included (ADR-0048 §3, §6). For the second, the message of ADR-0048 §3 applies, not
- * the general one of ADR-0020 §2; the screen still shows the general one (open part of #314).
+ * full storage included (ADR-0048 §3, §6). For the second, the outcome also has `protectingFailed`,
+ * and the message of ADR-0048 §3 applies, not the general one of ADR-0020 §2.
  */
 const END_OF_B8_FAILURE: BackupArchiveFailure = Object.freeze({
   code: 'archive-failed',
@@ -261,6 +282,7 @@ export async function runBackupSteps(options: BackupStepsOptions): Promise<Backu
     status: 'done',
     zipPath: options.zipPath,
     missingFiles: upToRename.snapshot.missingFiles.length,
+    protectedFolders: upToRename.protectedFolders,
     warnings: stepsAfterRename(options, work, upToRename.protectedFolders),
   };
 }
@@ -324,7 +346,7 @@ async function stepsUpToRename(options: BackupStepsOptions, work: WorkPaths): Pr
       // No pause from here to the rename, so a renamed ZIP always has every mark in place.
       protectedFolders = writeKeepMarks(files, plan.value);
     } catch (error) {
-      return failed(options, { failure: END_OF_B8_FAILURE, error, phase: 'B8' });
+      return failedToProtect(options, error);
     }
   }
 
@@ -352,6 +374,19 @@ function planBackupProtection(
     reportError: (error) =>
       report({ name: nameOfError(error), code: codeOfError(error), step: 'protect-backups' }),
   });
+}
+
+/** The failure of ADR-0048 §3, with the backup that caused it if the error names one. */
+function failedToProtect(
+  options: BackupStepsOptions,
+  thrown: unknown,
+): Extract<BackupStepsOutcome, { readonly status: 'failed' }> {
+  const [takenAt, error] =
+    thrown instanceof FolderNotProtectedError ? [thrown.takenAt, thrown.cause] : [null, thrown];
+  return {
+    ...failed(options, { failure: END_OF_B8_FAILURE, error, phase: 'B8' }),
+    protectingFailed: { takenAt },
+  };
 }
 
 /** What `excludeFolderFromDeviceBackup` needs; the options of every backup have it. */

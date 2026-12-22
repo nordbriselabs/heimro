@@ -871,7 +871,27 @@ export const de = {
       // After sharing: the target app may still be reading the file, which a new backup deletes.
       waitForArrival:
         'Erst ein neues Backup erstellen, wenn die Datei am Ziel angekommen ist. Ein neues Backup kann dieses löschen, und die Übertragung könnte abbrechen.',
+      // Previous backups with a `keep.mark` (ADR-0048 §5); `moment` is `backup.moment`.
+      protected_one:
+        'Das Backup vom {{moment}} bleibt auf diesem Gerät, weil es vielleicht fehlende Fotos oder Dokumente enthält. Heimro löscht es nicht von selbst.',
+      protected_other:
+        '{{count}} frühere Backups bleiben auf diesem Gerät, weil sie vielleicht fehlende Fotos oder Dokumente enthalten. Heimro löscht sie nicht von selbst. Das neueste davon ist vom {{moment}}.',
       share: 'Teilen',
+    },
+    // With the time, so two backups of the same day are not mixed up.
+    moment: '{{date}}, {{time}} Uhr',
+    sharePrevious: 'Backup vom {{moment}} teilen',
+    // A previous backup may hold missing files, and Heimro could not protect it (ADR-0048 §3).
+    protectingFailed: {
+      message:
+        'Auf diesem Gerät fehlen Fotos oder Dokumente. Heimro konnte nicht sicherstellen, dass ein früheres Backup erhalten bleibt, das sie vielleicht noch enthält. Deshalb wurde kein neues Backup gespeichert und kein früheres ersetzt. Die Daten sind unverändert.',
+      affected: 'Betroffen ist das Backup vom {{moment}}.',
+      next: 'Erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und das Backup erneut erstellen. Hilft auch das nicht, den Support kontaktieren.',
+      share:
+        'Frühere Backups lassen sich hier teilen. Am besten jetzt an einem anderen Ort ablegen, zum Beispiel auf einem Computer.',
+      // After sharing: the target app may still be reading the file, which a new backup can delete.
+      waitForArrival:
+        'Erst erneut versuchen, wenn die Datei am Ziel angekommen ist. Ein neues Backup kann ein früheres löschen, und die Übertragung könnte abbrechen.',
     },
     // The title of Android's share dialog.
     shareDialogTitle: 'Backup teilen',
@@ -879,6 +899,8 @@ export const de = {
       title: 'Backup nicht geteilt',
       message:
         'Heimro konnte das Teilen nicht öffnen oder die Backup-Datei nicht lesen. Die Daten in Heimro sind unverändert. Erneut teilen. Klappt es wieder nicht, ein neues Backup erstellen.',
+      previous:
+        'Heimro konnte das Teilen nicht öffnen oder das Backup vom {{moment}} nicht lesen. Die Daten in Heimro sind unverändert. Erneut teilen. Klappt es wieder nicht, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und das Backup erneut erstellen.',
       retry: 'Erneut teilen',
     },
     // No backup can be made now (`NoBackupReason`).

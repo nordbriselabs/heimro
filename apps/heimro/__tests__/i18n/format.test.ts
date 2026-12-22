@@ -78,6 +78,11 @@ describe('createFormatters', () => {
     expect(de.date(sunday.getTime())).toBe('22.11.2026');
   });
 
+  it('formats the time of day with 24 hours', () => {
+    expect(de.time(new Date('2026-11-22T00:05:00'))).toBe('00:05');
+    expect(de.time(new Date('2026-11-22T14:30:00').getTime())).toBe('14:30');
+  });
+
   it('formats numbers', () => {
     expect(de.number(1234.5)).toBe('1.234,5');
   });

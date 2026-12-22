@@ -19,6 +19,9 @@
  * the same rule, but a read that fails in one and not in the other, or a folder that changes in
  * between, can make them see different states, so what the dialog names or offers to share is
  * what the rule would delete at the time of the lookup, not a promise about B8's deletion.
+ *
+ * `findShareableManualBackups` lists every intact backup instead, for the offers to share after a
+ * backup (ADR-0048 §3, §5).
  */
 import { joinPath } from '../database/paths';
 import { BACKUPS_FOLDER, MANUAL_BACKUPS_FOLDER } from './backup-layout';
@@ -38,7 +41,7 @@ export type PreviousBackupFiles = Pick<
   'documentDirectory' | 'kind' | 'list' | 'readEnd'
 >;
 
-/** A replaced manual backup whose ZIP ends intact, so it may be shared (ADR-0012 §6). */
+/** A manual backup whose ZIP ends intact, so it may be shared (ADR-0012 §6). */
 export interface ShareableManualBackup {
   /** Its `<ms>` folder name (ADR-0012 §6). */
   readonly takenAt: number;
@@ -93,6 +96,33 @@ export function findPreviousManualBackup(
   }
 }
 
+/**
+ * Every manual backup whose ZIP ends intact, newest first; sharing one checks it again
+ * (`ShareableZip`). Never throws: a folder that cannot be listed is reported and left out, so it
+ * hides no other backup.
+ */
+export function findShareableManualBackups({
+  files,
+  report,
+}: FindPreviousManualBackupOptions): readonly ShareableManualBackup[] {
+  const listOrNothing = (path: string): readonly string[] => {
+    try {
+      return files.list(path);
+    } catch (error) {
+      report({ name: nameOfError(error), ...LOOKUP_REPORT });
+      return [];
+    }
+  };
+  try {
+    return judgeManualFolders({ files: { ...files, list: listOrNothing }, report })
+      .flatMap(shareableOf)
+      .sort((a, b) => b.takenAt - a.takenAt);
+  } catch (error) {
+    report({ name: nameOfError(error), ...LOOKUP_REPORT });
+    return [];
+  }
+}
+
 /** Every `<ms>` folder in `backups/manual/` with its state, in listing order. */
 function judgeManualFolders({
   files,
@@ -127,7 +157,7 @@ function pickPreviousBackup(replaced: readonly JudgedManualBackupFolder[]): Prev
 }
 
 /** `folder` as a backup to share if its ZIP ends intact, else nothing. */
-function shareableOf(folder: JudgedManualBackupFolder): ShareableManualBackup[] {
+function shareableOf(folder: ManualBackupFolder): ShareableManualBackup[] {
   const shareablePath = intactZipPathOf(folder);
   return shareablePath === null ? [] : [{ takenAt: folder.takenAt, shareablePath }];
 }
