@@ -1,0 +1,5 @@
+{
+  "ios": {
+    "NSCameraUsageDescription": "Heimro nimmt mit der Kamera Fotos von deinen Wänden auf. Die Fotos bleiben auf deinem Gerät."
+  }
+}
