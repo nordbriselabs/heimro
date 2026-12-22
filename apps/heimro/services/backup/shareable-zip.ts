@@ -1,7 +1,7 @@
 /**
  * What may go into the system's share dialog (ADR-0012 §6, ADR-0044 "Allowed use"): only a finished
- * manual backup or support data ZIP whose end record was just read back intact. `expo-sharing`
- * itself accepts any path the app can read, `home.db` included, so the share adapter
+ * manual backup, one-time copy of a safety backup or support data ZIP whose end record was just read
+ * back intact, never `safety.zip` or `pending.zip` themselves. `expo-sharing` itself accepts any path the app can read, `home.db` included, so the share adapter
  * (`expo-share-zip.ts`) takes a `ShareableZip`, never a string, and only the checks here can create
  * one.
  */
@@ -12,13 +12,14 @@ import type { FileStat } from '../files/file-stat';
 import { BACKUPS_FOLDER, MANUAL_BACKUPS_FOLDER, ZIP_SUFFIX } from './backup-layout';
 import type { LeftoverFiles } from './leftover-cleanup';
 import { isManualBackupFolderName } from './manual-backup-folders';
+import { isSharedBackupZipPath } from './safety-backup-copy';
 import { isSupportDataZipPath } from './support-data';
 
 /** The read-only file operations of the check; `kind` never follows a link. */
 export type ShareableZipFiles = Pick<LeftoverFiles, 'documentDirectory' | 'kind' | 'readEnd'>;
 
-/** The read-only file operations of the check of support data, which lies in the cache. */
-export interface SupportZipFiles extends Pick<LeftoverFiles, 'readEnd'> {
+/** The read-only file operations of the checks of a ZIP that lies in the cache. */
+export interface CachedZipFiles extends Pick<LeftoverFiles, 'readEnd'> {
   /** The app's cache directory, a plain absolute path without trailing `/`. */
   readonly cacheDirectory: string;
   readonly fileStat: FileStat;
@@ -60,8 +61,26 @@ export class ShareableZip {
    *
    * @throws {ZipNotShareableError} otherwise, also if a read failed.
    */
-  static ofSupportData(files: SupportZipFiles, zipPath: string): ShareableZip {
-    return ShareableZip.ifTrue(() => isFinishedSupportData(files, zipPath), zipPath);
+  static ofSupportData(files: CachedZipFiles, zipPath: string): ShareableZip {
+    return ShareableZip.ifTrue(
+      () => isSupportDataZipPath(files.cacheDirectory, zipPath) && isIntactInCache(files, zipPath),
+      zipPath,
+    );
+  }
+
+  /**
+   * Checks `zipPath` right before it is shared: it is a finished one-time copy of a safety backup in
+   * its own random folder below `<cache>/shared-backup/`, reached without a link, and its end record
+   * is intact. `copySafetyBackup` gives a copy this name only after comparing its size and SHA-256
+   * with the source's.
+   *
+   * @throws {ZipNotShareableError} otherwise, also if a read failed.
+   */
+  static ofSafetyBackupCopy(files: CachedZipFiles, zipPath: string): ShareableZip {
+    return ShareableZip.ifTrue(
+      () => isSharedBackupZipPath(files.cacheDirectory, zipPath) && isIntactInCache(files, zipPath),
+      zipPath,
+    );
   }
 
   private static ifTrue(check: () => boolean, zipPath: string): ShareableZip {
@@ -77,9 +96,9 @@ export class ShareableZip {
   }
 }
 
-function isFinishedSupportData(files: SupportZipFiles, zipPath: string): boolean {
+/** Whether a regular file with an intact ZIP end sits at `zipPath`, reached without a link. */
+function isIntactInCache(files: CachedZipFiles, zipPath: string): boolean {
   const { cacheDirectory, fileStat } = files;
-  if (!isSupportDataZipPath(cacheDirectory, zipPath)) return false;
   // `lstat` sees a link at the ZIP itself, the real path one on the way to it.
   if (fileStat.lstat(zipPath)?.type !== 'file') return false;
   const namedPath = `${fileStat.realpath(cacheDirectory)}${zipPath.slice(cacheDirectory.length)}`;

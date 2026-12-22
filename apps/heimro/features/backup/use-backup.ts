@@ -17,13 +17,15 @@ import type {
   UnprotectedBackup,
 } from '../../services/backup/manual-backup';
 import type { ShareableManualBackup } from '../../services/backup/previous-manual-backup';
+import type { SafetyBackupKind } from '../../services/backup/safety-backup-copy';
 import type { AskDialog } from '../../services/dialog';
 import type { SupportDiagnosis } from '../../services/support/contact-support';
 import { nextFrame } from './next-frame';
+import type { SafetyBackupService } from './use-safety-backup';
 import type { SupportDataService } from './use-support-data';
 
 /** What the screen needs from the device; must be stable. */
-export interface BackupService extends SupportDataService {
+export interface BackupService extends SupportDataService, SafetyBackupService {
   /** Why no backup can be made right now, or null if one can. */
   noBackupReason(): NoBackupReason | null;
   /** Creates a manual backup (`createManualBackup`). */
@@ -71,6 +73,8 @@ export type BackupView =
       readonly unprotected?: UnprotectedBackup;
       /** The finished backups the screen offers to share where there are ways out. */
       readonly finished: readonly ShareableManualBackup[];
+      /** The safety backups the screen offers there too, each as a one-time copy (ADR-0044). */
+      readonly safetyBackups: readonly SafetyBackupKind[];
       readonly share: ShareProgress;
     }
   | { readonly kind: 'blocked'; readonly blocked: BlockedBackup }
@@ -113,7 +117,8 @@ function viewOf(outcome: CreateBackupOutcome, service: BackupService): BackupVie
     case 'failed': {
       const { failure, unprotected } = outcome;
       const finished = unprotected?.shareable ?? service.finishedBackups();
-      return { kind: 'failed', failure, unprotected, finished, share: NOT_SHARED };
+      const safetyBackups = service.finishedSafetyBackups();
+      return { kind: 'failed', failure, unprotected, finished, safetyBackups, share: NOT_SHARED };
     }
     case 'unavailable':
       return { kind: 'unavailable', reason: outcome.reason };

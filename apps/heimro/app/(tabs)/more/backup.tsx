@@ -6,6 +6,12 @@ import {
   liveNoBackupReason,
   shareLiveManualBackup,
 } from '../../../services/backup/expo-manual-backup';
+import {
+  copyLiveSafetyBackup,
+  discardLiveSafetyBackupCopy,
+  finishedLiveSafetyBackups,
+} from '../../../services/backup/expo-safety-backup-copy';
+import { shareLiveSafetyBackupCopy } from '../../../services/backup/expo-share-safety-backup';
 import { shareLiveSupportData } from '../../../services/backup/expo-share-support-data';
 import {
   discardLiveSupportData,
@@ -20,6 +26,10 @@ const liveBackupService: BackupService = {
   create: createLiveManualBackup,
   share: shareLiveManualBackup,
   finishedBackups: finishedLiveManualBackups,
+  finishedSafetyBackups: finishedLiveSafetyBackups,
+  copySafetyBackup: copyLiveSafetyBackup,
+  shareSafetyBackupCopy: shareLiveSafetyBackupCopy,
+  discardSafetyBackupCopy: discardLiveSafetyBackupCopy,
   writeSupportData: (state) => writeLiveSupportData(state).then(({ path }) => path),
   shareSupportData: shareLiveSupportData,
   discardSupportData: discardLiveSupportData,

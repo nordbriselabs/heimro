@@ -96,9 +96,8 @@ function runLiveManualBackup(request: CreateBackupRequest): Promise<CreateBackup
 }
 
 /**
- * Every intact manual backup on the device, newest first, for the ways out of ADR-0012 §9. Not
- * `safety.zip` and `pending.zip`: they may be shared only as a one-time copy (ADR-0044), which is
- * not built yet, and no restore can have made one.
+ * Every intact manual backup on the device, newest first, for the ways out of ADR-0012 §9. The
+ * safety backups are shared only as a one-time copy (`expo-safety-backup-copy.ts`, ADR-0044).
  */
 export function finishedLiveManualBackups(): readonly ShareableManualBackup[] {
   return findShareableManualBackups({

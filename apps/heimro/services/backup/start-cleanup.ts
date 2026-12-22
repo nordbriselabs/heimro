@@ -1,8 +1,9 @@
 /**
  * The start cleanup run of ADR-0025 §1: under the data lock, after the first screen, behind the
  * crash guard of §5, it empties `<cache>/support/` on every start (step 1, #250), empties
- * `<cache>/photo-pipeline/` under the capture lock on every start (step 1a, ADR-0027 §8), runs
- * the leftover cleanup of ADR-0012 §5 on a normal start (step 2) and keeps the backup folders out
+ * `<cache>/photo-pipeline/` under the capture lock on every start (step 1a, ADR-0027 §8), empties
+ * `<cache>/shared-backup/` on every start (step 1b, ADR-0044), runs the leftover cleanup of ADR-0012
+ * §5 on a normal start (step 2) and keeps the backup folders out
  * of the iOS device backup on every start (step 3, ADR-0039 §3). Pure over injected dependencies;
  * `expo-start-cleanup.ts` wires the real ones.
  *
@@ -78,6 +79,11 @@ export interface StartCleanupOptions {
    */
   readonly emptyPhotoPipeline: () => void;
   /**
+   * Empties `<cache>/shared-backup/` with the link-safe removal (`removeSharedBackups`), which loads
+   * `FileStat` on its first use. May throw; the run reports the error and goes on with step 2.
+   */
+  readonly removeSharedBackups: () => void;
+  /**
    * Runs the leftover cleanup over the link-safe adapter (#175), which loads `FileStat` on its
    * first use, and reports its errors to `reportError`, which never throws. May throw, for
    * example if the adapter cannot be created.
@@ -104,11 +110,13 @@ export interface StartCleanupOptions {
  *    does not skip the steps after it.
  * 5. On every start, takes the capture lock, waiting for a running capture phase, and empties
  *    `<cache>/photo-pipeline/` (ADR-0027 §8, step 1a). A failure is reported and does not skip
- *    step 6.
- * 6. On a normal start only, runs the leftover cleanup (ADR-0025 §1, step 2).
- * 7. On every start, keeps the backup folders out of the iOS device backup (ADR-0039 §3, step 3),
+ *    the steps after it.
+ * 6. On every start, a restore marker or not, empties `<cache>/shared-backup/` (ADR-0044, step 1b).
+ *    A failure is reported and does not skip step 7.
+ * 7. On a normal start only, runs the leftover cleanup (ADR-0025 §1, step 2).
+ * 8. On every start, keeps the backup folders out of the iOS device backup (ADR-0039 §3, step 3),
  *    also when an earlier step failed. A failure is reported and changes no outcome.
- * 8. Deletes the guard file, in every outcome of steps 4 to 7.
+ * 9. Deletes the guard file, in every outcome of steps 4 to 8.
  *
  * The lock is requested synchronously, so every backup, restore or support data write asked for
  * later queues behind the run. The run does not block writes: it never touches `data/`'s content
@@ -144,6 +152,7 @@ async function cleanUpBehindGuard(options: StartCleanupOptions): Promise<StartCl
   try {
     removeSupportDataSafely(options);
     await emptyPhotoPipelineSafely(options);
+    removeSharedBackupsSafely(options);
     try {
       if (!options.normalStart()) return 'not-a-normal-start';
       return runLeftoverCleanupSafely(options);
@@ -225,6 +234,33 @@ export class PhotoPipelineCleanupFailedError extends Error {
 
   constructor(cause: unknown) {
     super('emptying the photo pipeline folder at start failed', { cause });
+  }
+}
+
+/**
+ * Step 1b: empties `<cache>/shared-backup/` on every start, whatever the data folder's state
+ * (ADR-0044). Never throws: an error is reported as a `SharedBackupAtStartError`, so the steps after
+ * it still run, and the copy stays until a later run or the next copy.
+ */
+function removeSharedBackupsSafely(options: StartCleanupOptions): void {
+  try {
+    options.removeSharedBackups();
+  } catch (error) {
+    options.reportError(new SharedBackupAtStartError(error));
+  }
+}
+
+/**
+ * Step 1b of the run, emptying `<cache>/shared-backup/`, failed. `message` is fixed and holds no
+ * path; the original error is the `cause`, which is never logged (ADR-0025 §6).
+ */
+export class SharedBackupAtStartError extends Error {
+  override readonly name = 'SharedBackupAtStartError';
+  readonly code = 'sharedBackupAtStartFailed';
+  readonly step = 'shared-backup';
+
+  constructor(cause: unknown) {
+    super('removing the shared backup copy at start failed', { cause });
   }
 }
 
@@ -358,6 +394,7 @@ export function describeStartCleanupError(error: unknown): Readonly<Record<strin
     error instanceof StartCleanupGuardError ||
     error instanceof SupportDataAtStartError ||
     error instanceof PhotoPipelineCleanupFailedError ||
+    error instanceof SharedBackupAtStartError ||
     error instanceof DeviceBackupExclusionAtStartError
   ) {
     return { name: error.name, code: error.code, step: error.step };
