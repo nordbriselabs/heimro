@@ -34,6 +34,7 @@ const SETUP_RAN_BY_REASON = {
   'rollback-failed': true,
   'connection-setup-failed': false,
   'data-folder-unexpected': false,
+  'restore-recovery-failed': false,
   unexpected: false,
   'snapshot-damaged': false,
   'unknown-enum-value': false,

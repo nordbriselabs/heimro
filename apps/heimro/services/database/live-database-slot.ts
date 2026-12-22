@@ -51,8 +51,10 @@ export function holdDatabase(started: StartedDatabase, scope: SlotScope = global
 /**
  * Empties the slot and returns what it held. Only for the retry of safe mode
  * (`retry-database-start.ts`), which calls it under the data lock after it closed the held
- * connection, and for the close after a `rollback-failed` (`close-after-rollback-failed.ts`).
- * Both store what follows in the same synchronous step.
+ * connection, for the close after a `rollback-failed` (`close-after-rollback-failed.ts`), and for
+ * the lock after a restore that could not be finished (`hold-restore-recovery-failed.ts`), which
+ * closes nothing and keeps the held connection named. All store what follows in the same
+ * synchronous step.
  */
 export function releaseDatabase(scope: SlotScope = globalThis): StartedDatabase | undefined {
   const held = scope[SLOT_PROPERTY];

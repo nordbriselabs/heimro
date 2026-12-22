@@ -88,14 +88,23 @@ const RETRY_CANNOT_HELP: ReadonlySet<FailedStartStatus['reason']> = new Set([
 ]);
 
 /**
+ * Reasons whose state only the start-up recovery may touch: safe mode offers no button for them,
+ * whatever else the status says.
+ */
+const RECOVERY_OWNS: ReadonlySet<FailedStartStatus['reason']> = new Set([
+  'data-folder-unexpected',
+  'restore-recovery-failed',
+]);
+
+/**
  * Whether a second start may fix `status`, so safe mode offers "Erneut versuchen" and the retry
- * runs. Not with `restartRequired` (only a full restart helps), not for `data-folder-unexpected`
- * (the start-up recovery owns that state), and not where only an update helps – unless storage
- * ran out, which freeing storage and retrying always may fix.
+ * runs. Not with `restartRequired` (only a full restart helps), not for a state the start-up
+ * recovery owns (`RECOVERY_OWNS`), and not where only an update helps – unless storage ran out,
+ * which freeing storage and retrying always may fix.
  */
 export function retryCanHelp(status: FailedStartStatus): boolean {
   if (status.restartRequired) return false;
-  if (status.reason === 'data-folder-unexpected') return false;
+  if (RECOVERY_OWNS.has(status.reason)) return false;
   return status.storageFull || !RETRY_CANNOT_HELP.has(status.reason);
 }
 
@@ -108,9 +117,17 @@ const UNEXPECTED: SafeModeTexts = Object.freeze({
   message: 'safeMode.message.unexpected',
 });
 
+/** The data was not opened, because only the start-up recovery may touch its folder. */
+const DATA_FOLDER_UNEXPECTED: SafeModeTexts = Object.freeze({
+  title: 'safeMode.title.cannotOpen',
+  message: 'safeMode.message.dataFolderUnexpected',
+});
+
 /**
  * Maps a failed start to its safe-mode keys.
  *
+ * - `restore-recovery-failed`: the texts of `data-folder-unexpected`, which ask for a full restart
+ *   too, also with `restartRequired`, until it gets its own (#305).
  * - `restartRequired`: a ROLLBACK failed and the connection may still be inside a transaction
  *   (home-core's `SnapshotKeptReason`), so only a full restart helps; no button touches the
  *   database before it.
@@ -121,6 +138,7 @@ const UNEXPECTED: SafeModeTexts = Object.freeze({
  */
 export function safeModeMessageKeys(failure: SafeModeFailure): SafeModeMessageKeys {
   const { status } = failure;
+  if (status.reason === 'restore-recovery-failed') return withActions(DATA_FOLDER_UNEXPECTED, []);
   if (status.restartRequired) {
     return withActions(
       { title: 'safeMode.title.restartRequired', message: 'safeMode.message.restartRequired' },
@@ -136,7 +154,7 @@ export function safeModeMessageKeys(failure: SafeModeFailure): SafeModeMessageKe
  * recovery may touch.
  */
 function offeredActions({ status, hasConnection }: SafeModeFailure): SafeModeAction[] {
-  if (status.reason === 'data-folder-unexpected') return [];
+  if (RECOVERY_OWNS.has(status.reason)) return [];
   const actions: SafeModeAction[] = [];
   if (status.storageFull) actions.push('manage-storage');
   if (retryCanHelp(status)) actions.push('retry');
@@ -173,10 +191,8 @@ function textsFor(status: FailedStartStatus): SafeModeTexts {
     case 'snapshot-failed':
       return { title: 'safeMode.title.cannotOpen', message: 'safeMode.message.snapshotFailed' };
     case 'data-folder-unexpected':
-      return {
-        title: 'safeMode.title.cannotOpen',
-        message: 'safeMode.message.dataFolderUnexpected',
-      };
+    case 'restore-recovery-failed':
+      return DATA_FOLDER_UNEXPECTED;
     case 'connection-setup-failed':
     case 'unexpected':
     case 'snapshot-damaged':
