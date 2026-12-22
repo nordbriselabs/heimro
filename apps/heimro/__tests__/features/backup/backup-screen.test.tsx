@@ -51,6 +51,8 @@ const PREVIOUS_ZIP = `${DOCUMENTS}/backups/manual/1796083200000/Heimro-Backup-20
 
 const CREATE = 'Backup erstellen';
 const SUPPORT = 'Support kontaktieren';
+const WAIT_FOR_ARRIVAL = /^Erst ein neues Backup erstellen, wenn die Datei am Ziel/;
+const KEEP_HEIMRO = 'Heimro selbst und die Daten von Heimro dabei nicht löschen';
 const UNENCRYPTED = /nicht verschlüsselt und enthält alles/;
 
 const button = (name: string) => screen.getByRole('button', { name });
@@ -370,14 +372,47 @@ describe('sharing', () => {
       .fn<BackupService['share']>()
       .mockRejectedValueOnce(new Error('test: no dialog'))
       .mockResolvedValue(undefined);
-    await endWith(CREATED, { share });
+    await endWith(
+      {
+        status: 'created',
+        backup: { zipPath: ZIP, takenAt: NOW, size: 12_300_000, missingFiles: 2 },
+      },
+      { share },
+    );
 
     await press('Teilen');
     expect(screen.getByText('Backup nicht geteilt')).toBeOnTheScreen();
+    // What the backup is stays on the screen.
+    expect(screen.getByText('Backup vom Freitag, 1. Januar 2027')).toBeOnTheScreen();
+    expect(screen.getByText('Größe: 13 MB')).toBeOnTheScreen();
+    expect(screen.getByText(/^2 Fotos oder Dokumente fehlen/)).toBeOnTheScreen();
+    expect(screen.queryByText(WAIT_FOR_ARRIVAL)).toBeNull();
     await press('Erneut teilen');
 
     expect(share).toHaveBeenCalledTimes(2);
     expect(screen.getByText('Backup erstellt und geprüft')).toBeOnTheScreen();
+  });
+
+  it('says to share before leaving, and after sharing to wait before a new backup', async () => {
+    const share = jest
+      .fn<BackupService['share']>()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValue(new Error('test: no dialog'));
+    await endWith(CREATED, { share });
+    expect(screen.getByText(/^Dieses Backup jetzt teilen/)).toBeOnTheScreen();
+    expect(screen.queryByText(WAIT_FOR_ARRIVAL)).toBeNull();
+
+    await press('Teilen');
+    expect(screen.getByText(WAIT_FOR_ARRIVAL)).toBeOnTheScreen();
+
+    // A failed second share does not end the first one: its target may still be reading.
+    await press('Teilen');
+    expect(screen.getByText('Backup nicht geteilt')).toBeOnTheScreen();
+    expect(screen.getByText(WAIT_FOR_ARRIVAL)).toBeOnTheScreen();
+
+    // The new backup has not been shared yet.
+    await press(CREATE);
+    expect(screen.queryByText(WAIT_FOR_ARRIVAL)).toBeNull();
   });
 
   it('changes nothing when it ends after the user left', async () => {
@@ -444,6 +479,7 @@ describe('a backup that failed', () => {
     await press('Speicher verwalten');
 
     expect(alert.last().title).toBe('Einstellungen nicht geöffnet');
+    expect(alert.last().message).toContain(KEEP_HEIMRO);
     await alert.press('Schließen');
   });
 
@@ -511,7 +547,9 @@ describe('a backup that did not start', () => {
 describe('when no backup can be made', () => {
   it.each([
     ['storage-full', /zu wenig Speicher frei/, true],
+    ['storage-full', new RegExp(KEEP_HEIMRO), true],
     ['not-opened', /beim Start nicht öffnen/, false],
+    ['restart-required', /nicht sauber abbrechen.*Heimro ganz schließen/, false],
     ['check-stuck', /reagiert nicht mehr/, false],
   ] as const)('says so at once: %s', async (reason, text, storage) => {
     const contactSupport = jest.fn<BackupService['contactSupport']>().mockResolvedValue();

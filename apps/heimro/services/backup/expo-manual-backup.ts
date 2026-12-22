@@ -34,6 +34,20 @@ import { ShareableZip } from './shareable-zip';
  */
 let checkIsStuck = false;
 
+/**
+ * Every request that has not settled. More than one is open when the user left the screen during a
+ * backup and started the next one, which waits for the lock the first one holds.
+ */
+const openRequests = new Set<CreateBackupRequest>();
+
+/** Refuses every later backup and tells every open request, since none of them can end any more. */
+function markCheckStuck(): void {
+  checkIsStuck = true;
+  const waiting = [...openRequests];
+  openRequests.clear();
+  for (const request of waiting) request.onStuck();
+}
+
 /** Why no backup can be made right now, or null if one can; the screen reads it when it opens. */
 export function liveNoBackupReason(): NoBackupReason | null {
   const source = sourceOf(startedDatabase());
@@ -44,11 +58,16 @@ export function liveNoBackupReason(): NoBackupReason | null {
 export async function createLiveManualBackup(
   request: CreateBackupRequest,
 ): Promise<CreateBackupOutcome> {
+  openRequests.add(request);
+  try {
+    return await runLiveManualBackup(request);
+  } finally {
+    openRequests.delete(request);
+  }
+}
+
+function runLiveManualBackup(request: CreateBackupRequest): Promise<CreateBackupOutcome> {
   const started = startedDatabase();
-  const onStuck = (): void => {
-    checkIsStuck = true;
-    request.onStuck();
-  };
   return createManualBackup(request, {
     lock: appDataLock(),
     cleanup: {
@@ -59,7 +78,10 @@ export async function createLiveManualBackup(
     },
     files: createExpoManualBackupFiles(),
     source: sourceOf(started),
-    steps: createExpoBackupSteps({ liveDatabase: () => connectionIfStillHeld(started), onStuck }),
+    steps: createExpoBackupSteps({
+      liveDatabase: () => connectionIfStillHeld(started),
+      onStuck: markCheckStuck,
+    }),
     deviceBackup: {
       fileStat: lazyFileStat(loadStoredFileStat),
       exclusion: createDeviceBackupExclusion(),
@@ -105,8 +127,9 @@ function sourceOf(started: StartedDatabase | undefined): BackupSource {
   }
   const { actions } = safeModeMessageKeys({ status, hasConnection: connection !== null });
   if (actions.some(({ kind }) => kind === 'create-backup')) return { kind: 'safe' };
-  const storageFull = status.storageFull && !status.restartRequired;
-  return { kind: 'none', reason: storageFull ? 'storage-full' : 'not-opened' };
+  // Before the storage: after a failed ROLLBACK only a restart helps, however much is free.
+  if (status.restartRequired) return { kind: 'none', reason: 'restart-required' };
+  return { kind: 'none', reason: status.storageFull ? 'storage-full' : 'not-opened' };
 }
 
 /**

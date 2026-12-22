@@ -43,7 +43,13 @@ export type BackupView =
   | { readonly kind: 'idle' }
   | { readonly kind: 'busy'; readonly phase: BackupPhase; readonly cancelling: boolean }
   | { readonly kind: 'cancelled' }
-  | { readonly kind: 'created'; readonly backup: CreatedBackup; readonly share: ShareState }
+  | {
+      readonly kind: 'created';
+      readonly backup: CreatedBackup;
+      readonly share: ShareState;
+      /** The share dialog opened and closed at least once, so an app may still read the ZIP. */
+      readonly shared: boolean;
+    }
   | { readonly kind: 'failed'; readonly failure: BackupStepsFailure }
   | { readonly kind: 'blocked'; readonly blocked: BlockedBackup }
   | { readonly kind: 'unavailable'; readonly reason: NoBackupReason };
@@ -81,7 +87,7 @@ function initialView(service: BackupService): BackupView {
 function viewOf(outcome: CreateBackupOutcome): BackupView {
   switch (outcome.status) {
     case 'created':
-      return { kind: 'created', backup: outcome.backup, share: 'ready' };
+      return { kind: 'created', backup: outcome.backup, share: 'ready', shared: false };
     case 'cancelled':
       return { kind: 'cancelled' };
     case 'failed':
@@ -149,7 +155,11 @@ export function useBackup(service: BackupService, ask: AskDialog): BackupState {
     sharing.current = true;
     const show = (state: ShareState): void => {
       if (!mounted.current) return;
-      setView((shown) => (shown.kind === 'created' ? { ...shown, share: state } : shown));
+      setView((shown) =>
+        shown.kind === 'created'
+          ? { ...shown, share: state, shared: shown.shared || state === 'ready' }
+          : shown,
+      );
     };
     show('sharing');
     void service

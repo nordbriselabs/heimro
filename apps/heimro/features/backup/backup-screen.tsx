@@ -217,25 +217,19 @@ function unavailableText(reason: NoBackupReason, t: TFunction): string {
       return t('backup.unavailable.storageFull');
     case 'not-opened':
       return t('backup.unavailable.notOpened');
+    case 'restart-required':
+      return t('backup.unavailable.restartRequired');
     case 'check-stuck':
       return t('backup.unavailable.checkStuck');
   }
 }
 
-/** The finished backup with its date, size and missing files, or that sharing it failed. */
+/** The finished backup with its date, size and missing files, also after sharing it failed. */
 function createdMessage(
-  { backup, share: state }: Extract<BackupView, { readonly kind: 'created' }>,
+  { backup, share: state, shared }: Extract<BackupView, { readonly kind: 'created' }>,
   share: () => void,
   t: TFunction,
-): Message | null {
-  if (state === 'failed') {
-    return {
-      tone: 'error',
-      title: t('backup.shareFailed.title'),
-      lines: [t('backup.shareFailed.message')],
-      buttons: [{ key: 'share', label: t('backup.shareFailed.retry'), onPress: share }],
-    };
-  }
+): Message {
   const { takenAt, size, missingFiles } = backup;
   const lines: string[] = [t('backup.created.takenAt', { date: format.dateLong(takenAt) })];
   if (size !== null) {
@@ -243,6 +237,16 @@ function createdMessage(
     lines.push(t('backup.created.size', { megabytes }));
   }
   if (missingFiles > 0) lines.push(t('backup.created.missingFiles', { count: missingFiles }));
+  lines.push(t('backup.created.shareBeforeLeaving'));
+  if (shared) lines.push(t('backup.created.waitForArrival'));
+  if (state === 'failed') {
+    return {
+      tone: 'error',
+      title: t('backup.shareFailed.title'),
+      lines: [t('backup.shareFailed.message'), ...lines],
+      buttons: [{ key: 'share', label: t('backup.shareFailed.retry'), onPress: share }],
+    };
+  }
   return {
     tone: 'plain',
     title: t('backup.created.title'),

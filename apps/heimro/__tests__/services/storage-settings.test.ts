@@ -31,14 +31,11 @@ describe('storageSettingsOpener', () => {
     expect(settings).not.toHaveBeenCalled();
   });
 
-  it("falls back to the app's own settings, and says when nothing opened", async () => {
+  it("says when nothing opened and never opens Heimro's own page, which can delete its data", async () => {
     jest.spyOn(Linking, 'sendIntent').mockRejectedValue(new Error('no such page'));
     const settings = jest.spyOn(Linking, 'openSettings').mockResolvedValue(undefined);
-    const open = androidOpener();
 
-    expect(await open()).toBe(true);
-
-    settings.mockRejectedValue(new Error('no settings'));
-    expect(await open()).toBe(false);
+    expect(await androidOpener()()).toBe(false);
+    expect(settings).not.toHaveBeenCalled();
   });
 });

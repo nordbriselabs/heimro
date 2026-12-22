@@ -2,6 +2,9 @@
  * "Speicher verwalten": the device's storage settings. Only Android lets an app open them; iOS has
  * no public link to them (ADR-0027), so there the button is left out and the message's text names
  * what to delete.
+ *
+ * Never falls back to `Linking.openSettings()`: that page belongs to Heimro itself, and Android's
+ * button to delete the app's data on it would destroy the only copy of the user's data (ADR-0003).
  */
 import { Linking, Platform } from 'react-native';
 
@@ -13,21 +16,13 @@ export function storageSettingsOpener(): (() => Promise<boolean>) | null {
   return Platform.OS === 'android' ? openStorageSettings : null;
 }
 
-/**
- * Opens the storage settings, or the app's own settings page (which leads to its storage) on a
- * device without them. Resolves with whether one of the two opened; never rejects.
- */
+/** Opens the storage settings. Resolves with whether they opened; never rejects. */
 async function openStorageSettings(): Promise<boolean> {
-  for (const open of [
-    () => Linking.sendIntent(STORAGE_SETTINGS_ACTION),
-    () => Linking.openSettings(),
-  ]) {
-    try {
-      await open();
-      return true;
-    } catch {
-      // Expected on a device without this page: the next one is tried, then the caller is told.
-    }
+  try {
+    await Linking.sendIntent(STORAGE_SETTINGS_ACTION);
+    return true;
+  } catch {
+    // Expected on a device without this page: the caller explains the way in a dialog.
+    return false;
   }
-  return false;
 }

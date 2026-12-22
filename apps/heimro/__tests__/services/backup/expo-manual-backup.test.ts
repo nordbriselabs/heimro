@@ -400,7 +400,7 @@ describe('a backup after a failed database start', () => {
   const reasons: [string, Parameters<typeof failStart>, string | null][] = [
     ['an open connection', [], null],
     ['no connection', [{ reason: 'unexpected' }, false], 'not-opened'],
-    ['a failed rollback', [{ restartRequired: true, storageFull: true }], 'not-opened'],
+    ['a failed rollback', [{ restartRequired: true, storageFull: true }], 'restart-required'],
     ['a full storage', [{ storageFull: true }], 'storage-full'],
   ];
 
@@ -432,8 +432,11 @@ describe('shareLiveManualBackup', () => {
 
 // Last: from then on this runtime refuses every backup, as the app does until it is closed.
 describe('a check of the copy that hangs', () => {
-  it('tells the screen once and refuses every later backup until the restart', async () => {
+  it('tells every open request once and refuses later backups until the restart', async () => {
     service.liveNoBackupReason();
+    // Ended before the hang: it hears nothing.
+    const ended = request();
+    createdBackup(await service.createLiveManualBackup(ended));
     const checkCopy = jest.requireActual<typeof import('../../../services/backup/expo-check-copy')>(
       '../../../services/backup/expo-check-copy',
     );
@@ -446,9 +449,17 @@ describe('a check of the copy that hangs', () => {
     void service.createLiveManualBackup(running);
     await new Promise<void>((resolve) => setTimeout(() => resolve(), 0));
 
+    // The user left the screen and started the next backup, which waits for the lock.
+    const waiting = request();
+    void service.createLiveManualBackup(waiting);
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 0));
+    expect(waiting.onPhase.mock.calls).toEqual([['waiting']]);
+
     stuck();
 
     expect(running.onStuck).toHaveBeenCalledTimes(1);
+    expect(waiting.onStuck).toHaveBeenCalledTimes(1);
+    expect(ended.onStuck).not.toHaveBeenCalled();
     expect(service.liveNoBackupReason()).toBe('check-stuck');
     expect(await service.createLiveManualBackup(request())).toEqual({
       status: 'unavailable',

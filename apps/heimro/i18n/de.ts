@@ -864,6 +864,11 @@ export const de = {
         '{{count}} Foto oder Dokument fehlt auf diesem Gerät und ist deshalb nicht im Backup. Alles andere ist enthalten.',
       missingFiles_other:
         '{{count}} Fotos oder Dokumente fehlen auf diesem Gerät und sind deshalb nicht im Backup. Alles andere ist enthalten.',
+      shareBeforeLeaving:
+        'Dieses Backup jetzt teilen: Nach dem Verlassen dieser Seite lässt es sich vorerst nicht mehr teilen.',
+      // After sharing: the target app may still be reading the file, which a new backup deletes.
+      waitForArrival:
+        'Erst ein neues Backup erstellen, wenn die Datei am Ziel angekommen ist. Ein neues Backup löscht dieses, und die Übertragung könnte abbrechen.',
       share: 'Teilen',
     },
     // The title of Android's share dialog.
@@ -878,7 +883,10 @@ export const de = {
     unavailable: {
       title: 'Backup gerade nicht möglich',
       storageFull:
-        'Auf dem Gerät ist zu wenig Speicher frei, deshalb konnte Heimro die Daten nicht öffnen und auch kein Backup erstellen. Die Daten sind sicher. Nicht mehr benötigte Dateien oder Apps löschen, dann Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Heimro selbst dabei nicht löschen, sonst gehen die Daten verloren.',
+        'Auf dem Gerät ist zu wenig Speicher frei, deshalb konnte Heimro die Daten nicht öffnen und auch kein Backup erstellen. Die Daten sind sicher. Nicht mehr benötigte Dateien oder Apps löschen, dann Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Heimro selbst und die Daten von Heimro dabei nicht löschen, sonst gehen die Daten verloren.',
+      // A failed rollback, also in the middle of a session (`safeMode.message.restartRequired`).
+      restartRequired:
+        'Beim Zugriff auf die Daten ist ein Fehler aufgetreten, und Heimro konnte den Vorgang nicht sauber abbrechen. Die Daten sind sicher. Bis zum Neustart lässt sich kein Backup erstellen, damit nichts Halbfertiges hineingerät. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und das Backup erneut erstellen.',
       notOpened:
         'Heimro konnte die Daten beim Start nicht öffnen und deshalb auch kein Backup erstellen. Heimro hat an den Daten nichts verändert. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Klappt es wieder nicht, den Support kontaktieren. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
       checkStuck:
@@ -889,7 +897,7 @@ export const de = {
     storageSettingsFailed: {
       title: 'Einstellungen nicht geöffnet',
       message:
-        'Heimro konnte die Speicher-Einstellungen nicht öffnen. Die Einstellungen des Geräts öffnen, dort nach „Speicher“ suchen und Platz schaffen.',
+        'Heimro konnte die Speicher-Einstellungen nicht öffnen. Die Einstellungen des Geräts öffnen, dort nach „Speicher“ suchen und Platz schaffen. Heimro selbst und die Daten von Heimro dabei nicht löschen, sonst gehen die Daten verloren.',
       close: 'Schließen',
     },
   },
@@ -1098,9 +1106,9 @@ export const de = {
     notCreatedTitle: 'Backup nicht erstellt',
     failedTitle: 'Backup fehlgeschlagen',
     storageWithPreviousBackup:
-      'Auf dem Gerät ist zu wenig Speicher frei. Für das Backup müssen mindestens {{megabytes}} MB frei sein. Fotos in der Galerie oder nicht mehr benötigte Apps löschen oder das vorherige Backup löschen und erneut versuchen.',
+      'Auf dem Gerät ist zu wenig Speicher frei. Für das Backup müssen mindestens {{megabytes}} MB frei sein. Fotos in der Galerie oder nicht mehr benötigte Apps löschen oder das vorherige Backup löschen und erneut versuchen. Heimro selbst und die Daten von Heimro dabei nicht löschen, sonst gehen die Daten verloren.',
     storageWithoutPreviousBackup:
-      'Auf dem Gerät ist zu wenig Speicher frei. Für das Backup müssen mindestens {{megabytes}} MB frei sein. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut versuchen.',
+      'Auf dem Gerät ist zu wenig Speicher frei. Für das Backup müssen mindestens {{megabytes}} MB frei sein. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut versuchen. Heimro selbst und die Daten von Heimro dabei nicht löschen, sonst gehen die Daten verloren.',
     tooManyFiles:
       'Heimro hat {{files}} Fotos und Dokumente gespeichert, den Papierkorb eingeschlossen. Ein Backup fasst höchstens {{limit}}. Den Papierkorb leeren und erneut versuchen. Hilft das nicht, den Support kontaktieren.',
     tooManyMissingFiles:

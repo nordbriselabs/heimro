@@ -55,6 +55,7 @@ describe('backupFailureMessage', () => {
         expect(message.title).toBe('Backup nicht erstellt');
         expect(message.message).toContain('mindestens 1.235 MB frei');
         expect(message.message).toContain('Fotos in der Galerie oder nicht mehr benötigte Apps');
+        expect(message.message).toContain('die Daten von Heimro dabei nicht löschen');
         expect(message.message).toContain('das vorherige Backup löschen');
         expect(labelsOf(failure, WITH_PREVIOUS_BACKUP)).toEqual([
           ['manage-storage', 'Speicher verwalten'],
@@ -73,6 +74,7 @@ describe('backupFailureMessage', () => {
         expect(message.title).toBe('Backup nicht erstellt');
         expect(message.message).toContain('mindestens 1.235 MB frei');
         expect(message.message).toContain('Fotos in der Galerie oder nicht mehr benötigte Apps');
+        expect(message.message).toContain('die Daten von Heimro dabei nicht löschen');
         expect(message.message).not.toContain('Backup löschen');
         expect(labelsOf(failure, WITHOUT_PREVIOUS_BACKUP)).toEqual([
           ['manage-storage', 'Speicher verwalten'],
