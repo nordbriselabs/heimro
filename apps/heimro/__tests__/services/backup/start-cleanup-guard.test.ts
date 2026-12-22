@@ -118,7 +118,7 @@ describe('the start cleanup guard', () => {
       expect(enterGuard({ file, build: BUILD, reportError: (e) => errors.push(e) })).toBe(true);
 
       expect(file.text).toBe(record(BUILD, 1));
-      expect(file.calls).toEqual(['read', 'create']);
+      expect(file.calls).toEqual(['read', 'create', 'read']);
       expect(errors).toEqual([]);
     });
 
@@ -128,7 +128,7 @@ describe('the start cleanup guard', () => {
       expect(enterGuard({ file, build: BUILD, reportError: () => undefined })).toBe(true);
 
       expect(file.text).toBe(record(BUILD, 2));
-      expect(file.calls).toEqual(['read', 'remove', 'create']);
+      expect(file.calls).toEqual(['read', 'remove', 'create', 'read']);
     });
 
     it('skips and keeps the file after two unfinished runs of the same build', () => {
@@ -156,9 +156,15 @@ describe('the start cleanup guard', () => {
       expect(file.text).toBe(record(BUILD, 2));
     });
 
-    it('counts a failed read as unreadable and reports it', () => {
+    it('counts a failed read of the old file as unreadable, reports it and goes on', () => {
       const file = createFakeGuardFile(record(BUILD, 1));
       file.failing.add('read');
+      const create = file.create;
+      file.create = (text) => {
+        create(text);
+        // Only the old file was unreadable; the new one can be read.
+        file.failing.delete('read');
+      };
       const errors: StartCleanupGuardError[] = [];
 
       expect(enterGuard({ file, build: BUILD, reportError: (e) => errors.push(e) })).toBe(true);
@@ -183,6 +189,40 @@ describe('the start cleanup guard', () => {
         expect(file.calls).toEqual(calls);
       },
     );
+
+    it.each([
+      ['no file', null],
+      ['no guard record', '{"build":"1.4'],
+      ['another build', record('1.3.0', 1)],
+      ['another counter', record(BUILD, 2)],
+    ])('skips this start and reports it when it reads back %s', (_label, readBack) => {
+      const file = createFakeGuardFile();
+      file.create = () => {
+        file.text = readBack;
+      };
+      const errors: StartCleanupGuardError[] = [];
+
+      expect(enterGuard({ file, build: BUILD, reportError: (e) => errors.push(e) })).toBe(false);
+
+      expect(errors.map((error) => error.step)).toEqual(['guard-read-back']);
+      // The file stays, so an earlier unfinished run is never forgotten.
+      expect(file.text).toBe(readBack);
+    });
+
+    it('never goes on, on any start, while the file can be written but not read (#312)', () => {
+      const file = createFakeGuardFile(record(BUILD, 1));
+      file.failing.add('read');
+
+      for (let start = 1; start <= 4; start += 1) {
+        const errors: StartCleanupGuardError[] = [];
+
+        // A run that went on would crash before `leaveGuard`, so the file stays between starts.
+        expect(enterGuard({ file, build: BUILD, reportError: (e) => errors.push(e) })).toBe(false);
+
+        expect(errors.map((error) => error.step)).toEqual(['guard-read', 'guard-read-back']);
+        for (const error of errors) expect(error.message).not.toContain('/');
+      }
+    });
 
     it('skips when an entry it could not see blocks the create', () => {
       // A dangling link reads as absent, and `create` then fails on it.

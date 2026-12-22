@@ -871,6 +871,21 @@ describe('runStartCleanup', () => {
       expect(reportError).toHaveBeenCalledWith(expect.any(StartCleanupGuardError));
     });
 
+    it('skips the whole run when the guard file cannot be read back (#312)', async () => {
+      guardFile.read = () => {
+        throw new Error(`${SECRET}: EIO`);
+      };
+      markShown();
+
+      await expect(runStartCleanup(options())).resolves.toBe('skipped-by-guard');
+
+      expect(removeSupportData).not.toHaveBeenCalled();
+      expect(runLeftoverCleanup).not.toHaveBeenCalled();
+      expect(reportError).toHaveBeenLastCalledWith(
+        expect.objectContaining({ name: 'StartCleanupGuardError', step: 'guard-read-back' }),
+      );
+    });
+
     it.each<[string, () => LeftoverCleanupResult, StartCleanupOutcome]>([
       ['done', () => 'done', 'done'],
       ['failed', () => 'failed', 'failed'],
