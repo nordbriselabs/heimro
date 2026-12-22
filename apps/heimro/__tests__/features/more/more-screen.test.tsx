@@ -20,7 +20,7 @@ const NOTE_THREE =
   '3 Dateien bleiben vorerst auf dem Gerät, deine Einträge sind gelöscht. Es ist nichts zu tun.';
 
 const COMING_LATER =
-  'Weitere Funktionen wie Einstellungen, Backup und Export sind noch in Arbeit und kommen mit einem der nächsten Updates.';
+  'Weitere Funktionen wie Einstellungen und Export sind noch in Arbeit und kommen mit einem der nächsten Updates.';
 
 describe('MoreScreen', () => {
   it('shows the entry "Papierkorb" above the note that more areas come later', async () => {
@@ -94,5 +94,17 @@ describe('MoreScreen', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Papierkorb' }));
 
     expect(router.push).toHaveBeenCalledWith('/more/trash');
+  });
+
+  it('opens the backup screen (#284)', async () => {
+    await render(<MoreScreen />);
+    const entry = screen.getByRole('button', { name: 'Backup und Wiederherstellung' });
+    expect(entry.props.accessibilityHint).toBe(
+      'Erstellt eine Kopie aller Daten und gibt sie weiter.',
+    );
+
+    await fireEvent.press(entry);
+
+    expect(router.push).toHaveBeenCalledWith('/more/backup');
   });
 });

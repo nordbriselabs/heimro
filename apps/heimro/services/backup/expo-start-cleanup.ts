@@ -22,7 +22,7 @@ import {
   type ReportDeviceBackup,
 } from '../files/backup-exclusion';
 import { createDeviceBackupExclusion } from '../files/expo-backup-exclusion';
-import type { FileStat } from '../files/file-stat';
+import { lazyFileStat } from '../files/lazy-file-stat';
 import { appCaptureLock } from '../photos/capture-lock';
 import { emptyPhotoPipelineFolder } from '../photos/photo-pipeline-cleanup';
 import { RESTORE_INTERRUPTED_NOTICED_FILE } from './backup-layout';
@@ -96,19 +96,6 @@ export function excludeFromDeviceBackupAtStart(report: ReportDeviceBackup): void
     },
     report,
   );
-}
-
-/** A `FileStat` that calls `load` on its first use and keeps what it returned. */
-function lazyFileStat(load: () => FileStat): FileStat {
-  let loaded: FileStat | null = null;
-  const fileStat = (): FileStat => {
-    loaded ??= load();
-    return loaded;
-  };
-  return {
-    lstat: (path) => fileStat().lstat(path),
-    realpath: (path) => fileStat().realpath(path),
-  };
 }
 
 /**

@@ -67,6 +67,11 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   staged copy runs off the JS thread with a timeout; the checks after it run synchronously, a
   residual risk with a device threshold of 5 s that applies only to that block (R4 (b)–R7) and to
   B3, not to other synchronous calls (ADR-0018).
+- **Backup screen (#284, ADR-0044):** `features/backup/` creates and shares a manual backup. The flow
+  is `services/backup/manual-backup.ts`, its device wiring `expo-manual-backup.ts`; the steps B2–B8
+  on the device are `expo-backup-steps.ts`, which the safety backup of a restore reuses. Only
+  `expo-share-zip.ts` imports `expo-sharing`, and it takes only a `ShareableZip`, which nothing but
+  the end-record check in `shareable-zip.ts` can create.
 - **Manual-backup folders (ADR-0034):** every path that erases folders in `backups/manual/` judges
   them first with `manual-backup-folders.ts` (marked, unmarked, unjudged; the kept sets) and erases
   each one on its own with `removeOrClearFolder` (`manual-backup-folder-removal.ts`), which clears

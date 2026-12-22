@@ -6,11 +6,13 @@ import { describe, expect, it, jest } from '@jest/globals';
 import { TRASH_RETENTION_MS } from '@nordbrise/home-core';
 import { router } from 'expo-router';
 import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-library';
+import { Linking } from 'react-native';
 
 import RootLayout from '../../app/_layout';
 import TabLayout from '../../app/(tabs)/_layout';
 import DocumentsTab from '../../app/(tabs)/documents';
 import * as MoreStackLayout from '../../app/(tabs)/more/_layout';
+import BackupRoute from '../../app/(tabs)/more/backup';
 import MoreTab from '../../app/(tabs)/more/index';
 import TrashRoute from '../../app/(tabs)/more/trash';
 import SearchTab from '../../app/(tabs)/search';
@@ -160,6 +162,18 @@ jest.mock('../../services/backup/expo-start-cleanup', () => ({
   markFirstScreenShown: jest.fn(),
   onInterruptedRestoreNotice: jest.fn(() => () => undefined),
 }));
+// The backup opens native modules when it runs (tested in expo-manual-backup.test.ts).
+jest.mock('../../services/backup/expo-manual-backup', () => ({
+  liveNoBackupReason: jest.fn(() => null),
+  createLiveManualBackup: jest.fn(() =>
+    Promise.resolve({
+      status: 'cleanup-failed',
+      code: 'leftoverCleanupFailed',
+      failedSteps: ['pending-zip'],
+    }),
+  ),
+  shareLiveManualBackup: jest.fn(() => Promise.resolve()),
+}));
 jest.mock('../../modules/stored-file-stat/self-test-menu', () => ({
   registerStoredFileStatSelfTest: jest.fn(),
 }));
@@ -192,6 +206,7 @@ const ROUTES = {
   '(tabs)/documents': DocumentsTab,
   '(tabs)/more/_layout': MoreStackLayout,
   '(tabs)/more/index': MoreTab,
+  '(tabs)/more/backup': BackupRoute,
   '(tabs)/more/trash': TrashRoute,
 };
 
@@ -236,7 +251,7 @@ describe('navigation', () => {
     expect(screen.getByRole('button', { name: 'Papierkorb' })).toBeOnTheScreen();
     expect(
       screen.getByText(
-        'Weitere Funktionen wie Einstellungen, Backup und Export sind noch in Arbeit und kommen mit einem der nächsten Updates.',
+        'Weitere Funktionen wie Einstellungen und Export sind noch in Arbeit und kommen mit einem der nächsten Updates.',
       ),
     ).toBeOnTheScreen();
   });
@@ -260,6 +275,24 @@ describe('navigation', () => {
 
     await act(() => router.back());
 
+    expect(renderedRouter.getPathname()).toBe('/more');
+  });
+
+  it('opens the backup screen from the More tab, wired to the device (#284)', async () => {
+    const openUrl = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+    const renderedRouter = await renderRouter(ROUTES);
+    await fireEvent.press(screen.getByLabelText('Mehr'));
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Backup und Wiederherstellung' }));
+    expect(renderedRouter.getPathname()).toBe('/more/backup');
+    await fireEvent.press(screen.getByRole('button', { name: 'Backup erstellen' }));
+
+    expect(await screen.findByText('Backup nicht gestartet')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole('button', { name: 'Support kontaktieren' }));
+    expect(openUrl).toHaveBeenCalledWith(expect.stringContaining('leftoverCleanupFailed'));
+
+    openUrl.mockRestore();
+    await act(() => router.back());
     expect(renderedRouter.getPathname()).toBe('/more');
   });
 
