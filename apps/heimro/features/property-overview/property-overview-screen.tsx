@@ -16,6 +16,8 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { useDataAccess } from '../../services/data-access/data-access-context';
 import { repositoryErrorKeys } from '../../services/data-access/repository-error-message';
+import { RepairFailedNotice } from '../backup/repair-failed-notice';
+import { useRepairProblem } from '../backup/repair-problem-context';
 import { StartFailedNotice } from '../backup/start-failed-notice';
 import {
   CreatePropertyForm,
@@ -62,6 +64,7 @@ type MessageKey = Exclude<
 /** Shows the overview of the property, or why it cannot, with a next step. */
 export function PropertyOverviewScreen() {
   const access = useDataAccess();
+  const repairProblem = useRepairProblem();
   // A retry, a saved property or a return to the tab bumps `attempt`; being a dependency, it makes
   // the memo read the overview again.
   const [attempt, setAttempt] = useState(0);
@@ -76,6 +79,9 @@ export function PropertyOverviewScreen() {
   useReloadOnReturn(retry);
   // The onboarding's inputs and IDs: kept here, as a failed read in between unmounts the form.
   const createPropertyDraft = useRef<CreatePropertyDraft>(EMPTY_CREATE_PROPERTY_DRAFT);
+
+  // Also over data that did load: once a restart is required, nobody should go on working with it.
+  if (repairProblem !== null) return <RepairFailedNotice state={repairProblem} />;
 
   switch (overview.kind) {
     case 'ready':

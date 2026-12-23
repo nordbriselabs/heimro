@@ -4,8 +4,19 @@ import type { BackupStepsFailure } from '../../../services/backup/backup-service
 import {
   backupFailureDiagnosis,
   blockedBackupDiagnosis,
+  failedRepairDiagnosis,
 } from '../../../services/support/backup-diagnosis';
-import type { SupportDiagnosis } from '../../../services/support/contact-support';
+import { supportMailUrl, type SupportDiagnosis } from '../../../services/support/contact-support';
+
+describe('failedRepairDiagnosis', () => {
+  it('puts the code and the step into the draft, if one is known', () => {
+    const body = decodeURIComponent(supportMailUrl(failedRepairDiagnosis('R11-previous')));
+
+    expect(body).toContain('code: restore-recovery-failed');
+    expect(body).toContain('details: R11-previous');
+    expect(failedRepairDiagnosis(null)).toEqual({ code: 'restore-recovery-failed' });
+  });
+});
 
 const CASES: [string, BackupStepsFailure, SupportDiagnosis][] = [
   [

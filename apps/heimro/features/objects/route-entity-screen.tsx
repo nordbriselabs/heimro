@@ -15,6 +15,8 @@ import { StyleSheet, Text, View } from 'react-native';
 import type { ReadyDataAccess } from '../../services/data-access/data-access';
 import { useDataAccess } from '../../services/data-access/data-access-context';
 import { repositoryErrorKeys } from '../../services/data-access/repository-error-message';
+import { RepairFailedNotice } from '../backup/repair-failed-notice';
+import { useRepairProblem } from '../backup/repair-problem-context';
 import { useReloadOnReturn } from '../navigation/use-reload-on-return';
 import { ActionButton } from '../ui/action-button';
 import { lookUpRouteEntity, type FindEntity, type RouteParam } from './route-entity';
@@ -73,6 +75,7 @@ export function RouteEntityScreen<Entity>({
   children,
 }: RouteEntityScreenProps<Entity>) {
   const access = useDataAccess();
+  const repairProblem = useRepairProblem();
   // A retry or a return to the screen bumps `attempt`; being a dependency, it makes the memo run
   // the lookup again.
   const [attempt, setAttempt] = useState(0);
@@ -94,6 +97,7 @@ export function RouteEntityScreen<Entity>({
     case 'not-found':
       return <RouteEntityError title={notFound.title} message={notFound.message} />;
     case 'data-unavailable':
+      if (repairProblem !== null) return <RepairFailedNotice state={repairProblem} />;
       return (
         <RouteEntityError
           title="routeEntity.dataUnavailableTitle"

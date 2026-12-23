@@ -23,6 +23,7 @@ import type {
   UnprotectedBackup,
 } from '../../services/backup/manual-backup';
 import type { ShareableManualBackup } from '../../services/backup/previous-manual-backup';
+import type { RestoreRecoveryRunFailure } from '../../services/backup/run-restore-recovery';
 import type { SafetyBackupKind } from '../../services/backup/safety-backup-copy';
 import type { SupportDataState } from '../../services/backup/support-data';
 import type { AskDialog } from '../../services/dialog';
@@ -44,6 +45,8 @@ export interface BackupService extends SupportDataService, SafetyBackupService {
    * or a failed start (ADR-0012 §9, ADR-0051); never throws.
    */
   finishedBackups(): readonly ShareableManualBackup[];
+  /** The step the start repair last failed at, for the email draft; null if none is known. */
+  failedRepairStep(): RestoreRecoveryRunFailure | null;
   /** Opens the email draft; never rejects. */
   contactSupport(diagnosis?: SupportDiagnosis): Promise<void>;
   /**
@@ -130,7 +133,9 @@ function initialView(service: BackupService): BackupView {
 }
 
 function unavailableView(reason: NoBackupReason, service: BackupService): BackupView {
-  if (reason !== 'data-folder-unexpected') return { kind: 'unavailable', reason };
+  if (reason !== 'data-folder-unexpected' && reason !== 'restore-recovery-failed') {
+    return { kind: 'unavailable', reason };
+  }
   return {
     kind: 'start-failed',
     state: reason,

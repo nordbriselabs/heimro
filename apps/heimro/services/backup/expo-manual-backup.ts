@@ -139,7 +139,10 @@ function sourceOf(started: StartedDatabase | undefined): BackupSource {
       recordLastBackupAt: (backedUpAt) => recordLastBackupAt(status.database, backedUpAt),
     };
   }
-  if (status.reason === 'data-folder-unexpected') return { kind: 'none', reason: status.reason };
+  const { reason } = status;
+  if (reason === 'data-folder-unexpected' || reason === 'restore-recovery-failed') {
+    return { kind: 'none', reason };
+  }
   const { actions } = safeModeMessageKeys({ status, hasConnection: connection !== null });
   if (actions.some(({ kind }) => kind === 'create-backup')) return { kind: 'safe' };
   // Before the storage: after a failed ROLLBACK only a restart helps, however much is free.

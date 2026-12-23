@@ -335,15 +335,36 @@ describe('safeModeMessageKeys', () => {
     expect(keys.actions).toEqual([]);
   });
 
-  it('shows the texts of data-folder-unexpected for a failed repair, never with a button', () => {
+  it('has texts of its own for a failed repair that claim nothing about it that may be wrong', () => {
+    for (const restartRequired of [false, true]) {
+      const status = failedStatus('restore-recovery-failed', { restartRequired });
+      const { message } = textsOf(safeModeMessageKeys({ status, hasConnection: false }));
+
+      // The repair may have renamed folders and opened the restored data.
+      expect(message).not.toMatch(/unverändert|weder geöffnet|verändert/);
+      expect(message).toContain('Heimro hat die Daten nicht gelöscht');
+      expect(message).toContain(HOW_TO_RESTART);
+      expect(message).toContain('Die App und ihre Daten nicht löschen');
+      // ADR-0046 §5: Android can keep the process.
+      expect(message.includes('das Telefon neu starten')).toBe(restartRequired);
+      // A restart is also needed for reasons other than a failed restore.
+      expect(message.includes('Wiederherstellung')).toBe(!restartRequired);
+    }
+  });
+
+  it('shows no button of safe mode for a failed repair', () => {
     for (const restartRequired of [false, true]) {
       for (const storageFull of [false, true]) {
         for (const hasConnection of [false, true]) {
           const status = failedStatus('restore-recovery-failed', { restartRequired, storageFull });
 
           expect(safeModeMessageKeys({ status, hasConnection })).toEqual({
-            title: 'safeMode.title.cannotOpen',
-            message: 'safeMode.message.dataFolderUnexpected',
+            title: restartRequired
+              ? 'safeMode.title.restartRequired'
+              : 'safeMode.title.repairFailed',
+            message: restartRequired
+              ? 'safeMode.message.repairRestartRequired'
+              : 'safeMode.message.repairFailed',
             actions: [],
           });
           expect(retryCanHelp(status)).toBe(false);

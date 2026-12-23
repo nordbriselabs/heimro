@@ -112,6 +112,7 @@ async function renderFailed(
     copySafetyBackup: () => Promise.reject(new Error('test: no safety backup expected')),
     shareSafetyBackupCopy: () => Promise.reject(new Error('test: no safety backup expected')),
     discardSafetyBackupCopy: () => Promise.resolve(),
+    failedRepairStep: () => null,
     contactSupport: () => Promise.resolve(),
     openStorageSettings: () => Promise.resolve(true),
     discardSupportData: () => {

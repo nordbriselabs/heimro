@@ -87,7 +87,11 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   after it come the renewed data access, the start cleanup (not if the crash guard stopped the
   repair), the housekeeping (only with an open database) and the screens. If the names cannot be
   read, the database slot holds a failed start and nothing opens `home.db` until "Erneut versuchen"
-  (`retryLiveStart`), which asks again and repairs first if needed.
+  (`retryLiveStart`), which asks again and repairs first if needed. After a failed repair (#305)
+  `repairProblem` tells the screens, through a context above the data access, to show
+  `repair-failed-notice.tsx` instead of their data: with a retry behind a new notice
+  (`retryLiveRepair`), or asking for a full restart once a repair or the database slot requires one.
+  It leads to the backup screen, which offers the ways out below for `restore-recovery-failed` too.
 - **Backup screen (#284, ADR-0044):** `features/backup/` creates and shares a manual backup. The flow
   is `services/backup/manual-backup.ts`, its device wiring `expo-manual-backup.ts`; the steps B2–B8
   on the device are `expo-backup-steps.ts`, which the safety backup of a restore reuses. Only

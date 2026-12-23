@@ -3,8 +3,9 @@
  * dialog. What the backup holds and that it is unencrypted stands above every button that leads to
  * sharing. After a failure it offers the ways out of ADR-0012 §9: every finished manual backup,
  * a copy of each safety backup, support data and the support. It needs no data access, so it also
- * works when the database did not start. If the data folder looked unexpected then, it offers the
- * same ways out at once and no backup (ADR-0051).
+ * works when the database did not start. If the data folder looked unexpected then, or an
+ * interrupted restore could not be repaired (#305), it offers the same ways out at once and no
+ * backup (ADR-0051).
  */
 import { router } from 'expo-router';
 import type { TFunction } from 'i18next';
@@ -27,6 +28,7 @@ import { megabytesRoundedUp } from '../../services/storage-megabytes';
 import {
   backupFailureDiagnosis,
   blockedBackupDiagnosis,
+  failedRepairDiagnosis,
 } from '../../services/support/backup-diagnosis';
 import type { SupportDiagnosis } from '../../services/support/contact-support';
 import { TRASH_ROUTE } from '../more/more-screen';
@@ -289,16 +291,22 @@ function useMessage(input: MessageInput): Message | null {
     case 'start-failed': {
       const { state, finished, safetyBackups, share: progress } = view;
       const noBackup = finished.length === 0 && safetyBackups.length === 0;
+      const repairFailed = state === 'restore-recovery-failed';
+      const diagnosis = repairFailed
+        ? failedRepairDiagnosis(service.failedRepairStep())
+        : { code: state };
       return {
         tone: 'error',
-        title: t('safeMode.title.cannotOpen'),
+        title: t(repairFailed ? 'safeMode.title.repairFailed' : 'safeMode.title.cannotOpen'),
         lines: [
           ...notSharedLines(finished, progress, t),
-          t('safeMode.message.dataFolderUnexpected'),
+          repairFailed
+            ? t('safeMode.message.repairFailedWaysOut')
+            : t('safeMode.message.dataFolderUnexpected'),
           ...finishedLines(finished, t),
           ...(noBackup ? [t('backup.noneFound')] : []),
         ],
-        buttons: [...finishedButtons(finished), supportButton({ code: state })],
+        buttons: [...finishedButtons(finished), supportButton(diagnosis)],
       };
     }
     case 'blocked': {

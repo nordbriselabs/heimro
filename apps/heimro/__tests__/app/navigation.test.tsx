@@ -162,7 +162,10 @@ jest.mock('../../features/photo-editor/photo-editor-canvas', () => {
   };
 });
 // As in layout.test.tsx: the app start, its cleanup and the dev-menu item are tested on their own.
-jest.mock('../../services/app-start/live-app-start', () => ({ startLiveApp: jest.fn() }));
+jest.mock('../../services/app-start/live-app-start', () => ({
+  startLiveApp: jest.fn(),
+  liveRepairProblem: () => null,
+}));
 jest.mock('../../services/backup/expo-start-cleanup', () => ({
   markFirstScreenShown: jest.fn(),
   onInterruptedRestoreNotice: jest.fn(() => () => undefined),
