@@ -41,20 +41,25 @@ import { storedZip } from '../../../test-support/stored-zip';
 
 type Platform = typeof import('../../../test-support/node-expo-platform');
 type NodeSqlite = ReturnType<Platform['createNodeSqlite']>;
+type NodeClient = ReturnType<NodeSqlite['openDatabaseSync']>;
 
 /**
- * The container of the running test, whether a closed connection still answers, as if a second
- * handle kept it open, and the SQLite result code R8's connection fails the WAL switch of the setup
- * with; the module mocks below read them on every call.
+ * The container of the running test and whether a closed connection still answers, as if a second
+ * handle kept it open. `setupResultCodes` are the SQLite result codes R8's own connections fail the
+ * WAL switch of the setup with: one per open in order, the last for every later one, null for none.
+ * With `heldResultCode` the start's connection fails B2's first read. The module mocks below read
+ * them.
  */
 const mockCurrent: {
   container: NodeContainer | null;
   answersAfterClose: boolean;
-  setupResultCode: number | null;
+  setupResultCodes: readonly (number | null)[];
+  heldResultCode: number | null;
 } = {
   container: null,
   answersAfterClose: false,
-  setupResultCode: null,
+  setupResultCodes: [],
+  heldResultCode: null,
 };
 /** Set to make the native file facts impossible to load. */
 const mockNative = { missing: false };
@@ -82,19 +87,35 @@ jest.mock('expo-sqlite', () => {
   const platform = jest.requireActual<Platform>('../../../test-support/node-expo-platform');
   mockCurrent.container ??= platform.createNodeContainer();
   const sqlite = platform.createNodeSqlite(mockCurrent.container);
-  const openDatabaseAsync: NodeSqlite['openDatabaseAsync'] = async (...args) => {
-    const client = await sqlite.openDatabaseAsync(...args);
-    const isInTransactionSync = () =>
-      mockCurrent.answersAfterClose ? false : client.isInTransactionSync();
-    const prepareSync: typeof client.prepareSync = (source) => {
-      if (mockCurrent.setupResultCode !== null && source.includes('journal_mode')) {
-        throw platform.expoSqliteError(mockCurrent.setupResultCode, 'test: /secret/path');
+  const failing = (
+    client: NodeClient,
+    statement: string,
+    codeNow: () => number | null,
+  ): NodeClient => ({
+    ...client,
+    isInTransactionSync: () =>
+      mockCurrent.answersAfterClose ? false : client.isInTransactionSync(),
+    prepareSync: (source) => {
+      const code = codeNow();
+      if (code !== null && source.includes(statement)) {
+        throw platform.expoSqliteError(code, 'test: /secret/path');
       }
       return client.prepareSync(source);
-    };
-    return { ...client, isInTransactionSync, prepareSync };
+    },
+  });
+  const openDatabaseSync: NodeSqlite['openDatabaseSync'] = (...args) => {
+    const client = sqlite.openDatabaseSync(...args);
+    if (args[0] !== 'home.db') return client;
+    return failing(client, 'page_count', () => mockCurrent.heldResultCode);
   };
-  return { ...sqlite, openDatabaseAsync };
+  const openDatabaseAsync: NodeSqlite['openDatabaseAsync'] = async (...args) => {
+    const client = await sqlite.openDatabaseAsync(...args);
+    if (args[0] !== 'home.db') return client;
+    const [code = null, ...later] = mockCurrent.setupResultCodes;
+    if (later.length > 0) mockCurrent.setupResultCodes = later;
+    return failing(client, 'journal_mode', () => code);
+  };
+  return { ...sqlite, openDatabaseSync, openDatabaseAsync };
 });
 jest.mock('expo-crypto', () => ({
   getRandomValues: (array: Uint8Array) => array.fill(0x5a),
@@ -196,6 +217,12 @@ function failOnCall(failing: string): void {
   };
 }
 
+/** The names and bytes of the files in `data/`. */
+const dataOnDisk = () =>
+  entries()
+    .filter((path) => path.startsWith('data/'))
+    .map((path) => [path, readBytesOf(inDocuments(path))]);
+
 const run = (signal: { readonly aborted: boolean } = { aborted: false }) =>
   runLiveRestoreSafetyBackup({ signal, onStuck: () => undefined });
 
@@ -212,8 +239,8 @@ function runWith(replaced: Replaced) {
   return runRestoreSafetyBackup({
     files,
     signal,
-    createSteps: (liveDatabase) => {
-      const steps = createExpoBackupSteps({ liveDatabase, signal, onStuck: () => undefined });
+    createSteps: (source) => {
+      const steps = createExpoBackupSteps({ ...source, signal, onStuck: () => undefined });
       return replaced.wrapSteps?.(steps) ?? steps;
     },
     loadOpener:
@@ -259,7 +286,8 @@ afterEach(() => {
   container().beforeCall = () => undefined;
   container().freeBytes = 10_000_000_000;
   mockCurrent.answersAfterClose = false;
-  mockCurrent.setupResultCode = null;
+  mockCurrent.setupResultCodes = [];
+  mockCurrent.heldResultCode = null;
   mockNative.missing = false;
   releaseDatabase();
   for (const close of [...container().connections]) close();
@@ -535,7 +563,7 @@ describe('R8 after opening the database failed', () => {
   it('ends as storage-full, without a fallback, if storage runs out while reopening', async () => {
     failedToOpen();
     const home = recordHome();
-    mockCurrent.setupResultCode = 13;
+    mockCurrent.setupResultCodes = [13];
 
     expect(await run()).toEqual({
       status: 'failed',
@@ -561,26 +589,85 @@ describe('R8 after opening the database failed', () => {
     [19, 'SQLITE_CONSTRAINT'],
   ])('fails without a fallback after result code %s, and names it', async (code, resultCode) => {
     failedToOpen();
-    mockCurrent.setupResultCode = code;
+    const home = recordHome();
+    mockCurrent.setupResultCodes = [code];
 
     expect(await run()).toEqual({
       status: 'failed',
       failure: { code: 'snapshot-failed', step: 'B2', reason: 'error', resultCode },
     });
+    expect(home).toEqual([OPEN_HOME, CLOSE_HOME]);
     expect(container().connections.size).toBe(0);
     expectNothingWritten();
   });
 
+  // ADR-0052, addendum point 1: one of the two codes has to come twice, on two connections.
   it.each([
-    ['SQLITE_CORRUPT', 11],
-    ['SQLITE_NOTADB', 26],
-  ])('offers the folder fallback if SQLite cannot read home.db (%s)', async (_name, code) => {
+    ['SQLITE_CORRUPT twice', [11, 11]],
+    ['SQLITE_NOTADB twice', [26, 26]],
+    ['SQLITE_CORRUPT, then SQLITE_NOTADB', [11, 26]],
+    ['SQLITE_NOTADB, then SQLITE_CORRUPT', [26, 11]],
+  ])('offers the folder fallback after %s, and opens no third time', async (_name, codes) => {
     failedToOpen();
-    mockCurrent.setupResultCode = code;
+    const before = dataOnDisk();
+    const home = recordHome();
+    mockCurrent.setupResultCodes = [...codes, null];
 
     expect(await run()).toEqual({ status: 'folder-fallback-offered', reason: 'no-handle' });
+    expect(home).toEqual([OPEN_HOME, CLOSE_HOME, OPEN_HOME, CLOSE_HOME]);
     expect(container().connections.size).toBe(0);
+    expect(dataOnDisk()).toEqual(before);
     expectNothingWritten();
+  });
+
+  it.each([11, 26])('goes on with the safety backup if code %s does not return', async (code) => {
+    failedToOpen();
+    const home = recordHome();
+    mockCurrent.setupResultCodes = [code, null];
+
+    const outcome = await run();
+
+    if (outcome.status !== 'done') throw new Error(`test: ended ${outcome.status}`);
+    expect(outcome.safetyBackupConnection).not.toBeNull();
+    expect(home).toEqual([OPEN_HOME, CLOSE_HOME, OPEN_HOME]);
+    expect(container().connections.size).toBe(1);
+    expect(entries()).toContain(PENDING);
+  });
+
+  it.each([
+    [13, { reason: 'storage-full', bytesNeeded: STORAGE_RESERVE_BYTES }],
+    [10, { reason: 'error', resultCode: 'SQLITE_IOERR' }],
+  ])('ends with the second failure if it is another one (code %s)', async (code, failure) => {
+    failedToOpen();
+    const home = recordHome();
+    mockCurrent.setupResultCodes = [11, code];
+
+    expect(await run()).toEqual({
+      status: 'failed',
+      failure: { code: 'snapshot-failed', step: 'B2', ...failure },
+    });
+    expect(home).toEqual([OPEN_HOME, CLOSE_HOME, OPEN_HOME, CLOSE_HOME]);
+    expectNothingWritten();
+  });
+
+  it('asks for a restart if the second connection could not be shown closed', async () => {
+    failedToOpen();
+    const corrupt = new DatabaseError({
+      code: 'connection-setup-failed',
+      reason: 'error',
+      resultCode: 'SQLITE_CORRUPT',
+    });
+    const open = jest
+      .fn<() => Promise<OpenedDatabase>>()
+      .mockRejectedValueOnce(corrupt)
+      .mockRejectedValueOnce(new RestoredConnectionNotClosedError());
+
+    expect(await runWith({ loadOpener: () => open })).toEqual({
+      status: 'restart-required',
+      ended: FAILED_B2,
+      connection: null,
+    });
+    expect(open).toHaveBeenCalledTimes(2);
   });
 
   it('fails without a fallback if a setup value does not read back', async () => {
@@ -594,9 +681,9 @@ describe('R8 after opening the database failed', () => {
     expect(await runWith({ loadOpener: () => () => Promise.reject(refused) })).toEqual(FAILED_B2);
   });
 
-  it('ends cancelled if reopening fails after the user cancelled', async () => {
+  it.each([13, 11])('ends cancelled if opening fails with code %s after a cancel', async (code) => {
     failedToOpen();
-    mockCurrent.setupResultCode = 13;
+    mockCurrent.setupResultCodes = [code];
     const home = recordHome();
     const signal = {
       get aborted() {
@@ -617,8 +704,12 @@ describe('R8 after opening the database failed', () => {
     removeTree(inDocuments('data/home.db'));
     writeBytes(inDocuments('data/home.db'), new Uint8Array(4096).fill(0x41));
     mockCurrent.answersAfterClose = answers;
+    const home = recordHome();
 
     expect(await run()).toEqual(expected);
+    // Never opened again while the first connection may be open.
+    const once = [OPEN_HOME, CLOSE_HOME];
+    expect(home).toEqual(answers ? once : [...once, ...once]);
     expect(container().connections.size).toBe(0);
     expectNothingWritten();
   });
@@ -630,6 +721,191 @@ describe('R8 after opening the database failed', () => {
 
     expect(await run()).toEqual(FAILED_B2);
     expect(home).toEqual([]);
+  });
+});
+
+// ADR-0052, addendum point 5.
+describe('R8 after a start that failed in the connection setup', () => {
+  /** The slot holds the start's open connection, with a status that says its setup failed. */
+  function holdFailedSetup(): StartedDatabase {
+    return holdFailedStart(startWithData().connection, { reason: 'connection-setup-failed' });
+  }
+
+  /** `ending` is as expected, and the start's connection is still open and in the slot. */
+  async function expectHeldKept(start: () => ReturnType<typeof run>, ending: object) {
+    const held = heldDatabase();
+    const home = recordHome();
+    expect(await start()).toMatchObject(ending);
+    expect(home).toEqual([]);
+    expect(heldDatabase()).toBe(held);
+    expect(container().connections.size).toBe(1);
+  }
+
+  it('prefers a safety backup on the held connection', async () => {
+    holdFailedSetup();
+
+    await expectHeldKept(run, { status: 'done', safetyBackupConnection: null });
+  });
+
+  it('offers the fallback for a file that is no database, after the real start', async () => {
+    makeFolder(inDocuments('backups'));
+    makeFolder(inDocuments('backups/safety'));
+    writeBytes(inDocuments('backups/safety/safety.zip'), SAFETY_BYTES);
+    makeFolder(inDocuments('data'));
+    writeBytes(inDocuments('data/home.db'), new Uint8Array(4096).fill(0x41));
+    expect(startLiveDatabase()).toMatchObject({ reason: 'connection-setup-failed' });
+    const held = heldDatabase();
+    expect(held?.connection).not.toBeNull();
+    const before = dataOnDisk();
+    const home = recordHome();
+
+    expect(await run()).toEqual({ status: 'folder-fallback-offered', reason: 'no-handle' });
+
+    expect(home).toEqual([CLOSE_HOME, OPEN_HOME, CLOSE_HOME, OPEN_HOME, CLOSE_HOME]);
+    expect(heldDatabase()).toEqual({ ...held, connection: null });
+    expect(container().connections.size).toBe(0);
+    expect(dataOnDisk()).toEqual(before);
+    expectNothingWritten();
+  });
+
+  it.each([
+    ['damage', 11],
+    ['another error', 10],
+  ])('backs up over a new connection if B2 ends with %s', async (_label, code) => {
+    const held = holdFailedSetup();
+    mockCurrent.heldResultCode = code;
+    const home = recordHome();
+
+    const outcome = await run();
+
+    if (outcome.status !== 'done') throw new Error(`test: ended ${outcome.status}`);
+    expect(home).toEqual([CLOSE_HOME, OPEN_HOME]);
+    expect(entries()).toContain(PENDING);
+    expect(heldDatabase()).toEqual({ ...held, connection: null });
+    const { safetyBackupConnection } = outcome;
+    expect(safetyBackupConnection).not.toBeNull();
+    expect(closeBeforeSwap({ safetyBackupConnection, reportError: jest.fn() }).outcome).toBe(
+      'closed',
+    );
+    expect(container().connections.size).toBe(0);
+  });
+
+  it('ends with the failure of the reopening, and leaves nothing open', async () => {
+    holdFailedSetup();
+    mockCurrent.heldResultCode = 11;
+    mockCurrent.setupResultCodes = [10];
+    const home = recordHome();
+
+    expect(await run()).toMatchObject({
+      status: 'failed',
+      failure: { step: 'B2', reason: 'error', resultCode: 'SQLITE_IOERR' },
+    });
+    expect(home).toEqual([CLOSE_HOME, OPEN_HOME, CLOSE_HOME]);
+    expect(heldDatabase()?.connection).toBeNull();
+    expectNothingWritten();
+  });
+
+  it.each(['throws', 'still answers'])(
+    'asks for a restart, locks the slot and opens nothing if closing %s',
+    async (closing) => {
+      const held = holdFailedSetup();
+      mockCurrent.heldResultCode = 11;
+      const calls: string[] = [];
+      container().beforeCall = (call) => {
+        calls.push(call);
+        if (closing === 'throws' && call === CLOSE_HOME) throw new Error('test: /secret/path');
+      };
+      mockCurrent.answersAfterClose = closing === 'still answers';
+
+      expect(await run()).toEqual({
+        status: 'restart-required',
+        ended: { status: 'failed', failure: expect.objectContaining({ code: 'snapshot-damaged' }) },
+        connection: held.connection,
+      });
+
+      expect(calls).toContain(CLOSE_HOME);
+      expect(calls).not.toContain(OPEN_HOME);
+      expect(heldDatabase()).toEqual({
+        ...held,
+        status: { ...held.status, restartRequired: true },
+      });
+      expect(console.warn).toHaveBeenCalledWith('Backup step reported', {
+        name: 'RestoredConnectionNotClosedError',
+        code: 'error',
+        step: 'R8-reopen',
+      });
+      expectNothingWritten();
+    },
+  );
+
+  it('keeps the connection if B2 fails at a file in data/files/', async () => {
+    holdFailedSetup();
+    // A file where the folder belongs: the database reads fine, the stored files do not.
+    writeBytes(inDocuments('data/files'), SAFETY_BYTES);
+
+    await expectHeldKept(run, FAILED_B2);
+    expectNothingWritten();
+  });
+
+  it('keeps the connection if there is too little storage', async () => {
+    holdFailedSetup();
+    container().freeBytes = 1_000_000;
+
+    await expectHeldKept(run, { status: 'failed', failure: { reason: 'storage-full' } });
+  });
+
+  it('keeps the connection after a cancel', async () => {
+    holdFailedSetup();
+    mockCurrent.heldResultCode = 11;
+
+    await expectHeldKept(() => run({ aborted: true }), { status: 'cancelled' });
+  });
+
+  it.each([
+    [
+      'an error in B3',
+      { code: 'snapshot-failed', step: 'B3', reason: 'error', resultCode: 'SQLITE_CORRUPT' },
+    ],
+    ['a leftover in the way', { code: 'snapshot-failed', step: 'B2', reason: 'target-exists' }],
+    [
+      'damage that B3 found in the copy',
+      { code: 'snapshot-damaged', check: 'integrity', table: null, column: null, count: null },
+    ],
+  ] as const)('keeps the connection after %s', async (_label, detail) => {
+    holdFailedSetup();
+    const createSnapshot = () => Promise.reject(new DatabaseError(detail));
+
+    await expectHeldKept(() => runWith({ wrapSteps: (steps) => ({ ...steps, createSnapshot }) }), {
+      status: 'failed',
+      failure: detail,
+    });
+  });
+
+  it('keeps the connection of a start that failed later than the setup', async () => {
+    holdFailedStart(startWithData().connection, { reason: 'migration-failed' });
+    mockCurrent.heldResultCode = 11;
+
+    await expectHeldKept(run, { status: 'failed', failure: { code: 'snapshot-damaged' } });
+  });
+
+  it('closes nothing if the slot holds another start by then', async () => {
+    const { connection } = holdFailedSetup();
+    const home = recordHome();
+    let other: StartedDatabase | undefined;
+
+    const outcome = await runWith({
+      wrapSteps: (steps) => ({
+        ...steps,
+        createSnapshot: (path) => {
+          other = holdFailedStart(connection, { reason: 'connection-setup-failed' });
+          return steps.createSnapshot(path);
+        },
+      }),
+    });
+
+    expect(outcome).toEqual(FAILED_B2);
+    expect(home).toEqual([]);
+    expect(heldDatabase()).toBe(other);
   });
 });
 

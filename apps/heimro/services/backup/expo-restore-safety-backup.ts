@@ -34,7 +34,7 @@ export async function runLiveRestoreSafetyBackup({
 }: LiveRestoreSafetyBackupRequest): Promise<RestoreSafetyBackupOutcome> {
   return runRestoreSafetyBackup({
     files: createExpoManualBackupFiles(),
-    createSteps: (liveDatabase) => createExpoBackupSteps({ liveDatabase, onStuck, signal }),
+    createSteps: (source) => createExpoBackupSteps({ ...source, onStuck, signal }),
     loadOpener,
     deviceBackup: {
       fileStat: lazyFileStat(loadStoredFileStat),
