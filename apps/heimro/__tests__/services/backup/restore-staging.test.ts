@@ -1,12 +1,8 @@
 import { describe, expect, it } from '@jest/globals';
 import {
   crc32,
-  encodeBackupManifest,
-  planStoredZip,
   STORAGE_RESERVE_BYTES,
-  storedZipCentralHeader,
-  storedZipEndRecords,
-  storedZipLocalHeader,
+  ZIP_READ_CHUNK_BYTES,
   type BackupManifestEntry,
 } from '@nordbrise/home-core';
 
@@ -25,6 +21,7 @@ import { createNobleSha256, type CreateSha256 } from '../../../services/backup/s
 import type { StagingFiles } from '../../../services/backup/staging-entry-sink';
 import type { EntryKind } from '../../../services/database/data-folder';
 import type { EntryStat, FileStat } from '../../../services/files/file-stat';
+import { craftBackup, type ArchiveEntry } from '../../../test-support/crafted-backup';
 import { createFakeBackupExclusion } from '../../../test-support/fake-backup-exclusion';
 
 const DOCUMENT = '/doc';
@@ -47,75 +44,17 @@ function bytes(length: number, seed: number): Uint8Array {
 const DATABASE_BYTES = bytes(300, 1);
 const PHOTO_BYTES = bytes(200, 2);
 
-function sha256Of(data: Uint8Array): string {
-  const hash = createNobleSha256();
-  hash.update(data);
-  return hash.digestHex();
-}
-
-/** One entry of a test archive: its data and how its manifest entry or ZIP records deviate. */
-interface ArchiveEntry {
-  readonly name: string;
-  readonly data: Uint8Array;
-  /** Listed in the manifest; false for an entry only the ZIP holds. */
-  readonly listed?: boolean;
-  /** The SHA-256 the manifest states, if not the data's. */
-  readonly sha256?: string;
-  /** The CRC-32 the ZIP records state, if not the data's. */
-  readonly crc32?: number;
-  /** The name the ZIP records state, if not `name`, the manifest's. */
-  readonly zipName?: string;
-}
-
 const GOOD_ENTRIES: readonly ArchiveEntry[] = [
   { name: 'database.sqlite', data: DATABASE_BYTES },
   { name: PHOTO, data: PHOTO_BYTES },
 ];
 
-/** A backup archive in format v1 for `entries`, written with home-core's record functions. */
+/** A backup archive in format v1 for `entries`. */
 function buildArchive(
   entries: readonly ArchiveEntry[] = GOOD_ENTRIES,
   schemaVersion = OLD_SCHEMA_VERSION,
 ): Uint8Array {
-  const manifestEntries: BackupManifestEntry[] = entries
-    .filter((entry) => entry.listed !== false)
-    .map((entry) => ({
-      path: entry.name,
-      size: entry.data.length,
-      sha256: entry.sha256 ?? sha256Of(entry.data),
-    }));
-  const manifest = encodeBackupManifest({
-    schemaVersion,
-    createdAt: 1_700_000_000_000,
-    app: { id: 'test.heimro', version: '1.0.0' },
-    entries: manifestEntries,
-    missingFiles: [],
-  });
-  if (!manifest.ok) throw new Error('test setup: manifest');
-  const all = [{ name: 'manifest.json', data: manifest.value }, ...entries];
-  // planStoredZip, not planBackupZip: a crafted archive may hold a name format v1 refuses.
-  const plan = planStoredZip(
-    all.map((entry) => ({
-      name: 'zipName' in entry && entry.zipName !== undefined ? entry.zipName : entry.name,
-      size: entry.data.length,
-      crc32: 'crc32' in entry && entry.crc32 !== undefined ? entry.crc32 : crc32(entry.data),
-    })),
-  );
-  const parts = plan.entries.flatMap((planned, index) => [
-    storedZipLocalHeader(planned),
-    all[index]?.data ?? new Uint8Array(0),
-  ]);
-  parts.push(...plan.entries.map(storedZipCentralHeader), storedZipEndRecords(plan));
-  return concat(parts);
-}
-
-function concat(parts: readonly Uint8Array[]): Uint8Array {
-  const result = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
-  parts.reduce((offset, part) => {
-    result.set(part, offset);
-    return offset + part.length;
-  }, 0);
-  return result;
+  return craftBackup(entries, { schemaVersion });
 }
 
 type DiskEntry = { readonly type: 'directory' } | { readonly type: 'file'; bytes: number[] };
@@ -173,7 +112,8 @@ function disk(): Disk {
         return {
           writeBytes: (chunk) => {
             failIf('write');
-            file.bytes.push(...chunk);
+            // One by one: a chunk of the reader's full size is too long for the arguments of a call.
+            for (const byte of chunk) file.bytes.push(byte);
             return Promise.resolve();
           },
           close: () => undefined,
@@ -254,6 +194,7 @@ function options(
     availableDiskSpace: () => PLENTY_OF_SPACE,
     safetyBackupBytes: SAFETY_BACKUP_BYTES,
     backupExclusion: createFakeBackupExclusion(),
+    signal: { aborted: false },
     report: (report) => reports.push(report),
     reports,
     ...overrides,
@@ -803,6 +744,90 @@ describe('stageBackup', () => {
       expect(await stageBackup(run)).toMatchObject({ status: 'failed', step: 'R1' });
       expect(calls).toEqual([]);
     });
+  });
+});
+
+describe('stageBackup and a cancel', () => {
+  it('opens nothing when it was cancelled before', async () => {
+    const state = disk();
+    const pick = picked(buildArchive());
+    const run = options(state, pick.file, { signal: { aborted: true } });
+
+    expect(await stageBackup(run)).toEqual({ status: 'cancelled' });
+
+    expect(pick.calls).toEqual([]);
+    expect(state.calls).toEqual([]);
+  });
+
+  it('stops in the middle of an entry of R2 and deletes the staging', async () => {
+    const state = disk();
+    const signal = { aborted: false };
+    const large = bytes(3 * ZIP_READ_CHUNK_BYTES, 5);
+    const pick = picked(buildArchive([{ name: 'database.sqlite', data: large }]));
+    let copiedAtCancel = 0;
+    let copied = 0;
+    const run = options(state, pick.file, {
+      signal,
+      onProgress: (bytesCopied) => {
+        copied = bytesCopied;
+        if (bytesCopied > 0 && !signal.aborted) {
+          signal.aborted = true;
+          copiedAtCancel = bytesCopied;
+        }
+      },
+    });
+
+    expect(await stageBackup(run)).toEqual({ status: 'cancelled' });
+
+    expect(copiedAtCancel).toBeLessThan(large.length);
+    // What was read already may still be written, but no further read follows.
+    expect(copied).toBeLessThan(large.length);
+    expect(state.calls).toContain(`rmdir ${STAGING}`);
+    expect(pathsOn(state)).toEqual([]);
+    expect(pick.calls).toEqual(['open', 'close']);
+    expect(run.reports).toEqual([]);
+  });
+
+  it('is cancelled, not verified or failed, when the cancel came with the last bytes', async () => {
+    for (const sha256 of [undefined, 'f'.repeat(64)]) {
+      const state = disk();
+      const signal = { aborted: false };
+      const entry = { name: 'database.sqlite', data: DATABASE_BYTES };
+      const archive = buildArchive([sha256 === undefined ? entry : { ...entry, sha256 }]);
+      const file: PickedBackupFile = {
+        open: () =>
+          Object.assign(picked(archive).file.open(), {
+            close: () => {
+              signal.aborted = true;
+            },
+          }),
+      };
+      const run = options(state, file, { signal });
+
+      expect(await stageBackup(run)).toEqual({ status: 'cancelled' });
+
+      expect(pathsOn(state)).toEqual([]);
+      expect(run.reports).toEqual([]);
+    }
+  });
+
+  it('reports a staging it cannot delete and leaves it for the leftover cleanup', async () => {
+    const state = disk();
+    const signal = { aborted: false };
+    state.failures.add('removeDirectory');
+    const run = options(state, picked(buildArchive()).file, {
+      signal,
+      onProgress: () => {
+        signal.aborted = true;
+      },
+    });
+
+    expect(await stageBackup(run)).toEqual({ status: 'cancelled' });
+
+    expect(pathsOn(state)).toContain(STAGING);
+    expect(run.reports).toEqual([
+      { name: 'Error', code: 'error', step: 'restore-staging-cleanup' },
+    ]);
   });
 });
 

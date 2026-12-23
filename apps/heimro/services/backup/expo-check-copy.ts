@@ -33,6 +33,8 @@ const NEW_CONNECTION = Object.freeze({ useNewConnection: true });
 export interface ExpoCheckCopyOptions {
   /** See `OpenCheckCopyDeps.onStuck`: the app then asks the user to close the app. */
   onStuck(): void;
+  /** See `OpenCheckCopyDeps.onNotClosed`: a restore then leaves the staged copy where it is. */
+  onNotClosed?(): void;
   /** Overrides of the timing; by default `CHECK_COPY_TIMING`. */
   readonly timing?: CheckCopyTiming;
 }
@@ -46,10 +48,12 @@ export interface ExpoCheckCopyOptions {
  *   opened or created.
  */
 export function createExpoOpenCheckCopy(options: ExpoCheckCopyOptions): OpenCheckCopy {
+  const onNotClosed = (): void => options.onNotClosed?.();
   const open = createOpenCheckCopy({
     readHeader: readDatabaseHeader,
-    openConnection: openNewConnection,
+    openConnection: (path) => openNewConnection(path, onNotClosed),
     onStuck: options.onStuck,
+    onNotClosed,
     ...(options.timing === undefined ? {} : { timing: options.timing }),
   });
   return async (path) => {
@@ -84,14 +88,18 @@ export async function readDatabaseHeader(path: string): Promise<Uint8Array> {
 /**
  * A new connection to the file at `path`, opened off the JS thread. expo-sqlite takes the name and
  * folder separately, like `live-database.ts`. If Drizzle cannot wrap the connection, it is closed
- * before the error is rethrown, so no connection stays open (ADR-0012 R9).
+ * before the error is rethrown, so no connection stays open (ADR-0012 R9); `onNotClosed` is called
+ * if that close fails.
  */
-async function openNewConnection(path: string): Promise<OpenedConnection> {
+async function openNewConnection(path: string, onNotClosed: () => void): Promise<OpenedConnection> {
   const client = await openDatabaseAsync(nameOf(path), NEW_CONNECTION, parentOf(path));
   try {
     return { connection: client, db: drizzle(client) };
   } catch (error) {
-    await client.closeAsync().catch(dropCloseErrorAfterFailedWrap);
+    await client.closeAsync().catch((closeError: unknown) => {
+      dropCloseErrorAfterFailedWrap(closeError);
+      onNotClosed();
+    });
     throw error;
   }
 }
