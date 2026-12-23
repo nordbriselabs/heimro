@@ -560,6 +560,29 @@ describe('writeBackupArchive', () => {
       // Manifest header and bytes, database header and data, then only the document's header.
       expect(state.written).toHaveLength(5);
     });
+
+    it('ends with error, not file-changed, if only B7 cannot read the size of a file', async () => {
+      const state = scenario();
+      const snapshot = withSnapshot(state, [[DOCUMENT_FILE, bytes(3, 1)]]);
+      const documentPath = `${STORED_FILES}/${DOCUMENT_FILE}`;
+      let opens = 0;
+      const files: BackupArchiveFiles = {
+        ...state.files,
+        openForReading: (path) => {
+          const file = state.files.openForReading(path);
+          if (path !== documentPath) return file;
+          opens += 1;
+          return opens === 2 ? { ...file, size: null } : file;
+        },
+      };
+
+      const error = await failureOf(writeBackupArchive(snapshot, optionsFor(state, { files })));
+
+      expect(error.detail).toEqual(failed('B7', 'error'));
+      expect(error.cause).toBeInstanceOf(InvalidFileHandleError);
+      expect(state.written).toHaveLength(5);
+      expect(state.calls.slice(-2)).toEqual([`close ${documentPath}`, 'closeTarget']);
+    });
   });
 
   it('maps by the first failure when the read handle and the partial file both fail to close', async () => {

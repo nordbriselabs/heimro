@@ -44,6 +44,7 @@ import { BACKUP_WORK_FOLDER, PARTIAL_SUFFIX, ZIP_SUFFIX } from './backup-layout'
 import {
   digestFile,
   FileTruncatedError,
+  InvalidFileHandleError,
   readFileChunks,
   type FileDigest,
   type ReadableFileHandle,
@@ -430,8 +431,11 @@ async function copyEntryData(
 ): Promise<void> {
   if (source?.name !== planned.name) throw new ArchiveLayoutMismatchError();
   await readingFile(target.files, source.path, async (handle) => {
+    const { size } = handle;
+    // Null is a size that could not be read, as in B6; it does not show that the file changed.
+    if (size === null) throw new InvalidFileHandleError();
     // A file that grew would otherwise be written past its planned size before it is noticed.
-    if (handle.size !== planned.size) throw new FileChangedError();
+    if (size !== planned.size) throw new FileChangedError();
     let checksum = 0;
     const copied = await readFileChunks(handle, async (chunk) => {
       checksum = crc32(chunk, checksum);
