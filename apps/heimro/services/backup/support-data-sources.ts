@@ -32,6 +32,12 @@ import {
  */
 export const WAL_FILE = `${DATABASE_FILE}-wal`;
 
+/** The database files of a data folder in the order they are packed, with what each counts as. */
+const DATABASE_FILES = [
+  [DATABASE_FILE, 'databaseFiles'],
+  [WAL_FILE, 'walFiles'],
+] as const;
+
 /** Most segments of a stored file path (ADR-0012 §1, path rule). */
 const MAX_STORED_PATH_SEGMENTS = 8;
 
@@ -95,8 +101,8 @@ export class SupportDataSourceOutsideError extends Error {
 /**
  * Every file support data packs, in a fixed order: data folders by name, and per folder
  * `home.db`, `home.db-wal`, then the stored files depth-first by name. An entry that is no regular
- * file (a link, another type), whose name breaks the path rule or that cannot be examined is left
- * out and counted in `missing`.
+ * file (a link, another type), whose name breaks the path rule, that cannot be examined or whose
+ * reported size no file can have is left out and counted in `missing`.
  *
  * The native `list` types every entry of a folder and throws at the first one it cannot type,
  * without saying which. The names then come from `listPossiblyIncomplete` and each one is examined
@@ -122,7 +128,13 @@ export function findSupportDataSources(
     .filter(isDataFolderName)
     .flatMap((folderName) =>
       findDataFolderSources(joinPath(documentDirectory, folderName), folderName, files, gaps),
-    );
+    )
+    .filter((source) => {
+      // `FileStat` does not check the size, and the ZIP plan refuses the whole archive for one.
+      const isValid = Number.isSafeInteger(source.size) && source.size >= 0;
+      if (!isValid) gaps.leftOut(source.kind);
+      return isValid;
+    });
   return { sources, missing: gaps.read() };
 }
 
@@ -166,9 +178,9 @@ export function findDataFolderSources(
     gaps,
     sources: [],
   };
-  for (const databaseFile of [DATABASE_FILE, WAL_FILE]) {
-    const entry = entryAt(joinPath(folderPath, databaseFile), 'databaseFiles', files, gaps);
-    if (entry !== null) addRegularFile(walk, databaseFile, 'databaseFiles', entry);
+  for (const [databaseFile, kind] of DATABASE_FILES) {
+    const entry = entryAt(joinPath(folderPath, databaseFile), kind, files, gaps);
+    if (entry !== null) addRegularFile(walk, databaseFile, kind, entry);
   }
   if (isDirectory(joinPath(folderPath, STORED_FILES_FOLDER), files, gaps)) {
     collectStoredFiles(walk, '');
@@ -237,8 +249,9 @@ function collectStoredFiles(walk: Walk, storedFolder: string): void {
   }
   for (const name of sortedNames(names)) {
     const storedPath = storedFolder === '' ? name : `${storedFolder}${SEPARATOR}${name}`;
-    // The app never writes such a name, so it is a damaged one (Android replaces bytes that are no
-    // UTF-8). It is not looked at further.
+    // The app never writes such a name, so it is a damaged or foreign one and not looked at
+    // further. One with U+FFFD (bytes that are no UTF-8) can only come from the second listing: the
+    // native `list` refuses the whole folder for it.
     if (!isStoredFilePath(storedPath)) {
       gaps.leftOut('storedFiles');
       continue;

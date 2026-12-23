@@ -1041,10 +1041,14 @@ export const de = {
     // The file lacks something that is on the device (ADR-0050).
     missing: {
       title: 'Datei für den Support ist unvollständig',
-      entries_one: '{{number}} Eintrag ließ sich nicht lesen und fehlt in der Datei.',
-      entries_other: '{{number}} Einträge ließen sich nicht lesen und fehlen in der Datei.',
+      database:
+        'Mindestens eine Datenbankdatei ließ sich nicht lesen. In der Datei für den Support können deshalb Einträge oder die letzten Änderungen fehlen.',
+      storedFiles_one:
+        '{{number}} Foto oder Dokument ließ sich nicht lesen und fehlt in der Datei.',
+      storedFiles_other:
+        '{{number}} Fotos oder Dokumente ließen sich nicht lesen und fehlen in der Datei.',
       folders:
-        'Mindestens ein Ordner ließ sich nicht vollständig lesen. Wie viele Einträge daraus fehlen, ist nicht bekannt.',
+        'Mindestens ein Ordner ließ sich nicht vollständig lesen. Wie viele gespeicherte Dateien daraus fehlen, ist nicht bekannt.',
       shareAnyway:
         'Die Datei hilft dem Support trotzdem. Darin steht, dass etwas fehlt. Heimro hat an den Daten nichts verändert.',
     },

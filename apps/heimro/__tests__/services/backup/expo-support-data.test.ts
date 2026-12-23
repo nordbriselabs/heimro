@@ -25,6 +25,8 @@ interface FakePlatform {
   readonly unreadable: Set<string>;
   /** Entries the native `lstat` throws for, and so the native `list` of their folder. */
   readonly broken: Set<string>;
+  /** Entries whose `name` expo-file-system throws for. */
+  readonly undecodable: Set<string>;
   readonly calls: string[];
   availableDiskSpace: number | null;
 }
@@ -36,6 +38,7 @@ jest.mock('expo', () => {
     tree: new Map(),
     unreadable: new Set(),
     broken: new Set(),
+    undecodable: new Set(),
     calls: [],
     availableDiskSpace: null,
   };
@@ -79,6 +82,7 @@ jest.mock('expo-file-system', () => {
       this.path = pathOf(uri);
     }
     get name(): string {
+      if (fake.undecodable.has(this.path)) throw new Error('fake: URI malformed');
       return this.path.slice(this.path.lastIndexOf('/') + 1);
     }
   }
@@ -179,6 +183,7 @@ beforeEach(() => {
   fake.tree.clear();
   fake.unreadable.clear();
   fake.broken.clear();
+  fake.undecodable.clear();
   fake.calls.length = 0;
   fake.availableDiskSpace = 1_000_000_000;
   for (const folder of ['/app', '/app/Documents', '/app/Documents/data', '/app/Caches']) {
@@ -219,7 +224,7 @@ describe('writeLiveSupportData', () => {
 
     const written = await writeLiveSupportData('snapshot-damaged');
 
-    expect(written.missing).toEqual({ databaseFiles: 0, storedFiles: 1, folders: 1 });
+    expect(written.missing).toEqual({ databaseFiles: 0, walFiles: 0, storedFiles: 1, folders: 1 });
     const zip = fake.tree.get(written.path);
     if (!(zip instanceof Uint8Array)) throw new Error('no ZIP written');
     const text = String.fromCharCode(...zip);
@@ -228,13 +233,33 @@ describe('writeLiveSupportData', () => {
     expect(text).not.toContain('photo/b.jpg');
   });
 
+  it('packs the other files of a folder with a name that cannot be decoded', async () => {
+    const photos = '/app/Documents/data/files/photo';
+    fake.tree.set('/app/Documents/data/files', 'directory');
+    fake.tree.set(photos, 'directory');
+    fake.tree.set(`${photos}/a.jpg`, bytes('photo a'));
+    fake.tree.set(`${photos}/b.jpg`, bytes('photo b'));
+    fake.broken.add(`${photos}/a.jpg`);
+    fake.undecodable.add(`${photos}/a.jpg`);
+
+    const written = await writeLiveSupportData('snapshot-damaged');
+
+    // The folder counts as not fully known, which covers the entry without a name.
+    expect(written.missing).toEqual({ databaseFiles: 0, walFiles: 0, storedFiles: 0, folders: 1 });
+    const zip = fake.tree.get(written.path);
+    if (!(zip instanceof Uint8Array)) throw new Error('no ZIP written');
+    const text = String.fromCharCode(...zip);
+    expect(text).toContain('photo/b.jpg');
+    expect(text).not.toContain('photo/a.jpg');
+  });
+
   it('counts a folder expo-file-system lists as empty after the native list failed', async () => {
     fake.tree.set('/app/Documents/data/files', 'directory');
     fake.unreadable.add('/app/Documents/data/files');
 
     const written = await writeLiveSupportData('snapshot-damaged');
 
-    expect(written.missing).toEqual({ databaseFiles: 0, storedFiles: 0, folders: 1 });
+    expect(written.missing).toEqual({ databaseFiles: 0, walFiles: 0, storedFiles: 0, folders: 1 });
   });
 
   it('records no-connection while the slot holds no database', async () => {

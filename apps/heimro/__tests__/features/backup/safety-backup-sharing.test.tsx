@@ -101,7 +101,7 @@ async function renderFailed(overrides: Partial<BackupService> = {}) {
       Promise.resolve({
         path: '/cache/support/a/support.zip',
         size: 1,
-        missing: { databaseFiles: 0, storedFiles: 0, folders: 0 },
+        missing: { databaseFiles: 0, walFiles: 0, storedFiles: 0, folders: 0 },
       }),
     shareSupportData: () => Promise.resolve(),
     discardSupportData: () => Promise.resolve(),

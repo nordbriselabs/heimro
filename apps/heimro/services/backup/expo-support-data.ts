@@ -40,7 +40,8 @@ import {
  * `listPossiblyIncomplete` is that listing of expo-file-system all the same, for a folder the native
  * `list` failed for (ADR-0050). It gives the names without looking at the entries, so a defective
  * entry does not stop it, but on Android it cannot tell an unreadable folder from an empty one, nor
- * a listing that broke off from a whole one. Nothing may be deleted by it.
+ * a listing that broke off from a whole one. An entry whose name cannot be decoded is left out: the
+ * folder counts as not fully known anyway. Nothing may be deleted by it.
  *
  * @throws {InvalidFileUriError} if the document or cache directory is no `file://` URI.
  */
@@ -64,7 +65,13 @@ export function createExpoSupportDataFiles(
     },
     list,
     listPossiblyIncomplete: (path) =>
-      new Directory(pathToFileUri(path)).list().map((entry) => entry.name),
+      new Directory(pathToFileUri(path)).list().flatMap((entry) => {
+        try {
+          return [entry.name];
+        } catch {
+          return [];
+        }
+      }),
     removeFile: (path) => databaseFiles.remove(path),
     removeEmptyDirectory: (path) => {
       // Only an empty folder: `Directory.delete()` deletes recursively, and on Android it would

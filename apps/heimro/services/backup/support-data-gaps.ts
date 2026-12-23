@@ -7,8 +7,10 @@ import type { SupportDataSourceFiles } from './support-data-sources';
 
 /** What is missing in one support data file. All 0: everything found was packed. */
 export interface MissingSupportData {
-  /** `home.db` and `home.db-wal` files that are there but could not be packed. */
+  /** `home.db` files that are there but could not be packed. */
   readonly databaseFiles: number;
+  /** `home.db-wal` files that are there but could not be packed. */
+  readonly walFiles: number;
   /** Known entries in `files/` that could not be packed. */
   readonly storedFiles: number;
   /** Folders whose content is not fully known, so more may be missing than the counts say. */
@@ -50,7 +52,7 @@ export const STOP_AT_FIRST_ERROR: SourceGaps = Object.freeze({
 
 /** Counts every gap and goes on. */
 export class CountedGaps implements SourceGaps {
-  private readonly counts = { databaseFiles: 0, storedFiles: 0, folders: 0 };
+  private readonly counts = { databaseFiles: 0, walFiles: 0, storedFiles: 0, folders: 0 };
 
   constructor(private readonly files: Pick<GapTolerantFiles, 'listPossiblyIncomplete'>) {}
 
@@ -80,5 +82,10 @@ export class CountedGaps implements SourceGaps {
 
 /** Whether anything is missing, or may be. */
 export function isIncomplete(missing: MissingSupportData): boolean {
-  return missing.databaseFiles > 0 || missing.storedFiles > 0 || missing.folders > 0;
+  return lacksDatabaseFile(missing) || missing.storedFiles > 0 || missing.folders > 0;
+}
+
+/** Whether a `home.db` or `home.db-wal` is missing, so entries or the latest changes may be too. */
+export function lacksDatabaseFile(missing: MissingSupportData): boolean {
+  return missing.databaseFiles > 0 || missing.walFiles > 0;
 }

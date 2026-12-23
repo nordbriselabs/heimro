@@ -456,7 +456,7 @@ describe('writeSupportData: what it packs (AC 1)', () => {
       `data/files/${PHOTO}`,
     ]);
     // In files/: three bad names, two links and the socket; the linked and the file data folder.
-    expect(written.missing).toEqual({ databaseFiles: 0, storedFiles: 6, folders: 2 });
+    expect(written.missing).toEqual({ databaseFiles: 0, walFiles: 0, storedFiles: 6, folders: 2 });
   });
 
   it('walks files/ down to the eight levels of the path rule and no further', async () => {
@@ -470,7 +470,7 @@ describe('writeSupportData: what it packs (AC 1)', () => {
     expect(names).toContain(`data/files/${eight}`);
     expect(names).not.toContain('data/files/a/b/c/d/e/f/g/h/i.jpg');
     // The folder `h/` at the eighth level, which is not entered.
-    expect(written.missing).toEqual({ databaseFiles: 0, storedFiles: 0, folders: 1 });
+    expect(written.missing).toEqual({ databaseFiles: 0, walFiles: 0, storedFiles: 0, folders: 1 });
   });
 
   it('packs a data folder without home.db or files/ with what it has', async () => {
@@ -514,6 +514,7 @@ describe('writeSupportData: what cannot be read (ADR-0050, #339)', () => {
     const { missing } = manifestAt(written.path);
     expect(missing).toEqual({
       database_files: written.missing.databaseFiles,
+      wal_files: written.missing.walFiles,
       stored_files: written.missing.storedFiles,
       folders: written.missing.folders,
     });
@@ -527,7 +528,7 @@ describe('writeSupportData: what cannot be read (ADR-0050, #339)', () => {
     const { names, missing } = await packed();
 
     expect(names).toEqual(EVERYTHING);
-    expect(missing).toEqual({ databaseFiles: 0, storedFiles: 0, folders: 0 });
+    expect(missing).toEqual({ databaseFiles: 0, walFiles: 0, storedFiles: 0, folders: 0 });
   });
 
   it('packs the other files of a folder with one defective entry', async () => {
@@ -538,7 +539,7 @@ describe('writeSupportData: what cannot be read (ADR-0050, #339)', () => {
 
     expect(names).toEqual(EVERYTHING);
     // The entry, and the folder: the second listing cannot prove that it is complete.
-    expect(missing).toEqual({ databaseFiles: 0, storedFiles: 1, folders: 1 });
+    expect(missing).toEqual({ databaseFiles: 0, walFiles: 0, storedFiles: 1, folders: 1 });
   });
 
   it('packs the rest when a folder below files/ cannot be listed at all', async () => {
@@ -548,7 +549,7 @@ describe('writeSupportData: what cannot be read (ADR-0050, #339)', () => {
     const { names, missing } = await packed();
 
     expect(names).toEqual(EVERYTHING);
-    expect(missing).toEqual({ databaseFiles: 0, storedFiles: 0, folders: 1 });
+    expect(missing).toEqual({ databaseFiles: 0, walFiles: 0, storedFiles: 0, folders: 1 });
   });
 
   it('packs the rest when the second listing throws too', async () => {
@@ -560,7 +561,7 @@ describe('writeSupportData: what cannot be read (ADR-0050, #339)', () => {
     const { names, missing } = await packed();
 
     expect(names).toEqual(['data/home.db', 'data/home.db-wal']);
-    expect(missing).toEqual({ databaseFiles: 0, storedFiles: 0, folders: 1 });
+    expect(missing).toEqual({ databaseFiles: 0, walFiles: 0, storedFiles: 0, folders: 1 });
   });
 
   it('packs home.db when the document directory cannot be listed', async () => {
@@ -570,7 +571,7 @@ describe('writeSupportData: what cannot be read (ADR-0050, #339)', () => {
     const { names, missing } = await packed();
 
     expect(names).toEqual([...EVERYTHING, 'data.previous/home.db']);
-    expect(missing).toEqual({ databaseFiles: 0, storedFiles: 0, folders: 1 });
+    expect(missing).toEqual({ databaseFiles: 0, walFiles: 0, storedFiles: 0, folders: 1 });
   });
 
   it('finds data.damaged-<ms>/ next to a defective entry, and packs no folder twice', async () => {
@@ -581,7 +582,7 @@ describe('writeSupportData: what cannot be read (ADR-0050, #339)', () => {
     const { names, missing } = await packed();
 
     expect(names).toEqual([...EVERYTHING, 'data.damaged-5/home.db']);
-    expect(missing).toEqual({ databaseFiles: 0, storedFiles: 0, folders: 1 });
+    expect(missing).toEqual({ databaseFiles: 0, walFiles: 0, storedFiles: 0, folders: 1 });
   });
 
   it.each(['lstat', 'realpath'] as const)(
@@ -593,7 +594,7 @@ describe('writeSupportData: what cannot be read (ADR-0050, #339)', () => {
       const { names, missing } = await packed();
 
       expect(names).toEqual(EVERYTHING);
-      expect(missing).toEqual({ databaseFiles: 0, storedFiles: 0, folders: 1 });
+      expect(missing).toEqual({ databaseFiles: 0, walFiles: 0, storedFiles: 0, folders: 1 });
     },
   );
 
@@ -604,7 +605,7 @@ describe('writeSupportData: what cannot be read (ADR-0050, #339)', () => {
     const { names, missing } = await packed();
 
     expect(names).toEqual(['data/home.db', `data/files/${PHOTO}`]);
-    expect(missing).toEqual({ databaseFiles: 2, storedFiles: 0, folders: 0 });
+    expect(missing).toEqual({ databaseFiles: 1, walFiles: 1, storedFiles: 0, folders: 0 });
   });
 
   it('counts a file whose real path cannot be read and one that is listed but not there', async () => {
@@ -615,12 +616,21 @@ describe('writeSupportData: what cannot be read (ADR-0050, #339)', () => {
     const { names, missing } = await packed();
 
     expect(names).toEqual(['data/home.db', 'data/home.db-wal']);
-    expect(missing).toEqual({ databaseFiles: 0, storedFiles: 2, folders: 0 });
+    expect(missing).toEqual({ databaseFiles: 0, walFiles: 0, storedFiles: 2, folders: 0 });
   });
 
   it.each([
-    ['a stored file', `${DOCUMENTS}/data/files/${PHOTO}`, { databaseFiles: 0, storedFiles: 1 }],
-    ['home.db', `${DOCUMENTS}/data/home.db`, { databaseFiles: 1, storedFiles: 0 }],
+    [
+      'a stored file',
+      `${DOCUMENTS}/data/files/${PHOTO}`,
+      { databaseFiles: 0, walFiles: 0, storedFiles: 1 },
+    ],
+    ['home.db', `${DOCUMENTS}/data/home.db`, { databaseFiles: 1, walFiles: 0, storedFiles: 0 }],
+    [
+      'home.db-wal',
+      `${DOCUMENTS}/data/home.db-wal`,
+      { databaseFiles: 0, walFiles: 1, storedFiles: 0 },
+    ],
   ])('leaves out %s whose content cannot be read', async (_case, path, counts) => {
     files.onOpen = (opened) => {
       if (opened === path) throw new Error(`EIO ${path}`);
@@ -640,7 +650,32 @@ describe('writeSupportData: what cannot be read (ADR-0050, #339)', () => {
     const { names, missing } = await packed();
 
     expect(names).toEqual(['data/home.db', 'data/home.db-wal']);
-    expect(missing).toEqual({ databaseFiles: 0, storedFiles: 1, folders: 0 });
+    expect(missing).toEqual({ databaseFiles: 0, walFiles: 0, storedFiles: 1, folders: 0 });
+  });
+
+  it.each([-1, 0.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1])(
+    'leaves out only the stored file whose reported size is %p',
+    async (size) => {
+      files.stat.addFile(`${DOCUMENTS}/data/files/${PHOTO}`, size);
+
+      const { names, missing } = await packed();
+
+      expect(names).toEqual(['data/home.db', 'data/home.db-wal']);
+      expect(missing).toEqual({ databaseFiles: 0, walFiles: 0, storedFiles: 1, folders: 0 });
+    },
+  );
+
+  it('reports too little storage for a valid but huge size, before reading any file', async () => {
+    files.stat.addFile(`${DOCUMENTS}/data/files/${PHOTO}`, 2 ** 50);
+    const opened: string[] = [];
+    files.onOpen = (path) => {
+      opened.push(path);
+    };
+
+    const error = await failureOf(writeSupportData(options()));
+
+    expect(error.detail.code).toBe('insufficient-storage');
+    expect(opened).toEqual([]);
   });
 
   it('fails when not one file can be read, rather than sharing an empty ZIP', async () => {
@@ -673,7 +708,9 @@ describe('writeSupportData: what cannot be read (ADR-0050, #339)', () => {
     const written = await writeSupportData(options());
 
     const manifest = entriesOf(zipAt(written.path))[0]?.data ?? '';
-    expect(manifest).toContain('"missing":{"database_files":0,"stored_files":1,"folders":1}');
+    expect(manifest).toContain(
+      '"missing":{"database_files":0,"wal_files":0,"stored_files":1,"folders":1}',
+    );
     expect(manifest).not.toContain('EIO');
     expect(manifest).not.toContain('photo');
   });
@@ -698,7 +735,7 @@ describe('writeSupportData: the manifest (AC 2)', () => {
         failed: { count: 0, last_at: null },
       },
       purge_files_kept: { manual: 0, automatic: 0, pending: 0 },
-      missing: { database_files: 0, stored_files: 0, folders: 0 },
+      missing: { database_files: 0, wal_files: 0, stored_files: 0, folders: 0 },
     });
   });
 
@@ -838,12 +875,13 @@ describe('encodeSupportDataManifest', () => {
     walCheckpoint: 'truncated' as SupportWalCheckpoint,
     walCheckpointMisses: createWalCheckpointMissCounter().read(),
     purgeFilesKept: createKeptPurgedFilesCounter().read(),
-    missing: { databaseFiles: 0, storedFiles: 0, folders: 0 } as MissingSupportData,
+    missing: { databaseFiles: 0, walFiles: 0, storedFiles: 0, folders: 0 } as MissingSupportData,
   };
 
-  it('writes only the three counts of what is missing (ADR-0050)', () => {
+  it('writes only the four counts of what is missing (ADR-0050)', () => {
     const missing = {
       databaseFiles: 1,
+      walFiles: 4,
       storedFiles: 2,
       folders: 3,
       path: SECRET_TEXT,
@@ -852,7 +890,12 @@ describe('encodeSupportDataManifest', () => {
     const text = String.fromCharCode(...encodeSupportDataManifest({ ...input, missing }));
 
     expect(text).not.toContain(SECRET_TEXT);
-    expect(JSON.parse(text).missing).toEqual({ database_files: 1, stored_files: 2, folders: 3 });
+    expect(JSON.parse(text).missing).toEqual({
+      database_files: 1,
+      wal_files: 4,
+      stored_files: 2,
+      folders: 3,
+    });
   });
 
   it.each([

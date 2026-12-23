@@ -340,9 +340,9 @@ class SupportArchiveMismatchError extends Error {
  * files the purges of this session left on the device, and those whose note is not shown yet
  * (ADR-0026 §4; #167). Counts only.
  *
- * `missing` is `{ "database_files": <n>, "stored_files": <n>, "folders": <n> }` (ADR-0050): what is
- * on the device but not in the ZIP. Always written; support data without it is from an older app
- * version. Counts only.
+ * `missing` is `{ "database_files": <n>, "wal_files": <n>, "stored_files": <n>, "folders": <n> }`
+ * (ADR-0050): what is on the device but not in the ZIP. Always written; support data without it is
+ * from an older app version. Counts only.
  *
  * @throws {RangeError} if `createdAt` is no safe integer ≥ 0, or `state`, `walCheckpoint`,
  *   a count of `walCheckpointMisses`, `purgeFilesKept` or `missing` or an `app` field is not of its
@@ -424,16 +424,21 @@ function encodedKeptFiles(kept: KeptPurgedFilesCounts): KeptPurgedFilesCounts {
 }
 
 /**
- * The manifest's `missing`, built from the three known counts only.
+ * The manifest's `missing`, built from the four known counts only.
  *
  * @throws {RangeError} if a count is no safe integer ≥ 0.
  */
 function encodedMissing(missing: MissingSupportData): Record<string, number> {
-  const { databaseFiles, storedFiles, folders } = missing;
-  if (!isCount(databaseFiles) || !isCount(storedFiles) || !isCount(folders)) {
-    throw new RangeError('missing must hold three counts');
+  const { databaseFiles, walFiles, storedFiles, folders } = missing;
+  if (![databaseFiles, walFiles, storedFiles, folders].every(isCount)) {
+    throw new RangeError('missing must hold four counts');
   }
-  return { database_files: databaseFiles, stored_files: storedFiles, folders };
+  return {
+    database_files: databaseFiles,
+    wal_files: walFiles,
+    stored_files: storedFiles,
+    folders,
+  };
 }
 
 /** A safe integer ≥ 0. */
@@ -615,7 +620,7 @@ async function checksumSources(
   files: SupportDataFiles,
 ): Promise<{ checked: CheckedSource[]; missing: MissingSupportData }> {
   const checked: CheckedSource[] = [];
-  const unreadable = { databaseFiles: 0, storedFiles: 0 };
+  const unreadable = { databaseFiles: 0, walFiles: 0, storedFiles: 0 };
   for (const source of found.sources) {
     try {
       checked.push({ ...source, crc32: await checksumOf(source, files) });
@@ -626,6 +631,7 @@ async function checksumSources(
   }
   const missing: MissingSupportData = {
     databaseFiles: found.missing.databaseFiles + unreadable.databaseFiles,
+    walFiles: found.missing.walFiles + unreadable.walFiles,
     storedFiles: found.missing.storedFiles + unreadable.storedFiles,
     folders: found.missing.folders,
   };
@@ -653,7 +659,7 @@ async function checksumOf(source: SupportDataSource, files: SupportDataFiles): P
 function assertLeavingOut(source: SupportDataSource, error: unknown): void {
   const failure = firstFailure(error);
   if (failure instanceof SupportDataSourceOutsideError) throw error;
-  if (source.kind === 'databaseFiles' && isFileChange(failure)) throw error;
+  if (source.kind !== 'storedFiles' && isFileChange(failure)) throw error;
 }
 
 /** Whether a file's size or content changed while it was read. */

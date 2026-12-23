@@ -56,7 +56,7 @@ const DAMAGED: CreateBackupOutcome = {
 const writtenFile = (missing: Partial<MissingSupportData> = {}): WrittenSupportData => ({
   path: FILE,
   size: 1,
-  missing: { databaseFiles: 0, storedFiles: 0, folders: 0, ...missing },
+  missing: { databaseFiles: 0, walFiles: 0, storedFiles: 0, folders: 0, ...missing },
 });
 
 const button = (name: string | RegExp) => screen.getByRole('button', { name });
@@ -260,14 +260,31 @@ it.each<[string, Partial<BackupService>]>([
 
 describe('support data that lacks something (ADR-0050)', () => {
   const INCOMPLETE = 'Datei für den Support ist unvollständig';
-  const UNKNOWN_NUMBER = /Wie viele Einträge daraus fehlen, ist nicht bekannt/;
+  const UNKNOWN_NUMBER = /Wie viele gespeicherte Dateien daraus fehlen, ist nicht bekannt/;
+  const DATABASE =
+    'Mindestens eine Datenbankdatei ließ sich nicht lesen. In der Datei für den Support können deshalb Einträge oder die letzten Änderungen fehlen.';
+  const STORED_FILES = /Fotos? oder Dokumente? .*nicht lesen/;
 
-  it.each<[string, Partial<MissingSupportData>, string | null, boolean]>([
-    ['one entry', { storedFiles: 1 }, '1 Eintrag ließ sich nicht lesen', false],
-    ['database and stored files', { databaseFiles: 1, storedFiles: 1200 }, '1.201 Einträge', false],
-    ['an unread folder', { folders: 2 }, null, true],
-    ['both', { storedFiles: 2, folders: 1 }, '2 Einträge ließen sich nicht lesen', true],
-  ])('says so for %s, and shares it all the same', async (_case, missing, entries, unknown) => {
+  it.each<[string, Partial<MissingSupportData>, readonly (string | RegExp)[]]>([
+    ['home.db', { databaseFiles: 1 }, [DATABASE]],
+    ['home.db-wal', { walFiles: 1 }, [DATABASE]],
+    [
+      'one stored file',
+      { storedFiles: 1 },
+      ['1 Foto oder Dokument ließ sich nicht lesen und fehlt in der Datei.'],
+    ],
+    [
+      'database and stored files',
+      { databaseFiles: 1, walFiles: 1, storedFiles: 1200 },
+      [DATABASE, '1.200 Fotos oder Dokumente ließen sich nicht lesen und fehlen in der Datei.'],
+    ],
+    ['an unread folder', { folders: 2 }, [UNKNOWN_NUMBER]],
+    [
+      'stored files and a folder',
+      { storedFiles: 2, folders: 1 },
+      ['2 Fotos oder Dokumente ließen sich nicht lesen und fehlen in der Datei.', UNKNOWN_NUMBER],
+    ],
+  ])('says so for %s, and shares it all the same', async (_case, missing, lines) => {
     const { calls } = await renderFailed({
       writeSupportData: () => Promise.resolve(writtenFile(missing)),
     });
@@ -275,10 +292,12 @@ describe('support data that lacks something (ADR-0050)', () => {
     await press(SHARE);
 
     expect(screen.getByText(INCOMPLETE)).toBeOnTheScreen();
-    expect(screen.queryAllByText(entries ?? 'nicht lesen', { exact: false })).toHaveLength(
-      entries === null ? 0 : 1,
+    for (const line of lines) expect(screen.getByText(line)).toBeOnTheScreen();
+    // And no line about anything that is not missing.
+    const shown = [DATABASE, STORED_FILES, UNKNOWN_NUMBER].flatMap((line) =>
+      screen.queryAllByText(line),
     );
-    expect(screen.queryAllByText(UNKNOWN_NUMBER)).toHaveLength(unknown ? 1 : 0);
+    expect(shown).toHaveLength(lines.length);
     expect(screen.getByText(/Die Datei hilft dem Support trotzdem/)).toBeOnTheScreen();
     expect(calls.at(-1)).toBe(`share ${FILE}`);
 
