@@ -559,6 +559,48 @@ describe.each(['normal', 'safe'] as const)('a backup of another database in %s m
     expect(files.bytesOf(zipOf(1000))).toEqual(storedZip(BOTH));
     expect(files.kind(folderOf(2000))).toBe('missing');
   });
+
+  // Nothing is missing, and one of the two is from the same database: the backup fails all the same.
+  it.each([1000, 2000])(
+    'fails and keeps both earlier backups when folder %i cannot be checked',
+    async (takenAt) => {
+      const files = backupFiles();
+      await backUp(files, 1000, OLD);
+      await backUp(files, 2000, NEW);
+      files.failOn('kind', folderOf(takenAt));
+
+      const { outcome } = await backUp(files, 3000, NEW);
+
+      expect(outcome).toEqual({ ...B8_FAILED, protectingFailed: { takenAt } });
+      expect(files.bytesOf(zipOf(1000))).toEqual(storedZip(BOTH));
+      expect(files.bytesOf(zipOf(2000))).toEqual(storedZip());
+      expect(files.entries()).not.toContain('backups/manual/3000');
+    },
+  );
+
+  it('fails when the keep.mark of a backup of other data cannot be checked', async () => {
+    const files = backupFiles();
+    await backUp(files, 1000, OLD);
+    files.failOn('kind', keepMarkOf(1000));
+
+    const { outcome } = await backUp(files, 2000, NEW);
+
+    expect(outcome).toEqual({ ...B8_FAILED, protectingFailed: { takenAt: 1000 } });
+    expect(files.bytesOf(zipOf(1000))).toEqual(storedZip(BOTH));
+    expect(files.entries()).not.toContain('backups/manual/2000');
+  });
+
+  it('ends done when the keep.mark of its own earlier backup cannot be checked, and keeps it', async () => {
+    const files = backupFiles();
+    await backUp(files, 1000, NEW);
+    files.failOn('kind', keepMarkOf(1000));
+
+    const { outcome } = await backUp(files, 2000, NEW);
+
+    expect(outcome).toMatchObject({ status: 'done', fromOtherData: [] });
+    // In doubt a folder counts as protected (ADR-0048 §2), so B8 does not delete it.
+    expect(backupsIn(files)).toEqual(['1000', '2000']);
+  });
 });
 
 describe('a manual backup that misses files', () => {

@@ -206,6 +206,66 @@ describe('prepareDataFolder', () => {
     });
   });
 
+  describe('with an empty data/ (#400)', () => {
+    beforeEach(() => files.addDirectory(layout.dataDirectory));
+
+    const inPlace = (over: Partial<FakeDatabaseFiles> = {}): boolean =>
+      dataFolderIsInPlace({ ...files, ...over }, layout);
+
+    it.each([
+      ['nothing else', []],
+      ['an empty snapshots/', ['snapshots']],
+      // `backups/` does not count for a first start (ADR-0053); ADR-0054 keeps what is in it.
+      ['snapshots/ and backups/', ['backups', 'snapshots']],
+      // A restore ended early next to it.
+      ['restore-staging/', ['restore-staging']],
+    ])('goes on after a first start that ended early, with %s', (_label, folders) => {
+      for (const folder of folders) files.addDirectory(inDocuments(folder));
+      const before = files.entries();
+
+      expect(prepareDataFolder(files, layout)).toBe('ready');
+      expect(inPlace()).toBe(true);
+      expect(files.entries()).toEqual(before);
+    });
+
+    it.each([
+      ['a copy before a migration', 'snapshots/pre-migration-1-2-1.db'],
+      ['an unfinished copy', 'snapshots/pre-migration-1-2-1.db.partial'],
+      ['data.damaged-<ms>/', 'data.damaged-1795107600000/home.db'],
+      ['data.discard/', 'data.discard/home.db'],
+    ])('refuses it next to %s and changes nothing', (_label, path) => {
+      files.addFile(inDocuments(path));
+      const before = files.entries();
+
+      expect(prepareDataFolder(files, layout)).toBe('unexpected');
+      expect(inPlace()).toBe(false);
+      expect(files.entries()).toEqual(before);
+    });
+
+    it.each(['data/files/a.jpg', 'data/home.db-wal'])(
+      'refuses it if its list lacks %s and only the lookup finds it',
+      (path) => {
+        files.addFile(inDocuments(path));
+        const list = (folder: string): readonly string[] =>
+          folder === layout.dataDirectory ? [] : files.list(folder);
+
+        expect(prepareDataFolder({ ...files, list }, layout)).toBe('unexpected');
+        expect(inPlace({ list })).toBe(false);
+      },
+    );
+
+    it('lets a snapshots/ that cannot be listed through, so nothing is opened', () => {
+      files.addDirectory(layout.snapshotsDirectory);
+      const list = (folder: string): readonly string[] => {
+        if (folder === layout.snapshotsDirectory) throw new Error('io');
+        return files.list(folder);
+      };
+
+      expect(() => prepareDataFolder({ ...files, list }, layout)).toThrow('io');
+      expect(() => inPlace({ list })).toThrow('io');
+    });
+  });
+
   it('lets a file system error through, so the start reports it', () => {
     const failing = {
       ...files,

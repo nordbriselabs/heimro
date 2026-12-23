@@ -36,6 +36,11 @@ since a first start that ended early does not leave it:
 ended early and do not count. `restore-staging/` does not count either: a restore that ends before R9
 can leave it next to any `data/`.
 
+**1a. The same holds for an empty `data/` without `home.db`** (addendum 2026-12-23, #400). The start
+creates a new database in it only if none of the signs above is there. A first start that ended between
+creating `data/` and creating `home.db` leaves at most an empty `data/` and an empty `snapshots/`, so
+it goes on as before. The names in `data/` are looked up although its list is empty, as in point 2.
+
 **2. A size that cannot be read is never 0.** `File.size` of expo-file-system 58 answers 0 for every
 error. So the start believes a 0 only if an open handle of the file says the same; if not, it ends as
 `unexpected` with "Erneut versuchen". It needs no native module of ours (ADR-0046 §1). `Paths.info`
@@ -54,16 +59,14 @@ its own.
 - **Refuse every empty `home.db`** – locks out users whose first start ended early.
 - **Count `backups/` too** – a finished backup also shows earlier data, but telling it from an empty or
   unfinished folder needs a deeper look before the first screen, and ADR-0012 §5 does not count it for a
-  first start either. #400 covers it.
+  first start either. ADR-0054 keeps the backups that are there instead (#400).
 - **Set the empty file aside and start anew** – hides the loss.
 
 ## Consequences
 
 - The app no longer hides lost data behind an empty database, and the WAL stays for support.
-- **Remaining gap (#400):** if only `backups/` is left next to the empty file, the app still starts
-  empty.
-- **Remaining gap (#400):** an empty `data/` without `home.db` still counts as a first start that ended
-  early. The start does not look for copies in `snapshots/` or for `data.damaged-<ms>/` then.
+- **Remaining gap:** if only `backups/` is left next to the empty file or the empty `data/`, the app
+  still starts empty. No new backup replaces the ones that are there (ADR-0054).
 - **Remaining gap – incomplete lists:** on Android a folder that cannot be read is listed as empty
   (#333), and a list may end early without an error (#335). Names that are not fixed cannot be looked
   up, so a copy in `snapshots/` or a `data.damaged-<ms>/` that the list lacks does not count. It
@@ -71,7 +74,8 @@ its own.
 - **Assumption:** that the WAL has content only after the first page of `home.db` is stored holds after
   a power loss only if the device honours the sync. If it does not, a first start that ended very early
   may be refused. That is the safe direction: nothing is deleted, and the ways out remain.
-- A normal start reads one size more; the other looks happen only if `home.db` is empty.
+- A normal start reads one size more; the other looks happen only if `home.db` or `data/` is
+  empty.
 - **Residual risk – refused although nothing is left to protect:** a state no known path creates, such
   as an empty `data/files/`. The ways out remain.
 - Not verified on a device: what the two platforms answer for a file they cannot read. Read in the
