@@ -448,7 +448,11 @@ describe('TrashScreen "Papierkorb leeren"', () => {
   function fakeEmpty(trash: FakeTrashList, left: readonly TrashGroupListItem[] = []) {
     const runs: number[] = [];
     let gate: Promise<void> = Promise.resolve();
-    const empty: NonNullable<TrashScreenProps['empty']> = async (_confirmed, onProgress) => {
+    const empty: NonNullable<TrashScreenProps['empty']> = async (
+      _confirmed,
+      _readFrom,
+      onProgress,
+    ) => {
       runs.push(runs.length + 1);
       await onProgress({ pass: 1, triedInPass: 1, groupsInPass: 2, purgedGroups: 1 });
       await gate;

@@ -3,9 +3,16 @@
 // checkpoint miss counter, the close after `rollback-failed` and the file step of #188; errors are
 // logged as fixed identifiers only.
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
-import { DatabaseError, type TrashGroupSummary } from '@nordbrise/home-core';
+import {
+  DatabaseError,
+  type DeviceId,
+  type MigratedDatabase,
+  type TrashGroupSummary,
+} from '@nordbrise/home-core';
 
 import { appDataLock } from '../../../services/backup/data-lock';
+import type { DataAccess } from '../../../services/data-access/data-access';
+import { renewDataAccess } from '../../../services/data-access/data-access-slot';
 import {
   closeLiveDatabaseAfterRollbackFailed,
   liveSyncDeps,
@@ -86,6 +93,23 @@ const CONFIRMED: TrashGroupSummary = {
   counts: { room: 1 },
 };
 
+/** The data access the confirmation read through, held for `DATABASE`. */
+const READ_FROM: DataAccess = { kind: 'unavailable', reason: 'unexpected' };
+const DATABASE = {} as MigratedDatabase;
+
+/** Holds `READ_FROM` as the app's data access over `DATABASE`. */
+function holdReadFrom(): void {
+  renewDataAccess(
+    {
+      kind: 'ready',
+      database: DATABASE,
+      deviceId: '019a0000-0000-7000-8000-0000000000aa' as DeviceId,
+      snapshotPath: null,
+    },
+    () => READ_FROM,
+  );
+}
+
 const purgeMock = jest.mocked(purgeTrashGroupUnderLock);
 
 function passedOptions(): ManualPurgeOptions {
@@ -96,12 +120,13 @@ function passedOptions(): ManualPurgeOptions {
 
 afterEach(() => {
   globalThis.__nordbriseWalloryDataLock = undefined;
+  globalThis.__nordbriseHeimroDataAccess = undefined;
   jest.restoreAllMocks();
 });
 
 describe('purgeTrashGroupLive', () => {
   it('purges under the app data lock with the live dependencies and the file step of #188', async () => {
-    await expect(purgeTrashGroupLive(CONFIRMED)).resolves.toEqual({
+    await expect(purgeTrashGroupLive(CONFIRMED, READ_FROM)).resolves.toEqual({
       kind: 'purged',
       purgedRows: 1,
       filesStep: 'done',
@@ -125,8 +150,8 @@ describe('purgeTrashGroupLive', () => {
     ['listed as empty (#333)', []],
     ['listed without its marker (#335)', ['data']],
   ])('does not trust a document directory %s', async (_label, names) => {
-    await purgeTrashGroupLive(CONFIRMED);
-    await emptyTrashLive([CONFIRMED]);
+    await purgeTrashGroupLive(CONFIRMED, READ_FROM);
+    await emptyTrashLive([CONFIRMED], READ_FROM);
     mockNames.current = names;
     try {
       expect(() => passedOptions().documentNames()).toThrow(DirectoryListingFailedError);
@@ -137,9 +162,23 @@ describe('purgeTrashGroupLive', () => {
     }
   });
 
+  it('binds both operations to the database of the data access they were confirmed over (#354)', async () => {
+    purgeMock.mockClear();
+    emptyMock.mockClear();
+    holdReadFrom();
+    await purgeTrashGroupLive(CONFIRMED, READ_FROM);
+    await emptyTrashLive([CONFIRMED], READ_FROM);
+
+    for (const options of [passedOptions(), passedEmptyOptions()]) {
+      expect(options.isConfirmedDatabase(DATABASE)).toBe(true);
+      expect(options.isConfirmedDatabase({} as MigratedDatabase)).toBe(false);
+    }
+    emptyMock.mockClear();
+  });
+
   it('logs only fixed identifiers of an error', async () => {
     const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
-    await purgeTrashGroupLive(CONFIRMED);
+    await purgeTrashGroupLive(CONFIRMED, READ_FROM);
 
     passedOptions().reportError(new ManualPurgeStepFailedError('purge', new Error('/secret/path')));
 
@@ -156,7 +195,7 @@ describe('emptyTrashLive', () => {
   it('empties the trash with the same live wiring as "Endgültig löschen"', async () => {
     const onProgress = jest.fn<() => void>();
 
-    await expect(emptyTrashLive([CONFIRMED], onProgress)).resolves.toMatchObject({
+    await expect(emptyTrashLive([CONFIRMED], READ_FROM, onProgress)).resolves.toMatchObject({
       kind: 'emptied',
     });
 
@@ -176,7 +215,7 @@ describe('emptyTrashLive', () => {
   it('passes no progress callback when it gets none', async () => {
     emptyMock.mockClear();
 
-    await emptyTrashLive([CONFIRMED]);
+    await emptyTrashLive([CONFIRMED], READ_FROM);
 
     expect(passedEmptyOptions()).not.toHaveProperty('onProgress');
   });

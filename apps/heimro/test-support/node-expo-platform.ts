@@ -293,6 +293,11 @@ export function createNodeNativeModules(container: NodeContainer) {
         if (lstat(path)?.type !== 'directory') throw new Error('fake: ENOTDIR');
         return fs.readdirSync(path).map((name) => ({ name, type: lstat(`${path}/${name}`)?.type }));
       },
+      unlink: (path: string) => {
+        container.beforeCall(`unlink ${nameOf(path)}`);
+        fs.unlinkSync(path);
+        container.changes.push(path);
+      },
       acquireRestoreLatch: () => {
         container.beforeCall('acquire latch');
         const free = !container.latchHeld;

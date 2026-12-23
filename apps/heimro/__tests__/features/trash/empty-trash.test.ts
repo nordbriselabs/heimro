@@ -263,6 +263,25 @@ describe('confirmAndEmptyTrash', () => {
     expect(shown[1]?.buttons.map((button) => button.choice)).toEqual(['close']);
   });
 
+  it('explains replaced data without a retry, and that nothing was deleted (#354)', async () => {
+    const fake = fakeCalls();
+    fake.outcomes.push({ kind: 'data-replaced' });
+    const { ask, shown } = fakeAsk('empty', 'close');
+
+    await expect(confirmAndEmptyTrash(fake.request, deps(ask))).resolves.toEqual({
+      kind: 'failed',
+      reload: false,
+    });
+    expect(shown[1]).toEqual({
+      title: 'Papierkorb nicht geleert',
+      message:
+        'Heimro hat die Daten inzwischen neu geladen, zum Beispiel aus einem Backup. Es wurde nichts gelöscht. Den Papierkorb neu öffnen und nachsehen, was jetzt darin liegt.',
+      buttons: [{ choice: 'close', label: 'Schließen', style: 'cancel' }],
+      dismissChoice: 'close',
+    });
+    expect(fake.calls).toEqual(['list', 'empty']);
+  });
+
   it('offers "Erneut versuchen" after a failed check, with a fresh confirmation', async () => {
     const fake = fakeCalls();
     fake.outcomes.push({ kind: 'check-failed' });

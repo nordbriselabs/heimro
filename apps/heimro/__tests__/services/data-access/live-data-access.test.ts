@@ -9,7 +9,10 @@ import {
 
 import { appDataLock } from '../../../services/backup/data-lock';
 import type { DataAccess } from '../../../services/data-access/data-access';
-import { onDataAccessRenewed } from '../../../services/data-access/data-access-slot';
+import {
+  isDatabaseOfHeldAccess,
+  onDataAccessRenewed,
+} from '../../../services/data-access/data-access-slot';
 import {
   DataReplacedError,
   RestartRequiredError,
@@ -153,6 +156,32 @@ describe('renewLiveDataAccess (#304)', () => {
     releaseDatabase();
 
     expect(() => property.list()).toThrow(DataReplacedError);
+  });
+
+  it('knows a data access by its own database, and no more after a renewal (#354)', () => {
+    const oldDatabase = {} as MigratedDatabase;
+    const newDatabase = {} as MigratedDatabase;
+    holdStatus(readyStatus(oldDatabase));
+    const old = liveDataAccess();
+    expect(isDatabaseOfHeldAccess(old, oldDatabase)).toBe(true);
+    // The slot holds the new database before any screen is renewed.
+    expect(isDatabaseOfHeldAccess(old, newDatabase)).toBe(false);
+
+    holdStatus(readyStatus(newDatabase));
+    const renewed = renewLiveDataAccess();
+
+    expect(isDatabaseOfHeldAccess(old, oldDatabase)).toBe(false);
+    expect(isDatabaseOfHeldAccess(old, newDatabase)).toBe(false);
+    expect(isDatabaseOfHeldAccess(renewed, newDatabase)).toBe(true);
+  });
+
+  it('knows no database for a failed start, nor before the first data access (#354)', () => {
+    const database = {} as MigratedDatabase;
+    const unavailable: DataAccess = { kind: 'unavailable', reason: 'unexpected' };
+    expect(isDatabaseOfHeldAccess(unavailable, database)).toBe(false);
+
+    holdStatus(failedStatus('unexpected'));
+    expect(isDatabaseOfHeldAccess(liveDataAccess(), database)).toBe(false);
   });
 
   it('keeps the renewed data access after Fast Refresh, which re-runs every module', () => {

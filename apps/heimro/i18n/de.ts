@@ -1375,6 +1375,10 @@ export const de = {
     // The database is not open normally (safe mode, or closed after an error).
     notNormalMode:
       'Heimro kann die Daten gerade nicht ändern. Der Eintrag liegt unverändert im Papierkorb. Heimro ganz schließen und wieder öffnen, dann erneut versuchen.',
+    // The data were replaced after the confirmation was shown (#354). It says nothing about the
+    // item: the new data may hold it or not.
+    dataReplaced:
+      'Heimro hat die Daten inzwischen neu geladen, zum Beispiel aus einem Backup. Es wurde nichts gelöscht. Den Papierkorb neu öffnen und nachsehen, was jetzt darin liegt.',
     // `restore.json` or `restore-rollback.json` exists: a restore is not finished.
     restorePending:
       'Eine Wiederherstellung aus einem Backup ist noch nicht abgeschlossen. Solange ändert Heimro keine Daten. Der Eintrag liegt unverändert im Papierkorb. Heimro ganz schließen und wieder öffnen, dann erneut versuchen.',
@@ -1516,6 +1520,10 @@ export const de = {
       'Beim Leeren des Papierkorbs ist ein Fehler aufgetreten. Was endgültig gelöscht ist, bleibt gelöscht, alles andere liegt unverändert im Papierkorb. Neu laden und erneut versuchen.',
     notNormalMode:
       'Heimro kann die Daten gerade nicht ändern. Der Papierkorb ist unverändert. Heimro ganz schließen und wieder öffnen, dann erneut versuchen.',
+    // The data were replaced after the confirmation was shown (#354): nothing was deleted at all.
+    notEmptiedTitle: 'Papierkorb nicht geleert',
+    dataReplaced:
+      'Heimro hat die Daten inzwischen neu geladen, zum Beispiel aus einem Backup. Es wurde nichts gelöscht. Den Papierkorb neu öffnen und nachsehen, was jetzt darin liegt.',
     restorePending:
       'Eine Wiederherstellung aus einem Backup ist noch nicht abgeschlossen. Solange ändert Heimro keine Daten. Der Papierkorb ist unverändert. Heimro ganz schließen und wieder öffnen, dann erneut versuchen.',
     checkFailed:
