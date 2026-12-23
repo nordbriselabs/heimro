@@ -23,6 +23,8 @@ interface FakePlatform {
   readonly tree: Map<string, 'directory' | Uint8Array>;
   /** Folders expo-file-system lists as empty, as on Android, and the native `list` throws for. */
   readonly unreadable: Set<string>;
+  /** Entries the native `lstat` throws for, and so the native `list` of their folder. */
+  readonly broken: Set<string>;
   readonly calls: string[];
   availableDiskSpace: number | null;
 }
@@ -33,6 +35,7 @@ jest.mock('expo', () => {
   const fake: FakePlatform = {
     tree: new Map(),
     unreadable: new Set(),
+    broken: new Set(),
     calls: [],
     availableDiskSpace: null,
   };
@@ -41,6 +44,7 @@ jest.mock('expo', () => {
       fake.calls.push(`requireNativeModule ${name}`);
       return {
         lstat: (path: string) => {
+          if (fake.broken.has(path)) throw new Error('fake: EIO');
           const entry = fake.tree.get(path);
           if (entry === undefined) return null;
           return entry === 'directory'
@@ -50,6 +54,8 @@ jest.mock('expo', () => {
         realpath: (path: string) => path,
         list: (path: string) => {
           if (fake.unreadable.has(path)) throw new Error('fake: EIO');
+          const isInside = (entry: string) => entry.slice(0, entry.lastIndexOf('/')) === path;
+          if ([...fake.broken].some(isInside)) throw new Error('fake: EIO');
           return [...fake.tree]
             .filter(([key]) => key.slice(0, key.lastIndexOf('/')) === path)
             .map(([key, entry]) => ({
@@ -172,6 +178,7 @@ const bytes = (text: string): Uint8Array => Uint8Array.from(text, (c) => c.charC
 beforeEach(() => {
   fake.tree.clear();
   fake.unreadable.clear();
+  fake.broken.clear();
   fake.calls.length = 0;
   fake.availableDiskSpace = 1_000_000_000;
   for (const folder of ['/app', '/app/Documents', '/app/Documents/data', '/app/Caches']) {
@@ -200,6 +207,34 @@ describe('writeLiveSupportData', () => {
     expect(fake.calls).toContain(`File.open ${ZIP}.partial w`);
     expect(fake.calls).toContain('File.open /app/Documents/data/home.db r');
     expect(fake.calls).toContain('requireNativeModule StoredFileStat');
+  });
+
+  it('packs what expo-file-system still lists of a folder the native list fails for (#339)', async () => {
+    const photos = '/app/Documents/data/files/photo';
+    fake.tree.set('/app/Documents/data/files', 'directory');
+    fake.tree.set(photos, 'directory');
+    fake.tree.set(`${photos}/a.jpg`, bytes('photo a'));
+    fake.tree.set(`${photos}/b.jpg`, bytes('photo b'));
+    fake.broken.add(`${photos}/b.jpg`);
+
+    const written = await writeLiveSupportData('snapshot-damaged');
+
+    expect(written.missing).toEqual({ databaseFiles: 0, storedFiles: 1, folders: 1 });
+    const zip = fake.tree.get(written.path);
+    if (!(zip instanceof Uint8Array)) throw new Error('no ZIP written');
+    const text = String.fromCharCode(...zip);
+    expect(text).toContain('data/home.db');
+    expect(text).toContain('photo/a.jpg');
+    expect(text).not.toContain('photo/b.jpg');
+  });
+
+  it('counts a folder expo-file-system lists as empty after the native list failed', async () => {
+    fake.tree.set('/app/Documents/data/files', 'directory');
+    fake.unreadable.add('/app/Documents/data/files');
+
+    const written = await writeLiveSupportData('snapshot-damaged');
+
+    expect(written.missing).toEqual({ databaseFiles: 0, storedFiles: 0, folders: 1 });
   });
 
   it('records no-connection while the slot holds no database', async () => {

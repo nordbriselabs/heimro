@@ -68,3 +68,4 @@ All architecture decisions of Nordbrise Labs live here – for all products and 
 | 0047 | [Read back the guard file of the start cleanup](0047-read-back-the-start-cleanup-guard-file.md)                                 | heimro    | Proposed   |
 | 0048 | [Keep a manual backup that holds files missing now](0048-keep-a-backup-that-holds-missing-files.md)                             | heimro    | Proposed   |
 | 0049 | [`snapshots/` without `data/` is no first start](0049-snapshots-without-data-is-no-first-start.md)                              | heimro    | Proposed   |
+| 0050 | [Write support data even if entries are missing, and say so](0050-support-data-with-missing-entries.md)                         | heimro    | Proposed   |

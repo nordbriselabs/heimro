@@ -129,6 +129,20 @@ describe('estimateSafetyBackupBytes', () => {
     expect(() => estimateSafetyBackupBytes(DOCUMENT, files)).toThrow('fake: EIO');
   });
 
+  it('passes on a failed listing, which only support data goes on after (ADR-0050)', () => {
+    const files = fakeDataFiles();
+    files.addFile(`${DATA}/home.db`, 1_000);
+    files.addFile(PHOTO, 10);
+    const failing: SupportDataSourceFiles = {
+      fileStat: files.fileStat,
+      list: () => {
+        throw new Error('fake: EIO');
+      },
+    };
+
+    expect(() => estimateSafetyBackupBytes(DOCUMENT, failing)).toThrow('fake: EIO');
+  });
+
   it('passes on a failed read, so an unreadable entry never counts as 0 bytes', () => {
     const files = fakeDataFiles();
     files.addFile(`${DATA}/home.db`, 1_000);

@@ -8,6 +8,7 @@ import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
 import { format } from '../../i18n/format';
 import type { SupportDataFailure } from '../../services/backup/support-data';
+import { isIncomplete, type MissingSupportData } from '../../services/backup/support-data-gaps';
 import { megabytesRoundedUp } from '../../services/storage-megabytes';
 import { ActionButton } from '../ui/action-button';
 import { useAnnouncement } from '../ui/save-failure';
@@ -54,6 +55,34 @@ export function SupportDataWaitNote({ file }: { readonly file: SupportDataOnDevi
   useAnnouncement(file, text);
   if (text === null) return null;
   return <MessageBox message={{ tone: 'plain', title: null, lines: [text], buttons: [] }} />;
+}
+
+/**
+ * Says that the file lacks something and how many entries, as far as that is known (ADR-0050).
+ * Shown as long as the file is there, also before and after it is shared.
+ */
+export function SupportDataMissingNote({ file }: { readonly file: SupportDataOnDevice | null }) {
+  const { t } = useTranslation();
+  const missing = file?.missing ?? null;
+  const message = missing === null || !isIncomplete(missing) ? null : missingMessage(missing, t);
+  useAnnouncement(missing, announcementOf(message));
+  return message === null ? null : <MessageBox message={message} />;
+}
+
+function missingMessage(missing: MissingSupportData, t: TFunction): Message {
+  const entries = missing.databaseFiles + missing.storedFiles;
+  return {
+    tone: 'plain',
+    title: t('supportData.missing.title'),
+    lines: [
+      ...(entries > 0
+        ? [t('supportData.missing.entries', { count: entries, number: format.number(entries) })]
+        : []),
+      ...(missing.folders > 0 ? [t('supportData.missing.folders')] : []),
+      t('supportData.missing.shareAnyway'),
+    ],
+    buttons: [],
+  };
 }
 
 function messageOf(

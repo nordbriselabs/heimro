@@ -37,6 +37,11 @@ import {
  * one, which throws on every error: expo-file-system reports an unreadable folder as empty on
  * Android (#333). `fileStat` and `list` load the native module on first use.
  *
+ * `listPossiblyIncomplete` is that listing of expo-file-system all the same, for a folder the native
+ * `list` failed for (ADR-0050). It gives the names without looking at the entries, so a defective
+ * entry does not stop it, but on Android it cannot tell an unreadable folder from an empty one, nor
+ * a listing that broke off from a whole one. Nothing may be deleted by it.
+ *
  * @throws {InvalidFileUriError} if the document or cache directory is no `file://` URI.
  */
 export function createExpoSupportDataFiles(
@@ -58,6 +63,8 @@ export function createExpoSupportDataFiles(
       return fileStat();
     },
     list,
+    listPossiblyIncomplete: (path) =>
+      new Directory(pathToFileUri(path)).list().map((entry) => entry.name),
     removeFile: (path) => databaseFiles.remove(path),
     removeEmptyDirectory: (path) => {
       // Only an empty folder: `Directory.delete()` deletes recursively, and on Android it would
