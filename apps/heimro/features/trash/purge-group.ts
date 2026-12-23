@@ -79,7 +79,8 @@ export interface PurgeGroupRequest {
   /**
    * Deletes the group under the data lock (`purgeTrashGroupUnderLock`); never rejects. `confirmed`
    * is the summary the confirmation showed: the purge refuses a group that changed since
-   * (`entity-not-found`) and deletes nothing.
+   * (`entity-not-found`) and deletes nothing. Bound to the data `describeGroup` reads from when the
+   * request is built, before any dialog: over other data it ends as `data-replaced` (#354).
    */
   readonly purge: (confirmed: TrashGroupSummary) => Promise<ManualPurgeOutcome>;
 }
@@ -303,6 +304,7 @@ const PURGE_WORDING: Readonly<Partial<Record<ParseKeys, TrashPurgeKey>>> = Objec
 type Failure =
   | { readonly kind: 'error'; readonly error: unknown }
   | { readonly kind: 'not-normal-mode' }
+  | { readonly kind: 'data-replaced' }
   | { readonly kind: 'restore-marker' }
   | { readonly kind: 'check-failed' };
 
@@ -324,6 +326,14 @@ function failureDialog(failure: Failure, t: TFunction): Dialog<FailureChoice> {
       return {
         title,
         message: t('trashPurge.notNormalMode'),
+        buttons: [close],
+        dismissChoice: 'close',
+      };
+    case 'data-replaced':
+      // No retry: the confirmation belongs to the data of before (#354).
+      return {
+        title,
+        message: t('trashPurge.dataReplaced'),
         buttons: [close],
         dismissChoice: 'close',
       };
@@ -434,6 +444,7 @@ async function attemptPurge(
     case 'failed':
       return { kind: 'failure', failure: { kind: 'error', error: outcome.error } };
     case 'not-normal-mode':
+    case 'data-replaced':
     case 'restore-marker':
     case 'check-failed':
       return { kind: 'failure', failure: { kind: outcome.kind } };

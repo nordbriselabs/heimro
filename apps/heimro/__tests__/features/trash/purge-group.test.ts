@@ -446,6 +446,25 @@ describe('confirmAndPurge', () => {
     expect(shown[0]?.buttons.map((button) => button.choice)).toEqual(['close']);
   });
 
+  it('explains replaced data without a retry and claims nothing about the item (#354)', async () => {
+    const fake = fakeCalls({ photo: 1 });
+    fake.outcomes.push({ kind: 'data-replaced' });
+    const { ask, shown } = fakeAsk('purge', 'close');
+
+    await expect(confirmAndPurge(fake.request, { ask, t })).resolves.toEqual({
+      kind: 'failed',
+      reload: false,
+    });
+    expect(shown[1]).toEqual({
+      title: 'Nicht endgültig gelöscht',
+      message:
+        'Heimro hat die Daten inzwischen neu geladen, zum Beispiel aus einem Backup. Es wurde nichts gelöscht. Den Papierkorb neu öffnen und nachsehen, was jetzt darin liegt.',
+      buttons: [{ choice: 'close', label: 'Schließen', style: 'cancel' }],
+      dismissChoice: 'close',
+    });
+    expect(fake.calls).toEqual(['describe room', 'purge']);
+  });
+
   it.each([
     ['not-normal-mode', 'Heimro kann die Daten gerade nicht ändern.', ['close']],
     ['restore-marker', 'Eine Wiederherstellung aus einem Backup', ['close']],

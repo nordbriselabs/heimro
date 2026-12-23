@@ -32,6 +32,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ScrollView, StyleSheet, Text, View, type ScrollViewInstance } from 'react-native';
 
+import type { DataAccess } from '../../services/data-access/data-access';
 import { useDataAccess } from '../../services/data-access/data-access-context';
 import { repositoryErrorKeys } from '../../services/data-access/repository-error-message';
 import type { AskDialog } from '../../services/dialog';
@@ -59,15 +60,23 @@ type MessageKey = Extract<
 /** Props of `TrashScreen`. */
 export interface TrashScreenProps {
   /**
-   * Deletes a confirmed group for good (`purgeTrashGroupLive` on the device). Left out, the rows
-   * offer no "Endgültig löschen".
+   * Deletes a confirmed group for good (`purgeTrashGroupLive` on the device). `readFrom`: the data
+   * access the confirmation read the group through, so nothing is deleted in other data (#354).
+   * Left out, the rows offer no "Endgültig löschen".
    */
-  readonly purge?: PurgeGroupRequest['purge'];
+  readonly purge?: (
+    confirmed: Parameters<PurgeGroupRequest['purge']>[0],
+    readFrom: DataAccess,
+  ) => ReturnType<PurgeGroupRequest['purge']>;
   /**
-   * Empties the trash under the data lock (`emptyTrashLive` on the device). Left out, the screen
-   * offers no "Papierkorb leeren".
+   * Empties the trash under the data lock (`emptyTrashLive` on the device); `readFrom` as for
+   * `purge`. Left out, the screen offers no "Papierkorb leeren".
    */
-  readonly empty?: EmptyTrashRequest['empty'];
+  readonly empty?: (
+    confirmed: Parameters<EmptyTrashRequest['empty']>[0],
+    readFrom: DataAccess,
+    onProgress: Parameters<EmptyTrashRequest['empty']>[1],
+  ) => ReturnType<EmptyTrashRequest['empty']>;
   /**
    * The dialogs of "Wiederherstellen", "Endgültig löschen" and "Papierkorb leeren"; the
    * platform's `Alert` unless a test passes its own.
@@ -215,7 +224,8 @@ function TrashContent({
                   emptying.start({
                     listGroups: () => trash.listGroups(),
                     describeGroup: (root) => trash.describeGroup(root),
-                    empty,
+                    // `access` as this press saw it, the one `trash` reads through.
+                    empty: (confirmed, onProgress) => empty(confirmed, access, onProgress),
                   })
                 }
               />
@@ -244,7 +254,7 @@ function TrashContent({
                         startPurge({
                           root: group.root,
                           describeGroup: (root) => trash.describeGroup(root),
-                          purge,
+                          purge: (confirmed) => purge(confirmed, access),
                         })
                 }
                 onRestore={

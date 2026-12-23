@@ -73,6 +73,7 @@ describe('purgeTrashGroupUnderLock', () => {
     return {
       lock,
       databaseStatus: () => ready,
+      isConfirmedDatabase: (held) => held === database,
       clock,
       documentNames: () => ['data', 'backups'],
       deletePurgedFiles,
@@ -200,6 +201,22 @@ describe('purgeTrashGroupUnderLock', () => {
       purgeTrashGroupUnderLock(CONFIRMED, options({ databaseStatus: () => safeMode })),
     ).resolves.toEqual({ kind: 'not-normal-mode' });
     expect(purgeMock).not.toHaveBeenCalled();
+  });
+
+  it('runs nothing in another database than the confirmed one, whatever markers exist (#354)', async () => {
+    const other = { fake: 'other database' } as unknown as MigratedDatabase;
+    await expect(
+      purgeTrashGroupUnderLock(
+        CONFIRMED,
+        options({
+          databaseStatus: () => ({ ...ready, database: other }),
+          documentNames: () => ['data', 'restore.json'],
+        }),
+      ),
+    ).resolves.toEqual({ kind: 'data-replaced' });
+    expect(purgeMock).not.toHaveBeenCalled();
+    expect(deletePurgedFiles).not.toHaveBeenCalled();
+    expect(reportError).not.toHaveBeenCalled();
   });
 
   it.each(['restore.json', 'restore-rollback.json'])(

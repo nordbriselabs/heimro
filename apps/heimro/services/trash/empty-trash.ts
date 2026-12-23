@@ -2,8 +2,9 @@
  * "Papierkorb leeren" (ADR-0026, point 3, "Manual purge" and "Empty trash"; #166), after the user
  * confirmed it: home-core's `emptyTrash` under the app-wide data lock, with the same safety rules
  * as "Endgültig löschen" (`manual-purge.ts`), all checked inside the lock, right before the run:
- * only in normal mode, never while `restore.json` or `restore-rollback.json` exists, and never
- * beside a backup, a restore or a support data write (ADR-0012 B1, R0).
+ * only in normal mode, only in the database the confirmed groups were read from (#354), never while
+ * `restore.json` or `restore-rollback.json` exists, and never beside a backup, a restore or a
+ * support data write (ADR-0012 B1, R0).
  *
  * home-core purges every confirmed trash group, as it was confirmed, in its own transaction (a
  * group trashed or changed after the confirmation stays in the trash), oldest first, in passes
@@ -97,6 +98,8 @@ export type EmptyTrashOutcome =
     }
   /** The database is not `ready` (safe mode, or closed after a `rollback-failed`): nothing ran. */
   | { readonly kind: 'not-normal-mode' }
+  /** The app holds other data than the confirmed groups were read from: nothing ran (#354). */
+  | { readonly kind: 'data-replaced' }
   /** `restore.json` or `restore-rollback.json` exists: nothing ran. */
   | { readonly kind: 'restore-marker' }
   /** The database status or the document directory could not be read: nothing ran. */
@@ -108,8 +111,8 @@ export type EmptyTrashOutcome =
   | { readonly kind: 'failed'; readonly error: unknown };
 
 /**
- * Requests the data lock and, once it holds it, checks the mode and the restore markers, empties
- * the trash and runs the file step. The returned promise never rejects.
+ * Requests the data lock and, once it holds it, checks the mode, the database and the restore
+ * markers, empties the trash and runs the file step. The returned promise never rejects.
  */
 export function emptyTrashUnderLock(options: EmptyTrashOptions): Promise<EmptyTrashOutcome> {
   const guarded = { ...options, reportError: reportingThatNeverThrows(options.reportError) };
