@@ -1,0 +1,59 @@
+/**
+ * Wiring: R8 of a running restore on the device (`restore-safety-backup.ts`), over the database slot
+ * and the steps of the manual backup (`expo-backup-steps.ts`). Importing this file opens nothing and
+ * loads no native module of ours. Nothing calls it yet (#366).
+ */
+import { setUpConnection } from '@nordbrise/home-core';
+
+import { loadStoredFileStat } from '../../modules/stored-file-stat';
+import type { OpenedDatabase } from '../database/start-database';
+import { createDeviceBackupExclusion } from '../files/expo-backup-exclusion';
+import { lazyFileStat } from '../files/lazy-file-stat';
+import { reportBackupInDevelopment, type CancelSignal } from './backup-service';
+import { createExpoBackupSteps, createExpoManualBackupFiles } from './expo-backup-steps';
+import { asOpenedDatabase, createExpoRestoredDatabase } from './expo-restored-database';
+import { runRestoreSafetyBackup, type RestoreSafetyBackupOutcome } from './restore-safety-backup';
+
+/** What the running restore passes to R8. */
+export interface LiveRestoreSafetyBackupRequest {
+  readonly signal: CancelSignal;
+  /** The check of the copy hangs for good (`check-copy.ts`): R8 then never settles. */
+  readonly onStuck: () => void;
+}
+
+/**
+ * R8 on the device, see `runRestoreSafetyBackup`. The caller holds the data lock, with writes
+ * blocked.
+ *
+ * @throws {InvalidFileUriError} if the document directory is no `file://` URI, before anything is
+ *   opened or written.
+ */
+export async function runLiveRestoreSafetyBackup({
+  signal,
+  onStuck,
+}: LiveRestoreSafetyBackupRequest): Promise<RestoreSafetyBackupOutcome> {
+  return runRestoreSafetyBackup({
+    files: createExpoManualBackupFiles(),
+    createSteps: (liveDatabase) => createExpoBackupSteps({ liveDatabase, onStuck, signal }),
+    loadOpener,
+    deviceBackup: {
+      fileStat: lazyFileStat(loadStoredFileStat),
+      exclusion: createDeviceBackupExclusion(),
+    },
+    signal,
+    report: reportBackupInDevelopment,
+  });
+}
+
+/**
+ * Opens `data/home.db` as R12 does: only a non-empty regular file, on a connection of its own,
+ * closed and confirmed closed if anything after opening fails. The setup is ADR-0011 point 5 alone:
+ * no migration, since nothing may change the data before a safety backup exists (ADR-0013 §6).
+ */
+function loadOpener(): () => Promise<OpenedDatabase> {
+  const database = createExpoRestoredDatabase({
+    fileStat: loadStoredFileStat(),
+    setUp: setUpConnection,
+  });
+  return async () => asOpenedDatabase(await database.open());
+}
