@@ -225,7 +225,10 @@ export function createExpoDatabaseFiles(): DatabaseFiles {
  * the handle's size is null if it cannot be read. Any other size needs no handle, and that matters
  * for `home.db`: closing one would drop the locks another connection of this process holds on it.
  *
- * Like `entryKind`, it follows a symbolic link and answers for its target.
+ * Known limit, if `path` itself is a symbolic link: Android answers for its target (`File.length`), but
+ * iOS with the size of the link (`FileManager.attributesOfItem`), which is never 0. So on iOS a link
+ * `home.db` to an empty file does not read as empty. Nothing in the app creates such a link (see
+ * `entryKind`).
  *
  * @throws {FileSizeUnreadableError} if the size cannot be read.
  * @throws whatever opening the file throws.
