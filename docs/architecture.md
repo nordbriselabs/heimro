@@ -70,14 +70,23 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   residual risk with a device threshold of 5 s that applies only to that block (R4 (b)–R7) and to
   B3, not to other synchronous calls (ADR-0018).
 - **Start repair on the device (ADR-0046):** `expo-restore-recovery.ts` wires that run:
-  `runLiveRestoreRecovery` for the app start, `retryLiveRestoreRecovery` for "Erneut versuchen";
-  nothing in the app calls them yet (#304). The guard file `restore-recovery.started` in the document
+  `runLiveRestoreRecovery` for the app start, `retryLiveRestoreRecovery` for "Erneut versuchen",
+  which nothing calls yet (#305). The guard file `restore-recovery.started` in the document
   directory counts the unfinished runs per build. It is written before the first native call; at
   three no automatic run starts, and nothing is loaded or opened. The run ends with one connection in
   the database slot, R12's or that of one normal start (`createHomeDatabaseStart` in
   `live-database.ts`). Development builds log only fixed names, codes and steps
   (`restore-recovery-log.ts`). `restore-recovery-crashes.test.ts` ends the app at every step of the
   repair, over any number of starts.
+- **Order of the app start (#304):** `services/app-start/app-start.ts` decides it, `live-app-start.ts`
+  wires it, and the root layout calls `startLiveApp` at module scope, once per runtime. The names in
+  the document directory say first whether a restore was interrupted (`restore-recovery-need.ts`). If
+  not: database, start cleanup, housekeeping, all before the first drawing. If so, the root layout
+  draws only `restore-repair-notice.tsx` and no screen; the repair runs, and in one synchronous step
+  after it come the renewed data access, the start cleanup (not if the crash guard stopped the
+  repair), the housekeeping (only with an open database) and the screens. If the names cannot be
+  read, the database slot holds a failed start and nothing opens `home.db` until "Erneut versuchen"
+  (`retryLiveStart`), which asks again and repairs first if needed.
 - **Backup screen (#284, ADR-0044):** `features/backup/` creates and shares a manual backup. The flow
   is `services/backup/manual-backup.ts`, its device wiring `expo-manual-backup.ts`; the steps B2–B8
   on the device are `expo-backup-steps.ts`, which the safety backup of a restore reuses. Only
@@ -125,7 +134,7 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   that is not `truncated` counts in `sessionWalCheckpointMisses`
   (`services/housekeeping/wal-checkpoint-misses.ts`: per outcome, time of the last one), which the
   support data writes as `wal_checkpoint_misses`. Counters stay in memory.
-  At app start (#192) the root layout calls `requestStartHousekeeping`
+  At app start (#192) `services/app-start/` calls `requestStartHousekeeping`
   (`services/housekeeping/expo-start-housekeeping.ts`) right after `requestStartCleanup`: once
   per runtime, in the background, queued in the data lock behind the start cleanup, and only on a
   normal start (`start-housekeeping.ts`: database `ready`, no restore marker, no owed notice about

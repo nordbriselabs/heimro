@@ -42,7 +42,8 @@ export class DatabaseInUseError extends Error {
  * required stays required too.
  *
  * The caller holds the data lock, or runs before anything else can use the database. Repositories
- * built over a replaced ready start still work on its connection; the caller has to withdraw them.
+ * built over a replaced ready start refuse every call from now on (`liveConnectionState`); the
+ * caller hands out new ones with `renewLiveDataAccess`.
  *
  * @throws {DatabaseInUseError} for a ready start without `restartRequired`; the slot stays as it is.
  */

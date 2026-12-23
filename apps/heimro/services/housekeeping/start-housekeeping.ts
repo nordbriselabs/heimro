@@ -3,7 +3,8 @@
  * runtime, right after the database start and the start cleanup request (ADR-0025), in the
  * background. Pure over injected dependencies; `expo-start-housekeeping.ts` wires the real ones.
  *
- * Order and the clock guard: the root layout calls it at module scope after `requestStartCleanup`,
+ * Order and the clock guard: the app start (`services/app-start/`) calls it after
+ * `requestStartCleanup`, at module scope or, if a restore was interrupted, right after its repair,
  * so the round takes its place in the data lock's queue behind the start cleanup and before every
  * later operation, with `blocksWrites: false` (`runHousekeeping`). The round runs only once the
  * start cleanup is done, after the first screen or 5 s at the latest, and neither of them blocks

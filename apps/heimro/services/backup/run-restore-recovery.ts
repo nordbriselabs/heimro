@@ -3,7 +3,7 @@
  * lock, behind the crash guard (§3) and the restart latch (§5), and leaves the outcome in the
  * database slot. The app starts one by itself (`runRestoreRecovery`), the user asks for more with
  * "Erneut versuchen" (`retryRestoreRecovery`, §4); one runs at a time (`restore-recovery-slot.ts`).
- * Pure over injected dependencies; nothing in the app calls it yet.
+ * Pure over injected dependencies; `expo-restore-recovery.ts` wires the real ones.
  *
  * The order is the protection: placeholder in the slot and data lock, wait for the notice, guard
  * file, native module and latch, repair, database start, latch released, guard file deleted.

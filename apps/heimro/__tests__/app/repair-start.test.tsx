@@ -1,0 +1,670 @@
+// The app from its real root layout when the start finds an interrupted restore (#304, ADR-0012 §5,
+// ADR-0046), with the real repair, database start, start cleanup and housekeeping over real files
+// and real SQLite in a temp folder (`test-support/node-expo-platform.ts`). Only the platform modules
+// are replaced. Synthetic data.
+//
+// Each start is a new runtime: `globalThis` is new, and the root layout's module runs again. The
+// tests draw the layout loaded first, which reads its state from `globalThis` like after Fast
+// Refresh.
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  jest,
+} from '@jest/globals';
+import { sql } from 'drizzle-orm';
+import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-library';
+import { useEffect } from 'react';
+import { AccessibilityInfo, Alert } from 'react-native';
+
+import { encodeRestoreMarker } from '../../services/backup/restore-marker';
+import { heldDatabase } from '../../services/database/live-database-slot';
+import { guardRecord } from '../../test-support/fake-guard-file';
+import {
+  makeFolder,
+  readBytesOf,
+  removeTree,
+  writeBytes,
+  type NodeContainer,
+} from '../../test-support/node-expo-platform';
+
+type Platform = typeof import('../../test-support/node-expo-platform');
+
+/** The container, what happened in it and on the screen, and whether listing a folder fails. */
+const mockRun: { container: NodeContainer | null; events: string[]; listFails: boolean } = {
+  container: null,
+  events: [],
+  listFails: false,
+};
+/** The listeners of Android's back button; the newest is asked first. */
+const mockBackListeners: (() => boolean | null | undefined)[] = [];
+
+/** A foreign error whose name and text hold what no log may show. */
+class MockForeignError extends Error {
+  override readonly name = '/private/secret/Documents';
+}
+
+jest.mock('expo', () => {
+  const actual = jest.requireActual<typeof import('expo')>('expo');
+  return {
+    ...actual,
+    requireNativeModule: (name: string) => {
+      if (name !== 'StoredFileStat' && name !== 'BackupExclusion') {
+        return actual.requireNativeModule(name);
+      }
+      const platform = jest.requireActual<Platform>('../../test-support/node-expo-platform');
+      if (mockRun.container === null) throw new Error('test: no container');
+      mockRun.events.push(`load ${name}`);
+      return platform.createNodeNativeModules(mockRun.container)(name);
+    },
+  };
+});
+jest.mock('expo-file-system', () => {
+  const platform = jest.requireActual<Platform>('../../test-support/node-expo-platform');
+  mockRun.container ??= platform.createNodeContainer();
+  const fileSystem = platform.createNodeFileSystem(mockRun.container);
+  class Directory extends fileSystem.Directory {
+    override list() {
+      if (mockRun.listFails) throw new MockForeignError('EIO /private/secret');
+      return super.list();
+    }
+  }
+  return { ...fileSystem, Directory };
+});
+jest.mock('expo-sqlite', () => {
+  const platform = jest.requireActual<Platform>('../../test-support/node-expo-platform');
+  mockRun.container ??= platform.createNodeContainer();
+  return platform.createNodeSqlite(mockRun.container);
+});
+jest.mock('expo-crypto', () => ({ getRandomValues: (array: Uint8Array) => array.fill(7) }));
+jest.mock('expo-constants', () => ({
+  ...jest.requireActual<typeof import('expo-constants')>('expo-constants'),
+  __esModule: true,
+  default: {
+    expoConfig: { version: '1.4.0' },
+    platform: { ios: { buildNumber: '12' } },
+  },
+}));
+jest.mock('expo-dev-client', () => ({
+  registerDevMenuItems: jest.fn(() => Promise.resolve()),
+}));
+// The tests run as iOS, where React Native's own `BackHandler` does nothing.
+jest.mock('react-native/Libraries/Utilities/BackHandler', () => ({
+  __esModule: true,
+  default: {
+    exitApp: () => undefined,
+    addEventListener: (_event: string, listener: () => boolean | null | undefined) => {
+      mockBackListeners.push(listener);
+      return { remove: () => mockBackListeners.splice(mockBackListeners.indexOf(listener), 1) };
+    },
+  },
+}));
+
+// The layout that the tests draw. The app counts as started, so loading it starts nothing yet.
+globalThis.__nordbriseHeimroAppStart = {
+  begun: true,
+  phase: { kind: 'started' },
+  repair: null,
+  listeners: new Set(),
+};
+const RootLayout =
+  jest.requireActual<typeof import('../../app/_layout')>('../../app/_layout').default;
+const HomeScreen = jest.requireActual<typeof import('../../app/(tabs)/(home)/index')>(
+  '../../app/(tabs)/(home)/index',
+).default;
+const EditPropertyRoute = jest.requireActual<
+  typeof import('../../app/(tabs)/(home)/property/edit')
+>('../../app/(tabs)/(home)/property/edit').default;
+const { retryLiveStart } = jest.requireActual<
+  typeof import('../../services/app-start/live-app-start')
+>('../../services/app-start/live-app-start');
+const { startLiveDatabase } = jest.requireActual<
+  typeof import('../../services/database/live-database')
+>('../../services/database/live-database');
+
+/** Home, which notes when it is mounted and whether the housekeeping was requested before. */
+function ObservedHome() {
+  useEffect(() => {
+    const requested = globalThis.__nordbriseHeimroStartHousekeeping !== undefined;
+    mockRun.events.push(`showed Home, housekeeping ${requested ? 'requested' : 'not requested'}`);
+  }, []);
+  return <HomeScreen />;
+}
+
+const ROUTES = { _layout: RootLayout, index: ObservedHome, 'property/edit': EditPropertyRoute };
+
+const NOTICE = 'Wiederherstellung wird abgeschlossen';
+const NOT_LOADED = 'Daten nicht geladen';
+const REPAIR_GUARD = 'restore-recovery.started';
+const PROPERTY_ID = '01900000-0000-7000-8000-0000000000a1';
+const PHOTO = 'photo/0194f3a2-7c1e-7abc-8def-0123456789ab.jpg';
+const PHOTO_BYTES = new Uint8Array([1, 2, 3]);
+const CREATED_AT = 1_798_761_600_000;
+const NAME_OF = { old: 'Haus Muster', restored: 'Haus aus dem Backup' } as const;
+type DataSet = keyof typeof NAME_OF;
+
+/** A migrated `home.db` per data set, as the app's own start creates it. */
+let databases: Readonly<Record<DataSet, Uint8Array>>;
+let errors: ReturnType<typeof jest.spyOn>;
+let alert: ReturnType<typeof jest.spyOn>;
+
+function container(): NodeContainer {
+  if (mockRun.container === null) throw new Error('test: no container');
+  return mockRun.container;
+}
+
+const path = (name: string): string => `${container().documents}/${name}`;
+const entries = (): string[] => container().documentEntries();
+const asBytes = (text: string): Uint8Array => Uint8Array.from(text, (char) => char.charCodeAt(0));
+const happened = (event: string): number =>
+  mockRun.events.filter((other) => other === event).length;
+const cleanupRun = () => globalThis.__nordbriseHeimroStartCleanup?.run ?? null;
+
+/** The process ends: connections close, the latch is free, `globalThis` is new. */
+function endProcess(): void {
+  container().beforeCall = () => undefined;
+  for (const close of [...container().connections]) close();
+  container().latchHeld = false;
+  mockRun.listFails = false;
+  globalThis.__nordbriseWalloryLiveDatabase = undefined;
+  globalThis.__nordbriseWalloryDataLock = undefined;
+  globalThis.__nordbriseHeimroRestoreRecovery = undefined;
+  globalThis.__nordbriseHeimroDataAccess = undefined;
+  globalThis.__nordbriseHeimroStartCleanup = undefined;
+  globalThis.__nordbriseHeimroStartHousekeeping = undefined;
+  globalThis.__nordbriseHeimroRestoreNotice = undefined;
+  globalThis.__nordbriseHeimroAppStart = undefined;
+}
+
+function clearDocuments(): void {
+  for (const name of entries().filter((entry) => !entry.includes('/'))) removeTree(path(name));
+}
+
+/** Puts the complete data set `data` into `folder`. */
+function putData(folder: string, data: DataSet): void {
+  for (const name of [folder, `${folder}/files`, `${folder}/files/photo`]) makeFolder(path(name));
+  writeBytes(path(`${folder}/home.db`), databases[data]);
+  writeBytes(path(`${folder}/files/${PHOTO}`), PHOTO_BYTES);
+}
+
+/** An empty device after `app` was used once: every start leaves `snapshots/` behind. */
+function usedDevice(): void {
+  clearDocuments();
+  for (const folder of ['snapshots', 'backups', 'backups/safety']) makeFolder(path(folder));
+}
+
+const putPendingZip = (): void => writeBytes(path('backups/safety/pending.zip'), PHOTO_BYTES);
+
+function putMarker(): void {
+  const files = [{ path: PHOTO, size: PHOTO_BYTES.length }];
+  const marker = { createdAt: CREATED_AT, safety: 'zip', files, missingFiles: [] } as const;
+  writeBytes(path('restore.json'), encodeRestoreMarker(marker));
+}
+
+/** Before R11: the old data in place, the restored data staged. */
+function interruptedRestore(): void {
+  usedDevice();
+  putData('data', 'old');
+  putData('restore-staging', 'restored');
+  putPendingZip();
+  putMarker();
+}
+
+/** Runs the app's start as a new runtime does; Fast Refresh does the same without the new runtime. */
+function loadApp(): void {
+  jest.isolateModules(() => void jest.requireActual('../../app/_layout'));
+}
+
+const openApp = async (initialUrl = '/') => {
+  loadApp();
+  return renderRouter(ROUTES, { initialUrl });
+};
+
+/** The view around the notice's texts. */
+function noticeView() {
+  let view = screen.getByText(NOTICE).parent;
+  while (view !== null && view.props.accessibilityRole !== 'alert') view = view.parent;
+  if (view === null) throw new Error('test: no notice');
+  return view;
+}
+
+/** The system draws the notice; the repair runs to its end. */
+async function drawNotice(): Promise<void> {
+  const repair = globalThis.__nordbriseHeimroAppStart?.repair;
+  if (repair == null) throw new Error('test: no repair');
+  await fireEvent(noticeView(), 'layout');
+  await act(async () => void (await repair));
+}
+
+/** Lets the start cleanup and the housekeeping round end. */
+async function settle(): Promise<void> {
+  await act(async () => {
+    await globalThis.__nordbriseHeimroStartCleanup?.run;
+    await globalThis.__nordbriseHeimroStartHousekeeping;
+  });
+}
+
+/** Only the notice is there, and nothing was touched, opened, loaded or requested. */
+function expectOnlyNotice(): void {
+  expect(screen.getByRole('header', { name: NOTICE })).toBeOnTheScreen();
+  expect(screen.queryAllByRole('button')).toEqual([]);
+  expect(mockRun.events).toEqual([]);
+  expect(heldDatabase()?.connection).toBeNull();
+  expect(cleanupRun()).toBeNull();
+  expect(globalThis.__nordbriseHeimroStartHousekeeping).toBeUndefined();
+}
+
+function expectHomeShows(data: DataSet): void {
+  expect(screen.getByRole('header', { name: NAME_OF[data] })).toBeOnTheScreen();
+  expect(screen.queryByText(NOTICE)).toBeNull();
+  expect(container().connections.size).toBe(1);
+}
+
+beforeAll(() => {
+  const createDatabase = (data: DataSet): Uint8Array => {
+    endProcess();
+    clearDocuments();
+    startLiveDatabase();
+    heldDatabase()?.connection?.database.all(
+      sql`INSERT INTO property (id, name, created_at, updated_at) VALUES (${PROPERTY_ID}, ${NAME_OF[data]}, 1, 1)`,
+    );
+    endProcess();
+    return readBytesOf(path('data/home.db'));
+  };
+  databases = { old: createDatabase('old'), restored: createDatabase('restored') };
+});
+
+// Every start loads the root layout's modules anew.
+jest.setTimeout(30_000);
+
+beforeEach(() => {
+  // As `renderRouter` does; here already, so the start's own timers belong to them too.
+  jest.useFakeTimers();
+  errors = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+  alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  endProcess();
+  container().excluded.length = 0;
+  mockRun.events = [];
+  container().beforeCall = (call) => void mockRun.events.push(call);
+});
+
+afterEach(async () => {
+  await settle();
+  jest.restoreAllMocks();
+});
+
+afterAll(() => {
+  endProcess();
+  container().remove();
+});
+
+describe('every row of the start-up table (ADR-0012 §5)', () => {
+  it.each<[string, () => void, DataSet]>([
+    ['restore.json with data/ and restore-staging/: R11', interruptedRestore, 'restored'],
+    [
+      'restore.json with data.previous/ and restore-staging/: the second rename of R11',
+      () => {
+        usedDevice();
+        putData('data.previous', 'old');
+        putData('restore-staging', 'restored');
+        putPendingZip();
+        putMarker();
+      },
+      'restored',
+    ],
+    [
+      'restore.json with data/ and data.previous/: R12',
+      () => {
+        usedDevice();
+        putData('data.previous', 'old');
+        putData('data', 'restored');
+        putPendingZip();
+        putMarker();
+      },
+      'restored',
+    ],
+    [
+      'restore.json with data/ only: finish the pass',
+      () => {
+        usedDevice();
+        putData('data.discard', 'old');
+        putData('data', 'restored');
+        putPendingZip();
+        putMarker();
+      },
+      'restored',
+    ],
+    [
+      'restore-rollback.json with data/ and data.previous/: the rollback from its first rename',
+      () => {
+        usedDevice();
+        putData('data', 'restored');
+        putData('data.previous', 'old');
+        writeBytes(path('restore-rollback.json'), new Uint8Array());
+      },
+      'old',
+    ],
+    [
+      'restore-rollback.json with data.previous/ only: the second rename of the rollback',
+      () => {
+        usedDevice();
+        putData('data.failed', 'restored');
+        putData('data.previous', 'old');
+        writeBytes(path('restore-rollback.json'), new Uint8Array());
+      },
+      'old',
+    ],
+    [
+      'restore-rollback.json with data/ only: finish the rollback',
+      () => {
+        usedDevice();
+        putData('data.failed', 'restored');
+        putData('data', 'old');
+        writeBytes(path('restore-rollback.json'), new Uint8Array());
+      },
+      'old',
+    ],
+    [
+      'restore-check.started without a marker (ADR-0046 §1)',
+      () => {
+        usedDevice();
+        putData('data', 'restored');
+        writeBytes(path('restore-check.started'), new Uint8Array());
+      },
+      'restored',
+    ],
+  ])('%s', async (_label, arrange, data) => {
+    arrange();
+
+    await openApp();
+    expectOnlyNotice();
+    // The repair waits for the drawn notice.
+    await act(() => jest.advanceTimersByTimeAsync(100));
+    expectOnlyNotice();
+
+    await drawNotice();
+    expectHomeShows(data);
+    await settle();
+
+    // Repair, one opened database, the first screen, and only then the cleanup.
+    const { events } = mockRun;
+    const inOrder = [
+      `create ${REPAIR_GUARD}`,
+      'acquire latch',
+      'open home.db',
+      `delete ${REPAIR_GUARD}`,
+      'showed Home, housekeeping requested',
+      'create start-cleanup.started',
+    ];
+    expect(events.filter((event) => inOrder.includes(event))).toEqual(inOrder);
+    expect(await cleanupRun()).toBe('done');
+    expect(await globalThis.__nordbriseHeimroStartHousekeeping).not.toMatchObject({
+      kind: 'not-requested',
+    });
+
+    // The next start is a normal one with the same data.
+    await screen.unmount();
+    endProcess();
+    await openApp();
+    expectHomeShows(data);
+  });
+
+  it.each<[string, () => void]>([
+    [
+      'both markers',
+      () => {
+        interruptedRestore();
+        writeBytes(path('restore-rollback.json'), new Uint8Array());
+      },
+    ],
+    [
+      'data.failed/ without a marker',
+      () => {
+        usedDevice();
+        putData('data', 'old');
+        putData('data.failed', 'restored');
+      },
+    ],
+  ])('anything else opens and changes nothing: %s', async (_label, arrange) => {
+    arrange();
+    const before = entries();
+
+    await openApp();
+    expectOnlyNotice();
+    await drawNotice();
+
+    expect(screen.getByText(NOT_LOADED)).toBeOnTheScreen();
+    await settle();
+    expect(happened('open home.db')).toBe(0);
+    expect(entries()).toEqual(before);
+    // Only the steps every start owes ran (ADR-0039 §3, step 3), no cleanup of leftovers and no
+    // housekeeping.
+    expect(await cleanupRun()).toBe('not-a-normal-start');
+    expect(container().excluded).toContain(path('backups'));
+    expect(globalThis.__nordbriseHeimroStartHousekeeping).toBeUndefined();
+  });
+
+  it('no marker, with restore-staging/: a normal start, whose cleanup says what happened', async () => {
+    usedDevice();
+    putData('data', 'old');
+    putData('restore-staging', 'restored');
+
+    await openApp();
+
+    expectHomeShows('old');
+    await settle();
+    expect(happened('acquire latch')).toBe(0);
+    expect(alert).toHaveBeenCalledTimes(1);
+    expect(entries()).not.toContain('restore-staging');
+  });
+
+  it('no marker and no data: a first start', async () => {
+    clearDocuments();
+
+    await openApp();
+
+    expect(screen.queryByText(NOTICE)).toBeNull();
+    expect(heldDatabase()?.status.kind).toBe('ready');
+    await settle();
+    expect(happened('acquire latch')).toBe(0);
+  });
+
+  it('keeps the old data if the safety backup is gone, also on the next start (ADR-0029 §8)', async () => {
+    usedDevice();
+    putData('data.discard', 'old');
+    putData('data', 'restored');
+    // An older safety backup must not be taken for this restore's.
+    writeBytes(path('backups/safety/safety.zip'), PHOTO_BYTES);
+    putMarker();
+    const kept = `data.damaged-${CREATED_AT}`;
+
+    await openApp();
+    await drawNotice();
+    await settle();
+    expectHomeShows('restored');
+    expect(readBytesOf(path(`${kept}/home.db`))).toEqual(databases.old);
+
+    await screen.unmount();
+    endProcess();
+    await openApp();
+    await settle();
+    expectHomeShows('restored');
+    expect(readBytesOf(path(`${kept}/home.db`))).toEqual(databases.old);
+    expect(entries()).toContain(`${kept}/files/${PHOTO}`);
+    expect(entries()).toContain('backups/safety/safety.zip');
+  });
+});
+
+describe('the notice', () => {
+  it('stays through a deep link and the back button; the linked screen follows', async () => {
+    interruptedRestore();
+    const url = `/property/edit?propertyId=${PROPERTY_ID}`;
+
+    const router = await openApp(url);
+    expectOnlyNotice();
+    expect(screen.queryByLabelText('Name')).toBeNull();
+    await act(() => {
+      expect([...mockBackListeners].reverse().some((listener) => listener() === true)).toBe(true);
+    });
+    expectOnlyNotice();
+
+    await drawNotice();
+    expect(router.getPathname()).toBe('/property/edit');
+    expect(screen.getByLabelText('Name').props.value).toBe(NAME_OF.restored);
+  });
+
+  it('is read out, and names what to do', async () => {
+    // React Native's own Jest setup mocks it.
+    const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
+    announce.mockClear();
+    interruptedRestore();
+
+    await openApp();
+
+    expect(announce).toHaveBeenCalledTimes(1);
+    expect(announce).toHaveBeenCalledWith(expect.stringContaining('bitte offen lassen'));
+    // Android reads it as a live region.
+    expect(noticeView().props.accessibilityLiveRegion).toBe('assertive');
+    await drawNotice();
+  });
+
+  it('stays over a Fast Refresh, which starts no second repair', async () => {
+    interruptedRestore();
+    await openApp();
+
+    await act(() => loadApp());
+    expectOnlyNotice();
+    await drawNotice();
+    expectHomeShows('restored');
+    await act(() => loadApp());
+
+    expectHomeShows('restored');
+    expect(happened('acquire latch')).toBe(1);
+    expect(happened('open home.db')).toBe(1);
+  });
+});
+
+describe('the crash guard at its limit (ADR-0046 §2)', () => {
+  it('loads no native module at all, not even for the start cleanup', async () => {
+    interruptedRestore();
+    writeBytes(path(REPAIR_GUARD), asBytes(guardRecord('1.4.0+12', 3)));
+    const before = entries();
+
+    await openApp();
+    await drawNotice();
+    await settle();
+
+    expect(screen.getByText(NOT_LOADED)).toBeOnTheScreen();
+    expect(cleanupRun()).toBeNull();
+    expect(mockRun.events).toEqual(['showed Home, housekeeping not requested']);
+    expect(entries()).toEqual(before);
+  });
+});
+
+describe('a document directory that cannot be listed (ADR-0046 §1)', () => {
+  /** A start that cannot list the folder, which then works again. */
+  async function startUnlisted(): Promise<void> {
+    mockRun.listFails = true;
+    await openApp();
+    await settle();
+    mockRun.listFails = false;
+  }
+
+  it('opens nothing, and logs only fixed names', async () => {
+    interruptedRestore();
+    const before = entries();
+
+    await startUnlisted();
+
+    expect(screen.getByText(NOT_LOADED)).toBeOnTheScreen();
+    // Another caller, such as the manual backup, opens nothing either, though listing works again.
+    expect(startLiveDatabase()).toMatchObject({ kind: 'failed', reason: 'unexpected' });
+    expect(happened('open home.db')).toBe(0);
+    expect(entries()).toEqual(before);
+    expect(errors).toHaveBeenCalledWith('Looking for a restore marker failed', {
+      name: 'Error',
+      code: 'error',
+      step: 'database-start',
+    });
+    expect(JSON.stringify(jest.mocked(console.error).mock.calls)).not.toContain('secret');
+  });
+
+  it.each<[string, () => void]>([
+    ['restore.json', interruptedRestore],
+    [
+      'only restore-check.started',
+      () => {
+        usedDevice();
+        putData('data', 'restored');
+        writeBytes(path('restore-check.started'), new Uint8Array());
+      },
+    ],
+  ])('"Erneut versuchen" repairs first if it finds %s', async (_label, arrange) => {
+    arrange();
+    await startUnlisted();
+    mockRun.events = [];
+
+    // Two taps: one repair, and the same result for both.
+    const first = retryLiveStart();
+    const second = retryLiveStart();
+    await act(() => jest.advanceTimersByTimeAsync(100));
+    expect(screen.getByRole('header', { name: NOTICE })).toBeOnTheScreen();
+    expect(mockRun.events).toEqual([]);
+    await drawNotice();
+
+    expectHomeShows('restored');
+    const { outcome, repair, dataAccess } = await first;
+    expect(outcome).toEqual({ kind: 'repair-needed' });
+    expect(repair?.started).toBe(heldDatabase());
+    expect((await second).repair).toBe(repair);
+    expect(happened('showed Home, housekeeping requested')).toBe(1);
+    expect(dataAccess.kind).toBe('ready');
+    expect(happened('acquire latch')).toBe(1);
+    expect(mockRun.events.indexOf('acquire latch')).toBeLessThan(
+      mockRun.events.indexOf('open home.db'),
+    );
+  });
+
+  it('"Erneut versuchen" keeps the screens after the same failure, and builds them anew after another', async () => {
+    usedDevice();
+    putData('data', 'old');
+    await startUnlisted();
+    const homes = (): number =>
+      mockRun.events.filter((event) => event.startsWith('showed Home')).length;
+    const retry = async () => {
+      let retried: Awaited<ReturnType<typeof retryLiveStart>> | undefined;
+      await act(async () => {
+        retried = await retryLiveStart();
+      });
+      return retried;
+    };
+
+    // Still not known: from the second time on, the slot holds the very same start. (The first time
+    // it is another object only because each start here loads the modules anew.)
+    mockRun.listFails = true;
+    await retry();
+    const before = homes();
+    expect(await retry()).toMatchObject({ outcome: { kind: 'retried' }, repair: null });
+    expect(homes()).toBe(before);
+    mockRun.listFails = false;
+
+    // Two starts that fail while opening: each is a start of its own.
+    container().beforeCall = (call) => {
+      if (call === 'open home.db') throw new Error('fake: cannot open');
+    };
+    await retry();
+    expect(homes()).toBe(before + 1);
+    await retry();
+    expect(homes()).toBe(before + 2);
+    expect(screen.getByText(NOT_LOADED)).toBeOnTheScreen();
+
+    container().beforeCall = () => undefined;
+    expect(await retry()).toMatchObject({ dataAccess: { kind: 'ready' } });
+    expectHomeShows('old');
+  });
+});

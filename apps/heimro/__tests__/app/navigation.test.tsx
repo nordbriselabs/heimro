@@ -94,8 +94,11 @@ jest.mock('../../services/data-access/live-data-access', () => {
     fakes.syntheticRoom('01900000-0000-7000-8000-000000000001', 'Küche', groundId),
     fakes.syntheticRoom('01900000-0000-7000-8000-000000000003', 'Gästezimmer', groundId),
   ];
+  let held: unknown;
   return {
+    // One per runtime, like the real one: every layout drawn here gets the same stores.
     liveDataAccess: jest.fn(() => {
+      if (held !== undefined) return held;
       const store = roomFakes.fakeRoomStore({ properties, floors, rooms });
       const wallStore = wallFakes.fakeWallStore({ rooms, walls });
       const floorStore = floorFakes.fakeFloorStore({ properties, floors });
@@ -110,7 +113,7 @@ jest.mock('../../services/data-access/live-data-access', () => {
           label: { kind: 'name', name: 'Abstellraum' },
         },
       ]);
-      return {
+      held = {
         ...store.access,
         repositories: {
           ...store.access.repositories,
@@ -130,6 +133,7 @@ jest.mock('../../services/data-access/live-data-access', () => {
           calibration: { getByPhoto: () => null },
         },
       };
+      return held;
     }),
   };
 });
@@ -157,9 +161,9 @@ jest.mock('../../features/photo-editor/photo-editor-canvas', () => {
     }) => <Image source={{ uri }} accessibilityLabel={accessibilityLabel} />,
   };
 });
-// As in layout.test.tsx: the start cleanup and the dev-menu item are tested on their own.
+// As in layout.test.tsx: the app start, its cleanup and the dev-menu item are tested on their own.
+jest.mock('../../services/app-start/live-app-start', () => ({ startLiveApp: jest.fn() }));
 jest.mock('../../services/backup/expo-start-cleanup', () => ({
-  requestStartCleanup: jest.fn(() => Promise.resolve('done')),
   markFirstScreenShown: jest.fn(),
   onInterruptedRestoreNotice: jest.fn(() => () => undefined),
 }));

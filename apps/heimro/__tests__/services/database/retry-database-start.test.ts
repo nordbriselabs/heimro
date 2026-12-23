@@ -20,6 +20,7 @@ import {
 } from '../../../services/database/live-database-slot';
 import {
   createDatabaseStartRetry,
+  UNEXPECTED_START,
   type DatabaseStartRetryDeps,
 } from '../../../services/database/retry-database-start';
 import {
@@ -93,7 +94,7 @@ describe('createDatabaseStartRetry', () => {
   };
 
   function retryDeps(overrides: Partial<DatabaseStartRetryDeps> = {}): DatabaseStartRetryDeps {
-    return { start, lock, reportError, scope, ...overrides };
+    return { start, recoveryNeed: () => 'not-needed', lock, reportError, scope, ...overrides };
   }
 
   beforeEach(() => {
@@ -317,6 +318,67 @@ describe('createDatabaseStartRetry', () => {
     });
   });
 
+  describe('an interrupted restore found by the retry (ADR-0046 §1)', () => {
+    const recoveryLock = failedStatus({ reason: 'restore-recovery-failed' });
+
+    it.each([
+      ['an open connection', true],
+      ['no connection', false],
+    ])(
+      'opens nothing and locks the slot for the repair, after a start with %s',
+      async (_label, isOpen) => {
+        const held = isOpen ? connection(events) : null;
+        holdDatabase({ status: failedStatus(), connection: held, dataFolder: 'ready' }, scope);
+        const recoveryNeed = jest.fn(() => {
+          events.push('asked');
+          return 'needed' as const;
+        });
+
+        const outcome = await createDatabaseStartRetry(retryDeps({ recoveryNeed }))();
+
+        expect(outcome).toEqual({ kind: 'repair-needed' });
+        expect(events).toEqual(isOpen ? ['close', 'asked'] : ['asked']);
+        expect(start).not.toHaveBeenCalled();
+        expect(heldDatabase(scope)).toEqual({
+          status: recoveryLock,
+          connection: null,
+          dataFolder: 'unexpected',
+        });
+      },
+    );
+
+    it('is not repaired while the old connection may still be open', async () => {
+      const stillOpen = connection(events, new Error('SQLITE_BUSY'));
+      holdDatabase({ status: failedStatus(), connection: stillOpen, dataFolder: 'ready' }, scope);
+      const recoveryNeed = jest.fn(() => 'needed' as const);
+
+      const outcome = await createDatabaseStartRetry(retryDeps({ recoveryNeed }))();
+
+      expect(outcome).toMatchObject({ kind: 'restart-required', cause: 'close-failed' });
+      expect(recoveryNeed).not.toHaveBeenCalled();
+      expect(heldDatabase(scope)?.connection).toBe(stillOpen);
+    });
+
+    it('opens nothing while nobody knows, and starts once the folder can be read again', async () => {
+      holdDatabase({ status: failedStatus(), connection: null, dataFolder: 'ready' }, scope);
+      const recoveryNeed = jest
+        .fn<DatabaseStartRetryDeps['recoveryNeed']>()
+        .mockReturnValueOnce('unknown')
+        .mockReturnValueOnce('not-needed');
+      const retry = createDatabaseStartRetry(retryDeps({ recoveryNeed }));
+
+      expect(await retry()).toEqual({
+        kind: 'retried',
+        failure: { status: failedStatus({ reason: 'unexpected' }), hasConnection: false },
+      });
+      expect(start).not.toHaveBeenCalled();
+      expect(heldDatabase(scope)).toBe(UNEXPECTED_START);
+
+      expect(await retry()).toEqual({ kind: 'retried', failure: null });
+      expect(heldDatabase(scope)).toBe(newStart);
+    });
+  });
+
   // Architect's finding on #360: a logger that throws must never leave the slot empty or unmarked.
   describe('when reportError itself throws', () => {
     beforeEach(() => {
@@ -459,7 +521,13 @@ describe('createDatabaseStartRetry', () => {
           dataFolder: 'ready',
         };
 
-        await createDatabaseStartRetry({ start: () => newStart, lock, reportError })();
+        const recoveryNeed = () => 'not-needed' as const;
+        await createDatabaseStartRetry({
+          start: () => newStart,
+          recoveryNeed,
+          lock,
+          reportError,
+        })();
 
         expect(globalThis.__nordbriseWalloryLiveDatabase).toBe(newStart);
       } finally {
@@ -556,12 +624,7 @@ describe('createDatabaseStartRetry', () => {
       now = FIRST_START + 1_000;
       mockedRun.mockReturnValueOnce(migrated({ fromVersion: 2, toVersion: 2 }));
 
-      const outcome = await createDatabaseStartRetry({
-        start: realStart,
-        lock,
-        reportError,
-        scope,
-      })();
+      const outcome = await createDatabaseStartRetry(retryDeps({ start: realStart }))();
 
       expect(outcome).toEqual({ kind: 'retried', failure: null });
       expect(events).toEqual(['close']);
@@ -579,12 +642,7 @@ describe('createDatabaseStartRetry', () => {
         return migrated({ fromVersion: 1, appliedVersions: [2], snapshotPath: copyPath });
       });
 
-      const outcome = await createDatabaseStartRetry({
-        start: realStart,
-        lock,
-        reportError,
-        scope,
-      })();
+      const outcome = await createDatabaseStartRetry(retryDeps({ start: realStart }))();
 
       expect(outcome).toEqual({ kind: 'retried', failure: null });
       // The retention keeps the newest three copies: the kept one and the new one both stay.
@@ -595,7 +653,7 @@ describe('createDatabaseStartRetry', () => {
     });
 
     it('keeps one more copy for each retry that fails commit-uncertain again', async () => {
-      const retry = createDatabaseStartRetry({ start: realStart, lock, reportError, scope });
+      const retry = createDatabaseStartRetry(retryDeps({ start: realStart }));
       for (const later of [1_000, 2_000, 3_000]) {
         now = FIRST_START + later;
         mockedRun.mockImplementationOnce((_db, options) => {
@@ -634,12 +692,7 @@ describe('createDatabaseStartRetry', () => {
       });
 
       now = FIRST_START + 1_000;
-      const outcome = await createDatabaseStartRetry({
-        start: realStart,
-        lock,
-        reportError,
-        scope,
-      })();
+      const outcome = await createDatabaseStartRetry(retryDeps({ start: realStart }))();
 
       expect(outcome).toEqual({
         kind: 'restart-required',

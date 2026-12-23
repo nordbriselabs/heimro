@@ -3,8 +3,8 @@
  * the app's data lock, the held database start, the app's clock, the names in the document
  * directory (restore markers), the session's counters, the close after `rollback-failed`, the file
  * step of #188 and the checkpoint retry (ADR-0028 §2). The orphan cleanup stays a no-op until #50.
- * The root layout calls `requestStartHousekeeping` at module scope, right after
- * `requestStartCleanup`; on a normal start it reads the newest stored time on the live database
+ * The app start (`services/app-start/`) calls `requestStartHousekeeping` right after
+ * `requestStartCleanup`, both at module scope or after the start repair; on a normal start it reads the newest stored time on the live database
  * right then, before the first screen, for the purge's clock guard (`start-housekeeping.ts`).
  *
  * The files the file step left are counted in `sessionKeptPurgedFiles` (its pending count), which

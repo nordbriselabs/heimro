@@ -19,23 +19,18 @@ import {
 import {
   liveDataAccess,
   renewLiveDataAccess,
-  retryLiveDataAccess,
 } from '../../../services/data-access/live-data-access';
 import { holdDatabase, releaseDatabase } from '../../../services/database/live-database-slot';
 import type { DatabaseStatus, StartFailureReason } from '../../../services/database/start-database';
 import {
   closeLiveDatabaseAfterRollbackFailed,
-  createLiveDatabaseStartRetry,
   liveSyncDeps,
   startLiveDatabase,
 } from '../../../services/database/live-database';
-import type { DatabaseStartRetry } from '../../../services/database/retry-database-start';
-import type { SafeModeFailure } from '../../../services/database/safe-mode-message';
 
 // The real start opens native modules; its wiring is tested in live-database.test.ts.
 jest.mock('../../../services/database/live-database', () => ({
   startLiveDatabase: jest.fn(),
-  createLiveDatabaseStartRetry: jest.fn(),
   closeLiveDatabaseAfterRollbackFailed: jest.fn(),
   liveSyncDeps: { clock: { now: () => new Date(0) }, newId: () => 'synthetic-id' },
 }));
@@ -47,7 +42,6 @@ jest.mock('@nordbrise/home-core', () => {
 });
 
 const mockedStart = jest.mocked(startLiveDatabase);
-const mockedCreateRetry = jest.mocked(createLiveDatabaseStartRetry);
 
 /** Puts `status` into the database slot, instead of what it holds, as the start or a restore does. */
 function holdStatus(status: DatabaseStatus): void {
@@ -229,34 +223,5 @@ describe('liveDataAccess', () => {
     holdStatus(failedStatus('unexpected'));
 
     expect(liveDataAccess()).toEqual({ kind: 'unavailable', reason: 'unexpected' });
-  });
-});
-
-describe('retryLiveDataAccess', () => {
-  it('retries under the app data lock and hands out the data access for the new status', async () => {
-    const failure: SafeModeFailure = {
-      status: {
-        kind: 'failed',
-        reason: 'snapshot-failed',
-        restartRequired: false,
-        storageFull: false,
-        bytesNeeded: null,
-      },
-      hasConnection: true,
-    };
-    const retry = jest.fn<DatabaseStartRetry>().mockResolvedValue({ kind: 'retried', failure });
-    mockedCreateRetry.mockReturnValue(retry);
-    holdStatus(failedStatus('snapshot-failed'));
-
-    const first = await retryLiveDataAccess();
-    await retryLiveDataAccess();
-
-    expect(mockedCreateRetry).toHaveBeenCalledTimes(1);
-    expect(mockedCreateRetry).toHaveBeenCalledWith(appDataLock());
-    expect(retry).toHaveBeenCalledTimes(2);
-    expect(first).toEqual({
-      outcome: { kind: 'retried', failure },
-      dataAccess: { kind: 'unavailable', reason: 'snapshot-failed' },
-    });
   });
 });
