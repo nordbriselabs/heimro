@@ -12,6 +12,7 @@ import {
   createBackupSnapshot,
   DatabaseError,
   systemClock,
+  type BackupSnapshotFiles,
   type SyncDatabase,
 } from '@nordbrise/home-core';
 import { File, FileMode, Paths } from 'expo-file-system';
@@ -42,6 +43,11 @@ export interface ExpoBackupStepsOptions {
    * none (any more). The steps only read it and never close it.
    */
   readonly liveDatabase: () => SyncDatabase | null;
+  /**
+   * Called when a look at a file in `data/files/` fails in B2 or B4. The step then ends with a
+   * `snapshot-failed` that does not say which call failed (ADR-0052, addendum point 5).
+   */
+  readonly onStoredFileFailure?: () => void;
   /** The check of the copy hangs for good: the app asks the user to close it (`check-copy.ts`). */
   readonly onStuck: () => void;
   /**
@@ -71,7 +77,10 @@ export function createExpoBackupSteps(options: ExpoBackupStepsOptions): BackupSt
       return createBackupSnapshot(live, {
         snapshotPath,
         clock: systemClock,
-        files: createExpoBackupSnapshotFiles(documentDirectory),
+        files: tellingStoredFileFailures(
+          createExpoBackupSnapshotFiles(documentDirectory),
+          options.onStoredFileFailure,
+        ),
         openCheckCopy: createExpoOpenCheckCopy({ onStuck: options.onStuck }),
         openScratchDatabase: openExpoScratchDatabase,
       });
@@ -85,6 +94,25 @@ export function createExpoBackupSteps(options: ExpoBackupStepsOptions): BackupSt
       }),
     readBack: (snapshot, archive) =>
       readBackBackupArchive(snapshot, archive, { files: archiveFiles, createSha256 }),
+  };
+}
+
+/** Decorator: `files` that calls `onFailure` when `storedFileSize` throws; the error passes on. */
+function tellingStoredFileFailures(
+  files: BackupSnapshotFiles,
+  onFailure: (() => void) | undefined,
+): BackupSnapshotFiles {
+  if (onFailure === undefined) return files;
+  return {
+    ...files,
+    storedFileSize: (storedPath) => {
+      try {
+        return files.storedFileSize(storedPath);
+      } catch (error) {
+        onFailure();
+        throw error;
+      }
+    },
   };
 }
 

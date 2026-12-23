@@ -3,10 +3,10 @@
  * (ADR-0012 R8 and §6, as replaced by ADR-0013 §6). It runs B2–B9 through `runBackupSteps`, the
  * same pipeline as the manual backup, and adds what ADR-0013 §6 asks of a restore:
  *
- * 0. **No handle on `data/home.db`** (R0 lets a restore start then): `reopen` opens it once more,
- *    with ADR-0011's connection setup and no migration. If SQLite cannot read the file, nothing can
- *    be backed up, so the outcome offers the folder fallback, which the app confirms a second time.
- *    Every other failure to open ends as `failed` (ADR-0052).
+ * 0. **No handle on `data/home.db`** (R0 lets a restore start then): `reopen` opens it again,
+ *    with ADR-0011's connection setup and no migration. If SQLite says twice that it cannot read the
+ *    file, the outcome offers the folder fallback, which the app confirms a second time. Every other
+ *    failure to open ends as `failed` (ADR-0052).
  * 1. B2–B9 into `pending.zip`. If files are missing, the manual backups that may hold them are
  *    protected before the rename, so before R9 (ADR-0048 §1); a failure there stops the restore.
  *    No step after the rename: the old `safety.zip` is never deleted or
@@ -69,11 +69,15 @@ import {
 /** A failure of R8 before B2 starts: always `snapshot-failed` in step B2. */
 type PreparationFailure = Extract<SnapshotStepFailure, { readonly code: 'snapshot-failed' }>;
 
-/** How opening `data/home.db` once more ended (ADR-0052). Whoever opened it reported a failure. */
+/** How opening `data/home.db` again ended (ADR-0052). Whoever opened it reported a failure. */
 export type ReopenResult =
   /** The steps bound to the new handle. */
   | { readonly status: 'opened'; readonly steps: BackupSteps }
-  /** SQLite cannot read the file, so a retry cannot help: R8 offers the folder fallback. */
+  /**
+   * SQLite said on two connections, one after the other, that it cannot read the file: R8 offers the
+   * folder fallback. A passing read error can look the same, so once is not enough and twice is
+   * still no proof (ADR-0052, addendum).
+   */
   | { readonly status: 'unreadable' }
   /** Anything else, full storage included. It says nothing about the data: R8 ends with it. */
   | { readonly status: 'failed'; readonly failure: PreparationFailure };
@@ -85,11 +89,14 @@ export type ReopenResult =
 export type SafetyBackupSource =
   /** The restore holds the app's one handle on `data/home.db`. */
   | { readonly kind: 'handle'; readonly steps: BackupSteps }
-  /** The restore started without a handle, because opening the database failed (R0). */
+  /**
+   * There is no handle: opening the database failed at the start (R0), or R8 closed the one whose
+   * connection setup had failed (ADR-0052, addendum point 5).
+   */
   | {
       readonly kind: 'no-handle';
       /**
-       * Opens `data/home.db` once more through ADR-0011 point 5, without a migration. A failure to
+       * Opens `data/home.db` again through ADR-0011 point 5, without a migration. A failure to
        * open is a result. It rejects, which ends R8 with that error, if what opening needs could
        * not be loaded, if a failed opening left a connection that could not be shown closed, or
        * for a bug.
