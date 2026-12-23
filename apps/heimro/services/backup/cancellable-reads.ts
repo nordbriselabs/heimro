@@ -6,17 +6,22 @@
  *
  * The step fails like after any read error: it closes its handles. `runBackupSteps` sees the aborted
  * signal before the failure, ends as cancelled and deletes the partial outputs (B9).
+ *
+ * A restore cancels R1 and R2 the same way, in its reads of the picked file (`restore-staging.ts`).
  */
 import type { ReadableFile } from './backup-archive';
 import type { CancelSignal } from './backup-service';
 
-/** A read was refused because the backup was cancelled. Never shown: the cancel wins over it. */
+/**
+ * A read was refused because the backup or restore was cancelled. Never shown: the cancel wins over
+ * it.
+ */
 export class BackupCancelledError extends Error {
   override readonly name = 'BackupCancelledError';
   readonly code = 'backupCancelled';
 
   constructor() {
-    super('the backup was cancelled');
+    super('the backup or restore was cancelled');
   }
 }
 
@@ -31,7 +36,8 @@ export function cancellableReads<T extends { openForReading(path: string): Reada
   };
 }
 
-function cancellableFile(file: ReadableFile, signal: CancelSignal): ReadableFile {
+/** Decorator: the opened `file`, which refuses every read once `signal` is aborted. */
+export function cancellableFile(file: ReadableFile, signal: CancelSignal): ReadableFile {
   return {
     get offset() {
       return file.offset;

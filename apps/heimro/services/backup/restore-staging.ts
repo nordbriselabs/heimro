@@ -17,9 +17,10 @@
  * On every failure after `restore-staging/` was created, it is deleted again before the result is
  * returned (ADR-0012 R9: no check connection is open in R1–R3, so nothing has to settle first).
  * If that delete fails, it is reported and the folder stays for the leftover cleanup of the next
- * start or R0 (ADR-0012 §5). The data folder is never touched, and the picked file only read: its
- * copy in the cache belongs to the restore screen, which may retry with it (ADR-0014 §7,
- * amendment 10).
+ * start or R0 (ADR-0012 §5). A cancel ends the run at its next read of the picked file, deletes the
+ * staging the same way and is no failure: it wins over one that settles after it. The data folder
+ * is never touched, and the picked file only read: its copy in the cache belongs to the restore
+ * screen, which may retry with it (ADR-0014 §7, amendment 10).
  *
  * The caller holds the data lock and ran the leftover cleanup (R0, `runDataOperation`).
  *
@@ -42,7 +43,8 @@ import {
 import { excludeFromDeviceBackup, type BackupExclusion } from '../files/backup-exclusion';
 import type { LeftoverFiles } from './leftover-cleanup';
 import type { ReadableFile } from './backup-archive';
-import type { ReportBackup } from './backup-service';
+import { CANCELLED, nameOfError, type CancelSignal, type ReportBackup } from './backup-service';
+import { cancellableFile } from './cancellable-reads';
 import { createFileHandleByteSource } from './file-handle-byte-source';
 import { createHashingEntrySink } from './hashing-entry-sink';
 import type { CreateSha256 } from './sha256';
@@ -92,6 +94,8 @@ export type StageBackupOutcome =
       /** `<document>/restore-staging/home.db`, which R4 reads and opens. */
       readonly databasePath: string;
     }
+  /** The user cancelled; the staging is deleted. */
+  | { readonly status: 'cancelled' }
   /** The backup file was refused, or the space is too small; the staging is deleted. */
   | {
       readonly status: 'failed';
@@ -133,6 +137,8 @@ export interface StageBackupOptions {
    * it again (`includeStagingInDeviceBackup`), so it never reaches `data/`.
    */
   readonly backupExclusion: BackupExclusion;
+  /** Once aborted, R1 and R2 stop at their next read of the picked file. */
+  readonly signal: CancelSignal;
   readonly report: ReportBackup;
 }
 
@@ -190,8 +196,8 @@ export class RestoreStagingError extends Error {
 /** The `name` reported for a refused backup file or too little space, which no error caused. */
 const FAILURE_NAME = 'RestoreStagingFailure';
 
-/** The step reported when deleting the staging after a failure failed. */
-const CLEANUP_STEP = 'restore-staging-cleanup';
+/** The step reported when the staging could not be deleted after a failure or cancel. */
+export const RESTORE_STAGING_CLEANUP_STEP = 'restore-staging-cleanup';
 
 /**
  * ADR-0012 §7, the space check of R1: the manifest's sizes (everything R2 stages), the database
@@ -233,18 +239,23 @@ function stagedBytesTotal(entries: readonly BackupManifestEntry[]): number {
  *   not the backup file's (see there).
  */
 export async function stageBackup(options: StageBackupOptions): Promise<StageBackupOutcome> {
+  const { signal } = options;
+  if (signal.aborted) return CANCELLED;
   const run: StagingRun = { step: 'R1', staging: null };
   let outcome: StageBackupOutcome;
   try {
-    outcome = await readingPickedFile(options.picked, (source) => stageFrom(source, options, run));
+    outcome = await readingPickedFile(options, (source) => stageFrom(source, options, run));
   } catch (error) {
-    const failure = toStagingError(error, run.step);
     removeStaging(run, options);
+    if (signal.aborted) return CANCELLED;
+    const failure = toStagingError(error, run.step);
     report(options, failure);
     throw failure;
   }
+  if (outcome.status === 'verified' && !signal.aborted) return outcome;
+  removeStaging(run, options);
+  if (signal.aborted) return CANCELLED;
   if (outcome.status === 'failed') {
-    removeStaging(run, options);
     options.report({ name: FAILURE_NAME, code: outcome.failure.code, step: outcome.step });
   }
   return outcome;
@@ -382,15 +393,16 @@ function reportingProgress(
 
 /**
  * Opens the picked file, runs `stage` on a byte source over it and closes it, also after a
- * failure. A failure of `stage` wins over a failure to close after it.
+ * failure. A failure of `stage` wins over a failure to close after it. Once the signal is aborted,
+ * the source refuses every read.
  */
 async function readingPickedFile<T>(
-  picked: PickedBackupFile,
+  { picked, signal }: Pick<StageBackupOptions, 'picked' | 'signal'>,
   stage: (source: ZipByteSource) => Promise<T>,
 ): Promise<T> {
   let handle: ReadableFile;
   try {
-    handle = picked.open();
+    handle = cancellableFile(picked.open(), signal);
   } catch (error) {
     throw new SourcedFailure('picked-file', error);
   }
@@ -483,18 +495,26 @@ function toStagingError(error: unknown, step: RestoreStagingStep): RestoreStagin
   return new RestoreStagingError(step, 'internal', error);
 }
 
-/**
- * Deletes `restore-staging/` if this run created it. Never throws: a failure is reported, and the
- * folder stays for the leftover cleanup (ADR-0012 §5), which runs before any later restore.
- */
+/** Deletes `restore-staging/` if this run created it. */
 function removeStaging(run: StagingRun, options: StageBackupOptions): void {
   if (run.staging === null) return;
+  removeRestoreStaging(options.cleanupFiles, run.staging, options.report);
+}
+
+/**
+ * Deletes `restore-staging/`, which the calling restore created and no connection has open. A
+ * failure is reported, never thrown, and the folder stays for the leftover cleanup (ADR-0012 §5),
+ * which runs before any later restore.
+ */
+export function removeRestoreStaging(
+  files: StageBackupOptions['cleanupFiles'],
+  stagingDirectory: string,
+  report: ReportBackup,
+): void {
   try {
-    if (options.cleanupFiles.kind(run.staging) === 'directory') {
-      options.cleanupFiles.removeDirectory(run.staging);
-    }
+    if (files.kind(stagingDirectory) === 'directory') files.removeDirectory(stagingDirectory);
   } catch (error) {
-    options.report({ name: nameOf(error), code: 'error', step: CLEANUP_STEP });
+    report({ name: nameOfError(error), code: 'error', step: RESTORE_STAGING_CLEANUP_STEP });
   }
 }
 
@@ -504,9 +524,4 @@ function report(options: StageBackupOptions, error: RestoreStagingError): void {
 
 function failed(step: RestoreStagingStep, failure: RestoreStagingFailure): StageBackupOutcome {
   return { status: 'failed', step, failure };
-}
-
-/** An error's `name`, or its type for anything that is no `Error`. */
-function nameOf(error: unknown): string {
-  return error instanceof Error ? error.name : typeof error;
 }

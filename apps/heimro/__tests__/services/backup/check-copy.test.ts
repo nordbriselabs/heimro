@@ -391,6 +391,51 @@ describe('createOpenCheckCopy', () => {
     });
   });
 
+  describe('onNotClosed', () => {
+    const closeError = new Error('close failed');
+
+    it('is called when the copy cannot be closed, and the close still rejects', async () => {
+      const onNotClosed = jest.fn();
+      const { connection, deps } = harness({ onNotClosed });
+      connection.closeError = closeError;
+      const opened = await createOpenCheckCopy(deps)(COPY_PATH);
+      if (opened.status !== 'opened') throw new Error('expected an opened copy');
+      expect(onNotClosed).not.toHaveBeenCalled();
+
+      await expect(opened.copy.close()).rejects.toBe(closeError);
+
+      expect(onNotClosed).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([true, false])(
+      'is called after a failed pragma only if the close fails too (%p)',
+      async (closeFails) => {
+        const onNotClosed = jest.fn();
+        const { connection, deps } = harness({ onNotClosed });
+        connection.runError = new Error('SQLITE_IOERR');
+        if (closeFails) connection.closeError = closeError;
+
+        await expect(createOpenCheckCopy(deps)(COPY_PATH)).rejects.toBeInstanceOf(Error);
+
+        expect(onNotClosed).toHaveBeenCalledTimes(closeFails ? 1 : 0);
+      },
+    );
+
+    it('is called when the close after a timeout fails', async () => {
+      const onNotClosed = jest.fn();
+      const { connection, deps } = harness({ onNotClosed });
+      connection.load = deferred();
+      connection.closeError = closeError;
+      const open = createOpenCheckCopy(deps)(COPY_PATH);
+
+      await jest.advanceTimersByTimeAsync(schemaLoadTimeoutMs);
+      connection.load.reject(new Error('interrupted'));
+
+      await expect(open).rejects.toBe(closeError);
+      expect(onNotClosed).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('uses the timing it is given', async () => {
     const timing = { schemaLoadTimeoutMs: 50, interruptIntervalMs: 10, gracePeriodMs: 1_000 };
     const { connection, deps } = harness({ timing });

@@ -45,6 +45,12 @@ export interface OpenCheckCopyDeps {
    * the open has no one left to report it to.
    */
   onStuck(): void;
+  /**
+   * Called every time closing the connection failed, before the failure is passed on: the
+   * connection may still be open, so a restore must not delete the copy (ADR-0012 R9). Must not
+   * throw.
+   */
+  onNotClosed?(): void;
   /** Overrides of the timing; by default `CHECK_COPY_TIMING`. */
   readonly timing?: CheckCopyTiming;
 }
@@ -111,7 +117,8 @@ export function createOpenCheckCopy(deps: OpenCheckCopyDeps): OpenCheckCopy {
   const timing = deps.timing ?? CHECK_COPY_TIMING;
   return async (path) => {
     const header = await deps.readHeader(path);
-    const { connection, db } = await deps.openConnection(path);
+    const { connection: opened, db } = await deps.openConnection(path);
+    const connection = reportingFailedClose(opened, () => deps.onNotClosed?.());
     const hardened = await settle(() => setHardeningPragmas(connection));
     if (hardened.failed) throw await closeAfterFailure(connection, hardened.error);
     const load = settle(() => connection.getFirstAsync(SCHEMA_LOAD));
@@ -122,6 +129,26 @@ export function createOpenCheckCopy(deps: OpenCheckCopyDeps): OpenCheckCopy {
     if (loaded.failed) throw await closeAfterFailure(connection, loaded.error);
     const copy: CheckCopy = { header, db, close: () => connection.closeAsync() };
     return { status: 'opened', copy };
+  };
+}
+
+/** Decorator: `connection`, which calls `onNotClosed` whenever its close fails. */
+function reportingFailedClose(
+  connection: CheckConnection,
+  onNotClosed: () => void,
+): CheckConnection {
+  return {
+    runAsync: (source) => connection.runAsync(source),
+    getFirstAsync: (source) => connection.getFirstAsync(source),
+    interruptSync: () => connection.interruptSync(),
+    closeAsync: async () => {
+      try {
+        await connection.closeAsync();
+      } catch (error) {
+        onNotClosed();
+        throw error;
+      }
+    },
   };
 }
 
