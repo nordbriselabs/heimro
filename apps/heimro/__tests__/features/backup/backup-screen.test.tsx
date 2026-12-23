@@ -346,7 +346,7 @@ function fakeService(overrides: Partial<BackupService> = {}): BackupService {
     writeSupportData: () => Promise.reject(new Error('test: no support data expected')),
     shareSupportData: () => Promise.reject(new Error('test: no support data expected')),
     discardSupportData: () => Promise.resolve(),
-    failedRepairStep: () => null,
+    repairProblem: () => null,
     contactSupport: () => Promise.resolve(),
     openStorageSettings: () => Promise.resolve(true),
     ...overrides,
@@ -878,6 +878,8 @@ describe('when no backup can be made', () => {
     await render(<BackupScreen service={service} />);
 
     expect(screen.getByText(text)).toBeOnTheScreen();
+    // Not true if a repair succeeded and the database start after it failed (#305).
+    expect(screen.queryByText(/an den Daten nichts verändert/)).toBeNull();
     expect(noButton(CREATE)).toBeNull();
     await press(SUPPORT);
     expect(contactSupport).toHaveBeenCalledWith(undefined);
@@ -1030,7 +1032,7 @@ describe('when an interrupted restore could not be repaired (#305)', () => {
     const alert = spyOnAlert();
     const service = fakeService({
       noBackupReason: () => 'restore-recovery-failed',
-      failedRepairStep: () => 'P1',
+      repairProblem: () => ({ kind: 'failed', failure: 'P1' }),
       finishedBackups: () => [{ takenAt: PREVIOUS_MS, shareablePath: PREVIOUS_ZIP }],
       finishedSafetyBackups: () => ['pending', 'safety'],
       contactSupport,
@@ -1061,6 +1063,30 @@ describe('when an interrupted restore could not be repaired (#305)', () => {
     await alert.press('Teilen');
     await settle();
     expect(writeSupportData).toHaveBeenCalledWith('restore-recovery-failed');
+  });
+
+  it('claims no unfinished restore once only a restart helps, and offers the same ways out', async () => {
+    const contactSupport = jest.fn<BackupService['contactSupport']>().mockResolvedValue();
+    const service = fakeService({
+      noBackupReason: () => 'restore-recovery-failed',
+      // The restored data can be complete by then: only `restore-check.started` may be left.
+      repairProblem: () => ({ kind: 'restart-required', failure: 'latch-held' }),
+      finishedBackups: () => [{ takenAt: PREVIOUS_MS, shareablePath: PREVIOUS_ZIP }],
+      contactSupport,
+    });
+    await render(<BackupScreen service={service} />);
+
+    expect(screen.getByRole('header', { name: 'Bitte Heimro neu starten' })).toBeOnTheScreen();
+    expect(screen.queryByText(/nicht abgeschlossen|unterbrochen/)).toBeNull();
+    expect(screen.getByText(/das Telefon neu starten/)).toBeOnTheScreen();
+    expect(noButton(CREATE)).toBeNull();
+    expect(button(SHARE_PREVIOUS)).toBeOnTheScreen();
+    expect(button(SHARE_SUPPORT_DATA)).toBeOnTheScreen();
+    await press(SUPPORT);
+    expect(contactSupport).toHaveBeenCalledWith({
+      code: 'restore-recovery-failed',
+      details: ['latch-held'],
+    });
   });
 });
 

@@ -13,6 +13,7 @@ import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { format } from '../../i18n/format';
+import type { RepairProblem } from '../../services/app-start/app-start';
 import {
   backupFailureMessage,
   type BackupFailureAction,
@@ -289,20 +290,19 @@ function useMessage(input: MessageInput): Message | null {
       };
     }
     case 'start-failed': {
-      const { state, finished, safetyBackups, share: progress } = view;
+      const { state, repair, finished, safetyBackups, share: progress } = view;
       const noBackup = finished.length === 0 && safetyBackups.length === 0;
       const repairFailed = state === 'restore-recovery-failed';
       const diagnosis = repairFailed
-        ? failedRepairDiagnosis(service.failedRepairStep())
+        ? failedRepairDiagnosis(repair?.failure ?? null)
         : { code: state };
+      const texts = startFailedTexts(state, repair);
       return {
         tone: 'error',
-        title: t(repairFailed ? 'safeMode.title.repairFailed' : 'safeMode.title.cannotOpen'),
+        title: t(texts.title),
         lines: [
           ...notSharedLines(finished, progress, t),
-          repairFailed
-            ? t('safeMode.message.repairFailedWaysOut')
-            : t('safeMode.message.dataFolderUnexpected'),
+          t(texts.message),
           ...finishedLines(finished, t),
           ...(noBackup ? [t('backup.noneFound')] : []),
         ],
@@ -343,6 +343,29 @@ function useMessage(input: MessageInput): Message | null {
       };
     }
   }
+}
+
+/**
+ * What the failed start is called and what it means. Once only a restart helps, nothing is said about
+ * the restore: its data may be complete by then.
+ */
+function startFailedTexts(state: StartFailedState, repair: RepairProblem | null) {
+  if (state === 'data-folder-unexpected') {
+    return {
+      title: 'safeMode.title.cannotOpen',
+      message: 'safeMode.message.dataFolderUnexpected',
+    } as const;
+  }
+  if (repair?.kind === 'restart-required') {
+    return {
+      title: 'safeMode.title.restartRequired',
+      message: 'safeMode.message.repairRestartRequiredWaysOut',
+    } as const;
+  }
+  return {
+    title: 'safeMode.title.repairFailed',
+    message: 'safeMode.message.repairFailedWaysOut',
+  } as const;
 }
 
 function unavailableText(reason: Exclude<NoBackupReason, StartFailedState>, t: TFunction): string {

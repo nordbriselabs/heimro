@@ -15,6 +15,7 @@ import { appStartPhase, onAppStartPhaseChanged } from '../services/app-start/app
 import {
   liveRepairProblem,
   retryLiveRepair,
+  showLiveRepairResult,
   startLiveApp,
 } from '../services/app-start/live-app-start';
 import {
@@ -82,7 +83,7 @@ export default function RootLayout() {
  * the data access through `useDataAccess()`; after a renewal every screen is mounted anew.
  * The mount effect gives the start cleanup the signal "first screen shown". This is the only place
  * that shows the notice about an interrupted restore (ADR-0025 §4), once the start cleanup raised
- * it.
+ * it, and the result of the repair, which takes its place (ADR-0046 §6).
  */
 function Screens() {
   const { t } = useTranslation();
@@ -90,6 +91,14 @@ function Screens() {
   const [atStart] = useState(liveDataAccess);
   const dataAccess = useRenewableDataAccess(atStart);
   const repairProblem = useLiveRepairProblem();
+  // Once per renewed data access: a result waits until the database is open.
+  useEffect(() => {
+    showLiveRepairResult((result) => {
+      Alert.alert(t(`repairResult.${result}.title`), t(`repairResult.${result}.message`), [
+        { text: t('repairResult.ok') },
+      ]);
+    });
+  }, [dataAccess, t]);
   useEffect(() => {
     markFirstScreenShown();
   }, []);

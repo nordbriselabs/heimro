@@ -7,9 +7,11 @@ import {
   repairBehindNotice,
   repairProblem,
   retryRepairBehindNotice,
+  showRepairResult,
   startAppOnce,
   type AppStartDeps,
   type AppStartScope,
+  type RepairResult,
 } from '../../../services/app-start/app-start';
 import type {
   RestoreRecoveryRetryResult,
@@ -272,6 +274,80 @@ describe('retryRepairBehindNotice and repairProblem (#305)', () => {
     expect(events).toEqual(expected);
     expect(problem(started)).toBeNull();
     expect(appStartPhase(scope).kind).toBe('started');
+  });
+});
+
+describe('showRepairResult (#305, ADR-0046 §6)', () => {
+  const show = jest.fn((result: RepairResult) => void events.push(`shows ${result}`));
+  const recordShown = jest.fn(() => void events.push('recorded'));
+
+  async function repairEndsWith(result: RestoreRecoveryRunResult): Promise<void> {
+    const repair = repairBehindNotice(deps, scope);
+    endRepair(result);
+    await repair;
+    events = [];
+  }
+
+  const showNow = (held: StartedDatabase | undefined): void =>
+    showRepairResult(held?.status, { show, recordShown }, scope);
+
+  it.each(['restored', 'undone'] as const)('shows "%s" once, then records it', async (status) => {
+    await repairEndsWith({ status, started: READY });
+
+    showNow(READY);
+    showNow(READY);
+
+    expect(events).toEqual([`shows ${status}`, 'recorded']);
+  });
+
+  it('shows nothing without a result', async () => {
+    showNow(READY);
+    await repairEndsWith({ status: 'not-needed', started: READY });
+    showNow(READY);
+
+    expect(events).toEqual([]);
+  });
+
+  it('keeps the result until the database is open', async () => {
+    await repairEndsWith({ status: 'undone', started: FAILED });
+    showNow(FAILED);
+    showNow(undefined);
+    expect(events).toEqual([]);
+
+    showNow(READY);
+
+    expect(events).toEqual(['shows undone', 'recorded']);
+  });
+
+  it('forgets it if a later repair fails', async () => {
+    await repairEndsWith({ status: 'restored', started: FAILED });
+    await repairEndsWith(failedResult(false));
+
+    showNow(READY);
+
+    expect(events).toEqual([]);
+  });
+
+  it('shows no result while only a restart helps', async () => {
+    await repairEndsWith({ status: 'restored', started: FAILED });
+    const retry = retryRepairBehindNotice(deps, scope);
+    endRetry({ status: 'not-started', reason: 'restart-required', started: FAILED });
+    await retry;
+    events = [];
+
+    showNow(READY);
+
+    expect(events).toEqual([]);
+  });
+
+  it('records nothing if showing it fails', async () => {
+    await repairEndsWith({ status: 'undone', started: READY });
+    show.mockImplementationOnce(() => {
+      throw new Error('no window');
+    });
+
+    expect(() => showNow(READY)).toThrow('no window');
+    expect(events).toEqual([]);
   });
 });
 

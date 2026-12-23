@@ -11,6 +11,7 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import type { RepairProblem } from '../../services/app-start/app-start';
 import type { BackupArchiveFailure } from '../../services/backup/backup-archive';
 import type { BackupStepsFailure } from '../../services/backup/backup-service';
 import type {
@@ -23,7 +24,6 @@ import type {
   UnprotectedBackup,
 } from '../../services/backup/manual-backup';
 import type { ShareableManualBackup } from '../../services/backup/previous-manual-backup';
-import type { RestoreRecoveryRunFailure } from '../../services/backup/run-restore-recovery';
 import type { SafetyBackupKind } from '../../services/backup/safety-backup-copy';
 import type { SupportDataState } from '../../services/backup/support-data';
 import type { AskDialog } from '../../services/dialog';
@@ -45,8 +45,11 @@ export interface BackupService extends SupportDataService, SafetyBackupService {
    * or a failed start (ADR-0012 §9, ADR-0051); never throws.
    */
   finishedBackups(): readonly ShareableManualBackup[];
-  /** The step the start repair last failed at, for the email draft; null if none is known. */
-  failedRepairStep(): RestoreRecoveryRunFailure | null;
+  /**
+   * What the app has to say about the start repair, or null: whether only a restart helps, and the
+   * step it last failed at, for the email draft.
+   */
+  repairProblem(): RepairProblem | null;
   /** Opens the email draft; never rejects. */
   contactSupport(diagnosis?: SupportDiagnosis): Promise<void>;
   /**
@@ -92,6 +95,8 @@ export type BackupView =
   | {
       readonly kind: 'start-failed';
       readonly state: StartFailedState;
+      /** With the state `restore-recovery-failed`: the problem of the repair. */
+      readonly repair: RepairProblem | null;
       readonly finished: readonly ShareableManualBackup[];
       readonly safetyBackups: readonly SafetyBackupKind[];
       readonly share: ShareProgress;
@@ -139,6 +144,7 @@ function unavailableView(reason: NoBackupReason, service: BackupService): Backup
   return {
     kind: 'start-failed',
     state: reason,
+    repair: reason === 'restore-recovery-failed' ? service.repairProblem() : null,
     finished: service.finishedBackups(),
     safetyBackups: service.finishedSafetyBackups(),
     share: NOT_SHARED,

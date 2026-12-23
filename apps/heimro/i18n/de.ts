@@ -966,8 +966,9 @@ export const de = {
       // A failed rollback, also in the middle of a session (`safeMode.message.restartRequired`).
       restartRequired:
         'Beim Zugriff auf die Daten ist ein Fehler aufgetreten, und Heimro konnte den Vorgang nicht sauber abbrechen. Die Daten sind sicher. Bis zum Neustart lässt sich kein Backup erstellen, damit nichts Halbfertiges hineingerät. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und das Backup erneut erstellen.',
+      // Never "unchanged": a repair may have finished a restore just before (#305).
       notOpened:
-        'Heimro konnte die Daten beim Start nicht öffnen und deshalb auch kein Backup erstellen. Heimro hat an den Daten nichts verändert. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Klappt es wieder nicht, den Support kontaktieren. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
+        'Heimro konnte die Daten beim Start nicht öffnen und deshalb auch kein Backup erstellen. Heimro hat die Daten nicht gelöscht, sie liegen weiter auf diesem Gerät. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Klappt es wieder nicht, den Support kontaktieren. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
       checkStuck:
         'Das Prüfen der Daten für das Backup reagiert nicht mehr. Es wurde kein Backup gespeichert, die Daten sind unverändert. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und das Backup erneut erstellen.',
     },
@@ -1198,6 +1199,9 @@ export const de = {
       // On the backup screen, whose buttons share what is left; what to try next is on Home.
       repairFailedWaysOut:
         'Eine Wiederherstellung wurde unterbrochen, und Heimro konnte sie nicht zu Ende bringen. Heimro hat die Daten nicht gelöscht, sie liegen weiter auf diesem Gerät. Solange das so ist, ist kein neues Backup möglich. Unter „Home“ steht, was jetzt helfen kann. Hilft das nicht, den Support kontaktieren. Die App und ihre Daten nicht löschen und die App nicht neu installieren: Auf diesem Gerät kann die letzte Kopie der Daten liegen.',
+      // The same place once only a restart helps: the restored data may be complete by then.
+      repairRestartRequiredWaysOut:
+        'Heimro kann gerade nicht sicher auf die Daten zugreifen. Heimro hat die Daten nicht gelöscht, sie liegen weiter auf diesem Gerät. Bis zum Neustart ist kein neues Backup möglich. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Erscheint diese Meldung wieder, das Telefon neu starten. Hilft auch das nicht, den Support kontaktieren. Die App und ihre Daten nicht löschen und die App nicht neu installieren: Auf diesem Gerät kann die letzte Kopie der Daten liegen.',
       unexpected:
         'Beim Öffnen der Daten ist ein unerwarteter Fehler aufgetreten. Heimro zeigt deshalb keine Daten an und verändert nichts an ihnen. Erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Erscheint diese Meldung wieder, Heimro aktualisieren. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren. Ein Backup, das jetzt erstellt wird, kann ein früheres Backup auf diesem Gerät ersetzen.',
     },
@@ -1257,6 +1261,20 @@ export const de = {
     title: 'Wiederherstellung wird abgeschlossen',
     message:
       'Heimro bringt eine unterbrochene Wiederherstellung zu Ende. Das kann etwas dauern. Heimro bitte offen lassen, bis die Daten erscheinen.',
+  },
+  // Shown once over the data after the repair of an interrupted restore (#305, ADR-0046 §6).
+  repairResult: {
+    restored: {
+      title: 'Backup wiederhergestellt',
+      message:
+        'Heimro hat die unterbrochene Wiederherstellung zu Ende gebracht. Heimro zeigt jetzt die Daten aus dem Backup.',
+    },
+    undone: {
+      title: 'Wiederherstellung rückgängig gemacht',
+      message:
+        'Eine Wiederherstellung wurde unterbrochen, und Heimro konnte die Daten aus dem Backup nicht übernehmen. Die bisherigen Daten sind wieder da: Es gilt der Stand von vor der Wiederherstellung. Um das Backup doch zu übernehmen, die Wiederherstellung erneut starten. Klappt es wieder nicht, ein anderes Backup verwenden.',
+    },
+    ok: 'OK',
   },
   // Shown once at a normal start after a restore was interrupted (ADR-0012 §5, ADR-0025 §4).
   restoreInterrupted: {

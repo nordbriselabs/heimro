@@ -90,6 +90,7 @@ describe('runStartCleanup', () => {
       guardFile,
       build: () => BUILD,
       documentNames: () => documentNames,
+      restoreUndone: () => false,
       raiseRestoreNotice,
       removeSupportData,
       captureLock,
@@ -741,6 +742,16 @@ describe('runStartCleanup', () => {
       await expect(runStartCleanup(options())).resolves.toBe('done');
 
       expect(raiseRestoreNotice).not.toHaveBeenCalled();
+    });
+
+    it('does not raise it after a repair that undid the restore, but cleans up (ADR-0046 §6)', async () => {
+      documentNames = ['data', 'restore-staging'];
+      markShown();
+
+      await expect(runStartCleanup(options({ restoreUndone: () => true }))).resolves.toBe('done');
+
+      expect(raiseRestoreNotice).not.toHaveBeenCalled();
+      expect(runLeftoverCleanup).toHaveBeenCalledTimes(1);
     });
 
     it('raises it also when the guard skips the run', async () => {
