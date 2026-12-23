@@ -599,13 +599,15 @@ Decided in the addenda of [ADR-0052](0052-folder-fallback-only-for-an-unreadable
 ## Addendum 2026-12-23: `data/` cannot be renamed (#396)
 
 Until now a failed first rename of R11 left the marker. If the fault stayed, every start ended in
-`restore-recovery-failed`, although the old data was still in `data/`. New rule, for the running restore
-(R11) and for the R11 row of section 5:
+`restore-recovery-failed`, although the old data was still in `data/`. New rules:
 
-- **The restore is undone at once, not tried again.** The rename is the first step that touches `data/`,
-  so nothing has to be moved back. A passing fault costs the user a second restore, never data.
-- **Only in the state before R11.** A failure that was reported can have renamed all the same. So after
-  it, `lstat` and `realpath` must show the marker, `data/` and `restore-staging/` at their own paths, and
+- **The running restore undoes itself at once** if that rename fails. The rename is the first step that
+  touches `data/`, so nothing has to be moved back. A passing fault costs the user a second restore.
+- **A start never goes forward from the state before R11.** The R11 row of section 5 (`restore.json`,
+  `data/`, `restore-staging/`, no `data.previous/`) now always undoes, with a valid marker too. Before, it
+  went on with R11. The reason is below.
+- **Only in the state before R11.** A failure that was reported can have renamed all the same. So first
+  `lstat` and `realpath` must show the marker, `data/` and `restore-staging/` at their own paths, and
   `lstat` nothing at `data.previous/`. Otherwise, or if one of these calls fails, the marker stays and
   the step has failed as before: the app asks for a restart, or the start ends in
   `restore-recovery-failed`, and the next repair goes on from the row it finds.
@@ -618,14 +620,46 @@ Until now a failed first rename of R11 left the marker. If the fault stayed, eve
   every other undo that leaves `restore-staging/`.
 - **If deleting the marker fails too,** the marker counts as still there: the step has failed as before.
 
-Not covered, unchanged: a check before the rename that fails (no marker, or a taken target of P1 or P2,
-ADR-0029 §2), and every later step. If `restore-staging/` cannot be renamed after `data/` was, the start
-still ends in `restore-recovery-failed`.
+**Why a start always undoes.** Nothing is synced (no `fsync`), so a power loss can bring the deleted
+marker back, with `restore-staging/` and `pending.zip`. The user may have added entries since, and those
+are durable. A start cannot tell this from a restore that was just interrupted. If it went on, the rename
+could work this time, `data/` with the new entries would become `data.discard/`, `pending.zip`, which is
+older than them, would become `safety.zip`, and the cleanup would delete the entries for good. An
+unreadable marker never had this problem, because it was always undone. A valid one ran forward.
 
-**Residual risk – power loss right after the undo:** without `fsync` the deleted marker can come back
-after the cleanup has already removed `restore-staging/`. The next start then takes the state for the
-"finish the pass" row and says "restored", with the old data complete in `data/`. The undo of an
-unreadable marker has the same risk. No data is lost.
+- **It costs** a second restore if the app ends between R9 and the first rename of R11. That window is
+  short, and nothing has moved in it.
+- **R10 changes with it:** if the connection cannot be shown closed, the app still asks for a restart,
+  but the next start undoes the restore instead of going on at R11 (#364).
+- **Not chosen:** keeping the old data as `data.damaged-<ms>/` when a start runs R11 – the entries would
+  be on the device but gone from the app. `fsync` of the folder – no native function for it on `main`.
+  Comparing file times – nobody has shown that they are reliable on both platforms.
+
+**The marker comes back without `restore-staging/`** (the cleanup had deleted it for good). This looks
+like the "finish the pass" row. Two cases:
+
+- **With `pending.zip`:** the start would have reported "restored" and replaced the `safety.zip` of an
+  earlier restore by `pending.zip`. New row: `restore.json`, `data/`, `pending.zip`, and neither
+  `data.previous/`, `restore-staging/` nor `data.discard/`. Only the marker is deleted, and the result
+  is `undone`. A pass is never in this state: P1 creates `data.discard/` while `pending.zip` is there, and
+  only a cleanup without a marker deletes it.
+- **Without `pending.zip`:** P2 finds nothing to do and P3 deletes the marker, so `data/`, the new
+  entries and `safety.zip` stay as they are. **Residual risk:** the message says "restored" although the
+  old data is open. A passed restore whose marker came back after the cleanup looks the same, so the app
+  cannot tell which message is right.
+
+**Not covered, unchanged:**
+
+- A check of the running restore before the rename that fails (no marker, or a taken target of P1 or P2,
+  ADR-0029 §2), and every later step. If `restore-staging/` cannot be renamed after `data/` was, the
+  start still ends in `restore-recovery-failed`.
+- **Lost renames.** The reasoning above is about deletes that a power loss undoes. If it undoes the renames
+  of a passed restore (P1, P2) while entries added since are durable, the start finds the R12 row with
+  `restore-check.started` and rolls back, and those entries are lost with `data.failed/`. This was so
+  before this addendum and needs an issue of its own.
+- If only `data.failed/` comes back after a rollback, without `restore-rollback.json`, that is "anything
+  else" in section 5: the app does not open, and nothing is touched. The marker is deleted last, so this
+  needs deletes that reach the disk out of order.
 
 ## References
 

@@ -132,13 +132,19 @@ function clearDocuments(): void {
   for (const name of entries().filter((entry) => !entry.includes('/'))) removeTree(path(name));
 }
 
-/** Old data in `data/`, restored data in `restore-staging/`, and the marker: before R11. */
-function arrangeInterruptedRestore(newPhotoSize = PHOTO_BYTES.length): void {
+/**
+ * Old data in `oldData`, restored data in `restore-staging/`, and the marker: between R11's renames,
+ * or with `data` before them.
+ */
+function arrangeInterruptedRestore(
+  newPhotoSize = PHOTO_BYTES.length,
+  oldData: 'data.previous' | 'data' = 'data.previous',
+): void {
   clearDocuments();
   for (const folder of [
-    'data',
-    'data/files',
-    'data/files/photo',
+    oldData,
+    `${oldData}/files`,
+    `${oldData}/files/photo`,
     'snapshots',
     'restore-staging',
     'restore-staging/files',
@@ -148,8 +154,8 @@ function arrangeInterruptedRestore(newPhotoSize = PHOTO_BYTES.length): void {
   ]) {
     makeFolder(path(folder));
   }
-  writeBytes(path('data/home.db'), databases.old);
-  writeBytes(path(`data/files/${OLD_PHOTO}`), PHOTO_BYTES);
+  writeBytes(path(`${oldData}/home.db`), databases.old);
+  writeBytes(path(`${oldData}/files/${OLD_PHOTO}`), PHOTO_BYTES);
   writeBytes(path('restore-staging/home.db'), databases.restored);
   writeBytes(path(`restore-staging/files/${NEW_PHOTO}`), PHOTO_BYTES);
   writeBytes(path('backups/safety/pending.zip'), PHOTO_BYTES);
@@ -287,17 +293,18 @@ describe('the repair with the real adapters', () => {
     expect(entries()).not.toContain('data.failed');
   });
 
-  it('opens the old data under the lock and the latch if data/ cannot be renamed (#396)', async () => {
+  it('opens the old data under the lock and the latch if data/ was never moved (#396)', async () => {
+    arrangeInterruptedRestore(undefined, 'data');
     const locked: Record<string, boolean | undefined> = {};
     container().beforeCall = (call) => {
       calls.push(call);
       locked[call] = globalThis.__nordbriseWalloryDataLock?.isBusy();
-      if (call === 'rename data data.previous') throw new Error('EIO');
     };
 
     expect((await startApp())?.status).toBe('undone');
 
     expect(openData()).toBe('old');
+    expect(calls.filter((call) => call.startsWith('rename '))).toEqual([]);
     expect(container().connections.size).toBe(1);
     const order = ['delete restore.json', 'open home.db', 'release latch'];
     expect(calls.filter((call) => order.includes(call))).toEqual(order);
@@ -311,6 +318,7 @@ describe('the repair with the real adapters', () => {
 
   it('names the kept old data by the clock if the marker is unreadable', async () => {
     // P1 is done and there is no safety backup: the old data must not be left to the cleanup.
+    arrangeInterruptedRestore(undefined, 'data');
     removeTree(path('restore-staging'));
     removeTree(path('backups/safety/pending.zip'));
     removeTree(path('restore.json'));
@@ -389,7 +397,7 @@ describe('the log', () => {
   };
 
   it.each([
-    ['a step of the swap', 'rename data data.previous', 'restoreSwapStepFailed', 'R11-previous'],
+    ['a step of the swap', 'rename restore-staging data', 'restoreSwapStepFailed', 'R11-staging'],
     ['the check', 'open home.db', 'open', 'R12'],
   ])('holds only fixed identifiers when %s fails', async (_label, call, code, step) => {
     failOn(call);
@@ -401,6 +409,7 @@ describe('the log', () => {
   });
 
   it('maps an error of the database start too', async () => {
+    arrangeInterruptedRestore(undefined, 'data');
     removeTree(path('restore-staging'));
     removeTree(path('restore.json'));
     writeBytes(path('restore-check.started'), new Uint8Array());

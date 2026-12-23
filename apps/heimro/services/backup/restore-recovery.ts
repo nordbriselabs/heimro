@@ -9,14 +9,24 @@
  * | `restore.json`          | no      | yes              | yes                | `R11-second`         |
  * | `restore.json`          | yes     | yes              | no                 | `R12`                |
  * | `restore.json`          | yes     | no               | no                 | `finish-pass`        |
+ * | `restore.json` (below)  | yes     | no               | no                 | `undo-finish`        |
  * | `restore-rollback.json` | yes     | yes              | no                 | `rollback-first`     |
  * | `restore-rollback.json` | no      | yes              | no                 | `rollback-second`    |
  * | `restore-rollback.json` | yes     | no               | no                 | `rollback-finish`    |
  *
  * The steps themselves are those of the running restore (`restore-swap.ts`); this module only
- * decides which of them apply. An unreadable `restore.json` undoes the restore in both R11 rows,
- * rolls back in the R12 row, and finishes the pass with the current time as `<ms>`. If `data/`
- * cannot be renamed in the `R11` row, the restore is undone as well (`restore-swap.ts`, #396).
+ * decides which of them apply. An unreadable `restore.json` undoes the restore in the `R11-second`
+ * row, rolls back in the R12 row, and finishes the pass with the current time as `<ms>`.
+ *
+ * **A marker that came back (#396).** Without `fsync`, a power loss can bring a deleted
+ * `restore.json` back, and the app may have written to `data/` since. So no row may go forward in a
+ * way that puts `data/` aside if an undone restore can look like it:
+ *
+ * - `R11` always undoes, whatever the marker holds: `data/` was never moved.
+ * - `undo-finish` is the undo whose cleanup had already deleted `restore-staging/`: `pending.zip` is
+ *   there without `data.discard/`. In a pass, P1 creates that folder while `pending.zip` exists, and
+ *   only a cleanup without a marker deletes it. Only the marker is deleted, so `pending.zip` does not
+ *   replace `safety.zip`.
  *
  * **Anything else is not touched.** The outcome is then `failed` (`restore-recovery-failed`), with
  * nothing renamed, deleted or created. Besides the states the ADR names, that includes states no
@@ -36,12 +46,15 @@
  */
 import { DATA_FOLDER, joinPath } from '../database/paths';
 import {
+  BACKUPS_FOLDER,
   DATA_DISCARD_FOLDER,
   DATA_FAILED_FOLDER,
   DATA_PREVIOUS_FOLDER,
+  PENDING_ZIP,
   RESTORE_MARKER_FILE,
   RESTORE_ROLLBACK_MARKER_FILE,
   RESTORE_STAGING_FOLDER,
+  SAFETY_BACKUPS_FOLDER,
 } from './backup-layout';
 import type { ReportBackup } from './backup-service';
 import type { RestoreMarkerReading } from './restore-marker';
@@ -49,13 +62,13 @@ import {
   finishRestorePass,
   rollBackRestore,
   swapRestoredData,
+  undoBeforeSwap,
   undoRestore,
   type RestoredDatabase,
   type RestoreRollbackStart,
   type RestoreSwapFiles,
   type RestoreSwapStart,
   type RestoreSwapStep,
-  type RestoreUndoStart,
 } from './restore-swap';
 
 /** What `recoverInterruptedRestore` needs. */
@@ -75,6 +88,7 @@ export type RestoreRecoveryRow =
   | 'R11-second'
   | 'R12'
   | 'finish-pass'
+  | 'undo-finish'
   | 'rollback-first'
   | 'rollback-second'
   | 'rollback-finish';
@@ -115,6 +129,9 @@ export type RestoreRecoveryOutcome<Connection> =
       readonly restartRequired: boolean;
     };
 
+/** `backups/safety/pending.zip`, relative to the document directory. */
+const PENDING_ZIP_NAME = joinPath(joinPath(BACKUPS_FOLDER, SAFETY_BACKUPS_FOLDER), PENDING_ZIP);
+
 /** The code reported for a state that recovery refuses. */
 const REFUSED_CODE = 'restoreRecoveryRefused';
 
@@ -154,7 +171,13 @@ export async function recoverInterruptedRestore<Connection>(
 }
 
 /** A row with `restore.json`, whose action depends on the marker's content. */
-type MarkerRow = Extract<RestoreRecoveryRow, 'R11' | 'R11-second' | 'R12' | 'finish-pass'>;
+type MarkerRow = Exclude<
+  RestoreRecoveryRow,
+  'rollback-first' | 'rollback-second' | 'rollback-finish'
+>;
+
+/** The rows of `MarkerRow` that undo the restore whatever the marker holds. */
+type UndoRow = Extract<MarkerRow, 'R11' | 'undo-finish'>;
 
 /** Reads `restore.json` and finishes, checks or undoes the restore. */
 async function recoverWithMarker<Connection>(
@@ -174,10 +197,12 @@ async function recoverWithMarker<Connection>(
     case 'unknown-version':
       return refused(options, row, 'marker-version');
     case 'unreadable':
-      return recoverUnreadable(options, row);
     case 'valid':
       break;
   }
+  if (row === 'R11') return undone(row, undoBeforeSwap(options));
+  if (row === 'undo-finish') return undone(row, undoRestore(options, 'undo-marker'));
+  if (reading.status === 'unreadable') return recoverUnreadable(options, row);
 
   const { marker } = reading;
   if (row === 'finish-pass') return finishPass(options, marker.createdAt);
@@ -198,22 +223,20 @@ async function recoverWithMarker<Connection>(
 }
 
 /** Where the swap goes on in each row before the pass. */
-const SWAP_STARTS: Readonly<Record<Exclude<MarkerRow, 'finish-pass'>, RestoreSwapStart>> = {
-  R11: 'R11-previous',
-  'R11-second': 'R11-staging',
-  R12: 'R12-start',
-};
+const SWAP_STARTS: Readonly<Record<Exclude<MarkerRow, UndoRow | 'finish-pass'>, RestoreSwapStart>> =
+  {
+    'R11-second': 'R11-staging',
+    R12: 'R12-start',
+  };
 
 /** The rows with an unreadable `restore.json` (ADR-0012 §5, ADR-0029 §1). */
 function recoverUnreadable<Connection>(
   options: RestoreRecoveryOptions<Connection>,
-  row: MarkerRow,
+  row: Exclude<MarkerRow, UndoRow>,
 ): RestoreRecoveryOutcome<Connection> {
   switch (row) {
-    case 'R11':
-      return undo(options, row, 'undo-marker');
     case 'R11-second':
-      return undo(options, row, 'undo-previous');
+      return undone(row, undoRestore(options, 'undo-previous'));
     case 'R12':
       return rollBack(options, row, 'rollback-marker');
     case 'finish-pass':
@@ -235,16 +258,14 @@ function rollBack<Connection>(
   row: RestoreRecoveryRow,
   from: RestoreRollbackStart,
 ): RestoreRecoveryOutcome<Connection> {
-  const failed = rollBackRestore(options, from);
-  return failed === null ? { status: 'undone' } : stepFailed(row, failed);
+  return undone(row, rollBackRestore(options, from));
 }
 
-function undo<Connection>(
-  options: RestoreRecoveryOptions<Connection>,
+/** The outcome of an undo or a rollback: `failed` is the step that failed, or null. */
+function undone(
   row: RestoreRecoveryRow,
-  from: RestoreUndoStart,
-): RestoreRecoveryOutcome<Connection> {
-  const failed = undoRestore(options, from);
+  failed: RestoreSwapStep | null,
+): RestoreRecoveryOutcome<never> {
   return failed === null ? { status: 'undone' } : stepFailed(row, failed);
 }
 
@@ -275,6 +296,8 @@ interface FoundEntries {
   readonly staging: boolean;
   readonly failed: boolean;
   readonly discard: boolean;
+  /** Whether anything sits at `backups/safety/pending.zip`. */
+  readonly pending: boolean;
 }
 
 /**
@@ -312,14 +335,16 @@ function findRow(files: RestoreSwapFiles): RestoreRecoveryRow | 'none' | 'unknow
     staging: folders.staging !== null,
     failed: folders.failed !== null,
     discard: folders.discard !== null,
+    pending: typeAt(PENDING_ZIP_NAME) !== null,
   };
   return (marker === null ? rollbackRow(found) : markerRow(found)) ?? 'unknown';
 }
 
 /** The row with `restore.json`, or null. */
-function markerRow({ data, previous, staging, failed, discard }: FoundEntries): MarkerRow | null {
+function markerRow(found: FoundEntries): MarkerRow | null {
+  const { data, previous, staging, failed, discard, pending } = found;
   if (failed) return null;
-  if (data && !previous && !staging) return 'finish-pass';
+  if (data && !previous && !staging) return pending && !discard ? 'undo-finish' : 'finish-pass';
   if (discard) return null;
   if (data && !previous) return 'R11';
   if (!data && previous && staging) return 'R11-second';

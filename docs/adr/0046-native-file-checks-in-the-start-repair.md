@@ -180,7 +180,8 @@ The result of the repair replaces the notice of ADR-0025 §4 for the same restor
   outlive its restore and hide a later notice.
 - If the app ends before the result was shown, the next normal start shows the notice of
   ADR-0025 §4 only if `restore-staging/` is still there. That can happen only after an `undone`
-  without a rollback (`undoRestore`: unreadable marker, before or between R11's renames), and only
+  without a rollback (`undoRestore`: unreadable marker, before or between R11's renames; since the
+  addendum on #396 in [ADR-0012](0012-backup-format-and-restore.md) also any marker before them), and only
   until the cleanup has deleted the folder. The notice is true then: the restore was interrupted, the
   data is unchanged.
 - In every other case the message is lost: after `restored` the folder has become `data/`, and after

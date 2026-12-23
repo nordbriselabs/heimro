@@ -126,7 +126,7 @@ beforeEach(() => {
   }));
   jest.mocked(ensureDeviceId).mockReset().mockReturnValue(DEVICE_ID);
   files = createFakeSwapFiles();
-  setUpRestore(files);
+  setUpRestore(files, { row: 'R11-second' });
   latch = createFakeRestoreLatchProcess();
   scope = {};
 });

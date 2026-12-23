@@ -31,8 +31,8 @@ export type CloseBeforeSwapResult =
   | { readonly outcome: 'closed'; readonly started: StartedDatabase }
   /**
    * A connection may still be open: rename nothing, keep the marker and the latch (ADR-0046 §5),
-   * and ask for a full restart, after which the start-up recovery goes on at R11. The slot is
-   * locked: this runtime opens `data/home.db` no more and starts neither repair nor restore.
+   * and ask for a full restart, after which the start-up recovery undoes the restore (#396). The slot
+   * is locked: this runtime opens `data/home.db` no more and starts neither repair nor restore.
    */
   | { readonly outcome: 'restart-required'; readonly started: StartedDatabase };
 

@@ -7,6 +7,7 @@
 import { expect } from '@jest/globals';
 
 import type { BackupReport } from '../services/backup/backup-service';
+import { runLeftoverCleanup } from '../services/backup/leftover-cleanup';
 import type { RestoreMarker, RestoreSafety } from '../services/backup/restore-marker';
 import {
   swapRestoredData,
@@ -15,6 +16,7 @@ import {
   type SwapRestoredDataOutcome,
 } from '../services/backup/restore-swap';
 import { createFakeFileStat, type FakeFileStat } from './fake-file-stat';
+import { storedZip } from './stored-zip';
 
 /** The document directory as the app names it, and where it really is (`/var` → `/private/var`). */
 const DOCUMENT = '/var/doc';
@@ -184,6 +186,8 @@ interface Setup {
   pending?: boolean;
   /** Whether a `safety.zip` of an earlier restore exists; default true. */
   earlierSafety?: boolean;
+  /** `R11-second` for a restore interrupted between R11's renames; default `R11`. */
+  row?: 'R11' | 'R11-second';
 }
 
 function setUpRestore(files: FakeSwapFiles, setup: Setup = {}): RestoreMarker {
@@ -198,6 +202,7 @@ function setUpRestore(files: FakeSwapFiles, setup: Setup = {}): RestoreMarker {
   stat.addDirectory(real(doc('backups/safety')));
   if (setup.pending ?? safety === 'zip') stat.addFile(real(PENDING), PENDING_ZIP_SIZE);
   if (setup.earlierSafety ?? true) stat.addFile(real(SAFETY), SAFETY_ZIP_SIZE);
+  if (setup.row === 'R11-second') stat.move(real(DATA), real(PREVIOUS));
   return markerFor(safety);
 }
 
@@ -255,6 +260,7 @@ type StartUpRow =
   | 'R11-second'
   | 'R12'
   | 'finish-pass'
+  | 'undo-finish'
   | 'rollback-first'
   | 'rollback-second'
   | 'rollback-finish'
@@ -272,7 +278,9 @@ function startUpRow(stat: FakeFileStat): StartUpRow {
     if (data && !previous && staging) return 'R11';
     if (!data && previous && staging) return 'R11-second';
     if (data && previous && !staging) return 'R12';
-    if (data && !previous && !staging) return 'finish-pass';
+    if (data && !previous && !staging) {
+      return has(PENDING) && !has(DISCARD) ? 'undo-finish' : 'finish-pass';
+    }
     return 'anything-else';
   }
   if (rollback) {
@@ -304,6 +312,7 @@ function expectCompleteData(stat: FakeFileStat, row: StartUpRow, passed: boolean
     case 'rollback-second':
       expect(dataSetAt(stat, PREVIOUS)).toBe('old');
       return;
+    case 'undo-finish':
     case 'rollback-finish':
       expect(dataSetAt(stat, DATA)).toBe('old');
       return;
@@ -315,6 +324,49 @@ function expectCompleteData(stat: FakeFileStat, row: StartUpRow, passed: boolean
   }
 }
 
+/** Every name a restore uses in the document directory and in `backups/safety/`. */
+const KNOWN_NAMES = [
+  ...['data', 'data.previous', 'data.failed', 'data.discard', 'restore-staging', 'backups'],
+  ...['restore.json', 'restore.json.partial', 'restore-rollback.json', 'restore-check.started'],
+  ...[`data.damaged-${CREATED_AT}`, 'safety', 'safety.zip', 'pending.zip'],
+];
+
+/** The real leftover cleanup of a normal start at `now`, with an intact `safety.zip` if there is one. */
+function cleanUpAfterStart(files: FakeSwapFiles, now: number): void {
+  const stat = files.fileStat;
+  const result = runLeftoverCleanup({
+    files: {
+      documentDirectory: DOCUMENT,
+      kind: (path) => {
+        const type = stat.lstat(path)?.type ?? 'missing';
+        if (type === 'symlink' || type === 'other') throw new Error('unexpected entry');
+        return type;
+      },
+      list: (path) =>
+        [...KNOWN_NAMES, `data.damaged-${now}`].filter(
+          (name) => stat.lstat(`${path}/${name}`) !== null,
+        ),
+      size: () => {
+        throw new Error('the cleanup reads no size');
+      },
+      removeFile: (path) => files.removeFile(path),
+      removeDirectory: (path) => files.removeDirectory(path),
+      clearDirectory: () => ({ keptByName: 0, refused: [] }),
+      rename: (from, to) => files.rename(from, to),
+      readEnd: (_path, maxLength) => {
+        const bytes = storedZip();
+        return { size: bytes.length, tail: bytes.slice(-maxLength) };
+      },
+    },
+    now: () => now,
+    reportError: (error) => {
+      throw error;
+    },
+    snapshotWritesSettled: () => false,
+  });
+  expect(result).toBe('done');
+}
+
 /** The size of the regular file at `path`, or null. */
 function sizeOf(stat: FakeFileStat, path: string): number | null {
   const entry = stat.lstat(path);
@@ -323,6 +375,7 @@ function sizeOf(stat: FakeFileStat, path: string): number | null {
 
 export {
   CHECK_STARTED,
+  cleanUpAfterStart,
   createFakeDatabase,
   createFakeSwapFiles,
   CREATED_AT,

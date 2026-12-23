@@ -1,7 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 
 import type { BackupReport } from '../../../services/backup/backup-service';
-import { runLeftoverCleanup, type LeftoverFiles } from '../../../services/backup/leftover-cleanup';
 import {
   encodeRestoreMarker,
   readRestoreMarker,
@@ -19,6 +18,7 @@ import {
 import type { FakeFileStat } from '../../../test-support/fake-file-stat';
 import {
   CHECK_STARTED,
+  cleanUpAfterStart,
   createFakeDatabase,
   createFakeSwapFiles,
   CREATED_AT,
@@ -49,7 +49,6 @@ import {
   type Mutation,
   type Setup,
 } from '../../../test-support/fake-restore-swap';
-import { storedZip } from '../../../test-support/stored-zip';
 
 const NOW = 1_798_999_999_999;
 const DAMAGED_NOW = doc(`data.damaged-${NOW}`);
@@ -147,48 +146,10 @@ function readMarkerOf(device: Device): Promise<RestoreMarkerReading> {
   });
 }
 
-/** Every name a restore uses in the document directory and in `backups/safety/`. */
-const KNOWN_NAMES = [
-  ...['data', 'data.previous', 'data.failed', 'data.discard', 'restore-staging', 'backups'],
-  ...[`data.damaged-${CREATED_AT}`, `data.damaged-${NOW}`],
-  ...['restore.json', 'restore-rollback.json', 'restore-check.started'],
-  ...['safety', 'safety.zip', 'pending.zip'],
-];
-
-/** The next normal start's leftover cleanup, with an intact `safety.zip` if there is one. */
-function runNormalStartCleanup({ files, stat }: Device): void {
+/** The next normal start's leftover cleanup. */
+function runNormalStartCleanup({ files }: Device): void {
   files.crashAfter(Number.POSITIVE_INFINITY);
-  const list = (path: string): string[] =>
-    KNOWN_NAMES.filter((name) => stat.lstat(`${path}/${name}`) !== null);
-  const leftoverFiles: LeftoverFiles = {
-    documentDirectory: DOCUMENT,
-    kind: (path) => {
-      const type = stat.lstat(path)?.type ?? 'missing';
-      if (type === 'symlink' || type === 'other') throw new Error('unexpected entry');
-      return type;
-    },
-    list,
-    size: () => {
-      throw new Error('the cleanup reads no size');
-    },
-    removeFile: (path) => files.removeFile(path),
-    removeDirectory: (path) => files.removeDirectory(path),
-    clearDirectory: () => ({ keptByName: 0, refused: [] }),
-    rename: (from, to) => files.rename(from, to),
-    readEnd: (_path, maxLength) => {
-      const bytes = storedZip();
-      return { size: bytes.length, tail: bytes.slice(-maxLength) };
-    },
-  };
-  const result = runLeftoverCleanup({
-    files: leftoverFiles,
-    now: () => NOW,
-    reportError: (error) => {
-      throw error;
-    },
-    snapshotWritesSettled: () => false,
-  });
-  expect(result).toBe('done');
+  cleanUpAfterStart(files, NOW);
 }
 
 /** Which data set every folder holds, and which files of a restore exist. */
@@ -211,11 +172,14 @@ async function deviceIn(row: RestoreRecoveryRow, setup: Setup = {}): Promise<Dev
     // Before `restore-check.started` is created, so the check runs at the start.
     R12: [2, {}],
     'finish-pass': [4, {}],
+    // No crash of the swap leaves it; made from R11 below.
+    'undo-finish': [0, {}],
     'rollback-first': [4, failed],
     'rollback-second': [5, failed],
     'rollback-finish': [6, failed],
   };
   await device.swap(...crashes[row]);
+  if (row === 'undo-finish') device.stat.remove(real(STAGING));
   expect(startUpRow(device.stat)).toBe(row);
   device.reports.length = 0;
   return device;
@@ -230,10 +194,13 @@ function expectNoMarkers(stat: FakeFileStat): void {
 }
 
 const MUTATION = /^(rename|createEmptyFile|removeFile|removeDirectory) /;
-const SWAP_ROWS = ['R11', 'R11-second', 'R12'] as const;
+/** The rows in which a start goes on with the swap. */
+const SWAP_ROWS = ['R11-second', 'R12'] as const;
 const ALL_ROWS: readonly RestoreRecoveryRow[] = [
+  'R11',
   ...SWAP_ROWS,
   'finish-pass',
+  'undo-finish',
   'rollback-first',
   'rollback-second',
   'rollback-finish',
@@ -241,7 +208,6 @@ const ALL_ROWS: readonly RestoreRecoveryRow[] = [
 
 describe('recoverInterruptedRestore – the rows of ADR-0012 §5', () => {
   const swapSteps = {
-    R11: ['rename data data.previous', 'rename restore-staging data'],
     'R11-second': ['rename restore-staging data'],
     R12: [],
   };
@@ -529,7 +495,6 @@ describe('recoverInterruptedRestore – safety backup missing (ADR-0029 §8)', (
   });
 
   it.each([
-    { row: 'R11' as const, failure: 'R11-previous' },
     { row: 'R11-second' as const, failure: 'R11-staging' },
     { row: 'R12' as const, failure: 'R12-start' },
   ])('$row with data.damaged-<created_at>/ taken: touches nothing', async ({ row, failure }) => {
@@ -710,14 +675,20 @@ describe('recoverInterruptedRestore – every other state', () => {
     },
   );
 
-  it.each(['ds', 'ps', 'dp', 'd'])(
+  // `deviceWith` keeps the `pending.zip`, so `data/` alone is an undo that a cleanup went on with.
+  it.each([
+    ['ds', 'R11'],
+    ['ps', 'R11-second'],
+    ['dp', 'R12'],
+    ['dx', 'finish-pass'],
+    ['d', 'undo-finish'],
+  ] as const)(
     'keeps everything if the marker_version is unknown (folders %s)',
-    async (letters) => {
+    async (letters, row) => {
       const device = deviceWith([MARKER], letters.split('') as Letter[]);
       device.markerBytes = ascii('{"marker_version":2}');
-      const rows = { ds: 'R11', ps: 'R11-second', dp: 'R12', d: 'finish-pass' } as const;
 
-      await expectUntouched(device, 'marker-version', rows[letters as keyof typeof rows]);
+      await expectUntouched(device, 'marker-version', row);
     },
   );
 
@@ -772,16 +743,21 @@ describe('recoverInterruptedRestore – every other state', () => {
   });
 });
 
-describe('recoverInterruptedRestore – data/ cannot be renamed (#396)', () => {
-  it.each(['zip', 'folder'] as const)(
-    'takes the marker back; the next cleanup keeps the old data (safety: %s)',
-    async (safety) => {
-      const device = await deviceIn('R11', { safety });
-      device.files.failOn('rename', DATA);
+describe('recoverInterruptedRestore – data/ was never moved (#396)', () => {
+  it.each([
+    { row: 'R11', safety: 'zip' },
+    { row: 'R11', safety: 'folder' },
+    { row: 'undo-finish', safety: 'zip' },
+  ] as const)(
+    '$row, safety $safety: deletes only the marker, and the next cleanup keeps the old data',
+    async ({ row, safety }) => {
+      const device = await deviceIn(row, { safety });
+      // The folder of the very same millisecond is in nobody's way here.
+      device.stat.addDirectory(real(DAMAGED));
 
       expect(await device.recover()).toEqual({ status: 'undone' });
 
-      expect(device.log()).toEqual(['rename data data.previous', 'removeFile restore.json']);
+      expect(device.log()).toEqual(['removeFile restore.json']);
       expectNoMarkers(device.stat);
       runNormalStartCleanup(device);
       expect(dataSetAt(device.stat, DATA)).toBe('old');
@@ -791,19 +767,50 @@ describe('recoverInterruptedRestore – data/ cannot be renamed (#396)', () => {
     },
   );
 
-  it('ends as failed and stays in the row if the marker cannot be deleted either', async () => {
+  it.each([
+    { name: 'before the cleanup', back: [], cleaned: false, row: 'R11' },
+    { name: 'without restore-staging/', back: [PENDING], cleaned: true, row: 'undo-finish' },
+    { name: 'alone', back: [], cleaned: true, row: 'finish-pass' },
+  ])(
+    'keeps an entry added after the undo if a power loss brings the marker back: $name',
+    async ({ back, cleaned, row }) => {
+      const device = createDevice();
+      // The running restore cannot rename `data/` and undoes itself.
+      const { rename } = device.files;
+      device.files.rename = (from, to) => {
+        if (from === DATA) throw new InjectedFailure();
+        rename(from, to);
+      };
+      await device.swap();
+      expect(startUpRow(device.stat)).toBe('normal');
+      device.files.rename = rename;
+      const entry = `${DATA}/files/photo/added-after-the-undo.jpg`;
+      device.stat.addFile(real(entry), 9);
+      if (cleaned) runNormalStartCleanup(device);
+      for (const path of [MARKER, ...back]) device.stat.addFile(real(path), 200);
+      expect(startUpRow(device.stat)).toBe(row);
+
+      expect((await device.recover()).status).not.toBe('failed');
+      runNormalStartCleanup(device);
+
+      expect(sizeOf(device.stat, entry)).toBe(9);
+      expect(dataSetAt(device.stat, DATA)).toBe('old');
+      expect(sizeOf(device.stat, SAFETY)).toBe(SAFETY_ZIP_SIZE);
+    },
+  );
+
+  it('keeps the marker if data/ cannot be confirmed at its own path', async () => {
     const device = await deviceIn('R11');
-    device.files.failOn('rename', DATA);
-    device.files.failOn('removeFile', MARKER);
+    device.stat.failOn('realpath', DATA, new InjectedFailure());
 
     expect(await device.recover()).toEqual({
       status: 'failed',
       row: 'R11',
-      failure: 'R11-previous',
+      failure: 'undo-marker',
       restartRequired: false,
     });
+    expect(device.log()).toEqual([]);
     expect(startUpRow(device.stat)).toBe('R11');
-    expect(dataSetAt(device.stat, DATA)).toBe('old');
   });
 });
 

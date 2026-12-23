@@ -15,6 +15,8 @@ import { classifyRestoreMarker } from '../../../services/backup/restore-marker';
 import { MAX_UNFINISHED_RECOVERIES } from '../../../services/backup/restore-recovery-guard';
 import { guardRecord } from '../../../test-support/fake-guard-file';
 import {
+  ADDED_ENTRY,
+  ADDED_ENTRY_SIZE,
   createDeviceState,
   DEVICE_BUILD,
   endProcess,
@@ -22,10 +24,12 @@ import {
   losePower,
   markerText,
   reloadRuntime,
+  runSession,
   startApp,
   writeMarker,
   type AppStart,
   type AppStartOutcome,
+  type DeletedEntry,
   type DeviceState,
   type DeviceStep,
   type EndsAt,
@@ -35,13 +39,17 @@ import {
   CREATED_AT,
   DATA,
   dataSetAt,
+  DISCARD,
   expectCompleteData,
+  FAILED,
   MARKER,
   markerFor,
   PREVIOUS,
   real,
   ROLLBACK,
+  SAFETY,
   setUpRestore,
+  sizeOf,
   STAGING,
   startUpRow,
   type FakeSwapFiles,
@@ -66,23 +74,20 @@ const PARTIAL = `${MARKER}.partial`;
 /** What an interrupted restore left, by the row of the start-up table (ADR-0012 §5). */
 const interruptedAt: Readonly<Record<string, (files: FakeSwapFiles) => void>> = {
   R11: (files) => void setUpRestore(files),
-  'R11-second': (files) => {
-    setUpRestore(files);
-    files.rename(DATA, PREVIOUS);
-  },
+  'R11-second': (files) => void setUpRestore(files, { row: 'R11-second' }),
   R12: (files) => {
-    setUpRestore(files);
-    files.rename(DATA, PREVIOUS);
+    setUpRestore(files, { row: 'R11-second' });
     files.rename(STAGING, DATA);
   },
   'finish-pass': (files) => {
     setUpRestore(files);
-    files.removeDirectory(DATA);
+    files.rename(DATA, DISCARD);
     files.rename(STAGING, DATA);
   },
 };
 
-const interrupted = (row = 'R11', marker = VALID): DeviceState => {
+/** By default between R11's renames: the first row in which a start goes on with the restore. */
+const interrupted = (row = 'R11-second', marker = VALID): DeviceState => {
   const arrange = interruptedAt[row];
   if (arrange === undefined) throw new Error(`test: no row ${row}`);
   return createDeviceState(arrange, marker);
@@ -166,71 +171,93 @@ const failedPassSteps: Readonly<Record<string, (step: DeviceStep) => boolean>> =
   'P3, restore-check.started': ({ name }) => name === 'delete restore-check.started',
 };
 
-const RENAME_DATA = 'rename data data.previous';
-const renamesData = ({ name }: DeviceStep): boolean => name === RENAME_DATA;
-const deletesMarker = ({ name }: DeviceStep): boolean => name === 'delete restore.json';
+/** Every selection of `items` but the empty one: lost deletes, singly and together. */
+function selectionsOf<T>(items: readonly T[]): T[][] {
+  return items
+    .reduce<T[][]>((sets, item) => [...sets, ...sets.map((set) => [...set, item])], [[]])
+    .slice(1);
+}
 
-describe('data/ can never be renamed (#396)', () => {
-  const stuck: AppStart = { fails: renamesData };
+/**
+ * Starts the app once more on `state`, uses it, and expects the same data as in `used`, with the
+ * entry the user added there and the same `safety.zip`.
+ */
+async function expectNothingLost(state: DeviceState, used: DeviceState): Promise<void> {
+  const next = await startApp(state, { retries: true });
+  expect(next.violations).toEqual([]);
+  const stat = filesOf(state).fileStat;
+  if (stat.lstat(FAILED) !== null && stat.lstat(ROLLBACK) === null) {
+    // Only `data.failed/` came back, not the marker deleted after it: a state the table does not
+    // know (ADR-0012 §5). The app does not open, but the data stays as it is.
+    expect(next.automatic).toMatchObject({ status: 'failed', failure: 'unknown-state' });
+    expect(next.after.files).toEqual(state.files);
+    return;
+  }
+  expect(next.started?.status.kind).toBe('ready');
+  const kept = ({ files }: DeviceState): unknown => {
+    const { fileStat } = filesOf({ ...used, files });
+    return [dataSetAt(fileStat, DATA), sizeOf(fileStat, ADDED_ENTRY), sizeOf(fileStat, SAFETY)];
+  };
+  expect(kept(next.after)).toEqual(kept(used));
+  expect(kept(runSession(next.after).after)).toEqual(kept(used));
+  expect(sizeOf(filesOf(next.after).fileStat, ADDED_ENTRY)).toBe(ADDED_ENTRY_SIZE);
+}
 
+describe('a restore that never moved data/ (#396)', () => {
   it.each([
     ['zip', VALID],
     ['folder', FOLDER],
   ] as const)(
-    'the old data opens at the next start, wherever the app ended (safety: %s)',
+    'is undone, and no entry added later is lost, whichever deletes a power loss undoes (safety: %s)',
     async (safety, marker) => {
       const root = createDeviceState((files) => void setUpRestore(files, { safety }), marker);
-      const whole = await startApp(root, stuck);
+      const whole = await startApp(root);
       expectSafe(whole);
       expect(whole.automatic?.status).toBe('undone');
-      expect(whole.started?.status.kind).toBe('ready');
       const changes = namesOf(whole.steps.filter((step) => step.changes && !isGuardStep(step)));
       expect(changes).toEqual([
         'acquire latch',
-        RENAME_DATA,
         'delete restore.json',
         'open normally',
         'release latch',
       ]);
 
+      const rows = new Set<StartUpRow>();
       for (const { index } of whole.steps) {
         for (const when of ['before', 'after'] as const) {
-          const ended = await startApp(root, { ...stuck, endsAt: endsAtIndex(index, when) });
+          const ended = await startApp(root, { endsAt: endsAtIndex(index, when) });
           expect(ended.ended).toBe(true);
           expectSafe(ended);
           for (const state of [endProcess(ended.after), losePower(ended.after)]) {
-            const next = await startApp(state, stuck);
+            const next = await startApp(state);
             expectSafe(next);
             expect(next.started?.status.kind).toBe('ready');
             expect([dataOf(next.after), rowOf(next.after)]).toEqual(['old', 'normal']);
-            expect(next.after).toMatchObject({ latchHeld: false, openConnections: 1 });
+
+            // The deletes of both starts and of the cleanup, since none is ever synced.
+            const session = runSession(next.after);
+            const deletes = [...ended.deleted, ...next.deleted, ...session.deleted];
+            for (const lost of selectionsOf(deletes)) {
+              const back = losePower(session.after, undefined, lost);
+              rows.add(rowOf(back));
+              await expectNothingLost(back, session.after);
+            }
           }
         }
       }
+      const cleaned = safety === 'zip' ? ['undo-finish'] : [];
+      expect(rows).toEqual(new Set(['normal', 'R11', 'finish-pass', ...cleaned]));
     },
   );
 
-  it('keeps the marker if the rename landed, and the next start finishes the restore', async () => {
-    const first = await startApp(interrupted(), {
-      fails: (step) => renamesData(step) && 'landed',
-    });
-
-    expectSafe(first);
-    expect(first.automatic).toMatchObject({ failure: 'R11-previous', restartRequired: false });
-    expect(rowOf(first.after)).toBe('R11-second');
-    const next = await startApp(endProcess(first.after), stuck);
-    expect(next.automatic?.status).toBe('restored');
-    expect(dataOf(next.after)).toBe('restored');
-  });
-
   it('opens the old data at the retry if deleting the marker landed but reported a failure', async () => {
-    const outcome = await startApp(interrupted(), {
+    const outcome = await startApp(interrupted('R11'), {
       retries: true,
-      fails: (step) => renamesData(step) || (deletesMarker(step) && 'landed'),
+      fails: ({ name }) => name === 'delete restore.json' && 'landed',
     });
 
     expectSafe(outcome);
-    expect(outcome.automatic).toMatchObject({ status: 'failed', failure: 'R11-previous' });
+    expect(outcome.automatic).toMatchObject({ status: 'failed', failure: 'undo-marker' });
     expect(outcome.retry?.status).toBe('not-needed');
     expect(outcome.started?.status.kind).toBe('ready');
     expect([dataOf(outcome.after), rowOf(outcome.after)]).toEqual(['old', 'normal']);
@@ -246,10 +273,7 @@ describe('the app ends at any step, any number of times', () => {
     { fails: ({ name }) => name === 'guard create' },
     { fails: ({ name }) => name === 'guard remove' },
     { fails: ({ name }) => name === 'release latch' },
-    { fails: renamesData },
-    { fails: (step) => renamesData(step) && 'landed' },
-    { fails: (step) => renamesData(step) || deletesMarker(step) },
-    { fails: (step) => renamesData(step) || (deletesMarker(step) && 'landed') },
+    { fails: ({ name }) => name === 'delete restore.json' && 'landed' },
     ...Object.values(failedPassSteps).flatMap((fails): readonly AppStart[] => [
       { fails },
       { fails: (step) => fails(step) || step.name === 'close' },
@@ -274,10 +298,20 @@ describe('the app ends at any step, any number of times', () => {
    * covered, not only up to a depth.
    *
    * @returns those states, the steps of the pass that failed in between, and the states after a
-   *   reload that left the app's own connection open. Those are not searched further.
+   *   reload that left the app's own connection open. Those are not searched further. Neither are
+   *   those of `broughtBack`: the app was used after a start, then a power loss undid deletes of that
+   *   start and its cleanup, singly and together.
    */
   async function reachableFrom(roots: readonly DeviceState[]) {
     const seen = new Map<string, DeviceState>();
+    const broughtBack = new Map<string, readonly [state: DeviceState, used: DeviceState]>();
+    const addBroughtBack = (after: DeviceState, deleted: readonly DeletedEntry[]): void => {
+      const session = runSession(after);
+      for (const lost of selectionsOf([...deleted, ...session.deleted])) {
+        const state = losePower(session.after, undefined, lost);
+        broughtBack.set(JSON.stringify([state, session.after]), [state, session.after]);
+      }
+    };
     const leftOpen = new Map<string, DeviceState>();
     const failed = new Set<string>();
     const ends = new Set<string>();
@@ -311,6 +345,7 @@ describe('the app ends at any step, any number of times', () => {
           add(reloadRuntime(outcome));
           if (outcome.started?.status.kind === 'ready') {
             add(reloadRuntime(outcome, 'leaves-it-open'), leftOpen);
+            addBroughtBack(outcome.after, outcome.deleted);
           }
         }
         for (const { index, changes, waits } of whole.steps.slice(from)) {
@@ -327,7 +362,12 @@ describe('the app ends at any step, any number of times', () => {
         }
       }
     }
-    return { states: [...seen.values()], leftOpen: [...leftOpen.values()], failed };
+    return {
+      states: [...seen.values()],
+      leftOpen: [...leftOpen.values()],
+      broughtBack: [...broughtBack.values()],
+      failed,
+    };
   }
 
   const everyRow: readonly StartUpRow[] = [
@@ -351,9 +391,8 @@ describe('the app ends at any step, any number of times', () => {
   it.each<[string, readonly DeviceState[], failedSteps: readonly string[]]>([
     [
       'with a ZIP as safety backup',
-      [interrupted()],
+      [interrupted('R11'), interrupted()],
       [
-        RENAME_DATA,
         'rename data.previous data.discard',
         ...p2WithZip,
         // P2 (b), at a start after P2 (a) that found the marker again.
@@ -363,7 +402,9 @@ describe('the app ends at any step, any number of times', () => {
     ],
     [
       'after the folder fallback',
-      [createDeviceState((files) => void setUpRestore(files, { safety: 'folder' }), FOLDER)],
+      (['R11', 'R11-second'] as const).map((row) =>
+        createDeviceState((files) => void setUpRestore(files, { safety: 'folder', row }), FOLDER),
+      ),
       [`rename data.previous ${damaged}`, ...p3],
     ],
     [
@@ -375,10 +416,12 @@ describe('the app ends at any step, any number of times', () => {
   ])(
     '%s: the data stays complete, and the app is usable in the end',
     async (_label, roots, failedSteps) => {
-      const { states, leftOpen, failed } = await reachableFrom(roots);
+      const { states, leftOpen, broughtBack, failed } = await reachableFrom(roots);
 
       for (const state of states) await expectUsableAfter(state);
       for (const state of leftOpen) await expectOnlyReopened(state);
+      for (const [state, used] of broughtBack) await expectNothingLost(state, used);
+      expect(broughtBack.length).toBeGreaterThan(0);
 
       // The search reached what it is about: every row, the limit, and an open connection.
       expect(new Set(states.map(rowOf))).toEqual(new Set(everyRow));
@@ -667,7 +710,7 @@ describe('the app ends while it writes the marker (R9)', () => {
   const cuts = [0, 100, VALID.length - 1];
 
   it.each(['zip', 'folder'] as const)(
-    'the next start opens the old data, or finishes or undoes the restore (safety: %s)',
+    'the next start opens the old data, and undoes the restore if there is a marker (safety: %s)',
     async (safety) => {
       const marker = markerFor(safety);
       const beforeR9 = createDeviceState((files) => {
@@ -699,16 +742,14 @@ describe('the app ends while it writes the marker (R9)', () => {
         for (const next of [endProcess(end), ...cuts.map((cut) => losePower(end, cut))]) {
           const started = await startApp(next);
           expectSafe(started);
-          const written = textOf(next, MARKER);
-          const expected =
-            written === null ? undefined : written === markerText(marker) ? 'restored' : 'undone';
+          const expected = textOf(next, MARKER) === null ? undefined : 'undone';
           expect(started.automatic?.status).toBe(expected);
-          expect(dataOf(started.after)).toBe(expected === 'restored' ? 'restored' : 'old');
+          expect(dataOf(started.after)).toBe('old');
           results.add(String(expected));
           await expectUsableAfter(next);
         }
       }
-      expect(results).toEqual(new Set(['undefined', 'restored', 'undone']));
+      expect(results).toEqual(new Set(['undefined', 'undone']));
     },
   );
 });
@@ -743,6 +784,18 @@ describe('the fake device', () => {
     expect(losePower(interrupted(), length)).toEqual(interrupted());
   });
 
+  it('brings back only the deletes a power loss undid, whole, and never over a new entry', async () => {
+    const { after, deleted } = await startApp(interrupted('R11'));
+    expect(deleted.map(({ path }) => path)).toEqual([MARKER]);
+    expect(textOf(losePower(after), MARKER)).toBeNull();
+    expect(textOf(losePower(after, 0, deleted), MARKER)).toBe(VALID);
+
+    const session = runSession(after);
+    const back = losePower(session.after, undefined, session.deleted);
+    expect(dataSetAt(filesOf(back).fileStat, STAGING)).toBe('restored');
+    expect(losePower(back, undefined, session.deleted)).toEqual(back);
+  });
+
   it('knows a reload that closes the connection of the app and one that leaves it open', async () => {
     const beforeR9 = createDeviceState((files) => {
       setUpRestore(files);
@@ -757,9 +810,9 @@ describe('the fake device', () => {
     expect((await startApp(open)).violations).toEqual([SECOND_CONNECTION]);
 
     // A restore in the new runtime would swap `data/` under the old connection.
-    const { after } = await writeMarker(open, markerFor('zip'));
+    const between = { ...interrupted(), openConnections: open.openConnections };
     const renamed = 'renamed data/ under an open connection';
-    expect((await startApp(after)).violations).toEqual([renamed, renamed, SECOND_CONNECTION]);
+    expect((await startApp(between)).violations).toEqual([renamed, SECOND_CONNECTION]);
   });
 
   it('starts normally without a repair, and loads nothing for it', async () => {

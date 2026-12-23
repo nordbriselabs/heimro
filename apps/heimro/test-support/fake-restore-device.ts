@@ -56,6 +56,7 @@ import type {
 import { createFakeDatabaseFiles } from './fake-database-files';
 import type { FakeFileStatSnapshot } from './fake-file-stat';
 import {
+  cleanUpAfterStart,
   createFakeSwapFiles,
   DATA,
   doc,
@@ -111,6 +112,13 @@ export interface AppStart {
   readonly build?: string;
 }
 
+/** A deleted file or folder with its content, so that `losePower` can bring it back. */
+export interface DeletedEntry {
+  /** Its path as the app names it. */
+  readonly path: string;
+  readonly entries: FakeFileStatSnapshot;
+}
+
 /** What one start did. */
 export interface AppStartOutcome {
   /** True if the app ended at a step; the results are then null. */
@@ -127,6 +135,8 @@ export interface AppStartOutcome {
   /** What must never happen, such as a second connection. */
   readonly violations: readonly string[];
   readonly reports: readonly BackupReport[];
+  /** What this start deleted, in order; the guard file is not part of it. */
+  readonly deleted: readonly DeletedEntry[];
   /** The device in the moment the app ended, or with the app still open. */
   readonly after: DeviceState;
 }
@@ -144,6 +154,10 @@ export interface MarkerWriteOutcome {
 
 export const DEVICE_BUILD = '1.4.0';
 export const DEVICE_NOW = 1_798_999_999_999;
+
+/** What the user adds in `runSession`: durable on its own, unlike the deletes next to `data/`. */
+export const ADDED_ENTRY = `${DATA}/files/photo/0194f3a2-7c1e-7abc-8def-0123456789af.jpg`;
+export const ADDED_ENTRY_SIZE = 9;
 
 const MARKER_PARTIAL = `${MARKER}${PARTIAL_SUFFIX}`;
 
@@ -217,14 +231,51 @@ export function endProcess(state: DeviceState): DeviceState {
 /**
  * The power is lost: the process ended, and as nothing is synced to the disk (no `fsync`), only the
  * first `length` characters of `restore.json` and `restore.json.partial` are left.
+ *
+ * The deletes in `lost` never reached the disk, so their entries are back, whole, unless something
+ * else has taken the name. Lost renames are not modelled.
  */
-export function losePower(state: DeviceState, length = CUT_MARKER_LENGTH): DeviceState {
+export function losePower(
+  state: DeviceState,
+  length = CUT_MARKER_LENGTH,
+  lost: readonly DeletedEntry[] = [],
+): DeviceState {
   const { fileStat } = filesOf(state);
   for (const path of [real(MARKER), real(MARKER_PARTIAL)]) {
     const text = fileStat.textAt(path);
     if (text !== null) fileStat.addTextFile(path, text.slice(0, length));
   }
+  for (const { path, entries } of lost) {
+    if (fileStat.lstat(path) === null) fileStat.restore([...fileStat.snapshot(), ...entries]);
+  }
   return { ...endProcess(state), files: fileStat.snapshot() };
+}
+
+/** The app is used after a start: the user adds `ADDED_ENTRY`, and the real cleanup runs. */
+export function runSession(state: DeviceState): Pick<AppStartOutcome, 'after' | 'deleted'> {
+  const files = filesOf(state);
+  files.fileStat.addFile(real(ADDED_ENTRY), ADDED_ENTRY_SIZE);
+  const deleted: DeletedEntry[] = [];
+  cleanUpAfterStart(noteDeletes(files, deleted), DEVICE_NOW);
+  // The cleanup deletes a guard file that stayed too; the fake keeps it outside `files`.
+  return { after: { ...state, files: files.fileStat.snapshot(), guard: null }, deleted };
+}
+
+/** `files` with every entry it deletes noted in `deleted`. */
+function noteDeletes(files: FakeSwapFiles, deleted: DeletedEntry[]): FakeSwapFiles {
+  const noted = (path: string, remove: () => void): void => {
+    const stored = real(path);
+    const entries = files.fileStat
+      .snapshot()
+      .filter(([entry]) => entry === stored || entry.startsWith(`${stored}/`));
+    remove();
+    deleted.push({ path, entries });
+  };
+  return {
+    ...files,
+    removeFile: (path) => noted(path, () => files.removeFile(path)),
+    removeDirectory: (path) => noted(path, () => files.removeDirectory(path)),
+  };
 }
 
 /**
@@ -274,6 +325,7 @@ export async function startApp(state: DeviceState, start: AppStart = {}): Promis
     automaticSteps,
     violations: runtime.violations,
     reports: runtime.reports,
+    deleted: runtime.deleted,
     after: runtime.state(),
   };
 }
@@ -336,7 +388,8 @@ function createStepper({ endsAt, fails }: AppStart) {
 
 /** One JavaScript runtime over `state`: its own slot and lock, and the ports of the repair. */
 function createRuntime(state: DeviceState, start: AppStart) {
-  const files = filesOf(state);
+  const deleted: DeletedEntry[] = [];
+  const files = noteDeletes(filesOf(state), deleted);
   const { steps, step, hasEnded } = createStepper(start);
   const scope: SlotScope = {};
   const lock = createDataLock();
@@ -519,6 +572,7 @@ function createRuntime(state: DeviceState, start: AppStart) {
     steps,
     violations,
     reports,
+    deleted,
     hasEnded,
     markerFiles,
     options,

@@ -221,9 +221,18 @@ function putMarker(): void {
 }
 
 /** Before R11: the old data in place, the restored data staged. */
-function interruptedRestore(): void {
+function beforeSwap(): void {
   usedDevice();
   putData('data', 'old');
+  putData('restore-staging', 'restored');
+  putPendingZip();
+  putMarker();
+}
+
+/** Between R11's renames: the first row in which a start goes on with the restore. */
+function interruptedRestore(): void {
+  usedDevice();
+  putData('data.previous', 'old');
   putData('restore-staging', 'restored');
   putPendingZip();
   putMarker();
@@ -320,16 +329,9 @@ afterAll(() => {
 
 describe('every row of the start-up table (ADR-0012 §5)', () => {
   it.each<[string, () => void, DataSet]>([
-    ['restore.json with data/ and restore-staging/: R11', interruptedRestore, 'restored'],
     [
       'restore.json with data.previous/ and restore-staging/: the second rename of R11',
-      () => {
-        usedDevice();
-        putData('data.previous', 'old');
-        putData('restore-staging', 'restored');
-        putPendingZip();
-        putMarker();
-      },
+      interruptedRestore,
       'restored',
     ],
     [
@@ -709,6 +711,7 @@ describe('the result of the repair (#305, ADR-0046 §6)', () => {
   /** The restored data has passed its check, so the repair itself opens no database. */
   function checkedRestore(): void {
     usedDevice();
+    putData('data.discard', 'old');
     putData('data', 'restored');
     putPendingZip();
     putMarker();
@@ -766,15 +769,17 @@ describe('the result of the repair (#305, ADR-0046 §6)', () => {
     expectHomeShows(data);
   });
 
-  it('is "undone" over the old data if data/ can never be renamed (#396)', async () => {
-    interruptedRestore();
-    failCalls((call) => call.startsWith('rename data '));
+  it('is "undone" over the old data if data/ was never moved (#396)', async () => {
+    beforeSwap();
 
     await openApp();
+    expectOnlyNotice();
     await drawNotice();
     await settle();
 
     expectHomeShows('old');
+    expect(await cleanupRun()).toBe('done');
+    expect(mockRun.events.filter((call) => call.startsWith('rename data'))).toEqual([]);
     expect(titles()).toEqual([UNDONE]);
     expect(entries().filter((name) => name.startsWith('restore'))).toEqual([]);
     expect(entries()).not.toContain('backups/safety/pending.zip');
