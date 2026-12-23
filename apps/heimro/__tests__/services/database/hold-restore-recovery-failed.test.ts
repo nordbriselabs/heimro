@@ -177,6 +177,7 @@ describe('while the slot holds restore-recovery-failed', () => {
       const held = holdRestoreRecoveryFailed({ restartRequired, scope });
       const retry = createDatabaseStartRetry({
         start,
+        recoveryNeed: () => 'not-needed',
         lock: createDataLock(),
         reportError: jest.fn(),
         scope,

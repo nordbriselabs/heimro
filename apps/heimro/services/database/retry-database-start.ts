@@ -11,6 +11,7 @@
 import type { DataLock } from '../backup/data-lock';
 import { reportingThatNeverThrows, type ReportError } from '../report-safely';
 import { CLOSED, tryClose } from './close-connection';
+import { holdRestoreRecoveryFailed } from './hold-restore-recovery-failed';
 import {
   heldDatabase,
   holdDatabase,
@@ -18,12 +19,13 @@ import {
   replaceHeldDatabase,
   type SlotScope,
 } from './live-database-slot';
+import type { RestoreRecoveryNeed } from './restore-recovery-need';
 import { retryCanHelp, safeModeFailureOf, type SafeModeFailure } from './safe-mode-message';
 import type { StartedDatabase } from './start-database';
 
 /**
- * How a retry ended. Every outcome but `not-in-safe-mode` carries the failure the slot holds
- * afterwards, so the screen builds its message from it (`safeModeMessageKeys`).
+ * How a retry ended. Every outcome but `repair-needed` and `not-in-safe-mode` carries the failure the
+ * slot holds afterwards, so the screen builds its message from it (`safeModeMessageKeys`).
  */
 export type DatabaseStartRetryOutcome =
   /**
@@ -31,6 +33,12 @@ export type DatabaseStartRetryOutcome =
    * otherwise safe mode stays with the new failure.
    */
   | { readonly kind: 'retried'; readonly failure: SafeModeFailure | null }
+  /**
+   * Nothing was started: an interrupted restore has to be repaired first (ADR-0046 §1). The held
+   * connection is closed, and the slot holds `restore-recovery-failed`, so nothing opens `home.db`
+   * before the caller ran the repair (`runLiveRestoreRecovery`).
+   */
+  | { readonly kind: 'repair-needed' }
   /**
    * Nothing was started; only a full restart of the app helps. `status-requires-restart`: the
    * held status has `restartRequired`: a ROLLBACK failed, an earlier retry could not close the
@@ -60,6 +68,11 @@ export interface DatabaseStartRetryDeps {
   /** Runs the database start (`startDatabase` with its platform dependencies). */
   readonly start: () => StartedDatabase;
   /**
+   * Whether an interrupted restore has to be repaired first (`restoreRecoveryNeed`), asked anew by
+   * every retry. Never throws.
+   */
+  readonly recoveryNeed: () => RestoreRecoveryNeed;
+  /**
    * The app's data lock: the retry waits for a backup, restore, support data write or start
    * cleanup that holds it, and none of them runs while the slot is swapped.
    */
@@ -83,7 +96,10 @@ export type DatabaseStartRetry = () => Promise<DatabaseStartRetryOutcome>;
  *    `restartRequired`, or if a retry cannot help it (`retryCanHelp`).
  * 2. Close the held connection, if any. If `close()` throws, start nothing and mark the held
  *    status `restartRequired`.
- * 3. Release the slot, run the start and hold its result. If `start` throws, hold a failed
+ * 3. Ask whether an interrupted restore has to be repaired. If so, start nothing and lock the slot
+ *    for the repair (`repair-needed`). If that is not known, start nothing either and hold a failed
+ *    `unexpected` status, so the user can retry.
+ * 4. Release the slot, run the start and hold its result. If `start` throws, hold a failed
  *    `unexpected` status without a connection, so the slot never stays empty.
  *
  * The slot is updated before `reportError` runs, and an error `reportError` throws is dropped:
@@ -105,7 +121,7 @@ export function createDatabaseStartRetry(deps: DatabaseStartRetryDeps): Database
   };
 }
 
-/** Steps 1 to 3 of `createDatabaseStartRetry`, synchronous. */
+/** Steps 1 to 4 of `createDatabaseStartRetry`, synchronous. */
 function retryHeldStart(deps: DatabaseStartRetryDeps): DatabaseStartRetryOutcome {
   const scope = deps.scope ?? globalThis;
   const held = heldDatabase(scope);
@@ -127,13 +143,27 @@ function retryHeldStart(deps: DatabaseStartRetryDeps): DatabaseStartRetryOutcome
     deps.reportError(close.error);
     return { kind: 'restart-required', cause: 'close-failed', failure: marked };
   }
+  const need = deps.recoveryNeed();
   releaseDatabase(scope);
+  if (need === 'needed') {
+    // The slot is empty here, so the lock names no connection and requires no restart.
+    holdRestoreRecoveryFailed({ restartRequired: false, scope });
+    return { kind: 'repair-needed' };
+  }
+  if (need === 'unknown') {
+    holdDatabase(UNEXPECTED_START, scope);
+    return { kind: 'retried', failure: safeModeFailureOf(UNEXPECTED_START) };
+  }
   const started = startAndHold(deps, scope);
   return { kind: 'retried', failure: safeModeFailureOf(started) };
 }
 
-/** What the slot holds if `deps.start` threw: a failed start without a connection. */
-const UNEXPECTED_START: StartedDatabase = Object.freeze({
+/**
+ * A failed start that opened nothing: what the slot holds if `deps.start` threw, or if nobody knows
+ * whether an interrupted restore has to be repaired first. One object, so a retry that ends like the
+ * start before it changes nothing for the screens (`renewLiveDataAccess`).
+ */
+export const UNEXPECTED_START: StartedDatabase = Object.freeze({
   status: Object.freeze({
     kind: 'failed',
     reason: 'unexpected',

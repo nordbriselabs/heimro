@@ -98,9 +98,10 @@ than "one"/"other", or when start-up time or bundle size matter.
 
 ## Database start
 
-`app/_layout.tsx` calls `liveDataAccess()` (`services/data-access/`), which runs
-`startLiveDatabase()` (`services/database/`), before any screen renders (ADR-0011, amended by
-ADR-0012):
+`app/_layout.tsx` calls `startLiveApp()` (`services/app-start/`) before any screen renders. It first
+looks at the names in the document directory (ADR-0046 §1). If a restore was interrupted, the app
+shows only a notice, repairs it, and then goes on without a restart (#304). Otherwise it runs
+`startLiveDatabase()` (`services/database/`) at once (ADR-0011, amended by ADR-0012):
 
 1. Check the document directory (ADR-0012 §5). A document path with `%`, `#` or `?` fails as
    `unexpected`, since expo-sqlite would misread it on Android. `data/` is created only on a
@@ -108,7 +109,7 @@ ADR-0012):
    (ADR-0049). A normal start needs `data/` without `data.previous/` or `data.failed/` next to
    it; `data.discard/` and `data.damaged-<ms>/` may stay (the leftover cleanup of #59 handles
    them). A restore marker or any other state ends in `failed` with `data-folder-unexpected`, and
-   nothing is touched (recovery: #59). Checked before the open, because expo-sqlite creates a
+   nothing is touched. Checked before the open, because expo-sqlite creates a
    missing folder itself.
 2. Open `data/home.db` with `openDatabaseSync`, wrap it with `drizzle()`, then home-core's
    `setUpConnection`, `runMigrations` (a `VACUUM INTO` copy into `snapshots/` first) and
@@ -150,7 +151,8 @@ layout provides:
 
 Expo Router, the routes in `app/` (spec → "Screens and navigation", #305):
 
-- `app/_layout.tsx`: the root, a plain slot that starts the database and provides the data access.
+- `app/_layout.tsx`: the root, a plain slot that starts the app and provides the data access; while an
+  interrupted restore is repaired, only a notice and no route.
 - `app/(tabs)/_layout.tsx`: the four tabs of the spec, in its order – Home, Suche, Dokumente,
   Mehr. Home is the first tab, so the app opens on it. Tabs whose area is not built yet show a
   placeholder that says it comes later (`features/navigation/`; founder decision Q1 (b) on

@@ -316,7 +316,7 @@ export class DeviceBackupExclusionAtStartError extends Error {
 export interface FirstScreenSignal {
   /** Settles once `markShown` was called. */
   readonly shown: Promise<void>;
-  /** Called by the root layout from its mount effect. Calling it again does nothing. */
+  /** Called by the root layout once the screens are mounted. Calling it again does nothing. */
   readonly markShown: () => void;
 }
 

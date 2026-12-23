@@ -10,7 +10,7 @@ import { afterAll, describe, expect, it, jest } from '@jest/globals';
 import { sql } from 'drizzle-orm';
 import { router } from 'expo-router';
 import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-library';
-import { useEffect } from 'react';
+import { Profiler, useEffect, useLayoutEffect } from 'react';
 
 import { useDataAccess } from '../../services/data-access/data-access-context';
 import { heldDataAccess } from '../../services/data-access/data-access-slot';
@@ -82,10 +82,14 @@ const { startLiveDatabase } = jest.requireActual<
   typeof import('../../services/database/live-database')
 >('../../services/database/live-database');
 
-/** Home, which notes when it renders and with what, and when it is on the screen. */
+/** Home, which notes when it renders and with what, when it is committed and when it is shown. */
 function ObservedHome() {
   const access = useDataAccess();
   mockRun.events.push(`rendered Home: ${access.kind}`);
+  // Runs within the commit that mounts Home, before the profiler below notes that commit.
+  useLayoutEffect(() => {
+    mockRun.events.push('mounted Home');
+  }, []);
   useEffect(() => {
     mockRun.events.push('showed Home');
   }, []);
@@ -95,7 +99,11 @@ function ObservedHome() {
 const ROUTES = {
   _layout: function ObservedRootLayout() {
     mockRun.events.push('rendered the root layout');
-    return <RootLayout />;
+    return (
+      <Profiler id="root layout" onRender={() => void mockRun.events.push('committed')}>
+        <RootLayout />
+      </Profiler>
+    );
   },
   index: ObservedHome,
   'property/edit': EditPropertyRoute,
@@ -150,9 +158,12 @@ describe('the normal start', () => {
     expect(screen.getByRole('header', { name: 'Haus Muster' })).toBeOnTheScreen();
     const shown = mockRun.events.indexOf('showed Home');
     const beforeShown = mockRun.events.slice(0, shown);
-    // Nothing between the layout's first render and Home: no notice, no frame without data.
+    // Home is part of the very first commit: no notice and no frame before it, none without data.
     expect(beforeShown[0]).toBe('rendered the root layout');
-    expect(beforeShown).toContain('rendered Home: ready');
+    const firstCommit = mockRun.events.slice(0, mockRun.events.indexOf('committed'));
+    expect(firstCommit).toContain('mounted Home');
+    const homeRenders = mockRun.events.filter((event) => event.startsWith('rendered Home'));
+    expect(new Set(homeRenders)).toEqual(new Set(['rendered Home: ready']));
     expect(beforeShown.filter((event) => event.startsWith('loaded'))).toEqual([]);
     expect(beforeShown.filter((event) => event.startsWith('opened'))).toEqual([]);
 

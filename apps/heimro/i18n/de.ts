@@ -1235,6 +1235,12 @@ export const de = {
         'Heimro konnte das Teilen auf diesem Gerät nicht öffnen. Das vorherige Backup liegt unverändert auf dem Gerät. Erneut teilen. Klappt es wieder nicht, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen.',
     },
   },
+  // All the app shows while it finishes or undoes an interrupted restore at the start (#304).
+  restoreRepair: {
+    title: 'Wiederherstellung wird abgeschlossen',
+    message:
+      'Heimro bringt eine unterbrochene Wiederherstellung zu Ende. Das kann etwas dauern. Heimro bitte offen lassen, bis die Daten erscheinen.',
+  },
   // Shown once at a normal start after a restore was interrupted (ADR-0012 §5, ADR-0025 §4).
   restoreInterrupted: {
     title: 'Wiederherstellung wurde unterbrochen',

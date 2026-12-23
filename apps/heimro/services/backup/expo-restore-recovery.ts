@@ -1,13 +1,14 @@
 /**
  * Wiring: the start repair on the device (ADR-0046 §2), over the app's data lock, the guard file
  * `restore-recovery.started`, the restart latch, the expo adapters of the swap, the marker and the
- * restored database, and the app's database start. Nothing in the app calls it yet (#304).
+ * restored database, and the app's database start. The app start calls it
+ * (`services/app-start/`); nothing calls the retry yet (#305).
  *
  * **Loading.** Importing this file loads no native module of `modules/`. A run loads
  * `StoredFileStat` only in `loadLatch` and `loadRepair`, both after its guard file was written, so
  * a native crash there is counted.
  *
- * **What the caller has to do** (#304, #305):
+ * **What the caller has to do** (`app-start.ts`, #305):
  * - Run the repair only if `restoreRecoveryNeed` says `needed`, before anything calls
  *   `startLiveDatabase()`: the run puts its placeholder into the database slot at once.
  * - Read the database status from the slot again after the run.

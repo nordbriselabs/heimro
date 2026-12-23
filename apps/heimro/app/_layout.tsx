@@ -2,45 +2,42 @@
 import '../i18n';
 
 import { Slot } from 'expo-router';
-import { useEffect } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Alert } from 'react-native';
 
+import { RestoreRepairNotice } from '../features/backup/restore-repair-notice';
+import { appStartPhase, onAppStartPhaseChanged } from '../services/app-start/app-start';
+import { startLiveApp } from '../services/app-start/live-app-start';
 import {
   markFirstScreenShown,
   onInterruptedRestoreNotice,
-  requestStartCleanup,
 } from '../services/backup/expo-start-cleanup';
 import {
   DataAccessProvider,
   useRenewableDataAccess,
 } from '../services/data-access/data-access-context';
 import { liveDataAccess } from '../services/data-access/live-data-access';
-import { requestStartHousekeeping } from '../services/housekeeping/expo-start-housekeeping';
 
-// Opens the database and runs pending migrations before any screen renders (ADR-0011). It never
-// throws; the status stays in the `globalThis` slot, so a Fast Refresh re-run of this module does
-// not open `home.db` again. The safe-mode screen that shows a failed status is a separate issue.
-// The screens get the repositories through the context below, none if the start failed, and new ones
-// once `renewLiveDataAccess` was called (#304).
-const dataAccessAtStart = liveDataAccess();
-
-// The start cleanup (ADR-0025): empties `<cache>/support/` on every start, so support data never
-// outlives the run that wrote it (ADR-0012 §6, #250), and runs the leftover cleanup of a normal
-// start (ADR-0012 §5), both without deleting through a link. Requests the data lock now, so
-// every backup, restore or support data write queues behind it, but does its work only after the
-// first screen (the effect below) or 5 s at the latest. Once per runtime, never throws, and
-// nothing here waits for it.
-void requestStartCleanup();
-
-// The housekeeping round (#192; ADR-0026 §3–§4, ADR-0028 §2): the automatic purge after 30 days
-// with its clock guard, the purged rows' files and the WAL checkpoint retry. Requested right after
-// the start cleanup, so it waits behind it in the data lock's queue (without blocking writes), and
-// only on a normal start: not in safe mode, not after an interrupted restore. The request reads the
-// newest stored time right here, before the first screen and so before any user edit, so an edit
-// while the round waits cannot lift the purge's clock guard. Once per runtime, never throws, and
-// nothing here waits for it.
-void requestStartHousekeeping();
+// Starts the app before any screen renders, once per runtime: a Fast Refresh re-run of this module
+// does nothing. It never throws, and nothing here waits for it. In this order (`app-start.ts`):
+//
+// 0. Only if a restore was interrupted (ADR-0046 §1): its repair, which begins once the notice below
+//    is drawn. The steps after it then follow when it has ended.
+// 1. The database with its pending migrations (ADR-0011). The status stays in the `globalThis` slot;
+//    the safe-mode screen that shows a failed one is a separate issue (#3). The screens get the
+//    repositories through the context below, none if the start failed.
+// 2. The start cleanup (ADR-0025): empties `<cache>/support/` on every start, so support data never
+//    outlives the run that wrote it (ADR-0012 §6, #250), and runs the leftover cleanup of a normal
+//    start (ADR-0012 §5), both without deleting through a link. Requests the data lock at once, so
+//    every backup, restore or support data write queues behind it, but does its work only after the
+//    first screen (the effect below) or 5 s at the latest. Not if the crash guard stopped the repair.
+// 3. The housekeeping round (#192; ADR-0026 §3–§4, ADR-0028 §2): the automatic purge after 30 days
+//    with its clock guard, the purged rows' files and the WAL checkpoint retry. It waits behind the
+//    start cleanup in the data lock's queue (without blocking writes), and runs only on a normal
+//    start. The request reads the newest stored time at once, before the first screen and so before
+//    any user edit, so an edit while the round waits cannot lift the purge's clock guard.
+startLiveApp();
 
 // Development builds only: the dev-menu items of the `stored-file-stat` self-test (#205), its write
 // self-test (ADR-0040 §5), the `backup-exclusion` check (ADR-0039 §4) and the restart latch
@@ -60,15 +57,27 @@ if (__DEV__) {
 }
 
 /**
- * Root layout. A plain slot: no navigator, so no header with untranslated text. Every screen gets
+ * Root layout: the screens, or only the notice while an interrupted restore is repaired (#304). No
+ * screen is mounted below the notice, whatever route is open.
+ */
+export default function RootLayout() {
+  const phase = useSyncExternalStore(onAppStartPhaseChanged, appStartPhase);
+  if (phase.kind === 'repairing') return <RestoreRepairNotice onDrawn={phase.noticeDrawn} />;
+  return <Screens />;
+}
+
+/**
+ * The screens in a plain slot: no navigator, so no header with untranslated text. Every screen gets
  * the data access through `useDataAccess()`; after a renewal every screen is mounted anew.
- * Its mount effect gives the start cleanup the signal "first screen shown". It is the only place
+ * The mount effect gives the start cleanup the signal "first screen shown". This is the only place
  * that shows the notice about an interrupted restore (ADR-0025 §4), once the start cleanup raised
  * it.
  */
-export default function RootLayout() {
+function Screens() {
   const { t } = useTranslation();
-  const dataAccess = useRenewableDataAccess(dataAccessAtStart);
+  // The held one: the app start built it before this is drawn.
+  const [atStart] = useState(liveDataAccess);
+  const dataAccess = useRenewableDataAccess(atStart);
   useEffect(() => {
     markFirstScreenShown();
   }, []);

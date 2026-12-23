@@ -14,11 +14,13 @@ import { drizzle } from 'drizzle-orm/expo-sqlite';
 import * as Crypto from 'expo-crypto';
 import { openDatabaseSync } from 'expo-sqlite';
 
+import { databaseStartReport } from '../backup/restore-recovery-log';
 import type { ReportError } from '../report-safely';
 import { closeAfterRollbackFailed } from './close-after-rollback-failed';
 import { createExpoDatabaseFiles } from './expo-database-files';
 import { startDatabaseOnce } from './live-database-slot';
 import { DATABASE_FILE } from './paths';
+import { restoreRecoveryNeed, type RestoreRecoveryNeed } from './restore-recovery-need';
 import {
   createDatabaseStartRetry,
   type DatabaseStartRetry,
@@ -58,8 +60,23 @@ export function createLiveDatabaseStartRetry(
 ): DatabaseStartRetry {
   return createDatabaseStartRetry({
     start: startHomeDatabase,
+    recoveryNeed: liveRestoreRecoveryNeed,
     lock,
     reportError: reportInDevelopment,
+  });
+}
+
+/**
+ * Whether an interrupted restore has to be repaired before `home.db` is opened, by the names in the
+ * document directory now. Never throws, loads no native module of ours, and logs only fixed names,
+ * in development builds: a foreign error can carry a path even in its `name`.
+ */
+export function liveRestoreRecoveryNeed(): RestoreRecoveryNeed {
+  return restoreRecoveryNeed({
+    files: createExpoDatabaseFiles(),
+    reportError: (error) => {
+      if (__DEV__) console.error('Looking for a restore marker failed', databaseStartReport(error));
+    },
   });
 }
 

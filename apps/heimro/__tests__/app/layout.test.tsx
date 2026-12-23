@@ -1,6 +1,6 @@
 // Lives outside `app/` on purpose: Expo Router treats every file in `app/` as a route.
 import { describe, expect, it, jest } from '@jest/globals';
-import { render } from '@testing-library/react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
 import { Slot } from 'expo-router';
 import { Alert } from 'react-native';
 
@@ -9,32 +9,30 @@ import { backupExclusionCheckItem } from '../../modules/backup-exclusion/check-m
 import { restoreLatchItems } from '../../modules/stored-file-stat/restore-latch-menu';
 import { registerStoredFileStatSelfTest } from '../../modules/stored-file-stat/self-test-menu';
 import { storedFileWriteSelfTestItem } from '../../modules/stored-file-stat/write-self-test-menu';
+import { repairBehindNotice } from '../../services/app-start/app-start';
+import { startLiveApp } from '../../services/app-start/live-app-start';
 import {
   markFirstScreenShown,
   onInterruptedRestoreNotice,
-  requestStartCleanup,
 } from '../../services/backup/expo-start-cleanup';
+import type { RestoreRecoveryRunResult } from '../../services/backup/run-restore-recovery';
 import type { DataAccess } from '../../services/data-access/data-access';
 import { useDataAccess } from '../../services/data-access/data-access-context';
 import { liveDataAccess } from '../../services/data-access/live-data-access';
-import { requestStartHousekeeping } from '../../services/housekeeping/expo-start-housekeeping';
+import type { StartedDatabase } from '../../services/database/start-database';
 
-// The real start opens native modules; its wiring is tested in live-data-access.test.ts and
-// live-database.test.ts. The factory runs before the imports above, so it holds its own value.
+// The real start opens native modules; its order is tested in app-start.test.ts, the whole in
+// real-start.test.tsx and repair-start.test.tsx.
+jest.mock('../../services/app-start/live-app-start', () => ({ startLiveApp: jest.fn() }));
+// The factory runs before the imports above, so it holds its own value.
 jest.mock('../../services/data-access/live-data-access', () => ({
   liveDataAccess: jest.fn(() => ({ kind: 'unavailable', reason: 'unexpected' })),
 }));
 // The real run takes the data lock and touches the file system; its wiring is tested in
 // expo-start-cleanup.test.ts.
 jest.mock('../../services/backup/expo-start-cleanup', () => ({
-  requestStartCleanup: jest.fn(() => Promise.resolve('done')),
   markFirstScreenShown: jest.fn(),
   onInterruptedRestoreNotice: jest.fn(() => () => undefined),
-}));
-// The real round takes the data lock and the live database; its wiring is tested in
-// expo-start-housekeeping.test.ts.
-jest.mock('../../services/housekeeping/expo-start-housekeeping', () => ({
-  requestStartHousekeeping: jest.fn(() => new Promise(() => undefined)),
 }));
 // The real registration talks to expo-dev-client; its wiring is tested in
 // stored-file-stat-self-test-menu.test.ts.
@@ -45,13 +43,14 @@ jest.mock('../../modules/stored-file-stat/self-test-menu', () => ({
 jest.mock('expo-router', () => ({ Slot: jest.fn(() => null) }));
 
 describe('RootLayout', () => {
-  it('starts the database once when the app loads, not again on render', async () => {
-    expect(liveDataAccess).toHaveBeenCalledTimes(1);
+  it('starts the app once when it loads, before it asks for any data, not again on render', async () => {
+    expect(startLiveApp).toHaveBeenCalledTimes(1);
+    expect(liveDataAccess).not.toHaveBeenCalled();
 
     await render(<RootLayout />);
 
     expect(Slot).toHaveBeenCalled();
-    expect(liveDataAccess).toHaveBeenCalledTimes(1);
+    expect(startLiveApp).toHaveBeenCalledTimes(1);
   });
 
   it('hands every screen the data access of the start through the context', async () => {
@@ -66,35 +65,63 @@ describe('RootLayout', () => {
     expect(seen).toEqual({ kind: 'unavailable', reason: 'unexpected' });
   });
 
-  it('requests the start cleanup once when the app loads, after the database start (ADR-0025)', async () => {
-    expect(requestStartCleanup).toHaveBeenCalledTimes(1);
-    expect(jest.mocked(liveDataAccess).mock.invocationCallOrder[0]).toBeLessThan(
-      jest.mocked(requestStartCleanup).mock.invocationCallOrder[0] ?? 0,
-    );
-
-    await render(<RootLayout />);
-
-    expect(requestStartCleanup).toHaveBeenCalledTimes(1);
-  });
-
-  it('requests the housekeeping round once, after the database start and the start cleanup, without waiting for it (#192)', async () => {
-    expect(requestStartHousekeeping).toHaveBeenCalledTimes(1);
-    expect(jest.mocked(requestStartCleanup).mock.invocationCallOrder[0] ?? 0).toBeLessThan(
-      jest.mocked(requestStartHousekeeping).mock.invocationCallOrder[0] ?? 0,
-    );
-
-    // The mocked round never settles, and the first screen renders all the same.
-    await render(<RootLayout />);
-
-    expect(Slot).toHaveBeenCalled();
-    expect(requestStartHousekeeping).toHaveBeenCalledTimes(1);
-  });
-
-  it('gives the start cleanup the signal "first screen shown" when it mounts', async () => {
+  it('gives the start cleanup the signal "first screen shown" when the screens are mounted', async () => {
     jest.mocked(markFirstScreenShown).mockClear();
 
     await render(<RootLayout />);
 
+    expect(markFirstScreenShown).toHaveBeenCalledTimes(1);
+  });
+
+  it('draws no screen, reads no data and gives no such signal while a repair runs (#304)', async () => {
+    let endRepair: (result: RestoreRecoveryRunResult) => void = () => undefined;
+    let drawn = false;
+    const started: StartedDatabase = {
+      status: {
+        kind: 'failed',
+        reason: 'restore-recovery-failed',
+        restartRequired: false,
+        storageFull: false,
+        bytesNeeded: null,
+      },
+      connection: null,
+      dataFolder: 'unexpected',
+    };
+    const repair = repairBehindNotice({
+      recoveryNeed: () => 'needed',
+      holdUnopenedStart: () => undefined,
+      runRepair: (noticeDrawn) => {
+        void noticeDrawn.then(() => (drawn = true));
+        return new Promise((resolve) => (endRepair = resolve));
+      },
+      renewDataAccess: () => undefined,
+      requestStartCleanup: () => undefined,
+      requestStartHousekeeping: () => undefined,
+    });
+    const onlyWithScreens = [
+      jest.mocked(Slot),
+      jest.mocked(liveDataAccess),
+      jest.mocked(markFirstScreenShown),
+      jest.mocked(onInterruptedRestoreNotice),
+    ];
+    for (const mock of onlyWithScreens) mock.mockClear();
+
+    const screen = await render(<RootLayout />);
+
+    expect(screen.getByText('Wiederherstellung wird abgeschlossen')).toBeOnTheScreen();
+    for (const mock of onlyWithScreens) expect(mock).not.toHaveBeenCalled();
+    expect(drawn).toBe(false);
+    if (screen.root === null) throw new Error('test: nothing drawn');
+    await fireEvent(screen.root, 'layout');
+    expect(drawn).toBe(true);
+
+    await act(async () => {
+      endRepair({ status: 'not-needed', started });
+      await repair;
+    });
+
+    expect(screen.queryByText('Wiederherstellung wird abgeschlossen')).toBeNull();
+    expect(Slot).toHaveBeenCalled();
     expect(markFirstScreenShown).toHaveBeenCalledTimes(1);
   });
 

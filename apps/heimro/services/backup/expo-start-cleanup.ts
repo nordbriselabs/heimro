@@ -3,9 +3,10 @@
  * lock, the held database start, expo-file-system, expo-constants, the link-safe support data
  * removal (#250), the link-safe emptying of `<cache>/photo-pipeline/` (ADR-0027 §8), the link-safe
  * removal of shared backup copies (ADR-0044), the link-safe leftover adapter (#175) and the iOS
- * device backup exclusion (ADR-0039). The root layout calls
- * `requestStartCleanup` at module scope, directly after the database start, and
- * `markFirstScreenShown` from its mount effect.
+ * device backup exclusion (ADR-0039). The app start
+ * (`services/app-start/`) calls `requestStartCleanup` directly after the database start, or after
+ * the start repair unless its crash guard stopped it; the root layout calls `markFirstScreenShown`
+ * once the screens are mounted, not for the notice about the repair.
  *
  * The native `FileStat` module is loaded only by the first `FileStat` call inside the run, through
  * the lazy loaders of `createExpoSupportDataFiles` and `createExpoLeftoverFiles` and step 3's own;
