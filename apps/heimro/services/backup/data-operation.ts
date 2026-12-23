@@ -60,6 +60,21 @@ export interface DataOperationOptions {
   readonly cleanup: LeftoverCleanupOptions;
 }
 
+/** `DataOperationOptions` of an operation with checks of its own before the cleanup. */
+export interface RefusableDataOperationOptions<Refusal> extends DataOperationOptions {
+  /**
+   * Called once the lock is held, before everything else and in one synchronous step with it: why
+   * the operation must not start, or null. After a refusal nothing was touched.
+   */
+  readonly refuse: () => Refusal | null;
+}
+
+/** The operation refused itself (`RefusableDataOperationOptions.refuse`); nothing was touched. */
+export interface RefusedDataOperation<Refusal> {
+  readonly status: 'refused';
+  readonly refusal: Refusal;
+}
+
 /**
  * Takes the data lock, checks that the slot does not hold `restore-recovery-failed`, runs the
  * leftover cleanup and, only if it is done, deletes the start
@@ -68,13 +83,26 @@ export interface DataOperationOptions {
  * still runs. A restore blocks writes from taking the lock on, cleanup
  * included, until it settles (R0). An error of `operation` reaches the caller unchanged.
  * `operation` must not call `runDataOperation` itself: the lock is not re-entrant (`data-lock.ts`).
+ *
+ * With `refuse`, that is asked first, under the lock (`restore-start.ts`).
  */
 export function runDataOperation<T>(
   options: DataOperationOptions,
   operation: () => Promise<T>,
-): Promise<DataOperationOutcome<T>> {
+): Promise<DataOperationOutcome<T>>;
+export function runDataOperation<T, Refusal>(
+  options: RefusableDataOperationOptions<Refusal>,
+  operation: () => Promise<T>,
+): Promise<DataOperationOutcome<T> | RefusedDataOperation<Refusal>>;
+export function runDataOperation<T, Refusal>(
+  options: DataOperationOptions & Partial<RefusableDataOperationOptions<Refusal>>,
+  operation: () => Promise<T>,
+): Promise<DataOperationOutcome<T> | RefusedDataOperation<Refusal>> {
+  type Outcome = DataOperationOutcome<T> | RefusedDataOperation<Refusal>;
   const holding = { blocksWrites: options.kind === 'restore' };
-  return options.lock.runExclusive(async (): Promise<DataOperationOutcome<T>> => {
+  return options.lock.runExclusive(async (): Promise<Outcome> => {
+    const refusal = options.refuse?.() ?? null;
+    if (refusal !== null) return { status: 'refused', refusal };
     if (isLockedAfterRestore(options.heldStart())) return { status: 'restart-required' };
     const reportedSteps: LeftoverCleanupStep[] = [];
     const cleanup = runLeftoverCleanup({

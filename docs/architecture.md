@@ -211,7 +211,13 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   process memory. Expo creates the module for every runtime before that runtime's JavaScript can use
   a native module, so the start loads nothing for it. A count above 1 means that an earlier runtime
   may still have the database open. `earlierRuntime`
-  (`apps/heimro/services/backup/earlier-runtime.ts`) answers that; only the dev menu asks it so far.
+  (`apps/heimro/services/backup/earlier-runtime.ts`) answers that; the dev menu and the start of a
+  restore ask it.
+- **Start of a restore (#361):** `beginRestore` (`apps/heimro/services/backup/restore-start.ts`) runs
+  a restore only if nothing speaks against it, and names a fixed reason otherwise. First the open-save
+  guard, then the data lock; under it, before the cleanup of R0 changes anything, the database slot,
+  the earlier runtime and the restart latch. A restart is asked for only where one can help: a native
+  module that does not answer has its own reason. Nothing calls it yet (#363).
 - **iOS device backup (ADR-0039):** the iOS-only local Expo module
   `apps/heimro/modules/backup-exclusion/` sets `isExcludedFromBackup` on `backups/`,
   `backup-work/`, `restore-staging/` and `snapshots/` – never on `data/`, a `data.*` folder, a

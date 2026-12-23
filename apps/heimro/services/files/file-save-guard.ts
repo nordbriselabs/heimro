@@ -14,8 +14,8 @@
  *   A step that runs when the save ends finishes; until it has settled, `startRestore` refuses
  *   with `save-step-running`, and the restore waits with `whenEndedStepsSettled`.
  *
- * The restore side (calling `startRestore` and `finishRestore` in the restore start, the refusal
- * `photo-save-open` and its texts) is wired by #35 (ADR-0035 §5 point 4).
+ * The restore side (`startRestore`, `finishRestore` and the refusal `photo-save-open`) is
+ * `services/backup/restore-start.ts`; its texts come with the restore screen (#289).
  *
  * Built like the capture lock: the state lives in a `globalThis` slot, because Fast Refresh
  * re-imports modules and would reset a module variable while a save is open.
