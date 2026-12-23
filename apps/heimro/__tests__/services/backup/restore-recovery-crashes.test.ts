@@ -11,7 +11,7 @@ import {
   type MigratedDatabase,
 } from '@nordbrise/home-core';
 
-import type { RestoreMarkerReading } from '../../../services/backup/restore-marker';
+import { classifyRestoreMarker } from '../../../services/backup/restore-marker';
 import { MAX_UNFINISHED_RECOVERIES } from '../../../services/backup/restore-recovery-guard';
 import { guardRecord } from '../../../test-support/fake-guard-file';
 import {
@@ -19,8 +19,11 @@ import {
   DEVICE_BUILD,
   endProcess,
   filesOf,
+  losePower,
+  markerText,
   reloadRuntime,
   startApp,
+  writeMarker,
   type AppStart,
   type AppStartOutcome,
   type DeviceState,
@@ -29,6 +32,7 @@ import {
 } from '../../../test-support/fake-restore-device';
 import {
   CHECK_STARTED,
+  CREATED_AT,
   DATA,
   dataSetAt,
   expectCompleteData,
@@ -52,9 +56,12 @@ jest.mock('@nordbrise/home-core', () => ({
   ensureDeviceId: jest.fn(),
 }));
 
-const VALID: RestoreMarkerReading = { status: 'valid', marker: markerFor('zip') };
-const FOLDER: RestoreMarkerReading = { status: 'valid', marker: markerFor('folder') };
-const UNREADABLE: RestoreMarkerReading = { status: 'unreadable', reason: 'syntax' };
+/** What `restore.json` holds. */
+const VALID = markerText(markerFor('zip'));
+const FOLDER = markerText(markerFor('folder'));
+const UNREADABLE = VALID.slice(0, 100);
+
+const PARTIAL = `${MARKER}.partial`;
 
 /** What an interrupted restore left, by the row of the start-up table (ADR-0012 §5). */
 const interruptedAt: Readonly<Record<string, (files: FakeSwapFiles) => void>> = {
@@ -75,7 +82,7 @@ const interruptedAt: Readonly<Record<string, (files: FakeSwapFiles) => void>> = 
   },
 };
 
-const interrupted = (row = 'R11', marker: RestoreMarkerReading = VALID): DeviceState => {
+const interrupted = (row = 'R11', marker = VALID): DeviceState => {
   const arrange = interruptedAt[row];
   if (arrange === undefined) throw new Error(`test: no row ${row}`);
   return createDeviceState(arrange, marker);
@@ -83,6 +90,7 @@ const interrupted = (row = 'R11', marker: RestoreMarkerReading = VALID): DeviceS
 
 const rowOf = (state: DeviceState): StartUpRow => startUpRow(filesOf(state).fileStat);
 const dataOf = (state: DeviceState) => dataSetAt(filesOf(state).fileStat, DATA);
+const textOf = (state: DeviceState, path: string) => filesOf(state).fileStat.textAt(real(path));
 const namesOf = (steps: readonly DeviceStep[]): string[] => steps.map(({ name }) => name);
 const isGuardStep = ({ name }: DeviceStep): boolean => name.startsWith('guard ');
 const automaticStepsOf = ({ steps, automaticSteps }: AppStartOutcome) =>
@@ -96,7 +104,7 @@ const endsAtIndex = (index: number, when: 'before' | 'after'): EndsAt =>
   endsWhen((step) => step.index === index, when);
 
 /** Old or new data is complete, in a state the start-up table knows, and nothing forbidden ran. */
-function expectSafe(outcome: AppStartOutcome): void {
+function expectSafe(outcome: Pick<AppStartOutcome, 'violations' | 'after'>): void {
   expect(outcome.violations).toEqual([]);
   const { fileStat } = filesOf(outcome.after);
   const row = startUpRow(fileStat);
@@ -139,6 +147,25 @@ beforeEach(() => {
   jest.mocked(ensureDeviceId).mockReturnValue('017f22e2-79b0-7cc3-98c4-dc0c0c07398f' as DeviceId);
 });
 
+/** The violation a second open of `data/home.db` is, as the fake device names it. */
+const SECOND_CONNECTION = 'a second connection to home.db';
+
+/**
+ * The renames and deletes of the pass (P1 to P3), each as one that fails. P2 has two of them after a
+ * ZIP, and one without `pending.zip`; P3 has two.
+ */
+const failedPassSteps: Readonly<Record<string, (step: DeviceStep) => boolean>> = {
+  P1: ({ name }) =>
+    name.startsWith('rename data.previous data.discard') ||
+    name.startsWith('rename data.previous data.damaged-'),
+  'P2, the earlier safety backup': ({ name }) => name === 'delete backups/safety/safety.zip',
+  'P2, the rename': ({ name }) =>
+    name.startsWith('rename backups/safety/pending.zip ') ||
+    name.startsWith('rename data.discard data.damaged-'),
+  'P3, the marker': ({ name }) => name === 'delete restore.json',
+  'P3, restore-check.started': ({ name }) => name === 'delete restore-check.started',
+};
+
 describe('the app ends at any step, any number of times', () => {
   /** What a start may meet besides its end: each is one way a step can go wrong on the device. */
   const conditions: readonly AppStart[] = [
@@ -148,45 +175,84 @@ describe('the app ends at any step, any number of times', () => {
     { fails: ({ name }) => name === 'guard create' },
     { fails: ({ name }) => name === 'guard remove' },
     { fails: ({ name }) => name === 'release latch' },
+    ...Object.values(failedPassSteps).flatMap((fails): readonly AppStart[] => [
+      { fails },
+      { fails: (step) => fails(step) || step.name === 'close' },
+    ]),
   ];
 
   /**
-   * Every state the starts can reach from `roots`: from each state, a start under each condition,
-   * ended after each step that changes something, and reloaded wherever a reload can fall. A state
-   * seen before is not run again, so sequences of any length are covered, not only up to a depth.
+   * The gap ADR-0046 leaves ("an old connection after a reload"): the next start does not know that
+   * the app's own connection is still open and opens a second one, unless the latch is still held.
+   * It must do nothing worse: never rename `data/`. A running restore closes the gap by asking for a restart (#361).
    */
-  async function reachableFrom(roots: readonly DeviceState[]): Promise<readonly DeviceState[]> {
+  async function expectOnlyReopened(state: DeviceState): Promise<void> {
+    const { violations, after } = await startApp(state, { retries: true });
+    expect(violations.filter((violation) => violation !== SECOND_CONNECTION)).toEqual([]);
+    expectSafe({ violations: [], after });
+  }
+
+  /**
+   * Every state the starts can reach from `roots`: from each state, a start under each condition,
+   * ended after each step that changes something, by the system or a power loss, and reloaded
+   * wherever a reload can fall. A state seen before is not run again, so sequences of any length are
+   * covered, not only up to a depth.
+   *
+   * @returns those states, the steps of the pass that failed in between, and the states after a
+   *   reload that left the app's own connection open. Those are not searched further.
+   */
+  async function reachableFrom(roots: readonly DeviceState[]) {
     const seen = new Map<string, DeviceState>();
-    const add = (state: DeviceState): void => {
+    const leftOpen = new Map<string, DeviceState>();
+    const failed = new Set<string>();
+    const ends = new Set<string>();
+    const add = (state: DeviceState, to = seen): void => {
       const key = JSON.stringify(state);
-      if (!seen.has(key)) seen.set(key, state);
+      if (!to.has(key)) to.set(key, state);
     };
-    roots.forEach(add);
+    for (const root of roots) add(root);
     // A `Map` also visits what is added while it is iterated.
     for (const state of seen.values()) {
       for (const condition of conditions) {
         const start = { ...condition, retries: true };
         const whole = await startApp(state, start);
-        const untried = await startApp(state, condition);
-        for (const outcome of [whole, untried]) {
+        const failures = whole.steps.filter((step) => condition.fails?.(step) === true);
+        // Up to its first failure, a start is the same as under the condition without `fails`,
+        // which runs too. So nothing new happens before it, or at all if nothing failed.
+        const from = condition.fails === undefined ? 0 : failures[0]?.index;
+        if (from === undefined) continue;
+        for (const { name } of failures) failed.add(name);
+        const outcomes = [whole];
+        // Without the tap; the same start if there was nothing to tap.
+        if (whole.retry !== null) outcomes.push(await startApp(state, condition));
+        for (const outcome of outcomes) {
           expectSafe(outcome);
           if (state.latchHeld && outcome.automatic !== null) {
             // The guard file may differ here: some conditions make putting it back fail.
             expectNothingTouched(outcome, { ...state, guard: outcome.after.guard });
           }
           add(endProcess(outcome.after));
+          add(losePower(outcome.after));
           add(reloadRuntime(outcome));
+          if (outcome.started?.status.kind === 'ready') {
+            add(reloadRuntime(outcome, 'leaves-it-open'), leftOpen);
+          }
         }
-        for (const { index, changes, waits } of whole.steps) {
+        for (const { index, changes, waits } of whole.steps.slice(from)) {
           if (!changes && !waits) continue;
           const ended = await startApp(state, { ...start, endsAt: endsAtIndex(index, 'after') });
+          // Many ends leave the same device; one of them is enough to check and to go on from.
+          const end = JSON.stringify([ended.after, ended.violations, waits]);
+          if (ends.has(end)) continue;
+          ends.add(end);
           expectSafe(ended);
           add(endProcess(ended.after));
+          add(losePower(ended.after));
           if (waits) add(reloadRuntime(ended));
         }
       }
     }
-    return [...seen.values()];
+    return { states: [...seen.values()], leftOpen: [...leftOpen.values()], failed };
   }
 
   const everyRow: readonly StartUpRow[] = [
@@ -200,22 +266,43 @@ describe('the app ends at any step, any number of times', () => {
     'normal',
   ];
 
-  it.each<[string, readonly DeviceState[]]>([
-    ['with a ZIP as safety backup', [interrupted()]],
+  const damaged = `data.damaged-${CREATED_AT}`;
+  const p2WithZip = [
+    'delete backups/safety/safety.zip',
+    'rename backups/safety/pending.zip backups/safety/safety.zip',
+  ];
+  const p3 = ['delete restore.json', 'delete restore-check.started'];
+
+  it.each<[string, readonly DeviceState[], failedSteps: readonly string[]]>([
+    [
+      'with a ZIP as safety backup',
+      [interrupted()],
+      [
+        'rename data.previous data.discard',
+        ...p2WithZip,
+        // P2 (b), at a start after P2 (a) that found the marker again.
+        `rename data.discard ${damaged}`,
+        ...p3,
+      ],
+    ],
     [
       'after the folder fallback',
       [createDeviceState((files) => void setUpRestore(files, { safety: 'folder' }), FOLDER)],
+      [`rename data.previous ${damaged}`, ...p3],
     ],
     [
       'with an unreadable marker',
       ['R11', 'R11-second', 'R12', 'finish-pass'].map((row) => interrupted(row, UNREADABLE)),
+      // P1 is done, or never runs; so there is no check to finish either.
+      [...p2WithZip, 'delete restore.json'],
     ],
   ])(
     '%s: the data stays complete, and the app is usable in the end',
-    async (_label, roots) => {
-      const states = await reachableFrom(roots);
+    async (_label, roots, failedSteps) => {
+      const { states, leftOpen, failed } = await reachableFrom(roots);
 
       for (const state of states) await expectUsableAfter(state);
+      for (const state of leftOpen) await expectOnlyReopened(state);
 
       // The search reached what it is about: every row, the limit, and an open connection.
       expect(new Set(states.map(rowOf))).toEqual(new Set(everyRow));
@@ -223,7 +310,9 @@ describe('the app ends at any step, any number of times', () => {
       expect(guards).toContain(guardRecord(DEVICE_BUILD, MAX_UNFINISHED_RECOVERIES));
       expect(guards).toContain('');
       expect(states.some(({ latchHeld }) => latchHeld)).toBe(true);
-      // Thousands of starts: about 3 seconds here, more on a slow machine.
+      expect([...failed]).toEqual(expect.arrayContaining([...failedSteps]));
+      expect(leftOpen.length).toBeGreaterThan(0);
+      // Thousands of starts: up to 10 seconds here, more on a slow machine.
     },
     60_000,
   );
@@ -497,7 +586,106 @@ describe('a connection that may still be open (ADR-0046 §5)', () => {
   });
 });
 
+describe('the app ends while it writes the marker (R9)', () => {
+  /** What a power loss leaves of a file: nothing, some of it, all but its last character. */
+  const cuts = [0, 100, VALID.length - 1];
+
+  it.each(['zip', 'folder'] as const)(
+    'the next start opens the old data, or finishes or undoes the restore (safety: %s)',
+    async (safety) => {
+      const marker = markerFor(safety);
+      const beforeR9 = createDeviceState((files) => {
+        setUpRestore(files, { safety });
+        files.fileStat.remove(real(MARKER));
+      }, '');
+      const running = (await startApp(beforeR9)).after;
+      const whole = await writeMarker(running, marker);
+      expect(whole).toMatchObject({ ended: false, error: null, violations: [] });
+      expect(textOf(whole.after, MARKER)).toBe(markerText(marker));
+      expect(textOf(whole.after, PARTIAL)).toBeNull();
+
+      const ends = [whole.after];
+      for (const { index } of whole.steps) {
+        for (const when of ['before', 'after'] as const) {
+          const ended = await writeMarker(running, marker, { endsAt: endsAtIndex(index, when) });
+          expect(ended.ended).toBe(true);
+          expectSafe(ended);
+          ends.push(ended.after);
+        }
+      }
+      // The search met every text of the partial file, and the marker.
+      const partials = new Set(ends.map((state) => textOf(state, PARTIAL)?.length));
+      const { length } = markerText(marker);
+      expect(partials).toEqual(new Set([undefined, 0, Math.floor(length / 2), length]));
+
+      const results = new Set<string>();
+      for (const end of ends) {
+        for (const next of [endProcess(end), ...cuts.map((cut) => losePower(end, cut))]) {
+          const started = await startApp(next);
+          expectSafe(started);
+          const written = textOf(next, MARKER);
+          const expected =
+            written === null ? undefined : written === markerText(marker) ? 'restored' : 'undone';
+          expect(started.automatic?.status).toBe(expected);
+          expect(dataOf(started.after)).toBe(expected === 'restored' ? 'restored' : 'old');
+          results.add(String(expected));
+          await expectUsableAfter(next);
+        }
+      }
+      expect(results).toEqual(new Set(['undefined', 'restored', 'undone']));
+    },
+  );
+});
+
 describe('the fake device', () => {
+  it('ends at each step of reading the marker, and changes nothing by it', async () => {
+    const reading = ['open restore.json', 'read restore.json', 'close restore.json'];
+    const { steps } = await startApp(interrupted());
+    expect(namesOf(steps)).toEqual(expect.arrayContaining(reading));
+    for (const call of reading) {
+      const ended = await startApp(interrupted(), {
+        endsAt: endsWhen(({ name }) => name === call),
+      });
+      expect(ended.ended).toBe(true);
+      expect(ended.after.files).toEqual(interrupted().files);
+    }
+  });
+
+  it('cuts the marker short when the power is lost', () => {
+    const { length } = VALID;
+    for (const [kept, reason] of [
+      [0, 'empty'],
+      [1, 'syntax'],
+      [length - 1, 'syntax'],
+    ] as const) {
+      const text = textOf(losePower(interrupted(), kept), MARKER) ?? '';
+      expect(text).toHaveLength(kept);
+      const bytes = Uint8Array.from(text, (character) => character.charCodeAt(0));
+      expect(classifyRestoreMarker(bytes)).toEqual({ status: 'unreadable', reason });
+    }
+    expect(textOf(losePower(interrupted()), MARKER)).toBe(UNREADABLE);
+    expect(losePower(interrupted(), length)).toEqual(interrupted());
+  });
+
+  it('knows a reload that closes the connection of the app and one that leaves it open', async () => {
+    const beforeR9 = createDeviceState((files) => {
+      setUpRestore(files);
+      files.fileStat.remove(real(MARKER));
+    }, '');
+    const first = await startApp(beforeR9);
+    const closed = reloadRuntime(first, 'closes');
+    const open = reloadRuntime(first, 'leaves-it-open');
+    expect([closed.openConnections, open.openConnections]).toEqual([0, 1]);
+
+    expect((await startApp(closed)).violations).toEqual([]);
+    expect((await startApp(open)).violations).toEqual([SECOND_CONNECTION]);
+
+    // A restore in the new runtime would swap `data/` under the old connection.
+    const { after } = await writeMarker(open, markerFor('zip'));
+    const renamed = 'renamed data/ under an open connection';
+    expect((await startApp(after)).violations).toEqual([renamed, renamed, SECOND_CONNECTION]);
+  });
+
   it('starts normally without a repair, and loads nothing for it', async () => {
     const state = createDeviceState((files) => {
       setUpRestore(files);

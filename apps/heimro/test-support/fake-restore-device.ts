@@ -4,16 +4,22 @@
  * leaves; a test passes that to the next start, after `endProcess` or `reloadRuntime`.
  *
  * Every call of the repair to the platform is a step: the guard file, the latch, `FileStat`, the
- * swap's file operations and the database. When the app ends at a step, that step and every later
- * one throws and changes nothing, so whatever the code still does has no effect, as if it had never
- * run. The code itself is the real one, from `restoreRecoveryNeed` to the database slot.
+ * swap's file operations, reading the marker and the database. When the app ends at a step, that
+ * step and every later one throws and changes nothing, so whatever the code still does has no
+ * effect, as if it had never run. The code itself is the real one, from `restoreRecoveryNeed` to the
+ * database slot.
+ *
+ * `restore.json` and `restore.json.partial` are files with a text, part of `DeviceState.files`.
+ * `writeMarker` writes them with the real R9, step by step, and `losePower` cuts them short.
  *
  * Outside `__tests__/`, because Jest runs every file there as a test file. Import it from tests
  * only. A test file mocks `setUpConnection`, `runMigrations` and `ensureDeviceId` of home-core.
  */
 import type { SyncDeps } from '@nordbrise/home-core';
 
+import type { ReadableFile, WritableFile } from '../services/backup/backup-archive';
 import {
+  PARTIAL_SUFFIX,
   RESTORE_CHECK_STARTED,
   RESTORE_MARKER_FILE,
   RESTORE_ROLLBACK_MARKER_FILE,
@@ -21,7 +27,13 @@ import {
 } from '../services/backup/backup-layout';
 import type { BackupReport } from '../services/backup/backup-service';
 import { createDataLock } from '../services/backup/data-lock';
-import type { RestoreMarkerReading } from '../services/backup/restore-marker';
+import {
+  encodeRestoreMarker,
+  readRestoreMarker,
+  writeRestoreMarker,
+  type RestoreMarker,
+  type RestoreMarkerFiles,
+} from '../services/backup/restore-marker';
 import {
   retryRestoreRecovery,
   runRestoreRecovery,
@@ -48,18 +60,18 @@ import {
   DATA,
   doc,
   DOCUMENT,
+  MARKER,
+  real,
   type FakeConnection,
   type FakeSwapFiles,
 } from './fake-restore-swap';
 
 /** Everything that outlives one JavaScript runtime. Plain data, so equal states compare equal. */
 export interface DeviceState {
-  /** The document directory. */
+  /** The document directory, with the text of `restore.json` and `restore.json.partial`. */
   readonly files: FakeFileStatSnapshot;
   /** The text of `restore-recovery.started`, or null. */
   readonly guard: string | null;
-  /** What reading `restore.json` gives, if it is there. */
-  readonly marker: RestoreMarkerReading;
   /** The process: gone after `endProcess`, kept by `reloadRuntime`. */
   readonly latchHeld: boolean;
   /** Connections to `data/home.db` that are open in this process. */
@@ -116,8 +128,24 @@ export interface AppStartOutcome {
   readonly after: DeviceState;
 }
 
+/** What writing the marker did. */
+export interface MarkerWriteOutcome {
+  /** True if the app ended at a step. */
+  readonly ended: boolean;
+  /** What `writeRestoreMarker` threw; null if it returned, or the app ended. */
+  readonly error: unknown;
+  readonly steps: readonly DeviceStep[];
+  readonly violations: readonly string[];
+  readonly after: DeviceState;
+}
+
 export const DEVICE_BUILD = '1.4.0';
 export const DEVICE_NOW = 1_798_999_999_999;
+
+const MARKER_PARTIAL = `${MARKER}${PARTIAL_SUFFIX}`;
+
+/** How much of a marker a power loss leaves by default: some of it, but no valid JSON. */
+const CUT_MARKER_LENGTH = 100;
 
 /** Names at the top of the document directory that decide whether a repair is needed. */
 const TOP_NAMES = [
@@ -127,6 +155,7 @@ const TOP_NAMES = [
   'data.discard',
   RESTORE_STAGING_FOLDER,
   RESTORE_MARKER_FILE,
+  `${RESTORE_MARKER_FILE}${PARTIAL_SUFFIX}`,
   RESTORE_ROLLBACK_MARKER_FILE,
   RESTORE_CHECK_STARTED,
 ];
@@ -146,17 +175,25 @@ class StepFailed extends Error {
   override readonly name = 'StepFailed';
 }
 
-/** A device with a restore in the state `arrange` sets up, no guard file and no open connection. */
+/** The text of `restore.json` for `marker`. The bytes of a marker are ASCII. */
+export function markerText(marker: RestoreMarker): string {
+  return textOf(encodeRestoreMarker(marker));
+}
+
+/**
+ * A device with a restore in the state `arrange` sets up, no guard file and no open connection. If
+ * `arrange` leaves a `restore.json`, it holds `marker`.
+ */
 export function createDeviceState(
   arrange: (files: FakeSwapFiles) => void,
-  marker: RestoreMarkerReading,
+  marker: string,
 ): DeviceState {
   const files = createFakeSwapFiles();
   arrange(files);
+  if (files.fileStat.lstat(MARKER) !== null) files.fileStat.addTextFile(real(MARKER), marker);
   return {
     files: files.fileStat.snapshot(),
     guard: null,
-    marker,
     latchHeld: false,
     openConnections: 0,
   };
@@ -175,13 +212,31 @@ export function endProcess(state: DeviceState): DeviceState {
 }
 
 /**
- * A JavaScript reload after a start: the process and its latch stay. expo-sqlite closes the app's
- * own handle when it tears the runtime down; every other connection is taken to stay open, the
- * worst case ADR-0046 §5 is about.
+ * The power is lost: the process ended, and as nothing is synced to the disk (no `fsync`), only the
+ * first `length` characters of `restore.json` and `restore.json.partial` are left.
  */
-export function reloadRuntime({ after, started }: AppStartOutcome): DeviceState {
-  const closesOwn = started?.status.kind === 'ready' ? 1 : 0;
-  return { ...after, openConnections: after.openConnections - closesOwn };
+export function losePower(state: DeviceState, length = CUT_MARKER_LENGTH): DeviceState {
+  const { fileStat } = filesOf(state);
+  for (const path of [real(MARKER), real(MARKER_PARTIAL)]) {
+    const text = fileStat.textAt(path);
+    if (text !== null) fileStat.addTextFile(path, text.slice(0, length));
+  }
+  return { ...endProcess(state), files: fileStat.snapshot() };
+}
+
+/**
+ * A JavaScript reload after a start: the process and its latch stay. When expo-sqlite tears the
+ * runtime down, it closes the app's own handle or, as it drops every error, `leaves-it-open`. Every
+ * other connection is taken to stay open, the worst case ADR-0046 §5 is about.
+ *
+ * With a connection still open, each rename of `data/` and each open is a violation of a later start.
+ */
+export function reloadRuntime(
+  { after, started }: Pick<AppStartOutcome, 'after' | 'started'>,
+  ownHandle: 'closes' | 'leaves-it-open' = 'closes',
+): DeviceState {
+  const closed = ownHandle === 'closes' && started?.status.kind === 'ready' ? 1 : 0;
+  return { ...after, openConnections: after.openConnections - closed };
 }
 
 /** True if the start needs a repair, by the names in the document directory alone. */
@@ -219,6 +274,36 @@ export async function startApp(state: DeviceState, start: AppStart = {}): Promis
     after: runtime.state(),
   };
 }
+
+/**
+ * R9 in the running app: writes `restore.json` with the real `writeRestoreMarker`. Only the marker's
+ * own steps; the latch and the other steps of a restore are not taken here.
+ */
+export async function writeMarker(
+  state: DeviceState,
+  marker: RestoreMarker,
+  start: Pick<AppStart, 'endsAt' | 'fails'> = {},
+): Promise<MarkerWriteOutcome> {
+  const runtime = createRuntime(state, start);
+  let error: unknown = null;
+  try {
+    await writeRestoreMarker(runtime.markerFiles, marker);
+  } catch (thrown) {
+    error = thrown;
+  }
+  const ended = runtime.hasEnded();
+  return {
+    ended,
+    error: ended ? null : error,
+    steps: runtime.steps,
+    violations: runtime.violations,
+    after: runtime.state(),
+  };
+}
+
+const textOf = (bytes: Uint8Array): string => String.fromCharCode(...bytes);
+const bytesOf = (text: string): Uint8Array =>
+  Uint8Array.from(text, (character) => character.charCodeAt(0));
 
 /** Runs the steps of one start in order, and ends the app where the test says so. */
 function createStepper({ endsAt, fails }: AppStart) {
@@ -336,6 +421,53 @@ function createRuntime(state: DeviceState, start: AppStart) {
       step(`delete ${relative(path)}`, { changes: true }, () => files.removeDirectory(path)),
   };
 
+  const textAt = (path: string): string => {
+    const text = files.fileStat.textAt(real(path));
+    if (text === null) throw new Error('fake device: no file with a text');
+    return text;
+  };
+  const markerFiles: RestoreMarkerFiles = {
+    documentDirectory: DOCUMENT,
+    fileStat: swapFiles.fileStat,
+    createNew: (path): WritableFile => {
+      const name = relative(path);
+      // Two calls on the device: the file is there before it is open.
+      swapFiles.createEmptyFile(path);
+      step(`open ${name}`, {}, () => files.fileStat.addTextFile(real(path), ''));
+      const append = (part: string, bytes: Uint8Array): void =>
+        step(`write ${name} ${part}`, { changes: true, waits: true }, () =>
+          files.fileStat.addTextFile(real(path), textAt(path) + textOf(bytes)),
+        );
+      return {
+        // One call on the device, but its bytes can land in part.
+        writeBytes: async (bytes) => {
+          const half = Math.floor(bytes.length / 2);
+          append('1/2', bytes.subarray(0, half));
+          append('2/2', bytes.subarray(half));
+        },
+        close: () => step(`close ${name}`, {}, () => undefined),
+      };
+    },
+    openForReading: (path): ReadableFile => {
+      const name = relative(path);
+      const bytes = step(`open ${name}`, {}, () => bytesOf(textAt(path)));
+      const handle = {
+        offset: 0,
+        size: bytes.length,
+        readBytes: (length: number): Uint8Array =>
+          step(`read ${name}`, { waits: true }, () => {
+            const chunk = bytes.slice(handle.offset, handle.offset + length);
+            handle.offset += chunk.length;
+            return chunk;
+          }),
+        close: () => step(`close ${name}`, {}, () => undefined),
+      };
+      return handle as unknown as ReadableFile;
+    },
+    rename: swapFiles.rename,
+    removeFile: swapFiles.removeFile,
+  };
+
   const options = (): RunRestoreRecoveryOptions<FakeConnection> => ({
     lock,
     noticeDrawn: Promise.resolve(),
@@ -367,7 +499,7 @@ function createRuntime(state: DeviceState, start: AppStart) {
             step('quick check', { waits: true }, () => start.checkPasses ?? true),
           close,
         },
-        readMarker: async () => step('read marker', { waits: true }, () => state.marker),
+        readMarker: () => readRestoreMarker(markerFiles),
         now: () => DEVICE_NOW,
       })),
     asOpenedDatabase,
@@ -383,6 +515,7 @@ function createRuntime(state: DeviceState, start: AppStart) {
     violations,
     reports,
     hasEnded,
+    markerFiles,
     options,
     startNormally: () => {
       try {
@@ -394,7 +527,6 @@ function createRuntime(state: DeviceState, start: AppStart) {
     state: (): DeviceState => ({
       files: files.fileStat.snapshot(),
       guard,
-      marker: state.marker,
       latchHeld,
       openConnections,
     }),

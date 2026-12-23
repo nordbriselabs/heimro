@@ -164,6 +164,37 @@ describe('remove and move', () => {
   });
 });
 
+describe('the text of a file', () => {
+  it('sets the size, and moves, stays in a snapshot and goes with the file', () => {
+    fake.addTextFile('/a', 'one');
+    expect(fake.lstat('/a')).toEqual({ type: 'file', size: 3 });
+    expect(fake.textAt('/a')).toBe('one');
+
+    fake.move('/a', '/b');
+    const snapshot = fake.snapshot();
+    fake.addTextFile('/b', '');
+    expect(fake.textAt('/b')).toBe('');
+    expect(fake.lstat('/b')).toEqual({ type: 'file', size: 0 });
+
+    fake.restore(snapshot);
+    expect(fake.textAt('/b')).toBe('one');
+    fake.remove('/b');
+    expect(fake.textAt('/b')).toBeNull();
+  });
+
+  it('is null for a file added by its size, and for any other entry', () => {
+    fake.addFile('/a', 3);
+    fake.addSymlink('/link', '/a');
+
+    expect(['/a', '/link', '/', '/none'].map((path) => fake.textAt(path))).toEqual([
+      null,
+      null,
+      null,
+      null,
+    ]);
+  });
+});
+
 describe('calls and failures', () => {
   it('records every call in order', () => {
     fake.addDirectory('/a');
