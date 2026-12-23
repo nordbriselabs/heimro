@@ -3,6 +3,7 @@ import { DatabaseError, type DatabaseErrorDetail } from '@nordbrise/home-core';
 
 import { de } from '../../../i18n/de';
 import {
+  DataReplacedError,
   RestartRequiredError,
   WritesBlockedError,
 } from '../../../services/data-access/guarded-repositories';
@@ -72,6 +73,18 @@ describe('repositoryErrorKeys', () => {
     );
     expect(textsOf(keys).message).toContain('Heimro ganz schließen');
     expect(textsOf(keys).message).not.toContain('Beim Speichern ist ein Fehler aufgetreten');
+  });
+
+  it('says that nothing was done, without a button, after the data were replaced (#304)', () => {
+    const keys = repositoryErrorKeys(new DataReplacedError());
+
+    expect(keys).toEqual({
+      title: 'dataAccess.error.dataReplacedTitle',
+      message: 'dataAccess.error.dataReplaced',
+      action: null,
+    });
+    expect(textsOf(keys).title).toBe('Daten neu geladen');
+    expect(textsOf(keys).message).toContain('wurde nicht ausgeführt');
   });
 
   it.each<[string, DatabaseErrorDetail, RepositoryErrorKeys]>([

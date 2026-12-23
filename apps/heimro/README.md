@@ -138,6 +138,11 @@ layout provides:
   every write throws `WritesBlockedError` before it reaches the database; reads keep working. A
   restore takes the lock with `runDataOperation({ kind: 'restore', … })`, support data with
   `writeSupportData`; both block writes. Every `runExclusive` call states `blocksWrites`.
+- Once the database slot holds another start (after a restore or a retry of the start), the old
+  repositories refuse every call with `DataReplacedError`. `renewLiveDataAccess()` then hands out
+  new ones: every screen is unmounted and mounted anew, so it reads again and keeps nothing of the
+  old data; the routes stay open. Unsaved input is dropped with it, so whoever starts such an
+  operation asks the user first. With the same start in the slot it does nothing (#304).
 - `repositoryErrorKeys(error)` maps what a repository call threw to the i18n keys of its message
   (title, message, button), never to raw error text.
 

@@ -3,7 +3,8 @@
  * each write first asking the data lock whether a restore or the writing of support data blocks
  * writes (ADR-0012 R0: "every write is blocked (repositories and file service refuse)"; §6). Reads
  * never wait for the data lock: they change nothing, and a restore swaps the database only after
- * its commit point. After a `rollback-failed` every call is refused until a restart (#403).
+ * its commit point. After a `rollback-failed` every call is refused until a restart (#403), and once
+ * the app holds another database, every call on the old repositories is refused (#304).
  */
 import {
   createAnnotationRepository,
@@ -94,10 +95,35 @@ export class RestartRequiredError extends Error {
   }
 }
 
+/**
+ * A repository call was refused because the app no longer holds the database these repositories
+ * were built over: a restore replaced it (#287), or a retry of the start did. A screen has new
+ * repositories by then; the old ones can still be called by a flow that waited for a dialog. Reads
+ * are refused too, so no flow asks about rows of the old database and then acts on the answer.
+ * Thrown before the repository is called, so nothing was written, neither to the old nor to the new
+ * database. The app maps it with `repositoryErrorKeys` to a message without a button.
+ */
+export class DataReplacedError extends Error {
+  override readonly name = 'DataReplacedError';
+  readonly code = 'dataReplaced';
+
+  constructor() {
+    super('the app holds another database now; calls on the old repositories are refused');
+  }
+}
+
+/**
+ * What the database slot says about the database of these repositories: it is the one the app holds
+ * (`current`), it is not (`replaced`), or the slot asks for a restart (`restart-required`).
+ */
+export type ConnectionState = 'current' | 'replaced' | 'restart-required';
+
 /** What the guard needs besides the repositories. */
 export interface RepositoryGuards {
   /** Asked before every write: refuses it while a restore or support data writing runs. */
   readonly gate: WriteGate;
+  /** Asked before every call: refuses it once the app no longer holds this database. */
+  readonly connectionState: () => ConnectionState;
   /**
    * Called once, when a call threw `rollback-failed`, before that error reaches the caller: closes
    * the connection (home-core: "The app closes this connection"). Must not throw; if it does, the
@@ -159,7 +185,7 @@ export function guardRepositories(
 
 /** Runs a repository call through the guard's checks; see `createCallGuard`. */
 interface CallGuard {
-  /** Runs `call` unless a `rollback-failed` stopped the connection. */
+  /** Runs `call` unless a `rollback-failed` stopped the connection or the app holds another one. */
   read<T>(call: () => T): T;
   /** Like `read`, and refuses while the data lock blocks writes. */
   write<T>(call: () => T): T;
@@ -170,10 +196,13 @@ interface CallGuard {
  * wins over a waiting restore. Set before `onRollbackFailed` runs, so even a call made from it is
  * refused.
  */
-function createCallGuard({ gate, onRollbackFailed }: RepositoryGuards): CallGuard {
+function createCallGuard({ gate, connectionState, onRollbackFailed }: RepositoryGuards): CallGuard {
   let rollbackFailed = false;
   const run = <T>(call: () => T): T => {
     if (rollbackFailed) throw new RestartRequiredError();
+    const state = connectionState();
+    if (state === 'restart-required') throw new RestartRequiredError();
+    if (state === 'replaced') throw new DataReplacedError();
     try {
       return call();
     } catch (error: unknown) {

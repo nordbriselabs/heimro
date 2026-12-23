@@ -8,7 +8,11 @@
 import { DatabaseError, type DatabaseErrorDetail } from '@nordbrise/home-core';
 import type { ParseKeys } from 'i18next';
 
-import { RestartRequiredError, WritesBlockedError } from './guarded-repositories';
+import {
+  DataReplacedError,
+  RestartRequiredError,
+  WritesBlockedError,
+} from './guarded-repositories';
 
 /** A key of `de.ts` under `dataAccess.error`. */
 type DataAccessErrorKey = Extract<ParseKeys, `dataAccess.error.${string}`>;
@@ -77,12 +81,24 @@ const RESTART_REQUIRED = keys(
   null,
 );
 
+/**
+ * A call on repositories of a database the app no longer holds, from a flow that was still open when
+ * the data were replaced. No button: neither a retry nor a reload over them can work, and the
+ * screens show the new data already.
+ */
+const DATA_REPLACED = keys(
+  'dataAccess.error.dataReplacedTitle',
+  'dataAccess.error.dataReplaced',
+  null,
+);
+
 /** Maps an error thrown by a call of `Repositories` (`guarded-repositories.ts`) to its keys. */
 export function repositoryErrorKeys(error: unknown): RepositoryErrorKeys {
   if (error instanceof WritesBlockedError) {
     return keys('dataAccess.error.notSavedTitle', 'dataAccess.error.writesBlocked', 'retry');
   }
   if (error instanceof RestartRequiredError) return RESTART_REQUIRED;
+  if (error instanceof DataReplacedError) return DATA_REPLACED;
   if (error instanceof DatabaseError) return databaseErrorKeys(error.detail);
   return UNEXPECTED;
 }

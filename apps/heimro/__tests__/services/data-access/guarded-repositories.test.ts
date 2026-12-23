@@ -4,9 +4,11 @@ import { DatabaseError, type DeviceId, type MigratedDatabase } from '@nordbrise/
 import { createDataLock } from '../../../services/backup/data-lock';
 import {
   createGuardedRepositories,
+  DataReplacedError,
   guardRepositories,
   RestartRequiredError,
   WritesBlockedError,
+  type ConnectionState,
   type Repositories,
   type WriteGate,
 } from '../../../services/data-access/guarded-repositories';
@@ -196,9 +198,16 @@ function gate(blocked: boolean) {
   return { writesBlocked: jest.fn(() => blocked) };
 }
 
+/** The app still holds the database, as in every test but those of a replaced one. */
+const connectionState = (): ConnectionState => 'current';
+
 /** `repositories` guarded by `writeGate`, with a handler for `rollback-failed` that does nothing. */
 function guardWrites(repositories: Repositories, writeGate: WriteGate): Repositories {
-  return guardRepositories(repositories, { gate: writeGate, onRollbackFailed: () => undefined });
+  return guardRepositories(repositories, {
+    gate: writeGate,
+    connectionState,
+    onRollbackFailed: () => undefined,
+  });
 }
 
 describe('guardRepositories: the data lock', () => {
@@ -278,7 +287,11 @@ describe('guardRepositories: after a rollback-failed', () => {
       throw error;
     });
     const onRollbackFailed = jest.fn();
-    const guarded = guardRepositories(inner, { gate: writeGate, onRollbackFailed });
+    const guarded = guardRepositories(inner, {
+      gate: writeGate,
+      connectionState,
+      onRollbackFailed,
+    });
     return { inner, guarded, error, onRollbackFailed };
   }
 
@@ -341,7 +354,11 @@ describe('guardRepositories: after a rollback-failed', () => {
       throw rollbackFailed();
     });
     const onRollbackFailed = jest.fn();
-    const guarded = guardRepositories(inner, { gate: gate(false), onRollbackFailed });
+    const guarded = guardRepositories(inner, {
+      gate: gate(false),
+      connectionState,
+      onRollbackFailed,
+    });
 
     expect(() => guarded.floor.listByProperty(ID)).toThrow(DatabaseError);
 
@@ -359,7 +376,11 @@ describe('guardRepositories: after a rollback-failed', () => {
     const onRollbackFailed = jest.fn(() => {
       throw new Error('close handler broke');
     });
-    const guarded = guardRepositories(inner, { gate: gate(false), onRollbackFailed });
+    const guarded = guardRepositories(inner, {
+      gate: gate(false),
+      connectionState,
+      onRollbackFailed,
+    });
 
     expect(() => createRoom(guarded)).toThrow(error);
     expect(onRollbackFailed).toHaveBeenCalledTimes(1);
@@ -377,6 +398,7 @@ describe('guardRepositories: after a rollback-failed', () => {
     let refusedInside: unknown = null;
     const guarded: Repositories = guardRepositories(inner, {
       gate: gate(false),
+      connectionState,
       onRollbackFailed: () => {
         try {
           guarded.property.list();
@@ -414,7 +436,11 @@ describe('guardRepositories: after a rollback-failed', () => {
       throw thrown;
     });
     const onRollbackFailed = jest.fn();
-    const guarded = guardRepositories(inner, { gate: gate(false), onRollbackFailed });
+    const guarded = guardRepositories(inner, {
+      gate: gate(false),
+      connectionState,
+      onRollbackFailed,
+    });
 
     expect(() => createRoom(guarded)).toThrow(thrown);
 
@@ -429,12 +455,65 @@ describe('guardRepositories: after a rollback-failed', () => {
 
     const afterRestart = guardRepositories(fakeRepositories(), {
       gate: gate(false),
+      connectionState,
       onRollbackFailed: jest.fn(),
     });
 
     expect(createRoom(afterRestart)).toEqual({ from: 'room.create' });
     expect(afterRestart.property.list()).toEqual({ from: 'property.list' });
     expect(() => guarded.property.list()).toThrow(RestartRequiredError);
+  });
+});
+
+describe('guardRepositories: once the app holds another database (#304)', () => {
+  /** Guarded fakes and the slot's answer, which the test changes while they are in use. */
+  function replaceable(writeGate: WriteGate = gate(false)) {
+    const inner = fakeRepositories();
+    const slot: { state: ConnectionState } = { state: 'current' };
+    const guarded = guardRepositories(inner, {
+      gate: writeGate,
+      connectionState: () => slot.state,
+      onRollbackFailed: jest.fn(),
+    });
+    return { inner, slot, guarded };
+  }
+
+  it.each(METHODS)(
+    'refuses $repository.$method ($access) without reaching the repository',
+    ({ repository, method, args }) => {
+      const { inner, slot, guarded } = replaceable();
+      expect(methodOf(guarded, repository, method)(...args)).toEqual({
+        from: `${repository}.${method}`,
+      });
+      jest.mocked(methodOf(inner, repository, method)).mockClear();
+      slot.state = 'replaced';
+
+      expect(() => methodOf(guarded, repository, method)(...args)).toThrow(DataReplacedError);
+
+      expect(methodOf(inner, repository, method)).not.toHaveBeenCalled();
+    },
+  );
+
+  it('asks for the restart if the slot does, also after a ROLLBACK that failed elsewhere', () => {
+    const { inner, slot, guarded } = replaceable();
+    slot.state = 'restart-required';
+
+    expect(() => guarded.property.list()).toThrow(RestartRequiredError);
+    expect(inner.property.list).not.toHaveBeenCalled();
+  });
+
+  it('says that the data were replaced, not to wait, while writes are blocked as well', () => {
+    const { slot, guarded } = replaceable(gate(true));
+    slot.state = 'replaced';
+
+    expect(() => guarded.property.update(ID, { name: 'Wohnung' })).toThrow(DataReplacedError);
+  });
+
+  it('carries a code and no user-facing text', () => {
+    const error = new DataReplacedError();
+
+    expect(error.name).toBe('DataReplacedError');
+    expect(error.code).toBe('dataReplaced');
   });
 });
 
@@ -477,6 +556,7 @@ describe('createGuardedRepositories', () => {
 
   const guards = (writeGate: WriteGate) => ({
     gate: writeGate,
+    connectionState,
     onRollbackFailed: () => undefined,
   });
 
