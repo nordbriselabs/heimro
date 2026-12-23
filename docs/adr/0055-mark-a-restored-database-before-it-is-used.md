@@ -7,9 +7,11 @@
   security-reviewer
 - **Founder gate:** no
 - **Amends** (none of them is edited for it; marking them is a founder edit):
-  - [ADR-0012](0012-backup-format-and-restore.md) §3 B3, §4 R2 and R12, §5 (start-up table, leftover
-    cleanup), §6 (one more file name), §9 (ways out) and its addendum on #396
-  - [ADR-0029](0029-keep-old-data-when-the-safety-backup-is-missing.md) §1 and §3: P2 at a start
+  - [ADR-0012](0012-backup-format-and-restore.md) §3 B3, §4 R2, R8 and R12, §5 (start-up table, leftover
+    cleanup), §6 (one more file name, the old data after a passed restore), §9 (ways out) and its addendum
+    on #396
+  - [ADR-0029](0029-keep-old-data-when-the-safety-backup-is-missing.md) §1 and §3: P2 at a start, the
+    cleanup of `data.discard/`, and its accepted residual risk, which is closed here
   - [ADR-0046](0046-native-file-checks-in-the-start-repair.md) §2 step 5 (the steps and the table
     of the repair) and step 6 (a repair hands over no connection any more)
 - **Related:** #406, #364, #407, #289, #290; #156 and PR #159 (`fsync`);
@@ -44,9 +46,11 @@ After its check has passed and before P1, a restore writes its number into the h
 database. A start reads it without SQLite and opens the data that has it. Three rules go with it:
 
 1. **Restored data with a number wins; without one, the old data wins.**
-2. **A start deletes no data and no backup.** What does not win is renamed.
-3. **Only the running restore that wrote `pending.zip` may install or delete it.** Everyone else renames
-   it. So no code has to guess which restore a ZIP belongs to, or which of two is newer.
+2. **The start and the cleanup delete no data folder with content and no backup that can be restored.** They
+   rename it. Only the user deletes it.
+3. **Only the running restore deletes, and only what it made itself in the same run** (with one confirmed
+   exception, the earlier `safety.zip`). So no code has to guess what an entry it finds holds, which restore
+   it belongs to, or which of two is newer.
 
 ### 1. The number
 
@@ -125,24 +129,54 @@ Then the database opens through the normal start. The rules behind it:
 
 These steps run without a marker, as today:
 
-- **`restore-staging/`** is deleted only if it has no number and `home.db-wal` is missing or empty, or if it
-  has no `home.db`. Otherwise, also if a read fails, it is set aside. The log matters because a number can be
-  in it although a power loss took it out of `home.db` (risk 2).
-- **`data.discard/`** is deleted only if `safety.zip` ends intact, as today, and there is no `pending.zip`, no
-  `pending.zip.partial` and no kept ZIP. Otherwise it is set aside. This step now runs before the next two.
+- **`restore-staging/`** is always set aside. Only an empty one is deleted. R2 writes `home.db` first, so one
+  without content is a restore that had just begun. The number and the log are not asked: they decide what opens,
+  never what is deleted.
+- **`data.discard/`** is always set aside, whatever `safety.zip` looks like. Without a `data/` folder it stays where
+  it is, because step 3 of the start needs it.
 - **`backups/safety/pending.zip.partial`** can be a finished backup whose rename in B8 was undone. If its end is
   intact or cannot be read, it is kept like `pending.zip`. Only one that is provably cut short is deleted, as today:
   the app can restore nothing from it.
 - **`pending.zip`** is renamed to `backups/safety/kept-<now>.zip`, with the next free number if the name is
-  taken. It is not opened, checked or compared. If the rename fails, that is only reported: a backup still
-  runs, and a restore ends in R8 (`target-exists`) before it changes anything, as today.
+  taken. It is not opened, checked or compared.
+- If one of the last two cannot be renamed or deleted, that is only reported: a backup still runs, and a restore
+  ends in R8 before it changes anything.
 
-**The running restore** knows whose ZIP it is. It installs its `pending.zip` in P2 as today, and deletes it when
-it ends before R9, rolls back, or takes the marker back. New is only the last: `takeBackMarker` deletes it after
-the marker, instead of leaving it to the cleanup. So a kept ZIP appears only if the app or the device stopped in
-between. "Its own" is decided by what the run did, not by a file at that name: P2 (a), the rollback and
-`takeBackMarker` touch `pending.zip` only if the marker says `safety: 'zip'`, and the undo before R9 only if this R8
-wrote it. After `target-exists` it stays.
+**The running restore** knows what is its own: R2 creates `restore-staging/` and fails if the name is taken, and
+**R8 refuses with `target-exists`, before it writes or deletes anything, if `pending.zip` or `pending.zip.partial` is
+there.** Without the second name, B9's `deletePartialOutputs` could delete a backup this run did not write. It decides
+by what the run did, not by a file at that name:
+
+- P2 (a), the rollback and `takeBackMarker` touch `pending.zip` only if the run's marker says `safety: 'zip'`, and the
+  undo before R9 only if this R8 wrote it. After `target-exists` both files stay.
+- `takeBackMarker` deletes, after the marker, its `pending.zip` and now also its `restore-staging/`. Otherwise every
+  retry would leave a folder as large as the backup.
+- If the picked backup is `safety.zip` itself (#290), P2 renames the old `safety.zip` to a kept ZIP instead of deleting
+  it. The run knows its source, so nothing is stored for it.
+
+**These rules about the marker's `safety` are for the running restore only.** A start touches no ZIP at all once
+section 3 is in place, and decides as before until then.
+
+**Every delete, and why nothing is lost by it.** A power loss ends the process. So a run only sees names it gave
+itself: it begins with a cleanup (R0) and creates its entries only where nothing sits. Names that a power loss
+changed are met by a start or a cleanup.
+
+| Who, when                       | Deletes                                         | Why nothing is lost                                                                                                                            |
+| ------------------------------- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Start                           | the markers, `restore-check.started`            | They hold no user data.                                                                                                                        |
+| Cleanup                         | an empty `restore-staging/`                     | It holds nothing.                                                                                                                              |
+| Cleanup                         | a `pending.zip.partial` that is cut short       | Nothing can be restored from it. R8 only read the folder it was made from, and no row of this table deletes that folder.                       |
+| Run, end before R9              | its `restore-staging/`, `pending.zip(.partial)` | `data/` was only read. The app never opened the staging as its data, and the picked backup is only read.                                       |
+| Run, R12 not passed             | its `data.failed/` and `pending.zip`            | The run has just moved the old data back to `data/`. `data.failed/` was never handed to the app, so it has no entry of the user.               |
+| Run, `data/` cannot be renamed  | its `restore-staging/` and `pending.zip`        | `lstat` and `realpath` show the old data in `data/`; nothing was moved.                                                                        |
+| Run, P2, after the check passed | the `safety.zip` of an earlier restore          | The one exception: the user confirmed it before the start (ADR-0012 §6). Its data also stays as a folder, unless the user deleted that folder. |
+
+It follows, once all steps of #406 are merged: **no code deletes a folder the app has ever used as its data.** The only folders with content that code
+deletes are `restore-staging/` and `data.failed/`, both by the run that has just created them and before the app
+got their connection. If a power loss later gives a used folder one of these names again, only a start or a cleanup
+sees it, and both rename it. So the argument needs neither the number, nor `safety.zip`, nor the order in which the
+storage loses changes. The other deletes of a backup (`backup-work/`, older manual backups) are not touched here;
+for the latter see ADR-0054 and #402.
 
 **What the user does with a kept ZIP.** #290 lists it on the backup screen like the safety backup: with date and
 size, to share, restore or delete. The date comes from its manifest, else from its name. One without an intact end
@@ -162,6 +196,8 @@ backup that no version of the app accepts. Therefore this part has to be merged 
 
 `N` is what the user entered after the restore. "In the app" means that the next start opens it.
 
+- **Nothing is undone.** Restored data and `N` in the app; old data in `safety.zip` and, after the next cleanup, as a
+  folder.
 - **A – P1 to P3 undone.** `data/` has the number, so `data.previous/` goes aside. Restored data and `N` in the
   app; old data as a folder and as a kept ZIP or `safety.zip`.
 - **B – as A, but `restore-check.started` is gone.** The same. No file is checked again, so a file the user deleted
@@ -174,6 +210,9 @@ backup that no version of the app accepts. Therefore this part has to be merged 
   in the app; the cleanup sets restored data and `N` aside, **not in the app**.
 - **F – rename of P2 undone, the marker stays deleted.** Restored data and `N` in the app; `pending.zip` becomes a
   kept ZIP.
+- **The safety backup is lost, with an older `safety.zip` next to it.** After a passed restore the power loss takes
+  `pending.zip` back under every name, but not P1 and P3. `data.discard/` is then the only copy of the old data next to an
+  intact `safety.zip` of other data. Until now the cleanup deleted it (ADR-0029 accepted that). Now it goes aside.
 - **Undone or rolled back, then used, and the undo is undone.** The restored data has no number. Old data with the new
   entries in the app; restored data aside.
 - **Two restores in a row,** the marker of the first comes back, the second passed: the numbers decide, not the marker.
@@ -212,10 +251,20 @@ Hard limits: no network, no cost, no dependency, no native code. The number is a
 - **Compare the ages of `pending.zip` and `safety.zip`,** and find the restore a ZIP belongs to by the numbers on the
   device. The first version of this ADR did that. It needs rules for a clock that was set back, a ZIP cut short, a
   forged number and a folder that cannot be read, and each of them could delete the last backup.
-- **Write the number again at a start that goes forward,** before the app takes entries. It would close risk 2 further,
-  but the repair would have to open the restored database, with its own failures. Risk 2 loses no data without it.
+- **Write the number again at every normal start** that finds one, before the app takes entries. The repair would not
+  have to open anything, and risk 2 would shrink to an entry that opens in the app. It was a serious option while the
+  cleanup trusted the number for a delete. Now no delete depends on it. What is left is a small gain for a rare case,
+  against a transaction and a full sync at every start of a restored database, with failures of their own. Can be added
+  later without changing anything stored.
+- **Let the cleanup delete the old data and the staging by a check.** Earlier versions of this ADR did: `data.discard/`
+  if `safety.zip` ends intact and no other ZIP is there, `restore-staging/` if it has neither number nor log. Both checks
+  look at signs, not at the data. An intact `safety.zip` can belong to an earlier restore (section 6, "The safety backup is
+  lost"), and an entry can be younger than the ZIP. A real proof needs an identity in the folder and the ZIP that changes
+  with each entry. It would save storage only.
+- **Let the running restore delete the old data after P3.** It knows that its ZIP holds this data, but not that the ZIP has
+  reached the storage. Possible once files can be synced (#156).
 - **Undo at a start by deleting the restored data,** if it has no number – saves storage, but relies on that sign alone
-  for a delete. In a model, such a delete hit used data after several power losses.
+  for a delete.
 - **Check the photos of the marker when going forward** – the list is outdated as soon as the user deletes a photo, so
   the app could not tell loss from use.
 
@@ -225,14 +274,17 @@ Hard limits: no network, no cost, no dependency, no native code. The number is a
 - The start gets simpler: five steps instead of a table with the content of the marker, and no check.
 - More states open: both markers, or `data.failed/` alone next to `data/`, are no longer refused (case 2 of #407).
 - **It costs** a second restore if the app ends between R11 and the number.
-- **It costs storage:** if the app ends or the power is lost, a full data set can stay as a folder and the safety backup as
-  a kept ZIP. The ZIP can stay from the end of R8 on. The folder can stay from R9 on, and already from R4 to R7 if the
-  staged database has a log that is not empty. While a kept ZIP is there, the old data of every later restore also stays
-  as a folder. The user frees it on the backup screen, so **#290 has to be in the first build for users that can start a restore (#289)**, as ADR-0048 §5
-  already asks.
+- The cleanup gets simpler: it reads no header, no log and no `safety.zip` to decide about a folder.
+- **It costs storage, now after every restore:** the old data stays as a folder until the user deletes it, next to
+  `safety.zip`, which holds the same. On a new phone, the usual case for a restore, that folder is almost empty. If the app
+  ends or the power is lost during a restore, the staged data stays as well (from R2 on, as far as it was written), and the
+  safety backup as a kept ZIP (from the end of R8 on). Several broken attempts add up.
+- **The user has to be told and able to free it.** The message after a restore says that the older data is still on the
+  device and where to delete it (#289). The backup screen lists and deletes the folders and ZIPs, so **#290 has to be in
+  the first build for users that can start a restore (#289)**, as ADR-0048 §5 already asks.
 - **Privacy:** folders set aside and kept ZIPs can hold entries the user has deleted for good, until the user deletes them
-  too (ADR-0029 §4, ADR-0026). `data.damaged-*` is in the iOS device backup, a kept ZIP is not. A later "Delete all data"
-  has to include `kept-*.zip`.
+  too (ADR-0029 §4, ADR-0026). `data.damaged-*` is in the iOS device backup and makes it larger, a kept ZIP is not. A
+  later "Delete all data" has to include `kept-*.zip`.
 
 ### Remaining risks
 
@@ -248,21 +300,26 @@ Hard limits: no network, no cost, no dependency, no native code. The number is a
    changed. It says that newer entries may be in the older data on the backup screen, and that this version cannot open it.
 3. **The storage breaks its promise.** The number needs `fsync` and `F_FULLFSYNC` to work as documented. SQLite falls back
    to `fsync` without an error if `F_FULLFSYNC` fails, so reading the pragma back only shows that it was asked for. The
-   result is mostly that of risk 2. **In case E it can be a loss:** later checkpoints run without `F_FULLFSYNC` and empty the
-   log. If an iOS device then loses the page with the number, `restore-staging/` has neither number nor log, and the cleanup
-   deletes it with `N`. That needs writes that reach the storage out of order twice, in `home.db` and in the folder.
+   result is that of risk 2: the folder with `N` is set aside, also if number and log are both gone. The message can then
+   wrongly say that nothing changed. Entries SQLite could not sync at all are lost, with or without a restore.
 4. **The folder itself is lost.** Nobody syncs the entry `restore-staging/` in the document directory. If a power loss
-   takes it back completely, nothing is left that a start could recognise. Only `fsync` closes that.
+   takes it back completely, nothing is left that a start could recognise, and `N` is gone. No code deletes it; only `fsync`
+   closes that. The old data is still there.
 5. **Photos:** restored files are not synced either. After a power loss some can be missing or cut short, although the
    app says "restored". The start does not check that. The picked backup, and the old data set aside, are not affected.
    This is so today after P3 as well.
-6. **The old data:** `safety.zip` is not synced. The cleanup can delete `data.discard/` after it saw an intact end that
-   was not on the storage yet. Unchanged since ADR-0012 §5 and ADR-0029.
+6. **The user deletes the older folder too early.** `safety.zip` is not synced. If the user deletes the folder right after a
+   restore and the power fails before the storage has the ZIP, the old data is lost. Until now the cleanup could do that
+   by itself. #290 asks before the delete and says that it may be the only copy.
 7. **The app does not open** if no data set is left to open, or if one of the refusals in section 3 stays. Nothing was
    deleted. The user can try again, share every finished ZIP including kept ones, share support data and contact support
    (ADR-0012 §9).
-8. **Several power losses over several restores,** each undoing changes in any order, can still make the cleanup delete the
-   last copy of a data set. The model found it in 24 of 1,000,000 random runs.
+8. **P2 deletes the `safety.zip` of an earlier restore.** Shortest way to a loss: a first restore replaces data X, the user
+   deletes the folder with X on the backup screen, a second restore passes. X is then on the device no more. That is what
+   the user confirmed twice, for the folder and for the ZIP, and not an effect of a power loss.
+
+The cleanup is not in this list: by section 4 it deletes no data set and no backup that can be restored, after any number
+of restores and power losses. An earlier version of this ADR let it delete by a check, and its model found losses.
 
 ### Checked and not checked
 
@@ -274,16 +331,14 @@ Hard limits: no network, no cost, no dependency, no native code. The number is a
 - **Read in the installed expo-sqlite** (SQLite 3.53.3, `sqlite3.c`): `VACUUM` keeps both fields (l. 161811); a checkpoint
   writes the pages and then syncs (l. 69822–69851), and does neither if nothing is left to copy (l. 69740); a commit can
   start a checkpoint (l. 189846); the silent fallback of risk 3 (l. 44012–44026).
-- **A throwaway model of sections 3 and 4,** not the real code. It has numbers that are not synced yet, a clock that is set
-  back, ZIPs cut short, a rename in B8 that is undone, and an app that ends at any step.
-  - Every combination of undone changes after one and after two restores (passed, rolled back or taken back), 894,752
-    states: no used data and no last backup that can be restored was deleted, and no start was refused. In 6,504 states the
-    last entries were set aside instead of open in the app.
-  - 1,000,000 random runs with several restores and power losses: the 24 of risk 8, and 1,711 that ended in a refused start.
-  - If only the latest changes are lost, all 35,504 starts opened the same data as before.
-  - With one rule switched off (the number, the kept ZIP, the partial ZIP, the look at the log), the same model reports
-    losses.
-- **Only derived:** a header that cannot be read, the check in R2, the photos of risk 5 and the storage of risk 3.
+- **Read in the app's code on `main`:** all places that delete a data folder or a ZIP of `backups/safety/`
+  (`leftover-cleanup.ts`, `restore-swap.ts`, `restore-staging.ts`, `restore-preparation.ts`, `backup-service.ts`), that R2
+  creates its folder only if the name is free, and that the database is the first entry R2 writes. The table in section 4
+  is this list with the new rules.
+- **No model of the rules as they are now.** A throwaway model of an earlier version ran with the former cleanup rules and is
+  gone, so its figures are not repeated here. Section 4 rests on the argument from the rules, sections 3 and 6 on
+  derivation. The tests below have to show both on the real code.
+- **Only derived, too:** a header that cannot be read, the check in R2, the photos of risk 5 and the storage of risk 3.
 - **Not checked:** anything on a device, such as the order in which iOS and Android lose changes, the time of the
   checkpoint, and `checkpoint_fullfsync` in the app's build.
 
@@ -300,9 +355,17 @@ Hard limits: no network, no cost, no dependency, no native code. The number is a
   parts. Next to an old marker it never becomes `data/`.
 - `pending.zip` found by a start and by a cleanup: intact, cut short, unreadable, older or newer than `safety.zip`, with the
   clock set back. It is kept, `safety.zip` is unchanged, and a backup and a restore run after it.
-- After a passed restore, both renames in `backups/safety/` are undone, next to `data.discard/` and an older `safety.zip`: the
-  old data is still there afterwards. `pending.zip.partial` intact, unreadable and cut short.
-- A `pending.zip` the run did not write stays: with `safety: 'folder'`, and after `target-exists`.
+- **The rule of section 4 as an invariant:** in every sequence of restores, ends of the app and power losses the tests
+  play, each folder the app has used is still there, under some name. The fake device records every delete of a folder.
+- After a passed restore, both renames in `backups/safety/` are undone, or `pending.zip` is gone under every name, next to
+  `data.discard/` and an older intact `safety.zip`: the folder with the old data is still there afterwards.
+  `pending.zip.partial` intact, unreadable and cut short.
+- `restore-staging/` in the cleanup: empty, with a cut `home.db`, without a number and log, with a number. Only the empty one
+  is deleted.
+- A `pending.zip` and a `pending.zip.partial` the run did not write stay: with `safety: 'folder'`, and after `target-exists`,
+  also through `deletePartialOutputs`.
+- `takeBackMarker` leaves no `restore-staging/`; the app ends between its deletes.
+- A restore from `safety.zip` itself: the old `safety.zip` is still there as a kept ZIP.
 - An unreadable `data.damaged-*` folder stops no backup and no restore.
 - B3 on a database with a number in normal and in safe mode: the backup passes R1 to R6 and has no number.
 - On a device: the header after a restore (#115 or its successor).
