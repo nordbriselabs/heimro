@@ -219,6 +219,7 @@ describe('runStartCleanup', () => {
           {
             kind,
             lock,
+            heldStart: () => undefined,
             cleanup: {
               files: createFakeLeftoverFiles(),
               now: () => 1,
@@ -649,6 +650,7 @@ describe('runStartCleanup', () => {
         {
           kind: 'backup',
           lock,
+          heldStart: () => undefined,
           cleanup: {
             files: createFakeLeftoverFiles(),
             now: () => 1,

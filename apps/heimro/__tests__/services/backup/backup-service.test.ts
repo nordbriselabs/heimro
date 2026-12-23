@@ -193,6 +193,7 @@ function manualOptions(files: FakeBackupFiles, overrides: Partial<ManualBackupOp
   const reports: BackupReport[] = [];
   const options: ManualBackupOptions = {
     lock: createDataLock(),
+    heldStart: () => undefined,
     cleanup: { now: () => NOW, reportError: () => undefined, snapshotWritesSettled: () => true },
     files,
     steps: fakeSteps(files),

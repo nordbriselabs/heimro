@@ -12,6 +12,12 @@ import {
   LeftoverCleanupFailedError,
 } from '../../../services/backup/leftover-cleanup';
 import { START_CLEANUP_GUARD_FILE } from '../../../services/backup/start-cleanup-guard';
+import { holdRestoreRecoveryFailed } from '../../../services/database/hold-restore-recovery-failed';
+import {
+  heldDatabase,
+  holdDatabase,
+  type SlotScope,
+} from '../../../services/database/live-database-slot';
 import {
   createFakeLeftoverFiles,
   FAKE_DOCUMENT_DIRECTORY,
@@ -27,6 +33,7 @@ function optionsFor(files: FakeLeftoverFiles, kind: DataOperationKind = 'backup'
   return {
     kind,
     lock: createDataLock(),
+    heldStart: () => undefined,
     cleanup: {
       files,
       now: () => 1_000,
@@ -309,6 +316,74 @@ describe('runDataOperation and the start cleanup guard (ADR-0025 §5)', () => {
       expect(files.bytesOf(GUARD_FILE)).toEqual(GUARD_RECORD);
       expect(reported).toEqual([expect.objectContaining({ step: 'start-cleanup-guard' })]);
       expect(reported[0]?.message).not.toContain('/');
+    },
+  );
+});
+
+describe('runDataOperation after a restore that could not be finished (#350)', () => {
+  const CHECK_STARTED = `${FAKE_DOCUMENT_DIRECTORY}/restore-check.started`;
+
+  it.each([
+    ['backup', true],
+    ['backup', false],
+    ['restore', true],
+    ['restore', false],
+  ] as const)(
+    'deletes nothing when the data was locked while the %s waited (restart required: %s)',
+    async (kind, restartRequired) => {
+      const files = createFakeLeftoverFiles();
+      files.addFile(CHECK_STARTED);
+      files.addFile(GUARD_FILE, GUARD_RECORD);
+      const before = files.entries();
+      const scope: SlotScope = {};
+      const options = { ...optionsFor(files, kind), heldStart: () => heldDatabase(scope) };
+      const operation = jest.fn(async () => kind);
+      let release: () => void = () => undefined;
+      const other = options.lock.runExclusive(
+        () => new Promise<void>((resolve) => (release = resolve)),
+        { blocksWrites: false },
+      );
+
+      const waiting = runDataOperation(options, operation);
+      await Promise.resolve();
+      holdRestoreRecoveryFailed({ restartRequired, scope });
+      release();
+      await other;
+
+      expect(await waiting).toEqual({ status: 'restart-required' });
+      expect(operation).not.toHaveBeenCalled();
+      expect(files.entries()).toEqual(before);
+      expect(options.lock.isBusy()).toBe(false);
+    },
+  );
+
+  it.each(['backup', 'restore'] as const)(
+    'cleans up and runs the %s after another failed start without a connection',
+    async (kind) => {
+      const files = createFakeLeftoverFiles();
+      files.addFile(CHECK_STARTED);
+      const scope: SlotScope = {};
+      holdDatabase(
+        {
+          status: {
+            kind: 'failed',
+            reason: 'unexpected',
+            restartRequired: true,
+            storageFull: false,
+            bytesNeeded: null,
+          },
+          connection: null,
+          dataFolder: 'ready',
+        },
+        scope,
+      );
+
+      const outcome = await runDataOperation(
+        { ...optionsFor(files, kind), heldStart: () => heldDatabase(scope) },
+        async () => files.entries(),
+      );
+
+      expect(outcome).toEqual({ status: 'done', value: [] });
     },
   );
 });

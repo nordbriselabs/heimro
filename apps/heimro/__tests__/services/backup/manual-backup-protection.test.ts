@@ -319,6 +319,7 @@ async function backUp(
   const reports: BackupReport[] = [];
   const outcome = await runManualBackup({
     lock: createDataLock(),
+    heldStart: () => undefined,
     cleanup: { now: () => now, reportError: () => undefined, snapshotWritesSettled: () => true },
     files,
     steps: stepsWriting(files, now, content),

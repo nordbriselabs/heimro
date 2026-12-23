@@ -144,6 +144,7 @@ describe('from the tap to the shared file', () => {
       shareZip(ShareableZip.ofManualBackup(files, zipPath), 'Backup teilen');
     const deps: CreateBackupDeps = {
       lock: createDataLock(),
+      heldStart: () => undefined,
       cleanup: { now: () => NOW, reportError: () => undefined, snapshotWritesSettled: () => true },
       files: {
         ...files,
