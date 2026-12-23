@@ -589,11 +589,12 @@ describe('the crash guard at its limit (ADR-0046 §2)', () => {
 });
 
 describe('after a failed repair (#305)', () => {
-  /** The first rename of R11 fails from now on, as with a full disk or a locked folder. */
+  /** The second rename of R11 fails from now on, as with a full disk or a locked folder. */
   function failRename(): void {
     container().beforeCall = (call) => {
       mockRun.events.push(call);
-      if (call.startsWith('rename data ')) throw new MockForeignError('EIO /private/secret');
+      if (call.startsWith('rename restore-staging '))
+        throw new MockForeignError('EIO /private/secret');
     };
   }
 
@@ -615,7 +616,7 @@ describe('after a failed repair (#305)', () => {
     await fireEvent.press(screen.getByRole('button', { name: SUPPORT }));
     const draft = decodeURIComponent(String(openUrl.mock.calls[0]?.[0]));
     expect(draft).toContain('code: restore-recovery-failed');
-    expect(draft).toContain('details: R11-previous');
+    expect(draft).toContain('details: R11-staging');
     expect(draft).not.toMatch(/secret|EIO|Haus/);
 
     await fireEvent.press(screen.getByRole('button', { name: RETRY }));
@@ -765,6 +766,24 @@ describe('the result of the repair (#305, ADR-0046 §6)', () => {
     expectHomeShows(data);
   });
 
+  it('is "undone" over the old data if data/ can never be renamed (#396)', async () => {
+    interruptedRestore();
+    failCalls((call) => call.startsWith('rename data '));
+
+    await openApp();
+    await drawNotice();
+    await settle();
+
+    expectHomeShows('old');
+    expect(titles()).toEqual([UNDONE]);
+    expect(entries().filter((name) => name.startsWith('restore'))).toEqual([]);
+    expect(entries()).not.toContain('backups/safety/pending.zip');
+
+    await nextStart();
+    expectHomeShows('old');
+    expect(titles()).toEqual([UNDONE]);
+  });
+
   it('replaces the notice also on the next start if restore-staging/ cannot be deleted', async () => {
     undoneBeforeSwap();
     jest.mocked(Alert.alert).mockImplementation((title) => void mockRun.events.push(String(title)));
@@ -894,7 +913,9 @@ describe('the backup screen after a failed repair (#305)', () => {
     openUrl.mockResolvedValue(undefined);
     interruptedRestore();
     container().beforeCall = (call) => {
-      if (call.startsWith('rename data ')) throw new MockForeignError('EIO /private/secret');
+      if (call.startsWith('rename restore-staging ')) {
+        throw new MockForeignError('EIO /private/secret');
+      }
     };
     await openApp('/more/backup');
     await drawNotice();
@@ -906,7 +927,7 @@ describe('the backup screen after a failed repair (#305)', () => {
 
     const draft = decodeURIComponent(String(openUrl.mock.calls[0]?.[0]));
     expect(draft).toContain('code: restore-recovery-failed');
-    expect(draft).toContain('details: R11-previous');
+    expect(draft).toContain('details: R11-staging');
   });
 
   it('asks only for the restart if nothing else helps', async () => {

@@ -33,8 +33,12 @@
  * does not know. `restore-check.started` makes a check that crashed fail at the next start, so it
  * rolls back instead of looping.
  *
- * **When a step fails at runtime.** After R9 there is no cancel. A failed rename or delete of
- * R11, the pass or the rollback ends with `restart-required`: the app asks the user to close it
+ * **When `data/` cannot be renamed** (the first rename of R11), nothing has moved, so the restore is
+ * undone at once: the marker is deleted if the device shows the state before R11 again
+ * (`takeBackMarker`, #396). If that is in doubt, the next paragraph applies.
+ *
+ * **When a step fails at runtime.** After R9 there is no cancel. Any other failed rename or delete
+ * of R11, the pass or the rollback ends with `restart-required`: the app asks the user to close it
  * completely, and start-up recovery continues from the state the step left (ADR-0012 §5; the
  * restart triggers of issue #59). A failed P1 leaves the R12 row with `restore-check.started`,
  * so that start rolls back: "without rollback once its first rename has succeeded", and P1's had
@@ -176,7 +180,7 @@ export type RestoreSwapStep =
   | 'rollback-cleanup'
   /** Unreadable marker between R11's renames: `data.previous/` → `data/`. */
   | 'undo-previous'
-  /** Unreadable marker before R12: the marker deleted. */
+  /** Unreadable marker before R12, or `data/` could not be renamed: the marker deleted. */
   | 'undo-marker';
 
 /** Where `swapRestoredData` starts: at R11, at R11's second rename, or at R12. */
@@ -213,8 +217,11 @@ export type RestoreCheckFailure =
 export type SwapRestoredDataOutcome<Connection> =
   /** The restored data is in place and checked; `connection` is the app's one handle now. */
   | { readonly status: 'restored'; readonly connection: Connection }
-  /** The check failed and was rolled back: the old data is in `data/` again, unchanged. */
-  | { readonly status: 'undone'; readonly check: RestoreCheckFailure }
+  /**
+   * The old data is in `data/`, unchanged, and the marker is gone. `check` says why the check failed
+   * that was rolled back; null if R12 never ran because `data/` could not be renamed.
+   */
+  | { readonly status: 'undone'; readonly check: RestoreCheckFailure | null }
   /**
    * A step failed at runtime. The app asks for a restart, and start-up recovery finishes from the
    * state `step` left (ADR-0012 §5). No connection is open, except with `connectionMayBeOpen`.
@@ -291,7 +298,10 @@ export async function swapRestoredData<Connection>(
     notClosed: null,
     checkCrashed: false,
   };
-  const swapFailure = runSteps(renameIntoPlace(run, from));
+  const startFailure = runSteps([confirmStartStep(run, from)]);
+  if (startFailure !== null) return restartRequired(run, startFailure, false);
+  const swapFailure = runSteps(renameSteps(run, from));
+  if (swapFailure?.step === 'R11-previous') return takeBackMarker(run, swapFailure);
   if (swapFailure !== null) return restartRequired(run, swapFailure, false);
   const check = await checkRestoredData(run);
   return check.passed ? finishPass(run, check.connection) : rollBack(run, check);
@@ -334,8 +344,9 @@ export function rollBackRestore(
 }
 
 /**
- * Undoes a restore whose marker is unreadable before or between R11's renames (ADR-0012 §5):
- * `data.previous/` back to `data/` if `from` asks for it, then the marker deleted. The normal
+ * Undoes a restore whose marker is unreadable before or between R11's renames (ADR-0012 §5), or
+ * whose `data/` could not be renamed (`takeBackMarker`): `data.previous/` back to `data/` if `from`
+ * asks for it, then the marker deleted. The normal
  * start's cleanup removes the rest; an interrupted undo stays in one of the two R11 rows.
  *
  * @returns null if every step passed, else the step that failed (reported).
@@ -452,7 +463,7 @@ function stepsFrom(steps: readonly SwapStep[], from: RestoreSwapStep): readonly 
 }
 
 /**
- * R11 from `from` on; from `R12-start` on, only its checks. The marker must be in place first:
+ * What must hold before a run from `from` on touches anything. The marker must be in place first:
  * renaming `data/` without it would leave a state the start-up table does not know. P1's target
  * (and for a zip P2 (b)'s) must be free too, checked before anything moves: found only after R12
  * passed, it would stop the pass with both data sets already swapped.
@@ -461,12 +472,9 @@ function stepsFrom(steps: readonly SwapStep[], from: RestoreSwapStep): readonly 
  * uses them. `run.checkCrashed` keeps that decision, so the pass can no longer be reached. A
  * `restore-check.started` that is no regular file at its path fails the step.
  */
-function renameIntoPlace<Connection>(
-  run: SwapRun<Connection>,
-  from: RestoreSwapStart,
-): readonly SwapStep[] {
+function confirmStartStep<Connection>(run: SwapRun<Connection>, from: RestoreSwapStart): SwapStep {
   const { paths, entries } = run;
-  const confirmStart: SwapStep = {
+  return {
     step: from,
     action: () => {
       entries.confirm(paths.marker, 'file');
@@ -477,6 +485,11 @@ function renameIntoPlace<Connection>(
       for (const target of oldDataTargets(run)) entries.confirmAbsent(target);
     },
   };
+}
+
+/** R11's renames from `from` on; none from `R12-start` on. */
+function renameSteps({ paths, entries }: StepContext, from: RestoreSwapStart): readonly SwapStep[] {
+  if (from === 'R12-start') return [];
   const renames: SwapStep[] = [
     {
       step: 'R11-previous',
@@ -487,7 +500,34 @@ function renameIntoPlace<Connection>(
       action: () => entries.rename(paths.staging, paths.data, 'directory'),
     },
   ];
-  return [confirmStart, ...(from === 'R12-start' ? [] : stepsFrom(renames, from))];
+  return stepsFrom(renames, from);
+}
+
+/**
+ * Undoes the restore after the rename of `data/` failed, so that a fault that stays does not lock
+ * the user out of data that is still in place (ADR-0012, addendum on #396). A failure that was
+ * reported can have renamed all the same. So the marker is deleted only if the device shows the
+ * state before R11 again: marker, `data/` and `restore-staging/` confirmed at their own paths, and
+ * nothing at `data.previous/`. In doubt it stays, and start-up recovery decides from the state it
+ * finds. Nothing else is touched here; the cleanup removes the rest once the marker is gone.
+ */
+function takeBackMarker<Connection>(
+  run: SwapRun<Connection>,
+  failure: StepFailure,
+): SwapRestoredDataOutcome<Connection> {
+  const { paths, entries, options } = run;
+  const confirmUntouched: SwapStep = {
+    step: 'undo-marker',
+    action: () => {
+      entries.confirm(paths.marker, 'file');
+      entries.confirm(paths.data, 'directory');
+      entries.confirm(paths.staging, 'directory');
+      entries.confirmAbsent(paths.previous);
+    },
+  };
+  const outcome = restartRequired(run, failure, false);
+  if (runReported([confirmUntouched], options.report) !== null) return outcome;
+  return undoRestore(options, 'undo-marker') === null ? { status: 'undone', check: null } : outcome;
 }
 
 /** How R12 ended. */

@@ -15,7 +15,8 @@
  *
  * The steps themselves are those of the running restore (`restore-swap.ts`); this module only
  * decides which of them apply. An unreadable `restore.json` undoes the restore in both R11 rows,
- * rolls back in the R12 row, and finishes the pass with the current time as `<ms>`.
+ * rolls back in the R12 row, and finishes the pass with the current time as `<ms>`. If `data/`
+ * cannot be renamed in the `R11` row, the restore is undone as well (`restore-swap.ts`, #396).
  *
  * **Anything else is not touched.** The outcome is then `failed` (`restore-recovery-failed`), with
  * nothing renamed, deleted or created. Besides the states the ADR names, that includes states no

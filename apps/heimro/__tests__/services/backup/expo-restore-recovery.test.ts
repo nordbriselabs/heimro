@@ -287,6 +287,28 @@ describe('the repair with the real adapters', () => {
     expect(entries()).not.toContain('data.failed');
   });
 
+  it('opens the old data under the lock and the latch if data/ cannot be renamed (#396)', async () => {
+    const locked: Record<string, boolean | undefined> = {};
+    container().beforeCall = (call) => {
+      calls.push(call);
+      locked[call] = globalThis.__nordbriseWalloryDataLock?.isBusy();
+      if (call === 'rename data data.previous') throw new Error('EIO');
+    };
+
+    expect((await startApp())?.status).toBe('undone');
+
+    expect(openData()).toBe('old');
+    expect(container().connections.size).toBe(1);
+    const order = ['delete restore.json', 'open home.db', 'release latch'];
+    expect(calls.filter((call) => order.includes(call))).toEqual(order);
+    expect(locked).toMatchObject({ 'open home.db': true, 'release latch': true });
+    expect(globalThis.__nordbriseWalloryDataLock?.isBusy()).toBe(false);
+    // Left to the start cleanup, which runs only without a marker.
+    expect(entries()).toEqual(
+      expect.arrayContaining(['restore-staging/home.db', 'backups/safety/pending.zip']),
+    );
+  });
+
   it('names the kept old data by the clock if the marker is unreadable', async () => {
     // P1 is done and there is no safety backup: the old data must not be left to the cleanup.
     removeTree(path('restore-staging'));
@@ -397,7 +419,7 @@ describe('the log', () => {
     const wasDevelopment = scope.__DEV__;
     scope.__DEV__ = false;
     try {
-      failOn('rename data data.previous');
+      failOn('rename restore-staging data');
       expect((await startApp())?.status).toBe('failed');
       expect(warnings).not.toHaveBeenCalled();
     } finally {

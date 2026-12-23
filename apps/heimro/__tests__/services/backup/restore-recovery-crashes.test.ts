@@ -166,6 +166,77 @@ const failedPassSteps: Readonly<Record<string, (step: DeviceStep) => boolean>> =
   'P3, restore-check.started': ({ name }) => name === 'delete restore-check.started',
 };
 
+const RENAME_DATA = 'rename data data.previous';
+const renamesData = ({ name }: DeviceStep): boolean => name === RENAME_DATA;
+const deletesMarker = ({ name }: DeviceStep): boolean => name === 'delete restore.json';
+
+describe('data/ can never be renamed (#396)', () => {
+  const stuck: AppStart = { fails: renamesData };
+
+  it.each([
+    ['zip', VALID],
+    ['folder', FOLDER],
+  ] as const)(
+    'the old data opens at the next start, wherever the app ended (safety: %s)',
+    async (safety, marker) => {
+      const root = createDeviceState((files) => void setUpRestore(files, { safety }), marker);
+      const whole = await startApp(root, stuck);
+      expectSafe(whole);
+      expect(whole.automatic?.status).toBe('undone');
+      expect(whole.started?.status.kind).toBe('ready');
+      const changes = namesOf(whole.steps.filter((step) => step.changes && !isGuardStep(step)));
+      expect(changes).toEqual([
+        'acquire latch',
+        RENAME_DATA,
+        'delete restore.json',
+        'open normally',
+        'release latch',
+      ]);
+
+      for (const { index } of whole.steps) {
+        for (const when of ['before', 'after'] as const) {
+          const ended = await startApp(root, { ...stuck, endsAt: endsAtIndex(index, when) });
+          expect(ended.ended).toBe(true);
+          expectSafe(ended);
+          for (const state of [endProcess(ended.after), losePower(ended.after)]) {
+            const next = await startApp(state, stuck);
+            expectSafe(next);
+            expect(next.started?.status.kind).toBe('ready');
+            expect([dataOf(next.after), rowOf(next.after)]).toEqual(['old', 'normal']);
+            expect(next.after).toMatchObject({ latchHeld: false, openConnections: 1 });
+          }
+        }
+      }
+    },
+  );
+
+  it('keeps the marker if the rename landed, and the next start finishes the restore', async () => {
+    const first = await startApp(interrupted(), {
+      fails: (step) => renamesData(step) && 'landed',
+    });
+
+    expectSafe(first);
+    expect(first.automatic).toMatchObject({ failure: 'R11-previous', restartRequired: false });
+    expect(rowOf(first.after)).toBe('R11-second');
+    const next = await startApp(endProcess(first.after), stuck);
+    expect(next.automatic?.status).toBe('restored');
+    expect(dataOf(next.after)).toBe('restored');
+  });
+
+  it('opens the old data at the retry if deleting the marker landed but reported a failure', async () => {
+    const outcome = await startApp(interrupted(), {
+      retries: true,
+      fails: (step) => renamesData(step) || (deletesMarker(step) && 'landed'),
+    });
+
+    expectSafe(outcome);
+    expect(outcome.automatic).toMatchObject({ status: 'failed', failure: 'R11-previous' });
+    expect(outcome.retry?.status).toBe('not-needed');
+    expect(outcome.started?.status.kind).toBe('ready');
+    expect([dataOf(outcome.after), rowOf(outcome.after)]).toEqual(['old', 'normal']);
+  });
+});
+
 describe('the app ends at any step, any number of times', () => {
   /** What a start may meet besides its end: each is one way a step can go wrong on the device. */
   const conditions: readonly AppStart[] = [
@@ -175,6 +246,10 @@ describe('the app ends at any step, any number of times', () => {
     { fails: ({ name }) => name === 'guard create' },
     { fails: ({ name }) => name === 'guard remove' },
     { fails: ({ name }) => name === 'release latch' },
+    { fails: renamesData },
+    { fails: (step) => renamesData(step) && 'landed' },
+    { fails: (step) => renamesData(step) || deletesMarker(step) },
+    { fails: (step) => renamesData(step) || (deletesMarker(step) && 'landed') },
     ...Object.values(failedPassSteps).flatMap((fails): readonly AppStart[] => [
       { fails },
       { fails: (step) => fails(step) || step.name === 'close' },
@@ -216,7 +291,7 @@ describe('the app ends at any step, any number of times', () => {
       for (const condition of conditions) {
         const start = { ...condition, retries: true };
         const whole = await startApp(state, start);
-        const failures = whole.steps.filter((step) => condition.fails?.(step) === true);
+        const failures = whole.steps.filter((step) => Boolean(condition.fails?.(step)));
         // Up to its first failure, a start is the same as under the condition without `fails`,
         // which runs too. So nothing new happens before it, or at all if nothing failed.
         const from = condition.fails === undefined ? 0 : failures[0]?.index;
@@ -278,6 +353,7 @@ describe('the app ends at any step, any number of times', () => {
       'with a ZIP as safety backup',
       [interrupted()],
       [
+        RENAME_DATA,
         'rename data.previous data.discard',
         ...p2WithZip,
         // P2 (b), at a start after P2 (a) that found the marker again.

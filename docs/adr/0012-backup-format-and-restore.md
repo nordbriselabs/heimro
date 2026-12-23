@@ -596,6 +596,37 @@ Decided in the addenda of [ADR-0052](0052-folder-fallback-only-for-an-unreadable
 - **§6, folder fallback:** the old data is also kept as `data.damaged-<ms>/` if something in it cannot be
   read, the same failure came back after a full restart, storage is not short, and the user chose it.
 
+## Addendum 2026-12-23: `data/` cannot be renamed (#396)
+
+Until now a failed first rename of R11 left the marker. If the fault stayed, every start ended in
+`restore-recovery-failed`, although the old data was still in `data/`. New rule, for the running restore
+(R11) and for the R11 row of section 5:
+
+- **The restore is undone at once, not tried again.** The rename is the first step that touches `data/`,
+  so nothing has to be moved back. A passing fault costs the user a second restore, never data.
+- **Only in the state before R11.** A failure that was reported can have renamed all the same. So after
+  it, `lstat` and `realpath` must show the marker, `data/` and `restore-staging/` at their own paths, and
+  `lstat` nothing at `data.previous/`. Otherwise, or if one of these calls fails, the marker stays and
+  the step has failed as before: the app asks for a restart, or the start ends in
+  `restore-recovery-failed`, and the next repair goes on from the row it finds.
+- **Order as for an unreadable marker:** the marker is deleted first and alone. `restore-staging/` and
+  `pending.zip` are left to the leftover cleanup, which never runs with a marker. The app can end between
+  any two steps: with the marker it is the R11 row again, without it a normal start.
+- **The result is `undone`** ("Wiederherstellung rückgängig gemacht"). The database then starts normally
+  once, on the old data, and only after that the data lock and the latch of ADR-0046 are released. In a
+  running app that start is needed because R10 closed the connection (#364). ADR-0046 §6 applies as for
+  every other undo that leaves `restore-staging/`.
+- **If deleting the marker fails too,** the marker counts as still there: the step has failed as before.
+
+Not covered, unchanged: a check before the rename that fails (no marker, or a taken target of P1 or P2,
+ADR-0029 §2), and every later step. If `restore-staging/` cannot be renamed after `data/` was, the start
+still ends in `restore-recovery-failed`.
+
+**Residual risk – power loss right after the undo:** without `fsync` the deleted marker can come back
+after the cleanup has already removed `restore-staging/`. The next start then takes the state for the
+"finish the pass" row and says "restored", with the old data complete in `data/`. The undo of an
+unreadable marker has the same risk. No data is lost.
+
 ## References
 
 - [APPNOTE], sections 4.3–4.5: local header, data descriptor, ZIP64.

@@ -99,8 +99,11 @@ export type EndsAt = (step: DeviceStep) => 'before' | 'after' | null;
 /** How one start of the app goes. */
 export interface AppStart {
   readonly endsAt?: EndsAt;
-  /** True for a step that throws and changes nothing; the app goes on. */
-  readonly fails?: (step: DeviceStep) => boolean;
+  /**
+   * True for a step that throws and changes nothing, `landed` for one that throws although it took
+   * effect; the app goes on.
+   */
+  readonly fails?: (step: DeviceStep) => boolean | 'landed';
   /** What `PRAGMA quick_check` says. Default true. */
   readonly checkPasses?: boolean;
   /** Whether the user taps "Erneut versuchen" once, if the automatic run failed. */
@@ -321,9 +324,11 @@ function createStepper({ endsAt, fails }: AppStart) {
     const end = endsAt?.(current) ?? null;
     ended = end !== null;
     if (end === 'before') throw new AppEnded();
-    if (fails?.(current) === true) throw new StepFailed();
+    const failure = fails?.(current) ?? false;
+    if (failure === true) throw new StepFailed();
     const result = action();
     if (ended) throw new AppEnded();
+    if (failure === 'landed') throw new StepFailed();
     return result;
   }
   return { steps, step, hasEnded: () => ended };

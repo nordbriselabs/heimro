@@ -772,6 +772,41 @@ describe('recoverInterruptedRestore – every other state', () => {
   });
 });
 
+describe('recoverInterruptedRestore – data/ cannot be renamed (#396)', () => {
+  it.each(['zip', 'folder'] as const)(
+    'takes the marker back; the next cleanup keeps the old data (safety: %s)',
+    async (safety) => {
+      const device = await deviceIn('R11', { safety });
+      device.files.failOn('rename', DATA);
+
+      expect(await device.recover()).toEqual({ status: 'undone' });
+
+      expect(device.log()).toEqual(['rename data data.previous', 'removeFile restore.json']);
+      expectNoMarkers(device.stat);
+      runNormalStartCleanup(device);
+      expect(dataSetAt(device.stat, DATA)).toBe('old');
+      expect(device.stat.lstat(STAGING)).toBeNull();
+      expect(device.stat.lstat(PENDING)).toBeNull();
+      expect(sizeOf(device.stat, SAFETY)).toBe(SAFETY_ZIP_SIZE);
+    },
+  );
+
+  it('ends as failed and stays in the row if the marker cannot be deleted either', async () => {
+    const device = await deviceIn('R11');
+    device.files.failOn('rename', DATA);
+    device.files.failOn('removeFile', MARKER);
+
+    expect(await device.recover()).toEqual({
+      status: 'failed',
+      row: 'R11',
+      failure: 'R11-previous',
+      restartRequired: false,
+    });
+    expect(startUpRow(device.stat)).toBe('R11');
+    expect(dataSetAt(device.stat, DATA)).toBe('old');
+  });
+});
+
 describe('recoverInterruptedRestore – a step fails', () => {
   it.each<{
     row: RestoreRecoveryRow;
@@ -780,7 +815,6 @@ describe('recoverInterruptedRestore – a step fails', () => {
     failure: string;
     unreadable?: boolean;
   }>([
-    { row: 'R11', mutation: 'rename', path: DATA, failure: 'R11-previous' },
     { row: 'R11-second', mutation: 'rename', path: STAGING, failure: 'R11-staging' },
     { row: 'R12', mutation: 'rename', path: PREVIOUS, failure: 'P1' },
     { row: 'finish-pass', mutation: 'rename', path: PENDING, failure: 'P2' },
