@@ -18,6 +18,10 @@ import {
   type EmptyTrashRequest,
 } from '../../../features/trash/empty-trash';
 import { i18n } from '../../../i18n';
+import {
+  DataReplacedError,
+  RestartRequiredError,
+} from '../../../services/data-access/guarded-repositories';
 import type { AskDialog, Dialog } from '../../../services/dialog';
 import type { EmptyTrashOutcome } from '../../../services/trash/empty-trash';
 
@@ -246,8 +250,153 @@ describe('confirmAndEmptyTrash', () => {
     });
   });
 
+  it('keeps "Erneut versuchen" and its text for a read the device failed (#355)', async () => {
+    const fake = fakeCalls();
+    fake.listFailures.push(new DatabaseError({ code: 'read-failed', entity: 'room' }));
+    const { ask, shown } = fakeAsk('retry', 'empty');
+
+    await expect(confirmAndEmptyTrash(fake.request, deps(ask))).resolves.toMatchObject({
+      kind: 'done',
+    });
+    expect(shown[0]).toEqual({
+      title: 'Papierkorb nicht vollständig geleert',
+      message:
+        'Heimro konnte den Papierkorb nicht lesen. Es wurde nichts gelöscht. Erneut versuchen.',
+      buttons: [
+        { choice: 'close', label: 'Schließen', style: 'cancel' },
+        { choice: 'retry', label: 'Erneut versuchen', style: 'default' },
+      ],
+      dismissChoice: 'close',
+    });
+    expect(fake.calls).toEqual(['list', 'list', 'empty']);
+  });
+
+  const REPLACED_DIALOG = {
+    title: 'Papierkorb nicht geleert',
+    message:
+      'Heimro hat die Daten inzwischen neu geladen, zum Beispiel aus einem Backup. Es wurde nichts gelöscht. Den Papierkorb neu öffnen und nachsehen, was jetzt darin liegt.',
+    buttons: [{ choice: 'close', label: 'Schließen', style: 'cancel' }],
+    dismissChoice: 'close',
+  };
+
+  it('offers no "Erneut versuchen" over repositories of replaced data (#355)', async () => {
+    const fake = fakeCalls();
+    fake.listFailures.push(new DataReplacedError());
+    const { ask, shown } = fakeAsk('close');
+
+    await expect(confirmAndEmptyTrash(fake.request, deps(ask))).resolves.toEqual({
+      kind: 'failed',
+      reload: false,
+    });
+    expect(shown).toEqual([REPLACED_DIALOG]);
+    expect(fake.calls).toEqual(['list']);
+  });
+
   it.each([
-    ['not-normal-mode', 'Heimro kann die Daten gerade nicht ändern.'],
+    ['a failed check', true],
+    ['a failed read', false],
+  ])(
+    'offers no second "Erneut versuchen" when the data were replaced after %s (#355)',
+    async (_case, afterCheck) => {
+      const fake = fakeCalls();
+      const answers = afterCheck ? ['empty', 'retry', 'close'] : ['retry', 'close'];
+      if (afterCheck) fake.outcomes.push({ kind: 'check-failed' });
+      else fake.listFailures.push(new Error('synthetic read failure'));
+      const { ask, shown } = fakeAsk(...answers);
+      const replacing = ((dialog: Dialog<string>) => {
+        // The data are replaced while the dialog with the retry is open.
+        if (dialog.buttons.some((button) => button.choice === 'retry')) {
+          fake.listFailures.push(new DataReplacedError());
+        }
+        return ask(dialog);
+      }) as AskDialog;
+
+      await expect(confirmAndEmptyTrash(fake.request, deps(replacing))).resolves.toEqual({
+        kind: 'failed',
+        reload: false,
+      });
+      expect(shown).toHaveLength(answers.length);
+      expect(shown.at(-1)).toEqual(REPLACED_DIALOG);
+    },
+  );
+
+  it.each([
+    [
+      'a restart is needed',
+      new RestartRequiredError(),
+      'Bitte Heimro neu starten',
+      'Heimro ganz schließen',
+    ],
+    [
+      'a stored value is unreadable',
+      new DatabaseError({
+        code: 'invalid-stored-value',
+        table: 'room',
+        id: id('1'),
+        column: 'deleted_at',
+      }),
+      'Eintrag nicht lesbar',
+      'Heimro aktualisieren.',
+    ],
+    [
+      'the storage is full',
+      new DatabaseError({
+        code: 'write-failed',
+        step: 'statement',
+        reason: 'storage-full',
+        entity: 'room',
+      }),
+      'Papierkorb nicht vollständig geleert',
+      'kein Speicher mehr frei',
+    ],
+  ])('offers "Schließen" only when %s (#355)', async (_case, error, title, text) => {
+    const fake = fakeCalls();
+    fake.listFailures.push(error);
+    const { ask, shown } = fakeAsk('close');
+
+    await expect(confirmAndEmptyTrash(fake.request, deps(ask))).resolves.toEqual({
+      kind: 'failed',
+      reload: false,
+    });
+    expect(shown[0]?.title).toBe(title);
+    expect(shown[0]?.message).toContain(text);
+    expect(shown[0]?.buttons.map((button) => button.choice)).toEqual(['close']);
+  });
+
+  it('reads the trash again after a failure that asks for it (#355)', async () => {
+    const fake = fakeCalls();
+    fake.listFailures.push(
+      new DatabaseError({ code: 'entity-not-found', entity: 'room', id: id('1') }),
+    );
+    const { ask, shown } = fakeAsk('reload');
+
+    await expect(confirmAndEmptyTrash(fake.request, deps(ask))).resolves.toEqual({
+      kind: 'failed',
+      reload: true,
+    });
+    expect(shown[0]?.buttons.map((button) => button.choice)).toEqual(['reload']);
+  });
+
+  it('claims only that nothing was deleted when the database is not open normally (#355)', async () => {
+    const fake = fakeCalls();
+    fake.outcomes.push({ kind: 'not-normal-mode' });
+    const { ask, shown } = fakeAsk('empty', 'close');
+
+    await expect(confirmAndEmptyTrash(fake.request, deps(ask))).resolves.toEqual({
+      kind: 'failed',
+      reload: false,
+    });
+    // The start may have failed after the data were replaced: the trash may be another one.
+    expect(shown[1]).toEqual({
+      title: 'Papierkorb nicht vollständig geleert',
+      message:
+        'Heimro kann die Daten gerade nicht ändern. Es wurde nichts gelöscht. Heimro ganz schließen und wieder öffnen, dann erneut versuchen.',
+      buttons: [{ choice: 'close', label: 'Schließen', style: 'cancel' }],
+      dismissChoice: 'close',
+    });
+  });
+
+  it.each([
     ['restore-marker', 'Eine Wiederherstellung aus einem Backup ist noch nicht abgeschlossen.'],
   ] as const)('explains %s with "Schließen" only', async (kind, start) => {
     const fake = fakeCalls();

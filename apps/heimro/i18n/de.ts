@@ -1389,9 +1389,10 @@ export const de = {
     // The group is no longer in the trash as listed (restored, purged, or changed meanwhile).
     notInTrash:
       'Der Eintrag liegt nicht mehr so im Papierkorb, wie er angezeigt wurde. Es wurde nichts gelöscht. Neu laden, um den aktuellen Stand zu sehen.',
-    // The database is not open normally (safe mode, or closed after an error).
+    // The database is not open normally (safe mode, or closed after an error). It says nothing about
+    // the item: the start may have failed after the data were replaced (#355).
     notNormalMode:
-      'Heimro kann die Daten gerade nicht ändern. Der Eintrag liegt unverändert im Papierkorb. Heimro ganz schließen und wieder öffnen, dann erneut versuchen.',
+      'Heimro kann die Daten gerade nicht ändern. Es wurde nichts gelöscht. Heimro ganz schließen und wieder öffnen, dann erneut versuchen.',
     // The data were replaced after the confirmation was shown (#354). It says nothing about the
     // item: the new data may hold it or not.
     dataReplaced:
@@ -1535,8 +1536,9 @@ export const de = {
     // The run ended with an error before it went through every group.
     runFailed:
       'Beim Leeren des Papierkorbs ist ein Fehler aufgetreten. Was endgültig gelöscht ist, bleibt gelöscht, alles andere liegt unverändert im Papierkorb. Neu laden und erneut versuchen.',
+    // Says nothing about the trash, as `trashPurge.notNormalMode` (#355).
     notNormalMode:
-      'Heimro kann die Daten gerade nicht ändern. Der Papierkorb ist unverändert. Heimro ganz schließen und wieder öffnen, dann erneut versuchen.',
+      'Heimro kann die Daten gerade nicht ändern. Es wurde nichts gelöscht. Heimro ganz schließen und wieder öffnen, dann erneut versuchen.',
     // The data were replaced after the confirmation was shown (#354): nothing was deleted at all.
     notEmptiedTitle: 'Papierkorb nicht geleert',
     dataReplaced:
