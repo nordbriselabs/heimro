@@ -3,7 +3,7 @@
 // real, and the files, the steps B2–B8 and the share dialog are fakes. The rest gives the screen a
 // fake service and checks what it shows and offers. Synthetic data only.
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
-import type { BackupSnapshot } from '@nordbrise/home-core';
+import type { BackupSnapshot, DeviceId } from '@nordbrise/home-core';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { router } from 'expo-router';
 import { shareAsync } from 'expo-sharing';
@@ -54,6 +54,7 @@ jest.mock('expo-sharing', () => ({
 }));
 
 const DOCUMENTS = FAKE_DOCUMENT_DIRECTORY;
+const DEVICE_ID = '01900000-0000-7000-8000-0000000000d1' as DeviceId;
 /** 2027-01-01, 12:00 on the device, whatever its time zone. */
 const NOW = new Date(2027, 0, 1, 12).getTime();
 const ZIP = `${DOCUMENTS}/backups/manual/${NOW}/Heimro-Backup-2027-01-01.zip`;
@@ -153,6 +154,7 @@ describe('from the tap to the shared file', () => {
       },
       source,
       steps,
+      readDeviceId: () => DEVICE_ID,
       deviceBackup: {
         fileStat: fileStatOverKind(files.kind),
         exclusion: createFakeBackupExclusion(),
@@ -280,6 +282,8 @@ describe('from the tap to the shared file', () => {
   it('asks in safe mode before it replaces a previous backup', async () => {
     const files = createFakeLeftoverFiles();
     files.addFile(PREVIOUS_ZIP, storedZip());
+    // Made from the same database, or it would stay (ADR-0054).
+    files.addFile(`${DOCUMENTS}/backups/manual/${PREVIOUS_MS}/origin-${DEVICE_ID}.mark`);
     const alert = spyOnAlert();
     await render(<BackupScreen service={realService(files, { kind: 'safe' })} />);
 
@@ -327,6 +331,7 @@ const createdWith = (overrides: Partial<CreatedBackup> = {}): CreateBackupOutcom
     size: 12_300_000,
     missingFiles: 0,
     protectedBackups: null,
+    otherDataBackups: null,
     ...overrides,
   },
 });

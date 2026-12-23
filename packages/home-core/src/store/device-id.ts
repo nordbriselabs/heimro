@@ -87,6 +87,25 @@ export function ensureDeviceId(db: MigratedDatabase, newId: IdGenerator): Device
   return replaceInvalidDeviceId(db, newId);
 }
 
+/**
+ * The device ID stored in `db`, or null if the row is missing or holds no valid ID. It only reads,
+ * so it also serves a database that safe mode never writes, whatever its schema version: the table
+ * and the key are permanent. The app recognises by it which backups were made from this database
+ * (ADR-0054).
+ *
+ * @throws {DatabaseError} `read-failed` with `entity` null if the row cannot be read, also when
+ *   there is no `device_local` table. The driver's error is the hidden `cause`.
+ */
+export function readDeviceId(db: SyncDatabase): DeviceId | null {
+  let stored: unknown;
+  try {
+    stored = selectStoredValue(db);
+  } catch (error) {
+    throw new DatabaseError({ code: 'read-failed', entity: null }, { cause: error });
+  }
+  return isDeviceId(stored) ? stored : null;
+}
+
 /** Inserts the missing `device_id` row with a new ID, unless another connection wrote one first. */
 function createDeviceId(db: MigratedDatabase, newId: IdGenerator): DeviceId {
   const created = generatedDeviceId(newId);

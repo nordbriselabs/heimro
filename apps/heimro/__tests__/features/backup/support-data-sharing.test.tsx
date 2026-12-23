@@ -400,6 +400,7 @@ describe('a new backup while the shared file is still there', () => {
       size: 1,
       missingFiles: 0,
       protectedBackups: null,
+      otherDataBackups: null,
     },
   };
   const NO_SPACE: CreateBackupOutcome = {

@@ -162,6 +162,12 @@ const isIntact = (path: string): boolean => {
 const lastBackupAt = (): unknown[] =>
   execute(sql`SELECT value FROM device_local WHERE key = 'last_backup_at'`);
 
+/** The name of the origin marker of backups of the live database (ADR-0054). */
+function originFile(): string {
+  const [row] = execute(sql`SELECT value FROM device_local WHERE key = 'device_id'`);
+  return `origin-${(row as { readonly value: string }).value}.mark`;
+}
+
 beforeEach(() => {
   // The start and the backup steps log what they report in development builds, which Jest is.
   jest.spyOn(console, 'warn').mockImplementation(() => undefined);
@@ -219,7 +225,7 @@ describe('createLiveManualBackup', () => {
       changes.indexOf(`${backup.zipPath}.partial`),
     );
     expect(lastBackupAt()).toEqual([expect.objectContaining({ value: String(backup.takenAt) })]);
-    // B9: nothing but the ZIP and its marker stays; the folders are out of the device backup.
+    // B9: nothing but the ZIP and its markers stays; the folders are out of the device backup.
     expect(
       container()
         .documentEntries()
@@ -230,6 +236,7 @@ describe('createLiveManualBackup', () => {
       folder,
       `${folder}/${name}`,
       `${folder}/normal-mode.mark`,
+      `${folder}/${originFile()}`,
       'snapshots',
     ]);
     expect(container().excluded).toEqual([inDocuments('backups'), inDocuments('backup-work')]);
@@ -282,6 +289,50 @@ describe('createLiveManualBackup', () => {
       [first.zipPath, third.zipPath].sort(),
     );
   });
+
+  const emptyStarts: [string, () => void][] = [
+    [
+      'home.db is empty',
+      () => {
+        makeFolder(inDocuments('data'));
+        writeBytes(inDocuments('data/home.db'), new Uint8Array());
+      },
+    ],
+    ['data/ is gone', () => undefined],
+    ['data/ is an empty folder', () => makeFolder(inDocuments('data'))],
+  ];
+
+  it.each(emptyStarts)(
+    'keeps the last good backup when the app started empty because %s (#400)',
+    async (_case, leaveData) => {
+      service.liveNoBackupReason();
+      seed();
+      const old = createdBackup(await service.createLiveManualBackup(request()));
+      const oldBytes = readBytesOf(old.zipPath);
+      releaseDatabase()?.connection?.close();
+      removeTree(inDocuments('data'));
+      removeTree(inDocuments('snapshots'));
+      leaveData();
+      expect(service.liveNoBackupReason()).toBeNull();
+      expect(execute(sql`SELECT id FROM property`)).toEqual([]);
+
+      const empty = createdBackup(await service.createLiveManualBackup(request()));
+      // The user enters something: the database is no longer empty, but still not the old one.
+      execute(
+        sql`INSERT INTO property (id, name, created_at, updated_at) VALUES (${PROPERTY_ID}, 'New house', 1, 1)`,
+      );
+      const latest = createdBackup(await service.createLiveManualBackup(request()));
+
+      expect(readBytesOf(old.zipPath)).toEqual(oldBytes);
+      const kept = { count: 1, takenAt: old.takenAt, shareablePath: old.zipPath };
+      expect([empty.otherDataBackups, latest.otherDataBackups]).toEqual([kept, kept]);
+      // The backup of the empty database is the previous one of the same data, so it goes.
+      const zips = container()
+        .documentEntries()
+        .filter((path) => path.endsWith('.zip'));
+      expect(zips.map(inDocuments)).toEqual([old.zipPath, latest.zipPath].sort());
+    },
+  );
 
   it('writes nothing and keeps the lock free after a cancel', async () => {
     const outcome = await service.createLiveManualBackup(request({ signal: { aborted: true } }));
@@ -450,6 +501,8 @@ describe('a backup after a failed database start', () => {
     for (const folder of ['backups', 'backups/manual', PREVIOUS]) makeFolder(inDocuments(folder));
     const path = inDocuments(`${PREVIOUS}/Heimro-Backup-2026-12-01.zip`);
     writeBytes(path, storedZip());
+    // Made from the same database, or it would stay (ADR-0054).
+    writeBytes(inDocuments(`${PREVIOUS}/${originFile()}`), new Uint8Array());
     return path;
   }
 
@@ -479,6 +532,7 @@ describe('a backup after a failed database start', () => {
       'backups/manual',
       `backups/manual/${backup.takenAt}`,
       expect.stringMatching(/\.zip$/),
+      `backups/manual/${backup.takenAt}/${originFile()}`,
     ]);
   });
 

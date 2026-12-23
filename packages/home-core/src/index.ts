@@ -109,7 +109,7 @@ export {
   type WallPhotoSummary,
   type WallRepository,
 } from './repositories';
-export { ensureDeviceId, type DeviceId } from './store/device-id';
+export { ensureDeviceId, readDeviceId, type DeviceId } from './store/device-id';
 export { recordLastBackupAt } from './store/last-backup';
 export {
   createInMemoryPurgeSkipCounter,

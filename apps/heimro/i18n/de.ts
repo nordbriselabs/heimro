@@ -853,9 +853,10 @@ export const de = {
       'Ein Backup ist eine Kopie aller Daten in Heimro, mit Fotos, Dokumenten und Papierkorb. Es liegt zuerst nur auf diesem Gerät. Geht das Gerät verloren, ist auch das Backup weg. Deshalb jedes Backup teilen und an einem anderen Ort ablegen, zum Beispiel auf einem Computer.',
     unencrypted:
       'Das Backup ist nicht verschlüsselt und enthält alles, was in Heimro gespeichert ist. Wer die Datei hat, kann alles lesen. Nur dort ablegen, wo niemand Fremdes darankommt.',
-    // Exception: a protected backup stays (ADR-0048), here and in `safeModeBackupConfirmation`.
+    // Exception: a protected backup stays (ADR-0048, ADR-0054), here and in
+    // `safeModeBackupConfirmation`.
     replaces:
-      'Ein neues Backup ersetzt das vorherige auf diesem Gerät, außer es enthält vielleicht Fotos oder Dokumente, die auf dem Gerät fehlen.',
+      'Ein neues Backup ersetzt das vorherige auf diesem Gerät, außer es enthält vielleicht Daten, die auf dem Gerät fehlen.',
     restoreLater:
       'Das Wiederherstellen aus einem Backup ist noch in Arbeit und kommt mit einem der nächsten Updates.',
     create: 'Backup erstellen',
@@ -936,10 +937,11 @@ export const de = {
           'Heimro konnte das Teilen nicht öffnen oder die Kopie nicht lesen. Das Sicherheits-Backup und die Daten in Heimro sind unverändert. Erneut teilen. Klappt es wieder nicht, den Support kontaktieren.',
       },
     },
-    // A previous backup may hold missing files, and Heimro could not protect it (ADR-0048 §3).
+    // A previous backup may hold missing files (ADR-0048 §3) or other data (ADR-0054 §2), and
+    // Heimro could not protect it.
     protectingFailed: {
       message:
-        'Auf diesem Gerät fehlen Fotos oder Dokumente. Heimro konnte nicht sicherstellen, dass ein früheres Backup erhalten bleibt, das sie vielleicht noch enthält. Deshalb wurde kein neues Backup gespeichert und kein früheres ersetzt. Die Daten sind unverändert.',
+        'Heimro konnte nicht sicherstellen, dass ein früheres Backup erhalten bleibt. Es enthält vielleicht Daten, die auf diesem Gerät fehlen. Deshalb wurde kein neues Backup gespeichert und kein früheres ersetzt. Die Daten sind unverändert.',
       affected: 'Betroffen ist das Backup vom {{moment}}.',
       next: 'Erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und das Backup erneut erstellen. Hilft auch das nicht, den Support kontaktieren.',
     },
