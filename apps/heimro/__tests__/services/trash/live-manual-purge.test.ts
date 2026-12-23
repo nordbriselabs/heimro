@@ -27,11 +27,13 @@ import {
   purgeTrashGroupLive,
 } from '../../../services/trash/live-manual-purge';
 
+/** What is there, and the names that listing the document directory reports. */
+const mockEntries = ['file:///docs', 'file:///docs/data', 'file:///docs/restore.json'];
 const mockNames = { current: ['data', 'restore.json'] };
 jest.mock('expo-file-system', () => ({
   Paths: {
     document: { uri: 'file:///docs/', list: () => mockNames.current.map((name) => ({ name })) },
-    info: () => ({ exists: true, isDirectory: true }),
+    info: (uri: string) => ({ exists: mockEntries.includes(uri), isDirectory: true }),
   },
 }));
 // The real start and file step open native modules; their wiring is tested on its own.
@@ -119,10 +121,13 @@ describe('purgeTrashGroupLive', () => {
     expect(options.onRollbackFailed).toBe(closeLiveDatabaseAfterRollbackFailed);
   });
 
-  it('does not take an unreadable document directory for one without a marker (#333)', async () => {
+  it.each([
+    ['listed as empty (#333)', []],
+    ['listed without its marker (#335)', ['data']],
+  ])('does not trust a document directory %s', async (_label, names) => {
     await purgeTrashGroupLive(CONFIRMED);
     await emptyTrashLive([CONFIRMED]);
-    mockNames.current = [];
+    mockNames.current = names;
     try {
       expect(() => passedOptions().documentNames()).toThrow(DirectoryListingFailedError);
       expect(() => passedEmptyOptions().documentNames()).toThrow(DirectoryListingFailedError);

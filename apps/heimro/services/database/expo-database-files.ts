@@ -8,11 +8,14 @@ import {
   BACKUP_WORK_FOLDER,
   BACKUPS_FOLDER,
   DATA_DISCARD_FOLDER,
+  PARTIAL_SUFFIX,
   RESTORE_CHECK_STARTED,
   RESTORE_INTERRUPTED_NOTICED_FILE,
+  RESTORE_MARKER_FILE,
   RESTORE_STAGING_FOLDER,
 } from '../backup/backup-layout';
 import { STORED_FILES_FOLDER } from '../backup/snapshot-files';
+import { START_CLEANUP_GUARD_FILE } from '../backup/start-cleanup-guard';
 import { RESTORE_MARKERS, SWAP_FOLDERS, type DatabaseFiles, type EntryKind } from './data-folder';
 import {
   DATA_FOLDER,
@@ -56,8 +59,9 @@ export class NotARegularFileError extends Error {
 }
 
 /**
- * A folder was listed as empty, but it holds a known entry or is no folder at all: its names are
- * unknown, so nothing may be concluded from them. `message` holds no path.
+ * The list of a folder lacks an entry that is there, or the folder was listed as empty and is no
+ * folder at all: its names are unknown, so nothing may be concluded from them. `message` holds no
+ * path.
  */
 export class DirectoryListingFailedError extends Error {
   override readonly name = 'DirectoryListingFailedError';
@@ -69,25 +73,38 @@ export class DirectoryListingFailedError extends Error {
 }
 
 /**
- * The fixed names the app writes directly into the document directory or into `data/`. One of them
- * inside a folder listed as empty proves that the listing failed (`entryNames`). Every name the
- * start or its repair decides by belongs here (ADR-0012 §5, ADR-0046 §1).
+ * Every fixed name the start or its repair decides by (ADR-0012 §5, ADR-0046 §1), in the document
+ * directory or in `data/`. They are looked up after every listing (`entryNames`), so a name belongs
+ * here only if nothing creates it in the background: an entry created between the listing and the
+ * lookup would look like a failed listing. The app creates all of these synchronously.
  */
-const KNOWN_NAMES: readonly string[] = [
-  // In the document directory. `snapshots/` is there from the first start on, so it gives a failed
-  // listing away even while an interrupted swap has moved `data/`.
+const DECIDING_NAMES: readonly string[] = [
   DATA_FOLDER,
-  SNAPSHOTS_FOLDER,
   ...RESTORE_MARKERS,
   ...SWAP_FOLDERS,
   RESTORE_STAGING_FOLDER,
   DATA_DISCARD_FOLDER,
   RESTORE_CHECK_STARTED,
+  // In `data/`.
+  DATABASE_FILE,
+];
+
+/**
+ * The fixed names the app writes directly into the document directory or into `data/`. One of them
+ * inside a folder listed as empty proves that the listing failed (`entryNames`). They are looked up
+ * only then: some come and go while the app runs, such as SQLite's files next to `home.db`.
+ */
+const KNOWN_NAMES: readonly string[] = [
+  ...DECIDING_NAMES,
+  // In the document directory. `snapshots/` is there from the first start on, so it gives a failed
+  // listing away even while an interrupted swap has moved `data/`.
+  SNAPSHOTS_FOLDER,
+  `${RESTORE_MARKER_FILE}${PARTIAL_SUFFIX}`,
   RESTORE_INTERRUPTED_NOTICED_FILE,
+  START_CLEANUP_GUARD_FILE,
   BACKUPS_FOLDER,
   BACKUP_WORK_FOLDER,
   // In `data/`.
-  DATABASE_FILE,
   `${DATABASE_FILE}-wal`,
   `${DATABASE_FILE}-shm`,
   `${DATABASE_FILE}-journal`,
@@ -102,37 +119,50 @@ const KNOWN_NAMES: readonly string[] = [
  * it throws. So an empty list counts only if the folder is there and holds none of `KNOWN_NAMES`:
  * looking a name up does not open the folder, so it can still work when listing it fails.
  *
+ * A read error in the middle of a listing may also end it early without an error (not confirmed,
+ * #335). So whatever the list holds, it counts only if it has every one of `DECIDING_NAMES` that is
+ * there. A listed entry that is gone by the lookup is no error.
+ *
  * Two limits. If the lookups fail too, `Paths.info` reports the names as missing; while that fault
  * lasts, creating an entry in the folder has to look its name up as well and should fail with it.
- * And an unknown name (such as `data.damaged-<ms>/`) cannot be looked up. So code that deletes by a
- * listing uses `FileTree.list` instead, which throws on every error.
+ * And a name with a changing part (`data.damaged-<ms>/`) cannot be looked up. That one decides only
+ * while `data/` is missing (`prepareDataFolder`), and the app creates it only while `data/` is in
+ * place, so it takes the loss of `data/` as well; the start then creates an empty `data/` and leaves
+ * `data.damaged-<ms>/` untouched. Code that deletes by a listing uses `FileTree.list` instead, which
+ * throws on every error.
  *
- * @throws {DirectoryListingFailedError} if an empty list is not to be trusted.
+ * @throws {DirectoryListingFailedError} if the list is not to be trusted.
  */
 function entryNames(directory: Directory): readonly string[] {
   const names = directory.list().map((entry) => entry.name);
-  if (names.length === 0) confirmEmpty(fileUriToPath(directory.uri));
+  const path = fileUriToPath(directory.uri);
+  if (names.length === 0) {
+    if (entryKind(path) !== 'directory') throw new DirectoryListingFailedError();
+    refuseUnlisted(path, names, KNOWN_NAMES);
+  } else {
+    refuseUnlisted(path, names, DECIDING_NAMES);
+  }
   return names;
 }
 
-function confirmEmpty(path: string): void {
-  const isEmptyFolder =
-    entryKind(path) === 'directory' &&
-    KNOWN_NAMES.every((name) => entryKind(joinPath(path, name)) === 'missing');
-  if (!isEmptyFolder) throw new DirectoryListingFailedError();
+/** Throws if one of `expected` is in the folder `path` but not in its list `names`. */
+function refuseUnlisted(path: string, names: readonly string[], expected: readonly string[]): void {
+  const isUnlisted = (name: string): boolean =>
+    !names.includes(name) && entryKind(joinPath(path, name)) !== 'missing';
+  if (expected.some(isUnlisted)) throw new DirectoryListingFailedError();
 }
 
 /**
  * The names in the document directory, for code that looks for restore markers there. Throws rather
- * than reporting an unreadable folder as empty (`entryNames`), and loads no native module of ours.
+ * than returning a list that lacks one (`entryNames`), and loads no native module of ours.
  */
 export function listDocumentNames(): readonly string[] {
   return entryNames(Paths.document);
 }
 
 /**
- * The file operations of the database start on the device. `list` throws if an empty list may be a
- * failed one (`entryNames`).
+ * The file operations of the database start on the device. `list` throws if the list is empty or
+ * incomplete because it failed (`entryNames`).
  *
  * Limits of expo-file-system 58, to be checked on a device (PR description):
  * - `kind` uses `Paths.info`, which follows symbolic links, so a dangling link reads as missing.

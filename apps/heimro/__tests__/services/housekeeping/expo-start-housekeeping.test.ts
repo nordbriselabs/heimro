@@ -27,6 +27,8 @@ import {
 import { sessionKeptPurgedFiles } from '../../../services/housekeeping/kept-purged-files';
 import { sessionWalCheckpointMisses } from '../../../services/housekeeping/wal-checkpoint-misses';
 
+/** The entries that are there besides the listed ones: a list without `data` is wrong. */
+const mockEntries = ['file:///docs', 'file:///docs/data'];
 const mockNames = { current: ['data', 'snapshots'] as string[] | Error };
 jest.mock('expo-file-system', () => ({
   Paths: {
@@ -37,7 +39,7 @@ jest.mock('expo-file-system', () => ({
         return mockNames.current.map((name) => ({ name }));
       },
     },
-    info: () => ({ exists: true, isDirectory: true }),
+    info: (uri: string) => ({ exists: mockEntries.includes(uri), isDirectory: true }),
   },
 }));
 jest.mock('@nordbrise/home-core', () => {

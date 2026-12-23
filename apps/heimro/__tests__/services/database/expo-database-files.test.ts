@@ -23,6 +23,10 @@ interface FakeFileSystem {
   readonly tree: Map<string, 'file' | 'directory'>;
   /** Folders `Directory.list()` reports as empty, as expo-file-system does on Android (#333). */
   readonly unreadable: Set<string>;
+  /** Entries `Directory.list()` leaves out although they are there (#335). */
+  readonly unlisted: Set<string>;
+  /** Runs once a listing is taken, before anything is looked up. */
+  afterList: () => void;
   documentUri: string;
   readonly renames: { from: string; name: string }[];
   readonly creates: { uri: string; options: unknown }[];
@@ -34,6 +38,8 @@ jest.mock('expo-file-system', () => {
   const fake: FakeFileSystem = {
     tree: new Map(),
     unreadable: new Set(),
+    unlisted: new Set(),
+    afterList: () => undefined,
     documentUri: '',
     renames: [],
     creates: [],
@@ -62,11 +68,13 @@ jest.mock('expo-file-system', () => {
   class Directory extends Entry {
     list(): Entry[] {
       if (fake.unreadable.has(this.uri.replace(/\/+$/, ''))) return [];
-      return [...fake.tree.keys()]
-        .filter(
-          (uri) => uri.startsWith(`${this.uri}/`) && !uri.slice(this.uri.length + 1).includes('/'),
-        )
+      const prefix = `${this.uri.replace(/\/+$/, '')}/`;
+      const entries = [...fake.tree.keys()]
+        .filter((uri) => uri.startsWith(prefix) && !uri.slice(prefix.length).includes('/'))
+        .filter((uri) => !fake.unlisted.has(uri))
         .map((uri) => new Entry(uri));
+      fake.afterList();
+      return entries;
     }
     create(options: unknown): void {
       fake.creates.push({ uri: this.uri, options });
@@ -88,12 +96,22 @@ jest.mock('expo-file-system', () => {
   return { File, Directory, Paths, __fake: fake };
 });
 
+// The start's listing must load no native module of ours (ADR-0046 §1): importing one fails here.
+jest.mock('../../../modules/stored-file-stat', () => {
+  throw new Error('stored-file-stat loaded');
+});
+jest.mock('../../../modules/backup-exclusion', () => {
+  throw new Error('backup-exclusion loaded');
+});
+
 const fake = jest.requireMock<{ __fake: FakeFileSystem }>('expo-file-system').__fake;
 
 describe('createExpoDatabaseFiles', () => {
   beforeEach(() => {
     fake.tree.clear();
     fake.unreadable.clear();
+    fake.unlisted.clear();
+    fake.afterList = () => undefined;
     fake.renames.length = 0;
     fake.creates.length = 0;
     fake.documentUri = 'file:///var/My%20App/Documents/';
@@ -131,7 +149,7 @@ describe('createExpoDatabaseFiles', () => {
   });
 
   // On Android, expo-file-system reports a folder it could not read as empty (#333).
-  describe('with a folder that is listed as empty', () => {
+  describe('with a folder that is listed as empty or incompletely', () => {
     const DOCUMENTS = '/var/My App/Documents';
     const LAYOUT = databaseLayout(DOCUMENTS);
 
@@ -159,6 +177,8 @@ describe('createExpoDatabaseFiles', () => {
       ['a staged restore, without data/', ['restore-staging/home.db']],
       ['kept old data, without data/', ['data.discard/home.db']],
       ['only the copies an earlier start took', ['snapshots/']],
+      ['only the crash guard of the start cleanup', ['start-cleanup.started']],
+      ['only a half-written restore marker', ['restore.json.partial']],
       ['the database', ['data/home.db']],
     ])('refuses the document directory over %s and changes nothing', (_label, paths) => {
       for (const path of paths) add(path);
@@ -184,6 +204,96 @@ describe('createExpoDatabaseFiles', () => {
         );
       },
     );
+
+    // A read error in the middle of a listing may end it early, without an error (#335).
+    it.each([
+      ['restore.json', ['data/home.db', 'restore.json', 'snapshots/']],
+      ['restore-rollback.json', ['data/home.db', 'restore-rollback.json', 'snapshots/']],
+      ['restore-check.started', ['data/home.db', 'restore-check.started', 'snapshots/']],
+      ['data.previous', ['data.previous/home.db', 'snapshots/']],
+      ['data.failed', ['data.failed/home.db', 'snapshots/']],
+      ['data.discard', ['data.discard/home.db', 'snapshots/']],
+      ['restore-staging', ['restore-staging/home.db', 'snapshots/']],
+      ['data', ['data/home.db', 'snapshots/']],
+    ])('refuses a document list that lacks %s, and changes nothing', (name, paths) => {
+      for (const path of paths) add(path);
+      fake.unlisted.add(pathToFileUri(`${DOCUMENTS}/${name}`));
+      const before = [...fake.tree];
+      const files = createExpoDatabaseFiles();
+
+      expect(() => listDocumentNames()).toThrow(DirectoryListingFailedError);
+      expect(() => prepareDataFolder(files, LAYOUT)).toThrow(DirectoryListingFailedError);
+      expect(restoreRecoveryNeed({ files, reportError: () => undefined })).toBe('unknown');
+      expect([...fake.tree]).toEqual(before);
+      expect(fake.creates).toEqual([]);
+    });
+
+    it('refuses the list of data/ if it lacks home.db', () => {
+      add('data/home.db');
+      add('data/files/');
+      fake.unlisted.add(pathToFileUri(`${LAYOUT.dataDirectory}/home.db`));
+
+      expect(() => createExpoDatabaseFiles().list(LAYOUT.dataDirectory)).toThrow(
+        DirectoryListingFailedError,
+      );
+    });
+
+    it.each([
+      [
+        DOCUMENTS,
+        ['data'],
+        [
+          'snapshots/',
+          'backups/',
+          'backup-work/',
+          'restore.json.partial',
+          'restore-interrupted.noticed',
+          'start-cleanup.started',
+        ],
+      ],
+      [
+        LAYOUT.dataDirectory,
+        ['home.db'],
+        ['data/home.db-wal', 'data/home.db-shm', 'data/home.db-journal', 'data/files/'],
+      ],
+    ])('goes on if other entries appear in %s after the listing', (folder, listed, appearing) => {
+      add('data/home.db');
+      fake.afterList = () => appearing.forEach(add);
+
+      expect(createExpoDatabaseFiles().list(folder)).toEqual(listed);
+    });
+
+    it('goes on if a listed entry is gone before it is looked up', () => {
+      add('data/home.db');
+      add('restore-staging/');
+      fake.afterList = () => {
+        fake.tree.delete(pathToFileUri(`${DOCUMENTS}/restore-staging`));
+      };
+
+      expect(listDocumentNames()).toEqual(['data', 'restore-staging']);
+    });
+
+    it('starts normally with every entry a normal start can find', () => {
+      for (const path of [
+        'data/home.db',
+        'data/home.db-wal',
+        'data/files/',
+        'snapshots/',
+        'backups/',
+        'backup-work/',
+        'restore-staging/',
+        'data.discard/',
+        'data.damaged-1795107600000/',
+        'start-cleanup.started',
+      ]) {
+        add(path);
+      }
+      const files = createExpoDatabaseFiles();
+
+      expect(restoreRecoveryNeed({ files, reportError: () => undefined })).toBe('not-needed');
+      expect(prepareDataFolder(files, LAYOUT)).toBe('ready');
+      expect(fake.creates).toEqual([]);
+    });
 
     it('refuses a folder that is missing or a file', () => {
       add('file');
