@@ -73,3 +73,4 @@ All architecture decisions of Nordbrise Labs live here – for all products and 
 | 0052 | [Folder fallback only for an unreadable database](0052-folder-fallback-only-for-an-unreadable-database.md)                      | heimro    | Proposed   |
 | 0053 | [An empty `home.db` next to earlier data is no first start](0053-an-empty-database-next-to-earlier-data-is-no-first-start.md)   | heimro    | Proposed   |
 | 0054 | [Keep a manual backup that was made from other data](0054-keep-a-backup-made-from-other-data.md)                                | heimro    | Proposed   |
+| 0055 | [Mark a restored database before the app uses it](0055-mark-a-restored-database-before-it-is-used.md)                           | heimro    | Proposed   |
