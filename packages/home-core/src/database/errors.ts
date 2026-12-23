@@ -28,7 +28,8 @@ import type { SqlitePrimaryCode } from './driver-error';
  *   setup step (ADR-0028 §1); like the other three, on a backup or restore copy it describes how
  *   the app opened the copy, not the copy: `error` in B2 and B3, `restore-check-failed` in R4–R7,
  *   never damage (ADR-0013, ADR-0014).
- * - `error`: generic; the hint is "Erneut versuchen".
+ * - `error`: generic; the hint is "Erneut versuchen". Only R8 of a restore decides by its
+ *   `resultCode` (ADR-0052); the normal start and the backup checks do not read it.
  */
 export type ConnectionSetupFailure =
   | { readonly reason: 'sqlite-version'; readonly actual: string | null }
@@ -36,8 +37,11 @@ export type ConnectionSetupFailure =
   | { readonly reason: 'journal-mode'; readonly actual: string | null }
   | { readonly reason: 'synchronous'; readonly actual: number | null }
   | { readonly reason: 'secure-delete'; readonly actual: number | null }
-  /** The driver threw; its error is the `cause`. */
-  | { readonly reason: 'error' };
+  /**
+   * The driver threw; its error is the `cause`. `resultCode` is the primary SQLite result code on
+   * its cause chain, or null if there is none: `SQLITE_FULL` means that storage ran out.
+   */
+  | { readonly reason: 'error'; readonly resultCode: SqlitePrimaryCode | null };
 
 /**
  * Whether a write failed for lack of storage. Only then can "Speicher freigeben" and a retry help,

@@ -4,8 +4,9 @@
  * same pipeline as the manual backup, and adds what ADR-0013 §6 asks of a restore:
  *
  * 0. **No handle on `data/home.db`** (R0 lets a restore start then): `reopen` opens it once more,
- *    with ADR-0011's connection setup and no migration. Still no handle: nothing can be backed up,
- *    so the outcome offers the folder fallback, which the app confirms a second time.
+ *    with ADR-0011's connection setup and no migration. If SQLite cannot read the file, nothing can
+ *    be backed up, so the outcome offers the folder fallback, which the app confirms a second time.
+ *    Every other failure to open ends as `failed` (ADR-0052).
  * 1. B2–B9 into `pending.zip`. If files are missing, the manual backups that may hold them are
  *    protected before the rename, so before R9 (ADR-0048 §1); a failure there stops the restore.
  *    No step after the rename: the old `safety.zip` is never deleted or
@@ -17,11 +18,11 @@
  * 3. **Damage on both copies** ends as `failed` with `snapshot-damaged`. ADR-0013 ("Work") allows
  *    the folder fallback after damage only once #127 is fixed and a device test on iOS and Android
  *    showed that B2 and B3 pass on intact data (#115, open). Until then a restore never sets data
- *    aside after damage; it stops with the ways out. Issue #368 (Depends on #115) is where the
- *    fallback after damage gets turned on.
+ *    aside after damage; it stops with the ways out. Issue #57 is where the fallback after damage
+ *    gets turned on.
  * 4. Every other failure, of the first copy or the rerun, ends as `failed`: the restore stops
  *    with a retry. Lack of space and a B3 timeout among them, so neither ever leads to the folder
- *    fallback.
+ *    fallback, also not lack of space while `reopen` opens the database (point 0).
  *
  * Crash safety. R8 only writes `backups/`, `backups/safety/`, `backup-work/`,
  * `pending.zip(.partial)` and an empty `keep.mark` in the folder of a manual backup; `data/` is
@@ -65,6 +66,18 @@ import {
   type SnapshotStepFailure,
 } from './backup-service';
 
+/** A failure of R8 before B2 starts: always `snapshot-failed` in step B2. */
+type PreparationFailure = Extract<SnapshotStepFailure, { readonly code: 'snapshot-failed' }>;
+
+/** How opening `data/home.db` once more ended (ADR-0052). Whoever opened it reported a failure. */
+export type ReopenResult =
+  /** The steps bound to the new handle. */
+  | { readonly status: 'opened'; readonly steps: BackupSteps }
+  /** SQLite cannot read the file, so a retry cannot help: R8 offers the folder fallback. */
+  | { readonly status: 'unreadable' }
+  /** Anything else, full storage included. It says nothing about the data: R8 ends with it. */
+  | { readonly status: 'failed'; readonly failure: PreparationFailure };
+
 /**
  * How R8 reaches the live database. Its steps are bound to it by the wiring, as for the manual
  * backup (`BackupSteps`).
@@ -76,9 +89,10 @@ export type SafetyBackupSource =
   | {
       readonly kind: 'no-handle';
       /**
-       * Opens `data/home.db` once more through ADR-0011 point 5, without a migration, and returns
-       * the steps bound to it; null if it cannot be opened. Rejects only for a bug, which ends R8
-       * with it.
+       * Opens `data/home.db` once more through ADR-0011 point 5, without a migration. A failure to
+       * open is a result. It rejects, which ends R8 with that error, if what opening needs could
+       * not be loaded, if a failed opening left a connection that could not be shown closed, or
+       * for a bug.
        *
        * The handle it opens belongs to the caller (the restore service); `runSafetyBackup` never
        * closes it. It is never given to repositories and does not count as a second handle for
@@ -87,7 +101,7 @@ export type SafetyBackupSource =
        * right after `reopen`, where this module drops the steps unused – or the restore ends
        * before R10, the caller closes it.
        */
-      reopen(): Promise<BackupSteps | null>;
+      reopen(): Promise<ReopenResult>;
     };
 
 /** What `runSafetyBackup` needs. */
@@ -114,9 +128,10 @@ export type SafetyBackupOutcome =
       readonly warnings: readonly BackupWarning[];
     }
   /**
-   * No handle on `data/home.db`, even after `reopen`: nothing was written. The app asks a second
-   * time; if confirmed, the marker gets `safety` `folder` and P1 keeps the old data as
-   * `data.damaged-<created_at>/` (ADR-0013 §6, point 0). Otherwise the restore ends.
+   * No handle on `data/home.db`, even after `reopen`, because SQLite cannot read it: nothing was
+   * written. The app asks a second time; if confirmed, the marker gets `safety` `folder` and P1
+   * keeps the old data as `data.damaged-<created_at>/` (ADR-0013 §6, point 0, as amended by
+   * ADR-0052). Otherwise the restore ends.
    */
   | { readonly status: 'folder-fallback-offered'; readonly reason: 'no-handle' }
   /** The user cancelled before the rename; the partial outputs are deleted. */
@@ -131,9 +146,6 @@ export type SafetyBackupOutcome =
       /** A manual backup could not be protected, as in `BackupStepsOutcome` (ADR-0048 §3). */
       readonly protectingFailed?: ProtectingFailed;
     };
-
-/** A failure of R8 before B2 starts: always `snapshot-failed` in step B2. */
-type PreparationFailure = Extract<SnapshotStepFailure, { readonly code: 'snapshot-failed' }>;
 
 const NO_HANDLE = Object.freeze({
   status: 'folder-fallback-offered',
@@ -171,11 +183,12 @@ const RERUN_STEP = 'R8-rerun';
  */
 export async function runSafetyBackup(options: SafetyBackupOptions): Promise<SafetyBackupOutcome> {
   if (options.signal.aborted) return CANCELLED;
-  const steps = await stepsOf(options.source);
+  const source = await openSource(options.source);
   // A handle `reopen` opened stays the caller's to close (`SafetyBackupSource`), so dropping the
   // steps here leaves nothing open that the caller does not know about.
   if (options.signal.aborted) return CANCELLED;
-  if (steps === null) return NO_HANDLE;
+  if (source.status === 'unreadable') return NO_HANDLE;
+  if (source.status === 'failed') return source;
 
   const zipPath = pendingZipPath(options.files.documentDirectory);
   const prepared = prepareSafetyFolder(options, zipPath);
@@ -183,7 +196,7 @@ export async function runSafetyBackup(options: SafetyBackupOptions): Promise<Saf
 
   return runBackupSteps({
     files: options.files,
-    steps: rerunningOnDamage(steps, options),
+    steps: rerunningOnDamage(source.steps, options),
     zipPath,
     afterRename: [],
     deviceBackup: options.deviceBackup,
@@ -193,8 +206,8 @@ export async function runSafetyBackup(options: SafetyBackupOptions): Promise<Saf
 }
 
 /** The live database's steps: given, or from opening `data/home.db` once more (point 0). */
-async function stepsOf(source: SafetyBackupSource): Promise<BackupSteps | null> {
-  if (source.kind === 'handle') return source.steps;
+async function openSource(source: SafetyBackupSource): Promise<ReopenResult> {
+  if (source.kind === 'handle') return { status: 'opened', steps: source.steps };
   return source.reopen();
 }
 

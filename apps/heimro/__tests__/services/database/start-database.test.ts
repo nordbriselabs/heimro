@@ -452,12 +452,12 @@ describe('startDatabase', () => {
       expect(error.message).not.toContain('/');
     });
 
-    it('maps a home-core error to its code and keeps the connection open', () => {
-      const error = databaseError({
-        code: 'connection-setup-failed',
-        reason: 'journal-mode',
-        actual: 'delete',
-      });
+    // Only R8 of a restore reads the result code (ADR-0052); the start stays as it was.
+    it.each([
+      { reason: 'journal-mode', actual: 'delete' },
+      { reason: 'error', resultCode: 'SQLITE_FULL' },
+    ] as const)('maps a failed setup to its code, connection open: $reason', (failure) => {
+      const error = databaseError({ code: 'connection-setup-failed', ...failure });
       mockedSetUp.mockImplementation(() => {
         throw error;
       });

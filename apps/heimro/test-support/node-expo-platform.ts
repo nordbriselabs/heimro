@@ -324,6 +324,25 @@ export function createNodeNativeModules(container: NodeContainer) {
 }
 
 /**
+ * An SQLite error as expo-sqlite throws it: one `code` for all, and the result code only in the
+ * message (home-core's `driver-error.ts`).
+ */
+export function expoSqliteError(resultCode: number, text: string): Error {
+  return Object.assign(new Error(`Error code ${resultCode}: ${text}`), {
+    code: 'ERR_INTERNAL_SQLITE_ERROR',
+  });
+}
+
+/**
+ * Node's SQLite error, which has its result code in `errcode`, in expo's shape; others as is. No
+ * `instanceof`: Node's errors are not of the `Error` class Jest gives its tests.
+ */
+function asExpoError(error: unknown): unknown {
+  const { errcode, message } = error as { readonly errcode?: number; readonly message: string };
+  return errcode === undefined ? error : expoSqliteError(errcode, message);
+}
+
+/**
  * `expo-sqlite` over Node's SQLite: the calls Drizzle's expo driver and our adapters make.
  *
  * @param container sees every open and close (`beforeCall`, `connections`), if a test needs that.
@@ -346,9 +365,13 @@ export function createNodeSqlite(container?: Pick<NodeContainer, 'beforeCall' | 
       end();
     };
     const rows = (source: string, params: SqlValue[], raw: boolean): unknown[] => {
-      const statement = database.prepare(source);
-      statement.setReturnArrays(raw);
-      return statement.all(...params);
+      try {
+        const statement = database.prepare(source);
+        statement.setReturnArrays(raw);
+        return statement.all(...params);
+      } catch (error) {
+        throw asExpoError(error);
+      }
     };
     const execute = (source: string, params: SqlValue[], raw: boolean) => {
       const result = rows(source, params, raw);

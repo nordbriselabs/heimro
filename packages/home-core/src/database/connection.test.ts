@@ -7,6 +7,7 @@ import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it } from 'vitest';
 import { openExpoLikeDatabase, type ExpoLikeDatabase } from '../testing/expo-like-database';
+import { expoSqliteDriverError, failingWhen, sqliteDriverError } from '../testing/failing-database';
 import type { InMemoryDatabase } from '../testing/in-memory-database';
 import { isSupportedSqliteVersion, setUpConnection } from './connection';
 import { DatabaseError, type ConnectionSetupFailure, type DatabaseErrorDetail } from './errors';
@@ -211,7 +212,7 @@ describe('setUpConnection', () => {
 
     const error = setUpError(db);
 
-    expect(error.detail).toEqual(setupFailure({ reason: 'error' }));
+    expect(error.detail).toEqual(setupFailure({ reason: 'error', resultCode: 'SQLITE_ERROR' }));
     expect(error.cause).toMatchObject({ cause: { code: 'SQLITE_ERROR' } });
     expect(db.$client.inTransaction).toBe(true);
     db.run('ROLLBACK');
@@ -279,8 +280,26 @@ describe('setUpConnection', () => {
 
     const error = setUpError(connect(path));
 
-    expect(error.detail).toEqual(setupFailure({ reason: 'error' }));
+    expect(error.detail).toEqual(setupFailure({ reason: 'error', resultCode: 'SQLITE_NOTADB' }));
     expect(error.cause).toMatchObject({ code: 'SQLITE_NOTADB' });
+  });
+
+  // The WAL switch is the first statement of the setup that writes, so full storage shows there.
+  it.each([
+    ['better-sqlite3', sqliteDriverError('SQLITE_FULL'), 'SQLITE_FULL'],
+    ['expo-sqlite', expoSqliteDriverError(13), 'SQLITE_FULL'],
+    ['an extended code', sqliteDriverError('SQLITE_IOERR_SHMSIZE'), 'SQLITE_IOERR'],
+    ['no result code', new TypeError('synthetic'), null],
+  ] as const)('names the primary result code: %s', (_label, cause, resultCode) => {
+    const db = failingWhen(openFile(), {
+      matches: (text) => text.includes('journal_mode'),
+      error: cause,
+    });
+
+    const error = setUpError(db);
+
+    expect(error.detail).toStrictEqual(setupFailure({ reason: 'error', resultCode }));
+    expect(error.cause).toBe(cause);
   });
 
   it('can run again on a connection that is already set up', () => {

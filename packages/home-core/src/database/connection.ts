@@ -5,7 +5,8 @@
  * The SQL is fixed text run as strings. `packages/home-core/CLAUDE.md` allows that in this file,
  * besides the migration runner and tests. No part of it comes from input.
  */
-import { DatabaseError, type ConnectionSetupFailure } from './errors';
+import { sqliteErrorCode } from './driver-error';
+import { DatabaseError, type ConnectionSetupFailure, type DatabaseErrorOptions } from './errors';
 import type { SyncDatabase } from './types';
 
 /**
@@ -75,7 +76,8 @@ export function isSupportedSqliteVersion(version: string): boolean {
  * when foreign keys were off, otherwise with `reason: 'error'`; the transaction stays open.
  *
  * @throws {DatabaseError} `connection-setup-failed` with the `reason` and the `actual` value
- *   read back; with `reason: 'error'` and the driver's error as `cause` when the driver throws.
+ *   read back; with `reason: 'error'`, the primary `resultCode` (`SQLITE_FULL` for full storage) or
+ *   null, and the driver's error as `cause` when the driver throws.
  */
 export function setUpConnection(db: SyncDatabase): void {
   try {
@@ -86,7 +88,7 @@ export function setUpConnection(db: SyncDatabase): void {
     enableSecureDelete(db);
   } catch (error) {
     if (error instanceof DatabaseError) throw error;
-    throw new DatabaseError({ code: 'connection-setup-failed', reason: 'error' }, { cause: error });
+    throw setupFailed({ reason: 'error', resultCode: sqliteErrorCode(error) }, { cause: error });
   }
 }
 
@@ -139,5 +141,7 @@ const numberOrNull = (value: unknown): number | null => (typeof value === 'numbe
 
 const stringOrNull = (value: unknown): string | null => (typeof value === 'string' ? value : null);
 
-const setupFailed = (failure: ConnectionSetupFailure): DatabaseError =>
-  new DatabaseError({ code: 'connection-setup-failed', ...failure });
+const setupFailed = (
+  failure: ConnectionSetupFailure,
+  options?: DatabaseErrorOptions,
+): DatabaseError => new DatabaseError({ code: 'connection-setup-failed', ...failure }, options);
