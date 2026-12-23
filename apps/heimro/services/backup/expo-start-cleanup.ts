@@ -26,7 +26,7 @@ import { createDeviceBackupExclusion } from '../files/expo-backup-exclusion';
 import { lazyFileStat } from '../files/lazy-file-stat';
 import { appCaptureLock } from '../photos/capture-lock';
 import { emptyPhotoPipelineFolder } from '../photos/photo-pipeline-cleanup';
-import { RESTORE_INTERRUPTED_NOTICED_FILE } from './backup-layout';
+import { RESTORE_INTERRUPTED_NOTICED_FILE, RESTORE_RECOVERY_GUARD_FILE } from './backup-layout';
 import { appDataLock } from './data-lock';
 import { createExpoLeftoverFiles } from './expo-leftover-files';
 import { discardSafetyBackupCopyAtStart } from './expo-safety-backup-copy';
@@ -153,8 +153,12 @@ export function installedBuild(): string {
   return `${version}${BUILD_NUMBER_SEPARATOR}${iosBuildNumber}`;
 }
 
+/** The names of the guard files, the only ones the adapter below writes or deletes. */
+export type GuardFileName = typeof START_CLEANUP_GUARD_FILE | typeof RESTORE_RECOVERY_GUARD_FILE;
+
 /**
- * The guard file as a single file in the document directory, with expo-file-system's `File`:
+ * The guard file `name`, by default the start cleanup's; the start repair's has its own name
+ * (ADR-0046 §3). A single file in the document directory, with expo-file-system's `File`:
  * `create` without `overwrite`, `writeSync`, `textSync`, `delete` (ADR-0025 §5). The location is
  * resolved on each call, so creating this adapter cannot throw at start.
  *
@@ -164,8 +168,8 @@ export function installedBuild(): string {
  * `createFile`, so the link itself is replaced by a regular file and the run goes on with the guard
  * as usual; on Android `createNewFile` fails on it, so `create` throws and the run is skipped.
  */
-export function createExpoGuardFile(): GuardFile {
-  const file = (): File => new File(Paths.document, START_CLEANUP_GUARD_FILE);
+export function createExpoGuardFile(name: GuardFileName = START_CLEANUP_GUARD_FILE): GuardFile {
+  const file = (): File => new File(Paths.document, name);
   return {
     read: () => {
       const guard = file();

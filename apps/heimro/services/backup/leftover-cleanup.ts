@@ -29,6 +29,7 @@ import {
   PENDING_ZIP,
   RESTORE_CHECK_STARTED,
   RESTORE_INTERRUPTED_NOTICED_FILE,
+  RESTORE_RECOVERY_GUARD_FILE,
   RESTORE_STAGING_FOLDER,
   SAFETY_BACKUPS_FOLDER,
   SAFETY_ZIP,
@@ -131,8 +132,9 @@ export type ReportCleanupError = (error: LeftoverCleanupFailedError) => void;
  * How the cleanup ended.
  * - `done`: every leftover is gone (or kept as `data.damaged-<ms>/`). A `snapshots/*.partial`
  *   that could not be removed was reported but does not count as failed. Neither does a
- *   manual-backup folder the cleanup could not delete or clear, nor a `*.partial` in a kept one
- *   (ADR-0034 §3): they are reported, and none of them blocks a backup or a restore.
+ *   `restore-recovery.started` that could not be removed (ADR-0046 §3), a manual-backup folder the
+ *   cleanup could not delete or clear, nor a `*.partial` in a kept one (ADR-0034 §3): they are
+ *   reported, and none of them blocks a backup or a restore.
  * - `restart-required`: a restore marker exists, so nothing was touched; start-up recovery must
  *   finish that restore first, and the app asks the user to restart.
  * - `failed`: at least one step failed. Every other step still ran; nothing under `data/` was
@@ -146,6 +148,8 @@ export type LeftoverCleanupStep =
   | 'restore-staging'
   | 'backup-work'
   | 'restore-check-started'
+  /** Deleting the start repair's guard file (ADR-0046 §3). Reported only: never fails the cleanup. */
+  | 'restore-recovery-guard'
   | 'partial'
   | 'snapshot-partial'
   | 'pending-zip'
@@ -190,11 +194,11 @@ export function isSnapshotPartialName(name: string): boolean {
  * reported and the others go on, and the result is `failed`.
  *
  * Removes `restore-staging/` and then `restore-interrupted.noticed` (a single regular file only),
- * `backup-work/`, `restore-check.started`, every `*.partial` file directly in the document
- * directory and in `backups/safety/`, `backups/safety/pending.zip`,
- * and the manual-backup folders that `cleanManualBackups` lets go. If `snapshotWritesSettled`,
- * every regular file in `snapshots/` that `isSnapshotPartialName` accepts; a failure there is
- * reported only (`snapshot-partial`). Finished copies stay: their retention runs after a
+ * `backup-work/`, `restore-check.started`, `restore-recovery.started` (a single regular file only;
+ * a failure is reported only), every `*.partial` file directly in the document directory and in
+ * `backups/safety/`, `backups/safety/pending.zip`, and the manual-backup folders that
+ * `cleanManualBackups` lets go. If `snapshotWritesSettled`, every regular file in `snapshots/` that
+ * `isSnapshotPartialName` accepts; a failure there is reported only (`snapshot-partial`). Finished copies stay: their retention runs after a
  * migration (`snapshot-retention.ts`), never here. Then `data.discard/`: deleted
  * if `data/` is a directory, neither `data.previous/` nor `data.failed/` exists and the end
  * record of `safety.zip` is intact; otherwise renamed to `data.damaged-<ms>/`. A failed check
@@ -234,6 +238,10 @@ export function runLeftoverCleanup(options: LeftoverCleanupOptions): LeftoverCle
   });
   attempt('backup-work', () => removeEntry(files, inDocuments(BACKUP_WORK_FOLDER)));
   attempt('restore-check-started', () => removeEntry(files, inDocuments(RESTORE_CHECK_STARTED)));
+  // `report`, not `attempt`: this file blocks no backup or restore (ADR-0046 §3).
+  report('restore-recovery-guard', () =>
+    removeSingleFile(files, inDocuments(RESTORE_RECOVERY_GUARD_FILE)),
+  );
   for (const name of names.filter(isPartial)) {
     attempt('partial', () => removePartialFile(files, inDocuments(name)));
   }
@@ -275,9 +283,9 @@ function removeEntry(files: LeftoverFiles, path: string): void {
 
 /**
  * Deletes `path` if it is a regular file: for the names that are only ever single files
- * (`restore-interrupted.noticed`, and `start-cleanup.started` in `start-cleanup-guard.ts`;
- * ADR-0025 §5). A folder there is refused, and a link or another entry type is refused by `kind`
- * (#175), so neither is deleted or followed. Nothing at `path` is fine.
+ * (`restore-interrupted.noticed`, `restore-recovery.started`, and `start-cleanup.started` in
+ * `start-cleanup-guard.ts`; ADR-0025 §5, ADR-0046 §3). A folder there is refused, and a link or
+ * another entry type is refused by `kind` (#175), so neither is deleted or followed. Nothing at `path` is fine.
  *
  * @throws {EntryNotAFileError} if a folder sits at `path`.
  * @throws whatever `files` throws, before or instead of the delete.

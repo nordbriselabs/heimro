@@ -77,6 +77,13 @@ export const RESTORE_ROLLBACK_MARKER_FILE = 'restore-rollback.json';
 /** The marker of a running restore check (R12). */
 export const RESTORE_CHECK_STARTED = 'restore-check.started';
 
+/**
+ * The crash guard of the start repair (ADR-0046 §3): the app build and how many of its repairs did
+ * not end (`restore-recovery-guard.ts`). Not a restore marker. One that stayed is deleted by the
+ * next leftover cleanup, as a single file.
+ */
+export const RESTORE_RECOVERY_GUARD_FILE = 'restore-recovery.started';
+
 /** A file being written; only the final name means complete (B7, R9). */
 export const PARTIAL_SUFFIX = '.partial';
 
