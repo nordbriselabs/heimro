@@ -5,7 +5,9 @@
  *
  * Template Method: `prepareRestore` runs the steps in this fixed order, each only after the one
  * before passed:
- * 1. the estimate of the safety backup, which R1's space check needs (`estimateSafetyBackupBytes`);
+ * 1. the estimate of the safety backup, which R1's space check needs (`estimateSafetyBackup`). If
+ *    something in `data/` cannot be measured, it is a lower bound: that is reported and the restore
+ *    goes on, since R8 decides whether a safety backup is possible (ADR-0030, addendum of #383);
  * 2. **R1–R3** `stageBackup`;
  * 3. **R4–R7** home-core's `checkStagedBackup` on the staged database;
  * 4. deleting the staged files that R6 found no row for, never through a link.
@@ -53,9 +55,9 @@ import {
   type StageBackupOptions,
   type StageBackupOutcome,
 } from './restore-staging';
-import { estimateSafetyBackupBytes } from './safety-backup-estimate';
+import { estimateSafetyBackup, type SafetyBackupEstimate } from './safety-backup-estimate';
 import { FILES_ENTRY_PREFIX } from './staging-entry-sink';
-import type { SupportDataSourceFiles } from './support-data-sources';
+import type { GapTolerantFiles } from './support-data-gaps';
 
 /** What the check connection tells `prepareRestore` (`OpenCheckCopyDeps`). */
 export interface CheckConnectionEvents {
@@ -73,7 +75,7 @@ export interface PrepareRestoreOptions extends Omit<
   /** Deletes the staging and single files in it, never through a link (`createExpoLeftoverFiles`). */
   readonly cleanupFiles: Pick<LeftoverFiles, 'kind' | 'removeDirectory' | 'removeFile'>;
   /** Reads the sizes in `data/` for the estimate of the safety backup. */
-  readonly dataFiles: SupportDataSourceFiles;
+  readonly dataFiles: GapTolerantFiles;
   /**
    * The live connection, asked for when R4 starts, under the data lock; only read. Null if there is
    * none, because opening it failed (ADR-0012 R0): then R7 carries no rows over.
@@ -113,6 +115,13 @@ type VerifiedStaging = Extract<StageBackupOutcome, { readonly status: 'verified'
 /** The step reported for a failure of R4–R7 whose detail names none. */
 const CHECK_STEPS = 'R4-R7';
 
+/** The report for an estimate that leaves out something in `data/`. */
+const ESTIMATE_INCOMPLETE_REPORT = Object.freeze({
+  name: 'SafetyBackupEstimateIncomplete',
+  code: 'estimate-incomplete',
+  step: 'R1',
+});
+
 /** The report for a staging that stays because a check connection may still be open. */
 const STAGING_KEPT_REPORT = Object.freeze({
   name: 'RestoreStagingKept',
@@ -143,19 +152,23 @@ export async function prepareRestore(
 }
 
 /**
- * The estimate of the safety backup. An unreadable `data/` leaves R1 without its space check, so it
- * ends as a failure of R1 that the backup file did not cause (ADR-0030).
+ * The bytes of the safety backup for R1's space check; an incomplete estimate is only reported. A
+ * `data/` that cannot be confirmed as a folder ends as a failure of R1 that the backup file did not
+ * cause (ADR-0030): R11 would refuse to replace it, but only after the marker is written.
  *
  * @throws {RestoreStagingError} if the estimate fails, after reporting it.
  */
 function safetyBackupBytes({ stagingFiles, dataFiles, report }: PrepareRestoreOptions): number {
+  let estimate: SafetyBackupEstimate;
   try {
-    return estimateSafetyBackupBytes(stagingFiles.documentDirectory, dataFiles);
+    estimate = estimateSafetyBackup(stagingFiles.documentDirectory, dataFiles);
   } catch (error) {
     const failure = new RestoreStagingError('R1', 'internal', error);
     report({ name: failure.name, code: failure.code, step: failure.step });
     throw failure;
   }
+  if (estimate.isLowerBound) report(ESTIMATE_INCOMPLETE_REPORT);
+  return estimate.bytes;
 }
 
 /** R4–R7 and the files without a row; deletes the staging unless it ends `prepared`. */

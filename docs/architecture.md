@@ -67,7 +67,8 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   lock, behind the crash guard and the restart latch (ADR-0046 §2), and again when the user asks for
   it (§4), one run at a time (`restore-recovery-slot.ts`). `restore-preparation.ts` runs R1–R7: it
   leaves the checked backup in `restore-staging/`, only reads `data/`, and returns what the marker
-  lists (not wired to a screen yet). A restore replaces `data/` by renames
+  lists (not wired to a screen yet). What it cannot measure in `data/` makes its estimate of the
+  safety backup a lower bound and does not stop the restore (ADR-0030, addendum). A restore replaces `data/` by renames
   behind one commit point, after a verified safety backup (`restore-safety-backup.ts`, which reads
   the app's one connection, or opens and closes its own if the start could not). Only the schema load
   of a staged copy runs off the JS thread with a timeout; the checks after it run synchronously, a

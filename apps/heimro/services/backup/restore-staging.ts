@@ -119,9 +119,10 @@ export interface StageBackupOptions {
    * plus the database once more (its copy in the archive): `restoreBytesNeeded` adds the reserve
    * exactly once, so an estimate that already holds it would count it twice.
    *
-   * `estimateSafetyBackupBytes` (`safety-backup-estimate.ts`) gives it from the `lstat` sizes of
-   * `data/`, with or without a live database handle (R0 allows the restore without one); it never
-   * opens `data/home.db` to compute it.
+   * `estimateSafetyBackup` (`safety-backup-estimate.ts`) gives it from the `lstat` sizes of `data/`,
+   * with or without a live database handle (R0 allows the restore without one); it never opens
+   * `data/home.db` to compute it. If something in `data/` cannot be measured, it is only a lower
+   * bound, and so is every `bytesNeeded` then (ADR-0030, addendum of #383).
    */
   readonly safetyBackupBytes: number;
   /**

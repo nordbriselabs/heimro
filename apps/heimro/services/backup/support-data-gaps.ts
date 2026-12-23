@@ -1,7 +1,7 @@
 /**
  * What support data could not pack (ADR-0050, #339): counts for the manifest and the screen, never a
- * path, a name or an error. Also decides what a failed read does: support data counts it and goes
- * on, the size estimate of the safety backup ends with the error.
+ * path, a name or an error. The size estimate of the safety backup counts the same gaps, to know
+ * whether it is only a lower bound (`safety-backup-estimate.ts`).
  */
 import type { SupportDataSourceFiles } from './support-data-sources';
 
@@ -26,6 +26,8 @@ export interface SourceGaps {
   unreadable(kind: GapKind, error: unknown): void;
   /** An entry is there but is nothing support data packs: a link, another type, a bad name. */
   leftOut(kind: GapKind): void;
+  /** A file's real path lies outside its data folder: throw `error`, or go on without the file. */
+  leadsOutside(kind: GapKind, error: Error): void;
   /** Listing the folder `path` threw `error`: the names to go on with. */
   listFailed(path: string, error: unknown): readonly string[];
 }
@@ -39,18 +41,7 @@ export interface GapTolerantFiles extends SupportDataSourceFiles {
   listPossiblyIncomplete(path: string): readonly string[];
 }
 
-/** Ends at the first error and counts nothing: for the size estimate of the safety backup. */
-export const STOP_AT_FIRST_ERROR: SourceGaps = Object.freeze({
-  unreadable: (_kind: GapKind, error: unknown) => {
-    throw error;
-  },
-  leftOut: () => undefined,
-  listFailed: (_path: string, error: unknown) => {
-    throw error;
-  },
-});
-
-/** Counts every gap and goes on. */
+/** Counts every gap and goes on, except after a file that leads outside its data folder. */
 export class CountedGaps implements SourceGaps {
   private readonly counts = { databaseFiles: 0, walFiles: 0, storedFiles: 0, folders: 0 };
 
@@ -63,6 +54,11 @@ export class CountedGaps implements SourceGaps {
 
   leftOut(kind: GapKind): void {
     this.counts[kind] += 1;
+  }
+
+  /** Ends the walk: support data never holds a file from elsewhere in the sandbox. */
+  leadsOutside(_kind: GapKind, error: Error): void {
+    throw error;
   }
 
   listFailed(path: string): readonly string[] {
