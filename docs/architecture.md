@@ -162,6 +162,11 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   as it was then (checked in its transaction): a group trashed or changed while the run waited for
   the lock stays in the trash. At the end only the groups still blocked get the dialog of
   ADR-0026 §2; the purged rows' files go to the file step of #188.
+- **Never in replaced data (#354):** both operations get the data access their confirmation read
+  through, and under the lock they run only if the held database is still the one it was built over
+  (`isDatabaseOfHeldAccess` in `services/data-access/data-access-slot.ts`). Otherwise they end as
+  `data-replaced` and delete nothing: restored data can hold the same group unchanged, so the check
+  of the group in its transaction is not enough.
 - **Files that stay for now (ADR-0026 point 4, #167):** the purged rows' files the file step
   left (`kept + failed`; every distinct candidate if it threw) count in `sessionKeptPurgedFiles`
   (`services/housekeeping/kept-purged-files.ts`, in memory only, counts only): per manual and

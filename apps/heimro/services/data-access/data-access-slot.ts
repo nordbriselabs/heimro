@@ -9,6 +9,8 @@
  * would reset a module variable, and a renewed data access must not fall back to the one of the
  * start.
  */
+import type { MigratedDatabase } from '@nordbrise/home-core';
+
 import type { DatabaseStatus } from '../database/start-database';
 import type { DataAccess } from './data-access';
 
@@ -45,6 +47,22 @@ function dataAccessSlot(scope: DataAccessScope): DataAccessSlot {
 /** The held data access: the same object until a renewal; null before the first. */
 export function heldDataAccess(scope: DataAccessScope = globalThis): DataAccess | null {
   return dataAccessSlot(scope).held?.access ?? null;
+}
+
+/**
+ * Whether `access` is the held data access and was built over `database`. False for a data access
+ * that was renewed since, and for any database but its own. So an operation on rows read through
+ * `access` knows, once it has waited, whether `database` still is where they were read (#354).
+ */
+export function isDatabaseOfHeldAccess(
+  access: DataAccess,
+  database: MigratedDatabase,
+  scope: DataAccessScope = globalThis,
+): boolean {
+  const { held } = dataAccessSlot(scope);
+  return (
+    held?.access === access && held.status.kind === 'ready' && held.status.database === database
+  );
 }
 
 /**

@@ -16,6 +16,8 @@ import {
 } from '@nordbrise/home-core';
 
 import { appDataLock } from '../backup/data-lock';
+import type { DataAccess } from '../data-access/data-access';
+import { isDatabaseOfHeldAccess } from '../data-access/data-access-slot';
 import { listDocumentNames } from '../database/expo-database-files';
 import {
   closeLiveDatabaseAfterRollbackFailed,
@@ -32,11 +34,19 @@ import {
   type ManualPurgeOutcome,
 } from './manual-purge';
 
-/** Deletes the group `confirmed` names for good, on the device. Never rejects. */
-export function purgeTrashGroupLive(confirmed: TrashGroupSummary): Promise<ManualPurgeOutcome> {
+/**
+ * Deletes the group `confirmed` names for good, on the device. `readFrom` is the data access
+ * `confirmed` was read through: the purge runs only in its database, and ends as `data-replaced` if
+ * the app holds another one once it has the lock (#354). Never rejects.
+ */
+export function purgeTrashGroupLive(
+  confirmed: TrashGroupSummary,
+  readFrom: DataAccess,
+): Promise<ManualPurgeOutcome> {
   return purgeTrashGroupUnderLock(confirmed, {
     lock: appDataLock(),
     databaseStatus: startLiveDatabase,
+    isConfirmedDatabase: (database) => isDatabaseOfHeldAccess(readFrom, database),
     clock: liveSyncDeps.clock,
     documentNames: listDocumentNames,
     deletePurgedFiles: createLivePurgedFilesStep(),
@@ -49,17 +59,19 @@ export function purgeTrashGroupLive(confirmed: TrashGroupSummary): Promise<Manua
 
 /**
  * "Papierkorb leeren" on the device (#166), with the same wiring as `purgeTrashGroupLive`, for the
- * groups `confirmed` names, each as confirmed; `onProgress` gets the progress after each group.
- * Never rejects.
+ * groups `confirmed` names, each as confirmed and only in the database of `readFrom`;
+ * `onProgress` gets the progress after each group. Never rejects.
  */
 export function emptyTrashLive(
   confirmed: readonly TrashGroupSummary[],
+  readFrom: DataAccess,
   onProgress?: (progress: EmptyTrashProgress) => void | Promise<void>,
 ): Promise<EmptyTrashOutcome> {
   return emptyTrashUnderLock({
     confirmed,
     lock: appDataLock(),
     databaseStatus: startLiveDatabase,
+    isConfirmedDatabase: (database) => isDatabaseOfHeldAccess(readFrom, database),
     clock: liveSyncDeps.clock,
     documentNames: listDocumentNames,
     deletePurgedFiles: createLivePurgedFilesStep(),

@@ -91,6 +91,7 @@ describe('emptyTrashUnderLock', () => {
       confirmed: CONFIRMED,
       lock,
       databaseStatus: () => ready,
+      isConfirmedDatabase: (held) => held === database,
       clock,
       documentNames: () => ['data', 'backups'],
       deletePurgedFiles,
@@ -315,6 +316,15 @@ describe('emptyTrashUnderLock', () => {
       { kind: 'not-normal-mode' },
     );
     expect(emptyMock).not.toHaveBeenCalled();
+  });
+
+  it('runs nothing in another database than the confirmed one (#354)', async () => {
+    const other = { fake: 'other database' } as unknown as MigratedDatabase;
+    await expect(
+      emptyTrashUnderLock(options({ databaseStatus: () => ({ ...ready, database: other }) })),
+    ).resolves.toEqual({ kind: 'data-replaced' });
+    expect(emptyMock).not.toHaveBeenCalled();
+    expect(deletePurgedFiles).not.toHaveBeenCalled();
   });
 
   it.each(['restore.json', 'restore-rollback.json'])(

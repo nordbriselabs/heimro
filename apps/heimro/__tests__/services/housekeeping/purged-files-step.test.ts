@@ -318,6 +318,7 @@ describe('the file step under the data lock', () => {
     const outcome = await purgeTrashGroupUnderLock(confirmed, {
       lock,
       databaseStatus: () => ready,
+      isConfirmedDatabase: (held) => held === database,
       clock,
       documentNames: () => ['data'],
       deletePurgedFiles: createPurgedFilesStep(deps()),

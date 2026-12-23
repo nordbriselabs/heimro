@@ -5,6 +5,9 @@
  * lock, right before the purge:
  *
  * - Only in normal mode: the database status is `ready`.
+ * - Only in the database the confirmed group was read from (#354). If a restore replaced the data
+ *   while the dialog was open or the purge waited, nothing runs: the restored data can hold the
+ *   same group unchanged, so home-core's check of the group would not stop it.
  * - Never while `restore.json` or `restore-rollback.json` exists (ADR-0026, point 3). If the
  *   document directory cannot be listed, nothing runs either.
  * - Under the data lock (ADR-0012 B1, R0), so it never runs beside a backup, a restore or a support
@@ -53,6 +56,11 @@ export interface ManualPurgeOptions {
   readonly lock: DataLock;
   /** The live database's status, read inside the lock. */
   readonly databaseStatus: () => DatabaseStatus;
+  /**
+   * Whether `database` is the one the confirmed group was read from; asked inside the lock. The
+   * caller binds it to what the confirmation read, never to what is held after the dialog.
+   */
+  readonly isConfirmedDatabase: (database: MigratedDatabase) => boolean;
   /** The app's clock, for the purge's `updated_at` and `change_log` times. */
   readonly clock: Clock;
   /** The names in the document directory, for the restore markers. May throw. */
@@ -96,6 +104,8 @@ export type ManualPurgeOutcome =
     }
   /** The database is not `ready` (safe mode, or closed after a `rollback-failed`): nothing ran. */
   | { readonly kind: 'not-normal-mode' }
+  /** The app holds other data than the confirmed group was read from: nothing ran (#354). */
+  | { readonly kind: 'data-replaced' }
   /** `restore.json` or `restore-rollback.json` exists: nothing ran. */
   | { readonly kind: 'restore-marker' }
   /** The database status or the document directory could not be read: nothing ran. */
@@ -109,8 +119,9 @@ export type ManualPurgeOutcome =
   | { readonly kind: 'failed'; readonly error: unknown };
 
 /**
- * Requests the data lock and, once it holds it, checks the mode and the restore markers, purges
- * the group of `confirmed.root` and runs the file step. The returned promise never rejects.
+ * Requests the data lock and, once it holds it, checks the mode, the database and the restore
+ * markers, purges the group of `confirmed.root` and runs the file step. The returned promise never
+ * rejects.
  *
  * `confirmed` is the summary the confirmation showed. It was read outside the lock, so home-core
  * checks it again inside the purge's transaction and refuses a group that changed since (restored
@@ -165,19 +176,25 @@ async function purgeUnderLock(
 export type PreconditionCheck =
   | { readonly kind: 'context'; readonly context: RepositoryContext }
   | { readonly kind: 'not-normal-mode' }
+  | { readonly kind: 'data-replaced' }
   | { readonly kind: 'restore-marker' }
   | { readonly kind: 'check-failed' };
 
 /**
- * Normal mode and no restore marker. Never throws: in doubt nothing runs. Shared with "Papierkorb
- * leeren" (`empty-trash.ts`), which runs under the same rules.
+ * Normal mode, the database of the confirmation and no restore marker. Never throws: in doubt
+ * nothing runs. Shared with "Papierkorb leeren" (`empty-trash.ts`), which runs under the same rules.
  */
 export function checkPreconditions(
-  options: Pick<ManualPurgeOptions, 'databaseStatus' | 'documentNames' | 'clock' | 'reportError'>,
+  options: Pick<
+    ManualPurgeOptions,
+    'databaseStatus' | 'isConfirmedDatabase' | 'documentNames' | 'clock' | 'reportError'
+  >,
 ): PreconditionCheck {
   try {
     const status = options.databaseStatus();
     if (status.kind !== 'ready') return { kind: 'not-normal-mode' };
+    // Before the markers: their messages speak of the group as still in this trash.
+    if (!options.isConfirmedDatabase(status.database)) return { kind: 'data-replaced' };
     if (options.documentNames().some((name) => RESTORE_MARKERS.includes(name))) {
       return { kind: 'restore-marker' };
     }

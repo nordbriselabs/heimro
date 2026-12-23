@@ -1376,6 +1376,10 @@ export const de = {
     // the item: the start may have failed after the data were replaced (#355).
     notNormalMode:
       'Heimro kann die Daten gerade nicht ändern. Es wurde nichts gelöscht. Heimro ganz schließen und wieder öffnen, dann erneut versuchen.',
+    // The data were replaced after the confirmation was shown (#354). It says nothing about the
+    // item: the new data may hold it or not.
+    dataReplaced:
+      'Heimro hat die Daten inzwischen neu geladen, zum Beispiel aus einem Backup. Es wurde nichts gelöscht. Den Papierkorb neu öffnen und nachsehen, was jetzt darin liegt.',
     // `restore.json` or `restore-rollback.json` exists: a restore is not finished.
     restorePending:
       'Eine Wiederherstellung aus einem Backup ist noch nicht abgeschlossen. Solange ändert Heimro keine Daten. Der Eintrag liegt unverändert im Papierkorb. Heimro ganz schließen und wieder öffnen, dann erneut versuchen.',

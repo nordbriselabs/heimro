@@ -43,7 +43,9 @@ export interface EmptyTrashRequest {
   readonly describeGroup: PurgeGroupRequest['describeGroup'];
   /**
    * Empties the trash under the data lock (`emptyTrashUnderLock`); never rejects. `confirmed`: the
-   * groups the confirmation counted; only these are purged, each only as it was read then.
+   * groups the confirmation counted; only these are purged, each only as it was read then. Bound to
+   * the data `listGroups` reads from when the request is built, before any dialog: over other data
+   * it ends as `data-replaced` (#354).
    */
   readonly empty: (
     confirmed: readonly TrashGroupListItem[],
@@ -121,9 +123,13 @@ function confirmDialog(groups: readonly TrashGroupListItem[], t: TFunction): Dia
 type MessageChoice = 'retry' | 'reload' | 'close';
 
 /** A message with "Schließen" alone. */
-function closeOnly(message: string, t: TFunction): Dialog<MessageChoice> {
+function closeOnly(
+  message: string,
+  t: TFunction,
+  title: string = t('trashEmpty.failedTitle'),
+): Dialog<MessageChoice> {
   return {
-    title: t('trashEmpty.failedTitle'),
+    title,
     message,
     buttons: [closeButton(t)],
     dismissChoice: 'close',
@@ -225,6 +231,10 @@ export async function confirmAndEmptyTrash(
     switch (outcome.kind) {
       case 'not-normal-mode':
         await ask(closeOnly(t('trashEmpty.notNormalMode'), t));
+        return { kind: 'failed', reload: false };
+      case 'data-replaced':
+        // No retry: the confirmation belongs to the data of before (#354).
+        await ask(closeOnly(t('trashEmpty.dataReplaced'), t, t('trashEmpty.notEmptiedTitle')));
         return { kind: 'failed', reload: false };
       case 'restore-marker':
         await ask(closeOnly(t('trashEmpty.restorePending'), t));
