@@ -17,6 +17,7 @@ import { openDatabaseSync } from 'expo-sqlite';
 import { databaseStartReport } from '../backup/restore-recovery-log';
 import type { ReportError } from '../report-safely';
 import { closeAfterRollbackFailed } from './close-after-rollback-failed';
+import { closeConfirmed } from './close-confirmed';
 import { createExpoDatabaseFiles } from './expo-database-files';
 import { startDatabaseOnce } from './live-database-slot';
 import { DATABASE_FILE } from './paths';
@@ -115,11 +116,12 @@ function startHomeDatabase(): StartedDatabase {
 
 /**
  * `home.db` in `directory`, a plain path, which expo-sqlite joins with the name. Default options:
- * no `useNewConnection`, and the `enableFTS` default of the config plugin stays (ADR-0011).
+ * no `useNewConnection`, and the `enableFTS` default of the config plugin stays (ADR-0011). Its
+ * `close` is the confirmed one, so nothing opens or renames the file while the connection answers.
  */
 function openHomeDatabase(directory: string): OpenedDatabase {
   const client = openDatabaseSync(DATABASE_FILE, undefined, directory);
-  return { database: drizzle(client), close: () => client.closeSync() };
+  return { database: drizzle(client), close: () => closeConfirmed(client) };
 }
 
 /**

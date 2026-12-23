@@ -65,6 +65,7 @@
  * **Logs.** Only `name`, `code` and `step` through `report`; never a `cause`, a `message`, a path
  * or a file name (ADR-0012 §11, ADR-0025 §6).
  */
+import { RestoredConnectionNotClosedError } from '../database/close-confirmed';
 import { DATA_FOLDER, DATABASE_FILE, joinPath } from '../database/paths';
 import type { FileStat } from '../files/file-stat';
 import {
@@ -131,18 +132,8 @@ export interface RestoredDatabase<Connection> {
   close(connection: Connection): void;
 }
 
-/**
- * A connection could not be shown closed: `isInTransactionSync()` still answered after
- * `closeSync()`, or closing threw. Only a restart of the app closes it for sure.
- */
-export class RestoredConnectionNotClosedError extends Error {
-  override readonly name = 'RestoredConnectionNotClosedError';
-  readonly code = 'restoredConnectionNotClosed';
-
-  constructor(options?: { readonly cause: unknown }) {
-    super('the restored database connection could not be shown closed', options);
-  }
-}
+/** Part of the port's contract; re-exported so existing imports keep working. */
+export { RestoredConnectionNotClosedError };
 
 /** What `swapRestoredData` needs. */
 export interface SwapRestoredDataOptions<Connection> {

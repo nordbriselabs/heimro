@@ -12,9 +12,7 @@
  *   confirmed closed before the error is thrown.
  * - `quickCheck` reads `PRAGMA quick_check` with `getAllAsync`, never `run` (`apps/heimro/CLAUDE.md`
  *   → "SQL on expo-sqlite").
- * - `close` closes with `closeSync()` and confirms it as R10 does: `isInTransactionSync()` must
- *   throw afterwards. If it does not, a second handle kept the native connection open, since
- *   closing then only lowers expo-sqlite's count.
+ * - `close` closes with `closeSync()` and confirms it as R10 does (`closeConfirmed`).
  *
  * Errors hold no path and no driver text of their own.
  */
@@ -22,6 +20,7 @@ import { drizzle } from 'drizzle-orm/expo-sqlite';
 import { Paths } from 'expo-file-system';
 import { openDatabaseAsync, type SQLiteDatabase } from 'expo-sqlite';
 
+import { closeConfirmed, RestoredConnectionNotClosedError } from '../database/close-confirmed';
 import {
   DATABASE_FILE,
   databaseLayout,
@@ -36,7 +35,7 @@ import {
 import type { FileStat } from '../files/file-stat';
 import { UnexpectedEntryKindError } from './expo-leftover-files';
 import { confirmNamedEntry, type NamedEntryCheck } from './named-entry';
-import { RestoredConnectionNotClosedError, type RestoredDatabase } from './restore-swap';
+import type { RestoredDatabase } from './restore-swap';
 
 /** Part of the port's contract (`restore-swap.ts`); re-exported so existing imports keep working. */
 export { RestoredConnectionNotClosedError };
@@ -178,30 +177,4 @@ function setUpOrClose(client: SQLiteDatabase, setUp: () => SyncDatabase): Restor
 function isSingleOk(row: Record<string, unknown>): boolean {
   const values = Object.values(row);
   return values.length === 1 && values[0] === QUICK_CHECK_OK;
-}
-
-/**
- * Closes `client` and confirms it as R10 does.
- *
- * @throws {RestoredConnectionNotClosedError} if closing threw, or the connection still answers.
- */
-function closeConfirmed(client: SQLiteDatabase): void {
-  try {
-    client.closeSync();
-  } catch (error) {
-    throw new RestoredConnectionNotClosedError({ cause: error });
-  }
-  if (answersAfterClose(client)) throw new RestoredConnectionNotClosedError();
-}
-
-/** True if `isInTransactionSync()` returns; on a closed native connection it throws. */
-function answersAfterClose(client: SQLiteDatabase): boolean {
-  try {
-    client.isInTransactionSync();
-    return true;
-  } catch (closedError) {
-    // The throw is the confirmation R10 asks for, not a failure: the connection is closed.
-    void closedError;
-    return false;
-  }
 }

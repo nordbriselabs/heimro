@@ -5,11 +5,11 @@
  * file. The slot survives Fast Refresh, but not a JavaScript reload; for that ADR-0046 §5 has the
  * latch in process memory.
  *
- * For the repair at start and for the running restore, which sets it when it could not show the
- * live connection closed.
+ * For the repair at start. R10 of the running restore holds the same start through
+ * `restoreRecoveryFailedStart` (`close-before-swap.ts`).
  */
 import { heldDatabase, holdDatabase, releaseDatabase, type SlotScope } from './live-database-slot';
-import type { StartedDatabase } from './start-database';
+import type { OpenedDatabase, StartedDatabase } from './start-database';
 
 /** What `holdRestoreRecoveryFailed` needs. */
 export interface HoldRestoreRecoveryFailedOptions {
@@ -56,11 +56,29 @@ export function holdRestoreRecoveryFailed(
 
   const connection = held?.connection ?? null;
   const alreadyRequired = held?.status.kind === 'failed' && held.status.restartRequired;
-  const locked: StartedDatabase = {
+  const locked = restoreRecoveryFailedStart(
+    options.restartRequired || alreadyRequired || connection !== null,
+    connection,
+  );
+  releaseDatabase(scope);
+  holdDatabase(locked, scope);
+  return locked;
+}
+
+/**
+ * The failed start `restore-recovery-failed`, for the slot: `connection` is one that may still be
+ * open, and then `restartRequired` is true. Also what R10 of a running restore holds
+ * (`close-before-swap.ts`). Changes nothing itself.
+ */
+export function restoreRecoveryFailedStart(
+  restartRequired: boolean,
+  connection: OpenedDatabase | null,
+): StartedDatabase {
+  return {
     status: {
       kind: 'failed',
       reason: 'restore-recovery-failed',
-      restartRequired: options.restartRequired || alreadyRequired || connection !== null,
+      restartRequired,
       storageFull: false,
       bytesNeeded: null,
     },
@@ -68,7 +86,4 @@ export function holdRestoreRecoveryFailed(
     // Never `ready`: the start cleanup and the housekeeping run only after a normal start.
     dataFolder: 'unexpected',
   };
-  releaseDatabase(scope);
-  holdDatabase(locked, scope);
-  return locked;
 }

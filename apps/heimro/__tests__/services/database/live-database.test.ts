@@ -67,7 +67,13 @@ jest.mock('expo-file-system', () => {
 });
 
 const DEVICE_ID = '017f22e2-79b0-7cc3-98c4-dc0c0c07398f' as DeviceId;
-const client = { closeSync: jest.fn() };
+const client = {
+  closeSync: jest.fn(),
+  // A closed native connection throws, which is how the close is confirmed.
+  isInTransactionSync: jest.fn((): boolean => {
+    throw new Error('Access to closed resource');
+  }),
+};
 const database = { fake: 'drizzle' };
 
 describe('startLiveDatabase', () => {
@@ -179,10 +185,27 @@ describe('startLiveDatabase', () => {
     expect(consoleError).toHaveBeenCalledWith(
       'Closing the database after a failed rollback failed',
       {
-        name: 'TypeError',
+        name: 'RestoredConnectionNotClosedError',
       },
     );
     expect(JSON.stringify(consoleError.mock.calls)).not.toContain('secret');
+  });
+
+  it('never opens home.db again while the old connection still answers after closing', async () => {
+    const { DatabaseError } =
+      jest.requireActual<typeof import('@nordbrise/home-core')>('@nordbrise/home-core');
+    jest.mocked(ensureDeviceId).mockImplementationOnce(() => {
+      throw new DatabaseError({ code: 'device-id-invalid' });
+    });
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    startLiveDatabase();
+    client.isInTransactionSync.mockReturnValueOnce(false);
+
+    const outcome = await createLiveDatabaseStartRetry(createDataLock())();
+
+    expect(outcome).toMatchObject({ kind: 'restart-required', cause: 'close-failed' });
+    expect(client.closeSync).toHaveBeenCalledTimes(1);
+    expect(openDatabaseSync).toHaveBeenCalledTimes(1);
   });
 
   it('logs nothing for a failed close after rollback-failed in release builds', () => {

@@ -126,6 +126,77 @@ describe('closeAfterRollbackFailed', () => {
     expect(heldDatabase(scope)).toBe(held);
   });
 
+  describe('when the slot is not ready any more', () => {
+    function failedOver(opened: OpenedDatabase | null, restartRequired: boolean): SlotScope {
+      const started: StartedDatabase = {
+        status: {
+          kind: 'failed',
+          reason: restartRequired ? 'restore-recovery-failed' : 'unexpected',
+          restartRequired,
+          storageFull: false,
+          bytesNeeded: null,
+        },
+        connection: opened,
+        dataFolder: 'unexpected',
+      };
+      return { __nordbriseWalloryLiveDatabase: started };
+    }
+
+    it('closes the connection a failed start still names, and requires a restart', () => {
+      const opened = connection();
+      const scope = failedOver(opened, false);
+
+      closeAfterRollbackFailed(database, { reportError: jest.fn(), scope });
+
+      expect(opened.close).toHaveBeenCalledTimes(1);
+      expect(heldDatabase(scope)).toEqual({
+        status: ROLLBACK_FAILED_STATUS,
+        connection: null,
+        dataFolder: 'unexpected',
+      });
+    });
+
+    it('keeps it named and reports when that close throws', () => {
+      const opened = connection(() => {
+        throw new Error('close');
+      });
+      const scope = failedOver(opened, false);
+      const reportError = jest.fn();
+
+      closeAfterRollbackFailed(database, { reportError, scope });
+
+      expect(heldDatabase(scope)?.status).toEqual(ROLLBACK_FAILED_STATUS);
+      expect(heldDatabase(scope)?.connection).toBe(opened);
+      expect(reportError).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['names it and already requires a restart', true, true],
+      ['names no connection', false, false],
+    ])('changes nothing if the slot %s', (_label, names, restartRequired) => {
+      const opened = connection();
+      const scope = failedOver(names ? opened : null, restartRequired);
+      const held = heldDatabase(scope);
+
+      closeAfterRollbackFailed(database, { reportError: jest.fn(), scope });
+
+      expect(opened.close).not.toHaveBeenCalled();
+      expect(heldDatabase(scope)).toBe(held);
+    });
+
+    it('leaves a failed start alone that names another connection', () => {
+      const opened = connection();
+      const scope = failedOver(opened, false);
+      const held = heldDatabase(scope);
+      const other = { other: 'database' } as unknown as MigratedDatabase;
+
+      closeAfterRollbackFailed(other, { reportError: jest.fn(), scope });
+
+      expect(opened.close).not.toHaveBeenCalled();
+      expect(heldDatabase(scope)).toBe(held);
+    });
+  });
+
   it('does nothing while the slot is empty', () => {
     const scope: SlotScope = {};
 
