@@ -65,8 +65,8 @@ export function releaseDatabase(scope: SlotScope = globalThis): StartedDatabase 
 /**
  * Stores `started` instead of whatever the slot holds, in one assignment, so the slot is never
  * empty in between. Closes nothing: the caller checked that the replaced start names no open
- * connection. Only for `startAndHold` (`retry-database-start.ts`) and the handover after a restore
- * (`start-after-restore.ts`).
+ * connection, or keeps it named in `started`. Only for `startAndHold` (`retry-database-start.ts`),
+ * R10 of a restore (`close-before-swap.ts`) and the handover after it (`start-after-restore.ts`).
  */
 export function replaceHeldDatabase(started: StartedDatabase, scope: SlotScope): void {
   scope[SLOT_PROPERTY] = started;

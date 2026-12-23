@@ -39,7 +39,10 @@ export type SyncDatabase = Parameters<typeof setUpConnection>[0];
 export interface OpenedDatabase {
   /** The Drizzle database over the connection. */
   readonly database: SyncDatabase;
-  /** Closes the native connection; throws if that fails. */
+  /**
+   * Closes the native connection and confirms it (`closeConfirmed`); throws if it could not be
+   * shown closed. R10 of a restore relies on that (`close-before-swap.ts`).
+   */
   close(): void;
 }
 
@@ -55,9 +58,10 @@ export type StartFailureReason =
    */
   | 'data-folder-unexpected'
   /**
-   * An interrupted restore could not be finished (ADR-0046). Never a result of `startDatabase`:
-   * `hold-restore-recovery-failed.ts` puts it into the slot, and neither the start nor the retry
-   * of safe mode opens `data/home.db` while it is there.
+   * An interrupted restore could not be finished (ADR-0046), or a running one is swapping `data/`.
+   * Never a result of `startDatabase`: `hold-restore-recovery-failed.ts` and
+   * `close-before-swap.ts` put it into the slot, and neither the start nor the retry of safe mode
+   * opens `data/home.db` while it is there.
    */
   | 'restore-recovery-failed'
   /** Any other error, e.g. a wiring or file system error. */

@@ -15,7 +15,7 @@ import type { MigratedDatabase } from '@nordbrise/home-core';
 import { reportingThatNeverThrows, type ReportError } from '../report-safely';
 import { CLOSED, tryClose } from './close-connection';
 import { heldDatabase, holdDatabase, releaseDatabase, type SlotScope } from './live-database-slot';
-import type { DatabaseStatus } from './start-database';
+import type { DatabaseStatus, StartedDatabase } from './start-database';
 
 /** What `closeAfterRollbackFailed` needs. */
 export interface CloseAfterRollbackFailedDeps {
@@ -43,9 +43,18 @@ const ROLLBACK_FAILED_STATUS: DatabaseStatus = Object.freeze({
  * connection if it closed; with it if `close()` threw, as the start does, so the slot still names
  * the handle that may be open and `home.db` is never opened twice (ADR-0012, amendment 1).
  *
- * Does nothing unless the slot holds `database` as `ready`: a second call, or a call for a
- * connection a retry already replaced, must not close another one. Never throws: a failed close
- * goes to `reportError` after the slot is updated, and an error `reportError` throws is dropped.
+ * Also if the slot is not `ready` any more but still names that connection. Does nothing if
+ *
+ * - the slot already requires a restart: nothing uses the connection it names any more, and closing
+ *   it failed or was not allowed;
+ * - the slot does not name the connection of `database`, for example after R10 of a restore
+ *   (`close-before-swap.ts`) or a retry: whoever took it out of the slot showed it closed first,
+ *   which also ended its transaction. The connection the slot names now is another one and stays
+ *   open.
+ *
+ * So the old connection is always closed, or named in the slot with `restartRequired`. Never throws:
+ * a failed close goes to `reportError` after the slot is updated, and an error `reportError` throws
+ * is dropped.
  */
 export function closeAfterRollbackFailed(
   database: MigratedDatabase,
@@ -53,7 +62,7 @@ export function closeAfterRollbackFailed(
 ): void {
   const scope = deps.scope ?? globalThis;
   const held = heldDatabase(scope);
-  if (held?.status.kind !== 'ready' || held.status.database !== database) return;
+  if (held === undefined || !isUsableStartOf(held, database)) return;
 
   const close = held.connection === null ? CLOSED : tryClose(held.connection);
   releaseDatabase(scope);
@@ -66,4 +75,13 @@ export function closeAfterRollbackFailed(
     scope,
   );
   if (!close.closed) reportingThatNeverThrows(deps.reportError)(close.error);
+}
+
+/** True if `held` is over `database` and no restart is required yet. */
+function isUsableStartOf(
+  { status, connection }: StartedDatabase,
+  database: MigratedDatabase,
+): boolean {
+  if (status.kind === 'ready') return status.database === database;
+  return !status.restartRequired && connection?.database === database;
 }
