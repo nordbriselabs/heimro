@@ -317,6 +317,7 @@ describe('R8 with a connection in the slot', () => {
         zipPath: inDocuments(PENDING),
         missingFiles: 1,
         protectedFolders: [],
+        fromOtherData: [],
         warnings: [],
         safetyBackupConnection: null,
       });

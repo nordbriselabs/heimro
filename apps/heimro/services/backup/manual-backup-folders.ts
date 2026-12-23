@@ -173,7 +173,10 @@ function checkKeepMark(
   }
 }
 
-/** Whether the app never deletes `folder` on its own (ADR-0048 §2); in doubt it is protected. */
+/**
+ * Whether the app never deletes `folder` on its own (ADR-0048 §2, ADR-0054 §2); in doubt it is
+ * protected.
+ */
 export function isProtected(folder: ManualBackupFolder): boolean {
   return folder.keepMark !== undefined;
 }

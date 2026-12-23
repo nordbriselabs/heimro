@@ -1,5 +1,5 @@
 import { describe, expect, it, jest } from '@jest/globals';
-import type { BackupSnapshot } from '@nordbrise/home-core';
+import type { BackupSnapshot, DeviceId } from '@nordbrise/home-core';
 
 import {
   runManualBackup,
@@ -39,10 +39,10 @@ import {
   type StoredZipContent,
 } from '../../../test-support/stored-zip';
 
-// Synthetic data only. The tests of ADR-0048 §7 for a manual backup: which folders are protected,
-// and whole backups one after the other through `runManualBackup`, with fake steps B2–B8 that write
-// real ZIPs, so each backup is the previous one of the next. R8 is in `safety-backup.test.ts`, the
-// judgement and B8's rule in `manual-backup-golden-layouts.test.ts`.
+// Synthetic data only. The tests of ADR-0048 §7 and ADR-0054 for a manual backup: which folders are
+// protected, and whole backups one after the other through `runManualBackup`, with fake steps B2–B8
+// that write real ZIPs, so each backup is the previous one of the next. R8 is in
+// `safety-backup.test.ts`, the judgement and B8's rule in `manual-backup-golden-layouts.test.ts`.
 
 const MANUAL = `${FAKE_DOCUMENT_DIRECTORY}/backups/manual`;
 const PHOTO_A = 'photo/a.jpg';
@@ -50,6 +50,9 @@ const PHOTO_B = 'photo/b.jpg';
 const ZIP = 'Heimro-Backup.zip';
 /** Newer than any schema this app version knows. */
 const NEWER_SCHEMA = 9000;
+/** The `device_id` of the database most backups here come from, and that of another one. */
+const DEVICE_ID = '01900000-0000-7000-8000-0000000000d1' as DeviceId;
+const OTHER_DEVICE_ID = '01900000-0000-7000-8000-0000000000d2' as DeviceId;
 
 const B8_FAILED = {
   status: 'failed',
@@ -66,6 +69,8 @@ function backupFiles(): FakeFiles {
 const folderOf = (takenAt: number): string => `${MANUAL}/${takenAt}`;
 const zipOf = (takenAt: number): string => `${folderOf(takenAt)}/${ZIP}`;
 const keepMarkOf = (takenAt: number): string => `${folderOf(takenAt)}/keep.mark`;
+const originOf = (takenAt: number, deviceId = DEVICE_ID): string =>
+  `${folderOf(takenAt)}/origin-${deviceId}.mark`;
 
 /** The `<ms>` folders in `backups/manual/`, sorted; those with a `keep.mark` end in `+keep`. */
 function backupsIn(files: FakeLeftoverFiles): string[] {
@@ -97,8 +102,8 @@ describe('planProtection', () => {
     return { plan: planned, errors };
   }
 
-  const NOTHING: ProtectionPlan = { alreadyProtected: [], toProtect: [] };
-  const PROTECT_1000: ProtectionPlan = { alreadyProtected: [], toProtect: [folderOf(1000)] };
+  const NOTHING: ProtectionPlan = { alreadyProtected: [], toProtect: [], fromOtherData: [] };
+  const PROTECT_1000: ProtectionPlan = { ...NOTHING, toProtect: [folderOf(1000)] };
 
   const zips: [string, Uint8Array, ProtectionPlan][] = [
     ['holds the missing file', storedZip({ files: [PHOTO_A, PHOTO_B] }), PROTECT_1000],
@@ -194,7 +199,7 @@ describe('planProtection', () => {
 
     const { plan: planned } = await plan(files, folderOf(2000));
 
-    expect(planned).toEqual({ alreadyProtected: [folderOf(1000)], toProtect: [] });
+    expect(planned).toEqual({ ...NOTHING, alreadyProtected: [folderOf(1000)] });
     expect(open).not.toHaveBeenCalled();
   });
 
@@ -281,6 +286,8 @@ describe('writeKeepMarks', () => {
 /** What the live data of one backup holds. */
 interface Data extends StoredZipContent {
   readonly mode?: LiveDataMode['kind'];
+  /** The `device_id` of the live database, or what reading it does. */
+  readonly deviceId?: DeviceId | null | (() => never);
 }
 
 interface BackupRun {
@@ -313,7 +320,7 @@ function stepsWriting(files: FakeFiles, now: number, content: StoredZipContent):
 async function backUp(
   files: FakeFiles,
   now: number,
-  { mode = 'normal', ...content }: Data,
+  { mode = 'normal', deviceId = DEVICE_ID, ...content }: Data,
   signal: CancelSignal = { aborted: false },
 ): Promise<BackupRun> {
   const reports: BackupReport[] = [];
@@ -327,6 +334,7 @@ async function backUp(
     fileName: ZIP,
     mode:
       mode === 'safe' ? { kind: 'safe' } : { kind: 'normal', recordLastBackupAt: () => undefined },
+    readDeviceId: () => (typeof deviceId === 'function' ? deviceId() : deviceId),
     deviceBackup: {
       fileStat: fileStatOverKind(files.kind),
       exclusion: createFakeBackupExclusion(),
@@ -407,6 +415,149 @@ describe.each(['normal', 'safe'] as const)('manual backups in %s mode', (mode) =
     expect(open).not.toHaveBeenCalled();
     expect(mark.mock.calls.map(([path]) => path)).not.toContain(keepMarkOf(1000));
     expect(reports).toEqual([]);
+  });
+});
+
+// ADR-0054: the app started empty although there was earlier data, so the database is another one.
+describe.each(['normal', 'safe'] as const)('a backup of another database in %s mode', (mode) => {
+  const OLD: Data = { ...BOTH, mode, deviceId: OTHER_DEVICE_ID };
+  const NEW: Data = { mode };
+
+  it('keeps the earlier backup and replaces only its own, also after the next start', async () => {
+    const files = backupFiles();
+    await backUp(files, 1000, OLD);
+    const open = jest.spyOn(files, 'openForReading');
+
+    for (const now of [2000, 3000]) {
+      const { outcome, reports } = await backUp(files, now, NEW);
+      expect(outcome).toMatchObject({
+        status: 'done',
+        missingFiles: 0,
+        protectedFolders: [],
+        fromOtherData: [folderOf(1000)],
+        warnings: [],
+      });
+      expect(reports).toEqual([]);
+      restart(files);
+      expect(backupsIn(files)).toEqual(['1000+keep', String(now)]);
+    }
+    expect(files.bytesOf(zipOf(1000))).toEqual(storedZip(BOTH));
+    expect(open).not.toHaveBeenCalled();
+    // Files are missing too: both reasons name the backup.
+    expect((await backUp(files, 4000, { ...WITHOUT_A, mode })).outcome).toMatchObject({
+      protectedFolders: [folderOf(1000)],
+      fromOtherData: [folderOf(1000)],
+    });
+  });
+
+  it('keeps a backup without an origin marker, as older app versions wrote it, once', async () => {
+    const files = backupFiles();
+    await backUp(files, 1000, BOTH);
+    files.removeFile(originOf(1000));
+
+    await backUp(files, 2000, NEW);
+    await backUp(files, 3000, NEW);
+
+    expect(backupsIn(files)).toEqual(['1000+keep', '3000']);
+  });
+
+  it.each([
+    ['is missing', null, []],
+    [
+      'cannot be read',
+      () => {
+        throw new Error('fake: read failed');
+      },
+      [{ name: 'Error', code: 'error', step: 'origin-mark' }],
+    ],
+  ] as const)(
+    'keeps every earlier backup when the device_id %s',
+    async (_case, deviceId, logged) => {
+      const files = backupFiles();
+      await backUp(files, 1000, { ...BOTH, mode });
+
+      const { outcome, reports } = await backUp(files, 2000, { mode, deviceId });
+
+      expect(outcome).toMatchObject({ status: 'done', fromOtherData: [folderOf(1000)] });
+      expect(reports).toEqual(logged);
+      expect(backupsIn(files)).toEqual(['1000+keep', '2000']);
+      // Nothing shows where the second one comes from either, so the next backup keeps it.
+      await backUp(files, 3000, NEW);
+      expect(backupsIn(files)).toEqual(['1000+keep', '2000+keep', '3000']);
+    },
+  );
+
+  it('ends done when its origin marker cannot be written, and is kept later', async () => {
+    const files = backupFiles();
+    const failing: FakeFiles = {
+      ...files,
+      createEmptyFile: (path) => {
+        if (path === originOf(1000)) throw new Error('fake: storage full');
+        files.createEmptyFile(path);
+      },
+    };
+
+    const { outcome, reports } = await backUp(failing, 1000, NEW);
+    await backUp(files, 2000, NEW);
+
+    expect(outcome.status).toBe('done');
+    expect(reports).toEqual([{ name: 'Error', code: 'error', step: 'origin-mark' }]);
+    expect(backupsIn(files)).toEqual(['1000+keep', '2000']);
+  });
+
+  it('keeps a backup whose origin marker cannot be checked or whose ZIP cannot be read', async () => {
+    for (const [operation, path] of [
+      ['kind', originOf(1000)],
+      ['readEnd', zipOf(1000)],
+    ] as const) {
+      const files = backupFiles();
+      await backUp(files, 1000, operation === 'kind' ? NEW : OLD);
+      files.failOn(operation, path);
+
+      const { reports } = await backUp(files, 2000, NEW);
+
+      expect(reports).toContainEqual({ name: 'Error', code: 'error', step: 'protect-backups' });
+      expect(backupsIn(files)).toEqual(['1000+keep', '2000']);
+    }
+  });
+
+  it('keeps no folder without a finished backup, but one that cannot be judged', async () => {
+    const files = backupFiles();
+    const newFolder = folderOf(9000);
+    files.addFile(zipOf(1000), cutShortZip());
+    files.addFile(`${folderOf(2000)}/${ZIP}.partial`);
+    files.addDirectory(folderOf(3000));
+    files.addLink(zipOf(4000));
+
+    const plan = await planProtection({
+      files,
+      manualFolder: MANUAL,
+      newFolder,
+      missingFiles: [],
+      origin: { markerFile: `origin-${DEVICE_ID}.mark` },
+      reportError: () => undefined,
+    });
+
+    const unjudged = [folderOf(4000)];
+    expect(plan).toEqual({ alreadyProtected: [], toProtect: unjudged, fromOtherData: unjudged });
+  });
+
+  it('fails before the rename and deletes nothing when the earlier backup cannot be protected', async () => {
+    const files = backupFiles();
+    await backUp(files, 1000, OLD);
+    const failing: FakeFiles = {
+      ...files,
+      createEmptyFile: (path) => {
+        if (path === keepMarkOf(1000)) throw new Error('fake: storage full');
+        files.createEmptyFile(path);
+      },
+    };
+
+    const { outcome } = await backUp(failing, 2000, NEW);
+
+    expect(outcome).toEqual({ ...B8_FAILED, protectingFailed: { takenAt: 1000 } });
+    expect(files.bytesOf(zipOf(1000))).toEqual(storedZip(BOTH));
+    expect(files.kind(folderOf(2000))).toBe('missing');
   });
 });
 

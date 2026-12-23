@@ -8,6 +8,7 @@
  * The user can leave the screen at any time: `signal` is then aborted, every later dialog counts
  * as dismissed, and the backup ends as cancelled at its next step.
  */
+import type { DeviceId } from '@nordbrise/home-core';
 import type { TFunction } from 'i18next';
 
 import { nameOf, parentOf } from '../database/paths';
@@ -86,9 +87,15 @@ export interface CreatedBackup {
   readonly missingFiles: number;
   /** The previous backups kept because they may hold missing files, or null if there is none. */
   readonly protectedBackups: ProtectedBackups | null;
+  /**
+   * The previous backups that stay because nothing shows that they were made from the current
+   * database (ADR-0054 §2), or null if there is none. They may be the last copy of earlier data. The
+   * screen does not show them yet (ADR-0054 §3).
+   */
+  readonly otherDataBackups: ProtectedBackups | null;
 }
 
-/** The protected backups after a backup with missing files (ADR-0048 §5). */
+/** The backups that stay for one of the two reasons (ADR-0048 §5, ADR-0054 §2). */
 export interface ProtectedBackups {
   readonly count: number;
   /** The `<ms>` of the newest one. */
@@ -135,6 +142,8 @@ export interface CreateBackupDeps {
   /** What this backup reads, decided once, when the user tapped. */
   readonly source: BackupSource;
   readonly steps: BackupSteps;
+  /** The `device_id` of the database `steps` read (`ManualBackupOptions.readDeviceId`). */
+  readonly readDeviceId: () => DeviceId | null;
   readonly deviceBackup: DeviceBackupPorts;
   readonly now: () => number;
   /** Shares a previous manual backup from the safe-mode confirmation. */
@@ -201,6 +210,7 @@ function runInMode(
     now: deps.now,
     fileName: backupFileName(deps.t('backup.fileName'), deps.now()),
     mode,
+    readDeviceId: deps.readDeviceId,
     deviceBackup: deps.deviceBackup,
     signal,
     report: deps.report,
@@ -241,7 +251,7 @@ function outcomeOf(
     const shareable = findShareableManualBackups(deps);
     return { status: 'failed', failure, unprotected: { ...protectingFailed, shareable } };
   }
-  const { zipPath, missingFiles, protectedFolders } = value;
+  const { zipPath, missingFiles, protectedFolders, fromOtherData } = value;
   return {
     status: 'created',
     backup: {
@@ -250,6 +260,7 @@ function outcomeOf(
       size: sizeOf(zipPath, deps),
       missingFiles,
       protectedBackups: protectedBackupsOf(protectedFolders, deps),
+      otherDataBackups: protectedBackupsOf(fromOtherData, deps),
     },
   };
 }

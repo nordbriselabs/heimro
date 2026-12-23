@@ -4,9 +4,9 @@
  * makes in R8 (#59).
  *
  * Template Method: `runBackupSteps` runs the steps in their fixed order – the working folder,
- * B2–B4 (`BackupSteps.createSnapshot`), B5–B7 (`writeArchive`), B8's read-back (`readBack`), if
- * files are missing the protection of the manual backups that may hold them (ADR-0048), the rename
- * to the final name, the caller's steps after the rename, B9. Each step starts only after
+ * B2–B4 (`BackupSteps.createSnapshot`), B5–B7 (`writeArchive`), B8's read-back (`readBack`), the
+ * protection of the manual backups that may hold missing files (ADR-0048) or other data (ADR-0054),
+ * the rename to the final name, the caller's steps after the rename, B9. Each step starts only after
  * the one before has settled, so nothing here cuts a running call short: a cancel is honoured once
  * that call has returned (B2 waits for `VACUUM INTO` and the check copy's close, ADR-0012 B2). On
  * the device B6–B8 return early by failing at their next read (`cancellable-reads.ts`).
@@ -33,6 +33,7 @@ import {
   hasIntactEndRecord,
   type BackupSnapshot,
   type DatabaseErrorDetail,
+  type DeviceId,
 } from '@nordbrise/home-core';
 
 import { joinPath, nameOf, parentOf } from '../database/paths';
@@ -46,8 +47,10 @@ import {
 import {
   BACKUP_WORK_FOLDER,
   BACKUPS_FOLDER,
+  isOriginMarkerFile,
   MANUAL_BACKUPS_FOLDER,
   NORMAL_MODE_MARKER_FILE,
+  originMarkerFile,
   PARTIAL_SUFFIX,
   WORKING_COPY_FILE,
   ZIP_SUFFIX,
@@ -69,6 +72,7 @@ import {
   FolderNotProtectedError,
   planProtection,
   writeKeepMarks,
+  type BackupOrigin,
   type ProtectionPlan,
 } from './manual-backup-protection';
 import { deletePreviousManualBackups } from './previous-backup-deletion';
@@ -76,8 +80,8 @@ import { deletePreviousManualBackups } from './previous-backup-deletion';
 /**
  * Adapter: the file operations of the backup service. The leftover cleanup's (`LeftoverFiles`,
  * which never touch `data/` on the device) plus creating a folder or an empty marker file
- * (`normal-mode.mark`, ADR-0034 §1; `keep.mark`, ADR-0048 §2) and opening an earlier backup. Paths
- * are plain absolute paths; each call throws if it fails.
+ * (`normal-mode.mark`, ADR-0034 §1; `keep.mark`, ADR-0048 §2; `origin-<device_id>.mark`, ADR-0054
+ * §1) and opening an earlier backup. Paths are plain absolute paths; each call throws if it fails.
  */
 export interface BackupStepFiles extends LeftoverFiles {
   /** Creates the directory `path`, whose parent exists; throws if anything sits at `path`. */
@@ -145,7 +149,7 @@ export interface BackupWarning {
   readonly code: 'end-record-not-intact' | 'error';
 }
 
-/** Protecting the manual backups that may hold missing files failed (ADR-0048 §3). In memory only. */
+/** Protecting the manual backups to keep failed (ADR-0048 §3, ADR-0054 §2). In memory only. */
 export interface ProtectingFailed {
   /** The `<ms>` of the backup that could not be protected, or null if no single one caused it. */
   readonly takenAt: number | null;
@@ -164,6 +168,12 @@ export type BackupStepsOutcome =
        * empty if no file was missing.
        */
       readonly protectedFolders: readonly string[];
+      /**
+       * The paths of the manual backups that stay because nothing shows that they were made from the
+       * current database (ADR-0054 §2); if a file was missing, they are in `protectedFolders` too.
+       * Always empty for a safety backup, which replaces no manual backup.
+       */
+      readonly fromOtherData: readonly string[];
       readonly warnings: readonly BackupWarning[];
     }
   /** The user cancelled before the rename; the partial outputs are deleted. */
@@ -194,8 +204,8 @@ export interface AfterRenameAction {
   readonly step: AfterRenameStep;
   /**
    * Does the step's work; returns a warning code if it chose not to, and throws if it failed.
-   * `protectedFolders` are the paths of the manual backups found or made protected before the
-   * rename (ADR-0048 §3); empty if no file was missing.
+   * `protectedFolders` are the paths of all manual backups found or made protected before the
+   * rename, for either reason (ADR-0048 §3, ADR-0054 §2).
    */
   run(protectedFolders: readonly string[]): 'end-record-not-intact' | null;
 }
@@ -211,6 +221,11 @@ export interface BackupStepsOptions {
   readonly zipPath: string;
   /** The caller's steps after the rename, in order; B9 follows them. */
   readonly afterRename: readonly AfterRenameAction[];
+  /**
+   * The database a manual backup is made from: earlier manual backups that do not show the same
+   * origin are protected (ADR-0054 §2). Left out for a safety backup, which replaces none.
+   */
+  readonly origin?: BackupOrigin | undefined;
   /** Keeps `backup-work/` out of the iOS device backup (ADR-0039); a failure never blocks. */
   readonly deviceBackup: DeviceBackupPorts;
   readonly signal: CancelSignal;
@@ -233,6 +248,8 @@ type UpToRename =
       readonly snapshot: BackupSnapshot;
       /** As in `AfterRenameAction.run`. */
       readonly protectedFolders: readonly string[];
+      /** As in `BackupStepsOutcome`. */
+      readonly fromOtherData: readonly string[];
     }
   | Extract<BackupStepsOutcome, { readonly status: 'cancelled' | 'failed' }>;
 
@@ -286,11 +303,13 @@ export async function runBackupSteps(options: BackupStepsOptions): Promise<Backu
     deletePartialOutputs(options, work);
     return upToRename;
   }
+  const missingFiles = upToRename.snapshot.missingFiles.length;
   return {
     status: 'done',
     zipPath: options.zipPath,
-    missingFiles: upToRename.snapshot.missingFiles.length,
-    protectedFolders: upToRename.protectedFolders,
+    missingFiles,
+    protectedFolders: missingFiles > 0 ? upToRename.protectedFolders : [],
+    fromOtherData: upToRename.fromOtherData,
     warnings: stepsAfterRename(options, work, upToRename.protectedFolders),
   };
 }
@@ -345,14 +364,16 @@ async function stepsUpToRename(options: BackupStepsOptions, work: WorkPaths): Pr
   }
 
   let protectedFolders: readonly string[] = [];
+  let fromOtherData: readonly string[] = [];
   const { missingFiles } = snapshot.value;
-  if (missingFiles.length > 0) {
+  if (missingFiles.length > 0 || options.origin !== undefined) {
     const plan = await settle(() => planBackupProtection(options, work, missingFiles));
     if (signal.aborted) return CANCELLED;
     try {
       if (!plan.ok) throw plan.error;
       // No pause from here to the rename, so a renamed ZIP always has every mark in place.
       protectedFolders = writeKeepMarks(files, plan.value);
+      ({ fromOtherData } = plan.value);
     } catch (error) {
       return failedToProtect(options, error);
     }
@@ -365,12 +386,15 @@ async function stepsUpToRename(options: BackupStepsOptions, work: WorkPaths): Pr
     if (signal.aborted) return CANCELLED;
     return failed(options, { failure: END_OF_B8_FAILURE, error, phase: 'B8' });
   }
-  return { status: 'renamed', snapshot: snapshot.value, protectedFolders };
+  return { status: 'renamed', snapshot: snapshot.value, protectedFolders, fromOtherData };
 }
 
-/** Which manual backups to protect because they may hold one of `missingFiles` (ADR-0048 §1). */
+/**
+ * Which manual backups to protect because they may hold one of `missingFiles` (ADR-0048 §1) or other
+ * data (ADR-0054 §2).
+ */
 function planBackupProtection(
-  { files, zipPath, report }: BackupStepsOptions,
+  { files, zipPath, origin, report }: BackupStepsOptions,
   work: WorkPaths,
   missingFiles: readonly string[],
 ): Promise<ProtectionPlan> {
@@ -379,6 +403,7 @@ function planBackupProtection(
     manualFolder: work.manual,
     newFolder: parentOf(zipPath),
     missingFiles,
+    origin,
     reportError: (error) =>
       report({ name: nameOfError(error), code: codeOfError(error), step: 'protect-backups' }),
   });
@@ -578,6 +603,12 @@ export interface ManualBackupOptions {
    */
   readonly fileName: string;
   readonly mode: LiveDataMode;
+  /**
+   * The `device_id` of the live database that `steps` read, or null if it holds no valid one. Read
+   * once under the lock. If it throws, the ID counts as unknown, and every earlier backup stays
+   * (ADR-0054 §2).
+   */
+  readonly readDeviceId: () => DeviceId | null;
   /** Keeps `backups/` and `backup-work/` out of the iOS device backup (ADR-0039). */
   readonly deviceBackup: DeviceBackupPorts;
   readonly signal: CancelSignal;
@@ -618,12 +649,13 @@ class InvalidBackupTimeError extends Error {
  * `backups/manual/<ms>/` and `runBackupSteps` into `<ms>/<fileName>`. After the rename, if the new
  * ZIP's end record reads back intact (`hasIntactEndRecord`), the previous manual backups are
  * deleted as ADR-0034 §2 says: in normal mode every other `<ms>` folder, in safe mode all but the
- * newest from normal mode and the unjudged ones, never a protected one (ADR-0048 §2,
+ * newest from normal mode and the unjudged ones, never a protected one (ADR-0048 §2, ADR-0054 §2,
  * `deletePreviousManualBackups`); outside safe mode `last_backup_at` is set to `<ms>`, so the
  * reminder and the backup screen share one date; then B9. In normal mode the empty marker
  * `normal-mode.mark` goes into `<ms>/` right after the folder is created and before B2 (ADR-0034
- * §1); safe mode never writes it. A backup that does not end `done` also deletes its `<ms>/` folder
- * if it holds nothing but that marker (ADR-0034, change 9).
+ * §1); safe mode never writes it. In both modes the origin marker follows (ADR-0054 §1). A backup
+ * that does not end `done` also deletes its `<ms>/` folder if it holds nothing but these markers
+ * (ADR-0034, change 9).
  *
  * The lock is released when the backup settles, also after a warning or an error. The UI shows
  * that a backup waits for the lock with `lock.isBusy()`.
@@ -690,6 +722,7 @@ async function backUpManually(options: ManualBackupOptions): Promise<BackupSteps
       return outcome;
     }
   }
+  const origin = markOrigin(options, folder);
 
   let outcome: BackupStepsOutcome;
   try {
@@ -698,6 +731,7 @@ async function backUpManually(options: ManualBackupOptions): Promise<BackupSteps
       steps: options.steps,
       zipPath: paths.zipPath,
       afterRename: manualStepsAfterRename(options, paths),
+      origin,
       deviceBackup: options.deviceBackup,
       signal: options.signal,
       report: options.report,
@@ -708,6 +742,28 @@ async function backUpManually(options: ManualBackupOptions): Promise<BackupSteps
   }
   if (outcome.status !== 'done') removeUnusedFolder(options, folder);
   return outcome;
+}
+
+/**
+ * Writes the origin marker of the live database into the new `folder` (ADR-0054 §1) and returns the
+ * origin. A failure is only reported: without the marker a later backup keeps this one, which costs
+ * storage but no data.
+ */
+function markOrigin(
+  { files, readDeviceId, report }: ManualBackupOptions,
+  folder: string,
+): BackupOrigin {
+  let markerFile: string | null = null;
+  try {
+    const deviceId = readDeviceId();
+    if (deviceId !== null) {
+      markerFile = originMarkerFile(deviceId);
+      files.createEmptyFile(joinPath(folder, markerFile));
+    }
+  } catch (error) {
+    report({ name: nameOfError(error), code: codeOfError(error), step: 'origin-mark' });
+  }
+  return { markerFile };
 }
 
 /**
@@ -808,29 +864,31 @@ export function codeOfError(error: unknown): string {
 
 /**
  * B9 of a manual backup that did not end `done` (ADR-0034, change 9): deletes its `<ms>/` folder
- * if it is empty or holds nothing but the marker as a regular file. A ZIP that a failed rename
+ * if it is empty or holds nothing but its markers as regular files. A ZIP that a failed rename
  * still moved there stays (ADR-0020 §2); the cleanup judges it. A marker whose `kind` throws (a
  * link or another entry type) keeps the folder and is reported, so B9 never follows a link.
  */
 function removeUnusedFolder(options: ManualBackupOptions, folder: string): void {
   attemptB9(options, () => {
     const { files } = options;
-    if (files.kind(folder) === 'directory' && holdsNothingButMarker(files, folder)) {
+    if (files.kind(folder) === 'directory' && holdsNothingButMarkers(files, folder)) {
       files.removeDirectory(folder);
     }
   });
 }
 
 /**
- * Whether `folder` is empty or its single entry is `normal-mode.mark` as a regular file.
+ * Whether every entry of `folder` is `normal-mode.mark` or an origin marker, as a regular file.
  *
  * @throws whatever `list` or `kind` throws.
  */
-function holdsNothingButMarker(files: BackupStepFiles, folder: string): boolean {
+function holdsNothingButMarkers(files: BackupStepFiles, folder: string): boolean {
   const names = files.list(folder);
-  if (names.length === 0) return true;
-  if (names.length !== 1 || names[0] !== NORMAL_MODE_MARKER_FILE) return false;
-  return files.kind(joinPath(folder, NORMAL_MODE_MARKER_FILE)) === 'file';
+  return names.every(
+    (name) =>
+      (name === NORMAL_MODE_MARKER_FILE || isOriginMarkerFile(name)) &&
+      files.kind(joinPath(folder, name)) === 'file',
+  );
 }
 
 /**

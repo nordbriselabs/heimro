@@ -289,6 +289,7 @@ describe('runSafetyBackup with a handle', () => {
       zipPath: PENDING_ZIP,
       missingFiles: 1,
       protectedFolders: [],
+      fromOtherData: [],
       warnings: [],
     });
     // The read-back saw the partial file before pending.zip existed; B9 removed backup-work/.
@@ -497,6 +498,7 @@ describe('runSafetyBackup and the iOS device backup (ADR-0039 §3)', () => {
       zipPath: PENDING_ZIP,
       missingFiles: 1,
       protectedFolders: [],
+      fromOtherData: [],
       warnings: [],
     });
     expect(files.bytesOf(PENDING_ZIP)).toEqual(ARCHIVE_BYTES);
@@ -524,6 +526,7 @@ describe('runSafetyBackup after snapshot-damaged (ADR-0013 §6)', () => {
       zipPath: PENDING_ZIP,
       missingFiles: 1,
       protectedFolders: [],
+      fromOtherData: [],
       warnings: [],
     });
     // The rerun found backup-work/ empty: the first copy was deleted before it started.

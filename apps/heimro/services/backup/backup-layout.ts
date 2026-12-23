@@ -3,6 +3,7 @@
  * Permanent: devices keep these names across app versions, and the leftover cleanup finds its
  * leftovers by them.
  */
+import type { DeviceId } from '@nordbrise/home-core';
 
 /** `backups/`, which holds `manual/` and `safety/`. */
 export const BACKUPS_FOLDER = 'backups';
@@ -28,11 +29,30 @@ export const NORMAL_MODE_MARKER_FILE = 'normal-mode.mark';
 
 /**
  * Empty regular file in a `backups/manual/<ms>/` folder: that manual backup holds, or may hold,
- * files that are missing on the device, so the app never deletes it on its own (ADR-0048 §2). Its
- * existence is the whole signal. Name and meaning are permanent: a later version may keep more,
- * never less.
+ * files that are missing on the device (ADR-0048 §2), or nothing shows that it was made from the
+ * current database (ADR-0054 §2), so the app never deletes it on its own. Its existence is the whole
+ * signal. Name and meaning are permanent: a later version may keep more, never less.
  */
 export const KEEP_MARKER_FILE = 'keep.mark';
+
+/** The `device_id` stands between these two in the name of an origin marker. */
+const ORIGIN_MARKER_PREFIX = 'origin-';
+const ORIGIN_MARKER_SUFFIX = '.mark';
+
+/**
+ * `origin-<device_id>.mark`, an empty regular file in a `backups/manual/<ms>/` folder: that manual
+ * backup was made from the database with this `device_id` (ADR-0054 §1). The name is the whole
+ * signal, so there is no content a power loss could cut short. It never goes into the ZIP. Name and
+ * meaning are permanent.
+ */
+export function originMarkerFile(deviceId: DeviceId): string {
+  return `${ORIGIN_MARKER_PREFIX}${deviceId}${ORIGIN_MARKER_SUFFIX}`;
+}
+
+/** Whether `name` is the name of an origin marker, whatever database it names. */
+export function isOriginMarkerFile(name: string): boolean {
+  return name.startsWith(ORIGIN_MARKER_PREFIX) && name.endsWith(ORIGIN_MARKER_SUFFIX);
+}
 
 /** The snapshot while a backup runs (B2–B9). */
 export const BACKUP_WORK_FOLDER = 'backup-work';

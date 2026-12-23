@@ -12,7 +12,13 @@ import { deviceLocal } from '../schema/device-local';
 import type { Clock } from '../sync';
 import { openFileDatabase, type TestDatabase } from '../testing/file-database';
 import { openInMemoryDatabase } from '../testing/in-memory-database';
-import { DEVICE_ID_KEY, ensureDeviceId, InvalidGeneratedDeviceIdError } from './device-id';
+import { openExpoLikeDatabase } from '../testing/expo-like-database';
+import {
+  DEVICE_ID_KEY,
+  ensureDeviceId,
+  InvalidGeneratedDeviceIdError,
+  readDeviceId,
+} from './device-id';
 import { insertEntity } from './entity-writes';
 import { writeTransaction } from './transaction';
 
@@ -182,6 +188,43 @@ describe('ensureDeviceId', () => {
     expectTypeOf<SyncDatabase>().not.toExtend<MigratedDatabase>();
     expectTypeOf<MigratedDatabase>().toExtend<SyncDatabase>();
     expectTypeOf(ensureDeviceId).parameter(0).toEqualTypeOf<MigratedDatabase>();
+  });
+});
+
+describe('readDeviceId', () => {
+  let opened: ReturnType<typeof openExpoLikeDatabase>;
+
+  beforeEach(() => {
+    opened = openExpoLikeDatabase(':memory:');
+    migrate(opened.db);
+  });
+
+  afterEach(() => opened.close());
+
+  it('returns the stored ID and leaves no statement active', () => {
+    opened.db.insert(deviceLocal).values({ key: DEVICE_ID_KEY, value: GENERATED_ID }).run();
+
+    expect(readDeviceId(opened.db)).toBe(GENERATED_ID);
+    expect(opened.activeStatements()).toBe(0);
+  });
+
+  it('returns null for a missing or invalid ID and writes nothing', () => {
+    expect(readDeviceId(opened.db)).toBeNull();
+    expect(storedRows(opened.db)).toEqual([]);
+
+    opened.db.insert(deviceLocal).values({ key: DEVICE_ID_KEY, value: NOT_A_UUID }).run();
+
+    expect(readDeviceId(opened.db)).toBeNull();
+    expect(storedRows(opened.db)).toEqual([{ key: DEVICE_ID_KEY, value: NOT_A_UUID }]);
+  });
+
+  it('wraps a driver error in read-failed', () => {
+    opened.db.run('DROP TABLE device_local');
+
+    const error = databaseErrorOf(() => readDeviceId(opened.db));
+
+    expect(error.detail).toEqual({ code: 'read-failed', entity: null });
+    expect(error.cause).toBeInstanceOf(Error);
   });
 });
 

@@ -3,7 +3,7 @@
  * the held database start, expo-file-system and the backup steps of `expo-backup-steps.ts`, and
  * sharing a finished backup. Importing this file opens nothing and loads no native module of ours.
  */
-import { recordLastBackupAt, type SyncDatabase } from '@nordbrise/home-core';
+import { readDeviceId, recordLastBackupAt, type SyncDatabase } from '@nordbrise/home-core';
 
 import { i18n } from '../../i18n';
 import { format } from '../../i18n/format';
@@ -85,6 +85,10 @@ function runLiveManualBackup(request: CreateBackupRequest): Promise<CreateBackup
       onStuck: markCheckStuck,
       signal: request.signal,
     }),
+    readDeviceId: () => {
+      const live = connectionIfStillHeld(started);
+      return live === null ? null : readDeviceId(live);
+    },
     deviceBackup: {
       fileStat: lazyFileStat(loadStoredFileStat),
       exclusion: createDeviceBackupExclusion(),

@@ -1,9 +1,12 @@
 /**
- * Protects the manual backups that hold files missing now (ADR-0048 §1–§3). A backup that misses
- * files runs it after B8's read-back and before the rename: `planProtection` reads and decides,
- * then `writeKeepMarks` puts an empty `keep.mark` into every folder that holds one of the missing
- * files, or might. From then on neither B8 nor the leftover cleanup deletes that folder; only the
- * user does.
+ * Protects the earlier manual backups that a new backup must not replace. It runs after B8's
+ * read-back and before the rename: `planProtection` reads and decides, then `writeKeepMarks` puts an
+ * empty `keep.mark` into every folder to protect. From then on neither B8 nor the leftover cleanup
+ * deletes that folder; only the user does. Two reasons protect a folder:
+ * - it holds one of the files missing now, or might (ADR-0048 §1–§3);
+ * - nothing shows that it was made from the current database (ADR-0054 §2). If the app started empty
+ *   although there was earlier data, that backup may be the last copy of it. Only a manual backup
+ *   checks this: the safety backup of a restore replaces no manual backup.
  *
  * In doubt a folder is protected: an intact ZIP whose manifest cannot be read, a ZIP whose end
  * cannot be read, an unjudged folder with a `*.zip`. A ZIP cut short is not: the app cannot restore
@@ -33,6 +36,12 @@ import {
   type ManualBackupFolder,
 } from './manual-backup-folders';
 
+/** The database a manual backup is made from (ADR-0054). */
+export interface BackupOrigin {
+  /** The name of its origin marker (`originMarkerFile`), or null if its `device_id` is unknown. */
+  readonly markerFile: string | null;
+}
+
 /** What `planProtection` needs. */
 export interface ProtectionOptions {
   readonly files: Pick<BackupStepFiles, 'kind' | 'list' | 'readEnd' | 'openForReading'>;
@@ -40,8 +49,10 @@ export interface ProtectionOptions {
   readonly manualFolder: string;
   /** The folder the new backup is written into; it is never judged. */
   readonly newFolder: string;
-  /** The stored file paths the new backup misses (B4); not empty. */
+  /** The stored file paths the new backup misses (B4). If empty, no manifest is read. */
   readonly missingFiles: readonly string[];
+  /** Where the new backup comes from; without it no folder is protected for its origin. */
+  readonly origin?: BackupOrigin | undefined;
   /** Receives every failed read the plan goes on after. For logs only. */
   readonly reportError: (error: unknown) => void;
 }
@@ -52,6 +63,11 @@ export interface ProtectionPlan {
   readonly alreadyProtected: readonly string[];
   /** The paths of the folders that need a `keep.mark` before the new ZIP gets its final name. */
   readonly toProtect: readonly string[];
+  /**
+   * The paths of the folders, from both lists, that may hold a backup of other data: nothing shows
+   * that they were made from the current database (ADR-0054 §2). Empty without an `origin`.
+   */
+  readonly fromOtherData: readonly string[];
 }
 
 /** Whether a `keep.mark` is there could not be checked, or it was not there after writing it. */
@@ -88,7 +104,8 @@ function forFolder<T>(folder: string, action: () => T): T {
 }
 
 /**
- * Decides which folders in `manualFolder` to protect (the table of ADR-0048 §1). It only reads.
+ * Decides which folders in `manualFolder` to protect (the table of ADR-0048 §1, and ADR-0054 §2). It
+ * only reads.
  *
  * @throws whatever checking or listing `manualFolder`, or listing `newFolder`, throws.
  * @throws {FolderNotProtectedError} if another folder cannot be listed; if the kind of a `<ms>`
@@ -120,9 +137,12 @@ export async function planProtection(options: ProtectionOptions): Promise<Protec
   const missingEntries = new Set(options.missingFiles.map((path) => `${FILES_PREFIX}${path}`));
   const alreadyProtected: string[] = [];
   const toProtect: string[] = [];
+  const fromOtherData: string[] = [];
   for (const folder of folders) {
+    const isFromOtherData = mayBeFromOtherData(folder, options);
+    if (isFromOtherData) fromOtherData.push(folder.path);
     if (folder.keepMark === 'present') alreadyProtected.push(folder.path);
-    else if (await mayHoldOneOf(folder, missingEntries, options)) {
+    else if (isFromOtherData || (await mayHoldOneOf(folder, missingEntries, options))) {
       if (isProtected(folder)) {
         const cause = new KeepMarkNotConfirmedError();
         throw new FolderNotProtectedError(folder.takenAt, { cause });
@@ -130,12 +150,12 @@ export async function planProtection(options: ProtectionOptions): Promise<Protec
       toProtect.push(folder.path);
     }
   }
-  return { alreadyProtected, toProtect };
+  return { alreadyProtected, toProtect, fromOtherData };
 }
 
 /**
  * Writes the `keep.mark` of every folder to protect and confirms each one. Returns the paths of all
- * protected folders. A mark written before a failure stays: the files are missing all the same.
+ * protected folders. A mark written before a failure stays: its reason holds all the same.
  *
  * @throws {FolderNotProtectedError} for the first folder that fails. Its cause is what
  *   `createEmptyFile` or `kind` threw, full storage included, or a `KeepMarkNotConfirmedError` if
@@ -143,7 +163,7 @@ export async function planProtection(options: ProtectionOptions): Promise<Protec
  */
 export function writeKeepMarks(
   files: Pick<BackupStepFiles, 'kind' | 'createEmptyFile'>,
-  { alreadyProtected, toProtect }: ProtectionPlan,
+  { alreadyProtected, toProtect }: Pick<ProtectionPlan, 'alreadyProtected' | 'toProtect'>,
 ): readonly string[] {
   for (const folder of toProtect) {
     forFolder(folder, () => {
@@ -155,12 +175,38 @@ export function writeKeepMarks(
   return [...alreadyProtected, ...toProtect];
 }
 
+/**
+ * Whether `folder` may hold a backup and nothing shows that it was made from the current database
+ * (ADR-0054 §2): it lacks the marker of it, as every backup of an older app version does, the marker
+ * cannot be checked (reported), or the `device_id` of the current database is unknown.
+ */
+function mayBeFromOtherData(
+  folder: ManualBackupFolder,
+  { files, origin, reportError }: ProtectionOptions,
+): boolean {
+  if (origin === undefined || !mayHoldBackup(folder)) return false;
+  if (origin.markerFile === null) return true;
+  try {
+    return files.kind(joinPath(folder.path, origin.markerFile)) !== 'file';
+  } catch (error) {
+    reportError(error);
+    return true;
+  }
+}
+
+/** False for a folder without a `*.zip` and for a ZIP cut short, which the app cannot restore. */
+function mayHoldBackup(folder: ManualBackupFolder): boolean {
+  if (folder.marking === 'unjudged') return folder.hasZip;
+  return folder.state.kind === 'intact' || folder.state.kind === 'unreadable';
+}
+
 /** Whether `folder` holds one of `missingEntries`, or a backup nobody can rule that out for. */
 async function mayHoldOneOf(
   folder: ManualBackupFolder,
   missingEntries: ReadonlySet<string>,
   options: ProtectionOptions,
 ): Promise<boolean> {
+  if (missingEntries.size === 0) return false;
   if (folder.marking === 'unjudged') return folder.hasZip;
   switch (folder.state.kind) {
     case 'unreadable':

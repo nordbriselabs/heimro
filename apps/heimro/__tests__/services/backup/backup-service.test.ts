@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { DatabaseError, type BackupSnapshot, type DatabaseErrorDetail } from '@nordbrise/home-core';
+import {
+  DatabaseError,
+  type BackupSnapshot,
+  type DatabaseErrorDetail,
+  type DeviceId,
+} from '@nordbrise/home-core';
 
 import { i18n } from '../../../i18n';
 import {
@@ -53,6 +58,11 @@ const WORKING_COPY = `${BACKUP_WORK}/database.sqlite`;
 const MARKER = `${FOLDER}/normal-mode.mark`;
 const PREVIOUS_FOLDER = `${MANUAL}/${PREVIOUS_MS}`;
 const PREVIOUS_ZIP = `${PREVIOUS_FOLDER}/Wallory-Backup-2026-12-01.zip`;
+/** The `device_id` of the live database, and the marker of the backups made from it (ADR-0054). */
+const DEVICE_ID = '01900000-0000-7000-8000-0000000000d1' as DeviceId;
+const ORIGIN_FILE = `origin-${DEVICE_ID}.mark`;
+const ORIGIN = `${FOLDER}/${ORIGIN_FILE}`;
+const PREVIOUS_ORIGIN = `${PREVIOUS_FOLDER}/${ORIGIN_FILE}`;
 const LIVE_DATABASE = `${DOCUMENTS}/data/home.db`;
 const LIVE_BYTES = Uint8Array.from([83, 81, 76, 105, 116, 101, 1, 2, 3]);
 
@@ -125,9 +135,10 @@ function deviceBackupOf(
   return { fileStat: fileStatOverKind((path) => files.kind(path)), exclusion };
 }
 
-/** A previous manual backup whose ZIP is intact. */
+/** A previous manual backup of the same database whose ZIP is intact. */
 function withPreviousBackup(files: FakeBackupFiles): void {
   files.addFile(PREVIOUS_ZIP, storedZip());
+  files.addFile(PREVIOUS_ORIGIN);
 }
 
 /**
@@ -200,6 +211,7 @@ function manualOptions(files: FakeBackupFiles, overrides: Partial<ManualBackupOp
     now: () => NOW,
     fileName: FILE_NAME,
     mode: normalMode(),
+    readDeviceId: () => DEVICE_ID,
     deviceBackup: deviceBackupOf(files),
     signal: { aborted: false },
     report: (report) => reports.push(report),
@@ -233,11 +245,13 @@ function backupEntries(files: FakeLeftoverFiles): readonly string[] {
 
 const relative = (path: string): string => path.slice(DOCUMENTS.length + 1);
 
-/** The entries after a safe-mode backup that left exactly the new ZIP. */
-const ONLY_NEW_SAFE_MODE_BACKUP = ['backups', 'backups/manual', relative(FOLDER), relative(ZIP)];
+const NEW_ZIP_IN_ITS_FOLDER = ['backups', 'backups/manual', relative(FOLDER), relative(ZIP)];
 
-/** The entries after a normal-mode backup that left exactly the new ZIP and its marker. */
-const ONLY_NEW_BACKUP = [...ONLY_NEW_SAFE_MODE_BACKUP, relative(MARKER)];
+/** The entries after a safe-mode backup that left exactly the new ZIP and its origin marker. */
+const ONLY_NEW_SAFE_MODE_BACKUP = [...NEW_ZIP_IN_ITS_FOLDER, relative(ORIGIN)];
+
+/** The entries after a normal-mode backup that left exactly the new ZIP and its two markers. */
+const ONLY_NEW_BACKUP = [...NEW_ZIP_IN_ITS_FOLDER, relative(MARKER), relative(ORIGIN)];
 
 /** Whether a second operation gets the lock at once, i.e. the backup released it. */
 async function lockIsFree(lock: DataLock): Promise<boolean> {
@@ -257,7 +271,14 @@ describe('runManualBackup', () => {
 
     expect(outcome).toEqual({
       status: 'done',
-      value: { status: 'done', zipPath: ZIP, missingFiles: 1, protectedFolders: [], warnings: [] },
+      value: {
+        status: 'done',
+        zipPath: ZIP,
+        missingFiles: 1,
+        protectedFolders: [],
+        fromOtherData: [],
+        warnings: [],
+      },
     });
     // The read-back saw the partial file before any final name existed.
     expect(steps.calls).toEqual(['B2-B4', 'B5-B7', 'B8 file missing']);
@@ -321,6 +342,7 @@ describe('runManualBackup', () => {
         zipPath: ZIP,
         missingFiles: 1,
         protectedFolders: [],
+        fromOtherData: [],
         warnings: [{ step: 'previous-backup', code: 'end-record-not-intact' }],
       },
     });
@@ -347,6 +369,7 @@ describe('runManualBackup', () => {
           zipPath: ZIP,
           missingFiles: 1,
           protectedFolders: [],
+          fromOtherData: [],
           warnings: [],
         },
       });
@@ -375,6 +398,7 @@ describe('runManualBackup', () => {
         'backups/manual',
         relative(PREVIOUS_FOLDER),
         relative(PREVIOUS_ZIP),
+        relative(PREVIOUS_ORIGIN),
       ]);
     });
   });
@@ -398,6 +422,7 @@ describe('runManualBackup', () => {
         'backups/manual',
         relative(PREVIOUS_FOLDER),
         relative(PREVIOUS_ZIP),
+        relative(PREVIOUS_ORIGIN),
       ]);
       expect(mode.recorded).toEqual([]);
       expect(reports).toEqual([{ name: 'Error', code: 'archive-failed', step: 'B8' }]);
@@ -538,6 +563,7 @@ describe('runManualBackup', () => {
           zipPath: ZIP,
           missingFiles: 1,
           protectedFolders: [],
+          fromOtherData: [],
           warnings: [],
         },
       });
@@ -614,6 +640,7 @@ describe('runManualBackup', () => {
             zipPath: ZIP,
             missingFiles: 1,
             protectedFolders: [],
+            fromOtherData: [],
             warnings: [{ step, code: 'error' }],
           },
         });
@@ -676,6 +703,7 @@ describe('runManualBackup', () => {
         'backups/manual',
         relative(PREVIOUS_FOLDER),
         relative(PREVIOUS_ZIP),
+        relative(PREVIOUS_ORIGIN),
       ]);
       expect(files.bytesOf(LIVE_DATABASE)).toEqual(LIVE_BYTES);
       expect(mode.recorded).toEqual([]);
@@ -885,14 +913,17 @@ describe('runManualBackup', () => {
 
     it('is never written in safe mode', async () => {
       const files = backupFiles();
-      const createEmptyFile = jest.fn<(path: string) => void>();
-      files.hooks.createEmptyFile = createEmptyFile;
+      const created: string[] = [];
+      files.hooks.createEmptyFile = (path, createEmptyFile) => {
+        created.push(path);
+        createEmptyFile(path);
+      };
       const { options } = manualOptions(files, { mode: { kind: 'safe' } });
 
       const outcome = await runManualBackup(options);
 
       expect(outcome.status).toBe('done');
-      expect(createEmptyFile).not.toHaveBeenCalled();
+      expect(created).toEqual([ORIGIN]);
       expect(files.kind(MARKER)).toBe('missing');
       expect(backupEntries(files)).toEqual(ONLY_NEW_SAFE_MODE_BACKUP);
     });
@@ -950,6 +981,7 @@ describe('runManualBackup', () => {
         relative(PREVIOUS_FOLDER),
         relative(PREVIOUS_ZIP),
         `${relative(PREVIOUS_FOLDER)}/normal-mode.mark`,
+        relative(PREVIOUS_ORIGIN),
       ]);
       expect(reports).toEqual([{ name: 'Error', code: 'snapshot-failed', step: 'B2' }]);
       expect(await lockIsFree(options.lock)).toBe(true);
@@ -1150,7 +1182,9 @@ describe('runManualBackup', () => {
           withPreviousNormalModeBackup(files);
           files.addFile(OLDER_ZIP, storedZip());
           files.addFile(`${OLDER_FOLDER}/normal-mode.mark`);
+          files.addFile(`${OLDER_FOLDER}/${ORIGIN_FILE}`);
           files.addFile(UNMARKED_ZIP, storedZip());
+          files.addFile(`${UNMARKED_FOLDER}/${ORIGIN_FILE}`);
           return Promise.resolve();
         },
       });
@@ -1158,7 +1192,14 @@ describe('runManualBackup', () => {
 
     const DONE_WITHOUT_WARNINGS = {
       status: 'done',
-      value: { status: 'done', zipPath: ZIP, missingFiles: 0, protectedFolders: [], warnings: [] },
+      value: {
+        status: 'done',
+        zipPath: ZIP,
+        missingFiles: 0,
+        protectedFolders: [],
+        fromOtherData: [],
+        warnings: [],
+      },
     };
 
     const DONE_WITH_B8_WARNING = {
@@ -1168,6 +1209,7 @@ describe('runManualBackup', () => {
         zipPath: ZIP,
         missingFiles: 0,
         protectedFolders: [],
+        fromOtherData: [],
         warnings: [{ step: 'previous-backup', code: 'error' }],
       },
     };
@@ -1204,8 +1246,7 @@ describe('runManualBackup', () => {
       async (kind) => {
         const files = backupFiles();
         withPreviousBackup(files);
-        files.addFile(UNMARKED_ZIP, storedZip());
-        files.failOn('kind', UNMARKED_FOLDER);
+        files.addLink(UNMARKED_FOLDER);
         const mode = kind === 'normal' ? normalMode() : ({ kind: 'safe' } as const);
         const { options, reports } = manualOptions(files, { mode });
 
@@ -1213,8 +1254,12 @@ describe('runManualBackup', () => {
 
         expect(outcome).toEqual(DONE_WITHOUT_WARNINGS);
         expect(files.kind(PREVIOUS_FOLDER)).toBe('missing');
-        expect(files.bytesOf(UNMARKED_ZIP)).toEqual(storedZip());
-        expect(reports).toEqual([{ name: 'Error', code: 'error', step: 'previous-backup' }]);
+        expect(files.entries()).toContain(relative(UNMARKED_FOLDER));
+        const refused = { name: 'EntryTypeRefusedError', code: 'entryTypeRefused' };
+        expect(reports).toEqual([
+          { ...refused, step: 'protect-backups' },
+          { ...refused, step: 'previous-backup' },
+        ]);
       },
     );
 
@@ -1244,17 +1289,16 @@ describe('runManualBackup', () => {
         const files = backupFiles();
         withPreviousNormalModeBackup(files);
         files.addFile(UNMARKED_ZIP, storedZip());
+        files.addFile(`${UNMARKED_FOLDER}/${ORIGIN_FILE}`);
         const mode = kind === 'normal' ? normalMode() : ({ kind: 'safe' } as const);
         const { options } = manualOptions(files, { mode });
-        // After B1, whose leftover cleanup would fail on the same listing and start nothing.
-        const steps = fakeSteps(files, {
-          readBack: () => {
-            files.failOn('list', UNMARKED_FOLDER);
-            return Promise.resolve();
-          },
-        });
+        // Only after B1 and the look before the rename, which both end on the same listing.
+        files.hooks.rename = (from, to, rename) => {
+          rename(from, to);
+          files.failOn('list', UNMARKED_FOLDER);
+        };
 
-        const outcome = await runManualBackup({ ...options, steps });
+        const outcome = await runManualBackup(options);
 
         expect(outcome).toEqual(DONE_WITH_B8_WARNING);
         expect(files.kind(PREVIOUS_ZIP)).toBe('file');
@@ -1308,7 +1352,8 @@ describe('runManualBackup', () => {
         ]),
       );
       expect(reports).toEqual([
-        // The judgement: the unjudged folder, once.
+        // The look before the rename and B8's judgement: the unjudged folder, once each.
+        { name: 'EntryTypeRefusedError', code: 'entryTypeRefused', step: 'protect-backups' },
         { name: 'EntryTypeRefusedError', code: 'entryTypeRefused', step: 'previous-backup' },
         // The refused whole-folder delete.
         { name: 'EntryTypeRefusedError', code: 'entryTypeRefused', step: 'previous-backup' },
@@ -1329,6 +1374,7 @@ describe('runManualBackup', () => {
       expect(outcome).toEqual(DONE_WITHOUT_WARNINGS);
       expect(files.bytesOf(PREVIOUS_ZIP)).toEqual(storedZip());
       expect(reports).toEqual([
+        { name: 'EntryTypeRefusedError', code: 'entryTypeRefused', step: 'protect-backups' },
         { name: 'EntryTypeRefusedError', code: 'entryTypeRefused', step: 'previous-backup' },
       ]);
     });
@@ -1425,6 +1471,7 @@ describe('runManualBackup', () => {
         `backups/manual/${later}`,
         `backups/manual/${later}/${FILE_NAME}`,
         `backups/manual/${later}/normal-mode.mark`,
+        `backups/manual/${later}/${ORIGIN_FILE}`,
       ]);
     });
   });
@@ -1541,7 +1588,14 @@ describe('runManualBackup and the iOS device backup (ADR-0039 §3)', () => {
 
     expect(outcome).toEqual({
       status: 'done',
-      value: { status: 'done', zipPath: ZIP, missingFiles: 1, protectedFolders: [], warnings: [] },
+      value: {
+        status: 'done',
+        zipPath: ZIP,
+        missingFiles: 1,
+        protectedFolders: [],
+        fromOtherData: [],
+        warnings: [],
+      },
     });
     expect(backupEntries(files)).toEqual(ONLY_NEW_BACKUP);
     expect(reports).toEqual([
@@ -1590,6 +1644,7 @@ describe('runBackupSteps', () => {
       zipPath: PENDING_ZIP,
       missingFiles: 1,
       protectedFolders: [],
+      fromOtherData: [],
       warnings: [{ step: 'B9', code: 'error' }],
     });
     expect(files.kind(PENDING_ZIP)).toBe('file');
@@ -1670,6 +1725,7 @@ describe('runBackupSteps', () => {
       zipPath: PENDING_ZIP,
       missingFiles: 1,
       protectedFolders: [],
+      fromOtherData: [],
       warnings: [{ step: 'previous-backup', code: 'error' }],
     });
     expect(reports).toEqual([{ name: 'string', code: 'error', step: 'previous-backup' }]);

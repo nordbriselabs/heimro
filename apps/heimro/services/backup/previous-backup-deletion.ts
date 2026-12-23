@@ -11,7 +11,8 @@
  *   deleted or cleared.
  *
  * No mode deletes or clears a protected folder (ADR-0048 §2): one with a `keep.mark`, or one the
- * backup protected before its rename, even if this judgement no longer finds its `keep.mark`.
+ * backup protected before its rename, even if this judgement no longer finds its `keep.mark`. That
+ * includes every backup that nothing shows was made from the current database (ADR-0054 §2).
  *
  * Every folder is judged before anything is deleted; a judgement that throws deletes nothing.
  * Each folder is then erased on its own by the rule the leftover cleanup shares
