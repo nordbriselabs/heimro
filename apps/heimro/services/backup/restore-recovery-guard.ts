@@ -7,10 +7,15 @@
  * It uses the code of the start cleanup's guard with its own file (`RESTORE_RECOVERY_GUARD_FILE`),
  * limit and error, so the two never count each other's crashes.
  *
- * A run enters the guard before its first native call and ends with exactly one of
- * `leaveRecoveryGuard` and `putBackRecoveryGuard`. None of the three throws.
+ * A run enters the guard before its first native call. None of the three functions throws. What
+ * ends the run (`run-restore-recovery.ts`):
+ * - `mayRun: true`: exactly one of `putBackRecoveryGuard`, if the restart latch was held, and
+ *   `leaveRecoveryGuard` in every other case, also after a failed repair.
+ * - `mayRun: false`: never `leaveRecoveryGuard`, also not in a `finally`. It would delete the
+ *   count at the limit, and the crash loop would be back. `putBackRecoveryGuard` is right here: at
+ *   the limit it changes nothing, and after a failed write it brings back the earlier count.
  */
-import { reportingThatNeverThrows, type ReportError } from '../report-safely';
+import { reportingThatNeverThrows } from '../report-safely';
 import {
   countRun,
   removeGuard,
@@ -55,7 +60,7 @@ export interface RecoveryGuardOptions {
   /** The identifier of the installed app build. */
   readonly build: string;
   /** Receives every failure as a `RestoreRecoveryGuardError`. */
-  readonly reportError: ReportError;
+  readonly reportError: (error: RestoreRecoveryGuardError) => void;
 }
 
 /** What entering the guard decided, and what `putBackRecoveryGuard` needs to undo it. */
@@ -90,18 +95,19 @@ export function enterRecoveryGuard(
 
 /**
  * Deletes the guard file when a run ends, whatever its outcome, also one it left as it was at the
- * limit. Not for a run that found the restart latch held (`putBackRecoveryGuard`). A failed delete
- * is only reported: the leftover cleanup deletes the file later.
+ * limit. Not for a run that found the restart latch held (`putBackRecoveryGuard`), and never after
+ * `mayRun: false`. A failed delete is only reported: the leftover cleanup deletes the file later.
  */
 export function leaveRecoveryGuard(options: RecoveryGuardOptions): void {
   removeGuard(options.file, reporterOf(options));
 }
 
 /**
- * Puts the guard file back as the run found it, for a run that did no repair step because the
- * restart latch was held: it proves nothing, so it must not change the count. No file if there was
- * none, else the earlier build and counter; an unreadable file becomes counter 1 of this build. A
- * file the run did not touch stays as it is. A failure is only reported.
+ * Puts the guard file back as the run found it, for a run that did no repair step: the restart
+ * latch was held, or the guard itself stopped it because the file could not be written or read
+ * back. Such a run proves nothing, so it must not change the count. No file if there was none, else
+ * the earlier build and counter; an unreadable file becomes counter 1 of this build. A file the run
+ * did not touch, as at the limit, stays as it is. A failure is only reported.
  */
 export function putBackRecoveryGuard(
   entry: RecoveryGuardEntry,
@@ -121,6 +127,8 @@ function earlierRecord(reading: GuardReading, build: string): GuardRecord | null
 }
 
 function reporterOf({ reportError }: RecoveryGuardOptions): ReportGuardStep {
-  const report = reportingThatNeverThrows(reportError);
-  return (step, cause) => report(new RestoreRecoveryGuardError(step, cause));
+  return (step, cause) => {
+    const error = new RestoreRecoveryGuardError(step, cause);
+    reportingThatNeverThrows(() => reportError(error))(error);
+  };
 }

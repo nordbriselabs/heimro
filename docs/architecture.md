@@ -61,8 +61,10 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
 - **Backup and restore (ADR-0012):** format v1 is a ZIP of stored entries – `manifest.json` first,
   a `VACUUM INTO` snapshot, every referenced file. Format, ZIP container, path rule and the checks
   of a staged backup live in `packages/home-core/src/backup`; file access, hashing, staging, the
-  folder swap and start-up recovery (`restore-recovery.ts`, which reuses the swap's steps and is
-  not called at the app start yet) in `apps/heimro/services/backup`. A restore replaces `data/`
+  folder swap and start-up recovery (`restore-recovery.ts`, which reuses the swap's steps) in
+  `apps/heimro/services/backup`. `run-restore-recovery.ts` runs that recovery once under the data
+  lock, behind the crash guard and the restart latch (ADR-0046 §2); the app start does not call it
+  yet. A restore replaces `data/`
   by renames behind one commit point, after a verified safety backup. Only the schema load of a
   staged copy runs off the JS thread with a timeout; the checks after it run synchronously, a
   residual risk with a device threshold of 5 s that applies only to that block (R4 (b)–R7) and to
@@ -163,7 +165,9 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   save path loads the module on its first save, and a load failure fails that save (ADR-0035).
 - **Restart latch (ADR-0046 §5):** the same module holds one boolean in process memory, which
   survives a JavaScript reload and ends with the process. It is injected as the `RestoreLatch` port
-  (`apps/heimro/services/backup/restore-latch.ts`); nothing but the dev menu calls it yet (#328).
+  (`apps/heimro/services/backup/restore-latch.ts`). The run of the start repair takes it before the
+  repair, and releases it only if it took it itself and no connection can still be open. The menu
+  entry of development builds releases any latch, also one that is still needed.
 - **iOS device backup (ADR-0039):** the iOS-only local Expo module
   `apps/heimro/modules/backup-exclusion/` sets `isExcludedFromBackup` on `backups/`,
   `backup-work/`, `restore-staging/` and `snapshots/` – never on `data/`, a `data.*` folder, a

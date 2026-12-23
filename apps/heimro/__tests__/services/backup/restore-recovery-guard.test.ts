@@ -11,47 +11,11 @@ import {
 } from '../../../services/backup/restore-recovery-guard';
 import type { GuardFile } from '../../../services/backup/start-cleanup-guard';
 import { RESTORE_MARKERS } from '../../../services/database/data-folder';
+import { createFakeGuardFile, guardRecord as record } from '../../../test-support/fake-guard-file';
 
 const BUILD = '1.4.0';
 const OLD_BUILD = '1.3.0';
 const TRIGGERS: readonly RecoveryTrigger[] = ['automatic', 'requested'];
-
-/** An in-memory guard file whose operations a test can make fail. */
-interface FakeGuardFile extends GuardFile {
-  text: string | null;
-  /** The operations that changed something or tried to. */
-  readonly changes: string[];
-  readonly failing: Set<keyof GuardFile>;
-}
-
-function createFakeGuardFile(text: string | null = null): FakeGuardFile {
-  const failIfAsked = (operation: keyof GuardFile): void => {
-    if (fake.failing.has(operation)) throw new Error('/private/secret/path: EIO');
-  };
-  const fake: FakeGuardFile = {
-    text,
-    changes: [],
-    failing: new Set(),
-    read: () => {
-      failIfAsked('read');
-      return fake.text;
-    },
-    create: (content) => {
-      fake.changes.push('create');
-      failIfAsked('create');
-      if (fake.text !== null) throw new Error('exists');
-      fake.text = content;
-    },
-    remove: () => {
-      fake.changes.push('remove');
-      failIfAsked('remove');
-      fake.text = null;
-    },
-  };
-  return fake;
-}
-
-const record = (build: string, attempts: number): string => JSON.stringify({ build, attempts });
 
 /** Enters the guard and collects what was reported, there and in what the test does after it. */
 function enter(file: GuardFile, trigger: RecoveryTrigger) {

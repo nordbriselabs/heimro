@@ -169,7 +169,8 @@ function offeredActions({ status, hasConnection }: SafeModeFailure): SafeModeAct
  * the type check until it has a message. Codes that the start never produces, and those without
  * a step of their own for the user, get the general message.
  *
- * These texts are shown only without `restartRequired`. Every message shown next to
+ * These texts are shown only without `restartRequired`; `safeModeMessageKeys` shows that of
+ * `restore-recovery-failed` also with it, without calling this. Every message shown next to
  * `create-backup` – all but the two storage messages and `dataFolderUnexpected`, which never offer
  * it – warns that a backup made now replaces the previous backup on the device (ADR-0012 B8), and
  * none recommends the backup as the fix.

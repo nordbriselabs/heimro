@@ -13,6 +13,7 @@
 import type { ReportDeviceBackup } from '../files/backup-exclusion';
 import type { CaptureLock } from '../photos/capture-lock';
 import { reportingThatNeverThrows, type ReportError } from '../report-safely';
+import { settledWithin } from '../settled-within';
 import type { DataLock } from './data-lock';
 import { LeftoverCleanupFailedError, type LeftoverCleanupResult } from './leftover-cleanup';
 import { needsInterruptedRestoreNotice } from './restore-notice';
@@ -133,7 +134,7 @@ export function runStartCleanup(options: StartCleanupOptions): Promise<StartClea
 }
 
 async function cleanUpAfterFirstScreen(options: StartCleanupOptions): Promise<StartCleanupOutcome> {
-  await firstScreenOrTimeout(options.firstScreenShown);
+  await settledWithin(options.firstScreenShown, FIRST_SCREEN_WAIT_CAP_MS);
   raiseRestoreNoticeIfOwed(options);
   try {
     return await cleanUpBehindGuard(options);
@@ -309,15 +310,6 @@ export class DeviceBackupExclusionAtStartError extends Error {
     this.code = report.code;
     this.step = report.step;
   }
-}
-
-/** Settles when `shown` settles or after `FIRST_SCREEN_WAIT_CAP_MS`, whichever comes first. */
-function firstScreenOrTimeout(shown: Promise<void>): Promise<void> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<void>((resolve) => {
-    timer = setTimeout(resolve, FIRST_SCREEN_WAIT_CAP_MS);
-  });
-  return Promise.race([shown, timeout]).finally(() => clearTimeout(timer));
 }
 
 /** The "first screen shown" signal of this runtime. */
