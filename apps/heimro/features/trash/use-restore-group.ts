@@ -4,7 +4,7 @@
  * nothing, so one group never gets two restores. All restoring and explaining is
  * `confirmAndRestore`'s; the screen only reacts to the outcome.
  */
-import { useCallback, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { askWithAlert, type AskDialog } from '../../services/dialog';
@@ -35,12 +35,22 @@ export function useRestoreGroup({
 }: RestoreGroupHandlers): (request: RestoreGroupRequest) => void {
   const { t } = useTranslation();
   const running = useRef(false);
+  // A dialog outlives the screen when the user leaves it or the data are replaced: then nothing
+  // navigates, by an ID of the old data, or reloads from wherever the user is now (#355).
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   return useCallback(
     (request: RestoreGroupRequest) => {
       if (running.current) return;
       running.current = true;
       void confirmAndRestore(request, { ask, t })
         .then((outcome) => {
+          if (!mountedRef.current) return;
           // A blocking group restored first may bring a note even if this group stayed.
           if (outcome.restored || outcome.note !== null) onRestored(outcome.note);
           if (outcome.reload) onReload();
