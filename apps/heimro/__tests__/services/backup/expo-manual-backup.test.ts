@@ -174,6 +174,7 @@ beforeEach(() => {
   jest.spyOn(console, 'error').mockImplementation(() => undefined);
   jest.mocked(shareAsync).mockClear();
   container().freeBytes = 10_000_000_000;
+  container().beforeHandleCall = () => undefined;
 });
 
 afterEach(() => {
@@ -270,6 +271,30 @@ describe('createLiveManualBackup', () => {
       .documentEntries()
       .filter((path) => path.endsWith('.zip'));
     expect(zips.map(inDocuments)).toEqual([second.zipPath]);
+  });
+
+  it('fails and keeps the previous backup if B7 cannot read the size of a photo', async () => {
+    service.liveNoBackupReason();
+    seed();
+    const first = createdBackup(await service.createLiveManualBackup(request()));
+    const entriesBefore = container().documentEntries();
+    let sizes = 0;
+    container().beforeHandleCall = (call) => {
+      if (call !== `size ${PHOTO_ID}.jpg`) return;
+      sizes += 1;
+      // B6 reads the size first, then B7.
+      if (sizes === 2) throw new Error('test: EIO');
+    };
+
+    expect(await service.createLiveManualBackup(request())).toMatchObject({
+      status: 'failed',
+      failure: { code: 'archive-failed', step: 'B7', reason: 'error' },
+    });
+
+    expect(sizes).toBe(2);
+    expect(isIntact(first.zipPath)).toBe(true);
+    expect(container().documentEntries()).toEqual(entriesBefore);
+    expect(readBytesOf(inDocuments(`data/files/photo/${PHOTO_ID}.jpg`))).toEqual(PHOTO_BYTES);
   });
 
   it('keeps the backup that holds a photo missing now, also after the next start (ADR-0048)', async () => {

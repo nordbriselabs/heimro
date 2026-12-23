@@ -1003,6 +1003,8 @@ describe('R8 when a file in data/files/ cannot be read', () => {
     ['B4', 'beforeCall', `lstat ${PHOTO}`, 2],
     ['B6', 'beforeHandleCall', `open ${PHOTO}`, 1],
     ['B6', 'beforeHandleCall', `read ${PHOTO}`, 1],
+    ['B6', 'beforeHandleCall', `size ${PHOTO}`, 1],
+    ['B7', 'beforeHandleCall', `size ${PHOTO}`, 2],
     ['B7', 'beforeHandleCall', `open ${PHOTO}`, 2],
     ['B7', 'beforeHandleCall', `read ${PHOTO}`, 2],
   ] as const)('says so after %s (%s, %s, from call %i)', async (step, hook, call, from) => {

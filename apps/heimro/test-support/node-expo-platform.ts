@@ -97,7 +97,7 @@ export interface NodeContainer {
   /**
    * Called with `open <name>` before a file is opened as a handle, and with `read <name>` and
    * `write <name>` before that handle reads or writes. A test that throws from it makes that call
-   * fail.
+   * fail. `size <name>` comes before the size of the handle is read, which is null if a test throws.
    */
   beforeHandleCall: (call: string) => void;
   /** The restart latch of `StoredFileStat`; a test frees it when the process ends. */
@@ -225,11 +225,18 @@ export function createNodeFileSystem(container: NodeContainer) {
       return String.fromCharCode(...fs.readFileSync(this.path));
     }
     open(mode: string) {
-      container.beforeHandleCall(`open ${this.name}`);
+      const { name } = this;
+      container.beforeHandleCall(`open ${name}`);
       const fd = fs.openSync(this.path, mode === 'r' ? 'r' : 'r+');
       const handle = {
         offset: 0,
-        get size(): number {
+        // Like expo-file-system's: null for every error.
+        get size(): number | null {
+          try {
+            container.beforeHandleCall(`size ${name}`);
+          } catch {
+            return null;
+          }
           return fs.fstatSync(fd).size;
         },
         readBytesSync(length: number): Uint8Array {
