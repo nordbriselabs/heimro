@@ -59,6 +59,16 @@ public final class StoredFileStatModule: Module {
       try guarded { try writeNewFileEntry(path, bytes) }
     }
 
+    // ADR-0046 §5: the restart latch, in release builds too. No path, no file. Deliberately no
+    // `OnDestroy` that resets it: it has to outlive the JavaScript runtime.
+    Function("acquireRestoreLatch") { () -> Bool in
+      RestoreLatch.shared.acquire()
+    }
+
+    Function("releaseRestoreLatch") { () -> Void in
+      RestoreLatch.shared.release()
+    }
+
     #if DEBUG
     // The device self-test's cases (`StoredFileStatSelfTest.swift`): Debug builds only, so a
     // release binary has neither these functions nor the code that creates links and changes modes.
@@ -392,5 +402,35 @@ internal func errnoName(_ value: Int32) -> String {
   case EINTR: return "EINTR"
   case EMLINK: return "EMLINK"
   default: return "ERRNO_\(value)"
+  }
+}
+
+/// The restart latch (ADR-0046 §5): one boolean in process memory, never stored. The one instance is
+/// static, not part of the module, so a JavaScript reload keeps it and only the end of the process
+/// frees it. `@unchecked Sendable`: `held` is read and written only under `lock`.
+private final class RestoreLatch: @unchecked Sendable {
+  static let shared = RestoreLatch()
+
+  private let lock = NSLock()
+  private var held = false
+
+  private init() {}
+
+  /// Takes the latch. False if it is already held; nothing changes then.
+  func acquire() -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    if held {
+      return false
+    }
+    held = true
+    return true
+  }
+
+  /// Releases the latch. Releasing a free latch does nothing.
+  func release() {
+    lock.lock()
+    defer { lock.unlock() }
+    held = false
   }
 }

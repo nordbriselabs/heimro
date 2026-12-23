@@ -159,6 +159,9 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   Its asynchronous `syncToStorage` (`fsync` of a stored file and its folders up to `data/`) is
   injected as the separate `FileSync` interface (`apps/heimro/services/files/file-sync.ts`); the
   save path loads the module on its first save, and a load failure fails that save (ADR-0035).
+- **Restart latch (ADR-0046 §5):** the same module holds one boolean in process memory, which
+  survives a JavaScript reload and ends with the process. It is injected as the `RestoreLatch` port
+  (`apps/heimro/services/backup/restore-latch.ts`); nothing but the dev menu calls it yet (#328).
 - **iOS device backup (ADR-0039):** the iOS-only local Expo module
   `apps/heimro/modules/backup-exclusion/` sets `isExcludedFromBackup` on `backups/`,
   `backup-work/`, `restore-staging/` and `snapshots/` – never on `data/`, a `data.*` folder, a
