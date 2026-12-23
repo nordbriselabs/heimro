@@ -141,8 +141,9 @@ export type ReportCleanupError = (error: LeftoverCleanupFailedError) => void;
  *   reported, and none of them blocks a backup or a restore.
  * - `restart-required`: a restore marker exists, so nothing was touched; start-up recovery must
  *   finish that restore first, and the app asks the user to restart.
- * - `failed`: at least one step failed. Every other step still ran; nothing under `data/` was
- *   touched. A backup or restore must not start (R0).
+ * - `failed`: at least one step failed. Every other step still ran, unless the documents could not
+ *   be listed or `restore-staging/` may hold the only data: then nothing was touched. Nothing under
+ *   `data/` was touched in any case. A backup or restore must not start (R0).
  */
 export type LeftoverCleanupResult = 'done' | 'restart-required' | 'failed';
 
@@ -165,7 +166,25 @@ export type LeftoverCleanupStep =
    * Deleting the start cleanup's guard file after a cleanup that ended `done` (`runDataOperation`,
    * ADR-0025 §5). Reported only: it never fails the cleanup or stops the operation.
    */
-  | 'start-cleanup-guard';
+  | 'start-cleanup-guard'
+  /**
+   * Looking at the data folder before the cleanup of a restore, after a start that could not
+   * (`restore-start.ts`, #390). Never a step of the cleanup itself: the restore is refused.
+   */
+  | 'data-folder-check';
+
+/**
+ * `restore-staging/` is there without a `data/` folder, so it may hold the only data. Nothing was
+ * deleted. `message` holds no path.
+ */
+export class StagingWithoutDataError extends Error {
+  override readonly name = 'StagingWithoutDataError';
+  readonly code = 'stagingWithoutData';
+
+  constructor() {
+    super('a staged restore was found without the data folder; nothing was deleted');
+  }
+}
 
 /**
  * A step of the leftover cleanup failed. `message` is fixed and holds no path; the original error
@@ -196,6 +215,10 @@ export function isSnapshotPartialName(name: string): boolean {
 /**
  * Runs the leftover cleanup in the document directory. Never throws: each step that fails is
  * reported and the others go on, and the result is `failed`.
+ *
+ * Touches nothing and ends as `failed` (step `restore-staging`) if `restore-staging/` is there but
+ * `data/` is no folder or its kind cannot be read: the staging may then hold the only data (#390).
+ * After a restart the start-up recovery takes over (`restoreRecoveryNeed`).
  *
  * Removes `restore-staging/` and then `restore-interrupted.noticed` (a single regular file only),
  * `backup-work/`, `restore-check.started`, `restore-recovery.started` (a single regular file only;
@@ -233,6 +256,12 @@ export function runLeftoverCleanup(options: LeftoverCleanupOptions): LeftoverCle
   if (names.some((name) => RESTORE_MARKERS.includes(name))) return 'restart-required';
 
   const inDocuments = (name: string): string => joinPath(documents, name);
+  // Before every other step: they would delete older backups and `pending.zip` too.
+  attempt('restore-staging', () => {
+    if (!names.includes(RESTORE_STAGING_FOLDER)) return;
+    if (files.kind(inDocuments(DATA_FOLDER)) !== 'directory') throw new StagingWithoutDataError();
+  });
+  if (failed) return 'failed';
   attempt('restore-staging', () => {
     removeEntry(files, inDocuments(RESTORE_STAGING_FOLDER));
     // Only once `restore-staging/` is gone (or was never there): a later interrupted restore then

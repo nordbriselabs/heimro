@@ -6,8 +6,9 @@
  * The order is the protection. Nothing is changed before step 3:
  * 1. The open-save guard: no save of a file is open. It waits for the last step of an ended save.
  * 2. The data lock, with writes blocked. Under it, in one synchronous step with the cleanup:
- *    the database slot, then the JavaScript runtimes of this process, then the restart latch. Read
- *    here and never earlier, since the operation before can have changed each of them.
+ *    the database slot, then the data folder if the start could not check it (#390), then the
+ *    JavaScript runtimes of this process, then the restart latch. Read here and never earlier, since
+ *    the operation before can have changed each of them.
  * 3. The leftover cleanup of R0 (`runDataOperation`), which also refuses a restore marker.
  * 4. The restore.
  *
@@ -18,14 +19,17 @@
  *
  * Pure over injected dependencies. Nothing calls it yet (#363).
  */
+import { dataFolderIsInPlace } from '../database/data-folder';
 import { heldDatabase, type SlotScope } from '../database/live-database-slot';
+import { databaseLayout } from '../database/paths';
+import { restoreRecoveryNeed } from '../database/restore-recovery-need';
 import type { StartedDatabase } from '../database/start-database';
 import type { FileSaveGuard } from '../files/file-save-guard';
 import { CANCELLED } from './backup-service';
 import type { DataLock } from './data-lock';
 import { runDataOperation, type DataOperationOutcome } from './data-operation';
 import { earlierRuntime, type RuntimeCount } from './earlier-runtime';
-import type { LeftoverCleanupOptions } from './leftover-cleanup';
+import { LeftoverCleanupFailedError, type LeftoverCleanupOptions } from './leftover-cleanup';
 import type { RestoreLatch } from './restore-latch';
 import { forgetFailedLastStep, type RestoreRecoveryScope } from './restore-recovery-slot';
 
@@ -63,8 +67,15 @@ export type RestoreStartRefusalReason =
   | 'restart-required'
   /** An interrupted restore could not be finished; its repair comes first. */
   | 'restore-recovery-failed'
-  /** The start found the data folder in a state that only the start-up recovery may touch. */
+  /** The data folder is in a state that only the start-up recovery may touch. */
   | 'data-folder-unexpected'
+  /**
+   * The start could not check the data folder, and remains of an earlier restore are there now, a
+   * marker included: after a full restart the start-up recovery takes care of them.
+   */
+  | 'restore-recovery-needed'
+  /** Neither the start nor this look could read the data folder, so nobody knows its state. */
+  | 'data-folder-unknown'
   /**
    * An earlier runtime of this process may still have `data/home.db` open: a full restart helps. If
    * the answer is the same after one, more restarts do not help either, and nothing here can tell
@@ -177,7 +188,7 @@ async function runUnderLock<T>(
   }
 }
 
-/** The checks under the data lock; changes nothing. The slot first: it needs no native module. */
+/** The checks under the data lock; they change nothing. The slot first: it needs no native module. */
 function whyRefused(
   options: BeginRestoreOptions,
   held: StartedDatabase | undefined,
@@ -189,7 +200,34 @@ function whyRefused(
     if (status.reason === 'restore-recovery-failed') return status.reason;
     if (status.reason === 'data-folder-unexpected') return status.reason;
   }
+  if (held.dataFolder === null) {
+    const reason = whyDataFolderRefuses(options.cleanup);
+    if (reason !== null) return reason;
+  }
   return whyProcessRefuses(options);
+}
+
+/**
+ * The look at the data folder that the start missed (#390), over the files of the cleanup, so both
+ * see the same entries. Only reads. Without it, the cleanup or R9 could meet the remains of an
+ * earlier restore that belong to the start-up recovery.
+ */
+function whyDataFolderRefuses({
+  files,
+  reportError,
+}: LeftoverCleanupOptions): RestoreStartRefusalReason | null {
+  const report = (error: unknown): void =>
+    reportError(new LeftoverCleanupFailedError('data-folder-check', error));
+  const need = restoreRecoveryNeed({ files, reportError: report });
+  if (need === 'needed') return 'restore-recovery-needed';
+  if (need === 'unknown') return 'data-folder-unknown';
+  try {
+    const layout = databaseLayout(files.documentDirectory);
+    return dataFolderIsInPlace(files, layout) ? null : 'data-folder-unexpected';
+  } catch (error) {
+    report(error);
+    return 'data-folder-unknown';
+  }
 }
 
 /** Whether something in this process, outside the slot, may have `data/home.db` open. */
@@ -229,6 +267,8 @@ async function orCancelled<T>(
     };
   });
   signal.addEventListener('abort', onAbort);
+  // An abort before the listener was there raises no event any more.
+  if (signal.aborted) onAbort();
   try {
     return await Promise.race([work, cancelled]);
   } finally {

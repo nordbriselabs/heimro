@@ -123,6 +123,50 @@ describe('runLeftoverCleanup', () => {
     expect(files.entries()).toContain('backups/safety/pending.zip');
   });
 
+  describe('restore-staging/ while data/ is not in place (#390)', () => {
+    function withStagingAndBackups(files: FakeLeftoverFiles): void {
+      files.addFile(`${STAGING}/home.db`, new Uint8Array([4]));
+      files.addFile(NOTICED);
+      files.addFile(PENDING_ZIP);
+      files.addFile(`${MANUAL}/1000/old.zip`, storedZip());
+      files.addFile(`${MANUAL}/2000/new.zip`, storedZip());
+    }
+
+    it.each<[string, (files: FakeLeftoverFiles) => void]>([
+      ['data/ is missing', () => undefined],
+      ['data/ is a file', (files) => files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/data`)],
+      ['data/ is a link', (files) => files.addLink(`${FAKE_DOCUMENT_DIRECTORY}/data`)],
+      [
+        'the kind of data/ cannot be read',
+        (files) => {
+          withLiveData(files);
+          files.failOn('kind', `${FAKE_DOCUMENT_DIRECTORY}/data`);
+        },
+      ],
+    ])('fails and touches nothing, since it may hold the only data: %s', (_case, addData) => {
+      const files = createFakeLeftoverFiles();
+      withStagingAndBackups(files);
+      addData(files);
+      const before = files.entries();
+
+      const { result, errors } = run(files);
+
+      expect(result).toBe('failed');
+      expect(stepsOf(errors)).toEqual(['restore-staging']);
+      expect(files.entries()).toEqual(before);
+    });
+
+    it('names the reason without a path', () => {
+      const files = createFakeLeftoverFiles();
+      withStagingAndBackups(files);
+
+      const cause = (run(files).errors[0] as Error).cause;
+
+      expect(cause).toMatchObject({ code: 'stagingWithoutData' });
+      expect((cause as Error).message).not.toContain('/');
+    });
+  });
+
   it('removes a leftover that is a file where a folder belongs', () => {
     const files = createFakeLeftoverFiles();
     files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/backup-work`);

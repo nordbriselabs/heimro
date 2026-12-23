@@ -216,8 +216,9 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
 - **Start of a restore (#361):** `beginRestore` (`apps/heimro/services/backup/restore-start.ts`) runs
   a restore only if nothing speaks against it, and names a fixed reason otherwise. First the open-save
   guard, then the data lock; under it, before the cleanup of R0 changes anything, the database slot,
-  the earlier runtime and the restart latch. A restart is asked for only where one can help: a native
-  module that does not answer has its own reason. Nothing calls it yet (#363).
+  the data folder if the start could not check it (#390), the earlier runtime and the restart latch.
+  A restart is asked for only where one can help: a native module that does not answer has its own
+  reason. Nothing calls it yet (#363).
 - **iOS device backup (ADR-0039):** the iOS-only local Expo module
   `apps/heimro/modules/backup-exclusion/` sets `isExcludedFromBackup` on `backups/`,
   `backup-work/`, `restore-staging/` and `snapshots/` – never on `data/`, a `data.*` folder, a
