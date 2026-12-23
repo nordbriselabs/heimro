@@ -1,7 +1,9 @@
 /**
- * One automatic run of the start repair (ADR-0046 §2): finishes or undoes an interrupted restore
- * under the data lock, behind the crash guard (§3) and the restart latch (§5), and leaves the
- * outcome in the database slot. Pure over injected dependencies; nothing in the app calls it yet.
+ * A run of the start repair (ADR-0046 §2): finishes or undoes an interrupted restore under the data
+ * lock, behind the crash guard (§3) and the restart latch (§5), and leaves the outcome in the
+ * database slot. The app starts one by itself (`runRestoreRecovery`), the user asks for more with
+ * "Erneut versuchen" (`retryRestoreRecovery`, §4); one runs at a time (`restore-recovery-slot.ts`).
+ * Pure over injected dependencies; nothing in the app calls it yet.
  *
  * The order is the protection: placeholder in the slot and data lock, wait for the notice, guard
  * file, native module and latch, repair, database start, latch released, guard file deleted.
@@ -19,7 +21,9 @@
  *
  * A run stopped by the guard, or by a held latch, did no repair step. It proves nothing, so it must
  * not change the count of the runs that crashed (ADR-0046 §3): if the old guard file was deleted
- * but the new one could not be written, the earlier count is put back.
+ * but the new one could not be written, the earlier count is put back. The guard never stops a run
+ * the user asked for. Such a run counts the same way; at the limit the file stays as it is until
+ * the run ends.
  *
  * **Logs.** Only fixed `name`, `code` and `step` through `report`, never a path or native text.
  */
@@ -51,7 +55,13 @@ import {
   leaveRecoveryGuard,
   putBackRecoveryGuard,
   type RecoveryGuardOptions,
+  type RecoveryTrigger,
 } from './restore-recovery-guard';
+import {
+  joinOrStartRecovery,
+  runningRecovery,
+  type RestoreRecoveryScope,
+} from './restore-recovery-slot';
 import type { GuardFile } from './start-cleanup-guard';
 
 /** How long the run waits for the notice after it got the data lock (ADR-0046 §2 step 2). */
@@ -86,8 +96,8 @@ export interface RunRestoreRecoveryOptions<Connection> {
   readonly startDatabase: () => StartedDatabase;
   /** Receives every failure of the run, for logs in development builds only. */
   readonly report: ReportBackup;
-  /** Where the database slot lives; `globalThis` in the app. */
-  readonly scope?: SlotScope;
+  /** Where the slots of the database and of the repair live; `globalThis` in the app. */
+  readonly scope?: SlotScope & RestoreRecoveryScope;
 }
 
 /** The step a run failed at; a fixed identifier. */
@@ -136,6 +146,20 @@ export type RestoreRecoveryRunResult =
       readonly started: StartedDatabase;
     };
 
+/** What "Erneut versuchen" led to: the result of a run, or why none was started. */
+export type RestoreRecoveryRetryResult =
+  | RestoreRecoveryRunResult
+  | {
+      readonly status: 'not-started';
+      /**
+       * `restart-required`: only closing the app completely helps. `no-failed-repair`: there is
+       * nothing to try again, for example because an earlier run succeeded.
+       */
+      readonly reason: 'restart-required' | 'no-failed-repair';
+      /** What the database slot holds, unchanged; undefined before the first start. */
+      readonly started: StartedDatabase | undefined;
+    };
+
 type FailedRun = Extract<RestoreRecoveryRunResult, { readonly status: 'failed' }>;
 
 /** What a run that took the latch leaves behind. */
@@ -149,29 +173,87 @@ interface RepairResult {
 const RUN_FAILED = { name: 'RestoreRecoveryRunFailed', code: 'restoreRecoveryRunFailed' } as const;
 
 /**
- * Requests the data lock at once and, in the same synchronous step, puts
- * `restore-recovery-failed` into the slot, so nothing opens `data/home.db` meanwhile. Under the
- * lock it runs the steps of the module comment. The promise never rejects.
+ * The automatic run at app start. Requests the data lock at once and, in the same synchronous step,
+ * puts `restore-recovery-failed` into the slot, so nothing opens `data/home.db` meanwhile. Under
+ * the lock it runs the steps of the module comment. The promise never rejects.
  *
  * If the slot holds a connection or requires a restart, nothing runs and nothing is touched. That
  * is checked before the placeholder, which must not replace such a start, and again under the lock,
  * right before the guard.
  *
- * Each call is a run of its own. The caller starts one per runtime, and only if
- * `restoreRecoveryNeed` says `needed`.
+ * A call while a run is in progress starts nothing and gets that run's result; its `options` are
+ * then not used. A call after it is a run of its own: the caller starts one per runtime, and only
+ * if `restoreRecoveryNeed` says `needed`.
  */
 export function runRestoreRecovery<Connection>(
   options: RunRestoreRecoveryOptions<Connection>,
 ): Promise<RestoreRecoveryRunResult> {
-  const run = createRun(options);
-  const inUse = run.startInUse();
-  if (inUse !== null) return Promise.resolve(run.refused('database-in-use', inUse));
-  run.holdFailed(false);
-  return options.lock.runExclusive(() => run.underLock(), { blocksWrites: true });
+  return joinOrStart(options, 'automatic');
 }
 
-/** The steps of one run over `options`; none of them throws. */
-function createRun<Connection>(options: RunRestoreRecoveryOptions<Connection>) {
+/**
+ * "Erneut versuchen" (ADR-0046 §4): runs the repair again from the state it finds, also if the
+ * crash guard stopped the automatic run or the guard file cannot be written.
+ *
+ * Starts only if the slot holds `restore-recovery-failed` without `restartRequired`. It reads that
+ * from the slot, not from an earlier result: other code can require the restart as well. After a
+ * JavaScript reload the slot knows nothing of a connection that may be open; the run then finds the
+ * latch held, touches nothing and asks for the restart.
+ *
+ * A call while a run is in progress, also the automatic one, starts nothing and gets that run's
+ * result; its `options` are then not used. The promise never rejects.
+ */
+export function retryRestoreRecovery<Connection>(
+  options: RunRestoreRecoveryOptions<Connection>,
+): Promise<RestoreRecoveryRetryResult> {
+  const scope = options.scope ?? globalThis;
+  // Asked first: near its end, a run in progress has already replaced the failed start.
+  if (runningRecovery(scope) === null) {
+    const started = heldDatabase(scope);
+    const reason = whyNoRetry(started);
+    if (reason !== null) {
+      void settlingAlways(options.noticeDrawn);
+      return Promise.resolve({ status: 'not-started', reason, started });
+    }
+  }
+  return joinOrStart(options, 'requested');
+}
+
+/** Why "Erneut versuchen" starts nothing with `held` in the slot, or null if it may start. */
+function whyNoRetry(
+  held: StartedDatabase | undefined,
+): 'restart-required' | 'no-failed-repair' | null {
+  if (held?.status.kind !== 'failed') return 'no-failed-repair';
+  if (held.status.restartRequired) return 'restart-required';
+  return held.status.reason === 'restore-recovery-failed' ? null : 'no-failed-repair';
+}
+
+/** Joins the run in progress, or starts one. */
+function joinOrStart<Connection>(
+  options: RunRestoreRecoveryOptions<Connection>,
+  trigger: RecoveryTrigger,
+): Promise<RestoreRecoveryRunResult> {
+  // At once, not under the lock: a rejection before that, or of a joining call, is handled too.
+  const noticeDrawn = settlingAlways(options.noticeDrawn);
+  return joinOrStartRecovery(() => {
+    const run = createRun({ ...options, noticeDrawn }, trigger);
+    const inUse = run.startInUse();
+    if (inUse !== null) return Promise.resolve(run.refused('database-in-use', inUse));
+    run.holdFailed(false);
+    return options.lock.runExclusive(() => run.underLock(), { blocksWrites: true });
+  }, options.scope ?? globalThis);
+}
+
+/** A signal that rejects says as little about the notice as one that settles, so it settles. */
+function settlingAlways(signal: Promise<void>): Promise<void> {
+  return signal.catch(() => undefined);
+}
+
+/** The steps of one run over `options`; none of them throws. `noticeDrawn` must never reject. */
+function createRun<Connection>(
+  options: RunRestoreRecoveryOptions<Connection>,
+  trigger: RecoveryTrigger,
+) {
   const scope = options.scope ?? globalThis;
   const report: ReportBackup = (entry) =>
     reportingThatNeverThrows(() => options.report(entry))(entry);
@@ -228,9 +310,7 @@ function createRun<Connection>(options: RunRestoreRecoveryOptions<Connection>) {
   }
 
   async function underLock(): Promise<RestoreRecoveryRunResult> {
-    // A signal that rejects says as little about the notice as one that settles: go on.
-    const noticeSettled = options.noticeDrawn.catch(() => undefined);
-    await settledWithin(noticeSettled, NOTICE_WAIT_CAP_MS);
+    await settledWithin(options.noticeDrawn, NOTICE_WAIT_CAP_MS);
 
     const inUse = startInUse();
     if (inUse !== null) return refused('database-in-use', inUse);
@@ -246,7 +326,7 @@ function createRun<Connection>(options: RunRestoreRecoveryOptions<Connection>) {
       build,
       reportError: ({ name, code, step }) => report({ name, code, step }),
     };
-    const entry = enterRecoveryGuard({ ...guard, trigger: 'automatic' });
+    const entry = enterRecoveryGuard({ ...guard, trigger });
     if (!entry.mayRun) {
       // Never `leaveRecoveryGuard`: it would delete the count at the limit, and the crashes would
       // start again. At the limit the entry changed nothing, so this changes nothing either.

@@ -63,8 +63,9 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   of a staged backup live in `packages/home-core/src/backup`; file access, hashing, staging, the
   folder swap and start-up recovery (`restore-recovery.ts`, which reuses the swap's steps) in
   `apps/heimro/services/backup`. `run-restore-recovery.ts` runs that recovery once under the data
-  lock, behind the crash guard and the restart latch (ADR-0046 §2); the app start does not call it
-  yet. A restore replaces `data/`
+  lock, behind the crash guard and the restart latch (ADR-0046 §2), and again when the user asks for
+  it (§4), one run at a time (`restore-recovery-slot.ts`); nothing in the app calls it yet. A
+  restore replaces `data/`
   by renames behind one commit point, after a verified safety backup. Only the schema load of a
   staged copy runs off the JS thread with a timeout; the checks after it run synchronously, a
   residual risk with a device threshold of 5 s that applies only to that block (R4 (b)–R7) and to
