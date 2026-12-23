@@ -32,6 +32,12 @@ public final class StoredFileStatModule: Module {
   public func definition() -> ModuleDefinition {
     Name("StoredFileStat")
 
+    // #351: counts this JavaScript runtime. On iOS this event is posted while the module is
+    // registered, before the runtime loads the app's JavaScript.
+    OnCreate {
+      JavaScriptRuntimeCount.shared.add()
+    }
+
     Function("lstat") { (path: String) throws -> [String: Any]? in
       try guarded { try lstatEntry(path) }
     }
@@ -67,6 +73,11 @@ public final class StoredFileStatModule: Module {
 
     Function("releaseRestoreLatch") { () -> Void in
       RestoreLatch.shared.release()
+    }
+
+    // #351: how many JavaScript runtimes this process has had, this one included.
+    Function("countJavaScriptRuntimes") { () -> Int in
+      JavaScriptRuntimeCount.shared.current()
     }
 
     #if DEBUG

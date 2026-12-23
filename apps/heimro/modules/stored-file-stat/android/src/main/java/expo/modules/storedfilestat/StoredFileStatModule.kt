@@ -52,6 +52,12 @@ internal class FileStatException(diagnostic: String) :
  * add the functions of the device self-tests (ADR-0015 §7, #205; ADR-0040 §5).
  */
 class StoredFileStatModule : Module() {
+  // #351: counts this JavaScript runtime. Not in `OnCreate`: on Android, JavaScript may use the
+  // modules before that event is posted.
+  init {
+    JavaScriptRuntimeCount.add()
+  }
+
   override fun definition() = ModuleDefinition {
     Name("StoredFileStat")
 
@@ -90,6 +96,11 @@ class StoredFileStatModule : Module() {
 
     Function("releaseRestoreLatch") {
       RestoreLatch.release()
+    }
+
+    // #351: how many JavaScript runtimes this process has had, this one included.
+    Function("countJavaScriptRuntimes") {
+      JavaScriptRuntimeCount.current()
     }
 
     // The device self-test's cases: `src/debug/` defines them, the empty stub in `src/release/`

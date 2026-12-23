@@ -199,6 +199,11 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   start repair takes it before the repair, and releases it only if it took it itself and no
   connection can still be open. The menu entry of development builds releases any latch, also one
   that is still needed.
+- **Earlier runtime (#351):** the same module counts the JavaScript runtimes of the process, in
+  process memory. Expo creates the module for every runtime before that runtime's JavaScript can use
+  a native module, so the start loads nothing for it. A count above 1 means that an earlier runtime
+  may still have the database open. `earlierRuntime`
+  (`apps/heimro/services/backup/earlier-runtime.ts`) answers that; only the dev menu asks it so far.
 - **iOS device backup (ADR-0039):** the iOS-only local Expo module
   `apps/heimro/modules/backup-exclusion/` sets `isExcludedFromBackup` on `backups/`,
   `backup-work/`, `restore-staging/` and `snapshots/` – never on `data/`, a `data.*` folder, a
