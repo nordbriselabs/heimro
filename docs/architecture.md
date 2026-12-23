@@ -73,12 +73,13 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   (`restore-safety-backup.ts`, which reads the app's one connection, or opens and closes its own if
   the start could not; if the start failed in the connection setup and the backup fails on its
   connection, it closes that one and opens its own, ADR-0052). `stored-file-failures.ts` notes for it
-  which failures come from reading `data/files/`. Only the schema load of a staged copy runs off the
-  JS thread with a timeout; the checks after it run synchronously, a residual risk with a device
-  threshold of 5 s that applies only to that block (R4 (b)–R7) and to B3, not to other synchronous
-  calls (ADR-0018). `restore-commit.ts` is the commit point (R9): the staging back in the device
-  backup, then the restart latch, then `restore.json`. Its outcome says what the caller may delete
-  and whether only a restart helps (nothing calls it yet).
+  which failures come from reading `data/files/`, and `unreadable-database.ts` tells which failures to
+  open `data/home.db` mean that it cannot be read. R8 only names them in its outcome so far. Only the
+  schema load of a staged copy runs off the JS thread with a timeout; the checks after it run
+  synchronously, a residual risk with a device threshold of 5 s that applies only to that block (R4
+  (b)–R7) and to B3, not to other synchronous calls (ADR-0018). `restore-commit.ts` is the commit
+  point (R9): the staging back in the device backup, then the restart latch, then `restore.json`. Its
+  outcome says what the caller may delete and whether only a restart helps (nothing calls it yet).
 - **Start repair on the device (ADR-0046):** `expo-restore-recovery.ts` wires that run:
   `runLiveRestoreRecovery` for the app start, `retryLiveRestoreRecovery` for "Erneut versuchen"
   (both called by the app start below). The guard file `restore-recovery.started` in the document

@@ -19,8 +19,9 @@
  *   `data-folder-unexpected` and `restore-recovery-failed` forbid opening `data/home.db`. R0 lets
  *   no restore begin there, so R8 ends as `failed`.
  *
- * If the backup ends because a file in `data/files/` cannot be looked up or read, R8 tries that file
- * once more, and names it in the outcome (`unreadable`) only if it fails again (addendum point 3).
+ * If R8 fails because something in `data/` cannot be read, the outcome names its kind (`unreadable`,
+ * addendum point 3): `data/home.db` itself, or a file in `data/files/`. Such a file is tried once
+ * more first, and named only if it fails again.
  *
  * Pure over injected dependencies; `expo-restore-safety-backup.ts` wires the device. The caller
  * holds the data lock, with writes blocked, and ran R0 to R7. Nothing calls it yet (#363).
@@ -49,6 +50,7 @@ import {
   type SafetyBackupSource,
 } from './safety-backup';
 import type { StoredFileFailure } from './stored-file-failures';
+import type { UnreadableDatabaseKind } from './unreadable-database';
 
 /** What the steps of one safety backup are bound to. */
 export interface SafetyBackupStepsSource {
@@ -70,9 +72,12 @@ export interface RestoreSafetyBackupOptions extends Omit<SafetyBackupOptions, 's
    * connection setup and without a migration; R8 may call it a second time after it rejected. It
    * rejects if that fails, with nothing left open; with a
    * `RestoredConnectionNotClosedError` if that could not be shown. `close` of the result is the
-   * confirmed one.
+   * confirmed one. If the failure says that the file cannot be read (`unreadable-database.ts`), it
+   * calls `onUnreadable` before it rejects.
    */
-  readonly loadOpener: () => () => Promise<OpenedDatabase>;
+  readonly loadOpener: (
+    onUnreadable: (unreadable: UnreadableData) => void,
+  ) => () => Promise<OpenedDatabase>;
   /** Where the slot lives; `globalThis` in the app. */
   readonly scope?: SlotScope;
 }
@@ -81,11 +86,11 @@ type DoneOutcome = Extract<SafetyBackupOutcome, { readonly status: 'done' }>;
 type UnfinishedOutcome = Exclude<SafetyBackupOutcome, DoneOutcome>;
 type FailedOutcome = Extract<SafetyBackupOutcome, { readonly status: 'failed' }>;
 
-/** What in `data/` could not be read, also not at a second try (ADR-0052, addendum point 3). */
+/** What in `data/` could not be read (ADR-0052, addendum point 3). */
 export interface UnreadableData {
-  /** Something in `data/files/`. */
-  readonly kind: 'stored-files';
-  /** The free storage right after the first failure; null if unknown. */
+  /** Something in `data/files/`, also not at a second try; or `data/home.db`. */
+  readonly kind: 'stored-files' | UnreadableDatabaseKind;
+  /** The free storage right after the failure, for `stored-files` the first; null if unknown. */
   readonly bytesAvailable: number | null;
 }
 
@@ -124,6 +129,8 @@ interface Reopened extends NotedFailure {
   connection: OpenedDatabase | null;
   /** True if opening failed and left a connection that could not be shown closed. */
   leftOpen: boolean;
+  /** Why the last try to open could not read `data/home.db`; null for every other end of it. */
+  database: UnreadableData | null;
 }
 
 const REFUSED: UnfinishedOutcome = Object.freeze({ status: 'failed', failure: FOLDER_FAILURE });
@@ -225,7 +232,12 @@ function lockedStart(held: StartedDatabase): StartedDatabase {
 async function runReopened(
   options: RestoreSafetyBackupOptions,
 ): Promise<RestoreSafetyBackupOutcome> {
-  const reopened: Reopened = { connection: null, leftOpen: false, storedFile: null };
+  const reopened: Reopened = {
+    connection: null,
+    leftOpen: false,
+    storedFile: null,
+    database: null,
+  };
   const { ended, unexpected } = await runMapped(options, () => ({
     kind: 'no-handle',
     reopen: () => reopen(options, reopened),
@@ -233,7 +245,11 @@ async function runReopened(
   const { connection } = reopened;
   if (ended.status === 'done') return { ...ended, safetyBackupConnection: connection };
   if (reopened.leftOpen) return { status: 'restart-required', ended, connection: null };
-  if (connection === null) return ended;
+  if (connection === null) {
+    const { database } = reopened;
+    if (unexpected || database === null || ended.status !== 'failed') return ended;
+    return { ...ended, unreadable: database };
+  }
   const close = tryClose(connection);
   if (close.closed) {
     const { storedFile } = reopened;
@@ -270,7 +286,9 @@ async function reopen(
   options: RestoreSafetyBackupOptions,
   reopened: Reopened,
 ): Promise<ReopenResult> {
-  const open = options.loadOpener();
+  const open = options.loadOpener((unreadable) => {
+    reopened.database = unreadable;
+  });
   const first = await openOnce(options, reopened, open);
   if (first.status !== 'unreadable' || options.signal.aborted) return first;
   return openOnce(options, reopened, open);
@@ -286,6 +304,8 @@ async function openOnce(
   open: () => Promise<OpenedDatabase>,
 ): Promise<ReopenResult> {
   let connection: OpenedDatabase;
+  // Only the last try counts (addendum point 1).
+  reopened.database = null;
   try {
     connection = await open();
   } catch (error) {

@@ -4,6 +4,7 @@
  * loads no native module of ours. Nothing calls it yet (#366).
  */
 import { setUpConnection } from '@nordbrise/home-core';
+import { Paths } from 'expo-file-system';
 
 import { loadStoredFileStat } from '../../modules/stored-file-stat';
 import type { OpenedDatabase } from '../database/start-database';
@@ -12,7 +13,13 @@ import { lazyFileStat } from '../files/lazy-file-stat';
 import { reportBackupInDevelopment, type CancelSignal } from './backup-service';
 import { createExpoBackupSteps, createExpoManualBackupFiles } from './expo-backup-steps';
 import { asOpenedDatabase, createExpoRestoredDatabase } from './expo-restored-database';
-import { runRestoreSafetyBackup, type RestoreSafetyBackupOutcome } from './restore-safety-backup';
+import {
+  runRestoreSafetyBackup,
+  type RestoreSafetyBackupOutcome,
+  type UnreadableData,
+} from './restore-safety-backup';
+import { freeStorageOrNull } from './snapshot-files';
+import { unreadableDatabaseKind } from './unreadable-database';
 
 /** What the running restore passes to R8. */
 export interface LiveRestoreSafetyBackupRequest {
@@ -49,11 +56,21 @@ export async function runLiveRestoreSafetyBackup({
  * Opens `data/home.db` as R12 does: only a non-empty regular file, on a connection of its own,
  * closed and confirmed closed if anything after opening fails. The setup is ADR-0011 point 5 alone:
  * no migration, since nothing may change the data before a safety backup exists (ADR-0013 §6).
+ *
+ * `onUnreadable` is told about a failure that says the file cannot be read, with the free storage at
+ * that moment, before the connection is closed (ADR-0052, addendum points 2 and 3).
  */
-function loadOpener(): () => Promise<OpenedDatabase> {
+function loadOpener(
+  onUnreadable: (unreadable: UnreadableData) => void,
+): () => Promise<OpenedDatabase> {
   const database = createExpoRestoredDatabase({
     fileStat: loadStoredFileStat(),
     setUp: setUpConnection,
+    onOpenFailure: (step, error) => {
+      const kind = unreadableDatabaseKind(step, error);
+      if (kind === null) return;
+      onUnreadable({ kind, bytesAvailable: freeStorageOrNull(() => Paths.availableDiskSpace) });
+    },
   });
   return async () => asOpenedDatabase(await database.open());
 }

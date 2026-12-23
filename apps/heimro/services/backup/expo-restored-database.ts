@@ -39,6 +39,7 @@ import type { FileStat } from '../files/file-stat';
 import { UnexpectedEntryKindError } from './expo-leftover-files';
 import { confirmNamedEntry, type NamedEntryCheck } from './named-entry';
 import type { RestoredDatabase } from './restore-swap';
+import type { OpenStep } from './unreadable-database';
 
 /** Part of the port's contract (`restore-swap.ts`); re-exported so existing imports keep working. */
 export { RestoredConnectionNotClosedError };
@@ -83,6 +84,11 @@ export interface ExpoRestoredDatabaseOptions {
    * handover after P3, and the deletion of this `setUp`'s own copy after a complete rollback.
    */
   setUp(database: SyncDatabase): void;
+  /**
+   * Told which step of `open` failed and what it threw, before the connection is closed: closing can
+   * free storage. `open` rejects the same with and without it. Only R8 passes one. Must not throw.
+   */
+  readonly onOpenFailure?: (step: OpenStep, error: unknown) => void;
 }
 
 /**
@@ -107,6 +113,14 @@ export function createExpoRestoredDatabase(
   options: ExpoRestoredDatabaseOptions,
 ): RestoredDatabase<RestoredConnection> {
   const layout = databaseLayout(fileUriToPath(Paths.document.uri));
+  const telling = (step: OpenStep, call: () => void): void => {
+    try {
+      call();
+    } catch (error) {
+      options.onOpenFailure?.(step, error);
+      throw error;
+    }
+  };
   return {
     open: async () => {
       if (holdsCharacterExpoSqliteMisreads(layout.dataDirectory)) {
@@ -117,14 +131,20 @@ export function createExpoRestoredDatabase(
         documentDirectory: layout.documentDirectory,
         path: layout.databasePath,
       };
-      confirmNonEmptyFile(databaseFile);
-      const client = await openDatabaseAsync(DATABASE_FILE, NEW_CONNECTION, layout.dataDirectory);
+      telling('look-up', () => confirmNonEmptyFile(databaseFile));
+      let client: SQLiteDatabase;
+      try {
+        client = await openDatabaseAsync(DATABASE_FILE, NEW_CONNECTION, layout.dataDirectory);
+      } catch (error) {
+        options.onOpenFailure?.('open', error);
+        throw error;
+      }
       return setUpOrClose(client, () => {
         // The check above and the open are two steps: confirm that the file opened is still
         // the one checked, at its path and not emptied, before anything is set up on it.
-        confirmNonEmptyFile(databaseFile);
+        telling('look-up', () => confirmNonEmptyFile(databaseFile));
         const database = drizzle(client);
-        options.setUp(database);
+        telling('set-up', () => options.setUp(database));
         return database;
       });
     },

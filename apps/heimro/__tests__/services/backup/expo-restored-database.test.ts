@@ -11,6 +11,7 @@ import {
   createExpoRestoredDatabase,
   RestoredConnectionNotClosedError,
   RestoredDatabaseEmptyError,
+  type ExpoRestoredDatabaseOptions,
   type RestoredConnection,
 } from '../../../services/backup/expo-restored-database';
 import { InvalidFileUriError } from '../../../services/database/paths';
@@ -112,8 +113,9 @@ let stat: FakeFileStat;
 let setUpCalls: unknown[];
 let setUpError: Error | null;
 
-function createDatabase() {
+function createDatabase(options: Pick<ExpoRestoredDatabaseOptions, 'onOpenFailure'> = {}) {
   return createExpoRestoredDatabase({
+    ...options,
     fileStat: stat,
     setUp: (database) => {
       fake.calls.push('setUp');
@@ -256,6 +258,52 @@ describe('createExpoRestoredDatabase', () => {
 
       await expect(createDatabase().open()).rejects.toBe(failure);
       expect(fake.calls.slice(-2)).toEqual(['closeSync', 'isInTransactionSync']);
+    });
+
+    describe('with onOpenFailure', () => {
+      const error = new Error('EIO');
+      const failLookUp = (): void => {
+        stat = {
+          ...stat,
+          lstat: () => {
+            throw error;
+          },
+        };
+      };
+
+      it.each([
+        ['look-up', failLookUp, []],
+        ['open', () => (fake.openError = error), [OPEN_CALL]],
+        ['set-up', () => (setUpError = error), [OPEN_CALL, 'setUp']],
+      ] as const)(
+        'tells that %s failed, before it closes, and rejects as ever',
+        async (step, fail, callsBefore) => {
+          fail();
+          const told: unknown[] = [];
+          const onOpenFailure = (...failure: unknown[]): void => {
+            told.push([...failure, [...fake.calls]]);
+          };
+
+          await expect(createDatabase({ onOpenFailure }).open()).rejects.toBe(error);
+          expect(told).toEqual([[step, error, callsBefore]]);
+        },
+      );
+
+      it('tells that the look-up right after the open failed', async () => {
+        fake.duringOpen = () => stat.remove(DATABASE);
+        const onOpenFailure = jest.fn();
+
+        await expect(createDatabase({ onOpenFailure }).open()).rejects.toThrow(EntryMissingError);
+        expect(onOpenFailure.mock.calls).toEqual([['look-up', expect.any(EntryMissingError)]]);
+      });
+
+      it('tells nothing if the Drizzle wrap failed, which says nothing about the file', async () => {
+        fake.drizzleError = error;
+        const onOpenFailure = jest.fn();
+
+        await expect(createDatabase({ onOpenFailure }).open()).rejects.toBe(error);
+        expect(onOpenFailure).not.toHaveBeenCalled();
+      });
     });
 
     it('says so when it cannot close after a failed setup, and keeps both errors', async () => {

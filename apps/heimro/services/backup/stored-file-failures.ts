@@ -18,7 +18,7 @@ import { readingFile, type BackupArchiveFiles, type ReadableFile } from './backu
 import type { CancelSignal } from './backup-service';
 import { cancellableReads } from './cancellable-reads';
 import { readFileChunks } from './file-digest';
-import { checkedFreeStorage, STORED_FILES_FOLDER, StoredFilesUnsafeError } from './snapshot-files';
+import { freeStorageOrNull, STORED_FILES_FOLDER, StoredFilesUnsafeError } from './snapshot-files';
 
 /** A failed look at or read of one file in `data/files/`. Names no path. */
 export interface StoredFileFailure {
@@ -53,7 +53,7 @@ export function notingStoredFileFailures(options: StoredFileFailuresOptions): St
   const { archiveFiles, onFailure } = options;
   return tellingFailures(options, (storedPath) =>
     onFailure({
-      bytesAvailable: freeStorageOrNull(archiveFiles),
+      bytesAvailable: freeStorageOrNull(() => archiveFiles.availableDiskSpace()),
       stillFails: () => failsAgain(options, storedPath),
     }),
   );
@@ -160,12 +160,4 @@ async function failsAgain(
     // file that would not close, says nothing about what is in the file.
   }
   return failed;
-}
-
-function freeStorageOrNull(files: Pick<BackupArchiveFiles, 'availableDiskSpace'>): number | null {
-  try {
-    return checkedFreeStorage(files.availableDiskSpace());
-  } catch {
-    return null;
-  }
 }
