@@ -24,12 +24,17 @@ import {
   startDatabaseOnce,
   type SlotScope,
 } from '../../../services/database/live-database-slot';
+import { SnapshotRemovalFailedError } from '../../../services/database/snapshot-retention';
 import type {
   OpenedDatabase,
   StartedDatabase,
   SyncDatabase,
 } from '../../../services/database/start-database';
-import { createFakeDatabaseFiles } from '../../../test-support/fake-database-files';
+import {
+  createFakeDatabaseFiles,
+  FAKE_DOCUMENT_DIRECTORY,
+  type FakeDatabaseFiles,
+} from '../../../test-support/fake-database-files';
 import {
   createFakeGuardFile,
   guardRecord,
@@ -611,6 +616,117 @@ describe('the order and the end of a run', () => {
 
     expectFailed(result, 'unknown-state');
     expect(latch.held).toBe(false);
+  });
+});
+
+describe('the copy R12 took before a migration (#353)', () => {
+  const COPY = 'snapshots/pre-migration-1-2-500.db';
+  const OLD_COPIES = [100, 200, 300].map((ms) => `snapshots/pre-migration-1-2-${ms}.db`);
+  const inDocuments = (path: string): string => `${FAKE_DOCUMENT_DIRECTORY}/${path}`;
+  let databaseFiles: FakeDatabaseFiles;
+
+  beforeEach(() => {
+    databaseFiles = createFakeDatabaseFiles();
+    for (const path of ['data/home.db', ...OLD_COPIES]) databaseFiles.addFile(inDocuments(path));
+  });
+
+  const copies = (): string[] =>
+    databaseFiles.entries().filter((path) => path.startsWith('snapshots/'));
+
+  /** R12 migrates and takes `COPY`. */
+  function migrates(): void {
+    jest.mocked(runMigrations).mockImplementation((database) => {
+      databaseFiles.addFile(inDocuments(COPY));
+      return {
+        fromVersion: 1,
+        toVersion: 2,
+        appliedVersions: [2],
+        snapshotPath: inDocuments(COPY),
+        database: database as MigratedDatabase,
+      };
+    });
+  }
+
+  const runWith = (changes: Partial<RunRestoreRecoveryOptions<FakeConnection>> = {}) =>
+    run({
+      databaseStart: {
+        files: databaseFiles,
+        syncDeps,
+        reportError: (error) => databaseErrors.push(error),
+      },
+      ...changes,
+    });
+
+  it('is gone after the rollback, before the normal start can count it', async () => {
+    migrates();
+    behaviour = { quickCheck: false };
+    let atStart: string[] = [];
+
+    const result = await runWith({
+      startDatabase: () => {
+        expect(dataSetAt(files.fileStat, DATA)).toBe('old');
+        atStart = copies();
+        return readyStart();
+      },
+    });
+
+    expect(result).toMatchObject({ status: 'undone', started: { status: { kind: 'ready' } } });
+    expect(atStart).toEqual(OLD_COPIES);
+    expect(databaseErrors).toEqual([]);
+  });
+
+  it('is not looked for after a rollback without a migration', async () => {
+    behaviour = { quickCheck: false };
+
+    expect((await runWith()).status).toBe('undone');
+
+    expect(copies()).toEqual(OLD_COPIES);
+    expect(databaseErrors).toEqual([]);
+  });
+
+  it('stays, and the result too, when it cannot be deleted', async () => {
+    migrates();
+    behaviour = { quickCheck: false };
+    databaseFiles = {
+      ...databaseFiles,
+      remove: () => {
+        throw new Error('/private/secret/path');
+      },
+    };
+
+    const result = await runWith();
+
+    expect(result).toMatchObject({ status: 'undone', started: { status: { kind: 'ready' } } });
+    expect(copies()).toEqual([...OLD_COPIES, COPY]);
+    expect(databaseErrors).toEqual([expect.any(SnapshotRemovalFailedError)]);
+    expect([latch.held, guard.text]).toEqual([false, null]);
+  });
+
+  it('stays after a passed restore, with the newest two of the others', async () => {
+    migrates();
+
+    expect((await runWith()).status).toBe('restored');
+
+    expect(copies()).toEqual([...OLD_COPIES.slice(1), COPY]);
+  });
+
+  it('stays when the rollback did not finish, also after the run that finishes it', async () => {
+    migrates();
+    behaviour = { quickCheck: false };
+    const { rename } = files;
+    files.rename = (from, to) => {
+      if (to === FAILED) throw new Error('rename');
+      rename(from, to);
+    };
+    expectFailed(await runWith(), 'rollback-failed');
+    expect(copies()).toEqual([...OLD_COPIES, COPY]);
+
+    // The next run did not take the copy itself, so it leaves it alone.
+    files.rename = rename;
+    expect((await runWith()).status).toBe('undone');
+
+    expect(dataSetAt(files.fileStat, DATA)).toBe('old');
+    expect(copies()).toEqual([...OLD_COPIES, COPY]);
   });
 });
 

@@ -77,8 +77,8 @@ export interface ExpoRestoredDatabaseOptions {
    * restore can still fail, and the older copies stay until then. Pruning in the restore path
    * runs only after P3, or not at all.
    *
-   * `createRestoredDatabaseStart` (`start-after-restore.ts`) has both: this `setUp`, and the
-   * handover after P3.
+   * `createRestoredDatabaseStart` (`start-after-restore.ts`) has all of it: this `setUp`, the
+   * handover after P3, and the deletion of this `setUp`'s own copy after a complete rollback.
    */
   setUp(database: SyncDatabase): void;
 }

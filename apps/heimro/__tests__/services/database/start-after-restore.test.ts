@@ -233,6 +233,115 @@ describe('createRestoredDatabaseStart', () => {
     });
   });
 
+  describe('deleteCopyAfterUndo', () => {
+    const OLD_COPIES = COPIES.slice(1);
+
+    beforeEach(() => {
+      for (const path of OLD_COPIES) files.addFile(path);
+    });
+
+    const allCopies = (): string[] => COPIES.filter((path) => files.exists(path));
+
+    it('deletes exactly the copy this setUp took', () => {
+      migrationTakes(COPY);
+      const { start } = checkedConnection();
+      expect(allCopies()).toEqual(COPIES);
+
+      start.deleteCopyAfterUndo();
+
+      expect(allCopies()).toEqual(OLD_COPIES);
+      expect(reportError).not.toHaveBeenCalled();
+    });
+
+    it('deletes nothing if setUp took no copy or never ran', () => {
+      const { start } = checkedConnection();
+      const before = files.entries();
+
+      start.deleteCopyAfterUndo();
+      createRestoredDatabaseStart(deps()).deleteCopyAfterUndo();
+
+      expect(files.entries()).toEqual(before);
+      expect(reportError).not.toHaveBeenCalled();
+    });
+
+    it('deletes no copy that an earlier run took', () => {
+      migrationTakes(COPY);
+      checkedConnection();
+
+      createRestoredDatabaseStart(deps()).deleteCopyAfterUndo();
+
+      expect(allCopies()).toEqual(COPIES);
+    });
+
+    /** `setUp` fails like home-core's runner with `detail`, after a copy was taken. */
+    function setUpFails(detail: DatabaseErrorDetail): RestoredDatabaseStart {
+      mockedRun.mockImplementation(() => {
+        files.addFile(COPY);
+        throw new DatabaseError(detail);
+      });
+      const start = createRestoredDatabaseStart(deps());
+      expect(() => start.setUp(openConnection().database)).toThrow(DatabaseError);
+      return start;
+    }
+
+    it.each(['commit-uncertain', 'rollback-failed', 'remove-failed'] as const)(
+      'deletes the copy a failed migration kept: %s',
+      (snapshotKept) => {
+        const start = setUpFails({
+          code: 'migration-failed',
+          step: 'commit',
+          version: 2,
+          statementIndex: null,
+          reason: 'error',
+          snapshotPath: COPY,
+          snapshotKept,
+        });
+
+        start.deleteCopyAfterUndo();
+
+        expect(allCopies()).toEqual(OLD_COPIES);
+      },
+    );
+
+    it('keeps a file that sat at the path before, so no copy was taken', () => {
+      const start = setUpFails({ code: 'snapshot-failed', reason: 'target-exists' });
+
+      start.deleteCopyAfterUndo();
+
+      expect(allCopies()).toEqual(COPIES);
+    });
+
+    it('tries only once, and only reports a failure', () => {
+      migrationTakes(COPY);
+      const remove = jest.fn(() => {
+        throw new Error('remove');
+      });
+      const real = files;
+      files = { ...files, remove };
+      reportError.mockImplementation(() => {
+        throw new Error('logger');
+      });
+      const { start } = checkedConnection();
+
+      start.deleteCopyAfterUndo();
+      start.deleteCopyAfterUndo();
+
+      expect(remove.mock.calls).toEqual([[COPY]]);
+      expect(reportError.mock.calls).toEqual([[expect.any(SnapshotRemovalFailedError)]]);
+      expect(real.exists(COPY)).toBe(true);
+    });
+
+    it('keeps the copy once the restore passed', () => {
+      migrationTakes(COPY);
+      const { start, connection } = checkedConnection();
+      start.handOver(connection);
+
+      start.deleteCopyAfterUndo();
+
+      expect(files.exists(COPY)).toBe(true);
+    });
+  });
+
   describe('handOver', () => {
     it.each([
       ['with a copy', COPY],

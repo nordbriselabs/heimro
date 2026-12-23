@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 
-import { parseSnapshotName } from '../../../services/database/paths';
+import { databaseLayout, parseSnapshotName } from '../../../services/database/paths';
 import {
   pruneSnapshots,
+  removeUndoneSnapshot,
   SNAPSHOT_MAX_AGE_MS,
   SNAPSHOTS_KEPT,
   SnapshotRemovalFailedError,
@@ -29,6 +30,90 @@ describe('the retention constants', () => {
   it('keep three copies and allow 180 days', () => {
     expect(SNAPSHOTS_KEPT).toBe(3);
     expect(SNAPSHOT_MAX_AGE_MS).toBe(180 * DAY);
+  });
+});
+
+describe('removeUndoneSnapshot', () => {
+  const layout = databaseLayout(FAKE_DOCUMENT_DIRECTORY);
+  const inDocuments = (path: string): string => `${FAKE_DOCUMENT_DIRECTORY}/${path}`;
+  const path = inDocuments(`snapshots/${NEWEST}`);
+  let files: FakeDatabaseFiles;
+  let reportError: jest.Mock<(error: unknown) => void>;
+
+  beforeEach(() => {
+    files = createFakeDatabaseFiles();
+    files.addFile(inDocuments('data/home.db'));
+    files.addFile(path);
+    files.addFile(inDocuments(`snapshots/${copy(NOW - 900 * DAY)}`));
+    files.addFile(`${path}.partial`);
+    reportError = jest.fn<(error: unknown) => void>();
+  });
+
+  it('deletes the named copy and nothing else', () => {
+    const before = files.entries();
+
+    removeUndoneSnapshot(files, layout, path, reportError);
+
+    expect(files.entries()).toEqual(before.filter((entry) => entry !== `snapshots/${NEWEST}`));
+    expect(reportError).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'restore.json',
+    'restore-rollback.json',
+    'data.previous/home.db',
+    'data.failed/home.db',
+  ])('deletes nothing while %s shows an unfinished rollback', (entry) => {
+    files.addFile(inDocuments(entry));
+    const before = files.entries();
+
+    removeUndoneSnapshot(files, layout, path, reportError);
+
+    expect(files.entries()).toEqual(before);
+  });
+
+  it.each(['no data/', 'an empty data/'])('deletes and creates nothing with %s', (label) => {
+    files = createFakeDatabaseFiles();
+    files.addFile(path);
+    if (label !== 'no data/') files.addDirectory(inDocuments('data'));
+    const before = files.entries();
+
+    removeUndoneSnapshot(files, layout, path, reportError);
+
+    expect(files.entries()).toEqual(before);
+  });
+
+  it.each([
+    'data/home.db',
+    `data/${NEWEST}`,
+    `snapshots/old/${NEWEST}`,
+    `snapshots/${NEWEST}.partial`,
+    'snapshots/notes.txt',
+  ])('never deletes %s, which is no copy in snapshots/', (entry) => {
+    files.addFile(inDocuments(entry));
+    const before = files.entries();
+
+    removeUndoneSnapshot(files, layout, inDocuments(entry), reportError);
+
+    expect(files.entries()).toEqual(before);
+  });
+
+  it.each(['kind', 'list', 'remove'] as const)('only reports it if %s fails', (operation) => {
+    const cause = new Error('/private/secret/path');
+    const failing = {
+      ...files,
+      [operation]: () => {
+        throw cause;
+      },
+    };
+
+    removeUndoneSnapshot(failing, layout, path, reportError);
+
+    expect(files.exists(path)).toBe(true);
+    expect(reportError.mock.calls).toEqual([[expect.any(SnapshotRemovalFailedError)]]);
+    const reported = reportError.mock.calls[0]?.[0];
+    expect(reported).toMatchObject({ cause });
+    expect(String(reported)).not.toContain('/private');
   });
 });
 

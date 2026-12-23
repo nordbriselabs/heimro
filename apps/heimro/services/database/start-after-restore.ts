@@ -12,12 +12,15 @@
  * injected dependencies, so Jest runs them with fakes. For the repair at start and for the running
  * restore; the caller holds the data lock, with writes blocked.
  */
+import { DatabaseError } from '@nordbrise/home-core';
+
 import { reportingThatNeverThrows, type ReportError } from '../report-safely';
 import { CLOSED, tryClose } from './close-connection';
 import { prepareSnapshotsFolder } from './data-folder';
 import { heldDatabase, replaceHeldDatabase, type SlotScope } from './live-database-slot';
-import { databaseLayout } from './paths';
+import { databaseLayout, type DatabaseLayout } from './paths';
 import { startAndHold } from './retry-database-start';
+import { removeUndoneSnapshot } from './snapshot-retention';
 import {
   finishStart,
   setUpAndMigrate,
@@ -54,7 +57,7 @@ export interface RestoredDatabaseStartDeps extends Pick<
   readonly scope?: SlotScope;
 }
 
-/** The two halves of a database start around the check of restored data (R12 to P3). */
+/** The parts of a database start around the check of restored data (R12 to P3, or the rollback). */
 export interface RestoredDatabaseStart {
   /**
    * `setUp` of R12 (`expo-restored-database.ts`): creates `snapshots/` if it is missing, sets the
@@ -65,6 +68,18 @@ export interface RestoredDatabaseStart {
    * @throws whatever `setUpAndMigrate` throws; the restore is then rolled back.
    */
   setUp(database: SyncDatabase): void;
+  /**
+   * Deletes the copy of the backup's data that `setUp` of this same object took, also one that a
+   * failed migration kept (`snapshotKept`). Call it only for a restore that ended `undone`: rolled
+   * back completely, with the old data in `data/` and the connection closed. Call it before the
+   * normal start, whose own migration would otherwise count the copy (`pruneSnapshots`).
+   *
+   * Does nothing if `setUp` took no copy or the restore passed (`handOver`), and keeps the copy in
+   * doubt (`removeUndoneSnapshot`). A copy whose run crashed, or failed before its rollback was
+   * complete, is known to no later run: it stays until the retention deletes it. Tries once; a
+   * failure is only reported. Never throws.
+   */
+  deleteCopyAfterUndo(): void;
   /**
    * Hands R12's connection over after the restore passed (`restored` with a connection): ensures
    * the device ID on it, puts it into the slot as `ready` and, if `setUp` took a copy, deletes old
@@ -88,15 +103,34 @@ export function createRestoredDatabaseStart(
   const reportError = reportingThatNeverThrows(deps.reportError);
   // By database, so a connection of an earlier, failed check is never taken for the current one.
   const migratedStarts = new WeakMap<SyncDatabase, MigratedStart>();
+  // The copy `setUp` took, until the restore passed or was undone. Only in memory: after a crash
+  // nobody knows it any more, and it stays.
+  let ownCopy: { readonly path: string; readonly layout: DatabaseLayout } | null = null;
   return {
     setUp: (database) => {
       const layout = databaseLayout(deps.files.documentDirectory);
       if (prepareSnapshotsFolder(deps.files, layout) !== 'ready') {
         throw new SnapshotsFolderUnexpectedError();
       }
-      migratedStarts.set(database, setUpAndMigrate(database, deps, layout));
+      let copyPath: string | null = null;
+      try {
+        const migrated = setUpAndMigrate(database, deps, layout);
+        copyPath = migrated.snapshotPath;
+        migratedStarts.set(database, migrated);
+      } catch (error) {
+        copyPath = keptCopyPath(error);
+        throw error;
+      } finally {
+        ownCopy = copyPath === null ? null : { path: copyPath, layout };
+      }
+    },
+    deleteCopyAfterUndo: () => {
+      const copy = ownCopy;
+      ownCopy = null;
+      if (copy !== null) removeUndoneSnapshot(deps.files, copy.layout, copy.path, reportError);
     },
     handOver: (connection) => {
+      ownCopy = null;
       const held = heldDatabase(scope);
       if (held !== undefined && !isReplaceable(held)) {
         return refuseConnection(held, connection, reportError);
@@ -113,6 +147,12 @@ export function createRestoredDatabaseStart(
       return heldResult(started);
     },
   };
+}
+
+/** The copy a failed migration kept, as home-core's runner names it, or null. */
+function keptCopyPath(error: unknown): string | null {
+  if (!(error instanceof DatabaseError) || error.detail.code !== 'migration-failed') return null;
+  return error.detail.snapshotPath ?? null;
 }
 
 /** What `startDatabaseAfterRestore` needs. */
