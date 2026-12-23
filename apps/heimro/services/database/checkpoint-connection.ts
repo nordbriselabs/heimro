@@ -14,10 +14,10 @@ import type { StartedDatabase, StartFailureReason, SyncDatabase } from './start-
  * True: what `runMigrations` throws (`database-newer-than-app`, `migration-history-mismatch`,
  * `migration-failed`, `snapshot-failed`) and what `ensureDeviceId` throws (`device-id-invalid`,
  * `write-failed`, `rollback-failed`); both run only after the setup (`start-database.ts`,
- * `migrate`). False: `connection-setup-failed` is the setup itself, `data-folder-unexpected` opens
- * nothing, `restore-recovery-failed` may name a connection that could not be shown closed,
- * `unexpected` can come from before the setup (a wiring error), and the start path throws none of
- * the other codes, so nothing proves the setup ran.
+ * `setUpAndMigrate` and `finishStart`). False: `connection-setup-failed` is the setup itself,
+ * `data-folder-unexpected` opens nothing, `restore-recovery-failed` may name a connection that
+ * could not be shown closed, `unexpected` can come from before the setup (a wiring error), and the
+ * start path throws none of the other codes, so nothing proves the setup ran.
  */
 const SETUP_RAN: Readonly<Record<StartFailureReason, boolean>> = {
   'database-newer-than-app': true,

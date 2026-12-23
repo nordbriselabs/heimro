@@ -159,11 +159,81 @@ export function startDatabase(deps: StartDatabaseDeps): StartedDatabase {
       return { status: failed('data-folder-unexpected'), connection: null, dataFolder };
     }
     connection = deps.open(layout.dataDirectory);
-    const status = migrate(connection.database, { ...deps, reportError }, layout);
-    return { status, connection, dataFolder };
+    const migrated = setUpAndMigrate(connection.database, deps, layout);
+    return finishStart({ connection, migrated }, deps);
   } catch (error) {
     return failedStart({ error, connection, dataFolder, reportError });
   }
+}
+
+/** A connection after step 4: set up and fully migrated, but not yet `ready`. */
+export interface MigratedStart {
+  readonly database: MigratedDatabase;
+  /** The copy taken before migrating, or null (`DatabaseStatus`). */
+  readonly snapshotPath: string | null;
+  /** The folders the start works in; the retention needs `snapshots/`. */
+  readonly layout: DatabaseLayout;
+}
+
+/**
+ * Step 4 of `startDatabase` on an open connection; `snapshots/` exists. Shared with the check of
+ * restored data (`start-after-restore.ts`), so it deletes no old copy: the restore can still fail.
+ * Closes nothing.
+ *
+ * @throws whatever `setUpConnection` and `runMigrations` throw.
+ */
+export function setUpAndMigrate(
+  database: SyncDatabase,
+  { files, syncDeps: { clock } }: Pick<StartDatabaseDeps, 'files' | 'syncDeps'>,
+  layout: DatabaseLayout,
+): MigratedStart {
+  setUpConnection(database);
+  const run = runMigrations(database, {
+    clock,
+    copyBeforeMigrating: {
+      kind: 'vacuum-into',
+      pathFor: (range) => snapshotPath(layout.snapshotsDirectory, range, clock.now().getTime()),
+      files,
+    },
+  });
+  // Null only without any bundled migration or with a `targetVersion`; neither applies here.
+  if (run.database === null) throw new NoMigratedDatabaseError();
+  return { database: run.database, snapshotPath: run.snapshotPath, layout };
+}
+
+/** What `finishStart` works on. */
+export interface FinishStartInput {
+  readonly connection: OpenedDatabase;
+  /** What `setUpAndMigrate` returned for `connection`. */
+  readonly migrated: MigratedStart;
+}
+
+/**
+ * Steps 5 and 6 of `startDatabase` on a migrated connection whose data folder is `ready`. Shared
+ * with the handover after a restore (`start-after-restore.ts`). Never throws: an error ends as a
+ * failed start, which closes the connection only after a failed ROLLBACK.
+ */
+export function finishStart(
+  { connection, migrated }: FinishStartInput,
+  deps: Pick<StartDatabaseDeps, 'files' | 'syncDeps' | 'reportError'>,
+): StartedDatabase {
+  const reportError = reportingThatNeverThrows(deps.reportError);
+  const { database, snapshotPath: copyPath, layout } = migrated;
+  let deviceId: DeviceId;
+  try {
+    deviceId = ensureDeviceId(database, deps.syncDeps.newId);
+  } catch (error) {
+    return failedStart({ error, connection, dataFolder: 'ready', reportError });
+  }
+  // Only after the whole start succeeded, and only for a copy of the live database just taken.
+  if (copyPath !== null) {
+    pruneSnapshots(deps.files, layout.snapshotsDirectory, copyPath, reportError);
+  }
+  return {
+    status: { kind: 'ready', database, deviceId, snapshotPath: copyPath },
+    connection,
+    dataFolder: 'ready',
+  };
 }
 
 /** What `failedStart` needs: the caught error and what the start held when it was thrown. */
@@ -202,32 +272,6 @@ function supportedDocumentDirectory(documentDirectory: string): string {
     throw new UnsupportedDocumentPathError();
   }
   return documentDirectory;
-}
-
-/** Steps 4 to 6; throws what home-core throws. */
-function migrate(
-  database: SyncDatabase,
-  deps: StartDatabaseDeps,
-  layout: DatabaseLayout,
-): DatabaseStatus {
-  const { clock, newId } = deps.syncDeps;
-  setUpConnection(database);
-  const run = runMigrations(database, {
-    clock,
-    copyBeforeMigrating: {
-      kind: 'vacuum-into',
-      pathFor: (range) => snapshotPath(layout.snapshotsDirectory, range, clock.now().getTime()),
-      files: deps.files,
-    },
-  });
-  // Null only without any bundled migration or with a `targetVersion`; neither applies here.
-  if (run.database === null) throw new NoMigratedDatabaseError();
-  const deviceId = ensureDeviceId(run.database, newId);
-  // Only after the whole start succeeded, and only for a copy of the live database just taken.
-  if (run.snapshotPath !== null) {
-    pruneSnapshots(deps.files, layout.snapshotsDirectory, run.snapshotPath, deps.reportError);
-  }
-  return { kind: 'ready', database: run.database, deviceId, snapshotPath: run.snapshotPath };
 }
 
 type FailedStatus = Extract<DatabaseStatus, { readonly kind: 'failed' }>;
