@@ -11,15 +11,19 @@ import {
   onInterruptedRestoreNotice,
   requestStartCleanup,
 } from '../services/backup/expo-start-cleanup';
-import { DataAccessProvider } from '../services/data-access/data-access-context';
+import {
+  DataAccessProvider,
+  useRenewableDataAccess,
+} from '../services/data-access/data-access-context';
 import { liveDataAccess } from '../services/data-access/live-data-access';
 import { requestStartHousekeeping } from '../services/housekeeping/expo-start-housekeeping';
 
 // Opens the database and runs pending migrations before any screen renders (ADR-0011). It never
 // throws; the status stays in the `globalThis` slot, so a Fast Refresh re-run of this module does
 // not open `home.db` again. The safe-mode screen that shows a failed status is a separate issue.
-// The screens get the repositories through the context below, none if the start failed.
-const dataAccess = liveDataAccess();
+// The screens get the repositories through the context below, none if the start failed, and new ones
+// once `renewLiveDataAccess` was called (#304).
+const dataAccessAtStart = liveDataAccess();
 
 // The start cleanup (ADR-0025): empties `<cache>/support/` on every start, so support data never
 // outlives the run that wrote it (ADR-0012 §6, #250), and runs the leftover cleanup of a normal
@@ -57,12 +61,14 @@ if (__DEV__) {
 
 /**
  * Root layout. A plain slot: no navigator, so no header with untranslated text. Every screen gets
- * the data access through `useDataAccess()`. Its mount effect gives the start cleanup the signal
- * "first screen shown". It is the only place that shows the notice about an interrupted restore
- * (ADR-0025 §4), once the start cleanup raised it.
+ * the data access through `useDataAccess()`; after a renewal every screen is mounted anew.
+ * Its mount effect gives the start cleanup the signal "first screen shown". It is the only place
+ * that shows the notice about an interrupted restore (ADR-0025 §4), once the start cleanup raised
+ * it.
  */
 export default function RootLayout() {
   const { t } = useTranslation();
+  const dataAccess = useRenewableDataAccess(dataAccessAtStart);
   useEffect(() => {
     markFirstScreenShown();
   }, []);

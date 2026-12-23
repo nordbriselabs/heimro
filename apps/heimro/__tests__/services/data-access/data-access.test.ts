@@ -31,6 +31,8 @@ const syncDeps: SyncDeps = {
   newId: jest.fn(() => NEW_ID),
 };
 
+const connectionState = () => 'current' as const;
+
 // A stand-in: these tests never reach the database (the guard refuses first, or nothing is built).
 const database = { fake: 'database' } as unknown as MigratedDatabase;
 
@@ -50,6 +52,7 @@ describe('dataAccessFor', () => {
     const access = dataAccessFor(ready, {
       syncDeps,
       gate: createDataLock(),
+      connectionState,
       onRollbackFailed: jest.fn(),
     });
 
@@ -75,6 +78,7 @@ describe('dataAccessFor', () => {
     const access = dataAccessFor(ready, {
       syncDeps,
       gate: { writesBlocked: () => true },
+      connectionState,
       onRollbackFailed: jest.fn(),
     });
 
@@ -92,7 +96,12 @@ describe('dataAccessFor', () => {
       },
     } as unknown as RoomRepository);
     const onRollbackFailed = jest.fn();
-    const access = dataAccessFor(ready, { syncDeps, gate: createDataLock(), onRollbackFailed });
+    const access = dataAccessFor(ready, {
+      syncDeps,
+      gate: createDataLock(),
+      connectionState,
+      onRollbackFailed,
+    });
     if (access.kind !== 'ready') throw new Error('expected a ready data access');
 
     expect(() => access.repositories.room.create(NEW_ID, { floorId: NEW_ID, name: 'Bad' })).toThrow(
@@ -113,6 +122,7 @@ describe('dataAccessFor', () => {
       const access = dataAccessFor(failed(reason), {
         syncDeps,
         gate: createDataLock(),
+        connectionState,
         onRollbackFailed: jest.fn(),
       });
 

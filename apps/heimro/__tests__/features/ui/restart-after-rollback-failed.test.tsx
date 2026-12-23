@@ -38,6 +38,7 @@ function guardedStore() {
     ...floors.access,
     repositories: guardRepositories(floors.access.repositories, {
       gate: { writesBlocked: () => false },
+      connectionState: () => 'current',
       onRollbackFailed,
     }),
   };

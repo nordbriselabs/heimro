@@ -1,6 +1,7 @@
 import { describe, expect, it, jest } from '@jest/globals';
 import type { Property } from '@nordbrise/home-core';
 import { render, screen } from '@testing-library/react-native';
+import { useEffect, useState } from 'react';
 import { Text } from 'react-native';
 
 import type { DataAccess } from '../../../services/data-access/data-access';
@@ -89,6 +90,48 @@ describe('DataAccessProvider and useDataAccess', () => {
     );
 
     expect(seen).toEqual({ kind: 'unavailable', reason: 'migration-failed' });
+  });
+
+  it('mounts every screen anew for another data access, and for no other render (#304)', async () => {
+    const first = readyAccess(() => PROPERTY);
+    const second = readyAccess(() => ({ ...PROPERTY, name: 'Testhaus Wiesenweg' }));
+    const events: string[] = [];
+    const seen: DataAccess[] = [];
+    function Probe() {
+      const access = useDataAccess();
+      seen.push(access);
+      // A screen that reads only once, as the forms do.
+      const [name] = useState(() =>
+        access.kind === 'ready' ? access.repositories.property.findById(PROPERTY_ID)?.name : null,
+      );
+      useEffect(() => {
+        events.push(`mounted ${name}`);
+        return () => {
+          events.push(`unmounted ${name}`);
+        };
+      }, [name]);
+      return <Text>{name}</Text>;
+    }
+    const tree = (value: DataAccess) => (
+      <DataAccessProvider value={value}>
+        <Probe />
+      </DataAccessProvider>
+    );
+    await render(tree(first));
+    await screen.rerender(tree(first));
+    expect(events).toEqual(['mounted Testhaus Lindenweg']);
+    seen.length = 0;
+
+    await screen.rerender(tree(second));
+
+    expect(screen.getByText('Testhaus Wiesenweg')).toBeOnTheScreen();
+    expect(events).toEqual([
+      'mounted Testhaus Lindenweg',
+      'unmounted Testhaus Lindenweg',
+      'mounted Testhaus Wiesenweg',
+    ]);
+    // The old screen never rendered with the new data access: only the new one did.
+    expect(seen).toEqual([second]);
   });
 
   it('fails loudly outside a provider instead of looking like a failed start', async () => {

@@ -9,6 +9,7 @@ import type { IdGenerator, MigratedDatabase, SyncDeps } from '@nordbrise/home-co
 import type { DatabaseStatus, StartFailureReason } from '../database/start-database';
 import {
   createGuardedRepositories,
+  type ConnectionState,
   type Repositories,
   type WriteGate,
 } from './guarded-repositories';
@@ -39,6 +40,8 @@ export interface DataAccessDeps {
   readonly syncDeps: SyncDeps;
   /** The data lock: a restore or support data writing that holds it blocks every write (ADR-0012). */
   readonly gate: WriteGate;
+  /** Whether the app still holds `database`; repositories over any other one refuse every call. */
+  readonly connectionState: (database: MigratedDatabase) => ConnectionState;
   /**
    * Closes `database` after one of its repository calls threw `rollback-failed`, so nothing reads
    * or writes on it again until a restart (#403). Must not throw.
@@ -51,7 +54,11 @@ export function dataAccessFor(status: DatabaseStatus, deps: DataAccessDeps): Dat
   if (status.kind === 'failed') return { kind: 'unavailable', reason: status.reason };
   const repositories = createGuardedRepositories(
     { db: status.database, clock: deps.syncDeps.clock, deviceId: status.deviceId },
-    { gate: deps.gate, onRollbackFailed: () => deps.onRollbackFailed(status.database) },
+    {
+      gate: deps.gate,
+      connectionState: () => deps.connectionState(status.database),
+      onRollbackFailed: () => deps.onRollbackFailed(status.database),
+    },
   );
   return { kind: 'ready', repositories, newId: deps.syncDeps.newId };
 }

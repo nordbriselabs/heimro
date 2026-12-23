@@ -252,7 +252,10 @@ export function createNodeFileSystem(container: NodeContainer) {
     }
   }
   const Paths = {
-    document: { uri: `file://${container.documents}/` },
+    document: {
+      uri: `file://${container.documents}/`,
+      list: () => new Directory(`file://${container.documents}`).list(),
+    },
     cache: { uri: `file://${container.caches}/` },
     get availableDiskSpace(): number | null {
       return container.freeBytes;

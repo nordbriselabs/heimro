@@ -378,7 +378,12 @@ function repositoriesGuardedBy(gate: DataLock): Repositories {
   const database = { fake: 'database' } as unknown as MigratedDatabase;
   const access = dataAccessFor(
     { kind: 'ready', database, deviceId: DEVICE_ID, snapshotPath: null },
-    { syncDeps: SYNC_DEPS, gate, onRollbackFailed: () => undefined },
+    {
+      syncDeps: SYNC_DEPS,
+      gate,
+      connectionState: () => 'current',
+      onRollbackFailed: () => undefined,
+    },
   );
   if (access.kind !== 'ready') throw new Error('expected a ready data access');
   return access.repositories;

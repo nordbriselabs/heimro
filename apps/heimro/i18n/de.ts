@@ -1118,6 +1118,7 @@ export const de = {
       alreadySavedTitle: 'Bereits gespeichert',
       notLoadedTitle: 'Daten nicht geladen',
       restartRequiredTitle: 'Bitte Heimro neu starten',
+      dataReplacedTitle: 'Daten neu geladen',
       unreadableTitle: 'Eintrag nicht lesbar',
       unexpectedTitle: 'Etwas ist schiefgelaufen',
       writesBlocked:
@@ -1144,6 +1145,9 @@ export const de = {
         'Beim Speichern ist ein Fehler aufgetreten, und Heimro konnte den Vorgang nicht sauber abbrechen. Damit nichts Halbfertiges weitergeschrieben wird, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen.',
       restartRequired:
         'Ein früherer Speichervorgang konnte nicht sauber abgebrochen werden. Bisher Gespeichertes bleibt erhalten; Eingaben in diesem Fenster gehen beim Neustart verloren. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen.',
+      // A dialog over the old data was still open when a restore replaced them (#304).
+      dataReplaced:
+        'Heimro hat die Daten inzwischen neu geladen, zum Beispiel aus einem Backup. Dieser Vorgang gehörte zum Stand davor und wurde nicht ausgeführt. Den Eintrag neu öffnen und erneut versuchen.',
       storedValueUnreadable:
         'Ein gespeicherter Eintrag hat ein Format, das diese Version von Heimro nicht kennt. Heimro hat ihn nicht verändert. Heimro aktualisieren. Hilft das nicht, den Support kontaktieren.',
       unexpected:
