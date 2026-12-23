@@ -191,6 +191,10 @@ export function createNodeFileSystem(container: NodeContainer) {
     get exists(): boolean {
       return fs.existsSync(this.path) && fs.statSync(this.path).isFile();
     }
+    // Like expo-file-system's: 0 if there is no size to read.
+    get size(): number {
+      return this.exists ? fs.statSync(this.path).size : 0;
+    }
     create(): void {
       container.beforeCall(`create ${this.name}`);
       fs.closeSync(fs.openSync(this.path, 'wx'));

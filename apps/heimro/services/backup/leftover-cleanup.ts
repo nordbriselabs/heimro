@@ -82,6 +82,11 @@ export interface LeftoverFiles {
   kind(path: string): EntryKind;
   /** The names of the entries directly inside the directory `path`. */
   list(path: string): readonly string[];
+  /**
+   * The size in bytes of the file `path` itself; throws for anything else. For the look at `data/`
+   * before a restore (`dataFolderIsInPlace`).
+   */
+  size(path: string): number;
   /** Deletes the regular file `path`, never through a link. */
   removeFile(path: string): void;
   /**

@@ -4,6 +4,7 @@ import { prepareDataFolder } from '../../../services/database/data-folder';
 import {
   createExpoDatabaseFiles,
   DirectoryListingFailedError,
+  FileSizeUnreadableError,
   listDocumentNames,
   NotARegularFileError,
   RenameAcrossFoldersError,
@@ -25,6 +26,11 @@ interface FakeFileSystem {
   readonly unreadable: Set<string>;
   /** Entries `Directory.list()` leaves out although they are there (#335). */
   readonly unlisted: Set<string>;
+  /** The sizes of files, 1 if not named; `File.size` answers 0 for the other two (#395). */
+  readonly sizes: Map<string, number | 'unreadable' | 'cannot be opened'>;
+  /** The files opened, and how many of the handles are still open. */
+  readonly opened: string[];
+  openHandles: number;
   /** Runs once a listing is taken, before anything is looked up. */
   afterList: () => void;
   documentUri: string;
@@ -39,6 +45,9 @@ jest.mock('expo-file-system', () => {
     tree: new Map(),
     unreadable: new Set(),
     unlisted: new Set(),
+    sizes: new Map(),
+    opened: [],
+    openHandles: 0,
     afterList: () => undefined,
     documentUri: '',
     renames: [],
@@ -56,6 +65,26 @@ jest.mock('expo-file-system', () => {
     }
   }
   class File extends Entry {
+    private get known(): number | 'unreadable' | 'cannot be opened' {
+      if (fake.tree.get(this.uri) !== 'file') return 'cannot be opened';
+      return fake.sizes.get(this.uri) ?? 1;
+    }
+    get size(): number {
+      return typeof this.known === 'number' ? this.known : 0;
+    }
+    open(mode: string) {
+      if (mode !== 'r') throw new Error('fake: only read');
+      const { known } = this;
+      if (known === 'cannot be opened') throw new Error('fake: open failed');
+      fake.opened.push(this.uri);
+      fake.openHandles += 1;
+      return {
+        size: known === 'unreadable' ? null : known,
+        close: () => {
+          fake.openHandles -= 1;
+        },
+      };
+    }
     rename(name: string): void {
       fake.renames.push({ from: this.uri, name });
       fake.tree.delete(this.uri);
@@ -93,7 +122,7 @@ jest.mock('expo-file-system', () => {
       };
     },
   };
-  return { File, Directory, Paths, __fake: fake };
+  return { File, Directory, Paths, FileMode: { ReadOnly: 'r' }, __fake: fake };
 });
 
 // The start's listing must load no native module of ours (ADR-0046 §1): importing one fails here.
@@ -111,6 +140,9 @@ describe('createExpoDatabaseFiles', () => {
     fake.tree.clear();
     fake.unreadable.clear();
     fake.unlisted.clear();
+    fake.sizes.clear();
+    fake.opened.length = 0;
+    fake.openHandles = 0;
     fake.afterList = () => undefined;
     fake.renames.length = 0;
     fake.creates.length = 0;
@@ -146,6 +178,72 @@ describe('createExpoDatabaseFiles', () => {
     fake.tree.set('file:///docs/data/home.db', 'file');
 
     expect([...createExpoDatabaseFiles().list('/docs')].sort()).toEqual(['data', 'restore.json']);
+  });
+
+  describe('size', () => {
+    const URI = 'file:///docs/data/home.db';
+    const size = (): number => createExpoDatabaseFiles().size('/docs/data/home.db');
+
+    it('answers without opening the file if it has content', () => {
+      fake.tree.set(URI, 'file');
+      fake.sizes.set(URI, 4096);
+
+      expect(size()).toBe(4096);
+      expect(fake.opened).toEqual([]);
+    });
+
+    it('answers 0 only if an open handle says so, and closes it', () => {
+      fake.tree.set(URI, 'file');
+      fake.sizes.set(URI, 0);
+
+      expect(size()).toBe(0);
+      expect(fake.opened).toEqual([URI]);
+      expect(fake.openHandles).toBe(0);
+    });
+
+    it('throws if the size cannot be read, and closes the handle', () => {
+      fake.tree.set(URI, 'file');
+      fake.sizes.set(URI, 'unreadable');
+
+      expect(size).toThrow(FileSizeUnreadableError);
+      expect(fake.openHandles).toBe(0);
+    });
+
+    it('throws if the file is missing or cannot be opened', () => {
+      expect(size).toThrow('open failed');
+      fake.tree.set(URI, 'file');
+      fake.sizes.set(URI, 'cannot be opened');
+      expect(size).toThrow('open failed');
+    });
+
+    it.each(['home.db', 'home.db-wal'])(
+      'opens no database while the size of %s cannot be read, and offers the retry',
+      (name) => {
+        for (const folder of ['file:///docs', 'file:///docs/data']) {
+          fake.tree.set(folder, 'directory');
+        }
+        fake.tree.set(URI, 'file');
+        fake.tree.set(`${URI}-wal`, 'file');
+        fake.sizes.set(URI, 0);
+        fake.sizes.set(`file:///docs/data/${name}`, 'unreadable');
+        fake.documentUri = 'file:///docs/';
+        const before = [...fake.tree];
+        const open = jest.fn<StartDatabaseDeps['open']>();
+
+        const { status, connection, dataFolder } = startDatabase({
+          open,
+          files: createExpoDatabaseFiles(),
+          syncDeps: { clock: { now: () => new Date(0) }, newId: () => 'id' },
+          reportError: () => undefined,
+        });
+
+        expect(status).toMatchObject({ kind: 'failed', reason: 'unexpected' });
+        expect(status.kind === 'failed' && retryCanHelp(status)).toBe(true);
+        expect([connection, dataFolder]).toEqual([null, null]);
+        expect(open).not.toHaveBeenCalled();
+        expect([...fake.tree]).toEqual(before);
+      },
+    );
   });
 
   // On Android, expo-file-system reports a folder it could not read as empty (#333).
@@ -463,6 +561,7 @@ describe('createExpoDatabaseFiles', () => {
       new RenameAcrossFoldersError(),
       new NotARegularFileError(),
       new DirectoryListingFailedError(),
+      new FileSizeUnreadableError(),
     ]) {
       expect(error.code).toMatch(/^[a-z][A-Za-z]+$/);
       expect(error.message).not.toContain('/');

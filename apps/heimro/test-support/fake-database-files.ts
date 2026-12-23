@@ -10,8 +10,11 @@ export const FAKE_DOCUMENT_DIRECTORY = '/fake/Documents';
 
 /** A `DatabaseFiles` whose entries tests can set up and inspect. */
 export interface FakeDatabaseFiles extends DatabaseFiles {
-  /** Adds a file at `path`, a plain absolute path; its parent folders are added too. */
-  addFile(path: string): void;
+  /**
+   * Adds a file of `size` bytes (default 1) at `path`, a plain absolute path; its parent folders are
+   * added too.
+   */
+  addFile(path: string, size?: number): void;
   /** Adds a directory at `path`; its parent folders are added too. */
   addDirectory(path: string): void;
   /** Every entry below the document directory, relative to it, sorted. */
@@ -26,6 +29,7 @@ export function createFakeDatabaseFiles(): FakeDatabaseFiles {
   const tree = new Map<string, Exclude<EntryKind, 'missing'>>([
     [FAKE_DOCUMENT_DIRECTORY, 'directory'],
   ]);
+  const sizes = new Map<string, number>();
   const kind = (path: string): EntryKind => tree.get(path) ?? 'missing';
   const requireParent = (path: string): void => {
     if (kind(parentOf(path)) !== 'directory') throw new Error('fake: parent missing');
@@ -45,6 +49,11 @@ export function createFakeDatabaseFiles(): FakeDatabaseFiles {
       if (kind(path) !== 'directory') throw new Error('fake: not a directory');
       return [...tree.keys()].filter((entry) => parentOf(entry) === path).map(nameOf);
     },
+    size: (path) => {
+      const size = kind(path) === 'file' ? sizes.get(path) : undefined;
+      if (size === undefined) throw new Error('fake: no regular file');
+      return size;
+    },
     createDirectory: (path) => {
       requireParent(path);
       if (kind(path) !== 'missing') throw new Error('fake: exists');
@@ -56,12 +65,16 @@ export function createFakeDatabaseFiles(): FakeDatabaseFiles {
       requireParent(to);
       tree.delete(from);
       tree.set(to, 'file');
+      sizes.set(to, sizes.get(from) ?? 1);
     },
     remove: (path) => {
       if (kind(path) !== 'file') throw new Error('fake: no regular file');
       tree.delete(path);
     },
-    addFile: (path) => addWithParents(path, 'file'),
+    addFile: (path, size = 1) => {
+      addWithParents(path, 'file');
+      sizes.set(path, size);
+    },
     addDirectory: (path) => addWithParents(path, 'directory'),
     entries: () =>
       [...tree.keys()]

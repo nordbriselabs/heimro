@@ -2,7 +2,7 @@
  * Adapter: `DatabaseFiles` (and so home-core's `SnapshotFiles`) over expo-file-system's `File`,
  * `Directory` and `Paths`. Converts the plain paths home-core and SQLite use into `file://` URIs.
  */
-import { Directory, File, Paths } from 'expo-file-system';
+import { Directory, File, FileMode, Paths } from 'expo-file-system';
 
 import {
   BACKUP_WORK_FOLDER,
@@ -73,12 +73,24 @@ export class DirectoryListingFailedError extends Error {
   }
 }
 
+/** The size of a file could not be read, so it may not count as empty. `message` holds no path. */
+export class FileSizeUnreadableError extends Error {
+  override readonly name = 'FileSizeUnreadableError';
+  readonly code = 'fileSizeUnreadable';
+
+  constructor() {
+    super('the size of the file could not be read');
+  }
+}
+
 /**
  * Every fixed name the start or its repair decides by (ADR-0012 §5, ADR-0046 §1), in the document
  * directory or in `data/`. They are looked up after every listing (`entryNames`), so a name belongs
  * here only if nothing creates it in the background: an entry created between the listing and the
  * lookup would look like a failed listing. The app creates all of these synchronously. `snapshots/`
- * is missing here because `prepareDataFolder` looks it up itself, and only without `data/`.
+ * is missing here because `prepareDataFolder` looks it up itself: without `data/` (ADR-0049), and next
+ * to an empty `home.db` (ADR-0053). Next to such a file it also looks up `files/` and `home.db-wal`,
+ * so a list of `data/` that lacks them is not refused here.
  */
 const DECIDING_NAMES: readonly string[] = [
   DATA_FOLDER,
@@ -128,11 +140,15 @@ const KNOWN_NAMES: readonly string[] = [
  *
  * Two limits. If the lookups fail too, `Paths.info` reports the names as missing; while that fault
  * lasts, creating an entry in the folder has to look its name up as well and should fail with it.
- * And a name with a changing part (`data.damaged-<ms>/`) cannot be looked up. That one decides only
- * while `data/` is missing, and then `prepareDataFolder` looks up `snapshots/` too, which every
- * start leaves there (ADR-0049). Only if `snapshots/` is gone as well does the start create an empty
- * `data/`, and it leaves `data.damaged-<ms>/` untouched. Code that deletes by a listing uses
- * `FileTree.list` instead, which throws on every error.
+ * And a name with a changing part (`data.damaged-<ms>/`, a copy in `snapshots/`) cannot be looked up.
+ * `data.damaged-<ms>/` decides in two cases, and the start leaves it untouched in both:
+ * - `data/` is missing. Then `prepareDataFolder` looks up `snapshots/` too, which every start leaves
+ *   there (ADR-0049). Only if that is gone as well does the start create an empty `data/`.
+ * - `home.db` is empty (ADR-0053). Then `files/`, a WAL with content or a copy in `snapshots/` still
+ *   shows the earlier data; an empty `snapshots/` does not. Without any of them the start makes the
+ *   empty file a new database. A copy the list of `snapshots/` lacks decides only in this case.
+ *
+ * Code that deletes by a listing uses `FileTree.list` instead, which throws on every error.
  *
  * @throws {DirectoryListingFailedError} if the list is not to be trusted.
  */
@@ -185,6 +201,7 @@ export function createExpoDatabaseFiles(): DatabaseFiles {
     kind: entryKind,
     exists: (path) => entryKind(path) !== 'missing',
     list: (path) => entryNames(new Directory(pathToFileUri(path))),
+    size: fileSize,
     createDirectory: (path) => {
       new Directory(pathToFileUri(path)).create({ intermediates: false, idempotent: false });
     },
@@ -200,6 +217,40 @@ export function createExpoDatabaseFiles(): DatabaseFiles {
   };
 }
 
+/**
+ * The size of the file at `path`, without a native module of our own (ADR-0046 §1).
+ *
+ * `File.size` of expo-file-system 58 answers 0 for every error (`FileSystemModule.kt`,
+ * `FileSystemModule.swift`), so a 0 counts only if an open handle says the same: opening throws, and
+ * the handle's size is null if it cannot be read. Any other size needs no handle, and that matters
+ * for `home.db`: closing one would drop the locks another connection of this process holds on it.
+ *
+ * Known limit, if `path` itself is a symbolic link: Android answers for its target (`File.length`), but
+ * iOS with the size of the link (`FileManager.attributesOfItem`), which is never 0. So on iOS a link
+ * `home.db` to an empty file does not read as empty. Nothing in the app creates such a link (see
+ * `entryKind`).
+ *
+ * @throws {FileSizeUnreadableError} if the size cannot be read.
+ * @throws whatever opening the file throws.
+ */
+function fileSize(path: string): number {
+  const file = new File(pathToFileUri(path));
+  const { size } = file;
+  if (size > 0) return size;
+  const handle = file.open(FileMode.ReadOnly);
+  try {
+    if (handle.size === null) throw new FileSizeUnreadableError();
+    return handle.size;
+  } finally {
+    handle.close();
+  }
+}
+
+/**
+ * What sits at `path`. Known limit: `Paths.info` follows symbolic links, so a link reads as its target
+ * and a dangling one as missing. Nothing in the app creates a link in the document directory; only the
+ * self-tests of `modules/stored-file-stat` create any, in a folder of their own in the cache.
+ */
 function entryKind(path: string): EntryKind {
   const info = Paths.info(pathToFileUri(path));
   if (!info.exists) return 'missing';
