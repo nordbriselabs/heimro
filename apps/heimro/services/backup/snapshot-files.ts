@@ -210,6 +210,18 @@ export function checkedFreeStorage(value: number | null): number {
   return value;
 }
 
+/**
+ * The free storage `read` returns, or null if it throws or returns no valid number: for a value taken
+ * right after another failure, which must not hide that failure.
+ */
+export function freeStorageOrNull(read: () => number | null): number | null {
+  try {
+    return checkedFreeStorage(read());
+  } catch {
+    return null;
+  }
+}
+
 /** Calls `load` on the first use and keeps its result; a failed load is tried again next time. */
 function loadOnce(load: () => FileStat): () => FileStat {
   let loaded: FileStat | null = null;

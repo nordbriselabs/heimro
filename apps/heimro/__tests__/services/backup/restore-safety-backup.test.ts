@@ -144,6 +144,8 @@ const MANUAL_FOLDER = 'backups/manual/1796083200000';
 const PENDING = 'backups/safety/pending.zip';
 const OPEN_HOME = 'open home.db';
 const CLOSE_HOME = 'close home.db';
+/** The free storage in every test that sets none of its own. */
+const FREE = 9_000_000_000;
 
 const FAILED_B2 = {
   status: 'failed',
@@ -278,6 +280,7 @@ function expectNothingWritten(): void {
 }
 
 beforeEach(() => {
+  container().freeBytes = FREE;
   jest.spyOn(console, 'warn').mockImplementation(() => undefined);
   jest.spyOn(console, 'error').mockImplementation(() => undefined);
 });
@@ -289,7 +292,6 @@ afterEach(() => {
     : null;
   container().beforeCall = () => undefined;
   container().beforeHandleCall = () => undefined;
-  container().freeBytes = 10_000_000_000;
   mockCurrent.answersAfterClose = false;
   mockCurrent.setupResultCodes = [];
   mockCurrent.heldResultCode = null;
@@ -544,14 +546,20 @@ describe('R8 after opening the database failed', () => {
   );
 
   // ADR-0052: only SQLite's own word that it cannot read the file leads to the folder fallback.
-  it.each([OPEN_HOME, 'lstat home.db'])(
-    'fails without a fallback after an error without a result code (%s)',
-    async (call) => {
+  it.each([
+    [OPEN_HOME, 'open'],
+    ['lstat home.db', 'file-facts'],
+    ['realpath home.db', 'file-facts'],
+  ])(
+    'fails without a fallback after an error without a result code (%s), and names the kind',
+    async (call, kind) => {
       failedToOpen();
       const before = entries();
+      const data = dataOnDisk();
       failOnCall(call);
 
-      expect(await run()).toEqual(FAILED_B2);
+      expect(await run()).toEqual({ ...FAILED_B2, unreadable: { kind, bytesAvailable: FREE } });
+      expect(dataOnDisk()).toEqual(data);
       expect(container().connections.size).toBe(0);
       expect(entries()).toEqual(before);
       expect(JSON.stringify(jest.mocked(console.warn).mock.calls)).not.toContain('secret');
@@ -601,6 +609,7 @@ describe('R8 after opening the database failed', () => {
     expect(await run()).toEqual({
       status: 'failed',
       failure: { code: 'snapshot-failed', step: 'B2', reason: 'error', resultCode },
+      unreadable: { kind: `setup:${resultCode}`, bytesAvailable: FREE },
     });
     expect(home).toEqual([OPEN_HOME, CLOSE_HOME]);
     expect(container().connections.size).toBe(0);
@@ -641,19 +650,64 @@ describe('R8 after opening the database failed', () => {
   });
 
   it.each([
-    [13, { reason: 'storage-full', bytesNeeded: STORAGE_RESERVE_BYTES }],
-    [10, { reason: 'error', resultCode: 'SQLITE_IOERR' }],
-  ])('ends with the second failure if it is another one (code %s)', async (code, failure) => {
+    [13, { failure: { reason: 'storage-full', bytesNeeded: STORAGE_RESERVE_BYTES } }],
+    [
+      10,
+      {
+        failure: { reason: 'error', resultCode: 'SQLITE_IOERR' },
+        unreadable: { kind: 'setup:SQLITE_IOERR', bytesAvailable: FREE },
+      },
+    ],
+  ])('ends with the second failure if it is another one (code %s)', async (code, expected) => {
     failedToOpen();
     const home = recordHome();
     mockCurrent.setupResultCodes = [11, code];
 
     expect(await run()).toEqual({
       status: 'failed',
-      failure: { code: 'snapshot-failed', step: 'B2', ...failure },
+      ...expected,
+      failure: { code: 'snapshot-failed', step: 'B2', ...expected.failure },
     });
     expect(home).toEqual([OPEN_HOME, CLOSE_HOME, OPEN_HOME, CLOSE_HOME]);
     expectNothingWritten();
+  });
+
+  it('names nothing of the first try if the second ends for another reason', async () => {
+    failedToOpen();
+    const home = recordHome();
+    const record = container().beforeCall;
+    mockCurrent.setupResultCodes = [11];
+    container().beforeCall = (call) => {
+      record(call);
+      if (call === CLOSE_HOME) removeTree(inDocuments('data/home.db'));
+    };
+
+    expect(await run()).toEqual(FAILED_B2);
+    // The second try found no file to open.
+    expect(home).toEqual([OPEN_HOME, CLOSE_HOME]);
+  });
+
+  it('measures the free storage before closing the connection frees some', async () => {
+    failedToOpen();
+    mockCurrent.setupResultCodes = [14];
+    container().freeBytes = 5;
+    container().beforeCall = (call) => {
+      if (call === CLOSE_HOME) container().freeBytes = FREE;
+    };
+
+    expect(await run()).toHaveProperty('unreadable.bytesAvailable', 5);
+    expect(container().freeBytes).toBe(FREE);
+  });
+
+  it('says that the free storage is unknown', async () => {
+    failedToOpen();
+    mockCurrent.setupResultCodes = [14];
+    container().freeBytes = null;
+
+    expect(await run()).toHaveProperty('unreadable', {
+      kind: 'setup:SQLITE_CANTOPEN',
+      bytesAvailable: null,
+    });
   });
 
   it('asks for a restart if the second connection could not be shown closed', async () => {
@@ -805,6 +859,7 @@ describe('R8 after a start that failed in the connection setup', () => {
     expect(await run()).toMatchObject({
       status: 'failed',
       failure: { step: 'B2', reason: 'error', resultCode: 'SQLITE_IOERR' },
+      unreadable: { kind: 'setup:SQLITE_IOERR', bytesAvailable: FREE },
     });
     expect(home).toEqual([CLOSE_HOME, OPEN_HOME, CLOSE_HOME]);
     expect(heldDatabase()?.connection).toBeNull();
@@ -969,7 +1024,6 @@ describe('R8 after a start that failed in the connection setup, and an error wit
 describe('R8 when a file in data/files/ cannot be read', () => {
   const PHOTO = `${PHOTO_ID}.jpg`;
   const PHOTO_BYTES = Uint8Array.from([1, 2, 3, 4]);
-  const FREE = 9_000_000_000;
 
   type Hook = 'beforeCall' | 'beforeHandleCall';
 
@@ -977,7 +1031,6 @@ describe('R8 when a file in data/files/ cannot be read', () => {
     makeFolder(inDocuments('data/files'));
     makeFolder(inDocuments('data/files/photo'));
     writeBytes(inDocuments(`data/files/photo/${PHOTO}`), PHOTO_BYTES);
-    container().freeBytes = FREE;
   }
 
   /** Fails `call` on the runs `from` to `to`, counted from 1; returns how often it was made. */
@@ -1040,7 +1093,6 @@ describe('R8 when a file in data/files/ cannot be read', () => {
   it('says so if data/files/ is a file', async () => {
     startWithData();
     writeBytes(inDocuments('data/files'), PHOTO_BYTES);
-    container().freeBytes = FREE;
 
     expect(await run()).toEqual({ ...FAILED_B2, unreadable });
   });
