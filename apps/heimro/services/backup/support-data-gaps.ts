@@ -7,7 +7,7 @@ import type { SupportDataSourceFiles } from './support-data-sources';
 
 /** What is missing in one support data file. All 0: everything found was packed. */
 export interface MissingSupportData {
-  /** `home.db` files that are there but could not be packed. */
+  /** `home.db` files, and copies in `snapshots/` (ADR-0051), that are there but not packed. */
   readonly databaseFiles: number;
   /** `home.db-wal` files that are there but could not be packed. */
   readonly walFiles: number;

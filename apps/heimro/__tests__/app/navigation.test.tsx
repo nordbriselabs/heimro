@@ -34,6 +34,7 @@ import PhotoViewerRoute from '../../app/(tabs)/(home)/photo/[photoId]';
 import EditPhotoRoute from '../../app/(tabs)/(home)/photo/edit';
 import PhotoEditorRoute from '../../app/(tabs)/(home)/photo/markings';
 import { format } from '../../i18n/format';
+import * as dataAccessContext from '../../services/data-access/data-access-context';
 
 // The IDs of the synthetic room and wall in the start below.
 const KITCHEN_ID = '01900000-0000-7000-8000-000000000001';
@@ -300,6 +301,25 @@ describe('navigation', () => {
     openUrl.mockRestore();
     await act(() => router.back());
     expect(renderedRouter.getPathname()).toBe('/more');
+  });
+
+  it('leads from Home to the backups when the data folder looks unexpected (#342)', async () => {
+    // The root layout reads the data access once, at the import, so the failed start is played here.
+    const access = jest
+      .spyOn(dataAccessContext, 'useDataAccess')
+      .mockReturnValue({ kind: 'unavailable', reason: 'data-folder-unexpected' });
+    try {
+      const renderedRouter = await renderRouter(ROUTES);
+
+      await fireEvent.press(screen.getByRole('button', { name: 'Backups und Support' }));
+      expect(renderedRouter.getPathname()).toBe('/more/backup');
+
+      // The More list lies below it, so the tab stays usable.
+      await act(() => router.back());
+      expect(renderedRouter.getPathname()).toBe('/more');
+    } finally {
+      access.mockRestore();
+    }
   });
 
   it('keeps the More list below the trash opened by a direct link', async () => {

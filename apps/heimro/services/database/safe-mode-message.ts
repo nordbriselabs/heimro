@@ -134,7 +134,8 @@ const DATA_FOLDER_UNEXPECTED: SafeModeTexts = Object.freeze({
  * - `storageFull`: freeing storage and retrying helps, so `manage-storage` and `retry` come first;
  *   no backup, which needs free storage itself and would fail.
  * - `data-folder-unexpected`: the start-up recovery (ADR-0012 §5, #59) owns that state; R0
- *   refuses a restore while a restore marker exists, so only the restart in the message is left.
+ *   refuses a restore while a restore marker exists, so no action here touches it. Sharing what is
+ *   left on the device is offered by the backup screen, which Home leads to (ADR-0051).
  */
 export function safeModeMessageKeys(failure: SafeModeFailure): SafeModeMessageKeys {
   const { status } = failure;

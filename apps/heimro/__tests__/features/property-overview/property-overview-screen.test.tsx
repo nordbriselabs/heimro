@@ -258,6 +258,18 @@ describe('PropertyOverviewScreen', () => {
     expect(screen.getByText(/Heimro wieder öffnen/)).toBeOnTheScreen();
   });
 
+  it('leads to the backups and support data when the data folder looks unexpected (#342)', async () => {
+    await renderScreen({ kind: 'unavailable', reason: 'data-folder-unexpected' });
+
+    expect(
+      screen.getByRole('header', { name: 'Daten können nicht geöffnet werden' }),
+    ).toBeOnTheScreen();
+    expect(screen.getByText(/vorhandene Backups teilen/)).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole('button', { name: 'Backups und Support' }));
+
+    expect(router.push).toHaveBeenCalledWith('/more/backup', { withAnchor: true });
+  });
+
   it('shows a failed read without its raw text and reads again on "Erneut versuchen"', async () => {
     const readFailed = new DatabaseError(
       { code: 'read-failed', entity: 'property' },

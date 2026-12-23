@@ -25,19 +25,19 @@ there.
 it. The question is whether it can be there without `data/` in a valid state, because then
 refusing would lock the user out of a working app:
 
-| State                                           | `data/`                                | `snapshots/`     |
-| ----------------------------------------------- | -------------------------------------- | ---------------- |
-| First start ended before, between or after both | created first, never deleted           | created second   |
-| First start failed at the open or the migration | stays                                  | stays            |
-| Restore up to R10, after R11, and its pass      | there                                  | untouched        |
-| Between the two renames of R11, or its undo     | missing, `restore.json` is there       | untouched        |
-| Between the two renames of the rollback         | missing, `restore-rollback.json` there | untouched        |
-| Leftover cleanup, retention of old copies       | untouched                              | files in it only |
-| iOS device backup and restore                   | included (ADR-0010)                    | excluded (0039)  |
-| iOS, backed up before the exclusion was set     | included                               | included         |
-| Android, system backup                          | off (`allowBackup`)                    | off              |
-| Android, device transfer by some manufacturers  | copied, no rule excludes it            | copied           |
-| App deleted, or its data cleared by the user    | gone                                   | gone             |
+| State                                           | `data/`                                | `snapshots/`              |
+| ----------------------------------------------- | -------------------------------------- | ------------------------- |
+| First start ended before, between or after both | created first, never deleted           | created second            |
+| First start failed at the open or the migration | stays                                  | stays                     |
+| Restore up to R10, after R11, and its pass      | there                                  | R12 creates it if missing |
+| Between the two renames of R11, or its undo     | missing, `restore.json` is there       | untouched                 |
+| Between the two renames of the rollback         | missing, `restore-rollback.json` there | untouched                 |
+| Leftover cleanup, retention of old copies       | untouched                              | files in it only          |
+| iOS device backup and restore                   | included (ADR-0010)                    | excluded (0039)           |
+| iOS, backed up before the exclusion was set     | included                               | included                  |
+| Android, system backup                          | off (`allowBackup`)                    | off                       |
+| Android, device transfer by some manufacturers  | copied, no rule excludes it            | copied                    |
+| App deleted, or its data cleared by the user    | gone                                   | gone                      |
 
 So `snapshots/` never outlives `data/` in a valid state. In the two swap states without `data/`, the
 marker makes the start repair the restore before this check (ADR-0046 §1).

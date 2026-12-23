@@ -16,6 +16,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { useDataAccess } from '../../services/data-access/data-access-context';
 import { repositoryErrorKeys } from '../../services/data-access/repository-error-message';
+import { StartFailedNotice } from '../backup/start-failed-notice';
 import {
   CreatePropertyForm,
   EMPTY_CREATE_PROPERTY_DRAFT,
@@ -89,6 +90,9 @@ export function PropertyOverviewScreen() {
         />
       );
     case 'data-unavailable':
+      if (access.kind === 'unavailable' && access.reason === 'data-folder-unexpected') {
+        return <StartFailedNotice />;
+      }
       return (
         <MessageView
           title="routeEntity.dataUnavailableTitle"
