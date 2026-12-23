@@ -54,16 +54,23 @@ its own.
 - **Refuse every empty `home.db`** – locks out users whose first start ended early.
 - **Count `backups/` too** – a finished backup also shows earlier data, but telling it from an empty or
   unfinished folder needs a deeper look before the first screen, and ADR-0012 §5 does not count it for a
-  first start either. A follow-up.
+  first start either. #400 covers it.
 - **Set the empty file aside and start anew** – hides the loss.
 
 ## Consequences
 
 - The app no longer hides lost data behind an empty database, and the WAL stays for support.
-- **Remaining gap:** if only `backups/` is left next to the empty file, the app still starts empty.
-- **Remaining gap:** on Android a folder that cannot be read is listed as empty (#333). The names of
-  copies are not fixed, so a `snapshots/` that fails this way does not count. It matters only if no
-  other sign is there.
+- **Remaining gap (#400):** if only `backups/` is left next to the empty file, the app still starts
+  empty.
+- **Remaining gap (#400):** an empty `data/` without `home.db` still counts as a first start that ended
+  early. The start does not look for copies in `snapshots/` or for `data.damaged-<ms>/` then.
+- **Remaining gap – incomplete lists:** on Android a folder that cannot be read is listed as empty
+  (#333), and a list may end early without an error (#335). Names that are not fixed cannot be looked
+  up, so a copy in `snapshots/` or a `data.damaged-<ms>/` that the list lacks does not count. It
+  matters only if no other sign is there.
+- **Assumption:** that the WAL has content only after the first page of `home.db` is stored holds after
+  a power loss only if the device honours the sync. If it does not, a first start that ended very early
+  may be refused. That is the safe direction: nothing is deleted, and the ways out remain.
 - A normal start reads one size more; the other looks happen only if `home.db` is empty.
 - **Residual risk – refused although nothing is left to protect:** a state no known path creates, such
   as an empty `data/files/`. The ways out remain.

@@ -88,7 +88,9 @@ export class FileSizeUnreadableError extends Error {
  * directory or in `data/`. They are looked up after every listing (`entryNames`), so a name belongs
  * here only if nothing creates it in the background: an entry created between the listing and the
  * lookup would look like a failed listing. The app creates all of these synchronously. `snapshots/`
- * is missing here because `prepareDataFolder` looks it up itself, and only without `data/`.
+ * is missing here because `prepareDataFolder` looks it up itself: without `data/` (ADR-0049), and next
+ * to an empty `home.db` (ADR-0053). Next to such a file it also looks up `files/` and `home.db-wal`,
+ * so a list of `data/` that lacks them is not refused here.
  */
 const DECIDING_NAMES: readonly string[] = [
   DATA_FOLDER,
@@ -138,11 +140,15 @@ const KNOWN_NAMES: readonly string[] = [
  *
  * Two limits. If the lookups fail too, `Paths.info` reports the names as missing; while that fault
  * lasts, creating an entry in the folder has to look its name up as well and should fail with it.
- * And a name with a changing part (`data.damaged-<ms>/`) cannot be looked up. That one decides only
- * while `data/` is missing, and then `prepareDataFolder` looks up `snapshots/` too, which every
- * start leaves there (ADR-0049). Only if `snapshots/` is gone as well does the start create an empty
- * `data/`, and it leaves `data.damaged-<ms>/` untouched. Code that deletes by a listing uses
- * `FileTree.list` instead, which throws on every error.
+ * And a name with a changing part (`data.damaged-<ms>/`, a copy in `snapshots/`) cannot be looked up.
+ * `data.damaged-<ms>/` decides in two cases, and the start leaves it untouched in both:
+ * - `data/` is missing. Then `prepareDataFolder` looks up `snapshots/` too, which every start leaves
+ *   there (ADR-0049). Only if that is gone as well does the start create an empty `data/`.
+ * - `home.db` is empty (ADR-0053). Then `files/`, a WAL with content or a copy in `snapshots/` still
+ *   shows the earlier data; an empty `snapshots/` does not. Without any of them the start makes the
+ *   empty file a new database. A copy the list of `snapshots/` lacks decides only in this case.
+ *
+ * Code that deletes by a listing uses `FileTree.list` instead, which throws on every error.
  *
  * @throws {DirectoryListingFailedError} if the list is not to be trusted.
  */
@@ -219,6 +225,8 @@ export function createExpoDatabaseFiles(): DatabaseFiles {
  * the handle's size is null if it cannot be read. Any other size needs no handle, and that matters
  * for `home.db`: closing one would drop the locks another connection of this process holds on it.
  *
+ * Like `entryKind`, it follows a symbolic link and answers for its target.
+ *
  * @throws {FileSizeUnreadableError} if the size cannot be read.
  * @throws whatever opening the file throws.
  */
@@ -235,6 +243,11 @@ function fileSize(path: string): number {
   }
 }
 
+/**
+ * What sits at `path`. Known limit: `Paths.info` follows symbolic links, so a link reads as its target
+ * and a dangling one as missing. Nothing in the app creates a link in the document directory; only the
+ * self-tests of `modules/stored-file-stat` create any, in a folder of their own in the cache.
+ */
 function entryKind(path: string): EntryKind {
   const info = Paths.info(pathToFileUri(path));
   if (!info.exists) return 'missing';
