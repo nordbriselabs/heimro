@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import Database from 'better-sqlite3';
 import { DrizzleError, type SQLWrapper } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { PragmaNotSetError } from '../database/connection';
 import { DatabaseError, type DatabaseErrorDetail } from '../database/errors';
 import type { SyncDatabase } from '../database/types';
 import { APP_SCHEMA_VERSION } from '../migrations/bundle-version';
@@ -1034,7 +1035,7 @@ describe('the mapping of ADR-0013 §8 (P5-7)', () => {
 
   it.each([
     ['a UTF-16 encoding', withField(56, 2)],
-    ['an application_id of 5', withField(68, 5)],
+    ['a default cache size of 5', withField(48, 5)],
   ])('%s is snapshot-damaged with header', async (_kind, editHeader) => {
     expect(await failureOf({ copies: { editHeader } })).toEqual({
       code: 'snapshot-damaged',
@@ -1043,6 +1044,33 @@ describe('the mapping of ADR-0013 §8 (P5-7)', () => {
       column: null,
       count: null,
     });
+  });
+
+  // ADR-0055 §5: the number of a passed restore, which B3 resets in the copy.
+  it.each(['application_id', 'user_version'])(
+    '%s reading back another value than 0 after the reset is error',
+    async (pragma) => {
+      const wrap = (db: SyncDatabase): SyncDatabase =>
+        answeringWhen(db, (text) => text === `PRAGMA ${pragma}`, [{ [pragma]: 5 }]);
+
+      const error = await rejectionOf(snapshot({ copies: { wrap } }).result);
+
+      expect(error.detail).toEqual({
+        code: 'snapshot-failed',
+        step: 'B3',
+        reason: 'error',
+        resultCode: null,
+      });
+      expect(error.cause).toBeInstanceOf(PragmaNotSetError);
+    },
+  );
+
+  it('SQLITE_CORRUPT during the reset of the header fields is damage with header', async () => {
+    const matches = (text: string): boolean => text.startsWith('PRAGMA application_id =');
+
+    expect(
+      await failureOf({ copies: failingCopy(matches, sqliteDriverError('SQLITE_CORRUPT')) }),
+    ).toMatchObject({ code: 'snapshot-damaged', check: 'header' });
   });
 
   it('the setup refusing for journal-mode is error', async () => {

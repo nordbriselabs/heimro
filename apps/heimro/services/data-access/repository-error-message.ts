@@ -111,7 +111,8 @@ export function repositoryErrorKeys(error: unknown): RepositoryErrorKeys {
  * `restore-blocked`, which only the trash restore throws and whose dialog
  * `features/trash/restore-group.ts` shows before it would get here (#191), naming the other item
  * in plain words. And `checkpoint-failed`, which only
- * `checkpointWal` throws; its callers catch it and never show it (ADR-0028 §2).
+ * `checkpointWal` throws; its callers catch it and never show it (ADR-0028 §2). And
+ * `restore-number-failed`, which only the last part of a restore's check throws (ADR-0055 §1).
  */
 function databaseErrorKeys(detail: DatabaseErrorDetail): RepositoryErrorKeys {
   switch (detail.code) {
@@ -152,6 +153,7 @@ function databaseErrorKeys(detail: DatabaseErrorDetail): RepositoryErrorKeys {
     case 'purge-blocked':
     case 'restore-blocked':
     case 'checkpoint-failed':
+    case 'restore-number-failed':
       return UNEXPECTED;
   }
 }

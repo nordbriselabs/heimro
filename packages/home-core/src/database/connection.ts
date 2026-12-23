@@ -1,9 +1,11 @@
 /**
  * The connection setup of ADR-0011 (point 5), as amended by ADR-0012 (amendment 8) and ADR-0028
- * (§1, the fifth step: `secure_delete`).
+ * (§1, the fifth step: `secure_delete`), and the pragmas of the number of a passed restore
+ * (ADR-0055 §1).
  *
- * The SQL is fixed text run as strings. `packages/home-core/CLAUDE.md` allows that in this file,
- * besides the migration runner and tests. No part of it comes from input.
+ * The SQL is text run as strings. `packages/home-core/CLAUDE.md` allows that in this file, besides
+ * the migration runner and tests. It is fixed text, except the two numbers of `writeHeaderFields`,
+ * which are checked as integers first: a pragma takes no bound parameter.
  */
 import { sqliteErrorCode } from './driver-error';
 import { DatabaseError, type ConnectionSetupFailure, type DatabaseErrorOptions } from './errors';
@@ -122,6 +124,66 @@ function enableSecureDelete(db: SyncDatabase): void {
   const actual = numberOrNull(readColumn(db, 'PRAGMA secure_delete = ON', 'secure_delete'));
   if (actual !== SECURE_DELETE_ON) throw setupFailed({ reason: 'secure-delete', actual });
 }
+
+/** Two fields of the database header SQLite itself does not use, each a signed 32-bit integer. */
+export interface HeaderFields {
+  readonly applicationId: number;
+  readonly userVersion: number;
+}
+
+/** A pragma that is read back after it was set for the number of a passed restore. */
+export type ReadBackPragma = 'application_id' | 'user_version' | 'checkpoint_fullfsync';
+
+/**
+ * A pragma reads back another value than was just set. A problem of the build or the driver, never
+ * damage of the data. Kept out of the public API; it names the pragma, never a value.
+ */
+export class PragmaNotSetError extends Error {
+  override readonly name = 'PragmaNotSetError';
+  readonly code = 'pragmaNotSet';
+  readonly pragma: ReadBackPragma;
+
+  constructor(pragma: ReadBackPragma) {
+    super(`${pragma} reads back another value than was set`);
+    this.pragma = pragma;
+  }
+}
+
+/**
+ * Sets both header fields of `db` and reads both back. It opens no transaction; inside one, both
+ * change together with it. The setters answer with no row, so `run` leaves nothing active.
+ *
+ * @throws {RangeError} before any SQL, if a field is no signed 32-bit integer.
+ * @throws {PragmaNotSetError} if a field reads back another value.
+ */
+export function writeHeaderFields(db: SyncDatabase, fields: HeaderFields): void {
+  const { applicationId, userVersion } = fields;
+  if (!isInt32(applicationId) || !isInt32(userVersion)) {
+    throw new RangeError('a header field is no signed 32-bit integer');
+  }
+  db.run(`PRAGMA application_id = ${applicationId}`);
+  db.run(`PRAGMA user_version = ${userVersion}`);
+  requireReadBack(db, 'application_id', applicationId);
+  requireReadBack(db, 'user_version', userVersion);
+}
+
+/**
+ * Turns `F_FULLFSYNC` for the checkpoints of this connection on or off and reads it back. SQLite
+ * accepts the pragma on every platform; it has an effect only where the system has that call (iOS).
+ *
+ * @throws {PragmaNotSetError} if it reads back another value.
+ */
+export function setCheckpointFullFsync(db: SyncDatabase, on: boolean): void {
+  db.run(on ? 'PRAGMA checkpoint_fullfsync = ON' : 'PRAGMA checkpoint_fullfsync = OFF');
+  requireReadBack(db, 'checkpoint_fullfsync', on ? 1 : 0);
+}
+
+function requireReadBack(db: SyncDatabase, pragma: ReadBackPragma, expected: number): void {
+  if (readColumn(db, `PRAGMA ${pragma}`, pragma) !== expected) throw new PragmaNotSetError(pragma);
+}
+
+/** True for a signed 32-bit integer: `| 0` changes every other value. */
+const isInt32 = (value: number): boolean => (value | 0) === value;
 
 /**
  * `column` of the first row that the fixed SQL text `sql` returns; undefined when it returns no

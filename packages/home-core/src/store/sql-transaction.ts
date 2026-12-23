@@ -1,16 +1,17 @@
 /**
- * The plain-SQL transaction steps shared by `writeTransaction` and the device ID replacement:
- * `BEGIN IMMEDIATE`, `COMMIT` and `ROLLBACK` as `sql` templates rather than Drizzle's
- * `db.transaction` (founder decision F1 on #47). Every driver runs the same code, and an error of
- * the ROLLBACK never replaces the first error. Internal: not exported from `src/index.ts`.
+ * The plain-SQL transaction steps shared by `writeTransaction`, the device ID replacement and
+ * `writeRestoreNumber`: `BEGIN IMMEDIATE`, `COMMIT` and `ROLLBACK` as `sql` templates rather than
+ * Drizzle's `db.transaction` (founder decision F1 on #47). Every driver runs the same code, and an
+ * error of the ROLLBACK never replaces the first error. They need no schema, so they take any
+ * `SyncDatabase`. Internal: not exported from `src/index.ts`.
  */
 import { sql } from 'drizzle-orm';
 import { DatabaseError } from '../database/errors';
-import type { MigratedDatabase } from '../database/types';
+import type { SyncDatabase } from '../database/types';
 import { writeFailed } from './write-error';
 
 /** `BEGIN IMMEDIATE`; no ROLLBACK on failure, since no transaction of this call is open. */
-export function begin(db: MigratedDatabase): void {
+export function begin(db: SyncDatabase): void {
   try {
     db.run(sql`BEGIN IMMEDIATE`);
   } catch (error) {
@@ -22,7 +23,7 @@ export function begin(db: MigratedDatabase): void {
  * `COMMIT`. If it throws: ROLLBACK, then `write-failed` at step `commit` (or `rollback-failed`, see
  * `errorAfterRollback`).
  */
-export function commit(db: MigratedDatabase): void {
+export function commit(db: SyncDatabase): void {
   try {
     db.run(sql`COMMIT`);
   } catch (error) {
@@ -39,7 +40,7 @@ export function commit(db: MigratedDatabase): void {
  * back on its own, and the ROLLBACK then fails with "no transaction is active". That is no
  * `rollback-failed`: the database is as before. `isOutsideTransaction` tells the two apart.
  */
-export function errorAfterRollback(db: MigratedDatabase, firstError: unknown): unknown {
+export function errorAfterRollback(db: SyncDatabase, firstError: unknown): unknown {
   try {
     db.run(sql`ROLLBACK`);
     return firstError;
@@ -60,7 +61,7 @@ export function errorAfterRollback(db: MigratedDatabase, firstError: unknown): u
  * Plain SQL rather than the driver's own flag (better-sqlite3's `inTransaction`), so it works the
  * same on every driver.
  */
-function isOutsideTransaction(db: MigratedDatabase): boolean {
+function isOutsideTransaction(db: SyncDatabase): boolean {
   try {
     db.run(sql`BEGIN`);
   } catch {

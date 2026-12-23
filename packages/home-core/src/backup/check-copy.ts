@@ -13,12 +13,12 @@
  * - a violation a check reports: `snapshot-damaged` with check, table, column and count.
  */
 import { sql } from 'drizzle-orm';
-import { setUpConnection } from '../database/connection';
+import { setUpConnection, writeHeaderFields, type HeaderFields } from '../database/connection';
 import type { SnapshotCheck } from '../database/errors';
 import type { SyncDatabase } from '../database/types';
 import { APP_SCHEMA_VERSION } from '../migrations/bundle-version';
 import { checkFailure, type CheckRunner } from './checks/check-failure';
-import { checkHeader } from './checks/header';
+import { checkCopyHeader } from './checks/header';
 import { buildReferenceSchema, type OpenScratchDatabase } from './checks/reference-schema';
 import { checkForeignKeys, checkStoredValues } from './checks/stored-values';
 import { checkCopyStructure, checkIntegrity } from './checks/structure';
@@ -155,22 +155,29 @@ export class SharedCheckConnectionError extends Error {
 /** The table of the migration history, whose highest version is the copy's schema version. */
 const HISTORY_TABLE = 'schema_migration';
 
+/** The header fields of a database without the number of a passed restore, as format v1 demands. */
+const NO_RESTORE_NUMBER: HeaderFields = Object.freeze({ applicationId: 0, userVersion: 0 });
+
 /**
  * B3 on `copy`, in this order; the first failure ends it:
  * 0. the copy's connection is on a file of its own, not `options.live`'s and not in memory, else
  *    `SharedCheckConnectionError`; read through `PRAGMA database_list` on both, before anything
  *    else runs on the copy, and never mapped as damage;
  * 1. `trusted_schema` reads back 0 and `cell_size_check` 1, else `UnhardenedCheckCopyError`;
- * 2. `setUpConnection`;
+ * 2. `setUpConnection`, then `application_id` and `user_version` set to 0 and read back, in both
+ *    modes: `VACUUM INTO` copies the number of a passed restore, and no backup carries it
+ *    (ADR-0055 §5). Without the reset, safe mode, whose checks do not look at the header, would
+ *    write a backup that no version of the app accepts;
  * 3. `PRAGMA secure_delete = ON`, read back as 1, then `sqlite_stat1` and `sqlite_stat4` dropped:
  *    query statistics only, but `sqlite_stat4` holds samples of indexed values, and without
  *    `secure_delete` they would stay in the copy's free pages;
  * 4. the schema version: the highest `version` of `schema_migration`, an ordinary table, a safe
  *    integer ≥ 0, else a `history` finding;
  * 5. at the app's schema version (`APP_SCHEMA_VERSION`), the full checks: the reference schema is
- *    built and its database closed first, then R4 (b)–(e) and R6; at any other version, older or
- *    newer (safe mode), `integrity_check`, `foreign_key_check` and the path rule. The copy decides
- *    the mode, never the app;
+ *    built and its database closed first, then R4 (b)–(e) and R6, with R4 (b) on the bytes read
+ *    before the open and so without the two fields step 2 reset (`checkCopyHeader`); at any other
+ *    version, older or newer (safe mode), `integrity_check`, `foreign_key_check` and the path rule.
+ *    The copy decides the mode, never the app;
  * 6. the referenced paths, read from every file path column (of the reference, or of the copy's
  *    own schema in safe mode) with the path rule checked on that same read.
  *
@@ -189,6 +196,7 @@ export function checkWorkingCopy(
   outsideTheCopy(site, () => requireSeparateConnection(db, options.live));
   onTheCopy(site, 'setup', () => requireHardenedConnection(db));
   onTheCopy(site, 'setup', () => setUpConnection(db));
+  onTheCopy(site, 'header', () => writeHeaderFields(db, NO_RESTORE_NUMBER));
   onTheCopy(site, 'statistics', () => dropStatistics(db));
   const schemaVersion = onTheCopy(site, 'history', () => readSchemaVersion(db));
   if (schemaVersion === null) {
@@ -227,7 +235,7 @@ function runFullChecks(
   );
   const runCheck: CheckRunner = (check, run) => onTheCopy(site, check, run);
   const failure =
-    outsideTheCopy(site, () => checkHeader(copy.header)) ??
+    outsideTheCopy(site, () => checkCopyHeader(copy.header)) ??
     checkCopyStructure(copy.db, reference, runCheck) ??
     checkStoredValues(copy.db, reference, { runCheck });
   if (failure !== null) throw snapshotDamaged(failure);

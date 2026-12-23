@@ -244,6 +244,18 @@ export interface StoredValueLocation {
   readonly column: string;
 }
 
+/**
+ * The step of `writeRestoreNumber` that failed (ADR-0055 §1):
+ * - `number`: the number is no whole number from 1 to 8.64e15. Nothing ran on the database;
+ * - `full-sync-on`: turning `checkpoint_fullfsync` on, or reading it back. Nothing was written;
+ * - `write`: the transaction that sets both header fields and reads them back. If its COMMIT
+ *   threw, the number may have landed all the same;
+ * - `checkpoint`: the number is committed, but was not shown to be in the file;
+ * - `full-sync-off`: the number is in the file; only turning the pragma off again failed.
+ */
+export type RestoreNumberStep =
+  'number' | 'full-sync-on' | 'write' | 'checkpoint' | 'full-sync-off';
+
 /** What went wrong, discriminated by `code`. */
 export type DatabaseErrorDetail =
   | ({ readonly code: 'connection-setup-failed' } & ConnectionSetupFailure)
@@ -466,7 +478,15 @@ export type DatabaseErrorDetail =
    * successful checkpoint. The callers (purge, the housekeeping round, the support data) catch it,
    * record it as `failed` and go on; the user never sees it.
    */
-  | { readonly code: 'checkpoint-failed' };
+  | { readonly code: 'checkpoint-failed' }
+  /**
+   * Writing the number of a passed restore (`writeRestoreNumber`, ADR-0055 §1) failed at `step`;
+   * the error behind it, if any, is the hidden `cause`. The user added no entry yet, and the number
+   * may be in the database all the same. So whatever the step, the restore closes the connection
+   * first, then reads the header and the size of `-wal`, and only then rolls back or asks for a
+   * restart.
+   */
+  | { readonly code: 'restore-number-failed'; readonly step: RestoreNumberStep };
 
 /** Every code a `DatabaseError` can carry. */
 export type DatabaseErrorCode = DatabaseErrorDetail['code'];

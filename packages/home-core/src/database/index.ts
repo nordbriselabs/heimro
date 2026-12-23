@@ -4,6 +4,7 @@ export {
   DatabaseError,
   type DatabaseErrorCode,
   type DatabaseErrorDetail,
+  type RestoreNumberStep,
   type SnapshotCheck,
 } from './errors';
 export type { MigratedDatabase, SyncDatabase } from './types';
