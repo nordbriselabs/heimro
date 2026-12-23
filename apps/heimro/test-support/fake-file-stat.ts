@@ -57,6 +57,10 @@ export interface FakeFileStat extends FileStat {
    * @throws {FakeFileStatError} `ENOENT` if nothing is stored at `from`.
    */
   move(from: string, to: string): void;
+  /** Every entry stored, for `restore`; plain data that never changes. */
+  snapshot(): FakeFileStatSnapshot;
+  /** Replaces every entry by those of `snapshot`. */
+  restore(snapshot: FakeFileStatSnapshot): void;
   /** Makes `operation` on exactly `path` throw `error` from now on, before resolving anything. */
   failOn(operation: FakeFileStatOperation, path: string, error: Error): void;
   /** Every call so far, as `lstat <path>` or `realpath <path>`, in order. */
@@ -68,6 +72,9 @@ type Entry =
   | { readonly type: 'file'; readonly size: number }
   | { readonly type: 'symlink'; readonly target: string }
   | { readonly type: 'other' };
+
+/** The entries of a fake by path, sorted, so equal trees give equal snapshots. */
+export type FakeFileStatSnapshot = readonly (readonly [string, Entry])[];
 
 const SEPARATOR = '/';
 const ROOT = '/';
@@ -104,6 +111,11 @@ export function createFakeFileStat(): FakeFileStat {
         tree.delete(stored);
         if (entry !== undefined) tree.set(to + stored.slice(from.length), entry);
       }
+    },
+    snapshot: () => [...tree].sort(([one], [other]) => (one < other ? -1 : 1)),
+    restore: (snapshot) => {
+      tree.clear();
+      for (const [path, entry] of snapshot) tree.set(path, entry);
     },
     failOn: (operation, path, error) => {
       failures.set(`${operation} ${path}`, error);

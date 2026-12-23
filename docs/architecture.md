@@ -64,12 +64,20 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   folder swap and start-up recovery (`restore-recovery.ts`, which reuses the swap's steps) in
   `apps/heimro/services/backup`. `run-restore-recovery.ts` runs that recovery once under the data
   lock, behind the crash guard and the restart latch (ADR-0046 §2), and again when the user asks for
-  it (§4), one run at a time (`restore-recovery-slot.ts`); nothing in the app calls it yet. A
-  restore replaces `data/`
-  by renames behind one commit point, after a verified safety backup. Only the schema load of a
-  staged copy runs off the JS thread with a timeout; the checks after it run synchronously, a
+  it (§4), one run at a time (`restore-recovery-slot.ts`). A restore replaces `data/` by renames
+  behind one commit point, after a verified safety backup. Only the schema load
+  of a staged copy runs off the JS thread with a timeout; the checks after it run synchronously, a
   residual risk with a device threshold of 5 s that applies only to that block (R4 (b)–R7) and to
   B3, not to other synchronous calls (ADR-0018).
+- **Start repair on the device (ADR-0046):** `expo-restore-recovery.ts` wires that run:
+  `runLiveRestoreRecovery` for the app start, `retryLiveRestoreRecovery` for "Erneut versuchen";
+  nothing in the app calls them yet (#304). The guard file `restore-recovery.started` in the document
+  directory counts the unfinished runs per build. It is written before the first native call; at
+  three no automatic run starts, and nothing is loaded or opened. The run ends with one connection in
+  the database slot, R12's or that of one normal start (`createHomeDatabaseStart` in
+  `live-database.ts`). Development builds log only fixed names, codes and steps
+  (`restore-recovery-log.ts`). `restore-recovery-crashes.test.ts` ends the app at every step of the
+  repair, over any number of starts.
 - **Backup screen (#284, ADR-0044):** `features/backup/` creates and shares a manual backup. The flow
   is `services/backup/manual-backup.ts`, its device wiring `expo-manual-backup.ts`; the steps B2–B8
   on the device are `expo-backup-steps.ts`, which the safety backup of a restore reuses. Only
@@ -156,8 +164,10 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
 - **File facts (ADR-0015):** `lstat` without following links and `realpath` come from the local
   Expo module `apps/heimro/modules/stored-file-stat/`, because expo-file-system follows links and
   reports errors as "missing". Adapters get it injected as the `FileStat` interface
-  (`apps/heimro/services/files/file-stat.ts`). At app start it is loaded only lazily inside the
-  start cleanup run, which nothing waits for, with a guard against a native crash (ADR-0025).
+  (`apps/heimro/services/files/file-stat.ts`). At app start it is loaded in two places
+  only, each behind its own guard file against a native crash: lazily inside the start cleanup run,
+  which nothing waits for (ADR-0025), and in the start repair of an interrupted restore, before the
+  database is opened (ADR-0046). A start that needs no repair loads it only in the cleanup run.
   ADR-0026 point 5 adds `mtimeMs` on `file` entries, `list` (never follows a link) and `unlink`
   (never removes a folder); they sit in `FileTree`, which extends `FileStat`, so adapters that
   only read file facts keep taking a `FileStat`.
@@ -166,9 +176,10 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   save path loads the module on its first save, and a load failure fails that save (ADR-0035).
 - **Restart latch (ADR-0046 §5):** the same module holds one boolean in process memory, which
   survives a JavaScript reload and ends with the process. It is injected as the `RestoreLatch` port
-  (`apps/heimro/services/backup/restore-latch.ts`). The run of the start repair takes it before the
-  repair, and releases it only if it took it itself and no connection can still be open. The menu
-  entry of development builds releases any latch, also one that is still needed.
+  (`apps/heimro/services/backup/restore-latch.ts`), loaded by `loadRestoreLatch`. The run of the
+  start repair takes it before the repair, and releases it only if it took it itself and no
+  connection can still be open. The menu entry of development builds releases any latch, also one
+  that is still needed.
 - **iOS device backup (ADR-0039):** the iOS-only local Expo module
   `apps/heimro/modules/backup-exclusion/` sets `isExcludedFromBackup` on `backups/`,
   `backup-work/`, `restore-staging/` and `snapshots/` – never on `data/`, a `data.*` folder, a

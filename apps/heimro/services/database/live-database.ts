@@ -14,6 +14,7 @@ import { drizzle } from 'drizzle-orm/expo-sqlite';
 import * as Crypto from 'expo-crypto';
 import { openDatabaseSync } from 'expo-sqlite';
 
+import type { ReportError } from '../report-safely';
 import { closeAfterRollbackFailed } from './close-after-rollback-failed';
 import { createExpoDatabaseFiles } from './expo-database-files';
 import { startDatabaseOnce } from './live-database-slot';
@@ -27,6 +28,7 @@ import {
   startDatabase,
   type DatabaseStatus,
   type OpenedDatabase,
+  type StartDatabaseDeps,
   type StartedDatabase,
 } from './start-database';
 
@@ -69,14 +71,29 @@ export function closeLiveDatabaseAfterRollbackFailed(database: MigratedDatabase)
   closeAfterRollbackFailed(database, { reportError: reportCloseFailureInDevelopment });
 }
 
+/** The database start on the device in its parts, see `createHomeDatabaseStart`. */
+export interface HomeDatabaseStart {
+  /** What setup and handover of an already opened connection need; the same as `start` uses. */
+  readonly deps: Pick<StartDatabaseDeps, 'files' | 'syncDeps' | 'reportError'>;
+  /** One run of the normal start. The caller keeps its result in the slot. */
+  readonly start: () => StartedDatabase;
+}
+
+/**
+ * The start of `data/home.db` in its parts, for the start repair (`expo-restore-recovery.ts`): it
+ * hands over a connection it opened itself, or runs the normal start, both over the same files,
+ * clock and ID generator. Everything else calls `startLiveDatabase`. Creating it opens nothing.
+ *
+ * @param reportError receives raw errors, whose text can name stored values.
+ */
+export function createHomeDatabaseStart(reportError: ReportError): HomeDatabaseStart {
+  const deps = { files: createExpoDatabaseFiles(), syncDeps: liveSyncDeps, reportError };
+  return { deps, start: () => startDatabase({ ...deps, open: openHomeDatabase }) };
+}
+
 /** One run of the database start on the device; callers keep its result in the slot. */
 function startHomeDatabase(): StartedDatabase {
-  return startDatabase({
-    open: openHomeDatabase,
-    files: createExpoDatabaseFiles(),
-    syncDeps: liveSyncDeps,
-    reportError: reportInDevelopment,
-  });
+  return createHomeDatabaseStart(reportInDevelopment).start();
 }
 
 /**
