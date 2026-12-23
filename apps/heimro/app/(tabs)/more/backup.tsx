@@ -30,7 +30,7 @@ const liveBackupService: BackupService = {
   copySafetyBackup: copyLiveSafetyBackup,
   shareSafetyBackupCopy: shareLiveSafetyBackupCopy,
   discardSafetyBackupCopy: discardLiveSafetyBackupCopy,
-  writeSupportData: (state) => writeLiveSupportData(state).then(({ path }) => path),
+  writeSupportData: writeLiveSupportData,
   shareSupportData: shareLiveSupportData,
   discardSupportData: discardLiveSupportData,
   contactSupport: (diagnosis) => contactSupport({ diagnosis }).then(() => undefined),

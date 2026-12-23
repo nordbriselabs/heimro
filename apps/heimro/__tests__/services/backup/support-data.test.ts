@@ -14,6 +14,7 @@ import { i18n } from '../../../i18n';
 import { BACKUP_APP } from '../../../services/backup/backup-app';
 import { createDataLock, type DataLock } from '../../../services/backup/data-lock';
 import { FreeStorageUnknownError } from '../../../services/backup/snapshot-files';
+import type { MissingSupportData } from '../../../services/backup/support-data-gaps';
 import { SupportDataSourceOutsideError } from '../../../services/backup/support-data-sources';
 import {
   discardSupportData,
@@ -24,6 +25,7 @@ import {
   SUPPORT_FILE_BASE_NAMES,
   SUPPORT_WAL_CHECKPOINTS,
   SupportDataError,
+  SupportDataUnreadableError,
   SupportFolderUnexpectedError,
   writeSupportData,
   type ReadableFile,
@@ -91,6 +93,10 @@ interface FakeSupportFiles extends SupportDataFiles {
   addFile(path: string, data: Uint8Array): void;
   addSymlink(path: string, target: string): void;
   addOther(path: string): void;
+  /** Makes the entry at `path` defective: `lstat` on it throws, and so does `list` of its folder. */
+  breakEntry(path: string): void;
+  /** Folders `list` throws for and expo-file-system lists as empty, as on Android. */
+  readonly unreadableFolders: Set<string>;
   /** Called on every `openForReading`, with how often `path` was opened before. */
   onOpen: (path: string, openedBefore: number) => void;
   writeFailsAt: number | null;
@@ -107,6 +113,13 @@ function createFakeSupportFiles(): FakeSupportFiles {
   const stat = createFakeFileStat();
   const opens = new Map<string, number>();
   const calls: string[] = [];
+  const brokenEntries = new Set<string>();
+  const unreadableFolders = new Set<string>();
+  const namesIn = (path: string): string[] => {
+    if (kindOf(path) !== 'directory') throw new Error('fake: not a folder');
+    const folder = resolve(path);
+    return [...tree.keys()].filter((key) => key !== '/' && parentOf(key) === folder).map(nameOf);
+  };
   const ensureParents = (path: string): void => {
     const parent = parentOf(path);
     if (tree.has(parent)) return;
@@ -170,11 +183,17 @@ function createFakeSupportFiles(): FakeSupportFiles {
       tree.set(path, { type: 'other' });
       stat.addOther(path);
     },
-    list: (path) => {
-      if (kindOf(path) !== 'directory') throw new Error('fake: not a folder');
-      const folder = resolve(path);
-      return [...tree.keys()].filter((key) => key !== '/' && parentOf(key) === folder).map(nameOf);
+    unreadableFolders,
+    breakEntry: (path) => {
+      brokenEntries.add(path);
+      stat.failOn('lstat', path, new Error(`EIO ${path}`));
     },
+    list: (path) => {
+      const hasBrokenEntry = [...brokenEntries].some((entry) => parentOf(entry) === path);
+      if (hasBrokenEntry || unreadableFolders.has(path)) throw new Error(`EIO ${path}`);
+      return namesIn(path);
+    },
+    listPossiblyIncomplete: (path) => (unreadableFolders.has(path) ? [] : namesIn(path)),
     removeFile: (path) => {
       calls.push(`removeFile ${path}`);
       if (tree.get(resolve(path))?.type !== 'file') throw new Error('fake: not a file');
@@ -436,6 +455,8 @@ describe('writeSupportData: what it packs (AC 1)', () => {
       'data/home.db-wal',
       `data/files/${PHOTO}`,
     ]);
+    // In files/: three bad names, two links and the socket; the linked and the file data folder.
+    expect(written.missing).toEqual({ databaseFiles: 0, walFiles: 0, storedFiles: 6, folders: 2 });
   });
 
   it('walks files/ down to the eight levels of the path rule and no further', async () => {
@@ -448,6 +469,8 @@ describe('writeSupportData: what it packs (AC 1)', () => {
     const names = entriesOf(zipAt(written.path)).map(({ name }) => name);
     expect(names).toContain(`data/files/${eight}`);
     expect(names).not.toContain('data/files/a/b/c/d/e/f/g/h/i.jpg');
+    // The folder `h/` at the eighth level, which is not entered.
+    expect(written.missing).toEqual({ databaseFiles: 0, walFiles: 0, storedFiles: 0, folders: 1 });
   });
 
   it('packs a data folder without home.db or files/ with what it has', async () => {
@@ -479,13 +502,217 @@ describe('writeSupportData: what it packs (AC 1)', () => {
     expect(error.detail).toEqual({ code: 'support-data-failed', reason: 'error' });
     expect(supportEntries()).toEqual([]);
   });
+});
 
-  it('fails rather than leaving out a file it cannot read the facts of', async () => {
+describe('writeSupportData: what cannot be read (ADR-0050, #339)', () => {
+  const OTHER_PHOTO = 'photo/0194f3a2-7c1e-7abc-8def-0123456789ac.jpg';
+  const EVERYTHING = ['data/home.db', 'data/home.db-wal', `data/files/${PHOTO}`];
+
+  /** Writes support data; returns the packed names and what the manifest and the result report. */
+  async function packed() {
+    const written = await writeSupportData(options());
+    const { missing } = manifestAt(written.path);
+    expect(missing).toEqual({
+      database_files: written.missing.databaseFiles,
+      wal_files: written.missing.walFiles,
+      stored_files: written.missing.storedFiles,
+      folders: written.missing.folders,
+    });
+    expect(written.size).toBe(zipAt(written.path).length);
+    const names = entriesOf(zipAt(written.path)).map(({ name }) => name);
+    expect(names[0]).toBe('manifest.json');
+    return { names: names.slice(1), missing: written.missing };
+  }
+
+  it('reports nothing missing when everything can be read', async () => {
+    const { names, missing } = await packed();
+
+    expect(names).toEqual(EVERYTHING);
+    expect(missing).toEqual({ databaseFiles: 0, walFiles: 0, storedFiles: 0, folders: 0 });
+  });
+
+  it('packs the other files of a folder with one defective entry', async () => {
+    files.addFile(`${DOCUMENTS}/data/files/${OTHER_PHOTO}`, bytes('broken'));
+    files.breakEntry(`${DOCUMENTS}/data/files/${OTHER_PHOTO}`);
+
+    const { names, missing } = await packed();
+
+    expect(names).toEqual(EVERYTHING);
+    // The entry, and the folder: the second listing cannot prove that it is complete.
+    expect(missing).toEqual({ databaseFiles: 0, walFiles: 0, storedFiles: 1, folders: 1 });
+  });
+
+  it('packs the rest when a folder below files/ cannot be listed at all', async () => {
+    files.addFile(`${DOCUMENTS}/data/files/document/a.pdf`, bytes('pdf'));
+    files.unreadableFolders.add(`${DOCUMENTS}/data/files/document`);
+
+    const { names, missing } = await packed();
+
+    expect(names).toEqual(EVERYTHING);
+    expect(missing).toEqual({ databaseFiles: 0, walFiles: 0, storedFiles: 0, folders: 1 });
+  });
+
+  it('packs the rest when the second listing throws too', async () => {
+    files.unreadableFolders.add(`${DOCUMENTS}/data/files`);
+    files.listPossiblyIncomplete = () => {
+      throw new Error('EIO');
+    };
+
+    const { names, missing } = await packed();
+
+    expect(names).toEqual(['data/home.db', 'data/home.db-wal']);
+    expect(missing).toEqual({ databaseFiles: 0, walFiles: 0, storedFiles: 0, folders: 1 });
+  });
+
+  it('packs home.db when the document directory cannot be listed', async () => {
+    files.addFile(`${DOCUMENTS}/data.previous/home.db`, bytes('previous'));
+    files.unreadableFolders.add(DOCUMENTS);
+
+    const { names, missing } = await packed();
+
+    expect(names).toEqual([...EVERYTHING, 'data.previous/home.db']);
+    expect(missing).toEqual({ databaseFiles: 0, walFiles: 0, storedFiles: 0, folders: 1 });
+  });
+
+  it('finds data.damaged-<ms>/ next to a defective entry, and packs no folder twice', async () => {
+    files.addFile(`${DOCUMENTS}/data.damaged-5/home.db`, bytes('damaged'));
+    files.addFile(`${DOCUMENTS}/broken`, bytes('broken'));
+    files.breakEntry(`${DOCUMENTS}/broken`);
+
+    const { names, missing } = await packed();
+
+    expect(names).toEqual([...EVERYTHING, 'data.damaged-5/home.db']);
+    expect(missing).toEqual({ databaseFiles: 0, walFiles: 0, storedFiles: 0, folders: 1 });
+  });
+
+  it.each(['lstat', 'realpath'] as const)(
+    'packs the other data folders when %s fails for one',
+    async (operation) => {
+      files.addFile(`${DOCUMENTS}/data.previous/home.db`, bytes('previous'));
+      files.stat.failOn(operation, `${DOCUMENTS}/data.previous`, new Error('EIO'));
+
+      const { names, missing } = await packed();
+
+      expect(names).toEqual(EVERYTHING);
+      expect(missing).toEqual({ databaseFiles: 0, walFiles: 0, storedFiles: 0, folders: 1 });
+    },
+  );
+
+  it('counts home.db-wal that cannot be examined and a home.db that is a link', async () => {
     files.stat.failOn('lstat', `${DOCUMENTS}/data/home.db-wal`, new Error('EIO'));
+    files.addSymlink(`${DOCUMENTS}/data.failed/home.db`, '/elsewhere/home.db');
+
+    const { names, missing } = await packed();
+
+    expect(names).toEqual(['data/home.db', `data/files/${PHOTO}`]);
+    expect(missing).toEqual({ databaseFiles: 1, walFiles: 1, storedFiles: 0, folders: 0 });
+  });
+
+  it('counts a file whose real path cannot be read and one that is listed but not there', async () => {
+    files.stat.failOn('realpath', `${DOCUMENTS}/data/files/${PHOTO}`, new Error('EIO'));
+    files.addFile(`${DOCUMENTS}/data/files/${OTHER_PHOTO}`, bytes('gone'));
+    files.stat.remove(`${DOCUMENTS}/data/files/${OTHER_PHOTO}`);
+
+    const { names, missing } = await packed();
+
+    expect(names).toEqual(['data/home.db', 'data/home.db-wal']);
+    expect(missing).toEqual({ databaseFiles: 0, walFiles: 0, storedFiles: 2, folders: 0 });
+  });
+
+  it.each([
+    [
+      'a stored file',
+      `${DOCUMENTS}/data/files/${PHOTO}`,
+      { databaseFiles: 0, walFiles: 0, storedFiles: 1 },
+    ],
+    ['home.db', `${DOCUMENTS}/data/home.db`, { databaseFiles: 1, walFiles: 0, storedFiles: 0 }],
+    [
+      'home.db-wal',
+      `${DOCUMENTS}/data/home.db-wal`,
+      { databaseFiles: 0, walFiles: 1, storedFiles: 0 },
+    ],
+  ])('leaves out %s whose content cannot be read', async (_case, path, counts) => {
+    files.onOpen = (opened) => {
+      if (opened === path) throw new Error(`EIO ${path}`);
+    };
+
+    const { names, missing } = await packed();
+
+    expect(names).toEqual(EVERYTHING.filter((name) => `${DOCUMENTS}/${name}` !== path));
+    expect(missing).toEqual({ ...counts, folders: 0 });
+  });
+
+  it('leaves out a stored file whose size is not the one lstat reported', async () => {
+    const node = files.tree.get(`${DOCUMENTS}/data/files/${PHOTO}`);
+    if (node?.type !== 'file') throw new Error('setup');
+    node.data = bytes('cut');
+
+    const { names, missing } = await packed();
+
+    expect(names).toEqual(['data/home.db', 'data/home.db-wal']);
+    expect(missing).toEqual({ databaseFiles: 0, walFiles: 0, storedFiles: 1, folders: 0 });
+  });
+
+  it.each([-1, 0.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1])(
+    'leaves out only the stored file whose reported size is %p',
+    async (size) => {
+      files.stat.addFile(`${DOCUMENTS}/data/files/${PHOTO}`, size);
+
+      const { names, missing } = await packed();
+
+      expect(names).toEqual(['data/home.db', 'data/home.db-wal']);
+      expect(missing).toEqual({ databaseFiles: 0, walFiles: 0, storedFiles: 1, folders: 0 });
+    },
+  );
+
+  it('reports too little storage for a valid but huge size, before reading any file', async () => {
+    files.stat.addFile(`${DOCUMENTS}/data/files/${PHOTO}`, 2 ** 50);
+    const opened: string[] = [];
+    files.onOpen = (path) => {
+      opened.push(path);
+    };
+
+    const error = await failureOf(writeSupportData(options()));
+
+    expect(error.detail.code).toBe('insufficient-storage');
+    expect(opened).toEqual([]);
+  });
+
+  it('fails when not one file can be read, rather than sharing an empty ZIP', async () => {
+    files.onOpen = () => {
+      throw new Error('EIO');
+    };
 
     const error = await failureOf(writeSupportData(options()));
 
     expect(error.detail).toEqual({ code: 'support-data-failed', reason: 'error' });
+    expect(error.cause).toBeInstanceOf(SupportDataUnreadableError);
+    expect(supportEntries()).toEqual([]);
+  });
+
+  it('fails when a stored file can be read for its checksum but not for the ZIP', async () => {
+    files.onOpen = (opened, openedBefore) => {
+      if (opened.endsWith('.jpg') && openedBefore === 1) throw new Error('EIO');
+    };
+
+    const error = await failureOf(writeSupportData(options()));
+
+    expect(error.detail).toEqual({ code: 'support-data-failed', reason: 'error' });
+    expect(supportEntries()).toEqual([]);
+  });
+
+  it('writes no path or error text of a defective entry into the manifest', async () => {
+    files.addFile(`${DOCUMENTS}/data/files/${OTHER_PHOTO}`, bytes('broken'));
+    files.breakEntry(`${DOCUMENTS}/data/files/${OTHER_PHOTO}`);
+
+    const written = await writeSupportData(options());
+
+    const manifest = entriesOf(zipAt(written.path))[0]?.data ?? '';
+    expect(manifest).toContain(
+      '"missing":{"database_files":0,"wal_files":0,"stored_files":1,"folders":1}',
+    );
+    expect(manifest).not.toContain('EIO');
+    expect(manifest).not.toContain('photo');
   });
 });
 
@@ -508,6 +735,7 @@ describe('writeSupportData: the manifest (AC 2)', () => {
         failed: { count: 0, last_at: null },
       },
       purge_files_kept: { manual: 0, automatic: 0, pending: 0 },
+      missing: { database_files: 0, wal_files: 0, stored_files: 0, folders: 0 },
     });
   });
 
@@ -647,7 +875,38 @@ describe('encodeSupportDataManifest', () => {
     walCheckpoint: 'truncated' as SupportWalCheckpoint,
     walCheckpointMisses: createWalCheckpointMissCounter().read(),
     purgeFilesKept: createKeptPurgedFilesCounter().read(),
+    missing: { databaseFiles: 0, walFiles: 0, storedFiles: 0, folders: 0 } as MissingSupportData,
   };
+
+  it('writes only the four counts of what is missing (ADR-0050)', () => {
+    const missing = {
+      databaseFiles: 1,
+      walFiles: 4,
+      storedFiles: 2,
+      folders: 3,
+      path: SECRET_TEXT,
+    } as MissingSupportData;
+
+    const text = String.fromCharCode(...encodeSupportDataManifest({ ...input, missing }));
+
+    expect(text).not.toContain(SECRET_TEXT);
+    expect(JSON.parse(text).missing).toEqual({
+      database_files: 1,
+      wal_files: 4,
+      stored_files: 2,
+      folders: 3,
+    });
+  });
+
+  it.each([
+    ['a negative count', { databaseFiles: -1 }],
+    ['a fractional count', { storedFiles: 0.5 }],
+    ['a missing count', { folders: undefined }],
+  ])('refuses what is missing with %s', (_label, change) => {
+    const missing = { ...input.missing, ...change } as MissingSupportData;
+
+    expect(() => encodeSupportDataManifest({ ...input, missing })).toThrow(RangeError);
+  });
 
   it('writes only the three counts of the files the purges left', () => {
     const kept = {

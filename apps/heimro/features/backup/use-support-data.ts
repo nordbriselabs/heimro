@@ -14,19 +14,21 @@ import {
   SupportDataError,
   type SupportDataFailure,
   type SupportDataState,
+  type WrittenSupportData,
 } from '../../services/backup/support-data';
+import type { MissingSupportData } from '../../services/backup/support-data-gaps';
 import type { AskDialog } from '../../services/dialog';
 import { nextFrame } from './next-frame';
 
 /** What sharing support data needs from the device; must be stable. */
 export interface SupportDataService {
   /**
-   * Writes the support data for the dead end `state` and resolves with the path of its ZIP. The
-   * previous one is deleted first.
+   * Writes the support data for the dead end `state` and resolves with its ZIP and what that lacks.
+   * The previous one is deleted first.
    *
    * @throws {SupportDataError} if it could not be written; nothing of it stays then.
    */
-  writeSupportData(state: SupportDataState): Promise<string>;
+  writeSupportData(state: SupportDataState): Promise<WrittenSupportData>;
   /**
    * Checks the ZIP at `zipPath` and opens the share dialog, unless `signal` is aborted by then;
    * rejects if it cannot.
@@ -48,6 +50,8 @@ export type SupportDataProgress =
 export interface SupportDataOnDevice {
   /** Whether a share dialog opened and closed for it, so an app may still be reading it. */
   readonly shared: boolean;
+  /** What the file lacks (ADR-0050). */
+  readonly missing: MissingSupportData;
 }
 
 /** The progress, the file and what the button does. */
@@ -66,7 +70,7 @@ interface Visit {
   aborted: boolean;
   running: boolean;
   /** The file to share again and the dead end its manifest names, or null to write a new one. */
-  file: { readonly state: SupportDataState; readonly zipPath: string } | null;
+  file: { readonly state: SupportDataState; readonly written: WrittenSupportData } | null;
 }
 
 const NONE: SupportDataProgress = Object.freeze({ kind: 'none' });
@@ -109,9 +113,9 @@ export function useSupportData(service: SupportDataService, ask: AskDialog): Sup
         if (!visit.aborted) setFile(next);
       };
 
-      const writtenFile = async (): Promise<string | null> => {
+      const writtenFile = async (): Promise<WrittenSupportData | null> => {
         // Shared again as it is: the target of the first share may still be reading it.
-        if (visit.file?.state === state) return visit.file.zipPath;
+        if (visit.file?.state === state) return visit.file.written;
         show({ kind: 'writing' });
         // The first steps block the JS thread, so the screen draws its busy state before them.
         await nextFrame();
@@ -119,10 +123,10 @@ export function useSupportData(service: SupportDataService, ask: AskDialog): Sup
         // Writing deletes the previous file first.
         showFile(null);
         try {
-          const zipPath = await service.writeSupportData(state);
-          visit.file = { state, zipPath };
-          showFile({ shared: false });
-          return zipPath;
+          const written = await service.writeSupportData(state);
+          visit.file = { state, written };
+          showFile({ shared: false, missing: written.missing });
+          return written;
         } catch (error) {
           visit.file = null;
           const failure = error instanceof SupportDataError ? error.detail : UNEXPECTED_FAILURE;
@@ -142,13 +146,13 @@ export function useSupportData(service: SupportDataService, ask: AskDialog): Sup
           dismissChoice: 'cancel',
         });
         if (choice !== 'share' || visit.aborted) return;
-        const zipPath = await writtenFile();
-        if (zipPath === null || visit.aborted) return;
+        const written = await writtenFile();
+        if (written === null || visit.aborted) return;
         show({ kind: 'sharing' });
         try {
-          await service.shareSupportData(zipPath, visit);
+          await service.shareSupportData(written.path, visit);
           show(NONE);
-          showFile({ shared: true });
+          showFile({ shared: true, missing: written.missing });
         } catch {
           // The next try writes a new file, in case this one cannot be read.
           visit.file = null;

@@ -8,19 +8,35 @@
  * Every decision is made with the injected `FileStat` (ADR-0015): `lstat` never follows a link,
  * so a link, a socket or a device is skipped, and every file's `realpath` must lie inside the
  * real path of its data folder. Only reads: nothing is renamed, deleted or opened as a database.
+ *
+ * What cannot be packed is counted, never silently left out (ADR-0050, `support-data-gaps.ts`).
  */
 import { isStoredFilePath } from '@nordbrise/home-core';
 
 import { DATA_FOLDER, DATABASE_FILE, joinPath } from '../database/paths';
-import type { FileStat } from '../files/file-stat';
+import type { EntryStat, FileStat } from '../files/file-stat';
 import { DATA_DAMAGED_PREFIX, DATA_DISCARD_FOLDER, RESTORE_STAGING_FOLDER } from './backup-layout';
 import { STORED_FILES_FOLDER } from './snapshot-files';
+import {
+  CountedGaps,
+  STOP_AT_FIRST_ERROR,
+  type GapKind,
+  type GapTolerantFiles,
+  type MissingSupportData,
+  type SourceGaps,
+} from './support-data-gaps';
 
 /**
  * The write-ahead log next to `home.db`; packed raw, since it may hold the latest writes. Also
  * counted by the safety backup's estimate (`safety-backup-estimate.ts`).
  */
 export const WAL_FILE = `${DATABASE_FILE}-wal`;
+
+/** The database files of a data folder in the order they are packed, with what each counts as. */
+const DATABASE_FILES = [
+  [DATABASE_FILE, 'databaseFiles'],
+  [WAL_FILE, 'walFiles'],
+] as const;
 
 /** Most segments of a stored file path (ADR-0012 §1, path rule). */
 const MAX_STORED_PATH_SEGMENTS = 8;
@@ -49,9 +65,18 @@ export interface SupportDataSource {
   readonly size: number;
   /** The real path of its data folder, which the file's real path must stay inside. */
   readonly folderRealPath: string;
+  /** What it counts as if it cannot be read after all. */
+  readonly kind: Exclude<GapKind, 'folders'>;
 }
 
-/** What `findSupportDataSources` reads. */
+/** What `findSupportDataSources` found. */
+export interface FoundSupportData {
+  readonly sources: readonly SupportDataSource[];
+  /** What is there but could not be found or examined. */
+  readonly missing: MissingSupportData;
+}
+
+/** What `findDataFolderSources` reads. */
 export interface SupportDataSourceFiles {
   /** File facts without following links (ADR-0015). */
   readonly fileStat: FileStat;
@@ -76,24 +101,46 @@ export class SupportDataSourceOutsideError extends Error {
 /**
  * Every file support data packs, in a fixed order: data folders by name, and per folder
  * `home.db`, `home.db-wal`, then the stored files depth-first by name. An entry that is no regular
- * file (a folder, a link, another type) or whose name breaks the path rule is left out.
+ * file (a link, another type), whose name breaks the path rule, that cannot be examined or whose
+ * reported size no file can have is left out and counted in `missing`.
+ *
+ * The native `list` types every entry of a folder and throws at the first one it cannot type,
+ * without saying which. The names then come from `listPossiblyIncomplete` and each one is examined
+ * on its own, so one defective entry does not cost its whole folder. That list can lack names
+ * without an error, so the folder counts as not fully known however good the list looks. If it is
+ * the document directory, the fixed data folder names are looked up as well.
  *
  * @param documentDirectory the app's document directory, a plain absolute path.
  * @throws {SupportDataSourceOutsideError} if a file resolves outside its data folder.
- * @throws whatever `FileStat` or `list` throws: an unreadable entry ends the support data, it is
- *   never silently left out. The native `list` types every entry of the folder, so one defective
- *   entry in `data/files/` is enough, whatever its name. Kept that way (#335): `list` does not say
- *   which entry failed, so skipping it would take the expo-file-system listing, which may be
- *   incomplete without an error, and the ZIP has no field to say that a file is missing.
  */
 export function findSupportDataSources(
   documentDirectory: string,
-  files: SupportDataSourceFiles,
-): SupportDataSource[] {
-  const folderNames = [...files.list(documentDirectory)].filter(isDataFolderName).sort();
-  return folderNames.flatMap((folderName) =>
-    findDataFolderSources(joinPath(documentDirectory, folderName), folderName, files),
-  );
+  files: GapTolerantFiles,
+): FoundSupportData {
+  const gaps = new CountedGaps(files);
+  let names: readonly string[];
+  try {
+    names = files.list(documentDirectory);
+  } catch {
+    names = [...FIXED_DATA_FOLDERS, ...gaps.listFailed(documentDirectory)];
+  }
+  const sources = sortedNames(names)
+    .filter(isDataFolderName)
+    .flatMap((folderName) =>
+      findDataFolderSources(joinPath(documentDirectory, folderName), folderName, files, gaps),
+    )
+    .filter((source) => {
+      // `FileStat` does not check the size, and the ZIP plan refuses the whole archive for one.
+      const isValid = Number.isSafeInteger(source.size) && source.size >= 0;
+      if (!isValid) gaps.leftOut(source.kind);
+      return isValid;
+    });
+  return { sources, missing: gaps.read() };
+}
+
+/** Each name once, sorted: a damaged folder may name an entry twice, a ZIP must not. */
+function sortedNames(names: readonly string[]): string[] {
+  return [...new Set(names)].sort();
 }
 
 /** Whether `name` is one of the data folders ADR-0012 §6 names. */
@@ -111,30 +158,34 @@ function isDataFolderName(name: string): boolean {
  * followed). Also used for the size estimate of the safety backup (`safety-backup-estimate.ts`).
  *
  * @param folderName the folder's name, the first segment of every source's `name`.
- * @throws as `findSupportDataSources` does.
+ * @param gaps what to do with an entry that cannot be read. The default ends with its error, for
+ *   the estimate, which must never count such an entry as 0 bytes.
+ * @throws {SupportDataSourceOutsideError} if a file resolves outside the data folder.
+ * @throws whatever `FileStat` or `list` throws, with the default `gaps`.
  */
 export function findDataFolderSources(
   folderPath: string,
   folderName: string,
   files: SupportDataSourceFiles,
+  gaps: SourceGaps = STOP_AT_FIRST_ERROR,
 ): SupportDataSource[] {
-  const { fileStat } = files;
-  if (fileStat.lstat(folderPath)?.type !== 'directory') return [];
-  const folder: DataFolder = {
-    name: folderName,
-    path: folderPath,
-    canonicalPath: fileStat.realpath(folderPath),
+  if (!isDirectory(folderPath, files, gaps)) return [];
+  const canonicalPath = readOrGap('folders', gaps, () => files.fileStat.realpath(folderPath));
+  if (canonicalPath === null) return [];
+  const walk: Walk = {
+    folder: { name: folderName, path: folderPath, canonicalPath },
+    files,
+    gaps,
+    sources: [],
   };
-  const sources: SupportDataSource[] = [];
-  for (const databaseFile of [DATABASE_FILE, WAL_FILE]) {
-    const source = regularFileSource(folder, databaseFile, files);
-    if (source !== null) sources.push(source);
+  for (const [databaseFile, kind] of DATABASE_FILES) {
+    const entry = entryAt(joinPath(folderPath, databaseFile), kind, files, gaps);
+    if (entry !== null) addRegularFile(walk, databaseFile, kind, entry);
   }
-  const storedFilesPath = joinPath(folderPath, STORED_FILES_FOLDER);
-  if (fileStat.lstat(storedFilesPath)?.type === 'directory') {
-    collectStoredFiles(folder, '', files, sources);
+  if (isDirectory(joinPath(folderPath, STORED_FILES_FOLDER), files, gaps)) {
+    collectStoredFiles(walk, '');
   }
-  return sources;
+  return walk.sources;
 }
 
 /** A data folder found, with the real path its files must lie in. */
@@ -144,58 +195,116 @@ interface DataFolder {
   readonly canonicalPath: string;
 }
 
+/** The walk of one data folder and the files it found so far. */
+interface Walk {
+  readonly folder: DataFolder;
+  readonly files: SupportDataSourceFiles;
+  readonly gaps: SourceGaps;
+  readonly sources: SupportDataSource[];
+}
+
+/** What `read` returns, or null after telling `gaps` that it threw. */
+function readOrGap<T>(kind: GapKind, gaps: SourceGaps, read: () => T): T | null {
+  try {
+    return read();
+  } catch (error) {
+    gaps.unreadable(kind, error);
+    return null;
+  }
+}
+
+/** The entry at `path`; null if there is none, or none that can be examined (a gap). */
+function entryAt(
+  path: string,
+  kind: GapKind,
+  files: SupportDataSourceFiles,
+  gaps: SourceGaps,
+): EntryStat | null {
+  return readOrGap(kind, gaps, () => files.fileStat.lstat(path));
+}
+
+/** Whether a folder is at `path`. Anything else there is a gap; nothing there is none. */
+function isDirectory(path: string, files: SupportDataSourceFiles, gaps: SourceGaps): boolean {
+  const entry = entryAt(path, 'folders', files, gaps);
+  if (entry === null) return false;
+  if (entry.type === 'directory') return true;
+  gaps.leftOut('folders');
+  return false;
+}
+
 /**
  * Adds the stored files below `files/<storedFolder>` (`''` for `files/` itself), depth-first by
  * name. A folder is entered only while a file below it can still pass the path rule.
  */
-function collectStoredFiles(
-  folder: DataFolder,
-  storedFolder: string,
-  files: SupportDataSourceFiles,
-  sources: SupportDataSource[],
-): void {
+function collectStoredFiles(walk: Walk, storedFolder: string): void {
+  const { folder, files, gaps } = walk;
   const storedFilesPath = joinPath(folder.path, STORED_FILES_FOLDER);
   const listedPath =
     storedFolder === '' ? storedFilesPath : joinPath(storedFilesPath, storedFolder);
-  for (const name of [...files.list(listedPath)].sort()) {
+  let names: readonly string[];
+  try {
+    names = files.list(listedPath);
+  } catch (error) {
+    names = gaps.listFailed(listedPath, error);
+  }
+  for (const name of sortedNames(names)) {
     const storedPath = storedFolder === '' ? name : `${storedFolder}${SEPARATOR}${name}`;
-    // A name outside the rule is not looked at further. The native `list` has already typed it,
-    // and would have thrown if that failed (`findSupportDataSources`).
-    if (!isStoredFilePath(storedPath)) continue;
-    const relativePath = `${STORED_FILES_FOLDER}${SEPARATOR}${storedPath}`;
-    const entry = files.fileStat.lstat(joinPath(folder.path, relativePath));
-    if (entry?.type === 'directory') {
-      if (segmentCount(storedPath) < MAX_STORED_PATH_SEGMENTS) {
-        collectStoredFiles(folder, storedPath, files, sources);
-      }
+    // The app never writes such a name, so it is a damaged or foreign one and not looked at
+    // further. One with U+FFFD (bytes that are no UTF-8) can only come from the second listing: the
+    // native `list` refuses the whole folder for it.
+    if (!isStoredFilePath(storedPath)) {
+      gaps.leftOut('storedFiles');
       continue;
     }
-    const source = regularFileSource(folder, relativePath, files);
-    if (source !== null) sources.push(source);
+    const relativePath = `${STORED_FILES_FOLDER}${SEPARATOR}${storedPath}`;
+    const path = joinPath(folder.path, relativePath);
+    const entry = readOrGap('storedFiles', gaps, () => {
+      const listed = files.fileStat.lstat(path);
+      // Listed but not there: nothing deletes a file while support data holds the data lock.
+      if (listed === null) gaps.leftOut('storedFiles');
+      return listed;
+    });
+    if (entry === null) continue;
+    if (entry.type !== 'directory') {
+      addRegularFile(walk, relativePath, 'storedFiles', entry);
+    } else if (segmentCount(storedPath) < MAX_STORED_PATH_SEGMENTS) {
+      collectStoredFiles(walk, storedPath);
+    } else {
+      gaps.leftOut('folders');
+    }
   }
 }
 
 /**
- * The source for `<folder>/<relativePath>` if it is a regular file, checked to lie inside the
- * folder's real path; null for anything else (missing, a folder, a link, another type).
+ * Adds `<folder>/<relativePath>`, whose `lstat` is `entry`, if it is a regular file; a folder, a
+ * link or another type is a gap.
+ *
+ * @throws {SupportDataSourceOutsideError} if it lies outside the folder's real path.
  */
-function regularFileSource(
-  folder: DataFolder,
+function addRegularFile(
+  walk: Walk,
   relativePath: string,
-  files: SupportDataSourceFiles,
-): SupportDataSource | null {
+  kind: SupportDataSource['kind'],
+  entry: EntryStat,
+): void {
+  const { folder, files, gaps, sources } = walk;
+  if (entry.type !== 'file') {
+    gaps.leftOut(kind);
+    return;
+  }
   const path = joinPath(folder.path, relativePath);
-  const entry = files.fileStat.lstat(path);
-  if (entry?.type !== 'file') return null;
-  if (!files.fileStat.realpath(path).startsWith(`${folder.canonicalPath}${SEPARATOR}`)) {
+  const realPath = readOrGap(kind, gaps, () => files.fileStat.realpath(path));
+  if (realPath === null) return;
+  if (!realPath.startsWith(`${folder.canonicalPath}${SEPARATOR}`)) {
     throw new SupportDataSourceOutsideError();
   }
-  return {
+  sources.push({
     name: `${folder.name}${SEPARATOR}${relativePath}`,
     path,
     size: entry.size,
     folderRealPath: folder.canonicalPath,
-  };
+    kind,
+  });
 }
 
 function segmentCount(storedPath: string): number {

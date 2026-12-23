@@ -8,6 +8,11 @@ import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
 import { format } from '../../i18n/format';
 import type { SupportDataFailure } from '../../services/backup/support-data';
+import {
+  isIncomplete,
+  lacksDatabaseFile,
+  type MissingSupportData,
+} from '../../services/backup/support-data-gaps';
 import { megabytesRoundedUp } from '../../services/storage-megabytes';
 import { ActionButton } from '../ui/action-button';
 import { useAnnouncement } from '../ui/save-failure';
@@ -54,6 +59,41 @@ export function SupportDataWaitNote({ file }: { readonly file: SupportDataOnDevi
   useAnnouncement(file, text);
   if (text === null) return null;
   return <MessageBox message={{ tone: 'plain', title: null, lines: [text], buttons: [] }} />;
+}
+
+/**
+ * Says that the file lacks something (ADR-0050): on its own line that a database file is missing,
+ * since that can cost many entries, and how many stored files, as far as that is known.
+ * Shown as long as the file is there, also before and after it is shared.
+ */
+export function SupportDataMissingNote({ file }: { readonly file: SupportDataOnDevice | null }) {
+  const { t } = useTranslation();
+  const missing = file?.missing ?? null;
+  const message = missing === null || !isIncomplete(missing) ? null : missingMessage(missing, t);
+  useAnnouncement(missing, announcementOf(message));
+  return message === null ? null : <MessageBox message={message} />;
+}
+
+function missingMessage(missing: MissingSupportData, t: TFunction): Message {
+  const { storedFiles } = missing;
+  return {
+    tone: 'plain',
+    title: t('supportData.missing.title'),
+    lines: [
+      ...(lacksDatabaseFile(missing) ? [t('supportData.missing.database')] : []),
+      ...(storedFiles > 0
+        ? [
+            t('supportData.missing.storedFiles', {
+              count: storedFiles,
+              number: format.number(storedFiles),
+            }),
+          ]
+        : []),
+      ...(missing.folders > 0 ? [t('supportData.missing.folders')] : []),
+      t('supportData.missing.shareAnyway'),
+    ],
+    buttons: [],
+  };
 }
 
 function messageOf(

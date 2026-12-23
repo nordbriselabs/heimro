@@ -17,7 +17,10 @@
  *    purged rows' files the purges left on the device as `purge_files_kept` (ADR-0026 §4);
  * 3. find the files and check the space: archive size plus the 200 MB reserve, before anything is
  *    written;
- * 4. read every file once for its CRC-32, each size compared with what `lstat` reported;
+ * 4. read every file once for its CRC-32, each size compared with what `lstat` reported. A file
+ *    that cannot be read is left out and counted, like an entry step 3 could not examine
+ *    (ADR-0050): the counts go into the manifest as `missing` and to the screen. Only if nothing
+ *    is left to pack does the write fail;
  * 5. write `<cache>/support/<random 128-bit name>/<name>.zip.partial`, each file read again and
  *    checked against step 4, then rename it to `<name>.zip`.
  *
@@ -62,11 +65,12 @@ import {
 import type { DataLock } from './data-lock';
 import { FileTruncatedError, readFileChunks, type ReadableFileHandle } from './file-digest';
 import { checkedFreeStorage } from './snapshot-files';
+import { isIncomplete, type GapTolerantFiles, type MissingSupportData } from './support-data-gaps';
 import {
   findSupportDataSources,
   SupportDataSourceOutsideError,
+  type FoundSupportData,
   type SupportDataSource,
-  type SupportDataSourceFiles,
 } from './support-data-sources';
 
 /** `<cache>/support/`: the one folder support data lives in. */
@@ -164,7 +168,7 @@ export interface WritableFile {
  * Adapter: the file access of support data, over expo-file-system on the device and an in-memory
  * fake in tests. Paths are plain absolute paths; each call throws if it fails.
  */
-export interface SupportDataFiles extends SupportDataSourceFiles, CacheCopyFiles {
+export interface SupportDataFiles extends GapTolerantFiles, CacheCopyFiles {
   /** Creates the folder `path`, whose parent exists; throws if anything sits at `path`. */
   createDirectory(path: string): void;
   /** The free bytes on the volume (`Paths.availableDiskSpace`); null if unknown. */
@@ -227,6 +231,8 @@ export interface WrittenSupportData {
   readonly path: string;
   /** Its size in bytes. */
   readonly size: number;
+  /** What it lacks, as its manifest says (ADR-0050); the screen tells the user. */
+  readonly missing: MissingSupportData;
 }
 
 /** Why no support data was written, discriminated by `code`. */
@@ -298,6 +304,18 @@ class SupportFileChangedError extends Error {
 }
 
 /**
+ * Something is there, but not one file of it can be read, so the ZIP would hold the manifest alone.
+ * Mapped to `support-data-failed` `error`.
+ */
+export class SupportDataUnreadableError extends Error {
+  override readonly name = 'SupportDataUnreadableError';
+
+  constructor() {
+    super('no support data file can be read');
+  }
+}
+
+/**
  * The archive written differs from the one planned. A bug; mapped to `support-data-failed`
  * `error`.
  */
@@ -322,8 +340,13 @@ class SupportArchiveMismatchError extends Error {
  * files the purges of this session left on the device, and those whose note is not shown yet
  * (ADR-0026 §4; #167). Counts only.
  *
+ * `missing` is `{ "database_files": <n>, "wal_files": <n>, "stored_files": <n>, "folders": <n> }`
+ * (ADR-0050): what is on the device but not in the ZIP. Always written; support data without it is
+ * from an older app version. Counts only.
+ *
  * @throws {RangeError} if `createdAt` is no safe integer ≥ 0, or `state`, `walCheckpoint`,
- *   a count of `walCheckpointMisses` or `purgeFilesKept` or an `app` field is not of its form.
+ *   a count of `walCheckpointMisses`, `purgeFilesKept` or `missing` or an `app` field is not of its
+ *   form.
  */
 export function encodeSupportDataManifest(input: {
   readonly app: SupportDataApp;
@@ -332,6 +355,7 @@ export function encodeSupportDataManifest(input: {
   readonly walCheckpoint: SupportWalCheckpoint;
   readonly walCheckpointMisses: WalCheckpointMissCounts;
   readonly purgeFilesKept: KeptPurgedFilesCounts;
+  readonly missing: MissingSupportData;
 }): Uint8Array {
   const { app, createdAt, state, walCheckpoint, walCheckpointMisses, purgeFilesKept } = input;
   if (!Number.isSafeInteger(createdAt) || createdAt < 0) {
@@ -356,6 +380,7 @@ export function encodeSupportDataManifest(input: {
     wal_checkpoint: walCheckpoint,
     wal_checkpoint_misses: encodedMisses(walCheckpointMisses),
     purge_files_kept: encodedKeptFiles(purgeFilesKept),
+    missing: encodedMissing(input.missing),
   });
   // Every character is ASCII (checked above), so one character is one UTF-8 byte.
   return Uint8Array.from(json, (character) => character.charCodeAt(0));
@@ -396,6 +421,24 @@ function encodedKeptFiles(kept: KeptPurgedFilesCounts): KeptPurgedFilesCounts {
     throw new RangeError('purge_files_kept must hold three counts');
   }
   return { manual, automatic, pending };
+}
+
+/**
+ * The manifest's `missing`, built from the four known counts only.
+ *
+ * @throws {RangeError} if a count is no safe integer ≥ 0.
+ */
+function encodedMissing(missing: MissingSupportData): Record<string, number> {
+  const { databaseFiles, walFiles, storedFiles, folders } = missing;
+  if (![databaseFiles, walFiles, storedFiles, folders].every(isCount)) {
+    throw new RangeError('missing must hold four counts');
+  }
+  return {
+    database_files: databaseFiles,
+    wal_files: walFiles,
+    stored_files: storedFiles,
+    folders,
+  };
 }
 
 /** A safe integer ≥ 0. */
@@ -493,17 +536,22 @@ async function writeSteps(options: WriteSupportDataOptions): Promise<WrittenSupp
   // Before the files are found: the checkpoint changes the sizes `lstat` reports.
   const walCheckpoint = checkpointLiveDatabase(options.liveDatabase);
 
-  const manifest = encodeSupportDataManifest({
+  const facts = {
     app: options.app,
     createdAt: options.now(),
     state: options.state,
     walCheckpoint,
     walCheckpointMisses: options.walCheckpointMisses(),
     purgeFilesKept: options.purgeFilesKept(),
-  });
-  const sources = findSupportDataSources(options.documentDirectory, files);
-  const checkedSize = checkSpace(manifest, sources, files);
-  const checked = await checksumSources(sources, files);
+  };
+  const found = findSupportDataSources(options.documentDirectory, files);
+  // Before the long read of step 4, so a full device is reported at once.
+  checkSpace(encodeSupportDataManifest({ ...facts, missing: found.missing }), found.sources, files);
+  const { checked, missing } = await checksumSources(found, files);
+  if (checked.length === 0 && isIncomplete(missing)) throw new SupportDataUnreadableError();
+  const manifest = encodeSupportDataManifest({ ...facts, missing });
+  // Again: step 4 may have left files out and changed the manifest.
+  const checkedSize = checkSpace(manifest, checked, files);
   const plan = planStoredZip(zipEntries(manifest, checked));
   if (plan.archiveSize !== checkedSize) throw new SupportArchiveMismatchError();
 
@@ -516,7 +564,7 @@ async function writeSteps(options: WriteSupportDataOptions): Promise<WrittenSupp
   const partialPath = `${finalPath}${PARTIAL_SUFFIX}`;
   await writeArchive({ plan, manifest, sources: checked, files, partialPath });
   files.rename(partialPath, finalPath);
-  return { path: finalPath, size: plan.archiveSize };
+  return { path: finalPath, size: plan.archiveSize, missing };
 }
 
 /** The archive size, checked against the free storage with the reserve (ADR-0012 §7). */
@@ -561,23 +609,62 @@ function checkpointLiveDatabase(liveDatabase: () => SyncDatabase | null): Suppor
   }
 }
 
-/** Step 4: one read per file for its CRC-32; a size other than `lstat`'s is a changed file. */
+/**
+ * Step 4: one read per file for its CRC-32; a size other than `lstat`'s is a changed file. A file
+ * that cannot be read is left out and added to what `found` is missing (ADR-0050).
+ *
+ * @throws as `assertLeavingOut` does.
+ */
 async function checksumSources(
-  sources: readonly SupportDataSource[],
+  found: FoundSupportData,
   files: SupportDataFiles,
-): Promise<CheckedSource[]> {
+): Promise<{ checked: CheckedSource[]; missing: MissingSupportData }> {
   const checked: CheckedSource[] = [];
-  for (const source of sources) {
-    let checksum = 0;
-    const size = await readingSource(files, source, (handle) =>
-      readFileChunks(handle, (chunk) => {
-        checksum = crc32(chunk, checksum);
-      }),
-    );
-    if (size !== source.size) throw new SupportFileChangedError();
-    checked.push({ ...source, crc32: checksum });
+  const unreadable = { databaseFiles: 0, walFiles: 0, storedFiles: 0 };
+  for (const source of found.sources) {
+    try {
+      checked.push({ ...source, crc32: await checksumOf(source, files) });
+    } catch (error) {
+      assertLeavingOut(source, error);
+      unreadable[source.kind] += 1;
+    }
   }
-  return checked;
+  const missing: MissingSupportData = {
+    databaseFiles: found.missing.databaseFiles + unreadable.databaseFiles,
+    walFiles: found.missing.walFiles + unreadable.walFiles,
+    storedFiles: found.missing.storedFiles + unreadable.storedFiles,
+    folders: found.missing.folders,
+  };
+  return { checked, missing };
+}
+
+/** The CRC-32 of the whole file. */
+async function checksumOf(source: SupportDataSource, files: SupportDataFiles): Promise<number> {
+  let checksum = 0;
+  const size = await readingSource(files, source, (handle) =>
+    readFileChunks(handle, (chunk) => {
+      checksum = crc32(chunk, checksum);
+    }),
+  );
+  if (size !== source.size) throw new SupportFileChangedError();
+  return checksum;
+}
+
+/**
+ * Returns if `source`, whose read failed with `error`, may be left out, and throws `error` if not:
+ * - a file outside its data folder always ends the support data;
+ * - so does a database file that changed, since trying again can still get it. A stored file never
+ *   changes once written, so one with another size is damaged and trying again does not help.
+ */
+function assertLeavingOut(source: SupportDataSource, error: unknown): void {
+  const failure = firstFailure(error);
+  if (failure instanceof SupportDataSourceOutsideError) throw error;
+  if (source.kind !== 'storedFiles' && isFileChange(failure)) throw error;
+}
+
+/** Whether a file's size or content changed while it was read. */
+function isFileChange(failure: unknown): boolean {
+  return failure instanceof SupportFileChangedError || failure instanceof FileTruncatedError;
 }
 
 /** What step 5 writes. */
@@ -698,15 +785,19 @@ function toSupportDataError(error: unknown, cleanUp: () => void): SupportDataErr
   } catch (cleanupError) {
     cause = new FollowUpFailedError(error, cleanupError);
   }
-  let failure = error;
-  while (failure instanceof FollowUpFailedError) failure = failure.failure;
+  const failure = firstFailure(error);
   if (failure instanceof SupportDataError) {
     return cause === failure ? failure : new SupportDataError(failure.detail, cause);
   }
-  const changed =
-    failure instanceof SupportFileChangedError || failure instanceof FileTruncatedError;
   return new SupportDataError(
-    { code: 'support-data-failed', reason: changed ? 'file-changed' : 'error' },
+    { code: 'support-data-failed', reason: isFileChange(failure) ? 'file-changed' : 'error' },
     cause,
   );
+}
+
+/** The failure that came first, without the errors of cleaning up after it. */
+function firstFailure(error: unknown): unknown {
+  let failure = error;
+  while (failure instanceof FollowUpFailedError) failure = failure.failure;
+  return failure;
 }

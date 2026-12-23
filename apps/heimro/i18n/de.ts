@@ -1038,6 +1038,20 @@ export const de = {
     // After sharing: the target app may still be reading the file, which leaving the screen deletes.
     shared:
       'Heimro löscht die Datei für den Support, sobald diese Seite verlassen wird. Deshalb die Seite erst verlassen, wenn die Datei am Ziel angekommen ist.',
+    // The file lacks something that is on the device (ADR-0050).
+    missing: {
+      title: 'Datei für den Support ist unvollständig',
+      database:
+        'Mindestens eine Datenbankdatei ließ sich nicht lesen. In der Datei für den Support können deshalb Einträge oder die letzten Änderungen fehlen.',
+      storedFiles_one:
+        '{{number}} Foto oder Dokument ließ sich nicht lesen und fehlt in der Datei.',
+      storedFiles_other:
+        '{{number}} Fotos oder Dokumente ließen sich nicht lesen und fehlen in der Datei.',
+      folders:
+        'Mindestens ein Ordner ließ sich nicht vollständig lesen. Wie viele gespeicherte Dateien daraus fehlen, ist nicht bekannt.',
+      shareAnyway:
+        'Die Datei hilft dem Support trotzdem. Darin steht, dass etwas fehlt. Heimro hat an den Daten nichts verändert.',
+    },
     // Below a backup that failed for too little storage while the file is still there.
     takesStorage:
       'Auch die Datei für den Support belegt noch Speicher. Heimro löscht sie, wenn diese Seite verlassen wird. Wurde sie geteilt, damit warten, bis sie am Ziel angekommen ist. Danach hierher zurückkehren und das Backup erneut erstellen.',

@@ -8,7 +8,12 @@ import { BackupScreen } from '../../../features/backup/backup-screen';
 import type { BackupService } from '../../../features/backup/use-backup';
 import type { CancelSignal } from '../../../services/backup/backup-service';
 import type { CreateBackupOutcome } from '../../../services/backup/manual-backup';
-import { SupportDataError, type SupportDataFailure } from '../../../services/backup/support-data';
+import {
+  SupportDataError,
+  type SupportDataFailure,
+  type WrittenSupportData,
+} from '../../../services/backup/support-data';
+import type { MissingSupportData } from '../../../services/backup/support-data-gaps';
 import type { AskDialog, Dialog } from '../../../services/dialog';
 import { blur, refocus } from '../../../test-support/fake-focus';
 
@@ -46,6 +51,13 @@ const DAMAGED: CreateBackupOutcome = {
     count: null,
   },
 };
+
+/** A written file that lacks `missing`, by default nothing. */
+const writtenFile = (missing: Partial<MissingSupportData> = {}): WrittenSupportData => ({
+  path: FILE,
+  size: 1,
+  missing: { databaseFiles: 0, walFiles: 0, storedFiles: 0, folders: 0, ...missing },
+});
 
 const button = (name: string | RegExp) => screen.getByRole('button', { name });
 const isDisabled = (name: string | RegExp): unknown =>
@@ -109,7 +121,7 @@ async function renderFailed(
     ...overrides,
     writeSupportData: (state) => {
       calls.push(`write ${state}`);
-      return overrides.writeSupportData?.(state) ?? Promise.resolve(FILE);
+      return overrides.writeSupportData?.(state) ?? Promise.resolve(writtenFile());
     },
     shareSupportData: (zipPath, signal) => {
       calls.push(`share ${zipPath}`);
@@ -163,7 +175,7 @@ describe('sharing support data', () => {
   });
 
   it('starts no backup, share or second file while it writes and shares', async () => {
-    const written = deferred<string>();
+    const written = deferred<WrittenSupportData>();
     const dialog = deferred<void>();
     const { calls } = await renderFailed({
       writeSupportData: () => written.promise,
@@ -175,7 +187,7 @@ describe('sharing support data', () => {
     const others = [SHARE, 'Erneut versuchen', /^Backup vom .* teilen$/];
     expect(others.map(isDisabled)).toEqual([true, true, true]);
 
-    written.resolve(FILE);
+    written.resolve(writtenFile());
     await settle();
     expect(screen.queryByText(WRITING)).toBeNull();
     expect(others.map(isDisabled)).toEqual([true, true, true]);
@@ -245,6 +257,77 @@ it.each<[string, Partial<BackupService>]>([
     expect(screen.queryByText(FAILED_TITLE)).toBeNull();
   },
 );
+
+describe('support data that lacks something (ADR-0050)', () => {
+  const INCOMPLETE = 'Datei für den Support ist unvollständig';
+  const UNKNOWN_NUMBER = /Wie viele gespeicherte Dateien daraus fehlen, ist nicht bekannt/;
+  const DATABASE =
+    'Mindestens eine Datenbankdatei ließ sich nicht lesen. In der Datei für den Support können deshalb Einträge oder die letzten Änderungen fehlen.';
+  const STORED_FILES = /Fotos? oder Dokumente? .*nicht lesen/;
+
+  it.each<[string, Partial<MissingSupportData>, readonly (string | RegExp)[]]>([
+    ['home.db', { databaseFiles: 1 }, [DATABASE]],
+    ['home.db-wal', { walFiles: 1 }, [DATABASE]],
+    [
+      'one stored file',
+      { storedFiles: 1 },
+      ['1 Foto oder Dokument ließ sich nicht lesen und fehlt in der Datei.'],
+    ],
+    [
+      'database and stored files',
+      { databaseFiles: 1, walFiles: 1, storedFiles: 1200 },
+      [DATABASE, '1.200 Fotos oder Dokumente ließen sich nicht lesen und fehlen in der Datei.'],
+    ],
+    ['an unread folder', { folders: 2 }, [UNKNOWN_NUMBER]],
+    [
+      'stored files and a folder',
+      { storedFiles: 2, folders: 1 },
+      ['2 Fotos oder Dokumente ließen sich nicht lesen und fehlen in der Datei.', UNKNOWN_NUMBER],
+    ],
+  ])('says so for %s, and shares it all the same', async (_case, missing, lines) => {
+    const { calls } = await renderFailed({
+      writeSupportData: () => Promise.resolve(writtenFile(missing)),
+    });
+
+    await press(SHARE);
+
+    expect(screen.getByText(INCOMPLETE)).toBeOnTheScreen();
+    for (const line of lines) expect(screen.getByText(line)).toBeOnTheScreen();
+    // And no line about anything that is not missing.
+    const shown = [DATABASE, STORED_FILES, UNKNOWN_NUMBER].flatMap((line) =>
+      screen.queryAllByText(line),
+    );
+    expect(shown).toHaveLength(lines.length);
+    expect(screen.getByText(/Die Datei hilft dem Support trotzdem/)).toBeOnTheScreen();
+    expect(calls.at(-1)).toBe(`share ${FILE}`);
+
+    await blur();
+    expect(screen.queryByText(INCOMPLETE)).toBeNull();
+  });
+
+  it('says so before the share dialog closes', async () => {
+    const dialog = deferred<void>();
+    await renderFailed({
+      writeSupportData: () => Promise.resolve(writtenFile({ folders: 1 })),
+      shareSupportData: () => dialog.promise,
+    });
+
+    await press(SHARE);
+
+    expect(screen.getByText(INCOMPLETE)).toBeOnTheScreen();
+    dialog.resolve();
+    await settle();
+    expect(screen.getByText(INCOMPLETE)).toBeOnTheScreen();
+  });
+
+  it('says nothing for a complete file', async () => {
+    await renderFailed();
+
+    await press(SHARE);
+
+    expect(screen.queryByText(INCOMPLETE)).toBeNull();
+  });
+});
 
 describe('support data that could not be written', () => {
   const STORAGE_FULL: SupportDataFailure = {
@@ -432,12 +515,12 @@ describe('leaving the screen', () => {
   });
 
   it('never shares a file whose write ends later, and deletes it', async () => {
-    const written = deferred<string>();
+    const written = deferred<WrittenSupportData>();
     const { calls } = await renderFailed({ writeSupportData: () => written.promise });
     await press(SHARE);
 
     await blur();
-    written.resolve(FILE);
+    written.resolve(writtenFile());
     await settle();
     await refocus();
 

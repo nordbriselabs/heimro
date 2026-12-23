@@ -33,7 +33,11 @@ import { ActionButton } from '../ui/action-button';
 import { useAnnouncement } from '../ui/save-failure';
 import { announcementOf, MessageBox, type Message, type MessageButton } from './message-box';
 import { SafetyBackupSection, SafetyBackupWaitNote } from './safety-backup-section';
-import { SupportDataSection, SupportDataWaitNote } from './support-data-section';
+import {
+  SupportDataMissingNote,
+  SupportDataSection,
+  SupportDataWaitNote,
+} from './support-data-section';
 import { useBackup, type BackupService, type BackupView, type ShareProgress } from './use-backup';
 import { useSafetyBackup, type SafetyBackupProgress } from './use-safety-backup';
 import { useSupportData, type SupportDataProgress } from './use-support-data';
@@ -102,6 +106,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
           manageStorage={manageStorage}
         />
       )}
+      <SupportDataMissingNote file={supportData.file} />
       <SupportDataWaitNote file={supportData.file} />
       {offersCreate(view) ? (
         <View style={styles.section}>
