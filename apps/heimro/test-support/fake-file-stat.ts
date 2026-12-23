@@ -39,6 +39,13 @@ export interface FakeFileStat extends FileStat {
   addDirectory(path: string): void;
   /** Adds a regular file of `size` bytes at `path`; missing parent folders are added too. */
   addFile(path: string, size: number): void;
+  /**
+   * Adds a regular file that holds `text`, one byte per character, or replaces the one at `path`.
+   * The text belongs to the entry: `move`, `remove`, `snapshot` and `restore` carry it.
+   */
+  addTextFile(path: string, text: string): void;
+  /** The text of the file stored at exactly `path`; null if none was given, or it is no file. */
+  textAt(path: string): string | null;
   /** Adds a symbolic link at `path` pointing to `target` (absolute, or relative to its folder). */
   addSymlink(path: string, target: string): void;
   /** Adds an entry of another type (a socket, a device) at `path`. */
@@ -69,7 +76,7 @@ export interface FakeFileStat extends FileStat {
 
 type Entry =
   | { readonly type: 'directory' }
-  | { readonly type: 'file'; readonly size: number }
+  | { readonly type: 'file'; readonly size: number; readonly text?: string }
   | { readonly type: 'symlink'; readonly target: string }
   | { readonly type: 'other' };
 
@@ -100,6 +107,11 @@ export function createFakeFileStat(): FakeFileStat {
   return {
     addDirectory: (path) => add(path, { type: 'directory' }),
     addFile: (path, size) => add(path, { type: 'file', size }),
+    addTextFile: (path, text) => add(path, { type: 'file', size: text.length, text }),
+    textAt: (path) => {
+      const entry = tree.get(path);
+      return entry?.type === 'file' ? (entry.text ?? null) : null;
+    },
     addSymlink: (path, target) => add(path, { type: 'symlink', target }),
     addOther: (path) => add(path, { type: 'other' }),
     remove: (path) => {
