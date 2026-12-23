@@ -233,6 +233,21 @@ describe('createExpoOpenCheckCopy', () => {
     expect(fake.calls.at(-1)).toBe('closeAsync');
   });
 
+  it('calls `onNotClosed` when a connection could not be closed, wrapped or not', async () => {
+    const onNotClosed = jest.fn();
+    const open = createExpoOpenCheckCopy({ onStuck: jest.fn(), onNotClosed });
+    const opened = await open('/doc/home.db');
+    if (opened.status !== 'opened') throw new Error('expected an opened copy');
+    fake.closeError = new Error('close failed');
+
+    await expect(opened.copy.close()).rejects.toBe(fake.closeError);
+    expect(onNotClosed).toHaveBeenCalledTimes(1);
+
+    fake.drizzleError = new Error('drizzle failed');
+    await expect(open('/doc/home.db')).rejects.toBe(fake.drizzleError);
+    expect(onNotClosed).toHaveBeenCalledTimes(2);
+  });
+
   it('passes the timing and `onStuck` on', async () => {
     jest.useFakeTimers();
     try {

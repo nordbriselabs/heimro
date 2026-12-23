@@ -29,7 +29,7 @@ import { STORED_FILES_FOLDER } from './snapshot-files';
 const DATABASE_ENTRY = 'database.sqlite';
 
 /** The prefix of every stored file's entry name (ADR-0012 §1); staged below `files/`. */
-const FILES_ENTRY_PREFIX = `${STORED_FILES_FOLDER}/`;
+export const FILES_ENTRY_PREFIX = `${STORED_FILES_FOLDER}/`;
 
 const SEPARATOR = '/';
 
