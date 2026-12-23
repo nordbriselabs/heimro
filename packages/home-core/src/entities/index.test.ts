@@ -137,6 +137,7 @@ describe('public API (src/index.ts)', () => {
       'readBackupManifest',
       'readBackupManifestAtSchemaVersion',
       'readBackupManifestBytes',
+      'readDeviceId',
       'readNewestStoredTime',
       'recordLastBackupAt',
       'runAutomaticPurge',
