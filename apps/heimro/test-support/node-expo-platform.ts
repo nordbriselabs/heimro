@@ -94,6 +94,12 @@ export interface NodeContainer {
    * makes that call fail without effect, for example from the moment the app "ended".
    */
   beforeCall: (call: string) => void;
+  /**
+   * Called with `open <name>` before a file is opened as a handle, and with `read <name>` and
+   * `write <name>` before that handle reads or writes. A test that throws from it makes that call
+   * fail.
+   */
+  beforeHandleCall: (call: string) => void;
   /** The restart latch of `StoredFileStat`; a test frees it when the process ends. */
   latchHeld: boolean;
   /** The open connections of a database opened with this container; calling one closes it. */
@@ -125,6 +131,7 @@ export function createNodeContainer(): NodeContainer {
     changes: [],
     excluded: [],
     beforeCall: () => undefined,
+    beforeHandleCall: () => undefined,
     latchHeld: false,
     connections: new Set(),
     documentEntries: () =>
@@ -218,6 +225,7 @@ export function createNodeFileSystem(container: NodeContainer) {
       return String.fromCharCode(...fs.readFileSync(this.path));
     }
     open(mode: string) {
+      container.beforeHandleCall(`open ${this.name}`);
       const fd = fs.openSync(this.path, mode === 'r' ? 'r' : 'r+');
       const handle = {
         offset: 0,
@@ -230,10 +238,13 @@ export function createNodeFileSystem(container: NodeContainer) {
           handle.offset += read;
           return buffer.subarray(0, read);
         },
-        readBytes: (length: number) => Promise.resolve(handle.readBytesSync(length)),
-        writeBytes: (bytes: Uint8Array): Promise<void> => {
+        readBytes: async (length: number): Promise<Uint8Array> => {
+          container.beforeHandleCall(`read ${this.name}`);
+          return handle.readBytesSync(length);
+        },
+        writeBytes: async (bytes: Uint8Array): Promise<void> => {
+          container.beforeHandleCall(`write ${this.name}`);
           handle.offset += fs.writeSync(fd, bytes, 0, bytes.length, handle.offset);
-          return Promise.resolve();
         },
         close: () => fs.closeSync(fd),
       };

@@ -8,7 +8,8 @@
  *   The one exception is a start that failed in the connection setup (ADR-0052, addendum point 5):
  *   if B2 then ends with damage of the database or an `error` that no stored file caused, R8 closes
  *   the connection, shows it closed, takes it out of the slot and goes on as in the next case. If it
- *   cannot be shown closed, R8 marks the slot, opens nothing and ends as `restart-required`.
+ *   cannot be shown closed, R8 marks the slot, opens nothing and ends as `restart-required`. After an
+ *   error no step's contract names, the connection stays.
  * - The slot holds a start that failed to open `data/home.db`: R8 opens it, without a migration.
  *   That connection never reaches the slot or a repository. After `done` it goes to the caller;
  *   after every other end it is closed here, and shown closed. If SQLite says that it cannot read
@@ -17,6 +18,9 @@
  * - Any other slot: nothing is opened. An empty slot could still get a start of its own, and
  *   `data-folder-unexpected` and `restore-recovery-failed` forbid opening `data/home.db`. R0 lets
  *   no restore begin there, so R8 ends as `failed`.
+ *
+ * If the backup ends because a file in `data/files/` cannot be looked up or read, R8 tries that file
+ * once more, and names it in the outcome (`unreadable`) only if it fails again (addendum point 3).
  *
  * Pure over injected dependencies; `expo-restore-safety-backup.ts` wires the device. The caller
  * holds the data lock, with writes blocked, and ran R0 to R7. Nothing calls it yet (#363).
@@ -29,7 +33,13 @@ import { heldDatabase, replaceHeldDatabase, type SlotScope } from '../database/l
 import { requiresRestart } from '../database/start-after-restore';
 import type { OpenedDatabase, StartedDatabase, SyncDatabase } from '../database/start-database';
 import { reportingThatNeverThrows } from '../report-safely';
-import { failed, FOLDER_FAILURE, type BackupSteps, type ReportBackup } from './backup-service';
+import {
+  CANCELLED,
+  failed,
+  FOLDER_FAILURE,
+  type BackupSteps,
+  type ReportBackup,
+} from './backup-service';
 import { databaseStartReport } from './restore-recovery-log';
 import {
   runSafetyBackup,
@@ -38,13 +48,14 @@ import {
   type SafetyBackupOutcome,
   type SafetyBackupSource,
 } from './safety-backup';
+import type { StoredFileFailure } from './stored-file-failures';
 
 /** What the steps of one safety backup are bound to. */
 export interface SafetyBackupStepsSource {
   /** The connection to read; null once it may not be used any more. */
   readonly liveDatabase: () => SyncDatabase | null;
-  /** Called when a look at a file in `data/files/` fails in B2 or B4. */
-  readonly onStoredFileFailure: () => void;
+  /** Called when a look at or read of a file in `data/files/` fails in B2, B4, B6 or B7. */
+  readonly onStoredFileFailure: (failure: StoredFileFailure) => void;
 }
 
 /** What `runRestoreSafetyBackup` needs. */
@@ -68,6 +79,15 @@ export interface RestoreSafetyBackupOptions extends Omit<SafetyBackupOptions, 's
 
 type DoneOutcome = Extract<SafetyBackupOutcome, { readonly status: 'done' }>;
 type UnfinishedOutcome = Exclude<SafetyBackupOutcome, DoneOutcome>;
+type FailedOutcome = Extract<SafetyBackupOutcome, { readonly status: 'failed' }>;
+
+/** What in `data/` could not be read, also not at a second try (ADR-0052, addendum point 3). */
+export interface UnreadableData {
+  /** Something in `data/files/`. */
+  readonly kind: 'stored-files';
+  /** The free storage right after the first failure; null if unknown. */
+  readonly bytesAvailable: number | null;
+}
 
 /** How R8 ended, and what is open afterwards besides the connection the slot names. */
 export type RestoreSafetyBackupOutcome =
@@ -79,6 +99,8 @@ export type RestoreSafetyBackupOutcome =
   | (DoneOutcome & { readonly safetyBackupConnection: OpenedDatabase | null })
   /** No safety backup, and no connection of R8 is open. */
   | UnfinishedOutcome
+  /** The same, because something in `data/` cannot be read. It alone offers nothing yet (#388). */
+  | (FailedOutcome & { readonly unreadable: UnreadableData })
   /**
    * No safety backup, and a connection to `data/home.db` may be open that could not be shown closed:
    * open and rename nothing any more, lock the slot and ask for a full restart. For the connection
@@ -92,8 +114,13 @@ export type RestoreSafetyBackupOutcome =
       readonly connection: OpenedDatabase | null;
     };
 
-/** What R8 opened itself. */
-interface Reopened {
+/** The failed look at or read of a file in `data/files/` that ended the backup, or null. */
+interface NotedFailure {
+  storedFile: StoredFileFailure | null;
+}
+
+/** What R8 opened itself, and what the backup over it could not read. */
+interface Reopened extends NotedFailure {
   connection: OpenedDatabase | null;
   /** True if opening failed and left a connection that could not be shown closed. */
   leftOpen: boolean;
@@ -148,21 +175,23 @@ async function runHeld(
   { held, connection, scope }: HeldConnection,
 ): Promise<RestoreSafetyBackupOutcome> {
   const { database } = connection;
-  let storedFileFailed = false;
-  const ended = await runMapped(options, () => ({
+  const noted: NotedFailure = { storedFile: null };
+  const { ended, unexpected } = await runMapped(options, () => ({
     kind: 'handle',
     steps: options.createSteps({
       // Asked again when B2 starts: a failed ROLLBACK may have closed the connection meanwhile.
       liveDatabase: () => (heldDatabase(scope) === held ? database : null),
-      onStoredFileFailure: () => {
-        storedFileFailed = true;
+      onStoredFileFailure: (failure) => {
+        noted.storedFile = failure;
       },
     }),
   }));
   if (ended.status === 'done') return { ...ended, safetyBackupConnection: null };
-  // Whoever put another start into the slot settled what happens to the connection.
-  if (heldDatabase(scope) !== held) return ended;
-  if (storedFileFailed || !mayReopen(held, ended)) return ended;
+  // Whoever put another start into the slot settled what happens to the connection. And a bug says
+  // nothing about the connection, so it stays open.
+  if (heldDatabase(scope) !== held || unexpected) return ended;
+  if (noted.storedFile !== null) return withUnreadable(options, ended, noted.storedFile);
+  if (!mayReopen(held, ended)) return ended;
 
   const close = tryClose(connection);
   replaceHeldDatabase(close.closed ? { ...held, connection: null } : lockedStart(held), scope);
@@ -196,8 +225,8 @@ function lockedStart(held: StartedDatabase): StartedDatabase {
 async function runReopened(
   options: RestoreSafetyBackupOptions,
 ): Promise<RestoreSafetyBackupOutcome> {
-  const reopened: Reopened = { connection: null, leftOpen: false };
-  const ended = await runMapped(options, () => ({
+  const reopened: Reopened = { connection: null, leftOpen: false, storedFile: null };
+  const { ended, unexpected } = await runMapped(options, () => ({
     kind: 'no-handle',
     reopen: () => reopen(options, reopened),
   }));
@@ -206,9 +235,30 @@ async function runReopened(
   if (reopened.leftOpen) return { status: 'restart-required', ended, connection: null };
   if (connection === null) return ended;
   const close = tryClose(connection);
-  if (close.closed) return ended;
+  if (close.closed) {
+    const { storedFile } = reopened;
+    return unexpected || storedFile === null ? ended : withUnreadable(options, ended, storedFile);
+  }
   reportReopen(options.report, close.error);
   return { status: 'restart-required', ended, connection };
+}
+
+/**
+ * `ended` with what cannot be read, if the backup ended on it and it fails a second time, too: a
+ * fault that passed leaves no trace. Only reason `error` counts, so neither full storage nor a file
+ * that changed does. A cancel during the second read wins over the failure.
+ */
+async function withUnreadable(
+  options: RestoreSafetyBackupOptions,
+  ended: UnfinishedOutcome,
+  { bytesAvailable, stillFails }: StoredFileFailure,
+): Promise<RestoreSafetyBackupOutcome> {
+  if (ended.status !== 'failed') return ended;
+  const { failure } = ended;
+  if (!('reason' in failure) || failure.reason !== 'error') return ended;
+  const unreadable = await stillFails();
+  if (options.signal.aborted) return CANCELLED;
+  return unreadable ? { ...ended, unreadable: { kind: 'stored-files', bytesAvailable } } : ended;
 }
 
 /**
@@ -247,8 +297,9 @@ async function openOnce(
   reopened.connection = connection;
   const steps = options.createSteps({
     liveDatabase: () => connection.database,
-    // Nothing is opened again after this backup, whatever failed.
-    onStoredFileFailure: () => undefined,
+    onStoredFileFailure: (failure) => {
+      reopened.storedFile = failure;
+    },
   });
   return { status: 'opened', steps };
 }
@@ -282,16 +333,28 @@ function setupResultCode(error: unknown) {
   return detail.resultCode;
 }
 
+/** How `runSafetyBackup` ended. */
+interface MappedOutcome {
+  readonly ended: SafetyBackupOutcome;
+  /**
+   * True if it threw something no contract names. `ended` then is a failure in B2 only by name: it
+   * may come from any step and says nothing about the database or its connection.
+   */
+  readonly unexpected: boolean;
+}
+
 /** `runSafetyBackup` on `source`; whatever is thrown becomes a reported failure. */
 async function runMapped(
   options: RestoreSafetyBackupOptions,
   source: () => SafetyBackupSource,
-): Promise<SafetyBackupOutcome> {
+): Promise<MappedOutcome> {
   try {
     const { files, deviceBackup, signal, report } = options;
-    return await runSafetyBackup({ files, deviceBackup, signal, report, source: source() });
+    const ended = await runSafetyBackup({ files, deviceBackup, signal, report, source: source() });
+    return { ended, unexpected: false };
   } catch (error) {
-    return failed(options, { failure: FOLDER_FAILURE, error, phase: 'B2' });
+    const ended = failed(options, { failure: FOLDER_FAILURE, error, phase: 'B2' });
+    return { ended, unexpected: true };
   }
 }
 

@@ -127,6 +127,9 @@ const { startLiveDatabase } = jest.requireActual<
 const { runLiveRestoreSafetyBackup } = jest.requireActual<
   typeof import('../../../services/backup/expo-restore-safety-backup')
 >('../../../services/backup/expo-restore-safety-backup');
+const { BackupArchiveError } = jest.requireActual<
+  typeof import('../../../services/backup/backup-archive')
+>('../../../services/backup/backup-archive');
 const { runRestoreSafetyBackup } = jest.requireActual<
   typeof import('../../../services/backup/restore-safety-backup')
 >('../../../services/backup/restore-safety-backup');
@@ -221,6 +224,7 @@ function failOnCall(failing: string): void {
 const dataOnDisk = () =>
   entries()
     .filter((path) => path.startsWith('data/'))
+    .filter((path, _index, paths) => !paths.some((other) => other.startsWith(`${path}/`)))
     .map((path) => [path, readBytesOf(inDocuments(path))]);
 
 const run = (signal: { readonly aborted: boolean } = { aborted: false }) =>
@@ -284,6 +288,7 @@ afterEach(() => {
     ? readBytesOf(safetyZip)
     : null;
   container().beforeCall = () => undefined;
+  container().beforeHandleCall = () => undefined;
   container().freeBytes = 10_000_000_000;
   mockCurrent.answersAfterClose = false;
   mockCurrent.setupResultCodes = [];
@@ -844,7 +849,7 @@ describe('R8 after a start that failed in the connection setup', () => {
     // A file where the folder belongs: the database reads fine, the stored files do not.
     writeBytes(inDocuments('data/files'), SAFETY_BYTES);
 
-    await expectHeldKept(run, FAILED_B2);
+    await expectHeldKept(run, { ...FAILED_B2, unreadable: { kind: 'stored-files' } });
     expectNothingWritten();
   });
 
@@ -907,6 +912,262 @@ describe('R8 after a start that failed in the connection setup', () => {
     expect(outcome).toEqual(FAILED_B2);
     expect(home).toEqual([]);
     expect(heldDatabase()).toBe(other);
+  });
+});
+
+// ADR-0052, addendum point 5: only an error of B2 itself lets R8 close the start's connection.
+describe('R8 after a start that failed in the connection setup, and an error without the database', () => {
+  const holdFailedSetup = () =>
+    holdFailedStart(startWithData().connection, { reason: 'connection-setup-failed' });
+
+  it.each(['createSnapshot', 'writeArchive', 'readBack'] as const)(
+    'keeps the connection after an unexpected error in %s',
+    async (step) => {
+      const held = holdFailedSetup();
+      const home = recordHome();
+
+      const outcome = await runWith({
+        wrapSteps: (steps) => ({
+          ...steps,
+          [step]: () => Promise.reject(new TypeError('test: a bug')),
+        }),
+      });
+
+      expect(outcome).toEqual(FAILED_B2);
+      expect(home).toEqual([]);
+      expect(heldDatabase()).toBe(held);
+      expect(container().connections.size).toBe(1);
+      expectNothingWritten();
+    },
+  );
+
+  it('opens its own connection, closes it and fails if backup-work/ cannot be created', async () => {
+    const held = holdFailedSetup();
+    const home: string[] = [];
+    container().beforeCall = (call) => {
+      if (call === OPEN_HOME || call === CLOSE_HOME) home.push(call);
+      if (call === 'create backup-work') throw new Error('test: /secret/path');
+    };
+
+    expect(await run()).toEqual(FAILED_B2);
+
+    expect(home).toEqual([CLOSE_HOME, OPEN_HOME, CLOSE_HOME]);
+    expect(heldDatabase()).toEqual({ ...held, connection: null });
+    expect(container().connections.size).toBe(0);
+    expectNothingWritten();
+    // Closing moves the WAL into home.db, so the row is compared, not the bytes.
+    container().beforeCall = () => undefined;
+    releaseDatabase();
+    expect(startLiveDatabase().kind).toBe('ready');
+    expect(heldDatabase()?.connection?.database.all(sql`SELECT id FROM photo`)).toEqual([
+      { id: PHOTO_ID },
+    ]);
+  });
+});
+
+// ADR-0052, addendum point 3, kind `stored-files`.
+describe('R8 when a file in data/files/ cannot be read', () => {
+  const PHOTO = `${PHOTO_ID}.jpg`;
+  const PHOTO_BYTES = Uint8Array.from([1, 2, 3, 4]);
+  const FREE = 9_000_000_000;
+
+  type Hook = 'beforeCall' | 'beforeHandleCall';
+
+  function writePhoto(): void {
+    makeFolder(inDocuments('data/files'));
+    makeFolder(inDocuments('data/files/photo'));
+    writeBytes(inDocuments(`data/files/photo/${PHOTO}`), PHOTO_BYTES);
+    container().freeBytes = FREE;
+  }
+
+  /** Fails `call` on the runs `from` to `to`, counted from 1; returns how often it was made. */
+  function failRuns(hook: Hook, call: string, from: number, to = Infinity): () => number {
+    let count = 0;
+    container()[hook] = (made) => {
+      if (made !== call) return;
+      count += 1;
+      if (count >= from && count <= to) throw new Error('test: /secret/path');
+    };
+    return () => count;
+  }
+
+  /** `data/` without SQLite's `-shm`, whose read marks change with every read and hold no data. */
+  const dataWithoutShm = () => dataOnDisk().filter(([path]) => path !== 'data/home.db-shm');
+
+  const unreadable = { kind: 'stored-files', bytesAvailable: FREE };
+
+  // B2 and B4 look the photo up once each; B6 and B7 open and read it once each.
+  it.each([
+    ['B2', 'beforeCall', `lstat ${PHOTO}`, 1],
+    ['B2', 'beforeCall', `realpath ${PHOTO}`, 1],
+    ['B4', 'beforeCall', `lstat ${PHOTO}`, 2],
+    ['B6', 'beforeHandleCall', `open ${PHOTO}`, 1],
+    ['B6', 'beforeHandleCall', `read ${PHOTO}`, 1],
+    ['B7', 'beforeHandleCall', `open ${PHOTO}`, 2],
+    ['B7', 'beforeHandleCall', `read ${PHOTO}`, 2],
+  ] as const)('says so after %s (%s, %s, from call %i)', async (step, hook, call, from) => {
+    startWithData();
+    writePhoto();
+    const before = dataWithoutShm();
+    const count = failRuns(hook, call, from);
+
+    const outcome = await run();
+
+    expect(outcome).toMatchObject({ status: 'failed', failure: { step, reason: 'error' } });
+    expect(outcome).toHaveProperty('unreadable', unreadable);
+    expect(count()).toBe(from + 1);
+    expect(JSON.stringify(outcome)).not.toContain(PHOTO_ID);
+    expect(dataWithoutShm()).toEqual(before);
+    expectNothingWritten();
+  });
+
+  it.each([
+    ['beforeCall', `lstat ${PHOTO}`],
+    ['beforeHandleCall', `read ${PHOTO}`],
+  ] as const)('stays silent if the second try works (%s %s)', async (hook, call) => {
+    startWithData();
+    writePhoto();
+    failRuns(hook, call, 1, 1);
+
+    const outcome = await run();
+
+    expect(outcome.status).toBe('failed');
+    expect(outcome).not.toHaveProperty('unreadable');
+  });
+
+  it('says so if data/files/ is a file', async () => {
+    startWithData();
+    writeBytes(inDocuments('data/files'), PHOTO_BYTES);
+    container().freeBytes = FREE;
+
+    expect(await run()).toEqual({ ...FAILED_B2, unreadable });
+  });
+
+  it('says so over a connection of its own, and closes that first', async () => {
+    failedToOpen();
+    writePhoto();
+    const calls: string[] = [];
+    container().beforeCall = (call) => calls.push(call);
+    container().beforeHandleCall = (call) => {
+      calls.push(call);
+      if (call === `read ${PHOTO}`) throw new Error('test: /secret/path');
+    };
+
+    expect(await run()).toMatchObject({ status: 'failed', unreadable });
+
+    expect(calls.lastIndexOf(`read ${PHOTO}`)).toBeGreaterThan(calls.lastIndexOf(CLOSE_HOME));
+    expect(container().connections.size).toBe(0);
+  });
+
+  it('keeps the connection of a start that failed in the setup', async () => {
+    const { connection } = startWithData();
+    const held = holdFailedStart(connection, { reason: 'connection-setup-failed' });
+    writePhoto();
+    failRuns('beforeCall', `lstat ${PHOTO}`, 1);
+
+    expect(await run()).toEqual({ ...FAILED_B2, unreadable });
+    expect(heldDatabase()).toBe(held);
+    expect(container().connections.size).toBe(1);
+  });
+
+  it('measures the free storage before it deletes the partial files', async () => {
+    startWithData();
+    writePhoto();
+    let reads = 0;
+    container().beforeHandleCall = (call) => {
+      if (call !== `read ${PHOTO}`) return;
+      reads += 1;
+      if (reads === 1) return;
+      if (reads === 2) container().freeBytes = 5;
+      throw new Error('test: /secret/path');
+    };
+    container().beforeCall = (call) => {
+      if (call.startsWith('delete ') || call.startsWith('unlink ')) container().freeBytes = FREE;
+    };
+
+    expect(await run()).toHaveProperty('unreadable.bytesAvailable', 5);
+    expect(container().freeBytes).toBe(FREE);
+  });
+
+  // Nothing here fails while it looks at or reads a stored file.
+  it.each([
+    'write pending.zip.partial',
+    'open pending.zip.partial',
+    'open database.sqlite',
+    'read database.sqlite',
+    'read pending.zip.partial',
+  ])('stays silent if "%s" fails', async (call) => {
+    startWithData();
+    writePhoto();
+    const count = failRuns('beforeHandleCall', call, 1);
+
+    const outcome = await run();
+
+    expect(count()).toBe(1);
+    expect(outcome).toMatchObject({ status: 'failed', failure: { reason: 'error' } });
+    expect(outcome).not.toHaveProperty('unreadable');
+  });
+
+  it('stays silent if the native module does not load', async () => {
+    startWithData();
+    writePhoto();
+    mockNative.missing = true;
+
+    expect(await run()).toEqual(FAILED_B2);
+  });
+
+  it('stays silent if an unexpected error follows the failed read', async () => {
+    startWithData();
+    writePhoto();
+    failRuns('beforeHandleCall', `read ${PHOTO}`, 1);
+
+    const outcome = await runWith({
+      wrapSteps: (steps) => ({
+        ...steps,
+        writeArchive: (snapshot, path) =>
+          steps.writeArchive(snapshot, path).catch(() => {
+            throw new TypeError('test: a bug');
+          }),
+      }),
+    });
+
+    expect(outcome).toEqual(FAILED_B2);
+  });
+
+  it('stays silent if the file changed, whatever else failed', async () => {
+    startWithData();
+    writePhoto();
+    failRuns('beforeHandleCall', `read ${PHOTO}`, 1);
+    const changed = { code: 'archive-failed', step: 'B6', reason: 'file-changed' } as const;
+
+    const outcome = await runWith({
+      wrapSteps: (steps) => ({
+        ...steps,
+        writeArchive: (snapshot, path) =>
+          steps.writeArchive(snapshot, path).catch(() => {
+            throw new BackupArchiveError(changed);
+          }),
+      }),
+    });
+
+    expect(outcome).toEqual({ status: 'failed', failure: changed });
+  });
+
+  it('ends cancelled if the user cancels during the second try', async () => {
+    startWithData();
+    writePhoto();
+    const signal = { aborted: false };
+    let opened = 0;
+    container().beforeHandleCall = (call) => {
+      if (call === `open ${PHOTO}`) {
+        opened += 1;
+        signal.aborted = opened === 2;
+      }
+      if (call === `read ${PHOTO}`) throw new Error('test: /secret/path');
+    };
+
+    expect(await run(signal)).toEqual({ status: 'cancelled' });
+    expect(opened).toBe(2);
   });
 });
 

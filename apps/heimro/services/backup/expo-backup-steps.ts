@@ -12,7 +12,6 @@ import {
   createBackupSnapshot,
   DatabaseError,
   systemClock,
-  type BackupSnapshotFiles,
   type SyncDatabase,
 } from '@nordbrise/home-core';
 import { File, FileMode, Paths } from 'expo-file-system';
@@ -35,6 +34,11 @@ import { createExpoBackupSnapshotFiles } from './expo-backup-snapshot-files';
 import { createExpoOpenCheckCopy, openExpoScratchDatabase } from './expo-check-copy';
 import { createExpoLeftoverFiles } from './expo-leftover-files';
 import { createNobleSha256 } from './sha256';
+import {
+  notingStoredFileFailures,
+  type StoredFileAccess,
+  type StoredFileFailure,
+} from './stored-file-failures';
 
 /** What `createExpoBackupSteps` needs. */
 export interface ExpoBackupStepsOptions {
@@ -44,10 +48,10 @@ export interface ExpoBackupStepsOptions {
    */
   readonly liveDatabase: () => SyncDatabase | null;
   /**
-   * Called when a look at a file in `data/files/` fails in B2 or B4. The step then ends with a
-   * `snapshot-failed` that does not say which call failed (ADR-0052, addendum point 5).
+   * Called when a look at or read of a file in `data/files/` fails in B2, B4, B6 or B7. The step then
+   * ends with an error that does not say which call failed (ADR-0052, addendum point 3).
    */
-  readonly onStoredFileFailure?: () => void;
+  readonly onStoredFileFailure?: (failure: StoredFileFailure) => void;
   /** The check of the copy hangs for good: the app asks the user to close it (`check-copy.ts`). */
   readonly onStuck: () => void;
   /**
@@ -65,10 +69,9 @@ export interface ExpoBackupStepsOptions {
  */
 export function createExpoBackupSteps(options: ExpoBackupStepsOptions): BackupSteps {
   const documentDirectory = fileUriToPath(Paths.document.uri);
-  const archiveFiles = cancellableReads(
-    createExpoBackupArchiveFiles(lazyFileStat(loadStoredFileStat)),
-    options.signal,
-  );
+  const access = fileAccess(documentDirectory, options);
+  // Outermost, so a read refused by a cancel is never noted as a failure of the file.
+  const archiveFiles = cancellableReads(access.archiveFiles, options.signal);
   const createSha256 = createNobleSha256;
   return {
     createSnapshot: async (snapshotPath) => {
@@ -77,10 +80,7 @@ export function createExpoBackupSteps(options: ExpoBackupStepsOptions): BackupSt
       return createBackupSnapshot(live, {
         snapshotPath,
         clock: systemClock,
-        files: tellingStoredFileFailures(
-          createExpoBackupSnapshotFiles(documentDirectory),
-          options.onStoredFileFailure,
-        ),
+        files: access.snapshotFiles,
         openCheckCopy: createExpoOpenCheckCopy({ onStuck: options.onStuck }),
         openScratchDatabase: openExpoScratchDatabase,
       });
@@ -97,23 +97,22 @@ export function createExpoBackupSteps(options: ExpoBackupStepsOptions): BackupSt
   };
 }
 
-/** Decorator: `files` that calls `onFailure` when `storedFileSize` throws; the error passes on. */
-function tellingStoredFileFailures(
-  files: BackupSnapshotFiles,
-  onFailure: (() => void) | undefined,
-): BackupSnapshotFiles {
-  if (onFailure === undefined) return files;
-  return {
-    ...files,
-    storedFileSize: (storedPath) => {
-      try {
-        return files.storedFileSize(storedPath);
-      } catch (error) {
-        onFailure();
-        throw error;
-      }
-    },
+/** The file access of one backup, which tells `onStoredFileFailure`, if given, what fails. */
+function fileAccess(
+  documentDirectory: string,
+  { onStoredFileFailure, signal }: ExpoBackupStepsOptions,
+): StoredFileAccess {
+  const access = {
+    snapshotFiles: createExpoBackupSnapshotFiles(documentDirectory),
+    archiveFiles: createExpoBackupArchiveFiles(lazyFileStat(loadStoredFileStat)),
   };
+  if (onStoredFileFailure === undefined) return access;
+  return notingStoredFileFailures({
+    ...access,
+    documentDirectory,
+    signal,
+    onFailure: onStoredFileFailure,
+  });
 }
 
 /** Something sits where a new entry must go, or its parent is no folder. Holds no path. */
