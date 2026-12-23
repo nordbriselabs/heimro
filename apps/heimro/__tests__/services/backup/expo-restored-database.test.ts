@@ -7,6 +7,7 @@ import {
 } from '../../../services/backup/entry-errors';
 import { UnexpectedEntryKindError } from '../../../services/backup/expo-leftover-files';
 import {
+  asOpenedDatabase,
   createExpoRestoredDatabase,
   RestoredConnectionNotClosedError,
   RestoredDatabaseEmptyError,
@@ -340,6 +341,27 @@ describe('createExpoRestoredDatabase', () => {
       expect(() => close(connection)).toThrow(
         expect.objectContaining({ name: 'RestoredConnectionNotClosedError', cause: closeError }),
       );
+    });
+  });
+
+  describe('asOpenedDatabase', () => {
+    it('hands on the same database and closes the connection confirmed', async () => {
+      const connection = await createDatabase().open();
+      fake.calls.length = 0;
+
+      const opened = asOpenedDatabase(connection);
+      expect(opened.database).toBe(connection.database);
+      expect(fake.calls).toEqual([]);
+
+      opened.close();
+      expect(fake.calls).toEqual(['closeSync', 'isInTransactionSync']);
+    });
+
+    it('throws when the connection still answers after closing', async () => {
+      fake.staysOpen = true;
+      const opened = asOpenedDatabase(await createDatabase().open());
+
+      expect(() => opened.close()).toThrow(RestoredConnectionNotClosedError);
     });
   });
 

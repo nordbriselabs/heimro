@@ -69,8 +69,9 @@ function newestFirst(a: Candidate, b: Candidate): number {
  * `SnapshotRemovalFailedError`. Deletes nothing if `newestPath` does not lie directly in
  * `snapshotsDirectory` (reported only if it is malformed).
  *
- * Call it only after a successful migration of the live database that took a copy. Never from the
- * restore path (#59), whose staged copy gets no retention, and never to free storage (ADR-0012
+ * Call it only after a successful migration of the live database that took a copy. For restored
+ * data that is after the restore passed (P3), in the handover of its connection
+ * (`start-after-restore.ts`). Never for the staged copy, and never to free storage (ADR-0012
  * section 7): the copies are the only way back from a broken migration.
  */
 export function pruneSnapshots(

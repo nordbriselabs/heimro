@@ -63,6 +63,16 @@ export function releaseDatabase(scope: SlotScope = globalThis): StartedDatabase 
 }
 
 /**
+ * Stores `started` instead of whatever the slot holds, in one assignment, so the slot is never
+ * empty in between. Closes nothing: the caller checked that the replaced start names no open
+ * connection. Only for `startAndHold` (`retry-database-start.ts`) and the handover after a restore
+ * (`start-after-restore.ts`).
+ */
+export function replaceHeldDatabase(started: StartedDatabase, scope: SlotScope): void {
+  scope[SLOT_PROPERTY] = started;
+}
+
+/**
  * Runs `start` once per runtime and keeps its result in the slot. Every later call, including
  * one from a module re-imported by Fast Refresh, returns the held result without calling
  * `start`, so `home.db` is never opened a second time. A failed start is held too: retrying it is

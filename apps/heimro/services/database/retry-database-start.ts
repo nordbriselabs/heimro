@@ -11,7 +11,13 @@
 import type { DataLock } from '../backup/data-lock';
 import { reportingThatNeverThrows, type ReportError } from '../report-safely';
 import { CLOSED, tryClose } from './close-connection';
-import { heldDatabase, holdDatabase, releaseDatabase, type SlotScope } from './live-database-slot';
+import {
+  heldDatabase,
+  holdDatabase,
+  releaseDatabase,
+  replaceHeldDatabase,
+  type SlotScope,
+} from './live-database-slot';
 import { retryCanHelp, safeModeFailureOf, type SafeModeFailure } from './safe-mode-message';
 import type { StartedDatabase } from './start-database';
 
@@ -138,18 +144,24 @@ const UNEXPECTED_START: StartedDatabase = Object.freeze({
 });
 
 /**
- * Runs `deps.start` and holds its result in the empty slot, or `UNEXPECTED_START` if it threw.
+ * Runs `deps.start` and holds its result in the slot, or `UNEXPECTED_START` if it threw.
  * `startDatabase` never throws, so only its wiring can, before anything was opened.
+ *
+ * What the slot holds stays there until `start` returned and is then replaced in one step, so the
+ * caller makes sure that it names no open connection. `deps.reportError` must never throw.
  */
-function startAndHold(deps: DatabaseStartRetryDeps, scope: SlotScope): StartedDatabase {
+export function startAndHold(
+  deps: Pick<DatabaseStartRetryDeps, 'start' | 'reportError'>,
+  scope: SlotScope,
+): StartedDatabase {
   let started: StartedDatabase;
   try {
     started = deps.start();
   } catch (error) {
-    holdDatabase(UNEXPECTED_START, scope);
+    replaceHeldDatabase(UNEXPECTED_START, scope);
     deps.reportError(error);
     return UNEXPECTED_START;
   }
-  holdDatabase(started, scope);
+  replaceHeldDatabase(started, scope);
   return started;
 }

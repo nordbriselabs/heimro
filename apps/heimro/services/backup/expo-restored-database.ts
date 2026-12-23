@@ -28,7 +28,11 @@ import {
   fileUriToPath,
   holdsCharacterExpoSqliteMisreads,
 } from '../database/paths';
-import { UnsupportedDocumentPathError, type SyncDatabase } from '../database/start-database';
+import {
+  UnsupportedDocumentPathError,
+  type OpenedDatabase,
+  type SyncDatabase,
+} from '../database/start-database';
 import type { FileStat } from '../files/file-stat';
 import { UnexpectedEntryKindError } from './expo-leftover-files';
 import { confirmNamedEntry, type NamedEntryCheck } from './named-entry';
@@ -72,6 +76,9 @@ export interface ExpoRestoredDatabaseOptions {
    * It must not prune `snapshots/` (`pruneSnapshots`), unlike a normal start: until P3 the
    * restore can still fail, and the older copies stay until then. Pruning in the restore path
    * runs only after P3, or not at all.
+   *
+   * `createRestoredDatabaseStart` (`start-after-restore.ts`) has both: this `setUp`, and the
+   * handover after P3.
    */
   setUp(database: SyncDatabase): void;
 }
@@ -125,6 +132,14 @@ export function createExpoRestoredDatabase(
     },
     close: ({ client }) => closeConfirmed(client),
   };
+}
+
+/**
+ * R12's connection as the database slot holds it (`start-after-restore.ts`). Its `close` is the
+ * confirmed one, so nothing opens `data/home.db` again while the connection still answers.
+ */
+export function asOpenedDatabase({ client, database }: RestoredConnection): OpenedDatabase {
+  return { database, close: () => closeConfirmed(client) };
 }
 
 /**
