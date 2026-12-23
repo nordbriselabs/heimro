@@ -14,6 +14,9 @@
  *   → "SQL on expo-sqlite").
  * - `close` closes with `closeSync()` and confirms it as R10 does (`closeConfirmed`).
  *
+ * R8 opens the old `data/home.db` through it too, if no connection exists, with a `setUp` that does
+ * not migrate (`expo-restore-safety-backup.ts`).
+ *
  * Errors hold no path and no driver text of their own.
  */
 import { drizzle } from 'drizzle-orm/expo-sqlite';
