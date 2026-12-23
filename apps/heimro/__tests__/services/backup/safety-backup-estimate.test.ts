@@ -105,7 +105,9 @@ describe('estimateSafetyBackupBytes', () => {
 
     estimateSafetyBackupBytes(DOCUMENT, files);
 
-    expect(files.fileStat.calls.every((call) => call.includes(` ${DATA}`))).toBe(true);
+    // Besides `data/` only where the document directory really is, to find a link at `data/`.
+    const outside = files.fileStat.calls.filter((call) => !call.includes(` ${DATA}`));
+    expect(outside).toEqual([`realpath ${DOCUMENT}`]);
   });
 
   it('caps the estimate at Number.MAX_SAFE_INTEGER, so it stays a valid input of R1', () => {

@@ -324,11 +324,30 @@ describe('startDatabase', () => {
       expect(startDatabase({ ...deps, files: normal }).dataFolder).toBe('ready');
     });
 
-    it('records ready when only snapshots/ is in the way, since the check itself passed', () => {
-      files.addFile(`${DATA_DIRECTORY}/home.db`);
-      files.addFile(SNAPSHOTS_DIRECTORY);
+    it.each([
+      ['home.db', () => files.addFile(`${DATA_DIRECTORY}/home.db`)],
+      ['an empty data/', () => files.addDirectory(DATA_DIRECTORY)],
+    ])(
+      'records unexpected when a file sits at snapshots/ next to %s, so nothing is cleaned up (#342)',
+      (_label, addData) => {
+        addData();
+        files.addFile(SNAPSHOTS_DIRECTORY);
 
-      expect(startDatabase(deps).dataFolder).toBe('ready');
+        expect(startDatabase(deps).dataFolder).toBe('unexpected');
+      },
+    );
+
+    it('records null when snapshots/ could not be checked', () => {
+      files.addFile(`${DATA_DIRECTORY}/home.db`);
+      const kind = (path: string) => {
+        if (path === SNAPSHOTS_DIRECTORY) throw new Error('io');
+        return files.kind(path);
+      };
+
+      const { status, dataFolder } = startDatabase({ ...deps, files: { ...files, kind } });
+
+      expect(status).toMatchObject({ kind: 'failed', reason: 'unexpected' });
+      expect(dataFolder).toBeNull();
     });
 
     it('records ready when a later step fails', () => {

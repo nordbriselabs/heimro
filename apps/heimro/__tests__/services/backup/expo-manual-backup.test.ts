@@ -78,6 +78,10 @@ const shareSupportData = jest.requireActual<
   typeof import('../../../services/backup/expo-share-support-data')
 >('../../../services/backup/expo-share-support-data');
 
+const startCleanup = jest.requireActual<
+  typeof import('../../../services/backup/expo-start-cleanup')
+>('../../../services/backup/expo-start-cleanup');
+
 function container(): NodeContainer {
   if (mockCurrent.container === null) throw new Error('test: no container');
   return mockCurrent.container;
@@ -555,6 +559,114 @@ describe('the ways out', () => {
     ).rejects.toMatchObject({ code: 'zipNotShareable' });
     expect(shareAsync).not.toHaveBeenCalled();
   });
+});
+
+describe('the ways out when the data folder looks unexpected at the start (#342)', () => {
+  const COPY = 'snapshots/pre-migration-5-6-1796083200000.db';
+  const MANUAL = 'backups/manual/1796083200000/Heimro-Backup.zip';
+
+  /** The real start cleanup of a new runtime, up to its end. */
+  async function runStartCleanup(): Promise<string> {
+    delete (globalThis as { __nordbriseHeimroStartCleanup?: unknown })
+      .__nordbriseHeimroStartCleanup;
+    const cleanup = startCleanup.requestStartCleanup();
+    startCleanup.markFirstScreenShown();
+    return cleanup;
+  }
+
+  /** Two manual backups, of which a normal start deletes the older one, and both safety backups. */
+  function addBackups(): void {
+    for (const folder of [
+      'backups',
+      'backups/manual',
+      'backups/manual/1796083200000',
+      'backups/manual/1000',
+      'backups/safety',
+    ]) {
+      makeFolder(inDocuments(folder));
+    }
+    for (const zip of [
+      MANUAL,
+      'backups/manual/1000/Heimro-Backup.zip',
+      'backups/safety/safety.zip',
+      'backups/safety/pending.zip',
+    ]) {
+      writeBytes(inDocuments(zip), storedZip());
+    }
+  }
+
+  /** A container that lost `data/`: copies before migrations and backups are all that is left. */
+  function loseDataFolder(): void {
+    addBackups();
+    makeFolder(inDocuments('snapshots'));
+    writeBytes(inDocuments(COPY), PHOTO_BYTES);
+  }
+
+  it.each([
+    ['home.db', true],
+    ['an empty data/', false],
+  ])(
+    'deletes no backup at the start when a file sits at snapshots/ next to %s',
+    async (_case, hasDatabase) => {
+      addBackups();
+      makeFolder(inDocuments('data'));
+      if (hasDatabase) writeBytes(inDocuments('data/home.db'), PHOTO_BYTES);
+      writeBytes(inDocuments('snapshots'), PHOTO_BYTES);
+      const before = container().documentEntries();
+
+      expect(service.liveNoBackupReason()).toBe('data-folder-unexpected');
+      expect(await runStartCleanup()).toBe('not-a-normal-start');
+
+      expect(container().documentEntries()).toEqual(before);
+      expect(before).toContain('backups/manual/1000/Heimro-Backup.zip');
+      expect(before).toContain('backups/safety/pending.zip');
+    },
+  );
+
+  it.each([
+    ['snapshots/ without data/', []],
+    ['a restore marker', ['restore.json']],
+  ])(
+    'shares backups and support data without a database and changes nothing: %s',
+    async (_case, extraFiles) => {
+      loseDataFolder();
+      for (const path of extraFiles) writeBytes(inDocuments(path), PHOTO_BYTES);
+      const before = container().documentEntries();
+
+      // The real start, the real start cleanup and a refused backup.
+      expect(service.liveNoBackupReason()).toBe('data-folder-unexpected');
+      expect(heldDatabase()?.connection).toBeNull();
+      expect(await runStartCleanup()).toBe('not-a-normal-start');
+      expect(await service.createLiveManualBackup(request())).toEqual({
+        status: 'unavailable',
+        reason: 'data-folder-unexpected',
+      });
+
+      const [newest] = service.finishedLiveManualBackups();
+      expect(newest?.shareablePath).toBe(inDocuments(MANUAL));
+      await service.shareLiveManualBackup(inDocuments(MANUAL));
+      expect(safetyBackupCopy.finishedLiveSafetyBackups()).toEqual(['pending', 'safety']);
+      const copy = await safetyBackupCopy.copyLiveSafetyBackup('safety', { aborted: false });
+      expect(isIntact(copy ?? '')).toBe(true);
+      const { path, missing } = await supportData.writeLiveSupportData('data-folder-unexpected');
+      await shareSupportData.shareLiveSupportData(path, { aborted: false });
+      expect(shareAsync).toHaveBeenCalledTimes(2);
+      const text = Array.from(readBytesOf(path), (byte) => String.fromCharCode(byte)).join('');
+      expect(text).toContain('"state":"data-folder-unexpected"');
+      expect(text).toContain(COPY);
+      expect(missing).toEqual({ databaseFiles: 0, walFiles: 0, storedFiles: 0, folders: 0 });
+
+      await supportData.discardLiveSupportData();
+      await safetyBackupCopy.discardLiveSafetyBackupCopy();
+
+      expect(container().documentEntries()).toEqual(before);
+      expect(readBytesOf(inDocuments(COPY))).toEqual(PHOTO_BYTES);
+      const changed = container().changes.filter((entry) =>
+        entry.startsWith(container().documents),
+      );
+      expect(new Set(changed)).toEqual(new Set([inDocuments('start-cleanup.started')]));
+    },
+  );
 });
 
 // Last: from then on this runtime refuses every backup, as the app does until it is closed.

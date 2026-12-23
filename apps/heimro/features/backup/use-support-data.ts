@@ -138,7 +138,11 @@ export function useSupportData(service: SupportDataService, ask: AskDialog): Sup
       const run = async (): Promise<void> => {
         const choice = await ask({
           title: t('supportData.confirm.title'),
-          message: t('supportData.confirm.message'),
+          // After such a start `data/` may be lost, so the file may hold no photo at all.
+          message:
+            state === 'data-folder-unexpected'
+              ? t('supportData.confirm.messageStartFailed')
+              : t('supportData.confirm.message'),
           buttons: [
             { choice: 'cancel', label: t('supportData.confirm.cancel'), style: 'cancel' },
             { choice: 'share', label: t('supportData.confirm.share'), style: 'default' },

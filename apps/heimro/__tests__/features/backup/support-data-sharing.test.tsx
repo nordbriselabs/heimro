@@ -260,7 +260,8 @@ it.each<[string, Partial<BackupService>]>([
 
 describe('support data that lacks something (ADR-0050)', () => {
   const INCOMPLETE = 'Datei für den Support ist unvollständig';
-  const UNKNOWN_NUMBER = /Wie viele gespeicherte Dateien daraus fehlen, ist nicht bekannt/;
+  const UNKNOWN_NUMBER =
+    'Mindestens ein Ordner ließ sich nicht vollständig lesen. Was daraus fehlt, ist nicht bekannt.';
   const DATABASE =
     'Mindestens eine Datenbankdatei ließ sich nicht lesen. In der Datei für den Support können deshalb Einträge oder die letzten Änderungen fehlen.';
   const STORED_FILES = /Fotos? oder Dokumente? .*nicht lesen/;

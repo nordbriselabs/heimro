@@ -903,6 +903,8 @@ export const de = {
       waitForArrival:
         'Erst erneut versuchen, wenn die Datei am Ziel angekommen ist. Ein neues Backup kann ein früheres löschen, und die Übertragung könnte abbrechen.',
     },
+    // Instead of the buttons above and below, after a start that failed (ADR-0051).
+    noneFound: 'Heimro hat auf diesem Gerät kein Backup gefunden, das sich teilen lässt.',
     // The backups a restore makes of the data before it, shared only as a one-time copy (ADR-0044).
     safety: {
       // The copies' file names, without `.zip`; the second is for an interrupted restore. Renaming
@@ -1023,6 +1025,9 @@ export const de = {
     fileName: 'Heimro-Supportdaten-kein-Backup',
     intro:
       'Klappt kein Backup, lassen sich alle Daten als Datei für den Support teilen. Diese Datei ist kein Backup.',
+    // The same after a start that found the data folder in an unexpected state (ADR-0051).
+    introStartFailed:
+      'Was Heimro auf diesem Gerät von den Daten noch findet, lässt sich als Datei für den Support teilen, auch ältere Kopien davon. Diese Datei ist kein Backup.',
     share: 'Daten für den Support teilen',
     // What the file is, before it is written (ADR-0012 §6). No start is promised for the deletion: a
     // start can skip its clean-up (ADR-0025 §5).
@@ -1030,6 +1035,9 @@ export const de = {
       title: 'Daten für den Support teilen?',
       message:
         'Die Datei ist kein Backup und lässt sich nicht wiederherstellen. Sie ist nicht verschlüsselt und enthält alles aus Heimro: alle Fotos und Dokumente, alle Einträge mit Papierkorb und Verlauf, ältere Datenbestände auf diesem Gerät und Reste endgültig gelöschter Einträge. Wer die Datei hat, kann alles lesen. Heimro löscht sie vom Gerät, sobald diese Seite verlassen wird. Klappt das nicht, versucht Heimro es bei einem späteren Start noch einmal.',
+      // The same after a start that found the data folder in an unexpected state (ADR-0051).
+      messageStartFailed:
+        'Die Datei ist kein Backup und lässt sich nicht wiederherstellen. Sie ist nicht verschlüsselt und enthält, was Heimro auf diesem Gerät noch findet: Einträge mit Papierkorb und Verlauf, ältere Datenbestände und Reste endgültig gelöschter Einträge. Fotos und Dokumente können fehlen. Wer die Datei hat, kann alles lesen. Heimro löscht sie vom Gerät, sobald diese Seite verlassen wird. Klappt das nicht, versucht Heimro es bei einem späteren Start noch einmal.',
       share: 'Teilen',
       cancel: 'Abbrechen',
     },
@@ -1048,7 +1056,7 @@ export const de = {
       storedFiles_other:
         '{{number}} Fotos oder Dokumente ließen sich nicht lesen und fehlen in der Datei.',
       folders:
-        'Mindestens ein Ordner ließ sich nicht vollständig lesen. Wie viele gespeicherte Dateien daraus fehlen, ist nicht bekannt.',
+        'Mindestens ein Ordner ließ sich nicht vollständig lesen. Was daraus fehlt, ist nicht bekannt.',
       shareAnyway:
         'Die Datei hilft dem Support trotzdem. Darin steht, dass etwas fehlt. Heimro hat an den Daten nichts verändert.',
     },
@@ -1063,6 +1071,8 @@ export const de = {
         'Auf dem Gerät ist zu wenig Speicher frei. Für die Datei müssen mindestens {{megabytes}} MB frei sein. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut teilen. Heimro selbst und die Daten von Heimro dabei nicht löschen, sonst gehen die Daten verloren.',
       fileChanged:
         'Eine Datei hat sich geändert, während Heimro sie gelesen hat. Die Daten in Heimro sind nicht betroffen. Erneut teilen.',
+      nothingFound:
+        'Heimro hat auf diesem Gerät keine Daten gefunden, die sich für den Support teilen lassen. Es wurde nichts gelöscht. Den Support kontaktieren.',
       error:
         'Beim Erstellen der Datei ist ein unerwarteter Fehler aufgetreten. Heimro hat an den Daten nichts verändert. Erneut teilen. Klappt es wieder nicht, den Support kontaktieren.',
       notShared:
@@ -1169,7 +1179,7 @@ export const de = {
       restartRequired:
         'Beim Öffnen der Daten ist ein Fehler aufgetreten, und Heimro konnte den Vorgang nicht sauber abbrechen. Die Daten sind sicher. Damit nichts Halbfertiges weitergeschrieben wird, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen.',
       dataFolderUnexpected:
-        'Heimro hat Reste einer unterbrochenen Wiederherstellung gefunden, oder die Daten liegen nicht so, wie Heimro sie erwartet. Damit nichts verloren geht, hat Heimro die Daten weder geöffnet noch verändert. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Erscheint diese Meldung nach dem Neustart wieder, Heimro aktualisieren. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
+        'Heimro hat Reste einer unterbrochenen Wiederherstellung gefunden, oder die Daten liegen nicht so, wie Heimro sie erwartet. Damit nichts verloren geht, hat Heimro die Daten weder geöffnet noch verändert. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Erscheint diese Meldung nach dem Neustart wieder, Heimro aktualisieren. Hilft auch das nicht, vorhandene Backups teilen und den Support kontaktieren. Die App und ihre Daten nicht löschen und die App nicht neu installieren: Auf diesem Gerät kann die letzte Kopie der Daten liegen.',
       unexpected:
         'Beim Öffnen der Daten ist ein unerwarteter Fehler aufgetreten. Heimro zeigt deshalb keine Daten an und verändert nichts an ihnen. Erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Erscheint diese Meldung wieder, Heimro aktualisieren. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren. Ein Backup, das jetzt erstellt wird, kann ein früheres Backup auf diesem Gerät ersetzen.',
     },
@@ -1178,6 +1188,8 @@ export const de = {
       retry: 'Erneut versuchen',
       createBackup: 'Backup erstellen',
       restoreBackup: 'Backup wiederherstellen',
+      // On Home, after `dataFolderUnexpected`: opens the backup screen.
+      waysOut: 'Backups und Support',
     },
   },
   // Asked before a manual backup in safe mode when a previous one may be on the device (#355,

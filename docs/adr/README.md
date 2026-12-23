@@ -69,3 +69,4 @@ All architecture decisions of Nordbrise Labs live here – for all products and 
 | 0048 | [Keep a manual backup that holds files missing now](0048-keep-a-backup-that-holds-missing-files.md)                             | heimro    | Proposed   |
 | 0049 | [`snapshots/` without `data/` is no first start](0049-snapshots-without-data-is-no-first-start.md)                              | heimro    | Proposed   |
 | 0050 | [Write support data even if entries are missing, and say so](0050-support-data-with-missing-entries.md)                         | heimro    | Proposed   |
+| 0051 | [Ways out when the data folder looks unexpected at the start](0051-ways-out-when-the-data-folder-looks-unexpected.md)           | heimro    | Proposed   |

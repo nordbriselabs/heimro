@@ -79,7 +79,9 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   are never shared themselves: `safety-backup-copy.ts` makes a verified copy at a new random
   path in `<cache>/shared-backup/` for each share, directly under the data lock, and it is deleted
   like the support data (start cleanup step 1b). `cache-copies.ts` holds the one
-  link-safe removal rule for both folders.
+  link-safe removal rule for both folders. If the start ended as `data-folder-unexpected`, Home leads
+  to this screen (`start-failed-notice.tsx`), which offers the same ways out at once and no backup;
+  support data then also packs the copies in `snapshots/` (ADR-0051).
 - **Manual-backup folders (ADR-0034):** every path that erases folders in `backups/manual/` judges
   them first with `manual-backup-folders.ts` (marked, unmarked, unjudged; the kept sets) and erases
   each one on its own with `removeOrClearFolder` (`manual-backup-folder-removal.ts`), which clears

@@ -48,8 +48,10 @@ export type StartFailureReason =
   | DatabaseErrorCode
   /**
    * The document directory is in a state the start must not touch (ADR-0012, section 5): a
-   * restore marker, a leftover of a swap, or a `data/` without its database. Nothing was opened,
-   * renamed, deleted or created; the start-up recovery (#59) takes over these states.
+   * restore marker, a leftover of a swap, a `data/` without its database, or `snapshots/` without
+   * `data/` (ADR-0049). Nothing was opened, renamed, deleted or created. The start-up recovery (#59)
+   * takes over an interrupted restore; Home and the backup screen offer to share what is left
+   * (ADR-0051).
    */
   | 'data-folder-unexpected'
   /**
@@ -104,8 +106,8 @@ export interface StartedDatabase {
    */
   readonly connection: OpenedDatabase | null;
   /**
-   * What this start's data-folder check (`prepareDataFolder`) returned, or null if the start
-   * ended before the check returned. The start cleanup runs the leftover cleanup only after
+   * What this start's data-folder check returned: `ready` only if `data/` (`prepareDataFolder`) and
+   * `snapshots/` (`prepareSnapshotsFolder`) both passed. Null if a check threw or none ran. The start cleanup runs the leftover cleanup only after
    * `ready` (ADR-0025 §1); every other state belongs to start-up recovery. Always `unexpected`
    * with `restore-recovery-failed`.
    */
@@ -154,8 +156,10 @@ export function startDatabase(deps: StartDatabaseDeps): StartedDatabase {
   let dataFolder: DataFolderCheck | null = null;
   try {
     const layout = databaseLayout(supportedDocumentDirectory(deps.files.documentDirectory));
-    dataFolder = prepareDataFolder(deps.files, layout);
-    if (dataFolder !== 'ready' || prepareSnapshotsFolder(deps.files, layout) !== 'ready') {
+    const dataCheck = prepareDataFolder(deps.files, layout);
+    // Set only once both checks returned: `ready` lets the start cleanup delete old backups.
+    dataFolder = dataCheck === 'ready' ? prepareSnapshotsFolder(deps.files, layout) : dataCheck;
+    if (dataFolder !== 'ready') {
       return { status: failed('data-folder-unexpected'), connection: null, dataFolder };
     }
     connection = deps.open(layout.dataDirectory);
