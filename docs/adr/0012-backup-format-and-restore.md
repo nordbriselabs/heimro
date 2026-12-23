@@ -584,6 +584,18 @@ Each replaces the quoted text of ADR-0011 (line numbers of the accepted file); t
   whose first upload must not bring back items deleted elsewhere, and `device_id` is never a
   credential; the Entitlement table (M6) must not travel through a backup.
 
+## Addendum 2026-12-23: a restore over data that cannot be read (#388, #383)
+
+Decided in the addenda of [ADR-0052](0052-folder-fallback-only-for-an-unreadable-database.md) and
+[ADR-0030](0030-restore-staging-failed-code-for-r1-r3.md). They change three things here:
+
+- **R1 and §7:** the safety backup estimate can be a lower bound. B2 and B5 still check the space before
+  they write.
+- **R8:** if the start failed in the connection setup, R8 may close that connection and open the file
+  again.
+- **§6, folder fallback:** the old data is also kept as `data.damaged-<ms>/` if something in it cannot be
+  read, the same failure came back after a full restart, storage is not short, and the user chose it.
+
 ## References
 
 - [APPNOTE], sections 4.3–4.5: local header, data descriptor, ZIP64.
