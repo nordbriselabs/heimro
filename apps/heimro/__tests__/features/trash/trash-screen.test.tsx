@@ -227,6 +227,47 @@ function fakePurge(trash: FakeTrashList, groups: readonly TrashGroupListItem[]) 
   return { purge, outcomes, confirmed };
 }
 
+/**
+ * An `AskDialog` whose dialogs stay open until the test answers them. `answer` answers the open one
+ * and lets the flow run on.
+ */
+function openAsk() {
+  const titles: string[] = [];
+  let resolveOpen: (choice: string) => void = () => {
+    throw new Error('test: no dialog is open');
+  };
+  const ask = ((dialog: Dialog<string>) => {
+    titles.push(dialog.title);
+    return new Promise<string>((resolve) => {
+      resolveOpen = resolve;
+    });
+  }) as AskDialog;
+  const answer = (choice: string) =>
+    act(async () => {
+      resolveOpen(choice);
+      await new Promise<void>((resolve) => setTimeout(() => resolve(), 0));
+    });
+  return { ask, titles, answer };
+}
+
+/**
+ * Renders the screen over `trash`; `replaceData` hands it other data as a renewal does
+ * (`DataAccessProvider`), so the screen of before is gone. The new trash holds `newTrash`.
+ */
+async function renderReplaceable(trash: FakeTrashList, props: TrashScreenProps) {
+  const app = (access: DataAccess) => (
+    <DataAccessProvider value={access}>
+      <TrashScreen {...props} />
+    </DataAccessProvider>
+  );
+  const view = await render(app(readyAccess(trash)));
+  const newTrash = fakeTrashList([KITCHEN]);
+  const replaceData = async () => {
+    await view.rerender(app(readyAccess(newTrash)));
+  };
+  return { newTrash, replaceData };
+}
+
 describe("TrashScreen: the automatic purge's pending note (#167)", () => {
   const NOTE_ONE =
     '1 Datei bleibt vorerst auf dem Gerät, deine Einträge sind gelöscht. Es ist nichts zu tun.';
@@ -352,6 +393,27 @@ describe('TrashScreen "Endgültig löschen"', () => {
       params: { roomId: WALL_ID },
     });
     expect(screen.getByLabelText(KITCHEN_LABEL)).toBeOnTheScreen();
+  });
+
+  it('opens nothing from a dialog of the data before they were replaced (#355)', async () => {
+    const trash = fakeTrashList([KITCHEN]);
+    const fake = fakePurge(trash, [KITCHEN]);
+    fake.outcomes.push({ kind: 'failed', error: blockedBy('active', 'room', WALL_ID) });
+    const dialogs = openAsk();
+    const { newTrash, replaceData } = await renderReplaceable(trash, {
+      purge: fake.purge,
+      ask: dialogs.ask,
+    });
+    await fireEvent.press(screen.getByRole('button', { name: PURGE_KITCHEN }));
+    await dialogs.answer('purge');
+    expect(dialogs.titles).toEqual(['Endgültig löschen?', 'Noch nicht endgültig löschbar']);
+
+    await replaceData();
+    await dialogs.answer('open');
+
+    expect(router.push).not.toHaveBeenCalled();
+    expect(screen.getByLabelText(KITCHEN_LABEL)).toBeOnTheScreen();
+    expect(newTrash.listCalls()).toBe(1);
   });
 
   it('ends without navigation for an active blocking item that has no screen', async () => {
@@ -1003,6 +1065,22 @@ describe('TrashScreen "Wiederherstellen" (#191)', () => {
       params: { roomId: KITCHEN_ID },
     });
     expect(screen.getByText('Wand Nordwand')).toBeOnTheScreen();
+  });
+
+  it('opens nothing from a dialog of the data before they were replaced (#355)', async () => {
+    const trash = fakeTrashList([NORTH_WALL]);
+    trash.queueRestore(restoreBlocked('active', 'room', KITCHEN_ID));
+    const dialogs = openAsk();
+    const { newTrash, replaceData } = await renderReplaceable(trash, { ask: dialogs.ask });
+    await fireEvent.press(screen.getByRole('button', { name: RESTORE_WALL }));
+    expect(dialogs.titles).toHaveLength(1);
+
+    await replaceData();
+    await dialogs.answer('open');
+
+    expect(router.push).not.toHaveBeenCalled();
+    expect(screen.getByLabelText(KITCHEN_LABEL)).toBeOnTheScreen();
+    expect(newTrash.listCalls()).toBe(1);
   });
 
   it('starts no second restore while a dialog is open', async () => {

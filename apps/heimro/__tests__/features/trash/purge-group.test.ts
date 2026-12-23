@@ -447,7 +447,6 @@ describe('confirmAndPurge', () => {
   });
 
   it.each([
-    ['not-normal-mode', 'Heimro kann die Daten gerade nicht ändern.', ['close']],
     ['restore-marker', 'Eine Wiederherstellung aus einem Backup', ['close']],
     ['check-failed', 'Heimro konnte nicht prüfen', ['close', 'retry']],
   ] as const)('explains %s and keeps the group', async (kind, text, choices) => {
@@ -463,5 +462,24 @@ describe('confirmAndPurge', () => {
     expect(shown[1]?.message).toContain(text);
     expect(shown[1]?.message).toContain('Der Eintrag liegt unverändert im Papierkorb.');
     expect(shown[1]?.buttons.map((button) => button.choice)).toEqual(choices);
+  });
+
+  it('claims only that nothing was deleted when the database is not open normally (#355)', async () => {
+    const fake = fakeCalls({ photo: 1 });
+    fake.outcomes.push({ kind: 'not-normal-mode' });
+    const { ask, shown } = fakeAsk('purge', 'close');
+
+    await expect(confirmAndPurge(fake.request, { ask, t })).resolves.toEqual({
+      kind: 'failed',
+      reload: false,
+    });
+    // The start may have failed after the data were replaced: the item may not be there any more.
+    expect(shown[1]).toEqual({
+      title: 'Nicht endgültig gelöscht',
+      message:
+        'Heimro kann die Daten gerade nicht ändern. Es wurde nichts gelöscht. Heimro ganz schließen und wieder öffnen, dann erneut versuchen.',
+      buttons: [{ choice: 'close', label: 'Schließen', style: 'cancel' }],
+      dismissChoice: 'close',
+    });
   });
 });

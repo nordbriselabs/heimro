@@ -4,7 +4,7 @@
  * one group never gets two confirmations or two purges. All confirming, purging and explaining is
  * `confirmAndPurge`'s; the screen only reacts to the outcome.
  */
-import { useCallback, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { askWithAlert, type AskDialog } from '../../services/dialog';
@@ -37,12 +37,22 @@ export function usePurgeGroup({
 }: PurgeGroupHandlers): (request: PurgeGroupRequest) => void {
   const { t } = useTranslation();
   const running = useRef(false);
+  // A dialog outlives the screen when the user leaves it or the data are replaced: then nothing
+  // navigates, by an ID of the old data, or reloads from wherever the user is now (#355).
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   return useCallback(
     (request: PurgeGroupRequest) => {
       if (running.current) return;
       running.current = true;
       void confirmAndPurge(request, { ask, t })
         .then((outcome) => {
+          if (!mountedRef.current) return;
           switch (outcome.kind) {
             case 'purged':
               onPurged?.(outcome.keptFiles);

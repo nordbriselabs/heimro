@@ -13,9 +13,10 @@
  * a trash with nothing blocked shows as empty.
  */
 import type { CascadeCounts, TrashGroupListItem, TrashGroupRoot } from '@nordbrise/home-core';
-import type { TFunction } from 'i18next';
+import type { ParseKeys, TFunction } from 'i18next';
 
 import { format } from '../../i18n/format';
+import { repositoryErrorKeys } from '../../services/data-access/repository-error-message';
 import type { AskDialog, Dialog, DialogButton } from '../../services/dialog';
 import type { EmptyTrashOutcome } from '../../services/trash/empty-trash';
 import {
@@ -152,6 +153,47 @@ function withReload(message: string, t: TFunction): Dialog<MessageChoice> {
   };
 }
 
+/** The keys of `trashEmpty` that reword a general text for the read before the confirmation. */
+type TrashEmptyKey =
+  | 'trashEmpty.failedTitle'
+  | 'trashEmpty.notEmptiedTitle'
+  | 'trashEmpty.readFailed'
+  | 'trashEmpty.dataReplaced';
+
+/**
+ * The general texts of `dataAccess.error` that a failed read of the trash words itself: nothing was
+ * deleted yet. Every other text (restart, unreadable value) fits as it is.
+ */
+const READ_WORDING: Readonly<Partial<Record<ParseKeys, TrashEmptyKey>>> = Object.freeze({
+  'dataAccess.error.notSavedTitle': 'trashEmpty.failedTitle',
+  'dataAccess.error.notLoadedTitle': 'trashEmpty.failedTitle',
+  'dataAccess.error.unexpectedTitle': 'trashEmpty.failedTitle',
+  'dataAccess.error.dataReplacedTitle': 'trashEmpty.notEmptiedTitle',
+  'dataAccess.error.readFailed': 'trashEmpty.readFailed',
+  'dataAccess.error.unexpected': 'trashEmpty.readFailed',
+  'dataAccess.error.dataReplaced': 'trashEmpty.dataReplaced',
+});
+
+/**
+ * The message after `listGroups` threw `error`, mapped as every repository error
+ * (`repositoryErrorKeys`): "Erneut versuchen" only where reading again can help, so not over
+ * repositories of replaced data (#355) and not before a restart.
+ */
+function readFailureDialog(error: unknown, t: TFunction): Dialog<MessageChoice> {
+  const keys = repositoryErrorKeys(error);
+  const title = t(READ_WORDING[keys.title] ?? keys.title);
+  const message = t(READ_WORDING[keys.message] ?? keys.message);
+  switch (keys.action?.kind) {
+    case 'retry':
+      return { ...withRetry(message, t), title };
+    case 'reload':
+      return { ...withReload(message, t), title };
+    case 'manage-storage':
+    case undefined:
+      return { ...closeOnly(message, t), title };
+  }
+}
+
 function closeButton(t: TFunction): DialogButton<MessageChoice> {
   return { choice: 'close', label: t('trashPurge.action.close'), style: 'cancel' };
 }
@@ -169,10 +211,10 @@ export async function confirmAndEmptyTrash(
     let groups: readonly TrashGroupListItem[];
     try {
       groups = request.listGroups();
-    } catch {
-      const choice = await ask(withRetry(t('trashEmpty.readFailed'), t));
+    } catch (error: unknown) {
+      const choice = await ask(readFailureDialog(error, t));
       if (choice === 'retry') continue;
-      return { kind: 'failed', reload: false };
+      return { kind: 'failed', reload: choice === 'reload' };
     }
     if (groups.length === 0) return { kind: 'cancelled' };
     if ((await ask(confirmDialog(groups, t))) !== 'empty') return { kind: 'cancelled' };
