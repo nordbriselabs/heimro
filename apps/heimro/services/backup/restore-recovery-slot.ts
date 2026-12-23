@@ -13,7 +13,10 @@ import type { RestoreRecoveryRunResult } from './run-restore-recovery';
 interface RestoreRecoverySlot {
   /** The run in progress, automatic or requested; null while none is. */
   running: Promise<RestoreRecoveryRunResult> | null;
-  /** True from a run that failed in P3 until a run succeeds; see `resultInRuntime`. */
+  /**
+   * True from a run that failed in P3 until a run succeeds, or ends as `database-in-use` or
+   * `start-refused`; see `resultInRuntime`.
+   */
   failedInLastStep: boolean;
 }
 
@@ -37,7 +40,8 @@ export function runningRecovery(
 
 /**
  * Returns the run in progress, or calls `start` and keeps its run until it settles. Every caller
- * gets the same promise, so the same result. `start` must return a promise that never rejects.
+ * gets the same promise, so the same result. The promise of `start` should never reject; if it does
+ * all the same, its callers get the rejection, and the next call starts a new run.
  */
 export function joinOrStartRecovery(
   start: () => Promise<RestoreRecoveryRunResult>,
@@ -45,10 +49,16 @@ export function joinOrStartRecovery(
 ): Promise<RestoreRecoveryRunResult> {
   const slot = (scope[SLOT_PROPERTY] ??= { running: null, failedInLastStep: false });
   if (slot.running !== null) return slot.running;
-  const run = start().then((result) => {
-    slot.running = null;
-    return resultInRuntime(slot, result);
-  });
+  const run = start().then(
+    (result) => {
+      slot.running = null;
+      return resultInRuntime(slot, result);
+    },
+    (error: unknown) => {
+      slot.running = null;
+      throw error;
+    },
+  );
   slot.running = run;
   return run;
 }

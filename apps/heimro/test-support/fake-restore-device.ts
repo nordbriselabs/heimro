@@ -1,0 +1,402 @@
+/**
+ * A fake device whose app can end at any step of the start repair, for tests over several starts
+ * (ADR-0046 §9). `startApp` runs one start of the app on a `DeviceState` and returns the state it
+ * leaves; a test passes that to the next start, after `endProcess` or `reloadRuntime`.
+ *
+ * Every call of the repair to the platform is a step: the guard file, the latch, `FileStat`, the
+ * swap's file operations and the database. When the app ends at a step, that step and every later
+ * one throws and changes nothing, so whatever the code still does has no effect, as if it had never
+ * run. The code itself is the real one, from `restoreRecoveryNeed` to the database slot.
+ *
+ * Outside `__tests__/`, because Jest runs every file there as a test file. Import it from tests
+ * only. A test file mocks `setUpConnection`, `runMigrations` and `ensureDeviceId` of home-core.
+ */
+import type { SyncDeps } from '@nordbrise/home-core';
+
+import {
+  RESTORE_CHECK_STARTED,
+  RESTORE_MARKER_FILE,
+  RESTORE_ROLLBACK_MARKER_FILE,
+  RESTORE_STAGING_FOLDER,
+} from '../services/backup/backup-layout';
+import type { BackupReport } from '../services/backup/backup-service';
+import { createDataLock } from '../services/backup/data-lock';
+import type { RestoreMarkerReading } from '../services/backup/restore-marker';
+import {
+  retryRestoreRecovery,
+  runRestoreRecovery,
+  type RestoreRecoveryRetryResult,
+  type RestoreRecoveryRunResult,
+  type RunRestoreRecoveryOptions,
+} from '../services/backup/run-restore-recovery';
+import type { GuardFile } from '../services/backup/start-cleanup-guard';
+import {
+  heldDatabase,
+  startDatabaseOnce,
+  type SlotScope,
+} from '../services/database/live-database-slot';
+import { restoreRecoveryNeed } from '../services/database/restore-recovery-need';
+import type {
+  OpenedDatabase,
+  StartedDatabase,
+  SyncDatabase,
+} from '../services/database/start-database';
+import { createFakeDatabaseFiles } from './fake-database-files';
+import type { FakeFileStatSnapshot } from './fake-file-stat';
+import {
+  createFakeSwapFiles,
+  DATA,
+  doc,
+  DOCUMENT,
+  type FakeConnection,
+  type FakeSwapFiles,
+} from './fake-restore-swap';
+
+/** Everything that outlives one JavaScript runtime. Plain data, so equal states compare equal. */
+export interface DeviceState {
+  /** The document directory. */
+  readonly files: FakeFileStatSnapshot;
+  /** The text of `restore-recovery.started`, or null. */
+  readonly guard: string | null;
+  /** What reading `restore.json` gives, if it is there. */
+  readonly marker: RestoreMarkerReading;
+  /** The process: gone after `endProcess`, kept by `reloadRuntime`. */
+  readonly latchHeld: boolean;
+  /** Connections to `data/home.db` that are open in this process. */
+  readonly openConnections: number;
+}
+
+/** One call to the platform. */
+export interface DeviceStep {
+  /** The call and its names relative to the document directory, such as `rename data data.previous`. */
+  readonly name: string;
+  /** True if it changes something that outlives the runtime. */
+  readonly changes: boolean;
+  /**
+   * True if JavaScript waits for it. Only there can a reload fall into a run: the code between two
+   * such calls runs in one go.
+   */
+  readonly waits: boolean;
+  /** Its number in this start, from 0. */
+  readonly index: number;
+}
+
+/** When the app ends at a step: before it took effect, or right after. */
+export type EndsAt = (step: DeviceStep) => 'before' | 'after' | null;
+
+/** How one start of the app goes. */
+export interface AppStart {
+  readonly endsAt?: EndsAt;
+  /** True for a step that throws and changes nothing; the app goes on. */
+  readonly fails?: (step: DeviceStep) => boolean;
+  /** What `PRAGMA quick_check` says. Default true. */
+  readonly checkPasses?: boolean;
+  /** Whether the user taps "Erneut versuchen" once, if the automatic run failed. */
+  readonly retries?: boolean;
+  readonly build?: string;
+}
+
+/** What one start did. */
+export interface AppStartOutcome {
+  /** True if the app ended at a step; the results are then null. */
+  readonly ended: boolean;
+  /** The automatic run; null if the start needed none. */
+  readonly automatic: RestoreRecoveryRunResult | null;
+  /** "Erneut versuchen"; null if it was not tapped. */
+  readonly retry: RestoreRecoveryRetryResult | null;
+  /** What the database slot holds at the end. */
+  readonly started: StartedDatabase | undefined;
+  readonly steps: readonly DeviceStep[];
+  /** How many of `steps` belong to the automatic run or the normal start. */
+  readonly automaticSteps: number;
+  /** What must never happen, such as a second connection. */
+  readonly violations: readonly string[];
+  readonly reports: readonly BackupReport[];
+  /** The device in the moment the app ended, or with the app still open. */
+  readonly after: DeviceState;
+}
+
+export const DEVICE_BUILD = '1.4.0';
+export const DEVICE_NOW = 1_798_999_999_999;
+
+/** Names at the top of the document directory that decide whether a repair is needed. */
+const TOP_NAMES = [
+  'data',
+  'data.previous',
+  'data.failed',
+  'data.discard',
+  RESTORE_STAGING_FOLDER,
+  RESTORE_MARKER_FILE,
+  RESTORE_ROLLBACK_MARKER_FILE,
+  RESTORE_CHECK_STARTED,
+];
+
+const syncDeps: SyncDeps = {
+  clock: { now: () => new Date(DEVICE_NOW) },
+  newId: () => '017f22e2-79b0-7cc3-98c4-dc0c0c07398f',
+};
+
+/** Thrown by every step from the moment the app ended. */
+class AppEnded extends Error {
+  override readonly name = 'AppEnded';
+}
+
+/** Thrown by a step a test makes fail. */
+class StepFailed extends Error {
+  override readonly name = 'StepFailed';
+}
+
+/** A device with a restore in the state `arrange` sets up, no guard file and no open connection. */
+export function createDeviceState(
+  arrange: (files: FakeSwapFiles) => void,
+  marker: RestoreMarkerReading,
+): DeviceState {
+  const files = createFakeSwapFiles();
+  arrange(files);
+  return {
+    files: files.fileStat.snapshot(),
+    guard: null,
+    marker,
+    latchHeld: false,
+    openConnections: 0,
+  };
+}
+
+/** The files of `state`, to look at or to change. */
+export function filesOf(state: DeviceState): FakeSwapFiles {
+  const files = createFakeSwapFiles();
+  files.fileStat.restore(state.files);
+  return files;
+}
+
+/** The process ended: its connections are closed and the latch is free. */
+export function endProcess(state: DeviceState): DeviceState {
+  return { ...state, latchHeld: false, openConnections: 0 };
+}
+
+/**
+ * A JavaScript reload after a start: the process and its latch stay. expo-sqlite closes the app's
+ * own handle when it tears the runtime down; every other connection is taken to stay open, the
+ * worst case ADR-0046 §5 is about.
+ */
+export function reloadRuntime({ after, started }: AppStartOutcome): DeviceState {
+  const closesOwn = started?.status.kind === 'ready' ? 1 : 0;
+  return { ...after, openConnections: after.openConnections - closesOwn };
+}
+
+/** True if the start needs a repair, by the names in the document directory alone. */
+function repairNeed(files: FakeSwapFiles) {
+  return restoreRecoveryNeed({
+    files: {
+      documentDirectory: DOCUMENT,
+      list: () => TOP_NAMES.filter((name) => files.fileStat.lstat(doc(name)) !== null),
+    },
+    reportError: () => undefined,
+  });
+}
+
+/** One start of the app as #304 will do it: the repair if it is needed, else the normal start. */
+export async function startApp(state: DeviceState, start: AppStart = {}): Promise<AppStartOutcome> {
+  const runtime = createRuntime(state, start);
+  let automatic: RestoreRecoveryRunResult | null = null;
+  let retry: RestoreRecoveryRetryResult | null = null;
+  if (repairNeed(filesOf(state)) === 'not-needed') runtime.startNormally();
+  else automatic = await runRestoreRecovery(runtime.options());
+  const automaticSteps = runtime.steps.length;
+  if (start.retries === true && !runtime.hasEnded() && automatic?.status === 'failed') {
+    retry = await retryRestoreRecovery(runtime.options());
+  }
+  const ended = runtime.hasEnded();
+  return {
+    ended,
+    automatic: ended ? null : automatic,
+    retry: ended ? null : retry,
+    started: ended ? undefined : heldDatabase(runtime.scope),
+    steps: runtime.steps,
+    automaticSteps,
+    violations: runtime.violations,
+    reports: runtime.reports,
+    after: runtime.state(),
+  };
+}
+
+/** Runs the steps of one start in order, and ends the app where the test says so. */
+function createStepper({ endsAt, fails }: AppStart) {
+  const steps: DeviceStep[] = [];
+  let ended = false;
+  function step<T>(
+    name: string,
+    kind: { readonly changes?: true; readonly waits?: true },
+    action: () => T,
+  ): T {
+    if (ended) throw new AppEnded();
+    const { changes = false, waits = false } = kind;
+    const current: DeviceStep = { name, changes, waits, index: steps.length };
+    steps.push(current);
+    const end = endsAt?.(current) ?? null;
+    ended = end !== null;
+    if (end === 'before') throw new AppEnded();
+    if (fails?.(current) === true) throw new StepFailed();
+    const result = action();
+    if (ended) throw new AppEnded();
+    return result;
+  }
+  return { steps, step, hasEnded: () => ended };
+}
+
+/** One JavaScript runtime over `state`: its own slot and lock, and the ports of the repair. */
+function createRuntime(state: DeviceState, start: AppStart) {
+  const files = filesOf(state);
+  const { steps, step, hasEnded } = createStepper(start);
+  const scope: SlotScope = {};
+  const lock = createDataLock();
+  const violations: string[] = [];
+  const reports: BackupReport[] = [];
+  let { guard, latchHeld, openConnections } = state;
+  let connections = 0;
+  const databases = new WeakMap<FakeConnection, SyncDatabase>();
+
+  const relative = (path: string): string => path.slice(DOCUMENT.length + 1);
+
+  function connect(): FakeConnection {
+    if (openConnections > 0) violations.push('a second connection to home.db');
+    if (files.fileStat.lstat(`${DATA}/home.db`) === null) violations.push('opened without home.db');
+    openConnections += 1;
+    connections += 1;
+    const connection = { id: connections };
+    databases.set(connection, { connection } as unknown as SyncDatabase);
+    return connection;
+  }
+  function databaseOf(connection: FakeConnection): SyncDatabase {
+    const database = databases.get(connection);
+    if (database === undefined) throw new Error('fake device: an unknown connection');
+    return database;
+  }
+  const close = (): void =>
+    step('close', { changes: true }, () => {
+      openConnections -= 1;
+    });
+  const asOpenedDatabase = (connection: FakeConnection): OpenedDatabase => ({
+    database: databaseOf(connection),
+    close,
+  });
+
+  function startDatabase(): StartedDatabase {
+    const connection = asOpenedDatabase(step('open normally', { changes: true }, connect));
+    return {
+      status: {
+        kind: 'ready',
+        database: connection.database as never,
+        deviceId: syncDeps.newId() as never,
+        snapshotPath: null,
+      },
+      connection,
+      dataFolder: 'ready',
+    };
+  }
+
+  const guardFile: GuardFile = {
+    read: () => step('guard read', {}, () => guard),
+    create: (text) => {
+      // Two calls on the device: the new file is empty before its text is written.
+      step('guard create', { changes: true }, () => {
+        if (guard !== null) throw new Error('fake device: the guard file exists');
+        guard = '';
+      });
+      step('guard write', { changes: true }, () => {
+        guard = text;
+      });
+    },
+    remove: () =>
+      step('guard remove', { changes: true }, () => {
+        guard = null;
+      }),
+  };
+
+  const swapFiles: FakeSwapFiles = {
+    ...files,
+    fileStat: {
+      ...files.fileStat,
+      lstat: (path) => step(`lstat ${relative(path)}`, {}, () => files.fileStat.lstat(path)),
+      realpath: (path) =>
+        step(`realpath ${relative(path)}`, {}, () => files.fileStat.realpath(path)),
+    },
+    rename: (from, to) =>
+      step(`rename ${relative(from)} ${relative(to)}`, { changes: true }, () => {
+        if (openConnections > 0 && (from === DATA || to === DATA)) {
+          violations.push('renamed data/ under an open connection');
+        }
+        files.rename(from, to);
+      }),
+    createEmptyFile: (path) =>
+      step(`create ${relative(path)}`, { changes: true }, () => files.createEmptyFile(path)),
+    removeFile: (path) =>
+      step(`delete ${relative(path)}`, { changes: true }, () => files.removeFile(path)),
+    removeDirectory: (path) =>
+      step(`delete ${relative(path)}`, { changes: true }, () => files.removeDirectory(path)),
+  };
+
+  const options = (): RunRestoreRecoveryOptions<FakeConnection> => ({
+    lock,
+    noticeDrawn: Promise.resolve(),
+    guardFile,
+    build: () => start.build ?? DEVICE_BUILD,
+    loadLatch: () =>
+      step('load latch', {}, () => ({
+        acquire: () =>
+          step('acquire latch', { changes: true }, () => {
+            const free = !latchHeld;
+            latchHeld = true;
+            return free;
+          }),
+        release: () =>
+          step('release latch', { changes: true }, () => {
+            latchHeld = false;
+          }),
+      })),
+    loadRepair: (setUp) =>
+      step('load file stat', {}, () => ({
+        files: swapFiles,
+        database: {
+          open: async () => {
+            const connection = step('open', { changes: true, waits: true }, connect);
+            step('set up', {}, () => setUp(databaseOf(connection)));
+            return connection;
+          },
+          quickCheck: async () =>
+            step('quick check', { waits: true }, () => start.checkPasses ?? true),
+          close,
+        },
+        readMarker: async () => step('read marker', { waits: true }, () => state.marker),
+        now: () => DEVICE_NOW,
+      })),
+    asOpenedDatabase,
+    databaseStart: { files: createFakeDatabaseFiles(), syncDeps, reportError: () => undefined },
+    startDatabase,
+    report: (entry) => reports.push(entry),
+    scope,
+  });
+
+  return {
+    scope,
+    steps,
+    violations,
+    reports,
+    hasEnded,
+    options,
+    startNormally: () => {
+      try {
+        startDatabaseOnce(startDatabase, scope);
+      } catch (error) {
+        if (!hasEnded()) throw error;
+      }
+    },
+    state: (): DeviceState => ({
+      files: files.fileStat.snapshot(),
+      guard,
+      marker: state.marker,
+      latchHeld,
+      openConnections,
+    }),
+  };
+}

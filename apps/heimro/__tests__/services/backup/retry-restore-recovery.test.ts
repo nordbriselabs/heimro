@@ -511,6 +511,23 @@ describe('calls at the same time', () => {
   });
 });
 
+describe('a run that rejects against its contract', () => {
+  it('passes the error on to its callers, and the next call starts a new run', async () => {
+    const error = new Error('lock');
+    const brokenLock: Pick<DataLock, 'runExclusive'> = {
+      runExclusive: () => Promise.reject(error),
+    };
+
+    const automatic = run({ lock: brokenLock });
+    const joined = retry();
+    await expect(automatic).rejects.toBe(error);
+    await expect(joined).rejects.toBe(error);
+
+    expect((await retry()).status).toBe('restored');
+    expect(repairs()).toBe(1);
+  });
+});
+
 describe('a signal that rejects', () => {
   it('is handled at once, also while the run waits for the lock', async () => {
     let finishOther: () => void = () => undefined;

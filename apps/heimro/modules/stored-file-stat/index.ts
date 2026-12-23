@@ -14,7 +14,8 @@
  *
  * The native module loads only when `loadStoredFileStat` is called – on the backup path and, at
  * app start, only by the first `FileStat` call inside the start cleanup run (ADR-0015, section 4,
- * as narrowed by ADR-0025). Only the app's wiring imports this file, and the module's own
+ * as narrowed by ADR-0025) and by the repair of an interrupted restore, after its guard file was
+ * written (ADR-0046). Only the app's wiring imports this file, and the module's own
  * development-only self-test (`self-test.ts`, #205), which loads the module when its dev-menu item
  * is tapped.
  *

@@ -88,6 +88,16 @@ export interface NodeContainer {
   readonly changes: string[];
   /** Folders whose iOS backup exclusion was set. */
   readonly excluded: string[];
+  /**
+   * Called before every change of a file or folder, every call of a native module of ours and,
+   * for a database opened with this container, every open and close. A test that throws from it
+   * makes that call fail without effect, for example from the moment the app "ended".
+   */
+  beforeCall: (call: string) => void;
+  /** The restart latch of `StoredFileStat`; a test frees it when the process ends. */
+  latchHeld: boolean;
+  /** The open connections of a database opened with this container; calling one closes it. */
+  readonly connections: Set<() => void>;
   /** Every entry below the document directory, relative to it, sorted. */
   documentEntries(): string[];
   /** Deletes the container. */
@@ -114,6 +124,9 @@ export function createNodeContainer(): NodeContainer {
     freeBytes: 10_000_000_000,
     changes: [],
     excluded: [],
+    beforeCall: () => undefined,
+    latchHeld: false,
+    connections: new Set(),
     documentEntries: () =>
       below(documents)
         .map((path) => path.slice(documents.length + 1))
@@ -167,6 +180,7 @@ export function createNodeFileSystem(container: NodeContainer) {
     }
     rename(name: string): void {
       const target = `${parentOf(this.path)}/${name}`;
+      container.beforeCall(`rename ${this.name} ${name}`);
       if (fs.existsSync(target)) throw new Error('fake: target exists');
       fs.renameSync(this.path, target);
       container.changes.push(target);
@@ -178,15 +192,18 @@ export function createNodeFileSystem(container: NodeContainer) {
       return fs.existsSync(this.path) && fs.statSync(this.path).isFile();
     }
     create(): void {
+      container.beforeCall(`create ${this.name}`);
       fs.closeSync(fs.openSync(this.path, 'wx'));
       container.changes.push(this.path);
     }
     delete(): void {
+      container.beforeCall(`delete ${this.name}`);
       fs.unlinkSync(this.path);
       container.changes.push(this.path);
     }
     /** Writes `text`, plain ASCII, into the empty file. */
     writeSync(text: string): void {
+      container.beforeCall(`write ${this.name}`);
       const fd = fs.openSync(this.path, 'r+');
       const bytes = Uint8Array.from(text, (char) => char.charCodeAt(0));
       fs.writeSync(fd, bytes, 0, bytes.length, 0);
@@ -224,10 +241,12 @@ export function createNodeFileSystem(container: NodeContainer) {
       return fs.readdirSync(this.path).map((name) => new Entry(`file://${this.path}/${name}`));
     }
     create(): void {
+      container.beforeCall(`create ${this.name}`);
       fs.mkdirSync(this.path);
       container.changes.push(this.path);
     }
     delete(): void {
+      container.beforeCall(`delete ${this.name}`);
       fs.rmSync(this.path, { recursive: true });
       container.changes.push(this.path);
     }
@@ -261,11 +280,28 @@ export function createNodeNativeModules(container: NodeContainer) {
   };
   const modules: Readonly<Record<string, unknown>> = {
     StoredFileStat: {
-      lstat,
-      realpath: (path: string) => fs.realpathSync(path),
+      lstat: (path: string) => {
+        container.beforeCall(`lstat ${nameOf(path)}`);
+        return lstat(path);
+      },
+      realpath: (path: string) => {
+        container.beforeCall(`realpath ${nameOf(path)}`);
+        return fs.realpathSync(path);
+      },
       list: (path: string) => {
+        container.beforeCall(`list ${nameOf(path)}`);
         if (lstat(path)?.type !== 'directory') throw new Error('fake: ENOTDIR');
         return fs.readdirSync(path).map((name) => ({ name, type: lstat(`${path}/${name}`)?.type }));
+      },
+      acquireRestoreLatch: () => {
+        container.beforeCall('acquire latch');
+        const free = !container.latchHeld;
+        container.latchHeld = true;
+        return free;
+      },
+      releaseRestoreLatch: () => {
+        container.beforeCall('release latch');
+        container.latchHeld = false;
       },
     },
     BackupExclusion: {
@@ -282,12 +318,28 @@ export function createNodeNativeModules(container: NodeContainer) {
   };
 }
 
-/** `expo-sqlite` over Node's SQLite: the calls Drizzle's expo driver and our adapters make. */
-export function createNodeSqlite() {
+/**
+ * `expo-sqlite` over Node's SQLite: the calls Drizzle's expo driver and our adapters make.
+ *
+ * @param container sees every open and close (`beforeCall`, `connections`), if a test needs that.
+ */
+export function createNodeSqlite(container?: Pick<NodeContainer, 'beforeCall' | 'connections'>) {
   const open = (name: string, directory: string | undefined) => {
     const path = directory === undefined ? name : `${directory}/${name}`;
+    container?.beforeCall(`open ${name}`);
     // expo-sqlite starts with SQLite's default, foreign keys off; Node turns them on.
     const database = new DatabaseSync(path, { enableForeignKeyConstraints: false });
+    let isOpen = true;
+    const end = (): void => {
+      database.close();
+      isOpen = false;
+      container?.connections.delete(end);
+    };
+    container?.connections.add(end);
+    const close = (): void => {
+      container?.beforeCall(`close ${name}`);
+      end();
+    };
     const rows = (source: string, params: SqlValue[], raw: boolean): unknown[] => {
       const statement = database.prepare(source);
       statement.setReturnArrays(raw);
@@ -309,9 +361,15 @@ export function createNodeSqlite() {
       }),
       runAsync: async (source: string) => void rows(source, [], false),
       getFirstAsync: async (source: string) => rows(source, [], false)[0] ?? null,
+      getAllAsync: async (source: string) => rows(source, [], false),
+      isInTransactionSync: () => {
+        // Expo's native connection answers until it is closed.
+        if (!isOpen) throw new Error('fake: access to a closed resource');
+        return false;
+      },
       interruptSync: () => undefined,
-      closeSync: () => database.close(),
-      closeAsync: async () => database.close(),
+      closeSync: close,
+      closeAsync: async () => close(),
     };
   };
   return {
