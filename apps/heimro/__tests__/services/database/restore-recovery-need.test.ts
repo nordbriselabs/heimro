@@ -91,6 +91,7 @@ describe('restoreRecoveryNeed', () => {
       'restore.json.partial',
       'restore-interrupted.noticed',
       'start-cleanup.started',
+      'restore-recovery.started',
     ]) {
       files.addFile(inDocuments(file));
     }

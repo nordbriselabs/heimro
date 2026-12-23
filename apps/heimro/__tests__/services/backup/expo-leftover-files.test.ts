@@ -19,6 +19,7 @@ import {
 import {
   NORMAL_MODE_MARKER_FILE,
   RESTORE_INTERRUPTED_NOTICED_FILE,
+  RESTORE_RECOVERY_GUARD_FILE,
 } from '../../../services/backup/backup-layout';
 import { judgeManualBackupFolders } from '../../../services/backup/manual-backup-folders';
 import { START_CLEANUP_GUARD_FILE } from '../../../services/backup/start-cleanup-guard';
@@ -351,14 +352,21 @@ describe('createExpoLeftoverFiles', () => {
     });
 
     it.each([
-      ['into data/', `${DATA}/home.db`],
-      ['to a folder', `${DOCUMENTS}/elsewhere`],
+      [START_CLEANUP_GUARD_FILE, 'start-cleanup-guard', 'into data/', `${DATA}/home.db`],
+      [START_CLEANUP_GUARD_FILE, 'start-cleanup-guard', 'to a folder', `${DOCUMENTS}/elsewhere`],
+      [RESTORE_RECOVERY_GUARD_FILE, 'restore-recovery-guard', 'into data/', `${DATA}/home.db`],
+      [
+        RESTORE_RECOVERY_GUARD_FILE,
+        'restore-recovery-guard',
+        'to a folder',
+        `${DOCUMENTS}/elsewhere`,
+      ],
     ])(
-      'never deletes or follows a link at the start cleanup guard name, pointing %s, in B1',
-      async (_case, target) => {
-        // ADR-0025 §5: B1 and R0 delete the guard file only as a single regular file.
+      'never deletes or follows a link at the guard name %s (%s), pointing %s, in B1',
+      async (name, step, _case, target) => {
+        // ADR-0025 §5, ADR-0046 §3: the guard files are deleted only as single regular files.
         addFile(`${DOCUMENTS}/elsewhere/kept.txt`, new Uint8Array([3]));
-        const link = `${DOCUMENTS}/${START_CLEANUP_GUARD_FILE}`;
+        const link = `${DOCUMENTS}/${name}`;
         addSymlink(link, target);
         const before = [...fake.tree.entries()];
         const reported: LeftoverCleanupFailedError[] = [];
@@ -381,7 +389,7 @@ describe('createExpoLeftoverFiles', () => {
         expect(fake.calls.filter((call) => call.includes('.delete '))).toEqual([]);
         expect([...fake.tree.entries()]).toEqual(before);
         expect(stat.lstat(link)).toEqual({ type: 'symlink' });
-        expect(reported).toEqual([expect.objectContaining({ step: 'start-cleanup-guard' })]);
+        expect(reported).toEqual([expect.objectContaining({ step })]);
         expect(reported[0]?.cause).toBeInstanceOf(EntryTypeRefusedError);
       },
     );

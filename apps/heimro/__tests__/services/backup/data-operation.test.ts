@@ -101,6 +101,29 @@ describe('runDataOperation', () => {
     expect((reported[0] as Error).message).not.toContain('/');
   });
 
+  it.each(['backup', 'restore'] as const)(
+    'runs the %s when the guard file of the start repair cannot be deleted (ADR-0046 §3)',
+    async (kind) => {
+      const files = createFakeLeftoverFiles();
+      const guard = `${FAKE_DOCUMENT_DIRECTORY}/restore-recovery.started`;
+      files.addFile(guard);
+      files.failOn('removeFile', guard);
+      const reported: LeftoverCleanupFailedError[] = [];
+      const options = optionsFor(files, kind);
+
+      const outcome = await runDataOperation(
+        {
+          ...options,
+          cleanup: { ...options.cleanup, reportError: (error) => reported.push(error) },
+        },
+        async () => kind,
+      );
+
+      expect(outcome).toEqual({ status: 'done', value: kind });
+      expect(reported.map((error) => error.step)).toEqual(['restore-recovery-guard']);
+    },
+  );
+
   it('passes every cleanup error on to the caller’s reportError', async () => {
     const files = createFakeLeftoverFiles();
     files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/backup-work/database.sqlite`);
