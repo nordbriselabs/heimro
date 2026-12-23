@@ -74,6 +74,26 @@ describe('runDataOperation', () => {
     },
   );
 
+  it.each(['backup', 'restore'] as const)(
+    'starts no %s and keeps restore-staging/ while data/ is missing (#390)',
+    async (kind) => {
+      const files = createFakeLeftoverFiles();
+      files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/restore-staging/home.db`);
+      files.addFile(PENDING_ZIP);
+      files.addFile(GUARD_FILE, GUARD_RECORD);
+      const before = files.entries();
+      const operation = jest.fn(async () => kind);
+
+      expect(await runDataOperation(optionsFor(files, kind), operation)).toEqual({
+        status: 'cleanup-failed',
+        code: 'leftoverCleanupFailed',
+        failedSteps: ['restore-staging'],
+      });
+      expect(operation).not.toHaveBeenCalled();
+      expect(files.entries()).toEqual(before);
+    },
+  );
+
   it('starts nothing when the cleanup fails', async () => {
     const files = createFakeLeftoverFiles();
     files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/backup-work/database.sqlite`);

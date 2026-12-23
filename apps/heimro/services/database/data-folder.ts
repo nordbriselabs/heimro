@@ -35,6 +35,9 @@ export interface DatabaseFiles extends SnapshotFiles {
   createDirectory(path: string): void;
 }
 
+/** The file operations that only read. */
+type DataFolderReads = Pick<DatabaseFiles, 'kind' | 'list'>;
+
 /** Whether the start may open the database, and why not. */
 export type DataFolderCheck =
   /** `data/` exists and `home.db` may be opened (or created in an empty `data/`). */
@@ -78,6 +81,31 @@ const DATA_FOLDER_VARIANT_PREFIX = `${DATA_FOLDER}.`;
  * the open, since expo-sqlite creates a missing parent folder itself.
  */
 export function prepareDataFolder(files: DatabaseFiles, layout: DatabaseLayout): DataFolderCheck {
+  const state = lookAtDataFolder(files, layout);
+  if (state !== 'first-start') return state;
+  files.createDirectory(layout.dataDirectory);
+  return 'ready';
+}
+
+/**
+ * Whether `data/` and `snapshots/` are as a normal start needs them, by the rules of
+ * `prepareDataFolder` and `prepareSnapshotsFolder`, but only read: for a restore after a start that
+ * could not check them (`restore-start.ts`). A missing `snapshots/` is fine. A missing `data/` is
+ * not, not even as on a first start: R11 could not rename it, with the marker already written.
+ *
+ * @throws whatever `files` throws; the state is unknown then.
+ */
+export function dataFolderIsInPlace(files: DataFolderReads, layout: DatabaseLayout): boolean {
+  return (
+    lookAtDataFolder(files, layout) === 'ready' && files.kind(layout.snapshotsDirectory) !== 'file'
+  );
+}
+
+/** The checks of `prepareDataFolder`; changes nothing. */
+function lookAtDataFolder(
+  files: DataFolderReads,
+  layout: DatabaseLayout,
+): DataFolderCheck | 'first-start' {
   const names = files.list(layout.documentDirectory);
   if (names.some((name) => RESTORE_MARKERS.includes(name))) return 'unexpected';
   const dataKind = files.kind(layout.dataDirectory);
@@ -88,8 +116,7 @@ export function prepareDataFolder(files: DatabaseFiles, layout: DatabaseLayout):
   if (dataKind === 'file' || !isFirstStart(names)) return 'unexpected';
   // Looked up, not taken from `names`: the list may be incomplete (`expo-database-files.ts`).
   if (files.kind(layout.snapshotsDirectory) !== 'missing') return 'unexpected';
-  files.createDirectory(layout.dataDirectory);
-  return 'ready';
+  return 'first-start';
 }
 
 /**
@@ -108,7 +135,7 @@ export function prepareSnapshotsFolder(
   return 'ready';
 }
 
-function checkDatabaseFile(files: DatabaseFiles, layout: DatabaseLayout): DataFolderCheck {
+function checkDatabaseFile(files: DataFolderReads, layout: DatabaseLayout): DataFolderCheck {
   const databaseKind = files.kind(joinPath(layout.dataDirectory, DATABASE_FILE));
   if (databaseKind === 'file') return 'ready';
   if (databaseKind === 'missing' && files.list(layout.dataDirectory).length === 0) return 'ready';

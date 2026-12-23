@@ -76,6 +76,11 @@ function failedStart(
   };
 }
 
+/** A start that could not check the data folder, for example after a read error. */
+function uncheckedStart(): StartedDatabase {
+  return { ...failedStart('unexpected'), dataFolder: null };
+}
+
 function hold(started: StartedDatabase | undefined): void {
   scope.__nordbriseWalloryLiveDatabase = started;
 }
@@ -351,6 +356,23 @@ describe('beginRestore during a save (ADR-0035 §4)', () => {
 });
 
 describe('beginRestore, cancelled', () => {
+  it('ends at once if onWaitingForSave itself cancels (#390)', async () => {
+    const save = openSave();
+    const step = deferred();
+    const result = save.runStep(() => step.promise);
+    save.end();
+    onWaitingForSave.mockImplementation(() => abort.abort());
+    let outcome: unknown = 'still waiting';
+    const running = begin().then((value) => (outcome = value));
+
+    await flush();
+    expect(outcome).toEqual({ status: 'cancelled' });
+
+    step.resolve();
+    await Promise.all([result, running]);
+    expectNothingTouched();
+  });
+
   it('starts nothing if it was cancelled before', async () => {
     abort.abort();
 
@@ -484,6 +506,95 @@ describe('beginRestore, refused under the data lock before the cleanup', () => {
       expectNothingTouched();
     },
   );
+});
+
+describe('beginRestore after a start that could not check the data folder (#390)', () => {
+  const inDocuments = (relative: string): string => `${FAKE_DOCUMENT_DIRECTORY}/${relative}`;
+
+  beforeEach(() => {
+    hold(uncheckedStart());
+    // `restore-check.started` alone would already need a repair.
+    files.removeFile(LEFTOVER);
+  });
+
+  /** Refused with `reason`, with every entry still there. */
+  async function expectRefused(reason: string): Promise<void> {
+    const before = files.entries();
+    expect(await begin()).toEqual({ status: 'refused', reason });
+    expect(operation).not.toHaveBeenCalled();
+    expect(files.entries()).toEqual(before);
+    expect(guard.isRestoreRunning()).toBe(false);
+    expect(lock.isBusy()).toBe(false);
+    expect(latch.calls).toEqual([]);
+  }
+
+  it.each([
+    ['restore-staging/ without data/ (case A)', ['restore-staging/home.db']],
+    ['data.previous/ next to data/ (case B)', ['data/home.db', 'data.previous/home.db']],
+    ['data.failed/ next to data/', ['data/home.db', 'data.failed/home.db']],
+    ['a restore marker', ['data/home.db', 'restore.json']],
+    ['restore-check.started', ['data/home.db', 'restore-check.started']],
+  ])('refuses if the start-up recovery is needed: %s', async (_label, paths) => {
+    for (const path of paths) files.addFile(inDocuments(path));
+
+    await expectRefused('restore-recovery-needed');
+  });
+
+  it.each([
+    ['data/ without home.db', ['data/files/photo.jpg']],
+    ['snapshots/ without data/', ['snapshots/copy.db']],
+    ['a file named snapshots', ['data/home.db', 'snapshots']],
+    // R11 could not rename a missing `data/`, with the marker already written.
+    ['no data/ at all', ['backups/manual/keep.txt']],
+  ])('refuses an unexpected folder: %s', async (_label, paths) => {
+    for (const path of paths) files.addFile(inDocuments(path));
+
+    await expectRefused('data-folder-unexpected');
+  });
+
+  it.each([
+    ['list', FAKE_DOCUMENT_DIRECTORY],
+    ['kind', `${FAKE_DOCUMENT_DIRECTORY}/data/home.db`],
+  ] as const)(
+    'refuses if the folder still cannot be read (%s) and reports it',
+    async (call, at) => {
+      files.addFile(inDocuments('data/home.db'));
+      files.addFile(inDocuments('restore-staging/home.db'));
+      files.failOn(call, at);
+      const reportError = jest.fn();
+      const cleanup = { files, now: () => 1_000, reportError, snapshotWritesSettled: () => true };
+
+      expect(await begin({ cleanup })).toEqual({
+        status: 'refused',
+        reason: 'data-folder-unknown',
+      });
+
+      expect(operation).not.toHaveBeenCalled();
+      expect(files.entries()).toContain('restore-staging/home.db');
+      expect(reportError.mock.calls).toEqual([
+        [expect.objectContaining({ step: 'data-folder-check' })],
+      ]);
+    },
+  );
+
+  it('starts if the folder is in order now, and cleans up first', async () => {
+    files.addFile(inDocuments('data/home.db'));
+    files.addFile(inDocuments('restore-staging/home.db'));
+
+    expect(await begin()).toEqual({ status: 'done', value: 'restored' });
+    expect(files.entries()).toEqual(['data', 'data/home.db']);
+  });
+
+  it('looks only once it holds the lock', async () => {
+    files.addFile(inDocuments('data/home.db'));
+    const other = holdLock();
+    const running = begin();
+    await flush();
+    files.addFile(inDocuments('data.previous/home.db'));
+    other.release();
+
+    expect(await running).toEqual({ status: 'refused', reason: 'restore-recovery-needed' });
+  });
 });
 
 describe('beginRestore, refused by the cleanup of R0', () => {

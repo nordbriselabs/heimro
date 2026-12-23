@@ -296,7 +296,9 @@ Before the database is opened:
   `backup-work/`, `*.partial`, `backups/safety/pending.zip`, `restore-check.started`, manual-backup
   folders without a finished ZIP and all but the newest finished one. Delete `data.discard/` only
   if `safety.zip`'s end record is intact; otherwise rename it to `data.damaged-<ms>/`. Renames and
-  `VACUUM INTO` never overwrite, so no leftover may block the next run.
+  `VACUUM INTO` never overwrite, so no leftover may block the next run. Exception (2026-12-23, #390):
+  `restore-staging/` without a `data/` folder may hold the only data, so the cleanup then deletes
+  nothing and fails, and no backup or restore starts.
 - If the normal start found `restore-staging/`, the app says the restore was interrupted and the
   data is unchanged. The picked file's copy in the cache is deleted when a restore ends and on
   every normal start. Every start, with or without a marker, empties `<cache>/support/`.
