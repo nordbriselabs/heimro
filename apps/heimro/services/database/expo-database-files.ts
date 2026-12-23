@@ -77,7 +77,8 @@ export class DirectoryListingFailedError extends Error {
  * Every fixed name the start or its repair decides by (ADR-0012 §5, ADR-0046 §1), in the document
  * directory or in `data/`. They are looked up after every listing (`entryNames`), so a name belongs
  * here only if nothing creates it in the background: an entry created between the listing and the
- * lookup would look like a failed listing. The app creates all of these synchronously.
+ * lookup would look like a failed listing. The app creates all of these synchronously. `snapshots/`
+ * is missing here because `prepareDataFolder` looks it up itself, and only without `data/`.
  */
 const DECIDING_NAMES: readonly string[] = [
   DATA_FOLDER,
@@ -128,10 +129,10 @@ const KNOWN_NAMES: readonly string[] = [
  * Two limits. If the lookups fail too, `Paths.info` reports the names as missing; while that fault
  * lasts, creating an entry in the folder has to look its name up as well and should fail with it.
  * And a name with a changing part (`data.damaged-<ms>/`) cannot be looked up. That one decides only
- * while `data/` is missing (`prepareDataFolder`), and the app creates it only while `data/` is in
- * place, so it takes the loss of `data/` as well; the start then creates an empty `data/` and leaves
- * `data.damaged-<ms>/` untouched. Code that deletes by a listing uses `FileTree.list` instead, which
- * throws on every error.
+ * while `data/` is missing, and then `prepareDataFolder` looks up `snapshots/` too, which every
+ * start leaves there (ADR-0049). Only if `snapshots/` is gone as well does the start create an empty
+ * `data/`, and it leaves `data.damaged-<ms>/` untouched. Code that deletes by a listing uses
+ * `FileTree.list` instead, which throws on every error.
  *
  * @throws {DirectoryListingFailedError} if the list is not to be trusted.
  */

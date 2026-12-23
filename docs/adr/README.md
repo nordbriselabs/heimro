@@ -67,3 +67,4 @@ All architecture decisions of Nordbrise Labs live here – for all products and 
 | 0046 | [Native file checks and crash protection in the start repair](0046-native-file-checks-in-the-start-repair.md)                   | heimro    | Proposed   |
 | 0047 | [Read back the guard file of the start cleanup](0047-read-back-the-start-cleanup-guard-file.md)                                 | heimro    | Proposed   |
 | 0048 | [Keep a manual backup that holds files missing now](0048-keep-a-backup-that-holds-missing-files.md)                             | heimro    | Proposed   |
+| 0049 | [`snapshots/` without `data/` is no first start](0049-snapshots-without-data-is-no-first-start.md)                              | heimro    | Proposed   |

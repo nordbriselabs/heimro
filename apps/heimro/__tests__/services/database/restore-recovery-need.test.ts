@@ -107,6 +107,13 @@ describe('restoreRecoveryNeed', () => {
     expect(prepareDataFolder(files, databaseLayout(FAKE_DOCUMENT_DIRECTORY))).toBe('unexpected');
   });
 
+  it('leaves snapshots/ without data/ to the check of the start (ADR-0049)', () => {
+    files.addDirectory(inDocuments('snapshots'));
+
+    expect(need()).toBe('not-needed');
+    expect(prepareDataFolder(files, databaseLayout(FAKE_DOCUMENT_DIRECTORY))).toBe('unexpected');
+  });
+
   it('decides by the names alone and changes nothing', () => {
     files.addFile(inDocuments('restore.json'));
     files.addDirectory(inDocuments('data.previous'));

@@ -23,11 +23,44 @@ describe('prepareDataFolder', () => {
     expect(files.entries()).toEqual(['data']);
   });
 
-  it('creates data/ on a first start next to unrelated entries such as snapshots/', () => {
-    files.addDirectory(inDocuments('snapshots'));
+  it('creates data/ on a first start next to unrelated entries', () => {
+    files.addDirectory(inDocuments('backups'));
 
     expect(prepareDataFolder(files, layout)).toBe('ready');
+    expect(files.entries()).toEqual(['backups', 'data']);
+  });
+
+  it('goes on after a first start that ended at any point', () => {
+    // Ended after data/ was created.
+    files.addDirectory(inDocuments('data'));
+    expect(prepareDataFolder(files, layout)).toBe('ready');
+
+    // Ended after snapshots/ was created, before home.db.
+    expect(prepareSnapshotsFolder(files, layout)).toBe('ready');
     expect(files.entries()).toEqual(['data', 'snapshots']);
+    expect(prepareDataFolder(files, layout)).toBe('ready');
+  });
+
+  // `snapshots/` is created only after `data/`, so this is no first start (ADR-0049).
+  describe('with snapshots/ but no data/', () => {
+    it.each([
+      ['an empty snapshots/', ['snapshots']],
+      ['snapshots/ and data.damaged-<ms>/', ['data.damaged-1795107600000', 'snapshots']],
+    ])('refuses %s and creates nothing, also if the list lacks both', (_label, folders) => {
+      for (const folder of folders) files.addDirectory(inDocuments(folder));
+      const incomplete = { ...files, list: () => ['backups'] };
+
+      expect(prepareDataFolder(files, layout)).toBe('unexpected');
+      expect(prepareDataFolder(incomplete, layout)).toBe('unexpected');
+      expect(files.entries()).toEqual(folders);
+    });
+
+    it('refuses a file named snapshots', () => {
+      files.addFile(inDocuments('snapshots'));
+
+      expect(prepareDataFolder(files, layout)).toBe('unexpected');
+      expect(files.entries()).toEqual(['snapshots']);
+    });
   });
 
   it('opens an existing home.db without changing anything', () => {

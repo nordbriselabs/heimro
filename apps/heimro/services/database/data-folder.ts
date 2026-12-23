@@ -69,8 +69,10 @@ const DATA_FOLDER_VARIANT_PREFIX = `${DATA_FOLDER}.`;
  *   `data.damaged-<ms>/`. Inside `data/`, `home.db` must be a file, or `data/` must be empty (a first start that ended before the database was created). A `data/` with other
  *   entries but no `home.db` lost its database: opening would create an empty one over the
  *   user's files, so it is `unexpected`.
- * - Neither `data/`, `restore-staging/` nor any `data.*` entry exists: a first start, the only
- *   case where `data/` is created.
+ * - Neither `data/`, `restore-staging/`, `snapshots/` nor any `data.*` entry exists: a first start,
+ *   the only case where `data/` is created. `snapshots/` counts because it is created only after
+ *   `data/` (`prepareSnapshotsFolder`) and never deleted: alone, it shows that `data/` was lost
+ *   (ADR-0049). Whoever creates it earlier, or deletes `data/` before it, breaks this rule.
  *
  * Every other state is `unexpected`, and nothing is renamed, deleted or created. Checked before
  * the open, since expo-sqlite creates a missing parent folder itself.
@@ -84,12 +86,15 @@ export function prepareDataFolder(files: DatabaseFiles, layout: DatabaseLayout):
     return checkDatabaseFile(files, layout);
   }
   if (dataKind === 'file' || !isFirstStart(names)) return 'unexpected';
+  // Looked up, not taken from `names`: the list may be incomplete (`expo-database-files.ts`).
+  if (files.kind(layout.snapshotsDirectory) !== 'missing') return 'unexpected';
   files.createDirectory(layout.dataDirectory);
   return 'ready';
 }
 
 /**
- * Creates `snapshots/` if it is missing, so the copy before migrating has its folder.
+ * Creates `snapshots/` if it is missing, so the copy before migrating has its folder. Only for use
+ * while `data/` is in place (`prepareDataFolder`, ADR-0049).
  *
  * @returns `unexpected` if a file sits at its path; nothing is replaced then.
  */
