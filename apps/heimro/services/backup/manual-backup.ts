@@ -48,6 +48,11 @@ export type NoBackupReason =
    * the device instead (ADR-0051).
    */
   | 'data-folder-unexpected'
+  /**
+   * An interrupted restore could not be repaired. The screen offers what is left here too:
+   * `pending.zip` may be the only copy of the old data (ADR-0012 §9).
+   */
+  | 'restore-recovery-failed'
   /** A ROLLBACK failed, at the start or later: only a full restart opens the database again. */
   | 'restart-required'
   /** The check of an earlier backup hangs and holds the data lock until the app is closed. */

@@ -346,6 +346,7 @@ function fakeService(overrides: Partial<BackupService> = {}): BackupService {
     writeSupportData: () => Promise.reject(new Error('test: no support data expected')),
     shareSupportData: () => Promise.reject(new Error('test: no support data expected')),
     discardSupportData: () => Promise.resolve(),
+    failedRepairStep: () => null,
     contactSupport: () => Promise.resolve(),
     openStorageSettings: () => Promise.resolve(true),
     ...overrides,
@@ -1015,6 +1016,51 @@ describe('when the data folder looks unexpected at the start (#342)', () => {
 
     expect(button(SHARE_PREVIOUS)).toBeOnTheScreen();
     expect(button(SHARE_SUPPORT_DATA)).toBeOnTheScreen();
+  });
+});
+
+describe('when an interrupted restore could not be repaired (#305)', () => {
+  it('offers the same ways out with its own text, and names the step to the support', async () => {
+    const contactSupport = jest.fn<BackupService['contactSupport']>().mockResolvedValue();
+    const writeSupportData = jest
+      .fn<BackupService['writeSupportData']>()
+      .mockRejectedValue(
+        new SupportDataError({ code: 'support-data-failed', reason: 'nothing-found' }),
+      );
+    const alert = spyOnAlert();
+    const service = fakeService({
+      noBackupReason: () => 'restore-recovery-failed',
+      failedRepairStep: () => 'P1',
+      finishedBackups: () => [{ takenAt: PREVIOUS_MS, shareablePath: PREVIOUS_ZIP }],
+      finishedSafetyBackups: () => ['pending', 'safety'],
+      contactSupport,
+      writeSupportData,
+    });
+    await render(<BackupScreen service={service} />);
+
+    expect(
+      screen.getByRole('header', { name: 'Wiederherstellung nicht abgeschlossen' }),
+    ).toBeOnTheScreen();
+    expect(screen.getByText(/Heimro hat die Daten nicht gelöscht/)).toBeOnTheScreen();
+    expect(screen.queryByText(/weder geöffnet noch verändert/)).toBeNull();
+    expect(noButton(CREATE)).toBeNull();
+    expect(button(SHARE_PREVIOUS)).toBeOnTheScreen();
+    expect(
+      button('Sicherheits-Backup der unterbrochenen Wiederherstellung teilen'),
+    ).toBeOnTheScreen();
+    await press(SUPPORT);
+    expect(contactSupport).toHaveBeenCalledWith({
+      code: 'restore-recovery-failed',
+      details: ['P1'],
+    });
+
+    await press(SHARE_SUPPORT_DATA);
+    // The photos are usually still there, so whoever gets the file can see them.
+    expect(alert.last().message).toContain('Fotos und Dokumente, Einträge');
+    expect(alert.last().message).toContain('Etwas davon kann fehlen');
+    await alert.press('Teilen');
+    await settle();
+    expect(writeSupportData).toHaveBeenCalledWith('restore-recovery-failed');
   });
 });
 

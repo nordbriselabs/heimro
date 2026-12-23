@@ -14,6 +14,7 @@ import { Linking } from 'react-native';
 
 import { i18n } from '../../i18n';
 import type { LeftoverCleanupFailedError, LeftoverCleanupStep } from '../backup/leftover-cleanup';
+import type { RestoreRecoveryRunFailure } from '../backup/run-restore-recovery';
 import type { SupportDataState } from '../backup/support-data';
 import { askWithAlert, type AskDialog, type Dialog } from '../dialog';
 
@@ -47,13 +48,15 @@ type RestoreCheckFailedDetail = Extract<
 
 /**
  * Codes that narrow the error code: a cap (ADR-0019 §1), a corruption reason, a cleanup step, the
- * check that found damage, the step and reason of a failed snapshot or restore check, and the
- * primary SQLite result code, which home-core documents as a hint for support.
+ * step a start repair failed at (#305), the check that found damage, the step and reason of a failed
+ * snapshot or restore check, and the primary SQLite result code, which home-core documents as a hint
+ * for support.
  */
 export type SupportDiagnosisDetail =
   | BackupTooLargeDetail['cap']
   | BackupCorruptedReason
   | LeftoverCleanupStep
+  | RestoreRecoveryRunFailure
   | SnapshotDamagedDetail['check']
   | SnapshotFailedDetail['reason']
   | NonNullable<SnapshotFailedDetail['step']>

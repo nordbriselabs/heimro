@@ -36,6 +36,8 @@ import type { DataAccess } from '../../services/data-access/data-access';
 import { useDataAccess } from '../../services/data-access/data-access-context';
 import { repositoryErrorKeys } from '../../services/data-access/repository-error-message';
 import type { AskDialog } from '../../services/dialog';
+import { RepairFailedNotice } from '../backup/repair-failed-notice';
+import { useRepairProblem } from '../backup/repair-problem-context';
 import { useReloadOnReturn } from '../navigation/use-reload-on-return';
 import { ActionButton } from '../ui/action-button';
 import { blockingTarget } from './blocking-target';
@@ -157,6 +159,7 @@ function TrashContent({
 }) {
   const { t } = useTranslation();
   const access = useDataAccess();
+  const repairProblem = useRepairProblem();
   // A retry or a return to the screen bumps `attempt`; being a dependency, it makes the memo read
   // the trash again.
   const [attempt, setAttempt] = useState(0);
@@ -274,6 +277,7 @@ function TrashContent({
       );
     }
     case 'data-unavailable':
+      if (repairProblem !== null) return <RepairFailedNotice state={repairProblem} />;
       return (
         <MessageView
           title="routeEntity.dataUnavailableTitle"

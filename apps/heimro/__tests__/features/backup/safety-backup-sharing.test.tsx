@@ -95,6 +95,7 @@ async function renderFailed(overrides: Partial<BackupService> = {}) {
     share: () => Promise.resolve(),
     finishedBackups: () => [{ takenAt: 1000, shareablePath: PREVIOUS_ZIP }],
     finishedSafetyBackups: () => ['safety'],
+    failedRepairStep: () => null,
     contactSupport: () => Promise.resolve(),
     openStorageSettings: () => Promise.resolve(true),
     writeSupportData: () =>

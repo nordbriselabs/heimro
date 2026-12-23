@@ -23,7 +23,10 @@ import type { StartedDatabase } from '../../services/database/start-database';
 
 // The real start opens native modules; its order is tested in app-start.test.ts, the whole in
 // real-start.test.tsx and repair-start.test.tsx.
-jest.mock('../../services/app-start/live-app-start', () => ({ startLiveApp: jest.fn() }));
+jest.mock('../../services/app-start/live-app-start', () => ({
+  startLiveApp: jest.fn(),
+  liveRepairProblem: jest.fn(() => null),
+}));
 // The factory runs before the imports above, so it holds its own value.
 jest.mock('../../services/data-access/live-data-access', () => ({
   liveDataAccess: jest.fn(() => ({ kind: 'unavailable', reason: 'unexpected' })),
@@ -94,6 +97,7 @@ describe('RootLayout', () => {
         void noticeDrawn.then(() => (drawn = true));
         return new Promise((resolve) => (endRepair = resolve));
       },
+      retryRepair: () => Promise.reject(new Error('test: no retry expected')),
       renewDataAccess: () => undefined,
       requestStartCleanup: () => undefined,
       requestStartHousekeeping: () => undefined,

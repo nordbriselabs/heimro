@@ -19,7 +19,7 @@ import {
 import { sql } from 'drizzle-orm';
 import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-library';
 import { useEffect } from 'react';
-import { AccessibilityInfo, Alert } from 'react-native';
+import { AccessibilityInfo, Alert, Linking } from 'react-native';
 
 import { encodeRestoreMarker } from '../../services/backup/restore-marker';
 import { heldDatabase } from '../../services/database/live-database-slot';
@@ -109,6 +109,8 @@ globalThis.__nordbriseHeimroAppStart = {
   begun: true,
   phase: { kind: 'started' },
   repair: null,
+  repairFailure: null,
+  restartRequired: false,
   listeners: new Set(),
 };
 const RootLayout =
@@ -139,6 +141,10 @@ const ROUTES = { _layout: RootLayout, index: ObservedHome, 'property/edit': Edit
 
 const NOTICE = 'Wiederherstellung wird abgeschlossen';
 const NOT_LOADED = 'Daten nicht geladen';
+const REPAIR_FAILED = 'Wiederherstellung nicht abgeschlossen';
+const RESTART_REQUIRED = 'Bitte Heimro neu starten';
+const RETRY = 'Erneut versuchen';
+const SUPPORT = 'Support kontaktieren';
 const REPAIR_GUARD = 'restore-recovery.started';
 const PROPERTY_ID = '01900000-0000-7000-8000-0000000000a1';
 const PHOTO = 'photo/0194f3a2-7c1e-7abc-8def-0123456789ab.jpg';
@@ -438,7 +444,7 @@ describe('every row of the start-up table (ADR-0012 §5)', () => {
     expectOnlyNotice();
     await drawNotice();
 
-    expect(screen.getByText(NOT_LOADED)).toBeOnTheScreen();
+    expect(screen.getByRole('header', { name: REPAIR_FAILED })).toBeOnTheScreen();
     await settle();
     expect(happened('open home.db')).toBe(0);
     expect(entries()).toEqual(before);
@@ -559,10 +565,116 @@ describe('the crash guard at its limit (ADR-0046 §2)', () => {
     await drawNotice();
     await settle();
 
-    expect(screen.getByText(NOT_LOADED)).toBeOnTheScreen();
+    expect(screen.getByRole('header', { name: REPAIR_FAILED })).toBeOnTheScreen();
     expect(cleanupRun()).toBeNull();
     expect(mockRun.events).toEqual(['showed Home, housekeeping not requested']);
     expect(entries()).toEqual(before);
+
+    // The user asks for it: the repair runs all the same (ADR-0046 §4), and the cleanup after it.
+    await fireEvent.press(screen.getByRole('button', { name: RETRY }));
+    await drawNotice();
+    await settle();
+    expectHomeShows('restored');
+    expect(await cleanupRun()).toBe('done');
+  });
+});
+
+describe('after a failed repair (#305)', () => {
+  /** The first rename of R11 fails from now on, as with a full disk or a locked folder. */
+  function failRename(): void {
+    container().beforeCall = (call) => {
+      mockRun.events.push(call);
+      if (call.startsWith('rename data ')) throw new MockForeignError('EIO /private/secret');
+    };
+  }
+
+  function repairWorksAgain(): void {
+    container().beforeCall = (call) => void mockRun.events.push(call);
+  }
+
+  it('tries again behind the notice, fails again, and shows the data once it succeeds', async () => {
+    const openUrl = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+    interruptedRestore();
+    failRename();
+    await openApp();
+    await drawNotice();
+
+    // A message for the user: no path, no error text, no code.
+    expect(screen.getByRole('header', { name: REPAIR_FAILED })).toBeOnTheScreen();
+    expect(screen.queryByText(NOT_LOADED)).toBeNull();
+    expect(screen.queryByText(/secret|EIO|R11|restore-/)).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: SUPPORT }));
+    const draft = decodeURIComponent(String(openUrl.mock.calls[0]?.[0]));
+    expect(draft).toContain('code: restore-recovery-failed');
+    expect(draft).toContain('details: R11-previous');
+    expect(draft).not.toMatch(/secret|EIO|Haus/);
+
+    await fireEvent.press(screen.getByRole('button', { name: RETRY }));
+    expect(screen.getByRole('header', { name: NOTICE })).toBeOnTheScreen();
+    expect(screen.queryByRole('button')).toBeNull();
+    // A new notice, so the repair waits until it is drawn too.
+    expect(happened('acquire latch')).toBe(1);
+    await drawNotice();
+    expect(screen.getByRole('header', { name: REPAIR_FAILED })).toBeOnTheScreen();
+    expect(happened('acquire latch')).toBe(2);
+    expect(globalThis.__nordbriseHeimroStartHousekeeping).toBeUndefined();
+
+    repairWorksAgain();
+    await fireEvent.press(screen.getByRole('button', { name: RETRY }));
+    await drawNotice();
+
+    expectHomeShows('restored');
+    expect(happened('acquire latch')).toBe(3);
+    expect(globalThis.__nordbriseHeimroStartHousekeeping).toBeDefined();
+  });
+
+  it('offers no retry if a connection may still be open after a reload', async () => {
+    interruptedRestore();
+    // An earlier runtime of this process still holds the latch (ADR-0046 §5).
+    container().latchHeld = true;
+    const before = entries();
+
+    await openApp();
+    await drawNotice();
+    await settle();
+
+    expect(screen.getByRole('header', { name: RESTART_REQUIRED })).toBeOnTheScreen();
+    expect(screen.getByText(/das Telefon neu starten/)).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: RETRY })).toBeNull();
+    expect(screen.getByRole('button', { name: SUPPORT })).toBeOnTheScreen();
+    expect(happened('open home.db')).toBe(0);
+    expect(entries()).toEqual(before);
+  });
+
+  it('takes the retry away once it finds out that only a restart helps', async () => {
+    interruptedRestore();
+    // At the limit the automatic run asks nobody, so the start does not know about the latch.
+    writeBytes(path(REPAIR_GUARD), asBytes(guardRecord('1.4.0+12', 3)));
+    container().latchHeld = true;
+    await openApp();
+    await drawNotice();
+    expect(screen.getByRole('header', { name: REPAIR_FAILED })).toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByRole('button', { name: RETRY }));
+    await drawNotice();
+
+    expect(screen.getByRole('header', { name: RESTART_REQUIRED })).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: RETRY })).toBeNull();
+  });
+
+  it('shows the message on a linked screen too, and Home with the data after the retry', async () => {
+    interruptedRestore();
+    failRename();
+    await openApp(`/property/edit?propertyId=${PROPERTY_ID}`);
+    await drawNotice();
+    expect(screen.getByRole('header', { name: REPAIR_FAILED })).toBeOnTheScreen();
+
+    repairWorksAgain();
+    await fireEvent.press(screen.getByRole('button', { name: RETRY }));
+    await drawNotice();
+
+    // The notice took the place of the screens, so the app begins at Home again.
+    expectHomeShows('restored');
   });
 });
 

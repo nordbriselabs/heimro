@@ -2,13 +2,21 @@
 import '../i18n';
 
 import { Slot } from 'expo-router';
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Alert } from 'react-native';
 
+import {
+  RepairProblemProvider,
+  type RepairProblemState,
+} from '../features/backup/repair-problem-context';
 import { RestoreRepairNotice } from '../features/backup/restore-repair-notice';
 import { appStartPhase, onAppStartPhaseChanged } from '../services/app-start/app-start';
-import { startLiveApp } from '../services/app-start/live-app-start';
+import {
+  liveRepairProblem,
+  retryLiveRepair,
+  startLiveApp,
+} from '../services/app-start/live-app-start';
 import {
   markFirstScreenShown,
   onInterruptedRestoreNotice,
@@ -18,6 +26,7 @@ import {
   useRenewableDataAccess,
 } from '../services/data-access/data-access-context';
 import { liveDataAccess } from '../services/data-access/live-data-access';
+import { contactSupport } from '../services/support/contact-support';
 
 // Starts the app before any screen renders, once per runtime: a Fast Refresh re-run of this module
 // does nothing. It never throws, and nothing here waits for it. In this order (`app-start.ts`):
@@ -78,6 +87,7 @@ function Screens() {
   // The held one: the app start built it before this is drawn.
   const [atStart] = useState(liveDataAccess);
   const dataAccess = useRenewableDataAccess(atStart);
+  const repairProblem = useLiveRepairProblem();
   useEffect(() => {
     markFirstScreenShown();
   }, []);
@@ -91,8 +101,28 @@ function Screens() {
     [t],
   );
   return (
-    <DataAccessProvider value={dataAccess}>
-      <Slot />
-    </DataAccessProvider>
+    <RepairProblemProvider value={repairProblem}>
+      <DataAccessProvider value={dataAccess}>
+        <Slot />
+      </DataAccessProvider>
+    </RepairProblemProvider>
   );
+}
+
+/**
+ * What the screens show about the repair (#305). Read anew on every render, which is enough: after a
+ * repair the screens are mounted anew, and any other new start renders them with its data access.
+ */
+function useLiveRepairProblem(): RepairProblemState | null {
+  const problem = liveRepairProblem();
+  const kind = problem?.kind ?? null;
+  const failure = problem?.failure ?? null;
+  return useMemo(() => {
+    if (kind === null) return null;
+    return {
+      problem: { kind, failure },
+      retry: () => void retryLiveRepair(),
+      contactSupport: (diagnosis) => void contactSupport({ diagnosis }),
+    };
+  }, [kind, failure]);
 }

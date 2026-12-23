@@ -123,11 +123,23 @@ const DATA_FOLDER_UNEXPECTED: SafeModeTexts = Object.freeze({
   message: 'safeMode.message.dataFolderUnexpected',
 });
 
+/** An interrupted restore could not be repaired, and trying again may help. */
+const REPAIR_FAILED: SafeModeTexts = Object.freeze({
+  title: 'safeMode.title.repairFailed',
+  message: 'safeMode.message.repairFailed',
+});
+
+/** Only a full restart helps; on Android perhaps only one of the phone (ADR-0046 §5). */
+const REPAIR_RESTART_REQUIRED: SafeModeTexts = Object.freeze({
+  title: 'safeMode.title.restartRequired',
+  message: 'safeMode.message.repairRestartRequired',
+});
+
 /**
  * Maps a failed start to its safe-mode keys.
  *
- * - `restore-recovery-failed`: the texts of `data-folder-unexpected`, which ask for a full restart
- *   too, also with `restartRequired`, until it gets its own (#305).
+ * - `restore-recovery-failed`: its own texts, also with `restartRequired`, and no button of safe mode:
+ *   the message has its own ones (`features/backup/repair-failed-notice.tsx`).
  * - `restartRequired`: a ROLLBACK failed and the connection may still be inside a transaction
  *   (home-core's `SnapshotKeptReason`), so only a full restart helps; no button touches the
  *   database before it.
@@ -139,7 +151,9 @@ const DATA_FOLDER_UNEXPECTED: SafeModeTexts = Object.freeze({
  */
 export function safeModeMessageKeys(failure: SafeModeFailure): SafeModeMessageKeys {
   const { status } = failure;
-  if (status.reason === 'restore-recovery-failed') return withActions(DATA_FOLDER_UNEXPECTED, []);
+  if (status.reason === 'restore-recovery-failed') {
+    return withActions(status.restartRequired ? REPAIR_RESTART_REQUIRED : REPAIR_FAILED, []);
+  }
   if (status.restartRequired) {
     return withActions(
       { title: 'safeMode.title.restartRequired', message: 'safeMode.message.restartRequired' },
@@ -171,9 +185,9 @@ function offeredActions({ status, hasConnection }: SafeModeFailure): SafeModeAct
  *
  * These texts are shown only without `restartRequired`; `safeModeMessageKeys` shows that of
  * `restore-recovery-failed` also with it, without calling this. Every message shown next to
- * `create-backup` – all but the two storage messages and `dataFolderUnexpected`, which never offer
- * it – warns that a backup made now replaces the previous backup on the device (ADR-0012 B8), and
- * none recommends the backup as the fix.
+ * `create-backup` – all but the two storage messages, `dataFolderUnexpected` and `repairFailed`,
+ * which never offer it – warns that a backup made now replaces the previous backup on the device
+ * (ADR-0012 B8), and none recommends the backup as the fix.
  */
 function textsFor(status: FailedStartStatus): SafeModeTexts {
   if (status.storageFull) return storageFullTexts(status.bytesNeeded);
@@ -193,8 +207,9 @@ function textsFor(status: FailedStartStatus): SafeModeTexts {
     case 'snapshot-failed':
       return { title: 'safeMode.title.cannotOpen', message: 'safeMode.message.snapshotFailed' };
     case 'data-folder-unexpected':
-    case 'restore-recovery-failed':
       return DATA_FOLDER_UNEXPECTED;
+    case 'restore-recovery-failed':
+      return REPAIR_FAILED;
     case 'connection-setup-failed':
     case 'unexpected':
     case 'snapshot-damaged':

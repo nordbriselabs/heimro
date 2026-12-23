@@ -8,8 +8,13 @@
  * re-runs modules and would reset a module variable. The screens read their data below that, so
  * nothing about the repair is lost when they are built anew.
  */
-import type { RestoreRecoveryRunResult } from '../backup/run-restore-recovery';
+import type {
+  RestoreRecoveryRetryResult,
+  RestoreRecoveryRunFailure,
+  RestoreRecoveryRunResult,
+} from '../backup/run-restore-recovery';
 import type { RestoreRecoveryNeed } from '../database/restore-recovery-need';
+import type { DatabaseStatus } from '../database/start-database';
 
 /** What the root layout shows. */
 export type AppStartPhase =
@@ -36,6 +41,8 @@ export interface AppStartDeps {
    * nothing opens `data/home.db` meanwhile.
    */
   readonly runRepair: (noticeDrawn: Promise<void>) => Promise<RestoreRecoveryRunResult>;
+  /** Runs a failed repair again because the user asked for it (`retryLiveRestoreRecovery`). */
+  readonly retryRepair: (noticeDrawn: Promise<void>) => Promise<RestoreRecoveryRetryResult>;
   /**
    * Hands the screens the data access over what the database slot holds, and starts the database if
    * the slot is empty (`renewLiveDataAccess`).
@@ -50,12 +57,32 @@ export interface AppStartDeps {
   readonly requestStartHousekeeping: () => void;
 }
 
+/**
+ * Why the app shows a message about the repair instead of the data (#305). `failure` is the step the
+ * last run failed at, a fixed identifier for the support draft; null if none is known.
+ */
+export interface RepairProblem {
+  /**
+   * `failed`: trying again may help. `restart-required`: only closing the app completely does. The
+   * restore need not have failed then, so the message must not say so.
+   */
+  readonly kind: 'failed' | 'restart-required';
+  readonly failure: RestoreRecoveryRunFailure | null;
+}
+
 /** The app start of one runtime. */
 interface AppStartSlot {
   begun: boolean;
   phase: AppStartPhase;
   /** The repair whose notice is shown; null while none runs. */
-  repair: Promise<RestoreRecoveryRunResult> | null;
+  repair: Promise<RestoreRecoveryRetryResult> | null;
+  /** The step the last repair failed at; null if it did not fail or none ran. */
+  repairFailure: RestoreRecoveryRunFailure | null;
+  /**
+   * True once a repair said that only a restart helps, until the runtime ends: the database slot
+   * does not always say so (`start-refused`), nor does the result of a later call.
+   */
+  restartRequired: boolean;
   readonly listeners: Set<() => void>;
 }
 
@@ -78,6 +105,8 @@ function appStartSlot(scope: AppStartScope): AppStartSlot {
     begun: false,
     phase: STARTED,
     repair: null,
+    repairFailure: null,
+    restartRequired: false,
     listeners: new Set(),
   });
 }
@@ -101,6 +130,21 @@ export function onAppStartPhaseChanged(
   return () => {
     listeners.delete(listener);
   };
+}
+
+/**
+ * What the app has to say about the repair, or null if nothing. `held` is the status in the database
+ * slot; it is asked as well as the results of the repairs, since either can know what the other does
+ * not.
+ */
+export function repairProblem(
+  held: DatabaseStatus | undefined,
+  scope: AppStartScope = globalThis,
+): RepairProblem | null {
+  const { repairFailure: failure, restartRequired } = appStartSlot(scope);
+  if (restartRequired) return { kind: 'restart-required', failure };
+  if (held?.kind !== 'failed' || held.reason !== 'restore-recovery-failed') return null;
+  return { kind: held.restartRequired ? 'restart-required' : 'failed', failure };
 }
 
 function showPhase(slot: AppStartSlot, phase: AppStartPhase): void {
@@ -151,21 +195,61 @@ export function startAppOnce(deps: AppStartDeps, scope: AppStartScope = globalTh
 export function repairBehindNotice(
   deps: AppStartDeps,
   scope: AppStartScope = globalThis,
-): Promise<RestoreRecoveryRunResult> {
+): Promise<RestoreRecoveryRetryResult> {
+  return behindNotice(deps.runRepair, deps, scope);
+}
+
+/**
+ * "Erneut versuchen" after a failed repair (ADR-0046 §4): runs it again behind a new notice, with the
+ * same steps after it as `repairBehindNotice`. A tap while a repair runs starts nothing and waits for
+ * that one. Once only a restart helps, nothing runs.
+ */
+export async function retryRepairBehindNotice(
+  deps: AppStartDeps,
+  scope: AppStartScope = globalThis,
+): Promise<void> {
+  if (appStartSlot(scope).restartRequired) return;
+  await behindNotice(deps.retryRepair, deps, scope);
+}
+
+function behindNotice(
+  run: (noticeDrawn: Promise<void>) => Promise<RestoreRecoveryRetryResult>,
+  deps: AppStartDeps,
+  scope: AppStartScope,
+): Promise<RestoreRecoveryRetryResult> {
   const slot = appStartSlot(scope);
   if (slot.repair !== null) return slot.repair;
   let noticeDrawn: () => void = () => undefined;
   const drawn = new Promise<void>((resolve) => {
     noticeDrawn = resolve;
   });
-  slot.repair = deps.runRepair(drawn).then((result) => {
+  slot.repair = run(drawn).then((result) => {
     slot.repair = null;
-    deps.renewDataAccess();
-    if (result.status !== 'failed' || !result.stoppedByGuard) deps.requestStartCleanup();
-    if (result.started.status.kind === 'ready') deps.requestStartHousekeeping();
+    rememberProblem(slot, result);
+    // Over an empty slot this would open the database, which no repair has allowed.
+    if (result.started !== undefined) deps.renewDataAccess();
+    if (mayCleanUpAfter(result)) deps.requestStartCleanup();
+    if (result.started?.status.kind === 'ready') deps.requestStartHousekeeping();
     showPhase(slot, STARTED);
     return result;
   });
   showPhase(slot, { kind: 'repairing', noticeDrawn });
   return slot.repair;
+}
+
+/** Keeps what `repairProblem` needs above the screens: a renewed data access builds them anew. */
+function rememberProblem(slot: AppStartSlot, result: RestoreRecoveryRetryResult): void {
+  if (result.status === 'not-started') {
+    // Nothing ran, so the step of the last run still is the one to name.
+    if (result.reason === 'restart-required') slot.restartRequired = true;
+    return;
+  }
+  slot.repairFailure = result.status === 'failed' ? result.failure : null;
+  if (result.status === 'failed' && result.restartRequired) slot.restartRequired = true;
+}
+
+/** Not if the guard stopped the repair. If none started, the run before has decided it already. */
+function mayCleanUpAfter(result: RestoreRecoveryRetryResult): boolean {
+  if (result.status === 'not-started') return false;
+  return result.status !== 'failed' || !result.stoppedByGuard;
 }

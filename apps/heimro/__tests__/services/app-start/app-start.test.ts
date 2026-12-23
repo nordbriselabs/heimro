@@ -5,11 +5,16 @@ import {
   appStartPhase,
   onAppStartPhaseChanged,
   repairBehindNotice,
+  repairProblem,
+  retryRepairBehindNotice,
   startAppOnce,
   type AppStartDeps,
   type AppStartScope,
 } from '../../../services/app-start/app-start';
-import type { RestoreRecoveryRunResult } from '../../../services/backup/run-restore-recovery';
+import type {
+  RestoreRecoveryRetryResult,
+  RestoreRecoveryRunResult,
+} from '../../../services/backup/run-restore-recovery';
 import type { StartedDatabase } from '../../../services/database/start-database';
 
 const READY: StartedDatabase = {
@@ -47,6 +52,8 @@ let events: string[];
 let deps: AppStartDeps;
 /** Ends the repair in progress. */
 let endRepair: (result: RestoreRecoveryRunResult) => void;
+/** Ends the retry in progress. */
+let endRetry: (result: RestoreRecoveryRetryResult) => void;
 let noticeDrawn: Promise<void> | undefined;
 
 /** A `deps` function that notes its call. */
@@ -73,6 +80,11 @@ beforeEach(() => {
       events.push('repair');
       noticeDrawn = drawn;
       return new Promise((resolve) => (endRepair = resolve));
+    },
+    retryRepair: (drawn) => {
+      events.push('retry');
+      noticeDrawn = drawn;
+      return new Promise((resolve) => (endRetry = resolve));
     },
     renewDataAccess: noting('data access'),
     requestStartCleanup: noting('cleanup'),
@@ -138,6 +150,128 @@ describe('startAppOnce', () => {
     } finally {
       globalThis.__nordbriseHeimroAppStart = undefined;
     }
+  });
+});
+
+describe('retryRepairBehindNotice and repairProblem (#305)', () => {
+  /** A start that failed after the repair, for a reason of its own. */
+  const failedStart = (restartRequired: boolean): StartedDatabase => ({
+    ...FAILED,
+    status: {
+      kind: 'failed',
+      reason: 'rollback-failed',
+      restartRequired,
+      storageFull: false,
+      bytesNeeded: null,
+    },
+  });
+  const problem = (held: StartedDatabase | undefined) => repairProblem(held?.status, scope);
+
+  async function failFirst(result: RestoreRecoveryRunResult): Promise<void> {
+    const repair = repairBehindNotice(deps, scope);
+    endRepair(result);
+    await repair;
+    events = [];
+  }
+
+  async function retryEndsWith(result: RestoreRecoveryRetryResult): Promise<void> {
+    const retry = retryRepairBehindNotice(deps, scope);
+    endRetry(result);
+    await retry;
+  }
+
+  it('says nothing without a repair, unless the slot holds a failed one', () => {
+    expect(problem(undefined)).toBeNull();
+    expect(problem(READY)).toBeNull();
+    expect(problem(failedStart(true))).toBeNull();
+    expect(problem(FAILED)).toEqual({ kind: 'failed', failure: null });
+  });
+
+  it('runs the retry behind a new notice; a second tap starts nothing', async () => {
+    await failFirst(failedResult(false));
+    expect(problem(FAILED)).toEqual({ kind: 'failed', failure: 'P1' });
+
+    const first = retryRepairBehindNotice(deps, scope);
+    const second = retryRepairBehindNotice(deps, scope);
+    expect(events).toEqual(['retry']);
+    expect(appStartPhase(scope).kind).toBe('repairing');
+    endRetry({ status: 'restored', started: READY });
+    await Promise.all([first, second]);
+
+    expect(events).toEqual(['retry', 'data access', 'cleanup', 'housekeeping']);
+    expect(appStartPhase(scope).kind).toBe('started');
+    expect(problem(READY)).toBeNull();
+  });
+
+  it('joins the automatic run, and can be used again after it', async () => {
+    const automatic = repairBehindNotice(deps, scope);
+    const tap = retryRepairBehindNotice(deps, scope);
+    endRepair(failedResult(true));
+    await Promise.all([automatic, tap]);
+
+    expect(events).toEqual(['repair', 'data access']);
+    expect(problem(FAILED)).toEqual({ kind: 'failed', failure: 'crash-guard' });
+    void retryRepairBehindNotice(deps, scope);
+    expect(events).toEqual(['repair', 'data access', 'retry']);
+  });
+
+  it('reads the required restart from the result, whatever the slot holds later', async () => {
+    await failFirst({
+      status: 'failed',
+      failure: 'start-refused',
+      stoppedByGuard: false,
+      restartRequired: true,
+      started: failedStart(false),
+    });
+
+    const expected = { kind: 'restart-required', failure: 'start-refused' };
+    for (const held of [failedStart(false), FAILED, READY]) expect(problem(held)).toEqual(expected);
+    await retryRepairBehindNotice(deps, scope);
+    expect(events).toEqual([]);
+  });
+
+  it('leaves a start that was refused without a required restart to safe mode', async () => {
+    await failFirst({
+      status: 'failed',
+      failure: 'start-refused',
+      stoppedByGuard: false,
+      restartRequired: false,
+      started: failedStart(false),
+    });
+
+    expect(problem(failedStart(false))).toBeNull();
+  });
+
+  it('asks for a restart if the retry found that one is required, also in the slot only', async () => {
+    const locked: StartedDatabase = {
+      ...FAILED,
+      status: { ...failedStart(true).status, reason: 'restore-recovery-failed' } as const,
+    } as StartedDatabase;
+    expect(problem(locked)).toEqual({ kind: 'restart-required', failure: null });
+    await failFirst(failedResult(false));
+
+    await retryEndsWith({
+      status: 'not-started',
+      reason: 'restart-required',
+      started: failedStart(true),
+    });
+
+    expect(events).toEqual(['retry', 'data access']);
+    expect(problem(failedStart(true))).toEqual({ kind: 'restart-required', failure: 'P1' });
+  });
+
+  it.each<[string, StartedDatabase | undefined, readonly string[]]>([
+    ['a ready start', READY, ['retry', 'data access', 'housekeeping']],
+    // Handing out a data access over an empty slot would open the database.
+    ['nothing', undefined, ['retry']],
+  ])('with nothing to repair, reads the slot again: %s', async (_label, started, expected) => {
+    await failFirst(failedResult(true));
+
+    await retryEndsWith({ status: 'not-started', reason: 'no-failed-repair', started });
+
+    expect(events).toEqual(expected);
+    expect(problem(started)).toBeNull();
+    expect(appStartPhase(scope).kind).toBe('started');
   });
 });
 

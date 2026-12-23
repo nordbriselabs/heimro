@@ -6,6 +6,7 @@
  * never shared.
  */
 import { useFocusEffect } from 'expo-router';
+import type { TFunction } from 'i18next';
 import { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -81,6 +82,19 @@ const UNEXPECTED_FAILURE: SupportDataFailure = Object.freeze({
   reason: 'error',
 });
 
+/** What the file is and holds, as far as the app can know it in `state`. */
+function confirmMessage(state: SupportDataState, t: TFunction): string {
+  switch (state) {
+    case 'data-folder-unexpected':
+      // `data/` may be lost, so the file may hold no photo at all.
+      return t('supportData.confirm.messageStartFailed');
+    case 'restore-recovery-failed':
+      return t('supportData.confirm.messageRepairFailed');
+    default:
+      return t('supportData.confirm.message');
+  }
+}
+
 export function useSupportData(service: SupportDataService, ask: AskDialog): SupportDataSharing {
   const { t } = useTranslation();
   const [progress, setProgress] = useState<SupportDataProgress>(NONE);
@@ -138,11 +152,7 @@ export function useSupportData(service: SupportDataService, ask: AskDialog): Sup
       const run = async (): Promise<void> => {
         const choice = await ask({
           title: t('supportData.confirm.title'),
-          // After such a start `data/` may be lost, so the file may hold no photo at all.
-          message:
-            state === 'data-folder-unexpected'
-              ? t('supportData.confirm.messageStartFailed')
-              : t('supportData.confirm.message'),
+          message: confirmMessage(state, t),
           buttons: [
             { choice: 'cancel', label: t('supportData.confirm.cancel'), style: 'cancel' },
             { choice: 'share', label: t('supportData.confirm.share'), style: 'default' },

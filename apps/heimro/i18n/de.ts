@@ -1014,7 +1014,7 @@ export const de = {
     },
     dataUnavailableTitle: 'Daten nicht geladen',
     dataUnavailable:
-      'Heimro konnte die Daten beim Start nicht öffnen und zeigt deshalb nichts an. Die Daten sind unverändert. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen.',
+      'Heimro konnte die Daten beim Start nicht öffnen und zeigt deshalb nichts an. Heimro hat die Daten nicht gelöscht. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen.',
     toHome: 'Zu Home',
   },
   supportData: {
@@ -1038,6 +1038,9 @@ export const de = {
       // The same after a start that found the data folder in an unexpected state (ADR-0051).
       messageStartFailed:
         'Die Datei ist kein Backup und lässt sich nicht wiederherstellen. Sie ist nicht verschlüsselt und enthält, was Heimro auf diesem Gerät noch findet: Einträge mit Papierkorb und Verlauf, ältere Datenbestände und Reste endgültig gelöschter Einträge. Fotos und Dokumente können fehlen. Wer die Datei hat, kann alles lesen. Heimro löscht sie vom Gerät, sobald diese Seite verlassen wird. Klappt das nicht, versucht Heimro es bei einem späteren Start noch einmal.',
+      // The same after a failed repair (#305). It names the photos: they are usually still there.
+      messageRepairFailed:
+        'Die Datei ist kein Backup und lässt sich nicht wiederherstellen. Sie ist nicht verschlüsselt und enthält, was Heimro auf diesem Gerät noch findet: Fotos und Dokumente, Einträge mit Papierkorb und Verlauf, ältere Datenbestände und Reste endgültig gelöschter Einträge. Etwas davon kann fehlen. Wer die Datei hat, kann alles lesen. Heimro löscht sie vom Gerät, sobald diese Seite verlassen wird. Klappt das nicht, versucht Heimro es bei einem späteren Start noch einmal.',
       share: 'Teilen',
       cancel: 'Abbrechen',
     },
@@ -1166,6 +1169,7 @@ export const de = {
       updateApp: 'Bitte Heimro aktualisieren',
       storageFull: 'Zu wenig Speicher frei',
       restartRequired: 'Bitte Heimro neu starten',
+      repairFailed: 'Wiederherstellung nicht abgeschlossen',
     },
     message: {
       databaseNewerThanApp:
@@ -1184,6 +1188,16 @@ export const de = {
         'Beim Öffnen der Daten ist ein Fehler aufgetreten, und Heimro konnte den Vorgang nicht sauber abbrechen. Die Daten sind sicher. Damit nichts Halbfertiges weitergeschrieben wird, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen.',
       dataFolderUnexpected:
         'Heimro hat Reste einer unterbrochenen Wiederherstellung gefunden, oder die Daten liegen nicht so, wie Heimro sie erwartet. Damit nichts verloren geht, hat Heimro die Daten weder geöffnet noch verändert. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Erscheint diese Meldung nach dem Neustart wieder, Heimro aktualisieren. Hilft auch das nicht, vorhandene Backups teilen und den Support kontaktieren. Die App und ihre Daten nicht löschen und die App nicht neu installieren: Auf diesem Gerät kann die letzte Kopie der Daten liegen.',
+      // An interrupted restore could not be repaired (#305). Never "unchanged" or "not opened": the
+      // repair may have renamed folders and opened the restored data already.
+      repairFailed:
+        'Eine Wiederherstellung wurde unterbrochen, und Heimro konnte sie nicht zu Ende bringen. Deshalb zeigt Heimro keine Daten an. Heimro hat die Daten nicht gelöscht, sie liegen weiter auf diesem Gerät. Erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Erscheint diese Meldung wieder, Heimro aktualisieren. Hilft auch das nicht, vorhandene Backups teilen und den Support kontaktieren. Die App und ihre Daten nicht löschen und die App nicht neu installieren: Auf diesem Gerät kann die letzte Kopie der Daten liegen.',
+      // Also for other causes than a failed restore, so it names none (#305, ADR-0046 §5).
+      repairRestartRequired:
+        'Heimro kann gerade nicht sicher auf die Daten zugreifen. Heimro hat die Daten nicht gelöscht, sie liegen weiter auf diesem Gerät. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Erscheint diese Meldung wieder, das Telefon neu starten. Hilft auch das nicht, vorhandene Backups teilen und den Support kontaktieren. Die App und ihre Daten nicht löschen und die App nicht neu installieren: Auf diesem Gerät kann die letzte Kopie der Daten liegen.',
+      // On the backup screen, whose buttons share what is left; what to try next is on Home.
+      repairFailedWaysOut:
+        'Eine Wiederherstellung wurde unterbrochen, und Heimro konnte sie nicht zu Ende bringen. Heimro hat die Daten nicht gelöscht, sie liegen weiter auf diesem Gerät. Solange das so ist, ist kein neues Backup möglich. Unter „Home“ steht, was jetzt helfen kann. Hilft das nicht, den Support kontaktieren. Die App und ihre Daten nicht löschen und die App nicht neu installieren: Auf diesem Gerät kann die letzte Kopie der Daten liegen.',
       unexpected:
         'Beim Öffnen der Daten ist ein unerwarteter Fehler aufgetreten. Heimro zeigt deshalb keine Daten an und verändert nichts an ihnen. Erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Erscheint diese Meldung wieder, Heimro aktualisieren. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren. Ein Backup, das jetzt erstellt wird, kann ein früheres Backup auf diesem Gerät ersetzen.',
     },
@@ -1194,6 +1208,9 @@ export const de = {
       restoreBackup: 'Backup wiederherstellen',
       // On Home, after `dataFolderUnexpected`: opens the backup screen.
       waysOut: 'Backups und Support',
+      // After a failed repair, next to `contactSupport`; opens the backup screen as well.
+      shareWhatIsLeft: 'Backups und Daten teilen',
+      contactSupport: 'Support kontaktieren',
     },
   },
   // Asked before a manual backup in safe mode when a previous one may be on the device (#355,

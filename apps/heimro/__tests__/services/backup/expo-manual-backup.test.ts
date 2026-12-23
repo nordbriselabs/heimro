@@ -691,6 +691,40 @@ describe('the ways out when the data folder looks unexpected at the start (#342)
   );
 });
 
+describe('the ways out after a failed repair of an interrupted restore (#305)', () => {
+  it.each([false, true])(
+    'shares what is left and changes nothing (restart required: %s)',
+    async (restartRequired) => {
+      for (const folder of ['backups', 'backups/safety', 'data.previous', 'restore-staging']) {
+        makeFolder(inDocuments(folder));
+      }
+      writeBytes(inDocuments('backups/safety/pending.zip'), storedZip());
+      writeBytes(inDocuments('data.previous/home.db'), PHOTO_BYTES);
+      writeBytes(inDocuments('restore.json'), PHOTO_BYTES);
+      holdRestoreRecoveryFailed({ restartRequired });
+      const before = container().documentEntries();
+
+      expect(service.liveNoBackupReason()).toBe('restore-recovery-failed');
+      expect(await service.createLiveManualBackup(request())).toEqual({
+        status: 'unavailable',
+        reason: 'restore-recovery-failed',
+      });
+      expect(safetyBackupCopy.finishedLiveSafetyBackups()).toEqual(['pending']);
+      const copy = await safetyBackupCopy.copyLiveSafetyBackup('pending', { aborted: false });
+      expect(isIntact(copy ?? '')).toBe(true);
+      const { path } = await supportData.writeLiveSupportData('restore-recovery-failed');
+      const text = Array.from(readBytesOf(path), (byte) => String.fromCharCode(byte)).join('');
+      expect(text).toContain('"state":"restore-recovery-failed"');
+      expect(text).toContain('data.previous/home.db');
+
+      await supportData.discardLiveSupportData();
+      await safetyBackupCopy.discardLiveSafetyBackupCopy();
+      expect(container().documentEntries()).toEqual(before);
+      expect(heldDatabase()?.connection).toBeNull();
+    },
+  );
+});
+
 // Last: from then on this runtime refuses every backup, as the app does until it is closed.
 describe('a check of the copy that hangs', () => {
   it('tells every open request once and refuses later backups until the restart', async () => {

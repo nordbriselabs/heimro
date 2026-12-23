@@ -1,5 +1,6 @@
 import { BackupScreen } from '../../../features/backup/backup-screen';
 import type { BackupService } from '../../../features/backup/use-backup';
+import { liveRepairProblem } from '../../../services/app-start/live-app-start';
 import {
   createLiveManualBackup,
   finishedLiveManualBackups,
@@ -33,6 +34,7 @@ const liveBackupService: BackupService = {
   writeSupportData: writeLiveSupportData,
   shareSupportData: shareLiveSupportData,
   discardSupportData: discardLiveSupportData,
+  failedRepairStep: () => liveRepairProblem()?.failure ?? null,
   contactSupport: (diagnosis) => contactSupport({ diagnosis }).then(() => undefined),
   openStorageSettings: storageSettingsOpener(),
 };
