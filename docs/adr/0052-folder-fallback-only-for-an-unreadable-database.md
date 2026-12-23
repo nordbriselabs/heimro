@@ -75,11 +75,11 @@ new field. Nothing of it is stored or exported.
 ## Consequences
 
 - A restore never offers to set data aside for a reason that says nothing about the data.
-- **Dead end, accepted** (no longer: see the addendum): if opening fails for good without one of the two codes, no restore is
-  possible, although ADR-0013 had meant the fallback for that. Damage that SQLite reports with another
-  code (`SQLITE_NOMEM`, `SQLITE_READONLY`; ADR-0013 §3) is part of it. Trying again, restarting the
-  phone, sharing finished backups and support data remain, and `data/` stays as it is. Losing sight of
-  intact data weighs more than a restore that has to wait.
+- **Dead end, accepted** (no longer: see the addendum): if opening fails for good without one of the
+  two codes, no restore is possible, although ADR-0013 had meant the fallback for that. Damage that
+  SQLite reports with another code (`SQLITE_NOMEM`, `SQLITE_READONLY`; ADR-0013 §3) is part of it.
+  Trying again, restarting the phone, sharing finished backups and support data remain, and `data/`
+  stays as it is. Losing sight of intact data weighs more than a restore that has to wait.
 - **The fallback without a handle becomes rare.** If the setup already failed at the start, the app
   still holds the connection, and R8 ends with `snapshot-damaged` in B2 (#57). The fallback is left for
   a start whose open failed, or that never got to it, while reopening then finds the file unreadable.
@@ -135,10 +135,11 @@ If something in `data/` cannot be read for good, R8 offers to keep the old data 
 restore the backup without a safety backup. All of this must hold:
 
 1. The failure is one of point 3.
-2. Free storage is known and at least `STORAGE_RESERVE_BYTES`, measured after the failure. A lack of
-   storage can show as another code. The value only withholds the offer; it never says what the cause
-   was, which is what ADR-0013 rejected.
-3. The same failure already ended an R8 in an earlier process of the app (point 4).
+2. Free storage is known and at least `STORAGE_RESERVE_BYTES`, measured right after the failure and
+   before `deletePartialOutputs` frees storage again. A lack of storage can show as another code. The
+   value only withholds the offer; it never says what the cause was, which is what ADR-0013 rejected.
+3. The same kind of failure also ended the last R8 before, in an earlier process of the app, and its
+   note could be deleted (point 4).
 4. `data/` itself is a folder at its own path, checked with `lstat` and `realpath` as R11 does.
    Otherwise R11 could not set it aside.
 
@@ -168,28 +169,51 @@ staged database with the same code in the same process.
 | `stored-files` | B2, B4, B6 or B7 could not look up or read something in `data/files/`, or it leads outside it |
 
 - **`home.db` itself unreadable** is one of the first three kinds, or point 1.
+- **`stored-files` is decided by the call that failed.** The error codes do not tell: `snapshot-failed`
+  and `archive-failed` with reason `error` also stand for a folder that cannot be created, unknown free
+  storage, the working copy or the archive. So the adapters note it at the call. Only `lstat`, `realpath`,
+  opening and reading below `data/files/` count. Writing never counts, also not in B7, which reads and
+  writes in turns, and neither does anything in `backup-work/`.
+- **R8 reads the failed file once more** from the start before `stored-files` counts. If that works, the
+  fault passed: no note, no offer. The path stays in memory.
+- **A `data/files/` that is a file or a link counts too** (`StoredFilesUnsafeError`, both reasons). No
+  backup is possible over it, a restart does not change it, and the folder keeps it as it is.
 - **These never count** and end as `failed`: `SQLITE_FULL`, too little storage, a timeout, a file that
-  changed during the backup, a failure of B3 or B8, a native module that does not load, a wiring error.
-  Damage that B2 or B3 finds in a database that opens stays with #57.
+  changed during the backup, a failure of B3 or B8, a native module that does not load
+  (`FileStatUnavailableError`, also below `data/files/`), a wiring error. Damage that B2 or B3 finds in a
+  database that opens stays with #57.
 - **A `home.db` that is missing, empty, a folder or a link** never counts either. It is not unreadable,
   and the check of the start decides about it (ADR-0051). Today the start accepts an empty `home.db`
   next to photos and opens it as a new database. That is a bug with an issue of its own.
 
 ### 4. How the app knows that it was restarted
 
-R8 writes the kind of point 3 and the build identifier to one small file, `<cache>/restore-blocked.json`.
-It holds no path, no user data and no time.
+R8 writes a note, the kind of point 3 and the build identifier, to `<cache>/restore-blocked.json`. It
+holds no path, no user data and no time.
 
 - **An earlier process:** a restore starts only in the first JavaScript runtime of its process
-  (`earlierRuntime`, ADR-0046). So a file that this runtime did not write comes from an earlier
-  process. The runtime remembers in `globalThis`, before it writes, that the file is its own.
-- **The same failure:** the same kind and the same build. A file that matches is left as it is, so the
-  offer comes again after a "no". One that does not match is replaced, and the restart is asked for
-  again.
-- **It ends** when R8 ends `done`. A file of the kinds `file-facts`, `open` and `setup` also ends when
-  `data/home.db` opened and was set up, in R8 or at a start (then in the start cleanup).
-- **In doubt no offer:** a file that cannot be read, written or read back does not count. The cache is
-  right for it: if the system empties it, the user restarts once more, and it is in no device backup.
+  (`earlierRuntime`, ADR-0046). So a note that this runtime did not write comes from an earlier process.
+  The runtime remembers in `globalThis`, before it writes, that the note is its own.
+- **The same failure:** the same kind and the same build. A note that does not match is replaced, and the
+  restart is asked for again.
+- **A note is used up by the offer.** R8 deletes a matching note first and confirms that nothing is left
+  at its name. Only then does it offer. If that fails, there is no offer. So no note is left when R9
+  writes the marker, and one that cannot be deleted never counts.
+- **After a "no"**, or if the restore ends after a "yes" and before R9, this runtime still knows that the
+  note was there and may offer again. R8 also writes the note anew for the next process. What the runtime
+  knows ends whenever the note would, at the latest with R9.
+- **It counts for the next R8 only.** Every R8 that ends without a failure of point 3 deletes it, whatever
+  its end. So does one with such a failure but too little or unknown storage. If the delete fails, the
+  residual risk below applies.
+- **It also ends earlier:** for `stored-files`, when B2 to B7 got through all referenced files, in R8 or
+  in a manual backup; for the other kinds, when `data/home.db` opened and was set up, in R8 or at a start
+  (then in the start cleanup).
+- **Rules for the file:** a regular file at its own path (`lstat`, `realpath`), at most 1 KiB, never
+  through a link. The kind and its code come from fixed lists. The build `unknown` never matches. It is
+  deleted, created and read back as in `start-cleanup-guard.ts`. Whatever breaks a rule does not count.
+- **The build is a weak sign on Android:** `installedBuild()` is only the app version there, so two builds
+  of one version count as the same.
+- **Why the cache:** if the system empties it, the user restarts once more. It is in no device backup.
 
 ### 5. A start that failed in the connection setup
 
@@ -230,7 +254,7 @@ start. If that fails, the WAL stays (`sqlite3WalClose`, l. 70025).
 - **Offer the chosen way at the first failure** – open files, memory and locks of the process are common
   passing causes, and a restart clears them.
 - **Ask the user whether they restarted** – swiping the app away does not always end it on Android.
-- **Keep the record in the document directory** – a new permanent name in the layout of ADR-0012 §6, and
+- **Keep the note in the document directory** – a new permanent name in the layout of ADR-0012 §6, and
   it would travel in the iOS device backup.
 - **A safety backup without the unreadable files** – P2 would then let the old data be deleted, and with it
   files that a later try might read. Keeping both needs a new marker field. Revisit if single unreadable
@@ -239,18 +263,27 @@ start. If that fails, the WAL stays (`sqlite3WalClose`, l. 70025).
 
 ### Consequences
 
-- The user reaches their backup without reinstalling, at the price of a second run with a restart.
+- If `home.db` cannot be opened for good, or files in `data/files/` cannot be read, the user reaches their
+  backup without reinstalling, at the price of a second run with a restart. The cases below remain.
 - `data.damaged-*` can hold intact data in one more case (ADR-0029 §5). It takes storage until the user
   deletes it, and v1 cannot open it.
-- **Still no restore, accepted:** storage that stays full, free storage that stays unknown, a native
-  module that never loads, a `data/` that cannot be confirmed as a folder, a record that cannot be
-  written, failures that change their kind every time, and a data folder that neither the start nor the
-  look before R0 can check (#390). `data/` stays as it is.
-- **Residual risk – a fault that outlives the restart** sets intact data aside. It needs the same failure
-  in two processes and an explicit yes, and the folder stays.
-- **Residual risk – the rename fails after R9.** With bad storage, `data/` may not be renamed either. The
-  restore then ends with a restart and the start repair (ADR-0046). Both data sets stay complete, but the
-  app may not open until the rename works. This holds for every restore today.
+- **Still no restore, accepted.** `data/` stays as it is in all of these cases:
+  - `home.db` opens, but a later page cannot be read. B2 then ends with `snapshot-damaged` (`EIO` becomes
+    `SQLITE_CORRUPT`), which waits for #57, or with another code as `snapshot-failed`;
+  - `home.db` can be listed but never looked up. The start then takes it for missing
+    (`data-folder-unexpected`), and the restore is refused before R8. So is one over a data folder that
+    neither the start nor the look before R0 can check (#390);
+  - storage that stays full or unknown, a native module that never loads, a `data/` that cannot be
+    confirmed as a folder, a note that cannot be written or deleted, or a failure that changes its kind
+    every time.
+- **Residual risk – intact data is set aside.** It needs an explicit yes, and the folder stays. Two ways
+  lead there: a fault that outlives the restart, or two separate faults of the same kind in two R8 in a
+  row, for `stored-files` also in two different files. The second also happens if a note that should have
+  ended could not be deleted then, but can be deleted later.
+- **Residual risk – the rename fails after R9.** With bad storage, `data/` may not be renamed either. If it
+  never works, every start ends in `restore-recovery-failed`: an app that still opened before the restore
+  no longer does. Both data sets stay complete, but the user reaches neither. This holds for every restore
+  today and gets an issue of its own.
 - Compatibility: no change to the database, the backup format, `restore.json` or the layout of the
   document directory. The new file is in the cache and counts for one build only.
 
@@ -272,8 +305,14 @@ Not verified, because it needs a device:
 - **Point 1:** each code twice, mixed, once and then open, once and then another failure; no second open
   if the first connection could not be shown closed.
 - **Points 2 to 4:** each kind first in one process, then in the next; no offer in the same runtime, with
-  another kind, another build, too little or unknown storage, a broken record or a `data/` that is a link;
-  the offer again after a "no"; the record gone after `done` and after a start that opened the database.
+  another kind, another build, the build `unknown`, too little or unknown storage, or a `data/` that is a
+  link; the offer again after a "no", in the same and in the next process.
+- **No offer from an old note:** at the first read error after a completed folder way; after a manual
+  backup, a `done` R8 or an R8 without a fault in between; if the note cannot be deleted; for a note that
+  is a link, a folder, too large, cut short or names an unknown kind.
+- **No note and no offer:** full storage in B7, a failed write to the archive or `backup-work/`, a module
+  that does not load, and a file that can be read at the second try. Free storage is measured before the
+  partial files are deleted.
 - **Point 5:** a real safety backup on the held connection wins; else closed, shown closed and opened
   again; not for a start that failed later than the setup.
 - **Point 7:** over real files, for every failure and cancel before the yes: the content of `data/` is the

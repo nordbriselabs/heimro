@@ -303,14 +303,18 @@ Before R1, `prepareRestore` estimates the size of the safety backup from the fil
 that cannot be read makes the estimate fail, and the restore ends with `restore-staging-failed` (R1,
 `internal`). This ADR did not name that case. If the entry stays unreadable, no restore is ever possible.
 
-**Decision: the estimate becomes a lower bound.** An entry whose facts or list cannot be read, or that
-leads outside `data/`, counts as 0 bytes, and the walk goes on. `safetyBackupBytes` is the sum of what
-could be measured. R1 runs with it, and R8 decides whether a safety backup is possible.
+**Decision: the estimate becomes a lower bound.** An entry whose facts or list cannot be read, that leads
+outside `data/`, or whose size is no safe integer ≥ 0 counts as 0 bytes, and the walk goes on. (Such a
+size could make `restoreBytesNeeded` throw.) `safetyBackupBytes` is the sum of what could be measured. R1
+runs with it, and R8 decides whether a safety backup is possible.
 
-- **The code stays `restore-staging-failed`, step `R1`, source `internal`,** for the two cases that are
-  left: `data/` itself cannot be examined or does not lead where it names, and a bug. In the first, R11
-  could not set `data/` aside anyway. No new source: the message and the next steps would be the same.
-  So section 1 also covers this failure, which comes before `stageBackup`.
+- **The code stays `restore-staging-failed`, step `R1`, source `internal`,** for the cases that are left:
+  `data/` itself cannot be examined, does not lead where it names or is no folder, and a bug. No new
+  source: the message and the next steps would be the same. So section 1 also covers this failure, which
+  comes before `stageBackup`.
+- **A deliberate change:** a link or a file in place of `data/` gives 0 bytes today, and the restore goes
+  on. R11 refuses such an entry, but only after the marker is written. So the restore now ends at R1. A
+  missing `data/` still gives 0.
 - **Too little storage is still found,** and nothing is changed:
   - R1 ends with `insufficient-storage` if even the lower bound does not fit. `bytesNeeded` can be too low
     then, so a message says "at least".
@@ -327,6 +331,7 @@ could be measured. R1 runs with it, and R8 decides whether a safety backup is po
 check – would let a restore start that cannot fit. Go straight to a folder way – gives up a safety backup
 that may still be possible, for example if only a file without a row is unreadable.
 
-**Tests:** one unreadable entry, `home.db` among them; `data/files/` unreadable; `data/` itself
-unreadable; a failure only at the first try; too little storage for the lower bound; enough for the lower
+**Tests:** one unreadable entry, `home.db` among them; a size that is negative, `NaN` or no safe integer;
+`data/files/` unreadable; `data/` itself unreadable, a link, a file or missing; a failure only at the
+first try; too little storage for the lower bound; enough for the lower
 bound but not for B2 or B5. In each case the content of `data/` is unchanged until R9.
