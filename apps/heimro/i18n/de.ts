@@ -1518,6 +1518,10 @@ export const de = {
     // Says nothing about the trash, as `trashPurge.notNormalMode` (#355).
     notNormalMode:
       'Heimro kann die Daten gerade nicht ändern. Es wurde nichts gelöscht. Heimro ganz schließen und wieder öffnen, dann erneut versuchen.',
+    // The data were replaced after the confirmation was shown (#354): nothing was deleted at all.
+    notEmptiedTitle: 'Papierkorb nicht geleert',
+    dataReplaced:
+      'Heimro hat die Daten inzwischen neu geladen, zum Beispiel aus einem Backup. Es wurde nichts gelöscht. Den Papierkorb neu öffnen und nachsehen, was jetzt darin liegt.',
     restorePending:
       'Eine Wiederherstellung aus einem Backup ist noch nicht abgeschlossen. Solange ändert Heimro keine Daten. Der Papierkorb ist unverändert. Heimro ganz schließen und wieder öffnen, dann erneut versuchen.',
     checkFailed:
