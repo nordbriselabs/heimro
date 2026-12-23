@@ -20,9 +20,11 @@
  *
  * ADR-0040 adds the writing functions `createDirectory` and `writeNewFile`, loaded on their own by
  * `loadStoredFileWrites` (at the end of this file) with the same path refusal and error rules.
+ * ADR-0046 §5 adds the restart latch, loaded on its own by `loadRestoreLatch`; it takes no path.
  */
 import { requireNativeModule } from 'expo';
 
+import type { RestoreLatch } from '../../services/backup/restore-latch';
 import type { EntryStat, EntryType, FileTree, ListedEntry } from '../../services/files/file-stat';
 import type { StoredFileWrites } from '../../services/files/stored-files';
 
@@ -361,4 +363,80 @@ function hasWriteFunctions(native: unknown): native is NativeStoredFileWrites {
  */
 function isNoResult(result: unknown): boolean {
   return result === undefined || result === null;
+}
+
+// --- The restart latch (ADR-0046 §5) ---
+
+/** The latch functions of the native module: synchronous, no path, no file. */
+interface NativeRestoreLatch {
+  acquireRestoreLatch(): unknown;
+  releaseRestoreLatch(): unknown;
+}
+
+/**
+ * A native latch call failed, or returned something that is no valid result. The state of the latch
+ * is then not known; it never means "free" (ADR-0046 §5). Holds nothing of the native error.
+ */
+export class RestoreLatchFailedError extends Error {
+  override readonly name = 'RestoreLatchFailedError';
+  readonly code = 'restoreLatchFailed';
+  readonly operation: keyof RestoreLatch;
+
+  constructor(operation: keyof RestoreLatch) {
+    super(`restore latch ${operation} failed`);
+    this.operation = operation;
+  }
+}
+
+/**
+ * Loads the native module and returns the `RestoreLatch` port over its latch in process memory.
+ * Loading does not take the latch.
+ *
+ * @throws {FileStatUnavailableError} if the native module cannot be loaded, or is a build from
+ *   before ADR-0046 without the two functions.
+ */
+export function loadRestoreLatch(): RestoreLatch {
+  const native = requireRestoreLatch();
+  return {
+    acquire: () => {
+      const result = callLatch('acquire', () => native.acquireRestoreLatch());
+      if (typeof result !== 'boolean') throw new RestoreLatchFailedError('acquire');
+      return result;
+    },
+    release: () => {
+      const result = callLatch('release', () => native.releaseRestoreLatch());
+      if (!isNoResult(result)) throw new RestoreLatchFailedError('release');
+    },
+  };
+}
+
+/** Runs a native latch call and replaces any error it throws. */
+function callLatch(operation: keyof RestoreLatch, call: () => unknown): unknown {
+  try {
+    return call();
+  } catch {
+    // Dropped on purpose, as in `requireStoredFileStat`: nothing native leaves this wrapper.
+    throw new RestoreLatchFailedError(operation);
+  }
+}
+
+function requireRestoreLatch(): NativeRestoreLatch {
+  let native: unknown;
+  try {
+    native = requireNativeModule(NATIVE_MODULE_NAME);
+  } catch {
+    throw new FileStatUnavailableError();
+  }
+  if (!hasLatchFunctions(native)) throw new FileStatUnavailableError();
+  return native;
+}
+
+/** True if the module has both latch functions; a build from before ADR-0046 has neither. */
+function hasLatchFunctions(native: unknown): native is NativeRestoreLatch {
+  if (typeof native !== 'object' || native === null) return false;
+  const record = native as Readonly<Record<string, unknown>>;
+  return (
+    typeof record.acquireRestoreLatch === 'function' &&
+    typeof record.releaseRestoreLatch === 'function'
+  );
 }

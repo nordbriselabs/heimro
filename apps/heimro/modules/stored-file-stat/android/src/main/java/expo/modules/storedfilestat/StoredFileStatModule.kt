@@ -82,6 +82,16 @@ class StoredFileStatModule : Module() {
       guarded { writeNewFileEntry(path, bytes) }
     }
 
+    // ADR-0046 §5: the restart latch, in release builds too. No path, no file. Deliberately no
+    // `OnDestroy` that resets it: it has to outlive the JavaScript runtime.
+    Function("acquireRestoreLatch") {
+      RestoreLatch.acquire()
+    }
+
+    Function("releaseRestoreLatch") {
+      RestoreLatch.release()
+    }
+
     // The device self-test's cases: `src/debug/` defines them, the empty stub in `src/release/`
     // keeps release builds free of them.
     selfTestFunctions { appContext.cacheDirectory }
@@ -267,5 +277,28 @@ private fun closeAfterFailure(descriptor: FileDescriptor) {
     Os.close(descriptor)
   } catch (ignored: ErrnoException) {
     // The descriptor counts as closed either way; the earlier error says what went wrong.
+  }
+}
+
+/**
+ * The restart latch (ADR-0046 §5): one boolean in process memory, never stored. An `object`, not
+ * part of the module, so a JavaScript reload keeps it and only the end of the process frees it.
+ * [held] is read and written only under the object's lock (`@Synchronized`).
+ */
+private object RestoreLatch {
+  private var held = false
+
+  /** Takes the latch. False if it is already held; nothing changes then. */
+  @Synchronized
+  fun acquire(): Boolean {
+    if (held) return false
+    held = true
+    return true
+  }
+
+  /** Releases the latch. Releasing a free latch does nothing. */
+  @Synchronized
+  fun release() {
+    held = false
   }
 }

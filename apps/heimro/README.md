@@ -292,6 +292,17 @@ empty stub). After the new EAS build, check its privacy report: ADR-0040 §4 exp
 The check of a link in a parent folder (ADR-0040 §5, last point) runs through the photo save and
 belongs to #35.
 
+### Restart latch (ADR-0046 §5, #325)
+
+The latch lives in process memory: it survives a JavaScript reload and ends with the process. Two
+dev-menu items show that on a device, without a restore and without touching a file:
+
+- **Restore latch: take** logs `was FREE, is now held` or `was already HELD, nothing changed`.
+- **Restore latch: release** logs `released`.
+
+Read the result in the Metro terminal. The checks to run on iOS and Android are listed in #59.
+`not in this build` means the build is older than #325: make a new development build.
+
 ### Device checks of `list`, `unlink` and `mtimeMs` (ADR-0026 point 5, #48)
 
 The self-test does not cover these yet; until it does, run them by hand on iOS and Android in a
