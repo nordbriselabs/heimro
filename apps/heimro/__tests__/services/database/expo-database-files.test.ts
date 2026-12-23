@@ -1,16 +1,28 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 
+import { prepareDataFolder } from '../../../services/database/data-folder';
 import {
   createExpoDatabaseFiles,
+  DirectoryListingFailedError,
+  listDocumentNames,
   NotARegularFileError,
   RenameAcrossFoldersError,
   RenameTargetExistsError,
 } from '../../../services/database/expo-database-files';
-import { InvalidFileUriError } from '../../../services/database/paths';
+import {
+  databaseLayout,
+  InvalidFileUriError,
+  pathToFileUri,
+} from '../../../services/database/paths';
+import { restoreRecoveryNeed } from '../../../services/database/restore-recovery-need';
+import { retryCanHelp } from '../../../services/database/safe-mode-message';
+import { startDatabase, type StartDatabaseDeps } from '../../../services/database/start-database';
 
 /** The in-memory stand-in for expo-file-system, keyed by `file://` URI. */
 interface FakeFileSystem {
   readonly tree: Map<string, 'file' | 'directory'>;
+  /** Folders `Directory.list()` reports as empty, as expo-file-system does on Android (#333). */
+  readonly unreadable: Set<string>;
   documentUri: string;
   readonly renames: { from: string; name: string }[];
   readonly creates: { uri: string; options: unknown }[];
@@ -19,7 +31,13 @@ interface FakeFileSystem {
 // No native module in Jest: expo-file-system is replaced by a fake of the three classes the
 // adapter uses, which records what the adapter asks for.
 jest.mock('expo-file-system', () => {
-  const fake: FakeFileSystem = { tree: new Map(), documentUri: '', renames: [], creates: [] };
+  const fake: FakeFileSystem = {
+    tree: new Map(),
+    unreadable: new Set(),
+    documentUri: '',
+    renames: [],
+    creates: [],
+  };
   const nameOf = (uri: string): string =>
     decodeURIComponent(uri.replace(/\/+$/, '').slice(uri.replace(/\/+$/, '').lastIndexOf('/') + 1));
   class Entry {
@@ -43,6 +61,7 @@ jest.mock('expo-file-system', () => {
   }
   class Directory extends Entry {
     list(): Entry[] {
+      if (fake.unreadable.has(this.uri.replace(/\/+$/, ''))) return [];
       return [...fake.tree.keys()]
         .filter(
           (uri) => uri.startsWith(`${this.uri}/`) && !uri.slice(this.uri.length + 1).includes('/'),
@@ -74,6 +93,7 @@ const fake = jest.requireMock<{ __fake: FakeFileSystem }>('expo-file-system').__
 describe('createExpoDatabaseFiles', () => {
   beforeEach(() => {
     fake.tree.clear();
+    fake.unreadable.clear();
     fake.renames.length = 0;
     fake.creates.length = 0;
     fake.documentUri = 'file:///var/My%20App/Documents/';
@@ -108,6 +128,120 @@ describe('createExpoDatabaseFiles', () => {
     fake.tree.set('file:///docs/data/home.db', 'file');
 
     expect([...createExpoDatabaseFiles().list('/docs')].sort()).toEqual(['data', 'restore.json']);
+  });
+
+  // On Android, expo-file-system reports a folder it could not read as empty (#333).
+  describe('with a folder that is listed as empty', () => {
+    const DOCUMENTS = '/var/My App/Documents';
+    const LAYOUT = databaseLayout(DOCUMENTS);
+
+    /** Adds `relativePath`, a folder if it ends in `/`, and the folders above it. */
+    const add = (relativePath: string): void => {
+      const segments = `${DOCUMENTS}/${relativePath}`.split('/').filter((name) => name !== '');
+      const isDirectory = relativePath === '' || relativePath.endsWith('/');
+      for (let end = 1; end <= segments.length; end += 1) {
+        const kind = end < segments.length || isDirectory ? 'directory' : 'file';
+        fake.tree.set(pathToFileUri(`/${segments.slice(0, end).join('/')}`), kind);
+      }
+    };
+    const markUnreadable = (path: string): void => {
+      fake.unreadable.add(pathToFileUri(path));
+    };
+
+    beforeEach(() => add(''));
+
+    it.each([
+      ['a restore marker', ['restore.json', 'data/home.db']],
+      ['a rollback marker', ['restore-rollback.json', 'data/home.db']],
+      ['a started restore check', ['restore-check.started', 'data/home.db']],
+      ['the old data of a swap, without data/', ['data.previous/home.db']],
+      ['the failed data of a swap, without data/', ['data.failed/home.db']],
+      ['a staged restore, without data/', ['restore-staging/home.db']],
+      ['kept old data, without data/', ['data.discard/home.db']],
+      ['only the copies an earlier start took', ['snapshots/']],
+      ['the database', ['data/home.db']],
+    ])('refuses the document directory over %s and changes nothing', (_label, paths) => {
+      for (const path of paths) add(path);
+      markUnreadable(DOCUMENTS);
+      const before = [...fake.tree];
+      const files = createExpoDatabaseFiles();
+
+      expect(() => listDocumentNames()).toThrow(DirectoryListingFailedError);
+      expect(() => prepareDataFolder(files, LAYOUT)).toThrow(DirectoryListingFailedError);
+      expect(restoreRecoveryNeed({ files, reportError: () => undefined })).toBe('unknown');
+      expect([...fake.tree]).toEqual(before);
+      expect(fake.creates).toEqual([]);
+    });
+
+    it.each(['data/files/photo/a.jpg', 'data/home.db-wal', 'data/home.db-journal'])(
+      'refuses a data/ without home.db over %s',
+      (path) => {
+        add(path);
+        markUnreadable(LAYOUT.dataDirectory);
+
+        expect(() => prepareDataFolder(createExpoDatabaseFiles(), LAYOUT)).toThrow(
+          DirectoryListingFailedError,
+        );
+      },
+    );
+
+    it('refuses a folder that is missing or a file', () => {
+      add('file');
+
+      for (const name of ['missing', 'file']) {
+        expect(() => createExpoDatabaseFiles().list(`${DOCUMENTS}/${name}`)).toThrow(
+          DirectoryListingFailedError,
+        );
+      }
+    });
+
+    it('opens nothing and offers the retry, which works once the folder can be read', () => {
+      add('data/home.db');
+      add('restore.json');
+      markUnreadable(DOCUMENTS);
+      const open = jest.fn<StartDatabaseDeps['open']>(() => {
+        throw new Error('test: opened');
+      });
+      const reportError = jest.fn();
+      const start = () =>
+        startDatabase({
+          open,
+          files: createExpoDatabaseFiles(),
+          syncDeps: { clock: { now: () => new Date(0) }, newId: () => 'id' },
+          reportError,
+        });
+
+      const failed = start();
+
+      expect(failed).toMatchObject({
+        status: { kind: 'failed', reason: 'unexpected', restartRequired: false },
+        connection: null,
+        dataFolder: null,
+      });
+      expect(failed.status.kind === 'failed' && retryCanHelp(failed.status)).toBe(true);
+      expect(reportError).toHaveBeenCalledWith(expect.any(DirectoryListingFailedError));
+
+      fake.unreadable.clear();
+      expect(start().status).toMatchObject({ reason: 'data-folder-unexpected' });
+      expect(open).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['an empty document directory', []],
+      ['unrelated entries only', ['profileInstalled']],
+    ])('still creates data/ on a first start with %s', (_label, paths) => {
+      for (const path of paths) add(path);
+
+      expect(prepareDataFolder(createExpoDatabaseFiles(), LAYOUT)).toBe('ready');
+      expect(fake.creates.map(({ uri }) => uri)).toEqual([pathToFileUri(LAYOUT.dataDirectory)]);
+    });
+
+    it('still accepts an empty data/ of a first start that ended early', () => {
+      add('data/');
+
+      expect(prepareDataFolder(createExpoDatabaseFiles(), LAYOUT)).toBe('ready');
+      expect(fake.creates).toEqual([]);
+    });
   });
 
   it('creates a directory without intermediates and never idempotently', () => {
@@ -174,6 +308,7 @@ describe('createExpoDatabaseFiles', () => {
       new RenameTargetExistsError(),
       new RenameAcrossFoldersError(),
       new NotARegularFileError(),
+      new DirectoryListingFailedError(),
     ]) {
       expect(error.code).toMatch(/^[a-z][A-Za-z]+$/);
       expect(error.message).not.toContain('/');

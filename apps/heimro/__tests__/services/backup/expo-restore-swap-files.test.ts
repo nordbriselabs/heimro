@@ -16,6 +16,7 @@ import {
   RenameTargetExistsError,
 } from '../../../services/database/expo-database-files';
 import { InvalidFileUriError, pathToFileUri } from '../../../services/database/paths';
+import { withExpoListing } from '../../../test-support/expo-listing';
 import { createFakeFileStat, type FakeFileStat } from '../../../test-support/fake-file-stat';
 
 /** The in-memory stand-in for expo-file-system, keyed by `file://` URI. */
@@ -120,7 +121,7 @@ function addOther(path: string): void {
 function createFiles() {
   return createExpoRestoreSwapFiles(
     stat,
-    createExpoLeftoverFiles(() => stat),
+    createExpoLeftoverFiles(() => withExpoListing(stat)),
   );
 }
 

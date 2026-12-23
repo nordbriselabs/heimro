@@ -32,9 +32,11 @@
  * error (ADR-0015 section 4). The wiring creates this adapter on the backup and restore path and,
  * at app start, only inside the start cleanup run (ADR-0025, `expo-start-cleanup.ts`).
  *
+ * Every listing is the native `list`, which throws on every error and for a link at the path.
+ * `Directory.list()` is never used: on Android it reports a folder that could not be read as empty
+ * (#333), and a manual backup whose ZIP is not listed would be deleted as unfinished.
+ *
  * Limits of expo-file-system 58.0.14, to be checked on a device (PR description):
- * - `list` uses `Directory.list()`, which follows a link at `path`. It only reads names; every
- *   entry it returns is `lstat`ed again before anything acts on it.
  * - `rename` checks that the target is absent first, like `expo-database-files.ts`; iOS
  *   `moveItem` and Android `Path.moveTo` refuse an existing target anyway.
  */
@@ -50,7 +52,7 @@ import {
   parentOf,
   pathToFileUri,
 } from '../database/paths';
-import type { FileStat } from '../files/file-stat';
+import type { FileStat, ListingFileStat } from '../files/file-stat';
 import { clearDirectoryEntries, isClearableName } from './clear-directory';
 import { EntryTypeRefusedError, PathRedirectedError } from './entry-errors';
 import type { FileEnd, LeftoverFiles } from './leftover-cleanup';
@@ -108,14 +110,15 @@ export class FileEndUnreadableError extends Error {
  *   cleanup run).
  * @throws {InvalidFileUriError} if the document directory is no `file://` URI.
  */
-export function createExpoLeftoverFiles(loadFileStat: () => FileStat): LeftoverFiles {
+export function createExpoLeftoverFiles(loadFileStat: () => ListingFileStat): LeftoverFiles {
   const documentDirectory = fileUriToPath(Paths.document.uri);
   const dataDirectory = joinPath(documentDirectory, DATA_FOLDER);
-  let loaded: FileStat | null = null;
-  const fileStat = (): FileStat => {
+  let loaded: ListingFileStat | null = null;
+  const fileStat = (): ListingFileStat => {
     loaded ??= loadFileStat();
     return loaded;
   };
+  const list = (path: string): readonly string[] => listNames(fileStat(), path);
   const guard = (path: string): string => {
     if (path === dataDirectory || path.startsWith(`${dataDirectory}/`)) {
       throw new DataFolderProtectedError();
@@ -137,15 +140,15 @@ export function createExpoLeftoverFiles(loadFileStat: () => FileStat): LeftoverF
   return {
     documentDirectory,
     kind,
-    list: listNames,
+    list,
     removeFile,
     removeDirectory: (path) => {
       confirmEntry(path, 'directory');
-      removeTreeBottomUp(planRemoval(fileStat(), path), confirmEntry);
+      removeTreeBottomUp(planRemoval(fileStat(), path), list, confirmEntry);
     },
     clearDirectory: (path) => {
       confirmEntry(path, 'directory');
-      return clearDirectoryEntries({ kind, list: listNames, removeFile }, path);
+      return clearDirectoryEntries({ kind, list, removeFile }, path);
     },
     rename: (from, to) => {
       guard(from);
@@ -178,8 +181,9 @@ function entryKind(fileStat: FileStat, path: string): EntryKind {
   return entry.type;
 }
 
-function listNames(path: string): readonly string[] {
-  return new Directory(pathToFileUri(path)).list().map((entry) => entry.name);
+/** The names in the folder at `path`. Throws on every error, so no folder wrongly looks empty. */
+function listNames(fileStat: ListingFileStat, path: string): readonly string[] {
+  return fileStat.list(path).map((entry) => entry.name);
 }
 
 /**
@@ -239,11 +243,11 @@ interface RemovalPlan {
  *
  * @throws {EntryTypeRefusedError} for a link or another entry type anywhere in the tree.
  */
-function planRemoval(fileStat: FileStat, root: string): RemovalPlan {
+function planRemoval(fileStat: ListingFileStat, root: string): RemovalPlan {
   const files: string[] = [];
   const directories: string[] = [];
   const visit = (directory: string): void => {
-    for (const name of listNames(directory)) {
+    for (const name of listNames(fileStat, directory)) {
       const path = joinPath(directory, name);
       const kind = entryKind(fileStat, path);
       if (kind === 'file') files.push(path);
@@ -275,17 +279,20 @@ function backupFilesFirst(files: readonly string[]): string[] {
  * @throws {DirectoryNotEmptyError} if a folder is not empty when its turn comes.
  * @throws whatever `confirmEntry` throws, before the entry concerned is deleted.
  */
-function removeTreeBottomUp(plan: RemovalPlan, confirmEntry: ConfirmEntry): void {
+function removeTreeBottomUp(
+  plan: RemovalPlan,
+  list: LeftoverFiles['list'],
+  confirmEntry: ConfirmEntry,
+): void {
   for (const path of plan.files) {
     confirmEntry(path, 'file');
     new File(pathToFileUri(path)).delete();
   }
   for (const path of plan.directories) {
-    const directory = new Directory(pathToFileUri(path));
-    if (directory.list().length > 0) throw new DirectoryNotEmptyError();
-    // After the listing, which follows a link, so the check sits as close to the delete as it can.
+    if (list(path).length > 0) throw new DirectoryNotEmptyError();
+    // After the listing, so the check sits as close to the delete as it can.
     confirmEntry(path, 'directory');
-    directory.delete();
+    new Directory(pathToFileUri(path)).delete();
   }
 }
 

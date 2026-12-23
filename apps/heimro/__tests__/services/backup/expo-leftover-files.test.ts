@@ -14,6 +14,7 @@ import {
 import {
   EntryNotAFileError,
   LeftoverCleanupFailedError,
+  runLeftoverCleanup,
 } from '../../../services/backup/leftover-cleanup';
 import {
   NORMAL_MODE_MARKER_FILE,
@@ -26,8 +27,12 @@ import {
   RenameAcrossFoldersError,
   RenameTargetExistsError,
 } from '../../../services/database/expo-database-files';
-import { InvalidFileUriError, pathToFileUri } from '../../../services/database/paths';
-import type { FileStat } from '../../../services/files/file-stat';
+import {
+  fileUriToPath,
+  InvalidFileUriError,
+  pathToFileUri,
+} from '../../../services/database/paths';
+import { withExpoListing } from '../../../test-support/expo-listing';
 import { createFakeFileStat, type FakeFileStat } from '../../../test-support/fake-file-stat';
 import { cutShortZip, storedZip } from '../../../test-support/stored-zip';
 
@@ -41,6 +46,8 @@ interface FakeFileSystem {
   reportedSize: number | null | undefined;
   /** Runs before `Directory.list()` returns, so a test can add an entry mid-removal. */
   beforeList: ((uri: string) => void) | null;
+  /** Whether `Directory.list()` reports the folder as empty, as on Android after an error (#333). */
+  listsAsEmpty: ((uri: string) => boolean) | null;
   /** URIs whose `delete()` throws, as a native delete that fails (EIO, a busy file). */
   readonly failingDeletes: Set<string>;
 }
@@ -56,6 +63,7 @@ jest.mock('expo-file-system', () => {
     readChunk: Number.MAX_SAFE_INTEGER,
     reportedSize: undefined,
     beforeList: null,
+    listsAsEmpty: null,
     failingDeletes: new Set(),
   };
   const nameOf = (uri: string): string => decodeURIComponent(uri.slice(uri.lastIndexOf('/') + 1));
@@ -108,6 +116,7 @@ jest.mock('expo-file-system', () => {
   class Directory extends Entry {
     list(): Entry[] {
       fake.beforeList?.(this.uri);
+      if (fake.listsAsEmpty?.(this.uri) === true) return [];
       return [...fake.tree.keys()]
         .filter(
           (uri) => uri.startsWith(`${this.uri}/`) && !uri.slice(this.uri.length + 1).includes('/'),
@@ -169,7 +178,7 @@ function entriesBelow(path: string): [string, 'directory' | Uint8Array][] {
 }
 
 function createFiles(): ReturnType<typeof createExpoLeftoverFiles> {
-  return createExpoLeftoverFiles(() => stat);
+  return createExpoLeftoverFiles(() => withExpoListing(stat));
 }
 
 /**
@@ -182,6 +191,7 @@ function createFilesSwappingAfterPlan(
 ): ReturnType<typeof createExpoLeftoverFiles> {
   let lstats = 0;
   return createExpoLeftoverFiles(() => ({
+    ...withExpoListing(stat),
     lstat: (entry) => {
       if (entry === path) {
         lstats += 1;
@@ -189,7 +199,6 @@ function createFilesSwappingAfterPlan(
       }
       return stat.lstat(entry);
     },
-    realpath: (entry) => stat.realpath(entry),
   }));
 }
 
@@ -201,6 +210,7 @@ describe('createExpoLeftoverFiles', () => {
     fake.readChunk = Number.MAX_SAFE_INTEGER;
     fake.reportedSize = undefined;
     fake.beforeList = null;
+    fake.listsAsEmpty = null;
     fake.failingDeletes.clear();
     stat = createFakeFileStat();
     addDirectory(DOCUMENTS);
@@ -219,7 +229,7 @@ describe('createExpoLeftoverFiles', () => {
   });
 
   it('loads the FileStat on first use, once', () => {
-    const load = jest.fn((): FileStat => stat);
+    const load = jest.fn(() => withExpoListing(stat));
     const files = createExpoLeftoverFiles(load);
 
     expect(load).not.toHaveBeenCalled();
@@ -498,6 +508,66 @@ describe('createExpoLeftoverFiles', () => {
       expect(() => createFiles().removeDirectory(`${DOCUMENTS}/live`)).toThrow(
         DataFolderProtectedError,
       );
+      expect(fake.calls).toEqual([]);
+    });
+  });
+
+  describe('a folder that cannot be read (#333)', () => {
+    /**
+     * The first listing of `unreadable` fails: expo-file-system reports the folder as empty, as on
+     * Android, and the native `list` throws. Every later one works, so a delete could go through.
+     */
+    const createFilesFailingOnce = (unreadable: string) => {
+      let failed = false;
+      const isFailing = (path: string): boolean => {
+        const fails = path === unreadable && !failed;
+        failed ||= fails;
+        return fails;
+      };
+      fake.listsAsEmpty = (uri) => isFailing(fileUriToPath(uri));
+      const listing = withExpoListing(stat);
+      return createExpoLeftoverFiles(() => ({
+        ...listing,
+        list: (path) => {
+          if (isFailing(path)) throw new Error('EIO');
+          return listing.list(path);
+        },
+      }));
+    };
+    const cleanUp = (files: ReturnType<typeof createExpoLeftoverFiles>) =>
+      runLeftoverCleanup({
+        files,
+        now: () => 7,
+        reportError: () => undefined,
+        snapshotWritesSettled: () => true,
+      });
+    const deletes = (): string[] => fake.calls.filter((call) => call.includes('.delete '));
+
+    it('keeps a finished manual backup instead of deleting it as unfinished', () => {
+      const folder = `${DOCUMENTS}/backups/manual/1798761600000`;
+      addFile(`${folder}/Heimro-Backup.zip`, storedZip());
+
+      expect(cleanUp(createFilesFailingOnce(folder))).toBe('failed');
+
+      expect(deletes()).toEqual([]);
+      expect(fake.tree.has(pathToFileUri(`${folder}/Heimro-Backup.zip`))).toBe(true);
+    });
+
+    it('does not miss a restore marker', () => {
+      addFile(`${DOCUMENTS}/restore.json`);
+      addFile(`${DOCUMENTS}/restore-staging/data/home.db`);
+
+      expect(cleanUp(createFilesFailingOnce(DOCUMENTS))).toBe('failed');
+
+      expect(fake.calls).toEqual([]);
+    });
+
+    it('does not delete a folder whose content it cannot check', () => {
+      const work = `${DOCUMENTS}/backup-work`;
+      addFile(`${work}/database.sqlite`);
+
+      expect(() => createFilesFailingOnce(work).removeDirectory(work)).toThrow('EIO');
+
       expect(fake.calls).toEqual([]);
     });
   });

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import type { DeviceId, MigratedDatabase } from '@nordbrise/home-core';
 
+import { FileStatFailedError } from '../../../modules/stored-file-stat';
 import { BACKUP_APP } from '../../../services/backup/backup-app';
 import {
   createExpoSupportDataFiles,
@@ -20,6 +21,8 @@ import { sessionKeptPurgedFiles } from '../../../services/housekeeping/kept-purg
 /** The in-memory stand-in for expo-file-system and the native module, keyed by plain path. */
 interface FakePlatform {
   readonly tree: Map<string, 'directory' | Uint8Array>;
+  /** Folders expo-file-system lists as empty, as on Android, and the native `list` throws for. */
+  readonly unreadable: Set<string>;
   readonly calls: string[];
   availableDiskSpace: number | null;
 }
@@ -27,7 +30,12 @@ interface FakePlatform {
 // No native modules in Jest: `expo` hands out a stand-in for `StoredFileStat` over the same tree,
 // expo-file-system a stand-in for `File`, `Directory` and `Paths`, and expo-crypto fixed bytes.
 jest.mock('expo', () => {
-  const fake: FakePlatform = { tree: new Map(), calls: [], availableDiskSpace: null };
+  const fake: FakePlatform = {
+    tree: new Map(),
+    unreadable: new Set(),
+    calls: [],
+    availableDiskSpace: null,
+  };
   return {
     requireNativeModule: (name: string) => {
       fake.calls.push(`requireNativeModule ${name}`);
@@ -40,6 +48,15 @@ jest.mock('expo', () => {
             : { type: 'file', size: entry.length };
         },
         realpath: (path: string) => path,
+        list: (path: string) => {
+          if (fake.unreadable.has(path)) throw new Error('fake: EIO');
+          return [...fake.tree]
+            .filter(([key]) => key.slice(0, key.lastIndexOf('/')) === path)
+            .map(([key, entry]) => ({
+              name: key.slice(path.length + 1),
+              type: entry === 'directory' ? 'directory' : 'file',
+            }));
+        },
       };
     },
     __fake: fake,
@@ -108,6 +125,7 @@ jest.mock('expo-file-system', () => {
   }
   class Directory extends Entry {
     list(): Entry[] {
+      if (fake.unreadable.has(this.path)) return [];
       return [...fake.tree.keys()]
         .filter((key) => parentOf(key) === this.path)
         .map((key) => new Entry(`file://${key}`));
@@ -153,6 +171,7 @@ const bytes = (text: string): Uint8Array => Uint8Array.from(text, (c) => c.charC
 
 beforeEach(() => {
   fake.tree.clear();
+  fake.unreadable.clear();
   fake.calls.length = 0;
   fake.availableDiskSpace = 1_000_000_000;
   for (const folder of ['/app', '/app/Documents', '/app/Documents/data', '/app/Caches']) {
@@ -314,7 +333,11 @@ describe('discardSupportDataAtStart', () => {
 
 describe('createExpoSupportDataFiles', () => {
   it('takes the cache directory from Paths.cache and loads FileStat on first use only', () => {
-    const load = jest.fn(() => ({ lstat: () => null, realpath: (path: string) => path }));
+    const load = jest.fn(() => ({
+      lstat: () => null,
+      realpath: (path: string) => path,
+      list: () => [],
+    }));
 
     const files = createExpoSupportDataFiles(load);
 
@@ -335,6 +358,21 @@ describe('createExpoSupportDataFiles', () => {
 
     files.removeEmptyDirectory(FOLDER);
     expect(fake.tree.has(FOLDER)).toBe(false);
+  });
+
+  it('deletes no folder it cannot read (#333)', () => {
+    fake.tree.set(SUPPORT, 'directory');
+    fake.tree.set(FOLDER, 'directory');
+    fake.tree.set(ZIP, bytes('zip'));
+    fake.unreadable.add(FOLDER);
+
+    expect(() => createExpoSupportDataFiles().removeEmptyDirectory(FOLDER)).toThrow(
+      FileStatFailedError,
+    );
+    expect(() => discardSupportDataAtStart()).toThrow(FileStatFailedError);
+
+    expect(fake.calls.filter((call) => call.includes('.delete '))).toEqual([]);
+    expect(fake.tree.get(ZIP)).toEqual(bytes('zip'));
   });
 
   it('creates a new file only where nothing is', () => {
