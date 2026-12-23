@@ -34,7 +34,7 @@ const liveBackupService: BackupService = {
   writeSupportData: writeLiveSupportData,
   shareSupportData: shareLiveSupportData,
   discardSupportData: discardLiveSupportData,
-  failedRepairStep: () => liveRepairProblem()?.failure ?? null,
+  repairProblem: liveRepairProblem,
   contactSupport: (diagnosis) => contactSupport({ diagnosis }).then(() => undefined),
   openStorageSettings: storageSettingsOpener(),
 };

@@ -26,6 +26,7 @@ import type { StartedDatabase } from '../../services/database/start-database';
 jest.mock('../../services/app-start/live-app-start', () => ({
   startLiveApp: jest.fn(),
   liveRepairProblem: jest.fn(() => null),
+  showLiveRepairResult: jest.fn(),
 }));
 // The factory runs before the imports above, so it holds its own value.
 jest.mock('../../services/data-access/live-data-access', () => ({

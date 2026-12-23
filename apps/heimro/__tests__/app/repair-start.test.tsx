@@ -110,6 +110,7 @@ globalThis.__nordbriseHeimroAppStart = {
   phase: { kind: 'started' },
   repair: null,
   repairFailure: null,
+  repairResult: null,
   restartRequired: false,
   listeners: new Set(),
 };
@@ -121,6 +122,9 @@ const HomeScreen = jest.requireActual<typeof import('../../app/(tabs)/(home)/ind
 const EditPropertyRoute = jest.requireActual<
   typeof import('../../app/(tabs)/(home)/property/edit')
 >('../../app/(tabs)/(home)/property/edit').default;
+const BackupRoute = jest.requireActual<typeof import('../../app/(tabs)/more/backup')>(
+  '../../app/(tabs)/more/backup',
+).default;
 const { retryLiveStart } = jest.requireActual<
   typeof import('../../services/app-start/live-app-start')
 >('../../services/app-start/live-app-start');
@@ -137,7 +141,12 @@ function ObservedHome() {
   return <HomeScreen />;
 }
 
-const ROUTES = { _layout: RootLayout, index: ObservedHome, 'property/edit': EditPropertyRoute };
+const ROUTES = {
+  _layout: RootLayout,
+  index: ObservedHome,
+  'property/edit': EditPropertyRoute,
+  'more/backup': BackupRoute,
+};
 
 const NOTICE = 'Wiederherstellung wird abgeschlossen';
 const NOT_LOADED = 'Daten nicht geladen';
@@ -675,6 +684,239 @@ describe('after a failed repair (#305)', () => {
 
     // The notice took the place of the screens, so the app begins at Home again.
     expectHomeShows('restored');
+  });
+});
+
+describe('the result of the repair (#305, ADR-0046 §6)', () => {
+  const RESTORED = 'Backup wiederhergestellt';
+  const UNDONE = 'Wiederherstellung rückgängig gemacht';
+  const INTERRUPTED = 'Wiederherstellung wurde unterbrochen';
+  const NOTICED = 'restore-interrupted.noticed';
+
+  /** The titles of all messages so far, over every start of the test. */
+  const titles = () => jest.mocked(Alert.alert).mock.calls.map(([title]) => title);
+
+  /** R11 with an unreadable marker: the repair only deletes it and leaves `restore-staging/`. */
+  function undoneBeforeSwap(): void {
+    usedDevice();
+    putData('data', 'old');
+    putData('restore-staging', 'restored');
+    putPendingZip();
+    writeBytes(path('restore.json'), asBytes('unreadable'));
+  }
+
+  /** The restored data has passed its check, so the repair itself opens no database. */
+  function checkedRestore(): void {
+    usedDevice();
+    putData('data', 'restored');
+    putPendingZip();
+    putMarker();
+  }
+
+  function rolledBack(): void {
+    usedDevice();
+    putData('data', 'restored');
+    putData('data.previous', 'old');
+    writeBytes(path('restore-rollback.json'), new Uint8Array());
+  }
+
+  /** Every call that `fails` accepts throws from now on; the others are noted. */
+  function failCalls(fails: (call: string) => boolean): void {
+    container().beforeCall = (call) => {
+      mockRun.events.push(call);
+      if (fails(call)) throw new MockForeignError('EIO /private/secret');
+    };
+  }
+
+  /** Whether `call` deletes something in or at `restore-staging`. */
+  const deletesStaging = (call: string): boolean =>
+    /^(unlink|delete) .*restore-staging/.test(call) || call === 'delete restore-staging';
+
+  async function nextStart(): Promise<void> {
+    await screen.unmount();
+    endProcess();
+    mockRun.events = [];
+    failCalls(() => false);
+    await openApp();
+    await settle();
+  }
+
+  it.each<[string, () => void, DataSet, string, RegExp]>([
+    ['restored', interruptedRestore, 'restored', RESTORED, /die Daten aus dem Backup/],
+    ['undone', undoneBeforeSwap, 'old', UNDONE, /bisherigen Daten sind wieder da/],
+    ['rolled back', rolledBack, 'old', UNDONE, /bisherigen Daten sind wieder da/],
+  ])('is said once, over the data: %s', async (_label, arrange, data, title, text) => {
+    arrange();
+    await openApp();
+    expect(titles()).toEqual([]);
+
+    await drawNotice();
+    expectHomeShows(data);
+    expect(alert).toHaveBeenCalledWith(title, expect.stringMatching(text), [{ text: 'OK' }]);
+    await settle();
+    await act(() => loadApp());
+    expect(titles()).toEqual([title]);
+    // The restore left nothing behind, so nothing is left that could hide a later notice.
+    expect(entries()).not.toContain(NOTICED);
+    expect(entries()).not.toContain('restore-staging');
+
+    await nextStart();
+    expect(titles()).toEqual([title]);
+    expectHomeShows(data);
+  });
+
+  it('replaces the notice also on the next start if restore-staging/ cannot be deleted', async () => {
+    undoneBeforeSwap();
+    jest.mocked(Alert.alert).mockImplementation((title) => void mockRun.events.push(String(title)));
+    await openApp();
+    failCalls(deletesStaging);
+    await drawNotice();
+    await settle();
+
+    expect(titles()).toEqual([UNDONE]);
+    expect(entries()).toEqual(expect.arrayContaining(['restore-staging', NOTICED]));
+    // Never recorded before it was shown.
+    expect(mockRun.events.indexOf(`create ${NOTICED}`)).toBeGreaterThan(
+      mockRun.events.indexOf(UNDONE),
+    );
+
+    await nextStart();
+    expect(titles()).toEqual([UNDONE]);
+    expect(entries()).not.toContain('restore-staging');
+    expect(entries()).not.toContain(NOTICED);
+  });
+
+  it.each<[string, () => void]>([
+    ['restored', interruptedRestore],
+    ['rolled back', rolledBack],
+  ])('creates no %s file once restore-staging/ is gone', async (_label, arrange) => {
+    arrange();
+    await openApp();
+    await drawNotice();
+    await settle();
+
+    expect(titles()).toHaveLength(1);
+    expect(happened(`create ${NOTICED}`)).toBe(0);
+  });
+
+  it('says "restored" after the retry if only restore-check.started was left', async () => {
+    interruptedRestore();
+    failCalls((call) => /^(unlink|delete) restore-check\.started$/.test(call));
+    await openApp();
+    await drawNotice();
+    await settle();
+    expect(screen.getByRole('header', { name: REPAIR_FAILED })).toBeOnTheScreen();
+    expect(entries()).not.toContain('restore.json');
+    expect(entries()).toContain('restore-check.started');
+    expect(titles()).toEqual([]);
+
+    failCalls(() => false);
+    await fireEvent.press(screen.getByRole('button', { name: RETRY }));
+    await drawNotice();
+
+    expectHomeShows('restored');
+    expect(titles()).toEqual([RESTORED]);
+  });
+
+  it.each<[string, () => void, DataSet, string]>([
+    ['restored', checkedRestore, 'restored', RESTORED],
+    ['undone', undoneBeforeSwap, 'old', UNDONE],
+  ])(
+    'says nothing while the database does not open, and says it once a retry opened it: %s',
+    async (_label, arrange, data, title) => {
+      arrange();
+      failCalls((call) => call === 'open home.db');
+      await openApp();
+      await drawNotice();
+      await settle();
+
+      expect(screen.getByText(NOT_LOADED)).toBeOnTheScreen();
+      expect(titles()).toEqual([]);
+
+      failCalls(() => false);
+      await act(async () => void (await retryLiveStart()));
+      expectHomeShows(data);
+      expect(titles()).toEqual([title]);
+      // The cleanup has deleted the folder by now, so the file could only hide a later notice.
+      expect(entries()).not.toContain('restore-staging');
+      expect(entries()).not.toContain(NOTICED);
+    },
+  );
+
+  describe('if the app ends before it was shown', () => {
+    /** Repairs without ever drawing the screens, then ends the process. */
+    async function repairThenEnd(options: { readonly cleanUp: boolean }): Promise<void> {
+      loadApp();
+      const slot = globalThis.__nordbriseHeimroAppStart;
+      if (slot?.phase.kind !== 'repairing') throw new Error('test: no repair');
+      slot.phase.noticeDrawn();
+      await slot.repair;
+      if (options.cleanUp) {
+        // The cleanup waits at most 5 s for the first screen.
+        await jest.advanceTimersByTimeAsync(5_000);
+        await cleanupRun();
+      }
+      expect(titles()).toEqual([]);
+      endProcess();
+      // The steps of the ended process that still waited never run.
+      jest.clearAllTimers();
+      mockRun.events = [];
+      failCalls(() => false);
+    }
+
+    it.each<[string, () => void, boolean, DataSet, string[]]>([
+      ['undone, restore-staging/ still there', undoneBeforeSwap, false, 'old', [INTERRUPTED]],
+      ['undone, restore-staging/ already deleted', undoneBeforeSwap, true, 'old', []],
+      ['rolled back', rolledBack, false, 'old', []],
+      ['restored', interruptedRestore, false, 'restored', []],
+    ])('%s', async (_label, arrange, cleanUp, data, expected) => {
+      arrange();
+      await repairThenEnd({ cleanUp });
+
+      await openApp();
+      await settle();
+
+      expect(titles()).toEqual(expected);
+      expectHomeShows(data);
+      expect(happened('acquire latch')).toBe(0);
+      expect(await cleanupRun()).toBe('done');
+      expect(readBytesOf(path(`data/files/${PHOTO}`))).toEqual(PHOTO_BYTES);
+      expect(entries().filter((name) => name.startsWith('restore'))).toEqual([]);
+    });
+  });
+});
+
+describe('the backup screen after a failed repair (#305)', () => {
+  it('names the failed step in the support draft', async () => {
+    // React Native's own Jest setup mocks it, so the calls of earlier tests are still there.
+    const openUrl = jest.mocked(Linking.openURL);
+    openUrl.mockClear();
+    openUrl.mockResolvedValue(undefined);
+    interruptedRestore();
+    container().beforeCall = (call) => {
+      if (call.startsWith('rename data ')) throw new MockForeignError('EIO /private/secret');
+    };
+    await openApp('/more/backup');
+    await drawNotice();
+
+    expect(screen.getByRole('header', { name: REPAIR_FAILED })).toBeOnTheScreen();
+    // This is the backup screen, not the message on Home, which has the retry.
+    expect(screen.queryByRole('button', { name: RETRY })).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: SUPPORT }));
+
+    const draft = decodeURIComponent(String(openUrl.mock.calls[0]?.[0]));
+    expect(draft).toContain('code: restore-recovery-failed');
+    expect(draft).toContain('details: R11-previous');
+  });
+
+  it('asks only for the restart if nothing else helps', async () => {
+    interruptedRestore();
+    container().latchHeld = true;
+    await openApp('/more/backup');
+    await drawNotice();
+
+    expect(screen.getByRole('header', { name: RESTART_REQUIRED })).toBeOnTheScreen();
+    expect(screen.queryByText(/Wiederherstellung/)).toBeNull();
   });
 });
 

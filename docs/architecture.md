@@ -71,8 +71,8 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   residual risk with a device threshold of 5 s that applies only to that block (R4 (b)–R7) and to
   B3, not to other synchronous calls (ADR-0018).
 - **Start repair on the device (ADR-0046):** `expo-restore-recovery.ts` wires that run:
-  `runLiveRestoreRecovery` for the app start, `retryLiveRestoreRecovery` for "Erneut versuchen",
-  which nothing calls yet (#305). The guard file `restore-recovery.started` in the document
+  `runLiveRestoreRecovery` for the app start, `retryLiveRestoreRecovery` for "Erneut versuchen"
+  (both called by the app start below). The guard file `restore-recovery.started` in the document
   directory counts the unfinished runs per build. It is written before the first native call; at
   three no automatic run starts, and nothing is loaded or opened. The run ends with one connection in
   the database slot, R12's or that of one normal start (`createHomeDatabaseStart` in
@@ -92,6 +92,9 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   `repair-failed-notice.tsx` instead of their data: with a retry behind a new notice
   (`retryLiveRepair`), or asking for a full restart once a repair or the database slot requires one.
   It leads to the backup screen, which offers the ways out below for `restore-recovery-failed` too.
+  After a repair that ended well, `showRepairResult` says once, over the open data, whether the backup
+  was restored or the restore undone. It takes the place of the start cleanup's notice about an
+  interrupted restore (ADR-0046 §6).
 - **Backup screen (#284, ADR-0044):** `features/backup/` creates and shares a manual backup. The flow
   is `services/backup/manual-backup.ts`, its device wiring `expo-manual-backup.ts`; the steps B2–B8
   on the device are `expo-backup-steps.ts`, which the safety backup of a restore reuses. Only

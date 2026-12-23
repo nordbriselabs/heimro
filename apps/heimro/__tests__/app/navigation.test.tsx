@@ -165,6 +165,7 @@ jest.mock('../../features/photo-editor/photo-editor-canvas', () => {
 jest.mock('../../services/app-start/live-app-start', () => ({
   startLiveApp: jest.fn(),
   liveRepairProblem: () => null,
+  showLiveRepairResult: jest.fn(),
 }));
 jest.mock('../../services/backup/expo-start-cleanup', () => ({
   markFirstScreenShown: jest.fn(),
