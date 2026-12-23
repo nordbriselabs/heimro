@@ -20,6 +20,7 @@ const MANUAL = `${FAKE_DOCUMENT_DIRECTORY}/backups/manual`;
 const SNAPSHOTS = `${FAKE_DOCUMENT_DIRECTORY}/snapshots`;
 const STAGING = `${FAKE_DOCUMENT_DIRECTORY}/restore-staging`;
 const NOTICED = `${FAKE_DOCUMENT_DIRECTORY}/restore-interrupted.noticed`;
+const RECOVERY_GUARD = `${FAKE_DOCUMENT_DIRECTORY}/restore-recovery.started`;
 
 /** The live data, which every test checks is left as it was. */
 function withLiveData(files: FakeLeftoverFiles): void {
@@ -212,6 +213,58 @@ describe('runLeftoverCleanup', () => {
       expect(stepsOf(errors)).toEqual(['restore-staging']);
       expect(files.entries()).toContain('restore-interrupted.noticed');
     });
+  });
+
+  describe('the guard file of the start repair (ADR-0046 §3)', () => {
+    it('deletes one that stayed', () => {
+      const files = createFakeLeftoverFiles();
+      withLiveData(files);
+      files.addFile(RECOVERY_GUARD);
+
+      expect(run(files)).toEqual({ result: 'done', errors: [] });
+      expect(files.entries()).toEqual(LIVE_DATA);
+    });
+
+    it.each(['restore.json', 'restore-rollback.json'])('keeps it while %s exists', (marker) => {
+      const files = createFakeLeftoverFiles();
+      files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/${marker}`);
+      files.addFile(RECOVERY_GUARD, new Uint8Array([7]));
+
+      expect(run(files)).toEqual({ result: 'restart-required', errors: [] });
+      expect(files.bytesOf(RECOVERY_GUARD)).toEqual(new Uint8Array([7]));
+    });
+
+    it('never deletes a folder at its name, only reports it and still ends as done', () => {
+      const files = createFakeLeftoverFiles();
+      files.addFile(`${RECOVERY_GUARD}/kept.txt`);
+
+      const { result, errors } = run(files);
+
+      expect(result).toBe('done');
+      expect(stepsOf(errors)).toEqual(['restore-recovery-guard']);
+      expect((errors[0] as Error).cause).toBeInstanceOf(EntryNotAFileError);
+      expect(files.entries()).toEqual([
+        'restore-recovery.started',
+        'restore-recovery.started/kept.txt',
+      ]);
+    });
+
+    it.each(['kind', 'removeFile'] as const)(
+      'only reports a failed %s, runs the other steps and still ends as done',
+      (operation) => {
+        const files = createFakeLeftoverFiles();
+        files.addFile(RECOVERY_GUARD);
+        files.addFile(PENDING_ZIP);
+        files.failOn(operation, RECOVERY_GUARD);
+
+        const { result, errors } = run(files);
+
+        expect(result).toBe('done');
+        expect(stepsOf(errors)).toEqual(['restore-recovery-guard']);
+        expect((errors[0] as Error).message).not.toContain('/');
+        expect(files.entries()).toEqual(['backups', 'backups/safety', 'restore-recovery.started']);
+      },
+    );
   });
 
   it('runs every other step when one fails, and reports it', () => {

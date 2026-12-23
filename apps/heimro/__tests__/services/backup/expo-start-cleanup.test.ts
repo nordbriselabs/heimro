@@ -3,6 +3,7 @@ import Constants from 'expo-constants';
 
 import { loadBackupExclusion } from '../../../modules/backup-exclusion';
 import { loadStoredFileStat } from '../../../modules/stored-file-stat';
+import { RESTORE_RECOVERY_GUARD_FILE } from '../../../services/backup/backup-layout';
 import {
   createExpoGuardFile,
   installedBuild,
@@ -821,6 +822,43 @@ describe('installedBuild', () => {
     constants.expoConfig = null;
 
     expect(installedBuild()).toBe('unknown');
+  });
+});
+
+describe('createExpoGuardFile for the start repair (ADR-0046 §3)', () => {
+  const RECOVERY_URI = `${DOCS}/restore-recovery.started`;
+  const guard = createExpoGuardFile(RESTORE_RECOVERY_GUARD_FILE);
+
+  beforeEach(() => {
+    fake.tree.clear();
+    fake.calls.length = 0;
+    fake.documentUri = DOCS;
+  });
+
+  it('writes, reads and deletes only its own single file', () => {
+    fake.tree.set(GUARD_URI, 'cleanup');
+
+    guard.create('text');
+    expect(guard.read()).toBe('text');
+    guard.remove();
+    guard.remove();
+
+    expect(fake.calls).toEqual([
+      `File.create ${RECOVERY_URI}`,
+      `File.writeSync ${RECOVERY_URI}`,
+      `File.delete ${RECOVERY_URI}`,
+    ]);
+    expect([...fake.tree]).toEqual([[GUARD_URI, 'cleanup']]);
+  });
+
+  it('never writes to or deletes a folder at its name', () => {
+    fake.tree.set(RECOVERY_URI, 'directory');
+
+    expect(guard.read()).toBeNull();
+    expect(() => guard.create('text')).toThrow();
+    guard.remove();
+
+    expect([...fake.tree]).toEqual([[RECOVERY_URI, 'directory']]);
   });
 });
 

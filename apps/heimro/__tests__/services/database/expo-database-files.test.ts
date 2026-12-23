@@ -158,6 +158,7 @@ describe('createExpoDatabaseFiles', () => {
       ['the failed data of a swap, without data/', ['data.failed/home.db']],
       ['a staged restore, without data/', ['restore-staging/home.db']],
       ['kept old data, without data/', ['data.discard/home.db']],
+      ['only the guard file of the start repair', ['restore-recovery.started']],
       ['only the copies an earlier start took', ['snapshots/']],
       ['the database', ['data/home.db']],
     ])('refuses the document directory over %s and changes nothing', (_label, paths) => {
