@@ -294,3 +294,39 @@ the three topics applies:
   (`SUPPORT_DATA_STATES`); `apps/heimro/services/backup/backup-archive.ts`
   (`BackupArchiveError`, the model for the detail).
 - PR #354, pre-review comment of 2026-12-06; issue #358.
+
+## Addendum 2026-12-23: a failed estimate of the safety backup (#383)
+
+Part of the addendum of [ADR-0052](0052-folder-fallback-only-for-an-unreadable-database.md).
+
+Before R1, `prepareRestore` estimates the size of the safety backup from the files in `data/`. One entry
+that cannot be read makes the estimate fail, and the restore ends with `restore-staging-failed` (R1,
+`internal`). This ADR did not name that case. If the entry stays unreadable, no restore is ever possible.
+
+**Decision: the estimate becomes a lower bound.** An entry whose facts or list cannot be read, or that
+leads outside `data/`, counts as 0 bytes, and the walk goes on. `safetyBackupBytes` is the sum of what
+could be measured. R1 runs with it, and R8 decides whether a safety backup is possible.
+
+- **The code stays `restore-staging-failed`, step `R1`, source `internal`,** for the two cases that are
+  left: `data/` itself cannot be examined or does not lead where it names, and a bug. In the first, R11
+  could not set `data/` aside anyway. No new source: the message and the next steps would be the same.
+  So section 1 also covers this failure, which comes before `stageBackup`.
+- **Too little storage is still found,** and nothing is changed:
+  - R1 ends with `insufficient-storage` if even the lower bound does not fit. `bytesNeeded` can be too low
+    then, so a message says "at least".
+  - What the bound leaves out is found later. B2 measures again before the copy and B5 before the
+    archive; if a size cannot be read there, the backup fails instead of writing. A write that fails
+    anyway ends the backup. All of this comes before R9.
+  - The folder ways of ADR-0052 write no safety backup, and their renames need no storage.
+- **An incomplete estimate is reported** with a fixed name, code and step, never a path. The user sees
+  nothing of it.
+- **A failure that passes** costs only the exact check at R1. If R8 can read everything, the restore runs
+  with a normal safety backup.
+
+**Alternatives:** repeat the estimate – does not help with an entry that stays unreadable. Skip the space
+check – would let a restore start that cannot fit. Go straight to a folder way – gives up a safety backup
+that may still be possible, for example if only a file without a row is unreadable.
+
+**Tests:** one unreadable entry, `home.db` among them; `data/files/` unreadable; `data/` itself
+unreadable; a failure only at the first try; too little storage for the lower bound; enough for the lower
+bound but not for B2 or B5. In each case the content of `data/` is unchanged until R9.
