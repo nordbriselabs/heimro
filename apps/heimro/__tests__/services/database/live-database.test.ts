@@ -38,10 +38,16 @@ jest.mock('expo-file-system', () => {
     constructor(uri: string) {
       this.uri = uri;
     }
+    get name(): string {
+      return this.uri.slice(this.uri.lastIndexOf('/') + 1);
+    }
   }
   class Directory extends Entry {
     list(): Entry[] {
-      return [];
+      const folder = this.uri.replace(/\/$/, '');
+      return [...entries.keys()]
+        .filter((uri) => uri.slice(0, uri.lastIndexOf('/')) === folder)
+        .map((uri) => new Entry(uri));
     }
     create(): void {
       entries.set(this.uri, true);

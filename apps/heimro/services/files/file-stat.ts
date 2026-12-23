@@ -47,6 +47,12 @@ export interface ListedEntry {
 }
 
 /**
+ * `FileStat` plus the listing that throws on every error, for adapters that delete by what a
+ * listing says: expo-file-system reports an unreadable folder as empty on Android (#333).
+ */
+export type ListingFileStat = FileStat & Pick<FileTree, 'list'>;
+
+/**
  * `FileStat` plus listing a folder and deleting a single file (ADR-0026 point 5), for the purge's
  * file step and the orphan cleanup. Every error throws, and no error holds the path.
  */
