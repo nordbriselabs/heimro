@@ -3,7 +3,12 @@
 // folder (`test-support/node-expo-platform.ts`). Only the platform modules are replaced. Synthetic
 // data.
 import { afterAll, afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { DatabaseError, END_RECORDS_MAX_LENGTH, hasIntactEndRecord } from '@nordbrise/home-core';
+import {
+  DatabaseError,
+  END_RECORDS_MAX_LENGTH,
+  hasIntactEndRecord,
+  STORAGE_RESERVE_BYTES,
+} from '@nordbrise/home-core';
 import { sql } from 'drizzle-orm';
 
 import type { BackupReport, BackupSteps } from '../../../services/backup/backup-service';
@@ -38,12 +43,18 @@ type Platform = typeof import('../../../test-support/node-expo-platform');
 type NodeSqlite = ReturnType<Platform['createNodeSqlite']>;
 
 /**
- * The container of the running test, and whether a closed connection still answers, as if a second
- * handle kept it open; the module mocks below read both on every call.
+ * The container of the running test, whether a closed connection still answers, as if a second
+ * handle kept it open, and the SQLite result code R8's connection fails the WAL switch of the setup
+ * with; the module mocks below read them on every call.
  */
-const mockCurrent: { container: NodeContainer | null; answersAfterClose: boolean } = {
+const mockCurrent: {
+  container: NodeContainer | null;
+  answersAfterClose: boolean;
+  setupResultCode: number | null;
+} = {
   container: null,
   answersAfterClose: false,
+  setupResultCode: null,
 };
 /** Set to make the native file facts impossible to load. */
 const mockNative = { missing: false };
@@ -75,7 +86,13 @@ jest.mock('expo-sqlite', () => {
     const client = await sqlite.openDatabaseAsync(...args);
     const isInTransactionSync = () =>
       mockCurrent.answersAfterClose ? false : client.isInTransactionSync();
-    return { ...client, isInTransactionSync };
+    const prepareSync: typeof client.prepareSync = (source) => {
+      if (mockCurrent.setupResultCode !== null && source.includes('journal_mode')) {
+        throw platform.expoSqliteError(mockCurrent.setupResultCode, 'test: /secret/path');
+      }
+      return client.prepareSync(source);
+    };
+    return { ...client, isInTransactionSync, prepareSync };
   };
   return { ...sqlite, openDatabaseAsync };
 });
@@ -235,13 +252,14 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  // On every path: the old safety backup is as it was.
-  if (entries().includes('backups/safety/safety.zip')) {
-    expect(readBytesOf(inDocuments('backups/safety/safety.zip'))).toEqual(SAFETY_BYTES);
-  }
+  const safetyZip = inDocuments('backups/safety/safety.zip');
+  const keptSafetyBytes = entries().includes('backups/safety/safety.zip')
+    ? readBytesOf(safetyZip)
+    : null;
   container().beforeCall = () => undefined;
   container().freeBytes = 10_000_000_000;
   mockCurrent.answersAfterClose = false;
+  mockCurrent.setupResultCode = null;
   mockNative.missing = false;
   releaseDatabase();
   for (const close of [...container().connections]) close();
@@ -249,6 +267,9 @@ afterEach(() => {
     removeTree(inDocuments(entry));
   }
   jest.restoreAllMocks();
+  // On every path the old safety backup is there and as it was. Checked last, so a failure here
+  // leaves nothing behind for the next test.
+  expect(keptSafetyBytes).toEqual(SAFETY_BYTES);
 });
 
 afterAll(() => container().remove());
@@ -488,22 +509,103 @@ describe('R8 after opening the database failed', () => {
     },
   );
 
-  it('offers the folder fallback if home.db still cannot be opened, and logs no path', async () => {
-    failedToOpen();
-    failOnCall(OPEN_HOME);
+  // ADR-0052: only SQLite's own word that it cannot read the file leads to the folder fallback.
+  it.each([OPEN_HOME, 'lstat home.db'])(
+    'fails without a fallback after an error without a result code (%s)',
+    async (call) => {
+      failedToOpen();
+      const before = entries();
+      failOnCall(call);
 
-    expect(await run()).toEqual({ status: 'folder-fallback-offered', reason: 'no-handle' });
-    expect(container().connections.size).toBe(0);
+      expect(await run()).toEqual(FAILED_B2);
+      expect(container().connections.size).toBe(0);
+      expect(entries()).toEqual(before);
+      expect(JSON.stringify(jest.mocked(console.warn).mock.calls)).not.toContain('secret');
+    },
+  );
+
+  it('never creates a missing home.db, and offers no fallback for it', async () => {
+    failedToOpen();
+    removeTree(inDocuments('data/home.db'));
+
+    expect(await run()).toEqual(FAILED_B2);
+    expect(entries()).not.toContain('data/home.db');
+  });
+
+  it('ends as storage-full, without a fallback, if storage runs out while reopening', async () => {
+    failedToOpen();
+    const home = recordHome();
+    mockCurrent.setupResultCode = 13;
+
+    expect(await run()).toEqual({
+      status: 'failed',
+      failure: {
+        code: 'snapshot-failed',
+        step: 'B2',
+        reason: 'storage-full',
+        bytesNeeded: STORAGE_RESERVE_BYTES,
+      },
+    });
+    expect(home).toEqual([OPEN_HOME, CLOSE_HOME]);
     expectNothingWritten();
     expect(JSON.stringify(jest.mocked(console.warn).mock.calls)).not.toContain('secret');
   });
 
-  it('never creates a missing home.db', async () => {
+  // 10 and 14 can also be full storage, 7 and 8 also damage; none of them is evidence of damage.
+  it.each([
+    [5, 'SQLITE_BUSY'],
+    [7, 'SQLITE_NOMEM'],
+    [8, 'SQLITE_READONLY'],
+    [10, 'SQLITE_IOERR'],
+    [14, 'SQLITE_CANTOPEN'],
+    [19, 'SQLITE_CONSTRAINT'],
+  ])('fails without a fallback after result code %s, and names it', async (code, resultCode) => {
     failedToOpen();
-    removeTree(inDocuments('data/home.db'));
+    mockCurrent.setupResultCode = code;
 
-    expect(await run()).toMatchObject({ status: 'folder-fallback-offered' });
-    expect(entries()).not.toContain('data/home.db');
+    expect(await run()).toEqual({
+      status: 'failed',
+      failure: { code: 'snapshot-failed', step: 'B2', reason: 'error', resultCode },
+    });
+    expect(container().connections.size).toBe(0);
+    expectNothingWritten();
+  });
+
+  it.each([
+    ['SQLITE_CORRUPT', 11],
+    ['SQLITE_NOTADB', 26],
+  ])('offers the folder fallback if SQLite cannot read home.db (%s)', async (_name, code) => {
+    failedToOpen();
+    mockCurrent.setupResultCode = code;
+
+    expect(await run()).toEqual({ status: 'folder-fallback-offered', reason: 'no-handle' });
+    expect(container().connections.size).toBe(0);
+    expectNothingWritten();
+  });
+
+  it('fails without a fallback if a setup value does not read back', async () => {
+    failedToOpen();
+    const refused = new DatabaseError({
+      code: 'connection-setup-failed',
+      reason: 'journal-mode',
+      actual: 'delete',
+    });
+
+    expect(await runWith({ loadOpener: () => () => Promise.reject(refused) })).toEqual(FAILED_B2);
+  });
+
+  it('ends cancelled if reopening fails after the user cancelled', async () => {
+    failedToOpen();
+    mockCurrent.setupResultCode = 13;
+    const home = recordHome();
+    const signal = {
+      get aborted() {
+        return home.includes(OPEN_HOME);
+      },
+    };
+
+    expect(await run(signal)).toEqual({ status: 'cancelled' });
+    expect(home).toEqual([OPEN_HOME, CLOSE_HOME]);
   });
 
   it.each([

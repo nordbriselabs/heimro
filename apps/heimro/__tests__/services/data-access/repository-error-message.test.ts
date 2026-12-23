@@ -228,7 +228,7 @@ describe('repositoryErrorKeys', () => {
   });
 
   it.each<DatabaseErrorDetail>([
-    { code: 'connection-setup-failed', reason: 'error' },
+    { code: 'connection-setup-failed', reason: 'error', resultCode: 'SQLITE_FULL' },
     { code: 'database-newer-than-app', databaseVersion: 9, appVersion: 3 },
     { code: 'migration-history-mismatch', reason: 'gap', version: 2 },
     { code: 'snapshot-failed', reason: 'target-exists' },

@@ -358,7 +358,7 @@ function wrappedDriverError(code: string): DatabaseError {
   const drizzleError = new DrizzleError({ message: 'Failed to run the query', cause: undefined });
   Object.defineProperty(drizzleError, 'cause', { value: sqliteDriverError(code) });
   return new DatabaseError(
-    { code: 'connection-setup-failed', reason: 'error' },
+    { code: 'connection-setup-failed', reason: 'error', resultCode: null },
     { cause: drizzleError },
   );
 }

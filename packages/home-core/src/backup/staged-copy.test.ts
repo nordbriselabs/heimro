@@ -484,7 +484,11 @@ describe('checkStagedCopy: failures that are not findings propagate as they are'
     try {
       const error = errorOf(() => checkAt(copy), DatabaseError);
 
-      expect(error.detail).toStrictEqual({ code: 'connection-setup-failed', reason: 'error' });
+      expect(error.detail).toStrictEqual({
+        code: 'connection-setup-failed',
+        reason: 'error',
+        resultCode: 'SQLITE_CORRUPT',
+      });
       expect(JSON.stringify(error.detail)).not.toContain(hugeName);
       expect(error.cause).toBeInstanceOf(Error);
       expect((error.cause as Error).message).toContain('malformed database schema');

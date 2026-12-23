@@ -7,7 +7,9 @@
  *   closed.
  * - The slot holds a start that failed to open `data/home.db`: R8 opens it once, without a
  *   migration. That connection never reaches the slot or a repository. After `done` it goes to the
- *   caller; after every other end it is closed here, and shown closed.
+ *   caller; after every other end it is closed here, and shown closed. If opening fails again, only
+ *   SQLite's word that it cannot read the file offers the folder fallback; full storage and every
+ *   other cause end as `failed` (ADR-0052).
  * - Any other slot: nothing is opened. An empty slot could still get a start of its own, and
  *   `data-folder-unexpected` and `restore-recovery-failed` forbid opening `data/home.db`. R0 lets
  *   no restore begin there, so R8 ends as `failed`.
@@ -15,6 +17,8 @@
  * Pure over injected dependencies; `expo-restore-safety-backup.ts` wires the device. The caller
  * holds the data lock, with writes blocked, and ran R0 to R7. Nothing calls it yet (#363).
  */
+import { DatabaseError, STORAGE_RESERVE_BYTES } from '@nordbrise/home-core';
+
 import { tryClose } from '../database/close-connection';
 import { RestoredConnectionNotClosedError } from '../database/close-confirmed';
 import { heldDatabase, type SlotScope } from '../database/live-database-slot';
@@ -25,6 +29,7 @@ import { failed, FOLDER_FAILURE, type BackupSteps, type ReportBackup } from './b
 import { databaseStartReport } from './restore-recovery-log';
 import {
   runSafetyBackup,
+  type ReopenResult,
   type SafetyBackupOptions,
   type SafetyBackupOutcome,
   type SafetyBackupSource,
@@ -146,13 +151,13 @@ async function runReopened(
 }
 
 /**
- * Opens `data/home.db` and notes the connection before anything else can fail. Null if it cannot be
- * opened, which offers the folder fallback; never with a connection that may still be open.
+ * Opens `data/home.db` and notes the connection before anything else can fail. A failure to open is
+ * reported and classified; never with a connection that may still be open, which rejects.
  */
 async function reopen(
   options: RestoreSafetyBackupOptions,
   reopened: Reopened,
-): Promise<BackupSteps | null> {
+): Promise<ReopenResult> {
   const open = options.loadOpener();
   let connection: OpenedDatabase;
   try {
@@ -161,10 +166,39 @@ async function reopen(
     reopened.leftOpen = error instanceof RestoredConnectionNotClosedError;
     if (reopened.leftOpen) throw error;
     reportReopen(options.report, error);
-    return null;
+    return classifyOpenError(error);
   }
   reopened.connection = connection;
-  return options.createSteps(() => connection.database);
+  return { status: 'opened', steps: options.createSteps(() => connection.database) };
+}
+
+/**
+ * What a failure to open `data/home.db` says (ADR-0052). Only a result code that home-core read
+ * during the connection setup counts: expo-sqlite's own open names none, and an error of the file
+ * facts or a value that did not read back is no word of SQLite about the file.
+ *
+ * `bytesNeeded` is the reserve alone: without a connection there is no estimate, and a lower bound
+ * is what home-core reports too if storage runs out before its own (`BackupSnapshotFailure`).
+ */
+function classifyOpenError(error: unknown): Exclude<ReopenResult, { readonly status: 'opened' }> {
+  const resultCode = setupResultCode(error);
+  if (resultCode === 'SQLITE_CORRUPT' || resultCode === 'SQLITE_NOTADB') {
+    return { status: 'unreadable' };
+  }
+  const step = { code: 'snapshot-failed', step: 'B2' } as const;
+  const failure =
+    resultCode === 'SQLITE_FULL'
+      ? ({ ...step, reason: 'storage-full', bytesNeeded: STORAGE_RESERVE_BYTES } as const)
+      : ({ ...step, reason: 'error', resultCode } as const);
+  return { status: 'failed', failure };
+}
+
+/** The result code of a `connection-setup-failed` whose driver threw, or null. */
+function setupResultCode(error: unknown) {
+  if (!(error instanceof DatabaseError)) return null;
+  const { detail } = error;
+  if (detail.code !== 'connection-setup-failed' || detail.reason !== 'error') return null;
+  return detail.resultCode;
 }
 
 /** `runSafetyBackup` on `source`; whatever is thrown becomes a reported failure. */
