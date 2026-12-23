@@ -79,6 +79,12 @@ export function createFakeLeftoverFiles(): FakeLeftoverFiles {
     documentDirectory: FAKE_DOCUMENT_DIRECTORY,
     kind: checkedKind,
     list,
+    size: (path) => {
+      check('size', path);
+      const entry = tree.get(path);
+      if (entry?.kind !== 'file') throw new Error('fake: no regular file');
+      return entry.bytes.length;
+    },
     removeFile,
     removeDirectory: (path) => {
       check('removeDirectory', path);

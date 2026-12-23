@@ -168,6 +168,9 @@ function runNormalStartCleanup({ files, stat }: Device): void {
       return type;
     },
     list,
+    size: () => {
+      throw new Error('the cleanup reads no size');
+    },
     removeFile: (path) => files.removeFile(path),
     removeDirectory: (path) => files.removeDirectory(path),
     clearDirectory: () => ({ keptByName: 0, refused: [] }),
