@@ -722,7 +722,7 @@ describe('runSafetyBackup without a handle (ADR-0013 §6, point 0)', () => {
       kind: 'no-handle',
       reopen: () => {
         reopened += 1;
-        return Promise.resolve(steps);
+        return Promise.resolve({ status: 'opened', steps });
       },
     };
     const { options } = safetyOptions(files, source);
@@ -735,12 +735,33 @@ describe('runSafetyBackup without a handle (ADR-0013 §6, point 0)', () => {
     expectEarlierDataKept(files);
   });
 
-  it('offers the folder fallback and writes nothing when there is still no handle', async () => {
+  it('ends with the failure of reopening, writing nothing and offering no fallback', async () => {
+    const files = safetyFiles();
+    withEarlierBackups(files);
+    const failure = {
+      code: 'snapshot-failed',
+      step: 'B2',
+      reason: 'storage-full',
+      bytesNeeded: 200_000_000,
+    } as const;
+    const { options, reports } = safetyOptions(files, {
+      kind: 'no-handle',
+      reopen: () => Promise.resolve({ status: 'failed', failure }),
+    });
+
+    expect(await runSafetyBackup(options)).toEqual({ status: 'failed', failure });
+    expect(backupEntries(files)).toEqual(EARLIER_BACKUPS);
+    expectEarlierDataKept(files);
+    // `reopen` reported it already.
+    expect(reports).toEqual([]);
+  });
+
+  it('offers the folder fallback and writes nothing when the database is unreadable', async () => {
     const files = safetyFiles();
     withEarlierBackups(files);
     const { options, reports } = safetyOptions(files, {
       kind: 'no-handle',
-      reopen: () => Promise.resolve(null),
+      reopen: () => Promise.resolve({ status: 'unreadable' }),
     });
 
     const outcome = await runSafetyBackup(options);
@@ -751,7 +772,7 @@ describe('runSafetyBackup without a handle (ADR-0013 §6, point 0)', () => {
     expect(reports).toEqual([]);
   });
 
-  it('passes on a rejected reopen, a bug, instead of offering the fallback', async () => {
+  it('passes on a rejected reopen instead of offering the fallback', async () => {
     const files = safetyFiles();
     withEarlierBackups(files);
     const bug = new TypeError('fake: wiring bug');
@@ -773,7 +794,7 @@ describe('runSafetyBackup without a handle (ADR-0013 §6, point 0)', () => {
         kind: 'no-handle',
         reopen: () => {
           reopened += 1;
-          return Promise.resolve(null);
+          return Promise.resolve({ status: 'unreadable' });
         },
       },
       { aborted: true },
@@ -793,7 +814,7 @@ describe('runSafetyBackup without a handle (ADR-0013 §6, point 0)', () => {
         kind: 'no-handle',
         reopen: () => {
           signal.aborted = true;
-          return Promise.resolve(steps);
+          return Promise.resolve({ status: 'opened', steps });
         },
       },
       signal,
