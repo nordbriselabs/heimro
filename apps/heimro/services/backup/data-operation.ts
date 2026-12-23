@@ -4,9 +4,14 @@
  * restart; with a failed cleanup nothing starts either and the app offers to try again, and then
  * to contact support. After a cleanup that ended `done`, it also deletes the crash guard of the
  * start cleanup (ADR-0025 §5), so the next start runs the start cleanup again.
+ *
+ * While the database slot holds `restore-recovery-failed`, nothing starts and nothing is deleted
+ * either (#350): the leftovers may be all that makes the start after a reload check for a
+ * connection that is still open (`restore-check.started`).
  */
 import type { ParseKeys } from 'i18next';
 
+import type { StartedDatabase } from '../database/start-database';
 import type { DataLock } from './data-lock';
 import {
   LeftoverCleanupFailedError,
@@ -23,7 +28,10 @@ export type DataOperationKind = 'backup' | 'restore';
 export type DataOperationOutcome<T> =
   /** The operation ran; `value` is its result. */
   | { readonly status: 'done'; readonly value: T }
-  /** A restore marker exists: nothing was touched, the user has to restart the app. */
+  /**
+   * A restore marker exists, or the data is locked after a restore that could not be finished
+   * (`restore-recovery-failed`): nothing was touched, the user has to restart the app.
+   */
   | { readonly status: 'restart-required' }
   /**
    * A leftover could not be removed: the operation did not start; nothing under `data/` changed.
@@ -44,11 +52,17 @@ export interface DataOperationOptions {
   /** A `restore` blocks every write while it holds the lock (ADR-0012 R0); a `backup` does not. */
   readonly kind: DataOperationKind;
   readonly lock: DataLock;
+  /**
+   * What the database slot holds (`heldDatabase`). Read once the lock is held, never before: the
+   * slot can change while the operation waits.
+   */
+  readonly heldStart: () => StartedDatabase | undefined;
   readonly cleanup: LeftoverCleanupOptions;
 }
 
 /**
- * Takes the data lock, runs the leftover cleanup and, only if it is done, deletes the start
+ * Takes the data lock, checks that the slot does not hold `restore-recovery-failed`, runs the
+ * leftover cleanup and, only if it is done, deletes the start
  * cleanup's guard file and runs `operation`; releases the lock when `operation` settles. A guard
  * file that cannot be deleted is reported (step `start-cleanup-guard`) and stays; the operation
  * still runs. A restore blocks writes from taking the lock on, cleanup
@@ -61,6 +75,7 @@ export function runDataOperation<T>(
 ): Promise<DataOperationOutcome<T>> {
   const holding = { blocksWrites: options.kind === 'restore' };
   return options.lock.runExclusive(async (): Promise<DataOperationOutcome<T>> => {
+    if (isLockedAfterRestore(options.heldStart())) return { status: 'restart-required' };
     const reportedSteps: LeftoverCleanupStep[] = [];
     const cleanup = runLeftoverCleanup({
       ...options.cleanup,
@@ -80,6 +95,11 @@ export function runDataOperation<T>(
     resetStartCleanupGuard(options.cleanup);
     return { status: 'done', value: await operation() };
   }, holding);
+}
+
+/** Whether `started` is the lock of `hold-restore-recovery-failed.ts`. */
+function isLockedAfterRestore(started: StartedDatabase | undefined): boolean {
+  return started?.status.kind === 'failed' && started.status.reason === 'restore-recovery-failed';
 }
 
 /**

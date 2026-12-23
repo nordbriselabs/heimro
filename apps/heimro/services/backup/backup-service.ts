@@ -52,7 +52,11 @@ import {
   WORKING_COPY_FILE,
   ZIP_SUFFIX,
 } from './backup-layout';
-import { runDataOperation, type DataOperationOutcome } from './data-operation';
+import {
+  runDataOperation,
+  type DataOperationOptions,
+  type DataOperationOutcome,
+} from './data-operation';
 import type { DataLock } from './data-lock';
 import { EntryMissingError, EntryTypeRefusedError, PathRedirectedError } from './entry-errors';
 import {
@@ -560,6 +564,8 @@ export type LiveDataMode =
 /** What `runManualBackup` needs. */
 export interface ManualBackupOptions {
   readonly lock: DataLock;
+  /** What the database slot holds; B1 reads it under the lock (`DataOperationOptions.heldStart`). */
+  readonly heldStart: DataOperationOptions['heldStart'];
   /** The leftover cleanup of B1; it runs on `files`. */
   readonly cleanup: Omit<LeftoverCleanupOptions, 'files'>;
   readonly files: BackupStepFiles;
@@ -607,7 +613,8 @@ class InvalidBackupTimeError extends Error {
 
 /**
  * Facade: a manual backup, B1–B9. B1 is `runDataOperation`: the data lock and the leftover
- * cleanup; a restore marker or a failed cleanup starts nothing. Then the folder
+ * cleanup; a restore marker, `restore-recovery-failed` in the database slot or a failed cleanup
+ * starts nothing. Then the folder
  * `backups/manual/<ms>/` and `runBackupSteps` into `<ms>/<fileName>`. After the rename, if the new
  * ZIP's end record reads back intact (`hasIntactEndRecord`), the previous manual backups are
  * deleted as ADR-0034 §2 says: in normal mode every other `<ms>` folder, in safe mode all but the
@@ -629,7 +636,12 @@ export async function runManualBackup(
 ): Promise<DataOperationOutcome<BackupStepsOutcome>> {
   if (!isBackupFileName(options.fileName)) throw new InvalidBackupFileNameError();
   return runDataOperation(
-    { kind: 'backup', lock: options.lock, cleanup: { ...options.cleanup, files: options.files } },
+    {
+      kind: 'backup',
+      lock: options.lock,
+      heldStart: options.heldStart,
+      cleanup: { ...options.cleanup, files: options.files },
+    },
     () => backUpManually(options),
   );
 }

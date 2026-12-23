@@ -329,6 +329,7 @@ describe('createExpoLeftoverFiles', () => {
         {
           kind: 'backup',
           lock: createDataLock(),
+          heldStart: () => undefined,
           cleanup: {
             files: createFiles(),
             now: () => 7,
@@ -375,6 +376,7 @@ describe('createExpoLeftoverFiles', () => {
           {
             kind: 'backup',
             lock: createDataLock(),
+            heldStart: () => undefined,
             cleanup: {
               files: createFiles(),
               now: () => 7,
@@ -401,6 +403,7 @@ describe('createExpoLeftoverFiles', () => {
         {
           kind: 'restore',
           lock: createDataLock(),
+          heldStart: () => undefined,
           cleanup: {
             files: createFiles(),
             now: () => 7,
@@ -437,6 +440,7 @@ describe('createExpoLeftoverFiles', () => {
           {
             kind,
             lock: createDataLock(),
+            heldStart: () => undefined,
             cleanup: {
               files: createFiles(),
               now: () => 7,
@@ -467,6 +471,7 @@ describe('createExpoLeftoverFiles', () => {
         {
           kind: 'backup',
           lock: createDataLock(),
+          heldStart: () => undefined,
           cleanup: {
             files: createFiles(),
             now: () => 7,

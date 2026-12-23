@@ -9,6 +9,7 @@ import { shareAsync } from 'expo-sharing';
 import { appDataLock } from '../../../services/backup/data-lock';
 import type { CancelSignal } from '../../../services/backup/backup-service';
 import type { BackupPhase, CreateBackupOutcome } from '../../../services/backup/manual-backup';
+import { holdRestoreRecoveryFailed } from '../../../services/database/hold-restore-recovery-failed';
 import {
   heldDatabase,
   holdDatabase,
@@ -378,6 +379,27 @@ describe('createLiveManualBackup', () => {
         .documentEntries()
         .some((path) => path.endsWith('.zip')),
     ).toBe(false);
+  });
+
+  it('deletes nothing once an unfinished restore locked the data while it waited (#350)', async () => {
+    service.liveNoBackupReason();
+    let release = (): void => undefined;
+    const other = appDataLock().runExclusive(
+      () => new Promise<void>((resolve) => (release = resolve)),
+      { blocksWrites: false },
+    );
+    const backup = service.createLiveManualBackup(request());
+    await Promise.resolve();
+    writeBytes(inDocuments('restore-check.started'), PHOTO_BYTES);
+    writeBytes(inDocuments('start-cleanup.started'), PHOTO_BYTES);
+    const before = container().documentEntries();
+    holdRestoreRecoveryFailed({ restartRequired: true });
+    release();
+    await other;
+
+    expect(await backup).toEqual({ status: 'restart-required' });
+    expect(before).toContain('restore-check.started');
+    expect(container().documentEntries()).toEqual(before);
   });
 
   it('never creates a folder or file over an entry, through a link or without a parent', () => {

@@ -28,7 +28,7 @@ import {
   type ReportBackup,
 } from './backup-service';
 import type { DataLock } from './data-lock';
-import type { DataOperationOutcome } from './data-operation';
+import type { DataOperationOptions, DataOperationOutcome } from './data-operation';
 import type { LeftoverCleanupOptions } from './leftover-cleanup';
 import {
   findPreviousManualBackup,
@@ -123,6 +123,8 @@ export type CreateBackupOutcome =
 /** What `createManualBackup` needs from the device. */
 export interface CreateBackupDeps {
   readonly lock: DataLock;
+  /** What the database slot holds; read again under the lock, unlike `source`. */
+  readonly heldStart: DataOperationOptions['heldStart'];
   readonly cleanup: Omit<LeftoverCleanupOptions, 'files'>;
   readonly files: BackupStepFiles;
   /** What this backup reads, decided once, when the user tapped. */
@@ -187,6 +189,7 @@ function runInMode(
   if (deps.lock.isBusy()) onPhase('waiting');
   return runManualBackup({
     lock: announcingStart(deps.lock, () => onPhase('working')),
+    heldStart: deps.heldStart,
     cleanup: deps.cleanup,
     files: deps.files,
     steps: deps.steps,

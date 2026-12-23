@@ -71,6 +71,7 @@ function runLiveManualBackup(request: CreateBackupRequest): Promise<CreateBackup
   const started = startedDatabase();
   return createManualBackup(request, {
     lock: appDataLock(),
+    heldStart: () => heldDatabase(),
     cleanup: {
       now: () => Date.now(),
       reportError: reportCleanupInDevelopment,
