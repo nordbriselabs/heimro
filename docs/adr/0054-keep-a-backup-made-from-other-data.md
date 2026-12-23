@@ -25,7 +25,8 @@ the earlier backup was made from the current database.
 
 - A new database gets a new `device_id` in `device_local` at its first start. A restore keeps the
   `device_id` of the device (ADR-0012 R7). So it names the database on this device across restarts,
-  updates and restores.
+  updates and restores. One exception: if the rows of `device_local` cannot be read during a restore,
+  or the restored database does not take them, R7 inserts none, and a new `device_id` is created.
 - The ZIP holds `device_id` only inside its database. The manifest may hold no device identifier
   (ADR-0012 §1), and opening the database of each old backup would be slow and could fail.
 
@@ -73,13 +74,16 @@ for "could not protect" no longer claims that photos are missing.
   `home.db`, a missing `data/` or an empty `data/`.
 - **Storage:** each kept backup is a full copy and can be deleted in the app only with #290, which
   must ship before the first build for users (ADR-0048 §5). It grows once per lost database, once for
-  the backups without a marker, and with each backup only while the `device_id` cannot be read.
+  the backups without a marker, once per restore that could not carry over `device_local`, and with
+  each backup only while the `device_id` cannot be read or the origin marker cannot be written.
 - After the kept backup is restored it stays, since the restored data keeps the new `device_id`.
-- **Not covered:** a restore replaces the data but not the `device_id`. Backups made before it still
-  count as the same origin and are replaced; `safety.zip` holds that data (ADR-0034 §2). `safety.zip`
-  itself is still replaced by the next restore.
-- **Not covered here:** an empty `data/` next to earlier data still starts as a first start (#400,
-  second part).
+- After a restore that could not carry over `device_local`, the database has a new `device_id`. The backups
+  made before it then count as made from other data and stay. That is the safe direction.
+- **Not covered:** a restore normally replaces the data but not the `device_id`. Backups made before
+  it still count as the same origin and are replaced; `safety.zip` holds that data (ADR-0034 §2).
+  `safety.zip` itself is still replaced by the next restore.
+- An empty `data/` next to earlier data no longer starts as a first start (ADR-0053 point 1a). If only
+  `backups/` is left, the app still starts empty, and this ADR keeps the backups.
 - **Residual risk:** as in ADR-0048 §3, nothing guarantees that a `keep.mark` survives a power loss
   right after the rename.
 - **Compatibility:** ZIP, manifest and schema do not change. An app version without this ADR ignores

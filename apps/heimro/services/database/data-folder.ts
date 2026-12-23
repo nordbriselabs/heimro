@@ -46,7 +46,7 @@ type DataFolderReads = Pick<DatabaseFiles, 'kind' | 'list' | 'size'>;
 
 /** Whether the start may open the database, and why not. */
 export type DataFolderCheck =
-  /** `data/` exists and `home.db` may be opened (or created in an empty `data/`). */
+  /** `data/` exists and `home.db` may be opened (or created, after a first start that ended early). */
   | 'ready'
   /** A state the start must not touch: a restore marker, a leftover of a swap, a lost database. */
   | 'unexpected';
@@ -81,8 +81,9 @@ const DATABASE_WAL_FILE = `${DATABASE_FILE}-wal`;
  *   `data.damaged-<ms>/`. Inside `data/`, `home.db` must be a file, or `data/` must be empty (a first
  *   start that ended before the database was created). A `data/` with other entries but no `home.db`
  *   lost its database: opening would create an empty one over the user's files, so it is
- *   `unexpected`. An empty `home.db` is a first start that ended before SQLite wrote to it, but only
- *   if nothing shows earlier data (`showsEarlierData`, ADR-0053); otherwise it is `unexpected` too.
+ *   `unexpected`. An empty `data/`, or an empty `home.db` in it, is a first start that ended before
+ *   SQLite wrote its first page, but only if nothing shows earlier data (`showsEarlierData`,
+ *   ADR-0053); otherwise it is `unexpected` too.
  * - Neither `data/`, `restore-staging/`, `snapshots/` nor any `data.*` entry exists: a first start,
  *   the only case where `data/` is created. `snapshots/` counts because it is created only after
  *   `data/` (`prepareSnapshotsFolder`) and never deleted: alone, it shows that `data/` was lost
@@ -153,18 +154,18 @@ function checkDatabaseFile(
   documentNames: readonly string[],
 ): DataFolderCheck {
   const databaseKind = files.kind(layout.databasePath);
+  if (databaseKind === 'directory') return 'unexpected';
   if (databaseKind === 'file') {
     if (files.size(layout.databasePath) > 0) return 'ready';
-    return showsEarlierData(files, layout, documentNames) ? 'unexpected' : 'ready';
-  }
-  if (databaseKind === 'missing' && files.list(layout.dataDirectory).length === 0) return 'ready';
-  return 'unexpected';
+  } else if (files.list(layout.dataDirectory).length > 0) return 'unexpected';
+  return showsEarlierData(files, layout, documentNames) ? 'unexpected' : 'ready';
 }
 
 /**
- * Whether anything next to an empty `home.db` shows that the app had data before (ADR-0053). SQLite
- * would make the empty file a new database and delete its WAL, which can hold the last changes. A
- * first start that ended early leaves none of these:
+ * Whether anything next to an empty `home.db` or in and next to an empty `data/` shows that the app
+ * had data before (ADR-0053). SQLite would create a new database there, so the app would hide the
+ * loss, and delete a WAL, which can hold the last changes. A first start that ended early leaves none
+ * of these:
  *
  * - an old data folder (`data.*`), as for a first start;
  * - `data/files/`, which is created with the first stored file, so after the database;

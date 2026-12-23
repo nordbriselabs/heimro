@@ -456,6 +456,16 @@ describe('createExpoDatabaseFiles', () => {
       expect(fake.creates).toEqual([]);
     });
 
+    it.each(['snapshots/pre-migration-1-2-1.db', 'data.damaged-1795107600000/home.db'])(
+      'refuses an empty data/ next to %s (#400)',
+      (path) => {
+        for (const entry of ['data/', 'snapshots/', path]) add(entry);
+
+        expect(prepareDataFolder(createExpoDatabaseFiles(), LAYOUT)).toBe('unexpected');
+        expect(fake.creates).toEqual([]);
+      },
+    );
+
     it('refuses a list that lacks the empty data/ of a first start that ended early', () => {
       add('data/');
       add('snapshots/');

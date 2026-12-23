@@ -304,6 +304,19 @@ describe('startDatabase', () => {
       expect(files.entries()).toEqual(['data', 'data/home.db', 'restore.json']);
     });
 
+    it('creates no database in an empty data/ next to earlier data (#400)', () => {
+      files.addDirectory(DATA_DIRECTORY);
+      files.addFile(`${SNAPSHOTS_DIRECTORY}/pre-migration-1-2-1.db`);
+      const before = files.entries();
+
+      const { status, dataFolder } = startDatabase(deps);
+
+      expect(status).toMatchObject({ kind: 'failed', reason: 'data-folder-unexpected' });
+      expect(dataFolder).toBe('unexpected');
+      expect(open).not.toHaveBeenCalled();
+      expect(files.entries()).toEqual(before);
+    });
+
     it('fails without opening when a file sits where snapshots/ belongs', () => {
       files.addFile(`${DATA_DIRECTORY}/home.db`);
       files.addFile(SNAPSHOTS_DIRECTORY);

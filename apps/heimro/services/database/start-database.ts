@@ -51,10 +51,10 @@ export type StartFailureReason =
   | DatabaseErrorCode
   /**
    * The document directory is in a state the start must not touch (ADR-0012, section 5): a
-   * restore marker, a leftover of a swap, a `data/` without its database, an empty `home.db` next to
-   * earlier data (ADR-0053), or `snapshots/` without `data/` (ADR-0049). Nothing was opened,
-   * renamed, deleted or created. The start-up recovery (#59) takes over an interrupted restore; Home
-   * and the backup screen offer to share what is left (ADR-0051).
+   * restore marker, a leftover of a swap, a `data/` without its database, an empty `home.db` or an
+   * empty `data/` next to earlier data (ADR-0053), or `snapshots/` without `data/` (ADR-0049). Nothing
+   * was opened, renamed, deleted or created. The start-up recovery (#59) takes over an interrupted
+   * restore; Home and the backup screen offer to share what is left (ADR-0051).
    */
   | 'data-folder-unexpected'
   /**

@@ -89,8 +89,8 @@ export class FileSizeUnreadableError extends Error {
  * here only if nothing creates it in the background: an entry created between the listing and the
  * lookup would look like a failed listing. The app creates all of these synchronously. `snapshots/`
  * is missing here because `prepareDataFolder` looks it up itself: without `data/` (ADR-0049), and next
- * to an empty `home.db` (ADR-0053). Next to such a file it also looks up `files/` and `home.db-wal`,
- * so a list of `data/` that lacks them is not refused here.
+ * to an empty `home.db` or an empty `data/` (ADR-0053). In both of the last cases it also looks up
+ * `files/` and `home.db-wal`, so a list of `data/` that lacks them is not refused here.
  */
 const DECIDING_NAMES: readonly string[] = [
   DATA_FOLDER,
@@ -144,9 +144,10 @@ const KNOWN_NAMES: readonly string[] = [
  * `data.damaged-<ms>/` decides in two cases, and the start leaves it untouched in both:
  * - `data/` is missing. Then `prepareDataFolder` looks up `snapshots/` too, which every start leaves
  *   there (ADR-0049). Only if that is gone as well does the start create an empty `data/`.
- * - `home.db` is empty (ADR-0053). Then `files/`, a WAL with content or a copy in `snapshots/` still
- *   shows the earlier data; an empty `snapshots/` does not. Without any of them the start makes the
- *   empty file a new database. A copy the list of `snapshots/` lacks decides only in this case.
+ * - `home.db` or `data/` is empty (ADR-0053). Then `files/`, a WAL with content or a copy in
+ *   `snapshots/` still shows the earlier data; an empty `snapshots/` does not. Without any of them the
+ *   start creates a new database there. A copy the list of `snapshots/` lacks decides only in this
+ *   case.
  *
  * Code that deletes by a listing uses `FileTree.list` instead, which throws on every error.
  *
