@@ -112,12 +112,10 @@ export interface AppStart {
   readonly build?: string;
 }
 
-/** A deleted file or folder with its content, so that `losePower` can bring it back. */
-export interface DeletedEntry {
-  /** Its path as the app names it. */
-  readonly path: string;
-  readonly entries: FakeFileStatSnapshot;
-}
+/** A delete or a rename that `losePower` can take back. Paths are as the app names them. */
+export type FileChange =
+  | { readonly kind: 'delete'; readonly path: string; readonly entries: FakeFileStatSnapshot }
+  | { readonly kind: 'rename'; readonly from: string; readonly to: string };
 
 /** What one start did. */
 export interface AppStartOutcome {
@@ -135,8 +133,8 @@ export interface AppStartOutcome {
   /** What must never happen, such as a second connection. */
   readonly violations: readonly string[];
   readonly reports: readonly BackupReport[];
-  /** What this start deleted, in order; the guard file is not part of it. */
-  readonly deleted: readonly DeletedEntry[];
+  /** What this start deleted and renamed, in order; the guard file is not part of it. */
+  readonly changes: readonly FileChange[];
   /** The device in the moment the app ended, or with the app still open. */
   readonly after: DeviceState;
 }
@@ -232,47 +230,63 @@ export function endProcess(state: DeviceState): DeviceState {
  * The power is lost: the process ended, and as nothing is synced to the disk (no `fsync`), only the
  * first `length` characters of `restore.json` and `restore.json.partial` are left.
  *
- * The deletes in `lost` never reached the disk, so their entries are back, whole, unless something
- * else has taken the name. Lost renames are not modelled.
+ * The changes in `lost`, given in the order they were made, never reached the disk. They are taken
+ * back from the last to the first: a deleted entry is there again, whole, and a renamed one has its
+ * earlier name with whatever was written into it since. A change stays if a later one that did reach
+ * the disk is in its way.
  */
 export function losePower(
   state: DeviceState,
   length = CUT_MARKER_LENGTH,
-  lost: readonly DeletedEntry[] = [],
+  lost: readonly FileChange[] = [],
 ): DeviceState {
   const { fileStat } = filesOf(state);
   for (const path of [real(MARKER), real(MARKER_PARTIAL)]) {
     const text = fileStat.textAt(path);
     if (text !== null) fileStat.addTextFile(path, text.slice(0, length));
   }
-  for (const { path, entries } of lost) {
-    if (fileStat.lstat(path) === null) fileStat.restore([...fileStat.snapshot(), ...entries]);
+  const isFree = (path: string): boolean => fileStat.lstat(path) === null;
+  for (const change of [...lost].reverse()) {
+    if (change.kind === 'rename') {
+      if (isFree(change.from) && !isFree(change.to)) {
+        fileStat.move(real(change.to), real(change.from));
+      }
+    } else if (isFree(change.path)) {
+      fileStat.restore([...fileStat.snapshot(), ...change.entries]);
+    }
   }
   return { ...endProcess(state), files: fileStat.snapshot() };
 }
 
-/** The app is used after a start: the user adds `ADDED_ENTRY`, and the real cleanup runs. */
-export function runSession(state: DeviceState): Pick<AppStartOutcome, 'after' | 'deleted'> {
+/** The app is used after a start: the user `adds` `ADDED_ENTRY` or nothing, and the real cleanup runs. */
+export function runSession(
+  state: DeviceState,
+  { adds = true }: { readonly adds?: boolean } = {},
+): Pick<AppStartOutcome, 'after' | 'changes'> {
   const files = filesOf(state);
-  files.fileStat.addFile(real(ADDED_ENTRY), ADDED_ENTRY_SIZE);
-  const deleted: DeletedEntry[] = [];
-  cleanUpAfterStart(noteDeletes(files, deleted), DEVICE_NOW);
+  if (adds) files.fileStat.addFile(real(ADDED_ENTRY), ADDED_ENTRY_SIZE);
+  const changes: FileChange[] = [];
+  cleanUpAfterStart(noteChanges(files, changes), DEVICE_NOW);
   // The cleanup deletes a guard file that stayed too; the fake keeps it outside `files`.
-  return { after: { ...state, files: files.fileStat.snapshot(), guard: null }, deleted };
+  return { after: { ...state, files: files.fileStat.snapshot(), guard: null }, changes };
 }
 
-/** `files` with every entry it deletes noted in `deleted`. */
-function noteDeletes(files: FakeSwapFiles, deleted: DeletedEntry[]): FakeSwapFiles {
+/** `files` with everything it deletes and renames noted in `changes`. */
+function noteChanges(files: FakeSwapFiles, changes: FileChange[]): FakeSwapFiles {
   const noted = (path: string, remove: () => void): void => {
     const stored = real(path);
     const entries = files.fileStat
       .snapshot()
       .filter(([entry]) => entry === stored || entry.startsWith(`${stored}/`));
     remove();
-    deleted.push({ path, entries });
+    changes.push({ kind: 'delete', path, entries });
   };
   return {
     ...files,
+    rename: (from, to) => {
+      files.rename(from, to);
+      changes.push({ kind: 'rename', from, to });
+    },
     removeFile: (path) => noted(path, () => files.removeFile(path)),
     removeDirectory: (path) => noted(path, () => files.removeDirectory(path)),
   };
@@ -325,7 +339,7 @@ export async function startApp(state: DeviceState, start: AppStart = {}): Promis
     automaticSteps,
     violations: runtime.violations,
     reports: runtime.reports,
-    deleted: runtime.deleted,
+    changes: runtime.changes,
     after: runtime.state(),
   };
 }
@@ -388,8 +402,8 @@ function createStepper({ endsAt, fails }: AppStart) {
 
 /** One JavaScript runtime over `state`: its own slot and lock, and the ports of the repair. */
 function createRuntime(state: DeviceState, start: AppStart) {
-  const deleted: DeletedEntry[] = [];
-  const files = noteDeletes(filesOf(state), deleted);
+  const changes: FileChange[] = [];
+  const files = noteChanges(filesOf(state), changes);
   const { steps, step, hasEnded } = createStepper(start);
   const scope: SlotScope = {};
   const lock = createDataLock();
@@ -572,7 +586,7 @@ function createRuntime(state: DeviceState, start: AppStart) {
     steps,
     violations,
     reports,
-    deleted,
+    changes,
     hasEnded,
     markerFiles,
     options,

@@ -693,13 +693,12 @@ describe('after a failed repair (#305)', () => {
 describe('the result of the repair (#305, ADR-0046 §6)', () => {
   const RESTORED = 'Backup wiederhergestellt';
   const UNDONE = 'Wiederherstellung rückgängig gemacht';
-  const INTERRUPTED = 'Wiederherstellung wurde unterbrochen';
   const NOTICED = 'restore-interrupted.noticed';
 
   /** The titles of all messages so far, over every start of the test. */
   const titles = () => jest.mocked(Alert.alert).mock.calls.map(([title]) => title);
 
-  /** R11 with an unreadable marker: the repair only deletes it and leaves `restore-staging/`. */
+  /** R11 with an unreadable marker: undone, and `restore-staging/` is set aside. */
   function undoneBeforeSwap(): void {
     usedDevice();
     putData('data', 'old');
@@ -711,7 +710,6 @@ describe('the result of the repair (#305, ADR-0046 §6)', () => {
   /** The restored data has passed its check, so the repair itself opens no database. */
   function checkedRestore(): void {
     usedDevice();
-    putData('data.discard', 'old');
     putData('data', 'restored');
     putPendingZip();
     putMarker();
@@ -791,7 +789,12 @@ describe('the result of the repair (#305, ADR-0046 §6)', () => {
 
   it('replaces the notice also on the next start if restore-staging/ cannot be deleted', async () => {
     undoneBeforeSwap();
-    jest.mocked(Alert.alert).mockImplementation((title) => void mockRun.events.push(String(title)));
+    jest.mocked(Alert.alert).mockImplementation((title) => {
+      mockRun.events.push(String(title));
+      // An undo at the start sets the folder aside. Only the undo of a running restore (#364) leaves
+      // it, so the test puts one there.
+      if (title === UNDONE) putData('restore-staging', 'restored');
+    });
     await openApp();
     failCalls(deletesStaging);
     await drawNotice();
@@ -888,19 +891,20 @@ describe('the result of the repair (#305, ADR-0046 §6)', () => {
       failCalls(() => false);
     }
 
-    it.each<[string, () => void, boolean, DataSet, string[]]>([
-      ['undone, restore-staging/ still there', undoneBeforeSwap, false, 'old', [INTERRUPTED]],
-      ['undone, restore-staging/ already deleted', undoneBeforeSwap, true, 'old', []],
-      ['rolled back', rolledBack, false, 'old', []],
-      ['restored', interruptedRestore, false, 'restored', []],
-    ])('%s', async (_label, arrange, cleanUp, data, expected) => {
+    // The message is lost then, and no other one takes its place (ADR-0046 §6).
+    it.each<[string, () => void, boolean, DataSet]>([
+      ['undone, before the cleanup', undoneBeforeSwap, false, 'old'],
+      ['undone, after the cleanup', undoneBeforeSwap, true, 'old'],
+      ['rolled back', rolledBack, false, 'old'],
+      ['restored', interruptedRestore, false, 'restored'],
+    ])('%s', async (_label, arrange, cleanUp, data) => {
       arrange();
       await repairThenEnd({ cleanUp });
 
       await openApp();
       await settle();
 
-      expect(titles()).toEqual(expected);
+      expect(titles()).toEqual([]);
       expectHomeShows(data);
       expect(happened('acquire latch')).toBe(0);
       expect(await cleanupRun()).toBe('done');

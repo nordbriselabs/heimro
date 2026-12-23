@@ -240,7 +240,8 @@ Checked on the manifest before anything is extracted:
 - **R10** Close the live connection with `closeSync()` (if there is one); afterwards
   `isInTransactionSync()` on it must throw, which shows that the native connection is closed. If it
   does not throw (a second handle kept it open, since closing then only lowers expo-sqlite's count)
-  or closing fails, the app asks for a restart (section 5), and start-up recovery continues at R11.
+  or closing fails, the app asks for a restart (section 5), and start-up recovery continues at R11
+  (since 2026-12-23 it undoes the restore: addendum on #396).
 - **R11** Rename `data/` → `data.previous/`, then `restore-staging/` → `data/`.
 - **R12** Create `restore-check.started`; if it already exists, the previous check crashed and the
   check fails. Open `data/home.db` with `useNewConnection: true` through ADR-0011 points 5 and 4,
@@ -270,7 +271,7 @@ Before the database is opened:
 | ----------------------- | ------- | ---------------- | ------------------ | ----------------------------------------------------------------------- |
 | none                    | yes     | no               | any                | normal start with the leftover cleanup                                  |
 | none                    | no      | no               | no                 | first start, if no `data.*` folder exists: create `data/` (only here)   |
-| `restore.json`          | yes     | no               | yes                | R11                                                                     |
+| `restore.json`          | yes     | no               | yes                | R11 (since 2026-12-23 undone: addendum on #396, with one more row)      |
 | `restore.json`          | no      | yes              | yes                | second rename of R11, then R12                                          |
 | `restore.json`          | yes     | yes              | no                 | R12                                                                     |
 | `restore.json`          | yes     | no               | no                 | finish the pass (P2, P3)                                                |
@@ -611,52 +612,63 @@ Until now a failed first rename of R11 left the marker. If the fault stayed, eve
   `lstat` nothing at `data.previous/`. Otherwise, or if one of these calls fails, the marker stays and
   the step has failed as before: the app asks for a restart, or the start ends in
   `restore-recovery-failed`, and the next repair goes on from the row it finds.
-- **Order as for an unreadable marker:** the marker is deleted first and alone. `restore-staging/` and
-  `pending.zip` are left to the leftover cleanup, which never runs with a marker. The app can end between
-  any two steps: with the marker it is the R11 row again, without it a normal start.
+- **The running restore deletes only the marker.** It staged `restore-staging/` itself a moment ago, so
+  the leftover cleanup may delete that folder and `pending.zip`. If the marker cannot be deleted, the step
+  has failed as before.
+- **A start sets `restore-staging/` aside** and deletes neither data set. In this order: rename
+  `restore.json` → `restore-rollback.json`; rename `restore-staging/` → `data.damaged-<now>/`; delete
+  `pending.zip` and `restore-check.started`, then the marker. An unreadable marker is treated the same,
+  between R11's renames after `data.previous/` is back in `data/`.
+- **Every state in between is a row of its own.** New in section 5: `restore-rollback.json`, `data/` and
+  `restore-staging/`, no `data.previous/` – go on by setting the folder aside. After that it is the row
+  "finish the rollback". So an interrupted undo never looks like a pass.
 - **The result is `undone`** ("Wiederherstellung rückgängig gemacht"). The database then starts normally
   once, on the old data, and only after that the data lock and the latch of ADR-0046 are released. In a
-  running app that start is needed because R10 closed the connection (#364). ADR-0046 §6 applies as for
-  every other undo that leaves `restore-staging/`.
-- **If deleting the marker fails too,** the marker counts as still there: the step has failed as before.
+  running app that start is needed because R10 closed the connection (#364).
 
-**Why a start always undoes.** Nothing is synced (no `fsync`), so a power loss can bring the deleted
-marker back, with `restore-staging/` and `pending.zip`. The user may have added entries since, and those
-are durable. A start cannot tell this from a restore that was just interrupted. If it went on, the rename
-could work this time, `data/` with the new entries would become `data.discard/`, `pending.zip`, which is
-older than them, would become `safety.zip`, and the cleanup would delete the entries for good. An
-unreadable marker never had this problem, because it was always undone. A valid one ran forward.
+**Why a start undoes, and keeps both folders.** Nothing is synced (no `fsync`), so a power loss can undo
+deletes and renames while entries added since are durable. The R11 row can then be one of three things,
+and a start cannot tell them apart:
 
-- **It costs** a second restore if the app ends between R9 and the first rename of R11. That window is
-  short, and nothing has moved in it.
+| What happened before the power loss     | Where the new entries are | Going forward                    | Undoing, then the cleanup          |
+| --------------------------------------- | ------------------------- | -------------------------------- | ---------------------------------- |
+| The restore was interrupted before R11  | there are none            | right                            | costs a second restore             |
+| It was undone, and the app was used     | `data/`                   | deletes them with `data.discard` | keeps them                         |
+| It had passed, and the app was used (C) | `restore-staging/`        | keeps them                       | would delete them with the staging |
+
+So the start undoes and sets the staging aside. In case C (#406) the new entries are then on the device,
+in `data.damaged-<now>/`, but not in the app. #406 decides how they get back into it.
+
+- **It costs** a second restore if the app ends between R9 and the first rename of R11, and storage for
+  the folder, which only the user deletes (section 6). It holds data from the backup, and like every
+  `data.damaged-*` it is in the iOS device backup.
 - **R10 changes with it:** if the connection cannot be shown closed, the app still asks for a restart,
   but the next start undoes the restore instead of going on at R11 (#364).
-- **Not chosen:** keeping the old data as `data.damaged-<ms>/` when a start runs R11 – the entries would
-  be on the device but gone from the app. `fsync` of the folder – no native function for it on `main`.
-  Comparing file times – nobody has shown that they are reliable on both platforms.
+- **Not chosen:** going forward and keeping the old data as `data.damaged-<ms>/` – R12 can still fail, for
+  example after the user deleted a file for good, and the rollback then deletes the restored data with the
+  new entries. `fsync` of the folder – no native function for it on `main`. Comparing file times – nobody
+  has shown that they are reliable on both platforms.
 
-**The marker comes back without `restore-staging/`** (the cleanup had deleted it for good). This looks
-like the "finish the pass" row. Two cases:
+**Residual risk – the marker comes back without `restore-staging/`.** That is the "finish the pass" row,
+also if the restore had been undone. `data/` stays as it is, but:
 
-- **With `pending.zip`:** the start would have reported "restored" and replaced the `safety.zip` of an
-  earlier restore by `pending.zip`. New row: `restore.json`, `data/`, `pending.zip`, and neither
-  `data.previous/`, `restore-staging/` nor `data.discard/`. Only the marker is deleted, and the result
-  is `undone`. A pass is never in this state: P1 creates `data.discard/` while `pending.zip` is there, and
-  only a cleanup without a marker deletes it.
-- **Without `pending.zip`:** P2 finds nothing to do and P3 deletes the marker, so `data/`, the new
-  entries and `safety.zip` stay as they are. **Residual risk:** the message says "restored" although the
-  old data is open. A passed restore whose marker came back after the cleanup looks the same, so the app
-  cannot tell which message is right.
+- the message says "restored" although the old data is open;
+- if `pending.zip` came back too, P2 (a) replaces the `safety.zip` of an earlier restore by it. It has to
+  stay this way: after a passed restore, `pending.zip` can be the last copy of the old data if the
+  rename in P2 was undone but the delete of `data.discard/` was not.
 
 **Not covered, unchanged:**
 
 - A check of the running restore before the rename that fails (no marker, or a taken target of P1 or P2,
-  ADR-0029 §2), and every later step. If `restore-staging/` cannot be renamed after `data/` was, the
-  start still ends in `restore-recovery-failed`.
-- **Lost renames.** The reasoning above is about deletes that a power loss undoes. If it undoes the renames
-  of a passed restore (P1, P2) while entries added since are durable, the start finds the R12 row with
-  `restore-check.started` and rolls back, and those entries are lost with `data.failed/`. This was so
-  before this addendum and needs an issue of its own.
+  ADR-0029 §2), and every later step. If `restore-staging/` cannot be renamed, at R11 or for the undo at a
+  start, the start still ends in `restore-recovery-failed`.
+- **Other lost renames after a passed restore (#406).** If the power loss undoes P1, but not both renames
+  of R11, the start finds the R12 row or the second R11 row and can roll back. The new entries are then
+  lost with `data.failed/`. And if it undoes renames but not the delete of the marker, a normal start
+  cleans up: it deletes `restore-staging/` or `pending.zip`, whatever they hold. Both were so before this
+  addendum. Case C was not: there a start went forward with a valid marker. The second gap also remains
+  after the undo of case C: a second power loss can undo the rename that set the folder aside, but not the
+  delete of the marker after it.
 - If only `data.failed/` comes back after a rollback, without `restore-rollback.json`, that is "anything
   else" in section 5: the app does not open, and nothing is touched. The marker is deleted last, so this
   needs deletes that reach the disk out of order.

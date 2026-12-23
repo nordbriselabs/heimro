@@ -304,16 +304,22 @@ describe('the repair with the real adapters', () => {
     expect((await startApp())?.status).toBe('undone');
 
     expect(openData()).toBe('old');
-    expect(calls.filter((call) => call.startsWith('rename '))).toEqual([]);
+    expect(calls.filter((call) => call.startsWith('rename data'))).toEqual([]);
     expect(container().connections.size).toBe(1);
-    const order = ['delete restore.json', 'open home.db', 'release latch'];
+    const order = ['delete restore-rollback.json', 'open home.db', 'release latch'];
     expect(calls.filter((call) => order.includes(call))).toEqual(order);
     expect(locked).toMatchObject({ 'open home.db': true, 'release latch': true });
     expect(globalThis.__nordbriseWalloryDataLock?.isBusy()).toBe(false);
-    // Left to the start cleanup, which runs only without a marker.
-    expect(entries()).toEqual(
-      expect.arrayContaining(['restore-staging/home.db', 'backups/safety/pending.zip']),
-    );
+    // The staging is set aside, out of the cleanup's reach.
+    const top = entries().filter((entry) => !entry.includes('/'));
+    expect(top).toEqual([
+      'backups',
+      'data',
+      expect.stringMatching(/^data.damaged-[0-9]+$/),
+      'snapshots',
+    ]);
+    expect(entries()).toContain(`${top[2]}/files/${NEW_PHOTO}`);
+    expect(entries()).not.toContain('backups/safety/pending.zip');
   });
 
   it('names the kept old data by the clock if the marker is unreadable', async () => {

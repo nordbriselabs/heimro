@@ -260,7 +260,7 @@ type StartUpRow =
   | 'R11-second'
   | 'R12'
   | 'finish-pass'
-  | 'undo-finish'
+  | 'undo-staging'
   | 'rollback-first'
   | 'rollback-second'
   | 'rollback-finish'
@@ -278,13 +278,11 @@ function startUpRow(stat: FakeFileStat): StartUpRow {
     if (data && !previous && staging) return 'R11';
     if (!data && previous && staging) return 'R11-second';
     if (data && previous && !staging) return 'R12';
-    if (data && !previous && !staging) {
-      return has(PENDING) && !has(DISCARD) ? 'undo-finish' : 'finish-pass';
-    }
+    if (data && !previous && !staging) return 'finish-pass';
     return 'anything-else';
   }
   if (rollback) {
-    if (staging) return 'anything-else';
+    if (staging) return data && !previous && !has(FAILED) ? 'undo-staging' : 'anything-else';
     if (data && previous) return 'rollback-first';
     if (!data && previous) return 'rollback-second';
     if (data && !previous) return 'rollback-finish';
@@ -297,6 +295,7 @@ function startUpRow(stat: FakeFileStat): StartUpRow {
 function expectCompleteData(stat: FakeFileStat, row: StartUpRow, passed: boolean): void {
   switch (row) {
     case 'R11':
+    case 'undo-staging':
       expect([dataSetAt(stat, DATA), dataSetAt(stat, STAGING)]).toEqual(['old', 'restored']);
       return;
     case 'R11-second':
@@ -312,7 +311,6 @@ function expectCompleteData(stat: FakeFileStat, row: StartUpRow, passed: boolean
     case 'rollback-second':
       expect(dataSetAt(stat, PREVIOUS)).toBe('old');
       return;
-    case 'undo-finish':
     case 'rollback-finish':
       expect(dataSetAt(stat, DATA)).toBe('old');
       return;

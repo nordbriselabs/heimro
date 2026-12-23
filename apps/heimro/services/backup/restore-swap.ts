@@ -35,11 +35,12 @@
  *
  * **When `data/` cannot be renamed** (the first rename of R11), nothing has moved, so the restore is
  * undone at once: the marker is deleted if the device shows the state before R11 again
- * (`undoBeforeSwap`, #396). If that is in doubt, the next paragraph applies.
+ * (`takeBackMarker`, #396). If that is in doubt, the next paragraph applies.
  *
  * **Only the running restore renames `data/` away in R11.** A start that finds the state before R11
- * undoes the restore instead. Without `fsync`, a deleted marker can come back after a power loss,
- * and `data/` may then hold entries newer than `pending.zip`; going on would delete them.
+ * undoes the restore instead (`undoAtStart`). Without `fsync`, a power loss can undo renames and
+ * deletes while new entries are durable. They may be in `data/` (the restore was undone before) or in
+ * `restore-staging/` (it had passed). A start cannot tell, so it keeps both folders.
  *
  * **When a step fails at runtime.** After R9 there is no cancel. Any other failed rename or delete
  * of R11, the pass or the rollback ends with `restart-required`: the app asks the user to close it
@@ -63,7 +64,7 @@
  *
  * **Start-up recovery** (`restore-recovery.ts`, ADR-0012 §5) runs these same steps from the state a
  * crash left: `swapRestoredData` with a `from`, `finishRestorePass`, `rollBackRestore` and
- * `undoRestore`. It decides which one applies; this module only runs the steps.
+ * `undoAtStart`. It decides which one applies; this module only runs the steps.
  *
  * **A connection that may still be open.** `data/` is never renamed under one: closing SQLite's
  * last handle on `home.db` deletes `home.db-wal` by its path, which after the renames would be the
@@ -184,7 +185,9 @@ export type RestoreSwapStep =
   | 'rollback-cleanup'
   /** Unreadable marker between R11's renames: `data.previous/` → `data/`. */
   | 'undo-previous'
-  /** An undo before R12: `data/` and `restore-staging/` confirmed in place, the marker deleted. */
+  /** Undo at a start: `restore-staging/` → `data.damaged-<now>/`. */
+  | 'undo-staging'
+  /** Undo of the running restore: the state before R11 confirmed, then the marker deleted. */
   | 'undo-marker';
 
 /** Where `swapRestoredData` starts: at R11, at R11's second rename, or at R12. */
@@ -199,8 +202,11 @@ export type RestoreRollbackStart = Extract<
   'rollback-marker' | 'rollback-failed' | 'rollback-previous' | 'rollback-cleanup'
 >;
 
-/** Where `undoRestore` starts. */
-export type RestoreUndoStart = Extract<RestoreSwapStep, 'undo-previous' | 'undo-marker'>;
+/** Where `undoAtStart` starts. */
+export type RestoreUndoStart = Extract<
+  RestoreSwapStep,
+  'undo-previous' | 'rollback-marker' | 'undo-staging'
+>;
 
 /** Why the R12 check failed; a fixed identifier, never a value or a path. */
 export type RestoreCheckFailure =
@@ -288,7 +294,7 @@ const CLOSE_STEP = 'close-before-restart';
  * or the request to close the app completely.
  *
  * `from` is for start-up recovery only, where the steps before it are done already; it never starts
- * at `R11-previous` (`undoBeforeSwap`). Wherever it starts, nothing is touched unless the marker is
+ * at `R11-previous` (`undoAtStart`). Wherever it starts, nothing is touched unless the marker is
  * in place and P1's and P2's targets are free. Only the rollback after a crashed check (`R12-start`)
  * goes on with a target taken: it never uses them.
  */
@@ -349,50 +355,59 @@ export function rollBackRestore(
 }
 
 /**
- * Undoes a restore before R11 has moved anything: deletes the marker, but only if the device shows
- * that state – marker, `data/` and `restore-staging/` confirmed at their own paths, and nothing at
- * `data.previous/`. In doubt the marker stays. Nothing else is touched; the cleanup removes the rest
- * once the marker is gone.
+ * Undoes a restore at a start, without losing what is in `restore-staging/` (ADR-0012, addendum on
+ * #396): after a power loss, that folder can hold restored data the app was used with. So it is set
+ * aside as `data.damaged-<now>/`, which only the user deletes.
  *
- * Used by the running restore if `data/` could not be renamed, and by every start in the R11 row
- * (ADR-0012, addendum on #396).
- *
- * @returns null if the marker is gone, else the step that failed (reported).
- */
-export function undoBeforeSwap(options: RestoreStepsOptions): RestoreSwapStep | null {
-  const { paths, entries } = stepContext(options.files);
-  const confirmUntouched: SwapStep = {
-    step: 'undo-marker',
-    action: () => {
-      entries.confirm(paths.marker, 'file');
-      entries.confirm(paths.data, 'directory');
-      entries.confirm(paths.staging, 'directory');
-      entries.confirmAbsent(paths.previous);
-    },
-  };
-  return runReported([confirmUntouched], options.report) ?? undoRestore(options, 'undo-marker');
-}
-
-/**
- * Undoes a restore whose marker is unreadable between R11's renames (ADR-0012 §5): `data.previous/`
- * back to `data/`, then the marker deleted. From `undo-marker` on, only the marker. The normal
- * start's cleanup removes the rest; an interrupted undo stays in one of the two R11 rows.
+ * `data.previous/` back to `data/` if `from` asks for it; the marker renamed to
+ * `restore-rollback.json`, but only from the state before R11 (`confirmBeforeSwap`); the staging set
+ * aside; then the end of the rollback, which deletes `pending.zip`, `restore-check.started` and the
+ * marker. The marker's new name keeps an interrupted undo apart from a pass: every state in between
+ * is a row of its own.
  *
  * @returns null if every step passed, else the step that failed (reported).
  */
-export function undoRestore(
-  options: RestoreStepsOptions,
+export function undoAtStart(
+  options: RestoreStepsOptions & { readonly now: number },
   from: RestoreUndoStart,
 ): RestoreSwapStep | null {
-  const { paths, entries } = stepContext(options.files);
+  const context = stepContext(options.files);
+  const { paths, entries } = context;
+  const setAside = `${paths.damagedPrefix}${options.now}`;
+  const { action: renameMarker } = rollbackMarkerStep(context);
   const steps: SwapStep[] = [
     {
       step: 'undo-previous',
       action: () => entries.rename(paths.previous, paths.data, 'directory'),
     },
-    { step: 'undo-marker', action: () => entries.removeIfPresent(paths.marker, 'file') },
+    {
+      step: 'rollback-marker',
+      action: () => {
+        confirmBeforeSwap(context);
+        renameMarker();
+      },
+    },
+    {
+      step: 'undo-staging',
+      action: () => {
+        entries.confirm(paths.data, 'directory');
+        entries.rename(paths.staging, setAside, 'directory');
+      },
+    },
+    rollbackCleanupStep(context),
   ];
   return runReported(stepsFrom(steps, from), options.report);
+}
+
+/**
+ * Throws unless the device shows the state before R11: marker, `data/` and `restore-staging/` at
+ * their own paths, and nothing at `data.previous/`.
+ */
+function confirmBeforeSwap({ paths, entries }: StepContext): void {
+  entries.confirm(paths.marker, 'file');
+  entries.confirm(paths.data, 'directory');
+  entries.confirm(paths.staging, 'directory');
+  entries.confirmAbsent(paths.previous);
 }
 
 /** The paths of one run. */
@@ -535,8 +550,12 @@ function renameSteps({ paths, entries }: StepContext, from: RestoreSwapStart): r
 /**
  * Undoes the restore after the rename of `data/` failed, so that a fault that stays does not lock
  * the user out of data that is still in place (ADR-0012, addendum on #396). A failure that was
- * reported can have renamed all the same; `undoBeforeSwap` then keeps the marker, and start-up
- * recovery decides from the state it finds.
+ * reported can have renamed all the same, so the marker is deleted only if the device shows the state
+ * before R11 (`confirmBeforeSwap`). In doubt it stays, and start-up recovery decides from the state
+ * it finds.
+ *
+ * Only for the running restore: it has just staged `restore-staging/` itself, so the cleanup may
+ * delete it. A start cannot know that (`undoAtStart`).
  */
 function takeBackMarker<Connection>(
   run: SwapRun<Connection>,
@@ -544,7 +563,15 @@ function takeBackMarker<Connection>(
 ): SwapRestoredDataOutcome<Connection> {
   // First, so the failures are reported in the order they happened.
   const outcome = restartRequired(run, failure, false);
-  return undoBeforeSwap(run.options) === null ? { status: 'undone', check: null } : outcome;
+  const deleteMarker: SwapStep = {
+    step: 'undo-marker',
+    action: () => {
+      confirmBeforeSwap(run);
+      run.entries.removeIfPresent(run.paths.marker, 'file');
+    },
+  };
+  const undone = runReported([deleteMarker], run.options.report) === null;
+  return undone ? { status: 'undone', check: null } : outcome;
 }
 
 /** How R12 ended. */
@@ -708,17 +735,22 @@ function rollbackFolderSteps({ paths, entries }: StepContext): SwapStep[] {
       step: 'rollback-previous',
       action: () => entries.rename(paths.previous, paths.data, 'directory'),
     },
-    {
-      step: 'rollback-cleanup',
-      action: () => {
-        entries.removeIfPresent(paths.failed, 'directory');
-        entries.removeIfPresent(paths.pendingZip, 'file');
-        entries.removeIfPresent(paths.checkStarted, 'file');
-        // Last: without the marker the state is a normal start, so everything above must be done.
-        entries.removeIfPresent(paths.rollbackMarker, 'file');
-      },
-    },
+    rollbackCleanupStep({ paths, entries }),
   ];
+}
+
+/** The end of a rollback and of an undo at a start, with the old data in `data/`. */
+function rollbackCleanupStep({ paths, entries }: StepContext): SwapStep {
+  return {
+    step: 'rollback-cleanup',
+    action: () => {
+      entries.removeIfPresent(paths.failed, 'directory');
+      entries.removeIfPresent(paths.pendingZip, 'file');
+      entries.removeIfPresent(paths.checkStarted, 'file');
+      // Last: without the marker the state is a normal start, so everything above must be done.
+      entries.removeIfPresent(paths.rollbackMarker, 'file');
+    },
+  };
 }
 
 /**
