@@ -311,6 +311,16 @@ dev-menu items show that on a device, without a restore and without touching a f
 Read the result in the Metro terminal. The checks to run on iOS and Android are listed in #59.
 `not in this build` means the build is older than #325: make a new development build.
 
+### Earlier runtime (#351)
+
+The native module counts the JavaScript runtimes of the process, in process memory. The dev-menu item
+**Earlier runtime: show** logs what a restore will be told, and the count:
+
+- `ruled-out (runtimes so far: 1)` after a real start: no earlier runtime can hold the database open.
+- `possible (runtimes so far: 2)` after one reload, and higher after every further one.
+
+Fast Refresh changes nothing. The checks to run on iOS and Android are listed in #59.
+
 ### Device checks of `list`, `unlink` and `mtimeMs` (ADR-0026 point 5, #48)
 
 The self-test does not cover these yet; until it does, run them by hand on iOS and Android in a

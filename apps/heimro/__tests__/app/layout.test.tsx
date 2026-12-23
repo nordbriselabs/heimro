@@ -7,6 +7,7 @@ import { Alert } from 'react-native';
 import RootLayout from '../../app/_layout';
 import { backupExclusionCheckItem } from '../../modules/backup-exclusion/check-menu';
 import { restoreLatchItems } from '../../modules/stored-file-stat/restore-latch-menu';
+import { runtimeCountItem } from '../../modules/stored-file-stat/runtime-count-menu';
 import { registerStoredFileStatSelfTest } from '../../modules/stored-file-stat/self-test-menu';
 import { storedFileWriteSelfTestItem } from '../../modules/stored-file-stat/write-self-test-menu';
 import { repairBehindNotice } from '../../services/app-start/app-start';
@@ -163,11 +164,12 @@ describe('RootLayout', () => {
     expect(registerStoredFileStatSelfTest).toHaveBeenCalledTimes(1);
   });
 
-  it('registers the write self-test, the backup-exclusion check and the restart latch in the same call (ADR-0040 §5, ADR-0039 §4, ADR-0046 §5)', () => {
+  it('registers the write self-test, the backup-exclusion check, the restart latch and the earlier runtime in the same call (ADR-0040 §5, ADR-0039 §4, ADR-0046 §5, #351)', () => {
     expect(registerStoredFileStatSelfTest).toHaveBeenCalledWith([
       storedFileWriteSelfTestItem,
       backupExclusionCheckItem,
       ...restoreLatchItems,
+      runtimeCountItem,
     ]);
   });
 
