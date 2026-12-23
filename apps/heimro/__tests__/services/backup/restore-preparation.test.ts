@@ -39,7 +39,9 @@ jest.mock('expo', () => {
   return {
     ...actual,
     requireNativeModule: (name: string) => {
-      if (name !== 'StoredFileStat') return actual.requireNativeModule(name);
+      if (name !== 'StoredFileStat' && name !== 'BackupExclusion') {
+        return actual.requireNativeModule(name);
+      }
       const platform = jest.requireActual<Platform>('../../../test-support/node-expo-platform');
       if (mockCurrent.container === null) throw new Error('test: no container');
       return platform.createNodeNativeModules(mockCurrent.container)(name);
@@ -72,6 +74,12 @@ const { createExpoStagingFiles } = jest.requireActual<
 const { createExpoLeftoverFiles } = jest.requireActual<
   typeof import('../../../services/backup/expo-leftover-files')
 >('../../../services/backup/expo-leftover-files');
+const { createExpoSupportDataFiles } = jest.requireActual<
+  typeof import('../../../services/backup/expo-support-data')
+>('../../../services/backup/expo-support-data');
+const { runLiveRestoreSafetyBackup } = jest.requireActual<
+  typeof import('../../../services/backup/expo-restore-safety-backup')
+>('../../../services/backup/expo-restore-safety-backup');
 const { loadStoredFileStat } = jest.requireActual<
   typeof import('../../../modules/stored-file-stat')
 >('../../../modules/stored-file-stat');
@@ -198,7 +206,7 @@ function options(archive: Uint8Array, overrides: Partial<PrepareRestoreOptions> 
     },
     stagingFiles: createExpoStagingFiles(fileStat),
     cleanupFiles: createExpoLeftoverFiles(loadStoredFileStat),
-    dataFiles: { fileStat, list: (path) => fileStat.list(path).map(({ name }) => name) },
+    dataFiles: createExpoSupportDataFiles(() => fileStat),
     createSha256: createNobleSha256,
     availableDiskSpace: () => container().freeBytes,
     backupExclusion: createFakeBackupExclusion(),
@@ -214,6 +222,31 @@ function options(archive: Uint8Array, overrides: Partial<PrepareRestoreOptions> 
     report: (report) => reports.push(report),
   };
   return { ...base, ...overrides, reports };
+}
+
+/**
+ * The device's access to `data/`, with `paths` below the document directory whose facts cannot be
+ * read. As on the device, the native listing fails for a folder that holds one of them.
+ */
+function dataWithUnreadable(...paths: readonly string[]): PrepareRestoreOptions['dataFiles'] {
+  const files = createExpoSupportDataFiles();
+  const unreadable = paths.map(inDocuments);
+  return {
+    fileStat: {
+      lstat: (path) => {
+        if (unreadable.includes(path)) throw new Error(`EIO at ${path}`);
+        return files.fileStat.lstat(path);
+      },
+      realpath: (path) => files.fileStat.realpath(path),
+    },
+    list: (path) => {
+      if (unreadable.some((entry) => entry.slice(0, entry.lastIndexOf('/')) === path)) {
+        throw new Error(`EIO in ${path}`);
+      }
+      return files.list(path);
+    },
+    listPossiblyIncomplete: (path) => files.listPossiblyIncomplete(path),
+  };
 }
 
 /** Calls of the platform, with the open connections at the time of each. */
@@ -408,6 +441,7 @@ describe('prepareRestore', () => {
           dataFiles: {
             fileStat: { lstat: throwing('EIO'), realpath: throwing('EIO') },
             list: throwing('EIO'),
+            listPossiblyIncomplete: throwing('EIO'),
           },
           picked: { open: throwing('test: must not be opened') },
         },
@@ -462,6 +496,154 @@ describe('prepareRestore', () => {
       });
       expect(stagedEntries()).toEqual([]);
       expect(run.reports).toEqual([expected.report]);
+    });
+  });
+
+  // ADR-0030, addendum of #383: over real files, with the safety backup (R8) that comes next.
+  describe('something in data/ that cannot be measured', () => {
+    const INCOMPLETE = {
+      name: 'SafetyBackupEstimateIncomplete',
+      code: 'estimate-incomplete',
+      step: 'R1',
+    };
+    const FAILED_R1 = {
+      status: 'failed',
+      failure: { code: 'restore-staging-failed', step: 'R1', source: 'internal' },
+    };
+    const DATABASE_FILES = ['data/home.db', 'data/home.db-wal'];
+
+    /** R8 as the restore runs it after R1–R7. */
+    async function safetyBackup() {
+      const before = dataState();
+      const outcome = await runLiveRestoreSafetyBackup({
+        signal: { aborted: false },
+        onStuck: () => undefined,
+      });
+      expect(dataState()).toEqual(before);
+      return outcome;
+    }
+
+    /** R1's `bytesNeeded` for `dataFiles`, from a run without any free storage. */
+    async function bytesNeededAtR1(
+      archive: Uint8Array,
+      dataFiles: PrepareRestoreOptions['dataFiles'],
+    ): Promise<number> {
+      const outcome = await prepareLeavingDataAlone(
+        options(archive, { dataFiles, availableDiskSpace: () => 0 }),
+      );
+      if (outcome.status !== 'failed' || outcome.failure.code !== 'insufficient-storage') {
+        throw new Error('test: R1 found enough storage');
+      }
+      return outcome.failure.bytesNeeded;
+    }
+
+    beforeEach(() => {
+      jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    });
+
+    it.each([
+      ['home.db', ['data/home.db']],
+      ['a stored file', [`data/files/${PHOTO}`]],
+      ['data/files/', ['data/files']],
+    ])('%s: is reported and does not stop the restore', async (_, unreadable) => {
+      const { entries } = liveDataAndBackup();
+      const run = options(goodBackup(entries), { dataFiles: dataWithUnreadable(...unreadable) });
+
+      expect(await prepareLeavingDataAlone(run)).toMatchObject({ status: 'prepared' });
+
+      expect(run.reports).toEqual([INCOMPLETE]);
+      // The failure passed: R8 reads everything and makes a normal safety backup.
+      expect(await safetyBackup()).toMatchObject({ status: 'done' });
+    });
+
+    it('still finds too little storage for the lower bound, to the byte', async () => {
+      const { entries } = liveDataAndBackup();
+      const archive = goodBackup(entries);
+      const dataFiles = dataWithUnreadable(...DATABASE_FILES);
+      const bytesNeeded = await bytesNeededAtR1(archive, dataFiles);
+      const withFree = (bytes: number) =>
+        options(archive, { dataFiles, availableDiskSpace: () => bytes });
+
+      const tooLittle = withFree(bytesNeeded - 1);
+      expect(await prepareLeavingDataAlone(tooLittle)).toEqual({
+        status: 'failed',
+        failure: {
+          code: 'insufficient-storage',
+          bytesNeeded,
+          bytesAvailable: bytesNeeded - 1,
+        },
+      });
+      expect(stagedEntries()).toEqual([]);
+      expect(tooLittle.reports).toEqual([
+        INCOMPLETE,
+        { name: 'RestoreStagingFailure', code: 'insufficient-storage', step: 'R1' },
+      ]);
+
+      expect(await prepareLeavingDataAlone(withFree(bytesNeeded))).toMatchObject({
+        status: 'prepared',
+      });
+    });
+
+    // Without the photo, not even the copy of B2 fits; with it, the copy fits exactly, and the
+    // archive of B5 does not.
+    it.each([
+      [
+        'B2',
+        [...DATABASE_FILES, `data/files/${PHOTO}`],
+        { code: 'snapshot-failed', step: 'B2', reason: 'storage-full' },
+      ],
+      ['B5', DATABASE_FILES, { code: 'insufficient-storage' }],
+    ])('%s finds the missing storage that R1 left out', async (_, unreadable, failure) => {
+      const { entries } = liveDataAndBackup();
+      const archive = goodBackup(entries);
+      const dataFiles = dataWithUnreadable(...unreadable);
+      const bytesNeeded = await bytesNeededAtR1(archive, dataFiles);
+      const run = options(archive, { dataFiles, availableDiskSpace: () => bytesNeeded });
+      expect(await prepareLeavingDataAlone(run)).toMatchObject({ status: 'prepared' });
+
+      // What R1 found, less what R2 staged.
+      container().freeBytes = bytesNeeded - entries.reduce((sum, { data }) => sum + data.length, 0);
+
+      expect(await safetyBackup()).toMatchObject({ status: 'failed', failure });
+
+      expect(container().documentEntries()).not.toContain('backups/safety/pending.zip');
+    });
+
+    it('data/ itself, only at the first try: that one ends at R1, the next one prepares', async () => {
+      const { entries } = liveDataAndBackup();
+      const archive = goodBackup(entries);
+
+      const first = options(archive, { dataFiles: dataWithUnreadable('data') });
+      expect(await prepareLeavingDataAlone(first)).toEqual(FAILED_R1);
+      expect(stagedEntries()).toEqual([]);
+
+      const second = options(archive);
+      expect(await prepareLeavingDataAlone(second)).toMatchObject({ status: 'prepared' });
+      expect(second.reports).toEqual([]);
+    });
+
+    it.each([
+      ['a link', FAILED_R1],
+      ['a file', FAILED_R1],
+      ['missing', { status: 'prepared' }],
+    ])('data/ is %s', async (kind, expected) => {
+      const { entries } = liveDataAndBackup();
+      const archive = goodBackup(entries);
+      releaseDatabase()?.connection?.close();
+      removeTree(inDocuments('data'));
+      makeFolder(inDocuments('elsewhere'));
+      if (kind === 'a link') makeLink(inDocuments('data'), inDocuments('elsewhere'));
+      if (kind === 'a file') writeBytes(inDocuments('data'), PHOTO_BYTES);
+      const run = options(archive, { liveDatabase: () => null });
+
+      expect(await prepareLeavingDataAlone(run)).toMatchObject(expected);
+
+      expect(container().documentEntries().includes('data')).toBe(kind !== 'missing');
+      expect(run.reports).toEqual(
+        kind === 'missing'
+          ? []
+          : [{ name: 'RestoreStagingError', code: 'restore-staging-failed', step: 'R1' }],
+      );
     });
   });
 

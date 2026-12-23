@@ -28,7 +28,6 @@ import { namedRealPath } from './named-entry';
 import { STORED_FILES_FOLDER } from './snapshot-files';
 import {
   CountedGaps,
-  STOP_AT_FIRST_ERROR,
   type GapKind,
   type GapTolerantFiles,
   type MissingSupportData,
@@ -96,7 +95,7 @@ export interface FindSupportDataOptions {
   readonly withSnapshots: boolean;
 }
 
-/** What `findDataFolderSources` reads. */
+/** What `findSourcesIn` reads. */
 export interface SupportDataSourceFiles {
   /** File facts without following links (ADR-0015). */
   readonly fileStat: FileStat;
@@ -106,8 +105,8 @@ export interface SupportDataSourceFiles {
 
 /**
  * A file of a data folder resolves to a real path outside the real path of that folder: a link
- * or a race moved it. Thrown rather than skipping it, so support data never holds a file from
- * elsewhere in the sandbox. `message` holds no path.
+ * or a race moved it. Support data throws it rather than skipping the file, so it never holds one
+ * from elsewhere in the sandbox. `message` holds no path.
  */
 export class SupportDataSourceOutsideError extends Error {
   override readonly name = 'SupportDataSourceOutsideError';
@@ -153,13 +152,7 @@ export function findSupportDataSources(
       findDataFolderSources(joinPath(documentDirectory, folderName), folderName, files, gaps),
     );
   const snapshots = withSnapshots ? findSnapshotSources(documentDirectory, files, gaps) : [];
-  const sources = [...dataSources, ...snapshots].filter((source) => {
-    // `FileStat` does not check the size, and the ZIP plan refuses the whole archive for one.
-    const isValid = Number.isSafeInteger(source.size) && source.size >= 0;
-    if (!isValid) gaps.leftOut(source.kind);
-    return isValid;
-  });
-  return { sources, missing: gaps.read() };
+  return { sources: [...dataSources, ...snapshots], missing: gaps.read() };
 }
 
 /**
@@ -199,37 +192,49 @@ function isDataFolderName(name: string): boolean {
 }
 
 /**
- * The known layout of one data folder, in the order of `findSupportDataSources`: `home.db`,
- * `home.db-wal`, then the stored files. None if `folderPath` is no folder (a link is never
- * followed). Also used for the size estimate of the safety backup (`safety-backup-estimate.ts`).
+ * `findSourcesIn` for the folder at `folderPath`; none if it is no folder (a link is never followed)
+ * or cannot be examined.
  *
- * @param folderName the folder's name, the first segment of every source's `name`.
- * @param gaps what to do with an entry that cannot be read. The default ends with its error, for
- *   the estimate, which must never count such an entry as 0 bytes.
  * @throws {SupportDataSourceOutsideError} if the folder resolves elsewhere or a file outside it.
- * @throws whatever `FileStat` or `list` throws, with the default `gaps`.
  */
-export function findDataFolderSources(
+function findDataFolderSources(
   folderPath: string,
   folderName: string,
-  files: SupportDataSourceFiles,
-  gaps: SourceGaps = STOP_AT_FIRST_ERROR,
+  files: GapTolerantFiles,
+  gaps: CountedGaps,
 ): SupportDataSource[] {
   const folder = openFolder(folderPath, folderName, files, gaps);
-  if (folder === null) return [];
+  return folder === null ? [] : findSourcesIn(folder, files, gaps);
+}
+
+/**
+ * The known layout of one data folder, in the order of `findSupportDataSources`: `home.db`,
+ * `home.db-wal`, then the stored files. Every size is a safe integer ≥ 0. Also used for the size
+ * estimate of the safety backup (`safety-backup-estimate.ts`).
+ *
+ * @param folder a folder the caller found at its path without following a link.
+ * @param gaps what to do with an entry that cannot be packed.
+ * @throws only what `gaps` throws.
+ */
+export function findSourcesIn(
+  folder: DataFolder,
+  files: SupportDataSourceFiles,
+  gaps: SourceGaps,
+): SupportDataSource[] {
   const walk: Walk = { folder, files, gaps, sources: [] };
   for (const [databaseFile, kind] of DATABASE_FILES) {
-    const entry = entryAt(joinPath(folderPath, databaseFile), kind, files, gaps);
+    const entry = entryAt(joinPath(folder.path, databaseFile), kind, files, gaps);
     if (entry !== null) addRegularFile(walk, databaseFile, kind, entry, false);
   }
-  if (isDirectory(joinPath(folderPath, STORED_FILES_FOLDER), files, gaps)) {
+  if (isDirectory(joinPath(folder.path, STORED_FILES_FOLDER), files, gaps)) {
     collectStoredFiles(walk, '');
   }
   return walk.sources;
 }
 
 /** A data folder found, with the real path its files must lie in. */
-interface DataFolder {
+export interface DataFolder {
+  /** Its name, the first segment of every source's `name`. */
   readonly name: string;
   readonly path: string;
   readonly canonicalPath: string;
@@ -355,10 +360,8 @@ function collectStoredFiles(walk: Walk, storedFolder: string): void {
 }
 
 /**
- * Adds `<folder>/<relativePath>`, whose `lstat` is `entry`, if it is a regular file; a folder, a
- * link or another type is a gap.
- *
- * @throws {SupportDataSourceOutsideError} if it lies outside the folder's real path.
+ * Adds `<folder>/<relativePath>`, whose `lstat` is `entry`, if it is a regular file inside the
+ * folder's real path; a folder, a link, another type or a size no file can have is a gap.
  */
 function addRegularFile(
   walk: Walk,
@@ -376,7 +379,14 @@ function addRegularFile(
   const realPath = readOrGap(kind, gaps, () => files.fileStat.realpath(path));
   if (realPath === null) return;
   if (!realPath.startsWith(`${folder.canonicalPath}${SEPARATOR}`)) {
-    throw new SupportDataSourceOutsideError();
+    gaps.leadsOutside(kind, new SupportDataSourceOutsideError());
+    return;
+  }
+  // `FileStat` does not check the size. For such a one the ZIP plan refuses the whole archive, and
+  // the space check of a restore throws.
+  if (!Number.isSafeInteger(entry.size) || entry.size < 0) {
+    gaps.leftOut(kind);
+    return;
   }
   sources.push({
     name: `${folder.name}${SEPARATOR}${relativePath}`,
