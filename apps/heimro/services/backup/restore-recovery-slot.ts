@@ -15,7 +15,7 @@ interface RestoreRecoverySlot {
   running: Promise<RestoreRecoveryRunResult> | null;
   /**
    * True from a run that failed in P3 until a run succeeds, or ends as `database-in-use` or
-   * `start-refused`; see `resultInRuntime`.
+   * `start-refused`, or a new restore starts; see `resultInRuntime`.
    */
   failedInLastStep: boolean;
   /** True once a run ended as `undone`, until the runtime ends; see `undoneInRuntime`. */
@@ -46,6 +46,15 @@ export function runningRecovery(
  */
 export function undoneInRuntime(scope: RestoreRecoveryScope): boolean {
   return scope[SLOT_PROPERTY]?.undone ?? false;
+}
+
+/**
+ * Forgets that a run failed in P3. A new restore calls it when it starts: the finished restore that
+ * memory speaks of is then no longer the one a later run would report (`resultInRuntime`).
+ */
+export function forgetFailedLastStep(scope: RestoreRecoveryScope): void {
+  const slot = scope[SLOT_PROPERTY];
+  if (slot !== undefined) slot.failedInLastStep = false;
 }
 
 /**

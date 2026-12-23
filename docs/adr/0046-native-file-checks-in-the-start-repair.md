@@ -302,7 +302,7 @@ With the fake file system and a fake latch that outlives a simulated reload but 
   it. This gap exists after any normal start; this ADR does not cause it and does not close it. #287
   has to close it before the running restore ships. One way is a second value in process memory, "a
   runtime with an open database already existed in this process", on which a restore first asks for
-  a restart.
+  a restart. **Closed by the addendum below (#351, #361).**
 - **Residual risk – the result message is lost:** if the app ends after the repair and before its
   result was shown, the user is told nothing, except in the one case of section 6. The data is
   complete, old or new; only the message is missing. ADR-0012 §9 wants "restored" or "undone"
@@ -315,3 +315,32 @@ With the fake file system and a fake latch that outlives a simulated reload but 
 - The module gets more native code that CI does not run; the device checks go to #115.
 - Re-examine if expo-file-system gets a non-following `lstat`, if expo-sqlite reports failed closes
   on teardown, or if expo-constants gives the Android `versionCode`.
+
+## Addendum 2026-12-23: an old connection after a reload (#351, #361)
+
+Closes the gap that section 5 and the residual risk "an old connection after a reload" left open.
+
+- **What is counted:** not "a runtime with an open database", as suggested above, but every
+  JavaScript runtime of the process. A runtime that is reloaded before it could report would be
+  missed otherwise. `StoredFileStat` adds one to a value in process memory when Expo creates the
+  module for a runtime, which happens before that runtime's JavaScript can use any native module.
+  No JavaScript has to load the module for it, so section 1 stays true: a start without a repair
+  loads no native module before the first screen. The module gets a third function without a path,
+  `countJavaScriptRuntimes`.
+- **The answer** (`earlierRuntime`): `ruled-out` only for the count 1, else `possible`. After a
+  reload it is `possible` even if the old connection was closed, since nobody can tell.
+- **Who asks, and when** (`restore-start.ts`): every restore anew, under the data lock and before the
+  leftover cleanup, the first step that changes anything. On `possible` it does not start and asks
+  for a full restart.
+- **No substitute for the other checks.** `ruled-out` says nothing about the connections of the
+  asking runtime. So the restore is also refused if the database slot requires a restart, and if
+  the latch of section 5 is held. That look takes the latch and releases it in the same synchronous
+  step; the run takes it for good before the marker, as section 5 says.
+- **No dead end in the restart:** if the module cannot be loaded, or the count or the latch cannot be
+  read, that would usually be the same after a restart. The refusal then has a reason of its own
+  (`process-state-unknown`) and asks for no restart.
+- **Residual risk – a normal start that counts more than one runtime:** every restore would be
+  refused with `earlier-runtime`, also after each restart. The app cannot tell this from a reload
+  without storing something across processes, which could lock the user out itself. No data is at
+  risk. The device check (#115) has to show the count 1 after a normal start on iOS and Android
+  before the restore ships, and the message (#289) has to name a way out besides the restart.

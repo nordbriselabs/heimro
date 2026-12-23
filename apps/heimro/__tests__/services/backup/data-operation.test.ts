@@ -388,6 +388,41 @@ describe('runDataOperation after a restore that could not be finished (#350)', (
   );
 });
 
+describe('runDataOperation with checks of its own (`refuse`, #361)', () => {
+  it('asks under the lock and before the cleanup, and touches nothing after a refusal', async () => {
+    const files = createFakeLeftoverFiles();
+    files.addFile(PENDING_ZIP);
+    files.addFile(GUARD_FILE, GUARD_RECORD);
+    const before = files.entries();
+    const options = optionsFor(files, 'restore');
+    const operation = jest.fn(async () => 'restored');
+    const refuse = jest.fn(() => {
+      expect(options.lock.writesBlocked()).toBe(true);
+      return 'no';
+    });
+
+    const outcome = await runDataOperation({ ...options, refuse }, operation);
+
+    expect(outcome).toEqual({ status: 'refused', refusal: 'no' });
+    expect(refuse).toHaveBeenCalledTimes(1);
+    expect(operation).not.toHaveBeenCalled();
+    expect(files.entries()).toEqual(before);
+    expect(options.lock.isBusy()).toBe(false);
+  });
+
+  it('goes on as without it when nothing speaks against the operation', async () => {
+    const files = createFakeLeftoverFiles();
+    files.addFile(PENDING_ZIP);
+
+    const outcome = await runDataOperation(
+      { ...optionsFor(files, 'restore'), refuse: () => null },
+      async () => files.kind(PENDING_ZIP),
+    );
+
+    expect(outcome).toEqual({ status: 'done', value: 'missing' });
+  });
+});
+
 describe('blockedMessageKeys', () => {
   it('asks for a restart without a retry while a restore marker exists', () => {
     const keys = blockedMessageKeys('restart-required', 'restore');

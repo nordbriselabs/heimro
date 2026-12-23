@@ -1,0 +1,237 @@
+/**
+ * The start of a restore: the checks before R0, and R0 itself (ADR-0012 §4, ADR-0035 §1,
+ * ADR-0046 §5). `beginRestore` runs the restore only if nothing speaks against it, and gives back
+ * every lock on every way out.
+ *
+ * The order is the protection. Nothing is changed before step 3:
+ * 1. The open-save guard: no save of a file is open. It waits for the last step of an ended save.
+ * 2. The data lock, with writes blocked. Under it, in one synchronous step with the cleanup:
+ *    the database slot, then the JavaScript runtimes of this process, then the restart latch. Read
+ *    here and never earlier, since the operation before can have changed each of them.
+ * 3. The leftover cleanup of R0 (`runDataOperation`), which also refuses a restore marker.
+ * 4. The restore.
+ *
+ * Whether a second connection to `data/home.db` can be open is asked in three places, and none
+ * replaces another: the slot knows the connections of this runtime that could not be shown closed;
+ * the runtime count, that an earlier runtime existed; the latch, a connection that a repair left
+ * open and the slot does not name.
+ *
+ * Pure over injected dependencies. Nothing calls it yet (#363).
+ */
+import { heldDatabase, type SlotScope } from '../database/live-database-slot';
+import type { StartedDatabase } from '../database/start-database';
+import type { FileSaveGuard } from '../files/file-save-guard';
+import { CANCELLED } from './backup-service';
+import type { DataLock } from './data-lock';
+import { runDataOperation, type DataOperationOutcome } from './data-operation';
+import { earlierRuntime, type RuntimeCount } from './earlier-runtime';
+import type { LeftoverCleanupOptions } from './leftover-cleanup';
+import type { RestoreLatch } from './restore-latch';
+import { forgetFailedLastStep, type RestoreRecoveryScope } from './restore-recovery-slot';
+
+/** What `beginRestore` needs. */
+export interface BeginRestoreOptions {
+  /** The app's open-save guard (`appFileSaveGuard`). */
+  readonly guard: Pick<FileSaveGuard, 'startRestore' | 'finishRestore' | 'whenEndedStepsSettled'>;
+  /** The app's data lock (`appDataLock`). */
+  readonly lock: DataLock;
+  readonly cleanup: LeftoverCleanupOptions;
+  /** Loads the native module and returns its count (`loadRuntimeCount`). May throw. */
+  readonly loadRuntimeCount: () => RuntimeCount;
+  /** Loads the native module and returns its latch (`loadRestoreLatch`). May throw. */
+  readonly loadLatch: () => RestoreLatch;
+  /**
+   * Cancels the start at once, also while it waits for a save or for the data lock. Once the restore
+   * itself runs, a cancel is its own.
+   */
+  readonly signal: Pick<AbortSignal, 'aborted' | 'addEventListener' | 'removeEventListener'>;
+  /** Called at most once: the start now waits for the last step of an ended save. */
+  readonly onWaitingForSave: () => void;
+  /** Where the slots of the database and of the repair live; `globalThis` in the app. */
+  readonly scope?: SlotScope & RestoreRecoveryScope;
+}
+
+/** Why a restore may not start, each a fixed identifier. */
+export type RestoreStartRefusalReason =
+  /** A save of a file is open: finish or cancel it (ADR-0035 §1). */
+  | 'photo-save-open'
+  /** Another restore runs or is about to start. */
+  | 'restore-running'
+  /** No database start has run in this runtime, so one could still open `data/home.db`. */
+  | 'database-not-started'
+  /** The slot requires a full restart: a connection may be open that could not be shown closed. */
+  | 'restart-required'
+  /** An interrupted restore could not be finished; its repair comes first. */
+  | 'restore-recovery-failed'
+  /** The start found the data folder in a state that only the start-up recovery may touch. */
+  | 'data-folder-unexpected'
+  /**
+   * An earlier runtime of this process may still have `data/home.db` open: a full restart helps. If
+   * the answer is the same after one, more restarts do not help either, and nothing here can tell
+   * (ADR-0046, addendum), so the message has to name a way out besides the restart.
+   */
+  | 'earlier-runtime'
+  /** The latch is held: a repair of this process may have left a connection open. Restart. */
+  | 'second-connection'
+  /**
+   * The native module could not be loaded or asked, so nobody knows whether a second connection is
+   * open. Never "restart needed": after a restart it would usually fail again.
+   */
+  | 'process-state-unknown'
+  /** A restore marker exists: after a full restart the start-up recovery finishes that restore. */
+  | 'restore-marker';
+
+type CleanupFailed = Extract<DataOperationOutcome<unknown>, { readonly status: 'cleanup-failed' }>;
+
+/** The restore did not start, and `data/` is unchanged. */
+export type RestoreStartRefusal =
+  | { readonly status: 'refused'; readonly reason: RestoreStartRefusalReason }
+  /** A leftover could not be removed; `code` and `failedSteps` as in `DataOperationOutcome`. */
+  | ({ readonly status: 'refused'; readonly reason: 'cleanup-failed' } & Omit<
+      CleanupFailed,
+      'status'
+    >);
+
+/** How the start ended. */
+export type BeginRestoreOutcome<T> =
+  /** The restore ran; `value` is its result, whatever it says. */
+  | { readonly status: 'done'; readonly value: T }
+  /** Cancelled before the restore started; nothing was changed. */
+  | typeof CANCELLED
+  | RestoreStartRefusal;
+
+/**
+ * Runs `restore` if it may start, see the module comment. It gets what the slot held under the lock;
+ * with a failed start, `connection` can be null.
+ *
+ * The data lock stays held, with writes blocked, and no save opens until `restore` settles. An error
+ * of `restore` reaches the caller unchanged. `restore` must not call `runDataOperation` itself: the
+ * lock is not re-entrant.
+ */
+export async function beginRestore<T>(
+  options: BeginRestoreOptions,
+  restore: (started: StartedDatabase) => Promise<T>,
+): Promise<BeginRestoreOutcome<T>> {
+  const { guard, signal } = options;
+  let toldWaiting = false;
+  for (;;) {
+    if (signal.aborted) return CANCELLED;
+    const start = guard.startRestore();
+    if (start.started) break;
+    if (start.reason === 'save-open') return refused('photo-save-open');
+    if (start.reason === 'restore-running') return refused('restore-running');
+    if (!toldWaiting) options.onWaitingForSave();
+    toldWaiting = true;
+    await orCancelled(guard.whenEndedStepsSettled(), signal, () => true);
+  }
+  // No `await` since `startRestore`, so nothing can throw before the `finally` covers the mark.
+  try {
+    return await runUnderLock(options, restore);
+  } finally {
+    guard.finishRestore();
+  }
+}
+
+/** R0 and the restore. The caller marked the restore as running. */
+async function runUnderLock<T>(
+  options: BeginRestoreOptions,
+  restore: (started: StartedDatabase) => Promise<T>,
+): Promise<BeginRestoreOutcome<T>> {
+  const { lock, cleanup, signal } = options;
+  const scope = options.scope ?? globalThis;
+  let hasTurn = false;
+  const run = runDataOperation(
+    {
+      kind: 'restore',
+      lock,
+      cleanup,
+      heldStart: () => heldDatabase(scope),
+      refuse: () => {
+        // A start cancelled while it waited still gets its turn; its mark is long released.
+        if (signal.aborted) return CANCELLED;
+        hasTurn = true;
+        const reason = whyRefused(options, heldDatabase(scope));
+        return reason === null ? null : refused(reason);
+      },
+    },
+    () => {
+      const started = heldDatabase(scope);
+      // `refuse` saw a start in this same synchronous step, so only a wiring error can empty it.
+      if (started === undefined)
+        throw new Error('the database slot was emptied during the cleanup');
+      forgetFailedLastStep(scope);
+      return restore(started);
+    },
+  );
+  const outcome = await orCancelled(run, signal, () => !hasTurn);
+  switch (outcome.status) {
+    case 'refused':
+      return outcome.refusal;
+    case 'restart-required':
+      // `refuse` answered every state of the slot, so only a marker is left.
+      return refused('restore-marker');
+    case 'cleanup-failed':
+      return { ...outcome, status: 'refused', reason: 'cleanup-failed' };
+    default:
+      return outcome;
+  }
+}
+
+/** The checks under the data lock; changes nothing. The slot first: it needs no native module. */
+function whyRefused(
+  options: BeginRestoreOptions,
+  held: StartedDatabase | undefined,
+): RestoreStartRefusalReason | null {
+  if (held === undefined) return 'database-not-started';
+  const { status } = held;
+  if (status.kind === 'failed') {
+    if (status.restartRequired) return 'restart-required';
+    if (status.reason === 'restore-recovery-failed') return status.reason;
+    if (status.reason === 'data-folder-unexpected') return status.reason;
+  }
+  return whyProcessRefuses(options);
+}
+
+/** Whether something in this process, outside the slot, may have `data/home.db` open. */
+function whyProcessRefuses({
+  loadRuntimeCount,
+  loadLatch,
+}: BeginRestoreOptions): RestoreStartRefusalReason | null {
+  try {
+    // Asked here first, since `earlierRuntime` answers a failure with `possible` as well.
+    const count = loadRuntimeCount();
+    count.read();
+    if (earlierRuntime(() => count) === 'possible') return 'earlier-runtime';
+    // Only a look: R9 takes the latch for good. Nothing else runs in between.
+    const latch = loadLatch();
+    if (!latch.acquire()) return 'second-connection';
+    latch.release();
+    return null;
+  } catch {
+    return 'process-state-unknown';
+  }
+}
+
+function refused(reason: RestoreStartRefusalReason): RestoreStartRefusal {
+  return { status: 'refused', reason };
+}
+
+/** `work`, or `CANCELLED` as soon as `signal` aborts while `mayCancel` says yes. */
+async function orCancelled<T>(
+  work: Promise<T>,
+  signal: BeginRestoreOptions['signal'],
+  mayCancel: () => boolean,
+): Promise<T | typeof CANCELLED> {
+  let onAbort: () => void = () => undefined;
+  const cancelled = new Promise<typeof CANCELLED>((resolve) => {
+    onAbort = () => {
+      if (mayCancel()) resolve(CANCELLED);
+    };
+  });
+  signal.addEventListener('abort', onAbort);
+  try {
+    return await Promise.race([work, cancelled]);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
+}
