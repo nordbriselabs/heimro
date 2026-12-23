@@ -33,9 +33,11 @@ export type DatabaseStartRetryOutcome =
   | { readonly kind: 'retried'; readonly failure: SafeModeFailure | null }
   /**
    * Nothing was started; only a full restart of the app helps. `status-requires-restart`: the
-   * held status has `restartRequired` (a ROLLBACK failed). `close-failed`: closing the held
-   * connection failed, so it may still be open; the slot now holds the status with
-   * `restartRequired`, so every later retry is refused too.
+   * held status has `restartRequired`: a ROLLBACK failed, an earlier retry could not close the
+   * connection, or one may still be open after a restore that could not be finished
+   * (`hold-restore-recovery-failed.ts`). `close-failed`: closing the held connection failed, so it
+   * may still be open; the slot now holds the status with `restartRequired`, so every later retry
+   * is refused too.
    */
   | {
       readonly kind: 'restart-required';

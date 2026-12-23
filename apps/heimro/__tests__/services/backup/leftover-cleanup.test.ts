@@ -225,6 +225,17 @@ describe('runLeftoverCleanup', () => {
       expect(files.entries()).toEqual(LIVE_DATA);
     });
 
+    it('deletes it next to data.previous/ without a marker, and leaves that folder alone', () => {
+      const files = createFakeLeftoverFiles();
+      const oldDatabase = `${FAKE_DOCUMENT_DIRECTORY}/data.previous/home.db`;
+      files.addFile(oldDatabase, new Uint8Array([4, 5]));
+      files.addFile(RECOVERY_GUARD);
+
+      expect(run(files)).toEqual({ result: 'done', errors: [] });
+      expect(files.entries()).toEqual(['data.previous', 'data.previous/home.db']);
+      expect(files.bytesOf(oldDatabase)).toEqual(new Uint8Array([4, 5]));
+    });
+
     it.each(['restore.json', 'restore-rollback.json'])('keeps it while %s exists', (marker) => {
       const files = createFakeLeftoverFiles();
       files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/${marker}`);

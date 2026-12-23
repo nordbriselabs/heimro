@@ -147,12 +147,14 @@ export function startDatabaseAfterRestore(
 /**
  * True for a failed start that names no connection and requires no restart. With `restartRequired`
  * a connection may be open that nobody can name, so the slot must go on locking `home.db`.
+ * The repair asks this too, before it touches anything (`run-restore-recovery.ts`).
  */
-function isReplaceable({ status, connection }: StartedDatabase): boolean {
+export function isReplaceable({ status, connection }: StartedDatabase): boolean {
   return status.kind === 'failed' && !status.restartRequired && connection === null;
 }
 
-function requiresRestart({ status }: StartedDatabase): boolean {
+/** True for a failed start that only a full restart of the app helps. */
+export function requiresRestart({ status }: StartedDatabase): boolean {
   return status.kind === 'failed' && status.restartRequired;
 }
 
