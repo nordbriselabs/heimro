@@ -244,8 +244,8 @@ start. If that fails, the WAL stays (`sqlite3WalClose`, l. 70025).
   deletes it, and v1 cannot open it.
 - **Still no restore, accepted:** storage that stays full, free storage that stays unknown, a native
   module that never loads, a `data/` that cannot be confirmed as a folder, a record that cannot be
-  written, failures that change their kind every time, and a start that could not check the data folder,
-  which refuses the restore before R0 (#390). `data/` stays as it is.
+  written, failures that change their kind every time, and a data folder that neither the start nor the
+  look before R0 can check (#390). `data/` stays as it is.
 - **Residual risk – a fault that outlives the restart** sets intact data aside. It needs the same failure
   in two processes and an explicit yes, and the folder stays.
 - **Residual risk – the rename fails after R9.** With bad storage, `data/` may not be renamed either. The
