@@ -42,6 +42,7 @@ import {
   dataSetAt,
   FAILED,
   MARKER,
+  PREVIOUS,
   markerFor,
   real,
   setUpRestore,
@@ -189,7 +190,7 @@ beforeEach(() => {
   }));
   jest.mocked(ensureDeviceId).mockReturnValue(DEVICE_ID);
   files = createFakeSwapFiles();
-  setUpRestore(files);
+  setUpRestore(files, { row: 'R11-second' });
   latch = createFakeRestoreLatchProcess(files.log);
   guard = createFakeGuardFile();
   scope = {};
@@ -629,6 +630,7 @@ describe('only restore-check.started could not be deleted (ADR-0046 §6)', () =>
     await run();
     mend();
     files.fileStat.remove(real(MARKER));
+    files.fileStat.move(real(PREVIOUS), real(DATA));
 
     expect((await retry()).status).toBe('not-needed');
     expect(normalStarts()).toBe(1);

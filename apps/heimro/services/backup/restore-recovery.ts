@@ -9,13 +9,22 @@
  * | `restore.json`          | no      | yes              | yes                | `R11-second`         |
  * | `restore.json`          | yes     | yes              | no                 | `R12`                |
  * | `restore.json`          | yes     | no               | no                 | `finish-pass`        |
+ * | `restore-rollback.json` | yes     | no               | yes                | `undo-staging`       |
  * | `restore-rollback.json` | yes     | yes              | no                 | `rollback-first`     |
  * | `restore-rollback.json` | no      | yes              | no                 | `rollback-second`    |
  * | `restore-rollback.json` | yes     | no               | no                 | `rollback-finish`    |
  *
  * The steps themselves are those of the running restore (`restore-swap.ts`); this module only
- * decides which of them apply. An unreadable `restore.json` undoes the restore in both R11 rows,
- * rolls back in the R12 row, and finishes the pass with the current time as `<ms>`.
+ * decides which of them apply. An unreadable `restore.json` undoes the restore in the `R11-second`
+ * row, rolls back in the R12 row, and finishes the pass with the current time as `<ms>`.
+ *
+ * **`R11` always undoes, whatever the marker holds (#396).** Without `fsync`, a power loss can bring
+ * `restore.json` back and undo renames, while entries added since are durable. They may be in `data/`
+ * or in `restore-staging/`, and the row looks the same. So `data/` stays, and the staging is set aside
+ * as `data.damaged-<now>/`, never left to the cleanup (`undoAtStart`). `undo-staging` is that undo,
+ * interrupted after it renamed the marker.
+ *
+ * Known gap (#406): the `R11-second` and `R12` rows can still roll back over such entries.
  *
  * **Anything else is not touched.** The outcome is then `failed` (`restore-recovery-failed`), with
  * nothing renamed, deleted or created. Besides the states the ADR names, that includes states no
@@ -48,7 +57,7 @@ import {
   finishRestorePass,
   rollBackRestore,
   swapRestoredData,
-  undoRestore,
+  undoAtStart,
   type RestoredDatabase,
   type RestoreRollbackStart,
   type RestoreSwapFiles,
@@ -63,7 +72,10 @@ export interface RestoreRecoveryOptions<Connection> {
   readonly database: RestoredDatabase<Connection>;
   /** Reads `restore.json` (`readRestoreMarker`); called only in a row that has it. */
   readonly readMarker: () => Promise<RestoreMarkerReading>;
-  /** The clock, in ms UTC: the `<ms>` of `data.damaged-<ms>/` if the marker is unreadable. */
+  /**
+   * The clock, in ms UTC: the `<ms>` of `data.damaged-<ms>/` if the marker is unreadable, and for a
+   * staging that an undo sets aside.
+   */
   readonly now: () => number;
   readonly report: ReportBackup;
 }
@@ -74,6 +86,7 @@ export type RestoreRecoveryRow =
   | 'R11-second'
   | 'R12'
   | 'finish-pass'
+  | 'undo-staging'
   | 'rollback-first'
   | 'rollback-second'
   | 'rollback-finish';
@@ -141,6 +154,8 @@ export async function recoverInterruptedRestore<Connection>(
       return { status: 'not-needed' };
     case 'unknown':
       return refused(options, null, 'unknown-state');
+    case 'undo-staging':
+      return undo(options, row, 'undo-staging');
     case 'rollback-first':
       return rollBack(options, row, 'rollback-failed');
     case 'rollback-second':
@@ -173,10 +188,11 @@ async function recoverWithMarker<Connection>(
     case 'unknown-version':
       return refused(options, row, 'marker-version');
     case 'unreadable':
-      return recoverUnreadable(options, row);
     case 'valid':
       break;
   }
+  if (row === 'R11') return undo(options, row, 'rollback-marker');
+  if (reading.status === 'unreadable') return recoverUnreadable(options, row);
 
   const { marker } = reading;
   if (row === 'finish-pass') return finishPass(options, marker.createdAt);
@@ -197,8 +213,7 @@ async function recoverWithMarker<Connection>(
 }
 
 /** Where the swap goes on in each row before the pass. */
-const SWAP_STARTS: Readonly<Record<Exclude<MarkerRow, 'finish-pass'>, RestoreSwapStart>> = {
-  R11: 'R11-previous',
+const SWAP_STARTS: Readonly<Record<'R11-second' | 'R12', RestoreSwapStart>> = {
   'R11-second': 'R11-staging',
   R12: 'R12-start',
 };
@@ -206,11 +221,9 @@ const SWAP_STARTS: Readonly<Record<Exclude<MarkerRow, 'finish-pass'>, RestoreSwa
 /** The rows with an unreadable `restore.json` (ADR-0012 §5, ADR-0029 §1). */
 function recoverUnreadable<Connection>(
   options: RestoreRecoveryOptions<Connection>,
-  row: MarkerRow,
+  row: Exclude<MarkerRow, 'R11'>,
 ): RestoreRecoveryOutcome<Connection> {
   switch (row) {
-    case 'R11':
-      return undo(options, row, 'undo-marker');
     case 'R11-second':
       return undo(options, row, 'undo-previous');
     case 'R12':
@@ -234,8 +247,7 @@ function rollBack<Connection>(
   row: RestoreRecoveryRow,
   from: RestoreRollbackStart,
 ): RestoreRecoveryOutcome<Connection> {
-  const failed = rollBackRestore(options, from);
-  return failed === null ? { status: 'undone' } : stepFailed(row, failed);
+  return undone(row, rollBackRestore(options, from));
 }
 
 function undo<Connection>(
@@ -243,7 +255,14 @@ function undo<Connection>(
   row: RestoreRecoveryRow,
   from: RestoreUndoStart,
 ): RestoreRecoveryOutcome<Connection> {
-  const failed = undoRestore(options, from);
+  return undone(row, undoAtStart({ ...options, now: options.now() }, from));
+}
+
+/** The outcome of an undo or a rollback: `failed` is the step that failed, or null. */
+function undone(
+  row: RestoreRecoveryRow,
+  failed: RestoreSwapStep | null,
+): RestoreRecoveryOutcome<never> {
   return failed === null ? { status: 'undone' } : stepFailed(row, failed);
 }
 
@@ -329,7 +348,8 @@ function markerRow({ data, previous, staging, failed, discard }: FoundEntries): 
 /** The row with `restore-rollback.json`, or null. */
 function rollbackRow(found: FoundEntries): RestoreRecoveryRow | null {
   const { data, previous, staging, failed, discard } = found;
-  if (staging || discard) return null;
+  if (discard) return null;
+  if (staging) return data && !previous && !failed ? 'undo-staging' : null;
   if (data && previous) return failed ? null : 'rollback-first';
   if (previous) return 'rollback-second';
   return data ? 'rollback-finish' : null;

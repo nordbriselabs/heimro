@@ -355,6 +355,98 @@ describe('swapRestoredData – failed check rolls back', () => {
   });
 });
 
+describe('swapRestoredData – data/ cannot be renamed (#396)', () => {
+  const RENAME_FAILED = {
+    name: 'InjectedFailure',
+    code: 'restoreSwapStepFailed',
+    step: 'R11-previous',
+  };
+  const RESTART = { status: 'restart-required', step: 'R11-previous', restored: false };
+
+  /** Makes the rename of `data/` throw after `meanwhile` changed the folder. */
+  function failRename({ files }: Fixture, meanwhile: () => void): void {
+    const { rename } = files;
+    files.rename = (from, to) => {
+      if (from !== DATA) return rename(from, to);
+      meanwhile();
+      throw new InjectedFailure();
+    };
+  }
+
+  it.each(['zip', 'folder'] as const)(
+    'takes the marker back and leaves everything else to the cleanup (safety: %s)',
+    async (safety) => {
+      const setup = fixture({ safety });
+      setup.files.failOn('rename', DATA);
+
+      expect(await setup.run()).toEqual({ status: 'undone', check: null });
+
+      expect(setup.files.log).toEqual(['rename data data.previous', 'removeFile restore.json']);
+      const stat = setup.files.fileStat;
+      expect(startUpRow(stat)).toBe('normal');
+      expect([dataSetAt(stat, DATA), dataSetAt(stat, STAGING)]).toEqual(['old', 'restored']);
+      expect(sizeOf(stat, PENDING)).toBe(safety === 'zip' ? PENDING_ZIP_SIZE : null);
+      expect(sizeOf(stat, SAFETY)).toBe(SAFETY_ZIP_SIZE);
+      expect(setup.reports).toEqual([RENAME_FAILED]);
+    },
+  );
+
+  it('keeps the marker if the rename landed although it reported a failure', async () => {
+    const setup = fixture();
+    const stat = setup.files.fileStat;
+    failRename(setup, () => stat.move(real(DATA), real(PREVIOUS)));
+
+    expect(await setup.run()).toEqual(RESTART);
+
+    expect(setup.files.log).toEqual([]);
+    expect(startUpRow(stat)).toBe('R11-second');
+    expectCompleteData(stat, 'R11-second', false);
+    expect(setup.reports).toEqual([
+      RENAME_FAILED,
+      { name: 'RestoreSwapPathRefusedError', code: 'restoreSwapStepFailed', step: 'undo-marker' },
+    ]);
+  });
+
+  type Stat = Fixture['files']['fileStat'];
+  it.each<[string, (stat: Stat) => void]>([
+    ['data.previous/ is there next to data/', (stat) => stat.addDirectory(real(PREVIOUS))],
+    ['restore-staging/ is missing', (stat) => stat.remove(real(STAGING))],
+    [
+      'data/ is a link now',
+      (stat) => {
+        stat.move(real(DATA), '/elsewhere/data');
+        stat.addSymlink(real(DATA), '/elsewhere/data');
+      },
+    ],
+    ['the marker is missing', (stat) => stat.remove(real(MARKER))],
+    ['lstat of data/ fails', (stat) => stat.failOn('lstat', DATA, new InjectedFailure())],
+    ['realpath of data/ fails', (stat) => stat.failOn('realpath', DATA, new InjectedFailure())],
+    ['lstat of data.previous/ fails', (s) => s.failOn('lstat', PREVIOUS, new InjectedFailure())],
+    ['realpath of the staging fails', (s) => s.failOn('realpath', STAGING, new InjectedFailure())],
+  ])('deletes nothing if the state is unclear: %s', async (_name, change) => {
+    const setup = fixture();
+    failRename(setup, () => change(setup.files.fileStat));
+
+    expect(await setup.run()).toEqual(RESTART);
+
+    expect(setup.files.log).toEqual([]);
+    expect(setup.reports).toHaveLength(2);
+    expect(setup.reports[1]).toMatchObject({ step: 'undo-marker' });
+  });
+
+  it('asks for a restart if the marker cannot be deleted either', async () => {
+    const setup = fixture();
+    setup.files.failOn('rename', DATA);
+    setup.files.failOn('removeFile', MARKER);
+
+    expect(await setup.run()).toEqual(RESTART);
+
+    expect(startUpRow(setup.files.fileStat)).toBe('R11');
+    expectCompleteData(setup.files.fileStat, 'R11', false);
+    expect(setup.reports).toEqual([RENAME_FAILED, { ...RENAME_FAILED, step: 'undo-marker' }]);
+  });
+});
+
 describe('swapRestoredData – a step fails at runtime', () => {
   interface StepCase {
     readonly name: string;
@@ -369,14 +461,6 @@ describe('swapRestoredData – a step fails at runtime', () => {
   }
 
   const passCases: StepCase[] = [
-    {
-      name: 'R11 data/',
-      mutation: 'rename',
-      path: DATA,
-      step: 'R11-previous',
-      restored: false,
-      row: 'R11',
-    },
     {
       name: 'R11 restore-staging/',
       mutation: 'rename',

@@ -221,9 +221,18 @@ function putMarker(): void {
 }
 
 /** Before R11: the old data in place, the restored data staged. */
-function interruptedRestore(): void {
+function beforeSwap(): void {
   usedDevice();
   putData('data', 'old');
+  putData('restore-staging', 'restored');
+  putPendingZip();
+  putMarker();
+}
+
+/** Between R11's renames: the first row in which a start goes on with the restore. */
+function interruptedRestore(): void {
+  usedDevice();
+  putData('data.previous', 'old');
   putData('restore-staging', 'restored');
   putPendingZip();
   putMarker();
@@ -320,16 +329,9 @@ afterAll(() => {
 
 describe('every row of the start-up table (ADR-0012 §5)', () => {
   it.each<[string, () => void, DataSet]>([
-    ['restore.json with data/ and restore-staging/: R11', interruptedRestore, 'restored'],
     [
       'restore.json with data.previous/ and restore-staging/: the second rename of R11',
-      () => {
-        usedDevice();
-        putData('data.previous', 'old');
-        putData('restore-staging', 'restored');
-        putPendingZip();
-        putMarker();
-      },
+      interruptedRestore,
       'restored',
     ],
     [
@@ -589,11 +591,12 @@ describe('the crash guard at its limit (ADR-0046 §2)', () => {
 });
 
 describe('after a failed repair (#305)', () => {
-  /** The first rename of R11 fails from now on, as with a full disk or a locked folder. */
+  /** The second rename of R11 fails from now on, as with a full disk or a locked folder. */
   function failRename(): void {
     container().beforeCall = (call) => {
       mockRun.events.push(call);
-      if (call.startsWith('rename data ')) throw new MockForeignError('EIO /private/secret');
+      if (call.startsWith('rename restore-staging '))
+        throw new MockForeignError('EIO /private/secret');
     };
   }
 
@@ -615,7 +618,7 @@ describe('after a failed repair (#305)', () => {
     await fireEvent.press(screen.getByRole('button', { name: SUPPORT }));
     const draft = decodeURIComponent(String(openUrl.mock.calls[0]?.[0]));
     expect(draft).toContain('code: restore-recovery-failed');
-    expect(draft).toContain('details: R11-previous');
+    expect(draft).toContain('details: R11-staging');
     expect(draft).not.toMatch(/secret|EIO|Haus/);
 
     await fireEvent.press(screen.getByRole('button', { name: RETRY }));
@@ -690,13 +693,12 @@ describe('after a failed repair (#305)', () => {
 describe('the result of the repair (#305, ADR-0046 §6)', () => {
   const RESTORED = 'Backup wiederhergestellt';
   const UNDONE = 'Wiederherstellung rückgängig gemacht';
-  const INTERRUPTED = 'Wiederherstellung wurde unterbrochen';
   const NOTICED = 'restore-interrupted.noticed';
 
   /** The titles of all messages so far, over every start of the test. */
   const titles = () => jest.mocked(Alert.alert).mock.calls.map(([title]) => title);
 
-  /** R11 with an unreadable marker: the repair only deletes it and leaves `restore-staging/`. */
+  /** R11 with an unreadable marker: undone, and `restore-staging/` is set aside. */
   function undoneBeforeSwap(): void {
     usedDevice();
     putData('data', 'old');
@@ -765,9 +767,34 @@ describe('the result of the repair (#305, ADR-0046 §6)', () => {
     expectHomeShows(data);
   });
 
+  it('is "undone" over the old data if data/ was never moved (#396)', async () => {
+    beforeSwap();
+
+    await openApp();
+    expectOnlyNotice();
+    await drawNotice();
+    await settle();
+
+    expectHomeShows('old');
+    expect(await cleanupRun()).toBe('done');
+    expect(mockRun.events.filter((call) => call.startsWith('rename data'))).toEqual([]);
+    expect(titles()).toEqual([UNDONE]);
+    expect(entries().filter((name) => name.startsWith('restore'))).toEqual([]);
+    expect(entries()).not.toContain('backups/safety/pending.zip');
+
+    await nextStart();
+    expectHomeShows('old');
+    expect(titles()).toEqual([UNDONE]);
+  });
+
   it('replaces the notice also on the next start if restore-staging/ cannot be deleted', async () => {
     undoneBeforeSwap();
-    jest.mocked(Alert.alert).mockImplementation((title) => void mockRun.events.push(String(title)));
+    jest.mocked(Alert.alert).mockImplementation((title) => {
+      mockRun.events.push(String(title));
+      // An undo at the start sets the folder aside. Only the undo of a running restore (#364) leaves
+      // it, so the test puts one there.
+      if (title === UNDONE) putData('restore-staging', 'restored');
+    });
     await openApp();
     failCalls(deletesStaging);
     await drawNotice();
@@ -864,19 +891,20 @@ describe('the result of the repair (#305, ADR-0046 §6)', () => {
       failCalls(() => false);
     }
 
-    it.each<[string, () => void, boolean, DataSet, string[]]>([
-      ['undone, restore-staging/ still there', undoneBeforeSwap, false, 'old', [INTERRUPTED]],
-      ['undone, restore-staging/ already deleted', undoneBeforeSwap, true, 'old', []],
-      ['rolled back', rolledBack, false, 'old', []],
-      ['restored', interruptedRestore, false, 'restored', []],
-    ])('%s', async (_label, arrange, cleanUp, data, expected) => {
+    // The message is lost then, and no other one takes its place (ADR-0046 §6).
+    it.each<[string, () => void, boolean, DataSet]>([
+      ['undone, before the cleanup', undoneBeforeSwap, false, 'old'],
+      ['undone, after the cleanup', undoneBeforeSwap, true, 'old'],
+      ['rolled back', rolledBack, false, 'old'],
+      ['restored', interruptedRestore, false, 'restored'],
+    ])('%s', async (_label, arrange, cleanUp, data) => {
       arrange();
       await repairThenEnd({ cleanUp });
 
       await openApp();
       await settle();
 
-      expect(titles()).toEqual(expected);
+      expect(titles()).toEqual([]);
       expectHomeShows(data);
       expect(happened('acquire latch')).toBe(0);
       expect(await cleanupRun()).toBe('done');
@@ -894,7 +922,9 @@ describe('the backup screen after a failed repair (#305)', () => {
     openUrl.mockResolvedValue(undefined);
     interruptedRestore();
     container().beforeCall = (call) => {
-      if (call.startsWith('rename data ')) throw new MockForeignError('EIO /private/secret');
+      if (call.startsWith('rename restore-staging ')) {
+        throw new MockForeignError('EIO /private/secret');
+      }
     };
     await openApp('/more/backup');
     await drawNotice();
@@ -906,7 +936,7 @@ describe('the backup screen after a failed repair (#305)', () => {
 
     const draft = decodeURIComponent(String(openUrl.mock.calls[0]?.[0]));
     expect(draft).toContain('code: restore-recovery-failed');
-    expect(draft).toContain('details: R11-previous');
+    expect(draft).toContain('details: R11-staging');
   });
 
   it('asks only for the restart if nothing else helps', async () => {

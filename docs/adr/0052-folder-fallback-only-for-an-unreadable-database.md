@@ -283,7 +283,8 @@ start. If that fails, the WAL stays (`sqlite3WalClose`, l. 70025).
 - **Residual risk – the rename fails after R9.** With bad storage, `data/` may not be renamed either. If it
   never works, every start ends in `restore-recovery-failed`: an app that still opened before the restore
   no longer does. Both data sets stay complete, but the user reaches neither. This holds for every restore
-  today and gets an issue of its own.
+  today and gets an issue of its own. **Closed for `data/` by the addendum on #396 in
+  [ADR-0012](0012-backup-format-and-restore.md).**
 - Compatibility: no change to the database, the backup format, `restore.json` or the layout of the
   document directory. The new file is in the cache and counts for one build only.
 

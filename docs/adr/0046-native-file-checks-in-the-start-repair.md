@@ -182,7 +182,10 @@ The result of the repair replaces the notice of ADR-0025 §4 for the same restor
   ADR-0025 §4 only if `restore-staging/` is still there. That can happen only after an `undone`
   without a rollback (`undoRestore`: unreadable marker, before or between R11's renames), and only
   until the cleanup has deleted the folder. The notice is true then: the restore was interrupted, the
-  data is unchanged.
+  data is unchanged. Since the addendum on #396 in [ADR-0012](0012-backup-format-and-restore.md), every
+  marker before R11 leads to `undone` too, and a start sets `restore-staging/` aside in each such undo.
+  So it leaves the folder no more, and this message is lost as well. Only the undo of a running restore
+  (#364) still leaves it.
 - In every other case the message is lost: after `restored` the folder has become `data/`, and after
   a rollback it has become `data.failed/` and is deleted. The result is not stored for a later
   start (see "Consequences").

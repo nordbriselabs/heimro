@@ -83,7 +83,8 @@ both data sets stay complete (`data/` and `data.discard/`), as for an occupied P
 R11 already confirms that P1's target is free before anything moves (`restore-swap.ts`,
 `renameIntoPlace`), so P1 cannot fail on an occupied name after the swap. For `safety: 'zip'` it
 now also confirms that `data.damaged-<created_at>/` is free, the target of (b). Both checks run
-before the first rename of R11, at run time and in the start-up R11 row. A name taken at that
+before the first rename of R11, at run time and in the start-up R11 row (since the addendum on #396 in
+[ADR-0012](0012-backup-format-and-restore.md) a start undoes that row instead). A name taken at that
 point means a folder from the very same millisecond, so this is a consistency check, not a new
 case a user will meet.
 
@@ -101,6 +102,10 @@ Rows of ADR-0012 §5 (marker, `data/`, `data.previous/`, `restore-staging/`):
 | `restore.json`, yes, no, no        | "Finish the pass": P1 is done. (b) renames `data.discard/` if it is there; if an earlier attempt already did, (c). Then P3. With an unreadable marker, (b) names the folder by the current time. |
 | `restore-rollback.json`, all rows  | The rollback moves the old data back into `data/` and deletes `pending.zip`; `data.discard/` does not exist. Not affected.                                                                       |
 | anything else                      | `restore-recovery-failed`, nothing renamed or deleted. An occupied target of (b) ends here as well.                                                                                              |
+
+Since the addendum on #396 in [ADR-0012](0012-backup-format-and-restore.md), a start always undoes the
+R11 row, with a valid marker too, and sets `restore-staging/` aside. Only the running restore still goes
+through R11 from there.
 
 With `safety: 'folder'`, R8 wrote no `pending.zip` and P1 already moved the old data to
 `data.damaged-<created_at>/`, so `data.discard/` does not exist and (b) never applies. R0's
@@ -207,8 +212,8 @@ In the start-up recovery PR of #59 and the pass in `restore-swap.ts`, with the f
   older `safety.zip` is unchanged, the marker is gone; a following normal start's cleanup deletes
   neither.
 - The same with no `safety.zip` at all.
-- R12 row and both R11 rows with `pending.zip` missing: pass → `data.damaged-<created_at>/`; R12
-  failing → rollback, old data in `data/`.
+- R12 row and both R11 rows (since the addendum on #396 in ADR-0012 only the second one) with
+  `pending.zip` missing: pass → `data.damaged-<created_at>/`; R12 failing → rollback, old data in `data/`.
 - Unreadable marker in the "finish the pass" row with `pending.zip` missing: the folder is named by
   the injected clock.
 - Unreadable marker in the "finish the pass" row with `pending.zip` and `data.discard/` both

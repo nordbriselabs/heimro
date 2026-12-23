@@ -252,7 +252,7 @@ beforeEach(() => {
   }));
   jest.mocked(ensureDeviceId).mockReturnValue(DEVICE_ID);
   files = createFakeSwapFiles();
-  setUpRestore(files);
+  setUpRestore(files, { row: 'R11-second' });
   latch = createFakeRestoreLatchProcess(files.log);
   guard = createFakeGuardFile();
   scope = {};
@@ -444,6 +444,7 @@ describe('the order and the end of a run', () => {
       'not-needed',
       () => {
         files.fileStat.remove(real(MARKER));
+        files.fileStat.move(real(PREVIOUS), real(DATA));
       },
     ],
   ])('starts the database normally once when %s', async (_label, status, arrange) => {
