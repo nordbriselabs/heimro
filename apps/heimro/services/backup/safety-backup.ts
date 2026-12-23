@@ -33,7 +33,8 @@
  *
  * The caller holds the data lock and ran R0–R7; it writes the marker (R9) with `safety` `zip` after
  * `done`, or `folder` after a confirmed fallback, and deletes `pending.zip` if the restore ends
- * before R9 (ADR-0012 R9). Not wired yet: the restore service does that (#59).
+ * before R9 (ADR-0012 R9). `restore-safety-backup.ts` runs it for a restore: it picks the source and
+ * closes the handle `reopen` opened unless R8 ended `done`.
  *
  * Logs: only `name`, `code` and `step` through `report`, as `runBackupSteps` does.
  */

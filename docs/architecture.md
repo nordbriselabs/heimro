@@ -66,7 +66,8 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   `apps/heimro/services/backup`. `run-restore-recovery.ts` runs that recovery once under the data
   lock, behind the crash guard and the restart latch (ADR-0046 §2), and again when the user asks for
   it (§4), one run at a time (`restore-recovery-slot.ts`). A restore replaces `data/` by renames
-  behind one commit point, after a verified safety backup. Only the schema load
+  behind one commit point, after a verified safety backup (`restore-safety-backup.ts`, which reads
+  the app's one connection, or opens and closes its own if the start could not). Only the schema load
   of a staged copy runs off the JS thread with a timeout; the checks after it run synchronously, a
   residual risk with a device threshold of 5 s that applies only to that block (R4 (b)–R7) and to
   B3, not to other synchronous calls (ADR-0018).
