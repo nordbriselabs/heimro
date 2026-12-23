@@ -106,8 +106,8 @@ export interface StartedDatabase {
    */
   readonly connection: OpenedDatabase | null;
   /**
-   * What this start's data-folder check (`prepareDataFolder`) returned, or null if the start
-   * ended before the check returned. The start cleanup runs the leftover cleanup only after
+   * What this start's data-folder check returned: `ready` only if `data/` (`prepareDataFolder`) and
+   * `snapshots/` (`prepareSnapshotsFolder`) both passed. Null if a check threw or none ran. The start cleanup runs the leftover cleanup only after
    * `ready` (ADR-0025 §1); every other state belongs to start-up recovery. Always `unexpected`
    * with `restore-recovery-failed`.
    */
@@ -156,8 +156,10 @@ export function startDatabase(deps: StartDatabaseDeps): StartedDatabase {
   let dataFolder: DataFolderCheck | null = null;
   try {
     const layout = databaseLayout(supportedDocumentDirectory(deps.files.documentDirectory));
-    dataFolder = prepareDataFolder(deps.files, layout);
-    if (dataFolder !== 'ready' || prepareSnapshotsFolder(deps.files, layout) !== 'ready') {
+    const dataCheck = prepareDataFolder(deps.files, layout);
+    // Set only once both checks returned: `ready` lets the start cleanup delete old backups.
+    dataFolder = dataCheck === 'ready' ? prepareSnapshotsFolder(deps.files, layout) : dataCheck;
+    if (dataFolder !== 'ready') {
       return { status: failed('data-folder-unexpected'), connection: null, dataFolder };
     }
     connection = deps.open(layout.dataDirectory);

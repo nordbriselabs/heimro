@@ -565,20 +565,26 @@ describe('the ways out when the data folder looks unexpected at the start (#342)
   const COPY = 'snapshots/pre-migration-5-6-1796083200000.db';
   const MANUAL = 'backups/manual/1796083200000/Heimro-Backup.zip';
 
-  /** A container that lost `data/`: copies before migrations and backups are all that is left. */
-  function loseDataFolder(): void {
+  /** The real start cleanup of a new runtime, up to its end. */
+  async function runStartCleanup(): Promise<string> {
+    delete (globalThis as { __nordbriseHeimroStartCleanup?: unknown })
+      .__nordbriseHeimroStartCleanup;
+    const cleanup = startCleanup.requestStartCleanup();
+    startCleanup.markFirstScreenShown();
+    return cleanup;
+  }
+
+  /** Two manual backups, of which a normal start deletes the older one, and both safety backups. */
+  function addBackups(): void {
     for (const folder of [
-      'snapshots',
       'backups',
       'backups/manual',
       'backups/manual/1796083200000',
-      // An older backup the leftover cleanup would delete on a normal start.
       'backups/manual/1000',
       'backups/safety',
     ]) {
       makeFolder(inDocuments(folder));
     }
-    writeBytes(inDocuments(COPY), PHOTO_BYTES);
     for (const zip of [
       MANUAL,
       'backups/manual/1000/Heimro-Backup.zip',
@@ -588,6 +594,34 @@ describe('the ways out when the data folder looks unexpected at the start (#342)
       writeBytes(inDocuments(zip), storedZip());
     }
   }
+
+  /** A container that lost `data/`: copies before migrations and backups are all that is left. */
+  function loseDataFolder(): void {
+    addBackups();
+    makeFolder(inDocuments('snapshots'));
+    writeBytes(inDocuments(COPY), PHOTO_BYTES);
+  }
+
+  it.each([
+    ['home.db', true],
+    ['an empty data/', false],
+  ])(
+    'deletes no backup at the start when a file sits at snapshots/ next to %s',
+    async (_case, hasDatabase) => {
+      addBackups();
+      makeFolder(inDocuments('data'));
+      if (hasDatabase) writeBytes(inDocuments('data/home.db'), PHOTO_BYTES);
+      writeBytes(inDocuments('snapshots'), PHOTO_BYTES);
+      const before = container().documentEntries();
+
+      expect(service.liveNoBackupReason()).toBe('data-folder-unexpected');
+      expect(await runStartCleanup()).toBe('not-a-normal-start');
+
+      expect(container().documentEntries()).toEqual(before);
+      expect(before).toContain('backups/manual/1000/Heimro-Backup.zip');
+      expect(before).toContain('backups/safety/pending.zip');
+    },
+  );
 
   it.each([
     ['snapshots/ without data/', []],
@@ -602,11 +636,7 @@ describe('the ways out when the data folder looks unexpected at the start (#342)
       // The real start, the real start cleanup and a refused backup.
       expect(service.liveNoBackupReason()).toBe('data-folder-unexpected');
       expect(heldDatabase()?.connection).toBeNull();
-      const cleanup = startCleanup.requestStartCleanup();
-      startCleanup.markFirstScreenShown();
-      expect(await cleanup).toBe('not-a-normal-start');
-      delete (globalThis as { __nordbriseHeimroStartCleanup?: unknown })
-        .__nordbriseHeimroStartCleanup;
+      expect(await runStartCleanup()).toBe('not-a-normal-start');
       expect(await service.createLiveManualBackup(request())).toEqual({
         status: 'unavailable',
         reason: 'data-folder-unexpected',

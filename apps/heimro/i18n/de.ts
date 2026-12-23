@@ -1035,6 +1035,9 @@ export const de = {
       title: 'Daten für den Support teilen?',
       message:
         'Die Datei ist kein Backup und lässt sich nicht wiederherstellen. Sie ist nicht verschlüsselt und enthält alles aus Heimro: alle Fotos und Dokumente, alle Einträge mit Papierkorb und Verlauf, ältere Datenbestände auf diesem Gerät und Reste endgültig gelöschter Einträge. Wer die Datei hat, kann alles lesen. Heimro löscht sie vom Gerät, sobald diese Seite verlassen wird. Klappt das nicht, versucht Heimro es bei einem späteren Start noch einmal.',
+      // The same after a start that found the data folder in an unexpected state (ADR-0051).
+      messageStartFailed:
+        'Die Datei ist kein Backup und lässt sich nicht wiederherstellen. Sie ist nicht verschlüsselt und enthält, was Heimro auf diesem Gerät noch findet: Einträge mit Papierkorb und Verlauf, ältere Datenbestände und Reste endgültig gelöschter Einträge. Fotos und Dokumente können fehlen. Wer die Datei hat, kann alles lesen. Heimro löscht sie vom Gerät, sobald diese Seite verlassen wird. Klappt das nicht, versucht Heimro es bei einem späteren Start noch einmal.',
       share: 'Teilen',
       cancel: 'Abbrechen',
     },

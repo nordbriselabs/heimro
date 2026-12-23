@@ -949,8 +949,23 @@ describe('when the data folder looks unexpected at the start (#342)', () => {
 
     expect(screen.getByText(/auch ältere Kopien davon/)).toBeOnTheScreen();
     await press(SHARE_SUPPORT_DATA);
+    // The ZIP may hold nothing but copies of the database, so nothing promises the photos.
+    const { message } = alert.last();
+    expect(message).toContain('was Heimro auf diesem Gerät noch findet');
+    expect(message).toContain('Fotos und Dokumente können fehlen');
+    for (const fact of [
+      'kein Backup',
+      'nicht verschlüsselt',
+      'ältere Datenbestände',
+      'Reste endgültig gelöschter Einträge',
+      'Wer die Datei hat, kann alles lesen',
+    ]) {
+      expect(message).toContain(fact);
+    }
+    expect(message).not.toMatch(/alles aus Heimro|alle Fotos/);
     await alert.press('Teilen');
     await settle();
+    expect(screen.queryByText(/alles aus Heimro|alle Fotos|alle Daten als Datei/)).toBeNull();
 
     expect(writeSupportData).toHaveBeenCalledWith('data-folder-unexpected');
     expect(shareSupportData).toHaveBeenCalledWith(SUPPORT_FILE, expect.anything());

@@ -22,6 +22,11 @@ without `home.db`, or `snapshots/` without `data/` (ADR-0049). The app cannot te
 data is still there. If it is not, restarting and updating do not help, and the last copy may lie in
 `backups/` or `snapshots/`. No button led to either, and support data did not pack `snapshots/`.
 
+It also ends that way if a file sits at `snapshots/` while `data/` itself is fine or empty. For this
+case the start still recorded its data-folder check as `ready`. So the start cleanup ran its leftover
+cleanup, as after a normal start, and could delete older manual backups and `pending.zip`. With an
+empty `data/`, `pending.zip` may be the last copy.
+
 ## Decision
 
 **1. Ways out.** In this state Home shows the message with a button to the backup screen. That screen
@@ -39,13 +44,20 @@ once written, so a wrong size leaves it out instead of ending the write. `format
 for the fields ADR-0050 added.
 
 **3. Nothing to pack** ends the write with the reason `nothing-found`, in every state, instead of a
-ZIP with the manifest alone. The message names the support as the next step.
+ZIP with the manifest alone. The message names the support as the next step. The note before sharing
+has its own text for `data-folder-unexpected`: it says that photos and documents may be missing,
+since without `data/` the ZIP holds copies of the database only and `missing` stays 0.
 
 **4. Nothing is deleted.** Sharing only reads `data/`, `data.*`, `snapshots/` and `backups/`, and
 writes only to `<cache>/support/` and `<cache>/shared-backup/`. It takes the data lock directly, never
 through `runDataOperation`, whose leftover cleanup would delete older backups and `pending.zip`. A
 test runs the real start, the start cleanup and all ways out over real files and compares the document
 directory before and after.
+
+The start cleanup deletes no backup either: the start records its check as `ready` only if `snapshots/`
+passed as well. A file there is `unexpected`, and a check that threw leaves no result. In both cases the
+leftover cleanup does not run (ADR-0025 §1). Tests run the start and the start cleanup with a file at
+`snapshots/`, an older manual backup and `pending.zip`, with `home.db` and with an empty `data/`.
 
 **5. No text advises deleting the app or its data.** The message advises against it, because the last
 copy may lie on the device. If nothing is left, the support is the next step.
