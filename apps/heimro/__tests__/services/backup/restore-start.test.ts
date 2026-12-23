@@ -552,9 +552,17 @@ describe('beginRestore after a start that could not check the data folder (#390)
     await expectRefused('data-folder-unexpected');
   });
 
+  it('refuses an empty home.db next to earlier data (#395)', async () => {
+    files.addFile(inDocuments('data/home.db'), new Uint8Array());
+    files.addFile(inDocuments('data/home.db-wal'), new Uint8Array([1]));
+
+    await expectRefused('data-folder-unexpected');
+  });
+
   it.each([
     ['list', FAKE_DOCUMENT_DIRECTORY],
     ['kind', `${FAKE_DOCUMENT_DIRECTORY}/data/home.db`],
+    ['size', `${FAKE_DOCUMENT_DIRECTORY}/data/home.db`],
   ] as const)(
     'refuses if the folder still cannot be read (%s) and reports it',
     async (call, at) => {

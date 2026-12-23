@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it } from '@jest/globals';
 
-import { prepareDataFolder, prepareSnapshotsFolder } from '../../../services/database/data-folder';
+import {
+  dataFolderIsInPlace,
+  prepareDataFolder,
+  prepareSnapshotsFolder,
+} from '../../../services/database/data-folder';
 import { databaseLayout } from '../../../services/database/paths';
 import {
   createFakeDatabaseFiles,
@@ -120,6 +124,85 @@ describe('prepareDataFolder', () => {
       files.addDirectory(inDocuments('data/home.db'));
 
       expect(prepareDataFolder(files, layout)).toBe('unexpected');
+    });
+  });
+
+  describe('with an empty home.db (#395)', () => {
+    beforeEach(() => files.addFile(inDocuments('data/home.db'), 0));
+
+    const inPlace = (over: Partial<FakeDatabaseFiles> = {}): boolean =>
+      dataFolderIsInPlace({ ...files, ...over }, layout);
+
+    it.each<[string, readonly [string, number][]]>([
+      ['nothing else', []],
+      ['its journal', [['data/home.db-journal', 512]]],
+      [
+        'an empty WAL and its index',
+        [
+          ['data/home.db-wal', 0],
+          ['data/home.db-shm', 32_768],
+        ],
+      ],
+      // A restore ended early next to it.
+      ['restore-staging/', [['restore-staging/home.db', 1]]],
+    ])('goes on after a first start that ended early, with %s', (_label, others) => {
+      files.addDirectory(layout.snapshotsDirectory);
+      for (const [path, size] of others) files.addFile(inDocuments(path), size);
+      const before = files.entries();
+
+      expect(prepareDataFolder(files, layout)).toBe('ready');
+      expect(inPlace()).toBe(true);
+      expect(files.entries()).toEqual(before);
+    });
+
+    it.each([
+      ['a stored file', 'data/files/photo/a.jpg'],
+      ['a WAL with content', 'data/home.db-wal'],
+      ['a copy before a migration', 'snapshots/pre-migration-1-2-1.db'],
+      ['an unfinished copy', 'snapshots/pre-migration-1-2-1.db.partial'],
+      ['data.damaged-<ms>/', 'data.damaged-1795107600000/home.db'],
+      ['data.discard/', 'data.discard/home.db'],
+    ])('refuses it next to %s and changes nothing', (_label, path) => {
+      files.addFile(inDocuments(path));
+      const before = files.entries();
+
+      expect(prepareDataFolder(files, layout)).toBe('unexpected');
+      expect(inPlace()).toBe(false);
+      expect(files.entries()).toEqual(before);
+    });
+
+    it('refuses it next to an empty files/', () => {
+      files.addDirectory(inDocuments('data/files'));
+
+      expect(prepareDataFolder(files, layout)).toBe('unexpected');
+    });
+
+    it.each(['data/files/a.jpg', 'data/home.db-wal'])(
+      'sees %s if only the list or only the lookup finds it',
+      (path) => {
+        files.addFile(inDocuments(path));
+        const unlisted: Partial<FakeDatabaseFiles> = {
+          list: (folder) => (folder === layout.dataDirectory ? ['home.db'] : files.list(folder)),
+        };
+        const notFound: Partial<FakeDatabaseFiles> = {
+          kind: (at) =>
+            at === layout.dataDirectory || at === layout.databasePath ? files.kind(at) : 'missing',
+        };
+
+        expect(prepareDataFolder({ ...files, ...unlisted }, layout)).toBe('unexpected');
+        expect(prepareDataFolder({ ...files, ...notFound }, layout)).toBe('unexpected');
+      },
+    );
+
+    it.each(['home.db', 'home.db-wal'])('lets an unreadable size of %s through', (name) => {
+      files.addFile(inDocuments('data/home.db-wal'));
+      const size = (path: string): number => {
+        if (path.endsWith(`/${name}`)) throw new Error('io');
+        return files.size(path);
+      };
+
+      expect(() => prepareDataFolder({ ...files, size }, layout)).toThrow('io');
+      expect(() => inPlace({ size })).toThrow('io');
     });
   });
 

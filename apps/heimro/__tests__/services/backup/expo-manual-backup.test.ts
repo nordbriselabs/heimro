@@ -691,6 +691,85 @@ describe('the ways out when the data folder looks unexpected at the start (#342)
   );
 });
 
+describe('an empty home.db at the start (#395)', () => {
+  const COPY = 'snapshots/pre-migration-5-6-1796083200000.db';
+
+  /** The WAL of a real database with the rows of `seed`, not yet moved into `home.db`. */
+  function walWithRows(): Uint8Array {
+    expect(service.liveNoBackupReason()).toBeNull();
+    seed();
+    const wal = readBytesOf(inDocuments('data/home.db-wal'));
+    releaseDatabase()?.connection?.close();
+    removeTree(inDocuments('data'));
+    removeTree(inDocuments('snapshots'));
+    return wal;
+  }
+
+  function addEmptyDatabase(): void {
+    makeFolder(inDocuments('data'));
+    writeBytes(inDocuments('data/home.db'), new Uint8Array());
+  }
+
+  /** Every file with its bytes. */
+  const contents = (): [string, Uint8Array][] =>
+    container()
+      .documentEntries()
+      .filter((path) => path.includes('.'))
+      .map((path) => [path, readBytesOf(inDocuments(path))]);
+
+  it.each<[string, string, string]>([
+    ['photos', 'data/files', 'data/files/a.jpg'],
+    ['a WAL with the last changes', '', 'data/home.db-wal'],
+    ['a copy before a migration', 'snapshots', COPY],
+  ])('changes nothing next to %s, and offers the ways out', async (_label, folder, trace) => {
+    const wal = walWithRows();
+    expect(wal.length).toBeGreaterThan(0);
+    addEmptyDatabase();
+    if (folder !== '') makeFolder(inDocuments(folder));
+    writeBytes(inDocuments(trace), wal);
+    const entries = container().documentEntries();
+    const before = contents();
+
+    expect(service.liveNoBackupReason()).toBe('data-folder-unexpected');
+    expect(heldDatabase()?.connection).toBeNull();
+    // So no backup of an empty app replaces the last good one.
+    expect(await service.createLiveManualBackup(request())).toEqual({
+      status: 'unavailable',
+      reason: 'data-folder-unexpected',
+    });
+    const { path } = await supportData.writeLiveSupportData('data-folder-unexpected');
+    const text = Array.from(readBytesOf(path), (byte) => String.fromCharCode(byte)).join('');
+    expect(text).toContain(trace);
+    await supportData.discardLiveSupportData();
+
+    expect(container().documentEntries()).toEqual(entries);
+    expect(contents()).toEqual(before);
+  });
+
+  // What SQLite leaves if the app ends while it writes the first page: the header of a rollback
+  // journal for a database that had no page yet.
+  const FIRST_JOURNAL = new Uint8Array(512);
+  FIRST_JOURNAL.set([0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7]);
+  FIRST_JOURNAL.set([0, 0, 2, 0, 0, 0, 0x10, 0], 20);
+
+  it.each<[string, Readonly<Record<string, Uint8Array>>]>([
+    ['nothing else', {}],
+    ['its journal', { 'data/home.db-journal': FIRST_JOURNAL }],
+    [
+      'an empty journal and an empty WAL',
+      { 'data/home.db-journal': new Uint8Array(), 'data/home.db-wal': new Uint8Array() },
+    ],
+  ])('starts normally after a first start that ended early, with %s', (_label, sideFiles) => {
+    addEmptyDatabase();
+    makeFolder(inDocuments('snapshots'));
+    for (const [path, bytes] of Object.entries(sideFiles)) writeBytes(inDocuments(path), bytes);
+
+    expect(service.liveNoBackupReason()).toBeNull();
+    expect(heldDatabase()?.status.kind).toBe('ready');
+    expect(readBytesOf(inDocuments('data/home.db')).length).toBeGreaterThan(0);
+  });
+});
+
 describe('the ways out after a failed repair of an interrupted restore (#305)', () => {
   it.each([false, true])(
     'shares what is left and changes nothing (restart required: %s)',

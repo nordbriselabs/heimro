@@ -2,7 +2,7 @@
  * Adapter: `DatabaseFiles` (and so home-core's `SnapshotFiles`) over expo-file-system's `File`,
  * `Directory` and `Paths`. Converts the plain paths home-core and SQLite use into `file://` URIs.
  */
-import { Directory, File, Paths } from 'expo-file-system';
+import { Directory, File, FileMode, Paths } from 'expo-file-system';
 
 import {
   BACKUP_WORK_FOLDER,
@@ -70,6 +70,16 @@ export class DirectoryListingFailedError extends Error {
 
   constructor() {
     super('the folder could not be listed');
+  }
+}
+
+/** The size of a file could not be read, so it may not count as empty. `message` holds no path. */
+export class FileSizeUnreadableError extends Error {
+  override readonly name = 'FileSizeUnreadableError';
+  readonly code = 'fileSizeUnreadable';
+
+  constructor() {
+    super('the size of the file could not be read');
   }
 }
 
@@ -185,6 +195,7 @@ export function createExpoDatabaseFiles(): DatabaseFiles {
     kind: entryKind,
     exists: (path) => entryKind(path) !== 'missing',
     list: (path) => entryNames(new Directory(pathToFileUri(path))),
+    size: fileSize,
     createDirectory: (path) => {
       new Directory(pathToFileUri(path)).create({ intermediates: false, idempotent: false });
     },
@@ -198,6 +209,30 @@ export function createExpoDatabaseFiles(): DatabaseFiles {
       new File(pathToFileUri(path)).delete();
     },
   };
+}
+
+/**
+ * The size of the file at `path`, without a native module of our own (ADR-0046 §1).
+ *
+ * `File.size` of expo-file-system 58 answers 0 for every error (`FileSystemModule.kt`,
+ * `FileSystemModule.swift`), so a 0 counts only if an open handle says the same: opening throws, and
+ * the handle's size is null if it cannot be read. Any other size needs no handle, and that matters
+ * for `home.db`: closing one would drop the locks another connection of this process holds on it.
+ *
+ * @throws {FileSizeUnreadableError} if the size cannot be read.
+ * @throws whatever opening the file throws.
+ */
+function fileSize(path: string): number {
+  const file = new File(pathToFileUri(path));
+  const { size } = file;
+  if (size > 0) return size;
+  const handle = file.open(FileMode.ReadOnly);
+  try {
+    if (handle.size === null) throw new FileSizeUnreadableError();
+    return handle.size;
+  } finally {
+    handle.close();
+  }
 }
 
 function entryKind(path: string): EntryKind {

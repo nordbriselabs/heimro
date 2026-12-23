@@ -280,6 +280,23 @@ describe('createExpoLeftoverFiles', () => {
     });
   });
 
+  describe('size', () => {
+    it('reads the size of a file by lstat, also in data/', () => {
+      addFile(`${DATA}/home.db-wal`, new Uint8Array());
+
+      expect(createFiles().size(`${DATA}/home.db`)).toBe(1);
+      expect(createFiles().size(`${DATA}/home.db-wal`)).toBe(0);
+    });
+
+    it('throws for anything but a file, and never answers 0', () => {
+      addSymlink(`${DATA}/link`, `${DATA}/home.db`);
+
+      for (const path of [DATA, `${DATA}/none`, `${DATA}/link`]) {
+        expect(() => createFiles().size(path)).toThrow(UnexpectedEntryKindError);
+      }
+    });
+  });
+
   describe('never touches data/', () => {
     it.each([
       ['removeFile', `${DATA}/home.db`],

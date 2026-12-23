@@ -141,6 +141,11 @@ export function createExpoLeftoverFiles(loadFileStat: () => ListingFileStat): Le
     documentDirectory,
     kind,
     list,
+    size: (path) => {
+      const entry = fileStat().lstat(path);
+      if (entry?.type !== 'file') throw new UnexpectedEntryKindError('file');
+      return entry.size;
+    },
     removeFile,
     removeDirectory: (path) => {
       confirmEntry(path, 'directory');

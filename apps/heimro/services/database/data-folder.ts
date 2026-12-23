@@ -13,6 +13,7 @@ import {
   RESTORE_ROLLBACK_MARKER_FILE,
   RESTORE_STAGING_FOLDER,
 } from '../backup/backup-layout';
+import { STORED_FILES_FOLDER } from '../backup/snapshot-files';
 import { DATA_FOLDER, DATABASE_FILE, joinPath, type DatabaseLayout } from './paths';
 
 /** What sits at a path, without following a symbolic link where the platform allows it. */
@@ -31,12 +32,17 @@ export interface DatabaseFiles extends SnapshotFiles {
   kind(path: string): EntryKind;
   /** The names of the entries directly inside the directory `path`. */
   list(path: string): readonly string[];
+  /**
+   * The size of the file `path` in bytes. Throws if it cannot be read or `path` is no file, and
+   * never answers 0 for that: an empty `home.db` can count as a first start.
+   */
+  size(path: string): number;
   /** Creates the directory `path`, whose parent exists; throws if anything sits at `path`. */
   createDirectory(path: string): void;
 }
 
 /** The file operations that only read. */
-type DataFolderReads = Pick<DatabaseFiles, 'kind' | 'list'>;
+type DataFolderReads = Pick<DatabaseFiles, 'kind' | 'list' | 'size'>;
 
 /** Whether the start may open the database, and why not. */
 export type DataFolderCheck =
@@ -62,6 +68,9 @@ export const SWAP_FOLDERS: readonly string[] = [DATA_PREVIOUS_FOLDER, DATA_FAILE
 /** `data.previous/`, `data.failed/`, `data.discard/`, `data.damaged-<ms>/`. */
 const DATA_FOLDER_VARIANT_PREFIX = `${DATA_FOLDER}.`;
 
+/** SQLite's write-ahead log next to `home.db`. */
+const DATABASE_WAL_FILE = `${DATABASE_FILE}-wal`;
+
 /**
  * Checks the document directory and creates `data/` on a first start. Follows the two rows of
  * ADR-0012 section 5 without a marker:
@@ -69,9 +78,11 @@ const DATA_FOLDER_VARIANT_PREFIX = `${DATA_FOLDER}.`;
  * - `data/` exists and neither `data.previous/` nor `data.failed/` does: a normal start.
  *   `restore-staging/`, `data.discard/` and `data.damaged-<ms>/` may exist: the leftover cleanup
  *   (`services/backup/leftover-cleanup.ts`) removes the first two, and only the user deletes
- *   `data.damaged-<ms>/`. Inside `data/`, `home.db` must be a file, or `data/` must be empty (a first start that ended before the database was created). A `data/` with other
- *   entries but no `home.db` lost its database: opening would create an empty one over the
- *   user's files, so it is `unexpected`.
+ *   `data.damaged-<ms>/`. Inside `data/`, `home.db` must be a file, or `data/` must be empty (a first
+ *   start that ended before the database was created). A `data/` with other entries but no `home.db`
+ *   lost its database: opening would create an empty one over the user's files, so it is
+ *   `unexpected`. An empty `home.db` is a first start that ended before SQLite wrote to it, but only
+ *   if nothing shows earlier data (`showsEarlierData`, ADR-0053); otherwise it is `unexpected` too.
  * - Neither `data/`, `restore-staging/`, `snapshots/` nor any `data.*` entry exists: a first start,
  *   the only case where `data/` is created. `snapshots/` counts because it is created only after
  *   `data/` (`prepareSnapshotsFolder`) and never deleted: alone, it shows that `data/` was lost
@@ -111,7 +122,7 @@ function lookAtDataFolder(
   const dataKind = files.kind(layout.dataDirectory);
   if (dataKind === 'directory') {
     if (names.some((name) => SWAP_FOLDERS.includes(name))) return 'unexpected';
-    return checkDatabaseFile(files, layout);
+    return checkDatabaseFile(files, layout, names);
   }
   if (dataKind === 'file' || !isFirstStart(names)) return 'unexpected';
   // Looked up, not taken from `names`: the list may be incomplete (`expo-database-files.ts`).
@@ -135,15 +146,63 @@ export function prepareSnapshotsFolder(
   return 'ready';
 }
 
-function checkDatabaseFile(files: DataFolderReads, layout: DatabaseLayout): DataFolderCheck {
-  const databaseKind = files.kind(joinPath(layout.dataDirectory, DATABASE_FILE));
-  if (databaseKind === 'file') return 'ready';
+/** `documentNames` are the names in the document directory. */
+function checkDatabaseFile(
+  files: DataFolderReads,
+  layout: DatabaseLayout,
+  documentNames: readonly string[],
+): DataFolderCheck {
+  const databaseKind = files.kind(layout.databasePath);
+  if (databaseKind === 'file') {
+    if (files.size(layout.databasePath) > 0) return 'ready';
+    return showsEarlierData(files, layout, documentNames) ? 'unexpected' : 'ready';
+  }
   if (databaseKind === 'missing' && files.list(layout.dataDirectory).length === 0) return 'ready';
   return 'unexpected';
 }
 
-function isFirstStart(names: readonly string[]): boolean {
-  return !names.some(
-    (name) => name === RESTORE_STAGING_FOLDER || name.startsWith(DATA_FOLDER_VARIANT_PREFIX),
+/**
+ * Whether anything next to an empty `home.db` shows that the app had data before (ADR-0053). SQLite
+ * would make the empty file a new database and delete its WAL, which can hold the last changes. A
+ * first start that ended early leaves none of these:
+ *
+ * - an old data folder (`data.*`), as for a first start;
+ * - `data/files/`, which is created with the first stored file, so after the database;
+ * - a WAL with content: SQLite writes to it only once `home.db` has its first page;
+ * - an entry in `snapshots/`: a copy, also an unfinished one, is taken only of a database with data.
+ *
+ * `home.db-journal` is no sign: SQLite uses it while it writes the first page. Neither is
+ * `restore-staging/`, which a restore that ended early leaves next to any `data/`.
+ *
+ * Names in `data/` are both listed and looked up, since either can miss an entry that is there
+ * (`expo-database-files.ts`).
+ *
+ * @throws whatever `files` throws; the state is unknown then.
+ */
+function showsEarlierData(
+  files: DataFolderReads,
+  layout: DatabaseLayout,
+  documentNames: readonly string[],
+): boolean {
+  if (documentNames.some(isDataFolderVariant)) return true;
+  const names = files.list(layout.dataDirectory);
+  const isThere = (name: string): boolean =>
+    names.includes(name) || files.kind(joinPath(layout.dataDirectory, name)) !== 'missing';
+  if (isThere(STORED_FILES_FOLDER)) return true;
+  if (isThere(DATABASE_WAL_FILE)) {
+    if (files.size(joinPath(layout.dataDirectory, DATABASE_WAL_FILE)) > 0) return true;
+  }
+  // A file at `snapshots/` is refused by `prepareSnapshotsFolder` and `dataFolderIsInPlace`.
+  return (
+    files.kind(layout.snapshotsDirectory) === 'directory' &&
+    files.list(layout.snapshotsDirectory).length > 0
   );
+}
+
+function isFirstStart(names: readonly string[]): boolean {
+  return !names.some((name) => name === RESTORE_STAGING_FOLDER || isDataFolderVariant(name));
+}
+
+function isDataFolderVariant(name: string): boolean {
+  return name.startsWith(DATA_FOLDER_VARIANT_PREFIX);
 }
