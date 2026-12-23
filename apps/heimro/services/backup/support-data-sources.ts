@@ -81,7 +81,10 @@ export class SupportDataSourceOutsideError extends Error {
  * @param documentDirectory the app's document directory, a plain absolute path.
  * @throws {SupportDataSourceOutsideError} if a file resolves outside its data folder.
  * @throws whatever `FileStat` or `list` throws: an unreadable entry ends the support data, it is
- *   never silently left out.
+ *   never silently left out. The native `list` types every entry of the folder, so one defective
+ *   entry in `data/files/` is enough, whatever its name. Kept that way (#335): `list` does not say
+ *   which entry failed, so skipping it would take the expo-file-system listing, which may be
+ *   incomplete without an error, and the ZIP has no field to say that a file is missing.
  */
 export function findSupportDataSources(
   documentDirectory: string,
@@ -156,7 +159,8 @@ function collectStoredFiles(
     storedFolder === '' ? storedFilesPath : joinPath(storedFilesPath, storedFolder);
   for (const name of [...files.list(listedPath)].sort()) {
     const storedPath = storedFolder === '' ? name : `${storedFolder}${SEPARATOR}${name}`;
-    // Checked before the entry is touched, so a name outside the rule is never even `lstat`ed.
+    // A name outside the rule is not looked at further. The native `list` has already typed it,
+    // and would have thrown if that failed (`findSupportDataSources`).
     if (!isStoredFilePath(storedPath)) continue;
     const relativePath = `${STORED_FILES_FOLDER}${SEPARATOR}${storedPath}`;
     const entry = files.fileStat.lstat(joinPath(folder.path, relativePath));
