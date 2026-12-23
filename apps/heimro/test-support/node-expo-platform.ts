@@ -185,6 +185,17 @@ export function createNodeFileSystem(container: NodeContainer) {
       fs.unlinkSync(this.path);
       container.changes.push(this.path);
     }
+    /** Writes `text`, plain ASCII, into the empty file. */
+    writeSync(text: string): void {
+      const fd = fs.openSync(this.path, 'r+');
+      const bytes = Uint8Array.from(text, (char) => char.charCodeAt(0));
+      fs.writeSync(fd, bytes, 0, bytes.length, 0);
+      fs.closeSync(fd);
+      container.changes.push(this.path);
+    }
+    textSync(): string {
+      return String.fromCharCode(...fs.readFileSync(this.path));
+    }
     open(mode: string) {
       const fd = fs.openSync(this.path, mode === 'r' ? 'r' : 'r+');
       const handle = {

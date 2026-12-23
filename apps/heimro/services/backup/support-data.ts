@@ -115,9 +115,10 @@ export function isSupportDataZipPath(cacheDirectory: string, path: string): bool
 /**
  * The dead ends of ADR-0012 §9 that offer support data, in the order of the list in ADR-0019 §2
  * (which also takes in ADR-0014 §7.11 and ADR-0017 §3.3), plus `restore-staging-failed` of
- * ADR-0030 §5; the manifest's `state`. It says which `state` support data may carry, not when the
- * screen offers it: that follows each code's next step. `backup-too-large` is one for every cap, because while a cap of format v1 is in the way
- * no backup can be made and support data is the only way to get photos and invoices out.
+ * ADR-0030 §5 and `data-folder-unexpected` of ADR-0051; the manifest's `state`. It says which
+ * `state` support data may carry, not when the screen offers it: that follows each code's next step.
+ * `backup-too-large` is one for every cap, because while a cap of format v1 is in the way no backup
+ * can be made and support data is the only way to get photos and invoices out.
  */
 export const SUPPORT_DATA_STATES = [
   'restore-recovery-failed',
@@ -127,10 +128,14 @@ export const SUPPORT_DATA_STATES = [
   'archive-failed',
   'backup-too-large',
   'restore-staging-failed',
+  'data-folder-unexpected',
 ] as const;
 
 /** The dead end support data is written for (ADR-0012 §9). */
 export type SupportDataState = (typeof SUPPORT_DATA_STATES)[number];
+
+/** The state whose support data also holds `snapshots/`: `data/` may be lost (ADR-0051 §2). */
+const STATE_WITH_SNAPSHOTS: SupportDataState = 'data-folder-unexpected';
 
 /**
  * The manifest's `wal_checkpoint` (ADR-0028 §2): what the checkpoint before packing did. The three
@@ -251,9 +256,10 @@ export type SupportDataFailure =
       readonly code: 'support-data-failed';
       /**
        * `file-changed`: a file's size or content changed while it was read; trying again can
-       * help. `error`: any other failure – an I/O error, a broken port, a bug.
+       * help. `nothing-found`: there is nothing support data packs, and nothing it could not read.
+       * `error`: any other failure – an I/O error, a broken port, a bug.
        */
-      readonly reason: 'file-changed' | 'error';
+      readonly reason: 'file-changed' | 'nothing-found' | 'error';
     };
 
 /**
@@ -457,8 +463,8 @@ const LETS_WRITES_THROUGH = { blocksWrites: false } as const;
  * write until it settles (ADR-0012 §6); the previous support data is deleted first.
  *
  * @throws {SupportDataError} only: `insufficient-storage`, or `support-data-failed` with reason
- *   `file-changed` or `error`. What it wrote under `<cache>/support/` is deleted before it
- *   rejects; if that fails too, the next start deletes it.
+ *   `file-changed`, `nothing-found` or `error`. What it wrote under `<cache>/support/` is deleted
+ *   before it rejects; if that fails too, the next start deletes it.
  */
 export function writeSupportData(options: WriteSupportDataOptions): Promise<WrittenSupportData> {
   return options.lock.runExclusive(async () => {
@@ -544,11 +550,16 @@ async function writeSteps(options: WriteSupportDataOptions): Promise<WrittenSupp
     walCheckpointMisses: options.walCheckpointMisses(),
     purgeFilesKept: options.purgeFilesKept(),
   };
-  const found = findSupportDataSources(options.documentDirectory, files);
+  const found = findSupportDataSources(options.documentDirectory, files, {
+    withSnapshots: options.state === STATE_WITH_SNAPSHOTS,
+  });
+  if (found.sources.length === 0 && !isIncomplete(found.missing)) {
+    throw new SupportDataError({ code: 'support-data-failed', reason: 'nothing-found' });
+  }
   // Before the long read of step 4, so a full device is reported at once.
   checkSpace(encodeSupportDataManifest({ ...facts, missing: found.missing }), found.sources, files);
   const { checked, missing } = await checksumSources(found, files);
-  if (checked.length === 0 && isIncomplete(missing)) throw new SupportDataUnreadableError();
+  if (checked.length === 0) throw new SupportDataUnreadableError();
   const manifest = encodeSupportDataManifest({ ...facts, missing });
   // Again: step 4 may have left files out and changed the manifest.
   const checkedSize = checkSpace(manifest, checked, files);
@@ -653,13 +664,14 @@ async function checksumOf(source: SupportDataSource, files: SupportDataFiles): P
 /**
  * Returns if `source`, whose read failed with `error`, may be left out, and throws `error` if not:
  * - a file outside its data folder always ends the support data;
- * - so does a database file that changed, since trying again can still get it. A stored file never
- *   changes once written, so one with another size is damaged and trying again does not help.
+ * - so does a file that may change and did, `home.db` or its WAL, since trying again can still get
+ *   it. A file that never changes once written is damaged if it has another size
+ *   (`SupportDataSource.neverChanges`).
  */
 function assertLeavingOut(source: SupportDataSource, error: unknown): void {
   const failure = firstFailure(error);
   if (failure instanceof SupportDataSourceOutsideError) throw error;
-  if (source.kind !== 'storedFiles' && isFileChange(failure)) throw error;
+  if (!source.neverChanges && isFileChange(failure)) throw error;
 }
 
 /** Whether a file's size or content changed while it was read. */

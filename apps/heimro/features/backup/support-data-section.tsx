@@ -1,6 +1,6 @@
 /**
- * "Daten für den Support teilen" below a failed backup (ADR-0012 §9): what the file is, the button,
- * and how writing and sharing it went.
+ * "Daten für den Support teilen" below a failed backup or start (ADR-0012 §9, ADR-0051): what the
+ * file is, the button, and how writing and sharing it went.
  */
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
@@ -21,6 +21,8 @@ import type { SupportDataOnDevice, SupportDataProgress } from './use-support-dat
 
 /** Props of `SupportDataSection`. */
 export interface SupportDataSectionProps {
+  /** What the file is for, already translated. */
+  readonly intro: string;
   readonly progress: SupportDataProgress;
   readonly disabled: boolean;
   readonly onShare: () => void;
@@ -29,14 +31,14 @@ export interface SupportDataSectionProps {
 }
 
 export function SupportDataSection(props: SupportDataSectionProps) {
-  const { progress, disabled, onShare, manageStorage } = props;
+  const { intro, progress, disabled, onShare, manageStorage } = props;
   const { t } = useTranslation();
   const message = messageOf(progress, manageStorage, t);
   useAnnouncement(progress, announcementOf(message));
 
   return (
     <View style={styles.section}>
-      <Text>{t('supportData.intro')}</Text>
+      <Text>{intro}</Text>
       {progress.kind === 'writing' ? (
         <>
           <ActivityIndicator accessible={false} />
@@ -141,9 +143,14 @@ function failureText(failure: SupportDataFailure, t: TFunction): string {
     const megabytes = format.number(megabytesRoundedUp(failure.bytesNeeded));
     return t('supportData.failed.storageFull', { megabytes });
   }
-  return failure.reason === 'file-changed'
-    ? t('supportData.failed.fileChanged')
-    : t('supportData.failed.error');
+  switch (failure.reason) {
+    case 'file-changed':
+      return t('supportData.failed.fileChanged');
+    case 'nothing-found':
+      return t('supportData.failed.nothingFound');
+    case 'error':
+      return t('supportData.failed.error');
+  }
 }
 
 const styles = StyleSheet.create({ section: { gap: 12 } });

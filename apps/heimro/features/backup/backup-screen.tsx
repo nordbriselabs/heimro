@@ -2,8 +2,9 @@
  * The backup screen (#284, ADR-0012, ADR-0044): creates a checked backup and hands it to the share
  * dialog. What the backup holds and that it is unencrypted stands above every button that leads to
  * sharing. After a failure it offers the ways out of ADR-0012 §9: every finished manual backup,
- * a copy of each safety backup, support data and the support. It needs no data access,
- * so it also works when the database did not start.
+ * a copy of each safety backup, support data and the support. It needs no data access, so it also
+ * works when the database did not start. If the data folder looked unexpected then, it offers the
+ * same ways out at once and no backup (ADR-0051).
  */
 import { router } from 'expo-router';
 import type { TFunction } from 'i18next';
@@ -38,7 +39,13 @@ import {
   SupportDataSection,
   SupportDataWaitNote,
 } from './support-data-section';
-import { useBackup, type BackupService, type BackupView, type ShareProgress } from './use-backup';
+import {
+  useBackup,
+  type BackupService,
+  type BackupView,
+  type ShareProgress,
+  type StartFailedState,
+} from './use-backup';
 import { useSafetyBackup, type SafetyBackupProgress } from './use-safety-backup';
 import { useSupportData, type SupportDataProgress } from './use-support-data';
 
@@ -88,7 +95,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
         </View>
       ) : null}
       {message === null ? null : <MessageBox message={message} />}
-      {view.kind !== 'failed' || supportState === null ? null : (
+      {!('safetyBackups' in view) || supportState === null ? null : (
         <SafetyBackupSection
           backups={view.safetyBackups}
           progress={safetyBackup.progress}
@@ -100,6 +107,11 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
       <SafetyBackupWaitNote copy={safetyBackup.copy} />
       {supportState === null ? null : (
         <SupportDataSection
+          intro={
+            view.kind === 'start-failed'
+              ? t('supportData.introStartFailed')
+              : t('supportData.intro')
+          }
           progress={supportData.progress}
           disabled={copyBusy || isSharing(view)}
           onShare={() => supportData.share(supportState)}
@@ -131,6 +143,7 @@ function offersCreate(view: BackupView): boolean {
     case 'busy':
     case 'failed':
     case 'blocked':
+    case 'start-failed':
     case 'unavailable':
       return false;
   }
@@ -143,11 +156,12 @@ function isCopyBusy(progress: SupportDataProgress['kind'] | SafetyBackupProgress
 
 /** Whether the share dialog of a backup is open. */
 function isSharing(view: BackupView): boolean {
-  return (view.kind === 'created' || view.kind === 'failed') && view.share.state === 'sharing';
+  return 'share' in view && view.share.state === 'sharing';
 }
 
 /** The dead end support data is offered for, or null where ADR-0012 §9 has no ways out. */
 function supportStateOf(view: BackupView, t: TFunction): SupportDataState | null {
+  if (view.kind === 'start-failed') return view.state;
   if (view.kind !== 'failed' || !failureMessageOf(view.failure, t).waysOut) return null;
   const { code } = view.failure;
   // Never with ways out; this only tells the compiler.
@@ -212,6 +226,11 @@ function useMessage(input: MessageInput): Message | null {
     label: t('backup.contactSupport'),
     onPress: () => void service.contactSupport(diagnosis),
   });
+  const finishedButtons = (finished: readonly ShareableManualBackup[]): MessageButton[] =>
+    finished.map(({ takenAt, shareablePath }) => ({
+      ...sharePreviousButton(shareablePath, momentOf(takenAt, t), { t, share }),
+      disabled: copyBusy,
+    }));
 
   switch (view.kind) {
     case 'idle':
@@ -257,16 +276,29 @@ function useMessage(input: MessageInput): Message | null {
         lines: [
           ...notSharedLines(finished, progress, t),
           ...error.lines,
-          ...finishedLines(finished, progress, t),
+          ...finishedLines(finished, t),
+          ...(progress.shared.length > 0 ? [t('backup.previous.waitForArrival')] : []),
         ],
         buttons: [
           ...buttons,
-          ...finished.map(({ takenAt, shareablePath }) => ({
-            ...sharePreviousButton(shareablePath, momentOf(takenAt, t), { t, share }),
-            disabled: copyBusy,
-          })),
+          ...finishedButtons(finished),
           supportButton(backupFailureDiagnosis(failure)),
         ],
+      };
+    }
+    case 'start-failed': {
+      const { state, finished, safetyBackups, share: progress } = view;
+      const noBackup = finished.length === 0 && safetyBackups.length === 0;
+      return {
+        tone: 'error',
+        title: t('safeMode.title.cannotOpen'),
+        lines: [
+          ...notSharedLines(finished, progress, t),
+          t('safeMode.message.dataFolderUnexpected'),
+          ...finishedLines(finished, t),
+          ...(noBackup ? [t('backup.noneFound')] : []),
+        ],
+        buttons: [...finishedButtons(finished), supportButton({ code: state })],
       };
     }
     case 'blocked': {
@@ -305,7 +337,7 @@ function useMessage(input: MessageInput): Message | null {
   }
 }
 
-function unavailableText(reason: NoBackupReason, t: TFunction): string {
+function unavailableText(reason: Exclude<NoBackupReason, StartFailedState>, t: TFunction): string {
   switch (reason) {
     case 'storage-full':
       return t('backup.unavailable.storageFull');
@@ -405,15 +437,10 @@ function notSharedLines(
 /** What to know about sharing the finished backups, or nothing if there is none. */
 function finishedLines(
   finished: readonly ShareableManualBackup[],
-  progress: ShareProgress,
   t: TFunction,
 ): readonly string[] {
   if (finished.length === 0) return [];
-  return [
-    t('backup.previous.share'),
-    t('backup.previous.holdsDeleted'),
-    ...(progress.shared.length > 0 ? [t('backup.previous.waitForArrival')] : []),
-  ];
+  return [t('backup.previous.share'), t('backup.previous.holdsDeleted')];
 }
 
 function sharePreviousButton(

@@ -114,8 +114,9 @@ ADR-0012):
    `setUpConnection`, `runMigrations` (a `VACUUM INTO` copy into `snapshots/` first) and
    `ensureDeviceId`.
 3. The status (`ready` or `failed` with a reason, `restartRequired` and `storageFull`) stays in a
-   `globalThis` slot, so Fast Refresh never opens `home.db` twice. The messages for a failure
-   come with the safe-mode screen.
+   `globalThis` slot, so Fast Refresh never opens `home.db` twice. For `data-folder-unexpected`,
+   Home and the backup screen show the message and offer what is left on the device (ADR-0051); the
+   other messages come with the safe-mode screen.
 
 Android needs API 26 (8.0) or newer: `expo-build-properties` sets `minSdkVersion` 26 in
 `app.json`, because below it expo-file-system renames a file by copying and deleting, which could

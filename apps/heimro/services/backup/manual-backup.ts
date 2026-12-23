@@ -43,6 +43,11 @@ export type NoBackupReason =
   | 'storage-full'
   /** The database did not start and there is no connection a backup could read. */
   | 'not-opened'
+  /**
+   * The start refused the data folder: `data/` may be lost, so the screen offers what is left on
+   * the device instead (ADR-0051).
+   */
+  | 'data-folder-unexpected'
   /** A ROLLBACK failed, at the start or later: only a full restart opens the database again. */
   | 'restart-required'
   /** The check of an earlier backup hangs and holds the data lock until the app is closed. */

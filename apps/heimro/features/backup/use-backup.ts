@@ -24,6 +24,7 @@ import type {
 } from '../../services/backup/manual-backup';
 import type { ShareableManualBackup } from '../../services/backup/previous-manual-backup';
 import type { SafetyBackupKind } from '../../services/backup/safety-backup-copy';
+import type { SupportDataState } from '../../services/backup/support-data';
 import type { AskDialog } from '../../services/dialog';
 import type { SupportDiagnosis } from '../../services/support/contact-support';
 import { nextFrame } from './next-frame';
@@ -40,7 +41,7 @@ export interface BackupService extends SupportDataService, SafetyBackupService {
   share(zipPath: string): Promise<void>;
   /**
    * Every intact manual backup on the device, newest first, for the ways out of a failed backup
-   * (ADR-0012 §9); never throws.
+   * or a failed start (ADR-0012 §9, ADR-0051); never throws.
    */
   finishedBackups(): readonly ShareableManualBackup[];
   /** Opens the email draft; never rejects. */
@@ -84,7 +85,21 @@ export type BackupView =
       readonly share: ShareProgress;
     }
   | { readonly kind: 'blocked'; readonly blocked: BlockedBackup }
-  | { readonly kind: 'unavailable'; readonly reason: NoBackupReason };
+  /** The app could not open the data at its start, but what is left on the device can be shared. */
+  | {
+      readonly kind: 'start-failed';
+      readonly state: StartFailedState;
+      readonly finished: readonly ShareableManualBackup[];
+      readonly safetyBackups: readonly SafetyBackupKind[];
+      readonly share: ShareProgress;
+    }
+  | {
+      readonly kind: 'unavailable';
+      readonly reason: Exclude<NoBackupReason, StartFailedState>;
+    };
+
+/** The failed starts whose ways out the screen offers at once (ADR-0051). */
+export type StartFailedState = Extract<NoBackupReason, SupportDataState>;
 
 /** The state and what the screen's buttons do. */
 export interface BackupState {
@@ -111,7 +126,18 @@ const WORKING: BackupView = Object.freeze({ kind: 'busy', phase: 'working', canc
 
 function initialView(service: BackupService): BackupView {
   const reason = service.noBackupReason();
-  return reason === null ? { kind: 'idle' } : { kind: 'unavailable', reason };
+  return reason === null ? { kind: 'idle' } : unavailableView(reason, service);
+}
+
+function unavailableView(reason: NoBackupReason, service: BackupService): BackupView {
+  if (reason !== 'data-folder-unexpected') return { kind: 'unavailable', reason };
+  return {
+    kind: 'start-failed',
+    state: reason,
+    finished: service.finishedBackups(),
+    safetyBackups: service.finishedSafetyBackups(),
+    share: NOT_SHARED,
+  };
 }
 
 function viewOf(outcome: CreateBackupOutcome, service: BackupService): BackupView {
@@ -127,7 +153,7 @@ function viewOf(outcome: CreateBackupOutcome, service: BackupService): BackupVie
       return { kind: 'failed', failure, unprotected, finished, safetyBackups, share: NOT_SHARED };
     }
     case 'unavailable':
-      return { kind: 'unavailable', reason: outcome.reason };
+      return unavailableView(outcome.reason, service);
     case 'restart-required':
     case 'cleanup-failed':
       return { kind: 'blocked', blocked: outcome };
@@ -195,7 +221,7 @@ export function useBackup(service: BackupService, ask: AskDialog): BackupState {
       const show = (state: ShareProgress['state']): void => {
         if (!mounted.current) return;
         setView((shown) => {
-          if (shown.kind !== 'created' && shown.kind !== 'failed') return shown;
+          if (!('share' in shown)) return shown;
           const { shared } = shown.share;
           const next = state === 'ready' ? [...shared, zipPath] : shared;
           return { ...shown, share: { state, zipPath, shared: next } };

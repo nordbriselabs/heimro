@@ -26,6 +26,7 @@ import {
   type UnprotectedBackup,
 } from '../../../services/backup/manual-backup';
 import { ShareableZip } from '../../../services/backup/shareable-zip';
+import { SupportDataError } from '../../../services/backup/support-data';
 import type { AskDialog } from '../../../services/dialog';
 import { spyOnAlert } from '../../../test-support/alert-spy';
 import {
@@ -884,6 +885,120 @@ describe('when no backup can be made', () => {
     } else {
       expect(noButton('Speicher verwalten')).toBeNull();
     }
+  });
+});
+
+describe('when the data folder looks unexpected at the start (#342)', () => {
+  const SUPPORT_FILE = '/cache/support/a/support.zip';
+  const NO_BACKUP = /kein Backup gefunden, das sich teilen lässt/;
+
+  /** The service after such a start; `overrides` changes what is left on the device. */
+  const startFailedService = (overrides: Partial<BackupService> = {}): BackupService =>
+    fakeService({
+      noBackupReason: () => 'data-folder-unexpected',
+      finishedBackups: () => [{ takenAt: PREVIOUS_MS, shareablePath: PREVIOUS_ZIP }],
+      finishedSafetyBackups: () => ['pending', 'safety'],
+      ...overrides,
+    });
+
+  it('offers every backup, support data and the support at once, and no new backup', async () => {
+    const share = jest.fn<BackupService['share']>().mockResolvedValue();
+    const contactSupport = jest.fn<BackupService['contactSupport']>().mockResolvedValue();
+    const copySafetyBackup = jest
+      .fn<BackupService['copySafetyBackup']>()
+      .mockResolvedValue('/cache/shared-backup/a/copy.zip');
+    await render(
+      <BackupScreen
+        service={startFailedService({
+          share,
+          contactSupport,
+          copySafetyBackup,
+          shareSafetyBackupCopy: () => Promise.resolve(),
+        })}
+      />,
+    );
+
+    expect(screen.getByText('Daten können nicht geöffnet werden')).toBeOnTheScreen();
+    expect(screen.getByText(/Die App und ihre Daten nicht löschen/)).toBeOnTheScreen();
+    expect(screen.getByText(UNENCRYPTED)).toBeOnTheScreen();
+    expect(screen.getByText(HOLDS_DELETED)).toBeOnTheScreen();
+    expect(screen.queryByText(NO_BACKUP)).toBeNull();
+    expect(screen.queryByText(/abgesichert/i)).toBeNull();
+    expect(noButton(CREATE)).toBeNull();
+
+    await press(SHARE_PREVIOUS);
+    expect(share).toHaveBeenCalledWith(PREVIOUS_ZIP);
+    // Nothing here starts a new backup, so no text warns of one.
+    expect(screen.queryByText(/Ein neues Backup kann/)).toBeNull();
+    await press('Sicherheits-Backup der unterbrochenen Wiederherstellung teilen');
+    expect(copySafetyBackup).toHaveBeenCalledWith('pending', expect.anything());
+    await press(SUPPORT);
+    expect(contactSupport).toHaveBeenCalledWith({ code: 'data-folder-unexpected' });
+  });
+
+  it('writes the support data for this state, and says what may be in it', async () => {
+    const writeSupportData = jest.fn<BackupService['writeSupportData']>().mockResolvedValue({
+      path: SUPPORT_FILE,
+      size: 1,
+      missing: { databaseFiles: 0, walFiles: 0, storedFiles: 0, folders: 0 },
+    });
+    const shareSupportData = jest.fn<BackupService['shareSupportData']>().mockResolvedValue();
+    const alert = spyOnAlert();
+    const service = startFailedService({ writeSupportData, shareSupportData });
+    await render(<BackupScreen service={service} />);
+
+    expect(screen.getByText(/auch ältere Kopien davon/)).toBeOnTheScreen();
+    await press(SHARE_SUPPORT_DATA);
+    await alert.press('Teilen');
+    await settle();
+
+    expect(writeSupportData).toHaveBeenCalledWith('data-folder-unexpected');
+    expect(shareSupportData).toHaveBeenCalledWith(SUPPORT_FILE, expect.anything());
+  });
+
+  it('says that no backup and no support data was found, with the support as next step', async () => {
+    const alert = spyOnAlert();
+    const service = startFailedService({
+      finishedBackups: () => [],
+      finishedSafetyBackups: () => [],
+      writeSupportData: () =>
+        Promise.reject(
+          new SupportDataError({ code: 'support-data-failed', reason: 'nothing-found' }),
+        ),
+    });
+    await render(<BackupScreen service={service} />);
+
+    expect(screen.getByText(NO_BACKUP)).toBeOnTheScreen();
+    expect(screen.queryByText(HOLDS_DELETED)).toBeNull();
+    await press(SHARE_SUPPORT_DATA);
+    await alert.press('Teilen');
+    await settle();
+
+    expect(screen.getByText(/keine Daten gefunden.*Support kontaktieren/)).toBeOnTheScreen();
+    expect(button(SUPPORT)).toBeOnTheScreen();
+  });
+
+  it('keeps the ways out when sharing a backup fails', async () => {
+    const share = () => Promise.reject(new Error('test: no share dialog'));
+    await render(<BackupScreen service={startFailedService({ share })} />);
+
+    await press(SHARE_PREVIOUS);
+
+    expect(
+      screen.getByText(new RegExp(`Backup vom ${PREVIOUS_MOMENT} nicht lesen. Erneut teilen.`)),
+    ).toBeOnTheScreen();
+    expect(button(SHARE_PREVIOUS)).toBeOnTheScreen();
+    expect(button(SHARE_SUPPORT_DATA)).toBeOnTheScreen();
+  });
+
+  it('offers them too if only the tap on "Backup erstellen" finds out', async () => {
+    await endWith(
+      { status: 'unavailable', reason: 'data-folder-unexpected' },
+      { finishedBackups: () => [{ takenAt: PREVIOUS_MS, shareablePath: PREVIOUS_ZIP }] },
+    );
+
+    expect(button(SHARE_PREVIOUS)).toBeOnTheScreen();
+    expect(button(SHARE_SUPPORT_DATA)).toBeOnTheScreen();
   });
 });
 

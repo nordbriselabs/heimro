@@ -504,6 +504,118 @@ describe('writeSupportData: what it packs (AC 1)', () => {
   });
 });
 
+describe('writeSupportData: an unexpected data folder (ADR-0051, #342)', () => {
+  const COPY = 'snapshots/pre-migration-5-6-1798761600000.db';
+  const OLDER_COPY = 'snapshots/pre-migration-4-5-1798000000000.db';
+  const UNEXPECTED = { state: 'data-folder-unexpected' } as const;
+
+  const packedNames = async (): Promise<readonly string[]> => {
+    const { path } = await writeSupportData(options(UNEXPECTED));
+    return entriesOf(zipAt(path)).map(({ name }) => name);
+  };
+
+  /** Removes `data/`, as if it was lost; `snapshots/` is what stays. */
+  function loseData(): void {
+    for (const path of [...files.tree.keys()]) {
+      if (path.startsWith(`${DOCUMENTS}/data`)) files.tree.delete(path);
+    }
+    files.stat.remove(`${DOCUMENTS}/data`);
+  }
+
+  it('packs the copies before migrations, also when they are all that is left', async () => {
+    loseData();
+    files.addFile(`${DOCUMENTS}/${COPY}`, bytes('copy'));
+    files.addFile(`${DOCUMENTS}/${OLDER_COPY}`, bytes('older'));
+    // Nothing the start finished: a half-written copy, a side file, a name of its own.
+    files.addFile(`${DOCUMENTS}/${COPY}.partial`, bytes('half'));
+    files.addFile(`${DOCUMENTS}/${COPY}-journal`, bytes('journal'));
+    files.addFile(`${DOCUMENTS}/snapshots/notes.txt`, bytes('notes'));
+
+    const written = await writeSupportData(options(UNEXPECTED));
+
+    expect(entriesOf(zipAt(written.path)).slice(1)).toEqual([
+      { name: OLDER_COPY, data: 'older' },
+      { name: COPY, data: 'copy' },
+    ]);
+    expect(written.missing).toEqual({ databaseFiles: 0, walFiles: 0, storedFiles: 0, folders: 0 });
+  });
+
+  it('packs them after the data folders that are there', async () => {
+    files.addFile(`${DOCUMENTS}/${COPY}`, bytes('copy'));
+
+    expect(await packedNames()).toEqual([
+      'manifest.json',
+      'data/home.db',
+      'data/home.db-wal',
+      `data/files/${PHOTO}`,
+      COPY,
+    ]);
+  });
+
+  it('counts a copy it cannot pack as a database file, and still packs the others', async () => {
+    files.addFile(`${DOCUMENTS}/${COPY}`, bytes('copy'));
+    files.addSymlink(`${DOCUMENTS}/${OLDER_COPY}`, '/elsewhere/home.db');
+    const damaged = 'snapshots/pre-migration-3-4-1797000000000.db';
+    files.addFile(`${DOCUMENTS}/${damaged}`, bytes('shorter than reported'));
+    files.tree.set(`${DOCUMENTS}/${damaged}`, { type: 'file', data: bytes('short') });
+
+    const written = await writeSupportData(options(UNEXPECTED));
+
+    const names = entriesOf(zipAt(written.path)).map(({ name }) => name);
+    expect(names.filter((name) => name.startsWith('snapshots/'))).toEqual([COPY]);
+    expect(written.missing).toEqual({ databaseFiles: 2, walFiles: 0, storedFiles: 0, folders: 0 });
+  });
+
+  it('packs what the second listing gives of a folder the native one fails for', async () => {
+    files.addFile(`${DOCUMENTS}/${COPY}`, bytes('copy'));
+    files.addFile(`${DOCUMENTS}/${OLDER_COPY}`, bytes('older'));
+    files.breakEntry(`${DOCUMENTS}/${OLDER_COPY}`);
+
+    const written = await writeSupportData(options(UNEXPECTED));
+
+    expect(entriesOf(zipAt(written.path)).map(({ name }) => name)).toContain(COPY);
+    expect(written.missing).toEqual({ databaseFiles: 1, walFiles: 0, storedFiles: 0, folders: 1 });
+  });
+
+  it('follows no link at snapshots/ and counts it', async () => {
+    files.addFile(`/elsewhere/${COPY.slice('snapshots/'.length)}`, bytes('elsewhere'));
+    files.addSymlink(`${DOCUMENTS}/snapshots`, '/elsewhere');
+
+    const written = await writeSupportData(options(UNEXPECTED));
+
+    expect(entriesOf(zipAt(written.path)).map(({ name }) => name)).not.toContain(COPY);
+    expect(written.missing.folders).toBe(1);
+  });
+
+  it('says that nothing was found instead of writing a ZIP with the manifest alone', async () => {
+    loseData();
+    files.addDirectory(`${DOCUMENTS}/snapshots`);
+
+    const error = await failureOf(writeSupportData(options(UNEXPECTED)));
+
+    expect(error.detail).toEqual({ code: 'support-data-failed', reason: 'nothing-found' });
+    expect(supportEntries()).toEqual([]);
+  });
+});
+
+describe('writeSupportData: a data folder swapped for a link while it is found (#342)', () => {
+  it.each(['data', 'snapshots'])('ends rather than taking the target of %s/', async (folder) => {
+    files.addFile(`${DOCUMENTS}/snapshots/pre-migration-5-6-1.db`, bytes('copy'));
+    // `lstat` still saw the folder; `realpath` already follows the link that replaced it.
+    const swapped = `${DOCUMENTS}/${folder}`;
+    const realpath = (path: string): string =>
+      path === swapped || path.startsWith(`${swapped}/`)
+        ? path.replace(swapped, '/elsewhere')
+        : files.stat.realpath(path);
+    Object.assign(files, { fileStat: { lstat: files.fileStat.lstat, realpath } });
+
+    const error = await failureOf(writeSupportData(options({ state: 'data-folder-unexpected' })));
+
+    expect(error.cause).toBeInstanceOf(SupportDataSourceOutsideError);
+    expect(supportEntries()).toEqual([]);
+  });
+});
+
 describe('writeSupportData: what cannot be read (ADR-0050, #339)', () => {
   const OTHER_PHOTO = 'photo/0194f3a2-7c1e-7abc-8def-0123456789ac.jpg';
   const EVERYTHING = ['data/home.db', 'data/home.db-wal', `data/files/${PHOTO}`];
@@ -1013,10 +1125,11 @@ describe('encodeSupportDataManifest', () => {
     expect(JSON.parse(text)).toMatchObject({ state });
   });
 
-  it('knows exactly the seven dead ends of ADR-0019 §2 and ADR-0030 §5', () => {
+  it('knows exactly the dead ends of ADR-0019 §2, ADR-0030 §5 and ADR-0051', () => {
     expect([...SUPPORT_DATA_STATES].sort()).toEqual([
       'archive-failed',
       'backup-too-large',
+      'data-folder-unexpected',
       'restore-check-failed',
       'restore-recovery-failed',
       'restore-staging-failed',
