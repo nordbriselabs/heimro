@@ -403,7 +403,10 @@ function createRun<Connection>(
     }
   }
 
-  /** R12's connection becomes the one handle; without one the normal start runs once. */
+  /**
+   * R12's connection becomes the one handle; without one the normal start runs once, after a
+   * rollback without the copy this run took of the backup's data.
+   */
   function startAfter(
     outcome: Exclude<RestoreRecoveryOutcome<Connection>, { readonly status: 'failed' }>,
     restoredStart: RestoredDatabaseStart,
@@ -411,6 +414,8 @@ function createRun<Connection>(
     if (outcome.status === 'restored' && outcome.connection !== null) {
       return restoredStart.handOver(options.asOpenedDatabase(outcome.connection));
     }
+    // Before the normal start, whose own migration would count the copy as one of the newest.
+    if (outcome.status === 'undone') restoredStart.deleteCopyAfterUndo();
     const { reportError } = options.databaseStart;
     return startDatabaseAfterRestore({ start: options.startDatabase, reportError, scope });
   }

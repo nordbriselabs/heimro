@@ -33,6 +33,7 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
 
 - **Data folder:** `<document directory>/data/` holds `home.db` and `files/`. Stored file paths
   are relative to `files/`. Copies taken before migrations go to `snapshots/`, outside the folder.
+  A restore that is rolled back deletes the one it took of the backup's data, and only that one.
   A stored file is written, size-checked and synced to storage with its folders (`syncToStorage`
   of the `stored-file-stat` module) before the row that names it is created (ADR-0035).
   The file service (`apps/heimro/services/files/stored-files.ts`, #34) is the only writer of

@@ -7,8 +7,15 @@
  * time, and the reference time is the `<ms>` of the copy just taken. Only names that
  * `parseSnapshotName` accepts are ever deleted: deleting the wrong file cannot be undone.
  */
-import type { DatabaseFiles } from './data-folder';
-import { joinPath, nameOf, parentOf, parseSnapshotName, type SnapshotName } from './paths';
+import { prepareDataFolder, type DatabaseFiles } from './data-folder';
+import {
+  joinPath,
+  nameOf,
+  parentOf,
+  parseSnapshotName,
+  type DatabaseLayout,
+  type SnapshotName,
+} from './paths';
 
 /** How many copies stay after a migration, the one just taken included. */
 export const SNAPSHOTS_KEPT = 3;
@@ -73,6 +80,12 @@ function newestFirst(a: Candidate, b: Candidate): number {
  * data that is after the restore passed (P3), in the handover of its connection
  * (`start-after-restore.ts`). Never for the staged copy, and never to free storage (ADR-0012
  * section 7): the copies are the only way back from a broken migration.
+ *
+ * ADR-0012 amendment 3 says "an import never deletes one" of the staged copy, which R5 migrates
+ * without a copy. That holds: a migration in R12 is one of the live database, pending only if the
+ * app was updated after R5. So the same amendment's rule for a live migration applies, and older
+ * copies are deleted, but only after P3. If the restore is undone instead, none of them is, and the
+ * copy of the backup's data goes (`removeUndoneSnapshot`), so it never displaces one of the user's.
  */
 export function pruneSnapshots(
   files: SnapshotRetentionFiles,
@@ -100,15 +113,47 @@ export function pruneSnapshots(
 }
 
 /**
+ * Deletes `path`, the copy R12 took of a backup's data, after that restore was rolled back. Left
+ * there, it would count as one of the newest three and could displace a copy of the user's own data
+ * (#353). It holds only data of the backup, which the rollback has just removed from the device too.
+ *
+ * Only for a path the runner of this very run named as its copy, and only after the outcome
+ * `undone`. It never looks for copies: one that an earlier run left stays, since nothing tells it
+ * from a copy of the user's data. In doubt this one stays too. It is deleted only if
+ * - `path` lies directly in `snapshots/` and has the name of a finished copy, and
+ * - the old data is in place: `data/home.db` is a file, with no restore marker, `data.previous/` or
+ *   `data.failed/` (`prepareDataFolder`, which creates nothing while `data/` exists).
+ *
+ * Never throws: an error keeps the copy and reaches `reportError` as a `SnapshotRemovalFailedError`.
+ */
+export function removeUndoneSnapshot(
+  files: DatabaseFiles,
+  layout: DatabaseLayout,
+  path: string,
+  reportError: (error: unknown) => void,
+): void {
+  try {
+    if (parentOf(path) !== layout.snapshotsDirectory) return;
+    if (parseSnapshotName(nameOf(path)) === null) return;
+    if (files.kind(layout.databasePath) !== 'file') return;
+    if (prepareDataFolder(files, layout) !== 'ready') return;
+    files.remove(path);
+  } catch (error) {
+    reportError(new SnapshotRemovalFailedError(error));
+  }
+}
+
+/**
  * Listing `snapshots/` or deleting an old copy failed after a successful migration (or the path
- * of the copy just taken was malformed, a wiring error). Reported for development logs only; the
- * start stays `ready`. `message` is fixed and holds no path; the original error is the `cause`.
+ * of the copy just taken was malformed, a wiring error), or the copy of an undone restore could not
+ * be deleted. Reported for development logs only; the result of the start or the repair stays the
+ * same. `message` is fixed and holds no path; the original error is the `cause`.
  */
 export class SnapshotRemovalFailedError extends Error {
   override readonly name = 'SnapshotRemovalFailedError';
   readonly code = 'snapshotRemovalFailed';
 
   constructor(cause: unknown) {
-    super('an old copy before migrating could not be deleted', { cause });
+    super('a copy before migrating could not be deleted', { cause });
   }
 }
