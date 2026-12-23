@@ -348,11 +348,53 @@ describe('createExpoDatabaseFiles', () => {
       expect(fake.creates.map(({ uri }) => uri)).toEqual([pathToFileUri(LAYOUT.dataDirectory)]);
     });
 
-    it('still accepts an empty data/ of a first start that ended early', () => {
-      add('data/');
+    it.each([
+      ['data/', ['data/']],
+      ['data/ and snapshots/', ['data/', 'snapshots/']],
+    ])('still accepts an empty data/ of a first start that ended after %s', (_label, paths) => {
+      for (const path of paths) add(path);
 
       expect(prepareDataFolder(createExpoDatabaseFiles(), LAYOUT)).toBe('ready');
       expect(fake.creates).toEqual([]);
+    });
+
+    it('refuses a list that lacks the empty data/ of a first start that ended early', () => {
+      add('data/');
+      add('snapshots/');
+      fake.unlisted.add(pathToFileUri(LAYOUT.dataDirectory));
+
+      expect(() => prepareDataFolder(createExpoDatabaseFiles(), LAYOUT)).toThrow(
+        DirectoryListingFailedError,
+      );
+      expect(fake.creates).toEqual([]);
+    });
+
+    // `data.damaged-<ms>/` cannot be looked up, but `snapshots/` next to it can (ADR-0049).
+    it.each([
+      ['complete', []],
+      ['without data.damaged-<ms>/', ['data.damaged-1795107600000']],
+      ['without data.damaged-<ms>/ and snapshots/', ['data.damaged-1795107600000', 'snapshots']],
+    ])('never opens a new database over kept old data, with a list %s', (_label, unlisted) => {
+      for (const path of ['backups/', 'data.damaged-1795107600000/home.db', 'snapshots/']) {
+        add(path);
+      }
+      for (const name of unlisted) fake.unlisted.add(pathToFileUri(`${DOCUMENTS}/${name}`));
+      const before = [...fake.tree];
+      const files = createExpoDatabaseFiles();
+      const open = jest.fn<StartDatabaseDeps['open']>();
+
+      const { status, dataFolder } = startDatabase({
+        open,
+        files,
+        syncDeps: { clock: { now: () => new Date(0) }, newId: () => 'id' },
+        reportError: () => undefined,
+      });
+
+      expect(restoreRecoveryNeed({ files, reportError: () => undefined })).toBe('not-needed');
+      expect(status).toMatchObject({ kind: 'failed', reason: 'data-folder-unexpected' });
+      expect(dataFolder).toBe('unexpected');
+      expect(open).not.toHaveBeenCalled();
+      expect([...fake.tree]).toEqual(before);
     });
   });
 

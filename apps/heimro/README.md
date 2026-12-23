@@ -104,7 +104,8 @@ ADR-0012):
 
 1. Check the document directory (ADR-0012 §5). A document path with `%`, `#` or `?` fails as
    `unexpected`, since expo-sqlite would misread it on Android. `data/` is created only on a
-   first start. A normal start needs `data/` without `data.previous/` or `data.failed/` next to
+   first start; `snapshots/` without `data/` is none, since it is created after `data/`
+   (ADR-0049). A normal start needs `data/` without `data.previous/` or `data.failed/` next to
    it; `data.discard/` and `data.damaged-<ms>/` may stay (the leftover cleanup of #59 handles
    them). A restore marker or any other state ends in `failed` with `data-folder-unexpected`, and
    nothing is touched (recovery: #59). Checked before the open, because expo-sqlite creates a
