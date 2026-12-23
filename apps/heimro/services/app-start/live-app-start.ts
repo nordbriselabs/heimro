@@ -6,7 +6,7 @@
  */
 import { appDataLock } from '../backup/data-lock';
 import { retryLiveRestoreRecovery, runLiveRestoreRecovery } from '../backup/expo-restore-recovery';
-import { requestStartCleanup } from '../backup/expo-start-cleanup';
+import { recordRepairResultShown, requestStartCleanup } from '../backup/expo-start-cleanup';
 import type { RestoreRecoveryRetryResult } from '../backup/run-restore-recovery';
 import type { DataAccess } from '../data-access/data-access';
 import { renewLiveDataAccess } from '../data-access/live-data-access';
@@ -22,9 +22,11 @@ import {
   repairBehindNotice,
   repairProblem,
   retryRepairBehindNotice,
+  showRepairResult,
   startAppOnce,
   type AppStartDeps,
   type RepairProblem,
+  type RepairResult,
 } from './app-start';
 
 const liveDeps: AppStartDeps = {
@@ -47,6 +49,14 @@ export function startLiveApp(): void {
 /** What the app has to say about the repair now, or null (`repairProblem`). */
 export function liveRepairProblem(): RepairProblem | null {
   return repairProblem(heldDatabase()?.status);
+}
+
+/**
+ * Tells the user the result of the repair once the database is open (`showRepairResult`), and right
+ * after it creates `restore-interrupted.noticed` if `restore-staging/` is still there.
+ */
+export function showLiveRepairResult(show: (result: RepairResult) => void): void {
+  showRepairResult(heldDatabase()?.status, { show, recordShown: recordRepairResultShown });
 }
 
 /** "Erneut versuchen" after a failed repair (`retryRepairBehindNotice`). Never rejects. */

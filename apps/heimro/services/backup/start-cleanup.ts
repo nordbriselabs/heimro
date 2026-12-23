@@ -61,6 +61,11 @@ export interface StartCleanupOptions {
    * for the notice about an interrupted restore. May throw.
    */
   readonly documentNames: () => readonly string[];
+  /**
+   * Whether a start repair of this runtime undid a restore (`undoneInRuntime`). The app then tells
+   * that result itself, so the notice is not raised (ADR-0046 §6).
+   */
+  readonly restoreUndone: () => boolean;
   /** Raises the notice about an interrupted restore for the root layout (`restore-notice.ts`). */
   readonly raiseRestoreNotice: () => void;
   /**
@@ -168,12 +173,13 @@ async function cleanUpBehindGuard(options: StartCleanupOptions): Promise<StartCl
 
 /**
  * Raises the notice about an interrupted restore on a normal start that found `restore-staging/`
- * without `restore-interrupted.noticed`. Needs no `FileStat`. Never throws: an error is reported,
- * and the notice is then not raised on this start.
+ * without `restore-interrupted.noticed`, unless a repair of this runtime undid it.
+ * Needs no `FileStat`. Never throws: an error is reported, and the notice is then not raised on this
+ * start.
  */
 function raiseRestoreNoticeIfOwed(options: StartCleanupOptions): void {
   try {
-    if (!options.normalStart()) return;
+    if (!options.normalStart() || options.restoreUndone()) return;
     if (needsInterruptedRestoreNotice(options.documentNames())) options.raiseRestoreNotice();
   } catch (error) {
     options.reportError(error);

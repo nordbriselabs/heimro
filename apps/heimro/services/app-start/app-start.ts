@@ -70,6 +70,9 @@ export interface RepairProblem {
   readonly failure: RestoreRecoveryRunFailure | null;
 }
 
+/** What a repair that ended well did with the data; the app tells the user once (#305). */
+export type RepairResult = Extract<RestoreRecoveryRunResult['status'], 'restored' | 'undone'>;
+
 /** The app start of one runtime. */
 interface AppStartSlot {
   begun: boolean;
@@ -78,6 +81,8 @@ interface AppStartSlot {
   repair: Promise<RestoreRecoveryRetryResult> | null;
   /** The step the last repair failed at; null if it did not fail or none ran. */
   repairFailure: RestoreRecoveryRunFailure | null;
+  /** The result the user was not told yet (`showRepairResult`); null if there is none. */
+  repairResult: RepairResult | null;
   /**
    * True once a repair said that only a restart helps, until the runtime ends: the database slot
    * does not always say so (`start-refused`), nor does the result of a later call.
@@ -106,6 +111,7 @@ function appStartSlot(scope: AppStartScope): AppStartSlot {
     phase: STARTED,
     repair: null,
     repairFailure: null,
+    repairResult: null,
     restartRequired: false,
     listeners: new Set(),
   });
@@ -145,6 +151,33 @@ export function repairProblem(
   if (restartRequired) return { kind: 'restart-required', failure };
   if (held?.kind !== 'failed' || held.reason !== 'restore-recovery-failed') return null;
   return { kind: held.restartRequired ? 'restart-required' : 'failed', failure };
+}
+
+/** What `showRepairResult` calls, in this order and in one synchronous step. */
+export interface ShowRepairResultActions {
+  /** Tells the user. If it throws, nothing is recorded. */
+  readonly show: (result: RepairResult) => void;
+  /** Keeps the notice about an interrupted restore away on later starts (ADR-0046 §6). */
+  readonly recordShown: () => void;
+}
+
+/**
+ * Tells the user the result of the repair, once. `held` is the status in the database slot: only an
+ * open database shows the data the message speaks of. Until then the result waits, so a retry of the
+ * start that succeeds in this runtime still brings it; call this after every new start.
+ */
+export function showRepairResult(
+  held: DatabaseStatus | undefined,
+  { show, recordShown }: ShowRepairResultActions,
+  scope: AppStartScope = globalThis,
+): void {
+  const slot = appStartSlot(scope);
+  const result = slot.repairResult;
+  if (result === null || held?.kind !== 'ready' || repairProblem(held, scope) !== null) return;
+  // Cleared before showing, so a second call cannot show it twice.
+  slot.repairResult = null;
+  show(result);
+  recordShown();
 }
 
 function showPhase(slot: AppStartSlot, phase: AppStartPhase): void {
@@ -225,7 +258,7 @@ function behindNotice(
   });
   slot.repair = run(drawn).then((result) => {
     slot.repair = null;
-    rememberProblem(slot, result);
+    rememberEnd(slot, result);
     // Over an empty slot this would open the database, which no repair has allowed.
     if (result.started !== undefined) deps.renewDataAccess();
     if (mayCleanUpAfter(result)) deps.requestStartCleanup();
@@ -237,15 +270,26 @@ function behindNotice(
   return slot.repair;
 }
 
-/** Keeps what `repairProblem` needs above the screens: a renewed data access builds them anew. */
-function rememberProblem(slot: AppStartSlot, result: RestoreRecoveryRetryResult): void {
+/**
+ * Keeps what `repairProblem` and `showRepairResult` need above the screens: a renewed data access
+ * builds them anew.
+ */
+function rememberEnd(slot: AppStartSlot, result: RestoreRecoveryRetryResult): void {
   if (result.status === 'not-started') {
     // Nothing ran, so the step of the last run still is the one to name.
     if (result.reason === 'restart-required') slot.restartRequired = true;
     return;
   }
-  slot.repairFailure = result.status === 'failed' ? result.failure : null;
-  if (result.status === 'failed' && result.restartRequired) slot.restartRequired = true;
+  if (result.status === 'failed') {
+    slot.repairFailure = result.failure;
+    // What an earlier repair did may no longer be true.
+    slot.repairResult = null;
+    if (result.restartRequired) slot.restartRequired = true;
+    return;
+  }
+  slot.repairFailure = null;
+  // `not-needed` changed nothing, so a result that still waits stays true.
+  if (result.status !== 'not-needed') slot.repairResult = result.status;
 }
 
 /** Not if the guard stopped the repair. If none started, the run before has decided it already. */

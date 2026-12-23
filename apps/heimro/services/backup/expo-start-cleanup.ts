@@ -34,7 +34,12 @@ import { createExpoLeftoverFiles } from './expo-leftover-files';
 import { discardSafetyBackupCopyAtStart } from './expo-safety-backup-copy';
 import { createExpoSupportDataFiles, discardSupportDataAtStart } from './expo-support-data';
 import { runLeftoverCleanup } from './leftover-cleanup';
-import { raiseInterruptedRestoreNotice, showInterruptedRestoreNotice } from './restore-notice';
+import {
+  needsInterruptedRestoreNotice,
+  raiseInterruptedRestoreNotice,
+  showInterruptedRestoreNotice,
+} from './restore-notice';
+import { undoneInRuntime } from './restore-recovery-slot';
 import {
   describeStartCleanupError,
   firstScreenSignal,
@@ -64,6 +69,7 @@ export function requestStartCleanup(): Promise<StartCleanupOutcome> {
       guardFile: createExpoGuardFile(),
       build: installedBuild,
       documentNames: listDocumentNames,
+      restoreUndone: () => undoneInRuntime(globalThis),
       raiseRestoreNotice: () => raiseInterruptedRestoreNotice(),
       removeSupportData: discardSupportDataAtStart,
       captureLock: appCaptureLock(),
@@ -126,6 +132,24 @@ function recordRestoreNoticeShown(): void {
   } catch (error) {
     reportInDevelopment(error);
   }
+}
+
+/**
+ * After the app told the user the result of the start repair: creates `restore-interrupted.noticed`,
+ * so no later start shows the notice for the same restore (ADR-0046 §6). Only if `restore-staging/`
+ * is still there, checked in the same synchronous step: without it the file would outlive its
+ * restore and hide a later notice. Never throws; an error is reported, and the notice may then come
+ * on the next start, which is the safe side.
+ */
+export function recordRepairResultShown(): void {
+  let owed: boolean;
+  try {
+    owed = needsInterruptedRestoreNotice(listDocumentNames());
+  } catch (error) {
+    reportInDevelopment(error);
+    return;
+  }
+  if (owed) recordRestoreNoticeShown();
 }
 
 /** Gives the run the "first screen shown" signal. Safe to call more than once. */

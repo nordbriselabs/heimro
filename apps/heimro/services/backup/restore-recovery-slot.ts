@@ -1,7 +1,7 @@
 /**
  * What the runs of the start repair share within one JavaScript runtime (ADR-0046 §4 and §6): the
- * run in progress, so calls at the same time start one repair, and whether a failed run had already
- * finished the restore.
+ * run in progress, so calls at the same time start one repair, whether a failed run had already
+ * finished the restore, and whether a run undid it.
  *
  * It lives in a `globalThis` slot, like the database handle (`live-database-slot.ts`): Fast Refresh
  * re-imports modules and would reset a module variable. A JavaScript reload empties it; for that
@@ -18,6 +18,8 @@ interface RestoreRecoverySlot {
    * `start-refused`; see `resultInRuntime`.
    */
   failedInLastStep: boolean;
+  /** True once a run ended as `undone`, until the runtime ends; see `undoneInRuntime`. */
+  undone: boolean;
 }
 
 /** The `globalThis` property of the slot. Named for the app, so no library can collide with it. */
@@ -39,6 +41,14 @@ export function runningRecovery(
 }
 
 /**
+ * Whether a run of this runtime undid a restore. It can leave `restore-staging/`, which the start
+ * cleanup must then not take for a restore the user was not told about (ADR-0046 §6).
+ */
+export function undoneInRuntime(scope: RestoreRecoveryScope): boolean {
+  return scope[SLOT_PROPERTY]?.undone ?? false;
+}
+
+/**
  * Returns the run in progress, or calls `start` and keeps its run until it settles. Every caller
  * gets the same promise, so the same result. The promise of `start` should never reject; if it does
  * all the same, its callers get the rejection, and the next call starts a new run.
@@ -47,7 +57,11 @@ export function joinOrStartRecovery(
   start: () => Promise<RestoreRecoveryRunResult>,
   scope: RestoreRecoveryScope,
 ): Promise<RestoreRecoveryRunResult> {
-  const slot = (scope[SLOT_PROPERTY] ??= { running: null, failedInLastStep: false });
+  const slot = (scope[SLOT_PROPERTY] ??= {
+    running: null,
+    failedInLastStep: false,
+    undone: false,
+  });
   if (slot.running !== null) return slot.running;
   const run = start().then(
     (result) => {
@@ -85,6 +99,7 @@ function resultInRuntime(
   }
   const finishedBefore = slot.failedInLastStep;
   slot.failedInLastStep = false;
+  if (result.status === 'undone') slot.undone = true;
   return result.status === 'not-needed' && finishedBefore
     ? { ...result, status: 'restored' }
     : result;

@@ -9,6 +9,7 @@ import {
   installedBuild,
   markFirstScreenShown,
   onInterruptedRestoreNotice,
+  recordRepairResultShown,
   requestStartCleanup,
 } from '../../../services/backup/expo-start-cleanup';
 import { holdDatabase } from '../../../services/database/live-database-slot';
@@ -735,6 +736,34 @@ describe('requestStartCleanup', () => {
       expect(show).not.toHaveBeenCalled();
       expect(fake.tree.has(NOTICED_URI)).toBe(false);
       expect(fake.calls).toContain(`File.delete ${NOTICED_URI}`);
+    });
+
+    it('is recorded with the result of the repair only while restore-staging/ is there', () => {
+      recordRepairResultShown();
+      expect(fake.tree.has(NOTICED_URI)).toBe(false);
+
+      addFile(`${DOCUMENTS}/restore-staging/manifest.json`);
+      recordRepairResultShown();
+      recordRepairResultShown();
+
+      expect(fake.tree.get(NOTICED_URI)).toBe('');
+      expect(fake.calls.filter((call) => call.startsWith('File.create'))).toHaveLength(1);
+      expect(consoleError).not.toHaveBeenCalled();
+    });
+
+    it('is not recorded with the result if the folder cannot be listed, which is only reported', () => {
+      const { documentUri } = fake;
+      fake.documentUri = 'file:///missing';
+      try {
+        recordRepairResultShown();
+      } finally {
+        fake.documentUri = documentUri;
+      }
+
+      expect(fake.calls).toEqual([]);
+      expect(consoleError).toHaveBeenCalledWith('Start cleanup reported an error', {
+        name: 'Error',
+      });
     });
 
     it('is not shown on a start that is not a normal start', async () => {
