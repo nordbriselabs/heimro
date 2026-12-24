@@ -39,23 +39,26 @@ describe('unreadableDatabaseKind', () => {
   it.each([
     ['SQLITE_IOERR', 'setup:SQLITE_IOERR'],
     ['SQLITE_CANTOPEN', 'setup:SQLITE_CANTOPEN'],
-    [null, 'setup:none'],
   ] as const)('names the code of a failed setup (%s)', (code, kind) => {
     expect(unreadableDatabaseKind('set-up', setupError(code))).toBe(kind);
   });
 
-  it('is setup:none if a setup value did not read back', () => {
-    const error = new DatabaseError({
-      code: 'connection-setup-failed',
-      reason: 'journal-mode',
-      actual: 'delete',
-    });
+  // They would outlive every restart and say nothing about the file (#388).
+  it.each([
+    { reason: 'sqlite-version', actual: '3.34.0' },
+    { reason: 'foreign-keys', actual: 0 },
+    { reason: 'journal-mode', actual: 'delete' },
+    { reason: 'synchronous', actual: 1 },
+    { reason: 'secure-delete', actual: 0 },
+  ] as const)('is nothing if a setup value did not read back ($reason)', (failure) => {
+    const error = new DatabaseError({ code: 'connection-setup-failed', ...failure });
 
-    expect(unreadableDatabaseKind('set-up', error)).toBe('setup:none');
+    expect(unreadableDatabaseKind('set-up', error)).toBeNull();
   });
 
   it.each([
     ['full storage', setupError('SQLITE_FULL')],
+    ['a failure without a result code', setupError(null)],
     [
       'another error of home-core',
       new DatabaseError({ code: 'snapshot-failed', step: 'B3', reason: 'timeout' }),

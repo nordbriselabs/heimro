@@ -3,7 +3,12 @@
  * that is open and whose setup (`setUpConnection`) ran. The support data asks for it under the data
  * lock, so a retry of safe mode or a restore cannot swap the held start in between.
  */
-import type { StartedDatabase, StartFailureReason, SyncDatabase } from './start-database';
+import type {
+  DatabaseStatus,
+  StartedDatabase,
+  StartFailureReason,
+  SyncDatabase,
+} from './start-database';
 
 /**
  * For every failed start: true only if the failure can arise solely after `setUpConnection`
@@ -52,6 +57,14 @@ const SETUP_RAN: Readonly<Record<StartFailureReason, boolean>> = {
  */
 function setupRan(reason: StartFailureReason): boolean {
   return Object.prototype.hasOwnProperty.call(SETUP_RAN, reason) && SETUP_RAN[reason] === true;
+}
+
+/**
+ * Whether a start with `status` surely opened `data/home.db` and set its connection up, whatever
+ * failed after that. False in doubt.
+ */
+export function setupRanAtStart(status: DatabaseStatus): boolean {
+  return status.kind === 'ready' || setupRan(status.reason);
 }
 
 /**

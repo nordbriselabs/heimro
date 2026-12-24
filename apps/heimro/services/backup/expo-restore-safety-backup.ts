@@ -7,12 +7,16 @@ import { setUpConnection } from '@nordbrise/home-core';
 import { Paths } from 'expo-file-system';
 
 import { loadStoredFileStat } from '../../modules/stored-file-stat';
+import { DATA_FOLDER, fileUriToPath, joinPath } from '../database/paths';
 import type { OpenedDatabase } from '../database/start-database';
 import { createDeviceBackupExclusion } from '../files/expo-backup-exclusion';
 import { lazyFileStat } from '../files/lazy-file-stat';
 import { reportBackupInDevelopment, type CancelSignal } from './backup-service';
 import { createExpoBackupSteps, createExpoManualBackupFiles } from './expo-backup-steps';
+import { createLiveBlockedNote } from './expo-restore-blocked-note';
 import { asOpenedDatabase, createExpoRestoredDatabase } from './expo-restored-database';
+import { installedBuild } from './expo-start-cleanup';
+import { confirmNamedEntry } from './named-entry';
 import {
   runRestoreSafetyBackup,
   type RestoreSafetyBackupOutcome,
@@ -43,6 +47,8 @@ export async function runLiveRestoreSafetyBackup({
     files: createExpoManualBackupFiles(),
     createSteps: (source) => createExpoBackupSteps({ ...source, onStuck, signal }),
     loadOpener,
+    blockedNote: createLiveBlockedNote(installedBuild()),
+    isDataFolderInPlace,
     deviceBackup: {
       fileStat: lazyFileStat(loadStoredFileStat),
       exclusion: createDeviceBackupExclusion(),
@@ -50,6 +56,21 @@ export async function runLiveRestoreSafetyBackup({
     signal,
     report: reportBackupInDevelopment,
   });
+}
+
+/**
+ * Whether `data/` is a folder at its own path, checked as R11 does before it renames it. False if
+ * that cannot be found out.
+ */
+function isDataFolderInPlace(): boolean {
+  try {
+    const documentDirectory = fileUriToPath(Paths.document.uri);
+    const path = joinPath(documentDirectory, DATA_FOLDER);
+    const fileStat = loadStoredFileStat();
+    return confirmNamedEntry({ fileStat, documentDirectory, path }).type === 'directory';
+  } catch {
+    return false;
+  }
 }
 
 /**

@@ -32,6 +32,7 @@ import { RESTORE_INTERRUPTED_NOTICED_FILE, RESTORE_RECOVERY_GUARD_FILE } from '.
 import { appDataLock } from './data-lock';
 import { readDatabaseHeader } from './expo-check-copy';
 import { createExpoLeftoverFiles } from './expo-leftover-files';
+import { endLiveDatabaseNote } from './expo-restore-blocked-note';
 import { discardSafetyBackupCopyAtStart } from './expo-safety-backup-copy';
 import { createExpoSupportDataFiles, discardSupportDataAtStart } from './expo-support-data';
 import { runLeftoverCleanup } from './leftover-cleanup';
@@ -49,14 +50,8 @@ import {
   startCleanupOnce,
   type StartCleanupOutcome,
 } from './start-cleanup';
-import { START_CLEANUP_GUARD_FILE, type GuardFile } from './start-cleanup-guard';
+import { START_CLEANUP_GUARD_FILE, UNKNOWN_BUILD, type GuardFile } from './start-cleanup-guard';
 import { stagingMayHoldEntries } from './staging-entries';
-
-/**
- * The build identifier of the guard when expo-constants has no app config. Every start then
- * counts as the same build: the bound of two unfinished runs still holds.
- */
-const UNKNOWN_BUILD = 'unknown';
 
 /**
  * Requests the start cleanup run once per runtime; a Fast Refresh re-run of the root layout gets
@@ -82,6 +77,7 @@ export function requestStartCleanup(): Promise<StartCleanupOutcome> {
       // a lazily loaded `FileStat`, `list`, the single-file delete and the empty-folder delete.
       emptyPhotoPipeline: () => emptyPhotoPipelineFolder(createExpoSupportDataFiles()),
       removeSharedBackups: discardSafetyBackupCopyAtStart,
+      endRestoreBlockedNote: () => endLiveDatabaseNote(heldDatabase()),
       runLeftoverCleanup: (reportError) =>
         runLeftoverCleanup({
           files: createExpoLeftoverFiles(loadStoredFileStat),

@@ -14,9 +14,10 @@ import { safeModeMessageKeys } from '../database/safe-mode-message';
 import type { StartedDatabase } from '../database/start-database';
 import { createDeviceBackupExclusion } from '../files/expo-backup-exclusion';
 import { lazyFileStat } from '../files/lazy-file-stat';
-import { nameOfError, reportBackupInDevelopment } from './backup-service';
+import { nameOfError, reportBackupInDevelopment, type BackupSteps } from './backup-service';
 import { appDataLock } from './data-lock';
 import { createExpoBackupSteps, createExpoManualBackupFiles } from './expo-backup-steps';
+import { endLiveBlockedNote } from './expo-restore-blocked-note';
 import { shareZip } from './expo-share-zip';
 import type { LeftoverCleanupFailedError } from './leftover-cleanup';
 import {
@@ -80,11 +81,13 @@ function runLiveManualBackup(request: CreateBackupRequest): Promise<CreateBackup
     },
     files: createExpoManualBackupFiles(),
     source: sourceOf(started),
-    steps: createExpoBackupSteps({
-      liveDatabase: () => connectionIfStillHeld(started),
-      onStuck: markCheckStuck,
-      signal: request.signal,
-    }),
+    steps: endingBlockedNote(
+      createExpoBackupSteps({
+        liveDatabase: () => connectionIfStillHeld(started),
+        onStuck: markCheckStuck,
+        signal: request.signal,
+      }),
+    ),
     readDeviceId: () => {
       const live = connectionIfStillHeld(started);
       return live === null ? null : readDeviceId(live);
@@ -99,6 +102,21 @@ function runLiveManualBackup(request: CreateBackupRequest): Promise<CreateBackup
     formatDate: format.dateLong,
     report: reportBackupInDevelopment,
   });
+}
+
+/**
+ * Decorator: `steps` that end the note of a blocked restore once B7 is through, whatever comes after
+ * it: B2 to B7 then read the database and every referenced file (ADR-0052, addendum point 4).
+ */
+function endingBlockedNote(steps: BackupSteps): BackupSteps {
+  return {
+    ...steps,
+    writeArchive: async (snapshot, partialPath) => {
+      const archive = await steps.writeArchive(snapshot, partialPath);
+      endLiveBlockedNote();
+      return archive;
+    },
+  };
 }
 
 /**

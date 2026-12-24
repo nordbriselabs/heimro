@@ -2,9 +2,10 @@
  * The start cleanup run of ADR-0025 §1: under the data lock, after the first screen, behind the
  * crash guard of §5, it empties `<cache>/support/` on every start (step 1, #250), empties
  * `<cache>/photo-pipeline/` under the capture lock on every start (step 1a, ADR-0027 §8), empties
- * `<cache>/shared-backup/` on every start (step 1b, ADR-0044), runs the leftover cleanup of ADR-0012
- * §5 on a normal start (step 2) and keeps the backup folders out
- * of the iOS device backup on every start (step 3, ADR-0039 §3). Pure over injected dependencies;
+ * `<cache>/shared-backup/` on every start (step 1b, ADR-0044), ends the note that `home.db` cannot be
+ * read if this start opened it (step 1c, ADR-0052, addendum point 4), runs the leftover cleanup of
+ * ADR-0012 §5 on a normal start (step 2) and keeps the backup folders out of the iOS device backup on
+ * every start (step 3, ADR-0039 §3). Pure over injected dependencies;
  * `expo-start-cleanup.ts` wires the real ones.
  *
  * The run never blocks the start and never fails it: `startLiveDatabase()` and the first screen
@@ -104,6 +105,11 @@ export interface StartCleanupOptions {
    */
   readonly removeSharedBackups: () => void;
   /**
+   * Deletes the note `<cache>/restore-blocked.json` that `data/home.db` cannot be read, if this start
+   * opened it and set the connection up (`endLiveDatabaseNote`). Never throws.
+   */
+  readonly endRestoreBlockedNote: () => void;
+  /**
    * Runs the leftover cleanup over the link-safe adapter (#175), which loads `FileStat` on its
    * first use, and reports its errors to `reportError`, which never throws. May throw, for
    * example if the adapter cannot be created.
@@ -134,7 +140,8 @@ export interface StartCleanupOptions {
  *    `<cache>/photo-pipeline/` (ADR-0027 §8, step 1a). A failure is reported and does not skip
  *    the steps after it.
  * 6. On every start, a restore marker or not, empties `<cache>/shared-backup/` (ADR-0044, step 1b).
- *    A failure is reported and does not skip step 7.
+ *    A failure is reported and does not skip step 7. Then ends the note that `home.db` cannot be
+ *    read, if this start opened it (ADR-0052, addendum point 4, step 1c).
  * 7. On a normal start only, runs the leftover cleanup (ADR-0025 §1, step 2).
  * 8. On every start, keeps the backup folders out of the iOS device backup (ADR-0039 §3, step 3),
  *    also when an earlier step failed. A failure is reported and changes no outcome.
@@ -177,6 +184,7 @@ async function cleanUpBehindGuard(options: StartCleanupOptions): Promise<StartCl
     removeSupportDataSafely(options);
     await emptyPhotoPipelineSafely(options);
     removeSharedBackupsSafely(options);
+    options.endRestoreBlockedNote();
     try {
       if (!options.normalStart()) return 'not-a-normal-start';
       return runLeftoverCleanupSafely(options);

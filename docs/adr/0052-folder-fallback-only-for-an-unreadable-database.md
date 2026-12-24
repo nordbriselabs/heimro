@@ -165,10 +165,13 @@ staged database with the same code in the same process.
 | -------------- | --------------------------------------------------------------------------------------------- |
 | `file-facts`   | `lstat` or `realpath` of `data/home.db` failed (`FileStatFailedError`)                        |
 | `open`         | expo-sqlite's own open failed; it names no code                                               |
-| `setup:<code>` | the connection setup failed with any code but `SQLITE_FULL`, or without one (`setup:none`)    |
+| `setup:<code>` | the connection setup failed with any result code of SQLite but `SQLITE_FULL`                  |
 | `stored-files` | B2, B4, B6 or B7 could not look up or read something in `data/files/`, or it leads outside it |
 
 - **`home.db` itself unreadable** is one of the first three kinds, or point 1.
+- **A setup that fails without a result code never counts** (changed on 2026-12-24; it was a kind
+  `setup:none`): an SQLite that is too old, a pragma that reads back another value or a bug in the setup
+  says nothing about the file and outlives every restart, so it would offer to set healthy data aside.
 - **`stored-files` is decided by the call that failed.** The error codes do not tell: `snapshot-failed`
   and `archive-failed` with reason `error` also stand for a folder that cannot be created, unknown free
   storage, the working copy or the archive. So the adapters note it at the call. Only `lstat`, `realpath`,
@@ -193,21 +196,23 @@ holds no path, no user data and no time.
 
 - **An earlier process:** a restore starts only in the first JavaScript runtime of its process
   (`earlierRuntime`, ADR-0046). So a note that this runtime did not write comes from an earlier process.
-  The runtime remembers in `globalThis`, before it writes, that the note is its own.
+  The runtime remembers in `globalThis`, before it reads, writes or ends a note, that it did: from then
+  on no note counts for it, so neither its own nor one it could not delete does.
 - **The same failure:** the same kind and the same build. A note that does not match is replaced, and the
   restart is asked for again.
-- **A note is used up by the offer.** R8 deletes a matching note first and confirms that nothing is left
-  at its name. Only then does it offer. If that fails, there is no offer. So no note is left when R9
-  writes the marker, and one that cannot be deleted never counts.
+- **A note is used up by the next R8.** Before anything else R8 reads the note, deletes it, whatever it
+  holds, and confirms that nothing is left at its name. If that fails, there is no offer and no new note.
+  So no note is left when R9 writes the marker, one that cannot be deleted never counts, and an R8 that
+  is cut short leaves none.
 - **After a "no"**, or if the restore ends after a "yes" and before R9, this runtime still knows that the
   note was there and may offer again. R8 also writes the note anew for the next process. What the runtime
   knows ends whenever the note would, at the latest with R9.
 - **It counts for the next R8 only.** Every R8 that ends without a failure of point 3 deletes it, whatever
   its end. So does one with such a failure but too little or unknown storage. If the delete fails, the
   residual risk below applies.
-- **It also ends earlier:** for `stored-files`, when B2 to B7 got through all referenced files, in R8 or
-  in a manual backup; for the other kinds, when `data/home.db` opened and was set up, in R8 or at a start
-  (then in the start cleanup).
+- **It also ends earlier:** whatever its kind, when B2 to B7 of a manual backup got through the database
+  and all referenced files; for every kind but `stored-files`, when `data/home.db` opened and was set up
+  at a start (then in the start cleanup) or in a retry of safe mode.
 - **Rules for the file:** a regular file at its own path (`lstat`, `realpath`), at most 1 KiB, never
   through a link. The kind and its code come from fixed lists. The build `unknown` never matches. It is
   deleted, created and read back as in `start-cleanup-guard.ts`. Whatever breaks a rule does not count.
@@ -275,7 +280,8 @@ start. If that fails, the WAL stays (`sqlite3WalClose`, l. 70025).
     neither the start nor the look before R0 can check (#390);
   - storage that stays full or unknown, a native module that never loads, a `data/` that cannot be
     confirmed as a folder, a note that cannot be written or deleted, or a failure that changes its kind
-    every time.
+    every time;
+  - a connection setup that never works and never names a result code (point 3).
 - **Residual risk – intact data is set aside.** It needs an explicit yes, and the folder stays. Two ways
   lead there: a fault that outlives the restart, or two separate faults of the same kind in two R8 in a
   row, for `stored-files` also in two different files. The second also happens if a note that should have

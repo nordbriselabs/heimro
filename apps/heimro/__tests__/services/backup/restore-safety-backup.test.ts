@@ -142,6 +142,8 @@ const PHOTO_ID = '01900000-0000-7000-8000-0000000000c1';
 const SAFETY_BYTES = Uint8Array.from([80, 75, 5, 6, 1]);
 const MANUAL_FOLDER = 'backups/manual/1796083200000';
 const PENDING = 'backups/safety/pending.zip';
+/** In the cache; its rules and ends are in `expo-restore-blocked-note.test.ts`. */
+const NOTE = 'restore-blocked.json';
 const OPEN_HOME = 'open home.db';
 const CLOSE_HOME = 'close home.db';
 /** The free storage in every test that sets none of its own. */
@@ -254,6 +256,8 @@ function runWith(replaced: Replaced) {
       (() => {
         throw new Error('test: nothing to open');
       }),
+    blockedNote: { take: () => ({ kind: null, gone: true }), write: () => undefined },
+    isDataFolderInPlace: () => true,
     deviceBackup: {
       fileStat: fileStatOverKind((path) => files.kind(path)),
       exclusion: createFakeBackupExclusion(),
@@ -301,6 +305,7 @@ afterEach(() => {
   for (const entry of entries().filter((path) => !path.includes('/'))) {
     removeTree(inDocuments(entry));
   }
+  if (container().cacheEntries().includes(NOTE)) removeTree(`${container().caches}/${NOTE}`);
   jest.restoreAllMocks();
   // On every path the old safety backup is there and as it was. Checked last, so a failure here
   // leaves nothing behind for the next test.
@@ -558,7 +563,11 @@ describe('R8 after opening the database failed', () => {
       const data = dataOnDisk();
       failOnCall(call);
 
-      expect(await run()).toEqual({ ...FAILED_B2, unreadable: { kind, bytesAvailable: FREE } });
+      expect(await run()).toEqual({
+        ...FAILED_B2,
+        unreadable: { kind, bytesAvailable: FREE },
+        outlivedRestart: false,
+      });
       expect(dataOnDisk()).toEqual(data);
       expect(container().connections.size).toBe(0);
       expect(entries()).toEqual(before);
@@ -610,6 +619,7 @@ describe('R8 after opening the database failed', () => {
       status: 'failed',
       failure: { code: 'snapshot-failed', step: 'B2', reason: 'error', resultCode },
       unreadable: { kind: `setup:${resultCode}`, bytesAvailable: FREE },
+      outlivedRestart: false,
     });
     expect(home).toEqual([OPEN_HOME, CLOSE_HOME]);
     expect(container().connections.size).toBe(0);
@@ -677,6 +687,7 @@ describe('R8 after opening the database failed', () => {
       {
         failure: { reason: 'error', resultCode: 'SQLITE_IOERR' },
         unreadable: { kind: 'setup:SQLITE_IOERR', bytesAvailable: FREE },
+        outlivedRestart: false,
       },
     ],
   ])('ends with the second failure if it is another one (code %s)', async (code, expected) => {
@@ -720,14 +731,33 @@ describe('R8 after opening the database failed', () => {
     expect(container().freeBytes).toBe(FREE);
   });
 
-  it('says that the free storage is unknown', async () => {
-    failedToOpen();
-    mockCurrent.setupResultCodes = [14];
-    container().freeBytes = null;
+  // The three failures that full storage can show as. The note decides whether the next R8 counts it.
+  const maybeFullStorage: [string, () => void][] = [
+    ['open', () => failOnCall(OPEN_HOME)],
+    ['setup:SQLITE_IOERR', () => (mockCurrent.setupResultCodes = [10])],
+    ['setup:SQLITE_CANTOPEN', () => (mockCurrent.setupResultCodes = [14])],
+  ];
 
-    expect(await run()).toHaveProperty('unreadable', {
-      kind: 'setup:SQLITE_CANTOPEN',
-      bytesAvailable: null,
+  it.each(maybeFullStorage)('writes a note about %s with enough storage', async (kind, make) => {
+    failedToOpen();
+    make();
+    container().freeBytes = STORAGE_RESERVE_BYTES;
+
+    expect(await run()).toHaveProperty('unreadable.kind', kind);
+    expect(container().cacheEntries()).toEqual([NOTE]);
+  });
+
+  describe.each([STORAGE_RESERVE_BYTES - 1, null])('with %s bytes of free storage', (free) => {
+    it.each(maybeFullStorage)('writes no note about %s', async (kind, make) => {
+      failedToOpen();
+      make();
+      container().freeBytes = free;
+
+      expect(await run()).toMatchObject({
+        unreadable: { kind, bytesAvailable: free },
+        outlivedRestart: false,
+      });
+      expect(container().cacheEntries()).toEqual([]);
     });
   });
 
@@ -1115,7 +1145,7 @@ describe('R8 when a file in data/files/ cannot be read', () => {
     startWithData();
     writeBytes(inDocuments('data/files'), PHOTO_BYTES);
 
-    expect(await run()).toEqual({ ...FAILED_B2, unreadable });
+    expect(await run()).toEqual({ ...FAILED_B2, unreadable, outlivedRestart: false });
   });
 
   it('says so over a connection of its own, and closes that first', async () => {
@@ -1140,7 +1170,7 @@ describe('R8 when a file in data/files/ cannot be read', () => {
     writePhoto();
     failRuns('beforeCall', `lstat ${PHOTO}`, 1);
 
-    expect(await run()).toEqual({ ...FAILED_B2, unreadable });
+    expect(await run()).toEqual({ ...FAILED_B2, unreadable, outlivedRestart: false });
     expect(heldDatabase()).toBe(held);
     expect(container().connections.size).toBe(1);
   });

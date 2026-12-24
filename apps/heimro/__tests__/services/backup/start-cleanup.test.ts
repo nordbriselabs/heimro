@@ -82,6 +82,7 @@ describe('runStartCleanup', () => {
   let captureLock: CaptureLock;
   let emptyPhotoPipeline: jest.Mock<() => void>;
   let removeSharedBackups: jest.Mock<() => void>;
+  let endRestoreBlockedNote: jest.Mock<() => void>;
   let excludeFromDeviceBackup: jest.Mock<(report: ReportDeviceBackup) => void>;
 
   /** The options of a normal start whose first screen shows once `markShown` is called. */
@@ -100,6 +101,7 @@ describe('runStartCleanup', () => {
       captureLock,
       emptyPhotoPipeline,
       removeSharedBackups,
+      endRestoreBlockedNote,
       runLeftoverCleanup,
       excludeFromDeviceBackup,
       reportError,
@@ -139,6 +141,11 @@ describe('runStartCleanup', () => {
     });
     removeSharedBackups = jest.fn<() => void>(() => {
       // Step 1b runs behind the guard and under the data lock (ADR-0044).
+      expect(guardFile.text).toBe(JSON.stringify({ build: BUILD, attempts: 1 }));
+      expect(lock.isBusy()).toBe(true);
+    });
+    endRestoreBlockedNote = jest.fn<() => void>(() => {
+      // Step 1c runs behind the guard and under the data lock (ADR-0052, addendum point 4).
       expect(guardFile.text).toBe(JSON.stringify({ build: BUILD, attempts: 1 }));
       expect(lock.isBusy()).toBe(true);
     });
@@ -365,6 +372,7 @@ describe('runStartCleanup', () => {
       await runStartCleanup(options());
 
       expect(removeSharedBackups).toHaveBeenCalledTimes(1);
+      expect(endRestoreBlockedNote).toHaveBeenCalledTimes(1);
       const [step1b = 0] = removeSharedBackups.mock.invocationCallOrder;
       expect(emptyPhotoPipeline.mock.invocationCallOrder[0]).toBeLessThan(step1b);
       const [step2] = runLeftoverCleanup.mock.invocationCallOrder;
