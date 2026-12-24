@@ -331,7 +331,8 @@ interface RepairRun {
   readonly createdAt: number | null;
   /**
    * True if a marker or `data.previous/` was there. A repair that ends removes both, so "undone" about a
-   * folder that stays is told once and not again at every start.
+   * folder that stays is told once and not again at every start. It is not asked for a folder that
+   * moves: if `data.failed/` can be set aside at a later start, that run tells "undone" once more.
    */
   readonly isFirstNews: boolean;
 }

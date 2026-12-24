@@ -885,12 +885,19 @@ describe('a folder that can never be renamed or deleted (#407)', () => {
           expect(has(state, ADDED_ENTRY)).toBe(true);
         }
         expect(told.length).toBeLessThanOrEqual(1);
-        if (has(state, doc(folder))) stayed += 1;
+        const isThere = has(state, doc(folder));
+        if (isThere) stayed += 1;
 
-        // Once the fault is gone, the rest is set aside like any other.
-        const { cleaned } = await nextStart(state);
+        // Once the fault is gone, the rest is set aside like any other. The repair does that for
+        // `data.failed/` and tells "undone" once more; `restore-staging/` is left to the cleanup.
+        const later = await nextStart(state);
+        const isRepaired = isThere && folder === 'data.failed';
+        expect(later.automatic?.status).toBe(isRepaired ? 'undone' : undefined);
+        const { cleaned } = later;
         expect(has(cleaned, doc(folder))).toBe(false);
         expect([openedIn(cleaned), has(cleaned, ADDED_ENTRY)]).toEqual([OLD, true]);
+        // That was the last time.
+        expect((await nextStart(endProcess(cleaned))).automatic).toBeNull();
       }
       expect(stayed).toBeGreaterThan(0);
     },

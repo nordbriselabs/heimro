@@ -58,13 +58,13 @@
  *
  * **When a step fails at runtime.** After R9 there is no cancel. A failed undo of R11,
  * or a failed rename or delete of the pass or the rollback, ends with `restart-required`: the app asks
- * the user to close it completely, and the start repair continues from the state the step left (the restart triggers of
- * issue #59). If P1 fails after the number is written, the restored data is final (`restored: true`,
- * ADR-0055 §1), and the next start keeps it. P3 includes deleting `restore-check.started` after the
- * marker, so a failure there asks for a restart as well (the founder's rule in #59: a pass step fails
- * at runtime), although the state is then a normal start whose leftover cleanup deletes it. Before
- * `restart-required` is returned, an open R12 connection is closed, so nothing writes into data whose
- * fate the start repair decides.
+ * the user to close it completely, and the start repair continues from the state the step left (the
+ * restart triggers of issue #59). If P1 fails after the number is written, the restored data is final
+ * (`restored: true`, ADR-0055 §1), and the next start keeps it. P3 includes deleting
+ * `restore-check.started` after the marker, so a failure there asks for a restart as well (the
+ * founder's rule in #59: a pass step fails at runtime), although the state is then a normal start whose
+ * leftover cleanup deletes it. Before `restart-required` is returned, an open R12 connection is closed,
+ * so nothing writes into data whose fate the start repair decides.
  *
  * A failed step of R11 is a fourth restart trigger besides the three that issue #59 lists: the
  * restart text and UI of #59 (step 7) must cover it too.

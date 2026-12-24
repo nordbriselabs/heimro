@@ -695,8 +695,9 @@ which data wins changes, and nothing more is deleted.
   stays closed, since the old data must not win. The same holds if its header cannot be read and it cannot be
   set aside: it may have a number.
 - **`data.failed/` next to `data/` is a normal start now**, as `restore-staging/` and `data.discard/` are. The
-  start repair still runs first and tries the rename at every start. "Undone" is told only by the run that
-  still found a marker or `data.previous/`, so not at every start.
+  start repair still runs first and tries the rename at every start. While the folder
+  stays, "undone" is told only by the run that still found a marker or `data.previous/`, so not at every
+  start. If a later start can set `data.failed/` aside after all, it tells "undone" once more.
 - **The cleanup tells a backup from a restore.** The new result `restore-blocked` means that only names a
   restore needs are taken: `restore-staging/`, `data.failed/`, `data.discard/`, `restore-check.started` or
   `restore-interrupted.noticed`. A backup uses none of them and runs. A restore does not start. Without a
