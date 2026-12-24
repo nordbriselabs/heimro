@@ -395,19 +395,20 @@ describe('findPreviousManualBackup', () => {
       });
     });
 
-    it('names an older marked backup that the newest marked one replaces in keepMarked', () => {
-      const files = createFakeLeftoverFiles();
-      files.addFile(OLDER_ZIP, storedZip());
-      mark(files, OLDER_MS);
-      files.addFile(NEWER_ZIP, storedZip());
-      mark(files, NEWER_MS);
+    // ADR-0054, addendum point 3: safe mode keeps every backup from normal mode.
+    it.each(['intact', 'unreadable'])(
+      'does not ask for an older marked backup that is %s next to a newer marked one',
+      (state) => {
+        const files = createFakeLeftoverFiles();
+        files.addFile(OLDER_ZIP, storedZip());
+        mark(files, OLDER_MS);
+        if (state === 'unreadable') files.failOn('readEnd', OLDER_ZIP);
+        files.addFile(NEWER_ZIP, storedZip());
+        mark(files, NEWER_MS);
 
-      expect(find(files).previous).toEqual({
-        kind: 'found',
-        takenAt: OLDER_MS,
-        shareablePath: OLDER_ZIP,
-      });
-    });
+        expect(find(files).previous).toEqual({ kind: 'none' });
+      },
+    );
 
     it('does not ask when the only unmarked folder was cut short', () => {
       const files = createFakeLeftoverFiles();

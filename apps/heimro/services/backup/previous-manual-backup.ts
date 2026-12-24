@@ -5,9 +5,10 @@
  * each final-named ZIP, and never renames, deletes or writes anything.
  *
  * Which folders a new backup replaces is decided by the one rule B8 deletes by
- * (`foldersReplacedInSafeMode`, ADR-0034 §3): the kept marked backup (`keepMarked`), every unjudged
- * folder (`keepUnjudged`) and every protected one (`keepProtected`, ADR-0048 §2) stay, so none is
- * ever named as replaced. A named one stays too if the backup then protects it. Among the folders
+ * (`foldersReplacedInSafeMode`, ADR-0054 addendum point 3): every backup from normal mode that may
+ * be restorable (`keepMarked`), every unjudged folder (`keepUnjudged`) and every protected one
+ * (`keepProtected`, ADR-0048 §2) stay, so none is ever named as replaced. The lookup does not know
+ * the origin, so a named one stays too if the backup then protects it. Among the folders
  * that go, only one that may hold a finished backup counts: a ZIP whose end record is intact,
  * judged in one place with the leftover cleanup (`manual-backup-folders.ts`) – without `fsync`, a
  * power loss right after B8's rename can cut it short, and only such a ZIP is ever passed to
@@ -144,7 +145,7 @@ function judgeManualFolders({
  * cannot be read right now is named – without a path to share – because the dialog names the
  * newest backup that goes (ADR-0034 §4). So the older one is not deleted without a share offer,
  * the newest intact folder among the replaced ones is returned as `olderShareable`. It is rare:
- * the leftover cleanup keeps such a pair only after a power loss or a failing read.
+ * two replaced backups are there only after a failed delete or a power loss.
  */
 function pickPreviousBackup(replaced: readonly JudgedManualBackupFolder[]): PreviousManualBackup {
   const newest = newestOf(replaced.filter(mayBeFinishedBackup));

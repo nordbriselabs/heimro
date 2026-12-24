@@ -142,8 +142,8 @@ function withPreviousBackup(files: FakeBackupFiles): void {
 }
 
 /**
- * A previous manual backup from normal mode: an intact ZIP and the marker. The leftover cleanup
- * keeps only the newest marked folder of two (ADR-0034 §3), but also the newest unmarked one.
+ * A previous manual backup from normal mode: an intact ZIP and the marker. A backup in safe mode
+ * keeps it (ADR-0054, addendum point 3).
  */
 function withPreviousNormalModeBackup(files: FakeBackupFiles): void {
   withPreviousBackup(files);
@@ -443,9 +443,10 @@ describe('runManualBackup', () => {
       expect(files.kind(ZIP)).toBe('file');
       expect(files.kind(PREVIOUS_ZIP)).toBe('file');
       expect(files.kind(BACKUP_WORK)).toBe('missing');
-      // The next leftover cleanup keeps exactly one of them, the newest intact marked one.
+      // The next leftover cleanup keeps both (ADR-0054, addendum point 2). The next backup decides.
       runLeftoverCleanup({ ...options.cleanup, files });
-      expect(backupEntries(files)).toEqual(ONLY_NEW_BACKUP);
+      expect(files.kind(ZIP)).toBe('file');
+      expect(files.kind(PREVIOUS_ZIP)).toBe('file');
     });
   });
 
@@ -656,7 +657,7 @@ describe('runManualBackup', () => {
       },
     );
 
-    it('leaves its leftovers to the next leftover cleanup, which keeps only the new backup', async () => {
+    it('leaves backup-work/ to the next leftover cleanup, which keeps the backup B8 could not delete', async () => {
       const files = backupFiles();
       withPreviousNormalModeBackup(files);
       files.failOn('removeDirectory', PREVIOUS_FOLDER);
@@ -671,9 +672,12 @@ describe('runManualBackup', () => {
         if (bytes === undefined) later.addDirectory(path);
         else later.addFile(path, bytes);
       }
+      expect(later.kind(BACKUP_WORK)).toBe('directory');
       runLeftoverCleanup({ ...options.cleanup, files: later });
 
-      expect(backupEntries(later)).toEqual(ONLY_NEW_BACKUP);
+      expect(later.kind(BACKUP_WORK)).toBe('missing');
+      expect(later.kind(ZIP)).toBe('file');
+      expect(later.kind(PREVIOUS_ZIP)).toBe('file');
     });
   });
 
@@ -909,6 +913,21 @@ describe('runManualBackup', () => {
       expect(markerAtB2).toBe('file');
       expect(files.kind(MARKER)).toBe('file');
       expect(files.bytesOf(MARKER)).toEqual(new Uint8Array());
+    });
+
+    it('no origin marker is written, and earlier backups stay, without a connection', async () => {
+      const files = backupFiles();
+      withPreviousBackup(files);
+      const { options, reports } = manualOptions(files, { readOrigin: () => null });
+
+      const outcome = await runManualBackup(options);
+
+      expect(outcome).toMatchObject({
+        value: { status: 'done', fromOtherData: [PREVIOUS_FOLDER] },
+      });
+      expect(files.list(FOLDER).filter((name) => name.startsWith('origin-'))).toEqual([]);
+      expect(files.kind(PREVIOUS_ZIP)).toBe('file');
+      expect(reports).toEqual([]);
     });
 
     it('is never written in safe mode', async () => {
@@ -1174,7 +1193,7 @@ describe('runManualBackup', () => {
 
     /**
      * An older and a newer marked folder, and a newer unmarked one, all intact. Added during the
-     * read-back, after B1's leftover cleanup, which would already delete the older marked one.
+     * read-back, after B1's leftover cleanup.
      */
     function withMarkedAndUnmarkedAfterB1(files: FakeBackupFiles): FakeSteps {
       return fakeSteps(files, {
@@ -1214,7 +1233,7 @@ describe('runManualBackup', () => {
       },
     };
 
-    it('in safe mode keeps the newest marked folder and deletes the older marked and the unmarked', async () => {
+    it('in safe mode keeps every marked folder and deletes the unmarked', async () => {
       const files = backupFiles();
       const steps = withMarkedAndUnmarkedAfterB1(files);
       const { options, reports } = manualOptions(files, { mode: { kind: 'safe' }, steps });
@@ -1224,7 +1243,7 @@ describe('runManualBackup', () => {
       expect(outcome).toEqual(DONE_WITHOUT_WARNINGS);
       expect(files.kind(PREVIOUS_ZIP)).toBe('file');
       expect(files.kind(`${PREVIOUS_FOLDER}/normal-mode.mark`)).toBe('file');
-      expect(files.kind(OLDER_FOLDER)).toBe('missing');
+      expect(files.kind(OLDER_ZIP)).toBe('file');
       expect(files.kind(UNMARKED_FOLDER)).toBe('missing');
       expect(files.kind(ZIP)).toBe('file');
       expect(reports).toEqual([]);

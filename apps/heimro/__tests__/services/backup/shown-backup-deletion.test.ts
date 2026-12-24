@@ -109,7 +109,8 @@ describe('deleteShownBackup', () => {
 
   it('never deletes a shown backup that fell outside the kept sets under the lock', async () => {
     const files = twoBackups();
-    // A newer marked backup the screen did not show: 1000 is no longer in keepMarked.
+    // Cut short, with a newer marked backup the screen did not show: 1000 is not in keepMarked.
+    files.addFile(`${folder(1000)}/${ZIP}`, cutShortZip());
     intact(files, 5000);
     mark(files, 5000);
 
@@ -117,6 +118,23 @@ describe('deleteShownBackup', () => {
 
     expect(result).toEqual({ status: 'done', remains: 'nothing' });
     expect(manualEntries(files)).toEqual(['1000', '5000']);
+  });
+
+  // ADR-0054, addendum point 2: a leftover is only what nothing can be restored from.
+  it('keeps every unshown folder that may be restorable and deletes the other leftovers', async () => {
+    const files = twoBackups();
+    intact(files, 300);
+    intact(files, 400);
+    mark(files, 400);
+    intact(files, 500);
+    files.failOn('readEnd', `${folder(500)}/${ZIP}`);
+    files.addFile(`${folder(600)}/${ZIP}`, cutShortZip());
+    files.addDirectory(folder(700));
+
+    const result = await deleteShown(files, 2000, { backups: [1000, 2000], furtherCopies: [] });
+
+    expect(result).toEqual({ status: 'done', remains: 'nothing' });
+    expect(manualEntries(files)).toEqual(['1000', '300', '400', '500']);
   });
 
   it('erases the chosen backup even when its own marker cannot be judged under the lock', async () => {

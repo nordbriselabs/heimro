@@ -578,7 +578,7 @@ describe('runLeftoverCleanup', () => {
   });
 
   describe('manual backups', () => {
-    it('keeps only the newest folder with an intact ZIP, without its partial files', () => {
+    it('keeps every folder with an intact ZIP, without its partial files', () => {
       const files = createFakeLeftoverFiles();
       files.addFile(`${MANUAL}/1000/Wallory-Backup.zip`, storedZip());
       files.addFile(`${MANUAL}/3000/Wallory-Backup.zip`, storedZip());
@@ -587,16 +587,32 @@ describe('runLeftoverCleanup', () => {
       files.addDirectory(`${MANUAL}/4000`);
       // A folder named `*.zip` is no finished backup.
       files.addDirectory(`${MANUAL}/5000/Wallory-Backup.zip`);
-      // Ordered as numbers, not as text: 20000 is no finished backup, 3000 beats 1000 and 900.
-      files.addFile(`${MANUAL}/900/Wallory-Backup.zip`, storedZip());
+      // Ordered as numbers, not as text: 3000 is newer than 900.
+      files.addFile(`${MANUAL}/900/Wallory-Backup.zip`, storedZip().slice(0, -1));
 
       expect(run(files)).toEqual({ result: 'done', errors: [] });
       expect(files.entries()).toEqual([
         'backups',
         'backups/manual',
+        'backups/manual/1000',
+        'backups/manual/1000/Wallory-Backup.zip',
         'backups/manual/3000',
         'backups/manual/3000/Wallory-Backup.zip',
       ]);
+    });
+
+    it('keeps a ZIP that cannot be read although an intact one is newer, and reports it', () => {
+      const files = createFakeLeftoverFiles();
+      files.addFile(`${MANUAL}/1000/Wallory-Backup.zip`, storedZip());
+      files.addFile(`${MANUAL}/2000/Wallory-Backup.zip`, storedZip());
+      files.failOn('readEnd', `${MANUAL}/1000/Wallory-Backup.zip`);
+      const before = files.entries();
+
+      const { result, errors } = run(files);
+
+      expect(result).toBe('done');
+      expect(stepsOf(errors)).toEqual(['manual-backup-check']);
+      expect(files.entries()).toEqual(before);
     });
 
     it('keeps a newer cut-short ZIP and the older intact one, without partial files', () => {
@@ -646,7 +662,7 @@ describe('runLeftoverCleanup', () => {
 
     it('counts a folder as intact if any of its ZIPs is', () => {
       const files = createFakeLeftoverFiles();
-      files.addFile(`${MANUAL}/1000/Wallory-Backup.zip`, storedZip());
+      files.addFile(`${MANUAL}/1000/Wallory-Backup.zip`, storedZip().slice(0, -1));
       files.addFile(`${MANUAL}/2000/Wallory-Backup.zip`, storedZip().slice(0, -1));
       files.addFile(`${MANUAL}/2000/Wallory-Backup-2.zip`, storedZip());
 
@@ -758,11 +774,11 @@ describe('runLeftoverCleanup', () => {
       // Before ADR-0034 a ZIP whose `kind` throws made the whole judgement throw, and the cleanup
       // deleted nothing. Now only its folder is unjudged: that folder stays, and the others are
       // handled as if it were not there, so one foreign entry no longer blocks every cleanup.
-      // Not counting it as the newest intact one keeps the older intact folder (3000) and the
-      // newer cut-short one (4000), which is never less than the rule would keep with it judged.
+      // It does not count as an intact one, so the cut-short folder between it and the newest intact
+      // one stays (4000), which is never less than the rule would keep with it judged.
       it('keeps the folder of a ZIP whose kind throws and handles the others as without it', () => {
         const files = createFakeLeftoverFiles();
-        files.addFile(`${MANUAL}/1000/Wallory-Backup.zip`, storedZip());
+        files.addFile(`${MANUAL}/1000/Wallory-Backup.zip`, storedZip().slice(0, -1));
         files.addFile(`${MANUAL}/3000/Wallory-Backup.zip`, storedZip());
         files.addFile(`${MANUAL}/4000/Wallory-Backup.zip`, storedZip().slice(0, -1));
         files.addFile(`${MANUAL}/5000/Wallory-Backup.zip`, storedZip());
@@ -789,7 +805,7 @@ describe('runLeftoverCleanup', () => {
 
       it('skips a <ms> entry whose own kind throws, reports it and handles the others as without it', () => {
         const files = createFakeLeftoverFiles();
-        files.addFile(`${MANUAL}/1000/Wallory-Backup.zip`, storedZip());
+        files.addFile(`${MANUAL}/1000/Wallory-Backup.zip`, storedZip().slice(0, -1));
         files.addFile(`${MANUAL}/2000/Wallory-Backup.zip`, storedZip());
         files.addFile(`${MANUAL}/3000/Wallory-Backup.zip`, storedZip());
         files.failOn('kind', `${MANUAL}/3000`);
@@ -818,8 +834,8 @@ describe('runLeftoverCleanup', () => {
 
       it('a folder whose delete throws does not stop the others; it is reported and stays', () => {
         const files = createFakeLeftoverFiles();
-        files.addFile(`${MANUAL}/1000/${ZIP}`, storedZip());
-        files.addFile(`${MANUAL}/2000/${ZIP}`, storedZip());
+        files.addFile(`${MANUAL}/1000/${ZIP}`, storedZip().slice(0, -1));
+        files.addFile(`${MANUAL}/2000/${ZIP}`, storedZip().slice(0, -1));
         files.addFile(`${MANUAL}/3000/${ZIP}`, storedZip());
         files.failOn('removeDirectory', `${MANUAL}/1000`);
 
@@ -840,11 +856,11 @@ describe('runLeftoverCleanup', () => {
 
       it('clears a refused folder outside the kept sets: its ZIP and partial files go, the link and the folder stay', () => {
         const files = createFakeLeftoverFiles();
-        files.addFile(`${MANUAL}/1000/${ZIP}`, storedZip());
+        files.addFile(`${MANUAL}/1000/${ZIP}`, storedZip().slice(0, -1));
         files.addFile(`${MANUAL}/1000/${ZIP}.partial`);
         files.addFile(`${MANUAL}/1000/notes.txt`);
         files.addLink(`${MANUAL}/1000/foreign`);
-        files.addFile(`${MANUAL}/500/${ZIP}`, storedZip());
+        files.addFile(`${MANUAL}/500/${ZIP}`, storedZip().slice(0, -1));
         files.addFile(`${MANUAL}/2000/${ZIP}`, storedZip());
 
         const { result, errors } = run(files);
@@ -869,9 +885,9 @@ describe('runLeftoverCleanup', () => {
 
       it('reports a refused folder whose clearing throws, keeps it and handles the others', () => {
         const files = createFakeLeftoverFiles();
-        files.addFile(`${MANUAL}/1000/${ZIP}`, storedZip());
+        files.addFile(`${MANUAL}/1000/${ZIP}`, storedZip().slice(0, -1));
         files.addLink(`${MANUAL}/1000/foreign`);
-        files.addFile(`${MANUAL}/1500/${ZIP}`, storedZip());
+        files.addFile(`${MANUAL}/1500/${ZIP}`, storedZip().slice(0, -1));
         files.addFile(`${MANUAL}/2000/${ZIP}`, storedZip());
         files.failOn('clearDirectory', `${MANUAL}/1000`);
 
