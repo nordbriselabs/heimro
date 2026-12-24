@@ -3,12 +3,15 @@
  * by the backup service once the new ZIP is renamed and its end record reads back intact.
  *
  * Which folders go depends on the mode the new backup was taken in:
- * - **Normal mode** replaces every other unprotected `<ms>` folder, marked, unmarked and unjudged:
+ * - **Normal mode** replaces every other `<ms>` folder but those below, marked, unmarked and unjudged:
  *   the live data was opened in normal mode, and the new backup carries the marker.
  * - **Safe mode** keeps the folders `keepMarked` and `keepUnjudged` keep among the others
  *   (`foldersReplacedInSafeMode`, ADR-0054 addendum point 3) and replaces every other one: every
  *   backup from normal mode that may be restorable stays as a way back, and a folder whose marker
  *   cannot be judged is never deleted or cleared.
+ *
+ * No mode deletes or clears a folder with a `*.partial` that is not provably cut short (ADR-0054,
+ * addendum point 5): it can be a finished backup the cleanup could not give its final name.
  *
  * No mode deletes or clears a protected folder (ADR-0048 §2): one with a `keep.mark`, or one the
  * backup protected before its rename, even if this judgement no longer finds its `keep.mark`. That
@@ -23,6 +26,7 @@ import {
   foldersReplacedInSafeMode,
   isProtected,
   judgeManualBackupFolders,
+  mayHoldFinishedPartial,
   type ManualBackupFolder,
 } from './manual-backup-folders';
 import type { LeftoverFiles } from './leftover-cleanup';
@@ -91,13 +95,16 @@ export function deletePreviousManualBackups(options: PreviousBackupDeletionOptio
 
 /**
  * The folders among `previous` that the new backup replaces, in their order: in normal mode all but
- * the protected ones; in safe mode also not those in `keepMarked` and `keepUnjudged`
- * (`foldersReplacedInSafeMode`, which the safe-mode confirmation shares).
+ * the protected ones and those with a `*.partial` that may be a finished backup; in safe mode also
+ * not those in `keepMarked` and `keepUnjudged` (`foldersReplacedInSafeMode`, which the safe-mode
+ * confirmation shares).
  */
 function replacedFolders(
   previous: readonly ManualBackupFolder[],
   mode: PreviousBackupDeletionMode,
 ): readonly ManualBackupFolder[] {
-  if (mode === 'normal') return previous.filter((folder) => !isProtected(folder));
+  if (mode === 'normal') {
+    return previous.filter((folder) => !isProtected(folder) && !mayHoldFinishedPartial(folder));
+  }
   return foldersReplacedInSafeMode(previous);
 }

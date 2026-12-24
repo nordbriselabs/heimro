@@ -1,7 +1,9 @@
 /**
  * The backup screen's delete of a manual backup (ADR-0034 §4, as bound by §5 and §7 "The user's
- * choice holds"): the delete of a shown backup, and the delete of a further copy (an unjudged
- * folder the screen shows because it holds a regular `*.zip`). The screen itself is #104.
+ * choice holds"): the delete of a shown backup, and the delete of a further copy: an unjudged
+ * folder the screen shows because it holds a regular `*.zip`, or a folder kept only because of a
+ * `*.partial` that may be a finished backup (`keepForPartial`, ADR-0054 addendum point 6). The
+ * screen itself is #104 and #290.
  *
  * Both run under the data lock of B1 (`data-lock.ts`), so they never run during a backup or a
  * restore, and both touch only `backups/manual/`. They judge the folders again under the lock,
@@ -11,9 +13,10 @@
  *   show. It never touches another shown backup or a further copy, whatever the judgement under
  *   the lock says of them. If that judgement throws, it erases only the chosen folder.
  * - **A further copy's delete** erases only its own folder, and only while the judgement under
- *   the lock still finds it unjudged; otherwise, and when that judgement throws, it erases nothing
- *   and asks the screen to reload: a short `lstat` failure can make a real backup look like a
- *   further copy.
+ *   the lock still finds it unjudged or kept only because of a `*.partial`; otherwise, and when that
+ *   judgement throws, it erases nothing and asks the screen to reload: a short `lstat` failure can
+ *   make a real backup look like a further copy, and the cleanup can have given a `*.partial` its
+ *   final name since.
  *
  * Every folder is erased by the one rule all erasing paths share (`removeOrClearFolder`): deleted
  * as a whole, or cleared by its regular `*.zip` and `*.partial` files if a link or another entry
@@ -43,7 +46,10 @@ import {
 export interface ShownManualBackups {
   /** The `<ms>` of each backup shown as a backup (`keepMarked`, `keepUnmarked`, `keepProtected`). */
   readonly backups: readonly number[];
-  /** The `<ms>` of each further copy shown (an unjudged folder with a regular `*.zip`). */
+  /**
+   * The `<ms>` of each further copy shown: an unjudged folder with a regular `*.zip`, or one of
+   * `keepForPartial`.
+   */
   readonly furtherCopies: readonly number[];
 }
 
@@ -70,8 +76,8 @@ export type FurtherCopyDeletion =
   /** The delete ran; `remains` says what stayed of the further copy's folder. */
   | { readonly status: 'done'; readonly remains: ChosenFolderRemains }
   /**
-   * Under the lock the folder was no longer unjudged, was gone, or the folders could not be
-   * judged: nothing was erased, and the screen reads the folders again.
+   * Under the lock the folder was neither unjudged nor kept only because of a `*.partial`, was gone,
+   * or the folders could not be judged: nothing was erased, and the screen reads the folders again.
    */
   | { readonly status: 'reload' }
   /** A restore marker exists: nothing was erased; the user has to restart the app. */
@@ -151,8 +157,8 @@ export function deleteShownBackup(options: DeleteShownBackupOptions): Promise<Sh
 
 /**
  * Deletes the further copy `takenAt` under the data lock (ADR-0034 §4 "Unjudged folders on the
- * screen"): erases its own folder only if the judgement under the lock still finds it unjudged.
- * Nothing else is ever erased.
+ * screen", ADR-0054 addendum point 6): erases its own folder only if the judgement under the lock
+ * still finds it unjudged or in `keepForPartial`. Nothing else is ever erased.
  *
  * @throws {InvalidBackupDeleteRequestError} before the lock is taken, if `takenAt` is no `<ms>`
  *   name.
@@ -271,10 +277,16 @@ function eraseFurtherCopy(options: DeleteFurtherCopyOptions): FurtherCopyDeletio
   const { files, takenAt } = options;
   const reportError = reporterFor(options.report, FURTHER_COPY_STEP);
   const folders = judgeOrNull(files, manualFolderOf(files), reportError);
-  const copy = folders?.find((folder) => folder.takenAt === takenAt);
-  if (copy?.marking !== 'unjudged') return { status: 'reload' };
+  const copy = furtherCopiesOf(folders ?? []).find((folder) => folder.takenAt === takenAt);
+  if (copy === undefined) return { status: 'reload' };
   return {
     status: 'done',
     remains: REMAINS_AFTER[removeOrClearFolder(files, copy.path, reportError)],
   };
+}
+
+/** The folders among `folders` that hold a further copy at most, never a backup of their own. */
+function furtherCopiesOf(folders: readonly ManualBackupFolder[]): ManualBackupFolder[] {
+  const unjudged = folders.filter((folder) => folder.marking === 'unjudged');
+  return [...unjudged, ...keptManualBackupFolders(folders).keepForPartial];
 }

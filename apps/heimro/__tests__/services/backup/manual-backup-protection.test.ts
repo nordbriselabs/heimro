@@ -428,6 +428,64 @@ describe.each(['normal', 'safe'] as const)('manual backups in %s mode', (mode) =
   });
 });
 
+// ADR-0054, addendum point 5: a power loss can undo B8's rename, or the app can end before it.
+describe('a manual backup whose rename did not last', () => {
+  /** Puts the ZIP of the backup `takenAt` back under its name from before the rename. */
+  const undoRename = (files: FakeFiles, takenAt: number): void =>
+    files.rename(zipOf(takenAt), `${zipOf(takenAt)}.partial`);
+
+  it('is still there after the next start, although the older one is gone', async () => {
+    const files = backupFiles();
+    await backUp(files, 1000, BOTH);
+    await backUp(files, 2000, BOTH);
+    undoRename(files, 2000);
+
+    restart(files);
+
+    expect(backupsIn(files)).toEqual(['2000']);
+    expect(files.bytesOf(zipOf(2000))).toEqual(storedZip(BOTH));
+  });
+
+  it('is replaced by the next backup of the same data', async () => {
+    const files = backupFiles();
+    await backUp(files, 1000, BOTH);
+    undoRename(files, 1000);
+
+    await backUp(files, 2000, BOTH);
+
+    expect(backupsIn(files)).toEqual(['2000']);
+  });
+
+  it('costs no older backup from normal mode in safe mode', async () => {
+    const files = backupFiles();
+    await backUp(files, 1000, BOTH);
+    files.addFile(`${zipOf(2000)}.partial`, storedZip(BOTH));
+    files.addFile(`${folderOf(2000)}/normal-mode.mark`);
+
+    const { outcome } = await backUp(files, 3000, { ...BOTH, mode: 'safe' });
+
+    expect(outcome.status).toBe('done');
+    expect(files.bytesOf(zipOf(1000))).toEqual(storedZip(BOTH));
+    expect(files.bytesOf(zipOf(2000))).toEqual(storedZip(BOTH));
+  });
+
+  it.each(['normal', 'safe'] as const)(
+    'survives a backup in %s mode if it cannot get its final name',
+    async (mode) => {
+      const files = backupFiles();
+      await backUp(files, 1000, BOTH);
+      undoRename(files, 1000);
+      files.failOn('rename', `${zipOf(1000)}.partial`);
+
+      const { outcome } = await backUp(files, 2000, { ...BOTH, mode });
+
+      expect(outcome).toMatchObject({ status: 'done', warnings: [] });
+      expect(files.bytesOf(`${zipOf(1000)}.partial`)).toEqual(storedZip(BOTH));
+      expect(files.bytesOf(zipOf(2000))).toEqual(storedZip(BOTH));
+    },
+  );
+});
+
 // ADR-0054: the app started empty although there was earlier data, so the database is another one.
 describe.each(['normal', 'safe'] as const)('a backup of another database in %s mode', (mode) => {
   const OLD: Data = { ...BOTH, mode, deviceId: OTHER_DEVICE_ID };
@@ -938,9 +996,11 @@ describe('a manual backup that misses files', () => {
     };
   }
 
+  // The new ZIP is finished in each case, so the restart gives it its final name (ADR-0054, addendum
+  // point 5).
   it.each([
-    ['the first keep.mark', keepMarkOf(1000), ['1000+keep', '2000']],
-    ['the second keep.mark', keepMarkOf(2000), ['1000+keep', '2000+keep']],
+    ['the first keep.mark', keepMarkOf(1000), ['1000+keep', '2000', '3000']],
+    ['the second keep.mark', keepMarkOf(2000), ['1000+keep', '2000+keep', '3000']],
     ['the rename', zipOf(3000), ['1000+keep', '2000+keep', '3000']],
   ])('loses no backup when the app crashes after %s', async (_name, last, expected) => {
     const files = backupFiles();

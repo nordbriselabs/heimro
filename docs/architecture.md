@@ -148,9 +148,12 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
 - **Manual-backup folders (ADR-0034):** every path that erases folders in `backups/manual/` judges
   them first with `manual-backup-folders.ts` (marked, unmarked, unjudged; the kept sets) and erases
   each one on its own with `removeOrClearFolder` (`manual-backup-folder-removal.ts`), which clears
-  a refused folder by its regular `*.zip` and `*.partial` files. B8 (`previous-backup-deletion.ts`)
-  and the leftover cleanup use both, and so does the backup screen's delete
-  (`shown-backup-deletion.ts`): it takes the data lock without the leftover cleanup (that would
+  a refused folder by its regular `*.zip` and `*.partial` files. A `*.partial` can be a finished backup
+  whose rename a power loss undid, so only one that is provably cut short is deleted. The cleanup gives
+  every other `*.zip.partial` its final name, and a folder with one it cannot rename is deleted by the
+  user only (kept set `keepForPartial`, ADR-0054 addendum points 5 and 6). B8
+  (`previous-backup-deletion.ts`) and the leftover cleanup use both, and so does the backup screen's
+  delete (`shown-backup-deletion.ts`): it takes the data lock without the leftover cleanup (that would
   judge without knowing what the screen showed) and acts only on the `<ms>` the screen showed. A
   new path ("Delete all data") uses both too. A folder with a `keep.mark` is protected (ADR-0048): it
   may hold the last copy of a file missing on the device, or it was not made from the current database
