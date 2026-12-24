@@ -14,6 +14,7 @@ import type { ReportDeviceBackup } from '../files/backup-exclusion';
 import type { CaptureLock } from '../photos/capture-lock';
 import { reportingThatNeverThrows, type ReportError } from '../report-safely';
 import { settledWithin } from '../settled-within';
+import { RESTORE_STAGING_FOLDER } from './backup-layout';
 import type { DataLock } from './data-lock';
 import { LeftoverCleanupFailedError, type LeftoverCleanupResult } from './leftover-cleanup';
 import { needsInterruptedRestoreNotice, type InterruptedRestoreNotice } from './restore-notice';
@@ -30,6 +31,12 @@ import {
  * never comes.
  */
 export const FIRST_SCREEN_WAIT_CAP_MS = 5_000;
+
+/**
+ * How long the run waits for the look into `restore-staging/` that decides the text of the notice. It
+ * reads 100 bytes, but the run holds the lock meanwhile, so a read that hangs must not block backups.
+ */
+export const STAGING_LOOK_CAP_MS = 2_000;
 
 /** How the start cleanup run ended. */
 export type StartCleanupOutcome =
@@ -68,7 +75,9 @@ export interface StartCleanupOptions {
   readonly restoreUndone: () => boolean;
   /**
    * Whether `restore-staging/` may hold entries of the user, read without `FileStat`
-   * (`stagingMayHoldEntries`). Asked only for a notice that is owed; it decides its text.
+   * (`stagingMayHoldEntries`). Asked only if that folder is there; it decides the text of the notice,
+   * and whether one that counts as shown is raised all the same. Waited for at most
+   * `STAGING_LOOK_CAP_MS`.
    */
   readonly stagingMayHoldEntries: () => Promise<boolean>;
   /** Raises the notice about an interrupted restore for the root layout (`restore-notice.ts`). */
@@ -116,7 +125,8 @@ export interface StartCleanupOptions {
  * 1. Waits for the first screen, at most `FIRST_SCREEN_WAIT_CAP_MS`.
  * 2. On a normal start only, raises the notice about an interrupted restore if one is owed
  *    (ADR-0025 §4). Before the guard, so a skipped run still raises it, and before step 7 sets
- *    `restore-staging/` aside, since what that folder holds decides the text.
+ *    `restore-staging/` aside, since what that folder holds decides the text. If the folder may hold
+ *    entries but the notice counts as shown, it is raised after step 9, once the folder is set aside.
  * 3. Enters the crash guard; skips the run if the guard says so.
  * 4. On every start, empties `<cache>/support/` (ADR-0025 §1, step 1). A failure is reported and
  *    does not skip the steps after it.
@@ -146,13 +156,15 @@ export function runStartCleanup(options: StartCleanupOptions): Promise<StartClea
 
 async function cleanUpAfterFirstScreen(options: StartCleanupOptions): Promise<StartCleanupOutcome> {
   await settledWithin(options.firstScreenShown, FIRST_SCREEN_WAIT_CAP_MS);
-  await raiseRestoreNoticeIfOwed(options);
+  const isHeldBack = await raiseRestoreNoticeIfOwed(options);
   try {
     return await cleanUpBehindGuard(options);
   } catch (error) {
     // Only a throwing `build` or `normalStart` gets here; the guard and cleanup catch their own.
     options.reportError(error);
     return 'failed';
+  } finally {
+    if (isHeldBack) raiseHeldBackNotice(options);
   }
 }
 
@@ -182,16 +194,55 @@ async function cleanUpBehindGuard(options: StartCleanupOptions): Promise<StartCl
  * without `restore-interrupted.noticed`, unless a repair of this runtime undid it.
  * Needs no `FileStat`. Never rejects: an error is reported, and the notice is then not raised on this
  * start.
+ *
+ * @returns true if the notice was held back although the folder may hold entries of the user, since
+ *   `restore-interrupted.noticed` is there. A power loss can bring that file back from an earlier
+ *   restore, so it does not prove that the user was told about this folder (`raiseHeldBackNotice`).
  */
-async function raiseRestoreNoticeIfOwed(options: StartCleanupOptions): Promise<void> {
+async function raiseRestoreNoticeIfOwed(options: StartCleanupOptions): Promise<boolean> {
   try {
-    if (!options.normalStart() || options.restoreUndone()) return;
-    if (!needsInterruptedRestoreNotice(options.documentNames())) return;
-    const mayHoldEntries = await options.stagingMayHoldEntries();
+    if (!options.normalStart() || options.restoreUndone()) return false;
+    const names = options.documentNames();
+    if (!names.includes(RESTORE_STAGING_FOLDER)) return false;
+    const mayHoldEntries = await stagingMayHoldEntriesWithinCap(options);
+    if (!needsInterruptedRestoreNotice(names)) return mayHoldEntries;
     options.raiseRestoreNotice(mayHoldEntries ? 'entries-aside' : 'unchanged');
   } catch (error) {
     options.reportError(error);
   }
+  return false;
+}
+
+/**
+ * Raises a notice that was held back, once the cleanup has set `restore-staging/` aside. While the
+ * folder stays, nothing is said, so the notice does not repeat on every start; at worst the user reads
+ * it once more when the folder is set aside at last. Never throws: an error is reported.
+ */
+function raiseHeldBackNotice(options: StartCleanupOptions): void {
+  try {
+    if (options.documentNames().includes(RESTORE_STAGING_FOLDER)) return;
+    options.raiseRestoreNotice('entries-aside');
+  } catch (error) {
+    options.reportError(error);
+  }
+}
+
+/**
+ * `stagingMayHoldEntries`, but true if it fails (which is reported) or takes longer than
+ * `STAGING_LOOK_CAP_MS`: the notice must not say "unchanged" without knowing it. An answer after that
+ * is ignored.
+ */
+async function stagingMayHoldEntriesWithinCap(options: StartCleanupOptions): Promise<boolean> {
+  const answer = { mayHoldEntries: true };
+  const look = async (): Promise<void> => {
+    try {
+      answer.mayHoldEntries = await options.stagingMayHoldEntries();
+    } catch (error) {
+      options.reportError(error);
+    }
+  };
+  await settledWithin(look(), STAGING_LOOK_CAP_MS);
+  return answer.mayHoldEntries;
 }
 
 /**

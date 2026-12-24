@@ -16,6 +16,9 @@ import { RESTORE_INTERRUPTED_NOTICED_FILE, RESTORE_STAGING_FOLDER } from './back
  * Whether a start whose document directory holds `names` owes the user the notice: a restore left
  * `restore-staging/` behind, and its notice was not shown yet. Both are checked by name only, so
  * the check needs no `FileStat` (ADR-0025 §4).
+ *
+ * After a power loss `restore-interrupted.noticed` can be back from an earlier restore. The start
+ * cleanup covers that for a folder that may hold entries of the user (`raiseHeldBackNotice`).
  */
 export function needsInterruptedRestoreNotice(names: readonly string[]): boolean {
   return (

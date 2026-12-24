@@ -15,6 +15,7 @@ import {
   PhotoPipelineCleanupFailedError,
   runStartCleanup,
   SharedBackupAtStartError,
+  STAGING_LOOK_CAP_MS,
   type FirstScreenSignal,
   startCleanupOnce,
   SupportDataAtStartError,
@@ -736,7 +737,6 @@ describe('runStartCleanup', () => {
     });
 
     it.each<[string, string[]]>([
-      ['the notice was shown already', ['data', 'restore-staging', 'restore-interrupted.noticed']],
       ['no restore-staging/ is there', ['data', 'restore-interrupted.noticed']],
       ['the document directory holds only the data', ['data']],
     ])('does not raise it when %s', async (_label, names) => {
@@ -764,6 +764,115 @@ describe('runStartCleanup', () => {
 
       expect(raiseRestoreNotice.mock.calls).toEqual([[notice]]);
       expect(runLeftoverCleanup).toHaveBeenCalledTimes(1);
+    });
+
+    describe('with a notice file that says it was shown', () => {
+      const NAMES = ['data', 'restore-staging', 'restore-interrupted.noticed'];
+
+      beforeEach(() => {
+        documentNames = NAMES;
+        markShown();
+      });
+
+      /** A cleanup that sets `restore-staging/` aside. */
+      const setsAside = (): LeftoverCleanupResult => {
+        documentNames = ['data', 'data.damaged-1'];
+        return 'done';
+      };
+
+      it('does not raise it if restore-staging/ holds no entries', async () => {
+        runLeftoverCleanup.mockImplementation(setsAside);
+
+        await expect(runStartCleanup(options())).resolves.toBe('done');
+
+        expect(raiseRestoreNotice).not.toHaveBeenCalled();
+      });
+
+      // A power loss can bring the file back from an earlier restore.
+      it('raises it once a folder that may hold entries was set aside', async () => {
+        stagingMayHoldEntries.mockResolvedValue(true);
+        runLeftoverCleanup.mockImplementation(() => {
+          expect(raiseRestoreNotice).not.toHaveBeenCalled();
+          return setsAside();
+        });
+
+        await expect(runStartCleanup(options())).resolves.toBe('done');
+
+        expect(raiseRestoreNotice.mock.calls).toEqual([['entries-aside']]);
+      });
+
+      it('does not repeat it on every start while the folder cannot be set aside', async () => {
+        stagingMayHoldEntries.mockResolvedValue(true);
+        runLeftoverCleanup.mockReturnValue('failed');
+        for (let start = 0; start < 3; start += 1) {
+          await expect(runStartCleanup(options())).resolves.toBe('failed');
+        }
+        expect(raiseRestoreNotice).not.toHaveBeenCalled();
+
+        runLeftoverCleanup.mockImplementation(setsAside);
+        await runStartCleanup(options());
+        await runStartCleanup(options());
+
+        expect(raiseRestoreNotice.mock.calls).toEqual([['entries-aside']]);
+      });
+
+      it('raises it if another step of the cleanup failed, by the folder alone', async () => {
+        stagingMayHoldEntries.mockResolvedValue(true);
+        runLeftoverCleanup.mockImplementation(() => {
+          setsAside();
+          return 'failed';
+        });
+
+        await expect(runStartCleanup(options())).resolves.toBe('failed');
+
+        expect(raiseRestoreNotice).toHaveBeenCalledTimes(1);
+      });
+
+      it('only reports it if the names cannot be read after the cleanup', async () => {
+        stagingMayHoldEntries.mockResolvedValue(true);
+        let lists = 0;
+        const listNames = (): readonly string[] => {
+          lists += 1;
+          if (lists > 1) throw new Error(`${SECRET}: EIO`);
+          return NAMES;
+        };
+
+        await expect(runStartCleanup(options({ documentNames: listNames }))).resolves.toBe('done');
+
+        expect(raiseRestoreNotice).not.toHaveBeenCalled();
+        expect(reportError).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    it('says "entries-aside" if the look into restore-staging/ hangs, and ignores a late answer', async () => {
+      documentNames = ['data', 'restore-staging'];
+      let answer: (mayHoldEntries: boolean) => void = () => undefined;
+      stagingMayHoldEntries.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      markShown();
+      const run = runStartCleanup(options());
+
+      await jest.advanceTimersByTimeAsync(STAGING_LOOK_CAP_MS - 1);
+      expect(runLeftoverCleanup).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+
+      await expect(run).resolves.toBe('done');
+      expect(lock.isBusy()).toBe(false);
+      answer(false);
+      await settle();
+      expect(raiseRestoreNotice.mock.calls).toEqual([['entries-aside']]);
+      expect(runLeftoverCleanup).toHaveBeenCalledTimes(1);
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('says "entries-aside" if the look into restore-staging/ fails, and reports it', async () => {
+      documentNames = ['data', 'restore-staging'];
+      stagingMayHoldEntries.mockRejectedValue(new Error(`${SECRET}: EIO`));
+      markShown();
+
+      await expect(runStartCleanup(options())).resolves.toBe('done');
+
+      expect(raiseRestoreNotice.mock.calls).toEqual([['entries-aside']]);
+      expect(reportError).toHaveBeenCalledTimes(1);
     });
 
     it('does not raise it after a repair that undid the restore, but cleans up (ADR-0046 §6)', async () => {

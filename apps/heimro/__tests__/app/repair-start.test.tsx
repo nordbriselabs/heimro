@@ -554,6 +554,33 @@ describe('what an interrupted restore can leave (ADR-0055 §3)', () => {
     },
   );
 
+  // A power loss undid R11 of a passed restore, and the delete of an earlier restore's notice file.
+  it('no marker, restore-staging/ with a number and an old notice file: says it once all the same', async () => {
+    usedDevice();
+    putData('data', 'old');
+    putData('restore-staging', 'restored');
+    writeBytes(path('restore-interrupted.noticed'), new Uint8Array());
+
+    await openApp();
+    await settle();
+
+    expectHomeShows('old');
+    expect(entries()).not.toContain('restore-staging');
+    expect(alert).toHaveBeenCalledTimes(1);
+    expect(alert).toHaveBeenCalledWith(
+      'Wiederherstellung wurde unterbrochen',
+      expect.stringMatching(/können fehlen.*Backup-Bildschirm/),
+      [{ text: 'OK' }],
+    );
+
+    await screen.unmount();
+    endProcess();
+    await openApp();
+    await settle();
+    expect(alert).toHaveBeenCalledTimes(1);
+    expect(entries()).not.toContain('restore-interrupted.noticed');
+  });
+
   it('no marker and no data: a first start', async () => {
     clearDocuments();
 
@@ -885,8 +912,8 @@ describe('the result of the repair (#305, ADR-0046 §6)', () => {
     jest.mocked(Alert.alert).mockImplementation((title) => {
       mockRun.events.push(String(title));
       // An undo at the start sets the folder aside. Only the undo of a running restore (#364) leaves
-      // it, so the test puts one there.
-      if (title === UNDONE) putData('restore-staging', 'restored');
+      // it, so the test puts one there. It has no number: such a restore never got to its check.
+      if (title === UNDONE) putData('restore-staging', 'unchecked');
     });
     await openApp();
     failCalls(renamesStagingAfterUndo);
