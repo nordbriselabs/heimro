@@ -90,6 +90,8 @@ describe('prepareDataFolder', () => {
 
   it.each([
     ['data.discard/', 'data.discard'],
+    // The start repair, which runs first, could not rename it (#407).
+    ['data.failed/', 'data.failed'],
     ['data.damaged-<ms>/', 'data.damaged-1795107600000'],
   ])('accepts data/ next to a kept %s', (_label, name) => {
     files.addFile(inDocuments('data/home.db'));
@@ -104,7 +106,10 @@ describe('prepareDataFolder', () => {
       ['restore-rollback.json next to data/', ['data/home.db', 'restore-rollback.json']],
       ['restore.json without data/', ['restore.json']],
       ['data.previous/ next to data/', ['data/home.db', 'data.previous/home.db']],
-      ['data.failed/ next to data/', ['data/home.db', 'data.failed/home.db']],
+      [
+        'data.failed/ next to data/ and data.previous/',
+        ['data/home.db', 'data.failed/home.db', 'data.previous/home.db'],
+      ],
       ['data.previous/ without data/', ['data.previous/home.db']],
       ['restore-staging/ without data/', ['restore-staging/home.db']],
       ['data.failed/ without data/', ['data.failed/home.db']],
@@ -171,6 +176,7 @@ describe('prepareDataFolder', () => {
       ['an unfinished copy', 'snapshots/pre-migration-1-2-1.db.partial'],
       ['data.damaged-<ms>/', 'data.damaged-1795107600000/home.db'],
       ['data.discard/', 'data.discard/home.db'],
+      ['data.failed/', 'data.failed/home.db'],
     ])('refuses it next to %s and changes nothing', (_label, path) => {
       files.addFile(inDocuments(path));
       const before = files.entries();
@@ -257,6 +263,7 @@ describe('prepareDataFolder', () => {
       ['an unfinished copy', 'snapshots/pre-migration-1-2-1.db.partial'],
       ['data.damaged-<ms>/', 'data.damaged-1795107600000/home.db'],
       ['data.discard/', 'data.discard/home.db'],
+      ['data.failed/', 'data.failed/home.db'],
     ])('refuses it next to %s and changes nothing', (_label, path) => {
       files.addFile(inDocuments(path));
       const before = files.entries();

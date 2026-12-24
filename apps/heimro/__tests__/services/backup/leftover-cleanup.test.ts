@@ -299,7 +299,7 @@ describe('runLeftoverCleanup', () => {
         const files = staging((device) => device.addFile(DATABASE, headerWith(undefined)));
         files.failOn('rename', STAGING);
 
-        expect(run(files).result).toBe('failed');
+        expect(run(files).result).toBe('restore-blocked');
         expect(files.entries()).toEqual(
           [...LIVE_DATA, 'restore-staging', 'restore-staging/home.db'].sort(),
         );
@@ -351,7 +351,7 @@ describe('runLeftoverCleanup', () => {
 
       const { result, errors } = run(files);
 
-      expect(result).toBe('failed');
+      expect(result).toBe('restore-blocked');
       expect(stepsOf(errors)).toEqual(['restore-staging']);
       expect((errors[0] as Error).cause).toBeInstanceOf(EntryTypeRefusedError);
       expect(files.entries()).toEqual(before);
@@ -413,7 +413,7 @@ describe('runLeftoverCleanup', () => {
 
       const { result, errors } = run(files);
 
-      expect(result).toBe('failed');
+      expect(result).toBe('restore-blocked');
       expect(stepsOf(errors)).toEqual(['restore-staging']);
       expect(files.entries()).toContain('restore-interrupted.noticed');
     });
@@ -425,7 +425,7 @@ describe('runLeftoverCleanup', () => {
 
       const { result, errors } = run(files);
 
-      expect(result).toBe('failed');
+      expect(result).toBe('restore-blocked');
       expect(stepsOf(errors)).toEqual(['restore-staging']);
       expect((errors[0] as Error).cause).toBeInstanceOf(EntryNotAFileError);
       expect((errors[0] as Error).cause).toMatchObject({ code: 'entryNotAFile' });
@@ -444,7 +444,7 @@ describe('runLeftoverCleanup', () => {
 
       const { result, errors } = run(files);
 
-      expect(result).toBe('failed');
+      expect(result).toBe('restore-blocked');
       expect(stepsOf(errors)).toEqual(['restore-staging']);
       expect(files.entries()).toContain('restore-interrupted.noticed');
     });
@@ -528,7 +528,7 @@ describe('runLeftoverCleanup', () => {
 
     const { result, errors } = run(files);
 
-    expect(result).toBe('failed');
+    expect(result).toBe('restore-blocked');
     expect(stepsOf(errors)).toEqual(['restore-staging']);
     expect(errors[0]).toMatchObject({ code: 'leftoverCleanupFailed' });
     expect((errors[0] as Error).cause).toBeInstanceOf(Error);
@@ -543,20 +543,38 @@ describe('runLeftoverCleanup', () => {
     ]);
   });
 
-  it.each<[LeftoverCleanupStep, 'removeFile', string]>([
-    ['partial', 'removeFile', `${FAKE_DOCUMENT_DIRECTORY}/restore.json.partial`],
-    ['restore-check-started', 'removeFile', `${FAKE_DOCUMENT_DIRECTORY}/restore-check.started`],
-  ])('reports a failed %s step', (step, operation, path) => {
+  it.each<[LeftoverCleanupStep, string, string]>([
+    ['partial', 'failed', `${FAKE_DOCUMENT_DIRECTORY}/restore.json.partial`],
+    [
+      'restore-check-started',
+      'restore-blocked',
+      `${FAKE_DOCUMENT_DIRECTORY}/restore-check.started`,
+    ],
+  ])('reports a failed %s step', (step, expected, path) => {
     const files = createFakeLeftoverFiles();
     files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/restore.json.partial`);
     files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/restore-check.started`);
     files.addFile(PENDING_ZIP);
-    files.failOn(operation, path);
+    files.failOn('removeFile', path);
+
+    const { result, errors } = run(files);
+
+    expect(result).toBe(expected);
+    expect(stepsOf(errors)).toEqual([step]);
+  });
+
+  it('is failed, not restore-blocked, if a step a backup needs fails as well', () => {
+    const files = createFakeLeftoverFiles();
+    withLiveData(files);
+    files.addFile(`${STAGING}/home.db`);
+    files.addDirectory(`${FAKE_DOCUMENT_DIRECTORY}/backup-work`);
+    files.failOn('rename', STAGING);
+    files.failOn('removeDirectory', `${FAKE_DOCUMENT_DIRECTORY}/backup-work`);
 
     const { result, errors } = run(files);
 
     expect(result).toBe('failed');
-    expect(stepsOf(errors)).toEqual([step]);
+    expect(stepsOf(errors)).toEqual(['restore-staging', 'backup-work']);
   });
 
   describe('manual backups', () => {
@@ -1177,7 +1195,16 @@ describe('runLeftoverCleanup', () => {
         files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/${swapFolder}/home.db`);
         files.addFile(SAFETY_ZIP, storedZip());
 
-        expect(run(files)).toEqual({ result: 'done', errors: [] });
+        const { result, errors } = run(files);
+
+        // A rest the start repair could not rename is in the way of a restore only (#407).
+        const isFailed = swapFolder === 'data.failed';
+        expect(result).toBe(isFailed ? 'restore-blocked' : 'done');
+        expect(stepsOf(errors)).toEqual(isFailed ? ['data-failed'] : []);
+        for (const error of errors as Error[]) {
+          expect(error.cause).toMatchObject({ code: 'failedDataLeft' });
+          expect((error.cause as Error).message).not.toContain('/');
+        }
         expect(files.entries()).toEqual(
           [
             'backups',
@@ -1208,7 +1235,7 @@ describe('runLeftoverCleanup', () => {
       expect(files.entries()).not.toContain('data.discard');
     });
 
-    it('stays where it is when the rename fails, and the cleanup fails', () => {
+    it('stays where it is when the rename fails, and only a restore is blocked', () => {
       const files = createFakeLeftoverFiles();
       withDiscard(files);
       files.failOn('rename', DISCARD);
@@ -1216,7 +1243,7 @@ describe('runLeftoverCleanup', () => {
 
       const { result, errors } = run(files);
 
-      expect(result).toBe('failed');
+      expect(result).toBe('restore-blocked');
       expect(stepsOf(errors)).toEqual(['data-discard']);
       expect(files.entries()).toEqual(before);
     });

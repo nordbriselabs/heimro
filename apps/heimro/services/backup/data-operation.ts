@@ -2,7 +2,8 @@
  * Facade over B1 and R0 (ADR-0012): a backup or restore runs only under the data lock and only
  * after a successful leftover cleanup. With a restore marker nothing starts and the app asks for a
  * restart; with a failed cleanup nothing starts either and the app offers to try again, and then
- * to contact support. After a cleanup that ended `done`, it also deletes the crash guard of the
+ * to contact support. A leftover that is only in the way of a restore (`restore-blocked`) stops no
+ * backup (ADR-0012, addendum on #407). If the operation may run, it also deletes the crash guard of the
  * start cleanup (ADR-0025 §5), so the next start runs the start cleanup again.
  *
  * While the database slot holds `restore-recovery-failed`, nothing starts and nothing is deleted
@@ -77,7 +78,7 @@ export interface RefusedDataOperation<Refusal> {
 
 /**
  * Takes the data lock, checks that the slot does not hold `restore-recovery-failed`, runs the
- * leftover cleanup and, only if it is done, deletes the start
+ * leftover cleanup and, only if that leaves nothing in the way of `kind`, deletes the start
  * cleanup's guard file and runs `operation`; releases the lock when `operation` settles. A guard
  * file that cannot be deleted is reported (step `start-cleanup-guard`) and stays; the operation
  * still runs. A restore blocks writes from taking the lock on, cleanup
@@ -113,7 +114,7 @@ export function runDataOperation<T, Refusal>(
       },
     });
     if (cleanup === 'restart-required') return { status: 'restart-required' };
-    if (cleanup === 'failed') {
+    if (cleanup === 'failed' || (cleanup === 'restore-blocked' && options.kind === 'restore')) {
       return {
         status: 'cleanup-failed',
         code: 'leftoverCleanupFailed',

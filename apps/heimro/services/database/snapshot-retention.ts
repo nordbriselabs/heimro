@@ -7,6 +7,7 @@
  * time, and the reference time is the `<ms>` of the copy just taken. Only names that
  * `parseSnapshotName` accepts are ever deleted: deleting the wrong file cannot be undone.
  */
+import { DATA_FAILED_FOLDER } from '../backup/backup-layout';
 import { prepareDataFolder, type DatabaseFiles } from './data-folder';
 import {
   joinPath,
@@ -121,8 +122,9 @@ export function pruneSnapshots(
  * `undone`. It never looks for copies: one that an earlier run left stays, since nothing tells it
  * from a copy of the user's data. In doubt this one stays too. It is deleted only if
  * - `path` lies directly in `snapshots/` and has the name of a finished copy, and
- * - the old data is in place: `data/home.db` is a file, with no restore marker, `data.previous/` or
- *   `data.failed/` (`prepareDataFolder`, which creates nothing while `data/` exists).
+ * - the old data is in place: `data/home.db` is a file, with no restore marker or
+ *   `data.previous/` (`prepareDataFolder`, which creates nothing while `data/` exists), and no
+ *   `data.failed/`, which the start tolerates but a finished rollback has deleted.
  *
  * Never throws: an error keeps the copy and reaches `reportError` as a `SnapshotRemovalFailedError`.
  */
@@ -136,6 +138,7 @@ export function removeUndoneSnapshot(
     if (parentOf(path) !== layout.snapshotsDirectory) return;
     if (parseSnapshotName(nameOf(path)) === null) return;
     if (files.kind(layout.databasePath) !== 'file') return;
+    if (files.kind(joinPath(layout.documentDirectory, DATA_FAILED_FOLDER)) !== 'missing') return;
     if (prepareDataFolder(files, layout) !== 'ready') return;
     files.remove(path);
   } catch (error) {

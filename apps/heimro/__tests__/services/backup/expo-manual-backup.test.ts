@@ -520,11 +520,11 @@ describe('createLiveManualBackup', () => {
   it('reports a leftover it cannot remove as a backup that did not start', async () => {
     service.liveNoBackupReason();
     // A link the cleanup never follows or deletes (#175).
-    makeLink(inDocuments('restore-staging'), inDocuments('data'));
+    makeLink(inDocuments('backup-work'), inDocuments('data'));
 
     expect(await service.createLiveManualBackup(request())).toMatchObject({
       status: 'cleanup-failed',
-      failedSteps: ['restore-staging'],
+      failedSteps: ['backup-work'],
     });
     expect(container().documentEntries()).toContain('data/home.db');
   });

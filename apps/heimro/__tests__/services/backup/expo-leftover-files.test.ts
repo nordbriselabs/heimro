@@ -470,12 +470,17 @@ describe('createExpoLeftoverFiles', () => {
           operation,
         );
 
-        expect(outcome).toEqual({
-          status: 'cleanup-failed',
-          code: 'leftoverCleanupFailed',
-          failedSteps: ['restore-staging'],
-        });
-        expect(operation).not.toHaveBeenCalled();
+        // It is in the way of a restore only (#407).
+        expect(outcome).toEqual(
+          kind === 'backup'
+            ? { status: 'done', value: 'ran' }
+            : {
+                status: 'cleanup-failed',
+                code: 'leftoverCleanupFailed',
+                failedSteps: ['restore-staging'],
+              },
+        );
+        expect(operation).toHaveBeenCalledTimes(kind === 'backup' ? 1 : 0);
         expect(fake.calls.filter((call) => call.includes('.delete '))).toEqual([]);
         expect([...fake.tree.entries()]).toEqual(before);
         expect(stat.lstat(link)).toEqual({ type: 'symlink' });

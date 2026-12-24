@@ -608,7 +608,7 @@ describe('requestStartCleanup', () => {
     stat.failOn('lstat', `${DOCUMENTS}/restore-staging`, new Error(`EIO ${DOCUMENTS}`));
     markFirstScreenShown();
 
-    await expect(requestStartCleanup()).resolves.toBe('failed');
+    await expect(requestStartCleanup()).resolves.toBe('restore-blocked');
 
     expect(consoleError).toHaveBeenCalledWith('Start cleanup reported an error', {
       name: 'LeftoverCleanupFailedError',
@@ -679,14 +679,14 @@ describe('requestStartCleanup', () => {
         seenFileWhenShown.push(fake.tree.has(NOTICED_URI));
       });
 
-      await expect(startApp(show)).resolves.toBe('failed');
+      await expect(startApp(show)).resolves.toBe('restore-blocked');
 
       expect(show).toHaveBeenCalledTimes(1);
       expect(seenFileWhenShown).toEqual([false]);
       expect(fake.tree.get(NOTICED_URI)).toBe('');
 
       restartApp();
-      await expect(startApp(show)).resolves.toBe('failed');
+      await expect(startApp(show)).resolves.toBe('restore-blocked');
 
       expect(show).toHaveBeenCalledTimes(1);
     });

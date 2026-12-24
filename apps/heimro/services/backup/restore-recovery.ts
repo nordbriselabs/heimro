@@ -29,6 +29,13 @@
  * step 2 only while `data.previous/` is there, so one complete data set always stays under a name the
  * steps know. None of them leads back to a state before it, so the starts cannot loop.
  *
+ * **A rest that cannot be moved** does not lock the user out (ADR-0012, addendum on #407). If a rename
+ * of step 4 or the delete of `restore-check.started` fails, `data/` already is the data to open. So the
+ * repair goes on and leaves the entry where it is, for a folder only if `lstat` and `realpath` then show
+ * `data/` in place, nothing at `data.previous/`, and the folder at its own path or gone from it. Not for
+ * a `restore-staging/` whose header could not be read: it may have a number, and then it must win.
+ * Every other failed step ends the repair.
+ *
  * **Refused, with nothing touched:** no data set to open, an entry of another type at one of the names,
  * a state or, in the automatic run, a header that cannot be read, and an unknown `marker_version`.
  *
@@ -186,12 +193,14 @@ export async function recoverInterruptedRestore(
   const plan = planRepair(found, numbered);
   if (plan === null) return refused(report, 'no-data');
   const entries = confirmingEntries(files);
-  return runRepair({ options, paths, entries, plan, unreadable, createdAt });
+  const isFirstNews = found.marker || found.rollbackMarker || found.previous;
+  return runRepair({ options, paths, entries, plan, unreadable, createdAt, isFirstNews });
 }
 
 /** Which of the entries of a restore are there. */
 interface FoundEntries {
   readonly marker: boolean;
+  readonly rollbackMarker: boolean;
   readonly data: boolean;
   readonly previous: boolean;
   readonly staging: boolean;
@@ -230,6 +239,7 @@ function findEntries(
   if (!hasOnly(Object.values(folders), 'directory')) return 'unknown';
   return {
     marker: markers[0] !== null,
+    rollbackMarker: markers[1] !== null,
     data: folders.data !== null,
     previous: folders.previous !== null,
     staging: folders.staging !== null,
@@ -319,9 +329,25 @@ interface RepairRun {
   readonly unreadable: ReadonlySet<string>;
   /** The `created_at` of a readable `restore.json`, or null. */
   readonly createdAt: number | null;
+  /**
+   * True if a marker or `data.previous/` was there. A repair that ends removes both, so "undone" about a
+   * folder that stays is told once and not again at every start. It is not asked for a folder that
+   * moves: if `data.failed/` can be set aside at a later start, that run tells "undone" once more.
+   */
+  readonly isFirstNews: boolean;
 }
 
-/** Runs the plan and step 5, each step only after the one before passed. */
+/** The renames of step 4. Whether they land or not, `data/` is the data to open. */
+const MAY_STAY: ReadonlySet<RenameStep> = new Set([
+  'staging-aside',
+  'failed-aside',
+  'discard-aside',
+]);
+
+/**
+ * Runs the plan and step 5, each step only after the one before passed or left a rest that may stay
+ * (see the module comment).
+ */
 async function runRepair(run: RepairRun): Promise<RestoreRecoveryOutcome> {
   const { options, paths, entries, plan } = run;
   const { files, report } = options;
@@ -344,8 +370,12 @@ async function runRepair(run: RepairRun): Promise<RestoreRecoveryOutcome> {
       entries.rename(from, to === 'aside' ? asideName(run) : to, 'directory');
     } catch (error) {
       // It can have landed although it reported a failure; the next run does not see it then.
-      if (isGone(files, from)) noteMoved();
-      return stepFailed(report, step, error, undoneNews());
+      const hasMoved = isGone(files, from);
+      if (hasMoved) noteMoved();
+      const failure = stepFailed(report, step, error, undoneNews());
+      if (!MAY_STAY.has(step) || run.unreadable.has(from) || !isSettled(run, from)) return failure;
+      if (!hasMoved && run.isFirstNews) noteMoved();
+      continue;
     }
     noteMoved();
   }
@@ -361,7 +391,9 @@ async function runRepair(run: RepairRun): Promise<RestoreRecoveryOutcome> {
     try {
       entries.removeIfPresent(path, 'file');
     } catch (error) {
-      return stepFailed(report, step, error, news);
+      const failure = stepFailed(report, step, error, news);
+      // Without a marker it is no sign of anything to repair; the leftover cleanup tries again.
+      if (step !== 'delete-check-started') return failure;
     }
   }
   return news ?? { status: 'repaired' };
@@ -402,6 +434,21 @@ function mayHoldEntriesInLog({ fileStat }: RestoreSwapFiles, folder: string): bo
 function isGone({ fileStat }: RestoreSwapFiles, path: string): boolean {
   try {
     return fileStat.lstat(path) === null;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * True only if the device surely shows the data to open in `data/`, with nothing left at
+ * `data.previous/`, and the folder `rest` at its own path or gone from it.
+ */
+function isSettled({ paths, entries }: RepairRun, rest: string): boolean {
+  try {
+    entries.confirm(paths.data, 'directory');
+    entries.confirmAbsent(paths.previous);
+    entries.isPresent(rest, 'directory');
+    return true;
   } catch {
     return false;
   }
