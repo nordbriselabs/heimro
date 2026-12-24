@@ -159,8 +159,11 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   may hold the last copy of a file missing on the device, or it was not made from the current database
   as far as the app can tell (no `origin-<device_id>.mark` of it, ADR-0054). `manual-backup-protection.ts`
   writes the mark before a new manual backup gets its final name, and the judgement puts the folder into
-  the kept set `keepProtected`. No path deletes or clears it on its own; only the user does. The
-  screen names the newest protected backup, or the one that could not be protected, and offers to
+  the kept set `keepProtected`. No path deletes or clears it on its own; only the user does. The same
+  plan names the folders B8 may delete, and B8 deletes no other: one that may hold a backup or cannot
+  be judged is on that list only if this run confirmed the current origin, no `keep.mark` and no
+  missing file, and in safe mode never one from normal mode or one that cannot be judged (ADR-0054
+  addendum point 3). The screen names the newest protected backup, or the one that could not be protected, and offers to
   share it (`findShareableManualBackups`).
 - **Housekeeping round (ADR-0026 points 3–5, ADR-0028 §2):** `runHousekeeping`
   (`apps/heimro/services/housekeeping/housekeeping-run.ts`) is a round of its own next to the

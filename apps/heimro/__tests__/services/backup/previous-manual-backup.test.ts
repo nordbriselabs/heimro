@@ -269,7 +269,7 @@ describe('findPreviousManualBackup', () => {
       manualFolder: MANUAL,
       newFolder,
       mode: 'safe',
-      protectedFolders: [],
+      replaceable: [OLDER_MS, NEWER_MS].map((ms) => ({ path: `${MANUAL}/${ms}`, confirmed: true })),
       reportError: () => undefined,
     });
 
@@ -436,7 +436,7 @@ describe('findPreviousManualBackup', () => {
       manualFolder: MANUAL,
       newFolder,
       mode: 'safe',
-      protectedFolders: [],
+      replaceable: [OLDER_MS, NEWER_MS].map((ms) => ({ path: `${MANUAL}/${ms}`, confirmed: true })),
       reportError: () => undefined,
     });
 

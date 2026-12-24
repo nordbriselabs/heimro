@@ -225,6 +225,24 @@ export function mayHoldFinishedPartial(folder: ManualBackupFolder): boolean {
   return folder.partial !== undefined;
 }
 
+/**
+ * Whether a `*.zip` in `folder` may hold a backup: its end is intact or cannot be read, or the folder
+ * is unjudged. False for a folder without a `*.zip` and for a ZIP cut short, which the app cannot
+ * restore.
+ */
+export function mayHoldBackup(folder: ManualBackupFolder): boolean {
+  if (folder.marking === 'unjudged') return folder.hasZip;
+  return folder.state.kind === 'intact' || folder.state.kind === 'unreadable';
+}
+
+/**
+ * Whether B8 may delete `folder` only after the run confirmed it as replaceable (ADR-0054, addendum
+ * point 3): it may hold a backup, or it cannot be judged.
+ */
+export function needsConfirmation(folder: ManualBackupFolder): boolean {
+  return folder.marking === 'unjudged' || mayHoldBackup(folder);
+}
+
 /** The marking of a folder and its regular files named `*.zip`. */
 interface CheckedEntries {
   readonly marking: JudgedManualBackupFolder['marking'];
@@ -458,11 +476,11 @@ export function keptManualBackupFolders(
 /**
  * The folders among `folders` that a manual backup in safe mode replaces (ADR-0034 §2, ADR-0054
  * addendum point 3), in their order: every judged folder outside `keepMarked` and
- * `keepProtected` without a `*.partial` that may be a finished backup. So safe mode keeps every backup from normal mode that may be restorable, not
- * only the newest. It writes none, so they do not grow in number. B8 deletes the replaced ones
- * (`previous-backup-deletion.ts`), and the safe-mode confirmation names the newest of them
- * (`previous-manual-backup.ts`, ADR-0034 §4), so the dialog and the deletion follow one rule.
- * An unjudged folder is never replaced.
+ * `keepProtected` without a `*.partial` that may be a finished backup. So safe mode keeps every
+ * backup from normal mode that may be restorable, not only the newest. It writes none, so they do
+ * not grow in number. B8 deletes the replaced ones the run confirmed (`previous-backup-deletion.ts`),
+ * and the safe-mode confirmation names the newest of them (`previous-manual-backup.ts`, ADR-0034
+ * §4), so the dialog and the deletion follow one rule. An unjudged folder is never replaced.
  */
 export function foldersReplacedInSafeMode(
   folders: readonly ManualBackupFolder[],

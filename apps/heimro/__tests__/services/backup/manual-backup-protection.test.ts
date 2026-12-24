@@ -102,7 +102,13 @@ describe('planProtection', () => {
     return { plan: planned, errors };
   }
 
-  const NOTHING: ProtectionPlan = { alreadyProtected: [], toProtect: [], fromOtherData: [] };
+  // Without an origin, as for the safety backup of a restore, the plan lets no folder go.
+  const NOTHING: ProtectionPlan = {
+    alreadyProtected: [],
+    toProtect: [],
+    fromOtherData: [],
+    replaceable: [],
+  };
   const PROTECT_1000: ProtectionPlan = { ...NOTHING, toProtect: [folderOf(1000)] };
 
   const zips: [string, Uint8Array, ProtectionPlan][] = [
@@ -248,6 +254,136 @@ describe('planProtection', () => {
 
       expect(error).toEqual(new Error('fake: list failed'));
     }
+  });
+});
+
+// ADR-0054, addendum point 3: what the plan confirms as replaceable is all that B8 may delete.
+describe('the replaceable folders of the plan', () => {
+  const MODES = ['normal', 'safe'] as const;
+
+  interface Replaceable {
+    /** The `<ms>` of each folder on the list and whether it is confirmed. */
+    readonly folders: [number, boolean][];
+    readonly errors: unknown[];
+  }
+
+  async function replaceable(
+    files: FakeFiles,
+    mode: LiveDataMode['kind'],
+    missingFiles: readonly string[] = [],
+  ): Promise<Replaceable> {
+    const errors: unknown[] = [];
+    const plan = await planProtection({
+      files,
+      manualFolder: MANUAL,
+      newFolder: folderOf(9000),
+      missingFiles,
+      origin: { markerFile: `origin-${DEVICE_ID}.mark`, mode },
+      reportError: (error) => errors.push(error),
+    });
+    const folders = plan.replaceable.map(({ path, confirmed }): [number, boolean] => [
+      Number(path.slice(MANUAL.length + 1)),
+      confirmed,
+    ]);
+    return { folders, errors };
+  }
+
+  const normalMarkOf = (takenAt: number): string => `${folderOf(takenAt)}/normal-mode.mark`;
+
+  /** A backup of the current database. */
+  function own(files: FakeFiles, takenAt: number, zip = storedZip(BOTH)): void {
+    files.addFile(zipOf(takenAt), zip);
+    files.addFile(originOf(takenAt));
+  }
+
+  it.each(MODES)('are the confirmed backups in %s mode', async (mode) => {
+    const files = backupFiles();
+    own(files, 1000);
+    own(files, 2000);
+    files.addFile(keepMarkOf(2000));
+    own(files, 3000);
+    files.failOn('kind', keepMarkOf(3000));
+    files.addFile(zipOf(4000), storedZip());
+    files.addFile(originOf(4000, OTHER_DEVICE_ID));
+    files.addFile(zipOf(5000), storedZip());
+    files.addDirectory(originOf(5000));
+    own(files, 6000);
+    files.addFile(`${zipOf(6000)}.partial`, storedZip());
+
+    expect((await replaceable(files, mode)).folders).toEqual([[1000, true]]);
+  });
+
+  it.each(MODES)('are none with a file missing now in %s mode', async (mode) => {
+    const files = backupFiles();
+    own(files, 1000);
+    own(files, 2000, storedZip({ files: [PHOTO_B] }));
+
+    expect((await replaceable(files, mode, [PHOTO_A])).folders).toEqual([[2000, true]]);
+  });
+
+  it('include a backup from normal mode only in normal mode', async () => {
+    const files = backupFiles();
+    own(files, 1000);
+    files.addFile(normalMarkOf(1000));
+
+    expect((await replaceable(files, 'normal')).folders).toEqual([[1000, true]]);
+    expect((await replaceable(files, 'safe')).folders).toEqual([]);
+  });
+
+  it('include no cut-short marked folder in safe mode only because of a protected newer one', async () => {
+    const files = backupFiles();
+    for (const takenAt of [1000, 2000, 3000, 4000]) files.addFile(normalMarkOf(takenAt));
+    own(files, 1000, cutShortZip());
+    own(files, 2000);
+    own(files, 3000, cutShortZip());
+    // Not from the current database: it gets a keep.mark and pushes 3000 out no more.
+    files.addFile(zipOf(4000), storedZip());
+
+    expect((await replaceable(files, 'safe')).folders).toEqual([[1000, false]]);
+  });
+
+  describe('and a folder that cannot be judged', () => {
+    const addZip = (files: FakeFiles): void => files.addFile(zipOf(1000), storedZip());
+    const addOrigin = (files: FakeFiles): void => files.addFile(originOf(1000));
+    const addKeepMark = (files: FakeFiles): void => files.addFile(keepMarkOf(1000));
+
+    /** What is in the folder, the missing files, whether it goes, and the failed reads. */
+    const cases: [string, ((files: FakeFiles) => void)[], readonly string[], boolean, number][] = [
+      ['a ZIP and the current origin', [addZip, addOrigin], [], true, 1],
+      ['a ZIP and no origin', [addZip], [], false, 1],
+      ['a ZIP while a file is missing', [addZip, addOrigin], [PHOTO_A], false, 1],
+      ['a ZIP and a keep.mark', [addZip, addOrigin, addKeepMark], [], false, 1],
+      ['no ZIP but the current origin', [addOrigin], [], true, 1],
+      ['no ZIP while a file is missing', [addOrigin], [PHOTO_A], true, 1],
+      ['no ZIP and no origin', [], [], false, 1],
+      ['no ZIP but a keep.mark', [addOrigin, addKeepMark], [], false, 1],
+      [
+        'no ZIP and a keep.mark that cannot be checked',
+        [addOrigin, (files) => files.failOn('kind', keepMarkOf(1000))],
+        [],
+        false,
+        2,
+      ],
+      [
+        'no ZIP and an origin marker that cannot be checked',
+        [(files) => files.addLink(originOf(1000))],
+        [],
+        false,
+        2,
+      ],
+    ];
+
+    it.each(cases)('with %s', async (_name, arrange, missingFiles, goes, reported) => {
+      const files = backupFiles();
+      files.addLink(normalMarkOf(1000));
+      for (const add of arrange) add(files);
+
+      const { folders, errors } = await replaceable(files, 'normal', missingFiles);
+
+      expect(folders).toEqual(goes ? [[1000, true]] : []);
+      expect(errors).toHaveLength(reported);
+      expect((await replaceable(files, 'safe', missingFiles)).folders).toEqual([]);
+    });
   });
 });
 
@@ -602,12 +738,18 @@ describe.each(['normal', 'safe'] as const)('a backup of another database in %s m
       manualFolder: MANUAL,
       newFolder,
       missingFiles: [],
-      origin: { markerFile: `origin-${DEVICE_ID}.mark` },
+      origin: { markerFile: `origin-${DEVICE_ID}.mark`, mode },
       reportError: () => undefined,
     });
 
     const unjudged = [folderOf(4000)];
-    expect(plan).toEqual({ alreadyProtected: [], toProtect: unjudged, fromOtherData: unjudged });
+    expect(plan).toEqual({
+      alreadyProtected: [],
+      toProtect: unjudged,
+      fromOtherData: unjudged,
+      // Nothing in them may be restorable, so they go as before, without the current origin.
+      replaceable: [1000, 2000, 3000].map((ms) => ({ path: folderOf(ms), confirmed: false })),
+    });
   });
 
   it('fails before the rename and deletes nothing when the earlier backup cannot be protected', async () => {
@@ -827,6 +969,34 @@ describe('a manual backup that misses files', () => {
 
     expect(backupsIn(files)).toEqual(['1000+keep', '2000+keep', '4000']);
     expect(files.bytesOf(zipOf(2000))).toEqual(storedZip(BOTH));
+  });
+
+  // ADR-0054, addendum point 3: the judgement after the rename only takes folders off the list.
+  it('keeps a folder it cannot judge before the rename but can after it', async () => {
+    const files = backupFiles();
+    await backUp(files, 1000, { ...BOTH, mode: 'safe' });
+    let renamed = false;
+    const recovering: FakeFiles = {
+      ...files,
+      kind: (path) => {
+        if (!renamed && path === `${folderOf(1000)}/normal-mode.mark`) {
+          throw new Error('fake: kind failed');
+        }
+        return files.kind(path);
+      },
+      rename: (from, to) => {
+        files.rename(from, to);
+        renamed = true;
+      },
+    };
+
+    const { outcome } = await backUp(recovering, 2000, { ...BOTH, mode: 'safe' });
+
+    expect(outcome).toMatchObject({ status: 'done', warnings: [] });
+    expect(backupsIn(files)).toEqual(['1000', '2000']);
+    // The next backup can judge it from the start, so it replaces both.
+    await backUp(files, 3000, { ...BOTH, mode: 'safe' });
+    expect(backupsIn(files)).toEqual(['3000']);
   });
 
   it('writes no mark when the user cancelled while the manifests were read', async () => {

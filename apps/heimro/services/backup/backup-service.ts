@@ -76,7 +76,7 @@ import {
   type BackupOrigin,
   type ProtectionPlan,
 } from './manual-backup-protection';
-import { deletePreviousManualBackups } from './previous-backup-deletion';
+import { deletePreviousManualBackups, type ReplaceableFolder } from './previous-backup-deletion';
 
 /**
  * Adapter: the file operations of the backup service. The leftover cleanup's (`LeftoverFiles`,
@@ -205,10 +205,10 @@ export interface AfterRenameAction {
   readonly step: AfterRenameStep;
   /**
    * Does the step's work; returns a warning code if it chose not to, and throws if it failed.
-   * `protectedFolders` are the paths of all manual backups found or made protected before the
-   * rename, for either reason (ADR-0048 §3, ADR-0054 §2).
+   * `replaceable` are the only manual backups B8 may delete, as the plan before the rename found
+   * them (ADR-0054, addendum point 3).
    */
-  run(protectedFolders: readonly string[]): 'end-record-not-intact' | null;
+  run(replaceable: readonly ReplaceableFolder[]): 'end-record-not-intact' | null;
 }
 
 /** What `runBackupSteps` needs. */
@@ -247,10 +247,12 @@ type UpToRename =
   | {
       readonly status: 'renamed';
       readonly snapshot: BackupSnapshot;
-      /** As in `AfterRenameAction.run`. */
+      /** All manual backups found or made protected, for either reason (ADR-0048 §3, ADR-0054 §2). */
       readonly protectedFolders: readonly string[];
       /** As in `BackupStepsOutcome`. */
       readonly fromOtherData: readonly string[];
+      /** As in `AfterRenameAction.run`. */
+      readonly replaceable: readonly ReplaceableFolder[];
     }
   | Extract<BackupStepsOutcome, { readonly status: 'cancelled' | 'failed' }>;
 
@@ -311,7 +313,7 @@ export async function runBackupSteps(options: BackupStepsOptions): Promise<Backu
     missingFiles,
     protectedFolders: missingFiles > 0 ? upToRename.protectedFolders : [],
     fromOtherData: upToRename.fromOtherData,
-    warnings: stepsAfterRename(options, work, upToRename.protectedFolders),
+    warnings: stepsAfterRename(options, work, upToRename.replaceable),
   };
 }
 
@@ -366,6 +368,7 @@ async function stepsUpToRename(options: BackupStepsOptions, work: WorkPaths): Pr
 
   let protectedFolders: readonly string[] = [];
   let fromOtherData: readonly string[] = [];
+  let replaceable: readonly ReplaceableFolder[] = [];
   const { missingFiles } = snapshot.value;
   if (missingFiles.length > 0 || options.origin !== undefined) {
     const plan = await settle(() => planBackupProtection(options, work, missingFiles));
@@ -374,7 +377,7 @@ async function stepsUpToRename(options: BackupStepsOptions, work: WorkPaths): Pr
       if (!plan.ok) throw plan.error;
       // No pause from here to the rename, so a renamed ZIP always has every mark in place.
       protectedFolders = writeKeepMarks(files, plan.value);
-      ({ fromOtherData } = plan.value);
+      ({ fromOtherData, replaceable } = plan.value);
     } catch (error) {
       return failedToProtect(options, error);
     }
@@ -387,12 +390,18 @@ async function stepsUpToRename(options: BackupStepsOptions, work: WorkPaths): Pr
     if (signal.aborted) return CANCELLED;
     return failed(options, { failure: END_OF_B8_FAILURE, error, phase: 'B8' });
   }
-  return { status: 'renamed', snapshot: snapshot.value, protectedFolders, fromOtherData };
+  return {
+    status: 'renamed',
+    snapshot: snapshot.value,
+    protectedFolders,
+    fromOtherData,
+    replaceable,
+  };
 }
 
 /**
  * Which manual backups to protect because they may hold one of `missingFiles` (ADR-0048 §1) or other
- * data (ADR-0054 §2).
+ * data (ADR-0054 §2), and which ones B8 may delete (ADR-0054, addendum point 3).
  */
 function planBackupProtection(
   { files, zipPath, origin, report }: BackupStepsOptions,
@@ -499,7 +508,9 @@ export function failed(
 /**
  * B9 after a failure or cancel: deletes `<name>.zip.partial` and `backup-work/`, never the final
  * name, which a rename that reported a failure may still have reached (ADR-0020 §2). A failed
- * deletion is reported only; the next leftover cleanup removes what is left.
+ * deletion is reported only. The next leftover cleanup then removes what is left, except a finished
+ * `<name>.zip.partial` of a manual backup: it gets its final name and stays as a backup (ADR-0054,
+ * addendum point 5).
  */
 function deletePartialOutputs(options: BackupStepsOptions, work: WorkPaths): void {
   const { files } = options;
@@ -529,7 +540,7 @@ function removeBackupWork(files: BackupStepFiles, work: WorkPaths): void {
 function stepsAfterRename(
   options: BackupStepsOptions,
   work: WorkPaths,
-  protectedFolders: readonly string[],
+  replaceable: readonly ReplaceableFolder[],
 ): BackupWarning[] {
   const b9: AfterRenameAction = {
     step: 'B9',
@@ -540,7 +551,7 @@ function stepsAfterRename(
   };
   const warnings: BackupWarning[] = [];
   for (const action of [...options.afterRename, b9]) {
-    const warning = runAfterRename(action, protectedFolders, options.report);
+    const warning = runAfterRename(action, replaceable, options.report);
     if (warning !== null) warnings.push(warning);
   }
   return warnings;
@@ -549,13 +560,13 @@ function stepsAfterRename(
 /** Runs one step after the rename; its failure becomes a reported warning, never an error. */
 function runAfterRename(
   action: AfterRenameAction,
-  protectedFolders: readonly string[],
+  replaceable: readonly ReplaceableFolder[],
   report: ReportBackup,
 ): BackupWarning | null {
   let warning: BackupWarning;
   let name: string;
   try {
-    const code = action.run(protectedFolders);
+    const code = action.run(replaceable);
     if (code === null) return null;
     warning = { step: action.step, code };
     name = WARNING_WITHOUT_ERROR;
@@ -654,13 +665,15 @@ class InvalidBackupTimeError extends Error {
 /**
  * Facade: a manual backup, B1–B9. B1 is `runDataOperation`: the data lock and the leftover
  * cleanup; a restore marker, `restore-recovery-failed` in the database slot or a failed cleanup
- * starts nothing. Then the folder
- * `backups/manual/<ms>/` and `runBackupSteps` into `<ms>/<fileName>`. After the rename, if the new
- * ZIP's end record reads back intact (`hasIntactEndRecord`), the previous manual backups are
- * deleted as ADR-0034 §2 says: in normal mode every other `<ms>` folder, in safe mode all but the
- * newest from normal mode and the unjudged ones, never a protected one (ADR-0048 §2, ADR-0054 §2,
- * `deletePreviousManualBackups`); outside safe mode `last_backup_at` is set to `<ms>`, so the
- * reminder and the backup screen share one date; then B9. In normal mode the empty marker
+ * starts nothing. Then the folder `backups/manual/<ms>/` and `runBackupSteps` into
+ * `<ms>/<fileName>`. After the rename, if the new ZIP's end record reads back intact
+ * (`hasIntactEndRecord`), `deletePreviousManualBackups` deletes the previous manual backups that this
+ * run confirmed as replaceable (ADR-0054, addendum point 3): made from the current database, without
+ * a `keep.mark` and without a file that is missing now. A judged folder with nothing to restore needs
+ * no confirmation. Safe mode also keeps every backup from normal mode that may be restorable and every
+ * unjudged folder. A folder with a `*.partial` that may be finished always stays (addendum point 5).
+ * Outside safe mode `last_backup_at` is set to `<ms>`, so the reminder and the backup screen share one
+ * date; then B9. In normal mode the empty marker
  * `normal-mode.mark` goes into `<ms>/` right after the folder is created and before B2 (ADR-0034
  * §1); safe mode never writes it. In both modes the origin marker follows (ADR-0054 §1). A backup
  * that does not end `done` also deletes its `<ms>/` folder if it holds nothing but these markers
@@ -755,11 +768,11 @@ async function backUpManually(options: ManualBackupOptions): Promise<BackupSteps
 
 /**
  * Writes the origin marker of the live database into the new `folder` (ADR-0054 §1) and returns the
- * origin. A failure is only reported: without the marker a later backup keeps this one, which costs
+ * origin with the mode. A failure is only reported: without the marker a later backup keeps this one, which costs
  * storage but no data.
  */
 function markOrigin(
-  { files, readOrigin, report }: ManualBackupOptions,
+  { files, mode, readOrigin, report }: ManualBackupOptions,
   folder: string,
 ): BackupOrigin {
   let markerFile: string | null = null;
@@ -769,7 +782,7 @@ function markOrigin(
   } catch (error) {
     report({ name: nameOfError(error), code: codeOfError(error), step: 'origin-mark' });
   }
-  return { markerFile };
+  return { markerFile, mode: mode.kind };
 }
 
 /** The name of the marker of `origin`, or null if a part of it is unknown: never one of half of it. */
@@ -821,7 +834,7 @@ function manualStepsAfterRename(
 ): AfterRenameAction[] {
   const previousBackup: AfterRenameAction = {
     step: 'previous-backup',
-    run: (protectedFolders) => deletePreviousBackups(options, paths, protectedFolders),
+    run: (replaceable) => deletePreviousBackups(options, paths, replaceable),
   };
   const { mode } = options;
   if (mode.kind === 'safe') return [previousBackup];
@@ -840,13 +853,13 @@ function manualStepsAfterRename(
 /**
  * B8's deletion of the previous manual backups, only once the new ZIP's end record reads back
  * intact: without `fsync` a final name alone does not prove the file is whole (ADR-0012 §5).
- * Which folders go is ADR-0034 §2 (`deletePreviousManualBackups`); every error it goes on after is
+ * Only folders in `replaceable` go (`deletePreviousManualBackups`); every error it goes on after is
  * reported under `previous-backup`, and only a folder it could not delete or clear makes it throw.
  */
 function deletePreviousBackups(
   options: ManualBackupOptions,
   paths: ManualBackupPaths,
-  protectedFolders: readonly string[],
+  replaceable: readonly ReplaceableFolder[],
 ): 'end-record-not-intact' | null {
   const { files, report } = options;
   const { size, tail } = files.readEnd(paths.zipPath, END_RECORDS_MAX_LENGTH);
@@ -856,7 +869,7 @@ function deletePreviousBackups(
     manualFolder: paths.manual,
     newFolder: paths.folder,
     mode: options.mode.kind,
-    protectedFolders,
+    replaceable,
     reportError: (error) =>
       report({ name: nameOfError(error), code: codeOfError(error), step: 'previous-backup' }),
   });
