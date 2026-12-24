@@ -375,7 +375,7 @@ describe('startDatabase', () => {
       ['a restore marker', ['restore.json', 'data/home.db']],
       ['data/ without home.db', ['data/photo.jpg']],
       ['data.previous/ without a marker', ['data/home.db', 'data.previous/home.db']],
-      ['data.failed/ without a marker', ['data/home.db', 'data.failed/home.db']],
+      ['no data/ but a data.failed/', ['data.failed/home.db']],
       ['no data/ but a restore-staging/', ['restore-staging/manifest.json']],
     ])('records unexpected for %s', (_label, entries) => {
       for (const entry of entries) files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/${entry}`);
