@@ -746,8 +746,12 @@ the markers, and the app stays closed as in the addendum on #407. That is the se
 - no `restore-staging/`, or one whose header can be read, just then, and has no number.
 
 Otherwise, or if one of these looks fails, the repair ends in `restore-recovery-failed` as before, and does not
-try to delete the second marker. A `restore.json` with an unknown `marker_version` is still refused before the
-first step. A marker that cannot be read at all stops nothing, as before: no step depends on it.
+try to delete the second marker. The same holds in the run that set a `restore-staging/` with an unreadable
+header aside ("Erneut versuchen"), if the marker is still there.
+
+A `restore.json` with an unknown `marker_version` is still refused before the first step. **Only `restore.json` is
+checked for that.** `restore-rollback.json` is never read, as before, so one of a later app version is deleted, or
+tolerated if that fails. A marker that cannot be read at all stops nothing, as before: no step depends on it.
 
 **Only what this start checked.** The repair hands the names of the markers it left to the database start right
 after it, and that start keeps them (`StartedDatabase.toleratedMarkers`). Nothing is stored on the device: the
@@ -756,7 +760,9 @@ and so does a tolerated one next to `data.previous/` or without `data/`.
 
 **What runs next to a tolerated marker:**
 
-- **Check before the open** (`data-folder.ts`): lets `data/` through. Never a first start.
+- **Check before the open** (`data-folder.ts`): lets `data/` through. Never a first start: without `data/`, or
+  with an empty `data/` or `home.db`, the start ends as `data-folder-unexpected`. A marker is one more sign of
+  earlier data there (ADR-0053), so no new database hides a loss.
 - **Leftover cleanup:** runs. It keeps the marker and deletes no ZIP that can be restored; `pending.zip` gets
   its kept name (ADR-0055 §4). Its result is `restore-blocked`.
 - **Manual backup:** runs, also in safe mode.
@@ -770,7 +776,8 @@ and so does a tolerated one next to `data.previous/` or without `data/`.
 - **"Erneut versuchen" in safe mode:** runs the repair first, as with any marker.
 
 **The message comes once.** The marker would bring "restored" or "undone" at every start. So while one stays,
-only a run that renamed a folder or deleted `restore-check.started` tells it. Later runs find that done.
+only a run that renamed a folder or deleted `restore-check.started` or the other marker tells it. Later runs find
+that done.
 
 **Why new entries survive every further start.** The marker decides nothing, so each start picks the data by the
 number and by `data.previous/`. If a power loss takes back a rename, the entries are in the folder that was
@@ -779,11 +786,13 @@ renamed, and the next start picks that folder again, as without a marker.
 - **It costs:** every start shows the notice of the repair and loads the native module while the marker stays. No
   backup can be restored in that time, also not in safe mode.
 - **The message can be missing** if the app ends between the last change and the message, or if nothing at all can
-  be renamed or deleted. It comes once more when a later start can delete `restore.json` after all.
+  be renamed or deleted. It can come once more when a later start can delete a marker after all.
 - **Residual risk:** after "Erneut versuchen" with an unreadable header, `restore-staging/` is set aside as "no
   number" (ADR-0055 §3). If a power loss takes that rename back and the header can then be read and has a number,
   the staging wins, and entries made since are set aside with `data/`. A marker that comes back has the same
-  effect today. Nothing is deleted.
+  effect today. Nothing is deleted. That the run itself does not open next to the marker only makes this less
+  likely: the next run, after one more "Erneut versuchen" or a new start, opens, and nothing shows whether the
+  rename has reached the storage by then.
 - **Only derived,** as in the addendum on #407: that this fault exists on a device.
 
 ## References

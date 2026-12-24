@@ -132,6 +132,22 @@ describe('prepareDataFolder', () => {
       expect(prepareDataFolder(files, layout, [JSON_MARKER])).toBe('unexpected');
       expect(files.entries()).toEqual(before);
     });
+
+    // A restore writes a marker only next to data it could back up or keep, so SQLite must not
+    // create a new database there.
+    it.each([JSON_MARKER, ROLLBACK_MARKER])(
+      'takes neither an empty data/ nor an empty home.db next to %s for a first start',
+      (marker) => {
+        files.addDirectory(layout.dataDirectory);
+        files.addFile(inDocuments(marker));
+        expect(prepareDataFolder(files, layout, [marker])).toBe('unexpected');
+
+        files.addFile(layout.databasePath, 0);
+        const before = files.entries();
+        expect(prepareDataFolder(files, layout, [marker])).toBe('unexpected');
+        expect(files.entries()).toEqual(before);
+      },
+    );
   });
 
   describe('leaves every other state untouched', () => {

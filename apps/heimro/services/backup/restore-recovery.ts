@@ -40,8 +40,9 @@
  * can win any more: after the failed delete the device must show `data/` in place, nothing at
  * `data.previous/`, the marker at its own path or gone, and no `restore-staging/`, or one whose header
  * was read again and has no number. The outcome names the marker (`markersLeft`), and only this start may
- * open next to it. In doubt the repair ends, and nothing more is deleted. While `data.previous/` cannot be
- * moved, the repair ends before it gets to the markers.
+ * open next to it. In doubt the repair ends, and nothing more is deleted. So does the run that set a
+ * `restore-staging/` with an unreadable header aside; the next one finds it gone and may go on. While
+ * `data.previous/` cannot be moved, the repair ends before it gets to the markers.
  *
  * **Refused, with nothing touched:** no data set to open, an entry of another type at one of the names,
  * a state or, in the automatic run, a header that cannot be read, and an unknown `marker_version`.
@@ -367,7 +368,7 @@ async function runRepair(run: RepairRun): Promise<RestoreRecoveryOutcome> {
   const actions = renameActions(run);
   let undoes = false;
   let entriesAside = false;
-  /** Whether this run changed anything but the markers. */
+  /** Whether this run renamed or deleted anything. */
   let hasChanged = false;
   const undoneNews = (): RestoreRecoveryNews | null =>
     undoes ? { status: 'undone', entriesAside } : null;
@@ -415,6 +416,7 @@ async function runRepair(run: RepairRun): Promise<RestoreRecoveryOutcome> {
   ] as const;
   const markersLeft: string[] = [];
   for (const [step, path, name] of markers) {
+    const hadMarker = !isGone(files, path);
     try {
       entries.removeIfPresent(path, 'file');
     } catch (error) {
@@ -423,10 +425,11 @@ async function runRepair(run: RepairRun): Promise<RestoreRecoveryOutcome> {
       if (left === 'unclear') return failure;
       if (left === 'marker-left') markersLeft.push(name);
     }
+    hasChanged ||= hadMarker && isGone(files, path);
   }
   if (markersLeft.length === 0) return news ?? { status: 'repaired' };
   // The marker would bring the same news at every start. So only a run that renamed a folder or deleted
-  // `restore-check.started` tells it: later runs find that done.
+  // `restore-check.started` or the other marker tells it: later runs find that done.
   const told = hasChanged ? news : null;
   return { ...(told ?? { status: 'repaired' }), markersLeft };
 }
@@ -436,7 +439,7 @@ async function runRepair(run: RepairRun): Promise<RestoreRecoveryOutcome> {
  * surely the only data set that can win, now and at the next start: see the module comment.
  */
 async function lookNextToMarker(
-  { options, paths, entries }: RepairRun,
+  { options, paths, entries, unreadable }: RepairRun,
   path: string,
 ): Promise<'marker-gone' | 'marker-left' | 'unclear'> {
   try {
@@ -446,7 +449,9 @@ async function lookNextToMarker(
     }
     entries.confirm(paths.data, 'directory');
     entries.confirmAbsent(paths.previous);
-    return entries.isPresent(path, 'file') ? 'marker-left' : 'marker-gone';
+    if (!entries.isPresent(path, 'file')) return 'marker-gone';
+    // This run set the staging aside unread. A power loss can undo that, and then it may have a number.
+    return unreadable.has(paths.staging) ? 'unclear' : 'marker-left';
   } catch {
     return 'unclear';
   }

@@ -672,6 +672,47 @@ describe('recoverInterruptedRestore – a marker that cannot be deleted (#430)',
     }
   });
 
+  it.each([
+    [ROLLBACK_JSON, ROLLBACK],
+    [RESTORE_JSON, MARKER],
+  ])('tells the news once if only %s stays and nothing else changed', async (name, path) => {
+    const device = deviceWith('both', 'd', { d: CREATED_AT });
+    device.files.fileStat.remove(real(CHECK_STARTED));
+    device.files.failOn('removeFile', path);
+
+    expect(await device.repair()).toEqual({ status: 'restored', markersLeft: [name] });
+    for (let start = 0; start < 3; start += 1) {
+      expect(await device.repair()).toEqual({ status: 'repaired', markersLeft: [name] });
+    }
+  });
+
+  it('stays closed in the run that set a staging with an unreadable header aside', async () => {
+    const device = deviceWith('marker', 'ds');
+    device.files.fileStat.failOn('realpath', `${STAGING}/home.db`, new InjectedFailure());
+    device.files.failOn('removeFile', MARKER);
+
+    expect(await device.repair({ unreadableHeader: 'no-number' })).toMatchObject({
+      status: 'failed',
+      failure: 'delete-marker',
+      news: { status: 'undone', entriesAside: true },
+    });
+    expect([openedIn(device), keptIn(device)]).toEqual(['d', 'ds']);
+
+    // The next run finds no such staging any more, so the app does not stay closed.
+    expect(await device.repair()).toEqual({ status: 'repaired', markersLeft: [RESTORE_JSON] });
+  });
+
+  it('opens in that run if the delete landed although it reported a failure', async () => {
+    const device = deviceWith('marker', 'ds');
+    device.files.fileStat.failOn('realpath', `${STAGING}/home.db`, new InjectedFailure());
+    failDelete(device, (path) => device.files.fileStat.remove(real(path)));
+
+    expect(await device.repair({ unreadableHeader: 'no-number' })).toEqual({
+      status: 'undone',
+      entriesAside: true,
+    });
+  });
+
   it('counts a delete that reported a failure but landed as done', async () => {
     const device = deviceWith('both', 'dp', { d: CREATED_AT });
     failDelete(device, (path) => device.files.fileStat.remove(real(path)));

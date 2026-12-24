@@ -107,8 +107,9 @@ const DATABASE_WAL_FILE = `${DATABASE_FILE}-wal`;
  *   `data/` (`prepareSnapshotsFolder`) and never deleted: alone, it shows that `data/` was lost
  *   (ADR-0049). Whoever creates it earlier, or deletes `data/` before it, breaks this rule.
  *
- * A marker in `toleratedMarkers` does not count next to `data/` (`isStoppedByRestoreMarker`). Without
- * `data/` it does: with any marker, nothing is a first start.
+ * A marker in `toleratedMarkers` does not stop the start next to a `data/` with a database
+ * (`isStoppedByRestoreMarker`). Without `data/`, or if `data/` or `home.db` is empty, it does: with any
+ * marker, nothing is a first start.
  *
  * Every other state is `unexpected`, and nothing is renamed, deleted or created. Checked before
  * the open, since expo-sqlite creates a missing parent folder itself.
@@ -194,6 +195,7 @@ function checkDatabaseFile(
  * of these:
  *
  * - an old data folder (`data.*`), as for a first start;
+ * - a restore marker, also a tolerated one: a restore writes it only next to data that it keeps;
  * - `data/files/`, which is created with the first stored file, so after the database;
  * - a WAL with content: SQLite writes to it only once `home.db` has its first page;
  * - an entry in `snapshots/`: a copy, also an unfinished one, is taken only of a database with data.
@@ -216,6 +218,7 @@ function showsEarlierData(
   if (documentNames.some((name) => isDataFolderVariant(name) && !isUnusedStagingFolder(name))) {
     return true;
   }
+  if (documentNames.some((name) => RESTORE_MARKERS.includes(name))) return true;
   const names = files.list(layout.dataDirectory);
   const isThere = (name: string): boolean =>
     names.includes(name) || files.kind(joinPath(layout.dataDirectory, name)) !== 'missing';
