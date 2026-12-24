@@ -44,6 +44,7 @@ import {
   BACKUPS_FOLDER,
   DATA_DAMAGED_PREFIX,
   DATA_DISCARD_FOLDER,
+  DATA_FAILED_FOLDER,
   KEPT_ZIP_PREFIX,
   MANUAL_BACKUPS_FOLDER,
   PARTIAL_SUFFIX,
@@ -185,13 +186,17 @@ export type ReportCleanupError = (error: LeftoverCleanupFailedError) => void;
  *   blocks a backup or a restore. A `pending.zip` or
  *   `pending.zip.partial` that stays is only reported as well (ADR-0055 §4): a backup runs all the
  *   same, and a restore ends in R8 before it changes anything.
+ * - `restore-blocked`: a rest of an earlier restore stays under a name the next restore needs:
+ *   `restore-staging/`, `data.failed/`, `data.discard/`, `restore-check.started` or
+ *   `restore-interrupted.noticed`. Everything else is done. A backup uses none of these names and runs;
+ *   a restore must not start (ADR-0012, addendum on #407).
  * - `restart-required`: a restore marker exists, so nothing was touched; start-up recovery must
  *   finish that restore first, and the app asks the user to restart.
  * - `failed`: at least one step failed. Every other step still ran, unless the documents could not
  *   be listed or `restore-staging/` may hold the only data: then nothing was touched. Nothing under
  *   `data/` was touched in any case. A backup or restore must not start (R0).
  */
-export type LeftoverCleanupResult = 'done' | 'restart-required' | 'failed';
+export type LeftoverCleanupResult = 'done' | 'restore-blocked' | 'restart-required' | 'failed';
 
 /** The step of the cleanup that failed, for development logs. */
 export type LeftoverCleanupStep =
@@ -212,6 +217,8 @@ export type LeftoverCleanupStep =
   | 'manual-backups'
   | 'manual-backup-check'
   | 'data-discard'
+  /** `data.failed/` is there. The cleanup never touches it: the start repair renames it. */
+  | 'data-failed'
   /**
    * Deleting the start cleanup's guard file after a cleanup that ended `done` (`runDataOperation`,
    * ADR-0025 §5). Reported only: it never fails the cleanup or stops the operation.
@@ -264,6 +271,19 @@ export class PartialKeptError extends Error {
 }
 
 /**
+ * `data.failed/` is there: the start repair could not rename it (ADR-0012, addendum on #407), and tries
+ * again at every start. Nothing was touched. `message` holds no path.
+ */
+export class FailedDataLeftError extends Error {
+  override readonly name = 'FailedDataLeftError';
+  readonly code = 'failedDataLeft';
+
+  constructor() {
+    super('the data of an undone restore is still under its first name; it was not touched');
+  }
+}
+
+/**
  * A step of the leftover cleanup failed. `message` is fixed and holds no path; the original error
  * is the `cause`.
  */
@@ -291,7 +311,8 @@ export function isSnapshotPartialName(name: string): boolean {
 
 /**
  * Runs the leftover cleanup in the document directory. Never throws: each step that fails is
- * reported and the others go on, and the result is `failed`.
+ * reported and the others go on, and the result is `failed`, or `restore-blocked` if only the next
+ * restore needs what the step should have freed.
  *
  * Touches nothing and ends as `failed` (step `restore-staging`) if `restore-staging/` is there but
  * `data/` is no folder or its kind cannot be read: the staging may then hold the only data (#390).
@@ -326,6 +347,11 @@ export function runLeftoverCleanup(options: LeftoverCleanupOptions): LeftoverCle
   const attempt = (step: LeftoverCleanupStep, action: () => void): void => {
     if (!report(step, action)) failed = true;
   };
+  let restoreBlocked = false;
+  /** For what is in the way of a restore only. */
+  const attemptForRestore = (step: LeftoverCleanupStep, action: () => void): void => {
+    if (!report(step, action)) restoreBlocked = true;
+  };
 
   let names: readonly string[] = [];
   attempt('list-documents', () => {
@@ -348,7 +374,7 @@ export function runLeftoverCleanup(options: LeftoverCleanupOptions): LeftoverCle
     if (files.kind(inDocuments(DATA_FOLDER)) !== 'directory') throw new StagingWithoutDataError();
   });
   if (failed) return 'failed';
-  attempt('restore-staging', () => {
+  attemptForRestore('restore-staging', () => {
     if (names.includes(RESTORE_STAGING_FOLDER)) {
       const staging = inDocuments(RESTORE_STAGING_FOLDER);
       // R2 writes `home.db` first, so an empty one is a restore that had just begun.
@@ -368,7 +394,9 @@ export function runLeftoverCleanup(options: LeftoverCleanupOptions): LeftoverCle
     removeSingleFile(files, inDocuments(RESTORE_INTERRUPTED_NOTICED_FILE));
   });
   attempt('backup-work', () => removeEntry(files, inDocuments(BACKUP_WORK_FOLDER)));
-  attempt('restore-check-started', () => removeEntry(files, inDocuments(RESTORE_CHECK_STARTED)));
+  attemptForRestore('restore-check-started', () =>
+    removeEntry(files, inDocuments(RESTORE_CHECK_STARTED)),
+  );
   // `report`, not `attempt`: this file blocks no backup or restore (ADR-0046 §3).
   report('restore-recovery-guard', () =>
     removeSingleFile(files, inDocuments(RESTORE_RECOVERY_GUARD_FILE)),
@@ -379,10 +407,15 @@ export function runLeftoverCleanup(options: LeftoverCleanupOptions): LeftoverCle
 
   const backups = inDocuments(BACKUPS_FOLDER);
   const safety = joinPath(backups, SAFETY_BACKUPS_FOLDER);
+  let mayMoveDiscard = false;
   attempt('data-discard', () => {
     if (!names.includes(DATA_DISCARD_FOLDER)) return;
     if (files.kind(inDocuments(DATA_FOLDER)) !== 'directory') throw new DiscardWithoutDataError();
-    setAside(DATA_DISCARD_FOLDER);
+    mayMoveDiscard = true;
+  });
+  if (mayMoveDiscard) attemptForRestore('data-discard', () => setAside(DATA_DISCARD_FOLDER));
+  attemptForRestore('data-failed', () => {
+    if (names.includes(DATA_FAILED_FOLDER)) throw new FailedDataLeftError();
   });
   keepPendingZips({ files, safety, now: options.now, report });
   attempt('manual-backups', () =>
@@ -392,7 +425,8 @@ export function runLeftoverCleanup(options: LeftoverCleanupOptions): LeftoverCle
     cleanSnapshotPartials(files, inDocuments(SNAPSHOTS_FOLDER), report);
   }
 
-  return failed ? 'failed' : 'done';
+  if (failed) return 'failed';
+  return restoreBlocked ? 'restore-blocked' : 'done';
 }
 
 /**

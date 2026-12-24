@@ -765,6 +765,92 @@ describe('swapRestoredData – data/ cannot be renamed (#396)', () => {
   });
 });
 
+describe('swapRestoredData – restore-staging/ cannot be renamed (#407)', () => {
+  const RENAME_FAILED = {
+    name: 'InjectedFailure',
+    code: 'restoreSwapStepFailed',
+    step: 'R11-staging',
+  };
+  const RESTART = { status: 'restart-required', step: 'R11-staging', restored: false };
+  type Stat = Fixture['files']['fileStat'];
+
+  /** Makes the rename of `restore-staging/` throw after `meanwhile` changed the folder. */
+  function failRename({ files }: Fixture, meanwhile: (stat: Stat) => void): void {
+    const { rename } = files;
+    files.rename = (from, to) => {
+      if (from !== STAGING) return rename(from, to);
+      meanwhile(files.fileStat);
+      throw new InjectedFailure();
+    };
+  }
+
+  it('puts the old data back, then takes the marker back and deletes what it wrote', async () => {
+    const setup = fixture();
+    setup.files.failOn('rename', STAGING);
+
+    expect(await setup.run()).toEqual({ status: 'undone', check: null });
+
+    expect(setup.files.log).toEqual([
+      'rename data data.previous',
+      'rename restore-staging data',
+      'rename data.previous data',
+      'removeFile restore.json',
+      'removeFile backups/safety/pending.zip',
+      'removeDirectory restore-staging',
+    ]);
+    const stat = setup.files.fileStat;
+    expect(startUpRow(stat)).toBe('normal');
+    expect([dataSetAt(stat, DATA), dataSetAt(stat, STAGING)]).toEqual(['old', 'missing']);
+    expect(sizeOf(stat, SAFETY)).toBe(SAFETY_ZIP_SIZE);
+    expect(setup.reports).toEqual([RENAME_FAILED]);
+  });
+
+  it('leaves the old data whole wherever the app ends', async () => {
+    const rows = ['R11', 'R11-second', 'R11', 'normal', 'normal', 'normal'] as const;
+    for (const [landed, row] of rows.entries()) {
+      const setup = fixture();
+      setup.files.crashAfter(landed);
+      failRename(setup, () => undefined);
+
+      await setup.run();
+
+      expect([landed, startUpRow(setup.files.fileStat)]).toEqual([landed, row]);
+      expectCompleteData(setup.files.fileStat, row, false);
+    }
+  });
+
+  it.each<[string, (stat: Stat) => void]>([
+    ['the rename landed', (stat) => stat.move(real(STAGING), real(DATA))],
+    ['the staging is gone', (stat) => stat.remove(real(STAGING))],
+    ['something sits at data/', (stat) => stat.addDirectory(real(DATA))],
+    ['the marker is missing', (stat) => stat.remove(real(MARKER))],
+    ['lstat of data/ fails', (stat) => stat.failOn('lstat', DATA, new InjectedFailure())],
+    ['the old data is unclear', (s) => s.failOn('realpath', PREVIOUS, new InjectedFailure())],
+  ])('moves and deletes nothing if the state is unclear: %s', async (_label, change) => {
+    const setup = fixture();
+    failRename(setup, change);
+
+    expect(await setup.run()).toEqual(RESTART);
+
+    expect(setup.files.log).toEqual(['rename data data.previous']);
+    expect(dataSetAt(setup.files.fileStat, PREVIOUS)).toBe('old');
+    expect(setup.reports[0]).toEqual(RENAME_FAILED);
+    expect(setup.reports[1]).toMatchObject({ step: 'undo-previous' });
+  });
+
+  it('asks for a restart if the old data cannot be put back, with both data sets whole', async () => {
+    const setup = fixture();
+    setup.files.failOn('rename', STAGING);
+    setup.files.failOn('rename', PREVIOUS);
+
+    expect(await setup.run()).toEqual(RESTART);
+
+    expect(startUpRow(setup.files.fileStat)).toBe('R11-second');
+    expectCompleteData(setup.files.fileStat, 'R11-second', false);
+    expect(setup.reports).toEqual([RENAME_FAILED, { ...RENAME_FAILED, step: 'undo-previous' }]);
+  });
+});
+
 describe('swapRestoredData – a step fails at runtime', () => {
   interface StepCase {
     readonly name: string;
@@ -779,14 +865,6 @@ describe('swapRestoredData – a step fails at runtime', () => {
   }
 
   const passCases: StepCase[] = [
-    {
-      name: 'R11 restore-staging/',
-      mutation: 'rename',
-      path: STAGING,
-      step: 'R11-staging',
-      restored: false,
-      row: 'R11-second',
-    },
     { name: 'P1', mutation: 'rename', path: PREVIOUS, step: 'P1', restored: true, row: 'R12' },
     {
       name: 'P2 delete',

@@ -673,6 +673,62 @@ also if the restore had been undone. `data/` stays as it is, but:
   else" in section 5: the app does not open, and nothing is touched. The marker is deleted last, so this
   needs deletes that reach the disk out of order.
 
+## Addendum 2026-12-24: a rest of a restore that stays in the way (#407)
+
+[ADR-0055](0055-mark-a-restored-database-before-it-is-used.md) §3 replaced the table of section 5: a start
+decides by the number in the database and renames what is left. But if one of those renames failed at every
+start, every start ended in `restore-recovery-failed`, also with the right data already in `data/`. New rule:
+**once `data/` is the data to open, a rest that cannot be moved does not keep the app closed.** Nothing about
+which data wins changes, and nothing more is deleted.
+
+- **The running restore undoes itself at once** if the second rename of R11 (`restore-staging/` → `data/`)
+  fails. If `lstat` and `realpath` show the marker, `data.previous/` and `restore-staging/`, and nothing at
+  `data/`, it renames `data.previous/` → `data/`. Then follows the undo of the addendum on #396: the state
+  before R11 confirmed, the marker deleted, then its own `pending.zip` and `restore-staging/`. This run
+  staged that folder itself and never opened it, so it holds no entry of the user. In doubt nothing moves,
+  the marker stays, and the app asks for a restart.
+- **A start goes on after a failed rename of ADR-0055 §3 step 4** (`restore-staging/`, `data.failed/` or
+  `data.discard/` aside), if `lstat` and `realpath` then show `data/` in place, nothing at `data.previous/`,
+  and the folder at its own path or gone from it. The folder stays where it is, the marker is deleted, and
+  `data/` opens. `restore-check.started` that cannot be deleted stops nothing either.
+- **Never with a number.** A `restore-staging/` with a number has to become `data/`; if that fails, the app
+  stays closed, since the old data must not win. The same holds if its header cannot be read and it cannot be
+  set aside: it may have a number.
+- **`data.failed/` next to `data/` is a normal start now**, as `restore-staging/` and `data.discard/` are. The
+  start repair still runs first and tries the rename at every start. While the folder
+  stays, "undone" is told only by the run that still found a marker or `data.previous/`, so not at every
+  start. If a later start can set `data.failed/` aside after all, it tells "undone" once more.
+- **The cleanup tells a backup from a restore.** The new result `restore-blocked` means that only names a
+  restore needs are taken: `restore-staging/`, `data.failed/`, `data.discard/`, `restore-check.started` or
+  `restore-interrupted.noticed`. A backup uses none of them and runs. A restore does not start. Without a
+  `data/` folder `restore-staging/` and `data.discard/` still stop both.
+
+**Why the next start decides the same.** The data in `data/` has either a number or no `data.previous/` next
+to it, and the rest has no number that could win. New entries of the user change none of that. If a power loss
+takes back the rename `data.previous/` → `data/`, the next start does it again, with the new entries in it.
+
+**Steps that keep failing, one by one:**
+
+| Step                                                    | What happens now                                                                                               |
+| ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| R11 `restore-staging/`                                  | undone at once                                                                                                 |
+| `rollback-marker`                                       | restart; the start does not need that rename, it deletes `restore.json`                                        |
+| `rollback-cleanup`: `data.failed/`                      | restart; the start sets it aside or leaves it, and the old data opens                                          |
+| `rollback-cleanup`: `pending.zip`                       | restart; a start touches no ZIP, and the old data opens                                                        |
+| `rollback-cleanup`: `restore-check.started`             | restart; the start leaves it, and the old data opens                                                           |
+| `rollback-failed`: `data/`                              | **closed.** Unchecked restored data has the only path the app opens; the old data is whole in `data.previous/` |
+| `rollback-previous`, or `undo-previous` and every start | **closed.** The old data is whole in `data.previous/`, but cannot get to `data/`                               |
+| P1 `data.previous/`, also aside at a start              | **closed**, although `data/` has the number                                                                    |
+| deleting `restore.json` or `restore-rollback.json`      | **closed**, although `data/` is right                                                                          |
+
+The last four are not solved here. The first two of them need the app to open data under another name. The other
+two need the check before the open and the cleanup to accept `data.previous/` or a marker, which today are
+the signs that nothing may be touched. In all of them both data sets stay whole.
+
+- **It costs** storage while the rest stays, and the backup screen does not list a folder under its first
+  name. The next start or cleanup that can rename it does so.
+- **Only derived:** that such a lasting fault exists on a device. The tests play it on a fake one.
+
 ## References
 
 - [APPNOTE], sections 4.3–4.5: local header, data descriptor, ZIP64.

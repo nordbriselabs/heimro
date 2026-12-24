@@ -59,10 +59,9 @@ export const RESTORE_MARKERS: readonly string[] = [
 ];
 
 /**
- * Folders that, without a marker, only an interrupted swap leaves next to `data/` (ADR-0012 §5:
- * the normal start needs `data.previous/` absent, and "anything else" includes `data.failed/`
- * without a marker). `data.discard/` and `data.damaged-<ms>/` are not listed: the normal start's
- * leftover cleanup handles them.
+ * Folders that, without a marker, only an interrupted swap leaves next to `data/`: with one of them
+ * the start repair runs first (`restore-recovery-need.ts`). `data.discard/` and `data.damaged-<ms>/` are
+ * not listed: the normal start's leftover cleanup handles them.
  */
 export const SWAP_FOLDERS: readonly string[] = [DATA_PREVIOUS_FOLDER, DATA_FAILED_FOLDER];
 
@@ -76,7 +75,9 @@ const DATABASE_WAL_FILE = `${DATABASE_FILE}-wal`;
  * Checks the document directory and creates `data/` on a first start. Follows the two rows of
  * ADR-0012 section 5 without a marker:
  *
- * - `data/` exists and neither `data.previous/` nor `data.failed/` does: a normal start.
+ * - `data/` exists and `data.previous/` does not: a normal start. `data.failed/` is there only if the
+ *   start repair, which runs before this check, could not rename it: `data/` is the data to open all
+ *   the same (ADR-0012, addendum on #407).
  *   `restore-staging/`, `data.discard/` and `data.damaged-<ms>/` may exist: the leftover cleanup
  *   (`services/backup/leftover-cleanup.ts`) renames the first two to `data.damaged-<ms>/`, and only
  *   the user deletes such a folder. Inside `data/`, `home.db` must be a file, or `data/`
@@ -123,7 +124,7 @@ function lookAtDataFolder(
   if (names.some((name) => RESTORE_MARKERS.includes(name))) return 'unexpected';
   const dataKind = files.kind(layout.dataDirectory);
   if (dataKind === 'directory') {
-    if (names.some((name) => SWAP_FOLDERS.includes(name))) return 'unexpected';
+    if (names.includes(DATA_PREVIOUS_FOLDER)) return 'unexpected';
     return checkDatabaseFile(files, layout, names);
   }
   if (dataKind === 'file' || !isFirstStart(names)) return 'unexpected';

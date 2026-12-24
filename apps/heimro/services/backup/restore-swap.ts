@@ -37,7 +37,11 @@
  *
  * **When `data/` cannot be renamed** (the first rename of R11), nothing has moved, so the restore is
  * undone at once: the marker is deleted if the device shows the state before R11 again, then what
- * this restore wrote (`takeBackMarker`, #396). If that is in doubt, the next paragraph applies.
+ * this restore wrote (`takeBackMarker`, #396). If that is in doubt, the start repair decides.
+ *
+ * **When `restore-staging/` cannot be renamed** (the second rename of R11), the old data is put back
+ * first (`putBackStep`, #407), and then the same undo runs. The restored data was never opened, so it
+ * has no number and no entry of the user.
  *
  * **When the number cannot be written** (ADR-0055 §1), its commit may have landed all the same. So
  * the connection is closed first, then the file is read: without a number in it and with a missing or
@@ -52,15 +56,15 @@
  * if its marker says `safety: 'zip'`, since then its R8 wrote it. A file at that name proves nothing.
  * The leftover cleanup keeps every `pending.zip` it finds, under another name.
  *
- * **When a step fails at runtime.** After R9 there is no cancel. Any other failed rename or delete
- * of R11, the pass or the rollback ends with `restart-required`: the app asks the user to close it
- * completely, and the start repair continues from the state the step left (the restart triggers of
- * issue #59). If P1 fails after the number is written, the restored data is final (`restored: true`,
- * ADR-0055 §1), and the next start keeps it. P3 includes deleting `restore-check.started` after the
- * marker, so a failure there asks for a restart as well (the founder's rule in #59: a pass step fails
- * at runtime), although the state is then a normal start whose leftover cleanup deletes it. Before
- * `restart-required` is returned, an open R12 connection is closed, so nothing writes into data whose
- * fate the start repair decides.
+ * **When a step fails at runtime.** After R9 there is no cancel. A failed undo of R11,
+ * or a failed rename or delete of the pass or the rollback, ends with `restart-required`: the app asks
+ * the user to close it completely, and the start repair continues from the state the step left (the
+ * restart triggers of issue #59). If P1 fails after the number is written, the restored data is final
+ * (`restored: true`, ADR-0055 §1), and the next start keeps it. P3 includes deleting
+ * `restore-check.started` after the marker, so a failure there asks for a restart as well (the
+ * founder's rule in #59: a pass step fails at runtime), although the state is then a normal start whose
+ * leftover cleanup deletes it. Before `restart-required` is returned, an open R12 connection is closed,
+ * so nothing writes into data whose fate the start repair decides.
  *
  * A failed step of R11 is a fourth restart trigger besides the three that issue #59 lists: the
  * restart text and UI of #59 (step 7) must cover it too.
@@ -168,7 +172,9 @@ export type RestoreSwapStep =
   | 'rollback-previous'
   /** `data.failed/`, `pending.zip` and `restore-check.started` deleted, then the marker. */
   | 'rollback-cleanup'
-  /** `data/` could not be renamed: the state before R11 confirmed, then the marker deleted. */
+  /** `restore-staging/` could not be renamed: `data.previous/` → `data/`. */
+  | 'undo-previous'
+  /** A rename of R11 failed: the state before R11 confirmed, then the marker deleted. */
   | 'undo-marker'
   /** The same undo, after the marker: its own `pending.zip` deleted. A failure is only reported. */
   | 'undo-pending-zip'
@@ -198,7 +204,7 @@ export type SwapRestoredDataOutcome<Connection> =
   | { readonly status: 'restored'; readonly connection: Connection }
   /**
    * The old data is in `data/`, unchanged, and the marker is gone. `check` says why the check failed
-   * that was rolled back; null if R12 never ran because `data/` could not be renamed.
+   * that was rolled back; null if R12 never ran because a rename of R11 failed.
    */
   | { readonly status: 'undone'; readonly check: RestoreCheckFailure | null }
   /**
@@ -254,8 +260,10 @@ export async function swapRestoredData<Connection>(
   const startFailure = runSteps([confirmStartStep(run)]);
   if (startFailure !== null) return restartRequired(run, startFailure, false);
   const swapFailure = runSteps(renameSteps(run));
-  if (swapFailure?.step === 'R11-previous') return takeBackMarker(run, swapFailure);
-  if (swapFailure !== null) return restartRequired(run, swapFailure, false);
+  if (swapFailure !== null) {
+    const putBack = swapFailure.step === 'R11-staging' ? [putBackStep(run)] : [];
+    return takeBackMarker(run, swapFailure, putBack);
+  }
   const check = await checkRestoredData(run);
   if (!check.passed) return rollBack(run, check);
   const notWritten = await writeNumber(run, check.connection);
@@ -377,8 +385,25 @@ function renameSteps({ paths, entries }: StepContext): readonly SwapStep[] {
 }
 
 /**
- * Undoes the restore after the rename of `data/` failed, so that a fault that stays does not lock
- * the user out of data that is still in place (ADR-0012, addendum on #396). A failure that was
+ * Puts the old data back after the rename of `restore-staging/` failed. That failure can have renamed
+ * all the same, so only if the device shows the state between R11's renames: marker, `data.previous/`
+ * and `restore-staging/` at their own paths, and nothing at `data/`.
+ */
+function putBackStep({ paths, entries }: StepContext): SwapStep {
+  return {
+    step: 'undo-previous',
+    action: () => {
+      entries.confirm(paths.marker, 'file');
+      entries.confirm(paths.staging, 'directory');
+      entries.rename(paths.previous, paths.data, 'directory');
+    },
+  };
+}
+
+/**
+ * Undoes the restore after a rename of R11 failed, so that a fault that stays does not lock the user
+ * out of data that is still whole (ADR-0012, addenda on #396 and #407). `putBack` runs first and
+ * brings the old data back to `data/` if it had been moved. A failure that was
  * reported can have renamed all the same, so the marker is deleted only if the device shows the state
  * before R11 (`confirmBeforeSwap`). In doubt it stays, and the start repair decides from the state it
  * finds.
@@ -394,6 +419,7 @@ function renameSteps({ paths, entries }: StepContext): readonly SwapStep[] {
 function takeBackMarker<Connection>(
   run: SwapRun<Connection>,
   failure: StepFailure,
+  putBack: readonly SwapStep[],
 ): SwapRestoredDataOutcome<Connection> {
   // First, so the failures are reported in the order they happened.
   const outcome = restartRequired(run, failure, false);
@@ -405,7 +431,7 @@ function takeBackMarker<Connection>(
     },
   };
   const { report } = run.options;
-  if (runReported([deleteMarker], report) !== null) return outcome;
+  if (runReported([...putBack, deleteMarker], report) !== null) return outcome;
   const { paths, entries } = run;
   const deleteOwn: readonly SwapStep[] = [
     { step: 'undo-pending-zip', action: () => removePendingZip(run) },

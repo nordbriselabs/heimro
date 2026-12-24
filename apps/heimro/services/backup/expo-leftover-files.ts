@@ -9,7 +9,8 @@
  * - The path itself is refused if it names `data/` or anything inside it.
  * - Every decision comes from `lstat`: a `symlink` or `other` entry at the path, or anywhere in a
  *   tree to delete, fails the call before anything is deleted (`EntryTypeRefusedError`). The link
- *   stays, and the cleanup step fails, so no backup or restore starts.
+ *   stays, and the cleanup step fails, so no restore starts. A backup is refused only if it needs that
+ *   name itself (`restore-blocked` in `leftover-cleanup.ts`; ADR-0012, addendum on #407).
  * - Before deleting or renaming, `realpath` of the entry must be exactly the path it names below
  *   `realpath(documentDirectory)` (no link on the way; links above it, as `/var` → `/private/var`
  *   on iOS, are fine) and never `realpath(data/)` or inside it.

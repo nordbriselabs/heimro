@@ -180,7 +180,7 @@ The result of the repair replaces the notice of ADR-0025 §4 for the same restor
   outlive its restore and hide a later notice.
 - If the app ends before the result was shown, the next normal start shows the notice of
   ADR-0025 §4 only if `restore-staging/` is still there. That can happen only after an `undone`
-  without a rollback (`undoRestore`: unreadable marker, before or between R11's renames), and only
+  without a rollback (unreadable marker, before or between R11's renames), and only
   until the cleanup has deleted the folder. The notice is true then: the restore was interrupted, the
   data is unchanged. Since the addendum on #396 in [ADR-0012](0012-backup-format-and-restore.md), every
   marker before R11 leads to `undone` too, and a start sets `restore-staging/` aside in each such undo.
@@ -259,8 +259,8 @@ With the fake file system and a fake latch that outlives a simulated reload but 
 - **Wait:** the run starts when the notice is drawn, or after 5 seconds.
 - **Message:** no second notice after `undone`, on this start and the next;
   `restore-interrupted.noticed` is not created once `restore-staging/` is gone.
-- **App ended before the result was shown:** after `undoRestore` with `restore-staging/` still
-  there, the notice comes at the next start; after `undoRestore` with the folder already cleaned
+- **App ended before the result was shown:** after an undo without a rollback with `restore-staging/`
+  still there, the notice comes at the next start; after such an undo with the folder already cleaned
   up, after a rollback and after `restored`, no notice comes, the start is normal and the data is
   complete.
 - **On a device (#115), iOS and Android:** the latch is held after a reload and free after the

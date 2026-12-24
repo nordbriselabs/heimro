@@ -152,6 +152,38 @@ describe('runDataOperation', () => {
     },
   );
 
+  it.each([
+    ['restore-staging', 'restore-staging'],
+    ['data.discard', 'data-discard'],
+    ['data.failed', 'data-failed'],
+  ])(
+    'runs a backup but no restore while %s/ stays next to data/ (#407)',
+    async (folder, failedStep) => {
+      for (const kind of ['backup', 'restore'] as const) {
+        const files = createFakeLeftoverFiles();
+        files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/data/home.db`);
+        files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/${folder}/home.db`);
+        files.failOn('rename', `${FAKE_DOCUMENT_DIRECTORY}/${folder}`);
+        const before = files.entries();
+        const operation = jest.fn(async () => kind);
+
+        const outcome = await runDataOperation(optionsFor(files, kind), operation);
+
+        expect(outcome).toEqual(
+          kind === 'backup'
+            ? { status: 'done', value: kind }
+            : {
+                status: 'cleanup-failed',
+                code: 'leftoverCleanupFailed',
+                failedSteps: [failedStep],
+              },
+        );
+        expect(operation).toHaveBeenCalledTimes(kind === 'backup' ? 1 : 0);
+        expect(files.entries()).toEqual(before);
+      }
+    },
+  );
+
   // The backup never looks at them; the restore ends in R8 (`safety-backup.test.ts`).
   it.each(['backup', 'restore'] as const)(
     'runs the %s when neither pending ZIP can be renamed, and keeps both (ADR-0055 §4)',

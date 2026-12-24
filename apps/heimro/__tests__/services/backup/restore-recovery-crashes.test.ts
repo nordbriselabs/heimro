@@ -11,6 +11,8 @@ import { describe, expect, it } from '@jest/globals';
 import { classifyRestoreMarker } from '../../../services/backup/restore-marker';
 import { MAX_UNFINISHED_RECOVERIES } from '../../../services/backup/restore-recovery-guard';
 import { stagingMayHoldEntries } from '../../../services/backup/staging-entries';
+import { dataFolderIsInPlace } from '../../../services/database/data-folder';
+import { databaseLayout } from '../../../services/database/paths';
 import { guardRecord } from '../../../test-support/fake-guard-file';
 import {
   ADDED_ENTRY,
@@ -221,6 +223,11 @@ const swaps: readonly (readonly [string, Setup, SwapStart])[] = [
   ['the check fails', {}, { checkPasses: false }],
   ['the number cannot be written', {}, { fails: ({ name }) => name === 'commit number' }],
   ['data/ cannot be renamed', {}, { fails: ({ name }) => name === 'rename data data.previous' }],
+  [
+    'restore-staging/ cannot be renamed',
+    {},
+    { fails: ({ name }) => name === 'rename restore-staging data' },
+  ],
 ];
 
 /** Every state a running restore can leave: whole, ended or failed at each step that changes something. */
@@ -818,6 +825,99 @@ describe('a repair without a marker that does not get to restore-staging/', () =
         expect([copiesOf(next.cleaned), has(next.cleaned, STAGING)]).toEqual([1, false]);
       }
     });
+  });
+});
+
+describe('a folder that can never be renamed or deleted (#407)', () => {
+  /** Nothing moves `folder` or deletes it, at any start. */
+  const neverMoves =
+    (folder: string) =>
+    ({ name }: DeviceStep): boolean =>
+      name.startsWith(`rename ${folder} `) || name === `delete ${folder}`;
+
+  /** Whether the check before the open lets this state through: only `data/` and what is next to it. */
+  const mayOpen = (state: DeviceState): boolean => {
+    const { fileStat } = filesOf(state);
+    const typeAt = (path: string) => fileStat.lstat(path)?.type ?? 'missing';
+    return dataFolderIsInPlace(
+      {
+        kind: (path) => {
+          const type = typeAt(path);
+          if (type === 'symlink' || type === 'other') throw new Error('unexpected entry');
+          return type;
+        },
+        list: (path) =>
+          state.files
+            .map(([entry]) => entry)
+            .filter((entry) => entry.startsWith(`${real(path)}/`))
+            .map((entry) => entry.slice(real(path).length + 1))
+            .filter((name) => !name.includes('/')),
+        size: (path) => sizeOf(fileStat, path) ?? 0,
+      },
+      databaseLayout(DOCUMENT),
+    );
+  };
+
+  it.each<[string, string, SwapStart]>([
+    ['restore-staging/', 'restore-staging', {}],
+    ['data.failed/ after a failed check', 'data.failed', { checkPasses: false }],
+  ])(
+    '%s: wherever the restore ends, every start opens the old data with its new entries',
+    async (_label, folder, start) => {
+      const fails = neverMoves(folder);
+      const ends = await everyEndOf({}, { ...start, fails });
+      let stayed = 0;
+      for (const end of ends) {
+        // What is meant here is a restore without a number; with one, the restored data wins.
+        if (expectedData(end) === RESTORED) continue;
+        let state = endProcess(end.after);
+        const told: string[] = [];
+        for (let count = 0; count < 3; count += 1) {
+          const next = await startApp(state, { fails });
+          expectKept(state, next);
+          expect(next.started?.status.kind).toBe('ready');
+          expect([openedIn(next.after), mayOpen(next.after)]).toEqual([OLD, true]);
+          expect(next.after.guard).toBeNull();
+          if (next.automatic?.status === 'undone') told.push('undone');
+          const { fileStat } = filesOf(next.after);
+          fileStat.addFile(real(ADDED_ENTRY), ADDED_ENTRY_SIZE);
+          state = endProcess({ ...next.after, files: fileStat.snapshot() });
+          expect(has(state, ADDED_ENTRY)).toBe(true);
+        }
+        expect(told.length).toBeLessThanOrEqual(1);
+        const isThere = has(state, doc(folder));
+        if (isThere) stayed += 1;
+
+        // Once the fault is gone, the rest is set aside like any other. The repair does that for
+        // `data.failed/` and tells "undone" once more; `restore-staging/` is left to the cleanup.
+        const later = await nextStart(state);
+        const isRepaired = isThere && folder === 'data.failed';
+        expect(later.automatic?.status).toBe(isRepaired ? 'undone' : undefined);
+        const { cleaned } = later;
+        expect(has(cleaned, doc(folder))).toBe(false);
+        expect([openedIn(cleaned), has(cleaned, ADDED_ENTRY)]).toEqual([OLD, true]);
+        // That was the last time.
+        expect((await nextStart(endProcess(cleaned))).automatic).toBeNull();
+      }
+      expect(stayed).toBeGreaterThan(0);
+    },
+    60_000,
+  );
+
+  it('restore-staging/ with a number: no start opens the old data', async () => {
+    // Case C of ADR-0055: a power loss undid the renames of a restore that had passed.
+    const passed = await afterNumber();
+    const { fileStat } = filesOf(passed);
+    fileStat.move(real(DATA), real(STAGING));
+    let state: DeviceState = { ...passed, files: fileStat.snapshot() };
+    for (let count = 0; count < 3; count += 1) {
+      const next = await startApp(state, { fails: neverMoves('restore-staging'), retries: true });
+      expectKept(state, next);
+      expect(next.started?.status).toMatchObject({ reason: 'restore-recovery-failed' });
+      expect([has(next.after, DATA), has(next.after, STAGING)]).toEqual([false, true]);
+      state = endProcess(next.after);
+    }
+    await expectOpens(state, RESTORED);
   });
 });
 
