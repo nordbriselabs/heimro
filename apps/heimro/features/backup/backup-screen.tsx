@@ -459,7 +459,7 @@ function unprotectedLines(
   unprotected: NonNullable<CreatedBackup['unprotectedBackups']>,
   t: TFunction,
 ): readonly string[] {
-  if (unprotected === 'all') return [t('backup.unprotected.all'), t('backup.unprotected.next')];
+  if (unprotected === 'all') return [t('backup.unprotected.all'), t('backup.unprotected.nextAll')];
   const { count, takenAt } = unprotected;
   return [
     t('backup.unprotected.message', { count, moment: momentOf(takenAt, t) }),

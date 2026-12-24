@@ -143,7 +143,12 @@ export async function planProtection(options: ProtectionOptions): Promise<Protec
     else if (folder.keepMark === 'unchecked') notProtected.push(folder.takenAt);
     else if (isFromOtherData || (await mayHoldOneOf(folder, missingEntries, options))) {
       toProtect.push(folder.path);
-    } else if (isCurrent && hasNoKeepMark(folder, options)) confirmed.add(folder.path);
+    } else if (isCurrent) {
+      const keepMark = keepMarkIn(folder, options);
+      if (keepMark === 'missing') confirmed.add(folder.path);
+      // Only this check keeps it, so it is named like a folder whose judgement found the same.
+      else if (keepMark === 'unchecked') notProtected.push(folder.takenAt);
+    }
   }
   const replaceable = replaceableFolders(folders, { toProtect, confirmed }, options);
   return { alreadyProtected, toProtect, fromOtherData, replaceable, notProtected };
@@ -224,20 +229,22 @@ function hasCurrentOrigin(
 }
 
 /**
- * Whether `folder`, in which the judgement found no `keep.mark`, surely has none. The judgement checks
- * for one only next to a `*.zip`, so for a folder without one this looks itself; a check that fails is
- * reported and gives false.
+ * What sits at `keep.mark` in `folder`, in which the judgement found none. The judgement checks for one
+ * only next to a `*.zip`, so for a folder without one this looks itself; a check that fails is reported
+ * and gives `unchecked`.
  */
-function hasNoKeepMark(
+function keepMarkIn(
   folder: ManualBackupFolder,
   { files, reportError }: ProtectionOptions,
-): boolean {
-  if (mayHoldBackup(folder)) return true;
+): 'missing' | 'present' | 'unchecked' {
+  if (mayHoldBackup(folder)) return 'missing';
   try {
-    return files.kind(joinPath(folder.path, KEEP_MARKER_FILE)) === 'missing';
+    return files.kind(joinPath(folder.path, KEEP_MARKER_FILE)) === 'missing'
+      ? 'missing'
+      : 'present';
   } catch (error) {
     reportError(error);
-    return false;
+    return error instanceof EntryTypeRefusedError ? 'present' : 'unchecked';
   }
 }
 

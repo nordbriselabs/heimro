@@ -28,6 +28,7 @@ import {
   reloadRuntime,
   runSession,
   runSwap,
+  stageRestore,
   startApp,
   writeMarker,
   type AppStart,
@@ -606,10 +607,11 @@ describe('a power loss undoes changes after a passed restore (ADR-0055 §6, A to
         to: PENDING,
         id: ENTRY_IDS.pending,
       };
+      const isInSafety = (path: string): boolean => path.includes('/backups/safety/');
       const inSafety = whole.changes.filter(
         (change) =>
-          change.kind !== 'number' &&
-          (change.kind === 'delete' ? change.path : change.from).includes('/backups/safety/'),
+          (change.kind === 'delete' && isInSafety(change.path)) ||
+          (change.kind === 'rename' && isInSafety(change.from)),
       );
       expect(inSafety).toHaveLength(2);
       const found = new Set<string>();
@@ -640,22 +642,8 @@ describe('a power loss undoes changes after a passed restore (ADR-0055 §6, A to
     const SECOND_MARKER = markerFor('zip', SECOND_CREATED_AT);
     const SECOND_ENTRY = `${DATA}/files/photo/0194f3a2-7c1e-7abc-8def-0123456789b1.jpg`;
 
-    /** R2 to R9 of a second restore, on a device whose cleanup (R0) is done. */
-    function stageSecond(state: DeviceState): DeviceState {
-      const { fileStat } = filesOf(state);
-      const staged = filesOf(beforeSwap()).fileStat;
-      for (const [path, entry] of staged.snapshot()) {
-        if (path.startsWith(real(`${STAGING}/`)) && entry.type === 'file') {
-          fileStat.addFile(path, entry.size);
-        }
-      }
-      fileStat.addFile(real(PENDING), PENDING_ZIP_SIZE);
-      fileStat.addTextFile(real(MARKER), markerText(SECOND_MARKER));
-      fileStat.setTag(real(STAGING), { id: SECOND });
-      fileStat.setTag(real(PENDING), { id: 'second pending.zip' });
-      fileStat.setTag(real(MARKER), { id: 'second marker' });
-      return { ...state, files: fileStat.snapshot() };
-    }
+    const stageSecond = (state: DeviceState): DeviceState =>
+      stageRestore(state, SECOND_MARKER, SECOND);
 
     it.each<[string, SwapStart, string]>([
       ['the first passed, and restore.json comes back', {}, MARKER],
