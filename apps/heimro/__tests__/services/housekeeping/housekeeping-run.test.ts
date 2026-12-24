@@ -269,6 +269,17 @@ describe('runHousekeeping', () => {
     },
   );
 
+  it('runs next to a marker that this start tolerates, but not next to another (#430)', async () => {
+    const toleratedMarkers = () => ['restore.json'];
+    const next = (...names: readonly string[]) =>
+      runHousekeeping(options({ toleratedMarkers, documentNames: () => ['data', ...names] }));
+
+    expect(await next('restore.json', 'restore-rollback.json')).toEqual({ kind: 'restore-marker' });
+    expect(await next('restore.json', 'data.previous')).toEqual({ kind: 'restore-marker' });
+    expect(calls).toEqual([]);
+    expect(await next('restore.json')).toMatchObject({ kind: 'ran' });
+  });
+
   it('runs nothing when the document directory cannot be listed, and logs no path', async () => {
     const outcome = await runHousekeeping(
       options({

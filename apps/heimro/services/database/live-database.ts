@@ -96,8 +96,11 @@ export function closeLiveDatabaseAfterRollbackFailed(database: MigratedDatabase)
 export interface HomeDatabaseStart {
   /** What setup and handover of an already opened connection need; the same as `start` uses. */
   readonly deps: Pick<StartDatabaseDeps, 'files' | 'syncDeps' | 'reportError'>;
-  /** One run of the normal start. The caller keeps its result in the slot. */
-  readonly start: () => StartedDatabase;
+  /**
+   * One run of the normal start. The caller keeps its result in the slot. Only the start repair passes
+   * `toleratedMarkers` (`StartDatabaseDeps.toleratedMarkers`).
+   */
+  readonly start: (toleratedMarkers?: readonly string[]) => StartedDatabase;
 }
 
 /**
@@ -110,7 +113,11 @@ export interface HomeDatabaseStart {
  */
 export function createHomeDatabaseStart(reportError: ReportError): HomeDatabaseStart {
   const deps = { files: createExpoDatabaseFiles(), syncDeps: liveSyncDeps, reportError };
-  return { deps, start: () => startDatabase({ ...deps, open: openHomeDatabase }) };
+  return {
+    deps,
+    start: (toleratedMarkers = []) =>
+      startDatabase({ ...deps, open: openHomeDatabase, toleratedMarkers }),
+  };
 }
 
 /** One run of the database start on the device; callers keep its result in the slot. */

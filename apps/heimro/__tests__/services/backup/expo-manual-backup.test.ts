@@ -517,6 +517,18 @@ describe('createLiveManualBackup', () => {
     });
   });
 
+  it('writes a backup next to a marker that this start tolerates (#430)', async () => {
+    service.liveNoBackupReason();
+    writeBytes(inDocuments('restore.json'), PHOTO_BYTES);
+    const held = heldDatabase();
+    if (held === undefined) throw new Error('test: no start');
+    globalThis.__nordbriseWalloryLiveDatabase = { ...held, toleratedMarkers: ['restore.json'] };
+
+    expect(await service.createLiveManualBackup(request())).toMatchObject({ status: 'created' });
+
+    expect(container().documentEntries()).toContain('restore.json');
+  });
+
   it('reports a leftover it cannot remove as a backup that did not start', async () => {
     service.liveNoBackupReason();
     // A link the cleanup never follows or deletes (#175).

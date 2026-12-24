@@ -17,7 +17,8 @@
  * Safety rules, all checked inside the data lock, right before anything runs:
  * - Only in normal mode: the database status is `ready`. Safe mode has no migrated database.
  * - Never while `restore.json` or `restore-rollback.json` exists (ADR-0026, point 3): start-up
- *   recovery owns such a state. If the document directory cannot be listed, nothing runs either.
+ *   recovery owns such a state. Except one that this start tolerates (`toleratedMarkers`; ADR-0012,
+ *   addendum on #430). If the document directory cannot be listed, nothing runs either.
  * - Under the app-wide data lock (ADR-0012 B1, R0), so it never runs beside a backup, a restore or
  *   a support data write; it waits for them in the lock's queue.
  *
@@ -39,7 +40,7 @@ import {
 } from '@nordbrise/home-core';
 
 import type { DataLock } from '../backup/data-lock';
-import { RESTORE_MARKERS } from '../database/data-folder';
+import { isStoppedByRestoreMarker } from '../database/data-folder';
 import type { DatabaseStatus } from '../database/start-database';
 import { reportingThatNeverThrows, type ReportError } from '../report-safely';
 import {
@@ -179,6 +180,11 @@ export interface HousekeepingOptions {
   readonly clock: Clock;
   /** The names in the document directory, for the restore markers. May throw. */
   readonly documentNames: () => readonly string[];
+  /**
+   * The restore markers this start opened next to (`StartedDatabase.toleratedMarkers`), asked inside the
+   * lock. Without it every marker stops the round.
+   */
+  readonly toleratedMarkers?: () => readonly string[];
   /** Where the clock guard counts its skips: in memory for the session (ADR-0026, point 4). */
   readonly skipCounter: PurgeSkipCounter;
   /**
@@ -271,7 +277,7 @@ function checkPreconditions(options: HousekeepingOptions): PreconditionCheck {
   try {
     const status = options.databaseStatus();
     if (status.kind !== 'ready') return { kind: 'not-normal-mode' };
-    if (options.documentNames().some((name) => RESTORE_MARKERS.includes(name))) {
+    if (isStoppedByRestoreMarker(options.documentNames(), options.toleratedMarkers?.())) {
       return { kind: 'restore-marker' };
     }
     return {

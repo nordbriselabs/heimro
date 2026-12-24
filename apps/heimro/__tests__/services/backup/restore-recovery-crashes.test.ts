@@ -11,7 +11,7 @@ import { describe, expect, it } from '@jest/globals';
 import { classifyRestoreMarker } from '../../../services/backup/restore-marker';
 import { MAX_UNFINISHED_RECOVERIES } from '../../../services/backup/restore-recovery-guard';
 import { stagingMayHoldEntries } from '../../../services/backup/staging-entries';
-import { dataFolderIsInPlace } from '../../../services/database/data-folder';
+import { prepareDataFolder, type DatabaseFiles } from '../../../services/database/data-folder';
 import { databaseLayout } from '../../../services/database/paths';
 import { guardRecord } from '../../../test-support/fake-guard-file';
 import {
@@ -163,6 +163,37 @@ function mayHoldEntries(state: DeviceState): Promise<boolean> {
     size: (path) => sizeOf(fileStat, path) ?? 0,
     readHeader,
   });
+}
+
+/**
+ * Whether the real check before the open lets this state through: only `data/`, what may be next to it,
+ * and the markers in `toleratedMarkers`.
+ */
+function mayOpen(state: DeviceState, toleratedMarkers?: readonly string[]): boolean {
+  const { fileStat } = filesOf(state);
+  const changesNothing = (): never => {
+    throw new Error('the check changed something');
+  };
+  const files: DatabaseFiles = {
+    documentDirectory: DOCUMENT,
+    kind: (path) => {
+      const type = fileStat.lstat(path)?.type ?? 'missing';
+      if (type === 'symlink' || type === 'other') throw new Error('unexpected entry');
+      return type;
+    },
+    list: (path) =>
+      state.files
+        .map(([entry]) => entry)
+        .filter((entry) => entry.startsWith(`${real(path)}/`))
+        .map((entry) => entry.slice(real(path).length + 1))
+        .filter((name) => !name.includes('/')),
+    size: (path) => sizeOf(fileStat, path) ?? 0,
+    exists: (path) => fileStat.lstat(path) !== null,
+    createDirectory: changesNothing,
+    rename: changesNothing,
+    remove: changesNothing,
+  };
+  return prepareDataFolder(files, databaseLayout(DOCUMENT), toleratedMarkers) === 'ready';
 }
 
 /** A start kept every data folder and every ZIP, and did nothing that is forbidden. */
@@ -342,6 +373,7 @@ describe('the app ends at any step of a restore and of the starts, any number of
             add(reloadRuntime(outcome), data);
             if (outcome.started?.status.kind === 'ready') {
               expect(openedIn(outcome.after)).toBe(data);
+              expect(mayOpen(outcome.after, outcome.started.toleratedMarkers)).toBe(true);
               add(reloadRuntime(outcome, 'leaves-it-open'), data, leftOpen);
             }
           }
@@ -835,29 +867,6 @@ describe('a folder that can never be renamed or deleted (#407)', () => {
     ({ name }: DeviceStep): boolean =>
       name.startsWith(`rename ${folder} `) || name === `delete ${folder}`;
 
-  /** Whether the check before the open lets this state through: only `data/` and what is next to it. */
-  const mayOpen = (state: DeviceState): boolean => {
-    const { fileStat } = filesOf(state);
-    const typeAt = (path: string) => fileStat.lstat(path)?.type ?? 'missing';
-    return dataFolderIsInPlace(
-      {
-        kind: (path) => {
-          const type = typeAt(path);
-          if (type === 'symlink' || type === 'other') throw new Error('unexpected entry');
-          return type;
-        },
-        list: (path) =>
-          state.files
-            .map(([entry]) => entry)
-            .filter((entry) => entry.startsWith(`${real(path)}/`))
-            .map((entry) => entry.slice(real(path).length + 1))
-            .filter((name) => !name.includes('/')),
-        size: (path) => sizeOf(fileStat, path) ?? 0,
-      },
-      databaseLayout(DOCUMENT),
-    );
-  };
-
   it.each<[string, string, SwapStart]>([
     ['restore-staging/', 'restore-staging', {}],
     ['data.failed/ after a failed check', 'data.failed', { checkPasses: false }],
@@ -916,6 +925,132 @@ describe('a folder that can never be renamed or deleted (#407)', () => {
       expect(next.started?.status).toMatchObject({ reason: 'restore-recovery-failed' });
       expect([has(next.after, DATA), has(next.after, STAGING)]).toEqual([false, true]);
       state = endProcess(next.after);
+    }
+    await expectOpens(state, RESTORED);
+  });
+});
+
+describe('a marker that can never be deleted (#430)', () => {
+  const MARKER_DELETES = ['delete restore.json', 'delete restore-rollback.json'];
+  const neverDeleted = ({ name }: DeviceStep): boolean => MARKER_DELETES.includes(name);
+  const entryOf = (start: number): string => `${DATA}/files/photo/added-at-start-${start}.jpg`;
+  const markersIn = (state: DeviceState): string[] =>
+    [ROLLBACK, MARKER].filter((path) => has(state, path)).map((path) => path.slice(doc('').length));
+
+  /** Every end of every restore with the fault, once per state, with the data that has to open. */
+  async function everyEndWithAMarker(): Promise<(readonly [SwapRunOutcome, string])[]> {
+    const ends = new Map<string, readonly [SwapRunOutcome, string]>();
+    for (const [, setup, start] of swaps) {
+      const fails = (step: DeviceStep) => neverDeleted(step) || (start.fails?.(step) ?? false);
+      for (const end of await everyEndOf(setup, { ...start, fails })) {
+        // The explorer also makes a delete of a marker land; without one this is another test's case.
+        if (markersIn(end.after).length === 0) continue;
+        ends.set(JSON.stringify(end.after.files), [end, expectedData(end)]);
+      }
+    }
+    return [...ends.values()];
+  }
+
+  /** One start with the fault, a new entry and the cleanup. The marker is there before and after. */
+  async function useOnce(state: DeviceState, data: string, entry: string) {
+    const start = await startApp(state, { fails: neverDeleted });
+    expectKept(state, start);
+    expect([start.started?.status.kind, openedIn(start.after)]).toEqual(['ready', data]);
+    const toleratedMarkers = start.started?.toleratedMarkers;
+    expect(toleratedMarkers).toEqual(markersIn(state));
+    // Only with what this start was told: without it, the marker still keeps everything closed.
+    expect(mayOpen(start.after, toleratedMarkers)).toBe(true);
+    expect(mayOpen(start.after)).toBe(false);
+    const session = runSession(start.after, { adds: entry, toleratedMarkers });
+    expect(markersIn(session.after)).toEqual(markersIn(state));
+    expect(foldersIn(session.after).sort()).toEqual(foldersIn(state).sort());
+    expect(zipsIn(session.after)).toHaveLength(zipsIn(state).length);
+    const changes = [...start.changes, ...session.changes];
+    return { start, state: endProcess(session.after), changes };
+  }
+
+  it('wherever the restore ends, every start opens the same data with its new entries', async () => {
+    const news = new Set<string>();
+    const opened = new Set<string>();
+    for (const [end, data] of await everyEndWithAMarker()) {
+      let state = endProcess(end.after);
+      const told: string[] = [];
+      for (let count = 0; count < 4; count += 1) {
+        const used = await useOnce(state, data, entryOf(count));
+        const status = used.start.automatic?.status ?? 'none';
+        if (status !== 'repaired') told.push(status);
+        state = used.state;
+        for (let earlier = 0; earlier <= count; earlier += 1) {
+          const entry = entryOf(earlier);
+          expect([copiesOf(state, entry), has(state, entry)]).toEqual([1, true]);
+        }
+      }
+      expect(told.length).toBeLessThanOrEqual(1);
+      for (const status of told) {
+        expect(status).toBe(data === RESTORED ? 'restored' : 'undone');
+        news.add(status);
+      }
+      opened.add(data);
+
+      // Once the fault is gone, so is the marker, and nothing else changes.
+      await expectOpens(state, data);
+    }
+    expect([...opened].sort()).toEqual([OLD, RESTORED].sort());
+    expect([...news].sort()).toEqual(['restored', 'undone']);
+  }, 120_000);
+
+  it('the app ends at any step of such a start: the next one opens the same data', async () => {
+    for (const [end, data] of await everyEndWithAMarker()) {
+      const state = endProcess(end.after);
+      const { steps } = await startApp(state, { fails: neverDeleted });
+      for (const { index, changes, waits } of steps) {
+        if (!changes && !waits) continue;
+        const endsAt = endsAtIndex(index, 'after');
+        const ended = await startApp(state, { fails: neverDeleted, endsAt });
+        expectKept(state, ended);
+        await useOnce(endProcess(ended.after), data, entryOf(0));
+      }
+    }
+  }, 120_000);
+
+  it('a power loss undoes any changes after two starts: the entries stay in the app', async () => {
+    const seen = new Set<string>();
+    for (const [end, data] of await everyEndWithAMarker()) {
+      const first = await useOnce(endProcess(end.after), data, entryOf(1));
+      const second = await useOnce(first.state, data, entryOf(2));
+      // Without a lost number, which is remaining risk 2 of ADR-0055.
+      const changes = [...end.changes, ...first.changes, ...second.changes].filter(
+        ({ kind }) => kind !== 'number',
+      );
+      for (const lost of selectionsOf(changes)) {
+        const state = losePower(second.state, undefined, lost);
+        const key = JSON.stringify(state);
+        if (seen.has(key)) continue;
+        seen.add(key);
+
+        const next = await useOnce(state, data, entryOf(3));
+
+        for (const entry of [entryOf(1), entryOf(2), entryOf(3)]) {
+          expect([copiesOf(next.state, entry), has(next.state, entry)]).toEqual([1, true]);
+        }
+      }
+    }
+    expect(seen.size).toBeGreaterThan(50);
+  }, 120_000);
+
+  it('opens nothing while data.previous/ cannot be set aside either', async () => {
+    const root = await afterNumber();
+    let state = root;
+    for (let count = 0; count < 3; count += 1) {
+      const next = await startApp(state, {
+        fails: (step) => neverDeleted(step) || step.name.startsWith('rename data.previous '),
+        retries: true,
+      });
+      expectKept(state, next);
+      expect(next.started?.status).toMatchObject({ reason: 'restore-recovery-failed' });
+      expect(next.started?.toleratedMarkers).toBeUndefined();
+      state = endProcess(next.after);
+      expect(state.files).toEqual(root.files);
     }
     await expectOpens(state, RESTORED);
   });
@@ -1057,10 +1192,21 @@ describe('a result whose run failed', () => {
     ['undone', betweenRenames, 'undone'],
     ['restored', afterNumber, 'restored'],
   ])('is told by the retry that finishes it: %s', async (_label, arrange, status) => {
-    let deletes = 0;
+    let isUnclear = false;
+    let hasFailed = false;
     const outcome = await startApp(await arrange(), {
       retries: true,
-      fails: ({ name }) => name === 'delete restore.json' && (deletes += 1) === 1 && 'landed',
+      // After the delete, one look at `data/` fails, so nobody knows whether the marker may stay.
+      fails: ({ name }) => {
+        if (name === 'delete restore.json' && !hasFailed) {
+          isUnclear = true;
+          hasFailed = true;
+          return 'landed';
+        }
+        if (!isUnclear || name !== 'lstat data') return false;
+        isUnclear = false;
+        return true;
+      },
     });
 
     expect(outcome.automatic).toMatchObject({ status: 'failed', failure: 'delete-marker' });

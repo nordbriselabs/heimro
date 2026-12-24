@@ -102,6 +102,16 @@ function deviceWith(
   };
 }
 
+/** Makes the delete of each marker fail after `change`, which can also delete it. */
+function failDelete({ files }: Device, change: (path: string) => void = () => undefined): void {
+  const { removeFile } = files;
+  files.removeFile = (path) => {
+    if (path !== MARKER && path !== ROLLBACK) return removeFile(path);
+    change(path);
+    throw new InjectedFailure();
+  };
+}
+
 /** Which folder, by its letter, is `data/` now; null for none. */
 const openedIn = ({ files }: Device): string | null => files.fileStat.tagAt(real(DATA)).id ?? null;
 
@@ -213,9 +223,16 @@ describe('recoverInterruptedRestore – which data wins (ADR-0055 §3)', () => {
             // Wherever the app ends, the next run opens the same data.
             for (let end = 0; end < changes.length; end += 1) {
               const ended = create();
-              const { status } = await ended.repair({ readMarker }, end);
-              // Without a marker, the last steps may all fail: what they leave is in no one's way.
-              if (markers !== 'none') expect(status).toBe('failed');
+              const outcome = await ended.repair({ readMarker }, end);
+              // The last steps may all fail: what they leave is in no one's way. A marker that stays
+              // is named then.
+              if (outcome.status !== 'failed') {
+                const left = MARKERS[markers].filter(
+                  (path) => ended.files.fileStat.lstat(path) !== null,
+                );
+                expect((outcome.markersLeft ?? []).map(doc).sort()).toEqual([...left].sort());
+                expect([label, end, openedIn(ended)]).toEqual([label, end, winner]);
+              }
               await ended.repair({ readMarker });
               expect([label, end, openedIn(ended)]).toEqual([label, end, winner]);
               expect([label, end, keptIn(ended)]).toEqual([label, end, keptIn(device)]);
@@ -347,6 +364,8 @@ describe('recoverInterruptedRestore – what it tells the user', () => {
     const numbered = isStaging ? { s: CREATED_AT } : {};
     const device = deviceWith('marker', isStaging ? 'ds' : 'dp', numbered);
     device.files.failOn(mutation, path);
+    // After a failed delete, the repair only fails if the state is unclear.
+    failDelete(device, () => device.files.fileStat.addDirectory(real(PREVIOUS)));
 
     expect(await device.repair()).toMatchObject({ status: 'failed', news });
   });
@@ -491,8 +510,6 @@ describe('recoverInterruptedRestore – a step fails', () => {
     ['data-aside', 'dp', {}, 'rename', DATA],
     ['previous-to-data', 'p', {}, 'rename', PREVIOUS],
     ['discard-to-data', 'x', {}, 'rename', DISCARD],
-    ['delete-rollback-marker', 'd', {}, 'removeFile', ROLLBACK],
-    ['delete-marker', 'd', {}, 'removeFile', MARKER],
   ])('%s (%s): stops there and names the step', async (step, letters, numbered, mutation, path) => {
     const device = deviceWith('both', letters, numbered);
     device.files.failOn(mutation, path);
@@ -603,5 +620,166 @@ describe('recoverInterruptedRestore – a rest that cannot be moved (#407)', () 
 
     expect(device.files.fileStat.lstat(MARKER)).not.toBeNull();
     expect(changesOf(device)).toEqual([]);
+  });
+});
+
+describe('recoverInterruptedRestore – a marker that cannot be deleted (#430)', () => {
+  const RESTORE_JSON = 'restore.json';
+  const ROLLBACK_JSON = 'restore-rollback.json';
+
+  type StuckCase = readonly [
+    label: string,
+    letters: string,
+    numbered: Partial<Record<Letter, number>>,
+    data: Letter,
+    news: string,
+  ];
+  it.each<StuckCase>([
+    ['a restore that has passed', 'dp', { d: CREATED_AT }, 'd', 'restored'],
+    ['a restore whose swap was lost', 'ds', { s: CREATED_AT }, 's', 'restored'],
+    ['a restore that is undone', 'dp', {}, 'p', 'undone'],
+    ['old data that was put back', 'df', {}, 'd', 'undone'],
+  ])(
+    '%s: every start opens the same data, names the markers and tells the news once',
+    async (_label, letters, numbered, data, news) => {
+      for (const stuck of [[ROLLBACK], [MARKER], [ROLLBACK, MARKER]]) {
+        const device = deviceWith('both', letters, numbered);
+        for (const path of stuck) device.files.failOn('removeFile', path);
+        const markersLeft = stuck.map((path) => (path === MARKER ? RESTORE_JSON : ROLLBACK_JSON));
+
+        expect(await device.repair()).toMatchObject({ status: news, markersLeft });
+        for (let start = 0; start < 3; start += 1) {
+          expect([openedIn(device), keptIn(device)]).toEqual([data, [...letters].sort().join('')]);
+          expect(await device.repair()).toEqual({ status: 'repaired', markersLeft });
+        }
+
+        const steps = stuck.map((path) =>
+          path === MARKER ? 'delete-marker' : 'delete-rollback-marker',
+        );
+        expect(device.reports.slice(0, steps.length).map(({ step }) => step)).toEqual(steps);
+      }
+    },
+  );
+
+  it('says nothing if nothing at all can be moved or deleted, so it cannot repeat itself', async () => {
+    const device = deviceWith('marker', 'dsf');
+    for (const path of [STAGING, FAILED]) device.files.failOn('rename', path);
+    for (const path of [MARKER, CHECK_STARTED]) device.files.failOn('removeFile', path);
+
+    for (let start = 0; start < 3; start += 1) {
+      expect(await device.repair()).toEqual({ status: 'repaired', markersLeft: [RESTORE_JSON] });
+      expect([openedIn(device), keptIn(device)]).toEqual(['d', 'dfs']);
+    }
+  });
+
+  it.each([
+    [ROLLBACK_JSON, ROLLBACK],
+    [RESTORE_JSON, MARKER],
+  ])('tells the news once if only %s stays and nothing else changed', async (name, path) => {
+    const device = deviceWith('both', 'd', { d: CREATED_AT });
+    device.files.fileStat.remove(real(CHECK_STARTED));
+    device.files.failOn('removeFile', path);
+
+    expect(await device.repair()).toEqual({ status: 'restored', markersLeft: [name] });
+    for (let start = 0; start < 3; start += 1) {
+      expect(await device.repair()).toEqual({ status: 'repaired', markersLeft: [name] });
+    }
+  });
+
+  it('stays closed in the run that set a staging with an unreadable header aside', async () => {
+    const device = deviceWith('marker', 'ds');
+    device.files.fileStat.failOn('realpath', `${STAGING}/home.db`, new InjectedFailure());
+    device.files.failOn('removeFile', MARKER);
+
+    expect(await device.repair({ unreadableHeader: 'no-number' })).toMatchObject({
+      status: 'failed',
+      failure: 'delete-marker',
+      news: { status: 'undone', entriesAside: true },
+    });
+    expect([openedIn(device), keptIn(device)]).toEqual(['d', 'ds']);
+
+    // The next run finds no such staging any more, so the app does not stay closed.
+    expect(await device.repair()).toEqual({ status: 'repaired', markersLeft: [RESTORE_JSON] });
+  });
+
+  it('opens in that run if the delete landed although it reported a failure', async () => {
+    const device = deviceWith('marker', 'ds');
+    device.files.fileStat.failOn('realpath', `${STAGING}/home.db`, new InjectedFailure());
+    failDelete(device, (path) => device.files.fileStat.remove(real(path)));
+
+    expect(await device.repair({ unreadableHeader: 'no-number' })).toEqual({
+      status: 'undone',
+      entriesAside: true,
+    });
+  });
+
+  it('counts a delete that reported a failure but landed as done', async () => {
+    const device = deviceWith('both', 'dp', { d: CREATED_AT });
+    failDelete(device, (path) => device.files.fileStat.remove(real(path)));
+
+    expect(await device.repair()).toEqual({ status: 'restored' });
+    expect(await device.repair()).toEqual({ status: 'not-needed' });
+  });
+
+  it('still refuses a marker of a later app version', async () => {
+    const device = deviceWith('marker', 'd', { d: CREATED_AT });
+    failDelete(device);
+
+    await expectUntouched(device, 'marker-version', {
+      readMarker: async () => ({ status: 'unknown-version', markerVersion: 2 }),
+    });
+  });
+
+  it('stays closed while data.previous/ cannot be set aside, and tries no delete', async () => {
+    const device = deviceWith('marker', 'dp', { d: CREATED_AT });
+    device.files.failOn('rename', PREVIOUS);
+    failDelete(device);
+
+    for (let start = 0; start < 3; start += 1) {
+      expect(await device.repair()).toMatchObject({ status: 'failed', failure: 'previous-aside' });
+      expect(device.files.fileStat.lstat(CHECK_STARTED)).not.toBeNull();
+    }
+  });
+
+  type Stat = FakeSwapFiles['fileStat'];
+  const failing = new InjectedFailure();
+  const HEADER = `${STAGING}/home.db`;
+  it.each<[string, (stat: Stat) => void]>([
+    ['data/ is gone', (stat) => stat.remove(real(DATA))],
+    ['data/ cannot be confirmed', (stat) => stat.failOn('realpath', DATA, failing)],
+    ['data.previous/ is there', (stat) => stat.addDirectory(real(PREVIOUS))],
+    ['nobody knows whether data.previous/ is', (stat) => stat.failOn('lstat', PREVIOUS, failing)],
+    ['the staging has a number', (stat) => setNumber(stat, STAGING, 7)],
+    ['the header of the staging is unreadable', (stat) => stat.failOn('realpath', HEADER, failing)],
+    ['the staging cannot be confirmed', (stat) => stat.failOn('lstat', STAGING, failing)],
+    [
+      'the marker cannot be confirmed',
+      (stat) => {
+        stat.failOn('realpath', ROLLBACK, failing);
+        stat.failOn('realpath', MARKER, failing);
+      },
+    ],
+  ])('opens and deletes nothing more if the state is unclear: %s', async (_label, change) => {
+    const device = deviceWith('both', 'ds');
+    // It stays next to `data/`, which alone would be no reason to stay closed.
+    device.files.failOn('rename', STAGING);
+    failDelete(device, () => change(device.files.fileStat));
+
+    expect(await device.repair()).toMatchObject({
+      status: 'failed',
+      failure: 'delete-rollback-marker',
+    });
+
+    expect(device.files.fileStat.lstat(MARKER)).not.toBeNull();
+    expect(changesOf(device).filter((entry) => entry.includes(RESTORE_JSON))).toEqual([]);
+  });
+
+  it('opens next to a staging that surely has no number', async () => {
+    const device = deviceWith('marker', 'ds');
+    device.files.failOn('rename', STAGING);
+    failDelete(device);
+
+    expect(await device.repair()).toMatchObject({ markersLeft: [RESTORE_JSON] });
+    expect([openedIn(device), keptIn(device)]).toEqual(['d', 'ds']);
   });
 });

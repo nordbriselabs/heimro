@@ -219,7 +219,7 @@ describe('the begin of a run (ADR-0046 §2)', () => {
         blocked.push(lock.writesBlocked());
         return BUILD;
       },
-      startDatabase: readyStart,
+      startDatabase: () => readyStart(),
       report: () => undefined,
       loadLatch: () => ({
         acquire: () => true,

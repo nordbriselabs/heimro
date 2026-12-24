@@ -63,6 +63,13 @@ describe('isNormalStartForHousekeeping', () => {
     expect(isNormalStartForHousekeeping(started(ready, 'unexpected'), names)).toBe(false);
   });
 
+  it('is true next to a marker that this start tolerates, not next to another (#430)', () => {
+    const held = { ...started(ready), toleratedMarkers: ['restore.json'] };
+
+    expect(isNormalStartForHousekeeping(held, ['data', 'restore.json'])).toBe(true);
+    expect(isNormalStartForHousekeeping(held, ['data', 'restore-rollback.json'])).toBe(false);
+  });
+
   it('is false after an interrupted restore: a restore marker or an owed notice', () => {
     expect(isNormalStartForHousekeeping(started(ready), ['data', 'restore.json'])).toBe(false);
     expect(isNormalStartForHousekeeping(started(ready), ['data', 'restore-rollback.json'])).toBe(

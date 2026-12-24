@@ -29,7 +29,7 @@
 import type { MigratedDatabase, NewestStoredTime } from '@nordbrise/home-core';
 
 import type { DatabaseStatus, StartedDatabase } from '../database/start-database';
-import { RESTORE_MARKERS } from '../database/data-folder';
+import { isStoppedByRestoreMarker } from '../database/data-folder';
 import { needsInterruptedRestoreNotice } from '../backup/restore-notice';
 import { reportingThatNeverThrows, type ReportError } from '../report-safely';
 import { HousekeepingStepFailedError, type HousekeepingOutcome } from './housekeeping-run';
@@ -71,15 +71,15 @@ export interface StartHousekeepingOptions {
 
 /**
  * Whether `held` and the document directory's `names` show a normal start the round may follow:
- * the data-folder check found a normal start, the database is `ready`, no restore marker exists and
- * no notice about an interrupted restore is owed.
+ * the data-folder check found a normal start, the database is `ready`, no restore marker exists that
+ * `held` does not tolerate, and no notice about an interrupted restore is owed.
  */
 export function isNormalStartForHousekeeping(
   held: StartedDatabase | undefined,
   names: readonly string[],
 ): held is StartedDatabase & { readonly status: ReadyStatus } {
   if (held?.dataFolder !== 'ready' || held.status.kind !== 'ready') return false;
-  if (names.some((name) => RESTORE_MARKERS.includes(name))) return false;
+  if (isStoppedByRestoreMarker(names, held.toleratedMarkers)) return false;
   return !needsInterruptedRestoreNotice(names);
 }
 

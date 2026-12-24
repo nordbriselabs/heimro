@@ -325,20 +325,23 @@ function markDataUsed({ fileStat }: FakeSwapFiles): void {
 
 /**
  * The app is used after a start: the user adds the file `adds`, by default `ADDED_ENTRY`, or nothing,
- * and the real cleanup runs.
+ * and the real cleanup runs, next to the markers that start tolerates (`StartedDatabase`).
  *
  * @throws if the cleanup deleted a folder the app has used.
  */
 export function runSession(
   state: DeviceState,
-  { adds = ADDED_ENTRY }: { readonly adds?: string | null } = {},
+  {
+    adds = ADDED_ENTRY,
+    toleratedMarkers,
+  }: { readonly adds?: string | null; readonly toleratedMarkers?: readonly string[] } = {},
 ): Pick<AppStartOutcome, 'after' | 'changes'> {
   const files = filesOf(state);
   if (adds !== null) files.fileStat.addFile(real(adds), ADDED_ENTRY_SIZE);
   markDataUsed(files);
   const changes: FileChange[] = [];
   const violations: string[] = [];
-  cleanUpAfterStart(noteChanges(files, changes, violations), DEVICE_NOW);
+  cleanUpAfterStart(noteChanges(files, changes, violations), DEVICE_NOW, toleratedMarkers);
   if (violations.length > 0) throw new Error(`the cleanup ${violations.join(', ')}`);
   // The cleanup deletes a guard file that stayed too; the fake keeps it outside `files`.
   return { after: { ...state, files: files.fileStat.snapshot(), guard: null }, changes };
@@ -585,7 +588,7 @@ function createRuntime(state: DeviceState, start: AppStart, kind: 'start' | 'res
     close,
   });
 
-  function startDatabase(): StartedDatabase {
+  function startDatabase(toleratedMarkers: readonly string[] = []): StartedDatabase {
     step('open normally', { changes: true }, () => {
       connect();
       markDataUsed(files);
@@ -595,6 +598,7 @@ function createRuntime(state: DeviceState, start: AppStart, kind: 'start' | 'res
       status: { kind: 'ready', database, deviceId: DEVICE_ID, snapshotPath: null },
       connection: { database, close },
       dataFolder: 'ready',
+      ...(toleratedMarkers.length === 0 ? {} : { toleratedMarkers }),
     };
   }
 

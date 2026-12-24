@@ -66,6 +66,7 @@ export function retryLiveRestoreRecovery(
 function liveOptions(noticeDrawn: Promise<void>): RunRestoreRecoveryOptions {
   const reportDatabaseError = (error: unknown): void =>
     reportInDevelopment(databaseStartReport(error));
+  const { start } = createHomeDatabaseStart(reportDatabaseError);
   return {
     lock: appDataLock(),
     noticeDrawn,
@@ -73,7 +74,7 @@ function liveOptions(noticeDrawn: Promise<void>): RunRestoreRecoveryOptions {
     build: installedBuild,
     loadLatch: loadRestoreLatch,
     loadRepair,
-    startDatabase: endingDatabaseNote(createHomeDatabaseStart(reportDatabaseError).start),
+    startDatabase: (markersLeft) => endingDatabaseNote(() => start(markersLeft))(),
     reportDatabaseError,
     report: reportInDevelopment,
     scope: globalThis,

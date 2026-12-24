@@ -162,6 +162,31 @@ describe('purgeTrashGroupLive', () => {
     }
   });
 
+  it('asks the held start for the markers it tolerates, in both operations (#430)', async () => {
+    purgeMock.mockClear();
+    emptyMock.mockClear();
+    await purgeTrashGroupLive(CONFIRMED, READ_FROM);
+    await emptyTrashLive([CONFIRMED], READ_FROM);
+
+    for (const options of [passedOptions(), passedEmptyOptions()]) {
+      expect(options.toleratedMarkers?.()).toEqual([]);
+      globalThis.__nordbriseWalloryLiveDatabase = {
+        status: {
+          kind: 'ready',
+          database: DATABASE,
+          deviceId: '019a0000-0000-7000-8000-0000000000aa' as DeviceId,
+          snapshotPath: null,
+        },
+        connection: null,
+        dataFolder: 'ready',
+        toleratedMarkers: ['restore.json'],
+      };
+      expect(options.toleratedMarkers?.()).toEqual(['restore.json']);
+      globalThis.__nordbriseWalloryLiveDatabase = undefined;
+    }
+    emptyMock.mockClear();
+  });
+
   it('binds both operations to the database of the data access they were confirmed over (#354)', async () => {
     purgeMock.mockClear();
     emptyMock.mockClear();

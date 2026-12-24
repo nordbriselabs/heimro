@@ -117,6 +117,13 @@ function heldIsNumbered(): boolean | null {
   return row?.application_id !== 0;
 }
 
+/** The status of the held start, which has to be ready. */
+function readyStatus() {
+  const status = heldDatabase()?.status;
+  if (status?.kind !== 'ready') throw new Error('test: the database is not ready');
+  return status;
+}
+
 /** The process ends: connections close, the latch is free, `globalThis` is new. */
 function endProcess(): void {
   container().beforeCall = () => undefined;
@@ -390,6 +397,41 @@ describe('the repair with the real adapters', () => {
     if (left.length > 0) removeTree(note);
   });
 
+  it.each([
+    ['restored', true],
+    ['old', false],
+  ])(
+    'opens the right data at every start although the marker cannot be deleted (#430): %s',
+    async (data, passed) => {
+      arrangeInterruptedRestore(passed);
+      const statuses: (string | undefined)[] = [];
+      for (let start = 0; start < 4; start += 1) {
+        container().beforeCall = (call) => {
+          if (call === 'delete restore.json') throw new Error('test: EPERM');
+        };
+        statuses.push((await startApp())?.status);
+
+        expect(openData()).toBe(data);
+        expect(heldDatabase()?.toleratedMarkers).toEqual(['restore.json']);
+        expect(entries()).toContain('restore.json');
+        expect([container().connections.size, container().latchHeld]).toEqual([1, false]);
+        const { database } = readyStatus();
+        // What the user wrote at the starts before is still there.
+        if (start === 0) database.run('CREATE TABLE test_entry (start INTEGER)');
+        database.run(`INSERT INTO test_entry VALUES (${start})`);
+        expect(database.all('SELECT start FROM test_entry')).toHaveLength(start + 1);
+        endProcess();
+      }
+      const first = passed ? 'restored' : 'undone';
+      expect(statuses).toEqual([first, 'repaired', 'repaired', 'repaired']);
+
+      await startApp();
+      expect(entries()).not.toContain('restore.json');
+      expect(heldDatabase()?.toleratedMarkers).toBeUndefined();
+      expect(readyStatus().database.all('SELECT start FROM test_entry')).toHaveLength(4);
+    },
+  );
+
   it('requests neither the start cleanup nor any lock beyond its own', async () => {
     await startApp();
 
@@ -422,8 +464,13 @@ describe('the two ways to start a run', () => {
 
   it('share the memory of what a failed run had done', async () => {
     arrangeInterruptedRestore(false);
+    let isUnclear = false;
     container().beforeCall = (call) => {
-      if (call === 'delete restore.json') throw new Error('EIO');
+      // Nobody knows what is there after the failed delete, so the repair cannot go on.
+      if (call === 'delete restore.json') isUnclear = true;
+      if (call === 'delete restore.json' || (isUnclear && call === 'lstat data')) {
+        throw new Error('EIO');
+      }
     };
     expect(await startApp()).toMatchObject({ status: 'failed', failure: 'delete-marker' });
     container().beforeCall = () => undefined;

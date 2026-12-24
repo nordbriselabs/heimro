@@ -229,6 +229,22 @@ describe('purgeTrashGroupUnderLock', () => {
     },
   );
 
+  it('purges next to a marker that this start tolerates, but not next to another (#430)', async () => {
+    purgeMock.mockReturnValue(purged('truncated'));
+    const next = (...names: readonly string[]) =>
+      purgeTrashGroupUnderLock(
+        CONFIRMED,
+        options({
+          toleratedMarkers: () => ['restore.json'],
+          documentNames: () => ['data', ...names],
+        }),
+      );
+
+    expect(await next('restore.json', 'restore-rollback.json')).toEqual({ kind: 'restore-marker' });
+    expect(purgeMock).not.toHaveBeenCalled();
+    expect(await next('restore.json')).toMatchObject({ kind: 'purged' });
+  });
+
   it('runs nothing when the document directory cannot be listed', async () => {
     const outcome = await purgeTrashGroupUnderLock(
       CONFIRMED,
