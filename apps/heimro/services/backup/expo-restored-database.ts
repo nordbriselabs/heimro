@@ -12,6 +12,7 @@
  *   confirmed closed before the error is thrown.
  * - `quickCheck` reads `PRAGMA quick_check` with `getAllAsync`, never `run` (`apps/heimro/CLAUDE.md`
  *   → "SQL on expo-sqlite").
+ * - `writeNumber` is home-core's `writeRestoreNumber` on the same connection (ADR-0055 §1).
  * - `close` closes with `closeSync()` and confirms it as R10 does (`closeConfirmed`).
  *
  * R8 opens the old `data/home.db` through it too, if no connection exists, with a `setUp` that does
@@ -19,6 +20,7 @@
  *
  * Errors hold no path and no driver text of their own.
  */
+import { writeRestoreNumber } from '@nordbrise/home-core';
 import { drizzle } from 'drizzle-orm/expo-sqlite';
 import { Paths } from 'expo-file-system';
 import { openDatabaseAsync, type SQLiteDatabase } from 'expo-sqlite';
@@ -152,6 +154,7 @@ export function createExpoRestoredDatabase(
       const [row, ...more] = await client.getAllAsync<Record<string, unknown>>(QUICK_CHECK);
       return row !== undefined && more.length === 0 && isSingleOk(row);
     },
+    writeNumber: ({ database }, number) => writeRestoreNumber(database, number),
     close: ({ client }) => closeConfirmed(client),
   };
 }

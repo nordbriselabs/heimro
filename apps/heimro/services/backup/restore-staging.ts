@@ -10,7 +10,9 @@
  *    taken from the opened handle, never from the picker's metadata; then the space check of
  *    `restoreBytesNeeded`;
  * 2. **R2** `copyBackupEntries` with the strict reader into a new staging sink
- *    (`createStagingEntrySink`), wrapped by the hashing sink of R3;
+ *    (`createStagingEntrySink`), wrapped by the hashing sink of R3. The first 100 bytes of
+ *    `database.sqlite` must pass `checkRestoreHeader` before `home.db` is created (ADR-0055 §2,
+ *    `gatedByDatabaseHeader`); else the run ends as `backup-corrupted` with reason `header`;
  * 3. **R3** the result of `copyBackupEntries` first – a CRC-32 or container failure fails even
  *    when every digest matches – then `verifyDigests` against the manifest.
  *
@@ -34,7 +36,9 @@ import {
   STORAGE_RESERVE_BYTES,
   type BackupErrorDetail,
   type BackupManifest,
+  type BackupEntrySink,
   type BackupManifestEntry,
+  type CopyBackupEntriesOptions,
   type ManifestVerdict,
   type Result,
   type ZipByteSource,
@@ -49,14 +53,13 @@ import { createFileHandleByteSource } from './file-handle-byte-source';
 import { createHashingEntrySink } from './hashing-entry-sink';
 import type { CreateSha256 } from './sha256';
 import { checkedFreeStorage } from './snapshot-files';
+import { gatedByDatabaseHeader, StagedHeaderRefusedError } from './staged-header-gate';
 import {
   createStagingEntrySink,
+  DATABASE_ENTRY,
   type StagingEntrySink,
   type StagingFiles,
 } from './staging-entry-sink';
-
-/** The manifest entry of the database (ADR-0012 §1), counted twice by the space check. */
-const DATABASE_ENTRY = 'database.sqlite';
 
 /**
  * Port: the backup file the user picked, as a copy in the app's cache. The restore opens it once
@@ -286,12 +289,12 @@ async function stageFrom(
 
   run.step = 'R2';
   const staging = createStaging(options, run);
-  const progress = reportingProgress(taggedStaging(staging), {
+  const progress = reportingProgress(gatedByDatabaseHeader(taggedStaging(staging)), {
     bytesTotal: stagedBytesTotal(entries),
     onProgress: options.onProgress,
   });
   const sink = createHashingEntrySink(progress, options.createSha256);
-  const copied = await copyBackupEntries({
+  const copied = await copyEntries({
     source,
     manifestBytes: manifestBytes.value,
     entries,
@@ -309,6 +312,18 @@ async function stageFrom(
     stagingDirectory: staging.stagingDirectory,
     databasePath: staging.databasePath,
   };
+}
+
+/** `copyBackupEntries`, with a refused database header as the file's failure, as R4 (b) has it. */
+async function copyEntries(
+  options: CopyBackupEntriesOptions,
+): Promise<Result<null, RestoreStagingFailure>> {
+  try {
+    return await copyBackupEntries(options);
+  } catch (error) {
+    if (!(error instanceof StagedHeaderRefusedError)) throw error;
+    return { ok: false, error: { code: 'backup-corrupted', reason: 'header' } };
+  }
 }
 
 /** R1's space check; `bytesNeeded` if there is enough free storage. */
@@ -370,14 +385,13 @@ interface ProgressOptions {
  * accepted. A throwing `onProgress` is not tagged, so it fails the run as `internal`.
  */
 function reportingProgress(
-  sink: StagingEntrySink,
+  sink: BackupEntrySink,
   { bytesTotal, onProgress }: ProgressOptions,
-): StagingEntrySink {
+): BackupEntrySink {
   if (onProgress === undefined) return sink;
   let bytesCopied = 0;
   onProgress(bytesCopied, bytesTotal);
   return {
-    ...sink,
     openEntry: async (entry) => {
       const writer = await sink.openEntry(entry);
       return {
@@ -464,9 +478,8 @@ function taggedSource(source: ZipByteSource): ZipByteSource {
 }
 
 /** `sink` with every failure of `openEntry`, `write` and `close` tagged as the staging's. */
-function taggedStaging(sink: StagingEntrySink): StagingEntrySink {
+function taggedStaging(sink: BackupEntrySink): BackupEntrySink {
   return {
-    ...sink,
     openEntry: async (entry) => {
       const writer = await taggedAs('staging', () => sink.openEntry(entry));
       return {
