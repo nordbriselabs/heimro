@@ -62,7 +62,8 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
 - **Backup and restore (ADR-0012):** format v1 is a ZIP of stored entries – `manifest.json` first,
   a `VACUUM INTO` snapshot, every referenced file. The snapshot never carries the number of a passed
   restore, which home-core can write into the database header (ADR-0055 §1, §5; no restore writes it
-  yet). Format, ZIP container, path rule and the checks
+  yet): B3 resets it in the working copy and requires a complete checkpoint, since SQLite reports no
+  error of the one at the close. Format, ZIP container, path rule and the checks
   of a staged backup live in `packages/home-core/src/backup`; file access, hashing, staging, the
   folder swap and start-up recovery (`restore-recovery.ts`, which reuses the swap's steps) in
   `apps/heimro/services/backup`. `run-restore-recovery.ts` runs that recovery once under the data

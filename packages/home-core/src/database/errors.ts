@@ -119,7 +119,8 @@ export type BackupSnapshotFailure =
  *   names as home-core's internal list of checks, spelled out so this public type depends on no
  *   internal one (`check-failure.test.ts` keeps the two in step);
  * - `setup`: such a code during the connection setup of the copy;
- * - `statistics`: such a code while B3 turned on `secure_delete` or dropped the query statistics.
+ * - `statistics`: such a code while B3 turned on `secure_delete`, dropped the query statistics or
+ *   ran the checkpoint after it.
  */
 export type SnapshotCheck =
   | 'snapshot'
@@ -476,7 +477,8 @@ export type DatabaseErrorDetail =
    * result of another shape than one row `(busy, log, checkpointed)`. The driver's error, if any,
    * is the hidden `cause`. No committed data is lost: SQLite truncates the log only after a
    * successful checkpoint. The callers (purge, the housekeeping round, the support data) catch it,
-   * record it as `failed` and go on; the user never sees it.
+   * record it as `failed` and go on; the user never sees it. In B3 it ends the backup instead, as
+   * the `cause` of `snapshot-failed` or `snapshot-damaged`.
    */
   | { readonly code: 'checkpoint-failed' }
   /**

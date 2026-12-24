@@ -10,10 +10,11 @@
  * `defer_foreign_keys`.
  *
  * The header is authoritative because the file is closed and has no WAL when it is read: B3 reads
- * the closed `VACUUM INTO` output, a restore the staged file. `checkHeader` leaves bytes 18 and 19
- * (the file format versions) and the schema format number unchecked, since B3's header is
- * SQLite's own; a restore adds those rules on the backup's bytes (`checkRestoreHeader`,
- * ADR-0014 §5).
+ * the closed `VACUUM INTO` output, a restore the staged file. B3 runs `checkCopyHeader`, which
+ * leaves out `user_version` and `application_id`, since B3 sets both to 0 after the read
+ * (ADR-0055 §5). It also leaves bytes 18 and 19 (the file format versions) and the schema format
+ * number unchecked, since that header is SQLite's own. A restore runs `checkRestoreHeader`:
+ * `checkHeader`, which is R4 (b) in full, and the rules for those numbers (ADR-0014 §5).
  *
  * Layout as SQLite 3.53.3 (expo-sqlite 58.0.18) defines it: the magic `SQLite format 3` and
  * U+0000 at offset 0 (`SQLITE_FILE_HEADER`), then 4-byte big-endian fields at offset
@@ -72,8 +73,8 @@ const MAX_SCHEMA_FORMAT = 4;
 /**
  * The bytes given are not a SQLite database header at all: not exactly 100 bytes, or without the
  * magic. They are what the app's adapter read, so ADR-0013 (section 2) counts this as tooling,
- * not as damage of the copy. `checkCopyHeader` and `checkHeader` throw it, and only B3 meets it,
- * mapped as `error` (an error without a SQLite result code). A restore never does:
+ * not as damage of the copy. B3 meets it through `checkCopyHeader`, mapped as `error` (an error
+ * without a SQLite result code). `checkHeader` throws it too, but a restore never meets it:
  * `checkRestoreHeader` checks these bytes first and gives `header`, since they are the backup's.
  * Kept out of the public API; it carries no data.
  */

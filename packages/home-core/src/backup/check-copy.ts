@@ -16,6 +16,7 @@ import { sql } from 'drizzle-orm';
 import { setUpConnection, writeHeaderFields, type HeaderFields } from '../database/connection';
 import type { SnapshotCheck } from '../database/errors';
 import type { SyncDatabase } from '../database/types';
+import { checkpointWal, type WalCheckpointOutcome } from '../database/wal-checkpoint';
 import { APP_SCHEMA_VERSION } from '../migrations/bundle-version';
 import { checkFailure, type CheckRunner } from './checks/check-failure';
 import { checkCopyHeader } from './checks/header';
@@ -66,8 +67,8 @@ export interface CheckCopy {
   /** A connection of its own to the working copy, never the live database's (`live` of B3). */
   readonly db: SyncDatabase;
   /**
-   * Closes the connection (`closeAsync` on expo-sqlite), which checkpoints the WAL into the file
-   * and removes `-wal` and `-shm`. B4 runs only after it settled.
+   * Closes the connection (`closeAsync` on expo-sqlite), which removes `-wal` and `-shm`. B3 has
+   * checkpointed the WAL into the file before. B4 runs only after it settled.
    */
   close(): Promise<void>;
 }
@@ -152,6 +153,23 @@ export class SharedCheckConnectionError extends Error {
   }
 }
 
+/**
+ * The checkpoint of B3 did not end as `truncated`, so the copy's file may lack what B3 wrote. Only
+ * another connection on the copy, or a copy without a write-ahead log, gives that: a wiring
+ * problem, never the copy's damage, mapped to `snapshot-failed` with `error`. Kept out of the
+ * public API; it carries only the outcome.
+ */
+export class IncompleteCheckpointError extends Error {
+  override readonly name = 'IncompleteCheckpointError';
+  readonly code = 'incompleteCheckpoint';
+  readonly outcome: WalCheckpointOutcome;
+
+  constructor(outcome: WalCheckpointOutcome) {
+    super(`the checkpoint of the check copy ended as ${outcome}`);
+    this.outcome = outcome;
+  }
+}
+
 /** The table of the migration history, whose highest version is the copy's schema version. */
 const HISTORY_TABLE = 'schema_migration';
 
@@ -170,7 +188,10 @@ const NO_RESTORE_NUMBER: HeaderFields = Object.freeze({ applicationId: 0, userVe
  *    write a backup that no version of the app accepts;
  * 3. `PRAGMA secure_delete = ON`, read back as 1, then `sqlite_stat1` and `sqlite_stat4` dropped:
  *    query statistics only, but `sqlite_stat4` holds samples of indexed values, and without
- *    `secure_delete` they would stay in the copy's free pages;
+ *    `secure_delete` they would stay in the copy's free pages. Then `checkpointWal`, which must end
+ *    as `truncated`, else `IncompleteCheckpointError`: the copy is in WAL mode since step 2, so what
+ *    B3 wrote is in `-wal` only until then, and SQLite reports no error of the checkpoint that the
+ *    close runs. It is the last write; the steps after it only read;
  * 4. the schema version: the highest `version` of `schema_migration`, an ordinary table, a safe
  *    integer ≥ 0, else a `history` finding;
  * 5. at the app's schema version (`APP_SCHEMA_VERSION`), the full checks: the reference schema is
@@ -197,7 +218,11 @@ export function checkWorkingCopy(
   onTheCopy(site, 'setup', () => requireHardenedConnection(db));
   onTheCopy(site, 'setup', () => setUpConnection(db));
   onTheCopy(site, 'header', () => writeHeaderFields(db, NO_RESTORE_NUMBER));
-  onTheCopy(site, 'statistics', () => dropStatistics(db));
+  onTheCopy(site, 'statistics', () => {
+    dropStatistics(db);
+    // Nothing after this line may write to the copy.
+    bringIntoFile(db);
+  });
   const schemaVersion = onTheCopy(site, 'history', () => readSchemaVersion(db));
   if (schemaVersion === null) {
     throw snapshotDamaged(checkFailure('history', { table: HISTORY_TABLE }));
@@ -322,6 +347,17 @@ function dropStatistics(db: SyncDatabase): void {
   if (secureDelete?.secure_delete !== 1) throw new UnhardenedCheckCopyError('secure_delete');
   db.run(sql`DROP TABLE IF EXISTS main.sqlite_stat1`);
   db.run(sql`DROP TABLE IF EXISTS main.sqlite_stat4`);
+}
+
+/**
+ * The end of step 3: everything written so far is in the copy's file, and `-wal` is empty.
+ *
+ * @throws {DatabaseError} `checkpoint-failed` from `checkpointWal`, with the driver's error.
+ * @throws {IncompleteCheckpointError} for any outcome but `truncated`.
+ */
+function bringIntoFile(db: SyncDatabase): void {
+  const outcome = checkpointWal(db);
+  if (outcome !== 'truncated') throw new IncompleteCheckpointError(outcome);
 }
 
 /**
