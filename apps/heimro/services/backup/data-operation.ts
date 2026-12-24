@@ -43,8 +43,8 @@ export type DataOperationOutcome<T> =
    * `code` and `failedSteps` (every step that reported an error, in order) are for the support
    * email draft (ADR-0012 section 9). `failedSteps` also lists steps that reported an error
    * without failing the cleanup (`restore-staging-check`, `manual-backups`, `manual-backup-check`,
-   * `pending-zip`, `pending-zip-partial`, `snapshot-partial`, `restore-recovery-guard`), and a step can
-   * appear more than once (`partial`, `snapshot-partial`, `manual-backups`, once per failure).
+   * `pending-zip`, `pending-zip-partial`, `snapshot-partial`, `restore-recovery-guard`), and a step
+   * can appear more than once (`partial`, `snapshot-partial`, `manual-backups`, once per failure).
    */
   | {
       readonly status: 'cleanup-failed';

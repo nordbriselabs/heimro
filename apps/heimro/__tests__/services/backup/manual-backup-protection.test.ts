@@ -472,6 +472,8 @@ interface Data extends StoredZipContent {
   readonly deviceId?: DeviceId | null | (() => never);
   /** The number of the last passed restore in the live database; without it, never restored. */
   readonly restoreNumber?: StoredRestoreNumber;
+  /** Default true. */
+  readonly liveDataSynced?: boolean;
 }
 
 /** Data the restore with this number put in place. */
@@ -485,7 +487,11 @@ interface BackupRun {
 }
 
 /** Fake steps B2–B8 that write a real ZIP with `content`. */
-function stepsWriting(files: FakeFiles, now: number, content: StoredZipContent): BackupSteps {
+function stepsWriting(
+  files: FakeFiles,
+  now: number,
+  { liveDataSynced = true, ...content }: StoredZipContent & Pick<Data, 'liveDataSynced'>,
+): BackupSteps {
   const snapshot: BackupSnapshot = {
     databasePath: `${FAKE_DOCUMENT_DIRECTORY}/backup-work/database.sqlite`,
     createdAt: now,
@@ -493,6 +499,7 @@ function stepsWriting(files: FakeFiles, now: number, content: StoredZipContent):
     checks: 'full',
     files: [],
     missingFiles: content.missingFiles ?? [],
+    liveDataSynced,
   };
   return {
     createSnapshot: () => Promise.resolve(snapshot),
@@ -553,6 +560,26 @@ const WITHOUT_A: Data = { files: [PHOTO_B], missingFiles: [PHOTO_A] };
 const WITHOUT_BOTH: Data = { missingFiles: [PHOTO_A, PHOTO_B] };
 
 describe.each(['normal', 'safe'] as const)('manual backups in %s mode', (mode) => {
+  // ADR-0054, addendum of #425.
+  it('keeps the earlier backups while the data is not fully synced, then replaces them all', async () => {
+    const files = backupFiles();
+    await backUp(files, 1000, { ...BOTH, mode });
+
+    for (const now of [2000, 3000]) {
+      const { outcome } = await backUp(files, now, { ...BOTH, mode, liveDataSynced: false });
+      expect(outcome).toMatchObject({
+        status: 'done',
+        warnings: [{ step: 'sync-live-data', code: 'error' }],
+      });
+    }
+    // Without a `keep.mark`: nothing but the sync keeps them.
+    expect(backupsIn(files)).toEqual(['1000', '2000', '3000']);
+
+    const { outcome } = await backUp(files, 4000, { ...BOTH, mode });
+    expect(outcome).toMatchObject({ status: 'done', warnings: [] });
+    expect(backupsIn(files)).toEqual(['4000']);
+  });
+
   // The first backup comes from the same mode. In safe mode that is an unmarked one, which without
   // protection every later backup replaces.
   it('keeps the backup that holds a file missing now, then only that one', async () => {

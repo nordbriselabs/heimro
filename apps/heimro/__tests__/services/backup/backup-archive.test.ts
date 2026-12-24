@@ -159,6 +159,7 @@ function withSnapshot(
     checks: 'full',
     files: files.map(([storedPath, data]) => ({ storedPath, size: data.length })),
     missingFiles: [MISSING],
+    liveDataSynced: true,
   };
 }
 

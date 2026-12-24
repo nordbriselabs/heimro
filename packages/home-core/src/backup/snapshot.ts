@@ -64,6 +64,14 @@ export interface BackupSnapshot {
   readonly files: readonly BackupSnapshotFile[];
   /** The referenced stored paths without a file (`missing_files`), sorted, each once. */
   readonly missingFiles: readonly string[];
+  /**
+   * Whether B3 asked the drive to flush, after B2 read the live database (`requestFullSync`). If false,
+   * the snapshot itself is complete, but no earlier backup may go (ADR-0054, addendum of #425).
+   *
+   * True is no promise that the live database keeps what this snapshot holds: SQLite does not report a
+   * refused `F_FULLFSYNC`, and a later checkpoint of the live database runs without a full sync (#438).
+   */
+  readonly liveDataSynced: boolean;
 }
 
 /**
@@ -105,6 +113,7 @@ export async function createBackupSnapshot(
       checks: checked.checks,
       files: collected.files,
       missingFiles: collected.missingFiles,
+      liveDataSynced: checked.liveDataSynced,
     });
   } catch (error) {
     throw isSnapshotError(error) ? error : mapSnapshotFailure(error, site);

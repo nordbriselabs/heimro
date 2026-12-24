@@ -13,7 +13,12 @@
  * - a violation a check reports: `snapshot-damaged` with check, table, column and count.
  */
 import { sql } from 'drizzle-orm';
-import { setUpConnection, writeHeaderFields, type HeaderFields } from '../database/connection';
+import {
+  setCheckpointFullFsync,
+  setUpConnection,
+  writeHeaderFields,
+  type HeaderFields,
+} from '../database/connection';
 import type { SnapshotCheck } from '../database/errors';
 import type { SyncDatabase } from '../database/types';
 import { checkpointWal, type WalCheckpointOutcome } from '../database/wal-checkpoint';
@@ -114,6 +119,8 @@ export interface CheckedWorkingCopy {
   readonly checks: SnapshotChecks;
   /** Every stored path the copy references, trashed rows included, each once and sorted. */
   readonly referencedPaths: readonly string[];
+  /** As in `BackupSnapshot`. */
+  readonly liveDataSynced: boolean;
 }
 
 /** A pragma that B3 needs on the copy's connection and reads back. */
@@ -182,7 +189,8 @@ const NO_RESTORE_NUMBER: HeaderFields = Object.freeze({ applicationId: 0, userVe
  *    `SharedCheckConnectionError`; read through `PRAGMA database_list` on both, before anything
  *    else runs on the copy, and never mapped as damage;
  * 1. `trusted_schema` reads back 0 and `cell_size_check` 1, else `UnhardenedCheckCopyError`;
- * 2. `setUpConnection`, then `application_id` and `user_version` set to 0 and read back, in both
+ * 2. `setUpConnection`, then `PRAGMA checkpoint_fullfsync = ON` (`requestFullSync`), which stays on
+ *    until the copy is closed, then `application_id` and `user_version` set to 0 and read back, in both
  *    modes: `VACUUM INTO` copies the number of a passed restore, and no backup carries it
  *    (ADR-0055 §5). Without the reset, safe mode, whose checks do not look at the header, would
  *    write a backup that no version of the app accepts;
@@ -191,7 +199,8 @@ const NO_RESTORE_NUMBER: HeaderFields = Object.freeze({ applicationId: 0, userVe
  *    `secure_delete` they would stay in the copy's free pages. Then `checkpointWal`, which must end
  *    as `truncated`, else `IncompleteCheckpointError`: the copy is in WAL mode since step 2, so what
  *    B3 wrote is in `-wal` only until then, and SQLite reports no error of the checkpoint that the
- *    close runs. It is the last write; the steps after it only read;
+ *    close runs. With the pragma of step 2 it is also the full sync of the data the backup holds.
+ *    It is the last write; the steps after it only read;
  * 4. the schema version: the highest `version` of `schema_migration`, an ordinary table, a safe
  *    integer ≥ 0, else a `history` finding;
  * 5. at the app's schema version (`APP_SCHEMA_VERSION`), the full checks: the reference schema is
@@ -217,6 +226,7 @@ export function checkWorkingCopy(
   outsideTheCopy(site, () => requireSeparateConnection(db, options.live));
   onTheCopy(site, 'setup', () => requireHardenedConnection(db));
   onTheCopy(site, 'setup', () => setUpConnection(db));
+  const liveDataSynced = requestFullSync(db);
   onTheCopy(site, 'header', () => writeHeaderFields(db, NO_RESTORE_NUMBER));
   onTheCopy(site, 'statistics', () => {
     dropStatistics(db);
@@ -235,7 +245,33 @@ export function checkWorkingCopy(
           openScratchDatabase: options.openScratchDatabase,
         })
       : runReducedChecks(db, site);
-  return Object.freeze({ schemaVersion, ...checked });
+  return Object.freeze({ schemaVersion, ...checked, liveDataSynced });
+}
+
+/**
+ * Turns `checkpoint_fullfsync` on for the copy, before the first write of B3 (ADR-0054, addendum of
+ * #425). On iOS the checkpoint of step 3 then ends with `F_FULLFSYNC`, which asks the drive to flush
+ * everything it holds in its cache. SQLite handed each commit of the live database to the drive with
+ * `fsync` before B2 could read it, so that data is flushed too, without a write to the live database.
+ * On Android the pragma changes nothing: there each `fsync` flushes the drive.
+ *
+ * The checkpoint syncs only if it has something to bring over. Setting a header field writes page 1
+ * even if the value stays the same, and B3 does that after this call. So it has, unless SQLite has
+ * checkpointed by itself in between; then that checkpoint has synced fully already.
+ *
+ * It covers the state up to here, not later checkpoints of the live database (#438).
+ *
+ * Never throws: without the full sync the copy is as good as before, so the backup goes on, and B8
+ * then deletes no earlier one. True means that the pragma reads back as on. It does not show a device
+ * that refuses `F_FULLFSYNC`: SQLite falls back to `fsync` without an error.
+ */
+function requestFullSync(db: SyncDatabase): boolean {
+  try {
+    setCheckpointFullFsync(db, true);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** What the checks of one mode return. */

@@ -15,7 +15,8 @@
   - With the addendum of #402: ADR-0012 §4 R8 and §5 (leftover cleanup), ADR-0034 §1 to §5 (which folders go, a folder
     that cannot be listed, `*.partial` files, "at most two intact"; §4: what the screen shows and may delete), ADR-0048 §2 (`*.partial`) and §3 (failures), and
     [ADR-0020](0020-archive-failed-for-read-back-b8.md) §1 to §3 (one more warning, a final name without a read-back)
-- **Related:** #400, #402, #290, #314, #156,
+  - With the addendum of #425: ADR-0012 §3 B3 (a full sync), ADR-0020 §3 (one more warning)
+- **Related:** #400, #402, #425, #290, #314, #156,
   [ADR-0055](0055-mark-a-restored-database-before-it-is-used.md) (the number of a restore),
   [ADR-0053](0053-an-empty-database-next-to-earlier-data-is-no-first-start.md) (its remaining gap
   "only `backups/` is left")
@@ -238,8 +239,8 @@ next cleanup or the next plan, never by the same run.
    database is a later state of the same data in `data/`, and B4 found every file of the old backup that it still
    refers to. What only the old backup had is what the user has changed or deleted since. So if the new ZIP is lost
    afterwards, the data is still in `data/`. That holds **only if** the storage has kept two things: the renames of
-   the last restore (else risk 1, case E) and the entries SQLite has committed (else risk 8). As before, a file that is
-   there but damaged counts as present (ADR-0048, "Not covered").
+   the last restore (else risk 1, case E) and the entries SQLite has committed (else risk 8, see the addendum of
+   #425). As before, a file that is there but damaged counts as present (ADR-0048, "Not covered").
 4. **B9, the `*.partial` and the folder of its own run.** The run ends before the rename, so it deleted no older backup,
    and `data/` was only read.
 5. **The user's delete.** The chosen backup, after the confirmation, and leftovers as in 1 and 2. Or a further copy
@@ -313,7 +314,8 @@ all data" has to include them, with the folders of point 6.
    a full unencrypted copy that the user cannot delete in the app. Point 6 makes the screen say so and name the last way out.
 7. **Two restores with the same `created_at`,** to the millisecond, with the clock set back in between, would have the same
    origin. Accepted.
-8. **iOS: `data/` can be older than a backup of the same origin.** SQLite syncs a commit with plain `fsync` there. The drive
+8. **iOS: `data/` can be older than a backup of the same origin.** The addendum of #425 below closes this only up to the
+   end of the backup, and except for its own remaining risks. SQLite syncs a commit with plain `fsync` there. The drive
    may still hold it in its cache and lose it in a power loss (ADR-0035, "Context"). Then the latest entries are only in the last
    backup. Its `device_id` and number are the same, so the next backup replaces it. See "Alternatives" for why
    `last_backup_at` does not close this.
@@ -398,3 +400,114 @@ Each file with changed logic reaches at least 80 % line and branch coverage.
 - **Label and offer:** a ZIP renamed by point 5 is not called safe to restore because of `normal-mode.mark` alone, and is not
   preferred to a verified backup.
 - **Golden layouts:** the changed expectations are listed in the PR, each from "deleted" to "kept" or to the final name.
+
+## Addendum 2026-12-24: a full sync before earlier backups go (#425)
+
+This closes remaining risk 8 above up to the end of the backup, and except for the remaining risks named below. What can
+happen after the backup is left to #438. The addendum changes ADR-0012 §3 B3 (one more pragma on the working copy) and
+point 3 above (one more condition).
+
+### Decision
+
+**1. B3 asks the drive to flush, through the working copy.** Right after the connection setup of the copy and before its
+first write, home-core runs `PRAGMA checkpoint_fullfsync = ON` and reads it back. It stays on until the copy is closed.
+The checkpoint that B3 needs anyway (ADR-0055 §5) then ends with `F_FULLFSYNC` on iOS. This holds in normal and in safe
+mode. The live database is not written.
+
+**Why a sync of another file helps:** `F_FULLFSYNC` does what `fsync` does and then asks the drive to flush all it has
+buffered, not only this file [apple-fcntl]. ADR-0035 §2 rests on the same for a photo and its folders. The entries are at
+the drive before that: with `synchronous` FULL, SQLite syncs the log with `fsync` before a commit returns, and each
+checkpoint syncs the log before it writes the database file, and that file before the log is used again. B2 reads only
+what is committed. So all entries that the backup holds have left the drive's cache before B4 starts, long before B8
+deletes anything. They are then in `data/home.db` or only in its log, `home.db-wal` (remaining risk 1).
+
+**The checkpoint has something to sync.** That matters: a checkpoint with nothing left to bring over ends as `truncated`
+without any sync. B3 sets both header fields before it, and SQLite then writes page 1 even if the value stays the same.
+If SQLite has checkpointed by itself since the pragma, nothing may be left, but then that checkpoint has synced fully.
+
+**2. Without it, B8 deletes nothing.** If the pragma fails or does not read back as on, the snapshot says so
+(`BackupSnapshot.liveDataSynced`). The copy is as good as before, so the backup goes on and ends `done` with a warning,
+as in point 4 above. The list of point 3 is then empty, also for folders with nothing to restore. `keep.mark` files and
+`last_backup_at` are written as usual. If the checkpoint itself fails or is `blocked`, B3 fails as before, and no earlier
+backup is touched.
+
+**3. What the user sees:** the finished backup, and that Heimro could not make sure that the latest entries are stored
+for good on this device, that the new backup holds them and that it replaced no earlier one. Then the steps of the case
+in which no earlier backup could be checked: restart, at most one more backup, then the support. While the failure lasts,
+each backup adds a full copy.
+
+**The safety backup of a restore** runs the same B3. It replaces no manual backup, so it neither warns nor stops.
+
+### What SQLite and expo-sqlite do
+
+Read in the installed expo-sqlite 58.0.19 (`vendor/sqlite3/sqlite3.c`, SQLite 3.53.3):
+
+- **iOS:** SQLite uses `F_FULLFSYNC` if the system headers define it (l. 43944). The pragma sets it for checkpoints only
+  (l. 63331), for the log before the copying (l. 69795) and for the database file after it (l. 69851). The default is
+  off, and `ExpoSQLite.podspec` sets neither `SQLITE_DEFAULT_CKPTFULLFSYNC` nor `SQLITE_NO_SYNC`.
+- **Android:** the system has no `F_FULLFSYNC`. The pragma reads back as on and changes nothing. SQLite calls `fsync`
+  there (l. 43935), which on Linux also flushes the disk cache [linux-fsync], for every commit (l. 71730). So risk 8 is
+  one of iOS only.
+- **Busy:** a checkpoint that cannot finish answers with `busy` 1 (l. 71950), which `checkpointWal` returns as `blocked`.
+  B3 accepts only `truncated`.
+- **Nothing to do:** the syncs are skipped if every frame is in the database file already (l. 69741). `busy` is 0 all the
+  same.
+- **The header fields:** `sqlite3BtreeUpdateMeta` marks page 1 as written without comparing the value (l. 83706).
+- **A refused `F_FULLFSYNC`** is not reported: SQLite falls back to `fsync` (l. 44012–44026).
+- **After a checkpoint** the log is emptied (`TRUNCATE`, l. 69902), overwritten from its start by the next commit
+  (l. 71393) or deleted when the connection closes (l. 70081). Nothing makes the drive store the copied pages first,
+  unless the checkpoint synced fully.
+
+### Remaining risks
+
+1. **A checkpoint after the backup (#438).** The latest entries of the backup may be stored for good only in
+   `home.db-wal`. Later checkpoints of the open database (after a purge, at the start, before support data, by SQLite
+   itself, when it closes) run without `checkpoint_fullfsync`. On iOS they copy these entries to `home.db` with a plain
+   `fsync` and then give up the log. A power loss can keep the emptied log and lose the copied pages. The entries are
+   then missing in `home.db`, the origin is the same, and the next backup deletes the only copy.
+2. **A backup without the sync is not recognised later (#438).** The sync of backup N fails, a power loss takes entries
+   out of `home.db`, the sync of backup N+1 works: B8 deletes N, the only copy. Nothing in the folder of N says that its
+   sync failed. The same holds once for a backup made by an app version without this addendum.
+3. **The storage breaks its promise,** or iOS refuses `F_FULLFSYNC`: the app cannot see it, and risk 8 is back. The same
+   holds for ADR-0055, remaining risk 3.
+4. **An entry whose commit was never synced.** The app ends after SQLite wrote a commit and before its `fsync` returned,
+   the next start reads the commit from the memory of the system, and a backup takes it. The checkpoint after a start in
+   normal mode (ADR-0028 §2) and every later commit sync the log. In safe mode neither runs, so the entry can be lost if
+   the power fails before the system has written it.
+5. **Not covered, as before:** the ZIP, its folder and the renames of a restore (risk 1 of the addendum of #402), and the
+   stored files. Photos are synced when they are saved (ADR-0035), the ones a restore brings are not (ADR-0055, remaining
+   risk 5).
+
+### Alternatives
+
+- **A checkpoint with the pragma on the live database,** as proposed above. In normal mode it would bring the entries of
+  the backup into `home.db` itself for good. A later checkpoint could then not lose them, so it would close remaining risk 1
+  for these entries, and risk 4 too. Still not chosen here:
+  - Alone it proves nothing: SQLite may have checkpointed the latest entries by itself with plain `fsync`. Then it syncs
+    nothing and still ends as `truncated`. So it needs a write before it, such as `last_backup_at`, which today comes
+    after B8's delete.
+  - Safe mode never writes the live database. There every backup would have to stay, or the gap would.
+  - #438 decides about the pragma on the open connection for good. That covers every later checkpoint, in safe mode too,
+    without a write. It does not replace the sync of B3, since a commit alone stays a plain `fsync`.
+- **`PRAGMA fullfsync = ON` for every commit** – closes the gap at its source, but each entry then waits for a flush of
+  the drive.
+- **`syncToStorage` of ADR-0035 on `home.db` and its log** – native code that is not merged yet (#156). It would report a
+  refused `F_FULLFSYNC`, so it can replace this later.
+- **Fail the backup if the sync fails** – takes the user's way to a copy just when the device has a problem.
+- **Do nothing** – a power loss right after a backup can take the latest entries out of `home.db`, and the next backup
+  then deletes their only copy.
+
+### Checked and not checked
+
+- **Tested** (home-core on real SQLite, both modes and both drivers): the pragma is on before the first write of B3 and
+  at the checkpoint, the log is not empty then, and the file of the live database does not change. Each failure gives a
+  complete snapshot that says so. In the app: nothing is deleted then, the warning, the text, and the next synced backup
+  replaces the earlier ones.
+- **The power-loss tests** (`manual-backup-power-loss.test.ts`) do not model the sync. Their fake `home.db` never loses a
+  committed entry, so they show neither the sync nor risks 1 and 2. Each more step around B8 would double their time.
+- **Only derived** from the sources: risks 1, 2 and 4.
+- **Not checked:** anything on a device, a real power loss, and the time of the flush. On Android the app uses the
+  library that expo ships compiled (`local-maven-repo`); only its sources were read.
+
+[apple-fcntl]: https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/fcntl.2.html
+[linux-fsync]: https://man7.org/linux/man-pages/man2/fsync.2.html

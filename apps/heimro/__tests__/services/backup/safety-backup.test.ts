@@ -61,6 +61,7 @@ const SNAPSHOT: BackupSnapshot = Object.freeze({
   checks: 'full',
   files: [],
   missingFiles: ['photo/0194f3a2-7c1e-7abc-8def-0123456789ac.jpg'],
+  liveDataSynced: true,
 });
 
 const DAMAGED: DatabaseErrorDetail = {
@@ -276,6 +277,19 @@ describe('runSafetyBackup when files are missing (ADR-0048)', () => {
     });
     expect(files.bytesOf(PENDING_ZIP)).toEqual(ARCHIVE_BYTES);
     expect(files.bytesOf(MANUAL_ZIP)).toEqual(manual);
+  });
+
+  // ADR-0054, addendum of #425: R8 replaces no earlier backup, so there is nothing to warn of.
+  it('ends done without a warning when the live data was not fully synced', async () => {
+    const files = safetyFiles();
+    const steps: BackupSteps = {
+      ...fakeSteps(files),
+      createSnapshot: () =>
+        Promise.resolve({ ...SNAPSHOT, missingFiles: [], liveDataSynced: false }),
+    };
+    const { options } = safetyOptions(files, withHandle(steps));
+
+    expect(await runSafetyBackup(options)).toMatchObject({ status: 'done', warnings: [] });
   });
 
   it('ends done and touches no manual backup when none of them can be listed', async () => {
