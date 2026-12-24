@@ -7,7 +7,7 @@
 import { expect } from '@jest/globals';
 
 import type { BackupReport } from '../services/backup/backup-service';
-import { runLeftoverCleanup } from '../services/backup/leftover-cleanup';
+import { runLeftoverCleanup, type LeftoverFiles } from '../services/backup/leftover-cleanup';
 import type { RestoreMarker, RestoreSafety } from '../services/backup/restore-marker';
 import {
   swapRestoredData,
@@ -391,10 +391,48 @@ function namesIn(stat: FakeFileStat, path: string): string[] {
     .filter((name) => !name.includes('/'));
 }
 
+/** The bytes of the file stored at `path` that was added with a text, one per character, or null. */
+function bytesAt(stat: FakeFileStat, path: string): Uint8Array | null {
+  const text = stat.textAt(real(path));
+  return text === null ? null : Uint8Array.from(text, (character) => character.charCodeAt(0));
+}
+
 /**
- * The real leftover cleanup of a normal start at `now`, next to the markers this start tolerates. A ZIP
- * ends intact if it has its full size.
+ * The file operations of the real leftover cleanup over `files`. A ZIP with a text ends as its bytes do
+ * (the manual backups of `fake-device-backup.ts`); one without ends intact if it has its full size.
  */
+function leftoverFilesOf(files: FakeSwapFiles): LeftoverFiles {
+  const stat = files.fileStat;
+  return {
+    documentDirectory: DOCUMENT,
+    kind: (path) => {
+      const type = stat.lstat(path)?.type ?? 'missing';
+      if (type === 'symlink' || type === 'other') throw new Error('unexpected entry');
+      return type;
+    },
+    list: (path) => namesIn(stat, path),
+    size: (path) => {
+      const size = sizeOf(stat, path);
+      if (size === null) throw new Error('fake: no regular file');
+      return size;
+    },
+    removeFile: (path) => files.removeFile(path),
+    removeDirectory: (path) => files.removeDirectory(path),
+    clearDirectory: () => ({ keptByName: 0, refused: [] }),
+    rename: (from, to) => files.rename(from, to),
+    readEnd: (path, maxLength) => {
+      const isWhole = [PENDING_ZIP_SIZE, SAFETY_ZIP_SIZE].includes(sizeOf(stat, path) ?? 0);
+      const bytes = bytesAt(stat, path) ?? (isWhole ? storedZip() : cutShortZip());
+      return { size: bytes.length, tail: bytes.slice(Math.max(0, bytes.length - maxLength)) };
+    },
+    readStart: (path, maxLength) => ({
+      size: sizeOf(stat, path) ?? 0,
+      start: headerWith(stat.tagAt(real(path)).restoreNumber).slice(0, maxLength),
+    }),
+  };
+}
+
+/** The real leftover cleanup of a normal start at `now`, next to the markers this start tolerates. */
 function cleanUpAfterStart(
   files: FakeSwapFiles,
   now: number,
@@ -403,33 +441,7 @@ function cleanUpAfterStart(
   const stat = files.fileStat;
   const isBlocked = toleratedMarkers.some((name) => stat.lstat(doc(name)) !== null);
   const result = runLeftoverCleanup({
-    files: {
-      documentDirectory: DOCUMENT,
-      kind: (path) => {
-        const type = stat.lstat(path)?.type ?? 'missing';
-        if (type === 'symlink' || type === 'other') throw new Error('unexpected entry');
-        return type;
-      },
-      list: (path) => namesIn(stat, path),
-      size: (path) => {
-        const size = sizeOf(stat, path);
-        if (size === null) throw new Error('fake: no regular file');
-        return size;
-      },
-      removeFile: (path) => files.removeFile(path),
-      removeDirectory: (path) => files.removeDirectory(path),
-      clearDirectory: () => ({ keptByName: 0, refused: [] }),
-      rename: (from, to) => files.rename(from, to),
-      readEnd: (path, maxLength) => {
-        const isWhole = [PENDING_ZIP_SIZE, SAFETY_ZIP_SIZE].includes(sizeOf(stat, path) ?? 0);
-        const bytes = isWhole ? storedZip() : cutShortZip();
-        return { size: bytes.length, tail: bytes.slice(-maxLength) };
-      },
-      readStart: (path, maxLength) => ({
-        size: sizeOf(stat, path) ?? 0,
-        start: headerWith(stat.tagAt(real(path)).restoreNumber).slice(0, maxLength),
-      }),
-    },
+    files: leftoverFilesOf(files),
     now: () => now,
     reportError: (error) => {
       if (!isBlocked || error.step !== 'restore-marker') throw error;
@@ -447,6 +459,7 @@ function sizeOf(stat: FakeFileStat, path: string): number | null {
 }
 
 export {
+  bytesAt,
   CHECK_STARTED,
   cleanUpAfterStart,
   createFakeDatabase,
@@ -465,6 +478,7 @@ export {
   headerWith,
   InjectedFailure,
   INVOICE,
+  leftoverFilesOf,
   LOST_PHOTO,
   MARKER,
   markerFor,

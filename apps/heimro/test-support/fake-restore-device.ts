@@ -58,6 +58,7 @@ import {
   type SlotScope,
 } from '../services/database/live-database-slot';
 import { restoreRecoveryNeed } from '../services/database/restore-recovery-need';
+import { parentOf } from '../services/database/paths';
 import type { StartedDatabase } from '../services/database/start-database';
 import type { FakeFileStatSnapshot } from './fake-file-stat';
 import {
@@ -69,8 +70,11 @@ import {
   headerWith,
   MARKER,
   PENDING,
+  PENDING_ZIP_SIZE,
   real,
   setNumber,
+  setUpRestore,
+  STAGING,
   type FakeConnection,
   type FakeSwapFiles,
 } from './fake-restore-swap';
@@ -129,7 +133,11 @@ export type FileChange =
       readonly id: string | undefined;
     }
   /** The checkpoint wrote the number into `home.db` of the folder `id`, but did not sync it yet. */
-  | { readonly kind: 'number'; readonly id: string | undefined };
+  | { readonly kind: 'number'; readonly id: string | undefined }
+  /** The file or folder `id` was created. Taken back, it is gone with all in it. */
+  | { readonly kind: 'create'; readonly id: string }
+  /** The file `id` was written. Taken back, only its first half is left. */
+  | { readonly kind: 'content'; readonly id: string };
 
 /** How one run of the swap goes. */
 export interface SwapStart extends Pick<AppStart, 'endsAt' | 'fails'> {
@@ -255,6 +263,27 @@ export function createDeviceState(
   };
 }
 
+/**
+ * R2 to R9 of a restore with `marker` on a device whose cleanup (R0) is done: the staged data gets the
+ * tag `id`, and `pending.zip` and `restore.json` tags of their own.
+ */
+export function stageRestore(state: DeviceState, marker: RestoreMarker, id: string): DeviceState {
+  const { fileStat } = filesOf(state);
+  const template = createFakeSwapFiles();
+  setUpRestore(template);
+  for (const [path, entry] of template.fileStat.snapshot()) {
+    if (path.startsWith(real(`${STAGING}/`)) && entry.type === 'file') {
+      fileStat.addFile(path, entry.size);
+    }
+  }
+  fileStat.addFile(real(PENDING), PENDING_ZIP_SIZE);
+  fileStat.addTextFile(real(MARKER), markerText(marker));
+  fileStat.setTag(real(STAGING), { id });
+  fileStat.setTag(real(PENDING), { id: `pending.zip of ${id}` });
+  fileStat.setTag(real(MARKER), { id: `marker of ${id}` });
+  return { ...state, files: fileStat.snapshot() };
+}
+
 /** The files of `state`, to look at or to change. */
 export function filesOf(state: DeviceState): FakeSwapFiles {
   const files = createFakeSwapFiles();
@@ -273,9 +302,10 @@ export function endProcess(state: DeviceState): DeviceState {
  *
  * The changes in `lost`, given in the order they were made, never reached the disk. They are taken
  * back from the last to the first: a deleted entry is there again, whole, a renamed one has its
- * earlier name with whatever was written into it since, and a number is only in the log. A change
- * stays if a later one that did reach the disk is in its way. So does a rename whose entry is not at
- * its target any more: another entry that has that name now is never moved.
+ * earlier name with whatever was written into it since, a number is only in the log, a new entry is
+ * gone, and a new content is cut short. A change stays if a later one that did reach the disk is in its
+ * way, such as the delete of the folder of a deleted file. So does a rename whose entry is not at its
+ * target any more: another entry that has that name now is never moved.
  *
  * `pendingZipSize` is what is left of `pending.zip` under either name, null for nothing.
  */
@@ -298,7 +328,16 @@ export function losePower(
     } else if (change.kind === 'number') {
       const folder = pathOf(fileStat.snapshot(), change.id);
       if (folder !== null) fileStat.setTag(`${folder}/home.db`, {});
-    } else if (isFree(change.path)) {
+    } else if (change.kind === 'create') {
+      const path = pathOf(fileStat.snapshot(), change.id);
+      if (path !== null) fileStat.remove(path);
+    } else if (change.kind === 'content') {
+      const path = pathOf(fileStat.snapshot(), change.id);
+      const text = path === null ? null : fileStat.textAt(path);
+      if (path !== null && text !== null) {
+        fileStat.addTextFile(path, text.slice(0, Math.floor(text.length / 2)));
+      }
+    } else if (isFree(change.path) && !isFree(parentOf(change.path))) {
       fileStat.restore([...fileStat.snapshot(), ...change.entries]);
     }
   }
@@ -488,12 +527,13 @@ export async function writeMarker(
   };
 }
 
-const textOf = (bytes: Uint8Array): string => String.fromCharCode(...bytes);
+/** `bytes` as the text of a fake file, one character per byte. */
+export const textOf = (bytes: Uint8Array): string => String.fromCharCode(...bytes);
 const bytesOf = (text: string): Uint8Array =>
   Uint8Array.from(text, (character) => character.charCodeAt(0));
 
 /** Runs the steps of one start in order, and ends the app where the test says so. */
-function createStepper({ endsAt, fails }: AppStart) {
+export function createStepper({ endsAt, fails }: Pick<AppStart, 'endsAt' | 'fails'>) {
   const steps: DeviceStep[] = [];
   let ended = false;
   function step<T>(

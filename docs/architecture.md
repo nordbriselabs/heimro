@@ -158,17 +158,30 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   (`previous-backup-deletion.ts`) and the leftover cleanup use both, and so does the backup screen's
   delete (`shown-backup-deletion.ts`): it takes the data lock without the leftover cleanup (that would
   judge without knowing what the screen showed) and acts only on the `<ms>` the screen showed. A
-  new path ("Delete all data") uses both too. A folder with a `keep.mark` is protected (ADR-0048): it
-  may hold the last copy of a file missing on the device, or it was not made from the current database
-  as far as the app can tell (no `origin-<device_id>.mark` of it, ADR-0054). `manual-backup-protection.ts`
-  writes the mark before a new manual backup gets its final name, and the judgement puts the folder into
-  the kept set `keepProtected`. No path deletes or clears it on its own; only the user does. The same
-  plan names the folders B8 may delete, and B8 deletes no other: one that may hold a backup or cannot
-  be judged is on that list only if this run confirmed the current origin, no `keep.mark` and no
-  missing file, and in safe mode never one from normal mode or one that cannot be judged (ADR-0054
-  addendum point 3). A folder that cannot be judged or marked is not on that list, so it stays, and the new
-  backup ends `done` with a warning (addendum point 4). The screen names the newest protected backup and the
-  newest one that could not be protected, and offers to share each (`findShareableManualBackups`).
+  new path ("Delete all data") uses both too.
+  - **Origin (ADR-0054, addendum point 1):** each backup has an empty file that names the data it was made
+    from: `origin-<device_id>.mark` for data that was never restored, else
+    `origin-<device_id>-<number>.mark` with the number of the last passed restore (ADR-0055) in decimal. A
+    restore keeps the `device_id` but not the number, so a backup from before it, or of data a power loss
+    took out of `data/`, counts as made from other data. If one part is unknown or invalid, the backup
+    gets no marker, and every earlier one stays.
+  - **Protected (ADR-0048):** a folder with a `keep.mark` may hold the last copy of a file missing on the
+    device, or it lacks the origin marker of the current database. `manual-backup-protection.ts` writes
+    the mark before a new manual backup gets its final name, and the judgement puts the folder into the
+    kept set `keepProtected`. No path deletes or clears it on its own; only the user does.
+  - **Cleanup (addendum point 2):** it deletes no folder that may be restorable, whatever its markers say.
+    So a mark that a power loss took costs no backup. Only folders without anything to restore go, and
+    those whose ZIPs are all cut short next to a newer intact backup of their kind.
+  - **B8 (addendum point 3):** the plan that writes the marks also names the folders B8 may delete, and B8
+    deletes no other. One that may hold a backup or cannot be judged is on that list only if this run
+    confirmed the current origin, no `keep.mark` and no missing file, and in safe mode never one from
+    normal mode or one that cannot be judged.
+  - **Failures (addendum point 4):** a folder that cannot be listed, judged or marked stops neither the
+    cleanup nor the backup. It is not on that list, so it stays, and the new backup ends `done` with a
+    warning. The screen names the newest protected backup and the newest one that could not be protected,
+    and offers to share each (`findShareableManualBackups`).
+  - `manual-backup-power-loss.test.ts` runs restores, starts and backups on one fake device and takes back
+    every subset of the steps around B8 and of a restore.
 - **Housekeeping round (ADR-0026 points 3–5, ADR-0028 §2):** `runHousekeeping`
   (`apps/heimro/services/housekeeping/housekeeping-run.ts`) is a round of its own next to the
   start cleanup run of ADR-0025, never a step of it. Inside the data lock (without blocking

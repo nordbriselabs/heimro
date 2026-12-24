@@ -16,7 +16,9 @@ export interface FakeMarkerFiles extends Pick<
 }
 
 /** `createEmptyFile` and `openForReading` over the entries of `fake`. */
-export function fakeMarkerFiles(fake: FakeLeftoverFiles): FakeMarkerFiles {
+export function fakeMarkerFiles(
+  fake: Pick<FakeLeftoverFiles, 'kind' | 'addFile' | 'bytesOf'>,
+): FakeMarkerFiles {
   let open = 0;
   return {
     openCount: () => open,

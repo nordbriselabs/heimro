@@ -42,9 +42,9 @@ export type DataOperationOutcome<T> =
    * A leftover could not be removed: the operation did not start; nothing under `data/` changed.
    * `code` and `failedSteps` (every step that reported an error, in order) are for the support
    * email draft (ADR-0012 section 9). `failedSteps` also lists steps that reported an error
-   * without failing the cleanup (`manual-backup-check`, `pending-zip`, `pending-zip-partial`,
-   * `snapshot-partial`, `restore-recovery-guard`), and a step can appear more than once (`partial`,
-   * `snapshot-partial`, once per failed removal).
+   * without failing the cleanup (`restore-staging-check`, `manual-backups`, `manual-backup-check`,
+   * `pending-zip`, `pending-zip-partial`, `snapshot-partial`, `restore-recovery-guard`), and a step
+   * can appear more than once (`partial`, `snapshot-partial`, `manual-backups`, once per failure).
    */
   | {
       readonly status: 'cleanup-failed';

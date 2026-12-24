@@ -949,7 +949,7 @@ export const de = {
       notSynced:
         'Heimro konnte nicht sicherstellen, dass die neuesten Einträge dauerhaft auf diesem Gerät gespeichert sind. Das neue Backup enthält sie. Es hat vorsichtshalber aber kein früheres ersetzt. Liegen auf dem Gerät frühere Backups, belegen sie weiter Speicher.',
       next: 'Das nächste Backup prüft die früheren erneut. Kommt dieser Hinweis dann wieder, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und noch ein Backup erstellen. Hilft auch das nicht, den Support kontaktieren.',
-      // Instead of `next` below `all`: while the folder cannot be read, each backup adds a full copy.
+      // Instead of `next` below `all` and `notSynced`: while that lasts, each backup adds a full copy.
       nextAll:
         'Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und höchstens ein weiteres Backup erstellen. Kommt dieser Hinweis dann wieder, den Support kontaktieren und bis dahin kein Backup mehr erstellen: Jedes weitere belegt zusätzlich Speicher.',
       // After sharing one of them, instead of `created.waitForArrival`.

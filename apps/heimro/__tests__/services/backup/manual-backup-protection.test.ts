@@ -356,6 +356,34 @@ describe('the replaceable folders of the plan', () => {
     expect((await replaceable(files, 'safe')).folders).toEqual([[1000, false]]);
   });
 
+  // Review of #435: it stays because of the failed check, so the screen has to name it.
+  it.each(MODES)(
+    'leave out, and the plan names, a folder without a ZIP whose keep.mark it cannot check, in %s mode',
+    async (mode) => {
+      const files = backupFiles();
+      files.addLink(normalMarkOf(1000));
+      files.addFile(originOf(1000));
+      files.failOn('kind', keepMarkOf(1000));
+
+      const plan = await planProtection({
+        files,
+        manualFolder: MANUAL,
+        newFolder: folderOf(9000),
+        missingFiles: [],
+        origin: { markerFile: `origin-${DEVICE_ID}.mark`, mode },
+        reportError: () => undefined,
+      });
+
+      expect(plan).toEqual({
+        alreadyProtected: [],
+        toProtect: [],
+        fromOtherData: [],
+        replaceable: [],
+        notProtected: [1000],
+      });
+    },
+  );
+
   describe('and a folder that cannot be judged', () => {
     const addZip = (files: FakeFiles): void => files.addFile(zipOf(1000), storedZip());
     const addOrigin = (files: FakeFiles): void => files.addFile(originOf(1000));
@@ -371,6 +399,13 @@ describe('the replaceable folders of the plan', () => {
       ['no ZIP while a file is missing', [addOrigin], [PHOTO_A], true, 1],
       ['no ZIP and no origin', [], [], false, 1],
       ['no ZIP but a keep.mark', [addOrigin, addKeepMark], [], false, 1],
+      [
+        'no ZIP but a link as keep.mark',
+        [addOrigin, (files) => files.addLink(keepMarkOf(1000))],
+        [],
+        false,
+        2,
+      ],
       [
         'no ZIP and a keep.mark that cannot be checked',
         [addOrigin, (files) => files.failOn('kind', keepMarkOf(1000))],
