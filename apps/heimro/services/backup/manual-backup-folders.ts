@@ -316,9 +316,10 @@ export interface KeptManualBackupFolders {
  * The one place of the keep rule for manual-backup folders (ADR-0034 §3, ADR-0048 §2, ADR-0054
  * addendum point 2): every protected folder; of the others, `keepPossiblyRestorable` of the marked
  * folders and of the unmarked folders, and every unjudged folder; and their union.
- * The union holds every folder that may be restorable, so a folder outside it holds nothing the app
- * could restore. Only an unprotected intact folder of the same kind lets a cut-short one go: an
- * unjudged or a protected folder pushes nothing out.
+ * The union holds every folder with a `*.zip` that may be restorable. Not covered until point 5 of
+ * that addendum is implemented: a finished `*.zip.partial`, left when a power loss undoes B8's
+ * rename, does not keep its folder. Only an unprotected intact folder of the same kind lets a
+ * cut-short one go: an unjudged or a protected folder pushes nothing out.
  */
 export function keptManualBackupFolders(
   folders: readonly ManualBackupFolder[],

@@ -539,7 +539,7 @@ function isCutShort(files: LeftoverFiles, path: string, report: AttemptStep): bo
  * kind (marked or unmarked) is newer. Unjudged and protected ones (`keep.mark`, ADR-0048 §2) stay.
  * Every kept folder loses its `*.partial` files; the `*.zip` files of an unjudged folder stay.
  *
- * An older backup that B8 could not delete any more stays until the next manual backup.
+ * An older backup that B8 failed to delete stays until the next manual backup.
  *
  * Entries whose name is no `<ms>`, and `<ms>` entries whose kind cannot be checked, are not
  * judged and stay. Every folder is listed and read before anything is deleted, so a failed
