@@ -44,6 +44,19 @@ export function endLiveDatabaseNote(started: StartedDatabase | undefined): void 
   if (started !== undefined && setupRanAtStart(started.status)) endDatabaseNote(LIVE);
 }
 
+/**
+ * Decorator: a database start that ends the note as `endLiveDatabaseNote` does, for the starts that
+ * can come after the start cleanup: the retry of safe mode and the start repair, which has loaded the
+ * native module behind its own crash guard by then. A normal start leaves it to the start cleanup.
+ */
+export function endingDatabaseNote(start: () => StartedDatabase): () => StartedDatabase {
+  return () => {
+    const started = start();
+    endLiveDatabaseNote(started);
+    return started;
+  };
+}
+
 function loadFiles(): BlockedNoteFiles {
   const fileStat = loadStoredFileStat();
   const fileAt = (path: string): File => new File(pathToFileUri(path));

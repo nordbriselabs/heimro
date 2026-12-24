@@ -23,10 +23,11 @@
  * addendum point 3): `data/home.db` itself, or a file in `data/files/`. Such a file is tried once
  * more first, and named only if it fails again.
  *
- * Every R8 first takes the note of the last one (`restore-blocked-note.ts`, addendum point 4), so no
- * note outlives it. It writes a new one only if something cannot be read while enough storage is
- * known to be free and `data/` is in place. The outcome then says whether the same failure already
- * ended the last R8, before a restart. Nothing is offered because of it yet (#388).
+ * Every R8 first takes the note of the last one (`restore-blocked-note.ts`, addendum point 4) and
+ * deletes it. It writes a new one only if something cannot be read while enough storage is known to be
+ * free and `data/` is in place. The outcome then says whether the same failure already ended the last
+ * R8, before a restart. Nothing is offered because of it yet (#388); a restore that goes on after such
+ * an end has to delete the new note before R9.
  *
  * Pure over injected dependencies; `expo-restore-safety-backup.ts` wires the device. The caller
  * holds the data lock, with writes blocked, and ran R0 to R7. Nothing calls it yet (#363).

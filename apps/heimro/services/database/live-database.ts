@@ -14,7 +14,7 @@ import { drizzle } from 'drizzle-orm/expo-sqlite';
 import * as Crypto from 'expo-crypto';
 import { openDatabaseSync } from 'expo-sqlite';
 
-import { endLiveDatabaseNote } from '../backup/expo-restore-blocked-note';
+import { endingDatabaseNote } from '../backup/expo-restore-blocked-note';
 import { databaseStartReport } from '../backup/restore-recovery-log';
 import type { ReportError } from '../report-safely';
 import { closeAfterRollbackFailed } from './close-after-rollback-failed';
@@ -63,11 +63,7 @@ export function createLiveDatabaseStartRetry(
   lock: DatabaseStartRetryDeps['lock'],
 ): DatabaseStartRetry {
   return createDatabaseStartRetry({
-    start: () => {
-      const started = startHomeDatabase();
-      endLiveDatabaseNote(started);
-      return started;
-    },
+    start: endingDatabaseNote(startHomeDatabase),
     recoveryNeed: liveRestoreRecoveryNeed,
     lock,
     reportError: reportInDevelopment,

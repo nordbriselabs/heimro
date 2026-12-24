@@ -202,17 +202,21 @@ holds no path, no user data and no time.
   restart is asked for again.
 - **A note is used up by the next R8.** Before anything else R8 reads the note, deletes it, whatever it
   holds, and confirms that nothing is left at its name. If that fails, there is no offer and no new note.
-  So no note is left when R9 writes the marker, one that cannot be deleted never counts, and an R8 that
-  is cut short leaves none.
-- **After a "no"**, or if the restore ends after a "yes" and before R9, this runtime still knows that the
-  note was there and may offer again. R8 also writes the note anew for the next process. What the runtime
-  knows ends whenever the note would, at the latest with R9.
+  So one that cannot be deleted never counts, and an R8 that is cut short leaves none.
+- **R8 writes the note anew at the failure**, so also before an offer. After a "yes" and before R9 the note
+  has to be deleted and shown to be gone. Otherwise R9 writes no marker and the restore ends: a note left
+  over would count against the restored data.
+- **After a "no"** the note is still there for the next process. If the restore ends after a "yes" and
+  before R9, the note is written anew if it was deleted by then. In both cases this runtime still knows
+  that the failure outlived a restart and may offer again. What the runtime knows ends whenever the note
+  would, at the latest with R9. `marker-may-exist` from R9 does not count as an end before R9: no note is
+  written then, and this runtime offers nothing more.
 - **It counts for the next R8 only.** Every R8 that ends without a failure of point 3 deletes it, whatever
   its end. So does one with such a failure but too little or unknown storage. If the delete fails, the
   residual risk below applies.
 - **It also ends earlier:** whatever its kind, when B2 to B7 of a manual backup got through the database
   and all referenced files; for every kind but `stored-files`, when `data/home.db` opened and was set up
-  at a start (then in the start cleanup) or in a retry of safe mode.
+  at a start (then in the start cleanup), in a retry of safe mode or after the start repair.
 - **Rules for the file:** a regular file at its own path (`lstat`, `realpath`), at most 1 KiB, never
   through a link. The kind and its code come from fixed lists. The build `unknown` never matches. It is
   deleted, created and read back as in `start-cleanup-guard.ts`. Whatever breaks a rule does not count.
@@ -285,7 +289,9 @@ start. If that fails, the WAL stays (`sqlite3WalClose`, l. 70025).
 - **Residual risk – intact data is set aside.** It needs an explicit yes, and the folder stays. Two ways
   lead there: a fault that outlives the restart, or two separate faults of the same kind in two R8 in a
   row, for `stored-files` also in two different files. The second also happens if a note that should have
-  ended could not be deleted then, but can be deleted later.
+  ended could not be deleted then, but can be deleted later, or if the start cleanup never got to it: its
+  crash guard skipped the run, or the app ended first. So a note about `home.db` can outlive starts that
+  opened it. The delete stays behind that guard all the same, because it loads the native `FileStat`.
 - **Residual risk – the rename fails after R9.** With bad storage, `data/` may not be renamed either. If it
   never works, every start ends in `restore-recovery-failed`: an app that still opened before the restore
   no longer does. Both data sets stay complete, but the user reaches neither. This holds for every restore
