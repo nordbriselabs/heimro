@@ -99,18 +99,20 @@ export function rememberOutlivedRestart(
 
 /**
  * Writes the note for the next process. Call it only after `takeBlockedNote` or `endBlockedNote` said
- * that nothing is left. A failed write is only reported: the user then restarts once more.
+ * that nothing is left. Returns whether the note was read back and can count after a restart: false if
+ * the write failed, which is only reported, or if the build is unknown.
  */
 export function writeBlockedNote(
   options: BlockedNoteOptions & { readonly build: string },
   kind: UnreadableKind,
-): void {
+): boolean {
   markLooked(options);
-  attempt(options, undefined, (files) => {
+  return attempt(options, false, (files) => {
     const path = pathOf(files);
     const text = JSON.stringify({ kind, build: options.build } satisfies BlockedNote);
     files.createText(path, text);
     if (files.readText(path) !== text) throw new BlockedNoteNotReadBackError();
+    return options.build !== UNKNOWN_BUILD;
   });
 }
 

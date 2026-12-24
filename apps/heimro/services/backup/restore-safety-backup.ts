@@ -73,8 +73,11 @@ export interface SafetyBackupStepsSource {
 export interface BlockedNotePort {
   /** Reads the note of the last R8 and deletes it. */
   readonly take: () => TakenBlockedNote;
-  /** Writes the note for the next process; only after `take` or `end` said that nothing is left. */
-  readonly write: (kind: UnreadableKind) => void;
+  /**
+   * Writes the note for the next process; only after `take` or `end` said that nothing is left.
+   * Returns whether it can count there.
+   */
+  readonly write: (kind: UnreadableKind) => boolean;
   /** Remembers for this process that `kind` outlived a restart, until the next `take` or `end`. */
   readonly rememberOutlived: (kind: UnreadableKind) => void;
   /** Deletes the note and what this process remembers; whether nothing is left at its name. */
@@ -128,7 +131,8 @@ export type RestoreSafetyBackupOutcome =
       /**
        * True if the user should close the app completely and try again: if the same failure comes
        * back then, R8 offers the chosen folder way. False if a restart leads to no offer, because the
-       * storage is short or unknown, `data/` is not in place or the last note cannot be deleted.
+       * storage is short or unknown, `data/` is not in place, the last note cannot be deleted, the new
+       * one cannot be written, or the build is unknown.
        */
       readonly restartFirst: boolean;
     })
@@ -219,8 +223,8 @@ export async function runRestoreSafetyBackup(
     options.isDataFolderInPlace();
   if (!counts) return { ...outcome, restartFirst: false };
   // Also before an offer: after a "no" the next process may offer it at once.
-  options.blockedNote.write(kind);
-  if (last.kind !== kind) return { ...outcome, restartFirst: true };
+  const noted = options.blockedNote.write(kind);
+  if (last.kind !== kind) return { ...outcome, restartFirst: noted };
   options.blockedNote.rememberOutlived(kind);
   return { status: 'folder-fallback-offered', reason: 'unreadable', unreadable, failure };
 }

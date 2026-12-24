@@ -292,6 +292,37 @@ describe('R8 and the note of the last one', () => {
     expect(note()).toEqual({ kind: 'open', build: '1.4.1' });
   });
 
+  it('promises nothing from a restart if the note cannot be written', async () => {
+    restart(OPEN_HOME);
+    container().beforeCall = (call) => {
+      if (call === OPEN_HOME || call === 'create restore-blocked.json')
+        throw new Error('test: EIO');
+    };
+
+    expect(await runR8()).toMatchObject({ status: 'failed', restartFirst: false });
+    expect(note()).toBeNull();
+  });
+
+  it('promises nothing from a restart if the build is unknown', async () => {
+    constants.expoConfig.version = 'unknown';
+    restart(OPEN_HOME);
+    expect(await runR8()).toMatchObject({ status: 'failed', restartFirst: false });
+    restart(OPEN_HOME);
+
+    expect(await runR8()).toMatchObject({ status: 'failed', restartFirst: false });
+  });
+
+  it('still offers after the restart if the new note cannot be written', async () => {
+    await blockedByOpen();
+    restart(OPEN_HOME);
+    container().beforeCall = (call) => {
+      if (call === OPEN_HOME || call === 'create restore-blocked.json')
+        throw new Error('test: EIO');
+    };
+
+    expect(await runR8()).toMatchObject(OFFERED);
+  });
+
   it.each([
     ['too little', STORAGE_RESERVE_BYTES - 1],
     ['unknown', null],

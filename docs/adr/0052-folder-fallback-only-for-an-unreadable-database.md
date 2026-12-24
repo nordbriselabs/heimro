@@ -145,8 +145,8 @@ restore the backup without a safety backup. All of this must hold:
 
 At the first failure R8 ends as `failed`, and its outcome says that a full restart comes next. The
 message asks the user to close the app completely and try again, and warns against deleting it. If
-condition 2 or 4 does not hold, or the last note cannot be deleted, the outcome does not promise that a
-restart helps (added on 2026-12-24).
+condition 2 or 4 does not hold, the last note cannot be deleted, the new one cannot be written, or the build
+is `unknown`, the outcome does not promise that a restart helps (added on 2026-12-24).
 
 The offer is a step of its own with its own reason, not the text of the fallback after damage. It says
 what cannot be read (the database, or single files), that the old data stays on the device, that this
@@ -299,6 +299,9 @@ start. If that fails, the WAL stays (`sqlite3WalClose`, l. 70025).
   ended could not be deleted then, but can be deleted later, or if the start cleanup never got to it: its
   crash guard skipped the run, or the app ended first. So a note about `home.db` can outlive starts that
   opened it. The delete stays behind that guard all the same, because it loads the native `FileStat`.
+  The delete is not synced either (added on 2026-12-24): a power loss can bring the note back while the
+  restored data stays. A `stored-files` note then outlives the start, and the offer comes at the first
+  read error of the next restore. That, too, needs the explicit yes, and the folder is kept.
 - **Residual risk – the rename fails after R9.** With bad storage, `data/` may not be renamed either. If it
   never works, every start ends in `restore-recovery-failed`: an app that still opened before the restore
   no longer does. Both data sets stay complete, but the user reaches neither. This holds for every restore

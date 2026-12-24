@@ -120,6 +120,11 @@ jest.mock('expo-sqlite', () => {
 jest.mock('expo-crypto', () => ({
   getRandomValues: (array: Uint8Array) => array.fill(0x5a),
 }));
+// A known build: with an unknown one no note counts after a restart.
+jest.mock('expo-constants', () => ({
+  __esModule: true,
+  default: { expoConfig: { version: '1.4.0' } },
+}));
 
 const { startLiveDatabase } = jest.requireActual<
   typeof import('../../../services/database/live-database')
@@ -258,7 +263,7 @@ function runWith(replaced: Replaced) {
       }),
     blockedNote: {
       take: () => ({ kind: null, gone: true }),
-      write: () => undefined,
+      write: () => true,
       rememberOutlived: () => undefined,
     },
     isDataFolderInPlace: () => true,

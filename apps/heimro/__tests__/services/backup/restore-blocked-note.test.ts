@@ -203,14 +203,21 @@ describe('what this runtime remembers', () => {
 });
 
 describe('writing the note', () => {
+  it('says whether the note can count after a restart', () => {
+    expect(writeBlockedNote(options(), 'open')).toBe(true);
+    stat.remove(NOTE);
+    expect(writeBlockedNote(options('unknown'), 'open')).toBe(false);
+    expect(report).not.toHaveBeenCalled();
+  });
+
   it('reports a write that fails, and one that reads back as something else', () => {
     stat.addTextFile(NOTE, 'taken');
-    writeBlockedNote(options(), 'open');
+    expect(writeBlockedNote(options(), 'open')).toBe(false);
     expect(stat.textAt(NOTE)).toBe('taken');
 
     stat.remove(NOTE);
     files = { ...files, readText: () => '' };
-    writeBlockedNote(options(), 'open');
+    expect(writeBlockedNote(options(), 'open')).toBe(false);
     expect(report.mock.calls.map(([{ name }]) => name)).toEqual([
       'Error',
       'BlockedNoteNotReadBackError',
