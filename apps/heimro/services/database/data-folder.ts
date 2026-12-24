@@ -9,6 +9,7 @@ import type { SnapshotFiles } from '@nordbrise/home-core';
 import {
   DATA_FAILED_FOLDER,
   DATA_PREVIOUS_FOLDER,
+  isUnusedStagingFolder,
   RESTORE_MARKER_FILE,
   RESTORE_ROLLBACK_MARKER_FILE,
   RESTORE_STAGING_FOLDER,
@@ -65,7 +66,7 @@ export const RESTORE_MARKERS: readonly string[] = [
  */
 export const SWAP_FOLDERS: readonly string[] = [DATA_PREVIOUS_FOLDER, DATA_FAILED_FOLDER];
 
-/** `data.previous/`, `data.failed/`, `data.discard/`, `data.damaged-<ms>/`. */
+/** `data.previous/`, `data.failed/`, `data.discard/`, `data.damaged-<ms>/`, also with `-unused`. */
 const DATA_FOLDER_VARIANT_PREFIX = `${DATA_FOLDER}.`;
 
 /** SQLite's write-ahead log next to `home.db`. */
@@ -173,7 +174,9 @@ function checkDatabaseFile(
  * - an entry in `snapshots/`: a copy, also an unfinished one, is taken only of a database with data.
  *
  * `home.db-journal` is no sign: SQLite uses it while it writes the first page. Neither is
- * `restore-staging/`, which a restore that ended early leaves next to any `data/`.
+ * `restore-staging/`, which a restore that ended early leaves next to any `data/`, nor
+ * `data.damaged-<ms>-unused/`, the name the cleanup gives such a folder if the app surely never used
+ * it. Every other `data.*` counts, since it may hold the user's data.
  *
  * Names in `data/` are both listed and looked up, since either can miss an entry that is there
  * (`expo-database-files.ts`).
@@ -185,7 +188,9 @@ function showsEarlierData(
   layout: DatabaseLayout,
   documentNames: readonly string[],
 ): boolean {
-  if (documentNames.some(isDataFolderVariant)) return true;
+  if (documentNames.some((name) => isDataFolderVariant(name) && !isUnusedStagingFolder(name))) {
+    return true;
+  }
   const names = files.list(layout.dataDirectory);
   const isThere = (name: string): boolean =>
     names.includes(name) || files.kind(joinPath(layout.dataDirectory, name)) !== 'missing';

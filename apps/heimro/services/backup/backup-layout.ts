@@ -89,6 +89,20 @@ export const DATA_DISCARD_FOLDER = 'data.discard';
 export const DATA_DAMAGED_PREFIX = 'data.damaged-';
 
 /**
+ * Ends the name of a `restore-staging/` set aside that the app surely never used as its data:
+ * `data.damaged-<ms>-unused/` (ADR-0053, addendum). Name and meaning are permanent. Like every
+ * `data.damaged-*`, only the user deletes it.
+ */
+export const UNUSED_STAGING_SUFFIX = '-unused';
+
+const UNUSED_STAGING_NAME = /^data\.damaged-(0|[1-9][0-9]{0,15})-unused$/;
+
+/** Whether `name` is `data.damaged-<ms>-unused`, exactly; a name that only resembles it is not. */
+export function isUnusedStagingFolder(name: string): boolean {
+  return UNUSED_STAGING_NAME.test(name);
+}
+
+/**
  * The commit point of a restore (R9): written once as `restore.json.partial`, then renamed; never
  * rewritten (`restore-marker.ts`).
  */

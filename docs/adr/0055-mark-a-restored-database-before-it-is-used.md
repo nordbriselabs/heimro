@@ -326,8 +326,8 @@ Hard limits: no network, no cost, no dependency, no native code. The number is a
 9. **The notice in case E can be missing or come twice.** A power loss can also bring `restore-interrupted.noticed` back
    from an earlier restore. The start therefore speaks all the same once it has set aside a staging that may hold entries.
    It stays silent if the app ends between that rename and the notice, or if the start could not rename the folder and the
-   cleanup before a backup or restore does it later. The user reads it twice if the first rename fails and a later start
-   succeeds. The file is empty, so it cannot say which folder it belongs to; an identity in it would be a new stored format.
+   cleanup before a backup or restore does it later. The user reads it twice if the app ends before
+   the rename, or if the first rename fails and a later start succeeds. The file is empty, so it cannot say which folder it belongs to; an identity in it would be a new stored format.
    Nothing is deleted, and the backup screen lists the folder (#290).
 10. **A native crash in the look for the notice.** It lists `restore-staging/` and reads at most 100 bytes of `home.db`
     through expo-file-system, before the crash guard of ADR-0025 §5, because a run the guard skips still owes the notice. A

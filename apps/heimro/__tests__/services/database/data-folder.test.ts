@@ -109,6 +109,7 @@ describe('prepareDataFolder', () => {
       ['restore-staging/ without data/', ['restore-staging/home.db']],
       ['data.failed/ without data/', ['data.failed/home.db']],
       ['data.discard/ without data/', ['data.discard/home.db']],
+      ['data.damaged-<ms>-unused/ without data/', ['data.damaged-1795107600000-unused/home.db']],
       ['a file named data', ['data']],
       ['data/ with files/ but no home.db', ['data/files/photo.jpg']],
       ['data/ with only home.db-wal', ['data/home.db-wal']],
@@ -145,6 +146,14 @@ describe('prepareDataFolder', () => {
       ],
       // A restore ended early next to it.
       ['restore-staging/', [['restore-staging/home.db', 1]]],
+      // The cleanup set two of them aside (#419).
+      [
+        'data.damaged-<ms>-unused/',
+        [
+          ['data.damaged-1795107600000-unused/home.db', 1],
+          ['data.damaged-1795107600001-unused/home.db', 1],
+        ],
+      ],
     ])('goes on after a first start that ended early, with %s', (_label, others) => {
       files.addDirectory(layout.snapshotsDirectory);
       for (const [path, size] of others) files.addFile(inDocuments(path), size);
@@ -169,6 +178,21 @@ describe('prepareDataFolder', () => {
       expect(prepareDataFolder(files, layout)).toBe('unexpected');
       expect(inPlace()).toBe(false);
       expect(files.entries()).toEqual(before);
+    });
+
+    it.each([
+      'data.damaged-1795107600001',
+      'data.damaged-unused',
+      'data.damaged-01-unused',
+      'data.damaged-1-unused-2',
+      'data.damaged-1-unused ',
+      'data.discard-1-unused',
+    ])('refuses it next to %s, also with a data.damaged-<ms>-unused/', (name) => {
+      files.addFile(inDocuments('data.damaged-1795107600000-unused/home.db'));
+      files.addFile(inDocuments(`${name}/home.db`));
+
+      expect(prepareDataFolder(files, layout)).toBe('unexpected');
+      expect(inPlace()).toBe(false);
     });
 
     it('refuses it next to an empty files/', () => {
