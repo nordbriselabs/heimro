@@ -95,7 +95,9 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
 - **What an interrupted restore leaves (ADR-0055 §3):** `restore-recovery.ts` decides at the next start
   by that number alone, not by the marker: restored data with a number becomes `data/`, without one the
   old data does. Every other data folder is renamed to `data.damaged-<ms>/`. It opens no database,
-  deletes only the markers and `restore-check.started`, and touches no ZIP. `restore-steps.ts` holds the
+  deletes only the markers and `restore-check.started`, and touches no ZIP. A marker it cannot delete,
+  or a `data.previous/` it cannot set aside next to a `data/` with a number, stays and is named to the
+  database start (`toleratedMarkers`; ADR-0012, addenda on #430). `restore-steps.ts` holds the
   names and link checks it shares with the running restore.
 - **No code deletes a folder the app has used as its data (ADR-0055 §4).** Without a marker the leftover
   cleanup (`leftover-cleanup.ts`) renames `restore-staging/` and `data.discard/` to

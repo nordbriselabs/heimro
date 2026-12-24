@@ -3,8 +3,8 @@
  * confirmed it: home-core's `emptyTrash` under the app-wide data lock, with the same safety rules
  * as "Endgültig löschen" (`manual-purge.ts`), all checked inside the lock, right before the run:
  * only in normal mode, only in the database the confirmed groups were read from (#354), never while
- * `restore.json` or `restore-rollback.json` exists, except one that this start tolerates
- * (`toleratedMarkers`; ADR-0012, addendum on #430), and never beside a backup, a restore or a
+ * `restore.json`, `restore-rollback.json` or `data.previous/` exists, except one that this start
+ * tolerates (`toleratedMarkers`; ADR-0012, addenda on #430), and never beside a backup, a restore or a
  * support data write (ADR-0012 B1, R0).
  *
  * home-core purges every confirmed trash group, as it was confirmed, in its own transaction (a
@@ -101,7 +101,7 @@ export type EmptyTrashOutcome =
   | { readonly kind: 'not-normal-mode' }
   /** The app holds other data than the confirmed groups were read from: nothing ran (#354). */
   | { readonly kind: 'data-replaced' }
-  /** `restore.json` or `restore-rollback.json` exists: nothing ran. */
+  /** `restore.json`, `restore-rollback.json` or `data.previous/` exists: nothing ran. */
   | { readonly kind: 'restore-marker' }
   /** The database status or the document directory could not be read: nothing ran. */
   | { readonly kind: 'check-failed' }

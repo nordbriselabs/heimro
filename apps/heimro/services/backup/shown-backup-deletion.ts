@@ -22,9 +22,9 @@
  * as a whole, or cleared by its regular `*.zip` and `*.partial` files if a link or another entry
  * type inside refuses that. Nothing is ever followed through a link.
  *
- * With a restore marker in the document directory nothing is erased: start-up recovery has not
- * finished that restore yet, and a manual backup may be the last good copy of the data. Only a marker
- * that this start tolerates (`toleratedMarkers`) stops nothing: that restore is finished.
+ * With a restore marker or `data.previous/` in the document directory nothing is erased: start-up
+ * recovery has not finished that restore yet, and a manual backup may be the last good copy of the data.
+ * Only one that this start tolerates (`toleratedMarkers`) stops nothing: that restore is finished.
  *
  * Logs: only `name`, `code` and `step` of each error, through `report`; never a `cause`, a
  * `message` or a path (ADR-0012 §11).

@@ -83,7 +83,8 @@ export interface RunRestoreRecoveryOptions {
   readonly loadRepair: () => RestoreRepair;
   /**
    * Runs the normal database start, once after the repair (`startDatabase`). `markersLeft` are the
-   * markers this repair could not delete, which that start tolerates; usually none.
+   * markers this repair could not delete, and `data.previous` if it could not set that folder aside; that
+   * start tolerates them. Usually none.
    */
   readonly startDatabase: (markersLeft: readonly string[]) => StartedDatabase;
   /** Receives an error that `startDatabase` throws against its contract. */

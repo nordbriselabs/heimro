@@ -517,16 +517,20 @@ describe('createLiveManualBackup', () => {
     });
   });
 
-  it('writes a backup next to a marker that this start tolerates (#430)', async () => {
+  it('writes a backup next to a marker and a data.previous/ that this start tolerates (#430)', async () => {
     service.liveNoBackupReason();
     writeBytes(inDocuments('restore.json'), PHOTO_BYTES);
+    makeFolder(inDocuments('data.previous'));
+    writeBytes(inDocuments('data.previous/home.db'), PHOTO_BYTES);
     const held = heldDatabase();
     if (held === undefined) throw new Error('test: no start');
-    globalThis.__nordbriseWalloryLiveDatabase = { ...held, toleratedMarkers: ['restore.json'] };
+    const toleratedMarkers = ['data.previous', 'restore.json'];
+    globalThis.__nordbriseWalloryLiveDatabase = { ...held, toleratedMarkers };
 
     expect(await service.createLiveManualBackup(request())).toMatchObject({ status: 'created' });
 
     expect(container().documentEntries()).toContain('restore.json');
+    expect(readBytesOf(inDocuments('data.previous/home.db'))).toEqual(PHOTO_BYTES);
   });
 
   it('reports a leftover it cannot remove as a backup that did not start', async () => {

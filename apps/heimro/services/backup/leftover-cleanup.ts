@@ -3,9 +3,9 @@
  * before a restore (R0). It removes what an interrupted backup or restore left behind, so no
  * leftover blocks the next run: renames and `VACUUM INTO` never overwrite.
  *
- * It never runs with a restore marker, except one that this start tolerates (`toleratedMarkers`), and
- * it never deletes one. It never touches `data/`: every path it names is a fixed name next to `data/`
- * or below `backups/`.
+ * It never runs with a restore marker or `data.previous/`, except one that this start tolerates
+ * (`toleratedMarkers`), and it never touches either. It never touches `data/`: every path it names is a
+ * fixed name next to `data/` or below `backups/`.
  *
  * What a restore left of either data set is renamed, never deleted (ADR-0055 §4): `restore-staging/`
  * and `data.discard/` to `data.damaged-<ms>/`, and `pending.zip` to `kept-<ms>.zip`. No sign here
@@ -46,6 +46,7 @@ import {
   DATA_DAMAGED_PREFIX,
   DATA_DISCARD_FOLDER,
   DATA_FAILED_FOLDER,
+  DATA_PREVIOUS_FOLDER,
   KEPT_ZIP_PREFIX,
   MANUAL_BACKUPS_FOLDER,
   PARTIAL_SUFFIX,
@@ -173,9 +174,9 @@ export interface LeftoverCleanupOptions {
    */
   readonly snapshotWritesSettled: () => boolean;
   /**
-   * The restore markers this start opened next to (`StartedDatabase.toleratedMarkers`), read under the
-   * data lock. The cleanup runs next to them and leaves them where they are. Missing or empty: every
-   * marker stops it.
+   * What this start opened next to (`StartedDatabase.toleratedMarkers`), read under the data lock. The
+   * cleanup runs next to it and leaves it where it is. Missing or empty: every marker and
+   * `data.previous/` stop it.
    */
   readonly toleratedMarkers?: readonly string[];
 }
@@ -196,10 +197,11 @@ export type ReportCleanupError = (error: LeftoverCleanupFailedError) => void;
  *   same, and a restore ends in R8 before it changes anything.
  * - `restore-blocked`: a rest of an earlier restore stays under a name the next restore needs:
  *   `restore-staging/`, `data.failed/`, `data.discard/`, `restore-check.started` or
- *   `restore-interrupted.noticed`, or a tolerated restore marker. Everything else is done. A backup uses
- *   none of these names and runs; a restore must not start (ADR-0012, addenda on #407 and #430).
- * - `restart-required`: a restore marker exists that is not tolerated, so nothing was touched; start-up
- *   recovery must finish that restore first, and the app asks the user to restart.
+ *   `restore-interrupted.noticed`, or a tolerated restore marker or `data.previous/`. Everything else is
+ *   done. A backup uses none of these names and runs; a restore must not start (ADR-0012, addenda on
+ *   #407 and #430).
+ * - `restart-required`: a restore marker or `data.previous/` exists that is not tolerated, so nothing was
+ *   touched; start-up recovery must finish that restore first, and the app asks the user to restart.
  * - `failed`: at least one step failed. Every other step still ran, unless the documents could not
  *   be listed or `restore-staging/` may hold the only data: then nothing was touched. Nothing under
  *   `data/` was touched in any case. A backup or restore must not start (R0).
@@ -227,6 +229,8 @@ export type LeftoverCleanupStep =
   | 'data-discard'
   /** `data.failed/` is there. The cleanup never touches it: the start repair renames it. */
   | 'data-failed'
+  /** A tolerated `data.previous/` is there. The cleanup never touches it: the start repair renames it. */
+  | 'data-previous'
   /** A tolerated restore marker is there. The cleanup never touches it: the start repair deletes it. */
   | 'restore-marker'
   /**
@@ -290,6 +294,20 @@ export class FailedDataLeftError extends Error {
 
   constructor() {
     super('the data of an undone restore is still under its first name; it was not touched');
+  }
+}
+
+/**
+ * `data.previous/` is there: the start repair could not set it aside next to a `data/` with a number
+ * (ADR-0012, second addendum on #430), and tries again at every start. It was not touched. `message` holds
+ * no path.
+ */
+export class PreviousDataLeftError extends Error {
+  override readonly name = 'PreviousDataLeftError';
+  readonly code = 'previousDataLeft';
+
+  constructor() {
+    super('the data from before a restore is still under its first name; it was not touched');
   }
 }
 
@@ -439,6 +457,9 @@ export function runLeftoverCleanup(options: LeftoverCleanupOptions): LeftoverCle
   if (mayMoveDiscard) attemptForRestore('data-discard', () => setAside(DATA_DISCARD_FOLDER));
   attemptForRestore('data-failed', () => {
     if (names.includes(DATA_FAILED_FOLDER)) throw new FailedDataLeftError();
+  });
+  attemptForRestore('data-previous', () => {
+    if (names.includes(DATA_PREVIOUS_FOLDER)) throw new PreviousDataLeftError();
   });
   attemptForRestore('restore-marker', () => {
     if (names.some((name) => RESTORE_MARKERS.includes(name))) throw new RestoreMarkerLeftError();

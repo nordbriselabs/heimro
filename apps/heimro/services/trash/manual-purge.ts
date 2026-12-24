@@ -8,9 +8,9 @@
  * - Only in the database the confirmed group was read from (#354). If a restore replaced the data
  *   while the dialog was open or the purge waited, nothing runs: the restored data can hold the
  *   same group unchanged, so home-core's check of the group would not stop it.
- * - Never while `restore.json` or `restore-rollback.json` exists (ADR-0026, point 3), except one that
- *   this start tolerates (`toleratedMarkers`; ADR-0012, addendum on #430). If the document directory
- *   cannot be listed, nothing runs either.
+ * - Never while `restore.json`, `restore-rollback.json` or `data.previous/` exists (ADR-0026, point 3),
+ *   except one that this start tolerates (`toleratedMarkers`; ADR-0012, addenda on #430). If the document
+ *   directory cannot be listed, nothing runs either.
  * - Under the data lock (ADR-0012 B1, R0), so it never runs beside a backup, a restore or a support
  *   data write; it waits for them in the lock's queue. It does not block writes itself: the purge
  *   is one synchronous write transaction.
@@ -112,7 +112,7 @@ export type ManualPurgeOutcome =
   | { readonly kind: 'not-normal-mode' }
   /** The app holds other data than the confirmed group was read from: nothing ran (#354). */
   | { readonly kind: 'data-replaced' }
-  /** `restore.json` or `restore-rollback.json` exists: nothing ran. */
+  /** `restore.json`, `restore-rollback.json` or `data.previous/` exists: nothing ran. */
   | { readonly kind: 'restore-marker' }
   /** The database status or the document directory could not be read: nothing ran. */
   | { readonly kind: 'check-failed' }

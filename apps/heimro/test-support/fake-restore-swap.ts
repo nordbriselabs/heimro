@@ -432,7 +432,10 @@ function leftoverFilesOf(files: FakeSwapFiles): LeftoverFiles {
   };
 }
 
-/** The real leftover cleanup of a normal start at `now`, next to the markers this start tolerates. */
+/** The steps of the cleanup that only name what a start tolerates. */
+const TOLERATED_STEPS: readonly string[] = ['data-previous', 'restore-marker'];
+
+/** The real leftover cleanup of a normal start at `now`, next to what this start tolerates. */
 function cleanUpAfterStart(
   files: FakeSwapFiles,
   now: number,
@@ -444,7 +447,7 @@ function cleanUpAfterStart(
     files: leftoverFilesOf(files),
     now: () => now,
     reportError: (error) => {
-      if (!isBlocked || error.step !== 'restore-marker') throw error;
+      if (!isBlocked || !TOLERATED_STEPS.includes(error.step)) throw error;
     },
     snapshotWritesSettled: () => false,
     toleratedMarkers,

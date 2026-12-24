@@ -327,12 +327,17 @@ describe('emptyTrashUnderLock', () => {
     expect(deletePurgedFiles).not.toHaveBeenCalled();
   });
 
-  it.each(['restore.json', 'restore-rollback.json'])(
-    'runs nothing while %s exists',
+  it.each(['restore.json', 'restore-rollback.json', 'data.previous'])(
+    'runs nothing while %s exists that this start does not tolerate',
     async (name) => {
-      await expect(
-        emptyTrashUnderLock(options({ documentNames: () => ['data', name] })),
-      ).resolves.toEqual({ kind: 'restore-marker' });
+      const others = ['restore.json', 'restore-rollback.json', 'data.previous'].filter(
+        (other) => other !== name,
+      );
+      for (const toleratedMarkers of [undefined, () => others]) {
+        await expect(
+          emptyTrashUnderLock(options({ toleratedMarkers, documentNames: () => ['data', name] })),
+        ).resolves.toEqual({ kind: 'restore-marker' });
+      }
       expect(emptyMock).not.toHaveBeenCalled();
     },
   );
