@@ -981,7 +981,49 @@ describe('recoverInterruptedRestore – crashes in the swap and in recovery', ()
     }
   }
 
+  // A start reads no number until #411, so it treats "restart needed" as a check that crashed.
+  it.each<{ name: string; fail: (files: FakeSwapFiles) => FakeDatabaseBehaviour }>([
+    {
+      name: 'the number was perhaps written',
+      fail: (files) => {
+        files.databaseHeader = new InjectedFailure();
+        return { numberError: new InjectedFailure() };
+      },
+    },
+    {
+      name: 'P1 failed after the number',
+      fail: (files) => {
+        files.failOn('rename', PREVIOUS);
+        return {};
+      },
+    },
+  ])('restart needed because $name: the next start loses no data', async ({ name, fail }) => {
+    for (const checkFileLost of [false, true]) {
+      const broken = createDevice();
+      await broken.swap(undefined, fail(broken.files));
+      expect(startUpRow(broken.stat)).toBe('R12');
+      expect(dataSetAt(broken.stat, PREVIOUS)).toBe('old');
+
+      // The same state on a device where the fault has passed.
+      const device = createDevice();
+      device.stat.restore(broken.stat.snapshot());
+      // A power loss can take the unsynced file back: then the start checks again and goes on.
+      if (checkFileLost) device.stat.remove(real(CHECK_STARTED));
+
+      expect((await device.recover()).status).toBe(checkFileLost ? 'restored' : 'undone');
+      expect([name, dataSetAt(device.stat, DATA)]).toEqual([
+        name,
+        checkFileLost ? 'restored' : 'old',
+      ]);
+      expect(oldDataIsSafe(device.stat)).toBe(true);
+      runNormalStartCleanup(device);
+      expect(oldDataIsSafe(device.stat)).toBe(true);
+      expect(sizeOf(device.stat, SAFETY)).toBe(checkFileLost ? PENDING_ZIP_SIZE : SAFETY_ZIP_SIZE);
+    }
+  });
+
   const failing: FakeDatabaseBehaviour = { quickCheck: false };
+  const numberFails: FakeDatabaseBehaviour = { numberError: new InjectedFailure() };
   const cases: readonly {
     readonly name: string;
     readonly setup: Setup;
@@ -999,6 +1041,7 @@ describe('recoverInterruptedRestore – crashes in the swap and in recovery', ()
     },
     { name: 'folder fallback', setup: { safety: 'folder' }, swap: {}, recovery: {} },
     { name: 'failed check in the swap', setup: {}, swap: failing, recovery: {} },
+    { name: 'number not written', setup: {}, swap: numberFails, recovery: {} },
     { name: 'failed check in recovery', setup: {}, swap: {}, recovery: failing },
     { name: 'unreadable marker', setup: {}, swap: {}, recovery: {}, unreadable: true },
     {

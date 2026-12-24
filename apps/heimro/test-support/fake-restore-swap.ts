@@ -16,6 +16,7 @@ import {
   type RestoreSwapFiles,
   type SwapRestoredDataOutcome,
 } from '../services/backup/restore-swap';
+import { craftDatabase } from './crafted-backup';
 import { createFakeFileStat, type FakeFileStat } from './fake-file-stat';
 import { cutShortZip, storedZip } from './stored-zip';
 
@@ -84,6 +85,8 @@ interface FakeSwapFiles extends RestoreSwapFiles {
   failOn(mutation: Mutation, path: string): void;
   /** After `count` more mutations landed, every further one throws and changes nothing. */
   crashAfter(count: number): void;
+  /** What `readHeader` returns, or the error it rejects with; by default a header without a number. */
+  databaseHeader: Uint8Array | Error;
 }
 
 function createFakeSwapFiles(): FakeSwapFiles {
@@ -109,10 +112,16 @@ function createFakeSwapFiles(): FakeSwapFiles {
     if (fileStat.lstat(path) !== null) throw new Error('fake: entry exists');
   };
 
-  return {
+  const files: FakeSwapFiles = {
     documentDirectory: DOCUMENT,
     fileStat,
     log,
+    databaseHeader: craftDatabase(100),
+    readHeader: async (path) => {
+      log.push(`read-header ${relative(path)}`);
+      if (files.databaseHeader instanceof Error) throw files.databaseHeader;
+      return files.databaseHeader;
+    },
     rename: (from, to) =>
       mutate('rename', [from, to], () => {
         requireNothing(to);
@@ -140,6 +149,7 @@ function createFakeSwapFiles(): FakeSwapFiles {
       mutationsLeft = count;
     },
   };
+  return files;
 }
 
 /** The connection the fake database hands out. */
@@ -152,6 +162,8 @@ interface FakeDatabaseBehaviour {
   openError?: Error;
   /** The quick check's answer, or the error it throws. */
   quickCheck?: boolean | Error;
+  /** What writing the number throws; `databaseHeader` says what the file holds then. */
+  numberError?: Error;
   closeError?: Error;
 }
 
@@ -172,6 +184,10 @@ function createFakeDatabase(
       const answer = behaviour.quickCheck ?? true;
       if (answer instanceof Error) throw answer;
       return answer;
+    },
+    writeNumber: (connection, number) => {
+      log.push(`write-number ${connection.id} ${number}`);
+      if (behaviour.numberError !== undefined) throw behaviour.numberError;
     },
     close: (connection) => {
       log.push(`close ${connection.id}`);

@@ -22,12 +22,14 @@
  *   path. On iOS `create` first removes a dangling link at the name (see `createExpoGuardFile` in
  *   `expo-start-cleanup.ts`); the swap confirms the new file by `lstat` and `realpath` right after,
  *   which catches a redirect. The check on a device is #115.
+ * - `readHeader` only reads, so it leaves confirming the file to `readRestoreNumber`.
  */
 import { Directory, File, Paths } from 'expo-file-system';
 
 import { RenameAcrossFoldersError, RenameTargetExistsError } from '../database/expo-database-files';
 import { fileUriToPath, nameOf, parentOf, pathToFileUri } from '../database/paths';
 import type { FileStat } from '../files/file-stat';
+import { readDatabaseHeader } from './expo-check-copy';
 import { UnexpectedEntryKindError } from './expo-leftover-files';
 import type { LeftoverFiles } from './leftover-cleanup';
 import { confirmNamedEntry } from './named-entry';
@@ -77,6 +79,7 @@ export function createExpoRestoreSwapFiles(
       if (fileStat.lstat(path) !== null) throw new CreateTargetExistsError();
       new File(pathToFileUri(path)).create();
     },
+    readHeader: readDatabaseHeader,
     removeFile: (path) => leftoverFiles.removeFile(path),
     removeDirectory: (path) => leftoverFiles.removeDirectory(path),
   };

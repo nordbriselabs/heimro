@@ -1,10 +1,13 @@
 import { describe, expect, it } from '@jest/globals';
 
 import {
+  finishRestorePass,
   RestoredConnectionNotClosedError,
+  swapRestoredData,
   type RestoreCheckFailure,
   type RestoreSwapStep,
 } from '../../../services/backup/restore-swap';
+import { craftDatabase, HEADER_OFFSETS } from '../../../test-support/crafted-backup';
 import {
   CHECK_STARTED,
   cleanUpAfterStart,
@@ -40,6 +43,10 @@ import {
   type StartUpRow,
 } from '../../../test-support/fake-restore-swap';
 
+/** A log entry of the fake that renames, creates and deletes nothing. */
+const DATABASE_CALL = /^(open|quick-check|write-number|read-header|close) ?/;
+const WRITE_NUMBER = `write-number 1 ${CREATED_AT}`;
+
 describe('swapRestoredData – pass', () => {
   it('swaps, checks and finishes the pass in ADR-0012 order, handing the connection over', async () => {
     const { files, run, reports } = fixture();
@@ -53,6 +60,7 @@ describe('swapRestoredData – pass', () => {
       'createEmptyFile restore-check.started',
       'open',
       'quick-check 1',
+      WRITE_NUMBER,
       'rename data.previous data.discard',
       'removeFile backups/safety/safety.zip',
       'rename backups/safety/pending.zip backups/safety/safety.zip',
@@ -119,7 +127,7 @@ describe('swapRestoredData – safety backup missing (ADR-0029)', () => {
       const outcome = await run();
 
       expect(outcome).toEqual({ status: 'restored', connection: { id: 1 } });
-      expect(files.log.slice(5)).toEqual([
+      expect(files.log.slice(6)).toEqual([
         'rename data.previous data.discard',
         `rename data.discard data.damaged-${CREATED_AT}`,
         'removeFile restore.json',
@@ -195,9 +203,7 @@ describe('swapRestoredData – safety backup missing (ADR-0029)', () => {
   it('keeps a complete copy of the old data at every crash point of a pass', async () => {
     const complete = fixture({ pending: false });
     await complete.run();
-    const mutations = complete.files.log.filter(
-      (entry) => !/^(open|quick-check|close)/.test(entry),
-    );
+    const mutations = complete.files.log.filter((entry) => !DATABASE_CALL.test(entry));
     expect(mutations).toHaveLength(7);
     // The restored data is in data/ once the mutation that moves it there has run.
     const restoredInData = mutations.indexOf('rename restore-staging data') + 1;
@@ -245,7 +251,7 @@ describe('swapRestoredData – whose ZIP it is (ADR-0055 §4)', () => {
 
     expect((await run()).status).toBe('restored');
 
-    expect(files.log.slice(6, 8)).toEqual([
+    expect(files.log.slice(7, 9)).toEqual([
       `rename backups/safety/safety.zip backups/safety/kept-${CREATED_AT}.zip`,
       'rename backups/safety/pending.zip backups/safety/safety.zip',
     ]);
@@ -286,6 +292,35 @@ describe('swapRestoredData – whose ZIP it is (ADR-0055 §4)', () => {
     expect(files.fileStat.lstat(KEPT)).toBeNull();
   });
 
+  it('keeps both ZIPs if the app ends between their renames and the next start finishes', async () => {
+    const { files, run, reports, marker } = fixture({ source: 'safety-zip' });
+    // R11's two renames, restore-check.started, P1, then safety.zip → kept-<ms>.zip.
+    files.crashAfter(5);
+    await run();
+    const stat = files.fileStat;
+    expect([KEPT, SAFETY, PENDING].map((path) => sizeOf(stat, path))).toEqual([
+      SAFETY_ZIP_SIZE,
+      null,
+      PENDING_ZIP_SIZE,
+    ]);
+    expect(startUpRow(stat)).toBe('finish-pass');
+
+    // The next start: it does not know the source.
+    files.crashAfter(Number.POSITIVE_INFINITY);
+    const report = (): void => undefined;
+    expect(finishRestorePass({ files, report, createdAt: marker.createdAt })).toBeNull();
+    expect(startUpRow(stat)).toBe('normal');
+    cleanUpAfterStart(files, CREATED_AT + 1);
+
+    expect([KEPT, SAFETY, PENDING].map((path) => sizeOf(stat, path))).toEqual([
+      SAFETY_ZIP_SIZE,
+      PENDING_ZIP_SIZE,
+      null,
+    ]);
+    expect(dataSetAt(stat, DATA)).toBe('restored');
+    expect(reports).toHaveLength(1);
+  });
+
   it('deletes nothing if the picked safety.zip cannot be kept', async () => {
     const { files, run } = fixture({ source: 'safety-zip' });
     files.failOn('rename', SAFETY);
@@ -295,6 +330,170 @@ describe('swapRestoredData – whose ZIP it is (ADR-0055 §4)', () => {
     expect(sizeOf(files.fileStat, SAFETY)).toBe(SAFETY_ZIP_SIZE);
     expect(sizeOf(files.fileStat, PENDING)).toBe(PENDING_ZIP_SIZE);
     expect(startUpRow(files.fileStat)).toBe('finish-pass');
+  });
+});
+
+describe('swapRestoredData – the number of the restore (ADR-0055 §1)', () => {
+  const LOG = `${DATA}/home.db-wal`;
+  const FAILED_WRITE = {
+    name: 'InjectedFailure',
+    code: 'restoreSwapStepFailed',
+    step: 'R12-number',
+  };
+  const RESTART = { status: 'restart-required', step: 'R12-number', restored: false };
+  const HEADER_WITH_NUMBER = craftDatabase(100, {
+    [HEADER_OFFSETS.applicationId]: Math.floor(CREATED_AT / 2 ** 32),
+    [HEADER_OFFSETS.userVersion]: CREATED_AT % 2 ** 32,
+  });
+  const failingWrite = (setup: Setup = {}): Fixture =>
+    fixture(setup, { numberError: new InjectedFailure() });
+
+  it('checks everything, writes the number, passes, and only then hands over', async () => {
+    const { files, run } = fixture();
+    const stat = files.fileStat;
+    let photosChecked = false;
+    const { log } = files;
+    const push = log.push.bind(log);
+    log.push = (entry) => {
+      if (entry === WRITE_NUMBER) {
+        photosChecked = [PHOTO, INVOICE].every((path) =>
+          stat.calls.includes(`lstat ${DATA}/files/${path}`),
+        );
+      }
+      return push(entry);
+    };
+
+    const outcome = await run().then((result) => {
+      push('handed over');
+      return result;
+    });
+
+    expect(outcome).toEqual({ status: 'restored', connection: { id: 1 } });
+    expect(photosChecked).toBe(true);
+    const order = [
+      'quick-check 1',
+      WRITE_NUMBER,
+      'rename data.previous data.discard',
+      'rename backups/safety/pending.zip backups/safety/safety.zip',
+      'removeFile restore.json',
+      'removeFile restore-check.started',
+      'handed over',
+    ];
+    expect(log.filter((entry) => order.includes(entry))).toEqual(order);
+    // The same connection all the way: never closed, never opened again.
+    expect(log.filter((entry) => /^(open|close)/.test(entry))).toEqual(['open']);
+  });
+
+  it('writes no number if the check fails', async () => {
+    const { files, run } = fixture({}, { quickCheck: false });
+
+    await run();
+
+    expect(files.log).not.toContain(WRITE_NUMBER);
+  });
+
+  it.each([
+    { name: 'no log', log: null },
+    { name: 'an empty log', log: 0 },
+  ])('rolls back a write that surely did not land: $name', async ({ log }) => {
+    const { files, run, reports } = failingWrite();
+    if (log !== null) files.fileStat.addFile(real(`${STAGING}/home.db-wal`), log);
+
+    expect(await run()).toEqual({ status: 'undone', check: 'number' });
+
+    // Closed first, then read, and only then the marker is renamed.
+    expect(files.log.slice(5)).toEqual([
+      WRITE_NUMBER,
+      'close 1',
+      'read-header data/home.db',
+      'rename restore.json restore-rollback.json',
+      'rename data data.failed',
+      'rename data.previous data',
+      'removeDirectory data.failed',
+      'removeFile backups/safety/pending.zip',
+      'removeFile restore-check.started',
+      'removeFile restore-rollback.json',
+    ]);
+    expect(dataSetAt(files.fileStat, DATA)).toBe('old');
+    expect(startUpRow(files.fileStat)).toBe('normal');
+    expect(reports).toEqual([
+      FAILED_WRITE,
+      { name: 'InjectedFailure', code: 'number', step: 'R12' },
+    ]);
+  });
+
+  it.each<{ readonly name: string; readonly change: (files: Fixture['files']) => void }>([
+    {
+      name: 'the commit landed and the close brought it into the file',
+      change: (files) => (files.databaseHeader = HEADER_WITH_NUMBER),
+    },
+    {
+      name: 'the log is not empty although the close reported no error',
+      change: (files) => files.fileStat.addFile(real(`${STAGING}/home.db-wal`), 4152),
+    },
+  ])('renames nothing and asks for a restart if $name', async ({ change }) => {
+    const { files, run, reports } = failingWrite();
+    change(files);
+
+    expect(await run()).toEqual(RESTART);
+
+    expect(files.log.slice(5)).toEqual([WRITE_NUMBER, 'close 1', 'read-header data/home.db']);
+    expect(startUpRow(files.fileStat)).toBe('R12');
+    expectCompleteData(files.fileStat, 'R12', true);
+    expect(sizeOf(files.fileStat, PENDING)).toBe(PENDING_ZIP_SIZE);
+    expect(reports).toEqual([FAILED_WRITE]);
+  });
+
+  it.each<{ readonly name: string; readonly change: (files: Fixture['files']) => void }>([
+    {
+      name: 'the header',
+      change: (files) => (files.databaseHeader = new InjectedFailure()),
+    },
+    {
+      name: 'the size of the log',
+      change: (files) => files.fileStat.failOn('lstat', LOG, new InjectedFailure()),
+    },
+  ])('asks for a restart if $name cannot be read', async ({ change }) => {
+    const { files, run, reports } = failingWrite();
+    change(files);
+
+    expect(await run()).toEqual(RESTART);
+
+    expect(startUpRow(files.fileStat)).toBe('R12');
+    expect(reports).toEqual([FAILED_WRITE, { ...FAILED_WRITE, step: 'R12-read-number' }]);
+  });
+
+  it('asks for a restart if something else than a file sits at the name of the log', async () => {
+    const { files, run } = failingWrite();
+    files.fileStat.addDirectory(real(`${STAGING}/home.db-wal`));
+
+    expect(await run()).toEqual(RESTART);
+  });
+
+  it('reads nothing while the connection may still be open', async () => {
+    const { files, run, reports } = fixture(
+      {},
+      { numberError: new InjectedFailure(), closeError: new InjectedFailure() },
+    );
+
+    expect(await run()).toEqual({ ...RESTART, connectionMayBeOpen: true });
+
+    expect(files.log.slice(5)).toEqual([WRITE_NUMBER, 'close 1']);
+    expect(startUpRow(files.fileStat)).toBe('R12');
+    expect(reports).toEqual([FAILED_WRITE, { ...FAILED_WRITE, step: 'close-before-restart' }]);
+  });
+
+  it('writes no number when a start goes on with the swap', async () => {
+    const { files, database, marker } = fixture({ row: 'R11-second' });
+    const report = (): void => undefined;
+
+    const outcome = await swapRestoredData(
+      { files, database, marker, source: 'other', report },
+      'R11-staging',
+    );
+
+    expect(outcome.status).toBe('restored');
+    expect(files.log).not.toContain(WRITE_NUMBER);
   });
 });
 
@@ -599,7 +798,7 @@ describe('swapRestoredData – a step fails at runtime', () => {
       restored: false,
       row: 'R11-second',
     },
-    { name: 'P1', mutation: 'rename', path: PREVIOUS, step: 'P1', restored: false, row: 'R12' },
+    { name: 'P1', mutation: 'rename', path: PREVIOUS, step: 'P1', restored: true, row: 'R12' },
     {
       name: 'P2 delete',
       mutation: 'removeFile',
@@ -787,7 +986,7 @@ describe('swapRestoredData – a step fails at runtime', () => {
     expect(outcome).toEqual({
       status: 'restart-required',
       step: 'P1',
-      restored: false,
+      restored: true,
       connectionMayBeOpen: true,
     });
     expect(setup.reports).toEqual([
@@ -864,7 +1063,7 @@ describe('swapRestoredData – a crash at any point', () => {
   async function mutationCount(setup: Setup, behaviour: FakeDatabaseBehaviour): Promise<number> {
     const complete = fixture(setup, behaviour);
     await complete.run();
-    return complete.files.log.filter((entry) => !/^(open|quick-check|close)/.test(entry)).length;
+    return complete.files.log.filter((entry) => !DATABASE_CALL.test(entry)).length;
   }
 
   interface CrashCase {

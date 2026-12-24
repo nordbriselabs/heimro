@@ -451,7 +451,7 @@ describe('prepareRestore', () => {
       'a database that is none': {
         archive: (entries) => withDatabase(entries, { data: bytesOf('no database'.repeat(20)) }),
         failure: { code: 'backup-corrupted', reason: 'header' },
-        report: { name: 'BackupError', code: 'backup-corrupted', step: 'R4-R7' },
+        report: { name: 'RestoreStagingFailure', code: 'backup-corrupted', step: 'R2' },
       },
       'a referenced file the backup does not hold': {
         archive: (entries) => craftBackup(entries, { schemaVersion: liveSchemaVersion() }),
