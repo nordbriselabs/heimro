@@ -17,7 +17,7 @@ import {
   type SwapRestoredDataOutcome,
 } from '../services/backup/restore-swap';
 import { createFakeFileStat, type FakeFileStat } from './fake-file-stat';
-import { storedZip } from './stored-zip';
+import { cutShortZip, storedZip } from './stored-zip';
 
 /** The document directory as the app names it, and where it really is (`/var` → `/private/var`). */
 const DOCUMENT = '/var/doc';
@@ -326,15 +326,17 @@ function expectCompleteData(stat: FakeFileStat, row: StartUpRow, passed: boolean
   }
 }
 
-/** Every name a restore uses in the document directory and in `backups/safety/`. */
-const KNOWN_NAMES = [
-  ...['data', 'data.previous', 'data.failed', 'data.discard', 'restore-staging', 'backups'],
-  ...['restore.json', 'restore.json.partial', 'restore-rollback.json', 'restore-check.started'],
-  ...[`data.damaged-${CREATED_AT}`, 'safety', 'safety.zip', 'pending.zip'],
-  `kept-${CREATED_AT}.zip`,
-];
+/** The names of the entries stored directly in the folder `path`. */
+function namesIn(stat: FakeFileStat, path: string): string[] {
+  const folder = `${real(path)}/`;
+  return stat
+    .snapshot()
+    .filter(([entry]) => entry.startsWith(folder))
+    .map(([entry]) => entry.slice(folder.length))
+    .filter((name) => !name.includes('/'));
+}
 
-/** The real leftover cleanup of a normal start at `now`, with an intact `safety.zip` if there is one. */
+/** The real leftover cleanup of a normal start at `now`. A ZIP ends intact if it has its full size. */
 function cleanUpAfterStart(files: FakeSwapFiles, now: number): void {
   const stat = files.fileStat;
   const result = runLeftoverCleanup({
@@ -345,10 +347,7 @@ function cleanUpAfterStart(files: FakeSwapFiles, now: number): void {
         if (type === 'symlink' || type === 'other') throw new Error('unexpected entry');
         return type;
       },
-      list: (path) =>
-        [...KNOWN_NAMES, `data.damaged-${now}`].filter(
-          (name) => stat.lstat(`${path}/${name}`) !== null,
-        ),
+      list: (path) => namesIn(stat, path),
       size: () => {
         throw new Error('the cleanup reads no size');
       },
@@ -356,8 +355,9 @@ function cleanUpAfterStart(files: FakeSwapFiles, now: number): void {
       removeDirectory: (path) => files.removeDirectory(path),
       clearDirectory: () => ({ keptByName: 0, refused: [] }),
       rename: (from, to) => files.rename(from, to),
-      readEnd: (_path, maxLength) => {
-        const bytes = storedZip();
+      readEnd: (path, maxLength) => {
+        const isWhole = [PENDING_ZIP_SIZE, SAFETY_ZIP_SIZE].includes(sizeOf(stat, path) ?? 0);
+        const bytes = isWhole ? storedZip() : cutShortZip();
         return { size: bytes.length, tail: bytes.slice(-maxLength) };
       },
     },

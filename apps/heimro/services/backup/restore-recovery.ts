@@ -34,7 +34,7 @@
  * - `data.failed/` next to `restore.json`, or next to both `data/` and `data.previous/`: only the
  *   rollback creates it, after the marker is renamed, by moving `data/` there;
  * - `data.discard/` in any row but `finish-pass`: only P1 creates it, by moving `data.previous/`
- *   there. Finishing the row would leave it to the cleanup, which may delete it.
+ *   there. Finishing the row would leave it to the cleanup, which sets it aside.
  *
  * **A crash during recovery** leaves a row of the same table, since the steps are the same, so the
  * next start goes on. A check that crashed left `restore-check.started`, so the next start rolls

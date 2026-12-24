@@ -1,8 +1,8 @@
 /**
  * Whether a finished archive still ends the way the ZIP writer ends it (ADR-0012, sections 5, 6
  * and 9). expo-file-system has no `fsync`, so a power loss can cut a just-written file short; the
- * app offers a ZIP for sharing or restoring, and deletes `data.discard/` behind `safety.zip`, only
- * if its end record is intact. This is the cheap check of the last bytes, for backups and support
+ * app offers a ZIP for sharing or restoring only if its end record is intact, and deletes a leftover
+ * `pending.zip.partial` only if it is not. This is the cheap check of the last bytes, for backups and support
  * data alike; a restore still reads the whole archive strictly (`copyBackupEntries`).
  */
 

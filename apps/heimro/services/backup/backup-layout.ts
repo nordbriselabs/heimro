@@ -82,10 +82,10 @@ export const DATA_PREVIOUS_FOLDER = 'data.previous';
 /** The restored data after a failed R12 check, between the rollback's renames and its delete. */
 export const DATA_FAILED_FOLDER = 'data.failed';
 
-/** The old data after a passed restore (P1), deleted by the next leftover cleanup. */
+/** The old data after a passed restore (P1); the next leftover cleanup sets it aside. */
 export const DATA_DISCARD_FOLDER = 'data.discard';
 
-/** Old data kept by the folder fallback; only the user deletes it. */
+/** Data set aside by a restore, a start or the leftover cleanup; only the user deletes it. */
 export const DATA_DAMAGED_PREFIX = 'data.damaged-';
 
 /**

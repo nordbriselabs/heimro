@@ -489,14 +489,14 @@ describe('recoverInterruptedRestore – safety backup missing (ADR-0029 §8)', (
     expect(dataSetAt(device.stat, DAMAGED)).toBe('old');
   });
 
-  it('finish-pass with pending.zip: the next cleanup deletes data.discard/', async () => {
+  it('finish-pass with pending.zip: the next cleanup sets data.discard/ aside', async () => {
     const device = await deviceIn('finish-pass');
 
     await device.recover();
     expect(dataSetAt(device.stat, DISCARD)).toBe('old');
     runNormalStartCleanup(device);
     expect(device.stat.lstat(DISCARD)).toBeNull();
-    expect(device.stat.lstat(DAMAGED)).toBeNull();
+    expect(dataSetAt(device.stat, DAMAGED_NOW)).toBe('old');
     expect(sizeOf(device.stat, SAFETY)).toBe(PENDING_ZIP_SIZE);
     expect(dataSetAt(device.stat, DATA)).toBe('restored');
   });

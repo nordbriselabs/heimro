@@ -23,6 +23,7 @@ import {
   FAKE_DOCUMENT_DIRECTORY,
   type FakeLeftoverFiles,
 } from '../../../test-support/fake-leftover-files';
+import { storedZip } from '../../../test-support/stored-zip';
 
 const PENDING_ZIP = `${FAKE_DOCUMENT_DIRECTORY}/backups/safety/pending.zip`;
 const GUARD_FILE = `${FAKE_DOCUMENT_DIRECTORY}/${START_CLEANUP_GUARD_FILE}`;
@@ -148,6 +149,58 @@ describe('runDataOperation', () => {
 
       expect(outcome).toEqual({ status: 'done', value: kind });
       expect(reported.map((error) => error.step)).toEqual(['restore-recovery-guard']);
+    },
+  );
+
+  // The backup never looks at them; the restore ends in R8 (`safety-backup.test.ts`).
+  it.each(['backup', 'restore'] as const)(
+    'runs the %s when neither pending ZIP can be renamed, and keeps both (ADR-0055 §4)',
+    async (kind) => {
+      const files = createFakeLeftoverFiles();
+      const reported: LeftoverCleanupFailedError[] = [];
+      for (const path of [PENDING_ZIP, `${PENDING_ZIP}.partial`]) {
+        files.addFile(path, storedZip());
+        files.failOn('rename', path);
+      }
+      const before = files.entries();
+      const options = optionsFor(files, kind);
+
+      const outcome = await runDataOperation(
+        {
+          ...options,
+          cleanup: { ...options.cleanup, reportError: (error) => reported.push(error) },
+        },
+        async () => kind,
+      );
+
+      expect(outcome).toEqual({ status: 'done', value: kind });
+      expect(reported.map(({ step }) => step)).toEqual(['pending-zip-partial', 'pending-zip']);
+      expect(files.entries()).toEqual(before);
+    },
+  );
+
+  it.each(['backup', 'restore'] as const)(
+    'runs the %s next to a data.damaged-<ms>/ folder nobody can read (ADR-0055 §4)',
+    async (kind) => {
+      const files = createFakeLeftoverFiles();
+      const damaged = `${FAKE_DOCUMENT_DIRECTORY}/data.damaged-1000`;
+      files.addFile(`${damaged}/home.db`);
+      for (const operation of ['kind', 'list', 'size', 'readEnd'] as const) {
+        files.failOn(operation, damaged);
+      }
+      files.addDirectory(`${FAKE_DOCUMENT_DIRECTORY}/data`);
+      files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/data.discard/home.db`);
+
+      const outcome = await runDataOperation(optionsFor(files, kind), async () => kind);
+
+      expect(outcome).toEqual({ status: 'done', value: kind });
+      expect(files.entries()).toEqual([
+        'data',
+        'data.damaged-1000',
+        'data.damaged-1000/home.db',
+        'data.damaged-1001',
+        'data.damaged-1001/home.db',
+      ]);
     },
   );
 

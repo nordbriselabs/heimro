@@ -22,6 +22,9 @@ const STAGING = `${FAKE_DOCUMENT_DIRECTORY}/restore-staging`;
 const NOTICED = `${FAKE_DOCUMENT_DIRECTORY}/restore-interrupted.noticed`;
 const RECOVERY_GUARD = `${FAKE_DOCUMENT_DIRECTORY}/restore-recovery.started`;
 
+/** `kept-<ms>.zip` of a cleanup at `NOW`, relative to the document directory. */
+const KEPT = `backups/safety/kept-${NOW}.zip`;
+
 /** The live data, which every test checks is left as it was. */
 function withLiveData(files: FakeLeftoverFiles): void {
   files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/data/home.db`, new Uint8Array([1, 2, 3]));
@@ -81,6 +84,7 @@ describe('runLeftoverCleanup', () => {
     expect(files.entries()).toEqual([
       'backups',
       'backups/safety',
+      KEPT,
       'backups/safety/safety.zip',
       ...LIVE_DATA,
     ]);
@@ -317,7 +321,12 @@ describe('runLeftoverCleanup', () => {
         expect(result).toBe('done');
         expect(stepsOf(errors)).toEqual(['restore-recovery-guard']);
         expect((errors[0] as Error).message).not.toContain('/');
-        expect(files.entries()).toEqual(['backups', 'backups/safety', 'restore-recovery.started']);
+        expect(files.entries()).toEqual([
+          'backups',
+          'backups/safety',
+          KEPT,
+          'restore-recovery.started',
+        ]);
       },
     );
   });
@@ -340,16 +349,15 @@ describe('runLeftoverCleanup', () => {
     expect(files.entries()).toEqual([
       'backups',
       'backups/safety',
+      KEPT,
       ...LIVE_DATA,
       'restore-staging',
       'restore-staging/home.db',
     ]);
   });
 
-  it.each<[LeftoverCleanupStep, 'removeFile' | 'list', string]>([
+  it.each<[LeftoverCleanupStep, 'removeFile', string]>([
     ['partial', 'removeFile', `${FAKE_DOCUMENT_DIRECTORY}/restore.json.partial`],
-    ['pending-zip', 'removeFile', PENDING_ZIP],
-    ['partial', 'list', `${FAKE_DOCUMENT_DIRECTORY}/backups/safety`],
     ['restore-check-started', 'removeFile', `${FAKE_DOCUMENT_DIRECTORY}/restore-check.started`],
   ])('reports a failed %s step', (step, operation, path) => {
     const files = createFakeLeftoverFiles();
@@ -916,24 +924,22 @@ describe('runLeftoverCleanup', () => {
       `data.damaged-${NOW}/home.db`,
     ];
 
-    it('is deleted when the end record of safety.zip is intact', () => {
+    // Nothing about `safety.zip` proves that it holds this data (ADR-0055 §4).
+    it.each<[string, (files: FakeLeftoverFiles) => void]>([
+      ['is intact', (files) => files.addFile(SAFETY_ZIP, storedZip())],
+      ['was cut short', (files) => files.addFile(SAFETY_ZIP, storedZip().slice(0, -1))],
+      ['is a folder', (files) => files.addDirectory(SAFETY_ZIP)],
+      [
+        'cannot be read',
+        (files) => {
+          files.addFile(SAFETY_ZIP, storedZip());
+          files.failOn('readEnd', SAFETY_ZIP);
+        },
+      ],
+    ])('is kept as data.damaged-<ms>/ when safety.zip %s', (_case, addSafetyZip) => {
       const files = createFakeLeftoverFiles();
       withDiscard(files);
-      files.addFile(SAFETY_ZIP, storedZip());
-
-      expect(run(files)).toEqual({ result: 'done', errors: [] });
-      expect(files.entries()).toEqual([
-        'backups',
-        'backups/safety',
-        'backups/safety/safety.zip',
-        ...LIVE_DATA,
-      ]);
-    });
-
-    it('is kept as data.damaged-<ms>/ when safety.zip was cut short', () => {
-      const files = createFakeLeftoverFiles();
-      withDiscard(files);
-      files.addFile(SAFETY_ZIP, storedZip().slice(0, -1));
+      addSafetyZip(files);
 
       expect(run(files)).toEqual({ result: 'done', errors: [] });
       expect(files.entries()).toEqual(
@@ -944,16 +950,20 @@ describe('runLeftoverCleanup', () => {
     it.each<[string, (files: FakeLeftoverFiles) => void]>([
       ['data/ is missing', () => undefined],
       ['data/ is a file', (files) => files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/data`)],
-    ])('is kept as data.damaged-<ms>/ when %s', (_case, addData) => {
+    ])('stays where it is when %s, since the start needs it there', (_case, addData) => {
       const files = createFakeLeftoverFiles();
       addData(files);
       files.addFile(`${DISCARD}/home.db`);
-      files.addFile(`${DISCARD}/files/photo/old.jpg`);
       files.addFile(SAFETY_ZIP, storedZip());
-      const others = files.entries().filter((entry) => !entry.startsWith('data.discard'));
+      const before = files.entries();
 
-      expect(run(files)).toEqual({ result: 'done', errors: [] });
-      expect(files.entries()).toEqual([...others, ...DAMAGED].sort());
+      const { result, errors } = run(files);
+
+      expect(result).toBe('failed');
+      expect(stepsOf(errors)).toEqual(['data-discard']);
+      expect((errors[0] as Error).cause).toMatchObject({ code: 'discardWithoutData' });
+      expect(((errors[0] as Error).cause as Error).message).not.toContain('/');
+      expect(files.entries()).toEqual(before);
     });
 
     it.each(['data.previous', 'data.failed'])(
@@ -979,36 +989,26 @@ describe('runLeftoverCleanup', () => {
       },
     );
 
-    it('is kept as data.damaged-<ms>/ when safety.zip is a folder', () => {
+    it('takes the next free number, and never replaces a folder set aside before', () => {
       const files = createFakeLeftoverFiles();
-      withDiscard(files);
-      files.addDirectory(SAFETY_ZIP);
+      withLiveData(files);
+      const old = Uint8Array.from([8]);
+      files.addFile(`${DISCARD}/home.db`, old);
+      files.addDirectory(`${FAKE_DOCUMENT_DIRECTORY}/data.damaged-${NOW}`);
+      files.addDirectory(`${FAKE_DOCUMENT_DIRECTORY}/data.damaged-${NOW + 1}`);
 
       expect(run(files)).toEqual({ result: 'done', errors: [] });
-      expect(files.entries()).toEqual(
-        ['backups', 'backups/safety', 'backups/safety/safety.zip', ...LIVE_DATA, ...DAMAGED].sort(),
-      );
-    });
 
-    it('is kept as data.damaged-<ms>/ when safety.zip cannot be read, and reports it', () => {
-      const files = createFakeLeftoverFiles();
-      withDiscard(files);
-      files.addFile(SAFETY_ZIP, storedZip());
-      files.failOn('readEnd', SAFETY_ZIP);
-
-      const { result, errors } = run(files);
-
-      expect(result).toBe('done');
-      expect(stepsOf(errors)).toEqual(['safety-zip-check']);
-      expect(files.entries()).toEqual(
-        ['backups', 'backups/safety', 'backups/safety/safety.zip', ...LIVE_DATA, ...DAMAGED].sort(),
-      );
+      const target = `${FAKE_DOCUMENT_DIRECTORY}/data.damaged-${NOW + 2}/home.db`;
+      expect(files.bytesOf(target)).toEqual(old);
+      expect(files.entries()).toContain(`data.damaged-${NOW}`);
+      expect(files.entries()).not.toContain('data.discard');
     });
 
     it('stays where it is when the rename fails, and the cleanup fails', () => {
       const files = createFakeLeftoverFiles();
       withDiscard(files);
-      files.addDirectory(`${FAKE_DOCUMENT_DIRECTORY}/data.damaged-${NOW}`);
+      files.failOn('rename', DISCARD);
       const before = files.entries();
 
       const { result, errors } = run(files);
@@ -1017,18 +1017,143 @@ describe('runLeftoverCleanup', () => {
       expect(stepsOf(errors)).toEqual(['data-discard']);
       expect(files.entries()).toEqual(before);
     });
+  });
 
-    it('stays where it is when deleting it fails', () => {
+  describe('the safety backup of an interrupted restore (ADR-0055 §4)', () => {
+    const PARTIAL = `${PENDING_ZIP}.partial`;
+    const SAFETY = `${FAKE_DOCUMENT_DIRECTORY}/backups/safety`;
+    const EARLIER = Uint8Array.from([5, 5]);
+    const inDocuments = (name: string): string => `${FAKE_DOCUMENT_DIRECTORY}/${name}`;
+
+    /** Live data and the `safety.zip` of an earlier restore, which no cleanup may change. */
+    function device(): FakeLeftoverFiles {
       const files = createFakeLeftoverFiles();
-      withDiscard(files);
-      files.addFile(SAFETY_ZIP, storedZip());
-      files.failOn('removeDirectory', DISCARD);
+      withLiveData(files);
+      files.addFile(SAFETY_ZIP, EARLIER);
+      return files;
+    }
+
+    /** What is in `backups/safety/` besides the unchanged `safety.zip`. */
+    function othersInSafety(files: FakeLeftoverFiles): string[] {
+      expect(files.bytesOf(SAFETY_ZIP)).toEqual(EARLIER);
+      return files
+        .entries()
+        .filter(
+          (name) => name.startsWith('backups/safety/') && name !== 'backups/safety/safety.zip',
+        );
+    }
+
+    it.each<[string, Uint8Array]>([
+      ['intact', storedZip()],
+      ['cut short', storedZip().slice(0, -1)],
+      ['empty', new Uint8Array()],
+    ])('keeps a pending.zip that is %s, without reading it', (_case, bytes) => {
+      const files = device();
+      files.addFile(PENDING_ZIP, bytes);
+      files.failOn('readEnd', PENDING_ZIP);
+
+      expect(run(files)).toEqual({ result: 'done', errors: [] });
+
+      expect(othersInSafety(files)).toEqual([KEPT]);
+      expect(files.bytesOf(inDocuments(KEPT))).toEqual(bytes);
+    });
+
+    it('keeps every one under a number of its own, also with the clock set back', () => {
+      const files = device();
+      for (const [index, now] of [NOW, NOW, NOW - 5].entries()) {
+        files.addFile(PENDING_ZIP, Uint8Array.from([index]));
+        const result = runLeftoverCleanup({
+          files,
+          now: () => now,
+          reportError: (error) => {
+            throw error;
+          },
+          snapshotWritesSettled: () => true,
+        });
+        expect(result).toBe('done');
+      }
+
+      const kept = [NOW - 5, NOW, NOW + 1].map((ms) => `backups/safety/kept-${ms}.zip`);
+      expect(othersInSafety(files)).toEqual(kept);
+      expect(kept.map((name) => files.bytesOf(inDocuments(name))?.[0])).toEqual([2, 0, 1]);
+    });
+
+    it('keeps a pending.zip.partial that ends intact, next to a pending.zip', () => {
+      const files = device();
+      files.addFile(PARTIAL, storedZip());
+      files.addFile(PENDING_ZIP, Uint8Array.from([1]));
+
+      expect(run(files)).toEqual({ result: 'done', errors: [] });
+
+      const second = `backups/safety/kept-${NOW + 1}.zip`;
+      expect(othersInSafety(files)).toEqual([KEPT, second]);
+      expect(files.bytesOf(inDocuments(KEPT))).toEqual(storedZip());
+      expect(files.bytesOf(inDocuments(second))).toEqual(Uint8Array.from([1]));
+    });
+
+    it('keeps a pending.zip.partial whose end cannot be read, and reports that', () => {
+      const files = device();
+      files.addFile(PARTIAL, storedZip().slice(0, -1));
+      files.failOn('readEnd', PARTIAL);
 
       const { result, errors } = run(files);
 
-      expect(result).toBe('failed');
-      expect(stepsOf(errors)).toEqual(['data-discard']);
-      expect(files.entries()).toContain('data.discard/home.db');
+      expect(result).toBe('done');
+      expect(stepsOf(errors)).toEqual(['pending-zip-partial']);
+      expect(othersInSafety(files)).toEqual([KEPT]);
+    });
+
+    it.each<[string, Uint8Array]>([
+      ['cut short', storedZip().slice(0, -1)],
+      ['empty', new Uint8Array()],
+    ])('deletes a pending.zip.partial that is %s', (_case, bytes) => {
+      const files = device();
+      files.addFile(PARTIAL, bytes);
+
+      expect(run(files)).toEqual({ result: 'done', errors: [] });
+      expect(othersInSafety(files)).toEqual([]);
+    });
+
+    it('sets a folder at either name aside, and never deletes it', () => {
+      const files = device();
+      files.addFile(`${PARTIAL}/a`);
+      files.addFile(`${PENDING_ZIP}/b`);
+
+      expect(run(files)).toEqual({ result: 'done', errors: [] });
+      const second = `backups/safety/kept-${NOW + 1}.zip`;
+      expect(othersInSafety(files)).toEqual([KEPT, `${KEPT}/a`, second, `${second}/b`]);
+    });
+
+    it.each<[LeftoverCleanupStep, 'rename' | 'removeFile' | 'list' | 'kind', string]>([
+      ['pending-zip', 'rename', PENDING_ZIP],
+      ['pending-zip-partial', 'removeFile', PARTIAL],
+      ['pending-zip-partial', 'kind', PARTIAL],
+      ['pending-zip', 'list', SAFETY],
+      ['pending-zip', 'kind', SAFETY],
+    ])('only reports a failed %s step (%s) and still ends as done', (step, operation, path) => {
+      const files = device();
+      files.addFile(PARTIAL, storedZip().slice(0, -1));
+      files.addFile(PENDING_ZIP, storedZip());
+      files.failOn(operation, path);
+
+      const { result, errors } = run(files);
+
+      expect(result).toBe('done');
+      expect(stepsOf(errors)).toEqual([step]);
+      expect((errors[0] as Error).message).not.toContain('/');
+      const left = files.bytesOf(PENDING_ZIP) ?? files.bytesOf(inDocuments(KEPT));
+      expect(left).toEqual(storedZip());
+    });
+
+    it('never follows or removes a link at either name', () => {
+      const files = device();
+      files.addLink(PARTIAL);
+      const { result, errors } = run(files);
+
+      expect(result).toBe('done');
+      expect(stepsOf(errors)).toEqual(['pending-zip-partial']);
+      expect((errors[0] as Error).cause).toBeInstanceOf(EntryTypeRefusedError);
+      expect(othersInSafety(files)).toEqual(['backups/safety/pending.zip.partial']);
     });
   });
 });

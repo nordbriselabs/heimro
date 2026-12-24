@@ -215,13 +215,10 @@ function copiesOfEntry(state: DeviceState): number {
   return state.files.filter(([path]) => path.endsWith(inFolder)).length;
 }
 
-/** The data from before the restore is complete in a folder, or this restore's backup of it is. */
-function oldDataIsKept(state: DeviceState): boolean {
+/** The data from before the restore is complete in a folder, whatever the folder is called now. */
+function oldFolderIsKept(state: DeviceState): boolean {
   const { fileStat } = filesOf(state);
-  return (
-    state.files.some(([path]) => dataSetAt(fileStat, path) === 'old') ||
-    [SAFETY, PENDING].some((path) => sizeOf(fileStat, path) === PENDING_ZIP_SIZE)
-  );
+  return state.files.some(([path]) => dataSetAt(fileStat, path) === 'old');
 }
 
 /** `state` after one more start, "Erneut versuchen" and the cleanup, which only an open app runs. */
@@ -241,7 +238,7 @@ describe('a power loss undoes renames and deletes after a passed restore (#396, 
   const renamedData: FileChange = { kind: 'rename', from: DATA, to: PREVIOUS };
 
   it.each(['zip', 'folder'] as const)(
-    'neither the new entries nor the last copy of the old data is deleted (safety: %s)',
+    'neither the new entries nor the folder with the old data is deleted (safety: %s)',
     async (safety) => {
       const first = await startApp(passed(safety));
       expect(first.automatic?.status).toBe('restored');
@@ -254,16 +251,67 @@ describe('a power loss undoes renames and deletes after a passed restore (#396, 
           // Also with a marker that is there but unreadable.
           const state = cut === undefined ? back : losePower(back, cut);
           const end = await afterNextStart(state);
-          const kept = copiesOfEntry(end) === 1 && oldDataIsKept(end);
-          (kept ? keptRows : lostRows).add(rowOf(state));
+          expect(oldFolderIsKept(end)).toBe(true);
+          // Without a marker the cleanup deletes `restore-staging/` (#406).
+          const unmarkedStaging =
+            rowOf(state) === 'normal' && filesOf(state).fileStat.lstat(STAGING) !== null;
+          if (unmarkedStaging) continue;
+          (copiesOfEntry(end) === 1 ? keptRows : lostRows).add(rowOf(state));
         }
       }
-      expect([...keptRows]).toEqual(expect.arrayContaining(['R11', 'finish-pass']));
-      // Left to #406: a rollback over the new entries, and a cleanup that finds no marker.
-      const gaps: StartUpRow[] = ['R11-second', 'R12', 'normal'];
+      expect([...keptRows]).toEqual(expect.arrayContaining(['R11', 'finish-pass', 'normal']));
+      // Left to the start in #411: a rollback over the new entries.
+      const gaps: StartUpRow[] = ['R11-second', 'R12'];
       expect([...lostRows].filter((row) => !gaps.includes(row))).toEqual([]);
     },
     60_000,
+  );
+
+  it.each<[string, (size: number) => number | null]>([
+    ['whole', (size) => size],
+    ['cut short', () => 100],
+    ['gone', () => null],
+  ])(
+    'keeps the old data next to an older safety.zip if the new safety backup is %s',
+    async (_label, sizeAfter) => {
+      const first = await startApp(passed('zip'));
+      const session = runSession(first.after);
+      const PENDING_PARTIAL = `${PENDING}.partial`;
+      /** B8 of the safety backup, which the running restore did before `passed`. */
+      const renamedZip: FileChange = { kind: 'rename', from: PENDING_PARTIAL, to: PENDING };
+      const inSafety = first.changes.filter((change) =>
+        (change.kind === 'delete' ? change.path : change.from).includes('/backups/safety/'),
+      );
+      expect(inSafety).toHaveLength(2);
+      const found = new Set<string>();
+      for (const lost of selectionsOf([renamedZip, ...inSafety, ...session.changes])) {
+        const back = losePower(session.after, undefined, lost);
+        const pending = [PENDING, PENDING_PARTIAL].map(real);
+        const files = back.files.flatMap(([path, entry]): (typeof back.files)[number][] => {
+          if (!pending.includes(path) || entry.type !== 'file') return [[path, entry]];
+          const size = sizeAfter(entry.size);
+          return size === null ? [] : [[path, { ...entry, size }]];
+        });
+        const state = { ...back, files };
+        const { fileStat } = filesOf(state);
+        for (const path of [DISCARD, PENDING, PENDING_PARTIAL]) {
+          if (fileStat.lstat(path) !== null) found.add(path);
+        }
+
+        const end = await afterNextStart(state);
+
+        expect(oldFolderIsKept(end)).toBe(true);
+        const after = filesOf(end).fileStat;
+        expect(sizeOf(after, SAFETY)).toBe(sizeOf(fileStat, SAFETY));
+        expect([dataOf(end), copiesOfEntry(end)]).toEqual(['restored', 1]);
+        // R8 of the next restore needs both names, and `data.discard/` is P1's target.
+        for (const path of [DISCARD, PENDING, PENDING_PARTIAL]) {
+          expect(after.lstat(path)).toBeNull();
+        }
+      }
+      const present = sizeAfter(PENDING_ZIP_SIZE) === null ? [] : [PENDING, PENDING_PARTIAL];
+      expect(found).toEqual(new Set([DISCARD, ...present]));
+    },
   );
 
   it('keeps the entries of both sessions if it strikes again after the undo', async () => {
@@ -281,7 +329,7 @@ describe('a power loss undoes renames and deletes after a passed restore (#396, 
       const state = losePower(second.after, undefined, again);
       const end = await afterNextStart(state);
       expect(sizeOf(filesOf(end).fileStat, ADDED_ENTRY)).toBe(ADDED_ENTRY_SIZE);
-      expect(oldDataIsKept(end)).toBe(true);
+      expect(oldFolderIsKept(end)).toBe(true);
       // Without a marker the cleanup deletes `restore-staging/` (#406).
       const { fileStat } = filesOf(state);
       const unmarked = rowOf(state) === 'normal' && fileStat.lstat(STAGING) !== null;

@@ -11,6 +11,7 @@ import type {
   BackupSteps,
   CancelSignal,
 } from '../../../services/backup/backup-service';
+import { runLeftoverCleanup } from '../../../services/backup/leftover-cleanup';
 import {
   runSafetyBackup,
   type SafetyBackupOptions,
@@ -332,6 +333,29 @@ describe('runSafetyBackup with a handle', () => {
     expect(files.bytesOf(path)).toEqual(stale);
     expectEarlierDataKept(files);
     expect(reports).toEqual([{ name: 'SafetyBackupFailure', code: 'snapshot-failed', step: 'B2' }]);
+  });
+
+  it('runs after the cleanup of R0 kept an earlier pending.zip and its partial file', async () => {
+    const files = safetyFiles();
+    withEarlierBackups(files);
+    const finished = storedZip();
+    files.addFile(PENDING_ZIP, Uint8Array.from([1, 2, 3]));
+    files.addFile(PENDING_PARTIAL, finished);
+    const cleanup = runLeftoverCleanup({
+      files,
+      now: () => NOW,
+      reportError: () => undefined,
+      snapshotWritesSettled: () => true,
+    });
+    expect(cleanup).toBe('done');
+    const { options } = safetyOptions(files, withHandle(fakeSteps(files)));
+
+    expect((await runSafetyBackup(options)).status).toBe('done');
+
+    expect(files.bytesOf(PENDING_ZIP)).toEqual(ARCHIVE_BYTES);
+    expect(files.bytesOf(`${SAFETY}/kept-${NOW}.zip`)).toEqual(finished);
+    expect(files.bytesOf(`${SAFETY}/kept-${NOW + 1}.zip`)).toEqual(Uint8Array.from([1, 2, 3]));
+    expectEarlierDataKept(files);
   });
 
   it.each([

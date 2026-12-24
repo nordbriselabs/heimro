@@ -28,9 +28,8 @@
  * `pending.zip(.partial)` and an empty `keep.mark` in the folder of a manual backup; `data/` is
  * only read, under the restore's data lock. `pending.zip` appears only by B8's rename after the
  * read-back, so its name always means complete and verified. Every leftover of a crash or failure
- * (`backup-work/`, `*.partial`, `pending.zip`) is one the leftover cleanup of the next start or R0
- * deletes; `safety.zip` and the manual backup
- * stay. Until R9 writes the marker, a crash anywhere leaves `data/` as it was.
+ * (`backup-work/`, `pending.zip(.partial)`) is one the leftover cleanup of the next start or R0
+ * deletes or keeps under another name; `safety.zip` and the manual backup stay. Until R9 writes the marker, a crash anywhere leaves `data/` as it was.
  *
  * The caller holds the data lock and ran R0–R7; it writes the marker (R9) with `safety` `zip` after
  * `done`, or `folder` after a confirmed fallback. If the restore ends before R9 (ADR-0012 R9), it
@@ -162,16 +161,16 @@ const NO_HANDLE = Object.freeze({
 } as const);
 
 /**
- * Something already sits at `pending.zip` or `pending.zip.partial`. R0's leftover cleanup deletes
- * both, so it can only be a bug; R8 neither runs a backup that the final rename would refuse nor
- * deletes what it did not write. The partial file can be a finished backup whose rename a power loss
+ * Something already sits at `pending.zip` or `pending.zip.partial`. R0's leftover cleanup frees
+ * both names, so either that failed, which it only reports, or there is a bug. R8 neither runs a
+ * backup that the final rename would refuse nor deletes what it did not write. The partial file can be a finished backup whose rename a power loss
  * undid (ADR-0055 §4), and `runBackupSteps` would overwrite or delete it.
  *
  * `target-exists` is reused here although home-core describes it for B2's working copy path
  * (`DatabaseErrorDetail`): the meaning – an entry sits where the backup must write, nothing was
  * written – is the same, and it maps to the same message and retry. No new code is stored or
- * exported for it; it lives only in this outcome. A retry works, because the restore's R0 cleanup
- * clears both names first.
+ * exported for it; it lives only in this outcome. A retry works once the restore's R0 cleanup
+ * can free both names.
  */
 const PENDING_EXISTS_FAILURE: PreparationFailure = Object.freeze({
   code: 'snapshot-failed',
