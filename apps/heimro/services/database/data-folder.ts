@@ -77,13 +77,13 @@ const DATABASE_WAL_FILE = `${DATABASE_FILE}-wal`;
  *
  * - `data/` exists and neither `data.previous/` nor `data.failed/` does: a normal start.
  *   `restore-staging/`, `data.discard/` and `data.damaged-<ms>/` may exist: the leftover cleanup
- *   (`services/backup/leftover-cleanup.ts`) removes the first two, and only the user deletes
- *   `data.damaged-<ms>/`. Inside `data/`, `home.db` must be a file, or `data/` must be empty (a first
- *   start that ended before the database was created). A `data/` with other entries but no `home.db`
- *   lost its database: opening would create an empty one over the user's files, so it is
- *   `unexpected`. An empty `data/`, or an empty `home.db` in it, is a first start that ended before
- *   SQLite wrote its first page, but only if nothing shows earlier data (`showsEarlierData`,
- *   ADR-0053); otherwise it is `unexpected` too.
+ *   (`services/backup/leftover-cleanup.ts`) deletes the first and renames the second, and only
+ *   the user deletes `data.damaged-<ms>/`. Inside `data/`, `home.db` must be a file, or `data/`
+ *   must be empty (a first start that ended before the database was created). A `data/` with other
+ *   entries but no `home.db` lost its database: opening would create an empty one over the user's
+ *   files, so it is `unexpected`. An empty `data/`, or an empty `home.db` in it, is a first start
+ *   that ended before SQLite wrote its first page, but only if nothing shows earlier data
+ *   (`showsEarlierData`, ADR-0053); otherwise it is `unexpected` too.
  * - Neither `data/`, `restore-staging/`, `snapshots/` nor any `data.*` entry exists: a first start,
  *   the only case where `data/` is created. `snapshots/` counts because it is created only after
  *   `data/` (`prepareSnapshotsFolder`) and never deleted: alone, it shows that `data/` was lost

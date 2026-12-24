@@ -1,4 +1,4 @@
-import { describe, expect, it } from '@jest/globals';
+import { describe, expect, it, jest } from '@jest/globals';
 import { DatabaseError, type BackupSnapshot, type DatabaseErrorDetail } from '@nordbrise/home-core';
 
 import {
@@ -11,6 +11,7 @@ import type {
   BackupSteps,
   CancelSignal,
 } from '../../../services/backup/backup-service';
+import { runLeftoverCleanup } from '../../../services/backup/leftover-cleanup';
 import {
   runSafetyBackup,
   type SafetyBackupOptions,
@@ -332,6 +333,29 @@ describe('runSafetyBackup with a handle', () => {
     expect(files.bytesOf(path)).toEqual(stale);
     expectEarlierDataKept(files);
     expect(reports).toEqual([{ name: 'SafetyBackupFailure', code: 'snapshot-failed', step: 'B2' }]);
+  });
+
+  it('runs after the cleanup of R0 kept an earlier pending.zip and its partial file', async () => {
+    const files = safetyFiles();
+    withEarlierBackups(files);
+    const finished = storedZip();
+    files.addFile(PENDING_ZIP, Uint8Array.from([1, 2, 3]));
+    files.addFile(PENDING_PARTIAL, finished);
+    const cleanup = runLeftoverCleanup({
+      files,
+      now: () => NOW,
+      reportError: () => undefined,
+      snapshotWritesSettled: () => true,
+    });
+    expect(cleanup).toBe('done');
+    const { options } = safetyOptions(files, withHandle(fakeSteps(files)));
+
+    expect((await runSafetyBackup(options)).status).toBe('done');
+
+    expect(files.bytesOf(PENDING_ZIP)).toEqual(ARCHIVE_BYTES);
+    expect(files.bytesOf(`${SAFETY}/kept-${NOW}.zip`)).toEqual(finished);
+    expect(files.bytesOf(`${SAFETY}/kept-${NOW + 1}.zip`)).toEqual(Uint8Array.from([1, 2, 3]));
+    expectEarlierDataKept(files);
   });
 
   it.each([
@@ -777,6 +801,81 @@ describe('runSafetyBackup without a handle (ADR-0013 §6, point 0)', () => {
     expect(backupEntries(files)).toEqual(EARLIER_BACKUPS);
     expectEarlierDataKept(files);
     expect(reports).toEqual([]);
+  });
+
+  // With `safety: 'folder'` in the marker, a start could delete the entry or put it in the place of
+  // `safety.zip`.
+  it.each([
+    ['pending.zip', PENDING_ZIP],
+    ['pending.zip.partial', PENDING_PARTIAL],
+  ])('offers no fallback next to %s, opens nothing and keeps it', async (_name, path) => {
+    const files = safetyFiles();
+    withEarlierBackups(files);
+    const foreign = storedZip();
+    files.addFile(path, foreign);
+    const before = files.entries();
+    const reopen = jest.fn(() => Promise.resolve({ status: 'unreadable' } as const));
+    const { options, reports } = safetyOptions(files, { kind: 'no-handle', reopen });
+
+    expect(await runSafetyBackup(options)).toEqual({
+      status: 'failed',
+      failure: { code: 'snapshot-failed', step: 'B2', reason: 'target-exists' },
+    });
+    expect(reopen).not.toHaveBeenCalled();
+    expect(files.bytesOf(path)).toEqual(foreign);
+    expect(files.entries()).toEqual(before);
+    expectEarlierDataKept(files);
+    expect(reports).toEqual([{ name: 'SafetyBackupFailure', code: 'snapshot-failed', step: 'B2' }]);
+  });
+
+  it.each([
+    ['pending.zip', PENDING_ZIP],
+    ['pending.zip.partial', PENDING_PARTIAL],
+  ])('offers no fallback when it cannot tell what sits at %s', async (_name, path) => {
+    const files = safetyFiles();
+    withEarlierBackups(files);
+    files.failOn('kind', path);
+    const { options } = safetyOptions(files, {
+      kind: 'no-handle',
+      reopen: () => Promise.resolve({ status: 'unreadable' }),
+    });
+
+    expect(await runSafetyBackup(options)).toEqual({
+      status: 'failed',
+      failure: { code: 'snapshot-failed', step: 'B2', reason: 'error', resultCode: null },
+    });
+    expect(backupEntries(files)).toEqual(EARLIER_BACKUPS);
+  });
+
+  it('offers the fallback once the cleanup removed the partial file of a failed run', async () => {
+    const files = safetyFiles();
+    withEarlierBackups(files);
+    const { removeFile } = files;
+    let stuck = true;
+    files.removeFile = (path) => {
+      if (stuck && path === PENDING_PARTIAL) throw new Error('fake: removeFile failed');
+      removeFile(path);
+    };
+    const error = new BackupArchiveError({ code: 'archive-failed', step: 'B8', reason: 'error' });
+    const steps = fakeSteps(files, { overrides: { readBack: () => Promise.reject(error) } });
+    const failedRun = safetyOptions(files, withHandle(steps));
+    expect((await runSafetyBackup(failedRun.options)).status).toBe('failed');
+    expect(files.bytesOf(PENDING_PARTIAL)).toEqual(ARCHIVE_BYTES);
+
+    stuck = false;
+    runLeftoverCleanup({
+      files,
+      now: () => NOW,
+      reportError: () => undefined,
+      snapshotWritesSettled: () => true,
+    });
+    const { options } = safetyOptions(files, {
+      kind: 'no-handle',
+      reopen: () => Promise.resolve({ status: 'unreadable' }),
+    });
+
+    expect((await runSafetyBackup(options)).status).toBe('folder-fallback-offered');
+    expectEarlierDataKept(files);
   });
 
   it('passes on a rejected reopen instead of offering the fallback', async () => {

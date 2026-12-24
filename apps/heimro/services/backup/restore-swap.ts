@@ -51,8 +51,8 @@
  *
  * **Whose `pending.zip` it is** (ADR-0055 §4). The running restore puts `pending.zip` in place or
  * deletes it only if its marker says `safety: 'zip'`, since then its R8 wrote it. A file at that name
- * proves nothing. A start keeps deciding by whether the file is there (`ZipRules`) until #411 changes
- * the cleanup too: the cleanup of today deletes every `pending.zip` a start leaves.
+ * proves nothing. A start still decides by whether the file is there (`ZipRules`) until the second part
+ * of #411. The leftover cleanup keeps every `pending.zip` it finds, under another name.
  *
  * **Only the running restore renames `data/` away in R11.** A start that finds the state before R11
  * undoes the restore instead (`undoAtStart`). Without `fsync`, a power loss can undo renames and

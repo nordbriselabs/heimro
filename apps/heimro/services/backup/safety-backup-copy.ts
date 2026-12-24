@@ -6,7 +6,7 @@
  *
  * `copySafetyBackup` runs under the data lock, taken directly and not through `runDataOperation`:
  * that one does not start while a restore marker exists, when `pending.zip` may be the only copy of
- * the old data, and without a marker its cleanup deletes `pending.zip`. Its steps:
+ * the old data, and without a marker its cleanup renames `pending.zip`. Its steps:
  * 1. delete the previous copy;
  * 2. check the space: the size of the backup plus the 200 MB reserve (ADR-0012 §7);
  * 3. copy to `<name>.zip.partial` and hash what was read;
