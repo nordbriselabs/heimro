@@ -1273,9 +1273,7 @@ describe('runManualBackup', () => {
         // Once by the cleanup of B1, never by B8.
         expect(removed.filter((path) => path !== BACKUP_WORK)).toEqual([attempt]);
         expect(normal.recorded).toEqual(kind === 'normal' ? [NOW] : []);
-        expect(reports).toEqual([
-          { name: 'BackupWarning', code: 'error', step: 'sync-live-data' },
-        ]);
+        expect(reports).toEqual([{ name: 'BackupWarning', code: 'error', step: 'sync-live-data' }]);
       },
     );
 

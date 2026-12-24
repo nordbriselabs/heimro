@@ -75,7 +75,7 @@ const WAIT_FOR_ARRIVAL = /^Erst ein neues Backup erstellen, wenn die Datei am Zi
 const KEEP_HEIMRO = 'Heimro selbst und die Daten von Heimro dabei nicht löschen';
 const UNENCRYPTED = /nicht verschlüsselt und enthält alles/;
 const NOT_SYNCED =
-  /^Heimro konnte nicht sicherstellen, dass .* dauerhaft auf diesem Gerät gespeichert sind[.] .* kein früheres ersetzt[.]/;
+  /^Heimro konnte nicht sicherstellen, dass .* dauerhaft auf diesem Gerät gespeichert sind[.] Das neue Backup enthält sie[.] .* kein früheres ersetzt[.]/;
 const NEXT_ALL = /^Heimro ganz schließen: .* höchstens ein weiteres Backup .* Support/;
 
 const button = (name: string) => screen.getByRole('button', { name });

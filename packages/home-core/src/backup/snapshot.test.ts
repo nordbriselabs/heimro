@@ -1301,9 +1301,8 @@ describe('the full sync of the data the backup holds (ADR-0054, addendum of #425
         );
         expect(on).toBeGreaterThan(statements.indexOf('PRAGMA journal_mode = WAL'));
         expect(firstWrite).toBeGreaterThan(on ?? Number.NaN);
-        expect(statements.filter((text) => text.startsWith('PRAGMA checkpoint_fullfsync ='))).toEqual([
-          PRAGMA_ON,
-        ]);
+        const setters = statements.filter((text) => text.startsWith('PRAGMA checkpoint_fullfsync ='));
+        expect(setters).toEqual([PRAGMA_ON]);
         // The live database is only read.
         expect(readFileSync(livePath).equals(liveBefore)).toBe(true);
       },

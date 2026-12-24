@@ -945,7 +945,13 @@ export const de = {
       message_other:
         '{{count}} frühere Backups konnte Heimro nicht prüfen oder nicht als geschützt kennzeichnen. Das neue Backup hat sie deshalb nicht ersetzt, und sie belegen weiter Speicher. Das neueste davon ist vom {{moment}}.',
       all: 'Heimro konnte nicht prüfen, welche früheren Backups auf diesem Gerät liegen. Das neue Backup hat deshalb keines ersetzt. Liegen dort welche, belegen sie weiter Speicher.',
+      // The full sync before a backup ends was not possible (ADR-0054, addendum of #425).
+      notSynced:
+        'Heimro konnte nicht sicherstellen, dass die neuesten Einträge dauerhaft auf diesem Gerät gespeichert sind. Das neue Backup enthält sie. Es hat vorsichtshalber aber kein früheres ersetzt. Liegen auf dem Gerät frühere Backups, belegen sie weiter Speicher.',
       next: 'Das nächste Backup prüft die früheren erneut. Kommt dieser Hinweis dann wieder, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und noch ein Backup erstellen. Hilft auch das nicht, den Support kontaktieren.',
+      // Instead of `next` below `all`: while the folder cannot be read, each backup adds a full copy.
+      nextAll:
+        'Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und höchstens ein weiteres Backup erstellen. Kommt dieser Hinweis dann wieder, den Support kontaktieren und bis dahin kein Backup mehr erstellen: Jedes weitere belegt zusätzlich Speicher.',
       // After sharing one of them, instead of `created.waitForArrival`.
       waitForArrival:
         'Erst noch ein Backup erstellen, wenn die Datei am Ziel angekommen ist. Ein weiteres Backup kann auch das geteilte löschen, und die Übertragung könnte abbrechen.',
