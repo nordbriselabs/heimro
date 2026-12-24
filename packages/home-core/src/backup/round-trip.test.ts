@@ -29,7 +29,9 @@ import { openFileDatabase, type TestDatabase } from '../testing/file-database';
 import { nodeBackupFiles } from '../testing/node-backup-files';
 import { openNodeScratchDatabase } from '../testing/scratch-database';
 import { insertRawRow } from '../testing/upgrade-fixtures';
+import { checkRestoreHeader } from './checks/header';
 import { DATABASE_ENTRY, FILES_PREFIX } from './format';
+import { restoreNumberOf, writeRestoreNumber } from './restore-number';
 import { createBackupSnapshot } from './snapshot';
 import { checkStagedBackup, type CheckedStagedBackup } from './staged-backup';
 
@@ -216,6 +218,43 @@ describe.each<CheckCopyDriver>(['better-sqlite3', 'expo-like'])(
         staged.$client.close();
       }
     });
+
+    // ADR-0055 §5: format v1 refuses a header with a number, so a backup must never carry one.
+    it.each(['full', 'reduced'] as const)(
+      'backs up a restored database without its restore number (%s checks)',
+      async (checks) => {
+        const sourcePath = join(directory, 'source', 'data', `${checks}.db`);
+        source.$client.close();
+        source = openFileDatabase(sourcePath);
+        // An older schema makes B3 run safe mode's checks, and this app can still restore it.
+        const targetVersion = checks === 'full' ? APP_SCHEMA_VERSION : APP_SCHEMA_VERSION - 1;
+        runMigrations(source, { ...noCopy, targetVersion });
+        insertRawRow(source.$client, 'property', {
+          id: '019a8f3c-5e2b-7d41-9c3a-000000000001',
+          name: 'Haus',
+          created_at: 1,
+          updated_at: 1,
+        });
+        writeRestoreNumber(source, NOW);
+        const snapshotPath = join(directory, 'source', 'backup-work', 'database.sqlite');
+
+        const archive = await backUp(driver);
+        const copyHeader = await readNodeStagedHeader(snapshotPath);
+        const restored = await restore(archive.bytes, driver);
+
+        expect(checkRestoreHeader(copyHeader)).toBeNull();
+        expect(restoreNumberOf(copyHeader)).toBeNull();
+        // R1–R7 passed: the staged file went through `checkRestoreHeader` and every check after it.
+        expect(restored).toMatchObject({
+          ok: true,
+          value: { checked: { appliedVersions: checks === 'full' ? [] : [APP_SCHEMA_VERSION] } },
+        });
+        expect(restoreNumberOf(await readNodeStagedHeader(sourcePath))).toBe(NOW);
+        expect(source.$client.pragma('application_id', { simple: true })).toBe(
+          Math.floor(NOW / 2 ** 32),
+        );
+      },
+    );
 
     it.each([DATABASE_ENTRY, `${FILES_PREFIX}photo/trashed.jpg`])(
       'aborts on a damaged %s entry and leaves the live data as it was',

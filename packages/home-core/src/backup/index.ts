@@ -1,6 +1,6 @@
 /** The public part of the backup module, re-exported by `src/index.ts`. */
 export type { CheckCopy, OpenCheckCopy, OpenedCheckCopy, SnapshotChecks } from './check-copy';
-export { SQLITE_HEADER_BYTES } from './checks/header';
+export { checkRestoreHeader, SQLITE_HEADER_BYTES } from './checks/header';
 export type { OpenScratchDatabase, ScratchDatabase } from './checks/reference-schema';
 export {
   BackupError,
@@ -31,6 +31,7 @@ export {
   type PurgedFilesSelection,
   type SelectPurgedFilesOptions,
 } from './purged-files';
+export { restoreNumberOf, writeRestoreNumber } from './restore-number';
 export {
   createBackupSnapshot,
   type BackupSnapshot,

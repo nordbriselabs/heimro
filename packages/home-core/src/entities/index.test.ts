@@ -97,6 +97,7 @@ describe('public API (src/index.ts)', () => {
       'checkBackupManifestCaps',
       'checkPhotoPatch',
       'checkPropertyPatch',
+      'checkRestoreHeader',
       'checkRoomPatch',
       'checkStagedBackup',
       'checkpointWal',
@@ -140,6 +141,7 @@ describe('public API (src/index.ts)', () => {
       'readDeviceId',
       'readNewestStoredTime',
       'recordLastBackupAt',
+      'restoreNumberOf',
       'runAutomaticPurge',
       'runMigrations',
       'selectPurgedFilesToDelete',
@@ -150,6 +152,7 @@ describe('public API (src/index.ts)', () => {
       'storedZipLocalHeader',
       'systemClock',
       'touch',
+      'writeRestoreNumber',
     ]);
   });
 

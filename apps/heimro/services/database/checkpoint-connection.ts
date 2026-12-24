@@ -43,6 +43,7 @@ const SETUP_RAN: Readonly<Record<StartFailureReason, boolean>> = {
   'purge-blocked': false,
   'restore-blocked': false,
   'checkpoint-failed': false,
+  'restore-number-failed': false,
 };
 
 /**

@@ -227,6 +227,7 @@ function textsFor(status: FailedStartStatus): SafeModeTexts {
     case 'purge-blocked':
     case 'restore-blocked':
     case 'checkpoint-failed':
+    case 'restore-number-failed':
       return UNEXPECTED;
   }
 }

@@ -48,6 +48,7 @@ const SETUP_RAN_BY_REASON = {
   'purge-blocked': false,
   'restore-blocked': false,
   'checkpoint-failed': false,
+  'restore-number-failed': false,
 } satisfies Record<StartFailureReason, boolean>;
 
 const ALL_REASONS = Object.keys(SETUP_RAN_BY_REASON) as StartFailureReason[];

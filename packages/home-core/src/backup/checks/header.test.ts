@@ -9,6 +9,7 @@ import type { Clock } from '../../sync';
 import { openFileDatabase } from '../../testing/file-database';
 import { fillVersionTwo } from '../../testing/upgrade-fixtures';
 import {
+  checkCopyHeader,
   checkHeader,
   checkRestoreHeader,
   InvalidSqliteHeaderError,
@@ -155,6 +156,29 @@ describe('checkHeader', () => {
         message: 'the bytes given are not a SQLite database header',
       }),
     );
+  });
+});
+
+describe('checkCopyHeader', () => {
+  it('leaves out user_version and application_id, which checkHeader still refuses', () => {
+    const path = databaseFile((client) => {
+      client.exec('PRAGMA application_id = 407');
+      client.exec('PRAGMA user_version = -5');
+    });
+
+    expect(checkCopyHeader(headerOf(path))).toBeNull();
+    expect(checkHeader(headerOf(path))).toStrictEqual(HEADER_FAILURE);
+    expect(checkRestoreHeader(headerOf(path))).toStrictEqual(HEADER_FAILURE);
+  });
+
+  it('refuses every other field and byte that checkHeader refuses', () => {
+    const utf16 = databaseFile((client) => client.exec("PRAGMA encoding = 'UTF-16le'"));
+    const cacheSize = databaseFile();
+    patchField(cacheSize, DEFAULT_CACHE_SIZE_OFFSET, 1_000_000);
+
+    expect(checkCopyHeader(headerOf(utf16))).toStrictEqual(HEADER_FAILURE);
+    expect(checkCopyHeader(headerOf(cacheSize))).toStrictEqual(HEADER_FAILURE);
+    expect(() => checkCopyHeader(new Uint8Array(0))).toThrow(InvalidSqliteHeaderError);
   });
 });
 

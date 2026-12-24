@@ -10,16 +10,18 @@
  * `defer_foreign_keys`.
  *
  * The header is authoritative because the file is closed and has no WAL when it is read: B3 reads
- * the closed `VACUUM INTO` output, a restore the staged file. `checkHeader` leaves bytes 18 and 19
- * (the file format versions) and the schema format number unchecked, since B3's header is
- * SQLite's own; a restore adds those rules on the backup's bytes (`checkRestoreHeader`,
- * ADR-0014 §5).
+ * the closed `VACUUM INTO` output, a restore the staged file. B3 runs `checkCopyHeader`, which
+ * leaves out `user_version` and `application_id`, since B3 sets both to 0 after the read
+ * (ADR-0055 §5). It also leaves bytes 18 and 19 (the file format versions) and the schema format
+ * number unchecked, since that header is SQLite's own. A restore runs `checkRestoreHeader`:
+ * `checkHeader`, which is R4 (b) in full, and the rules for those numbers (ADR-0014 §5).
  *
  * Layout as SQLite 3.53.3 (expo-sqlite 58.0.18) defines it: the magic `SQLite format 3` and
  * U+0000 at offset 0 (`SQLITE_FILE_HEADER`), then 4-byte big-endian fields at offset
  * 36 + 4 × index (`BTREE_DEFAULT_CACHE_SIZE` 3, `BTREE_TEXT_ENCODING` 5, `BTREE_USER_VERSION` 6,
- * `BTREE_APPLICATION_ID` 8). Internal, except `SQLITE_HEADER_BYTES`, which `src/index.ts` exports
- * for the app's `OpenCheckCopy` adapter.
+ * `BTREE_APPLICATION_ID` 8). Internal, except `SQLITE_HEADER_BYTES` and `checkRestoreHeader`, which
+ * `src/index.ts` exports: the app's adapters read the bytes, and a restore checks them before it
+ * creates `home.db` (ADR-0055 §2).
  */
 import { checkFailure, type CheckFailure } from './check-failure';
 
@@ -29,16 +31,29 @@ export const SQLITE_HEADER_BYTES = 100;
 /** The first 16 bytes of every SQLite database file: `SQLite format 3` and U+0000. */
 const MAGIC = 'SQLite format 3\u0000';
 
-/** The fields R4 (b) checks: offset in the header, and the only value it accepts. */
-const REQUIRED_FIELDS: readonly { readonly offset: number; readonly value: number }[] = [
+/** Offsets of the two fields that hold the number of a passed restore (ADR-0055 §1). */
+export const USER_VERSION_OFFSET = 60;
+export const APPLICATION_ID_OFFSET = 68;
+
+/** A field a check reads: its offset in the header, and the only value the check accepts. */
+interface RequiredField {
+  readonly offset: number;
+  readonly value: number;
+}
+
+/** The fields B3 checks, in the bytes read before it reset the other two (`checkCopyHeader`). */
+const COPY_FIELDS: readonly RequiredField[] = [
   // The default page cache size: 0, so SQLite's own default applies.
   { offset: 48, value: 0 },
   // The text encoding: 1 is UTF-8 (2 and 3 are UTF-16).
   { offset: 56, value: 1 },
-  // `user_version`.
-  { offset: 60, value: 0 },
-  // `application_id`.
-  { offset: 68, value: 0 },
+];
+
+/** The fields R4 (b) checks. */
+const REQUIRED_FIELDS: readonly RequiredField[] = [
+  ...COPY_FIELDS,
+  { offset: USER_VERSION_OFFSET, value: 0 },
+  { offset: APPLICATION_ID_OFFSET, value: 0 },
 ];
 
 /** The highest file format write and read version (bytes 18 and 19) SQLite opens read-write. */
@@ -58,9 +73,9 @@ const MAX_SCHEMA_FORMAT = 4;
 /**
  * The bytes given are not a SQLite database header at all: not exactly 100 bytes, or without the
  * magic. They are what the app's adapter read, so ADR-0013 (section 2) counts this as tooling,
- * not as damage of the copy. Only `checkHeader` throws it, and only B3 meets it, mapped as `error`
- * (an error without a SQLite result code). A restore never does: `checkRestoreHeader` checks these
- * bytes first and gives `header`, since they come from the staged file that R3 verified.
+ * not as damage of the copy. B3 meets it through `checkCopyHeader`, mapped as `error` (an error
+ * without a SQLite result code). `checkHeader` throws it too, but a restore never meets it:
+ * `checkRestoreHeader` checks these bytes first and gives `header`, since they are the backup's.
  * Kept out of the public API; it carries no data.
  */
 export class InvalidSqliteHeaderError extends Error {
@@ -80,15 +95,31 @@ export class InvalidSqliteHeaderError extends Error {
  * @throws {InvalidSqliteHeaderError} when `header` is not exactly 100 bytes or lacks the magic.
  */
 export function checkHeader(header: Uint8Array): CheckFailure | null {
+  return checkFields(header, REQUIRED_FIELDS);
+}
+
+/**
+ * The header check of B3 (ADR-0055 §5): `checkHeader` without `user_version` and `application_id`.
+ * `VACUUM INTO` copies the number of a passed restore into both. The bytes were read before B3 set
+ * the two fields to 0 and read them back (`check-copy.ts`), so here they say nothing about the
+ * backup. A restore never uses this: it checks the backup's bytes with `checkRestoreHeader`.
+ *
+ * @throws {InvalidSqliteHeaderError} when `header` is not exactly 100 bytes or lacks the magic.
+ */
+export function checkCopyHeader(header: Uint8Array): CheckFailure | null {
+  return checkFields(header, COPY_FIELDS);
+}
+
+function checkFields(header: Uint8Array, required: readonly RequiredField[]): CheckFailure | null {
   if (!isSqliteHeader(header)) throw new InvalidSqliteHeaderError();
   const fields = new DataView(header.buffer, header.byteOffset, header.byteLength);
   // DataView reads big-endian by default, as SQLite stores the fields.
-  const matches = REQUIRED_FIELDS.every(({ offset, value }) => fields.getUint32(offset) === value);
+  const matches = required.every(({ offset, value }) => fields.getUint32(offset) === value);
   return matches ? null : checkFailure('header');
 }
 
 /** True for exactly 100 bytes that start with the magic. */
-function isSqliteHeader(header: Uint8Array): boolean {
+export function isSqliteHeader(header: Uint8Array): boolean {
   if (header.length !== SQLITE_HEADER_BYTES) return false;
   return [...MAGIC].every((character, index) => header[index] === character.charCodeAt(0));
 }

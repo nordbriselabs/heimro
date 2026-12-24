@@ -1,9 +1,18 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import Database from 'better-sqlite3';
 import { DrizzleError, type SQLWrapper } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { PragmaNotSetError } from '../database/connection';
 import { DatabaseError, type DatabaseErrorDetail } from '../database/errors';
 import type { SyncDatabase } from '../database/types';
 import { APP_SCHEMA_VERSION } from '../migrations/bundle-version';
@@ -35,11 +44,18 @@ import { nodeBackupFiles } from '../testing/node-backup-files';
 import { steppingClock, trashRow, valueOf } from '../testing/repository-test-kit';
 import { openNodeScratchDatabase } from '../testing/scratch-database';
 import { fillVersionTwo } from '../testing/upgrade-fixtures';
-import { SharedCheckConnectionError, UnhardenedCheckCopyError, type CheckCopy } from './check-copy';
+import {
+  IncompleteCheckpointError,
+  SharedCheckConnectionError,
+  UnhardenedCheckCopyError,
+  type CheckCopy,
+} from './check-copy';
+import { APPLICATION_ID_OFFSET, USER_VERSION_OFFSET } from './checks/header';
 import { buildReferenceSchema, type OpenScratchDatabase } from './checks/reference-schema';
 import { checkStoredValues } from './checks/stored-values';
 import { UnresolvedTableNameError } from './file-paths';
 import { checkBackupManifestCaps } from './manifest-writer';
+import { restoreNumberOf, writeRestoreNumber } from './restore-number';
 import { createBackupSnapshot, type BackupSnapshot } from './snapshot';
 import {
   InvalidPortResultError,
@@ -238,6 +254,7 @@ const failingCopy = (
 ): NodeCheckCopyOptions => ({ ...copies, wrap: (db) => failingWhen(db, { matches, error }) });
 
 const isIntegrityCheck = (text: string): boolean => text.includes('integrity_check');
+const isCheckpoint = (text: string): boolean => text.includes('wal_checkpoint');
 
 describe('createBackupSnapshot at the app schema version (P5-1)', () => {
   it.each(['better-sqlite3', 'expo-like'] as const)(
@@ -802,6 +819,7 @@ describe('the mapping of ADR-0013 §8 (P5-7)', () => {
   it.each([
     ['the setup on the copy', (text: string) => text.includes('journal_mode')],
     ['the statistics drop', (text: string) => text.includes('DROP TABLE')],
+    ['the checkpoint', isCheckpoint],
     ['a check', isIntegrityCheck],
   ])('SQLITE_FULL from %s is storage-full with B2 bytesNeeded', async (_source, matches) => {
     const expected = bytesNeededOfLive(3_000);
@@ -1034,7 +1052,7 @@ describe('the mapping of ADR-0013 §8 (P5-7)', () => {
 
   it.each([
     ['a UTF-16 encoding', withField(56, 2)],
-    ['an application_id of 5', withField(68, 5)],
+    ['a default cache size of 5', withField(48, 5)],
   ])('%s is snapshot-damaged with header', async (_kind, editHeader) => {
     expect(await failureOf({ copies: { editHeader } })).toEqual({
       code: 'snapshot-damaged',
@@ -1043,6 +1061,33 @@ describe('the mapping of ADR-0013 §8 (P5-7)', () => {
       column: null,
       count: null,
     });
+  });
+
+  // ADR-0055 §5: the number of a passed restore, which B3 resets in the copy.
+  it.each(['application_id', 'user_version'])(
+    '%s reading back another value than 0 after the reset is error',
+    async (pragma) => {
+      const wrap = (db: SyncDatabase): SyncDatabase =>
+        answeringWhen(db, (text) => text === `PRAGMA ${pragma}`, [{ [pragma]: 5 }]);
+
+      const error = await rejectionOf(snapshot({ copies: { wrap } }).result);
+
+      expect(error.detail).toEqual({
+        code: 'snapshot-failed',
+        step: 'B3',
+        reason: 'error',
+        resultCode: null,
+      });
+      expect(error.cause).toBeInstanceOf(PragmaNotSetError);
+    },
+  );
+
+  it('SQLITE_CORRUPT during the reset of the header fields is damage with header', async () => {
+    const matches = (text: string): boolean => text.startsWith('PRAGMA application_id =');
+
+    expect(
+      await failureOf({ copies: failingCopy(matches, sqliteDriverError('SQLITE_CORRUPT')) }),
+    ).toMatchObject({ code: 'snapshot-damaged', check: 'header' });
   });
 
   it('the setup refusing for journal-mode is error', async () => {
@@ -1123,6 +1168,95 @@ describe('the mapping of ADR-0013 §8 (P5-7)', () => {
     expect(JSON.stringify(error.detail)).not.toContain(MARKER);
     expect(JSON.stringify(error)).not.toContain(MARKER);
     expect(Object.keys(error)).not.toContain('cause');
+  });
+});
+
+// The close of the copy checkpoints too, but SQLite reports no error of that one. Without a
+// checkpoint of its own, B3 could pass a file that still holds the number of a passed restore.
+describe('the checkpoint of what B3 wrote (ADR-0055 §5)', () => {
+  describe.each(['better-sqlite3', 'expo-like'] as const)('on %s', (driver) => {
+    it.each(['full', 'reduced'] as const)(
+      'leaves the file complete before the copy closes (%s checks)',
+      async (checks) => {
+        const targetVersion = checks === 'full' ? APP_SCHEMA_VERSION : APP_SCHEMA_VERSION - 1;
+        runMigrations(live, { ...noCopy, targetVersion });
+        live.$client.exec('ANALYZE');
+        writeRestoreNumber(live, NOW);
+        const copies = nodeCheckCopies({ driver });
+        let numberAtOpen: number | null = null;
+        let beforeClose: { readonly file: Buffer; readonly walBytes: number } | undefined;
+        const openCheckCopy = async (path: string): Promise<unknown> => {
+          const opened = await copies.open(path);
+          if (opened.status !== 'opened') return opened;
+          const { copy } = opened;
+          numberAtOpen = restoreNumberOf(copy.header);
+          const close = (): Promise<void> => {
+            beforeClose = { file: readFileSync(path), walBytes: statSync(`${path}-wal`).size };
+            return copy.close();
+          };
+          return { ...opened, copy: { ...copy, close } };
+        };
+
+        const taken = await snapshot({ openCheckCopy }).result;
+
+        expect(taken.checks).toBe(checks);
+        expect(numberAtOpen).toBe(NOW);
+        expect(beforeClose?.file.readUInt32BE(USER_VERSION_OFFSET)).toBe(0);
+        expect(beforeClose?.file.readUInt32BE(APPLICATION_ID_OFFSET)).toBe(0);
+        // B3 wrote nothing after its checkpoint, so the close has nothing left to bring over.
+        expect(beforeClose?.walBytes).toBe(0);
+        expect(beforeClose?.file.equals(readFileSync(copyPath))).toBe(true);
+      },
+    );
+  });
+
+  describe.each(['full', 'reduced'] as const)('a failure with %s checks', (checks) => {
+    beforeEach(() => {
+      const targetVersion = checks === 'full' ? APP_SCHEMA_VERSION : APP_SCHEMA_VERSION - 1;
+      runMigrations(live, { ...noCopy, targetVersion });
+    });
+
+    it('a throw ends B3 with error and its result code, and closes the copy', async () => {
+      const { result, copies } = snapshot({
+        copies: failingCopy(isCheckpoint, sqliteDriverError('SQLITE_IOERR_WRITE')),
+      });
+
+      expect((await rejectionOf(result)).detail).toEqual({
+        code: 'snapshot-failed',
+        step: 'B3',
+        reason: 'error',
+        resultCode: 'SQLITE_IOERR',
+      });
+      expect(copies.closes).toHaveLength(1);
+    });
+
+    it.each([
+      ['blocked', { busy: 1, log: 3, checkpointed: 1 }],
+      ['not-wal', { busy: 0, log: -1, checkpointed: -1 }],
+    ])('the outcome %s ends B3 with error', async (_outcome, row) => {
+      const wrap = (db: SyncDatabase): SyncDatabase => answeringWhen(db, isCheckpoint, [row]);
+
+      const { result, copies } = snapshot({ copies: { wrap } });
+      const error = await rejectionOf(result);
+
+      expect(error.detail).toEqual({
+        code: 'snapshot-failed',
+        step: 'B3',
+        reason: 'error',
+        resultCode: null,
+      });
+      expect(error.cause).toBeInstanceOf(IncompleteCheckpointError);
+      expect(copies.closes).toHaveLength(1);
+    });
+  });
+
+  // ADR-0013 §3: on the copy, a code off the list is damage with the step it came from.
+  it('SQLITE_CORRUPT is snapshot-damaged with statistics', async () => {
+    fillLatest();
+
+    expect(
+      await failureOf({ copies: failingCopy(isCheckpoint, sqliteDriverError('SQLITE_CORRUPT')) }),
+    ).toMatchObject({ code: 'snapshot-damaged', check: 'statistics' });
   });
 });
 

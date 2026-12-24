@@ -260,6 +260,7 @@ describe('repositoryErrorKeys', () => {
       },
     },
     { code: 'checkpoint-failed' },
+    { code: 'restore-number-failed', step: 'checkpoint' },
   ])('gives the general message for $code, which no repository call throws', (detail) => {
     expect(keysOf(detail)).toEqual(UNEXPECTED);
   });
