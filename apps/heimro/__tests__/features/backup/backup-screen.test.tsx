@@ -75,7 +75,7 @@ const WAIT_FOR_ARRIVAL = /^Erst ein neues Backup erstellen, wenn die Datei am Zi
 const KEEP_HEIMRO = 'Heimro selbst und die Daten von Heimro dabei nicht löschen';
 const UNENCRYPTED = /nicht verschlüsselt und enthält alles/;
 const NOT_SYNCED =
-  /^Heimro konnte nicht sicherstellen, dass .* dauerhaft auf diesem Gerät gespeichert sind[.] Das neue Backup enthält sie[.] .* kein früheres ersetzt[.]/;
+  /^Heimro konnte nicht sicherstellen, dass .* dauerhaft auf diesem Gerät gespeichert sind[.] Das neue Backup enthält sie[.] .* kein früheres ersetzt, und auch spätere Backups ersetzen es nicht[.]/;
 const NEXT_ALL = /^Heimro ganz schließen: .* höchstens ein weiteres Backup .* Support/;
 
 const button = (name: string) => screen.getByRole('button', { name });
@@ -267,7 +267,7 @@ describe('from the tap to the shared file', () => {
   it('says that it replaced nothing when the data was not fully synced', async () => {
     const files = createFakeLeftoverFiles();
     files.addFile(PREVIOUS_ZIP, storedZip());
-    files.addFile(`${DOCUMENTS}/backups/manual/${PREVIOUS_MS}/origin-${DEVICE_ID}.mark`);
+    files.addFile(`${DOCUMENTS}/backups/manual/${PREVIOUS_MS}/origin-${DEVICE_ID}-synced.mark`);
     const source: BackupSource = { kind: 'normal', recordLastBackupAt: () => undefined };
     const snapshot = { ...SNAPSHOT, missingFiles: [], liveDataSynced: false };
     await render(<BackupScreen service={realService(files, source, undefined, snapshot)} />);
@@ -321,7 +321,7 @@ describe('from the tap to the shared file', () => {
     const files = createFakeLeftoverFiles();
     files.addFile(PREVIOUS_ZIP, storedZip());
     // Made from the same database, or it would stay (ADR-0054).
-    files.addFile(`${DOCUMENTS}/backups/manual/${PREVIOUS_MS}/origin-${DEVICE_ID}.mark`);
+    files.addFile(`${DOCUMENTS}/backups/manual/${PREVIOUS_MS}/origin-${DEVICE_ID}-synced.mark`);
     const alert = spyOnAlert();
     await render(<BackupScreen service={realService(files, { kind: 'safe' })} />);
 

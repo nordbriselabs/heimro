@@ -159,13 +159,10 @@ a folder another name later. Several interrupted restores leave several of them,
   can leave a staging like this that the app never used, if the storage had the files but not yet the
   database. It counts as used, and the app is locked as before.
 - **Residual risk – number and log are both gone:** a used folder is then named `-unused`, and next to an empty
-  `home.db` the app starts empty. The folder is still there, and the backup screen lists it (#290). Two ways
-  lead there:
-  - the storage breaks its promise (ADR-0055, remaining risk 3);
-  - the app ends in the checkpoint of the number, before it is synced (ADR-0055, remaining risk 2).
-    `checkpoint_fullfsync` is on only while the number is written. The next start goes forward, and a later
-    checkpoint syncs without it and empties the log. A power loss can then take the number out of `home.db`
-    and undo the renames.
+  `home.db` the app starts empty. The folder is still there, and the backup screen lists it (#290). One way
+  leads there: the storage breaks its promise (ADR-0055, remaining risk 3). The other one is closed since #438
+  (ADR-0054): if the app ends in the checkpoint of the number, a later checkpoint now syncs the number fully
+  before it empties the log.
 - **Compatibility:** the new name and its meaning are permanent. A folder that was set aside before keeps its
   name and counts as earlier data. No app version has been released with either.
 - Not verified on a device.

@@ -171,7 +171,7 @@ const lastBackupAt = (): unknown[] =>
 /** The name of the origin marker of backups of the live database (ADR-0054). */
 function originFile(): string {
   const [row] = execute(sql`SELECT value FROM device_local WHERE key = 'device_id'`);
-  return `origin-${(row as { readonly value: string }).value}.mark`;
+  return `origin-${(row as { readonly value: string }).value}-synced.mark`;
 }
 
 beforeEach(() => {
@@ -595,7 +595,7 @@ describe('a backup after a restore', () => {
     createdBackup(await service.createLiveManualBackup(request({ ask: confirm })));
 
   /** The marker of the live database without a number, as `origin-<device_id>`. */
-  const originName = (): string => originFile().slice(0, -'.mark'.length);
+  const originName = (): string => originFile().slice(0, -'-synced.mark'.length);
 
   it.each(['normal', 'safe'])(
     'keeps the one from before it and replaces only its own, in %s mode',
@@ -615,7 +615,7 @@ describe('a backup after a restore', () => {
       const kept = { count: 1, takenAt: before.takenAt, shareablePath: before.zipPath };
       expect([own.otherDataBackups, latest.otherDataBackups]).toEqual([kept, kept]);
       expect(originsOf(before.takenAt)).toEqual([originFile()]);
-      expect(originsOf(latest.takenAt)).toEqual([`${originName()}-${FIRST_RESTORE}.mark`]);
+      expect(originsOf(latest.takenAt)).toEqual([`${originName()}-${FIRST_RESTORE}-synced.mark`]);
     },
   );
 

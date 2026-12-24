@@ -1,7 +1,8 @@
 /**
  * The connection setup of ADR-0011 (point 5), as amended by ADR-0012 (amendment 8) and ADR-0028
- * (§1, the fifth step: `secure_delete`), and the pragmas of the number of a passed restore
- * (ADR-0055 §1). Also the journal of a restore's staged copy (ADR-0053, addendum of #421).
+ * (§1: `secure_delete`) and ADR-0054 (addendum of #438: `checkpoint_fullfsync`), and the pragmas of
+ * the number of a passed restore (ADR-0055 §1). Also the journal of a restore's staged copy
+ * (ADR-0053, addendum of #421).
  *
  * The SQL is text run as strings. `packages/home-core/CLAUDE.md` allows that in this file, besides
  * the migration runner and tests. It is fixed text, except the two numbers of `writeHeaderFields`,
@@ -57,14 +58,18 @@ export function isSupportedSqliteVersion(version: string): boolean {
  * Sets up `db` before anything else runs on it. Run it first on every connection, outside a
  * transaction; it is idempotent, so running it again on a set-up connection changes nothing.
  *
- * In this order, each value read back:
+ * In this order, each value read back, and each but step 2 refuses the connection if it is wrong:
  * 1. `sqlite_version()` at least 3.35.0. It comes first, so a connection the app cannot use is
  *    refused before any pragma changes.
- * 2. `PRAGMA foreign_keys = ON`, read back as 1.
- * 3. `PRAGMA journal_mode = WAL`, which returns the mode in effect: `wal`, or `memory` for an
+ * 2. `PRAGMA checkpoint_fullfsync = ON` (ADR-0054, addendum of #438), for every checkpoint of this
+ *    connection, also the one of its close after a later step failed. Without it the data is still
+ *    there, so a refusal would only lock the user out. A backup asks `hasCheckpointFullFsync` and
+ *    then replaces no earlier one.
+ * 3. `PRAGMA foreign_keys = ON`, read back as 1.
+ * 4. `PRAGMA journal_mode = WAL`, which returns the mode in effect: `wal`, or `memory` for an
  *    in-memory database. On a file the mode persists in its header.
- * 4. `PRAGMA synchronous = FULL`, read back as 2.
- * 5. `PRAGMA secure_delete = ON`, read back as 1 (ADR-0028 §1): SQLite overwrites deleted content
+ * 5. `PRAGMA synchronous = FULL`, read back as 2.
+ * 6. `PRAGMA secure_delete = ON`, read back as 1 (ADR-0028 §1): SQLite overwrites deleted content
  *    with zeros, so a purged row does not stay in the file's free space. The pragma answers with
  *    a row, so it is read with `all`, never `run` (#127). The setting belongs to the connection,
  *    not to the file, so every connection sets it again. B3 sets it once more on the check copy
@@ -84,6 +89,7 @@ export function isSupportedSqliteVersion(version: string): boolean {
 export function setUpConnection(db: SyncDatabase): void {
   asSetupFailure(() => {
     requireSupportedSqliteVersion(db);
+    requestCheckpointFullFsync(db);
     enableForeignKeys(db);
     enableWriteAheadLog(db);
     setSynchronousFull(db);
@@ -136,6 +142,15 @@ function requireSupportedSqliteVersion(db: SyncDatabase): void {
   }
 }
 
+/** Step 2 of the setup. Never throws: `hasCheckpointFullFsync` tells whether it is in effect. */
+function requestCheckpointFullFsync(db: SyncDatabase): void {
+  try {
+    setCheckpointFullFsync(db);
+  } catch {
+    // Stays off; the setup goes on.
+  }
+}
+
 function enableForeignKeys(db: SyncDatabase): void {
   db.run('PRAGMA foreign_keys = ON');
   const actual = numberOrNull(readColumn(db, 'PRAGMA foreign_keys', 'foreign_keys'));
@@ -166,7 +181,7 @@ export interface HeaderFields {
   readonly userVersion: number;
 }
 
-/** A pragma that is read back after it was set for the number of a passed restore. */
+/** A pragma whose failed read-back is a `PragmaNotSetError`. */
 export type ReadBackPragma = 'application_id' | 'user_version' | 'checkpoint_fullfsync';
 
 /**
@@ -214,14 +229,28 @@ export function readHeaderFields(db: SyncDatabase): HeaderFields | null {
 }
 
 /**
- * Turns `F_FULLFSYNC` for the checkpoints of this connection on or off and reads it back. SQLite
- * accepts the pragma on every platform; it has an effect only where the system has that call (iOS).
+ * Turns `F_FULLFSYNC` for the checkpoints of this connection on and reads it back. SQLite accepts the
+ * pragma on every platform; it has an effect only where the system has that call (iOS). There a
+ * checkpoint then makes the drive store the copied pages before the log is given up, so a power loss
+ * cannot keep the emptied log and lose the pages. No code turns it off again.
  *
- * @throws {PragmaNotSetError} if it reads back another value.
+ * @throws {PragmaNotSetError} if it does not read back as on.
  */
-export function setCheckpointFullFsync(db: SyncDatabase, on: boolean): void {
-  db.run(on ? 'PRAGMA checkpoint_fullfsync = ON' : 'PRAGMA checkpoint_fullfsync = OFF');
-  requireReadBack(db, 'checkpoint_fullfsync', on ? 1 : 0);
+export function setCheckpointFullFsync(db: SyncDatabase): void {
+  db.run('PRAGMA checkpoint_fullfsync = ON');
+  requireReadBack(db, 'checkpoint_fullfsync', 1);
+}
+
+/**
+ * Whether the checkpoints of `db` ask for `F_FULLFSYNC`; false if that cannot be read. True does not
+ * show a device that refuses it: SQLite falls back to `fsync` without an error.
+ */
+export function hasCheckpointFullFsync(db: SyncDatabase): boolean {
+  try {
+    return readColumn(db, 'PRAGMA checkpoint_fullfsync', 'checkpoint_fullfsync') === 1;
+  } catch {
+    return false;
+  }
 }
 
 function requireReadBack(db: SyncDatabase, pragma: ReadBackPragma, expected: number): void {

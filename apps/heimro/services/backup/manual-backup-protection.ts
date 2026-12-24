@@ -7,8 +7,10 @@
  * a folder:
  * - it holds one of the files missing now, or might (ADR-0048 §1–§3);
  * - nothing shows that it was made from the current database (ADR-0054 §2). If the app started empty
- *   although there was earlier data, that backup may be the last copy of it. Only a manual backup
- *   checks this: the safety backup of a restore replaces no manual backup.
+ *   although there was earlier data, that backup may be the last copy of it. The same holds if nothing
+ *   shows that the database was fully synced then: a power loss may have taken entries out of it that
+ *   only that backup holds (addendum of #438). Only a manual backup checks this: the safety backup of a
+ *   restore replaces no manual backup.
  *
  * In doubt a folder is protected: an intact ZIP whose manifest cannot be read, a ZIP whose end
  * cannot be read, an unjudged folder with a `*.zip`. A ZIP cut short is not: the app cannot restore
@@ -48,8 +50,9 @@ import {
 export interface BackupOrigin {
   readonly mode: PreviousBackupDeletionMode;
   /**
-   * The name of its origin marker (`originMarkerFile`), or null if its `device_id` or the number of
-   * its last restore is unknown.
+   * The name of the only marker that shows that an earlier backup came from it and that it was fully
+   * synced then (`originMarkerFile` with `synced`). Null if its `device_id` or the number of its last
+   * restore is unknown.
    */
   readonly markerFile: string | null;
 }
@@ -80,7 +83,8 @@ export interface ProtectionPlan {
   readonly toProtect: readonly string[];
   /**
    * The paths of the folders, from both lists, that may hold a backup of other data: nothing shows
-   * that they were made from the current database (ADR-0054 §2). Empty without an `origin`.
+   * that they were made from the current database while that was fully synced (ADR-0054 §2, addendum of
+   * #438). Empty without an `origin`.
    */
   readonly fromOtherData: readonly string[];
   /**
@@ -211,9 +215,10 @@ export function writeKeepMarks(
 
 /**
  * Whether the origin marker of `folder` shows that it was made from the current database (ADR-0054
- * §2). False if it lacks that marker, as every backup of an older app version does, if the marker
- * cannot be checked (reported), or if the origin of the current database is unknown. A backup from
- * before a restore has the marker of another number, or of none (addendum, point 1).
+ * §2) and that this database was fully synced then (addendum of #438). False if it lacks that marker,
+ * as every backup of an older app version does, if the marker cannot be checked (reported), or if the
+ * origin of the current database is unknown. A backup from before a restore has the marker of another
+ * number, or of none (addendum, point 1); one whose sync failed has the marker without `-synced`.
  */
 function hasCurrentOrigin(
   folder: ManualBackupFolder,

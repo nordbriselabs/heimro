@@ -53,7 +53,8 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   Expo code. Tests use better-sqlite3; a stand-in on `node:sqlite` keeps statements active the
   way expo-sqlite does (#127).
 - **Start:** `home-core` sets up the connection (`foreign_keys` on, WAL, `synchronous` FULL,
-  `secure_delete` ON – ADR-0028 §1; each read back, on every connection), then
+  `secure_delete` ON – ADR-0028 §1; each read back, on every connection; `checkpoint_fullfsync` on, the
+  only one that does not refuse the connection – ADR-0054, addendum of #438), then
   its own runner applies all pending migrations in one transaction, after a `VACUUM INTO` copy.
   Repositories only get a database that is fully migrated; otherwise safe mode offers only backup,
   restore and, where it can help, retry.
@@ -64,9 +65,9 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   restore, which home-core writes into the database header (ADR-0055 §1, §5): B3 resets it in the
   working copy and requires a complete checkpoint, since SQLite reports no error of the one at the
   close. That checkpoint runs with `checkpoint_fullfsync`, so on iOS the drive flushes all entries the
-  backup holds before B8 deletes an earlier one. If the pragma fails, B8 deletes none, and the backup
-  ends `done` with a warning (ADR-0054, addendum of #425). Later checkpoints of the open database are not
-  covered (#438).
+  backup holds before B8 deletes an earlier one. Later checkpoints of the open database do the same. If
+  the pragma is off on the copy or on the open database, B8 deletes none, the backup ends `done` with a
+  warning, and no later one replaces it (ADR-0054, addenda of #425 and #438).
   Format, ZIP container, path rule and the checks of a staged backup live in
   `packages/home-core/src/backup`; file access, hashing, staging, the folder swap and start-up
   recovery (`restore-recovery.ts`) in `apps/heimro/services/backup`. `run-restore-recovery.ts` runs
@@ -163,13 +164,14 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   judge without knowing what the screen showed) and acts only on the `<ms>` the screen showed. A
   new path ("Delete all data") uses both too.
   - **Origin (ADR-0054, addendum point 1):** each backup has an empty file that names the data it was made
-    from: `origin-<device_id>.mark` for data that was never restored, else
-    `origin-<device_id>-<number>.mark` with the number of the last passed restore (ADR-0055) in decimal. A
-    restore keeps the `device_id` but not the number, so a backup from before it, or of data a power loss
-    took out of `data/`, counts as made from other data. If one part is unknown or invalid, the backup
+    from: `origin-<device_id>-synced.mark` for data that was never restored, else
+    `origin-<device_id>-<number>-synced.mark` with the number of the last passed restore (ADR-0055) in
+    decimal. Without `-synced` nothing shows that the data was fully synced, so the backup stays (addendum
+    of #438). A restore keeps the `device_id` but not the number, so a backup from before it, or of data a
+    power loss took out of `data/`, counts as made from other data. If one part is unknown or invalid, the backup
     gets no marker, and every earlier one stays.
   - **Protected (ADR-0048):** a folder with a `keep.mark` may hold the last copy of a file missing on the
-    device, or it lacks the origin marker of the current database. `manual-backup-protection.ts` writes
+    device, or it lacks the `-synced` origin marker of the current database. `manual-backup-protection.ts` writes
     the mark before a new manual backup gets its final name, and the judgement puts the folder into the
     kept set `keepProtected`. No path deletes or clears it on its own; only the user does.
   - **Cleanup (addendum point 2):** it deletes no folder that may be restorable, whatever its markers say.

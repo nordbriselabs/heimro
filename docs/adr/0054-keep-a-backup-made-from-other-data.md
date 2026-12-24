@@ -16,7 +16,10 @@
     that cannot be listed, `*.partial` files, "at most two intact"; §4: what the screen shows and may delete), ADR-0048 §2 (`*.partial`) and §3 (failures), and
     [ADR-0020](0020-archive-failed-for-read-back-b8.md) §1 to §3 (one more warning, a final name without a read-back)
   - With the addendum of #425: ADR-0012 §3 B3 (a full sync), ADR-0020 §3 (one more warning)
-- **Related:** #400, #402, #425, #290, #314, #156,
+  - With the addendum of #438: [ADR-0011](0011-data-access-migrations-and-storage.md) point 5 and
+    [ADR-0028](0028-secure-delete-and-wal-checkpoint.md) §1 (one more setup step, the only one that never refuses) and §2
+    (every checkpoint syncs fully)
+- **Related:** #400, #402, #425, #438, #290, #314, #156,
   [ADR-0055](0055-mark-a-restored-database-before-it-is-used.md) (the number of a restore),
   [ADR-0053](0053-an-empty-database-next-to-earlier-data-is-no-first-start.md) (its remaining gap
   "only `backups/` is left")
@@ -404,7 +407,8 @@ Each file with changed logic reaches at least 80 % line and branch coverage.
 ## Addendum 2026-12-24: a full sync before earlier backups go (#425)
 
 This closes remaining risk 8 above up to the end of the backup, and except for the remaining risks named below. What can
-happen after the backup is left to #438. The addendum changes ADR-0012 §3 B3 (one more pragma on the working copy) and
+happen after the backup is decided in the addendum of #438 below, which also moves the pragma of point 1 into the
+connection setup. The addendum changes ADR-0012 §3 B3 (one more pragma on the working copy) and
 point 3 above (one more condition).
 
 ### Decision
@@ -460,12 +464,12 @@ Read in the installed expo-sqlite 58.0.19 (`vendor/sqlite3/sqlite3.c`, SQLite 3.
 
 ### Remaining risks
 
-1. **A checkpoint after the backup (#438).** The latest entries of the backup may be stored for good only in
+1. **A checkpoint after the backup** (closed by the addendum of #438). The latest entries of the backup may be stored for good only in
    `home.db-wal`. Later checkpoints of the open database (after a purge, at the start, before support data, by SQLite
    itself, when it closes) run without `checkpoint_fullfsync`. On iOS they copy these entries to `home.db` with a plain
    `fsync` and then give up the log. A power loss can keep the emptied log and lose the copied pages. The entries are
    then missing in `home.db`, the origin is the same, and the next backup deletes the only copy.
-2. **A backup without the sync is not recognised later (#438).** The sync of backup N fails, a power loss takes entries
+2. **A backup without the sync is not recognised later** (closed by the addendum of #438). The sync of backup N fails, a power loss takes entries
    out of `home.db`, the sync of backup N+1 works: B8 deletes N, the only copy. Nothing in the folder of N says that its
    sync failed. The same holds once for a backup made by an app version without this addendum.
 3. **The storage breaks its promise,** or iOS refuses `F_FULLFSYNC`: the app cannot see it, and risk 8 is back. The same
@@ -502,12 +506,110 @@ Read in the installed expo-sqlite 58.0.19 (`vendor/sqlite3/sqlite3.c`, SQLite 3.
 - **Tested** (home-core on real SQLite, both modes and both drivers): the pragma is on before the first write of B3 and
   at the checkpoint, the log is not empty then, and the file of the live database does not change. Each failure gives a
   complete snapshot that says so. In the app: nothing is deleted then, the warning, the text, and the next synced backup
-  replaces the earlier ones.
+  replaces the earlier ones that were synced themselves (addendum of #438).
 - **The power-loss tests** (`manual-backup-power-loss.test.ts`) do not model the sync. Their fake `home.db` never loses a
   committed entry, so they show neither the sync nor risks 1 and 2. Each more step around B8 would double their time.
 - **Only derived** from the sources: risks 1, 2 and 4.
 - **Not checked:** anything on a device, a real power loss, and the time of the flush. On Android the app uses the
   library that expo ships compiled (`local-maven-repo`); only its sources were read.
+
+## Addendum 2026-12-24: full syncs after the backup, and backups without one (#438)
+
+This closes remaining risks 1 and 2 of the addendum of #425. Where it differs from the text above, it holds.
+
+### Decision
+
+**1. `checkpoint_fullfsync` is on for every connection, for good.** `setUpConnection` turns it on and reads it back, right
+after the check of the SQLite version. So it holds for every checkpoint of the open database: after a purge, at the start,
+before support data, by SQLite itself and when the connection closes, also if a later setup step fails. On iOS the drive
+then stores the copied pages before the log is given up. The setting belongs to the connection, not to the file.
+`writeRestoreNumber` no longer turns it off (ADR-0055 §1); R12's connection becomes the app's.
+
+**It is the only setup step that never refuses the connection.** The other ones fail closed (ADR-0011 point 5, ADR-0028
+§1). Here a refusal would lock the user out of data that is still there, and would end each backup with an error instead
+of the warning of #425. A backup notices instead: B3 reads the pragma on its working copy **and on the live connection**. If
+either is not on, `BackupSnapshot.liveDataSynced` is false. The number of a restore still needs the pragma:
+`writeRestoreNumber` asks for it again and fails without it.
+
+**2. The origin marker says whether the backup was synced.** It is now written right after B4, when that is known:
+
+- `origin-<device_id>-synced.mark` or `origin-<device_id>-<number>-synced.mark` if `liveDataSynced` is true;
+- the names used until now, without `-synced`, if it is false.
+
+Only the first kind confirms a backup for point 3 of the addendum of #402. So a backup whose sync failed is never replaced:
+the next one gives it a `keep.mark`, like a backup of other data, and `fromOtherData` names it too. The marker is there
+before the archive is written, so a ZIP whose rename a power loss undoes has it as well.
+
+**The sign is on the backups that may go, not on those that must stay.** A `keep.mark` in the own folder, as the issue
+proposes, is an unsynced file. The power loss that takes entries out of `home.db` can take it as well, and exactly then it is
+needed. If a power loss takes a `-synced` marker, the backup only stays longer than needed.
+
+**Existing installs:** backups made before this addendum have a marker without `-synced`, and they were made while later
+checkpoints did not sync fully. So each of them stays, once. Nothing on the device is renamed or rewritten.
+
+**3. What the user sees:** the message of #425 now also says that later backups do not replace the new one, and that all of
+them take up storage.
+
+### Cost
+
+- **iOS:** two flushes of the drive for each checkpoint that has something to copy, for the log and for the database, and
+  one at the first commit after the log was given up (l. 71640). All other commits stay as fast as before. SQLite starts a
+  checkpoint by itself about every 1,000 pages of changes, 4 MB. The app adds one at the start, after a purge and before
+  support data. Photos are files and do not go through the log.
+- **Android:** none. The pragma changes nothing there.
+- The time of a flush was not measured. It counts towards the limits in ADR-0028, "Revisit when" (a purge of 1,000 rows plus the
+  checkpoint above 100 ms), so its device measurement has to run with the pragma on. If it is too slow, the time of the
+  checkpoint can move, not its sync.
+
+### Storage
+
+- **Per backup without the sync:** one full copy until the user deletes it (#290). Until now it went with the next synced
+  backup. The setter and the read-back of the pragma do not touch the storage, so a failure points to the build or the
+  driver, not to a full or worn device. The message asks for at most one more backup. If the user goes on all the same, the
+  storage fills up, a new backup fails, and nothing is deleted.
+- **Not limited to the newest of them:** a later backup of the same data need not hold what an earlier one holds. The
+  entries may have been lost in between.
+- **Once per device with an earlier version:** the backups that are there, normally one.
+
+### Remaining risks
+
+Risks 3 to 5 of the addendum of #425 stay, and:
+
+- **A connection that is closed before its setup** still checkpoints with plain `fsync`. The app does that only if the
+  database cannot be opened, or if SQLite is too old, which a release build rules out.
+- **The pragma works in one session and fails in a later one.** The backup made in between has the `-synced` marker, but its
+  entries could be lost in the later session. The same build answers the same, so this is accepted.
+
+### Compatibility
+
+- **Stored:** one more form of the marker's name, permanent with its meaning. No change to database, schema, ZIP or manifest.
+- **An app version without this addendum** does not know the new name, so it keeps these backups. Its B9 and its cleanup
+  handle it as an origin marker or an unknown file next to a ZIP. No version has been released.
+- **Public API of home-core:** `RestoreNumberStep` loses `full-sync-off`. The app has no case of its own for it.
+
+### Alternatives
+
+- **The pragma fails closed, like the other steps** – see point 1.
+- **The pragma only on the app's connection** – R12's connection becomes the app's, and a connection that forgets it would go
+  unnoticed. In the setup no caller can forget it.
+- **`PRAGMA fullfsync = ON`** – a flush for every commit, see the addendum of #425.
+- **A `keep.mark` for the backup without a sync** – see point 2.
+- **A file of its own, `synced.mark`** – the same meaning, but one more unsynced step per backup and two files that a power
+  loss can separate.
+- **Leave the residual risk** – it is a silent loss of the only copy, and closing it costs one name and a rare extra copy.
+
+### Checked and not checked
+
+- **Tested** (home-core on real SQLite): the pragma on every new connection with both drivers, also after a later step fails
+  and after the number of a restore is written; a pragma that throws or does not read back refuses no connection; a live
+  connection without it gives `liveDataSynced` false. In the app: which marker is written; backups without the sync stay
+  after synced ones, also if a power loss takes their marks; one from before this addendum stays once; the number of backups
+  does not grow once the sync works.
+- **Read in the sources** (as above): the pragma sets the flags of the log for checkpoints, for the close and for the header
+  of a restarted log (l. 63331, 70055, 71640). After the app ended in a checkpoint, the next open sets the count of copied
+  frames to 0 (l. 69097), so the next checkpoint copies and syncs all of them again.
+- **Not checked:** anything on a device, a real power loss, and the time of a flush. No test shows that a sync reaches the
+  drive.
 
 [apple-fcntl]: https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/fcntl.2.html
 [linux-fsync]: https://man7.org/linux/man-pages/man2/fsync.2.html

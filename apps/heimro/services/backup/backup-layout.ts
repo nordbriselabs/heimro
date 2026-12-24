@@ -35,9 +35,10 @@ export const NORMAL_MODE_MARKER_FILE = 'normal-mode.mark';
 
 /**
  * Empty regular file in a `backups/manual/<ms>/` folder: that manual backup holds, or may hold,
- * files that are missing on the device (ADR-0048 §2), or nothing shows that it was made from the
- * current database (ADR-0054 §2), so the app never deletes it on its own. Its existence is the whole
- * signal. Name and meaning are permanent: a later version may keep more, never less.
+ * files that are missing on the device (ADR-0048 §2), or nothing shows that the current database holds
+ * what it holds (ADR-0054 §2 and addendum of #438), so the app never deletes it on its own. Its
+ * existence is the whole signal. Name and meaning are permanent: a later version may keep more, never
+ * less.
  */
 export const KEEP_MARKER_FILE = 'keep.mark';
 
@@ -45,20 +46,34 @@ export const KEEP_MARKER_FILE = 'keep.mark';
 const ORIGIN_MARKER_PREFIX = 'origin-';
 const ORIGIN_MARKER_SUFFIX = '.mark';
 
+/** Comes after the origin if the live data was fully synced (`BackupSnapshot.liveDataSynced`). */
+const SYNCED_ORIGIN_SUFFIX = '-synced';
+
+/** What the name of an origin marker says. */
+export interface MarkedOrigin {
+  readonly deviceId: DeviceId;
+  /** The number of the last passed restore, or null for data that was never restored. */
+  readonly restoreNumber: number | null;
+  /** `BackupSnapshot.liveDataSynced`: whether that data keeps what the backup holds. */
+  readonly synced: boolean;
+}
+
 /**
  * An empty regular file in a `backups/manual/<ms>/` folder that names the data this manual backup was
- * made from (ADR-0054 §1 and its addendum, point 1):
- * - `origin-<device_id>.mark`: the database with this `device_id`, never restored
- *   (`restoreNumber` null);
- * - `origin-<device_id>-<number>.mark`: the data that the restore with this number put in place, the
- *   number in decimal. A restore keeps the `device_id`, so only the number tells the two apart.
+ * made from (ADR-0054 §1, its addendum, point 1, and its addendum of #438):
+ * - `origin-<device_id>-synced.mark`: the database with this `device_id`, never restored;
+ * - `origin-<device_id>-<number>-synced.mark`: the data that the restore with this number put in place,
+ *   the number in decimal. A restore keeps the `device_id`, so only the number tells the two apart;
+ * - either without `-synced`: the same data, but nothing shows that it keeps through a power loss what
+ *   the backup holds. So no later backup replaces this one. App versions before #438 wrote only these.
  *
- * The name is the whole signal, so there is no content a power loss could cut short. It never goes
- * into the ZIP. Both names and their meaning are permanent.
+ * The name is the whole signal, so there is no content a power loss could cut short. If the file is
+ * lost, the backup stays. It never goes into the ZIP. All names and their meaning are permanent.
  */
-export function originMarkerFile(deviceId: DeviceId, restoreNumber: number | null): string {
+export function originMarkerFile({ deviceId, restoreNumber, synced }: MarkedOrigin): string {
   const origin = restoreNumber === null ? deviceId : `${deviceId}-${restoreNumber}`;
-  return `${ORIGIN_MARKER_PREFIX}${origin}${ORIGIN_MARKER_SUFFIX}`;
+  const sync = synced ? SYNCED_ORIGIN_SUFFIX : '';
+  return `${ORIGIN_MARKER_PREFIX}${origin}${sync}${ORIGIN_MARKER_SUFFIX}`;
 }
 
 /** Whether `name` is the name of an origin marker, whatever database it names. */

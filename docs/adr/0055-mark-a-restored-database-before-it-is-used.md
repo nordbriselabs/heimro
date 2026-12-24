@@ -69,9 +69,11 @@ database. A start reads it without SQLite and opens the data that has it. Three 
 **When it is written.** A new last part of R12, on R12's connection, after the check of the files:
 
 1. `PRAGMA checkpoint_fullfsync = ON`, read back as 1. It comes first, because the commit can start a
-   checkpoint by itself, and step 3 would then have nothing left to sync;
+   checkpoint by itself, and step 3 would then have nothing left to sync. The connection setup turns it on
+   too, but goes on without it (ADR-0054, addendum of #438);
 2. one transaction sets both fields; both are read back;
-3. `wal_checkpoint(TRUNCATE)`, which must end as `truncated` (`checkpointWal`), then the pragma `OFF`.
+3. `wal_checkpoint(TRUNCATE)`, which must end as `truncated` (`checkpointWal`). The pragma stays on for the
+   later checkpoints of the connection, which becomes the app's.
 
 Only then P1 runs. Writes stay blocked until the app gets the connection after P3.
 
@@ -309,6 +311,8 @@ Hard limits: no network, no cost, no dependency, no native code. The number is a
    of `home.db` and also undoes the renames, the start finds no number and sets the restored data with `N` aside, with its
    log. Nothing is deleted. If the folder set aside has a log that is not empty, the message must not say that nothing
    changed. It says that newer entries may be in the older data on the backup screen, and that this version cannot open it.
+   This ends with the next checkpoint, normally the one at that start: it copies the page again and syncs it fully (ADR-0054,
+   addendum of #438).
 3. **The storage breaks its promise.** The number needs `fsync` and `F_FULLFSYNC` to work as documented. SQLite falls back
    to `fsync` without an error if `F_FULLFSYNC` fails, so reading the pragma back only shows that it was asked for. The
    result is that of risk 2: the folder with `N` is set aside, also if number and log are both gone. The message can then
