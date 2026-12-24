@@ -31,7 +31,12 @@ export {
   type PurgedFilesSelection,
   type SelectPurgedFilesOptions,
 } from './purged-files';
-export { restoreNumberOf, writeRestoreNumber } from './restore-number';
+export {
+  readStoredRestoreNumber,
+  restoreNumberOf,
+  writeRestoreNumber,
+  type StoredRestoreNumber,
+} from './restore-number';
 export {
   createBackupSnapshot,
   type BackupSnapshot,

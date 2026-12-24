@@ -203,6 +203,17 @@ export function writeHeaderFields(db: SyncDatabase, fields: HeaderFields): void 
 }
 
 /**
+ * Both header fields of `db`, or null if one does not read as a signed 32-bit integer. Unlike the
+ * bytes of the file, the pragmas also see what is still in `-wal`. It writes nothing.
+ */
+export function readHeaderFields(db: SyncDatabase): HeaderFields | null {
+  const applicationId = readColumn(db, 'PRAGMA application_id', 'application_id');
+  const userVersion = readColumn(db, 'PRAGMA user_version', 'user_version');
+  if (typeof applicationId !== 'number' || typeof userVersion !== 'number') return null;
+  return isInt32(applicationId) && isInt32(userVersion) ? { applicationId, userVersion } : null;
+}
+
+/**
  * Turns `F_FULLFSYNC` for the checkpoints of this connection on or off and reads it back. SQLite
  * accepts the pragma on every platform; it has an effect only where the system has that call (iOS).
  *

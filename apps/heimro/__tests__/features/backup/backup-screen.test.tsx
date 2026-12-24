@@ -154,7 +154,7 @@ describe('from the tap to the shared file', () => {
       },
       source,
       steps,
-      readDeviceId: () => DEVICE_ID,
+      readOrigin: () => ({ deviceId: DEVICE_ID, restoreNumber: { status: 'none' } }),
       deviceBackup: {
         fileStat: fileStatOverKind(files.kind),
         exclusion: createFakeBackupExclusion(),

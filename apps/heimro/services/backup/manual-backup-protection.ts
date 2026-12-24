@@ -38,7 +38,10 @@ import {
 
 /** The database a manual backup is made from (ADR-0054). */
 export interface BackupOrigin {
-  /** The name of its origin marker (`originMarkerFile`), or null if its `device_id` is unknown. */
+  /**
+   * The name of its origin marker (`originMarkerFile`), or null if its `device_id` or the number of
+   * its last restore is unknown.
+   */
   readonly markerFile: string | null;
 }
 
@@ -178,7 +181,8 @@ export function writeKeepMarks(
 /**
  * Whether `folder` may hold a backup and nothing shows that it was made from the current database
  * (ADR-0054 §2): it lacks the marker of it, as every backup of an older app version does, the marker
- * cannot be checked (reported), or the `device_id` of the current database is unknown.
+ * cannot be checked (reported), or the origin of the current database is unknown. A backup from before
+ * a restore has the marker of another number, or of none (addendum, point 1).
  */
 function mayBeFromOtherData(
   folder: ManualBackupFolder,

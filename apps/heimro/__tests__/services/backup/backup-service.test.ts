@@ -211,7 +211,7 @@ function manualOptions(files: FakeBackupFiles, overrides: Partial<ManualBackupOp
     now: () => NOW,
     fileName: FILE_NAME,
     mode: normalMode(),
-    readDeviceId: () => DEVICE_ID,
+    readOrigin: () => ({ deviceId: DEVICE_ID, restoreNumber: { status: 'none' } }),
     deviceBackup: deviceBackupOf(files),
     signal: { aborted: false },
     report: (report) => reports.push(report),

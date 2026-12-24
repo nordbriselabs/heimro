@@ -8,7 +8,6 @@
  * The user can leave the screen at any time: `signal` is then aborted, every later dialog counts
  * as dismissed, and the backup ends as cancelled at its next step.
  */
-import type { DeviceId } from '@nordbrise/home-core';
 import type { TFunction } from 'i18next';
 
 import { nameOf, parentOf } from '../database/paths';
@@ -25,6 +24,7 @@ import {
   type BackupStepsOutcome,
   type CancelSignal,
   type LiveDataMode,
+  type LiveDataOrigin,
   type ProtectingFailed,
   type ReportBackup,
 } from './backup-service';
@@ -142,8 +142,8 @@ export interface CreateBackupDeps {
   /** What this backup reads, decided once, when the user tapped. */
   readonly source: BackupSource;
   readonly steps: BackupSteps;
-  /** The `device_id` of the database `steps` read (`ManualBackupOptions.readDeviceId`). */
-  readonly readDeviceId: () => DeviceId | null;
+  /** The origin of the database `steps` read (`ManualBackupOptions.readOrigin`). */
+  readonly readOrigin: () => LiveDataOrigin | null;
   readonly deviceBackup: DeviceBackupPorts;
   readonly now: () => number;
   /** Shares a previous manual backup from the safe-mode confirmation. */
@@ -210,7 +210,7 @@ function runInMode(
     now: deps.now,
     fileName: backupFileName(deps.t('backup.fileName'), deps.now()),
     mode,
-    readDeviceId: deps.readDeviceId,
+    readOrigin: deps.readOrigin,
     deviceBackup: deps.deviceBackup,
     signal,
     report: deps.report,
