@@ -107,15 +107,16 @@ number either, and its log can be empty. Only the cleanup knows that the folder 
 otherwise. "Surely" means all of this, read right before the rename:
 
 - `home.db-wal` is missing or an empty file;
-- `home.db` is an empty file, or its first 100 bytes pass the check of R2 (`checkRestoreHeader`), so they
-  are a database header without a number.
+- the first 100 bytes of `home.db` pass the check of R2 (`checkRestoreHeader`), so they are a database
+  header without a number, or `home.db` is an empty file and there is no `files/` next to it.
 
 The proof rests on ADR-0055 §1: a restore writes its number and syncs it into `home.db` before the app gets
-the data, so entries added later are in the log or in a file that has the number. R2 creates `home.db`
-first, so an empty one is a restore that had just begun.
+the data, so entries added later are in the log or in a file that has the number. R2 writes `home.db` whole
+before it creates `files/`, so an empty one alone is a restore that had just begun. With `files/` it is not,
+and point 1 above takes the same state in `data/` for earlier data.
 
-**2. Everything else counts as used:** a number, a log with content, a missing `home.db`, one cut short or
-with another header, and any of these reads that fails, a link included. A failed read is reported and does
+**2. Everything else counts as used:** a number, a log with content, an empty `home.db` next to `files/`, a
+missing `home.db`, one cut short or with another header, and any of these reads that fails, a link included. A failed read is reported and does
 not stop the cleanup.
 
 **3. `data.damaged-<ms>-unused/` is no sign of earlier data** for points 1 and 1a. Every other `data.*` name
@@ -141,15 +142,28 @@ a folder another name later. Several interrupted restores leave several of them,
 
 ### Consequences
 
-- An interrupted restore on a new device no longer locks the user out, except in the gap below. The restore
-  can be started again, and a start that can create the database goes on as a first start.
-- **Remaining gap – a log with content:** if the app ends while a check of the staged database has written to
-  it, as R5 does when it migrates a backup of an older schema, the log is not empty. It looks like one that
-  holds entries, so the folder counts as used and the app is locked as before. To tell the two apart, the
-  cleanup would have to look for the number in the log.
-- **Residual risk – the storage breaks its promise** (ADR-0055, remaining risk 3): if number and log are both
-  gone although they were synced, a used folder is named `-unused`. Next to an empty `home.db` the app then
-  starts empty. The folder is still there, and the backup screen lists it (#290).
+- An interrupted restore on a new device no longer locks the user out, except in the two gaps below. The
+  restore can be started again, and a start that can create the database goes on as a first start.
+- **Remaining gap – a log with content:** the check of the staged database writes to it, and only closing its
+  connection empties the log. A log that is left looks like one that holds entries, so the folder counts as
+  used and the app is locked as before. To tell the two apart, the cleanup would have to look for the number in
+  the log. Three ways lead there:
+  - the app ends in R5, which migrates a backup of an older schema, or later before the close;
+  - the app ends between the commit of R7 and the close. This can happen in every restore: R7 replaces the
+    `device_local` rows, and a backup of the app brings some along;
+  - the close fails. The restore then keeps the folder on purpose, since the connection may still be open
+    (`checkStaging`).
+- **Remaining gap – an empty `home.db` next to `files/`:** the price of being careful in point 1. A power loss
+  can leave a staging like this that the app never used, if the storage had the files but not yet the
+  database. It counts as used, and the app is locked as before.
+- **Residual risk – number and log are both gone:** a used folder is then named `-unused`, and next to an empty
+  `home.db` the app starts empty. The folder is still there, and the backup screen lists it (#290). Two ways
+  lead there:
+  - the storage breaks its promise (ADR-0055, remaining risk 3);
+  - the app ends in the checkpoint of the number, before it is synced (ADR-0055, remaining risk 2).
+    `checkpoint_fullfsync` is on only while the number is written. The next start goes forward, and a later
+    checkpoint syncs without it and empties the log. A power loss can then take the number out of `home.db`
+    and undo the renames.
 - **Compatibility:** the new name and its meaning are permanent. A folder that was set aside before keeps its
   name and counts as earlier data. No app version has been released with either.
 - Not verified on a device.

@@ -199,7 +199,8 @@ describe('runLeftoverCleanup', () => {
       ['without a number and a log', headerWith(undefined), '-unused'],
       ['with a home.db that is cut short', headerWith(undefined).slice(0, 99), ''],
       ['with a home.db that is no database', new Uint8Array(200), ''],
-      ['with an empty home.db', new Uint8Array(), '-unused'],
+      // R2 writes the database whole before the first stored file, so this is no R2 that just began.
+      ['with an empty home.db next to files/', new Uint8Array(), ''],
     ])('is set aside whole: %s', (_case, database, suffix) => {
       const target = `data.damaged-${NOW}${suffix}`;
       const files = staging((device) => {
@@ -255,6 +256,32 @@ describe('runLeftoverCleanup', () => {
         expect(stepsOf(errors)).toEqual(['restore-staging-check']);
         expect(files.entries()).toContain(`data.damaged-${NOW}/home.db`);
         expect(files.entries()).not.toContain('restore-staging');
+      });
+
+      describe('with an empty home.db', () => {
+        const FILES = `${STAGING}/files`;
+
+        it.each<[string, (files: FakeLeftoverFiles) => void, string, LeftoverCleanupStep[]]>([
+          ['no files/', () => undefined, '-unused', []],
+          ['an empty files/', (files) => files.addDirectory(FILES), '', []],
+          ['a file named files', (files) => files.addFile(FILES), '', []],
+          ['a link named files', (files) => files.addLink(FILES), '', ['restore-staging-check']],
+          [
+            'files/ that cannot be looked up',
+            (files) => files.failOn('kind', FILES),
+            '',
+            ['restore-staging-check'],
+          ],
+        ])('and %s', (_case, addFiles, suffix, steps) => {
+          const files = staging((device) => device.addFile(DATABASE));
+          addFiles(files);
+
+          const { result, errors } = run(files);
+
+          expect(result).toBe('done');
+          expect(stepsOf(errors)).toEqual(steps);
+          expect(files.entries()).toContain(`data.damaged-${NOW}${suffix}/home.db`);
+        });
       });
 
       it('takes the next free number, and never replaces a folder set aside before', () => {

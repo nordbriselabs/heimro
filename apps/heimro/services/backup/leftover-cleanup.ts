@@ -57,6 +57,7 @@ import {
 import { EntryNotAFileError } from './entry-errors';
 import { removeOrClearFolder } from './manual-backup-folder-removal';
 import { judgeManualBackupFolders, keptManualBackupFolders } from './manual-backup-folders';
+import { STORED_FILES_FOLDER } from './snapshot-files';
 
 /** Moved to `entry-errors.ts`; re-exported so existing imports keep working. */
 export { EntryNotAFileError };
@@ -394,8 +395,9 @@ function isEmptyFolder(files: LeftoverFiles, path: string): boolean {
  *
  * A restore syncs its number into `home.db` before the app gets the data (ADR-0055 §1), so entries of
  * the user are in a log or next to a number. True only without both: `home.db-wal` is missing or
- * empty, and `home.db` is empty (R2 had just created it) or has a header as R2 lets it through, which
- * has no number. Everything else may have been used, also a `home.db` that is missing or cut short.
+ * empty, and `home.db` has a header as R2 lets it through, which has no number, or is empty without a
+ * `files/` next to it. R2 writes `home.db` whole before it creates `files/`, so only then R2 had just
+ * begun. Everything else may have been used, also a `home.db` that is missing or cut short.
  *
  * @throws whatever `files` throws; the folder then counts as used.
  */
@@ -405,7 +407,8 @@ function stagingWasNeverUsed(files: LeftoverFiles, staging: string): boolean {
   const database = joinPath(staging, DATABASE_FILE);
   if (files.kind(database) !== 'file') return false;
   const { size, start } = files.readStart(database, SQLITE_HEADER_BYTES);
-  return size === 0 || checkRestoreHeader(start) === null;
+  if (size === 0) return files.kind(joinPath(staging, STORED_FILES_FOLDER)) === 'missing';
+  return checkRestoreHeader(start) === null;
 }
 
 /** Deletes whatever sits at `path`, if anything. */
