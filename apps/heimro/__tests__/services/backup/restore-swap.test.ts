@@ -7,6 +7,7 @@ import {
 } from '../../../services/backup/restore-swap';
 import {
   CHECK_STARTED,
+  cleanUpAfterStart,
   CREATED_AT,
   DAMAGED,
   DATA,
@@ -222,6 +223,81 @@ describe('swapRestoredData – safety backup missing (ADR-0029)', () => {
   });
 });
 
+describe('swapRestoredData – whose ZIP it is (ADR-0055 §4)', () => {
+  it.each([
+    { name: 'a pass', behaviour: {}, status: 'restored' },
+    { name: 'a rollback', behaviour: { quickCheck: false }, status: 'undone' },
+  ])('$name leaves a pending.zip that is not from this restore', async ({ behaviour, status }) => {
+    const { files, run } = fixture({ safety: 'folder', pending: true }, behaviour);
+
+    expect((await run()).status).toBe(status);
+
+    expect(sizeOf(files.fileStat, PENDING)).toBe(PENDING_ZIP_SIZE);
+    expect(sizeOf(files.fileStat, SAFETY)).toBe(SAFETY_ZIP_SIZE);
+    expect(startUpRow(files.fileStat)).toBe('normal');
+  });
+
+  const KEPT = `${DOCUMENT}/backups/safety/kept-${CREATED_AT}.zip`;
+  const KEPT_NEXT = `${DOCUMENT}/backups/safety/kept-${CREATED_AT + 1}.zip`;
+
+  it('keeps the safety.zip the user restored from, also after the next cleanup', async () => {
+    const { files, run, reports } = fixture({ source: 'safety-zip' });
+
+    expect((await run()).status).toBe('restored');
+
+    expect(files.log.slice(6, 8)).toEqual([
+      `rename backups/safety/safety.zip backups/safety/kept-${CREATED_AT}.zip`,
+      'rename backups/safety/pending.zip backups/safety/safety.zip',
+    ]);
+    expect(reports).toEqual([]);
+    cleanUpAfterStart(files, CREATED_AT + 1);
+    expect(sizeOf(files.fileStat, KEPT)).toBe(SAFETY_ZIP_SIZE);
+    expect(sizeOf(files.fileStat, SAFETY)).toBe(PENDING_ZIP_SIZE);
+  });
+
+  it('takes the next free number for it, and never replaces a kept ZIP', async () => {
+    const { files, run } = fixture({ source: 'safety-zip' });
+    files.fileStat.addFile(real(KEPT), 7);
+
+    expect((await run()).status).toBe('restored');
+
+    expect(sizeOf(files.fileStat, KEPT)).toBe(7);
+    expect(sizeOf(files.fileStat, KEPT_NEXT)).toBe(SAFETY_ZIP_SIZE);
+  });
+
+  it('passes if the picked safety.zip is gone meanwhile', async () => {
+    const { files, run } = fixture({ source: 'safety-zip', earlierSafety: false });
+
+    expect((await run()).status).toBe('restored');
+
+    expect(files.fileStat.lstat(KEPT)).toBeNull();
+    expect(sizeOf(files.fileStat, SAFETY)).toBe(PENDING_ZIP_SIZE);
+  });
+
+  it.each([
+    { name: 'the folder fallback', setup: { safety: 'folder' as const }, behaviour: {} },
+    { name: 'a rollback', setup: {}, behaviour: { quickCheck: false } },
+  ])('leaves the picked safety.zip where it is with $name', async ({ setup, behaviour }) => {
+    const { files, run } = fixture({ ...setup, source: 'safety-zip' }, behaviour);
+
+    await run();
+
+    expect(sizeOf(files.fileStat, SAFETY)).toBe(SAFETY_ZIP_SIZE);
+    expect(files.fileStat.lstat(KEPT)).toBeNull();
+  });
+
+  it('deletes nothing if the picked safety.zip cannot be kept', async () => {
+    const { files, run } = fixture({ source: 'safety-zip' });
+    files.failOn('rename', SAFETY);
+
+    expect(await run()).toEqual({ status: 'restart-required', step: 'P2', restored: true });
+
+    expect(sizeOf(files.fileStat, SAFETY)).toBe(SAFETY_ZIP_SIZE);
+    expect(sizeOf(files.fileStat, PENDING)).toBe(PENDING_ZIP_SIZE);
+    expect(startUpRow(files.fileStat)).toBe('finish-pass');
+  });
+});
+
 describe('swapRestoredData – failed check rolls back', () => {
   /** A failed check: the outcome, the state afterwards and what was reported. */
   async function expectUndone(fixtureForCase: Fixture, check: RestoreCheckFailure): Promise<void> {
@@ -374,22 +450,76 @@ describe('swapRestoredData – data/ cannot be renamed (#396)', () => {
   }
 
   it.each(['zip', 'folder'] as const)(
-    'takes the marker back and leaves everything else to the cleanup (safety: %s)',
+    'takes the marker back, then deletes what this restore wrote (safety: %s)',
     async (safety) => {
       const setup = fixture({ safety });
       setup.files.failOn('rename', DATA);
 
       expect(await setup.run()).toEqual({ status: 'undone', check: null });
 
-      expect(setup.files.log).toEqual(['rename data data.previous', 'removeFile restore.json']);
+      expect(setup.files.log).toEqual([
+        'rename data data.previous',
+        'removeFile restore.json',
+        ...(safety === 'zip' ? ['removeFile backups/safety/pending.zip'] : []),
+        'removeDirectory restore-staging',
+      ]);
       const stat = setup.files.fileStat;
       expect(startUpRow(stat)).toBe('normal');
-      expect([dataSetAt(stat, DATA), dataSetAt(stat, STAGING)]).toEqual(['old', 'restored']);
-      expect(sizeOf(stat, PENDING)).toBe(safety === 'zip' ? PENDING_ZIP_SIZE : null);
+      expect([dataSetAt(stat, DATA), dataSetAt(stat, STAGING)]).toEqual(['old', 'missing']);
+      expect(stat.lstat(PENDING)).toBeNull();
       expect(sizeOf(stat, SAFETY)).toBe(SAFETY_ZIP_SIZE);
       expect(setup.reports).toEqual([RENAME_FAILED]);
     },
   );
+
+  it('leaves a pending.zip that is not from this restore', async () => {
+    const setup = fixture({ safety: 'folder', pending: true });
+    setup.files.failOn('rename', DATA);
+
+    expect(await setup.run()).toEqual({ status: 'undone', check: null });
+
+    expect(sizeOf(setup.files.fileStat, PENDING)).toBe(PENDING_ZIP_SIZE);
+    expect(setup.files.fileStat.lstat(STAGING)).toBeNull();
+  });
+
+  it.each([
+    { mutation: 'removeFile', path: PENDING, gone: STAGING, step: 'undo-pending-zip' },
+    { mutation: 'removeDirectory', path: STAGING, gone: PENDING, step: 'undo-delete-staging' },
+  ] as const)(
+    'is undone all the same if $path cannot be deleted, and only reports it',
+    async ({ mutation, path, gone, step }) => {
+      const setup = fixture();
+      setup.files.failOn('rename', DATA);
+      setup.files.failOn(mutation, path);
+
+      expect(await setup.run()).toEqual({ status: 'undone', check: null });
+
+      const stat = setup.files.fileStat;
+      expect(stat.lstat(path)).not.toBeNull();
+      expect(stat.lstat(gone)).toBeNull();
+      expect(dataSetAt(stat, DATA)).toBe('old');
+      expect(setup.reports).toEqual([RENAME_FAILED, { ...RENAME_FAILED, step }]);
+    },
+  );
+
+  it('leaves the old data and a known row wherever the app ends, for the cleanup to finish', async () => {
+    for (const [landed, row] of (['R11', 'normal', 'normal', 'normal'] as const).entries()) {
+      const setup = fixture();
+      setup.files.crashAfter(landed);
+      failRename(setup, () => undefined);
+
+      await setup.run();
+
+      const stat = setup.files.fileStat;
+      expect([landed, startUpRow(stat)]).toEqual([landed, row]);
+      expect(dataSetAt(stat, DATA)).toBe('old');
+      if (row === 'R11') continue;
+      setup.files.crashAfter(Number.POSITIVE_INFINITY);
+      cleanUpAfterStart(setup.files, CREATED_AT + 1);
+      expect([dataSetAt(stat, DATA), dataSetAt(stat, STAGING)]).toEqual(['old', 'missing']);
+      expect([sizeOf(stat, PENDING), sizeOf(stat, SAFETY)]).toEqual([null, SAFETY_ZIP_SIZE]);
+    }
+  });
 
   it('keeps the marker if the rename landed although it reported a failure', async () => {
     const setup = fixture();

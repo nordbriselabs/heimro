@@ -11,7 +11,7 @@ export const BACKUPS_FOLDER = 'backups';
 /** `backups/manual/`: one `<ms>/` folder per manual backup. */
 export const MANUAL_BACKUPS_FOLDER = 'manual';
 
-/** `backups/safety/`: `safety.zip`, and `pending.zip` during a restore. */
+/** `backups/safety/`: `safety.zip`, `kept-<ms>.zip`, and `pending.zip` during a restore. */
 export const SAFETY_BACKUPS_FOLDER = 'safety';
 
 /** The safety backup of the last completed restore. */
@@ -19,6 +19,12 @@ export const SAFETY_ZIP = 'safety.zip';
 
 /** The safety backup a running restore writes (R8); it becomes `safety.zip` in P2. */
 export const PENDING_ZIP = 'pending.zip';
+
+/**
+ * `backups/safety/kept-<ms>.zip`: a safety backup that is set aside instead of deleted (ADR-0055
+ * §4). Only the user deletes it.
+ */
+export const KEPT_ZIP_PREFIX = 'kept-';
 
 /**
  * Empty regular file in a `backups/manual/<ms>/` folder: that manual backup was written in normal

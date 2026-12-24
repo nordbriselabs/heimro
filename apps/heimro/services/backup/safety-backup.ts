@@ -33,9 +33,10 @@
  * stay. Until R9 writes the marker, a crash anywhere leaves `data/` as it was.
  *
  * The caller holds the data lock and ran R0–R7; it writes the marker (R9) with `safety` `zip` after
- * `done`, or `folder` after a confirmed fallback, and deletes `pending.zip` if the restore ends
- * before R9 (ADR-0012 R9). `restore-safety-backup.ts` runs it for a restore: it picks the source and
- * closes the handle `reopen` opened unless R8 ended `done`.
+ * `done`, or `folder` after a confirmed fallback. If the restore ends before R9 (ADR-0012 R9), it
+ * deletes `pending.zip` only after `done`: after any other end nothing shows that this R8 wrote the
+ * file, so it stays for the leftover cleanup (ADR-0055 §4). `restore-safety-backup.ts` runs it for a
+ * restore: it picks the source and closes the handle `reopen` opened unless R8 ended `done`.
  *
  * Logs: only `name`, `code` and `step` through `report`, as `runBackupSteps` does.
  */
@@ -46,6 +47,7 @@ import type { DeviceBackupPorts } from '../files/backup-exclusion';
 import {
   BACKUP_WORK_FOLDER,
   BACKUPS_FOLDER,
+  PARTIAL_SUFFIX,
   PENDING_ZIP,
   SAFETY_BACKUPS_FOLDER,
 } from './backup-layout';
@@ -160,15 +162,16 @@ const NO_HANDLE = Object.freeze({
 } as const);
 
 /**
- * Something already sits at `pending.zip`. R0's leftover cleanup deletes it, so it can only be a
- * bug; R8 neither runs a backup that the final rename would refuse nor deletes what it did not
- * write.
+ * Something already sits at `pending.zip` or `pending.zip.partial`. R0's leftover cleanup deletes
+ * both, so it can only be a bug; R8 neither runs a backup that the final rename would refuse nor
+ * deletes what it did not write. The partial file can be a finished backup whose rename a power loss
+ * undid (ADR-0055 §4), and `runBackupSteps` would overwrite or delete it.
  *
  * `target-exists` is reused here although home-core describes it for B2's working copy path
  * (`DatabaseErrorDetail`): the meaning – an entry sits where the backup must write, nothing was
  * written – is the same, and it maps to the same message and retry. No new code is stored or
  * exported for it; it lives only in this outcome. A retry works, because the restore's R0 cleanup
- * clears `pending.zip` first.
+ * clears both names first.
  */
 const PENDING_EXISTS_FAILURE: PreparationFailure = Object.freeze({
   code: 'snapshot-failed',
@@ -176,7 +179,7 @@ const PENDING_EXISTS_FAILURE: PreparationFailure = Object.freeze({
   reason: 'target-exists',
 });
 
-/** The `name` reported for the refused `pending.zip`, which no error caused. */
+/** The `name` reported for the refused entry, which no error caused. */
 const FAILURE_NAME = 'SafetyBackupFailure';
 
 /** The step reported for the first copy's damage and for clearing `backup-work/` before a rerun. */
@@ -229,8 +232,8 @@ function safetyFolderPath(documentDirectory: string): string {
 
 /**
  * Creates `backups/` and `backups/safety/` if missing, sets the device backup attribute on
- * `backups/` (ADR-0039 §3; a failure is only reported) and refuses an entry at `pending.zip`.
- * Returns the failure, or null when R8 may write. Never touches `safety.zip`.
+ * `backups/` (ADR-0039 §3; a failure is only reported) and refuses an entry at `pending.zip` or
+ * `pending.zip.partial`. Returns the failure, or null when R8 may write. Never touches `safety.zip`.
  */
 function prepareSafetyFolder(
   options: SafetyBackupOptions,
@@ -238,15 +241,17 @@ function prepareSafetyFolder(
 ): Extract<SafetyBackupOutcome, { readonly status: 'failed' }> | null {
   const { files } = options;
   const backups = joinPath(files.documentDirectory, BACKUPS_FOLDER);
-  let pendingIsFree: boolean;
+  let namesAreFree: boolean;
   try {
     ensureFolders(files, [backups, safetyFolderPath(files.documentDirectory)]);
-    pendingIsFree = files.kind(zipPath) === 'missing';
+    namesAreFree = [zipPath, `${zipPath}${PARTIAL_SUFFIX}`].every(
+      (path) => files.kind(path) === 'missing',
+    );
   } catch (error) {
     return failed(options, { failure: FOLDER_FAILURE, error, phase: 'B2' });
   }
   excludeFolderFromDeviceBackup(options, BACKUPS_FOLDER);
-  if (pendingIsFree) return null;
+  if (namesAreFree) return null;
   // Reported like a step's failure, with a name of its own, since no error caused it.
   const { code, step } = PENDING_EXISTS_FAILURE;
   options.report({ name: FAILURE_NAME, code, step });
