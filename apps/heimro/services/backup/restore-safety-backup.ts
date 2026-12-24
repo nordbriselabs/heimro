@@ -25,9 +25,11 @@
  *
  * Every R8 first takes the note of the last one (`restore-blocked-note.ts`, addendum point 4) and
  * deletes it. It writes a new one only if something cannot be read while enough storage is known to be
- * free and `data/` is in place. The outcome then says whether the same failure already ended the last
- * R8, before a restart. Nothing is offered because of it yet (#388); a restore that goes on after such
- * an end has to delete the new note before R9.
+ * free and `data/` is in place. At the first such failure the outcome is `failed` and says that a full
+ * restart comes first. If the same failure already ended the last R8 before a restart, R8 offers the
+ * chosen folder way instead (addendum point 2), and offers it again in this process as long as nothing
+ * ended the note. The offer changes nothing in `data/`; after an explicit yes only
+ * `commitChosenFolder` (`restore-chosen-folder.ts`) may write the marker.
  *
  * Pure over injected dependencies; `expo-restore-safety-backup.ts` wires the device. The caller
  * holds the data lock, with writes blocked, and ran R0 to R7. Nothing calls it yet (#363).
@@ -67,12 +69,19 @@ export interface SafetyBackupStepsSource {
   readonly onStoredFileFailure: (failure: StoredFileFailure) => void;
 }
 
-/** The note of a blocked restore (`restore-blocked-note.ts`). Neither call throws. */
+/** The note of a blocked restore (`restore-blocked-note.ts`). No call throws. */
 export interface BlockedNotePort {
   /** Reads the note of the last R8 and deletes it. */
   readonly take: () => TakenBlockedNote;
-  /** Writes the note for the next process; only after `take` said that nothing is left. */
-  readonly write: (kind: UnreadableKind) => void;
+  /**
+   * Writes the note for the next process; only after `take` or `end` said that nothing is left.
+   * Returns whether it can count there.
+   */
+  readonly write: (kind: UnreadableKind) => boolean;
+  /** Remembers for this process that `kind` outlived a restart, until the next `take` or `end`. */
+  readonly rememberOutlived: (kind: UnreadableKind) => void;
+  /** Deletes the note and what this process remembers; whether nothing is left at its name. */
+  readonly end: () => boolean;
 }
 
 /** What `runRestoreSafetyBackup` needs. */
@@ -93,7 +102,7 @@ export interface RestoreSafetyBackupOptions extends Omit<SafetyBackupOptions, 's
   readonly loadOpener: (
     onUnreadable: (unreadable: UnreadableData) => void,
   ) => () => Promise<OpenedDatabase>;
-  readonly blockedNote: BlockedNotePort;
+  readonly blockedNote: Omit<BlockedNotePort, 'end'>;
   /** Whether `data/` is a folder at its own path; false if unknown. Never throws. */
   readonly isDataFolderInPlace: () => boolean;
   /** Where the slot lives; `globalThis` in the app. */
@@ -120,12 +129,31 @@ export type RestoreSafetyBackupOutcome =
   | Exclude<OutcomeWithoutNote, UnreadableOutcome>
   | (UnreadableOutcome & {
       /**
-       * True only if the last R8, in an earlier process with this build, ended on the same kind, its
-       * note is deleted, enough storage is known to be free now, and `data/` is in place. It alone
-       * offers nothing yet (#388).
+       * True if the user should close the app completely and try again: if the same failure comes
+       * back then, R8 offers the chosen folder way. False if a restart leads to no offer, because the
+       * storage is short or unknown, `data/` is not in place, the last note cannot be deleted, the new
+       * one cannot be written, or the build is unknown.
        */
-      readonly outlivedRestart: boolean;
-    });
+      readonly restartFirst: boolean;
+    })
+  | ChosenFolderOffer;
+
+/**
+ * The chosen folder way (ADR-0052, addendum point 2): the same failure to read `data/` came back after
+ * a full restart, enough storage is known to be free, and `data/` is in place. The caller asks the user
+ * whether to keep the old data as a folder on the device and to restore without a safety backup. That
+ * says nothing about damage: the message never uses the word. Without an explicit yes the restore ends;
+ * after it only `commitChosenFolder` writes the marker. No connection of R8 is open, but the slot may
+ * name the app's.
+ */
+export interface ChosenFolderOffer {
+  readonly status: 'folder-fallback-offered';
+  readonly reason: 'unreadable';
+  /** What cannot be read: single files (`stored-files`) or else the database. */
+  readonly unreadable: UnreadableData;
+  /** How the safety backup failed this time. */
+  readonly failure: FailedOutcome['failure'];
+}
 
 /** The same, before anyone asked what the note of the last R8 says. */
 type OutcomeWithoutNote =
@@ -184,7 +212,8 @@ export async function runRestoreSafetyBackup(
   const last = options.blockedNote.take();
   const outcome = await runWithoutNote(options);
   if (!('unreadable' in outcome)) return outcome;
-  const { kind, bytesAvailable } = outcome.unreadable;
+  const { unreadable, failure } = outcome;
+  const { kind, bytesAvailable } = unreadable;
   // A lack of storage can show as another failure, and R11 could not set a `data/` aside that is no
   // folder at its own path: neither may lead to an offer (ADR-0052, addendum point 2).
   const counts =
@@ -192,8 +221,12 @@ export async function runRestoreSafetyBackup(
     bytesAvailable !== null &&
     bytesAvailable >= STORAGE_RESERVE_BYTES &&
     options.isDataFolderInPlace();
-  if (counts) options.blockedNote.write(kind);
-  return { ...outcome, outlivedRestart: counts && last.kind === kind };
+  if (!counts) return { ...outcome, restartFirst: false };
+  // Also before an offer: after a "no" the next process may offer it at once.
+  const noted = options.blockedNote.write(kind);
+  if (last.kind !== kind) return { ...outcome, restartFirst: noted };
+  options.blockedNote.rememberOutlived(kind);
+  return { status: 'folder-fallback-offered', reason: 'unreadable', unreadable, failure };
 }
 
 /** R8 itself: picks the connection by what the slot holds. */

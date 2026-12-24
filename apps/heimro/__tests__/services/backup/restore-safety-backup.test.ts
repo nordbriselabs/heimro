@@ -120,6 +120,11 @@ jest.mock('expo-sqlite', () => {
 jest.mock('expo-crypto', () => ({
   getRandomValues: (array: Uint8Array) => array.fill(0x5a),
 }));
+// A known build: with an unknown one no note counts after a restart.
+jest.mock('expo-constants', () => ({
+  __esModule: true,
+  default: { expoConfig: { version: '1.4.0' } },
+}));
 
 const { startLiveDatabase } = jest.requireActual<
   typeof import('../../../services/database/live-database')
@@ -256,7 +261,11 @@ function runWith(replaced: Replaced) {
       (() => {
         throw new Error('test: nothing to open');
       }),
-    blockedNote: { take: () => ({ kind: null, gone: true }), write: () => undefined },
+    blockedNote: {
+      take: () => ({ kind: null, gone: true }),
+      write: () => true,
+      rememberOutlived: () => undefined,
+    },
     isDataFolderInPlace: () => true,
     deviceBackup: {
       fileStat: fileStatOverKind((path) => files.kind(path)),
@@ -566,7 +575,7 @@ describe('R8 after opening the database failed', () => {
       expect(await run()).toEqual({
         ...FAILED_B2,
         unreadable: { kind, bytesAvailable: FREE },
-        outlivedRestart: false,
+        restartFirst: true,
       });
       expect(dataOnDisk()).toEqual(data);
       expect(container().connections.size).toBe(0);
@@ -619,7 +628,7 @@ describe('R8 after opening the database failed', () => {
       status: 'failed',
       failure: { code: 'snapshot-failed', step: 'B2', reason: 'error', resultCode },
       unreadable: { kind: `setup:${resultCode}`, bytesAvailable: FREE },
-      outlivedRestart: false,
+      restartFirst: true,
     });
     expect(home).toEqual([OPEN_HOME, CLOSE_HOME]);
     expect(container().connections.size).toBe(0);
@@ -687,7 +696,7 @@ describe('R8 after opening the database failed', () => {
       {
         failure: { reason: 'error', resultCode: 'SQLITE_IOERR' },
         unreadable: { kind: 'setup:SQLITE_IOERR', bytesAvailable: FREE },
-        outlivedRestart: false,
+        restartFirst: true,
       },
     ],
   ])('ends with the second failure if it is another one (code %s)', async (code, expected) => {
@@ -755,7 +764,7 @@ describe('R8 after opening the database failed', () => {
 
       expect(await run()).toMatchObject({
         unreadable: { kind, bytesAvailable: free },
-        outlivedRestart: false,
+        restartFirst: false,
       });
       expect(container().cacheEntries()).toEqual([]);
     });
@@ -1145,7 +1154,7 @@ describe('R8 when a file in data/files/ cannot be read', () => {
     startWithData();
     writeBytes(inDocuments('data/files'), PHOTO_BYTES);
 
-    expect(await run()).toEqual({ ...FAILED_B2, unreadable, outlivedRestart: false });
+    expect(await run()).toEqual({ ...FAILED_B2, unreadable, restartFirst: true });
   });
 
   it('says so over a connection of its own, and closes that first', async () => {
@@ -1170,7 +1179,7 @@ describe('R8 when a file in data/files/ cannot be read', () => {
     writePhoto();
     failRuns('beforeCall', `lstat ${PHOTO}`, 1);
 
-    expect(await run()).toEqual({ ...FAILED_B2, unreadable, outlivedRestart: false });
+    expect(await run()).toEqual({ ...FAILED_B2, unreadable, restartFirst: true });
     expect(heldDatabase()).toBe(held);
     expect(container().connections.size).toBe(1);
   });

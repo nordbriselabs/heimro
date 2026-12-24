@@ -13,6 +13,10 @@
  * - It counts only as a regular file at its own path, at most `MAX_BYTES` long, of a known kind and of
  *   the same, known build.
  *
+ * Once a failure outlived a restart, this runtime remembers it, so R8 can offer the chosen folder way
+ * again after a "no" without another restart. That ends with whatever ends the note, and at the latest
+ * with R9: the next R8 takes it, and every function here that deletes the note forgets it first.
+ *
  * Only this one file is ever read, written or deleted, never a folder, a link or anything in `data/`.
  * No function here throws; failures are reported. The caller holds the data lock.
  */
@@ -58,49 +62,75 @@ export interface BlockedNoteOptions {
 
 /** What R8 found and did before anything else. */
 export interface TakenBlockedNote {
-  /** The kind that ended the last R8, in an earlier process with this build; null if none counts. */
+  /**
+   * The kind that ended the last R8, in an earlier process with this build, or in this one after it
+   * had outlived a restart; null if none counts.
+   */
   readonly kind: UnreadableKind | null;
   /** Whether nothing is left at the note's name. If not, `kind` is null. */
   readonly gone: boolean;
 }
 
-/** Reads the note, deletes it and confirms that it is gone, whatever it held. */
+/**
+ * Reads the note, deletes it and confirms that it is gone, whatever it held. What this runtime
+ * remembered is used up, too, and counts only if the note is gone.
+ */
 export function takeBlockedNote(
   options: BlockedNoteOptions & { readonly build: string },
 ): TakenBlockedNote {
   const isFirstLook = markLooked(options);
+  const remembered = forgetOutlivedRestart(options);
   const note = isFirstLook ? attempt(options, null, readNote) : null;
-  const gone = attempt(options, false, removeNote);
-  const counts = gone && note?.build === options.build && note.build !== UNKNOWN_BUILD;
-  return { kind: counts ? note.kind : null, gone };
+  if (!attempt(options, false, removeNote)) return { kind: null, gone: false };
+  const counts = note?.build === options.build && note.build !== UNKNOWN_BUILD;
+  return { kind: counts ? note.kind : remembered, gone: true };
 }
 
 /**
- * Writes the note for the next process. Call it only after `takeBlockedNote` said `gone`. A failed
- * write is only reported: the user then restarts once more.
+ * Remembers in this runtime that a failure of `kind` outlived a restart. Only for an offer, or after a
+ * "yes" to it that ended before the marker.
+ */
+export function rememberOutlivedRestart(
+  { scope = globalThis }: BlockedNoteOptions,
+  kind: UnreadableKind,
+): void {
+  scope[OUTLIVED_PROPERTY] = kind;
+}
+
+/**
+ * Writes the note for the next process. Call it only after `takeBlockedNote` or `endBlockedNote` said
+ * that nothing is left. Returns whether the note was read back and can count after a restart: false if
+ * the write failed, which is only reported, or if the build is unknown.
  */
 export function writeBlockedNote(
   options: BlockedNoteOptions & { readonly build: string },
   kind: UnreadableKind,
-): void {
+): boolean {
   markLooked(options);
-  attempt(options, undefined, (files) => {
+  return attempt(options, false, (files) => {
     const path = pathOf(files);
     const text = JSON.stringify({ kind, build: options.build } satisfies BlockedNote);
     files.createText(path, text);
     if (files.readText(path) !== text) throw new BlockedNoteNotReadBackError();
+    return options.build !== UNKNOWN_BUILD;
   });
 }
 
-/** Deletes the note, whatever it holds: a backup got through the database and every stored file. */
-export function endBlockedNote(options: BlockedNoteOptions): void {
+/**
+ * Deletes the note, whatever it holds: a backup got through the database and every stored file, or the
+ * chosen folder way is about to write its marker. Returns whether nothing is left at its name; false if
+ * that is not known.
+ */
+export function endBlockedNote(options: BlockedNoteOptions): boolean {
   markLooked(options);
-  attempt(options, false, removeNote);
+  forgetOutlivedRestart(options);
+  return attempt(options, false, removeNote);
 }
 
 /**
  * Deletes the note unless it is about files in `data/files/`: `data/home.db` was opened and set up,
- * which says nothing about those. A note that breaks a rule is deleted too, if it is a file.
+ * which says nothing about those. A note that breaks a rule is deleted too, if it is a file. Without a
+ * note about stored files this runtime forgets everything: in doubt the user restarts once more.
  */
 export function endDatabaseNote(options: BlockedNoteOptions): void {
   if (attempt(options, null, readNote)?.kind === 'stored-files') return;
@@ -179,16 +209,28 @@ function parseNote(text: string): BlockedNote | null {
   return isUnreadableKind(kind) && typeof build === 'string' ? { kind, build } : null;
 }
 
-/** The `globalThis` property of the slot. Named for the app, so no library can collide with it. */
+/** The `globalThis` properties. Named for the app, so no library can collide with them. */
 const SLOT_PROPERTY = '__nordbriseHeimroRestoreBlockedLooked';
+const OUTLIVED_PROPERTY = '__nordbriseHeimroRestoreBlockedOutlived';
 
 declare global {
   /** True once this runtime read, wrote or ended the note; see `restore-blocked-note.ts`. */
   var __nordbriseHeimroRestoreBlockedLooked: true | undefined;
+  /** The failure that outlived a restart, while R8 may offer again; see `restore-blocked-note.ts`. */
+  var __nordbriseHeimroRestoreBlockedOutlived: UnreadableKind | undefined;
 }
 
-/** Where the slot lives: `globalThis` in the app, a plain object in tests. */
-export type RestoreBlockedScope = Partial<Pick<typeof globalThis, typeof SLOT_PROPERTY>>;
+/** Where both live: `globalThis` in the app, a plain object in tests. */
+export type RestoreBlockedScope = Partial<
+  Pick<typeof globalThis, typeof SLOT_PROPERTY | typeof OUTLIVED_PROPERTY>
+>;
+
+/** Forgets the failure that outlived a restart, before anything can fail, and returns it. */
+function forgetOutlivedRestart({ scope = globalThis }: BlockedNoteOptions): UnreadableKind | null {
+  const kind = scope[OUTLIVED_PROPERTY] ?? null;
+  scope[OUTLIVED_PROPERTY] = undefined;
+  return kind;
+}
 
 /** Remembers the look, before anything can fail, and returns whether it is the first one. */
 function markLooked({ scope = globalThis }: BlockedNoteOptions): boolean {

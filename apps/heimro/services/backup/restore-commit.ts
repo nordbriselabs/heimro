@@ -50,7 +50,11 @@ import {
 export interface CommitRestoreOptions {
   /** The marker's `files` and `missing_files`, as `prepareRestore` returned them. */
   readonly prepared: Pick<RestoreMarker, 'files' | 'missingFiles'>;
-  /** `zip` after R8 wrote `pending.zip`, `folder` after the user confirmed the folder fallback. */
+  /**
+   * `zip` after R8 wrote `pending.zip`, `folder` after the user confirmed the folder fallback. After
+   * an offer because of unreadable data only `commitChosenFolder` (`restore-chosen-folder.ts`) may
+   * ask for `folder`.
+   */
   readonly safety: RestoreMarker['safety'];
   /** The time in ms UTC, for the marker's `created_at`. */
   readonly now: () => number;
@@ -87,8 +91,11 @@ export type CommitRestoreOutcome =
   /** The marker may exist: delete nothing. The repair at the next start decides (ADR-0012 §5). */
   | { readonly status: 'marker-may-exist'; readonly restartRequired: true };
 
-/** Name and code of every failure reported here; the step tells which. */
-const NOT_WRITTEN = { name: 'RestoreMarkerWriteError', code: 'restoreMarkerWriteFailed' } as const;
+/** Name and code of every failure of R9 that is reported; the step tells which. */
+export const MARKER_NOT_WRITTEN = Object.freeze({
+  name: 'RestoreMarkerWriteError',
+  code: 'restoreMarkerWriteFailed',
+} as const);
 
 /**
  * R9, see the module comment.
@@ -98,7 +105,7 @@ const NOT_WRITTEN = { name: 'RestoreMarkerWriteError', code: 'restoreMarkerWrite
 export async function commitRestore(options: CommitRestoreOptions): Promise<CommitRestoreOutcome> {
   const report: ReportBackup = (entry) =>
     reportingThatNeverThrows(() => options.report(entry))(entry);
-  const reportStep = (step: string): void => report({ ...NOT_WRITTEN, step: `R9-${step}` });
+  const reportStep = (step: string): void => report({ ...MARKER_NOT_WRITTEN, step: `R9-${step}` });
 
   try {
     includeStagingInDeviceBackup(

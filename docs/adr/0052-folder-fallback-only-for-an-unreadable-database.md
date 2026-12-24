@@ -144,7 +144,9 @@ restore the backup without a safety backup. All of this must hold:
    Otherwise R11 could not set it aside.
 
 At the first failure R8 ends as `failed`, and its outcome says that a full restart comes next. The
-message asks the user to close the app completely and try again, and warns against deleting it.
+message asks the user to close the app completely and try again, and warns against deleting it. If
+condition 2 or 4 does not hold, the last note cannot be deleted, the new one cannot be written, or the build
+is `unknown`, the outcome does not promise that a restart helps (added on 2026-12-24).
 
 The offer is a step of its own with its own reason, not the text of the fallback after damage. It says
 what cannot be read (the database, or single files), that the old data stays on the device, that this
@@ -154,7 +156,10 @@ restore ends, and `data/` is unchanged.
 
 After the yes everything is as in the folder fallback: ADR-0048 protects the manual backups, the marker
 gets `safety: 'folder'`, and P1 renames the old data to `data.damaged-<created_at>/`. The marker format
-does not change. If the check in R12 fails, the rollback brings the old data back.
+does not change. Right before R9 `pending.zip` and `pending.zip.partial` are looked at once more (added on
+2026-12-24): the failed backup may have left a partial file that could not be deleted. If either name is
+taken or cannot be looked up, no marker is written and the restore ends. If the check in R12 fails, the
+rollback brings the old data back.
 
 A fault of the app or of expo-sqlite itself rarely gets this far: R4 has just opened and set up the
 staged database with the same code in the same process.
@@ -210,7 +215,9 @@ holds no path, no user data and no time.
   before R9, the note is written anew if it was deleted by then. In both cases this runtime still knows
   that the failure outlived a restart and may offer again. What the runtime knows ends whenever the note
   would, at the latest with R9. `marker-may-exist` from R9 does not count as an end before R9: no note is
-  written then, and this runtime offers nothing more.
+  written then, and this runtime offers nothing more. The same holds if R9 wrote no marker but needs a
+  restart (added on 2026-12-24): an earlier restore then holds the latch or left its marker, so the next
+  start may change `data/`, and a note would count against other data.
 - **It counts for the next R8 only.** Every R8 that ends without a failure of point 3 deletes it, whatever
   its end. So does one with such a failure but too little or unknown storage. If the delete fails, the
   residual risk below applies.
@@ -292,6 +299,9 @@ start. If that fails, the WAL stays (`sqlite3WalClose`, l. 70025).
   ended could not be deleted then, but can be deleted later, or if the start cleanup never got to it: its
   crash guard skipped the run, or the app ended first. So a note about `home.db` can outlive starts that
   opened it. The delete stays behind that guard all the same, because it loads the native `FileStat`.
+  The delete is not synced either (added on 2026-12-24): a power loss can bring the note back while the
+  restored data stays. A `stored-files` note then outlives the start, and the offer comes at the first
+  read error of the next restore. That, too, needs the explicit yes, and the folder is kept.
 - **Residual risk – the rename fails after R9.** With bad storage, `data/` may not be renamed either. If it
   never works, every start ends in `restore-recovery-failed`: an app that still opened before the restore
   no longer does. Both data sets stay complete, but the user reaches neither. This holds for every restore

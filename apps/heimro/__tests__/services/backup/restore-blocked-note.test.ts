@@ -5,6 +5,7 @@ import type { BackupReport } from '../../../services/backup/backup-service';
 import {
   endBlockedNote,
   endDatabaseNote,
+  rememberOutlivedRestart,
   takeBlockedNote,
   writeBlockedNote,
   type BlockedNoteFiles,
@@ -158,15 +159,65 @@ describe('taking the note', () => {
   });
 });
 
+describe('what this runtime remembers', () => {
+  it('gives the kind once more, also without a note', () => {
+    writeBlockedNote(options(), 'open');
+    rememberOutlivedRestart(options(), 'open');
+    expect(takeBlockedNote(options())).toEqual({ kind: 'open', gone: true });
+    expect(takeBlockedNote(options())).toEqual(NONE);
+    expect(stat.lstat(NOTE)).toBeNull();
+
+    rememberOutlivedRestart(options(), 'open');
+    expect(takeBlockedNote(options())).toEqual({ kind: 'open', gone: true });
+  });
+
+  it('does not count while a note cannot be deleted, nor after that', () => {
+    writeBlockedNote(options(), 'open');
+    rememberOutlivedRestart(options(), 'open');
+    const working = files;
+    files = { ...working, removeFile: () => undefined };
+    expect(takeBlockedNote(options())).toEqual(STUCK);
+
+    files = working;
+    expect(takeBlockedNote(options())).toEqual(NONE);
+  });
+
+  it.each(['stored-files', 'open'] as const)('ends with the note after a backup (%s)', (kind) => {
+    rememberOutlivedRestart(options(), kind);
+
+    expect(endBlockedNote(options())).toBe(true);
+
+    expect(takeBlockedNote(options())).toEqual(NONE);
+  });
+
+  it('ends once home.db was opened, unless it is about stored files', () => {
+    rememberOutlivedRestart(options(), 'open');
+    endDatabaseNote(options());
+    expect(takeBlockedNote(options())).toEqual(NONE);
+
+    writeBlockedNote(options(), 'stored-files');
+    rememberOutlivedRestart(options(), 'stored-files');
+    endDatabaseNote(options());
+    expect(takeBlockedNote(options())).toEqual({ kind: 'stored-files', gone: true });
+  });
+});
+
 describe('writing the note', () => {
+  it('says whether the note can count after a restart', () => {
+    expect(writeBlockedNote(options(), 'open')).toBe(true);
+    stat.remove(NOTE);
+    expect(writeBlockedNote(options('unknown'), 'open')).toBe(false);
+    expect(report).not.toHaveBeenCalled();
+  });
+
   it('reports a write that fails, and one that reads back as something else', () => {
     stat.addTextFile(NOTE, 'taken');
-    writeBlockedNote(options(), 'open');
+    expect(writeBlockedNote(options(), 'open')).toBe(false);
     expect(stat.textAt(NOTE)).toBe('taken');
 
     stat.remove(NOTE);
     files = { ...files, readText: () => '' };
-    writeBlockedNote(options(), 'open');
+    expect(writeBlockedNote(options(), 'open')).toBe(false);
     expect(report.mock.calls.map(([{ name }]) => name)).toEqual([
       'Error',
       'BlockedNoteNotReadBackError',
@@ -178,9 +229,16 @@ describe('ending the note', () => {
   it.each(['stored-files', 'open'] as const)('deletes one of kind %s after a backup', (kind) => {
     stat.addTextFile(NOTE, text({ kind, build: BUILD }));
 
-    endBlockedNote(options());
+    expect(endBlockedNote(options())).toBe(true);
 
     expect(stat.lstat(NOTE)).toBeNull();
+  });
+
+  it('says so if the note is still there', () => {
+    stat.addTextFile(NOTE, text({ kind: 'open', build: BUILD }));
+    files = { ...files, removeFile: () => undefined };
+
+    expect(endBlockedNote(options())).toBe(false);
   });
 
   it.each([
