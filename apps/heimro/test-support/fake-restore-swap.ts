@@ -258,6 +258,7 @@ function setUpRestore(files: FakeSwapFiles, setup: Setup = {}): RestoreMarker {
   for (const [path, id] of tagged) {
     if (stat.lstat(path) !== null) stat.setTag(real(path), { id });
   }
+  stat.setTag(real(DATA), { id: ENTRY_IDS.old, used: true });
   if (setup.row === 'R11-second') stat.move(real(DATA), real(PREVIOUS));
   return markerFor(safety);
 }

@@ -13,6 +13,10 @@
  * `restore.json` and `restore.json.partial` are files with a text, part of `DeviceState.files`.
  * `writeMarker` writes them with the real R9, step by step, and `losePower` cuts them short.
  *
+ * The device marks each folder the app has used as its data (`FakeEntryTag.used`) and records every
+ * delete of a folder. If the folder was a used one, whatever its name, that is a violation (ADR-0055
+ * §4).
+ *
  * Outside `__tests__/`, because Jest runs every file there as a test file. Import it from tests only.
  */
 import type { DeviceId, MigratedDatabase } from '@nordbrise/home-core';
@@ -314,9 +318,16 @@ export function pathOf(snapshot: FakeFileStatSnapshot, id: string | undefined): 
   return found?.[0] ?? null;
 }
 
+/** Marks the folder that is `data/` now as used by the app. */
+function markDataUsed({ fileStat }: FakeSwapFiles): void {
+  fileStat.setTag(real(DATA), { ...fileStat.tagAt(real(DATA)), used: true });
+}
+
 /**
  * The app is used after a start: the user adds the file `adds`, by default `ADDED_ENTRY`, or nothing,
  * and the real cleanup runs.
+ *
+ * @throws if the cleanup deleted a folder the app has used.
  */
 export function runSession(
   state: DeviceState,
@@ -324,14 +335,24 @@ export function runSession(
 ): Pick<AppStartOutcome, 'after' | 'changes'> {
   const files = filesOf(state);
   if (adds !== null) files.fileStat.addFile(real(adds), ADDED_ENTRY_SIZE);
+  markDataUsed(files);
   const changes: FileChange[] = [];
-  cleanUpAfterStart(noteChanges(files, changes), DEVICE_NOW);
+  const violations: string[] = [];
+  cleanUpAfterStart(noteChanges(files, changes, violations), DEVICE_NOW);
+  if (violations.length > 0) throw new Error(`the cleanup ${violations.join(', ')}`);
   // The cleanup deletes a guard file that stayed too; the fake keeps it outside `files`.
   return { after: { ...state, files: files.fileStat.snapshot(), guard: null }, changes };
 }
 
-/** `files` with everything it deletes and renames noted in `changes`. */
-function noteChanges(files: FakeSwapFiles, changes: FileChange[]): FakeSwapFiles {
+/**
+ * `files` with everything it deletes and renames noted in `changes`, and each delete of a folder the
+ * app has used in `violations`.
+ */
+function noteChanges(
+  files: FakeSwapFiles,
+  changes: FileChange[],
+  violations: string[],
+): FakeSwapFiles {
   const noted = (path: string, remove: () => void): void => {
     const stored = real(path);
     const entries = files.fileStat
@@ -348,7 +369,11 @@ function noteChanges(files: FakeSwapFiles, changes: FileChange[]): FakeSwapFiles
       changes.push({ kind: 'rename', from, to, id });
     },
     removeFile: (path) => noted(path, () => files.removeFile(path)),
-    removeDirectory: (path) => noted(path, () => files.removeDirectory(path)),
+    removeDirectory: (path) => {
+      const { id, used } = files.fileStat.tagAt(real(path));
+      noted(path, () => files.removeDirectory(path));
+      if (used) violations.push(`deleted a folder the app has used: ${id ?? path}`);
+    },
   };
 }
 
@@ -423,6 +448,7 @@ export async function runSwap(
     report: (entry) => runtime.reports.push(entry),
   });
   const ended = runtime.hasEnded();
+  if (!ended && outcome.status === 'restored') runtime.handOver();
   return {
     ended,
     outcome: ended ? null : outcome,
@@ -496,11 +522,11 @@ function createStepper({ endsAt, fails }: AppStart) {
  */
 function createRuntime(state: DeviceState, start: AppStart, kind: 'start' | 'restore') {
   const changes: FileChange[] = [];
-  const files = noteChanges(filesOf(state), changes);
+  const violations: string[] = [];
+  const files = noteChanges(filesOf(state), changes, violations);
   const { steps, step, hasEnded } = createStepper(start);
   const scope: SlotScope = {};
   const lock = createDataLock();
-  const violations: string[] = [];
   const reports: BackupReport[] = [];
   let { guard, latchHeld, openConnections } = state;
   let connections = 0;
@@ -560,7 +586,10 @@ function createRuntime(state: DeviceState, start: AppStart, kind: 'start' | 'res
   });
 
   function startDatabase(): StartedDatabase {
-    step('open normally', { changes: true }, connect);
+    step('open normally', { changes: true }, () => {
+      connect();
+      markDataUsed(files);
+    });
     const database = {} as MigratedDatabase;
     return {
       status: { kind: 'ready', database, deviceId: DEVICE_ID, snapshotPath: null },
@@ -717,6 +746,8 @@ function createRuntime(state: DeviceState, start: AppStart, kind: 'start' | 'res
     markerFiles,
     swapFiles,
     restoredDatabase,
+    /** The app gets the connection of a restore that has passed, and uses its data from now on. */
+    handOver: () => markDataUsed(files),
     options,
     startNormally: () => {
       try {

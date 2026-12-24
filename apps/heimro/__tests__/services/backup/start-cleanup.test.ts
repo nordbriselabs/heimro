@@ -6,6 +6,7 @@ import {
   LeftoverCleanupFailedError,
   type LeftoverCleanupResult,
 } from '../../../services/backup/leftover-cleanup';
+import type { InterruptedRestoreNotice } from '../../../services/backup/restore-notice';
 import {
   describeStartCleanupError,
   DeviceBackupExclusionAtStartError,
@@ -74,7 +75,8 @@ describe('runStartCleanup', () => {
   let reportError: jest.Mock<(error: unknown) => void>;
   let normalStart: boolean;
   let documentNames: string[];
-  let raiseRestoreNotice: jest.Mock<() => void>;
+  let raiseRestoreNotice: jest.Mock<(notice: InterruptedRestoreNotice) => void>;
+  let stagingMayHoldEntries: jest.Mock<() => Promise<boolean>>;
   let removeSupportData: jest.Mock<() => void>;
   let captureLock: CaptureLock;
   let emptyPhotoPipeline: jest.Mock<() => void>;
@@ -91,6 +93,7 @@ describe('runStartCleanup', () => {
       build: () => BUILD,
       documentNames: () => documentNames,
       restoreUndone: () => false,
+      stagingMayHoldEntries,
       raiseRestoreNotice,
       removeSupportData,
       captureLock,
@@ -120,7 +123,8 @@ describe('runStartCleanup', () => {
     reportError = jest.fn<(error: unknown) => void>();
     normalStart = true;
     documentNames = ['data'];
-    raiseRestoreNotice = jest.fn<() => void>();
+    raiseRestoreNotice = jest.fn<(notice: InterruptedRestoreNotice) => void>();
+    stagingMayHoldEntries = jest.fn(async () => false);
     removeSupportData = jest.fn<() => void>(() => {
       // While the support data is removed, the guard records this attempt (ADR-0025 §5).
       expect(guardFile.text).toBe(JSON.stringify({ build: BUILD, attempts: 1 }));
@@ -742,6 +746,24 @@ describe('runStartCleanup', () => {
       await expect(runStartCleanup(options())).resolves.toBe('done');
 
       expect(raiseRestoreNotice).not.toHaveBeenCalled();
+      expect(stagingMayHoldEntries).not.toHaveBeenCalled();
+    });
+
+    it.each<[InterruptedRestoreNotice, boolean]>([
+      ['unchanged', false],
+      ['entries-aside', true],
+    ])('says "%s" by what restore-staging/ may hold, before the cleanup', async (notice, may) => {
+      documentNames = ['data', 'restore-staging'];
+      stagingMayHoldEntries.mockImplementation(async () => {
+        expect(runLeftoverCleanup).not.toHaveBeenCalled();
+        return may;
+      });
+      markShown();
+
+      await expect(runStartCleanup(options())).resolves.toBe('done');
+
+      expect(raiseRestoreNotice.mock.calls).toEqual([[notice]]);
+      expect(runLeftoverCleanup).toHaveBeenCalledTimes(1);
     });
 
     it('does not raise it after a repair that undid the restore, but cleans up (ADR-0046 §6)', async () => {

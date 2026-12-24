@@ -6,11 +6,11 @@
  * It never runs with a restore marker, and it never touches `data/`: every path it names is a
  * fixed name next to `data/` or below `backups/`.
  *
- * What a restore left of the old data is renamed, never deleted (ADR-0055 §4): `data.discard/` to
- * `data.damaged-<ms>/`, and `pending.zip` to `kept-<ms>.zip`. No sign here proves that another copy
- * of that data exists: without `fsync` a power loss can undo any rename, so an intact `safety.zip`
- * can belong to an earlier restore. Only the user deletes them. `restore-staging/` is still deleted
- * (#406).
+ * What a restore left of either data set is renamed, never deleted (ADR-0055 §4): `restore-staging/`
+ * and `data.discard/` to `data.damaged-<ms>/`, and `pending.zip` to `kept-<ms>.zip`. No sign here
+ * proves that another copy of that data exists, or that the app never used it: without `fsync` a power
+ * loss can undo any rename. So an intact `safety.zip` can belong to an earlier restore, and
+ * `restore-staging/` can be the restored data with entries added since. Only the user deletes them.
  *
  * A manual backup counts as finished only if its ZIP's end record is intact (founder decision on
  * PR #172): a power loss right after B8's rename can cut it short.
@@ -189,15 +189,16 @@ export type LeftoverCleanupStep =
   | 'data-folder-check';
 
 /**
- * `restore-staging/` is there without a `data/` folder, so it may hold the only data. Nothing was
- * deleted. `message` holds no path.
+ * `restore-staging/` is there without a `data/` folder, so it may hold the only data, and the start-up
+ * recovery looks for it under this name (ADR-0055 §3). Nothing was deleted or renamed. `message` holds
+ * no path.
  */
 export class StagingWithoutDataError extends Error {
   override readonly name = 'StagingWithoutDataError';
   readonly code = 'stagingWithoutData';
 
   constructor() {
-    super('a staged restore was found without the data folder; nothing was deleted');
+    super('a staged restore was found without the data folder; nothing was deleted or renamed');
   }
 }
 
@@ -248,9 +249,10 @@ export function isSnapshotPartialName(name: string): boolean {
  * `data/` is no folder or its kind cannot be read: the staging may then hold the only data (#390).
  * After a restart the start-up recovery takes over (`restoreRecoveryNeed`).
  *
- * Removes `restore-staging/` and then `restore-interrupted.noticed` (a single regular file only),
- * `backup-work/`, `restore-check.started`, `restore-recovery.started` (a single regular file only;
- * a failure is reported only), every `*.partial` file directly in the document directory, a
+ * Renames `restore-staging/` to `data.damaged-<ms>/`, whatever is in it; only an empty one is deleted.
+ * Then it removes `restore-interrupted.noticed` (a single regular file only), `backup-work/`,
+ * `restore-check.started`, `restore-recovery.started` (a single regular file only; a failure is
+ * reported only), every `*.partial` file directly in the document directory, a
  * `backups/safety/pending.zip.partial` that is cut short, and the manual-backup folders that
  * `cleanManualBackups` lets go. If `snapshotWritesSettled`, every regular file in `snapshots/` that
  * `isSnapshotPartialName` accepts; a failure there is reported only (`snapshot-partial`). Finished
@@ -284,6 +286,13 @@ export function runLeftoverCleanup(options: LeftoverCleanupOptions): LeftoverCle
   if (names.some((name) => RESTORE_MARKERS.includes(name))) return 'restart-required';
 
   const inDocuments = (name: string): string => joinPath(documents, name);
+  /** Renames `name` to a free `data.damaged-<ms>/`. */
+  const setAside = (name: string): void => {
+    const target = freeName(names, options.now(), (ms) => `${DATA_DAMAGED_PREFIX}${ms}`);
+    // Taken even if the rename fails: it can have landed all the same.
+    names = [...names, target];
+    files.rename(inDocuments(name), inDocuments(target));
+  };
   // Before every other step: they would delete older backups and `pending.zip` too.
   attempt('restore-staging', () => {
     if (!names.includes(RESTORE_STAGING_FOLDER)) return;
@@ -291,10 +300,15 @@ export function runLeftoverCleanup(options: LeftoverCleanupOptions): LeftoverCle
   });
   if (failed) return 'failed';
   attempt('restore-staging', () => {
-    removeEntry(files, inDocuments(RESTORE_STAGING_FOLDER));
+    if (names.includes(RESTORE_STAGING_FOLDER)) {
+      const staging = inDocuments(RESTORE_STAGING_FOLDER);
+      // R2 writes `home.db` first, so an empty one is a restore that had just begun.
+      if (isEmptyFolder(files, staging)) files.removeDirectory(staging);
+      else setAside(RESTORE_STAGING_FOLDER);
+    }
     // Only once `restore-staging/` is gone (or was never there): a later interrupted restore then
-    // gets its own notice (ADR-0025 §4). A failed delete above keeps the file, so the notice
-    // about the staging that is still there does not repeat.
+    // gets its own notice (ADR-0025 §4). A failure above keeps the file, so the notice about the
+    // staging that is still there does not repeat.
     removeSingleFile(files, inDocuments(RESTORE_INTERRUPTED_NOTICED_FILE));
   });
   attempt('backup-work', () => removeEntry(files, inDocuments(BACKUP_WORK_FOLDER)));
@@ -312,8 +326,7 @@ export function runLeftoverCleanup(options: LeftoverCleanupOptions): LeftoverCle
   attempt('data-discard', () => {
     if (!names.includes(DATA_DISCARD_FOLDER)) return;
     if (files.kind(inDocuments(DATA_FOLDER)) !== 'directory') throw new DiscardWithoutDataError();
-    const target = freeName(names, options.now(), (ms) => `${DATA_DAMAGED_PREFIX}${ms}`);
-    files.rename(inDocuments(DATA_DISCARD_FOLDER), inDocuments(target));
+    setAside(DATA_DISCARD_FOLDER);
   });
   keepPendingZips({ files, safety, now: options.now, report });
   attempt('manual-backups', () =>
@@ -324,6 +337,21 @@ export function runLeftoverCleanup(options: LeftoverCleanupOptions): LeftoverCle
   }
 
   return failed ? 'failed' : 'done';
+}
+
+/**
+ * Whether `path` is a folder that surely has nothing in it. One that cannot be listed is not: it is
+ * set aside like any other, which is safe without knowing its content.
+ *
+ * @throws whatever `kind` throws, such as for a link.
+ */
+function isEmptyFolder(files: LeftoverFiles, path: string): boolean {
+  if (files.kind(path) !== 'directory') return false;
+  try {
+    return files.list(path).length === 0;
+  } catch {
+    return false;
+  }
 }
 
 /** Deletes whatever sits at `path`, if anything. */

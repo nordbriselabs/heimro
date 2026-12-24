@@ -1289,6 +1289,9 @@ export const de = {
     title: 'Wiederherstellung wurde unterbrochen',
     message:
       'Die letzte Wiederherstellung aus einem Backup wurde nicht abgeschlossen, zum Beispiel weil Heimro beendet wurde. Die Daten sind unverändert: Es gilt der Stand von vor der Wiederherstellung. Um das Backup doch zu übernehmen, die Wiederherstellung erneut starten.',
+    // The restored data may hold entries, and it is set aside (ADR-0055, remaining risks 1 and 2).
+    messageEntriesAside:
+      'Die letzte Wiederherstellung aus einem Backup wurde unterbrochen, zum Beispiel weil das Gerät ausgegangen ist. Heimro zeigt jetzt den Stand von vor der Wiederherstellung. Einträge, die danach dazugekommen sind, können fehlen. Sie sind dann noch auf dem Gerät, in den älteren Daten auf dem Backup-Bildschirm. Diese Version von Heimro kann diese Daten nicht öffnen. Fehlt etwas, die älteren Daten nicht löschen und den Support kontaktieren.',
     ok: 'OK',
   },
   backupFailure: {

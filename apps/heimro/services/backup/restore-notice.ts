@@ -4,6 +4,9 @@
  * layout shows it as an i18n message and only then records it as shown. The run never renders
  * anything itself.
  *
+ * It says that the data is unchanged only if `restore-staging/` surely holds no entries of the user
+ * (`staging-entries.ts`; ADR-0055, remaining risks 1 and 2).
+ *
  * Observer: the run raises a flag in a `globalThis` slot and notifies the subscribed root layout,
  * which may subscribe before or after the flag is raised.
  */
@@ -20,10 +23,20 @@ export function needsInterruptedRestoreNotice(names: readonly string[]): boolean
   );
 }
 
+/** What the notice says about the data. */
+export type InterruptedRestoreNotice =
+  /** The data is unchanged. */
+  | 'unchanged'
+  /**
+   * Entries of the user may be missing in the app and be in `restore-staging/`, which the cleanup sets
+   * aside as older data.
+   */
+  | 'entries-aside';
+
 /** The notice state of one runtime, in a `globalThis` slot. */
 interface RestoreNoticeSlot {
-  /** Raised by the run, cleared by the one listener that shows the notice. */
-  pending: boolean;
+  /** Set by the run, cleared to null by the one listener that shows the notice. */
+  pending: InterruptedRestoreNotice | null;
   readonly listeners: Set<() => void>;
 }
 
@@ -45,22 +58,25 @@ export type RestoreNoticeScope = Partial<Pick<typeof globalThis, typeof SLOT_PRO
 function restoreNoticeSlot(scope: RestoreNoticeScope): RestoreNoticeSlot {
   const held = scope[SLOT_PROPERTY];
   if (held !== undefined) return held;
-  const slot: RestoreNoticeSlot = { pending: false, listeners: new Set() };
+  const slot: RestoreNoticeSlot = { pending: null, listeners: new Set() };
   scope[SLOT_PROPERTY] = slot;
   return slot;
 }
 
 /** Raises the notice and tells every subscriber. Called by the start cleanup run. */
-export function raiseInterruptedRestoreNotice(scope: RestoreNoticeScope = globalThis): void {
+export function raiseInterruptedRestoreNotice(
+  notice: InterruptedRestoreNotice,
+  scope: RestoreNoticeScope = globalThis,
+): void {
   const slot = restoreNoticeSlot(scope);
-  slot.pending = true;
+  slot.pending = notice;
   for (const listener of [...slot.listeners]) listener();
 }
 
 /** What `showInterruptedRestoreNotice` needs. */
 export interface ShowRestoreNoticeOptions {
   /** Shows the notice to the user. If it throws, the notice is not recorded as shown. */
-  readonly show: () => void;
+  readonly show: (notice: InterruptedRestoreNotice) => void;
   /** Records that the notice was shown (creates `restore-interrupted.noticed`). */
   readonly recordShown: () => void;
   readonly scope?: RestoreNoticeScope;
@@ -77,10 +93,11 @@ export interface ShowRestoreNoticeOptions {
 export function showInterruptedRestoreNotice(options: ShowRestoreNoticeOptions): () => void {
   const slot = restoreNoticeSlot(options.scope ?? globalThis);
   const listener = (): void => {
-    if (!slot.pending) return;
+    const { pending } = slot;
+    if (pending === null) return;
     // Cleared before showing, so a second subscriber or a re-raise cannot show it twice.
-    slot.pending = false;
-    options.show();
+    slot.pending = null;
+    options.show(pending);
     options.recordShown();
   };
   slot.listeners.add(listener);

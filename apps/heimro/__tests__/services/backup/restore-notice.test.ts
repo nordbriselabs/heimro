@@ -32,32 +32,32 @@ describe('showInterruptedRestoreNotice', () => {
     const scope: RestoreNoticeScope = {};
     const order: string[] = [];
     showInterruptedRestoreNotice({
-      show: () => order.push('show'),
+      show: (notice) => order.push(`show ${notice}`),
       recordShown: () => order.push('record'),
       scope,
     });
     expect(order).toEqual([]);
 
-    raiseInterruptedRestoreNotice(scope);
+    raiseInterruptedRestoreNotice('entries-aside', scope);
 
-    expect(order).toEqual(['show', 'record']);
+    expect(order).toEqual(['show entries-aside', 'record']);
   });
 
   it('shows a notice raised before the layout subscribed', () => {
     const scope: RestoreNoticeScope = {};
     const show = jest.fn();
-    raiseInterruptedRestoreNotice(scope);
+    raiseInterruptedRestoreNotice('unchanged', scope);
 
     showInterruptedRestoreNotice({ show, recordShown: () => undefined, scope });
 
-    expect(show).toHaveBeenCalledTimes(1);
+    expect(show.mock.calls).toEqual([['unchanged']]);
   });
 
   it('shows it once, also when the layout subscribes again (Fast Refresh, Strict Mode)', () => {
     const scope: RestoreNoticeScope = {};
     const show = jest.fn();
     const recordShown = jest.fn();
-    raiseInterruptedRestoreNotice(scope);
+    raiseInterruptedRestoreNotice('unchanged', scope);
 
     const unsubscribe = showInterruptedRestoreNotice({ show, recordShown, scope });
     unsubscribe();
@@ -79,7 +79,7 @@ describe('showInterruptedRestoreNotice', () => {
       scope,
     });
 
-    expect(() => raiseInterruptedRestoreNotice(scope)).toThrow('no window');
+    expect(() => raiseInterruptedRestoreNotice('unchanged', scope)).toThrow('no window');
     expect(recordShown).not.toHaveBeenCalled();
   });
 
@@ -89,7 +89,7 @@ describe('showInterruptedRestoreNotice', () => {
     const unsubscribe = showInterruptedRestoreNotice({ show, recordShown: () => undefined, scope });
 
     unsubscribe();
-    raiseInterruptedRestoreNotice(scope);
+    raiseInterruptedRestoreNotice('unchanged', scope);
 
     expect(show).not.toHaveBeenCalled();
   });
@@ -98,9 +98,9 @@ describe('showInterruptedRestoreNotice', () => {
     const show = jest.fn();
     showInterruptedRestoreNotice({ show, recordShown: () => undefined });
 
-    raiseInterruptedRestoreNotice();
+    raiseInterruptedRestoreNotice('unchanged');
 
     expect(show).toHaveBeenCalledTimes(1);
-    expect(globalThis.__nordbriseHeimroRestoreNotice?.pending).toBe(false);
+    expect(globalThis.__nordbriseHeimroRestoreNotice?.pending).toBeNull();
   });
 });

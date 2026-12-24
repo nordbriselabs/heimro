@@ -360,8 +360,10 @@ describe('createExpoLeftoverFiles', () => {
       expect(outcome).toEqual({
         status: 'cleanup-failed',
         code: 'leftoverCleanupFailed',
-        failedSteps: ['restore-staging', 'backup-work'],
+        // `restore-staging/` is only renamed, with the link in it.
+        failedSteps: ['backup-work'],
       });
+      expect(fake.calls).toEqual([`Directory.rename ${DOCS}/restore-staging data.damaged-7`]);
       expect(operation).not.toHaveBeenCalled();
       expect(entriesBelow(DATA)).toEqual(dataBefore);
       expect(fake.calls.filter((call) => call.includes('.delete '))).toEqual([]);

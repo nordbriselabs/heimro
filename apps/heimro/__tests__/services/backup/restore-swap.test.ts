@@ -905,7 +905,7 @@ describe('swapRestoredData – a step fails at runtime', () => {
     expect(setup.reports).toEqual([
       { name: 'RestoreSwapPathRefusedError', code: 'restoreSwapStepFailed', step: 'R11-previous' },
     ]);
-    // Without a marker this is a normal start, whose cleanup removes the staging.
+    // Without a marker this is a normal start, whose cleanup sets the staging aside.
     expect(startUpRow(setup.files.fileStat)).toBe('normal');
     expect(dataSetAt(setup.files.fileStat, DATA)).toBe('old');
   });

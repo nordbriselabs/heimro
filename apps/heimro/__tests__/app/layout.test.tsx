@@ -16,6 +16,7 @@ import {
   markFirstScreenShown,
   onInterruptedRestoreNotice,
 } from '../../services/backup/expo-start-cleanup';
+import type { InterruptedRestoreNotice } from '../../services/backup/restore-notice';
 import type { RestoreRecoveryRunResult } from '../../services/backup/run-restore-recovery';
 import type { DataAccess } from '../../services/data-access/data-access';
 import { useDataAccess } from '../../services/data-access/data-access-context';
@@ -131,10 +132,14 @@ describe('RootLayout', () => {
     expect(markFirstScreenShown).toHaveBeenCalledTimes(1);
   });
 
-  it('shows the notice about an interrupted restore in German when the start cleanup raises it', async () => {
+  it.each<[InterruptedRestoreNotice, RegExp]>([
+    ['unchanged', /Die Daten sind unverändert/],
+    // It must not say that nothing changed (ADR-0055, remaining risks 1 and 2).
+    ['entries-aside', /^(?!.*unverändert).*können fehlen.*Backup-Bildschirm.*nicht öffnen/],
+  ])('shows the notice about an interrupted restore in German: %s', async (notice, text) => {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
     const unsubscribe = jest.fn();
-    let show: () => void = () => undefined;
+    let show: (notice: InterruptedRestoreNotice) => void = () => undefined;
     jest.mocked(onInterruptedRestoreNotice).mockImplementationOnce((listener) => {
       show = listener;
       return unsubscribe;
@@ -142,12 +147,12 @@ describe('RootLayout', () => {
 
     const screen = await render(<RootLayout />);
     expect(alert).not.toHaveBeenCalled();
-    show();
+    show(notice);
 
     expect(alert).toHaveBeenCalledTimes(1);
     expect(alert).toHaveBeenCalledWith(
       'Wiederherstellung wurde unterbrochen',
-      expect.stringContaining('Die Daten sind unverändert'),
+      expect.stringMatching(text),
       [{ text: 'OK' }],
     );
     await screen.unmount();
