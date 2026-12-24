@@ -5,6 +5,7 @@ import {
   deletePreviousManualBackups,
   PreviousBackupNotDeletedError,
   type PreviousBackupDeletionMode,
+  type ReplaceableFolder,
 } from '../../../services/backup/previous-backup-deletion';
 import {
   createFakeLeftoverFiles,
@@ -44,10 +45,15 @@ interface Run {
   readonly reported: unknown[];
 }
 
+/** A list with every previous folder, as if the plan had confirmed each one. */
+function allConfirmed(files: FakeLeftoverFiles): ReplaceableFolder[] {
+  return previousFolders(files).map((name) => ({ path: `${MANUAL}/${name}`, confirmed: true }));
+}
+
 function run(
   files: FakeLeftoverFiles,
   mode: PreviousBackupDeletionMode,
-  protectedFolders: readonly string[] = [],
+  replaceable: readonly ReplaceableFolder[] = allConfirmed(files),
 ): Run {
   const reported: unknown[] = [];
   let thrown: unknown = null;
@@ -57,7 +63,7 @@ function run(
       manualFolder: MANUAL,
       newFolder: NEW_FOLDER,
       mode,
-      protectedFolders,
+      replaceable,
       reportError: (error) => reported.push(error),
     });
   } catch (error) {
@@ -76,30 +82,61 @@ function previousFolders(files: FakeLeftoverFiles): string[] {
 }
 
 describe('deletePreviousManualBackups', () => {
-  describe('with protected folders (ADR-0048)', () => {
-    it.each(['normal', 'safe'] as const)(
-      'keeps a folder handed over as protected although its keep.mark is gone, in %s mode',
-      (mode) => {
-        const files = withNewBackup(mode);
-        intact(files, 1000);
-        intact(files, 2000);
+  // ADR-0054, addendum point 3: the judgement after the rename only takes folders off the list.
+  describe.each(['normal', 'safe'] as const)('with the list of the plan, in %s mode', (mode) => {
+    const listed = (takenAt: number, confirmed: boolean): ReplaceableFolder => ({
+      path: `${MANUAL}/${takenAt}`,
+      confirmed,
+    });
 
-        expect(run(files, mode, [`${MANUAL}/1000`])).toEqual({ thrown: null, reported: [] });
-        expect(previousFolders(files)).toEqual(['1000']);
-      },
-    );
-
-    it('lets a protected marked folder push no older cut-short one out in safe mode', () => {
-      const files = withNewBackup('safe');
-      for (const takenAt of [1000, 2000, 3000, 4000]) mark(files, takenAt);
-      files.addFile(`${MANUAL}/1000/${ZIP}`, cutShortZip());
-      intact(files, 2000);
+    it('deletes only folders on the list, also if a keep.mark of the plan is gone', () => {
+      const files = withNewBackup(mode);
+      for (const takenAt of [1000, 2000]) intact(files, takenAt);
       files.addFile(`${MANUAL}/3000/${ZIP}`, cutShortZip());
-      intact(files, 4000);
+      files.addDirectory(`${MANUAL}/4000`);
 
-      run(files, 'safe', [`${MANUAL}/4000`]);
+      expect(run(files, mode, [listed(2000, true)])).toEqual({ thrown: null, reported: [] });
+      expect(previousFolders(files)).toEqual(['1000', '3000', '4000']);
+    });
 
-      expect(previousFolders(files)).toEqual(['2000', '3000', '4000']);
+    it('deletes nothing if the list is empty', () => {
+      const files = withNewBackup(mode);
+      intact(files, 1000);
+
+      run(files, mode, []);
+
+      expect(previousFolders(files)).toEqual(['1000']);
+    });
+
+    it('keeps a listed folder that has a keep.mark now', () => {
+      const files = withNewBackup(mode);
+      intact(files, 1000);
+      files.addFile(`${MANUAL}/1000/keep.mark`);
+
+      run(files, mode, [listed(1000, true)]);
+
+      expect(previousFolders(files)).toEqual(['1000']);
+    });
+
+    // The plan found nothing restorable in these folders, so it confirmed nothing about them.
+    it('keeps an unconfirmed folder that may be restorable now or cannot be judged now', () => {
+      const files = withNewBackup(mode);
+      intact(files, 1000);
+      intact(files, 2000);
+      files.failOn('readEnd', `${MANUAL}/2000/${ZIP}`);
+      files.addDirectory(`${MANUAL}/3000`);
+      files.failOn('kind', `${MANUAL}/3000/${MARKER}`);
+      files.addFile(`${MANUAL}/4000/${ZIP}`, cutShortZip());
+      files.addDirectory(`${MANUAL}/5000`);
+
+      const { thrown } = run(
+        files,
+        mode,
+        [1000, 2000, 3000, 4000, 5000].map((takenAt) => listed(takenAt, false)),
+      );
+
+      expect(thrown).toBeNull();
+      expect(previousFolders(files)).toEqual(['1000', '2000', '3000']);
     });
   });
 

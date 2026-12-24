@@ -654,7 +654,8 @@ const GOLDEN_LAYOUTS: readonly GoldenLayout[] = [
       `5000/${ORIGIN_B}`,
       `5000/${ZIP}`,
     ],
-    // B8 does not know the origin here: before the rename, `planProtection` marks what must stay.
+    // B8 does not know the origin here: before the rename, `planProtection` marks what must stay and
+    // leaves it off the list.
     safeModeB8: {
       after: ['3000', `3000/${KEEP_MARK}`, `3000/${ORIGIN_B}`, `3000/${ZIP}`],
       reported: 0,
@@ -978,7 +979,9 @@ function layoutOf(layout: GoldenLayout): FakeLeftoverFiles {
 
 /**
  * Runs B8 of a new, verified backup in `mode` on the layout and checks what it leaves: the new
- * folder untouched, the other entries as `expected` says, its reports, and no warning.
+ * folder untouched, the other entries as `expected` says, its reports, and no warning. Every folder
+ * counts as confirmed by the plan before the rename, so this shows what B8's own judgement keeps; what
+ * the plan confirms is in `manual-backup-protection.test.ts`.
  */
 function expectB8Run(
   layout: GoldenLayout,
@@ -999,7 +1002,7 @@ function expectB8Run(
     manualFolder: MANUAL,
     newFolder,
     mode,
-    protectedFolders: [],
+    replaceable: judge(files).folders.map(({ path }) => ({ path, confirmed: true })),
     reportError: (error) => reported.push(error),
   });
 
