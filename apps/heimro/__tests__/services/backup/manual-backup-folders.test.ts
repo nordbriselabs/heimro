@@ -91,12 +91,14 @@ describe('judgeManualBackupFolders', () => {
         {
           path: `${MANUAL}/2000`,
           takenAt: 2000,
+          partial: 'next-to-zip',
           marking: 'unmarked',
           state: { kind: 'not-intact' },
         },
         {
           path: `${MANUAL}/3000`,
           takenAt: 3000,
+          partial: 'alone',
           marking: 'unmarked',
           state: { kind: 'unfinished' },
         },
@@ -287,6 +289,75 @@ describe('judgeManualBackupFolders', () => {
     expect(list.mock.calls.map(([path]) => path)).not.toContain(`${MANUAL}/2000`);
   });
 
+  // ADR-0054, addendum point 5: only a *.partial that is provably cut short proves nothing is lost.
+  describe('a *.partial that may be a finished backup', () => {
+    it.each([
+      ['ends intact', storedZip(), () => undefined, 'alone', 0],
+      [
+        'has an end that cannot be read',
+        storedZip(),
+        (files: FakeLeftoverFiles, path: string) => files.failOn('readEnd', path),
+        'alone',
+        1,
+      ],
+      [
+        'has a type that cannot be read',
+        storedZip(),
+        (files: FakeLeftoverFiles, path: string) => files.failOn('kind', path),
+        'alone',
+        1,
+      ],
+      ['is cut short', cutShortZip(), () => undefined, undefined, 0],
+      ['is empty', new Uint8Array(), () => undefined, undefined, 0],
+      [
+        'is a link',
+        storedZip(),
+        (files: FakeLeftoverFiles, path: string) => files.addLink(path),
+        undefined,
+        0,
+      ],
+    ] as const)('sees one that %s', (_case, bytes, arrange, partial, reported) => {
+      const files = createFakeLeftoverFiles();
+      const path = `${MANUAL}/1000/a.zip.partial`;
+      files.addFile(path, bytes);
+      arrange(files, path);
+
+      const { folders, errors } = judge(files);
+
+      expect(folders.map((folder) => folder.partial)).toEqual([partial]);
+      expect(errors).toHaveLength(reported);
+    });
+
+    it('tells whether a regular *.zip is next to it, also in an unjudged folder', () => {
+      const files = createFakeLeftoverFiles();
+      for (const takenAt of [1000, 2000, 3000, 4000, 5000]) {
+        files.addFile(`${MANUAL}/${takenAt}/a.partial`, storedZip());
+      }
+      files.addFile(`${MANUAL}/1000/a.zip`, storedZip());
+      files.addFile(`${MANUAL}/2000/a.zip`, storedZip());
+      files.addLink(`${MANUAL}/2000/normal-mode.mark`);
+      // No backup the user could share: only the *.partial keeps these.
+      files.addDirectory(`${MANUAL}/3000/a.zip`);
+      files.addLink(`${MANUAL}/4000/a.zip`);
+      files.addLink(`${MANUAL}/5000/normal-mode.mark`);
+      const { folders } = judge(files);
+
+      expect(folders.map(({ partial }) => partial)).toEqual([
+        'next-to-zip',
+        'next-to-zip',
+        'alone',
+        'alone',
+        'alone',
+      ]);
+      const sets = keptManualBackupFolders(folders);
+      expect(takenAtOf(sets.keepUnmarked)).toEqual([1000]);
+      expect(takenAtOf(sets.keepUnjudged)).toEqual([2000]);
+      expect(takenAtOf(sets.keepForPartial)).toEqual([3000, 4000, 5000]);
+      expect(sets.kept).toEqual(folders);
+      expect(foldersReplacedInSafeMode(folders)).toEqual([]);
+    });
+  });
+
   it('checks keep.mark only next to a *.zip and leaves marking and state alone (ADR-0048 §2)', () => {
     const files = createFakeLeftoverFiles();
     files.addFile(`${MANUAL}/1000/normal-mode.mark`);
@@ -415,6 +486,7 @@ describe('keptManualBackupFolders (ADR-0034 §3)', () => {
       keepMarked: [],
       keepUnmarked: [],
       keepUnjudged: [],
+      keepForPartial: [],
       keepProtected: [],
       kept: [],
     });

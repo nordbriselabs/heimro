@@ -6,14 +6,15 @@
  *
  * Which folders a new backup replaces is decided by the one rule B8 deletes by
  * (`foldersReplacedInSafeMode`, ADR-0054 addendum point 3): every backup from normal mode that may
- * be restorable (`keepMarked`), every unjudged folder (`keepUnjudged`) and every protected one
- * (`keepProtected`, ADR-0048 §2) stay, so none is ever named as replaced. The lookup does not know
- * the origin, so a named one stays too if the backup then protects it. Among the folders
- * that go, only one that may hold a finished backup counts: a ZIP whose end record is intact,
- * judged in one place with the leftover cleanup (`manual-backup-folders.ts`) – without `fsync`, a
- * power loss right after B8's rename can cut it short, and only such a ZIP is ever passed to
- * `shareAsync` (ADR-0012 §6) – or a ZIP that cannot be read, which counts as "may be a finished
- * backup", so the user is asked rather than not asked.
+ * be restorable (`keepMarked`), every unjudged folder, every protected one (`keepProtected`,
+ * ADR-0048 §2) and every one with a `*.partial` that may be a finished backup (addendum point 5)
+ * stay, so none is ever named as replaced. The lookup does not know the origin, so a named one
+ * stays too if the backup then protects it. Among the folders that go, only one that may hold a
+ * finished backup counts: a ZIP whose end record is intact, judged in one place with the leftover
+ * cleanup (`manual-backup-folders.ts`) – without `fsync`, a power loss right after B8's rename can
+ * cut it short, and only such a ZIP is ever passed to `shareAsync` (ADR-0012 §6) – or a ZIP that
+ * cannot be read, which counts as "may be a finished backup", so the user is asked rather
+ * than not asked.
  *
  * The lookup and B8 judge the folders separately (#124): the lookup runs before the backup, B8
  * judges them again after the new ZIP reads back intact (`previous-backup-deletion.ts`). Both use

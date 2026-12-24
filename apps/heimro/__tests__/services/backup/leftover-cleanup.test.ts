@@ -3,6 +3,7 @@ import { EntryTypeRefusedError } from '../../../services/backup/entry-errors';
 import {
   EntryNotAFileError,
   LeftoverCleanupFailedError,
+  PartialKeptError,
   runLeftoverCleanup,
   type LeftoverCleanupStep,
 } from '../../../services/backup/leftover-cleanup';
@@ -964,13 +965,12 @@ describe('runLeftoverCleanup', () => {
         ]);
       });
 
-      it('reports a kept folder that cannot be listed again and still handles the others', () => {
+      it('deletes no folder if one cannot be listed again for the judgement', () => {
         const fake = createFakeLeftoverFiles();
+        fake.addFile(`${MANUAL}/1000/${ZIP}`, storedZip().slice(0, -1));
         fake.addFile(`${MANUAL}/2000/${ZIP}`, storedZip());
         fake.addFile(`${MANUAL}/2000/${ZIP}.partial`);
-        fake.addFile(`${MANUAL}/3000/${ZIP}`, storedZip().slice(0, -1));
-        fake.addFile(`${MANUAL}/3000/${ZIP}.partial`);
-        // The judgement lists each folder once; the second listing of 2000 fails.
+        // Listed once for the partial files, before the judgement; the second listing of 2000 fails.
         let listingsOf2000 = 0;
         const files: FakeLeftoverFiles = {
           ...fake,
@@ -985,17 +985,160 @@ describe('runLeftoverCleanup', () => {
 
         const { result, errors } = run(files);
 
-        expect(result).toBe('done');
+        expect(result).toBe('failed');
         expect(stepsOf(errors)).toEqual(['manual-backups']);
+        // The partial file that was cut short is gone; nothing else is.
         expect(files.entries()).toEqual([
           'backups',
           'backups/manual',
+          'backups/manual/1000',
+          `backups/manual/1000/${ZIP}`,
           'backups/manual/2000',
           `backups/manual/2000/${ZIP}`,
-          `backups/manual/2000/${ZIP}.partial`,
-          'backups/manual/3000',
-          `backups/manual/3000/${ZIP}`,
         ]);
+      });
+    });
+
+    describe('a *.partial that may be a finished backup (ADR-0054, addendum point 5)', () => {
+      const FINAL = `${MANUAL}/1000/Wallory-Backup.zip`;
+      const PARTIAL = `${FINAL}.partial`;
+
+      /** The files in `backups/manual/`, relative to it. */
+      function manualFiles(files: FakeLeftoverFiles): string[] {
+        return files
+          .entries()
+          .filter((entry) => /^backups[/]manual[/][0-9]+[/]/.test(entry))
+          .map((entry) => entry.slice('backups/manual/'.length));
+      }
+
+      // B8 renamed the new ZIP and deleted the older backup, then a power loss undid only the rename.
+      it('gets its final name when it is the only backup left, and keeps it over more starts', () => {
+        const files = createFakeLeftoverFiles();
+        files.addFile(PARTIAL, storedZip());
+        files.addFile(`${MANUAL}/1000/normal-mode.mark`);
+
+        for (let start = 0; start < 2; start += 1) {
+          expect(run(files)).toEqual({ result: 'done', errors: [] });
+          expect(manualFiles(files)).toEqual(['1000/Wallory-Backup.zip', '1000/normal-mode.mark']);
+          expect(files.bytesOf(FINAL)).toEqual(storedZip());
+        }
+      });
+
+      it('pushes no other backup out and is not pushed out by a newer one', () => {
+        const files = createFakeLeftoverFiles();
+        files.addFile(`${MANUAL}/500/Wallory-Backup.zip`, storedZip());
+        files.addFile(PARTIAL, storedZip());
+        files.addFile(`${MANUAL}/2000/Wallory-Backup.zip`, storedZip());
+
+        expect(run(files)).toEqual({ result: 'done', errors: [] });
+        expect(manualFiles(files)).toEqual([
+          '1000/Wallory-Backup.zip',
+          '2000/Wallory-Backup.zip',
+          '500/Wallory-Backup.zip',
+        ]);
+      });
+
+      it('gets its final name if its end cannot be read, and reports that', () => {
+        const files = createFakeLeftoverFiles();
+        files.addFile(PARTIAL, storedZip());
+        files.failOn('readEnd', PARTIAL);
+
+        const { result, errors } = run(files);
+
+        expect(result).toBe('done');
+        expect(stepsOf(errors)).toEqual(['manual-backups']);
+        expect(manualFiles(files)).toEqual(['1000/Wallory-Backup.zip']);
+      });
+
+      it.each([
+        ['cut short', storedZip().slice(0, -1)],
+        ['empty', new Uint8Array()],
+      ])('is deleted with its folder if it is %s', (_case, bytes) => {
+        const files = createFakeLeftoverFiles();
+        files.addFile(PARTIAL, bytes);
+        files.addFile(`${MANUAL}/1000/normal-mode.mark`);
+
+        expect(run(files)).toEqual({ result: 'done', errors: [] });
+        expect(files.entries()).toEqual(['backups', 'backups/manual']);
+      });
+
+      it.each([
+        [
+          'the rename fails',
+          PARTIAL,
+          (files: FakeLeftoverFiles) => files.failOn('rename', PARTIAL),
+        ],
+        [
+          'its type cannot be read',
+          PARTIAL,
+          (files: FakeLeftoverFiles) => files.failOn('kind', PARTIAL),
+        ],
+        [
+          'a cut-short ZIP has the final name',
+          PARTIAL,
+          (files: FakeLeftoverFiles) => files.addFile(FINAL, storedZip().slice(0, -1)),
+        ],
+        [
+          'a folder has the final name',
+          PARTIAL,
+          (files: FakeLeftoverFiles) => files.addDirectory(FINAL),
+        ],
+        ['its name ends in no .zip.partial', `${MANUAL}/1000/other.partial`, () => undefined],
+      ])('stays with its folder and is reported if %s', (_case, path, arrange) => {
+        const files = createFakeLeftoverFiles();
+        files.addFile(path, storedZip());
+        arrange(files);
+        // A newer intact backup, so a cut-short ZIP alone would not keep the folder.
+        files.addFile(`${MANUAL}/2000/Wallory-Backup.zip`, storedZip());
+        const before = files.entries();
+
+        const { result, errors } = run(files);
+
+        expect(result).toBe('done');
+        expect(stepsOf(errors)).toContain('manual-backups');
+        for (const error of errors) expect(String(error)).not.toContain('/');
+        expect(files.entries()).toEqual(before);
+        expect(files.bytesOf(path)).toEqual(storedZip());
+      });
+
+      it('names the reason without a path when there is no final name to give', () => {
+        const error = new PartialKeptError();
+
+        expect(error.code).toBe('partialKept');
+        expect(error.message).not.toContain('/');
+      });
+
+      it('is no link and no folder: neither keeps an unfinished folder', () => {
+        const files = createFakeLeftoverFiles();
+        files.addLink(PARTIAL);
+        files.addDirectory(`${MANUAL}/2000/Wallory-Backup.zip.partial`);
+
+        const { result, errors } = run(files);
+
+        expect(result).toBe('done');
+        // The link itself, the refused delete of its folder, and the link clearing refused.
+        expect(stepsOf(errors)).toEqual(['manual-backups', 'manual-backups', 'manual-backups']);
+        expect(files.entries()).toEqual([
+          'backups',
+          'backups/manual',
+          'backups/manual/1000',
+          'backups/manual/1000/Wallory-Backup.zip.partial',
+        ]);
+      });
+
+      it('is not touched if a folder cannot be listed', () => {
+        const files = createFakeLeftoverFiles();
+        files.addFile(PARTIAL, storedZip());
+        files.addFile(`${MANUAL}/2000/Wallory-Backup.zip.partial`);
+        files.addDirectory(`${MANUAL}/3000`);
+        files.failOn('list', `${MANUAL}/3000`);
+        const before = files.entries();
+
+        const { result, errors } = run(files);
+
+        expect(result).toBe('failed');
+        expect(stepsOf(errors)).toEqual(['manual-backups']);
+        expect(files.entries()).toEqual(before);
       });
     });
 

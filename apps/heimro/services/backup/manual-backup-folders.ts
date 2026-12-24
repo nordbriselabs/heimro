@@ -2,7 +2,7 @@
  * The one place that judges the folders in `backups/manual/` (ADR-0012 §5, §6; ADR-0034 §1):
  * which `<ms>` folders are the app's, whether each carries the marker `normal-mode.mark`, and
  * whether each holds a finished manual backup, and which of them the leftover cleanup keeps
- * (`keptManualBackupFolders`, ADR-0034 §3, ADR-0048 §2, ADR-0054 addendum point 2). The leftover
+ * (`keptManualBackupFolders`, ADR-0034 §3, ADR-0048 §2, ADR-0054 addendum points 2 and 5). The leftover
  * cleanup (`leftover-cleanup.ts`) deletes every judged folder outside the kept sets, B8
  * (`previous-backup-deletion.ts`) deletes the folders a new backup replaces (ADR-0034 §2; in safe
  * mode `foldersReplacedInSafeMode`), and the safe mode (`previous-manual-backup.ts`) names the
@@ -10,12 +10,19 @@
  *
  * A manual backup counts as finished only if a ZIP with its final name has an intact end record
  * (founder decision on PR #172): without `fsync`, a power loss right after B8's rename can cut it
- * short. This module only reads and computes; it never renames, deletes or writes anything.
+ * short. The other way round, a power loss can undo that rename, so a `*.partial` can be a finished
+ * backup too (`FolderPartial`). This module only reads and computes; it never renames, deletes or
+ * writes anything.
  */
 import { END_RECORDS_MAX_LENGTH, hasIntactEndRecord } from '@nordbrise/home-core';
 
 import { joinPath } from '../database/paths';
-import { KEEP_MARKER_FILE, NORMAL_MODE_MARKER_FILE, ZIP_SUFFIX } from './backup-layout';
+import {
+  KEEP_MARKER_FILE,
+  NORMAL_MODE_MARKER_FILE,
+  PARTIAL_SUFFIX,
+  ZIP_SUFFIX,
+} from './backup-layout';
 import { EntryTypeRefusedError } from './entry-errors';
 import type { LeftoverFiles } from './leftover-cleanup';
 
@@ -45,6 +52,12 @@ export type ManualBackupFolderState =
   /** No `*.zip` file: B8 never gave the ZIP its final name. */
   | { readonly kind: 'unfinished' };
 
+/**
+ * What sits beside a `*.partial` that may be a finished backup (ADR-0054, addendum point 5): a regular
+ * file named `*.zip`, or none that could be confirmed.
+ */
+export type FolderPartial = 'next-to-zip' | 'alone';
+
 /** Where a `<ms>` folder sits and when it was taken. */
 interface ManualBackupFolderPlace {
   readonly path: string;
@@ -56,6 +69,12 @@ interface ManualBackupFolderPlace {
    * protect the folder (`isProtected`). Absent if nothing sits there or the folder has no `*.zip`.
    */
   readonly keepMark?: 'present' | 'unchecked';
+  /**
+   * Set if the folder holds a `*.partial` that is not provably cut short: a regular file whose end is
+   * intact or cannot be read, or an entry whose type cannot be read. The app never deletes such a
+   * folder on its own. Absent for a link or a folder under that name: the app wrote neither.
+   */
+  readonly partial?: FolderPartial;
 }
 
 /**
@@ -90,7 +109,8 @@ export interface JudgeManualBackupFoldersOptions {
   /**
    * Receives every failed read the judgement goes on after: the error of every ZIP whose end
    * could not be read, of every `<ms>` entry whose kind could not be checked (it is skipped), of
-   * every unjudged folder (once per folder), and of every `keep.mark` that could not be checked.
+   * every unjudged folder (once per folder), of every `keep.mark` that could not be checked, and of
+   * a `*.partial` whose type or end could not be read.
    */
   readonly reportReadError: (error: unknown) => void;
   /**
@@ -115,18 +135,30 @@ export function judgeManualBackupFolders({
   reportReadError,
   onSkippedEntry,
 }: JudgeManualBackupFoldersOptions): ManualBackupFolder[] {
+  return listManualBackupFolders(files, manualFolder, (path, error) => {
+    reportReadError(error);
+    onSkippedEntry?.(path, error);
+  }).map((folder) => judgeFolder(files, folder, reportReadError));
+}
+
+/**
+ * Every directory in `manualFolder` with a `<ms>` name, in listing order, without looking into it.
+ * Nothing if `manualFolder` is no directory. An entry whose own kind cannot be checked goes to
+ * `onSkippedEntry` instead.
+ *
+ * @throws whatever `files` throws while checking the kind of `manualFolder` or listing it.
+ */
+export function listManualBackupFolders(
+  files: Pick<ManualBackupFolderFiles, 'kind' | 'list'>,
+  manualFolder: string,
+  onSkippedEntry: (path: string, error: unknown) => void,
+): { readonly path: string; readonly takenAt: number }[] {
   if (files.kind(manualFolder) !== 'directory') return [];
   return files
     .list(manualFolder)
     .filter(isManualBackupFolderName)
     .map((name) => ({ path: joinPath(manualFolder, name), takenAt: Number(name) }))
-    .filter((folder) =>
-      isDirectory(files, folder.path, (error) => {
-        reportReadError(error);
-        onSkippedEntry?.(folder.path, error);
-      }),
-    )
-    .map((folder) => judgeFolder(files, folder, reportReadError));
+    .filter(({ path }) => isDirectory(files, path, (error) => onSkippedEntry(path, error)));
 }
 
 /**
@@ -141,16 +173,20 @@ function judgeFolder(
   const names = files.list(folder.path);
   const hasZip = names.some((name) => name.endsWith(ZIP_SUFFIX));
   const keepMark = hasZip ? checkKeepMark(files, folder.path, reportReadError) : null;
-  const place = keepMark === null ? folder : { ...folder, keepMark };
+  const marked = keepMark === null ? folder : { ...folder, keepMark };
+  const hasPartial = holdsPossiblyFinishedPartial(files, folder.path, names, reportReadError);
+  const withPartial = (hasRegularZip: boolean): ManualBackupFolderPlace =>
+    hasPartial ? { ...marked, partial: hasRegularZip ? 'next-to-zip' : 'alone' } : marked;
   let checked: CheckedEntries;
   try {
     checked = checkEntries(files, folder.path, names);
   } catch (error) {
     reportReadError(error);
+    const place = withPartial(holdsRegularZip(files, folder.path, names));
     return { ...place, marking: 'unjudged', hasZip };
   }
   return {
-    ...place,
+    ...withPartial(checked.zips.length > 0),
     marking: checked.marking,
     state: zipState(files, checked.zips, reportReadError),
   };
@@ -181,6 +217,14 @@ export function isProtected(folder: ManualBackupFolder): boolean {
   return folder.keepMark !== undefined;
 }
 
+/**
+ * Whether `folder` holds a `*.partial` that may be a finished backup, so neither the cleanup nor B8
+ * touches the folder, whatever else is in it (ADR-0054, addendum point 5).
+ */
+export function mayHoldFinishedPartial(folder: ManualBackupFolder): boolean {
+  return folder.partial !== undefined;
+}
+
 /** The marking of a folder and its regular files named `*.zip`. */
 interface CheckedEntries {
   readonly marking: JudgedManualBackupFolder['marking'];
@@ -204,9 +248,65 @@ function checkEntries(
   return { marking: markerKind === 'file' ? 'marked' : 'unmarked', zips };
 }
 
+/** Whether an unjudged `folder` with `names` has a `*.zip` that is surely a regular file. */
+function holdsRegularZip(
+  files: ManualBackupFolderFiles,
+  folder: string,
+  names: readonly string[],
+): boolean {
+  return names
+    .filter((name) => name.endsWith(ZIP_SUFFIX))
+    .some((name) => {
+      try {
+        return files.kind(joinPath(folder, name)) === 'file';
+      } catch {
+        // Not reported: an unjudged folder is reported once, by the check that made it one.
+        return false;
+      }
+    });
+}
+
+/**
+ * Whether one of `names` in `folder` is a `*.partial` that is not provably cut short
+ * (`ManualBackupFolderPlace.partial`). Reads no further once it found one.
+ */
+function holdsPossiblyFinishedPartial(
+  files: ManualBackupFolderFiles,
+  folder: string,
+  names: readonly string[],
+  reportReadError: (error: unknown) => void,
+): boolean {
+  return names
+    .filter((name) => name.endsWith(PARTIAL_SUFFIX))
+    .map((name) => joinPath(folder, name))
+    .some((path) => {
+      try {
+        if (files.kind(path) !== 'file') return false;
+      } catch (error) {
+        // Foreign: the app wrote no link. The cleanup reports it, since it leaves it there.
+        if (error instanceof EntryTypeRefusedError) return false;
+        reportReadError(error);
+        return true;
+      }
+      return !isProvablyCutShort(files, path, reportReadError);
+    });
+}
+
+/**
+ * Whether the end of the regular file `path` was read and is no intact end of a ZIP, so the app can
+ * restore nothing from it. A read that fails is reported and proves nothing: false.
+ */
+export function isProvablyCutShort(
+  files: Pick<ManualBackupFolderFiles, 'readEnd'>,
+  path: string,
+  reportReadError: (error: unknown) => void,
+): boolean {
+  return endRecordIsIntact(files, path, reportReadError) === false;
+}
+
 /** Whether `path` is a directory; false, and reported, if its kind cannot be checked. */
 function isDirectory(
-  files: ManualBackupFolderFiles,
+  files: Pick<ManualBackupFolderFiles, 'kind'>,
   path: string,
   reportReadError: (error: unknown) => void,
 ): boolean {
@@ -236,7 +336,7 @@ function zipState(
 
 /** Whether the ZIP's end record is intact, or null (reported) if it could not be read. */
 function endRecordIsIntact(
-  files: ManualBackupFolderFiles,
+  files: Pick<ManualBackupFolderFiles, 'readEnd'>,
   zipPath: string,
   reportReadError: (error: unknown) => void,
 ): boolean | null {
@@ -263,8 +363,9 @@ export function intactZipPathOf(folder: ManualBackupFolder): string | null {
  * may be restorable, since its ZIP ends intact or could not be read, and every folder whose ZIPs
  * are all cut short, unless an intact one in `folders` is newer. Its markers and its age never
  * cost a backup that may be restorable: a power loss can take a `keep.mark` or an origin marker.
- * Unfinished folders (no final-named ZIP) are never kept, so interrupted attempts do not fill the
- * storage (ADR-0012 §5). Returns the kept folders in the order of `folders`.
+ * Unfinished folders (no final-named ZIP) are never kept here, so interrupted attempts do not fill the
+ * storage (ADR-0012 §5); `keepForPartial` holds those that may be a finished backup all the same.
+ * Returns the kept folders in the order of `folders`.
  *
  * "Newer" is always the larger `<ms>`, the clock at B1 (as in `snapshot-retention.ts`). Folder
  * names are unique `<ms>`, so two folders never tie.
@@ -289,8 +390,8 @@ export function keepPossiblyRestorable(
 }
 
 /**
- * The kept sets of ADR-0034 §3 and ADR-0048 §2, as widened by the addendum of ADR-0054 (point 2).
- * They never overlap: each folder is in at most one of them. Every list keeps the order of the
+ * The kept sets of ADR-0034 §3 and ADR-0048 §2, as widened by the addendum of ADR-0054 (points 2
+ * and 5). They never overlap: each folder is in at most one of them. Every list keeps the order of the
  * folders it was computed from.
  */
 export interface KeptManualBackupFolders {
@@ -301,25 +402,35 @@ export interface KeptManualBackupFolders {
   readonly keepMarked: readonly JudgedManualBackupFolder[];
   /** `keepPossiblyRestorable` of the unprotected folders judged unmarked. */
   readonly keepUnmarked: readonly JudgedManualBackupFolder[];
-  /** Every unprotected unjudged folder, finished or not; none takes part in the two sets above. */
+  /**
+   * Every unprotected unjudged folder, finished or not, that is not in `keepForPartial`; none takes
+   * part in the two sets above.
+   */
   readonly keepUnjudged: readonly UnjudgedManualBackupFolder[];
   /**
    * Every protected folder (`isProtected`), judged or not. None takes part in the other sets, so it
    * never pushes another backup out of them.
    */
   readonly keepProtected: readonly ManualBackupFolder[];
-  /** The union of the four sets: every folder the leftover cleanup keeps. */
+  /**
+   * Every folder that stays only because of a `*.partial` that may be a finished backup (ADR-0054,
+   * addendum points 5 and 6): a judged one that is in no other set, and an unjudged one without a
+   * confirmed `*.zip`. No backup to share or restore: the backup screen shows it as a further copy
+   * the app cannot check (#290), and only the user deletes it (`deleteFurtherCopy`).
+   */
+  readonly keepForPartial: readonly ManualBackupFolder[];
+  /** The union of the five sets: every folder the leftover cleanup keeps. */
   readonly kept: readonly ManualBackupFolder[];
 }
 
 /**
  * The one place of the keep rule for manual-backup folders (ADR-0034 §3, ADR-0048 §2, ADR-0054
- * addendum point 2): every protected folder; of the others, `keepPossiblyRestorable` of the marked
- * folders and of the unmarked folders, and every unjudged folder; and their union.
- * The union holds every folder with a `*.zip` that may be restorable. Not covered until point 5 of
- * that addendum is implemented: a finished `*.zip.partial`, left when a power loss undoes B8's
- * rename, does not keep its folder. Only an unprotected intact folder of the same kind lets a
- * cut-short one go: an unjudged or a protected folder pushes nothing out.
+ * addendum points 2 and 5): every protected folder; of the others, `keepPossiblyRestorable` of the
+ * marked folders and of the unmarked folders, every unjudged folder, and every folder with a
+ * `*.partial` that may be a finished backup, such as one whose rename in B8 a power loss undid; and
+ * their union. The union holds every folder with a `*.zip` or a `*.partial` that may be restorable.
+ * Only an unprotected intact folder of the same kind lets a cut-short one go: an unjudged or a
+ * protected folder, or a `*.partial`, pushes nothing out.
  */
 export function keptManualBackupFolders(
   folders: readonly ManualBackupFolder[],
@@ -331,22 +442,27 @@ export function keptManualBackupFolders(
   const keepUnmarked = keepPossiblyRestorable(
     judged.filter((folder) => folder.marking === 'unmarked'),
   );
-  const keepUnjudged = unprotected.filter(isUnjudged);
-  const keptPaths = new Set(
+  const keepUnjudged = unprotected.filter(isUnjudged).filter(({ partial }) => partial !== 'alone');
+  const otherwiseKept = new Set(
     [...keepMarked, ...keepUnmarked, ...keepUnjudged, ...keepProtected].map(({ path }) => path),
   );
-  const kept = folders.filter((folder) => keptPaths.has(folder.path));
-  return { keepMarked, keepUnmarked, keepUnjudged, keepProtected, kept };
+  const keepForPartial = folders.filter(
+    (folder) => mayHoldFinishedPartial(folder) && !otherwiseKept.has(folder.path),
+  );
+  const kept = folders.filter(
+    (folder) => otherwiseKept.has(folder.path) || mayHoldFinishedPartial(folder),
+  );
+  return { keepMarked, keepUnmarked, keepUnjudged, keepForPartial, keepProtected, kept };
 }
 
 /**
  * The folders among `folders` that a manual backup in safe mode replaces (ADR-0034 §2, ADR-0054
- * addendum point 3), in their order: every folder outside `keepMarked`, `keepUnjudged` and
- * `keepProtected`. So safe mode keeps every backup from normal mode that may be restorable, not
+ * addendum point 3), in their order: every judged folder outside `keepMarked` and
+ * `keepProtected` without a `*.partial` that may be a finished backup. So safe mode keeps every backup from normal mode that may be restorable, not
  * only the newest. It writes none, so they do not grow in number. B8 deletes the replaced ones
  * (`previous-backup-deletion.ts`), and the safe-mode confirmation names the newest of them
  * (`previous-manual-backup.ts`, ADR-0034 §4), so the dialog and the deletion follow one rule.
- * Every unjudged folder is in `keepUnjudged`, so only judged folders are ever replaced.
+ * An unjudged folder is never replaced.
  */
 export function foldersReplacedInSafeMode(
   folders: readonly ManualBackupFolder[],
@@ -355,7 +471,8 @@ export function foldersReplacedInSafeMode(
   const keptMarkedPaths = new Set(keepMarked.map((folder) => folder.path));
   return folders
     .filter(isJudged)
-    .filter((folder) => !isProtected(folder) && !keptMarkedPaths.has(folder.path));
+    .filter((folder) => !isProtected(folder) && !mayHoldFinishedPartial(folder))
+    .filter((folder) => !keptMarkedPaths.has(folder.path));
 }
 
 function isJudged(folder: ManualBackupFolder): folder is JudgedManualBackupFolder {

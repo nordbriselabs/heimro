@@ -15,7 +15,9 @@
  * does not count as earlier data next to a database that never started (`stagingWasNeverUsed`).
  *
  * A manual backup counts as finished only if its ZIP's end record is intact (founder decision on
- * PR #172): a power loss right after B8's rename can cut it short.
+ * PR #172): a power loss right after B8's rename can cut it short. It can also undo that rename, so a
+ * `*.zip.partial` that is not provably cut short gets its final name instead of being deleted
+ * (ADR-0054, addendum point 5).
  *
  * It also removes the `snapshots/<copy name>.partial` a crash during the `VACUUM INTO` of a copy
  * before migrating leaves behind (#173): home-core removes such a file only when the same path is
@@ -56,7 +58,12 @@ import {
 } from './backup-layout';
 import { EntryNotAFileError } from './entry-errors';
 import { removeOrClearFolder } from './manual-backup-folder-removal';
-import { judgeManualBackupFolders, keptManualBackupFolders } from './manual-backup-folders';
+import {
+  isProvablyCutShort,
+  judgeManualBackupFolders,
+  keptManualBackupFolders,
+  listManualBackupFolders,
+} from './manual-backup-folders';
 import { STORED_FILES_FOLDER } from './snapshot-files';
 
 /** Moved to `entry-errors.ts`; re-exported so existing imports keep working. */
@@ -173,8 +180,9 @@ export type ReportCleanupError = (error: LeftoverCleanupFailedError) => void;
  * - `done`: every leftover is gone (or kept under another name). A `snapshots/*.partial`
  *   that could not be removed was reported but does not count as failed. Neither does a
  *   `restore-recovery.started` that could not be removed (ADR-0046 §3), a manual-backup folder the
- *   cleanup could not delete or clear, nor a `*.partial` in a kept one (ADR-0034 §3): they are
- *   reported, and none of them blocks a backup or a restore. A `pending.zip` or
+ *   cleanup could not delete or clear, nor a `*.partial` in one that it could neither delete nor give
+ *   its final name (ADR-0034 §3, ADR-0054 addendum point 5): they are reported, and none of them
+ *   blocks a backup or a restore. A `pending.zip` or
  *   `pending.zip.partial` that stays is only reported as well (ADR-0055 §4): a backup runs all the
  *   same, and a restore ends in R8 before it changes anything.
  * - `restart-required`: a restore marker exists, so nothing was touched; start-up recovery must
@@ -239,6 +247,19 @@ export class DiscardWithoutDataError extends Error {
 
   constructor() {
     super('old data was found without the data folder; it was not renamed');
+  }
+}
+
+/**
+ * A `*.partial` in a manual-backup folder may be a finished backup, but its name does not end in
+ * `.zip.partial`, so there is no final name to give it. It was not touched. `message` holds no path.
+ */
+export class PartialKeptError extends Error {
+  override readonly name = 'PartialKeptError';
+  readonly code = 'partialKept';
+
+  constructor() {
+    super('a partial file that may be a finished backup kept its name');
   }
 }
 
@@ -532,34 +553,48 @@ function isCutShort(files: LeftoverFiles, path: string, report: AttemptStep): bo
 }
 
 /**
- * Keeps the folders of `keptManualBackupFolders` and deletes every other judged `<ms>` folder
- * (ADR-0034 §3, ADR-0054 addendum point 2). It never deletes a folder with a `*.zip` that may be
- * restorable, whatever its markers and its age. Only two sorts of folder go: one without a `*.zip`,
- * such as an interrupted attempt, and one whose ZIPs are all cut short, if an intact backup of its
- * kind (marked or unmarked) is newer. Unjudged and protected ones (`keep.mark`, ADR-0048 §2) stay.
- * Every kept folder loses its `*.partial` files; the `*.zip` files of an unjudged folder stay.
+ * First settles the `*.partial` files of every `<ms>` folder (`settlePartial`, ADR-0054 addendum
+ * point 5). Then keeps the folders of `keptManualBackupFolders` and deletes every other judged one
+ * (ADR-0034 §3, ADR-0054 addendum point 2). It never deletes a folder with a `*.zip` or a `*.partial`
+ * that may be restorable, whatever its markers and its age. Only two sorts of folder go: one with
+ * neither a `*.zip` nor such a `*.partial`, such as an interrupted attempt, and one whose ZIPs are all
+ * cut short, if an intact backup of its kind (marked or unmarked) is newer. Unjudged and protected
+ * ones (`keep.mark`, ADR-0048 §2) stay.
  *
  * An older backup that B8 failed to delete stays until the next manual backup.
  *
  * Entries whose name is no `<ms>`, and `<ms>` entries whose kind cannot be checked, are not
- * judged and stay. Every folder is listed and read before anything is deleted, so a failed
- * listing deletes nothing and can never make an older backup look like the newest one.
+ * judged and stay. Every folder is listed before the first `*.partial` is touched, and listed and read
+ * again before the first folder is deleted, so a failed listing deletes no folder and can never make
+ * an older backup look like the newest one.
  *
  * A folder outside the kept sets is deleted, or cleared on a refusal, by the rule B8 shares
  * (`removeOrClearFolder`, ADR-0034 §2).
  *
- * After the judgement, each folder is handled on its own (ADR-0034 §3): a failure on one folder
- * or one `*.partial` is reported under `manual-backups` and the loop goes on, and none of them
- * fails the step. A folder that stays costs only storage, never a backup: each new backup gets a
- * folder of its own `<ms>`.
+ * Each `*.partial` and, after the judgement, each folder is handled on its own (ADR-0034 §3): a
+ * failure is reported under `manual-backups` and the loop goes on, and none of them fails the step. A
+ * folder that stays costs only storage, never a backup: each new backup gets a folder of its own
+ * `<ms>`.
  *
- * @throws whatever the judgement throws (`judgeManualBackupFolders`); nothing is deleted then.
+ * @throws whatever the first listing throws; nothing is changed then.
+ * @throws whatever the judgement throws (`judgeManualBackupFolders`); no folder is deleted then.
  */
 function cleanManualBackups(
   files: LeftoverFiles,
   manual: string,
   reportError: ReportCleanupError,
 ): void {
+  const report: ReportFolderError = (error) =>
+    reportError(new LeftoverCleanupFailedError('manual-backups', error));
+  // A skipped entry is not reported here: the judgement below skips and reports it.
+  const partials = listManualBackupFolders(files, manual, () => undefined).flatMap(({ path }) =>
+    files
+      .list(path)
+      .filter(isPartial)
+      .map((name) => joinPath(path, name)),
+  );
+  for (const path of partials) settlePartial(files, path, report);
+
   const folders = judgeManualBackupFolders({
     files,
     manualFolder: manual,
@@ -567,15 +602,9 @@ function cleanManualBackups(
       reportError(new LeftoverCleanupFailedError('manual-backup-check', error)),
   });
   const keptPaths = new Set(keptManualBackupFolders(folders).kept.map((folder) => folder.path));
-  const report: ReportFolderError = (error) =>
-    reportError(new LeftoverCleanupFailedError('manual-backups', error));
   for (const folder of folders) {
-    if (keptPaths.has(folder.path)) {
-      removeKeptPartialFiles(files, folder.path, report);
-    } else {
-      // Every failure is already reported, and none fails the step, so the outcome is not needed.
-      removeOrClearFolder(files, folder.path, report);
-    }
+    // Every failure is already reported, and none fails the step, so the outcome is not needed.
+    if (!keptPaths.has(folder.path)) removeOrClearFolder(files, folder.path, report);
   }
 }
 
@@ -583,29 +612,28 @@ function cleanManualBackups(
 type ReportFolderError = (error: unknown) => void;
 
 /**
- * Deletes every regular `*.partial` file directly in the kept folder `folder`, entry by entry
- * (ADR-0034 §3 "`*.partial` files in kept folders"). A failed listing, and each `*.partial` whose
- * `kind` or `removeFile` throws (a link, another entry type, a failing `lstat`), is reported and
- * left in place; `kind` and `removeFile` never follow a link. A folder named `*.partial` stays,
- * as before: partial outputs are files.
+ * Settles one `*.partial` in a manual-backup folder (ADR-0054, addendum point 5). It can be a finished
+ * backup: a power loss can undo B8's rename, or the app can have ended during the read-back.
+ *
+ * - Provably cut short: deleted. Nothing can be restored from it.
+ * - Else `<name>.zip.partial` is renamed to `<name>.zip` if that name is free (`rename` never replaces
+ *   an entry). If a power loss undoes that, the next cleanup does it again.
+ * - Else, or if anything fails, it stays and is reported, and the judgement keeps its folder.
+ *
+ * A link under such a name is reported, never followed and left in place. A folder stays: partial
+ * outputs are files. Neither keeps its folder.
  */
-function removeKeptPartialFiles(
-  files: LeftoverFiles,
-  folder: string,
-  report: ReportFolderError,
-): void {
-  let names: readonly string[];
+function settlePartial(files: LeftoverFiles, path: string, report: ReportFolderError): void {
   try {
-    names = files.list(folder);
+    if (files.kind(path) !== 'file') return;
+    if (isProvablyCutShort(files, path, report)) {
+      files.removeFile(path);
+      return;
+    }
+    const finalPath = path.slice(0, -PARTIAL_SUFFIX.length);
+    if (!finalPath.endsWith(ZIP_SUFFIX)) throw new PartialKeptError();
+    files.rename(path, finalPath);
   } catch (error) {
     report(error);
-    return;
-  }
-  for (const name of names.filter(isPartial)) {
-    try {
-      removePartialFile(files, joinPath(folder, name));
-    } catch (error) {
-      report(error);
-    }
   }
 }

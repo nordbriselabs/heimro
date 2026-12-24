@@ -58,11 +58,14 @@ interface GoldenLayout {
   readonly keepUnjudged: readonly number[];
   /** The `<ms>` of the folders in `keepProtected` (ADR-0048 §2), in listing order; none if left out. */
   readonly keepProtected?: readonly number[];
+  /** The `<ms>` of the folders in `keepForPartial` (ADR-0054, point 5); none if left out. */
+  readonly keepForPartial?: readonly number[];
   /** How many failed reads the judgement reports: each unjudged folder or skipped entry once. */
   readonly reported: number;
   /**
-   * How many failures the cleanup reports after the judgement (step `manual-backups`): each
-   * entry it could not remove, which never makes it fail (ADR-0034 §3). None if left out.
+   * How many failures the cleanup reports besides the judgement (step `manual-backups`): each
+   * entry it could not remove and each `*.partial` it could not give its final name, which never
+   * makes it fail (ADR-0034 §3). None if left out.
    */
   readonly cleanupReported?: number;
   /** The entries in `backups/manual/` after the leftover cleanup, relative to it, in any order. */
@@ -103,6 +106,11 @@ function partial(files: FakeLeftoverFiles, takenAt: number): void {
   files.addFile(`${MANUAL}/${takenAt}/${ZIP}.partial`);
 }
 
+/** A `*.partial` with an intact end, as `partial` is one that is provably cut short (empty). */
+function finishedPartial(files: FakeLeftoverFiles, takenAt: number, name = `${ZIP}.partial`): void {
+  files.addFile(`${MANUAL}/${takenAt}/${name}`, storedZip());
+}
+
 function mark(files: FakeLeftoverFiles, takenAt: number): void {
   files.addFile(`${MANUAL}/${takenAt}/${MARKER}`);
 }
@@ -132,6 +140,35 @@ const ALL_IN_DOUBT: readonly string[] = [
   `4000/${KEEP_MARK}`,
   `4000/${MARKER}`,
   `4000/${ZIP}`,
+];
+
+/** The folders of the first layout with a finished `*.partial`, before a cleanup. */
+const FINISHED_PARTIALS: readonly string[] = [
+  '1000',
+  `1000/${ZIP}.partial`,
+  '2000',
+  `2000/${MARKER}`,
+  `2000/${ORIGIN_A}`,
+  `2000/${ZIP}.partial`,
+];
+
+/** The folders whose finished `*.partial` cannot get a final name. */
+const STUCK_PARTIALS: readonly string[] = [
+  '1000',
+  `1000/${ZIP}`,
+  `1000/${ZIP}.partial`,
+  '2000',
+  '2000/x.partial',
+  '3000',
+  `3000/${ZIP}`,
+  `3000/${ZIP}.partial`,
+  '4000',
+  `4000/${MARKER}`,
+  '4000/x.partial',
+  '5000',
+  `5000/${KEEP_MARK}`,
+  `5000/${ZIP}`,
+  `5000/${ZIP}.partial`,
 ];
 
 const GOLDEN_LAYOUTS: readonly GoldenLayout[] = [
@@ -842,6 +879,65 @@ const GOLDEN_LAYOUTS: readonly GoldenLayout[] = [
     safeModeB8: { after: [], reported: 0 },
     normalModeB8: { after: [], reported: 0 },
   },
+  {
+    // ADR-0054, addendum point 5: a power loss undid B8's rename. The cleanup renames the finished
+    // ones and deletes the one cut short. B8 leaves what the cleanup before it could not rename.
+    name: 'a finished *.zip.partial, alone and with markers, next to one cut short',
+    arrange: (files) => {
+      finishedPartial(files, 1000);
+      mark(files, 2000);
+      files.addFile(`${MANUAL}/2000/${ORIGIN_A}`);
+      finishedPartial(files, 2000);
+      intactZip(files, 3000);
+      files.addFile(`${MANUAL}/4000/${ZIP}.partial`, cutShortZip());
+    },
+    keepMarked: [],
+    keepUnmarked: [3000],
+    keepUnjudged: [],
+    keepForPartial: [1000, 2000],
+    reported: 0,
+    afterCleanup: [
+      '1000',
+      `1000/${ZIP}`,
+      '2000',
+      `2000/${MARKER}`,
+      `2000/${ORIGIN_A}`,
+      `2000/${ZIP}`,
+      '3000',
+      `3000/${ZIP}`,
+    ],
+    safeModeB8: { after: FINISHED_PARTIALS, reported: 0 },
+    normalModeB8: { after: FINISHED_PARTIALS, reported: 0 },
+  },
+  {
+    // Neither the cleanup nor B8 touches a folder with a *.partial that has no final name to get,
+    // whatever else is in it: next to an intact ZIP, next to one cut short that a newer backup of its
+    // kind would replace, alone, unjudged, and protected.
+    name: 'a finished *.partial that cannot get a final name',
+    arrange: (files) => {
+      intactZip(files, 1000);
+      finishedPartial(files, 1000);
+      finishedPartial(files, 2000, 'x.partial');
+      cutShort(files, 3000);
+      finishedPartial(files, 3000);
+      files.addLink(`${MANUAL}/4000/${MARKER}`);
+      finishedPartial(files, 4000, 'x.partial');
+      intactZip(files, 5000);
+      keep(files, 5000);
+      finishedPartial(files, 5000);
+      intactZip(files, 6000);
+    },
+    keepMarked: [],
+    keepUnmarked: [1000, 6000],
+    keepUnjudged: [],
+    keepForPartial: [2000, 3000, 4000],
+    keepProtected: [5000],
+    reported: 1,
+    cleanupReported: 5,
+    afterCleanup: [...STUCK_PARTIALS, '6000', `6000/${ZIP}`],
+    safeModeB8: { after: STUCK_PARTIALS, reported: 1 },
+    normalModeB8: { after: STUCK_PARTIALS, reported: 1 },
+  },
 ];
 
 /** Judges `backups/manual/` and returns the folders and how many reads failed. */
@@ -938,6 +1034,7 @@ describe('golden layouts of backups/manual/ (ADR-0034 §5)', () => {
         expect(takenAtOf(sets.keepUnmarked)).toEqual(layout.keepUnmarked);
         expect(takenAtOf(sets.keepUnjudged)).toEqual(layout.keepUnjudged);
         expect(takenAtOf(sets.keepProtected)).toEqual(layout.keepProtected ?? []);
+        expect(takenAtOf(sets.keepForPartial)).toEqual(layout.keepForPartial ?? []);
         expect(reported).toBe(layout.reported);
       });
 

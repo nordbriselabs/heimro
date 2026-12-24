@@ -464,6 +464,80 @@ describe('deleteFurtherCopy', () => {
     expect(manualEntries(files)).toEqual(['1000', '2000', '3000']);
   });
 
+  describe('a folder kept only because of a *.partial (ADR-0054, addendum point 6)', () => {
+    const PARTIAL = `${folder(3000)}/other.partial`;
+
+    it('deletes only that folder', async () => {
+      const files = twoBackups();
+      files.addFile(PARTIAL, storedZip());
+      files.addFile(`${folder(4000)}/other.partial`, storedZip());
+
+      await expect(deleteCopy(files, 3000)).resolves.toEqual({
+        status: 'done',
+        remains: 'nothing',
+      });
+      expect(manualEntries(files)).toEqual(['1000', '2000', '4000']);
+    });
+
+    it('deletes it next to a cut-short ZIP that a newer backup replaces', async () => {
+      const files = twoBackups();
+      files.addFile(`${folder(500)}/${ZIP}`, cutShortZip());
+      files.addFile(`${folder(500)}/${ZIP}.partial`, storedZip());
+
+      await expect(deleteCopy(files, 500)).resolves.toEqual({ status: 'done', remains: 'nothing' });
+      expect(manualEntries(files)).toEqual(['1000', '2000']);
+    });
+
+    it('clears it next to a link', async () => {
+      const files = twoBackups();
+      files.addFile(PARTIAL, storedZip());
+      files.addLink(`${folder(3000)}/notes`);
+
+      await expect(deleteCopy(files, 3000)).resolves.toEqual({
+        status: 'done',
+        remains: 'refused-entries',
+      });
+      expect(files.entries()).toContain('backups/manual/3000/notes');
+      expect(files.entries()).not.toContain('backups/manual/3000/other.partial');
+    });
+
+    it('deletes one that is unjudged and has no *.zip', async () => {
+      const files = twoBackups();
+      files.addFile(PARTIAL, storedZip());
+      mark(files, 3000);
+      files.failOn('kind', `${folder(3000)}/${MARKER}`);
+
+      await expect(deleteCopy(files, 3000)).resolves.toEqual({
+        status: 'done',
+        remains: 'nothing',
+      });
+      expect(manualEntries(files)).toEqual(['1000', '2000']);
+    });
+
+    it('erases nothing and reloads once it is a finished backup or is cut short', async () => {
+      const files = twoBackups();
+      // The cleanup gave this one its final name since the screen showed it.
+      intact(files, 3000);
+      files.addFile(PARTIAL, storedZip());
+      files.addFile(`${folder(4000)}/other.partial`, cutShortZip());
+
+      await expect(deleteCopy(files, 3000)).resolves.toEqual({ status: 'reload' });
+      await expect(deleteCopy(files, 4000)).resolves.toEqual({ status: 'reload' });
+      expect(files.bytesOf(`${folder(3000)}/${ZIP}`)).toEqual(storedZip());
+      expect(manualEntries(files)).toEqual(['1000', '2000', '3000', '4000']);
+    });
+
+    it('stays when another backup is deleted, shown or not', async () => {
+      const files = twoBackups();
+      files.addFile(PARTIAL, storedZip());
+      files.addFile(`${folder(4000)}/${ZIP}.partial`, storedZip());
+
+      await deleteShown(files, 2000, { backups: [1000, 2000], furtherCopies: [3000] });
+
+      expect(manualEntries(files)).toEqual(['1000', '3000', '4000']);
+    });
+  });
+
   it('erases nothing and reloads when the judgement under the lock throws', async () => {
     const files = twoBackups();
     furtherCopy(files, 3000);
