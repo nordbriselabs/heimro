@@ -658,6 +658,25 @@ describe.each(['normal', 'safe'] as const)('the number of a restore in %s mode',
     expect(backupsIn(files)).toEqual(['1000+keep', '3000']);
   });
 
+  // Point 2: without `fsync` a power loss can take a mark that was written before the rename.
+  it.each([
+    ['its keep.mark', [keepMarkOf(1000)]],
+    ['its keep.mark and its origin marker', [keepMarkOf(1000), originOf(1000)]],
+  ])('keeps the backup from before the restore when a power loss takes %s', async (_case, lost) => {
+    const files = backupFiles();
+    await backUp(files, 1000, NEVER_RESTORED);
+    await backUp(files, 2000, FIRST_RESTORE);
+    for (const path of lost) files.removeFile(path);
+
+    restart(files);
+    expect(backupsIn(files)).toEqual(['1000', '2000']);
+    await backUp(files, 3000, FIRST_RESTORE);
+
+    // The next backup finds that it was made from other data, and marks it again.
+    expect(backupsIn(files)).toEqual(['1000+keep', '3000']);
+    expect(files.bytesOf(zipOf(1000))).toEqual(storedZip(BOTH));
+  });
+
   it('keeps every earlier backup and writes no marker when the number is invalid', async () => {
     const files = backupFiles();
     await backUp(files, 1000, NEVER_RESTORED);
