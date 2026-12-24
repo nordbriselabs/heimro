@@ -81,7 +81,8 @@ import { deletePreviousManualBackups } from './previous-backup-deletion';
 /**
  * Adapter: the file operations of the backup service. The leftover cleanup's (`LeftoverFiles`,
  * which never touch `data/` on the device) plus creating a folder or an empty marker file
- * (`normal-mode.mark`, ADR-0034 §1; `keep.mark`, ADR-0048 §2; `originMarkerFile`, ADR-0054 §1) and opening an earlier backup. Paths are plain absolute paths; each call throws if it fails.
+ * (`normal-mode.mark`, ADR-0034 §1; `keep.mark`, ADR-0048 §2; `originMarkerFile`, ADR-0054 §1)
+ * and opening an earlier backup. Paths are plain absolute paths; each call throws if it fails.
  */
 export interface BackupStepFiles extends LeftoverFiles {
   /** Creates the directory `path`, whose parent exists; throws if anything sits at `path`. */

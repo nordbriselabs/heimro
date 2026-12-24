@@ -89,21 +89,22 @@ describe('deletePreviousManualBackups', () => {
       },
     );
 
-    it('lets a protected marked folder push no older marked one out in safe mode', () => {
+    it('lets a protected marked folder push no older cut-short one out in safe mode', () => {
       const files = withNewBackup('safe');
-      for (const takenAt of [1000, 2000, 3000]) {
-        mark(files, takenAt);
-        intact(files, takenAt);
-      }
+      for (const takenAt of [1000, 2000, 3000, 4000]) mark(files, takenAt);
+      files.addFile(`${MANUAL}/1000/${ZIP}`, cutShortZip());
+      intact(files, 2000);
+      files.addFile(`${MANUAL}/3000/${ZIP}`, cutShortZip());
+      intact(files, 4000);
 
-      run(files, 'safe', [`${MANUAL}/3000`]);
+      run(files, 'safe', [`${MANUAL}/4000`]);
 
-      expect(previousFolders(files)).toEqual(['2000', '3000']);
+      expect(previousFolders(files)).toEqual(['2000', '3000', '4000']);
     });
   });
 
   describe('in safe mode', () => {
-    it('keeps the newest marked folder and deletes older marked and every unmarked folder', () => {
+    it('keeps every marked folder with an intact ZIP and deletes every unmarked folder', () => {
       const files = withNewBackup('safe');
       for (const takenAt of [1000, 3000]) {
         mark(files, takenAt);
@@ -113,7 +114,8 @@ describe('deletePreviousManualBackups', () => {
       intact(files, 4000);
 
       expect(run(files, 'safe')).toEqual({ thrown: null, reported: [] });
-      expect(previousFolders(files)).toEqual(['3000']);
+      expect(previousFolders(files)).toEqual(['1000', '3000']);
+      expect(files.kind(`${MANUAL}/1000/${ZIP}`)).toBe('file');
       expect(files.kind(`${MANUAL}/3000/${ZIP}`)).toBe('file');
       expect(files.kind(`${NEW_FOLDER}/${ZIP}`)).toBe('file');
     });

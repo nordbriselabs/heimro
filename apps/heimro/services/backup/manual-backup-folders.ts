@@ -2,8 +2,8 @@
  * The one place that judges the folders in `backups/manual/` (ADR-0012 §5, §6; ADR-0034 §1):
  * which `<ms>` folders are the app's, whether each carries the marker `normal-mode.mark`, and
  * whether each holds a finished manual backup, and which of them the leftover cleanup keeps
- * (`keptManualBackupFolders`, ADR-0034 §3, ADR-0048 §2). The leftover cleanup
- * (`leftover-cleanup.ts`) deletes every judged folder outside the kept sets, B8
+ * (`keptManualBackupFolders`, ADR-0034 §3, ADR-0048 §2, ADR-0054 addendum point 2). The leftover
+ * cleanup (`leftover-cleanup.ts`) deletes every judged folder outside the kept sets, B8
  * (`previous-backup-deletion.ts`) deletes the folders a new backup replaces (ADR-0034 §2; in safe
  * mode `foldersReplacedInSafeMode`), and the safe mode (`previous-manual-backup.ts`) names the
  * newest of those same folders.
@@ -259,52 +259,47 @@ export function intactZipPathOf(folder: ManualBackupFolder): string | null {
 }
 
 /**
- * The rule of today (ADR-0012 §6, ADR-0034 §3), applied to `folders`: the newest intact folder,
- * and every folder whose final-named ZIP is cut short or could not be read and that is newer than
- * it, or every such folder if none is intact. Unfinished folders (no final-named ZIP) are never
- * kept: a `*.partial` is never a usable backup, and keeping it would fill the storage with every
- * aborted attempt (ADR-0012 §5). Returns the kept folders in the order of `folders`.
+ * The folders of one kind that the cleanup keeps (ADR-0054, addendum point 2): every folder that
+ * may be restorable, since its ZIP ends intact or could not be read, and every folder whose ZIPs
+ * are all cut short, unless an intact one in `folders` is newer. Its markers and its age never
+ * cost a backup that may be restorable: a power loss can take a `keep.mark` or an origin marker.
+ * Unfinished folders (no final-named ZIP) are never kept, so interrupted attempts do not fill the
+ * storage (ADR-0012 §5). Returns the kept folders in the order of `folders`.
  *
- * "Newer" is always the larger `<ms>`, the clock at B1 (as in `snapshot-retention.ts`). If the
- * clock ran ahead when an older backup was taken, that one counts as newer; both are intact, so
- * the user keeps one. Folder names are unique `<ms>`, so two folders never tie.
+ * "Newer" is always the larger `<ms>`, the clock at B1 (as in `snapshot-retention.ts`). Folder
+ * names are unique `<ms>`, so two folders never tie.
  */
-export function keepNewest(
+export function keepPossiblyRestorable(
   folders: readonly JudgedManualBackupFolder[],
 ): JudgedManualBackupFolder[] {
-  const newestIntact = folders
+  const intactTimes = folders
     .filter((folder) => folder.state.kind === 'intact')
-    .reduce<JudgedManualBackupFolder | null>(
-      (newest, folder) => (newest === null || folder.takenAt > newest.takenAt ? folder : newest),
-      null,
-    );
-  return folders.filter((folder) => keptNextTo(folder, newestIntact));
+    .map((folder) => folder.takenAt);
+  return folders.filter((folder) => {
+    switch (folder.state.kind) {
+      case 'intact':
+      case 'unreadable':
+        return true;
+      case 'not-intact':
+        return !intactTimes.some((takenAt) => takenAt > folder.takenAt);
+      case 'unfinished':
+        return false;
+    }
+  });
 }
 
 /**
- * Whether `keepNewest` keeps `folder`: the newest intact one, and a not-intact one (cut short, or
- * it could not be read) that is newer than it or has no intact one to stand in for it.
- */
-function keptNextTo(
-  folder: JudgedManualBackupFolder,
-  newestIntact: JudgedManualBackupFolder | null,
-): boolean {
-  if (folder.state.kind === 'unfinished') return false;
-  if (newestIntact === null) return true;
-  if (folder.state.kind === 'intact') return folder === newestIntact;
-  return folder.takenAt > newestIntact.takenAt;
-}
-
-/**
- * The kept sets of ADR-0034 §3 and ADR-0048 §2. They never overlap: each folder is in at most one
- * of them. Every list keeps the order of the folders it was computed from.
+ * The kept sets of ADR-0034 §3 and ADR-0048 §2, as widened by the addendum of ADR-0054 (point 2).
+ * They never overlap: each folder is in at most one of them. Every list keeps the order of the
+ * folders it was computed from.
  */
 export interface KeptManualBackupFolders {
   /**
-   * `keepNewest` of the unprotected folders judged marked (`normal-mode.mark` is a regular file).
+   * `keepPossiblyRestorable` of the unprotected folders judged marked (`normal-mode.mark` is a
+   * regular file).
    */
   readonly keepMarked: readonly JudgedManualBackupFolder[];
-  /** `keepNewest` of the unprotected folders judged unmarked. */
+  /** `keepPossiblyRestorable` of the unprotected folders judged unmarked. */
   readonly keepUnmarked: readonly JudgedManualBackupFolder[];
   /** Every unprotected unjudged folder, finished or not; none takes part in the two sets above. */
   readonly keepUnjudged: readonly UnjudgedManualBackupFolder[];
@@ -318,12 +313,12 @@ export interface KeptManualBackupFolders {
 }
 
 /**
- * The one place of the keep rule for manual-backup folders (ADR-0034 §3, ADR-0048 §2): every
- * protected folder; of the others, `keepNewest` of the marked folders, `keepNewest` of the unmarked
- * folders and every unjudged folder; and their union.
- * The union always contains `keepNewest` of all folders judged at their real state, the set the
- * cleanup kept before ADR-0034, so the rule can only keep more. An unjudged folder never competes
- * with a judged one, so it can never push the newest folder of either kind out of its set.
+ * The one place of the keep rule for manual-backup folders (ADR-0034 §3, ADR-0048 §2, ADR-0054
+ * addendum point 2): every protected folder; of the others, `keepPossiblyRestorable` of the marked
+ * folders and of the unmarked folders, and every unjudged folder; and their union.
+ * The union holds every folder that may be restorable, so a folder outside it holds nothing the app
+ * could restore. Only an unprotected intact folder of the same kind lets a cut-short one go: an
+ * unjudged or a protected folder pushes nothing out.
  */
 export function keptManualBackupFolders(
   folders: readonly ManualBackupFolder[],
@@ -331,8 +326,10 @@ export function keptManualBackupFolders(
   const keepProtected = folders.filter(isProtected);
   const unprotected = folders.filter((folder) => !isProtected(folder));
   const judged = unprotected.filter(isJudged);
-  const keepMarked = keepNewest(judged.filter((folder) => folder.marking === 'marked'));
-  const keepUnmarked = keepNewest(judged.filter((folder) => folder.marking === 'unmarked'));
+  const keepMarked = keepPossiblyRestorable(judged.filter((folder) => folder.marking === 'marked'));
+  const keepUnmarked = keepPossiblyRestorable(
+    judged.filter((folder) => folder.marking === 'unmarked'),
+  );
   const keepUnjudged = unprotected.filter(isUnjudged);
   const keptPaths = new Set(
     [...keepMarked, ...keepUnmarked, ...keepUnjudged, ...keepProtected].map(({ path }) => path),
@@ -342,8 +339,10 @@ export function keptManualBackupFolders(
 }
 
 /**
- * The folders among `folders` that a manual backup in safe mode replaces (ADR-0034 §2), in their
- * order: every folder outside `keepMarked`, `keepUnjudged` and `keepProtected`. B8 deletes these
+ * The folders among `folders` that a manual backup in safe mode replaces (ADR-0034 §2, ADR-0054
+ * addendum point 3), in their order: every folder outside `keepMarked`, `keepUnjudged` and
+ * `keepProtected`. So safe mode keeps every backup from normal mode that may be restorable, not
+ * only the newest. It writes none, so they do not grow in number. B8 deletes the replaced ones
  * (`previous-backup-deletion.ts`), and the safe-mode confirmation names the newest of them
  * (`previous-manual-backup.ts`, ADR-0034 §4), so the dialog and the deletion follow one rule.
  * Every unjudged folder is in `keepUnjudged`, so only judged folders are ever replaced.

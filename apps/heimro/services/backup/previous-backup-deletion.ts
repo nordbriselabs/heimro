@@ -6,9 +6,9 @@
  * - **Normal mode** replaces every other unprotected `<ms>` folder, marked, unmarked and unjudged:
  *   the live data was opened in normal mode, and the new backup carries the marker.
  * - **Safe mode** keeps the folders `keepMarked` and `keepUnjudged` keep among the others
- *   (`foldersReplacedInSafeMode`, ADR-0034 §3) and replaces every other one: the newest backup
- *   from normal mode stays the way back, and a folder whose marker cannot be judged is never
- *   deleted or cleared.
+ *   (`foldersReplacedInSafeMode`, ADR-0054 addendum point 3) and replaces every other one: every
+ *   backup from normal mode that may be restorable stays as a way back, and a folder whose marker
+ *   cannot be judged is never deleted or cleared.
  *
  * No mode deletes or clears a protected folder (ADR-0048 §2): one with a `keep.mark`, or one the
  * backup protected before its rename, even if this judgement no longer finds its `keep.mark`. That

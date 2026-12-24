@@ -532,12 +532,14 @@ function isCutShort(files: LeftoverFiles, path: string, report: AttemptStep): bo
 }
 
 /**
- * Keeps the folders of `keptManualBackupFolders` (ADR-0034 §3) and deletes every other judged
- * `<ms>` folder: the newest marked and the newest unmarked backup by the rule of today
- * (`keepNewest`, each applied to its kind), every unjudged folder, and every protected one
- * (`keep.mark`, ADR-0048 §2). Every kept folder loses its `*.partial` files; the `*.zip` files of
- * an unjudged folder stay. Without any marker, all folders are unmarked and the cleanup keeps
- * exactly what it kept before ADR-0034.
+ * Keeps the folders of `keptManualBackupFolders` and deletes every other judged `<ms>` folder
+ * (ADR-0034 §3, ADR-0054 addendum point 2). It never deletes a folder with a `*.zip` that may be
+ * restorable, whatever its markers and its age. Only two sorts of folder go: one without a `*.zip`,
+ * such as an interrupted attempt, and one whose ZIPs are all cut short, if an intact backup of its
+ * kind (marked or unmarked) is newer. Unjudged and protected ones (`keep.mark`, ADR-0048 §2) stay.
+ * Every kept folder loses its `*.partial` files; the `*.zip` files of an unjudged folder stay.
+ *
+ * An older backup that B8 could not delete any more stays until the next manual backup.
  *
  * Entries whose name is no `<ms>`, and `<ms>` entries whose kind cannot be checked, are not
  * judged and stay. Every folder is listed and read before anything is deleted, so a failed
