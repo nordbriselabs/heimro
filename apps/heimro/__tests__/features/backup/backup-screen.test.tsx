@@ -704,7 +704,11 @@ describe('a previous backup that could not be protected', () => {
     await endWith(unprotected('all'));
 
     expect(screen.getByText(/^Heimro konnte nicht prüfen, welche früheren/)).toBeOnTheScreen();
-    expect(screen.getByText(NEXT)).toBeOnTheScreen();
+    // Each backup would add a full copy, so it asks for one more at most, after a restart.
+    expect(
+      screen.getByText(/^Heimro ganz schließen: .* höchstens ein weiteres Backup .* Support/),
+    ).toBeOnTheScreen();
+    expect(screen.queryByText(NEXT)).toBeNull();
     expect(screen.queryByRole('button', { name: /^Backup vom .* teilen/ })).toBeNull();
     expect(button(SUPPORT)).toBeOnTheScreen();
   });
