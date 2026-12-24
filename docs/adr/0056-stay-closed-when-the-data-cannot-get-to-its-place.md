@@ -33,6 +33,10 @@ every start ends in `restore-recovery-failed`.
 | 3c   | `data.discard/` to `data/`, as the last data set. Start: `discard-to-data`                                                                                                                                              | `data.discard/`                        |
 | 3d   | `restore-staging/` with an unreadable header, next to a sign of a restore. The automatic run ends in `read-number`, "Erneut versuchen" in `staging-aside` if it is stuck, or in `no-data` if there is no other data set | unknown: the staging may have a number |
 
+There is one more state that can stay closed for good, and it is not about a rename: the header of `data/` next to
+`data.previous/` can never be read. Then nobody knows which of the two wins, and nothing is touched. ADR-0012 decides
+it (second addendum on #430), and this ADR does not change it.
+
 What matters for the decision:
 
 - **All this is derived from the code.** Nobody has seen it on a device, and no user can start a restore yet
@@ -50,8 +54,8 @@ What matters for the decision:
 about another folder.** The start repair keeps trying the rename at every start and at "Erneut versuchen". The
 ways out stay those of ADR-0012 §9, with two gaps to close (below).
 
-**In case 3d today's code does not do this yet.** It can end closed once and open the old data at the next start.
-#441 changes that and has to be done before #289 reaches users.
+**In case 3d the code did not do this when this ADR was written.** It could end closed once and open the old data at the
+next start. #441 has changed that (addendum of ADR-0055). Below, "today" for case 3d means the code before #441.
 
 The reason is the balance of risks. Staying closed costs the user time in a very rare case, and a later version can
 still open the data, because all of it is kept. Opening another folder changes almost every file access of the app

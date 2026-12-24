@@ -656,6 +656,112 @@ describe('recoverInterruptedRestore – a rest that cannot be moved (#407)', () 
   });
 });
 
+describe('recoverInterruptedRestore – a staging with an unreadable header (#441)', () => {
+  const RETRY = { unreadableHeader: 'no-number' } as const;
+  const TOLD = { status: 'undone', entriesAside: true } as const;
+  const UNREAD = `${aside()}-unread`;
+
+  const withUnreadStaging = (
+    markers: Markers,
+    letters: string,
+    numbered: Partial<Record<Letter, number>> = {},
+  ): Device => {
+    const device = deviceWith(markers, letters, numbered);
+    const { fileStat } = device.files;
+    fileStat.failOn('realpath', `${STAGING}/home.db`, new InjectedFailure());
+    return device;
+  };
+  /** A device on which an earlier run ended after it had set the staging aside. */
+  const withUnreadFolder = (
+    markers: Markers,
+    letters: string,
+    numbered: Partial<Record<Letter, number>> = {},
+  ): Device => {
+    const device = deviceWith(markers, letters, numbered);
+    device.files.fileStat.addFile(real(`${UNREAD}/home.db`), 4096);
+    return device;
+  };
+  const has = ({ files }: Device, path: string): boolean => files.fileStat.lstat(path) !== null;
+
+  it('sets it aside before every other step', async () => {
+    const device = withUnreadStaging('none', 'dpsfx');
+
+    expect(await device.repair(RETRY)).toEqual(TOLD);
+
+    expect(changesOf(device).filter((entry) => entry.startsWith('rename'))).toEqual([
+      `rename restore-staging data.damaged-${NOW}-unread`,
+      `rename data data.damaged-${NOW}`,
+      'rename data.previous data',
+      `rename data.failed data.damaged-${NOW + 1}`,
+      `rename data.discard data.damaged-${NOW + 2}`,
+      `rename data.damaged-${NOW}-unread data.damaged-${NOW + 3}`,
+    ]);
+    expect([openedIn(device), keptIn(device)]).toEqual(['p', 'dfpsx']);
+  });
+
+  it('touches nothing if no other data set is there', async () => {
+    for (const markers of ['none', 'marker'] as const) {
+      const device = withUnreadStaging(markers, 'sf');
+      const before = device.files.fileStat.snapshot();
+
+      expect(await device.repair(RETRY)).toMatchObject({ status: 'failed', failure: 'no-data' });
+
+      expect(changesOf(device)).toEqual([]);
+      expect(device.files.fileStat.snapshot()).toEqual(before);
+    }
+  });
+
+  it('tells it at the next start if the run that set it aside ended closed', async () => {
+    const device = withUnreadStaging('marker', 'ps');
+    device.files.failOn('removeFile', MARKER);
+    // A power loss could undo the rename, so this run opens nothing next to a marker that stays.
+    expect(await device.repair(RETRY)).toMatchObject({ failure: 'delete-marker', news: TOLD });
+    expect(has(device, UNREAD)).toBe(true);
+
+    expect(await device.repair()).toEqual({ ...TOLD, markersLeft: ['restore.json'] });
+    expect([openedIn(device), keptIn(device), has(device, UNREAD)]).toEqual(['p', 'ps', false]);
+
+    expect(await device.repair()).toEqual({ status: 'repaired', markersLeft: ['restore.json'] });
+  });
+
+  it('tells it again rather than never if the folder cannot get its plain name', async () => {
+    const device = withUnreadFolder('marker', 'd');
+    device.files.failOn('rename', UNREAD);
+    device.files.failOn('removeFile', MARKER);
+
+    for (let start = 0; start < 2; start += 1) {
+      expect(await device.repair()).toMatchObject(TOLD);
+      expect(device.reports.at(-1)).toEqual({
+        name: 'InjectedFailure',
+        code: 'restoreSwapStepFailed',
+        step: 'unread-named',
+      });
+      expect(has(device, UNREAD)).toBe(true);
+    }
+  });
+
+  it.each<[string, Markers, string, Partial<Record<Letter, number>>, string]>([
+    ['the restored data of the marker', 'marker', 'dp', { d: CREATED_AT }, 'restored'],
+    ['a staging with a number', 'none', 'ps', { s: CREATED_AT }, 'repaired'],
+  ])('keeps the name while it is not told, since %s opens', async (...args) => {
+    const [, markers, letters, numbered, status] = args;
+    const device = withUnreadFolder(markers, letters, numbered);
+
+    expect(await device.repair()).toEqual({ status });
+
+    expect(has(device, UNREAD)).toBe(true);
+  });
+
+  it('touches nothing if the names cannot be read', async () => {
+    const device = withUnreadFolder('marker', 'p');
+    device.files.list = () => {
+      throw new InjectedFailure();
+    };
+
+    await expectUntouched(device, 'read-state');
+  });
+});
+
 describe('recoverInterruptedRestore – a marker that cannot be deleted (#430)', () => {
   const RESTORE_JSON = 'restore.json';
   const ROLLBACK_JSON = 'restore-rollback.json';
@@ -731,7 +837,13 @@ describe('recoverInterruptedRestore – a marker that cannot be deleted (#430)',
     });
     expect([openedIn(device), keptIn(device)]).toEqual(['d', 'ds']);
 
-    // The next run finds no such staging any more, so the app does not stay closed.
+    // The next run finds no such staging any more, so the app does not stay closed. It tells the news
+    // once, since the app may have ended in between (#441).
+    expect(await device.repair()).toEqual({
+      status: 'undone',
+      entriesAside: true,
+      markersLeft: [RESTORE_JSON],
+    });
     expect(await device.repair()).toEqual({ status: 'repaired', markersLeft: [RESTORE_JSON] });
   });
 

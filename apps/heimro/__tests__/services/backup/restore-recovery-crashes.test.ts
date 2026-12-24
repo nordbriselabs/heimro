@@ -802,8 +802,15 @@ describe('the number is not synced (ADR-0055, remaining risk 2)', () => {
 describe('a repair without a marker that does not get to restore-staging/', () => {
   const STAGED_ENTRY = `${STAGING}${ADDED_ENTRY.slice(DATA.length)}`;
 
-  /** Only `folder` with the old data, and a staging with an entry of the user. */
-  const withoutMarker = (folder: string, number: number | null): DeviceState =>
+  /**
+   * `folder` with the old data, a staging with an entry of the user, and, if `data` is given, a `data/`
+   * with that number or none.
+   */
+  const withoutMarker = (
+    folder: string,
+    number: number | null,
+    data?: { readonly number: number | null },
+  ): DeviceState =>
     createDeviceState((files) => {
       setUpRestore(files);
       const { fileStat } = files;
@@ -812,7 +819,12 @@ describe('a repair without a marker that does not get to restore-staging/', () =
       fileStat.addFile(real(STAGED_ENTRY), ADDED_ENTRY_SIZE);
       fileStat.setTag(real(STAGING), { id: RESTORED, used: true });
       setNumber(fileStat, STAGING, number);
+      if (data === undefined) return;
+      fileStat.addFile(real(`${DATA}/home.db`), 4096);
+      fileStat.setTag(real(DATA), { id: OTHER, used: true });
+      setNumber(fileStat, DATA, data.number);
     }, '');
+  const OTHER = 'other data';
 
   const isStagingAside = ({ name }: DeviceStep): boolean =>
     name.startsWith('rename restore-staging data.damaged-');
@@ -825,26 +837,146 @@ describe('a repair without a marker that does not get to restore-staging/', () =
       ['the app ends after data/ is back', { endsAt: endsAfter(`rename ${name} data`) }],
       ['the staging cannot be set aside', { fails: isStagingAside }],
     ])('%s: the next start and its cleanup keep the staging', async (_label, start) => {
-      for (const isUnreadable of [false, true]) {
-        // A header that stays unreadable counts as "no number" for "Erneut versuchen".
-        const state = withoutMarker(folder, isUnreadable ? CREATED_AT : null);
-        const failsToRead = (step: DeviceStep) =>
-          isUnreadable && step.name === 'read header restore-staging/home.db';
-        const first = await startApp(state, {
-          ...start,
-          fails: (step) => failsToRead(step) || (start.fails?.(step) ?? false),
-          retries: isUnreadable,
-        });
-        expectKept(state, first);
-        expect([has(first.after, DATA), has(first.after, STAGING)]).toEqual([true, true]);
+      const state = withoutMarker(folder, null);
+      const first = await startApp(state, start);
+      expectKept(state, first);
+      expect([has(first.after, DATA), has(first.after, STAGING)]).toEqual([true, true]);
 
-        const next = await nextStart(endProcess(first.after));
+      const next = await nextStart(endProcess(first.after));
 
-        expect(next.automatic).toBeNull();
-        expect(openedIn(next.cleaned)).toBe(OLD);
-        expect(foldersIn(next.cleaned).sort()).toEqual([OLD, RESTORED].sort());
-        expect([copiesOf(next.cleaned), has(next.cleaned, STAGING)]).toEqual([1, false]);
+      expect(next.automatic).toBeNull();
+      expect(openedIn(next.cleaned)).toBe(OLD);
+      expect(foldersIn(next.cleaned).sort()).toEqual([OLD, RESTORED].sort());
+      expect([copiesOf(next.cleaned), has(next.cleaned, STAGING)]).toEqual([1, false]);
+    });
+  });
+
+  // ADR-0056, case 3d. The staging may have a number, and then it has to win.
+  describe.each<[string, (number: number | null) => DeviceState, string]>([
+    ['data.previous/', (number) => withoutMarker(PREVIOUS, number), OLD],
+    ['data.discard/', (number) => withoutMarker(DISCARD, number), OLD],
+    [
+      'data.previous/ and data/ without a number',
+      (number) => withoutMarker(PREVIOUS, number, { number: null }),
+      OLD,
+    ],
+    [
+      'data.previous/ and data/ with a number',
+      (number) => withoutMarker(PREVIOUS, number, { number: CREATED_AT - 1 }),
+      OTHER,
+    ],
+  ])('and cannot read its header, next to %s (#441)', (_label, deviceWith, otherData) => {
+    const isStagingRead = ({ name }: DeviceStep): boolean =>
+      name === 'read header restore-staging/home.db';
+    const isStuck = (step: DeviceStep): boolean => isStagingRead(step) || isStagingAside(step);
+    const statusOf = ({ started }: AppStartOutcome) => started?.status;
+    const CLOSED = { kind: 'failed', reason: 'restore-recovery-failed' };
+    const TOLD = { status: 'undone', entriesAside: true };
+
+    /** The device after three starts, each with "Erneut versuchen", that all ended closed. */
+    async function closedThreeTimes(state: DeviceState): Promise<DeviceState> {
+      let device = state;
+      for (let count = 0; count < 3; count += 1) {
+        const start = await startApp(device, { fails: isStuck, retries: true });
+        expect(start.violations).toEqual([]);
+        expect(start.automatic).toMatchObject({ status: 'failed', failure: 'read-number' });
+        expect(start.retry).toMatchObject({ status: 'failed', failure: 'staging-aside' });
+        expect(statusOf(start)).toMatchObject(CLOSED);
+        expect([start.changes, start.after.files]).toEqual([[], state.files]);
+        device = endProcess(start.after);
       }
+      return device;
+    }
+
+    it('stays closed at every start and moves nothing while the staging is stuck', async () => {
+      await closedThreeTimes(deviceWith(CREATED_AT));
+      const withMarker = filesOf(deviceWith(CREATED_AT));
+      withMarker.fileStat.addTextFile(real(MARKER), VALID);
+      await closedThreeTimes({
+        ...deviceWith(CREATED_AT),
+        files: withMarker.fileStat.snapshot(),
+      });
+    });
+
+    it.each([
+      ['with a number wins with its entries', CREATED_AT],
+      ['without one lets the other data open', null],
+    ])('once the header can be read, a staging %s', async (_result, number) => {
+      const state = await closedThreeTimes(deviceWith(number));
+
+      const next = await nextStart(state);
+
+      expect(statusOf(next)?.kind).toBe('ready');
+      expect(openedIn(next.cleaned)).toBe(number === null ? otherData : RESTORED);
+      expect(has(next.cleaned, ADDED_ENTRY)).toBe(number !== null);
+      expect(copiesOf(next.cleaned)).toBe(1);
+    });
+
+    it('once the staging can be renamed, sets it aside whole and says so', async () => {
+      const state = await closedThreeTimes(deviceWith(CREATED_AT));
+
+      const next = await startApp(state, { fails: isStagingRead, retries: true });
+
+      expectKept(state, next);
+      expect(next.retry).toMatchObject(TOLD);
+      expect([statusOf(next)?.kind, openedIn(next.after)]).toEqual(['ready', otherData]);
+      const folder = pathOf(next.after.files, RESTORED) ?? '';
+      expect(folder.slice(real(doc('')).length)).toMatch(/^data\.damaged-[0-9]+$/);
+      const entry = folder + ADDED_ENTRY.slice(DATA.length);
+      expect(filesOf(next.after).fileStat.lstat(entry)?.type).toBe('file');
+      // It is told once.
+      expect((await nextStart(endProcess(next.after))).automatic).toBeNull();
+    });
+
+    it('keeps both data sets and is not silent, wherever it ends and whatever is undone', async () => {
+      const state = deviceWith(CREATED_AT);
+      const whole = await startApp(state, { fails: isStagingRead, retries: true });
+      const steps = whole.steps.filter(
+        ({ index, changes }) => changes && index >= whole.automaticSteps,
+      );
+      const ends: AppStart[] = steps.flatMap(({ index }): AppStart[] => [
+        { endsAt: endsAtIndex(index, 'before'), fails: isStagingRead },
+        { endsAt: endsAtIndex(index, 'after'), fails: isStagingRead },
+        { fails: (step) => isStagingRead(step) || step.index === index },
+        { fails: (step) => isStagingRead(step) || (step.index === index && 'landed') },
+      ]);
+      let told = 0;
+      for (const end of [{ fails: isStagingRead }, ...ends]) {
+        const first = await startApp(state, { ...end, retries: true });
+        expectKept(state, first);
+        for (const lost of [[], ...selectionsOf(first.changes)]) {
+          const device = losePower(first.after, undefined, lost);
+          const isInPlace = openedIn(device) === otherData && !has(device, PREVIOUS);
+
+          const next = await startApp(device, { fails: isStagingRead, retries: true });
+
+          expectKept(device, next);
+          expect(foldersIn(next.after).sort()).toEqual(foldersIn(state).sort());
+          expect([statusOf(next)?.kind, openedIn(next.after)]).toEqual(['ready', otherData]);
+          if (lost.length > 0 || has(device, STAGING) || isInPlace) continue;
+          expect(next.automatic).toMatchObject(TOLD);
+          told += 1;
+        }
+      }
+      // The app ended or a step failed after the staging was aside.
+      expect(told).toBeGreaterThan(2);
+    });
+
+    // The limit in ADR-0056, like case E of ADR-0055: nothing is left that asks for a repair.
+    it('opens the other data if a power loss undoes only the setting aside, and says so', async () => {
+      const first = await startApp(deviceWith(CREATED_AT), { fails: isStagingRead, retries: true });
+      const ofStaging = first.changes.filter(
+        (change) => change.kind === 'rename' && change.id === RESTORED,
+      );
+      const device = losePower(first.after, undefined, ofStaging);
+      expect(isUnmarkedStaging(device)).toBe(true);
+      expect(await mayHoldEntries(device)).toBe(true);
+
+      const next = await nextStart(device);
+
+      expect(next.automatic).toBeNull();
+      expect([openedIn(next.cleaned), copiesOf(next.cleaned)]).toEqual([otherData, 1]);
+      expect(has(next.cleaned, STAGING)).toBe(false);
     });
   });
 });

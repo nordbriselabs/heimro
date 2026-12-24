@@ -101,7 +101,9 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   old data does. Every other data folder is renamed to `data.damaged-<ms>/`. It opens no database,
   deletes only the markers and `restore-check.started`, and touches no ZIP. A marker it cannot delete,
   or a `data.previous/` it cannot set aside next to a `data/` with a number, stays and is named to the
-  database start (`toleratedMarkers`; ADR-0012, addenda on #430). `restore-steps.ts` holds the
+  database start (`toleratedMarkers`; ADR-0012, addenda on #430). A `restore-staging/` whose header
+  cannot be read goes aside first, as `data.damaged-<ms>-unread/`, until the user is told about it
+  (addendum on #441). `restore-steps.ts` holds the
   names and link checks it shares with the running restore.
 - **No code deletes a folder the app has used as its data (ADR-0055 §4).** Without a marker the leftover
   cleanup (`leftover-cleanup.ts`) renames `restore-staging/` and `data.discard/` to

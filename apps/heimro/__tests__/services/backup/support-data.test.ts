@@ -413,6 +413,7 @@ describe('writeSupportData: what it packs (AC 1)', () => {
     files.addFile(`${DOCUMENTS}/data.previous/home.db`, bytes('previous'));
     files.addFile(`${DOCUMENTS}/data.damaged-1798761600000/files/document/a.pdf`, bytes('pdf'));
     files.addFile(`${DOCUMENTS}/data.damaged-1798761600000-unused/home.db`, bytes('unused'));
+    files.addFile(`${DOCUMENTS}/data.damaged-1798761600000-unread/home.db`, bytes('unread'));
     files.addFile(`${DOCUMENTS}/restore-staging/home.db`, bytes('staged'));
     files.addFile(`${DOCUMENTS}/data.failed/home.db`, bytes('failed'));
     files.addFile(`${DOCUMENTS}/data.discard/home.db`, bytes('discard'));
@@ -425,6 +426,7 @@ describe('writeSupportData: what it packs (AC 1)', () => {
       'data/home.db-wal',
       `data/files/${PHOTO}`,
       'data.damaged-1798761600000/files/document/a.pdf',
+      'data.damaged-1798761600000-unread/home.db',
       'data.damaged-1798761600000-unused/home.db',
       'data.discard/home.db',
       'data.failed/home.db',

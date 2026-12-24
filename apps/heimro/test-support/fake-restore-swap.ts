@@ -9,6 +9,7 @@ import { expect } from '@jest/globals';
 import type { BackupReport } from '../services/backup/backup-service';
 import { runLeftoverCleanup, type LeftoverFiles } from '../services/backup/leftover-cleanup';
 import type { RestoreMarker, RestoreSafety } from '../services/backup/restore-marker';
+import type { RestoreRecoveryFiles } from '../services/backup/restore-recovery';
 import {
   swapRestoredData,
   type RestoredDatabase,
@@ -85,8 +86,8 @@ class InjectedFailure extends Error {
   override readonly name = 'InjectedFailure';
 }
 
-/** The fake document directory with `RestoreSwapFiles` over it, a call log and failures. */
-interface FakeSwapFiles extends RestoreSwapFiles {
+/** The fake document directory with the files of a restore over it, a call log and failures. */
+interface FakeSwapFiles extends RestoreSwapFiles, RestoreRecoveryFiles {
   readonly fileStat: FakeFileStat;
   /** Every mutation and database call, in order, with paths relative to the document directory. */
   readonly log: string[];
@@ -143,6 +144,7 @@ function createFakeSwapFiles(): FakeSwapFiles {
     fileStat,
     log,
     databaseHeader: null,
+    list: (path) => namesIn(fileStat, path),
     readHeader: async (path) => {
       log.push(`read-header ${relative(path)}`);
       if (files.databaseHeader instanceof Error) throw files.databaseHeader;

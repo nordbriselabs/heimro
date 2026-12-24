@@ -358,6 +358,23 @@ describe('the repair with the real adapters', () => {
     expect(await startApp()).toMatchObject({ status: 'undone', entriesAside: true });
   });
 
+  it('says that entries may be aside if an earlier run set a staging aside unread (#441)', async () => {
+    arrangeInterruptedRestore(false);
+    removeTree(path('restore-staging'));
+    makeFolder(path('data.damaged-1700000000000-unread'));
+    writeBytes(path('data.damaged-1700000000000-unread/home.db'), databases.plain);
+
+    expect(await startApp()).toMatchObject({ status: 'undone', entriesAside: true });
+
+    expect(openData()).toBe('old');
+    const aside = entries().filter((name) => name.startsWith('data.damaged-'));
+    expect(aside).toEqual([
+      expect.stringMatching(/^data.damaged-[0-9]+$/),
+      expect.stringMatching(/^data.damaged-[0-9]+[/]home.db$/),
+    ]);
+    expect(readBytesOf(path(aside[1] ?? ''))).toEqual(databases.plain);
+  });
+
   it('asks for a restart after a reload that left the latch held', async () => {
     container().latchHeld = true;
     const before = entries();

@@ -87,7 +87,10 @@ function loadRepair(): RestoreRepair {
   const leftoverFiles = createExpoLeftoverFiles(() => fileStat);
   const markerFiles = createExpoRestoreMarkerFiles(fileStat, leftoverFiles);
   return {
-    files: createExpoRestoreSwapFiles(fileStat, leftoverFiles),
+    files: {
+      ...createExpoRestoreSwapFiles(fileStat, leftoverFiles),
+      list: (path) => leftoverFiles.list(path),
+    },
     readMarker: () => readRestoreMarker(markerFiles),
     now: () => Date.now(),
   };

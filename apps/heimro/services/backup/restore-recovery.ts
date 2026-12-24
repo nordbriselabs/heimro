@@ -18,6 +18,12 @@
  * 4. What is left of `restore-staging/`, `data.failed/` and `data.discard/`: aside.
  * 5. Delete `restore-check.started`, `restore-rollback.json` and last `restore.json`.
  *
+ * **A `restore-staging/` whose header cannot be read** (ADR-0055, addendum on #441) goes aside before every
+ * other rename, if there is other data to open. It may have a number, and then it must win. So if it
+ * cannot be moved, nothing else is, and what asked for the repair keeps asking for it: the app stays closed.
+ * Its new name is `data.damaged-<now>-unread/`. The run that opens the other data tells the user that newer
+ * entries may be in it, also if it is a later one, and as its last step takes the `-unread` away.
+ *
  * **What it deletes** is only those three files, never data or a ZIP. It does not look at
  * `backups/safety/` at all; the leftover cleanup keeps what it finds there (ADR-0055 §4).
  *
@@ -48,7 +54,7 @@
  * `restore-staging/`, or one whose header was read again and has no number. The outcome names what stays
  * (`markersLeft`), and only this start may open next to it. In doubt the repair ends, and nothing more is
  * deleted. So does the run that set a `restore-staging/` with an unreadable header aside; the next one
- * finds it gone and may go on.
+ * finds it gone, may go on, and tells about it by the name it got.
  *
  * **Refused, with nothing touched:** no data set to open, an entry of another type at one of the names,
  * a state or, in the automatic run, a header that cannot be read, and an unknown `marker_version`. The
@@ -57,10 +63,13 @@
  *
  * **Logs.** Only `name`, `code` and `step` through `report`, never a path (ADR-0012 §11).
  */
+import { joinPath } from '../database/paths';
 import {
   DATA_PREVIOUS_FOLDER,
+  isUnreadStagingFolder,
   RESTORE_MARKER_FILE,
   RESTORE_ROLLBACK_MARKER_FILE,
+  UNREAD_STAGING_SUFFIX,
 } from './backup-layout';
 import type { ReportBackup } from './backup-service';
 import type { RestoreMarkerReading } from './restore-marker';
@@ -77,9 +86,15 @@ import {
   type SwapEntryKind,
 } from './restore-steps';
 
+/** Adapter: the file operations of the repair. Each call throws if it fails. */
+export interface RestoreRecoveryFiles extends RestoreSwapFiles {
+  /** The names of the entries directly inside the directory `path`. */
+  list(path: string): readonly string[];
+}
+
 /** What `recoverInterruptedRestore` needs. */
 export interface RestoreRecoveryOptions {
-  readonly files: RestoreSwapFiles;
+  readonly files: RestoreRecoveryFiles;
   /** Reads `restore.json` (`readRestoreMarker`); called only if it is there. */
   readonly readMarker: () => Promise<RestoreMarkerReading>;
   /** The clock, in ms UTC: the `<ms>` of a folder that is set aside. */
@@ -106,7 +121,7 @@ export type RestoreRecoveryStep =
   | 'previous-to-data'
   /** `data.discard/` → `data/`. */
   | 'discard-to-data'
-  /** `restore-staging/` → `data.damaged-<now>/`. */
+  /** `restore-staging/` → `data.damaged-<now>/`, or `data.damaged-<now>-unread/`. */
   | 'staging-aside'
   /** `data.failed/` → `data.damaged-<now>/`. */
   | 'failed-aside'
@@ -117,7 +132,9 @@ export type RestoreRecoveryStep =
   /** `restore-rollback.json` deleted. */
   | 'delete-rollback-marker'
   /** `restore.json` deleted. */
-  | 'delete-marker';
+  | 'delete-marker'
+  /** `data.damaged-<ms>-unread/` → `data.damaged-<now>/`. Reported only: it ends no repair. */
+  | 'unread-named';
 
 /** Why the repair failed; a fixed identifier. */
 export type RestoreRecoveryFailure =
@@ -193,8 +210,10 @@ export async function recoverInterruptedRestore(
   const { files, report } = options;
   const paths = restorePaths(files.documentDirectory);
   let found: FoundEntries | 'none' | 'unknown';
+  let untoldFolders: readonly string[] = [];
   try {
     found = findEntries(files, paths);
+    if (found !== 'none') untoldFolders = findUnreadStagings(files);
   } catch (error) {
     return refused(report, 'read-state', error);
   }
@@ -226,11 +245,31 @@ export async function recoverInterruptedRestore(
     report({ name: nameOf(error), code: NOT_READ_CODE, step: 'read-number' });
   }
 
-  const plan = planRepair(found, numbered);
+  const plan = planRepair(found, numbered, unreadable.has(paths.staging));
   if (plan === null) return refused(report, 'no-data');
   const entries = confirmingEntries(files);
   const isFirstNews = found.marker || found.rollbackMarker || found.previous;
-  return runRepair({ options, paths, entries, plan, unreadable, createdAt, isFirstNews });
+  return runRepair({
+    options,
+    paths,
+    entries,
+    plan,
+    unreadable,
+    untoldFolders,
+    createdAt,
+    isFirstNews,
+  });
+}
+
+/**
+ * The folders an earlier run set aside unread and did not tell the user about, by their names.
+ *
+ * @throws whatever `list` throws.
+ */
+function findUnreadStagings({ documentDirectory, list }: RestoreRecoveryFiles): string[] {
+  return list(documentDirectory)
+    .filter(isUnreadStagingFolder)
+    .map((name) => joinPath(documentDirectory, name));
 }
 
 /** Which of the entries of a restore are there. */
@@ -304,7 +343,7 @@ async function readCreatedAt({
 
 /** What the repair does, decided before the first step. */
 interface RepairPlan {
-  /** The renames of steps 1 to 4. */
+  /** The renames of steps 1 to 4, with that of a staging that could not be read before all others. */
   readonly renames: readonly RenameStep[];
   /** Those of them that set restored data without a number aside. */
   readonly undoes: ReadonlySet<RenameStep>;
@@ -312,13 +351,17 @@ interface RepairPlan {
 
 type RenameStep = Exclude<
   RestoreRecoveryStep,
-  'delete-check-started' | 'delete-rollback-marker' | 'delete-marker'
+  'delete-check-started' | 'delete-rollback-marker' | 'delete-marker' | 'unread-named'
 >;
 
-/** Steps 1 to 4 for what was found; null if no data set is left to open. */
+/**
+ * Steps 1 to 4 for what was found; null if no data set is left to open. `stagingIsUnread` if the header of
+ * `restore-staging/` could not be read, so it may have a number.
+ */
 function planRepair(
   found: FoundEntries,
   numbered: { readonly data: boolean; readonly staging: boolean },
+  stagingIsUnread: boolean,
 ): RepairPlan | null {
   const renames: RenameStep[] = [];
   const undoes = new Set<RenameStep>(['staging-aside', 'failed-aside']);
@@ -349,7 +392,11 @@ function planRepair(
     discard = false;
   }
   if (!data) return null;
-  if (staging) renames.push('staging-aside');
+  if (staging) {
+    // Unread, it goes first: if it is stuck, nothing that asks for a repair may be gone already.
+    if (stagingIsUnread) renames.unshift('staging-aside');
+    else renames.push('staging-aside');
+  }
   if (found.failed) renames.push('failed-aside');
   if (discard) renames.push('discard-aside');
   return { renames, undoes };
@@ -366,6 +413,8 @@ interface RepairRun {
    * the user too.
    */
   readonly unreadable: ReadonlyMap<string, unknown>;
+  /** What an earlier run set aside unread and did not tell the user about (`findUnreadStagings`). */
+  readonly untoldFolders: readonly string[];
   /** The `created_at` of a readable `restore.json`, or null. */
   readonly createdAt: number | null;
   /**
@@ -398,6 +447,8 @@ async function runRepair(run: RepairRun): Promise<RestoreRecoveryOutcome> {
   let hasChanged = false;
   /** Whether `data.previous/` could not be set aside, although `data/` has the number. */
   let previousStays = false;
+  // Next to restored data that wins now, such a folder keeps its name: this run does not tell about it.
+  const untold = plan.renames.includes('staging-to-data') ? [] : [...run.untoldFolders];
   const undoneNews = (): RestoreRecoveryNews | null =>
     undoes ? { status: 'undone', entriesAside } : null;
 
@@ -410,8 +461,12 @@ async function runRepair(run: RepairRun): Promise<RestoreRecoveryOutcome> {
       entriesAside ||= mayHoldEntries;
       undoes ||= plan.undoes.has(step);
     };
+    const isUnreadStaging = step === 'staging-aside' && run.unreadable.has(from);
     try {
-      entries.rename(from, to === 'aside' ? asideName(run) : to, 'directory');
+      const target =
+        to === 'aside' ? asideName(run, isUnreadStaging ? UNREAD_STAGING_SUFFIX : '') : to;
+      entries.rename(from, target, 'directory');
+      if (isUnreadStaging) untold.push(target);
     } catch (error) {
       // It can have landed although it reported a failure; the next run does not see it then.
       const hasMoved = isGone(files, from);
@@ -430,6 +485,10 @@ async function runRepair(run: RepairRun): Promise<RestoreRecoveryOutcome> {
     hasChanged = true;
   }
 
+  if (untold.length > 0) {
+    undoes = true;
+    entriesAside = true;
+  }
   // While `restore.json` is still there to speak of.
   const news = (await dataIsFromMarker(run)) ? ({ status: 'restored' } as const) : undoneNews();
 
@@ -466,6 +525,12 @@ async function runRepair(run: RepairRun): Promise<RestoreRecoveryOutcome> {
       if (left === 'left') markersLeft.push(name);
     }
     hasChanged ||= hadMarker && isGone(files, path);
+  }
+  // Last, since every end before this one leaves the message to a later run.
+  if (news?.status === 'undone' && untold.length > 0) {
+    takeUnreadNamesAway(run, untold);
+    // Told even if a folder kept its name: rather twice than never.
+    hasChanged = true;
   }
   if (markersLeft.length === 0) return news ?? { status: 'repaired' };
   // What stays would bring the same news at every start. So only a run that renamed a folder or deleted
@@ -532,8 +597,22 @@ function renameActions({
   };
 }
 
-function asideName({ options, paths, entries }: RepairRun): string {
-  return entries.freeName(options.now(), (ms) => `${paths.damagedPrefix}${ms}`);
+function asideName({ options, paths, entries }: RepairRun, suffix = ''): string {
+  return entries.freeName(options.now(), (ms) => `${paths.damagedPrefix}${ms}${suffix}`);
+}
+
+/**
+ * Gives each of `folders` a plain `data.damaged-<ms>/`, now that this run tells about them. A failure is
+ * only reported: the folder keeps its name, and the next repair tells about it once more.
+ */
+function takeUnreadNamesAway(run: RepairRun, folders: readonly string[]): void {
+  for (const folder of folders) {
+    try {
+      run.entries.rename(folder, asideName(run), 'directory');
+    } catch (error) {
+      run.options.report({ name: nameOf(error), code: STEP_FAILED_CODE, step: 'unread-named' });
+    }
+  }
 }
 
 /** False only if the `home.db-wal` in `folder` is surely missing or an empty file. */
