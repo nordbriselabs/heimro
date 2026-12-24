@@ -1276,6 +1276,12 @@ export const de = {
       message:
         'Eine Wiederherstellung wurde unterbrochen, und Heimro konnte die Daten aus dem Backup nicht übernehmen. Die bisherigen Daten sind wieder da: Es gilt der Stand von vor der Wiederherstellung. Um das Backup doch zu übernehmen, die Wiederherstellung erneut starten. Klappt es wieder nicht, ein anderes Backup verwenden.',
     },
+    // The same, but a folder that was set aside may hold entries (ADR-0055, remaining risk 2).
+    undoneEntriesAside: {
+      title: 'Wiederherstellung rückgängig gemacht',
+      message:
+        'Eine Wiederherstellung wurde unterbrochen. Heimro zeigt jetzt den Stand von vor der Wiederherstellung. Einträge, die danach dazugekommen sind, können fehlen. Sie sind dann noch auf dem Gerät, in den älteren Daten auf dem Backup-Bildschirm. Diese Version von Heimro kann diese Daten nicht öffnen. Fehlt etwas, die älteren Daten nicht löschen und den Support kontaktieren.',
+    },
     ok: 'OK',
   },
   // Shown once at a normal start after a restore was interrupted (ADR-0012 §5, ADR-0025 §4).

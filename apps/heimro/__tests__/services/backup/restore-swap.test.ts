@@ -1,13 +1,11 @@
 import { describe, expect, it } from '@jest/globals';
 
+import { recoverInterruptedRestore } from '../../../services/backup/restore-recovery';
 import {
-  finishRestorePass,
   RestoredConnectionNotClosedError,
-  swapRestoredData,
   type RestoreCheckFailure,
   type RestoreSwapStep,
 } from '../../../services/backup/restore-swap';
-import { craftDatabase, HEADER_OFFSETS } from '../../../test-support/crafted-backup';
 import {
   CHECK_STARTED,
   cleanUpAfterStart,
@@ -20,6 +18,7 @@ import {
   expectCompleteData,
   FAILED,
   fixture,
+  headerWith,
   InjectedFailure,
   INVOICE,
   LOST_PHOTO,
@@ -305,16 +304,23 @@ describe('swapRestoredData – whose ZIP it is (ADR-0055 §4)', () => {
     ]);
     expect(startUpRow(stat)).toBe('finish-pass');
 
-    // The next start: it does not know the source.
+    // The next start: it does not know the source, and touches no ZIP.
     files.crashAfter(Number.POSITIVE_INFINITY);
-    const report = (): void => undefined;
-    expect(finishRestorePass({ files, report, createdAt: marker.createdAt })).toBeNull();
+    const started = await recoverInterruptedRestore({
+      files,
+      readMarker: async () => ({ status: 'valid', marker }),
+      now: () => CREATED_AT + 1,
+      unreadableHeader: 'refuse',
+      report: (entry) => reports.push(entry),
+    });
+    expect(started).toEqual({ status: 'restored' });
     expect(startUpRow(stat)).toBe('normal');
     cleanUpAfterStart(files, CREATED_AT + 1);
 
-    expect([KEPT, SAFETY, PENDING].map((path) => sizeOf(stat, path))).toEqual([
+    expect([KEPT, KEPT_NEXT, SAFETY, PENDING].map((path) => sizeOf(stat, path))).toEqual([
       SAFETY_ZIP_SIZE,
       PENDING_ZIP_SIZE,
+      null,
       null,
     ]);
     expect(dataSetAt(stat, DATA)).toBe('restored');
@@ -341,10 +347,6 @@ describe('swapRestoredData – the number of the restore (ADR-0055 §1)', () => 
     step: 'R12-number',
   };
   const RESTART = { status: 'restart-required', step: 'R12-number', restored: false };
-  const HEADER_WITH_NUMBER = craftDatabase(100, {
-    [HEADER_OFFSETS.applicationId]: Math.floor(CREATED_AT / 2 ** 32),
-    [HEADER_OFFSETS.userVersion]: CREATED_AT % 2 ** 32,
-  });
   const failingWrite = (setup: Setup = {}): Fixture =>
     fixture(setup, { numberError: new InjectedFailure() });
 
@@ -425,7 +427,7 @@ describe('swapRestoredData – the number of the restore (ADR-0055 §1)', () => 
   it.each<{ readonly name: string; readonly change: (files: Fixture['files']) => void }>([
     {
       name: 'the commit landed and the close brought it into the file',
-      change: (files) => (files.databaseHeader = HEADER_WITH_NUMBER),
+      change: (files) => (files.databaseHeader = headerWith(CREATED_AT)),
     },
     {
       name: 'the log is not empty although the close reported no error',
@@ -481,19 +483,6 @@ describe('swapRestoredData – the number of the restore (ADR-0055 §1)', () => 
     expect(files.log.slice(5)).toEqual([WRITE_NUMBER, 'close 1']);
     expect(startUpRow(files.fileStat)).toBe('R12');
     expect(reports).toEqual([FAILED_WRITE, { ...FAILED_WRITE, step: 'close-before-restart' }]);
-  });
-
-  it('writes no number when a start goes on with the swap', async () => {
-    const { files, database, marker } = fixture({ row: 'R11-second' });
-    const report = (): void => undefined;
-
-    const outcome = await swapRestoredData(
-      { files, database, marker, source: 'other', report },
-      'R11-staging',
-    );
-
-    expect(outcome.status).toBe('restored');
-    expect(files.log).not.toContain(WRITE_NUMBER);
   });
 });
 
@@ -1150,8 +1139,7 @@ describe('swapRestoredData – a crash at any point', () => {
   });
 
   it('leaves restore-check.started after a crash in the check', async () => {
-    // The next R12 sees it and fails the check (`check-crashed`); the full R12 row → rollback
-    // path from a crashed check is tested with start-up recovery (ADR-0012 §5).
+    // Its name still leads the next start to the repair, which asks the latch first (ADR-0046 §5).
     const stat = await crashAfter(3, {}, {});
     expect(stat.lstat(CHECK_STARTED)).toEqual({ type: 'file', size: 0 });
   });

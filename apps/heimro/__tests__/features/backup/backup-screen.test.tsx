@@ -1037,7 +1037,7 @@ describe('when an interrupted restore could not be repaired (#305)', () => {
     const alert = spyOnAlert();
     const service = fakeService({
       noBackupReason: () => 'restore-recovery-failed',
-      repairProblem: () => ({ kind: 'failed', failure: 'P1' }),
+      repairProblem: () => ({ kind: 'failed', failure: 'delete-marker' }),
       finishedBackups: () => [{ takenAt: PREVIOUS_MS, shareablePath: PREVIOUS_ZIP }],
       finishedSafetyBackups: () => ['pending', 'safety'],
       contactSupport,
@@ -1058,7 +1058,7 @@ describe('when an interrupted restore could not be repaired (#305)', () => {
     await press(SUPPORT);
     expect(contactSupport).toHaveBeenCalledWith({
       code: 'restore-recovery-failed',
-      details: ['P1'],
+      details: ['delete-marker'],
     });
 
     await press(SHARE_SUPPORT_DATA);

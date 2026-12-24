@@ -3,15 +3,13 @@
  * (`restore-recovery-slot.ts`). The run itself is tested in `run-restore-recovery.test.ts`.
  */
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
-import {
-  ensureDeviceId,
-  runMigrations,
-  type DeviceId,
-  type MigratedDatabase,
-} from '@nordbrise/home-core';
+import type { DeviceId, MigratedDatabase } from '@nordbrise/home-core';
 
 import { createDataLock, type DataLock } from '../../../services/backup/data-lock';
-import type { RestoreRecoveryScope } from '../../../services/backup/restore-recovery-slot';
+import {
+  undoneInRuntime,
+  type RestoreRecoveryScope,
+} from '../../../services/backup/restore-recovery-slot';
 import {
   retryRestoreRecovery,
   runRestoreRecovery,
@@ -24,7 +22,6 @@ import type {
   StartedDatabase,
   SyncDatabase,
 } from '../../../services/database/start-database';
-import { createFakeDatabaseFiles } from '../../../test-support/fake-database-files';
 import {
   createFakeGuardFile,
   guardRecord,
@@ -35,31 +32,23 @@ import {
   type FakeRestoreLatchProcess,
 } from '../../../test-support/fake-restore-latch';
 import {
-  CHECK_STARTED,
-  createFakeDatabase,
   createFakeSwapFiles,
+  CREATED_AT,
   DATA,
   dataSetAt,
-  FAILED,
+  DISCARD,
+  InjectedFailure,
   MARKER,
   PREVIOUS,
   markerFor,
   real,
+  setNumber,
   setUpRestore,
-  type FakeConnection,
-  type FakeDatabaseBehaviour,
+  STAGING,
   type FakeSwapFiles,
 } from '../../../test-support/fake-restore-swap';
 
-// As in run-restore-recovery.test.ts: these steps run on real SQLite in home-core's own tests.
-jest.mock('@nordbrise/home-core', () => ({
-  ...jest.requireActual<typeof import('@nordbrise/home-core')>('@nordbrise/home-core'),
-  setUpConnection: jest.fn(),
-  runMigrations: jest.fn(),
-  ensureDeviceId: jest.fn(),
-}));
-
-type Options = RunRestoreRecoveryOptions<FakeConnection>;
+type Options = RunRestoreRecoveryOptions;
 
 const BUILD = '1.4.0';
 const OLD_BUILD = '1.3.0';
@@ -71,19 +60,11 @@ let latch: FakeRestoreLatchProcess;
 let guard: FakeGuardFile;
 let scope: SlotScope & RestoreRecoveryScope;
 let lock: DataLock;
-let behaviour: FakeDatabaseBehaviour;
 let steps: string[];
 
 const log = (): string[] => files.log;
 const repairs = (): number => log().filter((call) => call === 'load repair').length;
 const normalStarts = (): number => log().filter((call) => call === 'normal start').length;
-
-const databases = new WeakMap<FakeConnection, SyncDatabase>();
-function databaseOf(connection: FakeConnection): SyncDatabase {
-  const known = databases.get(connection) ?? ({ connection } as unknown as SyncDatabase);
-  databases.set(connection, known);
-  return known;
-}
 
 function readyStart(): StartedDatabase {
   const connection: OpenedDatabase = { database: {} as SyncDatabase, close: () => undefined };
@@ -109,42 +90,25 @@ const failedStart = (
 });
 
 function options(changes: Partial<Options> = {}): Options {
-  const database = createFakeDatabase(log(), behaviour);
   return {
     lock,
     noticeDrawn: Promise.resolve(),
     guardFile: guard,
     build: () => BUILD,
     loadLatch: () => latch.load(),
-    loadRepair: (setUp) => {
+    loadRepair: () => {
       log().push('load repair');
       return {
         files,
-        database: {
-          ...database,
-          open: async () => {
-            const connection = await database.open();
-            setUp(databaseOf(connection));
-            return connection;
-          },
-        },
         readMarker: async () => ({ status: 'valid', marker: markerFor('zip') }),
         now: () => 0,
       };
-    },
-    asOpenedDatabase: (connection) => ({
-      database: databaseOf(connection),
-      close: () => database.close(connection),
-    }),
-    databaseStart: {
-      files: createFakeDatabaseFiles(),
-      syncDeps: { clock: { now: () => new Date(0) }, newId: () => DEVICE_ID },
-      reportError: () => undefined,
     },
     startDatabase: () => {
       log().push('normal start');
       return readyStart();
     },
+    reportDatabaseError: () => undefined,
     report: ({ step }) => steps.push(step),
     scope,
     ...changes,
@@ -156,8 +120,8 @@ const retry = (changes?: Partial<Options>) => retryRestoreRecovery(options(chang
 
 /** Makes a repair fail without touching anything, until `mend` is called. */
 function breakState(): () => void {
-  files.fileStat.addDirectory(real(FAILED));
-  return () => files.fileStat.remove(real(FAILED));
+  files.fileStat.addOther(real(DISCARD));
+  return () => files.fileStat.remove(real(DISCARD));
 }
 
 /** `run-restore-recovery.ts` as Fast Refresh leaves it: a new module in the same runtime. */
@@ -173,6 +137,11 @@ function afterFastRefresh(): typeof import('../../../services/backup/run-restore
   return fresh;
 }
 
+/** What a running restore leaves whose connection could not be closed. */
+function leaveLatchHeld(): void {
+  expect(latch.load().acquire()).toBe(true);
+}
+
 /** A JavaScript reload: `globalThis` is empty, the process and its latch stay. */
 function reload(): void {
   latch.reload();
@@ -181,21 +150,14 @@ function reload(): void {
 }
 
 beforeEach(() => {
-  jest.mocked(runMigrations).mockImplementation((database) => ({
-    fromVersion: 2,
-    toVersion: 2,
-    appliedVersions: [],
-    snapshotPath: null,
-    database: database as MigratedDatabase,
-  }));
-  jest.mocked(ensureDeviceId).mockReturnValue(DEVICE_ID);
+  // The restore had passed, then a power loss undid the renames after R11's first one.
   files = createFakeSwapFiles();
   setUpRestore(files, { row: 'R11-second' });
+  setNumber(files.fileStat, STAGING, CREATED_AT);
   latch = createFakeRestoreLatchProcess(files.log);
   guard = createFakeGuardFile();
   scope = {};
   lock = createDataLock();
-  behaviour = {};
   steps = [];
 });
 
@@ -291,11 +253,9 @@ describe('a retry runs the repair again', () => {
     expect(repairs()).toBe(1);
   });
 
-  it('says undone when the check fails', async () => {
-    const mend = breakState();
-    await run();
-    mend();
-    behaviour = { quickCheck: false };
+  it('counts a header it still cannot read as one without a number (ADR-0055 §3)', async () => {
+    files.fileStat.failOn('realpath', `${STAGING}/home.db`, new InjectedFailure());
+    expect(await run()).toMatchObject({ status: 'failed', failure: 'read-number' });
 
     expect((await retry()).status).toBe('undone');
     expect(dataSetAt(files.fileStat, DATA)).toBe('old');
@@ -331,9 +291,9 @@ describe('a retry starts nothing', () => {
     expect(guard.changes).toEqual([]);
   });
 
-  it('after a run that left a connection open', async () => {
-    behaviour = { quickCheck: false, closeError: new Error('close') };
-    expect(await run()).toMatchObject({ failure: 'rollback-close', restartRequired: true });
+  it('after a run that found a connection perhaps open', async () => {
+    leaveLatchHeld();
+    expect(await run()).toMatchObject({ failure: 'latch-held', restartRequired: true });
     guard.changes.length = 0;
     const calls = [...log()];
 
@@ -366,11 +326,8 @@ describe('a retry starts nothing', () => {
 });
 
 describe('a retry after a JavaScript reload with the latch held', () => {
-  beforeEach(async () => {
-    behaviour = { quickCheck: false, closeError: new Error('close') };
-    await run();
-    expect(latch.held).toBe(true);
-    behaviour = {};
+  beforeEach(() => {
+    leaveLatchHeld();
     reload();
   });
 
@@ -548,14 +505,23 @@ describe('a signal that rejects', () => {
   });
 });
 
-describe('only restore-check.started could not be deleted (ADR-0046 §6)', () => {
-  /** Files whose delete of `restore-check.started` fails; its later runs find a normal start. */
+describe('the last delete landed, but reported a failure (ADR-0046 §6)', () => {
+  /** The marker is gone, so later runs find a normal start. */
   async function failInLastStep(): Promise<void> {
-    files.failOn('removeFile', CHECK_STARTED);
+    const { removeFile } = files;
+    files.removeFile = (path) => {
+      removeFile(path);
+      files.removeFile = removeFile;
+      throw new InjectedFailure();
+    };
     const result = await run();
-    expect(result).toMatchObject({ status: 'failed', failure: 'P3', restartRequired: false });
+    expect(result).toMatchObject({
+      status: 'failed',
+      failure: 'delete-marker',
+      news: { status: 'restored' },
+      restartRequired: false,
+    });
     expect(files.fileStat.lstat(MARKER)).toBeNull();
-    expect(files.fileStat.lstat(CHECK_STARTED)).not.toBeNull();
     expect(dataSetAt(files.fileStat, DATA)).toBe('restored');
     expect(normalStarts()).toBe(0);
   }
@@ -623,6 +589,39 @@ describe('only restore-check.started could not be deleted (ADR-0046 §6)', () =>
     reload();
 
     expect((await run()).status).toBe('not-needed');
+  });
+
+  it.each([true, false])(
+    'says undone, and still mentions entries that the failed run set aside (%s)',
+    async (entriesAside) => {
+      setNumber(files.fileStat, STAGING, null);
+      if (entriesAside) files.fileStat.addFile(real(`${STAGING}/home.db-wal`), 4152);
+      const { removeFile } = files;
+      files.removeFile = () => {
+        throw new InjectedFailure();
+      };
+      expect(await run()).toMatchObject({ status: 'failed', failure: 'delete-marker' });
+      // It fails again: the data is set aside already, and what the first run did stays known.
+      expect(await retry()).toMatchObject({ status: 'failed', failure: 'delete-marker' });
+      files.removeFile = removeFile;
+
+      expect(await retry()).toMatchObject({ status: 'undone', entriesAside });
+      expect(undoneInRuntime(scope)).toBe(true);
+    },
+  );
+
+  it('mentions the entries of both runs if each set data aside', async () => {
+    setNumber(files.fileStat, STAGING, null);
+    files.fileStat.addFile(real(`${STAGING}/home.db-wal`), 4152);
+    const { removeFile } = files;
+    files.removeFile = () => {
+      throw new InjectedFailure();
+    };
+    await run();
+    files.removeFile = removeFile;
+    files.fileStat.addFile(real(`${STAGING}/home.db`), 1);
+
+    expect(await retry()).toMatchObject({ status: 'undone', entriesAside: true });
   });
 
   it('leaves not-needed alone after any other failure', async () => {

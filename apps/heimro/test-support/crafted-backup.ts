@@ -57,7 +57,7 @@ export function craftDatabase(
   return bytes;
 }
 
-/** A backup archive in format v1 for `entries`,written with home-core's record functions. */
+/** A backup archive in format v1 for `entries`, written with home-core's record functions. */
 export function craftBackup(
   entries: readonly ArchiveEntry[],
   { schemaVersion, missingFiles = [] }: CraftedManifest,

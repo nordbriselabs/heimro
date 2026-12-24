@@ -1,5 +1,5 @@
 /**
- * The start repair with the app's own database adapter: R12's connection of
+ * The running restore with the app's own database adapter: R12's connection of
  * `createExpoRestoredDatabase` goes through `asOpenedDatabase` into the handover. If setup and
  * handover saw different databases, the start would end as `unexpected`.
  */
@@ -12,22 +12,17 @@ import {
   type MigratedDatabase,
 } from '@nordbrise/home-core';
 
-import { createDataLock } from '../../../services/backup/data-lock';
 import {
   asOpenedDatabase,
   createExpoRestoredDatabase,
 } from '../../../services/backup/expo-restored-database';
-import {
-  runRestoreRecovery,
-  type RestoreRecoveryRunResult,
-} from '../../../services/backup/run-restore-recovery';
+import { swapRestoredData } from '../../../services/backup/restore-swap';
 import { heldDatabase, type SlotScope } from '../../../services/database/live-database-slot';
-import { createFakeDatabaseFiles } from '../../../test-support/fake-database-files';
-import { createFakeGuardFile } from '../../../test-support/fake-guard-file';
 import {
-  createFakeRestoreLatchProcess,
-  type FakeRestoreLatchProcess,
-} from '../../../test-support/fake-restore-latch';
+  createRestoredDatabaseStart,
+  type StartAfterRestoreResult,
+} from '../../../services/database/start-after-restore';
+import { createFakeDatabaseFiles } from '../../../test-support/fake-database-files';
 import {
   createFakeSwapFiles,
   DATA,
@@ -82,34 +77,26 @@ const sqlite = jest.requireMock<{ __fake: FakeSqlite }>('expo-sqlite').__fake;
 const DEVICE_ID = '017f22e2-79b0-7cc3-98c4-dc0c0c07398f' as DeviceId;
 
 let files: FakeSwapFiles;
-let latch: FakeRestoreLatchProcess;
 let scope: SlotScope;
 
-function run(): Promise<RestoreRecoveryRunResult> {
-  return runRestoreRecovery({
-    lock: createDataLock(),
-    noticeDrawn: Promise.resolve(),
-    guardFile: createFakeGuardFile(),
-    build: () => '1.4.0',
-    loadLatch: () => latch.load(),
-    loadRepair: (setUp) => ({
-      files,
-      database: createExpoRestoredDatabase({ fileStat: files.fileStat, setUp }),
-      readMarker: async () => ({ status: 'valid', marker: markerFor('zip') }),
-      now: () => 0,
-    }),
-    asOpenedDatabase,
-    databaseStart: {
-      files: createFakeDatabaseFiles(),
-      syncDeps: { clock: { now: () => new Date(0) }, newId: () => DEVICE_ID },
-      reportError: () => undefined,
-    },
-    startDatabase: () => {
-      throw new Error('home.db must not be opened a second time');
-    },
-    report: () => undefined,
+/** R11 to P3, then the handover. The number is written on real SQLite in its own test. */
+async function restore(): Promise<StartAfterRestoreResult> {
+  const start = createRestoredDatabaseStart({
+    files: createFakeDatabaseFiles(),
+    syncDeps: { clock: { now: () => new Date(0) }, newId: () => DEVICE_ID },
+    reportError: () => undefined,
     scope,
   });
+  const database = createExpoRestoredDatabase({ fileStat: files.fileStat, setUp: start.setUp });
+  const outcome = await swapRestoredData({
+    files,
+    database: { ...database, writeNumber: () => undefined },
+    marker: markerFor('zip'),
+    source: 'other',
+    report: () => undefined,
+  });
+  if (outcome.status !== 'restored') throw new Error('test: the restore did not pass');
+  return start.handOver(asOpenedDatabase(outcome.connection));
 }
 
 beforeEach(() => {
@@ -126,19 +113,18 @@ beforeEach(() => {
   }));
   jest.mocked(ensureDeviceId).mockReset().mockReturnValue(DEVICE_ID);
   files = createFakeSwapFiles();
-  setUpRestore(files, { row: 'R11-second' });
-  latch = createFakeRestoreLatchProcess();
+  setUpRestore(files);
   scope = {};
 });
 
-describe('the connection of R12 in the start repair', () => {
+describe('the connection of R12 in the running restore', () => {
   it('becomes the one ready connection of the app', async () => {
-    const result = await run();
+    const result = await restore();
 
-    expect(result).toMatchObject({ status: 'restored', started: { status: { kind: 'ready' } } });
+    expect(result).toMatchObject({ outcome: 'held', started: { status: { kind: 'ready' } } });
     expect(sqlite.calls).toEqual(['open']);
     expect(dataSetAt(files.fileStat, DATA)).toBe('restored');
-    expect(latch.held).toBe(false);
+    expect(result.strayConnection).toBe(false);
 
     heldDatabase(scope)?.connection?.close();
     expect(sqlite.open).toBe(0);
@@ -147,19 +133,19 @@ describe('the connection of R12 in the start repair', () => {
   it.each([
     ['closes', true],
     ['does not close', false],
-  ])('keeps the latch only if it %s after a failed ROLLBACK', async (_label, closes) => {
+  ])('that %s after a failed ROLLBACK is stray only if it stayed open', async (_label, closes) => {
     sqlite.closes = closes;
     jest.mocked(ensureDeviceId).mockImplementation(() => {
       throw new DatabaseError({ code: 'rollback-failed' });
     });
 
-    const result = await run();
+    const result = await restore();
 
     expect(result).toMatchObject({
-      status: 'restored',
+      outcome: 'held',
       started: { status: { kind: 'failed', reason: 'rollback-failed', restartRequired: true } },
     });
     expect(result.started.connection === null).toBe(closes);
-    expect(latch.held).toBe(!closes);
+    expect(result.strayConnection).toBe(!closes);
   });
 });

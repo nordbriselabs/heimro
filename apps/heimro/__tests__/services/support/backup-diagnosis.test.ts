@@ -10,10 +10,10 @@ import { supportMailUrl, type SupportDiagnosis } from '../../../services/support
 
 describe('failedRepairDiagnosis', () => {
   it('puts the code and the step into the draft, if one is known', () => {
-    const body = decodeURIComponent(supportMailUrl(failedRepairDiagnosis('R11-previous')));
+    const body = decodeURIComponent(supportMailUrl(failedRepairDiagnosis('staging-to-data')));
 
     expect(body).toContain('code: restore-recovery-failed');
-    expect(body).toContain('details: R11-previous');
+    expect(body).toContain('details: staging-to-data');
     expect(failedRepairDiagnosis(null)).toEqual({ code: 'restore-recovery-failed' });
   });
 });

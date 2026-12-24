@@ -19,6 +19,7 @@ import {
 import { CreateTargetExistsError } from '../../../services/backup/expo-restore-swap-files';
 import { RestoredDatabaseEmptyError } from '../../../services/backup/expo-restored-database';
 import { RestoreMarkerReadError } from '../../../services/backup/restore-marker';
+import { HeaderCutShortError } from '../../../services/backup/restore-number';
 import { RestoreRecoveryGuardError } from '../../../services/backup/restore-recovery-guard';
 import {
   databaseStartReport,
@@ -41,6 +42,7 @@ describe('loggableRecoveryReport', () => {
     new RestoreSwapPathRefusedError('redirected'),
     new RestoredConnectionNotClosedError(),
     new RestoreMarkerReadError('read', null),
+    new HeaderCutShortError(),
     new FileStatPathRefusedError(),
     new FileStatFailedError('lstat', null),
     new FileStatUnavailableError(),

@@ -1,295 +1,193 @@
 /**
- * Start-up recovery of an interrupted restore (ADR-0012 §5, as amended by ADR-0029): finds the row
- * of the start-up table the document directory is in and finishes that restore, to complete
- * restored or complete old data. Runs before the database is opened, under the data lock.
+ * The start repair of an interrupted restore (ADR-0055 §3): decides which complete data set the app
+ * opens, by the number a restore writes into its database once the check has passed (ADR-0055 §1).
+ * Runs before the database is opened, under the data lock, and opens no database itself.
  *
- * | Marker                  | `data/` | `data.previous/` | `restore-staging/` | `RestoreRecoveryRow` |
- * | ----------------------- | ------- | ---------------- | ------------------ | -------------------- |
- * | `restore.json`          | yes     | no               | yes                | `R11`                |
- * | `restore.json`          | no      | yes              | yes                | `R11-second`         |
- * | `restore.json`          | yes     | yes              | no                 | `R12`                |
- * | `restore.json`          | yes     | no               | no                 | `finish-pass`        |
- * | `restore-rollback.json` | yes     | no               | yes                | `undo-staging`       |
- * | `restore-rollback.json` | yes     | yes              | no                 | `rollback-first`     |
- * | `restore-rollback.json` | no      | yes              | no                 | `rollback-second`    |
- * | `restore-rollback.json` | yes     | no               | no                 | `rollback-finish`    |
+ * **Why the number.** Without `fsync`, a power loss can undo renames and deletes, while entries added
+ * since are durable. So neither the names of the folders nor the marker say which data was used last.
+ * The number is as durable as the entries: restored data with a number wins, without one the old data
+ * wins.
  *
- * The steps themselves are those of the running restore (`restore-swap.ts`); this module only
- * decides which of them apply. An unreadable `restore.json` undoes the restore in the `R11-second`
- * row, rolls back in the R12 row, and finishes the pass with the current time as `<ms>`.
+ * The steps, in this order. "Aside" means renamed to `data.damaged-<now>/`, with the next free number
+ * if the name is taken; only the user deletes such a folder.
  *
- * **`R11` always undoes, whatever the marker holds (#396).** Without `fsync`, a power loss can bring
- * `restore.json` back and undo renames, while entries added since are durable. They may be in `data/`
- * or in `restore-staging/`, and the row looks the same. So `data/` stays, and the staging is set aside
- * as `data.damaged-<now>/`, never left to the cleanup (`undoAtStart`). `undo-staging` is that undo,
- * interrupted after it renamed the marker.
+ * 1. `restore-staging/` has a number: `data/` aside, if it is there; then `restore-staging/` → `data/`.
+ * 2. `data.previous/` is there: if `data/` has a number, `data.previous/` aside. If it has none, `data/`
+ *    aside, then `data.previous/` → `data/`; without a `data/`, only the second rename.
+ * 3. Still no `data/`, but `data.discard/`: `data.discard/` → `data/`.
+ * 4. What is left of `restore-staging/`, `data.failed/` and `data.discard/`: aside.
+ * 5. Delete `restore-check.started`, `restore-rollback.json` and last `restore.json`.
  *
- * Known gap (#406): the `R11-second` and `R12` rows can still roll back over such entries.
+ * **What it deletes** is only those three files, never data or a ZIP. It does not look at
+ * `backups/safety/` at all; the leftover cleanup keeps what it finds there (ADR-0055 §4).
  *
- * **Anything else is not touched.** The outcome is then `failed` (`restore-recovery-failed`), with
- * nothing renamed, deleted or created. Besides the states the ADR names, that includes states no
- * step of a restore can leave, since this app cannot tell what they hold:
+ * **The markers do not decide.** Which of the two is there, whether it can be read and what it says
+ * changes no step. It is read for the message, and because a `marker_version` of a later app is refused.
  *
- * - an entry of another type at one of these names (a file or a link where a folder belongs);
- * - `data.failed/` next to `restore.json`, or next to both `data/` and `data.previous/`: only the
- *   rollback creates it, after the marker is renamed, by moving `data/` there;
- * - `data.discard/` in any row but `finish-pass`: only P1 creates it, by moving `data.previous/`
- *   there. Finishing the row would leave it to the cleanup, which sets it aside.
+ * **Ended in between,** by a crash, a failed step or a power loss: every state between two steps leads
+ * the next run to the same data. Step 1 moves `data/` away only while the staging has a number, and
+ * step 2 only while `data.previous/` is there, so one complete data set always stays under a name the
+ * steps know. None of them leads back to a state before it, so the starts cannot loop.
  *
- * **A crash during recovery** leaves a row of the same table, since the steps are the same, so the
- * next start goes on. A check that crashed left `restore-check.started`, so the next start rolls
- * back instead of looping.
+ * **Refused, with nothing touched:** no data set to open, an entry of another type at one of the names,
+ * a state or, in the automatic run, a header that cannot be read, and an unknown `marker_version`.
  *
  * **Logs.** Only `name`, `code` and `step` through `report`, never a path (ADR-0012 §11).
  */
-import { DATA_FOLDER, joinPath } from '../database/paths';
-import {
-  DATA_DISCARD_FOLDER,
-  DATA_FAILED_FOLDER,
-  DATA_PREVIOUS_FOLDER,
-  RESTORE_MARKER_FILE,
-  RESTORE_ROLLBACK_MARKER_FILE,
-  RESTORE_STAGING_FOLDER,
-} from './backup-layout';
 import type { ReportBackup } from './backup-service';
 import type { RestoreMarkerReading } from './restore-marker';
+import { readRestoreNumber } from './restore-number';
 import {
-  finishRestorePass,
-  rollBackRestore,
-  swapRestoredData,
-  undoAtStart,
-  type RestoredDatabase,
-  type RestoreRollbackStart,
+  confirmingEntries,
+  databaseLogIn,
+  nameOf,
+  restorePaths,
+  STEP_FAILED_CODE,
+  type ConfirmingEntries,
+  type RestorePaths,
   type RestoreSwapFiles,
-  type RestoreSwapStart,
-  type RestoreSwapStep,
-  type RestoreUndoStart,
-} from './restore-swap';
+} from './restore-steps';
 
 /** What `recoverInterruptedRestore` needs. */
-export interface RestoreRecoveryOptions<Connection> {
+export interface RestoreRecoveryOptions {
   readonly files: RestoreSwapFiles;
-  readonly database: RestoredDatabase<Connection>;
-  /** Reads `restore.json` (`readRestoreMarker`); called only in a row that has it. */
+  /** Reads `restore.json` (`readRestoreMarker`); called only if it is there. */
   readonly readMarker: () => Promise<RestoreMarkerReading>;
-  /**
-   * The clock, in ms UTC: the `<ms>` of `data.damaged-<ms>/` if the marker is unreadable, and for a
-   * staging that an undo sets aside.
-   */
+  /** The clock, in ms UTC: the `<ms>` of a folder that is set aside. */
   readonly now: () => number;
+  /**
+   * What a header that cannot be read means (ADR-0055 §3): `refuse` touches nothing, for the automatic
+   * run, so a passing fault sets no data aside. `no-number` goes on, for "Erneut versuchen", so a
+   * lasting fault does not lock the user out.
+   */
+  readonly unreadableHeader: 'refuse' | 'no-number';
   readonly report: ReportBackup;
 }
 
-/** A row of the start-up table in which recovery acts. */
-export type RestoreRecoveryRow =
-  | 'R11'
-  | 'R11-second'
-  | 'R12'
-  | 'finish-pass'
-  | 'undo-staging'
-  | 'rollback-first'
-  | 'rollback-second'
-  | 'rollback-finish';
+/** A step of the repair: one rename or one delete; a fixed identifier. */
+export type RestoreRecoveryStep =
+  /** `data/` → `data.damaged-<now>/`. */
+  | 'data-aside'
+  /** `restore-staging/` → `data/`. */
+  | 'staging-to-data'
+  /** `data.previous/` → `data.damaged-<now>/`. */
+  | 'previous-aside'
+  /** `data.previous/` → `data/`. */
+  | 'previous-to-data'
+  /** `data.discard/` → `data/`. */
+  | 'discard-to-data'
+  /** `restore-staging/` → `data.damaged-<now>/`. */
+  | 'staging-aside'
+  /** `data.failed/` → `data.damaged-<now>/`. */
+  | 'failed-aside'
+  /** `data.discard/` → `data.damaged-<now>/`. */
+  | 'discard-aside'
+  /** `restore-check.started` deleted. */
+  | 'delete-check-started'
+  /** `restore-rollback.json` deleted. */
+  | 'delete-rollback-marker'
+  /** `restore.json` deleted. */
+  | 'delete-marker';
 
-/** Why recovery failed, besides the step of the swap that did; a fixed identifier. */
+/** Why the repair failed; a fixed identifier. */
 export type RestoreRecoveryFailure =
-  /** A state the start-up table does not know; nothing was touched. */
+  /** An entry of another type at one of the names; nothing was touched. */
   | 'unknown-state'
+  /** No data set is left that could be opened; nothing was touched. */
+  | 'no-data'
   /** The state could not be read (`lstat` failed); nothing was touched. */
   | 'read-state'
-  /** `restore.json` could not be read at all; nothing was touched. */
-  | 'read-marker'
+  /** A database header could not be read (`unreadableHeader`); nothing was touched. */
+  | 'read-number'
   /** `restore.json` has a `marker_version` this app does not know; nothing was touched. */
   | 'marker-version'
-  | RestoreSwapStep;
+  | RestoreRecoveryStep;
 
-/** How recovery ended. */
-export type RestoreRecoveryOutcome<Connection> =
-  /** No marker and no folder of a swap: the start goes on with its own check. Nothing was touched. */
+/** What the user is told about the data (ADR-0055 §3). */
+export type RestoreRecoveryNews =
+  /** `data/` has the number of a readable `restore.json`. */
+  | { readonly status: 'restored' }
+  /** Restored data without a number was set aside. */
+  | {
+      readonly status: 'undone';
+      /**
+       * True if a folder that was set aside has a `home.db-wal` that is not empty: entries of the user
+       * may be in it, so the message must not say that nothing changed (ADR-0055, remaining risk 2).
+       */
+      readonly entriesAside: boolean;
+    };
+
+/** How the repair ended. Unless it failed or was not needed, the start opens `data/home.db` now. */
+export type RestoreRecoveryOutcome =
+  /** Nothing is to be repaired: the start goes on with its own check. Nothing was touched. */
   | { readonly status: 'not-needed' }
-  /**
-   * The restored data is final in `data/`. `connection` is R12's and becomes the app's one handle;
-   * null if an earlier run had checked the data already, and the start opens `data/home.db`.
-   */
-  | { readonly status: 'restored'; readonly connection: Connection | null }
-  /** The old data is in `data/` again, unchanged; the start opens it. */
-  | { readonly status: 'undone' }
+  | RestoreRecoveryNews
+  /** Repaired, and there is nothing to tell the user. */
+  | { readonly status: 'repaired' }
   /** `restore-recovery-failed`: `data/home.db` must not be opened. */
   | {
       readonly status: 'failed';
-      /** The row found; null for a state that is none, or could not be read. */
-      readonly row: RestoreRecoveryRow | null;
       readonly failure: RestoreRecoveryFailure;
       /**
-       * True if a connection may still be open: only closing the app completely helps, and
-       * recovery must not run again in this process.
+       * What this run did before it failed, for the message of the run that finishes the repair, which
+       * finds it done already; null if there is nothing to tell.
        */
-      readonly restartRequired: boolean;
+      readonly news: RestoreRecoveryNews | null;
     };
 
-/** The code reported for a state that recovery refuses. */
+/** The code reported for a state that the repair refuses. */
 const REFUSED_CODE = 'restoreRecoveryRefused';
 
 /** The `name` reported for a refusal that no error caused. */
 const REFUSED_NAME = 'RestoreRecoveryRefused';
 
+/** The code reported for something that could not be read and stops nothing. */
+const NOT_READ_CODE = 'restoreRecoveryNotRead';
+
 /**
- * Finds the row of the start-up table and finishes the restore; see the module comment. Never
- * throws unless `report` does. Calling it again after `failed` goes on from the state found then,
- * unless `restartRequired` is true.
+ * Repairs an interrupted restore; see the module comment. Never throws unless `report` does. Calling
+ * it again after `failed` goes on from the state found then.
  *
  * The caller holds the data lock, and no connection to `data/home.db` is open.
  */
-export async function recoverInterruptedRestore<Connection>(
-  options: RestoreRecoveryOptions<Connection>,
-): Promise<RestoreRecoveryOutcome<Connection>> {
-  let row: RestoreRecoveryRow | 'none' | 'unknown';
+export async function recoverInterruptedRestore(
+  options: RestoreRecoveryOptions,
+): Promise<RestoreRecoveryOutcome> {
+  const { files, report } = options;
+  const paths = restorePaths(files.documentDirectory);
+  let found: FoundEntries | 'none' | 'unknown';
   try {
-    row = findRow(options.files);
+    found = findEntries(files, paths);
   } catch (error) {
-    return refused(options, null, 'read-state', error);
+    return refused(report, 'read-state', error);
   }
-  switch (row) {
-    case 'none':
-      return { status: 'not-needed' };
-    case 'unknown':
-      return refused(options, null, 'unknown-state');
-    case 'undo-staging':
-      return undo(options, row, 'undo-staging');
-    case 'rollback-first':
-      return rollBack(options, row, 'rollback-failed');
-    case 'rollback-second':
-      return rollBack(options, row, 'rollback-previous');
-    case 'rollback-finish':
-      return rollBack(options, row, 'rollback-cleanup');
-    default:
-      return recoverWithMarker(options, row);
+  if (found === 'none') return { status: 'not-needed' };
+  if (found === 'unknown') return refused(report, 'unknown-state');
+
+  const createdAt = found.marker ? await readCreatedAt(options) : null;
+  if (createdAt === 'unknown-version') return refused(report, 'marker-version');
+
+  const numbered = { data: false, staging: false };
+  for (const folder of ['data', 'staging'] as const) {
+    if (!found[folder]) continue;
+    const reading = await readRestoreNumber(files, paths[folder]);
+    if (reading.status === 'failed') {
+      if (options.unreadableHeader === 'refuse') {
+        return refused(report, 'read-number', reading.error);
+      }
+      report({ name: nameOf(reading.error), code: NOT_READ_CODE, step: 'read-number' });
+    }
+    numbered[folder] = reading.status === 'number';
   }
+
+  const plan = planRepair(found, numbered);
+  if (plan === null) return refused(report, 'no-data');
+  return runRepair({ options, paths, entries: confirmingEntries(files), plan, createdAt });
 }
 
-/** A row with `restore.json`, whose action depends on the marker's content. */
-type MarkerRow = Extract<RestoreRecoveryRow, 'R11' | 'R11-second' | 'R12' | 'finish-pass'>;
-
-/** Reads `restore.json` and finishes, checks or undoes the restore. */
-async function recoverWithMarker<Connection>(
-  options: RestoreRecoveryOptions<Connection>,
-  row: MarkerRow,
-): Promise<RestoreRecoveryOutcome<Connection>> {
-  let reading: RestoreMarkerReading;
-  try {
-    reading = await options.readMarker();
-  } catch (error) {
-    return refused(options, row, 'read-marker', error);
-  }
-  switch (reading.status) {
-    case 'missing':
-      // `findRow` saw it a moment ago, so the state is not what it seemed.
-      return refused(options, row, 'read-marker');
-    case 'unknown-version':
-      return refused(options, row, 'marker-version');
-    case 'unreadable':
-    case 'valid':
-      break;
-  }
-  if (row === 'R11') return undo(options, row, 'rollback-marker');
-  if (reading.status === 'unreadable') return recoverUnreadable(options, row);
-
-  const { marker } = reading;
-  if (row === 'finish-pass') return finishPass(options, marker.createdAt);
-  // Nothing stores what the user picked, and the steps of a start do not ask for it.
-  const swap = { ...options, marker, source: 'other' } as const;
-  const outcome = await swapRestoredData(swap, SWAP_STARTS[row]);
-  switch (outcome.status) {
-    case 'restored':
-      return outcome;
-    case 'undone':
-      return { status: 'undone' };
-    case 'restart-required':
-      return {
-        status: 'failed',
-        row,
-        failure: outcome.step,
-        restartRequired: outcome.connectionMayBeOpen === true,
-      };
-  }
-}
-
-/** Where the swap goes on in each row before the pass. */
-const SWAP_STARTS: Readonly<Record<'R11-second' | 'R12', RestoreSwapStart>> = {
-  'R11-second': 'R11-staging',
-  R12: 'R12-start',
-};
-
-/** The rows with an unreadable `restore.json` (ADR-0012 §5, ADR-0029 §1). */
-function recoverUnreadable<Connection>(
-  options: RestoreRecoveryOptions<Connection>,
-  row: Exclude<MarkerRow, 'R11'>,
-): RestoreRecoveryOutcome<Connection> {
-  switch (row) {
-    case 'R11-second':
-      return undo(options, row, 'undo-previous');
-    case 'R12':
-      return rollBack(options, row, 'rollback-marker');
-    case 'finish-pass':
-      return finishPass(options, options.now());
-  }
-}
-
-function finishPass<Connection>(
-  options: RestoreRecoveryOptions<Connection>,
-  createdAt: number,
-): RestoreRecoveryOutcome<Connection> {
-  const failed = finishRestorePass({ ...options, createdAt });
-  if (failed !== null) return stepFailed('finish-pass', failed);
-  return { status: 'restored', connection: null };
-}
-
-function rollBack<Connection>(
-  options: RestoreRecoveryOptions<Connection>,
-  row: RestoreRecoveryRow,
-  from: RestoreRollbackStart,
-): RestoreRecoveryOutcome<Connection> {
-  return undone(row, rollBackRestore(options, from));
-}
-
-function undo<Connection>(
-  options: RestoreRecoveryOptions<Connection>,
-  row: RestoreRecoveryRow,
-  from: RestoreUndoStart,
-): RestoreRecoveryOutcome<Connection> {
-  return undone(row, undoAtStart({ ...options, now: options.now() }, from));
-}
-
-/** The outcome of an undo or a rollback: `failed` is the step that failed, or null. */
-function undone(
-  row: RestoreRecoveryRow,
-  failed: RestoreSwapStep | null,
-): RestoreRecoveryOutcome<never> {
-  return failed === null ? { status: 'undone' } : stepFailed(row, failed);
-}
-
-/** A step failed without a connection ever open; `restore-swap.ts` reported it. */
-function stepFailed(
-  row: RestoreRecoveryRow,
-  failure: RestoreSwapStep,
-): RestoreRecoveryOutcome<never> {
-  return { status: 'failed', row, failure, restartRequired: false };
-}
-
-/** Reports why recovery touched nothing. `error` is what made it refuse, if anything threw. */
-function refused(
-  { report }: { readonly report: ReportBackup },
-  row: RestoreRecoveryRow | null,
-  failure: Exclude<RestoreRecoveryFailure, RestoreSwapStep>,
-  error?: unknown,
-): RestoreRecoveryOutcome<never> {
-  const name = error instanceof Error ? error.name : REFUSED_NAME;
-  report({ name, code: REFUSED_CODE, step: failure });
-  return { status: 'failed', row, failure, restartRequired: false };
-}
-
-/** What sits at each name the start-up table looks at. */
+/** Which of the entries of a restore are there. */
 interface FoundEntries {
+  readonly marker: boolean;
   readonly data: boolean;
   readonly previous: boolean;
   readonly staging: boolean;
@@ -298,61 +196,219 @@ interface FoundEntries {
 }
 
 /**
- * The row the document directory is in; `none` if no restore is to be finished, `unknown` for
- * every state the table does not know.
+ * What the document directory holds. `none` if no restore is to be repaired: neither a marker nor
+ * `data.previous/` nor `data.failed/`, and `data/` is there or no folder could take its place.
+ * `unknown` if an entry of another type, a link included, sits at one of the names.
  *
  * @throws whatever `lstat` throws.
  */
-function findRow(files: RestoreSwapFiles): RestoreRecoveryRow | 'none' | 'unknown' {
-  const typeAt = (name: string) =>
-    files.fileStat.lstat(joinPath(files.documentDirectory, name))?.type ?? null;
-  const marker = typeAt(RESTORE_MARKER_FILE);
-  const rollbackMarker = typeAt(RESTORE_ROLLBACK_MARKER_FILE);
+function findEntries(
+  { fileStat }: RestoreSwapFiles,
+  paths: RestorePaths,
+): FoundEntries | 'none' | 'unknown' {
+  const typeAt = (path: string) => fileStat.lstat(path)?.type ?? null;
+  const markers = [typeAt(paths.marker), typeAt(paths.rollbackMarker)] as const;
   const folders = {
-    data: typeAt(DATA_FOLDER),
-    previous: typeAt(DATA_PREVIOUS_FOLDER),
-    staging: typeAt(RESTORE_STAGING_FOLDER),
-    failed: typeAt(DATA_FAILED_FOLDER),
-    discard: typeAt(DATA_DISCARD_FOLDER),
+    data: typeAt(paths.data),
+    previous: typeAt(paths.previous),
+    staging: typeAt(paths.staging),
+    failed: typeAt(paths.failed),
+    discard: typeAt(paths.discard),
   };
-  if (marker === null && rollbackMarker === null) {
+  if ([...markers, folders.previous, folders.failed].every((type) => type === null)) {
     // `data.damaged-<ms>/` without `data/` is left to the start's own check (`data-folder.ts`).
-    if (folders.previous !== null || folders.failed !== null) return 'unknown';
     if (folders.data !== null) return 'none';
-    return folders.staging === null && folders.discard === null ? 'none' : 'unknown';
+    if (folders.staging === null && folders.discard === null) return 'none';
   }
-  if (marker !== null && rollbackMarker !== null) return 'unknown';
-  if ((marker ?? rollbackMarker) !== 'file') return 'unknown';
-  if (Object.values(folders).some((type) => type !== null && type !== 'directory')) {
-    return 'unknown';
-  }
-  const found: FoundEntries = {
+  const hasOnly = (types: readonly (string | null)[], expected: 'file' | 'directory'): boolean =>
+    types.every((type) => type === null || type === expected);
+  if (!hasOnly([...markers, typeAt(paths.checkStarted)], 'file')) return 'unknown';
+  if (!hasOnly(Object.values(folders), 'directory')) return 'unknown';
+  return {
+    marker: markers[0] !== null,
     data: folders.data !== null,
     previous: folders.previous !== null,
     staging: folders.staging !== null,
     failed: folders.failed !== null,
     discard: folders.discard !== null,
   };
-  return (marker === null ? rollbackRow(found) : markerRow(found)) ?? 'unknown';
 }
 
-/** The row with `restore.json`, or null. */
-function markerRow({ data, previous, staging, failed, discard }: FoundEntries): MarkerRow | null {
-  if (failed) return null;
-  if (data && !previous && !staging) return 'finish-pass';
-  if (discard) return null;
-  if (data && !previous) return 'R11';
-  if (!data && previous && staging) return 'R11-second';
-  if (data && previous && !staging) return 'R12';
-  return null;
+/**
+ * The `created_at` of `restore.json`; null if it says nothing. A marker that cannot be read at all
+ * stops nothing, since no step depends on it: that is only reported.
+ */
+async function readCreatedAt({
+  readMarker,
+  report,
+}: RestoreRecoveryOptions): Promise<number | 'unknown-version' | null> {
+  try {
+    const reading = await readMarker();
+    if (reading.status === 'unknown-version') return reading.status;
+    return reading.status === 'valid' ? reading.marker.createdAt : null;
+  } catch (error) {
+    report({ name: nameOf(error), code: NOT_READ_CODE, step: 'read-marker' });
+    return null;
+  }
 }
 
-/** The row with `restore-rollback.json`, or null. */
-function rollbackRow(found: FoundEntries): RestoreRecoveryRow | null {
-  const { data, previous, staging, failed, discard } = found;
-  if (discard) return null;
-  if (staging) return data && !previous && !failed ? 'undo-staging' : null;
-  if (data && previous) return failed ? null : 'rollback-first';
-  if (previous) return 'rollback-second';
-  return data ? 'rollback-finish' : null;
+/** What the repair does, decided before the first step. */
+interface RepairPlan {
+  /** The renames of steps 1 to 4. */
+  readonly renames: readonly RenameStep[];
+  /** Those of them that set restored data without a number aside. */
+  readonly undoes: ReadonlySet<RenameStep>;
+}
+
+type RenameStep = Exclude<
+  RestoreRecoveryStep,
+  'delete-check-started' | 'delete-rollback-marker' | 'delete-marker'
+>;
+
+/** Steps 1 to 4 for what was found; null if no data set is left to open. */
+function planRepair(
+  found: FoundEntries,
+  numbered: { readonly data: boolean; readonly staging: boolean },
+): RepairPlan | null {
+  const renames: RenameStep[] = [];
+  const undoes = new Set<RenameStep>(['staging-aside', 'failed-aside']);
+  let { data, staging, discard } = found;
+  let dataNumbered = numbered.data;
+  if (staging && numbered.staging) {
+    if (data) renames.push('data-aside');
+    renames.push('staging-to-data');
+    data = true;
+    dataNumbered = true;
+    staging = false;
+  }
+  if (found.previous) {
+    if (data && dataNumbered) {
+      renames.push('previous-aside');
+    } else {
+      if (data) {
+        renames.push('data-aside');
+        undoes.add('data-aside');
+      }
+      renames.push('previous-to-data');
+      data = true;
+    }
+  }
+  if (!data && discard) {
+    renames.push('discard-to-data');
+    data = true;
+    discard = false;
+  }
+  if (!data) return null;
+  if (staging) renames.push('staging-aside');
+  if (found.failed) renames.push('failed-aside');
+  if (discard) renames.push('discard-aside');
+  return { renames, undoes };
+}
+
+/** What `runRepair` works with. */
+interface RepairRun {
+  readonly options: RestoreRecoveryOptions;
+  readonly paths: RestorePaths;
+  readonly entries: ConfirmingEntries;
+  readonly plan: RepairPlan;
+  /** The `created_at` of a readable `restore.json`, or null. */
+  readonly createdAt: number | null;
+}
+
+/** Runs the plan and step 5, each step only after the one before passed. */
+async function runRepair(run: RepairRun): Promise<RestoreRecoveryOutcome> {
+  const { options, paths, entries, plan } = run;
+  const { files, report } = options;
+  const actions = renameActions(run);
+  let undoes = false;
+  let entriesAside = false;
+  const undoneNews = (): RestoreRecoveryNews | null =>
+    undoes ? { status: 'undone', entriesAside } : null;
+
+  for (const step of plan.renames) {
+    const { from, to } = actions[step];
+    // Before the rename: one that landed although it reported a failure is not seen again.
+    if (to === 'aside') entriesAside ||= mayHoldEntriesInLog(files, from);
+    undoes ||= plan.undoes.has(step);
+    try {
+      entries.rename(from, to === 'aside' ? asideName(run) : to, 'directory');
+    } catch (error) {
+      return stepFailed(report, step, error, undoneNews());
+    }
+  }
+
+  // While `restore.json` is still there to speak of.
+  const news = (await dataIsFromMarker(run)) ? ({ status: 'restored' } as const) : undoneNews();
+  const deletes: readonly (readonly [RestoreRecoveryStep, string])[] = [
+    ['delete-check-started', paths.checkStarted],
+    ['delete-rollback-marker', paths.rollbackMarker],
+    ['delete-marker', paths.marker],
+  ];
+  for (const [step, path] of deletes) {
+    try {
+      entries.removeIfPresent(path, 'file');
+    } catch (error) {
+      return stepFailed(report, step, error, news);
+    }
+  }
+  return news ?? { status: 'repaired' };
+}
+
+/** What each rename moves; `aside` stands for a free `data.damaged-<ms>/`. */
+function renameActions({
+  paths,
+}: RepairRun): Readonly<Record<RenameStep, { readonly from: string; readonly to: string }>> {
+  const { data, staging, previous, failed, discard } = paths;
+  return {
+    'data-aside': { from: data, to: 'aside' },
+    'staging-to-data': { from: staging, to: data },
+    'previous-aside': { from: previous, to: 'aside' },
+    'previous-to-data': { from: previous, to: data },
+    'discard-to-data': { from: discard, to: data },
+    'staging-aside': { from: staging, to: 'aside' },
+    'failed-aside': { from: failed, to: 'aside' },
+    'discard-aside': { from: discard, to: 'aside' },
+  };
+}
+
+function asideName({ options, paths, entries }: RepairRun): string {
+  return entries.freeName(options.now(), (ms) => `${paths.damagedPrefix}${ms}`);
+}
+
+/** False only if the `home.db-wal` in `folder` is surely missing or an empty file. */
+function mayHoldEntriesInLog({ fileStat }: RestoreSwapFiles, folder: string): boolean {
+  try {
+    const log = fileStat.lstat(databaseLogIn(folder));
+    return log !== null && (log.type !== 'file' || log.size > 0);
+  } catch {
+    return true;
+  }
+}
+
+/** Whether `data/`, as it is now, has the number of a readable `restore.json`. */
+async function dataIsFromMarker({ options, paths, createdAt }: RepairRun): Promise<boolean> {
+  if (createdAt === null) return false;
+  const reading = await readRestoreNumber(options.files, paths.data);
+  return reading.status === 'number' && reading.number === createdAt;
+}
+
+function stepFailed(
+  report: ReportBackup,
+  step: RestoreRecoveryStep,
+  error: unknown,
+  news: RestoreRecoveryNews | null,
+): RestoreRecoveryOutcome {
+  report({ name: nameOf(error), code: STEP_FAILED_CODE, step });
+  return { status: 'failed', failure: step, news };
+}
+
+/** Reports why the repair touched nothing. `error` is what made it refuse, if anything threw. */
+function refused(
+  report: ReportBackup,
+  failure: Exclude<RestoreRecoveryFailure, RestoreRecoveryStep>,
+  error?: unknown,
+): RestoreRecoveryOutcome {
+  const name = error === undefined ? REFUSED_NAME : nameOf(error);
+  report({ name, code: REFUSED_CODE, step: failure });
+  return { status: 'failed', failure, news: null };
 }

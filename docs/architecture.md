@@ -61,14 +61,13 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   `home-core`, not by CHECK constraints (D1, option (b)).
 - **Backup and restore (ADR-0012):** format v1 is a ZIP of stored entries – `manifest.json` first,
   a `VACUUM INTO` snapshot, every referenced file. The snapshot never carries the number of a passed
-  restore, which home-core can write into the database header (ADR-0055 §1, §5; no restore writes it
-  yet): B3 resets it in the working copy and requires a complete checkpoint, since SQLite reports no
-  error of the one at the close. Format, ZIP container, path rule and the checks
-  of a staged backup live in `packages/home-core/src/backup`; file access, hashing, staging, the
-  folder swap and start-up recovery (`restore-recovery.ts`, which reuses the swap's steps) in
-  `apps/heimro/services/backup`. `run-restore-recovery.ts` runs that recovery once under the data
-  lock, behind the crash guard and the restart latch (ADR-0046 §2), and again when the user asks for
-  it (§4), one run at a time (`restore-recovery-slot.ts`). `restore-preparation.ts` runs R1–R7: it
+  restore, which home-core writes into the database header (ADR-0055 §1, §5): B3 resets it in the
+  working copy and requires a complete checkpoint, since SQLite reports no error of the one at the
+  close. Format, ZIP container, path rule and the checks of a staged backup live in
+  `packages/home-core/src/backup`; file access, hashing, staging, the folder swap and start-up
+  recovery (`restore-recovery.ts`) in `apps/heimro/services/backup`. `run-restore-recovery.ts` runs
+  that recovery once under the data lock, behind the crash guard and the restart latch (ADR-0046 §2),
+  and again when the user asks for it (§4), one run at a time (`restore-recovery-slot.ts`). `restore-preparation.ts` runs R1–R7: it
   leaves the checked backup in `restore-staging/`, only reads `data/`, and returns what the marker
   lists (not wired to a screen yet). What it cannot measure in `data/` makes its estimate of the
   safety backup a lower bound and does not stop the restore (ADR-0030, addendum). A restore replaces
@@ -86,16 +85,21 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
 - **Number of a passed restore (ADR-0055):** R2 checks the database header of the backup before it
   creates `home.db` (`staged-header-gate.ts`), so no backup brings a number along. The running restore
   writes its `created_at` into `data/home.db` after its check and before P1 (`restore-swap.ts`).
-  `restore-number.ts` reads it without SQLite. A start neither writes nor reads it until #411.
+  `restore-number.ts` reads it without SQLite.
+- **What an interrupted restore leaves (ADR-0055 §3):** `restore-recovery.ts` decides at the next start
+  by that number alone, not by the marker: restored data with a number becomes `data/`, without one the
+  old data does. Every other data folder is renamed to `data.damaged-<ms>/`. It opens no database,
+  deletes only the markers and `restore-check.started`, and touches no ZIP. `restore-steps.ts` holds the
+  names and link checks it shares with the running restore.
 - **Start repair on the device (ADR-0046):** `expo-restore-recovery.ts` wires that run:
   `runLiveRestoreRecovery` for the app start, `retryLiveRestoreRecovery` for "Erneut versuchen"
   (both called by the app start below). The guard file `restore-recovery.started` in the document
   directory counts the unfinished runs per build. It is written before the first native call; at
   three no automatic run starts, and nothing is loaded or opened. The run ends with one connection in
-  the database slot, R12's or that of one normal start (`createHomeDatabaseStart` in
+  the database slot, that of one normal start after the repair (`createHomeDatabaseStart` in
   `live-database.ts`). Development builds log only fixed names, codes and steps
-  (`restore-recovery-log.ts`). `restore-recovery-crashes.test.ts` ends the app at every step of the
-  repair, over any number of starts.
+  (`restore-recovery-log.ts`). `restore-recovery-crashes.test.ts` ends the app at every step of a
+  restore and of the repair, over any number of starts, and takes unsynced changes back.
 - **Order of the app start (#304):** `services/app-start/app-start.ts` decides it, `live-app-start.ts`
   wires it, and the root layout calls `startLiveApp` at module scope, once per runtime. The names in
   the document directory say first whether a restore was interrupted (`restore-recovery-need.ts`). If

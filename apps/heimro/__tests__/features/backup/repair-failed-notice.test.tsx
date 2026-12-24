@@ -86,7 +86,7 @@ describe('RepairFailedNotice', () => {
   });
 
   it('stands in the trash too, instead of the general message', async () => {
-    await renderWith({ kind: 'failed', failure: 'P1' }, <TrashScreen />);
+    await renderWith({ kind: 'failed', failure: 'delete-marker' }, <TrashScreen />);
 
     expect(screen.getByRole('header', { name: TITLE })).toBeOnTheScreen();
     expect(screen.queryByText('Daten nicht geladen')).toBeNull();

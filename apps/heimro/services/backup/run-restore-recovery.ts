@@ -6,7 +6,8 @@
  * Pure over injected dependencies; `expo-restore-recovery.ts` wires the real ones.
  *
  * The order is the protection: placeholder in the slot and data lock, wait for the notice, guard
- * file, native module and latch, repair, database start, latch released, guard file deleted.
+ * file, native module and latch, repair, database start, latch released, guard file deleted. The
+ * repair itself opens no database (ADR-0055 §3); the normal database start opens it once after it.
  *
  * What stays behind after each end:
  *
@@ -30,16 +31,12 @@
 import { holdRestoreRecoveryFailed } from '../database/hold-restore-recovery-failed';
 import { heldDatabase, type SlotScope } from '../database/live-database-slot';
 import {
-  createRestoredDatabaseStart,
   isReplaceable,
   requiresRestart,
   startDatabaseAfterRestore,
-  type RestoredDatabaseStart,
-  type RestoredDatabaseStartDeps,
-  type StartAfterRestoreResult,
 } from '../database/start-after-restore';
-import type { OpenedDatabase, StartedDatabase } from '../database/start-database';
-import { reportingThatNeverThrows } from '../report-safely';
+import type { StartedDatabase } from '../database/start-database';
+import { reportingThatNeverThrows, type ReportError } from '../report-safely';
 import { settledWithin } from '../settled-within';
 import type { ReportBackup } from './backup-service';
 import type { DataLock } from './data-lock';
@@ -47,8 +44,8 @@ import type { RestoreLatch } from './restore-latch';
 import {
   recoverInterruptedRestore,
   type RestoreRecoveryFailure,
+  type RestoreRecoveryNews,
   type RestoreRecoveryOptions,
-  type RestoreRecoveryOutcome,
 } from './restore-recovery';
 import {
   enterRecoveryGuard,
@@ -68,10 +65,10 @@ import type { GuardFile } from './start-cleanup-guard';
 export const NOTICE_WAIT_CAP_MS = 5_000;
 
 /** What the repair itself needs, built only once the latch is taken. */
-export type RestoreRepair<Connection> = Omit<RestoreRecoveryOptions<Connection>, 'report'>;
+export type RestoreRepair = Omit<RestoreRecoveryOptions, 'report' | 'unreadableHeader'>;
 
 /** What `runRestoreRecovery` needs. */
-export interface RunRestoreRecoveryOptions<Connection> {
+export interface RunRestoreRecoveryOptions {
   /** The app's data lock; the run holds it to its end, with writes blocked. */
   readonly lock: Pick<DataLock, 'runExclusive'>;
   /** Settles once the notice about the repair is drawn. */
@@ -82,18 +79,12 @@ export interface RunRestoreRecoveryOptions<Connection> {
   readonly build: () => string;
   /** Loads the native module and returns its latch (`loadRestoreLatch`). May throw. */
   readonly loadLatch: () => RestoreLatch;
-  /**
-   * Builds the adapters of the repair, which load `FileStat`. `setUp` is R12's setup and has to be
-   * given to the database adapter: the handover accepts only a connection it prepared. Opens no
-   * connection and changes nothing itself. May throw.
-   */
-  readonly loadRepair: (setUp: RestoredDatabaseStart['setUp']) => RestoreRepair<Connection>;
-  /** R12's connection as the slot holds it, with the confirmed close (`asOpenedDatabase`). */
-  readonly asOpenedDatabase: (connection: Connection) => OpenedDatabase;
-  /** For setup and handover of R12's connection; `reportError` also gets a normal start's error. */
-  readonly databaseStart: Omit<RestoredDatabaseStartDeps, 'scope'>;
-  /** Runs the normal database start once if the repair left no connection (`startDatabase`). */
+  /** Builds the adapters of the repair, which load `FileStat`. Changes nothing itself. May throw. */
+  readonly loadRepair: () => RestoreRepair;
+  /** Runs the normal database start, once after the repair (`startDatabase`). */
   readonly startDatabase: () => StartedDatabase;
+  /** Receives an error that `startDatabase` throws against its contract. */
+  readonly reportDatabaseError: ReportError;
   /** Receives every failure of the run, for logs in development builds only. */
   readonly report: ReportBackup;
   /** Where the slots of the database and of the repair live; `globalThis` in the app. */
@@ -126,16 +117,18 @@ export type RestoreRecoveryRunFailure =
 /** How a run ended. `started` is what the database slot holds now. */
 export type RestoreRecoveryRunResult =
   /**
-   * What happened to the data. It does not say that the database opened: `started` can still be a
-   * failed start (safe mode), so the app shows its status as well.
+   * What happened to the data, `repaired` and `not-needed` with nothing to tell the user. It does not
+   * say that the database opened: `started` can still be a failed start (safe mode), so the app shows
+   * its status as well.
    */
-  | {
-      readonly status: 'restored' | 'undone' | 'not-needed';
+  | ((RestoreRecoveryNews | { readonly status: 'repaired' | 'not-needed' }) & {
       readonly started: StartedDatabase;
-    }
+    })
   | {
       readonly status: 'failed';
       readonly failure: RestoreRecoveryRunFailure;
+      /** What the repair did with the data before it failed (`RestoreRecoveryOutcome.news`), if anything. */
+      readonly news?: RestoreRecoveryNews;
       /**
        * True if the crash guard stopped the run. The start cleanup must then not be requested on
        * this start: it loads the same native module (ADR-0046 §2).
@@ -185,15 +178,16 @@ const RUN_FAILED = { name: 'RestoreRecoveryRunFailed', code: 'restoreRecoveryRun
  * then not used. A call after it is a run of its own: the caller starts one per runtime, and only
  * if `restoreRecoveryNeed` says `needed`.
  */
-export function runRestoreRecovery<Connection>(
-  options: RunRestoreRecoveryOptions<Connection>,
+export function runRestoreRecovery(
+  options: RunRestoreRecoveryOptions,
 ): Promise<RestoreRecoveryRunResult> {
   return joinOrStart(options, 'automatic');
 }
 
 /**
  * "Erneut versuchen" (ADR-0046 §4): runs the repair again from the state it finds, also if the
- * crash guard stopped the automatic run or the guard file cannot be written.
+ * crash guard stopped the automatic run or the guard file cannot be written. Unlike the automatic
+ * run, it goes on if the header of a database cannot be read (ADR-0055 §3).
  *
  * Starts only if the slot holds `restore-recovery-failed` without `restartRequired`. It reads that
  * from the slot, not from an earlier result: other code can require the restart as well. After a
@@ -203,8 +197,8 @@ export function runRestoreRecovery<Connection>(
  * A call while a run is in progress, also the automatic one, starts nothing and gets that run's
  * result; its `options` are then not used. The promise never rejects.
  */
-export function retryRestoreRecovery<Connection>(
-  options: RunRestoreRecoveryOptions<Connection>,
+export function retryRestoreRecovery(
+  options: RunRestoreRecoveryOptions,
 ): Promise<RestoreRecoveryRetryResult> {
   const scope = options.scope ?? globalThis;
   // Asked first: near its end, a run in progress has already replaced the failed start.
@@ -229,8 +223,8 @@ function whyNoRetry(
 }
 
 /** Joins the run in progress, or starts one. */
-function joinOrStart<Connection>(
-  options: RunRestoreRecoveryOptions<Connection>,
+function joinOrStart(
+  options: RunRestoreRecoveryOptions,
   trigger: RecoveryTrigger,
 ): Promise<RestoreRecoveryRunResult> {
   // At once, not under the lock: a rejection before that, or of a joining call, is handled too.
@@ -250,10 +244,7 @@ function settlingAlways(signal: Promise<void>): Promise<void> {
 }
 
 /** The steps of one run over `options`; none of them throws. `noticeDrawn` must never reject. */
-function createRun<Connection>(
-  options: RunRestoreRecoveryOptions<Connection>,
-  trigger: RecoveryTrigger,
-) {
+function createRun(options: RunRestoreRecoveryOptions, trigger: RecoveryTrigger) {
   const scope = options.scope ?? globalThis;
   const report: ReportBackup = (entry) =>
     reportingThatNeverThrows(() => options.report(entry))(entry);
@@ -378,46 +369,34 @@ function createRun<Connection>(
   }
 
   async function repairAndStart(): Promise<RepairResult> {
-    const restoredStart = createRestoredDatabaseStart({ ...options.databaseStart, scope });
-    let repair: RestoreRepair<Connection>;
+    let repair: RestoreRepair;
     try {
-      repair = options.loadRepair((database) => restoredStart.setUp(database));
+      repair = options.loadRepair();
     } catch {
       return afterFailure(failedHere('load-repair'));
     }
     try {
-      const outcome = await recoverInterruptedRestore({ ...repair, report });
+      const unreadableHeader = trigger === 'requested' ? 'no-number' : 'refuse';
+      const outcome = await recoverInterruptedRestore({ ...repair, unreadableHeader, report });
       if (outcome.status === 'failed') {
-        return afterFailure(failed(outcome.failure, outcome.restartRequired));
+        const result = failed(outcome.failure, false);
+        return afterFailure(outcome.news === null ? result : { ...result, news: outcome.news });
       }
-      const start = startAfter(outcome, restoredStart);
+      const start = startDatabaseAfterRestore({
+        start: options.startDatabase,
+        reportError: options.reportDatabaseError,
+        scope,
+      });
       const { started, strayConnection } = start;
       // `refused` is no success, whatever `strayConnection` says: the slot holds another start.
       const result =
         start.outcome === 'refused'
           ? refused('start-refused', started, strayConnection)
-          : { status: outcome.status, started };
+          : { ...outcome, started };
       return { result, strayConnection };
     } catch {
       return afterFailure(failedHere('unexpected', true));
     }
-  }
-
-  /**
-   * R12's connection becomes the one handle; without one the normal start runs once, after a
-   * rollback without the copy this run took of the backup's data.
-   */
-  function startAfter(
-    outcome: Exclude<RestoreRecoveryOutcome<Connection>, { readonly status: 'failed' }>,
-    restoredStart: RestoredDatabaseStart,
-  ): StartAfterRestoreResult {
-    if (outcome.status === 'restored' && outcome.connection !== null) {
-      return restoredStart.handOver(options.asOpenedDatabase(outcome.connection));
-    }
-    // Before the normal start, whose own migration would count the copy as one of the newest.
-    if (outcome.status === 'undone') restoredStart.deleteCopyAfterUndo();
-    const { reportError } = options.databaseStart;
-    return startDatabaseAfterRestore({ start: options.startDatabase, reportError, scope });
   }
 
   return { startInUse, holdFailed, refused, underLock };
