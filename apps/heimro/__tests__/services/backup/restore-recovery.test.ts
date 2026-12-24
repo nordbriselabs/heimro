@@ -224,10 +224,10 @@ describe('recoverInterruptedRestore – which data wins (ADR-0055 §3)', () => {
             for (let end = 0; end < changes.length; end += 1) {
               const ended = create();
               const outcome = await ended.repair({ readMarker }, end);
-              // The last steps may all fail: what they leave is in no one's way. A marker that stays
-              // is named then.
+              // The last steps may all fail: what they leave is in no one's way. A marker or
+              // `data.previous/` that stays is named then.
               if (outcome.status !== 'failed') {
-                const left = MARKERS[markers].filter(
+                const left = [PREVIOUS, ...MARKERS[markers]].filter(
                   (path) => ended.files.fileStat.lstat(path) !== null,
                 );
                 expect((outcome.markersLeft ?? []).map(doc).sort()).toEqual([...left].sort());
@@ -462,30 +462,62 @@ describe('recoverInterruptedRestore – refused with nothing touched', () => {
 });
 
 describe('recoverInterruptedRestore – something cannot be read', () => {
-  it.each(['d', 's'] as const)(
-    'a header (%s): the automatic run touches nothing, the retry counts it as no number',
-    async (letter) => {
-      const create = (): Device => {
-        const device = deviceWith('marker', 'dps', { [letter]: CREATED_AT });
-        const path = `${FOLDERS[letter]}/home.db`;
-        device.files.fileStat.failOn('realpath', path, new InjectedFailure());
-        return device;
-      };
-      await expectUntouched(create(), 'read-number');
+  const withUnreadableHeader = (
+    letter: 'd' | 's',
+    letters: string,
+    numbered: Partial<Record<Letter, number>> = { [letter]: CREATED_AT },
+  ): Device => {
+    const device = deviceWith('marker', letters, numbered);
+    const path = `${FOLDERS[letter]}/home.db`;
+    device.files.fileStat.failOn('realpath', path, new InjectedFailure());
+    return device;
+  };
 
-      const device = create();
-      // No log is there, but the data may have passed and been used.
-      expect(await device.repair({ unreadableHeader: 'no-number' })).toEqual({
-        status: 'undone',
-        entriesAside: true,
-      });
-      expect(openedIn(device)).toBe('p');
-      expect(keptIn(device)).toBe('dps');
-      expect(device.reports[0]).toEqual({
-        name: 'InjectedFailure',
-        code: 'restoreRecoveryNotRead',
-        step: 'read-number',
-      });
+  it('the header of the staging: the automatic run touches nothing, the retry counts it as no number', async () => {
+    await expectUntouched(withUnreadableHeader('s', 'dps'), 'read-number');
+
+    const device = withUnreadableHeader('s', 'dps');
+    // No log is there, but the data may have passed and been used.
+    expect(await device.repair({ unreadableHeader: 'no-number' })).toEqual({
+      status: 'undone',
+      entriesAside: true,
+    });
+    expect(openedIn(device)).toBe('p');
+    expect(keptIn(device)).toBe('dps');
+    expect(device.reports[0]).toEqual({
+      name: 'InjectedFailure',
+      code: 'restoreRecoveryNotRead',
+      step: 'read-number',
+    });
+  });
+
+  it.each(['dp', 'dps', 'dpsfx'])(
+    'the header of data/ next to data.previous/ (%s): the retry touches nothing either (#430)',
+    async (letters) => {
+      // An earlier start may have opened `data/` next to a `data.previous/` that was stuck then.
+      for (const unreadableHeader of ['refuse', 'no-number'] as const) {
+        for (const isStuck of [false, true]) {
+          const device = withUnreadableHeader('d', letters);
+          if (isStuck) device.files.failOn('rename', PREVIOUS);
+
+          await expectUntouched(device, 'read-number', { unreadableHeader });
+        }
+      }
+    },
+  );
+
+  it.each<[string, string, Partial<Record<Letter, number>>, Letter]>([
+    ['the staging has a number', 'dps', { s: CREATED_AT }, 's'],
+    ['there is no data.previous/', 'dsf', {}, 'd'],
+  ])(
+    'the header of data/, which decides nothing: the retry goes on, since %s',
+    async (_label, letters, numbered, opened) => {
+      const device = withUnreadableHeader('d', letters, numbered);
+
+      expect((await device.repair({ unreadableHeader: 'no-number' })).status).not.toBe('failed');
+
+      expect(openedIn(device)).toBe(opened);
+      expect(keptIn(device)).toBe([...letters].sort().join(''));
     },
   );
 
@@ -506,8 +538,9 @@ describe('recoverInterruptedRestore – a step fails', () => {
   it.each<[string, string, Partial<Record<Letter, number>>, Mutation, string]>([
     ['data-aside', 'ds', { s: 1 }, 'rename', DATA],
     ['staging-to-data', 's', { s: 1 }, 'rename', STAGING],
-    ['previous-aside', 'dp', { d: 1 }, 'rename', PREVIOUS],
     ['data-aside', 'dp', {}, 'rename', DATA],
+    // Without a number in `data/` the old data wins, also if it cannot be moved (#430).
+    ['previous-to-data', 'dp', {}, 'rename', PREVIOUS],
     ['previous-to-data', 'p', {}, 'rename', PREVIOUS],
     ['discard-to-data', 'x', {}, 'rename', DISCARD],
   ])('%s (%s): stops there and names the step', async (step, letters, numbered, mutation, path) => {
@@ -730,17 +763,6 @@ describe('recoverInterruptedRestore – a marker that cannot be deleted (#430)',
     });
   });
 
-  it('stays closed while data.previous/ cannot be set aside, and tries no delete', async () => {
-    const device = deviceWith('marker', 'dp', { d: CREATED_AT });
-    device.files.failOn('rename', PREVIOUS);
-    failDelete(device);
-
-    for (let start = 0; start < 3; start += 1) {
-      expect(await device.repair()).toMatchObject({ status: 'failed', failure: 'previous-aside' });
-      expect(device.files.fileStat.lstat(CHECK_STARTED)).not.toBeNull();
-    }
-  });
-
   type Stat = FakeSwapFiles['fileStat'];
   const failing = new InjectedFailure();
   const HEADER = `${STAGING}/home.db`;
@@ -781,5 +803,170 @@ describe('recoverInterruptedRestore – a marker that cannot be deleted (#430)',
 
     expect(await device.repair()).toMatchObject({ markersLeft: [RESTORE_JSON] });
     expect([openedIn(device), keptIn(device)]).toEqual(['d', 'ds']);
+  });
+});
+
+describe('recoverInterruptedRestore – data.previous/ that cannot be set aside (#430)', () => {
+  const OLD_NAME = 'data.previous';
+  const nameIn = (path: string): string => path.slice(doc('').length);
+
+  type StuckCase = readonly [
+    label: string,
+    letters: string,
+    numbered: Partial<Record<Letter, number>>,
+    data: Letter,
+  ];
+  it.each<StuckCase>([
+    ['a restore that has passed', 'dp', { d: CREATED_AT }, 'd'],
+    ['its second rename lost', 'ps', { s: CREATED_AT }, 's'],
+    ['next to other data', 'dps', { s: CREATED_AT }, 's'],
+    ['next to every other rest', 'dpsfx', { d: CREATED_AT }, 'd'],
+  ])(
+    '%s: every start opens the data with the number, and tells the news once',
+    async (_label, letters, numbered, data) => {
+      for (const stuck of [[], [ROLLBACK], [MARKER], [ROLLBACK, MARKER]]) {
+        const device = deviceWith('both', letters, numbered);
+        device.files.failOn('rename', PREVIOUS);
+        for (const path of stuck) device.files.failOn('removeFile', path);
+        const markersLeft = [OLD_NAME, ...stuck.map(nameIn)];
+
+        expect(await device.repair()).toEqual({ status: 'restored', markersLeft });
+        for (let start = 0; start < 3; start += 1) {
+          expect([openedIn(device), keptIn(device)]).toEqual([data, [...letters].sort().join('')]);
+          expect(device.files.fileStat.tagAt(real(PREVIOUS)).id).toBe('p');
+          expect(await device.repair()).toEqual({ status: 'repaired', markersLeft });
+          expect(device.reports.at(-1 - stuck.length)?.step).toBe('previous-aside');
+        }
+      }
+    },
+  );
+
+  it('sets it aside at the first start that can, and is done then', async () => {
+    const device = deviceWith('marker', 'dp', { d: CREATED_AT });
+    const { rename } = device.files;
+    device.files.rename = () => {
+      throw new InjectedFailure();
+    };
+    expect(await device.repair()).toEqual({ status: 'restored', markersLeft: [OLD_NAME] });
+
+    device.files.rename = rename;
+    expect(await device.repair()).toEqual({ status: 'repaired' });
+
+    expect(device.files.fileStat.tagAt(real(aside())).id).toBe('p');
+    expect(await device.repair()).toEqual({ status: 'not-needed' });
+  });
+
+  it('counts a rename that reported a failure but landed as done', async () => {
+    const device = deviceWith('both', 'dp', { d: CREATED_AT });
+    const { rename } = device.files;
+    device.files.rename = (from, to) => {
+      rename(from, to);
+      throw new InjectedFailure();
+    };
+
+    expect(await device.repair()).toEqual({ status: 'restored' });
+    expect([openedIn(device), keptIn(device)]).toEqual(['d', 'dp']);
+    expect(await device.repair()).toEqual({ status: 'not-needed' });
+  });
+
+  it('says nothing if nothing at all can be moved or deleted, so it cannot repeat itself', async () => {
+    const device = deviceWith('marker', 'dpf', { d: CREATED_AT });
+    for (const path of [PREVIOUS, FAILED]) device.files.failOn('rename', path);
+    for (const path of [MARKER, CHECK_STARTED]) device.files.failOn('removeFile', path);
+
+    for (let start = 0; start < 3; start += 1) {
+      expect(await device.repair()).toEqual({
+        status: 'repaired',
+        markersLeft: [OLD_NAME, 'restore.json'],
+      });
+    }
+  });
+
+  it('changes nothing without a number in data/: the old data wins, so the app stays closed', async () => {
+    const device = deviceWith('both', 'dp');
+    device.files.failOn('rename', PREVIOUS);
+
+    for (let start = 0; start < 3; start += 1) {
+      expect(await device.repair()).toMatchObject({
+        status: 'failed',
+        failure: 'previous-to-data',
+      });
+      expect([openedIn(device), keptIn(device)]).toEqual([null, 'dp']);
+      expect(device.files.fileStat.lstat(MARKER)).not.toBeNull();
+    }
+  });
+
+  type Stat = FakeSwapFiles['fileStat'];
+  const failing = new InjectedFailure();
+  it.each<[string, (stat: Stat) => void]>([
+    ['data/ is gone', (stat) => stat.remove(real(DATA))],
+    ['data/ cannot be confirmed', (stat) => stat.failOn('realpath', DATA, failing)],
+    ['data/ has no number any more', (stat) => setNumber(stat, DATA, null)],
+    [
+      'the header of data/ is unreadable now',
+      (stat) => stat.failOn('realpath', `${DATA}/home.db`, failing),
+    ],
+    ['data.previous/ cannot be confirmed', (stat) => stat.failOn('realpath', PREVIOUS, failing)],
+    ['nobody knows whether data.previous/ is', (stat) => stat.failOn('lstat', PREVIOUS, failing)],
+    [
+      'a link is at data.previous/',
+      (stat) => {
+        stat.remove(real(PREVIOUS));
+        stat.addSymlink(real(PREVIOUS), real(DATA));
+      },
+    ],
+  ])('opens and deletes nothing if the state is unclear: %s', async (_label, change) => {
+    const device = deviceWith('both', 'dp', { d: CREATED_AT });
+    device.files.rename = () => {
+      change(device.files.fileStat);
+      throw new InjectedFailure();
+    };
+
+    expect(await device.repair()).toMatchObject({ status: 'failed', failure: 'previous-aside' });
+
+    expect(changesOf(device)).toEqual([]);
+    for (const path of [MARKER, ROLLBACK, CHECK_STARTED]) {
+      expect(device.files.fileStat.lstat(path)).not.toBeNull();
+    }
+  });
+
+  it.each<[string, (stat: Stat) => void]>([
+    ['has a number after all', (stat) => setNumber(stat, STAGING, 7)],
+    ['is unreadable', (stat) => stat.failOn('realpath', `${STAGING}/home.db`, failing)],
+    ['cannot be confirmed', (stat) => stat.failOn('lstat', STAGING, failing)],
+  ])('stays closed if the staging next to it stays and %s', async (_label, change) => {
+    const device = deviceWith('both', 'dps', { d: CREATED_AT });
+    device.files.rename = (from) => {
+      if (from === STAGING) change(device.files.fileStat);
+      throw new InjectedFailure();
+    };
+
+    expect(await device.repair()).toMatchObject({ status: 'failed' });
+
+    expect(changesOf(device)).toEqual([]);
+    expect(device.files.fileStat.lstat(MARKER)).not.toBeNull();
+  });
+
+  it('opens next to a staging that stays and surely has no number', async () => {
+    const device = deviceWith('marker', 'dps', { d: CREATED_AT });
+    for (const path of [PREVIOUS, STAGING]) device.files.failOn('rename', path);
+
+    expect(await device.repair()).toEqual({ status: 'restored', markersLeft: [OLD_NAME] });
+  });
+
+  it('stays closed in the run that set a staging with an unreadable header aside', async () => {
+    const device = deviceWith('marker', 'dps', { d: CREATED_AT });
+    device.files.failOn('rename', PREVIOUS);
+    device.files.fileStat.failOn('realpath', `${STAGING}/home.db`, failing);
+
+    // A power loss can undo that rename, and the staging may then have a number.
+    expect(await device.repair({ unreadableHeader: 'no-number' })).toMatchObject({
+      status: 'failed',
+      failure: 'previous-aside',
+    });
+    expect(device.files.fileStat.lstat(MARKER)).not.toBeNull();
+
+    expect(await device.repair()).toEqual({ status: 'restored', markersLeft: [OLD_NAME] });
+    expect([openedIn(device), keptIn(device)]).toEqual(['d', 'dps']);
   });
 });

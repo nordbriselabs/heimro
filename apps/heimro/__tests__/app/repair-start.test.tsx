@@ -1052,6 +1052,25 @@ describe('the result of the repair (#305, ADR-0046 §6)', () => {
     },
   );
 
+  it('says "restored" once and shows the data at every start if data.previous/ is stuck (#430)', async () => {
+    interruptedRestore();
+    for (let start = 0; start < 3; start += 1) {
+      failCalls((call) => call.startsWith('rename data.previous '));
+      await openApp();
+      await drawNotice();
+      await settle();
+
+      expectHomeShows('restored');
+      expect(titles()).toEqual([RESTORED]);
+      expect(entries()).toEqual(expect.arrayContaining(['data.previous/home.db']));
+      expect(entries()).not.toContain('restore.json');
+      expect(await cleanupRun()).toBe('restore-blocked');
+      expect(await globalThis.__nordbriseHeimroStartHousekeeping).toMatchObject({ kind: 'ran' });
+      await screen.unmount();
+      endProcess();
+    }
+  });
+
   it.each<[string, () => void, DataSet, string]>([
     ['restored', interruptedRestore, 'restored', RESTORED],
     ['undone', rolledBackAndMarked, 'old', UNDONE],

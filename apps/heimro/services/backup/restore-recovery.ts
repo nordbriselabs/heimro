@@ -34,22 +34,34 @@
  * repair goes on and leaves the entry where it is, for a folder only if `lstat` and `realpath` then show
  * `data/` in place, nothing at `data.previous/`, and the folder at its own path or gone from it. Not for
  * a `restore-staging/` whose header could not be read: it may have a number, and then it must win.
- * Every other failed rename ends the repair.
+ * Every other failed rename ends the repair, except this one:
  *
- * **A marker that cannot be deleted** does not either (ADR-0012, addendum on #430), if no other data set
- * can win any more: after the failed delete the device must show `data/` in place, nothing at
- * `data.previous/`, the marker at its own path or gone, and no `restore-staging/`, or one whose header
- * was read again and has no number. The outcome names the marker (`markersLeft`), and only this start may
- * open next to it. In doubt the repair ends, and nothing more is deleted. So does the run that set a
- * `restore-staging/` with an unreadable header aside; the next one finds it gone and may go on. While
- * `data.previous/` cannot be moved, the repair ends before it gets to the markers.
+ * **`data.previous/` that cannot be set aside** next to a `data/` with a number (ADR-0012, second addendum
+ * on #430). The repair goes on if the device then shows `data/` in place, its number read again, and
+ * `data.previous/` at its own path or gone. Without a number the old data wins, and nothing changes.
+ *
+ * **A marker that cannot be deleted** does not lock the user out either (ADR-0012, addenda on #430).
+ *
+ * **What may stay like that is checked and named.** Before the first delete, if `data.previous/` stays, and
+ * after each failed delete of a marker, no other data set may be able to win any more: `data/` in place,
+ * nothing at `data.previous/` or the checked rest of this run, what stays at its own path, and no
+ * `restore-staging/`, or one whose header was read again and has no number. The outcome names what stays
+ * (`markersLeft`), and only this start may open next to it. In doubt the repair ends, and nothing more is
+ * deleted. So does the run that set a `restore-staging/` with an unreadable header aside; the next one
+ * finds it gone and may go on.
  *
  * **Refused, with nothing touched:** no data set to open, an entry of another type at one of the names,
- * a state or, in the automatic run, a header that cannot be read, and an unknown `marker_version`.
+ * a state or, in the automatic run, a header that cannot be read, and an unknown `marker_version`. The
+ * header of `data/` next to `data.previous/` is never counted as "no number": an earlier start may have
+ * opened that `data/` next to a stuck `data.previous/`, so it can hold new entries.
  *
  * **Logs.** Only `name`, `code` and `step` through `report`, never a path (ADR-0012 §11).
  */
-import { RESTORE_MARKER_FILE, RESTORE_ROLLBACK_MARKER_FILE } from './backup-layout';
+import {
+  DATA_PREVIOUS_FOLDER,
+  RESTORE_MARKER_FILE,
+  RESTORE_ROLLBACK_MARKER_FILE,
+} from './backup-layout';
 import type { ReportBackup } from './backup-service';
 import type { RestoreMarkerReading } from './restore-marker';
 import { readRestoreNumber } from './restore-number';
@@ -62,6 +74,7 @@ import {
   type ConfirmingEntries,
   type RestorePaths,
   type RestoreSwapFiles,
+  type SwapEntryKind,
 } from './restore-steps';
 
 /** What `recoverInterruptedRestore` needs. */
@@ -74,7 +87,8 @@ export interface RestoreRecoveryOptions {
   /**
    * What a header that cannot be read means (ADR-0055 §3): `refuse` touches nothing, for the automatic
    * run, so a passing fault sets no data aside. `no-number` goes on, for "Erneut versuchen", so a
-   * lasting fault does not lock the user out.
+   * lasting fault does not lock the user out. Only `data/` next to `data.previous/` is refused all the
+   * same, unless the staging has a number: it may hold new entries (see the module comment).
    */
   readonly unreadableHeader: 'refuse' | 'no-number';
   readonly report: ReportBackup;
@@ -113,7 +127,7 @@ export type RestoreRecoveryFailure =
   | 'no-data'
   /** The state could not be read (`lstat` failed); nothing was touched. */
   | 'read-state'
-  /** A database header could not be read (`unreadableHeader`); nothing was touched. */
+  /** A database header that decides could not be read (`unreadableHeader`); nothing was touched. */
   | 'read-number'
   /** `restore.json` has a `marker_version` this app does not know; nothing was touched. */
   | 'marker-version'
@@ -141,8 +155,9 @@ export type RestoreRecoveryOutcome =
   /** `repaired`: there is nothing to tell the user. */
   | ((RestoreRecoveryNews | { readonly status: 'repaired' }) & {
       /**
-       * The names of the markers that could not be deleted, for the database start right after this run,
-       * which may open next to them; missing if there are none.
+       * The names of the markers that could not be deleted, and `data.previous` if that folder could not
+       * be set aside, for the database start right after this run, which may open next to them; missing
+       * if there are none.
        */
       readonly markersLeft?: readonly string[];
     })
@@ -190,7 +205,7 @@ export async function recoverInterruptedRestore(
   if (createdAt === 'unknown-version') return refused(report, 'marker-version');
 
   const numbered = { data: false, staging: false };
-  const unreadable = new Set<string>();
+  const unreadable = new Map<string, unknown>();
   for (const folder of ['data', 'staging'] as const) {
     if (!found[folder]) continue;
     const reading = await readRestoreNumber(files, paths[folder]);
@@ -198,10 +213,17 @@ export async function recoverInterruptedRestore(
       if (options.unreadableHeader === 'refuse') {
         return refused(report, 'read-number', reading.error);
       }
-      report({ name: nameOf(reading.error), code: NOT_READ_CODE, step: 'read-number' });
-      unreadable.add(paths[folder]);
+      unreadable.set(paths[folder], reading.error);
     }
     numbered[folder] = reading.status === 'number';
+  }
+  // Only the number says whether `data/` is what the user worked with last, also next to a
+  // `data.previous/` that was stuck. A staging with a number wins over both.
+  if (found.previous && !numbered.staging && unreadable.has(paths.data)) {
+    return refused(report, 'read-number', unreadable.get(paths.data));
+  }
+  for (const error of unreadable.values()) {
+    report({ name: nameOf(error), code: NOT_READ_CODE, step: 'read-number' });
   }
 
   const plan = planRepair(found, numbered);
@@ -339,14 +361,18 @@ interface RepairRun {
   readonly paths: RestorePaths;
   readonly entries: ConfirmingEntries;
   readonly plan: RepairPlan;
-  /** The folders whose header could not be read: they may have a number, so entries of the user too. */
-  readonly unreadable: ReadonlySet<string>;
+  /**
+   * The folders whose header could not be read, with the error: they may have a number, so entries of
+   * the user too.
+   */
+  readonly unreadable: ReadonlyMap<string, unknown>;
   /** The `created_at` of a readable `restore.json`, or null. */
   readonly createdAt: number | null;
   /**
-   * True if a marker or `data.previous/` was there. A repair that ends removes both, so "undone" about a
-   * folder that stays is told once and not again at every start. It is not asked for a folder that
-   * moves: if `data.failed/` can be set aside at a later start, that run tells "undone" once more.
+   * True if a marker or `data.previous/` was there. A repair that ends removes both or names them
+   * (`markersLeft`), so "undone" about a folder that stays is told once and not again at every start. It
+   * is not asked for a folder that moves: if `data.failed/` can be set aside at a later start, that run
+   * tells "undone" once more.
    */
   readonly isFirstNews: boolean;
 }
@@ -370,6 +396,8 @@ async function runRepair(run: RepairRun): Promise<RestoreRecoveryOutcome> {
   let entriesAside = false;
   /** Whether this run renamed or deleted anything. */
   let hasChanged = false;
+  /** Whether `data.previous/` could not be set aside, although `data/` has the number. */
+  let previousStays = false;
   const undoneNews = (): RestoreRecoveryNews | null =>
     undoes ? { status: 'undone', entriesAside } : null;
 
@@ -390,7 +418,11 @@ async function runRepair(run: RepairRun): Promise<RestoreRecoveryOutcome> {
       if (hasMoved) noteMoved();
       hasChanged ||= hasMoved;
       const failure = stepFailed(report, step, error, undoneNews());
-      if (!MAY_STAY.has(step) || run.unreadable.has(from) || !isSettled(run, from)) return failure;
+      if (step === 'previous-aside') {
+        if (!(await dataHasNumber(run))) return failure;
+        previousStays = !hasMoved;
+      } else if (!MAY_STAY.has(step) || run.unreadable.has(from)) return failure;
+      if (!isSettled(run, from, previousStays)) return failure;
       if (!hasMoved && run.isFirstNews) noteMoved();
       continue;
     }
@@ -400,6 +432,15 @@ async function runRepair(run: RepairRun): Promise<RestoreRecoveryOutcome> {
 
   // While `restore.json` is still there to speak of.
   const news = (await dataIsFromMarker(run)) ? ({ status: 'restored' } as const) : undoneNews();
+
+  const markersLeft: string[] = [];
+  if (previousStays) {
+    // Before the first delete: in doubt everything stays for the next run. Its failure is reported.
+    const rest = { path: paths.previous, kind: 'directory' } as const;
+    const left = await lookNextTo(run, rest, previousStays);
+    if (left === 'unclear') return { status: 'failed', failure: 'previous-aside', news };
+    if (left === 'left') markersLeft.push(DATA_PREVIOUS_FOLDER);
+  }
 
   const hadCheckStarted = !isGone(files, paths.checkStarted);
   try {
@@ -414,47 +455,64 @@ async function runRepair(run: RepairRun): Promise<RestoreRecoveryOutcome> {
     ['delete-rollback-marker', paths.rollbackMarker, RESTORE_ROLLBACK_MARKER_FILE],
     ['delete-marker', paths.marker, RESTORE_MARKER_FILE],
   ] as const;
-  const markersLeft: string[] = [];
   for (const [step, path, name] of markers) {
     const hadMarker = !isGone(files, path);
     try {
       entries.removeIfPresent(path, 'file');
     } catch (error) {
       const failure = stepFailed(report, step, error, news);
-      const left = await lookNextToMarker(run, path);
+      const left = await lookNextTo(run, { path, kind: 'file' }, previousStays);
       if (left === 'unclear') return failure;
-      if (left === 'marker-left') markersLeft.push(name);
+      if (left === 'left') markersLeft.push(name);
     }
     hasChanged ||= hadMarker && isGone(files, path);
   }
   if (markersLeft.length === 0) return news ?? { status: 'repaired' };
-  // The marker would bring the same news at every start. So only a run that renamed a folder or deleted
-  // `restore-check.started` or the other marker tells it: later runs find that done.
+  // What stays would bring the same news at every start. So only a run that renamed a folder or deleted
+  // `restore-check.started` or a marker tells it: later runs find that done.
   const told = hasChanged ? news : null;
   return { ...(told ?? { status: 'repaired' }), markersLeft };
 }
 
 /**
- * What the device shows after the delete of the marker at `path` failed. `unclear` unless `data/` is
- * surely the only data set that can win, now and at the next start: see the module comment.
+ * What the device shows of `rest`, a marker or `data.previous/`, after it could not be deleted or set
+ * aside. `unclear` unless `data/` is surely the only data set that can win, now and at the next start:
+ * see the module comment. `data.previous/` may be there only if `previousStays`, next to a number.
  */
-async function lookNextToMarker(
-  { options, paths, entries, unreadable }: RepairRun,
-  path: string,
-): Promise<'marker-gone' | 'marker-left' | 'unclear'> {
+async function lookNextTo(
+  run: RepairRun,
+  rest: { readonly path: string; readonly kind: SwapEntryKind },
+  previousStays: boolean,
+): Promise<'gone' | 'left' | 'unclear'> {
+  const { options, paths, entries, unreadable } = run;
   try {
     if (entries.isPresent(paths.staging, 'directory')) {
       const reading = await readRestoreNumber(options.files, paths.staging);
       if (reading.status === 'number' || reading.status === 'failed') return 'unclear';
     }
-    entries.confirm(paths.data, 'directory');
-    entries.confirmAbsent(paths.previous);
-    if (!entries.isPresent(path, 'file')) return 'marker-gone';
+    if (previousStays && !(await dataHasNumber(run))) return 'unclear';
+    confirmDataInPlace(run, previousStays);
+    if (!entries.isPresent(rest.path, rest.kind)) return 'gone';
     // This run set the staging aside unread. A power loss can undo that, and then it may have a number.
-    return unreadable.has(paths.staging) ? 'unclear' : 'marker-left';
+    return unreadable.has(paths.staging) ? 'unclear' : 'left';
   } catch {
     return 'unclear';
   }
+}
+
+/** Whether the header of `data/`, read now, surely has a number. */
+async function dataHasNumber({ options, paths }: RepairRun): Promise<boolean> {
+  return (await readRestoreNumber(options.files, paths.data)).status === 'number';
+}
+
+/**
+ * Throws unless `data/` is in place and nothing sits at `data.previous/`, or, if `previousStays`, nothing
+ * but that folder itself.
+ */
+function confirmDataInPlace({ paths, entries }: RepairRun, previousStays: boolean): void {
+  entries.confirm(paths.data, 'directory');
+  if (previousStays) entries.isPresent(paths.previous, 'directory');
+  else entries.confirmAbsent(paths.previous);
 }
 
 /** What each rename moves; `aside` stands for a free `data.damaged-<ms>/`. */
@@ -499,13 +557,12 @@ function isGone({ fileStat }: RestoreSwapFiles, path: string): boolean {
 
 /**
  * True only if the device surely shows the data to open in `data/`, with nothing left at
- * `data.previous/`, and the folder `rest` at its own path or gone from it.
+ * `data.previous/` unless `previousStays`, and the folder `rest` at its own path or gone from it.
  */
-function isSettled({ paths, entries }: RepairRun, rest: string): boolean {
+function isSettled(run: RepairRun, rest: string, previousStays: boolean): boolean {
   try {
-    entries.confirm(paths.data, 'directory');
-    entries.confirmAbsent(paths.previous);
-    entries.isPresent(rest, 'directory');
+    confirmDataInPlace(run, previousStays);
+    run.entries.isPresent(rest, 'directory');
     return true;
   } catch {
     return false;

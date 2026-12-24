@@ -52,6 +52,7 @@ const LIVE_DATA = [
 function run(
   files: FakeLeftoverFiles,
   snapshotWritesSettled = true,
+  toleratedMarkers?: readonly string[],
 ): {
   result: ReturnType<typeof runLeftoverCleanup>;
   errors: unknown[];
@@ -62,6 +63,7 @@ function run(
     now: () => NOW,
     reportError: (error) => errors.push(error),
     snapshotWritesSettled: () => snapshotWritesSettled,
+    toleratedMarkers,
   });
   return { result, errors };
 }
@@ -109,22 +111,23 @@ describe('runLeftoverCleanup', () => {
     expect(files.entries()).toEqual(LIVE_DATA);
   });
 
-  it.each(['restore.json', 'restore-rollback.json'])(
-    'touches nothing while %s exists and asks for a restart',
-    (marker) => {
-      const files = createFakeLeftoverFiles();
-      withLiveData(files);
-      files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/${marker}`);
-      files.addFile(PENDING_ZIP, new Uint8Array([7]));
-      files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/restore-staging/home.db`);
-      files.addDirectory(`${FAKE_DOCUMENT_DIRECTORY}/data.discard`);
-      const before = files.entries();
+  it.each([
+    ['restore.json', 'restore.json'],
+    ['restore-rollback.json', 'restore-rollback.json'],
+    ['data.previous/', 'data.previous/home.db'],
+  ])('touches nothing while %s exists and asks for a restart', (_label, name) => {
+    const files = createFakeLeftoverFiles();
+    withLiveData(files);
+    files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/${name}`);
+    files.addFile(PENDING_ZIP, new Uint8Array([7]));
+    files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/restore-staging/home.db`);
+    files.addDirectory(`${FAKE_DOCUMENT_DIRECTORY}/data.discard`);
+    const before = files.entries();
 
-      expect(run(files)).toEqual({ result: 'restart-required', errors: [] });
-      expect(files.entries()).toEqual(before);
-      expect(files.bytesOf(PENDING_ZIP)).toEqual(new Uint8Array([7]));
-    },
-  );
+    expect(run(files)).toEqual({ result: 'restart-required', errors: [] });
+    expect(files.entries()).toEqual(before);
+    expect(files.bytesOf(PENDING_ZIP)).toEqual(new Uint8Array([7]));
+  });
 
   describe('next to a restore marker that this start tolerates (#430)', () => {
     const MARKER = `${FAKE_DOCUMENT_DIRECTORY}/restore.json`;
@@ -164,6 +167,41 @@ describe('runLeftoverCleanup', () => {
           ...LIVE_DATA,
           'restore.json',
         ].sort(),
+      );
+    });
+
+    it('cleans up next to data.previous/ and both markers, and touches none of them (#430)', () => {
+      const files = createFakeLeftoverFiles();
+      withLiveData(files);
+      const tolerated = ['data.previous', 'restore-rollback.json', 'restore.json'];
+      for (const name of ['data.previous/home.db', 'restore-rollback.json', 'restore.json']) {
+        files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/${name}`, new Uint8Array([4]));
+      }
+      files.addFile(PENDING_ZIP, new Uint8Array([7]));
+      files.addFile(SAFETY_ZIP, storedZip());
+      files.addFile(`${STAGING}/home.db`);
+      files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/backup-work/database.sqlite`);
+
+      for (let start = 0; start < 3; start += 1) {
+        const { result, errors } = run(files, true, tolerated);
+        expect(result).toBe('restore-blocked');
+        expect(stepsOf(errors)).toEqual(['data-previous', 'restore-marker']);
+      }
+
+      expect(files.entries()).toEqual(
+        [
+          'backups',
+          'backups/safety',
+          KEPT,
+          'backups/safety/safety.zip',
+          ...LIVE_DATA,
+          ...UNUSED_STAGING_ASIDE,
+          'data.previous/home.db',
+          ...tolerated,
+        ].sort(),
+      );
+      expect(files.bytesOf(`${FAKE_DOCUMENT_DIRECTORY}/data.previous/home.db`)).toEqual(
+        new Uint8Array([4]),
       );
     });
 
@@ -525,20 +563,13 @@ describe('runLeftoverCleanup', () => {
       expect(files.entries()).toEqual(LIVE_DATA);
     });
 
-    it('deletes it next to data.previous/ without a marker, and leaves that folder alone', () => {
+    it.each([
+      ['restore.json', 'restore.json'],
+      ['restore-rollback.json', 'restore-rollback.json'],
+      ['data.previous/', 'data.previous/home.db'],
+    ])('keeps it while %s exists', (_label, name) => {
       const files = createFakeLeftoverFiles();
-      const oldDatabase = `${FAKE_DOCUMENT_DIRECTORY}/data.previous/home.db`;
-      files.addFile(oldDatabase, new Uint8Array([4, 5]));
-      files.addFile(RECOVERY_GUARD);
-
-      expect(run(files)).toEqual({ result: 'done', errors: [] });
-      expect(files.entries()).toEqual(['data.previous', 'data.previous/home.db']);
-      expect(files.bytesOf(oldDatabase)).toEqual(new Uint8Array([4, 5]));
-    });
-
-    it.each(['restore.json', 'restore-rollback.json'])('keeps it while %s exists', (marker) => {
-      const files = createFakeLeftoverFiles();
-      files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/${marker}`);
+      files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/${name}`);
       files.addFile(RECOVERY_GUARD, new Uint8Array([7]));
 
       expect(run(files)).toEqual({ result: 'restart-required', errors: [] });
@@ -1431,16 +1462,15 @@ describe('runLeftoverCleanup', () => {
         files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/${swapFolder}/home.db`);
         files.addFile(SAFETY_ZIP, storedZip());
 
-        const { result, errors } = run(files);
+        const { result, errors } = run(files, true, ['data.previous']);
 
-        // A rest the start repair could not rename is in the way of a restore only (#407).
+        // A rest the start repair could not rename is in the way of a restore only (#407, #430).
         const isFailed = swapFolder === 'data.failed';
-        expect(result).toBe(isFailed ? 'restore-blocked' : 'done');
-        expect(stepsOf(errors)).toEqual(isFailed ? ['data-failed'] : []);
-        for (const error of errors as Error[]) {
-          expect(error.cause).toMatchObject({ code: 'failedDataLeft' });
-          expect((error.cause as Error).message).not.toContain('/');
-        }
+        expect(result).toBe('restore-blocked');
+        expect(stepsOf(errors)).toEqual([isFailed ? 'data-failed' : 'data-previous']);
+        const { cause } = errors[0] as Error;
+        expect(cause).toMatchObject({ code: isFailed ? 'failedDataLeft' : 'previousDataLeft' });
+        expect((cause as Error).message).not.toContain('/');
         expect(files.entries()).toEqual(
           [
             'backups',

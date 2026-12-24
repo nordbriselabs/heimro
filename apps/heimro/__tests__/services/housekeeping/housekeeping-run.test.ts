@@ -257,7 +257,7 @@ describe('runHousekeeping', () => {
     expect(purgeMock).not.toHaveBeenCalled();
   });
 
-  it.each(['restore.json', 'restore-rollback.json'])(
+  it.each(['restore.json', 'restore-rollback.json', 'data.previous'])(
     'runs nothing while %s exists',
     async (marker) => {
       const outcome = await runHousekeeping(
@@ -278,6 +278,20 @@ describe('runHousekeeping', () => {
     expect(await next('restore.json', 'data.previous')).toEqual({ kind: 'restore-marker' });
     expect(calls).toEqual([]);
     expect(await next('restore.json')).toMatchObject({ kind: 'ran' });
+  });
+
+  it('runs next to a data.previous/ that this start tolerates, but not with a marker too (#430)', async () => {
+    const next = (toleratedMarkers: readonly string[]) =>
+      runHousekeeping(
+        options({
+          toleratedMarkers: () => toleratedMarkers,
+          documentNames: () => ['data', 'data.previous', 'restore.json'],
+        }),
+      );
+
+    expect(await next(['data.previous'])).toEqual({ kind: 'restore-marker' });
+    expect(calls).toEqual([]);
+    expect(await next(['data.previous', 'restore.json'])).toMatchObject({ kind: 'ran' });
   });
 
   it('runs nothing when the document directory cannot be listed, and logs no path', async () => {

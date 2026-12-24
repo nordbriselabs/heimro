@@ -304,6 +304,7 @@ describe('the app ends at any step of a restore and of the starts, any number of
       [
         `rename data data.damaged-`,
         'rename restore-staging data',
+        // Also `data.previous/` aside, next to a `data/` with the number (#430).
         'rename data.previous data',
         `rename restore-staging data.damaged-`,
         `rename data.failed data.damaged-`,
@@ -918,39 +919,56 @@ describe('a folder that can never be renamed or deleted (#407)', () => {
   });
 });
 
-describe('a marker that can never be deleted (#430)', () => {
-  const MARKER_DELETES = ['delete restore.json', 'delete restore-rollback.json'];
-  const neverDeleted = ({ name }: DeviceStep): boolean => MARKER_DELETES.includes(name);
+type Fault = readonly [label: string, stuck: readonly string[]];
+
+/** What nothing can remove, by its path, at any start. A stuck `data.previous/` cannot move at all. */
+const FAULTS: readonly Fault[] = [
+  ['a marker', [ROLLBACK, MARKER]],
+  ['data.previous/', [PREVIOUS]],
+  ['data.previous/ and a marker', [PREVIOUS, ROLLBACK, MARKER]],
+];
+
+describe.each(FAULTS)('%s that can never be removed (#430)', (_fault, stuck) => {
+  const nameIn = (path: string): string => path.slice(doc('').length);
+  const neverRemoved = ({ name }: DeviceStep): boolean =>
+    stuck.some(
+      (path) => name === `delete ${nameIn(path)}` || name.startsWith(`rename ${nameIn(path)} data`),
+    );
   const entryOf = (start: number): string => `${DATA}/files/photo/added-at-start-${start}.jpg`;
-  const markersIn = (state: DeviceState): string[] =>
-    [ROLLBACK, MARKER].filter((path) => has(state, path)).map((path) => path.slice(doc('').length));
+  const restsIn = (state: DeviceState): string[] =>
+    stuck.filter((path) => has(state, path)).map(nameIn);
+  /** The old data has to open, but cannot get to `data/`. */
+  const isClosed = (state: DeviceState, data: string): boolean =>
+    data === OLD && restsIn(state).includes(nameIn(PREVIOUS));
 
   /** Every end of every restore with the fault, once per state, with the data that has to open. */
-  async function everyEndWithAMarker(): Promise<(readonly [SwapRunOutcome, string])[]> {
+  async function everyEndWithARest(closed = false): Promise<(readonly [SwapRunOutcome, string])[]> {
     const ends = new Map<string, readonly [SwapRunOutcome, string]>();
     for (const [, setup, start] of swaps) {
-      const fails = (step: DeviceStep) => neverDeleted(step) || (start.fails?.(step) ?? false);
+      const fails = (step: DeviceStep) => neverRemoved(step) || (start.fails?.(step) ?? false);
       for (const end of await everyEndOf(setup, { ...start, fails })) {
-        // The explorer also makes a delete of a marker land; without one this is another test's case.
-        if (markersIn(end.after).length === 0) continue;
-        ends.set(JSON.stringify(end.after.files), [end, expectedData(end)]);
+        // The explorer also makes such a step land; without a rest this is another test's case.
+        if (restsIn(end.after).length === 0) continue;
+        const data = expectedData(end);
+        if (isClosed(end.after, data) !== closed) continue;
+        ends.set(JSON.stringify(end.after.files), [end, data]);
       }
     }
     return [...ends.values()];
   }
 
-  /** One start with the fault, a new entry and the cleanup. The marker is there before and after. */
+  /** One start with the fault, a new entry and the cleanup. The rest is there before and after. */
   async function useOnce(state: DeviceState, data: string, entry: string) {
-    const start = await startApp(state, { fails: neverDeleted });
+    const start = await startApp(state, { fails: neverRemoved });
     expectKept(state, start);
     expect([start.started?.status.kind, openedIn(start.after)]).toEqual(['ready', data]);
     const toleratedMarkers = start.started?.toleratedMarkers;
-    expect(toleratedMarkers).toEqual(markersIn(state));
-    // Only with what this start was told: without it, the marker still keeps everything closed.
+    expect(toleratedMarkers ?? []).toEqual(restsIn(state));
+    // Only with what this start was told: without it, the rest still keeps everything closed.
     expect(mayOpen(start.after, toleratedMarkers)).toBe(true);
-    expect(mayOpen(start.after)).toBe(false);
+    expect(mayOpen(start.after)).toBe(restsIn(state).length === 0);
     const session = runSession(start.after, { adds: entry, toleratedMarkers });
-    expect(markersIn(session.after)).toEqual(markersIn(state));
+    expect(restsIn(session.after)).toEqual(restsIn(state));
     expect(foldersIn(session.after).sort()).toEqual(foldersIn(state).sort());
     expect(zipsIn(session.after)).toHaveLength(zipsIn(state).length);
     const changes = [...start.changes, ...session.changes];
@@ -960,13 +978,14 @@ describe('a marker that can never be deleted (#430)', () => {
   it('wherever the restore ends, every start opens the same data with its new entries', async () => {
     const news = new Set<string>();
     const opened = new Set<string>();
-    for (const [end, data] of await everyEndWithAMarker()) {
+    for (const [end, data] of await everyEndWithARest()) {
       let state = endProcess(end.after);
       const told: string[] = [];
       for (let count = 0; count < 4; count += 1) {
         const used = await useOnce(state, data, entryOf(count));
         const status = used.start.automatic?.status ?? 'none';
         if (status !== 'repaired') told.push(status);
+        expect(restsIn(used.state)).toEqual(restsIn(end.after));
         state = used.state;
         for (let earlier = 0; earlier <= count; earlier += 1) {
           const entry = entryOf(earlier);
@@ -980,21 +999,40 @@ describe('a marker that can never be deleted (#430)', () => {
       }
       opened.add(data);
 
-      // Once the fault is gone, so is the marker, and nothing else changes.
+      // Once the fault is gone, so is the rest, and nothing else changes.
       await expectOpens(state, data);
     }
-    expect([...opened].sort()).toEqual([OLD, RESTORED].sort());
-    expect([...news].sort()).toEqual(['restored', 'undone']);
+    // Next to a stuck `data.previous/`, only data with a number opens.
+    const isOldPossible = stuck.includes(MARKER);
+    expect(opened).toEqual(new Set(isOldPossible ? [OLD, RESTORED] : [RESTORED]));
+    expect(news).toEqual(new Set(isOldPossible ? ['restored', 'undone'] : ['restored']));
+  }, 120_000);
+
+  it('without a number the old data still wins: the app stays closed, and nothing is lost', async () => {
+    const ends = await everyEndWithARest(true);
+    expect(ends.length > 0).toBe(stuck.includes(PREVIOUS));
+    for (const [end, data] of ends) {
+      let state = endProcess(end.after);
+      for (let count = 0; count < 3; count += 1) {
+        const next = await startApp(state, { fails: neverRemoved, retries: true });
+        expectKept(state, next);
+        expect(next.started?.status).toMatchObject({ reason: 'restore-recovery-failed' });
+        expect(next.started?.toleratedMarkers).toBeUndefined();
+        expect(restsIn(next.after)).toEqual(restsIn(state));
+        state = endProcess(next.after);
+      }
+      await expectOpens(state, data);
+    }
   }, 120_000);
 
   it('the app ends at any step of such a start: the next one opens the same data', async () => {
-    for (const [end, data] of await everyEndWithAMarker()) {
+    for (const [end, data] of await everyEndWithARest()) {
       const state = endProcess(end.after);
-      const { steps } = await startApp(state, { fails: neverDeleted });
+      const { steps } = await startApp(state, { fails: neverRemoved });
       for (const { index, changes, waits } of steps) {
         if (!changes && !waits) continue;
         const endsAt = endsAtIndex(index, 'after');
-        const ended = await startApp(state, { fails: neverDeleted, endsAt });
+        const ended = await startApp(state, { fails: neverRemoved, endsAt });
         expectKept(state, ended);
         await useOnce(endProcess(ended.after), data, entryOf(0));
       }
@@ -1003,7 +1041,7 @@ describe('a marker that can never be deleted (#430)', () => {
 
   it('a power loss undoes any changes after two starts: the entries stay in the app', async () => {
     const seen = new Set<string>();
-    for (const [end, data] of await everyEndWithAMarker()) {
+    for (const [end, data] of await everyEndWithARest()) {
       const first = await useOnce(endProcess(end.after), data, entryOf(1));
       const second = await useOnce(first.state, data, entryOf(2));
       // Without a lost number, which is remaining risk 2 of ADR-0055.
@@ -1015,6 +1053,23 @@ describe('a marker that can never be deleted (#430)', () => {
         const key = JSON.stringify(state);
         if (seen.has(key)) continue;
         seen.add(key);
+        if (data === RESTORED && isUnmarkedStaging(state)) {
+          // Case E of ADR-0055: both renames of the swap are gone, and so is every sign of it.
+          const { cleaned } = await nextStart(state);
+          for (const entry of [entryOf(1), entryOf(2)]) expect(copiesOf(cleaned, entry)).toBe(1);
+          continue;
+        }
+        if (isClosed(state, data)) {
+          // The rename that gave the old data back is gone, and now the folder is stuck, as without a
+          // number before. The entries are in it, and in the app once it can be moved.
+          const closed = await startApp(state, { fails: neverRemoved, retries: true });
+          expectKept(state, closed);
+          expect(closed.started?.status.kind).toBe('failed');
+          const { cleaned } = await nextStart(endProcess(closed.after));
+          expect(openedIn(cleaned)).toBe(data);
+          for (const entry of [entryOf(1), entryOf(2)]) expect(has(cleaned, entry)).toBe(true);
+          continue;
+        }
 
         const next = await useOnce(state, data, entryOf(3));
 
@@ -1025,22 +1080,33 @@ describe('a marker that can never be deleted (#430)', () => {
     }
     expect(seen.size).toBeGreaterThan(50);
   }, 120_000);
+});
 
-  it('opens nothing while data.previous/ cannot be set aside either', async () => {
-    const root = await afterNumber();
-    let state = root;
-    for (let count = 0; count < 3; count += 1) {
-      const next = await startApp(state, {
-        fails: (step) => neverDeleted(step) || step.name.startsWith('rename data.previous '),
+describe('data.previous/ that was stuck, and a header that cannot be read later (#430)', () => {
+  it('"Erneut versuchen" sets data/ with the new entries never aside', async () => {
+    const isStuck = ({ name }: DeviceStep): boolean => name.startsWith('rename data.previous ');
+    const opened = await startApp(await afterNumber(), { fails: isStuck });
+    const toleratedMarkers = opened.started?.toleratedMarkers;
+    expect(toleratedMarkers).toEqual(['data.previous']);
+    const { after } = runSession(opened.after, { toleratedMarkers });
+    const state = endProcess(after);
+
+    // Whether the folder is still stuck or could be moved now makes no difference.
+    for (const stillStuck of [true, false]) {
+      const unreadable = await startApp(state, {
         retries: true,
+        fails: (step) => step.name === 'read header data/home.db' || (stillStuck && isStuck(step)),
       });
-      expectKept(state, next);
-      expect(next.started?.status).toMatchObject({ reason: 'restore-recovery-failed' });
-      expect(next.started?.toleratedMarkers).toBeUndefined();
-      state = endProcess(next.after);
-      expect(state.files).toEqual(root.files);
+      expectKept(state, unreadable);
+      expect(unreadable.automatic).toMatchObject({ status: 'failed', failure: 'read-number' });
+      expect(unreadable.retry).toMatchObject({ status: 'failed', failure: 'read-number' });
+      expect(unreadable.after.files).toEqual(state.files);
+
+      const next = await startApp(endProcess(unreadable.after), {
+        fails: (step) => stillStuck && isStuck(step),
+      });
+      expect([openedIn(next.after), has(next.after, ADDED_ENTRY)]).toEqual([RESTORED, true]);
     }
-    await expectOpens(state, RESTORED);
   });
 });
 
@@ -1161,7 +1227,7 @@ describe('a header that cannot be read (ADR-0055 §3)', () => {
     expect(openedIn(outcome.after)).toBe(RESTORED);
   });
 
-  it('the retry counts it as no number if the fault stays, and nothing is lost', async () => {
+  it('the retry touches nothing either while the fault stays next to data.previous/', async () => {
     const state = await afterNumber();
 
     const outcome = await startApp(state, {
@@ -1169,7 +1235,21 @@ describe('a header that cannot be read (ADR-0055 §3)', () => {
       fails: ({ name }) => name === HEADER,
     });
 
+    expect(outcome.retry).toMatchObject({ status: 'failed', failure: 'read-number' });
+    expect(outcome.after.files).toEqual(state.files);
+    await expectOpens(outcome.after, RESTORED);
+  });
+
+  it('the retry counts that of the staging as no number if the fault stays', async () => {
+    const state = await betweenRenames();
+
+    const outcome = await startApp(state, {
+      retries: true,
+      fails: ({ name }) => name === 'read header restore-staging/home.db',
+    });
+
     expectKept(state, outcome);
+    expect(outcome.automatic).toMatchObject({ status: 'failed', failure: 'read-number' });
     expect(outcome.retry?.status).toBe('undone');
     expect([openedIn(outcome.after), outcome.started?.status.kind]).toEqual([OLD, 'ready']);
   });

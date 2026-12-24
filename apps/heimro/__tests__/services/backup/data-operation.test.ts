@@ -136,15 +136,45 @@ describe('runDataOperation', () => {
       expect(reported.map(({ step }) => step)).toEqual(['restore-marker']);
     });
 
-    it('starts nothing next to a marker that start did not see', async () => {
-      const files = deviceWith('restore.json', 'restore-rollback.json');
-      const before = files.entries();
+    it.each(['restore-rollback.json', 'data.previous/home.db'])(
+      'starts nothing next to a rest that start did not see: %s',
+      async (other) => {
+        const files = deviceWith('restore.json', other);
+        const before = files.entries();
 
-      expect(
-        await runDataOperation({ ...optionsFor(files), heldStart }, async () => 'backed up'),
-      ).toEqual({ status: 'restart-required' });
-      expect(files.entries()).toEqual(before);
-    });
+        expect(
+          await runDataOperation({ ...optionsFor(files), heldStart }, async () => 'backed up'),
+        ).toEqual({ status: 'restart-required' });
+        expect(files.entries()).toEqual(before);
+      },
+    );
+
+    it.each([
+      ['alone', ['data.previous'], ['data-previous']],
+      ['with a marker', ['data.previous', 'restore.json'], ['data-previous', 'restore-marker']],
+    ])(
+      'runs a backup but no restore next to a data.previous/ that cannot be set aside, %s',
+      async (_label, toleratedMarkers, failedSteps) => {
+        const files = deviceWith('data.previous/home.db', ...toleratedMarkers.slice(1));
+        const held = { heldStart: () => ({ ...heldStart(), toleratedMarkers }) };
+        const before = files.entries();
+        const operation = jest.fn(async () => 'done');
+
+        expect(
+          await runDataOperation({ ...optionsFor(files, 'restore'), ...held }, operation),
+        ).toEqual({ status: 'cleanup-failed', code: 'leftoverCleanupFailed', failedSteps });
+        expect(operation).not.toHaveBeenCalled();
+        expect(files.entries()).toEqual(before);
+
+        expect(await runDataOperation({ ...optionsFor(files), ...held }, operation)).toEqual({
+          status: 'done',
+          value: 'done',
+        });
+        expect(files.entries()).toEqual(
+          expect.arrayContaining(['data.previous/home.db', ...toleratedMarkers]),
+        );
+      },
+    );
   });
 
   it.each(['backup', 'restore'] as const)(
