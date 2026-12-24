@@ -1,12 +1,13 @@
 /**
  * What the runs of the start repair share within one JavaScript runtime (ADR-0046 §4 and §6): the
- * run in progress, so calls at the same time start one repair, whether a failed run had already
- * finished the restore, and whether a run undid it.
+ * run in progress, so calls at the same time start one repair, what a failed run had already done with
+ * the data, and whether a run undid a restore.
  *
  * It lives in a `globalThis` slot, like the database handle (`live-database-slot.ts`): Fast Refresh
  * re-imports modules and would reset a module variable. A JavaScript reload empties it; for that
  * there is the restart latch (ADR-0046 §5).
  */
+import type { RestoreRecoveryNews } from './restore-recovery';
 import type { RestoreRecoveryRunResult } from './run-restore-recovery';
 
 /** The state of the start repair in one runtime. */
@@ -14,10 +15,10 @@ interface RestoreRecoverySlot {
   /** The run in progress, automatic or requested; null while none is. */
   running: Promise<RestoreRecoveryRunResult> | null;
   /**
-   * True from a run that failed in P3 until a run succeeds, or ends as `database-in-use` or
-   * `start-refused`, or a new restore starts; see `resultInRuntime`.
+   * What failed runs did with the data before they failed, until a run succeeds, or ends as
+   * `database-in-use` or `start-refused`, or a new restore starts; see `resultInRuntime`.
    */
-  failedInLastStep: boolean;
+  untold: RestoreRecoveryNews | null;
   /** True once a run ended as `undone`, until the runtime ends; see `undoneInRuntime`. */
   undone: boolean;
 }
@@ -41,20 +42,20 @@ export function runningRecovery(
 }
 
 /**
- * Whether a run of this runtime undid a restore. It can leave `restore-staging/`, which the start
- * cleanup must then not take for a restore the user was not told about (ADR-0046 §6).
+ * Whether a run of this runtime undid a restore. The start cleanup must then not take a
+ * `restore-staging/` for a restore the user was not told about (ADR-0046 §6).
  */
 export function undoneInRuntime(scope: RestoreRecoveryScope): boolean {
   return scope[SLOT_PROPERTY]?.undone ?? false;
 }
 
 /**
- * Forgets that a run failed in P3. A new restore calls it when it starts: the finished restore that
- * memory speaks of is then no longer the one a later run would report (`resultInRuntime`).
+ * Forgets what failed runs did. A new restore calls it when it starts: the restore that memory speaks
+ * of is then no longer the one a later run would report (`resultInRuntime`).
  */
-export function forgetFailedLastStep(scope: RestoreRecoveryScope): void {
+export function forgetUntoldNews(scope: RestoreRecoveryScope): void {
   const slot = scope[SLOT_PROPERTY];
-  if (slot !== undefined) slot.failedInLastStep = false;
+  if (slot !== undefined) slot.untold = null;
 }
 
 /**
@@ -68,7 +69,7 @@ export function joinOrStartRecovery(
 ): Promise<RestoreRecoveryRunResult> {
   const slot = (scope[SLOT_PROPERTY] ??= {
     running: null,
-    failedInLastStep: false,
+    untold: null,
     undone: false,
   });
   if (slot.running !== null) return slot.running;
@@ -87,9 +88,9 @@ export function joinOrStartRecovery(
 }
 
 /**
- * `result`, seen together with the failed runs before it (ADR-0046 §6): P3 deletes the marker and
- * then `restore-check.started`. If only the second delete failed, the restored data is final and
- * the next run finds nothing to do. It then reports `restored`, not `not-needed`: the user was told
+ * `result`, seen together with the failed runs before it (ADR-0046 §6): if one of them set the
+ * restored data aside, or finished the restore up to the last deletes, the run after it finds that
+ * done and has nothing to tell by itself. It then reports what the failed run did: the user was told
  * that the restore had not finished.
  *
  * Failures in between change nothing. The memory ends with the first run that succeeds, and with a
@@ -100,16 +101,23 @@ function resultInRuntime(
   result: RestoreRecoveryRunResult,
 ): RestoreRecoveryRunResult {
   if (result.status === 'failed') {
-    if (result.failure === 'P3') slot.failedInLastStep = true;
-    if (result.failure === 'database-in-use' || result.failure === 'start-refused') {
-      slot.failedInLastStep = false;
-    }
+    const inUse = result.failure === 'database-in-use' || result.failure === 'start-refused';
+    slot.untold = inUse ? null : newsTogether(slot.untold, result.news ?? null);
     return result;
   }
-  const finishedBefore = slot.failedInLastStep;
-  slot.failedInLastStep = false;
-  if (result.status === 'undone') slot.undone = true;
-  return result.status === 'not-needed' && finishedBefore
-    ? { ...result, status: 'restored' }
-    : result;
+  const hasNews = result.status === 'restored' || result.status === 'undone';
+  const news = newsTogether(slot.untold, hasNews ? result : null);
+  slot.untold = null;
+  if (news?.status === 'undone') slot.undone = true;
+  return news === null ? result : { ...news, started: result.started };
+}
+
+/** The later news, but entries that an earlier run set aside stay mentioned. */
+function newsTogether(
+  earlier: RestoreRecoveryNews | null,
+  later: RestoreRecoveryNews | null,
+): RestoreRecoveryNews | null {
+  if (later === null || earlier === null) return later ?? earlier;
+  if (later.status !== 'undone' || earlier.status !== 'undone') return later;
+  return { status: 'undone', entriesAside: earlier.entriesAside || later.entriesAside };
 }

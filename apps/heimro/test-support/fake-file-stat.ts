@@ -46,6 +46,10 @@ export interface FakeFileStat extends FileStat {
   addTextFile(path: string, text: string): void;
   /** The text of the file stored at exactly `path`; null if none was given, or it is no file. */
   textAt(path: string): string | null;
+  /** Replaces the tag of the file or folder stored at exactly `path`; it moves with the entry. */
+  setTag(path: string, tag: FakeEntryTag): void;
+  /** The tag of the entry stored at exactly `path`; empty if it has none, or nothing is there. */
+  tagAt(path: string): FakeEntryTag;
   /** Adds a symbolic link at `path` pointing to `target` (absolute, or relative to its folder). */
   addSymlink(path: string, target: string): void;
   /** Adds an entry of another type (a socket, a device) at `path`. */
@@ -74,9 +78,22 @@ export interface FakeFileStat extends FileStat {
   readonly calls: readonly string[];
 }
 
+/** What a test knows about an entry and no call of `FileStat` shows. */
+export interface FakeEntryTag {
+  /** Which entry it is, whatever its name is now. */
+  readonly id?: string;
+  /** The number of a restore in the header of this database file (ADR-0055 §1). */
+  readonly restoreNumber?: number;
+}
+
 type Entry =
-  | { readonly type: 'directory' }
-  | { readonly type: 'file'; readonly size: number; readonly text?: string }
+  | { readonly type: 'directory'; readonly tag?: FakeEntryTag }
+  | {
+      readonly type: 'file';
+      readonly size: number;
+      readonly text?: string;
+      readonly tag?: FakeEntryTag;
+    }
   | { readonly type: 'symlink'; readonly target: string }
   | { readonly type: 'other' };
 
@@ -97,6 +114,15 @@ export function createFakeFileStat(): FakeFileStat {
     if (!tree.has(parent)) add(parent, { type: 'directory' });
     tree.set(path, entry);
   };
+  const tagAt = (path: string): FakeEntryTag => {
+    const entry = tree.get(path);
+    return entry?.type === 'file' || entry?.type === 'directory' ? (entry.tag ?? {}) : {};
+  };
+  /** Adds a file, or writes the one at `path` anew: it is the same entry then. */
+  const addFile = (path: string, content: { readonly size: number; readonly text?: string }) => {
+    const isSame = tree.get(path)?.type === 'file' && Object.keys(tagAt(path)).length > 0;
+    add(path, { type: 'file', ...content, ...(isSame ? { tag: tagAt(path) } : {}) });
+  };
   const record = (operation: FakeFileStatOperation, path: string): void => {
     calls.push(`${operation} ${path}`);
     const failure = failures.get(`${operation} ${path}`);
@@ -106,8 +132,16 @@ export function createFakeFileStat(): FakeFileStat {
 
   return {
     addDirectory: (path) => add(path, { type: 'directory' }),
-    addFile: (path, size) => add(path, { type: 'file', size }),
-    addTextFile: (path, text) => add(path, { type: 'file', size: text.length, text }),
+    addFile: (path, size) => addFile(path, { size }),
+    addTextFile: (path, text) => addFile(path, { size: text.length, text }),
+    setTag: (path, tag) => {
+      const entry = tree.get(path);
+      if (entry?.type !== 'file' && entry?.type !== 'directory') {
+        throw new FakeFileStatError('ENOENT');
+      }
+      tree.set(path, { ...entry, tag });
+    },
+    tagAt,
     textAt: (path) => {
       const entry = tree.get(path);
       return entry?.type === 'file' ? (entry.text ?? null) : null;

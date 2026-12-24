@@ -1,11 +1,12 @@
 /**
- * The one connection to `data/home.db` after an interrupted restore was finished or undone
- * (ADR-0012 amendment 1, ADR-0046 §2 step 6). Two ways lead to it:
+ * The one connection to `data/home.db` after a restore, or after the repair of an interrupted one
+ * (ADR-0012 amendment 1, ADR-0055 §3). Two ways lead to it:
  *
- * - `createRestoredDatabaseStart`: the restored data passed its check (R12) on an open connection.
- *   That connection becomes the app's one handle; `home.db` is not opened again.
- * - `startDatabaseAfterRestore`: no connection is open (`restored` by an earlier run, `undone`,
- *   `not-needed`), so the normal database start runs once.
+ * - `createRestoredDatabaseStart`, for the running restore only: the restored data passed its check
+ *   (R12) on an open connection. That connection becomes the app's one handle; `home.db` is not
+ *   opened again.
+ * - `startDatabaseAfterRestore`: no connection is open (after every start repair, and after a restore
+ *   that was rolled back), so the normal database start runs once.
  *
  * Both put their result into the database slot in one synchronous step, instead of the failed start
  * that sat there, so no other code sees the slot empty and opens `home.db` as well. Pure over

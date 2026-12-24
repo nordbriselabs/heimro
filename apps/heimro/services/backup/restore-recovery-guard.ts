@@ -29,9 +29,8 @@ import {
 } from './start-cleanup-guard';
 
 /**
- * Unfinished runs of one build after which no automatic run starts. Three, not two: a crash in the
- * restore check uses one and the rollback after it the next, which leaves one for a user or a
- * system that simply ends the app (ADR-0046 §3).
+ * Unfinished runs of one build after which no automatic run starts (ADR-0046 §3). Three, so a user or
+ * a system that simply ends the app once or twice does not stop the repair.
  */
 export const MAX_UNFINISHED_RECOVERIES = 3;
 

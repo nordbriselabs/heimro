@@ -31,6 +31,7 @@ const KNOWN_NAMES: ReadonlySet<string> = new Set([
   'RestoreSwapPathRefusedError',
   'RestoredConnectionNotClosedError',
   'RestoreMarkerReadError',
+  'HeaderCutShortError',
   // File adapters.
   'FileStatPathRefusedError',
   'FileStatFailedError',

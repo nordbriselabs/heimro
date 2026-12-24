@@ -16,6 +16,7 @@ import {
   it,
   jest,
 } from '@jest/globals';
+import { writeRestoreNumber } from '@nordbrise/home-core';
 import { sql } from 'drizzle-orm';
 import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-library';
 import { useEffect } from 'react';
@@ -159,7 +160,12 @@ const PROPERTY_ID = '01900000-0000-7000-8000-0000000000a1';
 const PHOTO = 'photo/0194f3a2-7c1e-7abc-8def-0123456789ab.jpg';
 const PHOTO_BYTES = new Uint8Array([1, 2, 3]);
 const CREATED_AT = 1_798_761_600_000;
-const NAME_OF = { old: 'Haus Muster', restored: 'Haus aus dem Backup' } as const;
+/** `restored` has the number of a passed check in its header, `unchecked` has none (ADR-0055 §1). */
+const NAME_OF = {
+  old: 'Haus Muster',
+  restored: 'Haus aus dem Backup',
+  unchecked: 'Haus aus einem ungeprüften Backup',
+} as const;
 type DataSet = keyof typeof NAME_OF;
 
 /** A migrated `home.db` per data set, as the app's own start creates it. */
@@ -224,12 +230,12 @@ function putMarker(): void {
 function beforeSwap(): void {
   usedDevice();
   putData('data', 'old');
-  putData('restore-staging', 'restored');
+  putData('restore-staging', 'unchecked');
   putPendingZip();
   putMarker();
 }
 
-/** Between R11's renames: the first row in which a start goes on with the restore. */
+/** The restore had passed, then a power loss undid the renames after R11's first one. */
 function interruptedRestore(): void {
   usedDevice();
   putData('data.previous', 'old');
@@ -296,10 +302,17 @@ beforeAll(() => {
     heldDatabase()?.connection?.database.all(
       sql`INSERT INTO property (id, name, created_at, updated_at) VALUES (${PROPERTY_ID}, ${NAME_OF[data]}, 1, 1)`,
     );
+    const status = heldDatabase()?.status;
+    if (status?.kind !== 'ready') throw new Error('test: the database did not start');
+    if (data === 'restored') writeRestoreNumber(status.database, CREATED_AT);
     endProcess();
     return readBytesOf(path('data/home.db'));
   };
-  databases = { old: createDatabase('old'), restored: createDatabase('restored') };
+  databases = {
+    old: createDatabase('old'),
+    restored: createDatabase('restored'),
+    unchecked: createDatabase('unchecked'),
+  };
 });
 
 // Every start loads the root layout's modules anew.
@@ -327,15 +340,54 @@ afterAll(() => {
   container().remove();
 });
 
-describe('every row of the start-up table (ADR-0012 §5)', () => {
+describe('what an interrupted restore can leave (ADR-0055 §3)', () => {
   it.each<[string, () => void, DataSet]>([
     [
-      'restore.json with data.previous/ and restore-staging/: the second rename of R11',
+      'restore.json with data.previous/ and a staging that has passed',
       interruptedRestore,
       'restored',
     ],
     [
-      'restore.json with data/ and data.previous/: R12',
+      'restore.json with data.previous/ and a staging without a number',
+      () => {
+        usedDevice();
+        putData('data.previous', 'old');
+        putData('restore-staging', 'unchecked');
+        putPendingZip();
+        putMarker();
+      },
+      'old',
+    ],
+    [
+      'a check that crashed: restore.json, data.previous/ and data/ without a number',
+      () => {
+        usedDevice();
+        putData('data.previous', 'old');
+        putData('data', 'unchecked');
+        putMarker();
+        writeBytes(path('restore-check.started'), new Uint8Array());
+      },
+      'old',
+    ],
+    [
+      'both markers',
+      () => {
+        interruptedRestore();
+        writeBytes(path('restore-rollback.json'), new Uint8Array());
+      },
+      'restored',
+    ],
+    [
+      'data.failed/ without a marker',
+      () => {
+        usedDevice();
+        putData('data', 'old');
+        putData('data.failed', 'unchecked');
+      },
+      'old',
+    ],
+    [
+      'restore.json with data/ and data.previous/: P1 is missing',
       () => {
         usedDevice();
         putData('data.previous', 'old');
@@ -360,7 +412,7 @@ describe('every row of the start-up table (ADR-0012 §5)', () => {
       'restore-rollback.json with data/ and data.previous/: the rollback from its first rename',
       () => {
         usedDevice();
-        putData('data', 'restored');
+        putData('data', 'unchecked');
         putData('data.previous', 'old');
         writeBytes(path('restore-rollback.json'), new Uint8Array());
       },
@@ -370,7 +422,7 @@ describe('every row of the start-up table (ADR-0012 §5)', () => {
       'restore-rollback.json with data.previous/ only: the second rename of the rollback',
       () => {
         usedDevice();
-        putData('data.failed', 'restored');
+        putData('data.failed', 'unchecked');
         putData('data.previous', 'old');
         writeBytes(path('restore-rollback.json'), new Uint8Array());
       },
@@ -380,7 +432,7 @@ describe('every row of the start-up table (ADR-0012 §5)', () => {
       'restore-rollback.json with data/ only: finish the rollback',
       () => {
         usedDevice();
-        putData('data.failed', 'restored');
+        putData('data.failed', 'unchecked');
         putData('data', 'old');
         writeBytes(path('restore-rollback.json'), new Uint8Array());
       },
@@ -433,21 +485,22 @@ describe('every row of the start-up table (ADR-0012 §5)', () => {
 
   it.each<[string, () => void]>([
     [
-      'both markers',
+      'no data set is left',
       () => {
-        interruptedRestore();
-        writeBytes(path('restore-rollback.json'), new Uint8Array());
+        usedDevice();
+        putData('data.failed', 'unchecked');
+        putData('restore-staging', 'unchecked');
+        putMarker();
       },
     ],
     [
-      'data.failed/ without a marker',
+      'a file where a folder belongs',
       () => {
-        usedDevice();
-        putData('data', 'old');
-        putData('data.failed', 'restored');
+        interruptedRestore();
+        writeBytes(path('data.failed'), new Uint8Array());
       },
     ],
-  ])('anything else opens and changes nothing: %s', async (_label, arrange) => {
+  ])('what a start refuses, it neither opens nor changes: %s', async (_label, arrange) => {
     arrange();
     const before = entries();
 
@@ -498,12 +551,12 @@ describe('every row of the start-up table (ADR-0012 §5)', () => {
     // An older safety backup must not be taken for this restore's.
     writeBytes(path('backups/safety/safety.zip'), PHOTO_BYTES);
     putMarker();
-    const kept = `data.damaged-${CREATED_AT}`;
 
     await openApp();
     await drawNotice();
     await settle();
     expectHomeShows('restored');
+    const kept = entries().find((name) => /^data.damaged-[0-9]+$/.test(name)) ?? 'none';
     expect(readBytesOf(path(`${kept}/home.db`))).toEqual(databases.old);
 
     await screen.unmount();
@@ -614,11 +667,11 @@ describe('after a failed repair (#305)', () => {
     // A message for the user: no path, no error text, no code.
     expect(screen.getByRole('header', { name: REPAIR_FAILED })).toBeOnTheScreen();
     expect(screen.queryByText(NOT_LOADED)).toBeNull();
-    expect(screen.queryByText(/secret|EIO|R11|restore-/)).toBeNull();
+    expect(screen.queryByText(/secret|EIO|staging|restore-/)).toBeNull();
     await fireEvent.press(screen.getByRole('button', { name: SUPPORT }));
     const draft = decodeURIComponent(String(openUrl.mock.calls[0]?.[0]));
     expect(draft).toContain('code: restore-recovery-failed');
-    expect(draft).toContain('details: R11-staging');
+    expect(draft).toContain('details: staging-to-data');
     expect(draft).not.toMatch(/secret|EIO|Haus/);
 
     await fireEvent.press(screen.getByRole('button', { name: RETRY }));
@@ -698,16 +751,16 @@ describe('the result of the repair (#305, ADR-0046 §6)', () => {
   /** The titles of all messages so far, over every start of the test. */
   const titles = () => jest.mocked(Alert.alert).mock.calls.map(([title]) => title);
 
-  /** R11 with an unreadable marker: undone, and `restore-staging/` is set aside. */
+  /** Before R11 with an unreadable marker: undone, and `restore-staging/` is set aside. */
   function undoneBeforeSwap(): void {
     usedDevice();
     putData('data', 'old');
-    putData('restore-staging', 'restored');
+    putData('restore-staging', 'unchecked');
     putPendingZip();
     writeBytes(path('restore.json'), asBytes('unreadable'));
   }
 
-  /** The restored data has passed its check, so the repair itself opens no database. */
+  /** The restore has passed, and only its marker is left. */
   function checkedRestore(): void {
     usedDevice();
     putData('data', 'restored');
@@ -717,9 +770,20 @@ describe('the result of the repair (#305, ADR-0046 §6)', () => {
 
   function rolledBack(): void {
     usedDevice();
-    putData('data', 'restored');
+    putData('data', 'unchecked');
     putData('data.previous', 'old');
     writeBytes(path('restore-rollback.json'), new Uint8Array());
+  }
+
+  function rolledBackAndMarked(): void {
+    rolledBack();
+    putMarker();
+  }
+
+  /** As `rolledBack`, but the restored data has a log that is not empty. */
+  function rolledBackWithLog(): void {
+    rolledBack();
+    writeBytes(path('data/home.db-wal'), PHOTO_BYTES);
   }
 
   /** Every call that `fails` accepts throws from now on; the others are noted. */
@@ -747,6 +811,14 @@ describe('the result of the repair (#305, ADR-0046 §6)', () => {
     ['restored', interruptedRestore, 'restored', RESTORED, /die Daten aus dem Backup/],
     ['undone', undoneBeforeSwap, 'old', UNDONE, /bisherigen Daten sind wieder da/],
     ['rolled back', rolledBack, 'old', UNDONE, /bisherigen Daten sind wieder da/],
+    // It must not say that nothing changed (ADR-0055, remaining risk 2).
+    [
+      'undone, with entries that may be aside',
+      rolledBackWithLog,
+      'old',
+      UNDONE,
+      /können fehlen.*Backup-Bildschirm.*nicht öffnen/,
+    ],
   ])('is said once, over the data: %s', async (_label, arrange, data, title, text) => {
     arrange();
     await openApp();
@@ -826,24 +898,29 @@ describe('the result of the repair (#305, ADR-0046 §6)', () => {
     expect(happened(`create ${NOTICED}`)).toBe(0);
   });
 
-  it('says "restored" after the retry if only restore-check.started was left', async () => {
-    interruptedRestore();
-    failCalls((call) => /^(unlink|delete) restore-check\.started$/.test(call));
-    await openApp();
-    await drawNotice();
-    await settle();
-    expect(screen.getByRole('header', { name: REPAIR_FAILED })).toBeOnTheScreen();
-    expect(entries()).not.toContain('restore.json');
-    expect(entries()).toContain('restore-check.started');
-    expect(titles()).toEqual([]);
+  it.each<[string, () => void, DataSet, string]>([
+    ['restored', interruptedRestore, 'restored', RESTORED],
+    ['undone', rolledBackAndMarked, 'old', UNDONE],
+  ])(
+    'says "%s" after the retry if only the marker was left',
+    async (_label, arrange, data, title) => {
+      arrange();
+      failCalls((call) => /^(unlink|delete) restore\.json$/.test(call));
+      await openApp();
+      await drawNotice();
+      await settle();
+      expect(screen.getByRole('header', { name: REPAIR_FAILED })).toBeOnTheScreen();
+      expect(entries().filter((name) => name.startsWith('restore'))).toEqual(['restore.json']);
+      expect(titles()).toEqual([]);
 
-    failCalls(() => false);
-    await fireEvent.press(screen.getByRole('button', { name: RETRY }));
-    await drawNotice();
+      failCalls(() => false);
+      await fireEvent.press(screen.getByRole('button', { name: RETRY }));
+      await drawNotice();
 
-    expectHomeShows('restored');
-    expect(titles()).toEqual([RESTORED]);
-  });
+      expectHomeShows(data);
+      expect(titles()).toEqual([title]);
+    },
+  );
 
   it.each<[string, () => void, DataSet, string]>([
     ['restored', checkedRestore, 'restored', RESTORED],
@@ -936,7 +1013,7 @@ describe('the backup screen after a failed repair (#305)', () => {
 
     const draft = decodeURIComponent(String(openUrl.mock.calls[0]?.[0]));
     expect(draft).toContain('code: restore-recovery-failed');
-    expect(draft).toContain('details: R11-staging');
+    expect(draft).toContain('details: staging-to-data');
   });
 
   it('asks only for the restart if nothing else helps', async () => {

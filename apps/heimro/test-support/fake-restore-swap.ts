@@ -1,6 +1,6 @@
 /**
  * The fake document directory, database and state helpers of the restore swap's tests: the swap in
- * a running app (`restore-swap.test.ts`) and start-up recovery (`restore-recovery.test.ts`).
+ * a running app (`restore-swap.test.ts`) and the start repair (`restore-recovery.test.ts`).
  * Outside `__tests__/`, because Jest runs every file there as a test file. Import it from tests
  * only.
  */
@@ -16,7 +16,7 @@ import {
   type RestoreSwapFiles,
   type SwapRestoredDataOutcome,
 } from '../services/backup/restore-swap';
-import { craftDatabase } from './crafted-backup';
+import { craftDatabase, HEADER_OFFSETS } from './crafted-backup';
 import { createFakeFileStat, type FakeFileStat } from './fake-file-stat';
 import { cutShortZip, storedZip } from './stored-zip';
 
@@ -53,8 +53,17 @@ const CHECK_STARTED = doc('restore-check.started');
 const PENDING = doc('backups/safety/pending.zip');
 const SAFETY = doc('backups/safety/safety.zip');
 
-const markerFor = (safety: RestoreSafety): RestoreMarker => ({
-  createdAt: CREATED_AT,
+/** The entries `setUpRestore` tags, so a test finds them under any name (`FakeEntryTag.id`). */
+const ENTRY_IDS = {
+  old: 'old data',
+  restored: 'restored data',
+  pending: 'pending.zip',
+  safety: 'earlier safety.zip',
+  marker: 'marker',
+} as const;
+
+const markerFor = (safety: RestoreSafety, createdAt = CREATED_AT): RestoreMarker => ({
+  createdAt,
   safety,
   files: [
     { path: PHOTO, size: PHOTO_SIZE },
@@ -85,8 +94,25 @@ interface FakeSwapFiles extends RestoreSwapFiles {
   failOn(mutation: Mutation, path: string): void;
   /** After `count` more mutations landed, every further one throws and changes nothing. */
   crashAfter(count: number): void;
-  /** What `readHeader` returns, or the error it rejects with; by default a header without a number. */
-  databaseHeader: Uint8Array | Error;
+  /**
+   * What `readHeader` returns, or the error it rejects with. By default null: a header with the
+   * number in the tag of the file (`FakeEntryTag.restoreNumber`), if it has one.
+   */
+  databaseHeader: Uint8Array | Error | null;
+}
+
+/** The first 100 bytes of a database with the number of the restore `number`, or without one. */
+function headerWith(number: number | undefined): Uint8Array {
+  if (number === undefined) return craftDatabase(100);
+  return craftDatabase(100, {
+    [HEADER_OFFSETS.applicationId]: Math.floor(number / 2 ** 32),
+    [HEADER_OFFSETS.userVersion]: number % 2 ** 32,
+  });
+}
+
+/** Puts `number` into the header of the `home.db` in `folder`; null takes it out. */
+function setNumber(stat: FakeFileStat, folder: string, number: number | null): void {
+  stat.setTag(real(`${folder}/home.db`), number === null ? {} : { restoreNumber: number });
 }
 
 function createFakeSwapFiles(): FakeSwapFiles {
@@ -116,11 +142,11 @@ function createFakeSwapFiles(): FakeSwapFiles {
     documentDirectory: DOCUMENT,
     fileStat,
     log,
-    databaseHeader: craftDatabase(100),
+    databaseHeader: null,
     readHeader: async (path) => {
       log.push(`read-header ${relative(path)}`);
       if (files.databaseHeader instanceof Error) throw files.databaseHeader;
-      return files.databaseHeader;
+      return files.databaseHeader ?? headerWith(fileStat.tagAt(real(path)).restoreNumber);
     },
     rename: (from, to) =>
       mutate('rename', [from, to], () => {
@@ -168,7 +194,7 @@ interface FakeDatabaseBehaviour {
 }
 
 function createFakeDatabase(
-  log: string[],
+  { log, fileStat }: Pick<FakeSwapFiles, 'log' | 'fileStat'>,
   behaviour: FakeDatabaseBehaviour,
 ): RestoredDatabase<FakeConnection> {
   let opened = 0;
@@ -188,6 +214,7 @@ function createFakeDatabase(
     writeNumber: (connection, number) => {
       log.push(`write-number ${connection.id} ${number}`);
       if (behaviour.numberError !== undefined) throw behaviour.numberError;
+      setNumber(fileStat, DATA, number);
     },
     close: (connection) => {
       log.push(`close ${connection.id}`);
@@ -221,6 +248,16 @@ function setUpRestore(files: FakeSwapFiles, setup: Setup = {}): RestoreMarker {
   stat.addDirectory(real(doc('backups/safety')));
   if (setup.pending ?? safety === 'zip') stat.addFile(real(PENDING), PENDING_ZIP_SIZE);
   if (setup.earlierSafety ?? true) stat.addFile(real(SAFETY), SAFETY_ZIP_SIZE);
+  const tagged = [
+    [DATA, ENTRY_IDS.old],
+    [STAGING, ENTRY_IDS.restored],
+    [MARKER, ENTRY_IDS.marker],
+    [PENDING, ENTRY_IDS.pending],
+    [SAFETY, ENTRY_IDS.safety],
+  ] as const;
+  for (const [path, id] of tagged) {
+    if (stat.lstat(path) !== null) stat.setTag(real(path), { id });
+  }
   if (setup.row === 'R11-second') stat.move(real(DATA), real(PREVIOUS));
   return markerFor(safety);
 }
@@ -236,7 +273,7 @@ interface Fixture {
 function fixture(setup: Setup = {}, behaviour: FakeDatabaseBehaviour = {}): Fixture {
   const files = createFakeSwapFiles();
   const marker = setUpRestore(files, setup);
-  const database = createFakeDatabase(files.log, behaviour);
+  const database = createFakeDatabase(files, behaviour);
   const reports: BackupReport[] = [];
   const source = setup.source ?? 'other';
   return {
@@ -273,14 +310,16 @@ function dataSetAt(stat: FakeFileStat, folder: string): DataSet {
   return 'other';
 }
 
-/** The row of the start-up table (ADR-0012 §5) the document directory is in. */
+/**
+ * What a step of the running restore leaves, by the names in the document directory (the rows of
+ * ADR-0012 §5). A start does not decide by them any more (ADR-0055 §3).
+ */
 type StartUpRow =
   | 'normal'
   | 'R11'
   | 'R11-second'
   | 'R12'
   | 'finish-pass'
-  | 'undo-staging'
   | 'rollback-first'
   | 'rollback-second'
   | 'rollback-finish'
@@ -302,7 +341,7 @@ function startUpRow(stat: FakeFileStat): StartUpRow {
     return 'anything-else';
   }
   if (rollback) {
-    if (staging) return data && !previous && !has(FAILED) ? 'undo-staging' : 'anything-else';
+    if (staging) return 'anything-else';
     if (data && previous) return 'rollback-first';
     if (!data && previous) return 'rollback-second';
     if (data && !previous) return 'rollback-finish';
@@ -311,11 +350,10 @@ function startUpRow(stat: FakeFileStat): StartUpRow {
   return data && !previous && !has(FAILED) ? 'normal' : 'anything-else';
 }
 
-/** Where the complete old and restored data sit in each row; what the row's action relies on. */
+/** Where the complete old and restored data sit in each row; what the start relies on. */
 function expectCompleteData(stat: FakeFileStat, row: StartUpRow, passed: boolean): void {
   switch (row) {
     case 'R11':
-    case 'undo-staging':
       expect([dataSetAt(stat, DATA), dataSetAt(stat, STAGING)]).toEqual(['old', 'restored']);
       return;
     case 'R11-second':
@@ -404,9 +442,11 @@ export {
   DISCARD,
   doc,
   DOCUMENT,
+  ENTRY_IDS,
   expectCompleteData,
   FAILED,
   fixture,
+  headerWith,
   InjectedFailure,
   INVOICE,
   LOST_PHOTO,
@@ -421,6 +461,7 @@ export {
   ROLLBACK,
   SAFETY,
   SAFETY_ZIP_SIZE,
+  setNumber,
   setUpRestore,
   sizeOf,
   STAGING,

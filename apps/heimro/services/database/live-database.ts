@@ -98,9 +98,10 @@ export interface HomeDatabaseStart {
 }
 
 /**
- * The start of `data/home.db` in its parts, for the start repair (`expo-restore-recovery.ts`): it
- * hands over a connection it opened itself, or runs the normal start, both over the same files,
- * clock and ID generator. Everything else calls `startLiveDatabase`. Creating it opens nothing.
+ * The start of `data/home.db` in its parts, over the same files, clock and ID generator: `start` is
+ * the normal start, which the start repair runs (`expo-restore-recovery.ts`); `deps` are for a
+ * connection the running restore opened itself (`start-after-restore.ts`). Everything else calls
+ * `startLiveDatabase`. Creating it opens nothing.
  *
  * @param reportError receives raw errors, whose text can name stored values.
  */

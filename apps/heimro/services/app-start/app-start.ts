@@ -70,8 +70,15 @@ export interface RepairProblem {
   readonly failure: RestoreRecoveryRunFailure | null;
 }
 
-/** What a repair that ended well did with the data; the app tells the user once (#305). */
-export type RepairResult = Extract<RestoreRecoveryRunResult['status'], 'restored' | 'undone'>;
+/**
+ * What a repair that ended well did with the data; the app tells the user once (#305). Each is a key
+ * below `repairResult` in `i18n/de.ts`.
+ */
+export type RepairResult =
+  | 'restored'
+  | 'undone'
+  /** Undone, but data that was set aside may hold newer entries (ADR-0055, remaining risk 2). */
+  | 'undoneEntriesAside';
 
 /** The app start of one runtime. */
 interface AppStartSlot {
@@ -288,8 +295,11 @@ function rememberEnd(slot: AppStartSlot, result: RestoreRecoveryRetryResult): vo
     return;
   }
   slot.repairFailure = null;
-  // `not-needed` changed nothing, so a result that still waits stays true.
-  if (result.status !== 'not-needed') slot.repairResult = result.status;
+  // `repaired` and `not-needed` have nothing to tell, so a result that still waits stays.
+  if (result.status === 'restored') slot.repairResult = 'restored';
+  if (result.status === 'undone') {
+    slot.repairResult = result.entriesAside ? 'undoneEntriesAside' : 'undone';
+  }
 }
 
 /** Not if the guard stopped the repair. If none started, the run before has decided it already. */

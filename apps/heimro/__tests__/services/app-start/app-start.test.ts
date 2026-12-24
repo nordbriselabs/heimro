@@ -41,9 +41,11 @@ const FAILED: StartedDatabase = {
   dataFolder: 'unexpected',
 };
 
+const UNDONE = { status: 'undone', entriesAside: false } as const;
+
 const failedResult = (stoppedByGuard: boolean): RestoreRecoveryRunResult => ({
   status: 'failed',
-  failure: stoppedByGuard ? 'crash-guard' : 'P1',
+  failure: stoppedByGuard ? 'crash-guard' : 'delete-marker',
   stoppedByGuard,
   restartRequired: false,
   started: FAILED,
@@ -191,7 +193,7 @@ describe('retryRepairBehindNotice and repairProblem (#305)', () => {
 
   it('runs the retry behind a new notice; a second tap starts nothing', async () => {
     await failFirst(failedResult(false));
-    expect(problem(FAILED)).toEqual({ kind: 'failed', failure: 'P1' });
+    expect(problem(FAILED)).toEqual({ kind: 'failed', failure: 'delete-marker' });
 
     const first = retryRepairBehindNotice(deps, scope);
     const second = retryRepairBehindNotice(deps, scope);
@@ -259,7 +261,10 @@ describe('retryRepairBehindNotice and repairProblem (#305)', () => {
     });
 
     expect(events).toEqual(['retry', 'data access']);
-    expect(problem(failedStart(true))).toEqual({ kind: 'restart-required', failure: 'P1' });
+    expect(problem(failedStart(true))).toEqual({
+      kind: 'restart-required',
+      failure: 'delete-marker',
+    });
   });
 
   it.each<[string, StartedDatabase | undefined, readonly string[]]>([
@@ -291,25 +296,41 @@ describe('showRepairResult (#305, ADR-0046 §6)', () => {
   const showNow = (held: StartedDatabase | undefined): void =>
     showRepairResult(held?.status, { show, recordShown }, scope);
 
-  it.each(['restored', 'undone'] as const)('shows "%s" once, then records it', async (status) => {
-    await repairEndsWith({ status, started: READY });
+  it.each<[RepairResult, RestoreRecoveryRunResult]>([
+    ['restored', { status: 'restored', started: READY }],
+    ['undone', { ...UNDONE, started: READY }],
+    ['undoneEntriesAside', { status: 'undone', entriesAside: true, started: READY }],
+  ])('shows "%s" once, then records it', async (shown, result) => {
+    await repairEndsWith(result);
 
     showNow(READY);
     showNow(READY);
 
-    expect(events).toEqual([`shows ${status}`, 'recorded']);
+    expect(events).toEqual([`shows ${shown}`, 'recorded']);
   });
 
-  it('shows nothing without a result', async () => {
+  it.each(['not-needed', 'repaired'] as const)('shows nothing after "%s"', async (status) => {
     showNow(READY);
-    await repairEndsWith({ status: 'not-needed', started: READY });
+    await repairEndsWith({ status, started: READY });
     showNow(READY);
 
     expect(events).toEqual([]);
   });
 
+  it.each(['not-needed', 'repaired'] as const)(
+    'keeps a result that waits over a later "%s"',
+    async (status) => {
+      await repairEndsWith({ status: 'restored', started: FAILED });
+      await repairEndsWith({ status, started: READY });
+
+      showNow(READY);
+
+      expect(events).toEqual(['shows restored', 'recorded']);
+    },
+  );
+
   it('keeps the result until the database is open', async () => {
-    await repairEndsWith({ status: 'undone', started: FAILED });
+    await repairEndsWith({ ...UNDONE, started: FAILED });
     showNow(FAILED);
     showNow(undefined);
     expect(events).toEqual([]);
@@ -341,7 +362,7 @@ describe('showRepairResult (#305, ADR-0046 §6)', () => {
   });
 
   it('records nothing if showing it fails', async () => {
-    await repairEndsWith({ status: 'undone', started: READY });
+    await repairEndsWith({ ...UNDONE, started: READY });
     show.mockImplementationOnce(() => {
       throw new Error('no window');
     });
@@ -377,7 +398,7 @@ describe('repairBehindNotice', () => {
       { status: 'restored', started: READY },
       ['data access', 'cleanup', 'housekeeping'],
     ],
-    ['undone', { status: 'undone', started: READY }, ['data access', 'cleanup', 'housekeeping']],
+    ['undone', { ...UNDONE, started: READY }, ['data access', 'cleanup', 'housekeeping']],
     [
       'finished, but the database did not open',
       { status: 'not-needed', started: FAILED },

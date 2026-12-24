@@ -634,12 +634,17 @@ describe('beginRestore, refused by the cleanup of R0', () => {
   });
 });
 
-describe('beginRestore and the P3 memory of an earlier repair (ADR-0046 §6)', () => {
+describe('beginRestore and what a failed repair had done already (ADR-0046 §6)', () => {
   const run = (result: Partial<RestoreRecoveryRunResult>) =>
     joinOrStartRecovery(async () => result as RestoreRecoveryRunResult, scope);
+  const failedLast = {
+    status: 'failed',
+    failure: 'delete-marker',
+    news: { status: 'restored' },
+  } as const;
 
   it('forgets it, so a later run does not say "restored"', async () => {
-    await run({ status: 'failed', failure: 'P3' });
+    await run(failedLast);
 
     await begin();
 
@@ -647,7 +652,7 @@ describe('beginRestore and the P3 memory of an earlier repair (ADR-0046 §6)', (
   });
 
   it('keeps it if the restore was refused', async () => {
-    await run({ status: 'failed', failure: 'P3' });
+    await run(failedLast);
     holdRestoreRecoveryFailed({ restartRequired: true, scope });
 
     await begin();

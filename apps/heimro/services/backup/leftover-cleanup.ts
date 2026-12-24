@@ -133,9 +133,9 @@ export interface LeftoverCleanupOptions {
    * `() => heldDatabase() !== undefined` (`live-database-slot.ts`). While it is false, the
    * cleanup leaves `snapshots/` alone.
    *
-   * The start repair (`run-restore-recovery.ts`) fills the slot with a placeholder first, and R12
-   * can still write a copy after that. That is safe only because the repair holds the data lock
-   * from before its first step until its database start is done, so no cleanup runs in between.
+   * The start repair (`run-restore-recovery.ts`) fills the slot with a placeholder first, and its
+   * database start can still write a copy after that. That is safe only because the repair holds the
+   * data lock from before its first step until that start is done, so no cleanup runs in between.
    */
   readonly snapshotWritesSettled: () => boolean;
 }

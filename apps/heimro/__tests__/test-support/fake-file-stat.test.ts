@@ -195,6 +195,44 @@ describe('the text of a file', () => {
   });
 });
 
+describe('the tag of an entry', () => {
+  it('moves with the entry, survives a new content, and is no part of lstat', () => {
+    fake.addDirectory('/a');
+    fake.addFile('/a/file', 1);
+    fake.setTag('/a', { id: 'folder' });
+    fake.setTag('/a/file', { restoreNumber: 7 });
+
+    fake.move('/a', '/b');
+    fake.addFile('/b/file', 2);
+
+    expect([fake.tagAt('/b'), fake.tagAt('/b/file')]).toEqual([
+      { id: 'folder' },
+      { restoreNumber: 7 },
+    ]);
+    expect(fake.lstat('/b/file')).toEqual({ type: 'file', size: 2 });
+    fake.setTag('/b/file', {});
+    expect(fake.tagAt('/b/file')).toEqual({});
+  });
+
+  it('goes with the entry: a new one at its name has none', () => {
+    fake.addFile('/a', 1);
+    fake.setTag('/a', { id: 'one' });
+    fake.remove('/a');
+    fake.addFile('/a', 1);
+
+    expect(fake.tagAt('/a')).toEqual({});
+  });
+
+  it('is only for files and folders that are there', () => {
+    fake.addSymlink('/link', '/');
+
+    for (const path of ['/none', '/link']) {
+      expect(errnoOf(() => fake.setTag(path, { id: 'x' }))).toBe('ENOENT');
+      expect(fake.tagAt(path)).toEqual({});
+    }
+  });
+});
+
 describe('calls and failures', () => {
   it('records every call in order', () => {
     fake.addDirectory('/a');

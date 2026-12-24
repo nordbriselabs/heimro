@@ -38,10 +38,10 @@
  * folder at the name is never removed – a link makes that cleanup step fail.
  *
  * **Reading** (§5): an existing marker is `valid`, `unreadable` (empty, truncated, not JSON, wrong
- * types, too large – no `fsync`, so a power loss can cut it short) or of an `unknown-version`,
- * exactly the cases the start-up table tells apart. Bad content never throws; only a file that
- * cannot be read at all, or a link at the marker's name, does, and the recovery step then fails
- * (`restore-recovery-failed`).
+ * types, too large – no `fsync`, so a power loss can cut it short) or of an `unknown-version`. Bad
+ * content never throws; only a file that cannot be read at all, or a link at the marker's name,
+ * does. The start repair refuses only an unknown version and a link; else the marker decides nothing
+ * but its message (ADR-0055 §3).
  *
  * No error holds a path or a value from the marker: messages are fixed, `step` and `reason` are
  * fixed identifiers, and the original error is the hidden `cause` (ADR-0012 §11, ADR-0025 §6).
@@ -117,7 +117,7 @@ export type RestoreMarkerUnreadableReason =
 export type RestoreMarkerClassification =
   /** A marker of version 1 that passed every check. */
   | { readonly status: 'valid'; readonly marker: RestoreMarker }
-  /** The start-up table's unreadable marker: undo before or between R11's renames, roll back at R12. */
+  /** Says nothing, and stops nothing: a start does not decide by the marker (ADR-0055 §3). */
   | { readonly status: 'unreadable'; readonly reason: RestoreMarkerUnreadableReason }
   /** A positive `marker_version` this app does not know: `restore-recovery-failed`. */
   | { readonly status: 'unknown-version'; readonly markerVersion: number };
@@ -263,8 +263,9 @@ export type RestoreMarkerReadStep =
 
 /**
  * The marker could not be read at all – a link or folder at its name, or an I/O error – so its
- * content is unknown. Start-up recovery then fails (`restore-recovery-failed`) rather than act on
- * a guess. The original error is the hidden `cause`; `message` holds no path.
+ * content is unknown. The start repair refuses a link or folder there before it reads; an I/O error
+ * it only reports and goes on, since the marker decides no step (ADR-0055 §3). The original error is
+ * the hidden `cause`; `message` holds no path.
  */
 export class RestoreMarkerReadError extends Error {
   override readonly name = 'RestoreMarkerReadError';

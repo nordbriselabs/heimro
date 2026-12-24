@@ -31,7 +31,7 @@ import { runDataOperation, type DataOperationOutcome } from './data-operation';
 import { earlierRuntime, type RuntimeCount } from './earlier-runtime';
 import { LeftoverCleanupFailedError, type LeftoverCleanupOptions } from './leftover-cleanup';
 import type { RestoreLatch } from './restore-latch';
-import { forgetFailedLastStep, type RestoreRecoveryScope } from './restore-recovery-slot';
+import { forgetUntoldNews, type RestoreRecoveryScope } from './restore-recovery-slot';
 
 /** What `beginRestore` needs. */
 export interface BeginRestoreOptions {
@@ -170,7 +170,7 @@ async function runUnderLock<T>(
       // `refuse` saw a start in this same synchronous step, so only a wiring error can empty it.
       if (started === undefined)
         throw new Error('the database slot was emptied during the cleanup');
-      forgetFailedLastStep(scope);
+      forgetUntoldNews(scope);
       return restore(started);
     },
   );

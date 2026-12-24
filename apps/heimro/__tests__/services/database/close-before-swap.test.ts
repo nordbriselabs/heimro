@@ -391,7 +391,7 @@ describe('closeBeforeSwap, not shown closed', () => {
       startDatabase: start,
       report: () => undefined,
       scope,
-    } as unknown as RunRestoreRecoveryOptions<unknown>;
+    } as unknown as RunRestoreRecoveryOptions;
     await expect(runRestoreRecovery(repair)).resolves.toMatchObject({
       status: 'failed',
       failure: 'database-in-use',

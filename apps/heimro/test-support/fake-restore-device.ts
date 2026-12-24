@@ -1,10 +1,11 @@
 /**
- * A fake device whose app can end at any step of the start repair, for tests over several starts
- * (ADR-0046 §9). `startApp` runs one start of the app on a `DeviceState` and returns the state it
- * leaves; a test passes that to the next start, after `endProcess` or `reloadRuntime`.
+ * A fake device whose app can end at any step of a restore or of the start repair, for tests over
+ * several starts (ADR-0046 §9, ADR-0055). `runSwap` runs R11 to P3 of the running restore, `startApp`
+ * one start of the app, each on a `DeviceState`, and returns the state it leaves; a test passes that
+ * to the next start, after `endProcess`, `losePower` or `reloadRuntime`.
  *
- * Every call of the repair to the platform is a step: the guard file, the latch, `FileStat`, the
- * swap's file operations, reading the marker and the database. When the app ends at a step, that
+ * Every call to the platform is a step: the guard file, the latch, `FileStat`, the swap's file
+ * operations, reading the marker and a header, and the database. When the app ends at a step, that
  * step and every later one throws and changes nothing, so whatever the code still does has no
  * effect, as if it had never run. The code itself is the real one, from `restoreRecoveryNeed` to the
  * database slot.
@@ -12,10 +13,9 @@
  * `restore.json` and `restore.json.partial` are files with a text, part of `DeviceState.files`.
  * `writeMarker` writes them with the real R9, step by step, and `losePower` cuts them short.
  *
- * Outside `__tests__/`, because Jest runs every file there as a test file. Import it from tests
- * only. A test file mocks `setUpConnection`, `runMigrations` and `ensureDeviceId` of home-core.
+ * Outside `__tests__/`, because Jest runs every file there as a test file. Import it from tests only.
  */
-import type { SyncDeps } from '@nordbrise/home-core';
+import type { DeviceId, MigratedDatabase } from '@nordbrise/home-core';
 
 import type { ReadableFile, WritableFile } from '../services/backup/backup-archive';
 import {
@@ -35,6 +35,12 @@ import {
   type RestoreMarkerFiles,
 } from '../services/backup/restore-marker';
 import {
+  swapRestoredData,
+  type RestoredDatabase,
+  type RestoreSource,
+  type SwapRestoredDataOutcome,
+} from '../services/backup/restore-swap';
+import {
   retryRestoreRecovery,
   runRestoreRecovery,
   type RestoreRecoveryRetryResult,
@@ -48,12 +54,7 @@ import {
   type SlotScope,
 } from '../services/database/live-database-slot';
 import { restoreRecoveryNeed } from '../services/database/restore-recovery-need';
-import type {
-  OpenedDatabase,
-  StartedDatabase,
-  SyncDatabase,
-} from '../services/database/start-database';
-import { createFakeDatabaseFiles } from './fake-database-files';
+import type { StartedDatabase } from '../services/database/start-database';
 import type { FakeFileStatSnapshot } from './fake-file-stat';
 import {
   cleanUpAfterStart,
@@ -61,8 +62,11 @@ import {
   DATA,
   doc,
   DOCUMENT,
+  headerWith,
   MARKER,
+  PENDING,
   real,
+  setNumber,
   type FakeConnection,
   type FakeSwapFiles,
 } from './fake-restore-swap';
@@ -105,17 +109,42 @@ export interface AppStart {
    * effect; the app goes on.
    */
   readonly fails?: (step: DeviceStep) => boolean | 'landed';
-  /** What `PRAGMA quick_check` says. Default true. */
-  readonly checkPasses?: boolean;
   /** Whether the user taps "Erneut versuchen" once, if the automatic run failed. */
   readonly retries?: boolean;
   readonly build?: string;
 }
 
-/** A delete or a rename that `losePower` can take back. Paths are as the app names them. */
+/** A change that never was synced, so `losePower` can take it back. Paths are as the app names them. */
 export type FileChange =
   | { readonly kind: 'delete'; readonly path: string; readonly entries: FakeFileStatSnapshot }
-  | { readonly kind: 'rename'; readonly from: string; readonly to: string };
+  | {
+      readonly kind: 'rename';
+      readonly from: string;
+      readonly to: string;
+      /** The entry that was moved (`FakeEntryTag.id`); undefined if it has no tag. */
+      readonly id: string | undefined;
+    }
+  /** The checkpoint wrote the number into `home.db` of the folder `id`, but did not sync it yet. */
+  | { readonly kind: 'number'; readonly id: string | undefined };
+
+/** How one run of the swap goes. */
+export interface SwapStart extends Pick<AppStart, 'endsAt' | 'fails'> {
+  /** What the user restores from. Default `other`. */
+  readonly source?: RestoreSource;
+  /** What `PRAGMA quick_check` says. Default true. */
+  readonly checkPasses?: boolean;
+}
+
+/** What R11 to P3 of the running restore did. */
+export interface SwapRunOutcome {
+  /** True if the app ended at a step; `outcome` is then null. */
+  readonly ended: boolean;
+  readonly outcome: SwapRestoredDataOutcome<FakeConnection> | null;
+  readonly steps: readonly DeviceStep[];
+  readonly violations: readonly string[];
+  readonly changes: readonly FileChange[];
+  readonly after: DeviceState;
+}
 
 /** What one start did. */
 export interface AppStartOutcome {
@@ -175,10 +204,18 @@ const TOP_NAMES = [
   RESTORE_CHECK_STARTED,
 ];
 
-const syncDeps: SyncDeps = {
-  clock: { now: () => new Date(DEVICE_NOW) },
-  newId: () => '017f22e2-79b0-7cc3-98c4-dc0c0c07398f',
-};
+const DEVICE_ID = '017f22e2-79b0-7cc3-98c4-dc0c0c07398f' as DeviceId;
+
+/** The only entries a start may delete (ADR-0055 §3). */
+const DELETED_BY_A_START: readonly string[] = [
+  RESTORE_MARKER_FILE,
+  RESTORE_ROLLBACK_MARKER_FILE,
+  RESTORE_CHECK_STARTED,
+];
+
+/** The log of the restored `home.db` after the commit of the number, and its size. */
+const LOG = `${DATA}/home.db-wal`;
+const LOG_SIZE = 4152;
 
 /** Thrown by every step from the moment the app ended. */
 class AppEnded extends Error {
@@ -231,14 +268,18 @@ export function endProcess(state: DeviceState): DeviceState {
  * first `length` characters of `restore.json` and `restore.json.partial` are left.
  *
  * The changes in `lost`, given in the order they were made, never reached the disk. They are taken
- * back from the last to the first: a deleted entry is there again, whole, and a renamed one has its
- * earlier name with whatever was written into it since. A change stays if a later one that did reach
- * the disk is in its way.
+ * back from the last to the first: a deleted entry is there again, whole, a renamed one has its
+ * earlier name with whatever was written into it since, and a number is only in the log. A change
+ * stays if a later one that did reach the disk is in its way. So does a rename whose entry is not at
+ * its target any more: another entry that has that name now is never moved.
+ *
+ * `pendingZipSize` is what is left of `pending.zip` under either name, null for nothing.
  */
 export function losePower(
   state: DeviceState,
   length = CUT_MARKER_LENGTH,
   lost: readonly FileChange[] = [],
+  pendingZipSize?: number | null,
 ): DeviceState {
   const { fileStat } = filesOf(state);
   for (const path of [real(MARKER), real(MARKER_PARTIAL)]) {
@@ -248,23 +289,41 @@ export function losePower(
   const isFree = (path: string): boolean => fileStat.lstat(path) === null;
   for (const change of [...lost].reverse()) {
     if (change.kind === 'rename') {
-      if (isFree(change.from) && !isFree(change.to)) {
-        fileStat.move(real(change.to), real(change.from));
-      }
+      const isThere = !isFree(change.to) && fileStat.tagAt(real(change.to)).id === change.id;
+      if (isFree(change.from) && isThere) fileStat.move(real(change.to), real(change.from));
+    } else if (change.kind === 'number') {
+      const folder = pathOf(fileStat.snapshot(), change.id);
+      if (folder !== null) fileStat.setTag(`${folder}/home.db`, {});
     } else if (isFree(change.path)) {
       fileStat.restore([...fileStat.snapshot(), ...change.entries]);
     }
   }
+  for (const path of [PENDING, `${PENDING}${PARTIAL_SUFFIX}`]) {
+    if (pendingZipSize === undefined || isFree(path)) continue;
+    if (pendingZipSize === null) fileStat.remove(real(path));
+    else fileStat.addFile(real(path), pendingZipSize);
+  }
   return { ...endProcess(state), files: fileStat.snapshot() };
 }
 
-/** The app is used after a start: the user `adds` `ADDED_ENTRY` or nothing, and the real cleanup runs. */
+/** The real path of the entry `id` in `snapshot`, or null. */
+export function pathOf(snapshot: FakeFileStatSnapshot, id: string | undefined): string | null {
+  const found = snapshot.find(
+    ([, entry]) => id !== undefined && 'tag' in entry && entry.tag?.id === id,
+  );
+  return found?.[0] ?? null;
+}
+
+/**
+ * The app is used after a start: the user adds the file `adds`, by default `ADDED_ENTRY`, or nothing,
+ * and the real cleanup runs.
+ */
 export function runSession(
   state: DeviceState,
-  { adds = true }: { readonly adds?: boolean } = {},
+  { adds = ADDED_ENTRY }: { readonly adds?: string | null } = {},
 ): Pick<AppStartOutcome, 'after' | 'changes'> {
   const files = filesOf(state);
-  if (adds) files.fileStat.addFile(real(ADDED_ENTRY), ADDED_ENTRY_SIZE);
+  if (adds !== null) files.fileStat.addFile(real(adds), ADDED_ENTRY_SIZE);
   const changes: FileChange[] = [];
   cleanUpAfterStart(noteChanges(files, changes), DEVICE_NOW);
   // The cleanup deletes a guard file that stayed too; the fake keeps it outside `files`.
@@ -284,8 +343,9 @@ function noteChanges(files: FakeSwapFiles, changes: FileChange[]): FakeSwapFiles
   return {
     ...files,
     rename: (from, to) => {
+      const { id } = files.fileStat.tagAt(real(from));
       files.rename(from, to);
-      changes.push({ kind: 'rename', from, to });
+      changes.push({ kind: 'rename', from, to, id });
     },
     removeFile: (path) => noted(path, () => files.removeFile(path)),
     removeDirectory: (path) => noted(path, () => files.removeDirectory(path)),
@@ -318,9 +378,9 @@ function repairNeed(files: FakeSwapFiles) {
   });
 }
 
-/** One start of the app as #304 will do it: the repair if it is needed, else the normal start. */
+/** One start of the app: the repair if it is needed, else the normal start. */
 export async function startApp(state: DeviceState, start: AppStart = {}): Promise<AppStartOutcome> {
-  const runtime = createRuntime(state, start);
+  const runtime = createRuntime(state, start, 'start');
   let automatic: RestoreRecoveryRunResult | null = null;
   let retry: RestoreRecoveryRetryResult | null = null;
   if (repairNeed(filesOf(state)) === 'not-needed') runtime.startNormally();
@@ -345,6 +405,35 @@ export async function startApp(state: DeviceState, start: AppStart = {}): Promis
 }
 
 /**
+ * R11 to P3 in the running app, with the real `swapRestoredData`: the live connection is closed, and
+ * R9 took the latch. After `restored` the connection is the app's one handle.
+ */
+export async function runSwap(
+  state: DeviceState,
+  marker: RestoreMarker,
+  { source = 'other', checkPasses = true, ...start }: SwapStart = {},
+): Promise<SwapRunOutcome> {
+  const running = { ...state, latchHeld: true, openConnections: 0 };
+  const runtime = createRuntime(running, start, 'restore');
+  const outcome = await swapRestoredData({
+    files: runtime.swapFiles,
+    database: runtime.restoredDatabase(checkPasses),
+    marker,
+    source,
+    report: (entry) => runtime.reports.push(entry),
+  });
+  const ended = runtime.hasEnded();
+  return {
+    ended,
+    outcome: ended ? null : outcome,
+    steps: runtime.steps,
+    violations: runtime.violations,
+    changes: runtime.changes,
+    after: runtime.state(),
+  };
+}
+
+/**
  * R9 in the running app: writes `restore.json` with the real `writeRestoreMarker`. Only the marker's
  * own steps; the latch and the other steps of a restore are not taken here.
  */
@@ -353,7 +442,7 @@ export async function writeMarker(
   marker: RestoreMarker,
   start: Pick<AppStart, 'endsAt' | 'fails'> = {},
 ): Promise<MarkerWriteOutcome> {
-  const runtime = createRuntime(state, start);
+  const runtime = createRuntime(state, start, 'restore');
   let error: unknown = null;
   try {
     await writeRestoreMarker(runtime.markerFiles, marker);
@@ -400,8 +489,12 @@ function createStepper({ endsAt, fails }: AppStart) {
   return { steps, step, hasEnded: () => ended };
 }
 
-/** One JavaScript runtime over `state`: its own slot and lock, and the ports of the repair. */
-function createRuntime(state: DeviceState, start: AppStart) {
+/**
+ * One JavaScript runtime over `state`: its own slot and lock, and the ports of the repair and of the
+ * running restore. In a `start`, each touch of a ZIP, each delete of more than the markers and the
+ * check file, and each new file is a violation (ADR-0055 §3).
+ */
+function createRuntime(state: DeviceState, start: AppStart, kind: 'start' | 'restore') {
   const changes: FileChange[] = [];
   const files = noteChanges(filesOf(state), changes);
   const { steps, step, hasEnded } = createStepper(start);
@@ -411,43 +504,67 @@ function createRuntime(state: DeviceState, start: AppStart) {
   const reports: BackupReport[] = [];
   let { guard, latchHeld, openConnections } = state;
   let connections = 0;
-  const databases = new WeakMap<FakeConnection, SyncDatabase>();
+  /** The number that is only in the log so far. */
+  let committed: number | null = null;
 
   const relative = (path: string): string => path.slice(DOCUMENT.length + 1);
+  const notByAStart = (allowed: boolean, what: string): void => {
+    if (kind === 'start' && !allowed) violations.push(`a start ${what}`);
+  };
+  const touch = (path: string): void =>
+    notByAStart(!relative(path).startsWith('backups'), `touched ${relative(path)}`);
 
   function connect(): FakeConnection {
     if (openConnections > 0) violations.push('a second connection to home.db');
     if (files.fileStat.lstat(`${DATA}/home.db`) === null) violations.push('opened without home.db');
     openConnections += 1;
     connections += 1;
-    const connection = { id: connections };
-    databases.set(connection, { connection } as unknown as SyncDatabase);
-    return connection;
+    return { id: connections };
   }
-  function databaseOf(connection: FakeConnection): SyncDatabase {
-    const database = databases.get(connection);
-    if (database === undefined) throw new Error('fake device: an unknown connection');
-    return database;
+  /** Brings a committed number into the file, as a checkpoint does. */
+  function checkpoint(): void {
+    if (committed !== null) setNumber(files.fileStat, DATA, committed);
+  }
+  function emptyLog(): void {
+    if (committed !== null) files.fileStat.addFile(real(LOG), 0);
+    committed = null;
   }
   const close = (): void =>
     step('close', { changes: true }, () => {
       openConnections -= 1;
+      checkpoint();
+      emptyLog();
     });
-  const asOpenedDatabase = (connection: FakeConnection): OpenedDatabase => ({
-    database: databaseOf(connection),
+
+  const restoredDatabase = (checkPasses: boolean): RestoredDatabase<FakeConnection> => ({
+    open: async () => step('open', { changes: true, waits: true }, connect),
+    quickCheck: async () => step('quick check', { waits: true }, () => checkPasses),
+    writeNumber: (_connection, number) => {
+      step('commit number', { changes: true }, () => {
+        committed = number;
+        files.fileStat.addFile(real(LOG), LOG_SIZE);
+      });
+      // The pages first, then the sync: in between, only the memory of the system has them.
+      const { id } = files.fileStat.tagAt(real(DATA));
+      const unsynced: FileChange = { kind: 'number', id };
+      step('checkpoint number', { changes: true }, () => {
+        checkpoint();
+        changes.push(unsynced);
+      });
+      step('sync number', { changes: true }, () => {
+        changes.splice(changes.indexOf(unsynced), 1);
+        emptyLog();
+      });
+    },
     close,
   });
 
   function startDatabase(): StartedDatabase {
-    const connection = asOpenedDatabase(step('open normally', { changes: true }, connect));
+    step('open normally', { changes: true }, connect);
+    const database = {} as MigratedDatabase;
     return {
-      status: {
-        kind: 'ready',
-        database: connection.database as never,
-        deviceId: syncDeps.newId() as never,
-        snapshotPath: null,
-      },
-      connection,
+      status: { kind: 'ready', database, deviceId: DEVICE_ID, snapshotPath: null },
+      connection: { database, close },
       dataFolder: 'ready',
     };
   }
@@ -474,23 +591,43 @@ function createRuntime(state: DeviceState, start: AppStart) {
     ...files,
     fileStat: {
       ...files.fileStat,
-      lstat: (path) => step(`lstat ${relative(path)}`, {}, () => files.fileStat.lstat(path)),
+      lstat: (path) =>
+        step(`lstat ${relative(path)}`, {}, () => {
+          touch(path);
+          return files.fileStat.lstat(path);
+        }),
       realpath: (path) =>
         step(`realpath ${relative(path)}`, {}, () => files.fileStat.realpath(path)),
     },
+    readHeader: async (path) =>
+      step(`read header ${relative(path)}`, { waits: true }, () => {
+        const { restoreNumber } = files.fileStat.tagAt(real(path));
+        return headerWith(restoreNumber);
+      }),
     rename: (from, to) =>
       step(`rename ${relative(from)} ${relative(to)}`, { changes: true }, () => {
+        touch(from);
         if (openConnections > 0 && (from === DATA || to === DATA)) {
           violations.push('renamed data/ under an open connection');
         }
         files.rename(from, to);
       }),
     createEmptyFile: (path) =>
-      step(`create ${relative(path)}`, { changes: true }, () => files.createEmptyFile(path)),
+      step(`create ${relative(path)}`, { changes: true }, () => {
+        notByAStart(false, `created ${relative(path)}`);
+        files.createEmptyFile(path);
+      }),
     removeFile: (path) =>
-      step(`delete ${relative(path)}`, { changes: true }, () => files.removeFile(path)),
+      step(`delete ${relative(path)}`, { changes: true }, () => {
+        const name = relative(path);
+        notByAStart(DELETED_BY_A_START.includes(name), `deleted ${name}`);
+        files.removeFile(path);
+      }),
     removeDirectory: (path) =>
-      step(`delete ${relative(path)}`, { changes: true }, () => files.removeDirectory(path)),
+      step(`delete ${relative(path)}`, { changes: true }, () => {
+        notByAStart(false, `deleted ${relative(path)}`);
+        files.removeDirectory(path);
+      }),
   };
 
   const textAt = (path: string): string => {
@@ -540,7 +677,7 @@ function createRuntime(state: DeviceState, start: AppStart) {
     removeFile: swapFiles.removeFile,
   };
 
-  const options = (): RunRestoreRecoveryOptions<FakeConnection> => ({
+  const options = (): RunRestoreRecoveryOptions => ({
     lock,
     noticeDrawn: Promise.resolve(),
     guardFile,
@@ -558,28 +695,14 @@ function createRuntime(state: DeviceState, start: AppStart) {
             latchHeld = false;
           }),
       })),
-    loadRepair: (setUp) =>
+    loadRepair: () =>
       step('load file stat', {}, () => ({
         files: swapFiles,
-        database: {
-          open: async () => {
-            const connection = step('open', { changes: true, waits: true }, connect);
-            step('set up', {}, () => setUp(databaseOf(connection)));
-            return connection;
-          },
-          quickCheck: async () =>
-            step('quick check', { waits: true }, () => start.checkPasses ?? true),
-          writeNumber: () => {
-            violations.push('a start wrote the number of a restore');
-          },
-          close,
-        },
         readMarker: () => readRestoreMarker(markerFiles),
         now: () => DEVICE_NOW,
       })),
-    asOpenedDatabase,
-    databaseStart: { files: createFakeDatabaseFiles(), syncDeps, reportError: () => undefined },
     startDatabase,
+    reportDatabaseError: () => undefined,
     report: (entry) => reports.push(entry),
     scope,
   });
@@ -592,6 +715,8 @@ function createRuntime(state: DeviceState, start: AppStart) {
     changes,
     hasEnded,
     markerFiles,
+    swapFiles,
+    restoredDatabase,
     options,
     startNormally: () => {
       try {

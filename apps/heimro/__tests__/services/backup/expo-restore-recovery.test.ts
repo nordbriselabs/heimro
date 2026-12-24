@@ -10,6 +10,7 @@ import {
   it,
   jest,
 } from '@jest/globals';
+import { writeRestoreNumber } from '@nordbrise/home-core';
 
 import { encodeRestoreMarker } from '../../../services/backup/restore-marker';
 import type { RestoreRecoveryRunResult } from '../../../services/backup/run-restore-recovery';
@@ -86,11 +87,13 @@ const GUARD = 'restore-recovery.started';
 const OLD_PHOTO = 'photo/0194f3a2-7c1e-7abc-8def-0123456789aa.jpg';
 const NEW_PHOTO = 'photo/0194f3a2-7c1e-7abc-8def-0123456789ab.jpg';
 const PHOTO_BYTES = new Uint8Array([1, 2, 3]);
-/** Stored in each database file, so a test sees which one is open. */
-const VERSION_OF = { old: 1, restored: 2 } as const;
+const CREATED_AT = 1_798_761_600_000;
 
-/** A migrated `home.db` per data set, as the app's own start creates it. */
-let databases: Readonly<Record<keyof typeof VERSION_OF, Uint8Array>>;
+/**
+ * A migrated `home.db`, as the app's own start creates it and R5 leaves it, and the same with the
+ * number that R12 writes once the check has passed (ADR-0055 §1).
+ */
+let databases: Readonly<Record<'plain' | 'numbered', Uint8Array>>;
 /** Every call of the platform in this start. */
 let calls: string[];
 let warnings: ReturnType<typeof jest.spyOn>;
@@ -106,11 +109,12 @@ const entries = (): string[] => container().documentEntries();
 const guardText = (): string | null =>
   entries().includes(GUARD) ? String.fromCharCode(...readBytesOf(path(GUARD))) : null;
 
-/** The held connection's own database, through SQL. */
-function heldVersion(): unknown {
+/** Whether the held connection's own database has a number, through SQL; null if none is ready. */
+function heldIsNumbered(): boolean | null {
   const status = heldDatabase()?.status;
   if (status?.kind !== 'ready') return null;
-  return status.database.all<{ user_version: number }>('PRAGMA user_version')[0]?.user_version;
+  const [row] = status.database.all<{ application_id: number }>('PRAGMA application_id');
+  return row?.application_id !== 0;
 }
 
 /** The process ends: connections close, the latch is free, `globalThis` is new. */
@@ -133,11 +137,11 @@ function clearDocuments(): void {
 }
 
 /**
- * Old data in `oldData`, restored data in `restore-staging/`, and the marker: between R11's renames,
- * or with `data` before them.
+ * Old data in `oldData`, restored data in `restore-staging/`, and the marker: as between R11's
+ * renames, or with `data` before them. If the restore `passed`, a power loss has undone the later ones.
  */
 function arrangeInterruptedRestore(
-  newPhotoSize = PHOTO_BYTES.length,
+  passed = true,
   oldData: 'data.previous' | 'data' = 'data.previous',
 ): void {
   clearDocuments();
@@ -154,17 +158,17 @@ function arrangeInterruptedRestore(
   ]) {
     makeFolder(path(folder));
   }
-  writeBytes(path(`${oldData}/home.db`), databases.old);
+  writeBytes(path(`${oldData}/home.db`), databases.plain);
   writeBytes(path(`${oldData}/files/${OLD_PHOTO}`), PHOTO_BYTES);
-  writeBytes(path('restore-staging/home.db'), databases.restored);
+  writeBytes(path('restore-staging/home.db'), databases[passed ? 'numbered' : 'plain']);
   writeBytes(path(`restore-staging/files/${NEW_PHOTO}`), PHOTO_BYTES);
   writeBytes(path('backups/safety/pending.zip'), PHOTO_BYTES);
   writeBytes(
     path('restore.json'),
     encodeRestoreMarker({
-      createdAt: 1_798_761_600_000,
+      createdAt: CREATED_AT,
       safety: 'zip',
-      files: [{ path: NEW_PHOTO, size: newPhotoSize }],
+      files: [{ path: NEW_PHOTO, size: PHOTO_BYTES.length }],
       missingFiles: [],
     }),
   );
@@ -181,31 +185,27 @@ async function startApp(): Promise<RestoreRecoveryRunResult | null> {
 
 /** Which complete data set is open in the app, by its database and its photo. */
 function openData(): 'old' | 'restored' {
-  const version = heldVersion();
   const photos = entries().filter((entry) => entry.startsWith('data/files/photo/'));
-  if (version === VERSION_OF.old) {
+  if (heldIsNumbered() === false) {
     expect(photos).toEqual([`data/files/${OLD_PHOTO}`]);
     return 'old';
   }
-  expect(version).toBe(VERSION_OF.restored);
+  expect(heldIsNumbered()).toBe(true);
   expect(photos).toEqual([`data/files/${NEW_PHOTO}`]);
   return 'restored';
 }
 
 beforeAll(() => {
-  const createDatabase = (version: number): Uint8Array => {
+  const createDatabase = (number: number | null): Uint8Array => {
     clearDocuments();
     startLiveDatabase();
     const status = heldDatabase()?.status;
     if (status?.kind !== 'ready') throw new Error('test: the database did not start');
-    status.database.run(`PRAGMA user_version = ${version}`);
+    if (number !== null) writeRestoreNumber(status.database, number);
     endProcess();
     return readBytesOf(path('data/home.db'));
   };
-  databases = {
-    old: createDatabase(VERSION_OF.old),
-    restored: createDatabase(VERSION_OF.restored),
-  };
+  databases = { plain: createDatabase(null), numbered: createDatabase(CREATED_AT) };
 });
 
 beforeEach(() => {
@@ -268,7 +268,7 @@ describe('loading the native module', () => {
 });
 
 describe('the repair with the real adapters', () => {
-  it('finishes the restore on one connection and leaves nothing behind', async () => {
+  it('finishes the restore by its number, opens it once, and touches no ZIP', async () => {
     const result = await startApp();
 
     expect(result?.status).toBe('restored');
@@ -278,23 +278,33 @@ describe('the repair with the real adapters', () => {
     expect(calls.slice(-2)).toEqual(['release latch', `delete ${GUARD}`]);
     expect([container().connections.size, container().latchHeld]).toEqual([1, false]);
     const top = entries().filter((entry) => !entry.includes('/'));
-    expect(top).toEqual(['backups', 'data', 'data.discard', 'snapshots']);
-    expect(entries()).toContain('backups/safety/safety.zip');
+    expect(top).toEqual([
+      'backups',
+      'data',
+      expect.stringMatching(/^data.damaged-[0-9]+$/),
+      'snapshots',
+    ]);
+    expect(entries()).toContain(`${top[2]}/files/${OLD_PHOTO}`);
+    expect(entries().filter((entry) => entry.endsWith('.zip'))).toEqual([
+      'backups/safety/pending.zip',
+    ]);
     expect(warnings).not.toHaveBeenCalled();
   });
 
-  it('puts the old data back if a restored file is missing, and opens it normally', async () => {
-    arrangeInterruptedRestore(PHOTO_BYTES.length + 1);
+  it('puts the old data back without a number, and sets the restored data aside', async () => {
+    arrangeInterruptedRestore(false);
 
-    expect((await startApp())?.status).toBe('undone');
+    expect(await startApp()).toMatchObject({ status: 'undone', entriesAside: false });
 
     expect(openData()).toBe('old');
     expect(container().connections.size).toBe(1);
-    expect(entries()).not.toContain('data.failed');
+    expect(entries().filter((entry) => entry.endsWith(NEW_PHOTO))).toEqual([
+      expect.stringMatching(/^data.damaged-/),
+    ]);
   });
 
   it('opens the old data under the lock and the latch if data/ was never moved (#396)', async () => {
-    arrangeInterruptedRestore(undefined, 'data');
+    arrangeInterruptedRestore(false, 'data');
     const locked: Record<string, boolean | undefined> = {};
     container().beforeCall = (call) => {
       calls.push(call);
@@ -306,7 +316,7 @@ describe('the repair with the real adapters', () => {
     expect(openData()).toBe('old');
     expect(calls.filter((call) => call.startsWith('rename data'))).toEqual([]);
     expect(container().connections.size).toBe(1);
-    const order = ['delete restore-rollback.json', 'open home.db', 'release latch'];
+    const order = ['delete restore.json', 'open home.db', 'release latch'];
     expect(calls.filter((call) => order.includes(call))).toEqual(order);
     expect(locked).toMatchObject({ 'open home.db': true, 'release latch': true });
     expect(globalThis.__nordbriseWalloryDataLock?.isBusy()).toBe(false);
@@ -319,23 +329,26 @@ describe('the repair with the real adapters', () => {
       'snapshots',
     ]);
     expect(entries()).toContain(`${top[2]}/files/${NEW_PHOTO}`);
-    expect(entries()).not.toContain('backups/safety/pending.zip');
+    expect(entries()).toContain('backups/safety/pending.zip');
   });
 
-  it('names the kept old data by the clock if the marker is unreadable', async () => {
-    // P1 is done and there is no safety backup: the old data must not be left to the cleanup.
-    arrangeInterruptedRestore(undefined, 'data');
-    removeTree(path('restore-staging'));
-    removeTree(path('backups/safety/pending.zip'));
+  it('goes forward with an unreadable marker too, and names the old data by the clock', async () => {
+    arrangeInterruptedRestore(true, 'data');
     removeTree(path('restore.json'));
     writeBytes(path('restore.json'), asBytes('{"marker_ver'));
-    makeFolder(path('data.discard'));
     jest.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
 
-    expect((await startApp())?.status).toBe('restored');
+    expect((await startApp())?.status).toBe('repaired');
 
-    expect(entries()).toContain('data.damaged-1800000000000');
-    expect(entries()).not.toContain('data.discard');
+    expect(openData()).toBe('restored');
+    expect(entries()).toContain(`data.damaged-1800000000000/files/${OLD_PHOTO}`);
+  });
+
+  it('says that entries may be aside if the restored data has a log', async () => {
+    arrangeInterruptedRestore(false);
+    writeBytes(path('restore-staging/home.db-wal'), PHOTO_BYTES);
+
+    expect(await startApp()).toMatchObject({ status: 'undone', entriesAside: true });
   });
 
   it('asks for a restart after a reload that left the latch held', async () => {
@@ -379,15 +392,16 @@ describe('the two ways to start a run', () => {
     expect((await retry).status).toBe('restored');
   });
 
-  it('share the memory of a restore that only had restore-check.started left', async () => {
+  it('share the memory of what a failed run had done', async () => {
+    arrangeInterruptedRestore(false);
     container().beforeCall = (call) => {
-      if (call === 'delete restore-check.started') throw new Error('EIO');
+      if (call === 'delete restore.json') throw new Error('EIO');
     };
-    expect(await startApp()).toMatchObject({ status: 'failed', failure: 'P3' });
+    expect(await startApp()).toMatchObject({ status: 'failed', failure: 'delete-marker' });
     container().beforeCall = () => undefined;
 
-    expect((await retryLiveRestoreRecovery(Promise.resolve())).status).toBe('restored');
-    expect(openData()).toBe('restored');
+    expect((await retryLiveRestoreRecovery(Promise.resolve())).status).toBe('undone');
+    expect(openData()).toBe('old');
   });
 });
 
@@ -403,8 +417,8 @@ describe('the log', () => {
   };
 
   it.each([
-    ['a step of the swap', 'rename restore-staging data', 'restoreSwapStepFailed', 'R11-staging'],
-    ['the check', 'open home.db', 'open', 'R12'],
+    ['a rename', 'rename restore-staging data', 'restoreSwapStepFailed', 'staging-to-data'],
+    ['the database start', 'open home.db', 'error', 'database-start'],
   ])('holds only fixed identifiers when %s fails', async (_label, call, code, step) => {
     failOn(call);
 
@@ -415,7 +429,7 @@ describe('the log', () => {
   });
 
   it('maps an error of the database start too', async () => {
-    arrangeInterruptedRestore(undefined, 'data');
+    arrangeInterruptedRestore(false, 'data');
     removeTree(path('restore-staging'));
     removeTree(path('restore.json'));
     writeBytes(path('restore-check.started'), new Uint8Array());
@@ -445,12 +459,12 @@ describe('the log', () => {
 
 describe('the app ends at any call to the platform', () => {
   it.each([
-    ['restored', PHOTO_BYTES.length],
-    ['rolled back', PHOTO_BYTES.length + 1],
+    ['restored', true],
+    ['old', false],
   ])(
-    'while the data is %s: the next start opens complete data',
-    async (_label, newPhotoSize) => {
-      arrangeInterruptedRestore(newPhotoSize);
+    'the next start opens the complete data that has to win: %s',
+    async (data, passed) => {
+      arrangeInterruptedRestore(passed);
       await startApp();
       const total = calls.length;
       expect(total).toBeGreaterThan(50);
@@ -458,7 +472,7 @@ describe('the app ends at any call to the platform', () => {
 
       for (let end = 0; end < total; end += 1) {
         endProcess();
-        arrangeInterruptedRestore(newPhotoSize);
+        arrangeInterruptedRestore(passed);
         let made = 0;
         container().beforeCall = () => {
           made += 1;
@@ -473,8 +487,7 @@ describe('the app ends at any call to the platform', () => {
         expect(container().connections.size).toBe(1);
         expect(container().latchHeld).toBe(false);
       }
-      if (newPhotoSize > PHOTO_BYTES.length) expect([...opened]).toEqual(['old']);
-      else expect([...opened].sort()).toEqual(['old', 'restored']);
+      expect([...opened]).toEqual([data]);
     },
     60_000,
   );
