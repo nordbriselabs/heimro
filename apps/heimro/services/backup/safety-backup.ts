@@ -200,7 +200,7 @@ const RERUN_STEP = 'R8-rerun';
 export async function runSafetyBackup(options: SafetyBackupOptions): Promise<SafetyBackupOutcome> {
   if (options.signal.aborted) return CANCELLED;
   const zipPath = pendingZipPath(options.files.documentDirectory);
-  const refused = refuseTakenNames(options, zipPath);
+  const refused = refuseTakenNames(options);
   if (refused !== null) return refused;
 
   const source = await openSource(options.source);
@@ -240,19 +240,30 @@ function safetyFolderPath(documentDirectory: string): string {
 }
 
 /**
+ * Whether nothing sits at `pending.zip` or `pending.zip.partial`.
+ *
+ * @throws what `kind` throws if a name cannot be checked.
+ */
+export function arePendingNamesFree(
+  files: Pick<BackupStepFiles, 'documentDirectory' | 'kind'>,
+): boolean {
+  const zipPath = pendingZipPath(files.documentDirectory);
+  return [zipPath, `${zipPath}${PARTIAL_SUFFIX}`].every((path) => files.kind(path) === 'missing');
+}
+
+/**
  * Refuses an entry at `pending.zip` or `pending.zip.partial`, and a name that cannot be checked.
  * Returns the failure, or null if both names are free. Changes nothing.
  *
  * It runs once, before anything else, so no way to the folder fallback leads past it, and it never
  * meets a partial file of this run. Next to an entry of someone else the fallback would not be
  * safe: with `safety` `folder` in the marker, a start could delete the entry, or replace the older
- * `safety.zip` with it.
+ * `safety.zip` with it. The chosen folder way comes after a backup that failed and may have left its
+ * partial file, so `restore-chosen-folder.ts` looks at both names again right before the marker.
  */
-function refuseTakenNames(options: SafetyBackupOptions, zipPath: string): FailedOutcome | null {
-  const { files } = options;
+function refuseTakenNames(options: SafetyBackupOptions): FailedOutcome | null {
   try {
-    const names = [zipPath, `${zipPath}${PARTIAL_SUFFIX}`];
-    if (names.every((path) => files.kind(path) === 'missing')) return null;
+    if (arePendingNamesFree(options.files)) return null;
   } catch (error) {
     return failed(options, { failure: FOLDER_FAILURE, error, phase: 'B2' });
   }

@@ -13,6 +13,7 @@ import { reportBackupInDevelopment } from './backup-service';
 import {
   endBlockedNote,
   endDatabaseNote,
+  rememberOutlivedRestart,
   takeBlockedNote,
   writeBlockedNote,
   type BlockedNoteFiles,
@@ -22,12 +23,14 @@ import type { BlockedNotePort } from './restore-safety-backup';
 
 const LIVE: BlockedNoteOptions = { loadFiles, report: reportBackupInDevelopment };
 
-/** The note for R8 of the installed `build`. */
+/** The note for R8 and the chosen folder way, of the installed `build`. */
 export function createLiveBlockedNote(build: string): BlockedNotePort {
   const options = { ...LIVE, build };
   return {
     take: () => takeBlockedNote(options),
     write: (kind) => writeBlockedNote(options, kind),
+    rememberOutlived: (kind) => rememberOutlivedRestart(options, kind),
+    end: () => endBlockedNote(options),
   };
 }
 

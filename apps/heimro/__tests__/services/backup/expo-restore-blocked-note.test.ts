@@ -71,6 +71,7 @@ const PHOTO_ID = '01900000-0000-7000-8000-0000000000c1';
 const PHOTO = `${PHOTO_ID}.jpg`;
 const OPEN_HOME = 'open home.db';
 const FREE = 9_000_000_000;
+const OFFERED = { status: 'folder-fallback-offered', reason: 'unreadable' };
 const constants = Constants as unknown as { expoConfig: { version: string } };
 
 function container(): NodeContainer {
@@ -110,6 +111,7 @@ function forgetRuntime(): void {
   releaseDatabase();
   for (const close of [...container().connections]) close();
   delete globalThis.__nordbriseHeimroRestoreBlockedLooked;
+  delete globalThis.__nordbriseHeimroRestoreBlockedOutlived;
   delete globalThis.__nordbriseHeimroStartCleanup;
 }
 
@@ -127,7 +129,7 @@ const runR8 = (signal: { readonly aborted: boolean } = { aborted: false }) =>
 /** An R8 that ended because `home.db` could not be opened, and its note. */
 async function blockedByOpen(): Promise<void> {
   restart(OPEN_HOME);
-  expect(await runR8()).toMatchObject({ unreadable: { kind: 'open' }, outlivedRestart: false });
+  expect(await runR8()).toMatchObject({ unreadable: { kind: 'open' }, restartFirst: true });
   expect(note()).toEqual({ kind: 'open', build: '1.4.0' });
 }
 
@@ -136,7 +138,7 @@ async function blockedByPhoto(): Promise<void> {
   restart(`read ${PHOTO}`);
   expect(await runR8()).toMatchObject({
     unreadable: { kind: 'stored-files' },
-    outlivedRestart: false,
+    restartFirst: true,
   });
   expect(note()).toEqual({ kind: 'stored-files', build: '1.4.0' });
 }
@@ -198,18 +200,75 @@ describe('R8 and the note of the last one', () => {
   ])('says after a restart that %s again, and leaves data/ as it is', async (_label, failing) => {
     restart(failing);
     const before = dataOnDisk();
-    expect(await runR8()).toHaveProperty('outlivedRestart', false);
+    expect(await runR8()).toHaveProperty('restartFirst', true);
     // Trying again without a restart says nothing new.
-    expect(await runR8()).toHaveProperty('outlivedRestart', false);
+    expect(await runR8()).toHaveProperty('restartFirst', true);
     expect(dataOnDisk()).toEqual(before);
 
     restart(failing);
     const afterRestart = dataOnDisk();
-    expect(await runR8()).toHaveProperty('outlivedRestart', true);
+    expect(await runR8()).toMatchObject(OFFERED);
     expect(dataOnDisk()).toEqual(afterRestart);
     // Written anew for the next process.
     expect(note()).not.toBeNull();
-    expect(await runR8()).toHaveProperty('outlivedRestart', false);
+  });
+
+  it.each<[string, () => Promise<unknown>]>([
+    [
+      'an R8 without a fault',
+      async () => {
+        fail(null);
+        expect(await runR8()).toHaveProperty('status', 'done');
+        removeTree(inDocuments('backups/safety/pending.zip'));
+      },
+    ],
+    ['a cancelled R8', () => runR8({ aborted: true })],
+    [
+      'an R8 with too little storage',
+      async () => {
+        // B2 needs more than the reserve, so the storage runs out only later.
+        container().beforeHandleCall = (call) => {
+          if (call !== `read ${PHOTO}`) return;
+          container().freeBytes = STORAGE_RESERVE_BYTES - 1;
+          throw new Error('test: EIO');
+        };
+        expect(await runR8()).toHaveProperty('restartFirst', false);
+        container().freeBytes = FREE;
+      },
+    ],
+    [
+      'a manual backup',
+      async () => {
+        fail(null);
+        expect(await manualBackup()).toHaveProperty('status', 'created');
+      },
+    ],
+  ])('offers nothing again in the same process after %s in between', async (_label, between) => {
+    await blockedByPhoto();
+    restart(`read ${PHOTO}`);
+    expect(await runR8()).toMatchObject(OFFERED);
+    await between();
+    fail(`read ${PHOTO}`);
+
+    expect(await runR8()).toMatchObject({ status: 'failed', restartFirst: true });
+  });
+
+  it('offers nothing again after a retry of safe mode that opened home.db', async () => {
+    await blockedByOpen();
+    restart(OPEN_HOME);
+    expect(await runR8()).toMatchObject(OFFERED);
+    fail(null);
+    expect(await createLiveDatabaseStartRetry(appDataLock())()).toEqual({
+      kind: 'retried',
+      failure: null,
+    });
+    // The slot of a start that could not open it, without a new process.
+    releaseDatabase();
+    for (const close of [...container().connections]) close();
+    fail(OPEN_HOME);
+    startLiveDatabase();
+
+    expect(await runR8()).toMatchObject({ status: 'failed', restartFirst: true });
   });
 
   it('replaces the note of another kind', async () => {
@@ -219,7 +278,7 @@ describe('R8 and the note of the last one', () => {
 
     expect(await runR8()).toMatchObject({
       unreadable: { kind: 'file-facts' },
-      outlivedRestart: false,
+      restartFirst: true,
     });
     expect(note()).toEqual({ kind: 'file-facts', build: '1.4.0' });
   });
@@ -229,7 +288,7 @@ describe('R8 and the note of the last one', () => {
     constants.expoConfig.version = '1.4.1';
     restart(OPEN_HOME);
 
-    expect(await runR8()).toHaveProperty('outlivedRestart', false);
+    expect(await runR8()).toHaveProperty('restartFirst', true);
     expect(note()).toEqual({ kind: 'open', build: '1.4.1' });
   });
 
@@ -241,7 +300,7 @@ describe('R8 and the note of the last one', () => {
     restart(OPEN_HOME);
     container().freeBytes = freeBytes;
 
-    expect(await runR8()).toMatchObject({ unreadable: { kind: 'open' }, outlivedRestart: false });
+    expect(await runR8()).toMatchObject({ unreadable: { kind: 'open' }, restartFirst: false });
     expect(note()).toBeNull();
   });
 
@@ -257,7 +316,7 @@ describe('R8 and the note of the last one', () => {
       throw new Error('test: EIO');
     };
 
-    expect(await runR8()).toMatchObject({ unreadable: { kind: 'open' }, outlivedRestart: false });
+    expect(await runR8()).toMatchObject({ unreadable: { kind: 'open' }, restartFirst: false });
     expect(note()).toBeNull();
   });
 
@@ -268,7 +327,7 @@ describe('R8 and the note of the last one', () => {
       if (call === OPEN_HOME || call === 'lstat data') throw new Error('test: EIO');
     };
 
-    expect(await runR8()).toHaveProperty('outlivedRestart', false);
+    expect(await runR8()).toHaveProperty('restartFirst', false);
     expect(note()).toBeNull();
   });
 
@@ -298,10 +357,10 @@ describe('R8 and the note of the last one', () => {
     container().beforeCall = (call) => {
       if (failing.includes(call)) throw new Error('test: EIO');
     };
-    expect(await runR8()).toHaveProperty('outlivedRestart', false);
+    expect(await runR8()).toHaveProperty('restartFirst', false);
 
     fail(OPEN_HOME);
-    expect(await runR8()).toHaveProperty('outlivedRestart', false);
+    expect(await runR8()).toHaveProperty('restartFirst', true);
   });
 });
 
@@ -327,7 +386,7 @@ describe('what else ends the note', () => {
 
     expect(await manualBackup()).toMatchObject({ status: 'failed' });
     expect(note()).not.toBeNull();
-    expect(await runR8()).toHaveProperty('outlivedRestart', true);
+    expect(await runR8()).toMatchObject(OFFERED);
   });
 
   it('the start cleanup of a start that opened home.db', async () => {
