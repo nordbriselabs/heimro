@@ -12,7 +12,9 @@
     as `data-folder-unexpected`
   - [ADR-0055](0055-mark-a-restored-database-before-it-is-used.md) §4: the name of a `restore-staging/`
     that is set aside (addendum of #419)
-- **Related:** #395, #388, #419; [ADR-0046](0046-native-file-checks-in-the-start-repair.md) §1,
+  - [ADR-0011](0011-data-access-migrations-and-storage.md) point 5: the journal of a restore's staged copy
+    (addendum of #421)
+- **Related:** #395, #388, #419, #421; [ADR-0046](0046-native-file-checks-in-the-start-repair.md) §1,
   [ADR-0049](0049-snapshots-without-data-is-no-first-start.md),
   [ADR-0052](0052-folder-fallback-only-for-an-unreadable-database.md) (names the bug)
 
@@ -167,3 +169,78 @@ a folder another name later. Several interrupted restores leave several of them,
 - **Compatibility:** the new name and its meaning are permanent. A folder that was set aside before keeps its
   name and counts as earlier data. No app version has been released with either.
 - Not verified on a device.
+
+## Addendum 2026-12-24: a restore leaves no log in its staging (#421)
+
+Closes the gap "a log with content" of the addendum above, keeps the gap "an empty `home.db` next to `files/`",
+and changes no rule of the cleanup. Where it differs from the text above, it holds.
+
+### Decision
+
+**1. `checkStagedBackup` writes to the staged copy without a log.** After R4 has passed, home-core switches its
+connection to `journal_mode = MEMORY`. R5 to R7 then write straight into `restore-staging/home.db`. After R7,
+as the last step before the close, it switches back to WAL. Both modes are read back. A failure ends as
+`restore-check-failed` (`insufficient-storage` for `SQLITE_FULL`), at R4 or R7.
+
+So `home.db-wal` in a staging is missing or empty wherever the restore ends: in R5, between the commit of R7
+and the close, and if the connection cannot be closed. The cleanup names each of them
+`data.damaged-<ms>-unused/`, and the user can start a restore again.
+
+**2. A log with content still means use.** Point 2 of the addendum above stays as it is, and so does
+`stagingWasNeverUsed`. The app writes entries only in WAL mode, so a used folder whose number a power loss took
+out of `home.db` (ADR-0055, remaining risk 2) is still recognised by its log. Nothing is deleted.
+
+**3. This amends** [ADR-0011](0011-data-access-migrations-and-storage.md) point 5 for this one connection:
+`setUpConnection` runs first as before, with WAL, and the switch follows it. Every database the app opens as its
+data stays in WAL mode, with `synchronous = FULL`.
+
+**Why in memory, and why back to WAL before the close.** With a journal file, SQLite commits by deleting
+`home.db-journal`, and does not sync that delete. A power loss could bring the file back next to the restored
+data, and SQLite would then roll the pages of before R7 into a database that holds new entries. R12 would make
+such a file too, if it had to switch the database to WAL. A journal in memory leaves no file at all. Each commit
+is still synced into `home.db`.
+
+**What it costs.** If the app ends during a write, the staged copy can be damaged beyond repair. It is only a copy of
+the picked backup, which is never written to, and a later start opens a staging only if it has the number of a
+passed restore. If its header is damaged, the folder counts as used.
+
+### Still open: an empty `home.db` next to `files/`
+
+The app cannot tell this state from used data that lost its `home.db`, so it stays "used". R2 does not sync the files
+it writes, so a power loss can leave `files/` with a `home.db` that is empty, cut short or without its header. The
+time for it is short: from the first stored file in R2 until the storage has written `home.db`, at the latest the
+first commit on the staged copy. It locks the app only next to an empty `data/home.db`.
+
+It would be solved if R2 synced `home.db` before it creates `files/`. The native module can sync only a file it
+writes itself from memory (ADR-0040), and a database is too large for that. **Revisit** with a sync of existing files
+(#156).
+
+**The way out for the user** is the one of `data-folder-unexpected` (ADR-0051): the backup screen shares every backup
+on the device and the support data, and drafts the message to support. Support can see there that `data/home.db`
+is empty and what the folder holds, and only then advise to reinstall the app and restore the picked backup, which is
+untouched. The app itself never advises that (ADR-0051 point 5): the folder may be all that is left of the data.
+
+### For #289
+
+That a restore can be started does not mean that it succeeds. If `data/home.db` stays empty, because the app still
+cannot create the database, R8 ends as `failed`
+([ADR-0052](0052-folder-fallback-only-for-an-unreadable-database.md)). The message must then not say that the picked
+backup is damaged or that the restore was interrupted. It says that the app could not back up the current data, that
+nothing was changed, and what to do: free storage if that is the reason, else restart the app and try again.
+
+### Alternatives
+
+- **Look for the number in the log** – after the risk of point 2 neither file has the number, and the log holds only
+  the entries. The folder would then count as never used.
+- **A sign in `restore-staging/` that goes away with the number** – its delete is not synced, so the same power loss
+  that brings the name `restore-staging/` back can bring the sign back too.
+- **A journal file (`DELETE`, `TRUNCATE`)** – see "Why in memory". `TRUNCATE` syncs, but leaves one more file.
+
+### Consequences
+
+- The notice about an interrupted restore ([ADR-0025](0025-lazy-file-stat-in-the-start-cleanup.md) §4) no longer warns
+  of entries only because R5 or R7 had written.
+- **Compatibility:** no stored name, schema or format changes. The staged file is in WAL mode when it is handed over, as
+  before.
+- Tested on real SQLite: the files on disk before every statement of R4 to R7, and the cleanup, the next restore and
+  the next start after each of the three ends. Not verified on a device, such as the switch on expo-sqlite (#115).

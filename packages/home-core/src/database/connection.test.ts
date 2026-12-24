@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
@@ -9,7 +9,12 @@ import { afterEach, beforeEach, describe, expect, expectTypeOf, it } from 'vites
 import { openExpoLikeDatabase, type ExpoLikeDatabase } from '../testing/expo-like-database';
 import { expoSqliteDriverError, failingWhen, sqliteDriverError } from '../testing/failing-database';
 import type { InMemoryDatabase } from '../testing/in-memory-database';
-import { isSupportedSqliteVersion, setUpConnection } from './connection';
+import {
+  isSupportedSqliteVersion,
+  setUpConnection,
+  switchToMemoryJournal,
+  switchToWriteAheadLog,
+} from './connection';
 import { DatabaseError, type ConnectionSetupFailure, type DatabaseErrorDetail } from './errors';
 import type { SyncDatabase } from './types';
 
@@ -355,6 +360,42 @@ describe('setUpConnection on the expo-sqlite stand-in', () => {
     const db = withFakedRow(openExpoLikeFile().db, /secure_delete/, { secure_delete: value });
 
     expect(setUpError(db).detail).toEqual(setupFailure({ reason: 'secure-delete', actual: value }));
+  });
+});
+
+// ADR-0053, addendum of #421: the journal of a restore's staged copy.
+describe('switchToMemoryJournal and switchToWriteAheadLog', () => {
+  const journalModeOf = (db: SyncDatabase): unknown => db.all('PRAGMA journal_mode');
+  const sidecars = () => readdirSync(directory).filter((name) => name !== 'home.db');
+
+  it('write into the file itself, still roll back, and leave the file in WAL mode', () => {
+    const { db, activeStatements } = openExpoLikeFile();
+    setUpConnection(db);
+
+    switchToMemoryJournal(db);
+
+    expect(journalModeOf(db)).toEqual([{ journal_mode: 'memory' }]);
+    db.run('CREATE TABLE note (id TEXT)');
+    db.run("INSERT INTO note VALUES ('kept')");
+    db.run('BEGIN IMMEDIATE');
+    db.run("INSERT INTO note VALUES ('rolled back')");
+    expect(sidecars()).toEqual([]);
+    db.run('ROLLBACK');
+
+    switchToWriteAheadLog(db);
+
+    expect(sidecars()).toEqual([]);
+    expect(activeStatements()).toBe(0);
+    expect(journalModeOf(openFile())).toEqual([{ journal_mode: 'wal' }]);
+    expect(db.all('SELECT id FROM note')).toEqual([{ id: 'kept' }]);
+  });
+
+  it('fail if the mode does not read back', () => {
+    const db = withFakedRow(openFile(), /journal_mode/, { journal_mode: 'delete' });
+    const failure = { detail: setupFailure({ reason: 'journal-mode', actual: 'delete' }) };
+
+    expect(() => switchToMemoryJournal(db)).toThrow(expect.objectContaining(failure));
+    expect(() => switchToWriteAheadLog(db)).toThrow(expect.objectContaining(failure));
   });
 });
 
