@@ -29,6 +29,9 @@ const KEPT = `backups/safety/kept-${NOW}.zip`;
 /** A `restore-staging/` with a `home.db`, as a cleanup at `NOW` leaves it. */
 const STAGING_ASIDE = [`data.damaged-${NOW}`, `data.damaged-${NOW}/home.db`];
 
+/** The same if `home.db` is empty: a restore that had just begun, never used as the app's data. */
+const UNUSED_STAGING_ASIDE = [`data.damaged-${NOW}-unused`, `data.damaged-${NOW}-unused/home.db`];
+
 /** The live data, which every test checks is left as it was. */
 function withLiveData(files: FakeLeftoverFiles): void {
   files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/data/home.db`, new Uint8Array([1, 2, 3]));
@@ -92,7 +95,7 @@ describe('runLeftoverCleanup', () => {
         KEPT,
         'backups/safety/safety.zip',
         ...LIVE_DATA,
-        ...STAGING_ASIDE,
+        ...UNUSED_STAGING_ASIDE,
       ].sort(),
     );
   });
@@ -178,7 +181,7 @@ describe('runLeftoverCleanup', () => {
     });
   });
 
-  // The number and the log are never asked: they decide what opens, not what is deleted (ADR-0055 §4).
+  // The number and the log decide what opens and the new name, never what is deleted (ADR-0055 §4).
   describe('restore-staging/ next to data/', () => {
     const DATABASE = `${STAGING}/home.db`;
     const ASIDE = `${FAKE_DOCUMENT_DIRECTORY}/data.damaged-${NOW}`;
@@ -191,12 +194,14 @@ describe('runLeftoverCleanup', () => {
       return files;
     }
 
-    it.each<[string, Uint8Array]>([
-      ['with the number of a passed restore', headerWith(1_798_761_600_000)],
-      ['without a number and a log', headerWith(undefined)],
-      ['with a home.db that is cut short', headerWith(undefined).slice(0, 10)],
-      ['with an empty home.db', new Uint8Array()],
-    ])('is set aside whole: %s', (_case, database) => {
+    it.each<[string, Uint8Array, string]>([
+      ['with the number of a passed restore', headerWith(1_798_761_600_000), ''],
+      ['without a number and a log', headerWith(undefined), '-unused'],
+      ['with a home.db that is cut short', headerWith(undefined).slice(0, 99), ''],
+      ['with a home.db that is no database', new Uint8Array(200), ''],
+      ['with an empty home.db', new Uint8Array(), '-unused'],
+    ])('is set aside whole: %s', (_case, database, suffix) => {
+      const target = `data.damaged-${NOW}${suffix}`;
       const files = staging((device) => {
         device.addFile(DATABASE, database);
         device.addFile(`${STAGING}/files/photo/new.jpg`, new Uint8Array([6]));
@@ -205,10 +210,73 @@ describe('runLeftoverCleanup', () => {
 
       expect(run(files)).toEqual({ result: 'done', errors: [] });
 
-      const moved = kept.map((name) => name.replace('restore-staging', `data.damaged-${NOW}`));
-      expect(files.entries()).toEqual([...LIVE_DATA, `data.damaged-${NOW}`, ...moved].sort());
-      expect(files.bytesOf(`${ASIDE}/home.db`)).toEqual(database);
-      expect(files.bytesOf(`${ASIDE}/files/photo/new.jpg`)).toEqual(new Uint8Array([6]));
+      const moved = kept.map((name) => name.replace('restore-staging', target));
+      expect(files.entries()).toEqual([...LIVE_DATA, target, ...moved].sort());
+      const aside = `${FAKE_DOCUMENT_DIRECTORY}/${target}`;
+      expect(files.bytesOf(`${aside}/home.db`)).toEqual(database);
+      expect(files.bytesOf(`${aside}/files/photo/new.jpg`)).toEqual(new Uint8Array([6]));
+    });
+
+    // Next to a database that never started, only `-unused` does not count as earlier data (#419).
+    describe('the name of one without a number', () => {
+      const LOG = `${DATABASE}-wal`;
+
+      it.each<[string, (files: FakeLeftoverFiles) => void, string]>([
+        ['an empty log', (files) => files.addFile(LOG), '-unused'],
+        ['a log with content', (files) => files.addFile(LOG, new Uint8Array([1])), ''],
+      ])('with %s', (_case, addLog, suffix) => {
+        const files = staging((device) => device.addFile(DATABASE, headerWith(undefined)));
+        addLog(files);
+
+        expect(run(files)).toEqual({ result: 'done', errors: [] });
+        expect(files.entries()).toContain(`data.damaged-${NOW}${suffix}/home.db`);
+      });
+
+      it.each<[string, (files: FakeLeftoverFiles) => void]>([
+        ['the header cannot be read', (files) => files.failOn('readStart', DATABASE)],
+        ['home.db cannot be looked up', (files) => files.failOn('kind', DATABASE)],
+        ['the log cannot be looked up', (files) => files.failOn('kind', LOG)],
+        [
+          'the size of the log cannot be read',
+          (files) => {
+            files.addFile(LOG);
+            files.failOn('size', LOG);
+          },
+        ],
+        ['the log is a link', (files) => files.addLink(LOG)],
+        ['the log is a folder', (files) => files.addDirectory(LOG)],
+      ])('counts as used, and the cleanup goes on, if %s', (_case, breakIt) => {
+        const files = staging((device) => device.addFile(DATABASE, headerWith(undefined)));
+        breakIt(files);
+
+        const { result, errors } = run(files);
+
+        expect(result).toBe('done');
+        expect(stepsOf(errors)).toEqual(['restore-staging-check']);
+        expect(files.entries()).toContain(`data.damaged-${NOW}/home.db`);
+        expect(files.entries()).not.toContain('restore-staging');
+      });
+
+      it('takes the next free number, and never replaces a folder set aside before', () => {
+        const files = staging((device) => {
+          device.addFile(DATABASE, headerWith(undefined));
+          device.addFile(`${ASIDE}-unused/home.db`, new Uint8Array([3]));
+        });
+
+        expect(run(files)).toEqual({ result: 'done', errors: [] });
+        expect(files.bytesOf(`${ASIDE}-unused/home.db`)).toEqual(new Uint8Array([3]));
+        expect(files.entries()).toContain(`data.damaged-${NOW + 1}-unused/home.db`);
+      });
+
+      it('is decided anew if the rename failed', () => {
+        const files = staging((device) => device.addFile(DATABASE, headerWith(undefined)));
+        files.failOn('rename', STAGING);
+
+        expect(run(files).result).toBe('failed');
+        expect(files.entries()).toEqual(
+          [...LIVE_DATA, 'restore-staging', 'restore-staging/home.db'].sort(),
+        );
+      });
     });
 
     it('is set aside without a home.db too', () => {
@@ -296,7 +364,7 @@ describe('runLeftoverCleanup', () => {
 
       expect(result).toBe('done');
       expect(errors).toEqual([]);
-      expect(files.entries()).toEqual([...LIVE_DATA, ...STAGING_ASIDE].sort());
+      expect(files.entries()).toEqual([...LIVE_DATA, ...UNUSED_STAGING_ASIDE].sort());
     });
 
     it('deletes it when restore-staging/ is absent', () => {

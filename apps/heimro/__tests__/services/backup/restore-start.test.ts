@@ -30,6 +30,7 @@ import {
   createFakeRestoreLatchProcess,
   type FakeRestoreLatchProcess,
 } from '../../../test-support/fake-restore-latch';
+import { headerWith } from '../../../test-support/fake-restore-swap';
 import {
   createFakeRuntimeCountProcess,
   type FakeRuntimeCountProcess,
@@ -599,10 +600,32 @@ describe('beginRestore after a start that could not check the data folder (#390)
     expect(await begin()).toEqual({ status: 'done', value: 'restored' });
     expect(files.entries()).toEqual([
       'data',
-      'data.damaged-1000',
-      'data.damaged-1000/home.db',
+      'data.damaged-1000-unused',
+      'data.damaged-1000-unused/home.db',
       'data/home.db',
     ]);
+  });
+
+  it('starts again and again on a new device whose home.db stayed empty (#419)', async () => {
+    files.addFile(inDocuments('data/home.db'), new Uint8Array());
+    for (const attempt of [1, 2, 3]) {
+      // The restore before ended in R2 to R8.
+      files.addFile(inDocuments('restore-staging/home.db'), headerWith(undefined));
+
+      expect(await begin()).toEqual({ status: 'done', value: 'restored' });
+      const aside = files.entries().filter((name) => name.endsWith('-unused/home.db'));
+      expect(aside).toHaveLength(attempt);
+    }
+  });
+
+  it('refuses next to a staging that was set aside and may have been used (#419)', async () => {
+    files.addFile(inDocuments('data/home.db'), new Uint8Array());
+    files.addFile(inDocuments('restore-staging/home.db'), headerWith(1_798_761_600_000));
+    expect(await begin()).toEqual({ status: 'done', value: 'restored' });
+    operation.mockClear();
+    latch.calls.length = 0;
+
+    await expectRefused('data-folder-unexpected');
   });
 
   it('looks only once it holds the lock', async () => {

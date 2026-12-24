@@ -403,8 +403,10 @@ function cleanUpAfterStart(files: FakeSwapFiles, now: number): void {
         return type;
       },
       list: (path) => namesIn(stat, path),
-      size: () => {
-        throw new Error('the cleanup reads no size');
+      size: (path) => {
+        const size = sizeOf(stat, path);
+        if (size === null) throw new Error('fake: no regular file');
+        return size;
       },
       removeFile: (path) => files.removeFile(path),
       removeDirectory: (path) => files.removeDirectory(path),
@@ -415,6 +417,10 @@ function cleanUpAfterStart(files: FakeSwapFiles, now: number): void {
         const bytes = isWhole ? storedZip() : cutShortZip();
         return { size: bytes.length, tail: bytes.slice(-maxLength) };
       },
+      readStart: (path, maxLength) => ({
+        size: sizeOf(stat, path) ?? 0,
+        start: headerWith(stat.tagAt(real(path)).restoreNumber).slice(0, maxLength),
+      }),
     },
     now: () => now,
     reportError: (error) => {

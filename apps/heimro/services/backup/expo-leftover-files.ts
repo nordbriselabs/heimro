@@ -55,7 +55,7 @@ import {
 import type { FileStat, ListingFileStat } from '../files/file-stat';
 import { clearDirectoryEntries, isClearableName } from './clear-directory';
 import { EntryTypeRefusedError, PathRedirectedError } from './entry-errors';
-import type { FileEnd, LeftoverFiles } from './leftover-cleanup';
+import type { FileEnd, FileStart, LeftoverFiles } from './leftover-cleanup';
 import { confirmBelowDocumentDirectory, namedRealPath } from './named-entry';
 
 // Callers have always imported the link-check errors from here; they now live in the Expo-free
@@ -92,13 +92,16 @@ export class DirectoryNotEmptyError extends Error {
   }
 }
 
-/** The end of a file could not be read: its size was unknown, or it ended before that size. */
+/**
+ * The end or the start of a file could not be read: its size was unknown, or it ended before that
+ * size.
+ */
 export class FileEndUnreadableError extends Error {
   override readonly name = 'FileEndUnreadableError';
   readonly code = 'fileEndUnreadable';
 
   constructor() {
-    super('the end of the file could not be read');
+    super('the end or the start of the file could not be read');
   }
 }
 
@@ -171,6 +174,7 @@ export function createExpoLeftoverFiles(loadFileStat: () => ListingFileStat): Le
       entry.rename(nameOf(to));
     },
     readEnd,
+    readStart,
   };
 }
 
@@ -301,25 +305,41 @@ function removeTreeBottomUp(
   }
 }
 
-/** Reads the last bytes through a read-only handle, closed in every case. */
+/** Reads the last bytes through a read-only handle. */
 function readEnd(path: string, maxLength: number): FileEnd {
+  const { size, bytes } = readPart(path, maxLength, 'end');
+  return { size, tail: bytes };
+}
+
+/** Reads the first bytes through a read-only handle. */
+function readStart(path: string, maxLength: number): FileStart {
+  const { size, bytes } = readPart(path, maxLength, 'start');
+  return { size, start: bytes };
+}
+
+/** `min(size, maxLength)` bytes at one end of the file; the handle is closed in every case. */
+function readPart(
+  path: string,
+  maxLength: number,
+  part: 'start' | 'end',
+): { readonly size: number; readonly bytes: Uint8Array } {
   const handle = new File(pathToFileUri(path)).open(FileMode.ReadOnly);
   try {
     const size = handle.size;
     if (size === null) throw new FileEndUnreadableError();
     const length = Math.min(size, maxLength);
-    const tail = new Uint8Array(length);
-    handle.offset = size - length;
+    const bytes = new Uint8Array(length);
+    handle.offset = part === 'end' ? size - length : 0;
     let filled = 0;
     while (filled < length) {
       const chunk = handle.readBytesSync(length - filled);
       // An empty read before `length` means the file is shorter than its size said; without
       // this check the loop would never end.
       if (chunk.length === 0) throw new FileEndUnreadableError();
-      tail.set(chunk, filled);
+      bytes.set(chunk, filled);
       filled += chunk.length;
     }
-    return { size, tail };
+    return { size, bytes };
   } finally {
     handle.close();
   }

@@ -116,6 +116,12 @@ export function createFakeLeftoverFiles(): FakeLeftoverFiles {
       const size = entry.bytes.length;
       return { size, tail: entry.bytes.slice(size - Math.min(size, maxLength)) };
     },
+    readStart: (path, maxLength) => {
+      check('readStart', path);
+      const entry = tree.get(path);
+      if (entry?.kind !== 'file') throw new Error('fake: no regular file');
+      return { size: entry.bytes.length, start: entry.bytes.slice(0, maxLength) };
+    },
     addFile: (path, bytes = new Uint8Array()) => addWithParents(path, { kind: 'file', bytes }),
     addDirectory: (path) => addWithParents(path, { kind: 'directory' }),
     addLink: (path) => addWithParents(path, { kind: 'link' }),

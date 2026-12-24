@@ -1138,6 +1138,31 @@ describe('createExpoLeftoverFiles', () => {
     });
   });
 
+  describe('readStart', () => {
+    const DATABASE = `${DOCS}/restore-staging/home.db`;
+    const DATABASE_PATH = `${DOCUMENTS}/restore-staging/home.db`;
+    const bytes = Uint8Array.from({ length: 10 }, (_, index) => index);
+
+    it('reads the first bytes read-only, in several reads, and closes the handle', () => {
+      fake.tree.set(DATABASE, bytes);
+      fake.readChunk = 3;
+
+      expect(createFiles().readStart(DATABASE_PATH, 4)).toEqual({
+        size: 10,
+        start: new Uint8Array([0, 1, 2, 3]),
+      });
+      expect(fake.calls).toEqual([`File.open ${DATABASE} r`, 'FileHandle.close']);
+    });
+
+    it('throws rather than calling a file empty whose size cannot be read', () => {
+      fake.tree.set(DATABASE, bytes);
+      fake.reportedSize = null;
+
+      expect(() => createFiles().readStart(DATABASE_PATH, 4)).toThrow(FileEndUnreadableError);
+      expect(fake.calls).toContain('FileHandle.close');
+    });
+  });
+
   it('names its errors by code, without a path', () => {
     for (const error of [
       new DataFolderProtectedError(),

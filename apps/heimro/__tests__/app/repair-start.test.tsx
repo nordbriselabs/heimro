@@ -546,7 +546,12 @@ describe('what an interrupted restore can leave (ADR-0055 §3)', () => {
       expect(top).toEqual([
         'backups',
         'data',
-        expect.stringMatching(/^data.damaged-[0-9]+$/),
+        // Only the one that surely holds no entries says so in its name (ADR-0053, addendum).
+        expect.stringMatching(
+          staged === 'restored' || hasLog
+            ? /^data.damaged-[0-9]+$/
+            : /^data.damaged-[0-9]+-unused$/,
+        ),
         'snapshots',
       ]);
       expect(readBytesOf(path(`${top[2]}/home.db`))).toEqual(databases[staged]);
@@ -615,6 +620,83 @@ describe('what an interrupted restore can leave (ADR-0055 §3)', () => {
     expect(readBytesOf(path(`${kept}/home.db`))).toEqual(databases.old);
     expect(entries()).toContain(`${kept}/files/${PHOTO}`);
     expect(entries()).toContain('backups/safety/safety.zip');
+  });
+});
+
+// The database never got its first page, for example because storage was full, and then a restore was
+// interrupted (ADR-0053, addendum).
+describe('an interrupted restore on a new device with an empty home.db (#419)', () => {
+  /** A new device whose `home.db` stayed empty, with a `restore-staging/` that holds `staged`. */
+  function newDevice(staged: DataSet): void {
+    usedDevice();
+    makeFolder(path('data'));
+    writeBytes(path('data/home.db'), new Uint8Array());
+    putData('restore-staging', staged);
+  }
+
+  /** A start of a new process; the database opens only if `opens`. */
+  async function start({ opens }: { readonly opens: boolean }): Promise<void> {
+    endProcess();
+    mockRun.events = [];
+    container().beforeCall = (call) => {
+      mockRun.events.push(call);
+      if (!opens && call === 'open home.db') throw new MockForeignError('full');
+    };
+    await openApp();
+    await settle();
+  }
+
+  const failure = () => {
+    const status = heldDatabase()?.status;
+    return status?.kind === 'failed' ? status.reason : null;
+  };
+  const topFolders = () => entries().filter((entry) => !entry.includes('/'));
+  const aside = () => topFolders().filter((name) => name.startsWith('data.'));
+
+  it('does not lock the app, however often it happens', async () => {
+    newDevice('unchecked');
+    for (const attempt of [1, 2, 3]) {
+      if (attempt > 1) putData('restore-staging', 'unchecked');
+      await start({ opens: false });
+      expect(failure()).toBe('unexpected');
+      expect(await cleanupRun()).toBe('done');
+      expect(topFolders()).not.toContain('restore-staging');
+      expect(aside()).toHaveLength(attempt);
+      await screen.unmount();
+    }
+
+    await start({ opens: true });
+
+    expect(heldDatabase()?.status.kind).toBe('ready');
+    // Nothing was deleted for it (ADR-0055 §4).
+    expect(aside()).toHaveLength(3);
+    for (const folder of aside()) {
+      expect(readBytesOf(path(`${folder}/home.db`))).toEqual(databases.unchecked);
+      expect(readBytesOf(path(`${folder}/files/${PHOTO}`))).toEqual(PHOTO_BYTES);
+    }
+  });
+
+  it.each<[string, () => void]>([
+    ['with a number', () => newDevice('restored')],
+    [
+      'with a log',
+      () => {
+        newDevice('unchecked');
+        writeBytes(path('restore-staging/home.db-wal'), PHOTO_BYTES);
+      },
+    ],
+  ])('still opens no empty database if the staging may have been used: %s', async (_label, put) => {
+    put();
+    await start({ opens: false });
+    await screen.unmount();
+    const before = entries();
+
+    await start({ opens: true });
+
+    expect(failure()).toBe('data-folder-unexpected');
+    expect(happened('open home.db')).toBe(0);
+    expect(aside()).toEqual([expect.stringMatching(/^data.damaged-[0-9]+$/)]);
+    expect(entries()).toEqual(before);
   });
 });
 

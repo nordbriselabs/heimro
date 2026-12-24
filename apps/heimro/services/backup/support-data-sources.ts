@@ -1,10 +1,11 @@
 /**
  * What support data packs (ADR-0012 §6, #162): per data folder found in the document directory
  * (`data/`, `data.previous/`, `data.failed/`, `data.discard/`, `data.damaged-<ms>/`,
- * `restore-staging/`) only its known layout – `home.db`, `home.db-wal` and `files/` down to the
- * path rule's eight levels, with names that pass the path rule. No `-shm` (SQLite rebuilds it
- * from the WAL), nothing else in the folder, nothing outside it. If the data folder looked
- * unexpected at the start, also the copies before migrations in `snapshots/` (ADR-0051).
+ * `data.damaged-<ms>-unused/`, `restore-staging/`) only its known layout – `home.db`, `home.db-wal`
+ * and `files/` down to the path rule's eight levels, with names that pass the path rule. No `-shm`
+ * (SQLite rebuilds it from the WAL), nothing else in the folder, nothing outside it. If the data
+ * folder looked unexpected at the start, also the copies before migrations in `snapshots/`
+ * (ADR-0051).
  *
  * Every decision is made with the injected `FileStat` (ADR-0015): `lstat` never follows a link,
  * so a link, a socket or a device is skipped, and every file's `realpath` must lie inside the
@@ -23,7 +24,12 @@ import {
   SNAPSHOTS_FOLDER,
 } from '../database/paths';
 import type { EntryStat, FileStat } from '../files/file-stat';
-import { DATA_DAMAGED_PREFIX, DATA_DISCARD_FOLDER, RESTORE_STAGING_FOLDER } from './backup-layout';
+import {
+  DATA_DAMAGED_PREFIX,
+  DATA_DISCARD_FOLDER,
+  isUnusedStagingFolder,
+  RESTORE_STAGING_FOLDER,
+} from './backup-layout';
 import { namedRealPath } from './named-entry';
 import { STORED_FILES_FOLDER } from './snapshot-files';
 import {
@@ -60,7 +66,10 @@ const FIXED_DATA_FOLDERS: ReadonlySet<string> = new Set([
   RESTORE_STAGING_FOLDER,
 ]);
 
-/** `data.damaged-<ms>`: the `<ms>` a decimal number without sign or leading zeros. */
+/**
+ * What follows `data.damaged-` in `data.damaged-<ms>`: the `<ms>` a decimal number without sign or
+ * leading zeros. `data.damaged-<ms>-unused` is told by `isUnusedStagingFolder`.
+ */
 const DAMAGED_FOLDER_SUFFIX = /^(0|[1-9][0-9]{0,15})$/;
 
 /** One file support data packs. */
@@ -184,7 +193,7 @@ function sortedNames(names: readonly string[]): string[] {
 
 /** Whether `name` is one of the data folders ADR-0012 §6 names. */
 function isDataFolderName(name: string): boolean {
-  if (FIXED_DATA_FOLDERS.has(name)) return true;
+  if (FIXED_DATA_FOLDERS.has(name) || isUnusedStagingFolder(name)) return true;
   return (
     name.startsWith(DATA_DAMAGED_PREFIX) &&
     DAMAGED_FOLDER_SUFFIX.test(name.slice(DATA_DAMAGED_PREFIX.length))

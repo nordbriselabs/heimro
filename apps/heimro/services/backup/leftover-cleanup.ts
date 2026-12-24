@@ -11,6 +11,8 @@
  * proves that another copy of that data exists, or that the app never used it: without `fsync` a power
  * loss can undo any rename. So an intact `safety.zip` can belong to an earlier restore, and
  * `restore-staging/` can be the restored data with entries added since. Only the user deletes them.
+ * A staging that has neither a number nor a log gets the name `data.damaged-<ms>-unused/`, so that it
+ * does not count as earlier data next to a database that never started (`stagingWasNeverUsed`).
  *
  * A manual backup counts as finished only if its ZIP's end record is intact (founder decision on
  * PR #172): a power loss right after B8's rename can cut it short.
@@ -20,10 +22,21 @@
  * tried again, which never happens, since the name holds the `<ms>`. That step only reports its
  * errors and never fails the cleanup: a leftover in `snapshots/` blocks no backup or restore.
  */
-import { END_RECORDS_MAX_LENGTH, hasIntactEndRecord } from '@nordbrise/home-core';
+import {
+  checkRestoreHeader,
+  END_RECORDS_MAX_LENGTH,
+  hasIntactEndRecord,
+  SQLITE_HEADER_BYTES,
+} from '@nordbrise/home-core';
 
 import { RESTORE_MARKERS, type EntryKind } from '../database/data-folder';
-import { DATA_FOLDER, joinPath, parseSnapshotName, SNAPSHOTS_FOLDER } from '../database/paths';
+import {
+  DATA_FOLDER,
+  DATABASE_FILE,
+  joinPath,
+  parseSnapshotName,
+  SNAPSHOTS_FOLDER,
+} from '../database/paths';
 import {
   BACKUP_WORK_FOLDER,
   BACKUPS_FOLDER,
@@ -38,6 +51,7 @@ import {
   RESTORE_RECOVERY_GUARD_FILE,
   RESTORE_STAGING_FOLDER,
   SAFETY_BACKUPS_FOLDER,
+  UNUSED_STAGING_SUFFIX,
   ZIP_SUFFIX,
 } from './backup-layout';
 import { EntryNotAFileError } from './entry-errors';
@@ -53,6 +67,14 @@ export interface FileEnd {
   readonly size: number;
   /** The last `min(size, maxLength)` bytes. */
   readonly tail: Uint8Array;
+}
+
+/** The size of a file and its first bytes. */
+export interface FileStart {
+  /** Size of the file in bytes. */
+  readonly size: number;
+  /** The first `min(size, maxLength)` bytes. */
+  readonly start: Uint8Array;
 }
 
 /**
@@ -90,7 +112,7 @@ export interface LeftoverFiles {
   list(path: string): readonly string[];
   /**
    * The size in bytes of the file `path` itself; throws for anything else. For the look at `data/`
-   * before a restore (`dataFolderIsInPlace`).
+   * before a restore (`dataFolderIsInPlace`) and at the log of a staging.
    */
   size(path: string): number;
   /** Deletes the regular file `path`, never through a link. */
@@ -115,6 +137,8 @@ export interface LeftoverFiles {
   rename(from: string, to: string): void;
   /** The size and last `maxLength` bytes (or all, if shorter) of the regular file `path`. */
   readEnd(path: string, maxLength: number): FileEnd;
+  /** The size and first `maxLength` bytes (or all, if shorter) of the regular file `path`. */
+  readStart(path: string, maxLength: number): FileStart;
 }
 
 /** What the cleanup needs. */
@@ -164,6 +188,8 @@ export type LeftoverCleanupResult = 'done' | 'restart-required' | 'failed';
 export type LeftoverCleanupStep =
   | 'list-documents'
   | 'restore-staging'
+  /** Looking whether the app used `restore-staging/`. Reported only: it then counts as used. */
+  | 'restore-staging-check'
   | 'backup-work'
   | 'restore-check-started'
   /** Deleting the start repair's guard file (ADR-0046 §3). Reported only: never fails the cleanup. */
@@ -249,10 +275,11 @@ export function isSnapshotPartialName(name: string): boolean {
  * `data/` is no folder or its kind cannot be read: the staging may then hold the only data (#390).
  * After a restart the start-up recovery takes over (`restoreRecoveryNeed`).
  *
- * Renames `restore-staging/` to `data.damaged-<ms>/`, whatever is in it; only an empty one is deleted.
- * Then it removes `restore-interrupted.noticed` (a single regular file only), `backup-work/`,
- * `restore-check.started`, `restore-recovery.started` (a single regular file only; a failure is
- * reported only), every `*.partial` file directly in the document directory, a
+ * Renames `restore-staging/`, whatever is in it; only an empty one is deleted. The new name is
+ * `data.damaged-<ms>-unused/` if `stagingWasNeverUsed`, else `data.damaged-<ms>/`. Then it removes
+ * `restore-interrupted.noticed` (a single regular file only), `backup-work/`, `restore-check.started`,
+ * `restore-recovery.started` (a single regular file only; a failure is reported only), every
+ * `*.partial` file directly in the document directory, a
  * `backups/safety/pending.zip.partial` that is cut short, and the manual-backup folders that
  * `cleanManualBackups` lets go. If `snapshotWritesSettled`, every regular file in `snapshots/` that
  * `isSnapshotPartialName` accepts; a failure there is reported only (`snapshot-partial`). Finished
@@ -286,9 +313,9 @@ export function runLeftoverCleanup(options: LeftoverCleanupOptions): LeftoverCle
   if (names.some((name) => RESTORE_MARKERS.includes(name))) return 'restart-required';
 
   const inDocuments = (name: string): string => joinPath(documents, name);
-  /** Renames `name` to a free `data.damaged-<ms>/`. */
-  const setAside = (name: string): void => {
-    const target = freeName(names, options.now(), (ms) => `${DATA_DAMAGED_PREFIX}${ms}`);
+  /** Renames `name` to a free `data.damaged-<ms>/`, with `suffix` at its end. */
+  const setAside = (name: string, suffix = ''): void => {
+    const target = freeName(names, options.now(), (ms) => `${DATA_DAMAGED_PREFIX}${ms}${suffix}`);
     // Taken even if the rename fails: it can have landed all the same.
     names = [...names, target];
     files.rename(inDocuments(name), inDocuments(target));
@@ -303,8 +330,15 @@ export function runLeftoverCleanup(options: LeftoverCleanupOptions): LeftoverCle
     if (names.includes(RESTORE_STAGING_FOLDER)) {
       const staging = inDocuments(RESTORE_STAGING_FOLDER);
       // R2 writes `home.db` first, so an empty one is a restore that had just begun.
-      if (isEmptyFolder(files, staging)) files.removeDirectory(staging);
-      else setAside(RESTORE_STAGING_FOLDER);
+      if (isEmptyFolder(files, staging)) {
+        files.removeDirectory(staging);
+      } else {
+        let neverUsed = false;
+        report('restore-staging-check', () => {
+          neverUsed = stagingWasNeverUsed(files, staging);
+        });
+        setAside(RESTORE_STAGING_FOLDER, neverUsed ? UNUSED_STAGING_SUFFIX : '');
+      }
     }
     // Only once `restore-staging/` is gone (or was never there): a later interrupted restore then
     // gets its own notice (ADR-0025 §4). A failure above keeps the file, so the notice about the
@@ -352,6 +386,26 @@ function isEmptyFolder(files: LeftoverFiles, path: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Whether the app surely never used `staging` as its data (ADR-0053, addendum). It decides only the
+ * name of the folder, never whether it is kept.
+ *
+ * A restore syncs its number into `home.db` before the app gets the data (ADR-0055 §1), so entries of
+ * the user are in a log or next to a number. True only without both: `home.db-wal` is missing or
+ * empty, and `home.db` is empty (R2 had just created it) or has a header as R2 lets it through, which
+ * has no number. Everything else may have been used, also a `home.db` that is missing or cut short.
+ *
+ * @throws whatever `files` throws; the folder then counts as used.
+ */
+function stagingWasNeverUsed(files: LeftoverFiles, staging: string): boolean {
+  const log = joinPath(staging, `${DATABASE_FILE}-wal`);
+  if (files.kind(log) !== 'missing' && files.size(log) > 0) return false;
+  const database = joinPath(staging, DATABASE_FILE);
+  if (files.kind(database) !== 'file') return false;
+  const { size, start } = files.readStart(database, SQLITE_HEADER_BYTES);
+  return size === 0 || checkRestoreHeader(start) === null;
 }
 
 /** Deletes whatever sits at `path`, if anything. */
