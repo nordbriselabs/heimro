@@ -111,6 +111,9 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   was never the app's data becomes `data.damaged-<ms>-unused/`: the start (`data-folder.ts`) does not take
   it for earlier data next to an empty `home.db` (ADR-0053, addendum). So that a log always means use,
   `checkStagedBackup` writes to the staged copy without one, with its rollback journal in memory.
+- **Live data is only ever in `data/` (ADR-0056).** If the data that wins cannot be renamed to `data/`, the
+  app stays closed with `restore-recovery-failed` and tries the rename again at every start. It never opens
+  or copies another data folder; the backup screen shares what is on the device.
 - **Start repair on the device (ADR-0046):** `expo-restore-recovery.ts` wires that run:
   `runLiveRestoreRecovery` for the app start, `retryLiveRestoreRecovery` for "Erneut versuchen"
   (both called by the app start below). The guard file `restore-recovery.started` in the document
