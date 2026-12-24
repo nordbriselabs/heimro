@@ -1002,7 +1002,11 @@ function expectB8Run(
     manualFolder: MANUAL,
     newFolder,
     mode,
-    replaceable: judge(files).folders.map(({ path }) => ({ path, confirmed: true })),
+    replaceable: judge(files).folders.map(({ path }) => ({
+      path,
+      confirmed: true,
+      mayHoldBackup: true,
+    })),
     reportError: (error) => reported.push(error),
   });
 

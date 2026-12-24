@@ -17,7 +17,8 @@
  * No mode deletes or clears a protected folder (ADR-0048 §2): one with a `keep.mark`. One the backup
  * protected before its rename is not on the list, so it stays even if its `keep.mark` is gone.
  *
- * Every folder is judged before anything is deleted; a judgement that throws deletes nothing.
+ * Every folder is judged before anything is deleted; a judgement that throws, since `backups/manual/`
+ * itself cannot be listed, deletes nothing. A folder that cannot be listed stays, and the others go.
  * Each folder is then erased on its own by the rule the leftover cleanup shares
  * (`removeOrClearFolder`), so one refused or failing folder never keeps the others.
  */
@@ -26,6 +27,7 @@ import {
   foldersReplacedInSafeMode,
   isProtected,
   judgeManualBackupFolders,
+  mayHoldBackup,
   mayHoldFinishedPartial,
   needsConfirmation,
   type ManualBackupFolder,
@@ -44,6 +46,11 @@ export interface ReplaceableFolder {
    * (`needsConfirmation`); it goes only if that still holds.
    */
   readonly confirmed: boolean;
+  /**
+   * Whether the plan saw that it may hold a backup (`mayHoldBackup`). If not, the plan compared no
+   * backup in it with the missing files, so one that only B8 sees stays.
+   */
+  readonly mayHoldBackup: boolean;
 }
 
 /** What `deletePreviousManualBackups` needs. */
@@ -58,8 +65,8 @@ export interface PreviousBackupDeletionOptions {
   readonly replaceable: readonly ReplaceableFolder[];
   /**
    * Receives every error B8 goes on after: each failed read of the judgement (an unjudged folder,
-   * a skipped `<ms>` entry, an unreadable ZIP end), each refusal and each entry clearing refused,
-   * and each failed delete. For logs only: none of them is a warning on its own.
+   * a skipped `<ms>` entry or folder, an unreadable ZIP end), each refusal, each entry clearing
+   * refused, and each failed delete. For logs only: none of them is a warning on its own.
    */
   readonly reportError: (error: unknown) => void;
 }
@@ -80,8 +87,9 @@ export class PreviousBackupNotDeletedError extends Error {
 
 /**
  * Judges every `<ms>` folder in `manualFolder` but the new one, then deletes (or clears) each one
- * that is on the list and that the mode still replaces, folder by folder. Entries whose name is no `<ms>`, and `<ms>` entries whose
- * own kind cannot be checked, stay untouched; the latter are reported.
+ * that is on the list and that the mode still replaces, folder by folder. Entries whose name is no
+ * `<ms>`, `<ms>` entries whose own kind cannot be checked and folders that cannot be listed stay
+ * untouched; the last two are reported.
  *
  * @throws whatever the judgement throws (`judgeManualBackupFolders`), before anything is deleted.
  * @throws {PreviousBackupNotDeletedError} after the loop, if any folder ended `failed`.
@@ -93,13 +101,12 @@ export function deletePreviousManualBackups(options: PreviousBackupDeletionOptio
     manualFolder: options.manualFolder,
     reportReadError: reportError,
   }).filter((folder) => folder.path !== options.newFolder);
-  const confirmedByPath = new Map(
-    options.replaceable.map(({ path, confirmed }) => [path, confirmed]),
-  );
+  const listedByPath = new Map(options.replaceable.map((listed) => [listed.path, listed]));
   let failed = false;
   for (const folder of replacedFolders(previous, options.mode)) {
-    const confirmed = confirmedByPath.get(folder.path);
-    if (confirmed === undefined || (!confirmed && needsConfirmation(folder))) continue;
+    const listed = listedByPath.get(folder.path);
+    if (listed === undefined || (!listed.confirmed && needsConfirmation(folder))) continue;
+    if (!listed.mayHoldBackup && mayHoldBackup(folder)) continue;
     if (removeOrClearFolder(files, folder.path, reportError) === 'failed') failed = true;
   }
   if (failed) throw new PreviousBackupNotDeletedError();

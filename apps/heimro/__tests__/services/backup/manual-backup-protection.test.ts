@@ -7,6 +7,7 @@ import {
   type BackupStepFiles,
   type BackupSteps,
   type BackupStepsOutcome,
+  type BackupWarning,
   type CancelSignal,
   type LiveDataMode,
 } from '../../../services/backup/backup-service';
@@ -59,6 +60,13 @@ const B8_FAILED = {
   failure: { code: 'archive-failed', step: 'B8', reason: 'error' },
 } as const;
 
+/** The warning about the earlier backup `takenAt`, or about all of them (ADR-0054, addendum point 4). */
+const notProtected = (takenAt: number | null): BackupWarning => ({
+  step: 'protect-backups',
+  code: 'error',
+  takenAt,
+});
+
 type FakeFiles = FakeLeftoverFiles & BackupStepFiles & FakeMarkerFiles;
 
 function backupFiles(): FakeFiles {
@@ -108,6 +116,7 @@ describe('planProtection', () => {
     toProtect: [],
     fromOtherData: [],
     replaceable: [],
+    notProtected: [],
   };
   const PROTECT_1000: ProtectionPlan = { ...NOTHING, toProtect: [folderOf(1000)] };
 
@@ -209,22 +218,32 @@ describe('planProtection', () => {
     expect(open).not.toHaveBeenCalled();
   });
 
-  it('throws for a keep.mark it cannot check only where the backup needs one', async () => {
+  // ADR-0054, addendum point 4: one folder stops neither the plan nor the backup.
+  it('names a folder whose keep.mark it cannot check and plans the others', async () => {
     const files = backupFiles();
-    files.addFile(zipOf(1000), storedZip());
-    files.failOn('kind', keepMarkOf(1000));
-
-    expect((await plan(files)).plan).toEqual(NOTHING);
-
     files.addFile(zipOf(1000), storedZip({ files: [PHOTO_A] }));
-    await expect(plan(files)).rejects.toMatchObject({
-      name: 'FolderNotProtectedError',
-      takenAt: 1000,
-      cause: expect.any(KeepMarkNotConfirmedError),
-    });
+    files.addFile(zipOf(2000), storedZip({ files: [PHOTO_A] }));
+    files.failOn('kind', keepMarkOf(2000));
+
+    const { plan: planned, errors } = await plan(files);
+
+    expect(planned).toEqual({ ...PROTECT_1000, notProtected: [2000] });
+    expect(errors).toHaveLength(1);
   });
 
-  it('skips a <ms> link but throws for a <ms> entry that cannot be read', async () => {
+  it('names a folder it cannot list and plans the others', async () => {
+    const files = backupFiles();
+    files.addFile(zipOf(1000), storedZip({ files: [PHOTO_A] }));
+    files.addFile(zipOf(2000), storedZip({ files: [PHOTO_A] }));
+    files.failOn('list', folderOf(2000));
+
+    const { plan: planned, errors } = await plan(files);
+
+    expect(planned).toEqual({ ...PROTECT_1000, notProtected: [2000] });
+    expect(errors).toEqual([new Error('fake: list failed')]);
+  });
+
+  it('skips a <ms> link but names a <ms> entry that cannot be read', async () => {
     const files = backupFiles();
     files.addFile(zipOf(1000), storedZip({ files: [PHOTO_A] }));
     files.addLink(folderOf(2000));
@@ -237,23 +256,18 @@ describe('planProtection', () => {
     files.addDirectory(folderOf(3000));
     files.failOn('kind', folderOf(3000));
     expect((await plan(files, folderOf(3000))).plan).toEqual(PROTECT_1000);
-    await expect(plan(files)).rejects.toMatchObject({
-      name: 'FolderNotProtectedError',
-      takenAt: 3000,
-    });
+    expect((await plan(files)).plan).toEqual({ ...PROTECT_1000, notProtected: [3000] });
   });
 
-  it('names no backup when the folder of all backups or the new one cannot be listed', async () => {
-    for (const path of [MANUAL, folderOf(9000)]) {
-      const files = backupFiles();
-      files.addFile(zipOf(1000), storedZip({ files: [PHOTO_A] }));
-      files.addDirectory(folderOf(9000));
-      files.failOn('list', path);
+  it('throws when the folder of all backups cannot be listed, but not for the new one', async () => {
+    const files = backupFiles();
+    files.addFile(zipOf(1000), storedZip({ files: [PHOTO_A] }));
+    files.addDirectory(folderOf(9000));
+    files.failOn('list', folderOf(9000));
+    expect((await plan(files)).plan).toEqual(PROTECT_1000);
 
-      const error: unknown = await plan(files).catch((thrown: unknown) => thrown);
-
-      expect(error).toEqual(new Error('fake: list failed'));
-    }
+    files.failOn('list', MANUAL);
+    await expect(plan(files)).rejects.toEqual(new Error('fake: list failed'));
   });
 });
 
@@ -388,34 +402,31 @@ describe('the replaceable folders of the plan', () => {
 });
 
 describe('writeKeepMarks', () => {
-  it('returns every protected folder and writes only the marks that are not there', () => {
-    const files = backupFiles();
-    files.addDirectory(folderOf(2000));
+  function write(files: FakeFiles, takenAts: readonly number[]) {
+    const errors: unknown[] = [];
+    const written = writeKeepMarks(files, takenAts.map(folderOf), (error) => errors.push(error));
+    return { ...written, errors };
+  }
 
-    expect(
-      writeKeepMarks(files, {
-        alreadyProtected: [folderOf(1000)],
-        toProtect: [folderOf(2000)],
-      }),
-    ).toEqual([folderOf(1000), folderOf(2000)]);
-    expect(files.kind(keepMarkOf(2000))).toBe('file');
-    expect(files.kind(folderOf(1000))).toBe('missing');
+  it('writes every mark and goes on after one it cannot write', () => {
+    const files = backupFiles();
+    for (const takenAt of [1000, 3000]) files.addDirectory(folderOf(takenAt));
+
+    expect(write(files, [1000, 2000, 3000])).toEqual({
+      marked: [folderOf(1000), folderOf(3000)],
+      notProtected: [2000],
+      errors: [new Error('fake: no parent folder')],
+    });
+    for (const takenAt of [1000, 3000]) expect(files.kind(keepMarkOf(takenAt))).toBe('file');
   });
 
   it('names the backup whose mark is not there after writing it', () => {
     const files = { ...backupFiles(), createEmptyFile: () => undefined };
 
-    let error: unknown;
-    try {
-      writeKeepMarks(files, { alreadyProtected: [folderOf(500)], toProtect: [folderOf(1000)] });
-    } catch (thrown) {
-      error = thrown;
-    }
-    expect(error).toMatchObject({
-      name: 'FolderNotProtectedError',
-      takenAt: 1000,
-      cause: expect.any(KeepMarkNotConfirmedError),
-    });
+    const { marked, notProtected, errors } = write(files, [1000]);
+
+    expect({ marked, notProtected }).toEqual({ marked: [], notProtected: [1000] });
+    expect(errors).toEqual([expect.any(KeepMarkNotConfirmedError)]);
   });
 });
 
@@ -748,11 +759,16 @@ describe.each(['normal', 'safe'] as const)('a backup of another database in %s m
       toProtect: unjudged,
       fromOtherData: unjudged,
       // Nothing in them may be restorable, so they go as before, without the current origin.
-      replaceable: [1000, 2000, 3000].map((ms) => ({ path: folderOf(ms), confirmed: false })),
+      replaceable: [1000, 2000, 3000].map((ms) => ({
+        path: folderOf(ms),
+        confirmed: false,
+        mayHoldBackup: false,
+      })),
+      notProtected: [],
     });
   });
 
-  it('fails before the rename and deletes nothing when the earlier backup cannot be protected', async () => {
+  it('ends done with a warning and keeps the earlier backup it cannot protect', async () => {
     const files = backupFiles();
     await backUp(files, 1000, OLD);
     const failing: FakeFiles = {
@@ -763,41 +779,48 @@ describe.each(['normal', 'safe'] as const)('a backup of another database in %s m
       },
     };
 
-    const { outcome } = await backUp(failing, 2000, NEW);
+    for (const now of [2000, 3000, 4000]) {
+      const { outcome, reports } = await backUp(failing, now, NEW);
 
-    expect(outcome).toEqual({ ...B8_FAILED, protectingFailed: { takenAt: 1000 } });
+      expect(outcome).toMatchObject({
+        status: 'done',
+        fromOtherData: [folderOf(1000)],
+        warnings: [notProtected(1000)],
+      });
+      expect(reports).toEqual([{ name: 'Error', code: 'error', step: 'protect-backups' }]);
+      restart(files);
+      expect(backupsIn(files)).toEqual(['1000', String(now)]);
+    }
     expect(files.bytesOf(zipOf(1000))).toEqual(storedZip(BOTH));
-    expect(files.kind(folderOf(2000))).toBe('missing');
   });
 
-  // Nothing is missing, and one of the two is from the same database: the backup fails all the same.
-  it.each([1000, 2000])(
-    'fails and keeps both earlier backups when folder %i cannot be checked',
-    async (takenAt) => {
-      const files = backupFiles();
-      await backUp(files, 1000, OLD);
-      await backUp(files, 2000, NEW);
-      files.failOn('kind', folderOf(takenAt));
+  // One of the two is from the same database. Only a folder that cannot be checked stays for that.
+  it.each([
+    [1000, ['1000', '3000']],
+    [2000, ['1000+keep', '2000', '3000']],
+  ])('keeps folder %i when it cannot be checked, and handles the other', async (takenAt, left) => {
+    const files = backupFiles();
+    await backUp(files, 1000, OLD);
+    await backUp(files, 2000, NEW);
+    files.removeFile(keepMarkOf(1000));
+    files.failOn('kind', folderOf(takenAt));
 
-      const { outcome } = await backUp(files, 3000, NEW);
+    const { outcome } = await backUp(files, 3000, NEW);
 
-      expect(outcome).toEqual({ ...B8_FAILED, protectingFailed: { takenAt } });
-      expect(files.bytesOf(zipOf(1000))).toEqual(storedZip(BOTH));
-      expect(files.bytesOf(zipOf(2000))).toEqual(storedZip());
-      expect(files.entries()).not.toContain('backups/manual/3000');
-    },
-  );
+    expect(outcome).toMatchObject({ status: 'done', warnings: [notProtected(takenAt)] });
+    expect(backupsIn(files)).toEqual(left);
+  });
 
-  it('fails when the keep.mark of a backup of other data cannot be checked', async () => {
+  it('keeps a backup of other data whose keep.mark cannot be checked', async () => {
     const files = backupFiles();
     await backUp(files, 1000, OLD);
     files.failOn('kind', keepMarkOf(1000));
 
     const { outcome } = await backUp(files, 2000, NEW);
 
-    expect(outcome).toEqual({ ...B8_FAILED, protectingFailed: { takenAt: 1000 } });
+    expect(outcome).toMatchObject({ status: 'done', warnings: [notProtected(1000)] });
+    expect(backupsIn(files)).toEqual(['1000', '2000']);
     expect(files.bytesOf(zipOf(1000))).toEqual(storedZip(BOTH));
-    expect(files.entries()).not.toContain('backups/manual/2000');
   });
 
   it('ends done when the keep.mark of its own earlier backup cannot be checked, and keeps it', async () => {
@@ -807,7 +830,11 @@ describe.each(['normal', 'safe'] as const)('a backup of another database in %s m
 
     const { outcome } = await backUp(files, 2000, NEW);
 
-    expect(outcome).toMatchObject({ status: 'done', fromOtherData: [] });
+    expect(outcome).toMatchObject({
+      status: 'done',
+      fromOtherData: [],
+      warnings: [notProtected(1000)],
+    });
     // In doubt a folder counts as protected (ADR-0048 §2), so B8 does not delete it.
     expect(backupsIn(files)).toEqual(['1000', '2000']);
   });
@@ -1057,59 +1084,108 @@ describe('a manual backup that misses files', () => {
       },
       500,
     ],
+    [
+      'a folder cannot be listed',
+      (files) => {
+        files.failOn('list', folderOf(1000));
+        return files;
+      },
+      1000,
+    ],
   ];
 
+  // ADR-0054, addendum point 4. The backup of 1500 can be replaced, and the one of 1000 holds photo A.
   it.each(failures)(
-    'fails before the rename, names the backup and deletes nothing when %s',
+    'ends done with a warning, keeps the backup and replaces the other, when %s',
     async (_name, fail, takenAt) => {
       const files = backupFiles();
       await backUp(files, 1000, BOTH);
+      files.addFile(zipOf(1500), storedZip({ files: [PHOTO_B] }));
+      files.addFile(originOf(1500));
+      const failing = fail(files);
+      const before = backupsIn(files).filter((name) => name !== '1500');
 
-      const { outcome } = await backUp(fail(files), 2000, WITHOUT_A);
+      for (const now of [2000, 3000, 4000]) {
+        const { outcome, reports } = await backUp(failing, now, WITHOUT_A);
 
-      expect(outcome).toEqual({ ...B8_FAILED, protectingFailed: { takenAt } });
+        const protectedFolders = takenAt === 1000 ? [] : [folderOf(1000)];
+        const warnings = [notProtected(takenAt)];
+        expect(outcome).toMatchObject({ status: 'done', protectedFolders, warnings });
+        expect(reports).toContainEqual(expect.objectContaining({ step: 'protect-backups' }));
+        // The number of folders does not grow.
+        const left = backupsIn(files).map((name) => name.replace('+keep', ''));
+        expect(left.sort()).toEqual([...before, String(now)].sort());
+      }
       expect(files.bytesOf(zipOf(1000))).toEqual(storedZip(BOTH));
-      expect(files.kind(folderOf(2000))).toBe('missing');
     },
   );
 
-  it.each([
-    ['one folder', folderOf(1000), 1000],
-    ['the folder of all backups', MANUAL, null],
-  ])('fails when %s cannot be listed, and deletes nothing', async (_name, unlistable, takenAt) => {
+  it('keeps every earlier backup when the folder of all backups cannot be listed', async () => {
     const files = backupFiles();
     await backUp(files, 1000, BOTH);
-    // Only after B1, whose cleanup fails on the same listing and starts nothing.
-    let started = false;
-    const failing: FakeFiles = {
+    files.failOn('list', MANUAL);
+
+    for (const now of [2000, 3000]) {
+      const { outcome } = await backUp(files, now, now === 2000 ? WITHOUT_A : BOTH);
+      expect(outcome).toMatchObject({
+        status: 'done',
+        protectedFolders: [],
+        fromOtherData: [],
+        // B8 cannot list it either, so it deletes nothing.
+        warnings: [notProtected(null), { step: 'previous-backup', code: 'error' }],
+      });
+    }
+    expect(backupsIn(files)).toEqual(['1000', '2000', '3000']);
+    expect(files.bytesOf(zipOf(1000))).toEqual(storedZip(BOTH));
+  });
+
+  it('protects the backup once its folder can be read again', async () => {
+    const files = backupFiles();
+    await backUp(files, 1000, BOTH);
+    let broken = true;
+    const recovering: FakeFiles = {
       ...files,
-      createDirectory: (path) => {
-        started = true;
-        files.createDirectory(path);
-      },
       list: (path) => {
-        if (started && path === unlistable) throw new Error('fake: list failed');
+        if (broken && path === folderOf(1000)) throw new Error('fake: list failed');
         return files.list(path);
       },
     };
+    const first = await backUp(recovering, 2000, WITHOUT_A);
+    expect(first.outcome).toMatchObject({ status: 'done', warnings: [notProtected(1000)] });
 
-    const { outcome, reports } = await backUp(failing, 2000, WITHOUT_A);
-    expect(outcome).toEqual({ ...B8_FAILED, protectingFailed: { takenAt } });
-    // The log names the error behind the failure, not its wrapper.
-    expect(reports).toContainEqual({ name: 'Error', code: 'archive-failed', step: 'B8' });
-    expect(backupsIn(files)).toEqual(['1000']);
+    broken = false;
+    const second = await backUp(recovering, 3000, WITHOUT_A);
+
+    expect(second.outcome).toMatchObject({
+      status: 'done',
+      protectedFolders: [folderOf(1000)],
+      warnings: [],
+    });
+    expect(backupsIn(files)).toEqual(['1000+keep', '3000']);
   });
 
-  it('passes on the next try once the user deleted the backup that cannot be protected', async () => {
+  // The plan saw no ZIP in it, so it compared none with the missing files (review of #433).
+  it('keeps a folder whose ZIP only the listing after the rename shows', async () => {
     const files = backupFiles();
     await backUp(files, 1000, BOTH);
-    files.failOn('kind', keepMarkOf(1000));
-    expect((await backUp(files, 2000, WITHOUT_A)).outcome).toMatchObject(B8_FAILED);
+    files.failOn('kind', `${folderOf(1000)}/normal-mode.mark`);
+    let renamed = false;
+    const hiding: FakeFiles = {
+      ...files,
+      list: (path) => {
+        const names = files.list(path);
+        return path === folderOf(1000) && !renamed ? names.filter((name) => name !== ZIP) : names;
+      },
+      rename: (from, to) => {
+        files.rename(from, to);
+        renamed = true;
+      },
+    };
 
-    files.removeDirectory(folderOf(1000));
+    const { outcome } = await backUp(hiding, 2000, WITHOUT_A);
 
-    expect((await backUp(files, 3000, WITHOUT_A)).outcome.status).toBe('done');
-    expect(backupsIn(files)).toEqual(['3000']);
+    expect(outcome.status).toBe('done');
+    expect(files.bytesOf(zipOf(1000))).toEqual(storedZip(BOTH));
   });
 
   it('keeps the mark when the rename then fails', async () => {

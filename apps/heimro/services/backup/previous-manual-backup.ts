@@ -28,6 +28,7 @@
 import { joinPath } from '../database/paths';
 import { BACKUPS_FOLDER, MANUAL_BACKUPS_FOLDER } from './backup-layout';
 import { nameOfError, type ReportBackup } from './backup-service';
+import { EntryTypeRefusedError } from './entry-errors';
 import type { LeftoverFiles } from './leftover-cleanup';
 import {
   foldersReplacedInSafeMode,
@@ -68,7 +69,7 @@ export type PreviousManualBackup =
       readonly shareablePath: string | null;
       readonly olderShareable?: ShareableManualBackup;
     }
-  /** `backups/manual/` could not be judged, so a finished backup may be there. */
+  /** `backups/manual/` or a folder in it could not be read, so a finished backup may be there. */
   | { readonly kind: 'unknown' };
 
 /** What `findPreviousManualBackup` needs. */
@@ -84,14 +85,21 @@ const LOOKUP_REPORT = Object.freeze({ code: 'error', step: 'previous-backup-look
 /**
  * The newest manual backup that a new backup in safe mode would delete and that may be finished
  * (its ZIP ends intact or cannot be read), else `none`. "Newest" is the largest `<ms>`, as in the
- * leftover cleanup. Never throws: a judgement that throws is reported and gives `unknown`.
+ * leftover cleanup. If there is none but a folder was skipped, since it could not be checked or listed,
+ * `unknown`: the backup may be able to read it again. Never throws: a judgement that throws is
+ * reported and gives `unknown` too.
  */
 export function findPreviousManualBackup(
   options: FindPreviousManualBackupOptions,
 ): PreviousManualBackup {
+  let skipped = false;
   try {
-    const replaced = foldersReplacedInSafeMode(judgeManualFolders(options));
-    return pickPreviousBackup(replaced);
+    const folders = judgeManualFolders(options, (_path, error) => {
+      // A link or special entry is foreign: the app wrote none, so it hides no backup.
+      if (!(error instanceof EntryTypeRefusedError)) skipped = true;
+    });
+    const previous = pickPreviousBackup(foldersReplacedInSafeMode(folders));
+    return skipped && previous.kind === 'none' ? { kind: 'unknown' } : previous;
   } catch (error) {
     options.report({ name: nameOfError(error), ...LOOKUP_REPORT });
     return { kind: 'unknown' };
@@ -103,38 +111,30 @@ export function findPreviousManualBackup(
  * (`ShareableZip`). Never throws: a folder that cannot be listed is reported and left out, so it
  * hides no other backup.
  */
-export function findShareableManualBackups({
-  files,
-  report,
-}: FindPreviousManualBackupOptions): readonly ShareableManualBackup[] {
-  const listOrNothing = (path: string): readonly string[] => {
-    try {
-      return files.list(path);
-    } catch (error) {
-      report({ name: nameOfError(error), ...LOOKUP_REPORT });
-      return [];
-    }
-  };
+export function findShareableManualBackups(
+  options: FindPreviousManualBackupOptions,
+): readonly ShareableManualBackup[] {
   try {
-    return judgeManualFolders({ files: { ...files, list: listOrNothing }, report })
+    return judgeManualFolders(options)
       .flatMap(shareableOf)
       .sort((a, b) => b.takenAt - a.takenAt);
   } catch (error) {
-    report({ name: nameOfError(error), ...LOOKUP_REPORT });
+    options.report({ name: nameOfError(error), ...LOOKUP_REPORT });
     return [];
   }
 }
 
 /** Every `<ms>` folder in `backups/manual/` with its state, in listing order. */
-function judgeManualFolders({
-  files,
-  report,
-}: FindPreviousManualBackupOptions): ManualBackupFolder[] {
+function judgeManualFolders(
+  { files, report }: FindPreviousManualBackupOptions,
+  onSkippedEntry: (path: string, error: unknown) => void = () => undefined,
+): ManualBackupFolder[] {
   const manual = joinPath(joinPath(files.documentDirectory, BACKUPS_FOLDER), MANUAL_BACKUPS_FOLDER);
   return judgeManualBackupFolders({
     files,
     manualFolder: manual,
     reportReadError: (error) => report({ name: nameOfError(error), ...LOOKUP_REPORT }),
+    onSkippedEntry,
   });
 }
 

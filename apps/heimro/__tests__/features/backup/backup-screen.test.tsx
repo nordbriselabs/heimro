@@ -23,7 +23,6 @@ import {
   type CreateBackupOutcome,
   type CreateBackupRequest,
   type CreatedBackup,
-  type UnprotectedBackup,
 } from '../../../services/backup/manual-backup';
 import { ShareableZip } from '../../../services/backup/shareable-zip';
 import { SupportDataError } from '../../../services/backup/support-data';
@@ -212,7 +211,7 @@ describe('from the tap to the shared file', () => {
     ]);
   });
 
-  it('names the backup it could not protect, shares every intact one and tries again', async () => {
+  it('names the backup it could not protect, shares it, and protects it the next time', async () => {
     const files = createFakeLeftoverFiles();
     const keepMark = `${DOCUMENTS}/backups/manual/${PREVIOUS_MS}/keep.mark`;
     files.addFile(PREVIOUS_ZIP, storedZip({ files: ['photo/a.jpg'] }));
@@ -229,16 +228,34 @@ describe('from the tap to the shared file', () => {
 
     await press(CREATE);
 
-    expect(screen.getByText('Backup nicht erstellt')).toBeOnTheScreen();
-    expect(screen.getByText(`Betroffen ist das Backup vom ${PREVIOUS_MOMENT}.`)).toBeOnTheScreen();
+    expect(screen.getByText('Backup erstellt und geprüft')).toBeOnTheScreen();
+    expect(
+      screen.getByText(new RegExp(`^Heimro konnte das frühere Backup vom ${PREVIOUS_MOMENT}`)),
+    ).toBeOnTheScreen();
     expect(files.bytesOf(PREVIOUS_ZIP)).toBeDefined();
     await press(SHARE_PREVIOUS);
     expect(shareAsync).toHaveBeenCalledWith(`file://${PREVIOUS_ZIP}`, expect.anything());
 
     blocked = false;
-    await press('Erneut versuchen');
-    expect(screen.getByText('Backup erstellt und geprüft')).toBeOnTheScreen();
+    // The clock of this test stands still, and two backups never share a folder.
+    files.removeDirectory(`${DOCUMENTS}/backups/manual/${NOW}`);
+    await press(CREATE);
+    expect(screen.getByText(`Das Backup vom ${PREVIOUS_MOMENT} ${STAYS}`)).toBeOnTheScreen();
     expect(files.kind(keepMark)).toBe('file');
+  });
+
+  it('says so when none of the previous backups could be checked', async () => {
+    const files = createFakeLeftoverFiles();
+    files.addFile(PREVIOUS_ZIP, storedZip());
+    files.failOn('list', `${DOCUMENTS}/backups/manual`);
+    const source: BackupSource = { kind: 'normal', recordLastBackupAt: () => undefined };
+    await render(<BackupScreen service={realService(files, source)} />);
+
+    await press(CREATE);
+
+    expect(screen.getByText('Backup erstellt und geprüft')).toBeOnTheScreen();
+    expect(screen.getByText(/^Heimro konnte nicht prüfen, welche früheren/)).toBeOnTheScreen();
+    expect(files.bytesOf(PREVIOUS_ZIP)).toBeDefined();
   });
 
   it('is still a finished backup when only its size cannot be read', async () => {
@@ -332,6 +349,7 @@ const createdWith = (overrides: Partial<CreatedBackup> = {}): CreateBackupOutcom
     missingFiles: 0,
     protectedBackups: null,
     otherDataBackups: null,
+    unprotectedBackups: null,
     ...overrides,
   },
 });
@@ -640,74 +658,77 @@ describe('a failed share of the new backup next to a protected one', () => {
   });
 });
 
+// ADR-0054, addendum point 4: the new backup is finished all the same.
 describe('a previous backup that could not be protected', () => {
-  const OTHER_ZIP = `${DOCUMENTS}/backups/manual/1000/Heimro-Backup.zip`;
-  const SHARE_OTHER = /^Backup vom Donnerstag, 1[.] Januar 1970, .* teilen/;
-  const WAIT_BEFORE_RETRY = /^Erst erneut versuchen, wenn die Datei am Ziel/;
-  const unprotected = (overrides: Partial<UnprotectedBackup> = {}): CreateBackupOutcome => ({
-    status: 'failed',
-    failure: { code: 'archive-failed', step: 'B8', reason: 'error' },
-    unprotected: {
-      takenAt: PREVIOUS_MS,
-      shareable: [
-        { takenAt: PREVIOUS_MS, shareablePath: PREVIOUS_ZIP },
-        { takenAt: 1000, shareablePath: OTHER_ZIP },
-      ],
-      ...overrides,
-    },
-  });
+  const UNPROTECTED = { count: 1, takenAt: PREVIOUS_MS, shareablePath: PREVIOUS_ZIP };
+  const NOT_REPLACED = `Heimro konnte das frühere Backup vom ${PREVIOUS_MOMENT} nicht prüfen oder nicht als geschützt kennzeichnen. Das neue Backup hat es deshalb nicht ersetzt, und es belegt weiter Speicher.`;
+  const NEXT = /^Das nächste Backup prüft die früheren erneut[.].* den Support kontaktieren[.]$/;
+  const unprotected = (unprotectedBackups: CreatedBackup['unprotectedBackups']) =>
+    createdWith({ unprotectedBackups });
 
-  it('shares each intact backup, and offers no retry while the dialog is open', async () => {
-    const dialog = deferred<void>();
-    const share = jest
-      .fn<BackupService['share']>()
-      .mockReturnValueOnce(dialog.promise)
-      .mockResolvedValue(undefined);
-    await endWith(unprotected(), { share });
-    expect(screen.queryByText('Backup fehlgeschlagen')).toBeNull();
-    expect(screen.queryByText(WAIT_BEFORE_RETRY)).toBeNull();
-
-    await fireEvent.press(screen.getByRole('button', { name: SHARE_OTHER }));
-    await settle();
-    expect(noButton('Erneut versuchen')).toBeNull();
-    dialog.resolve();
-    await settle();
-
-    expect(button('Erneut versuchen')).toBeOnTheScreen();
-    expect(screen.getByText(WAIT_BEFORE_RETRY)).toBeOnTheScreen();
-    await press(SHARE_PREVIOUS);
-    expect(share.mock.calls).toEqual([[OTHER_ZIP], [PREVIOUS_ZIP]]);
-  });
-
-  it('says which share failed and keeps the reason and the support', async () => {
+  it('is named next to the finished backup, with what to do, the share and the support', async () => {
     const contactSupport = jest.fn<BackupService['contactSupport']>().mockResolvedValue();
-    await endWith(unprotected(), {
-      share: () => Promise.reject(new Error('test: no dialog')),
-      contactSupport,
+    const share = jest.fn<BackupService['share']>().mockResolvedValue();
+    await endWith(unprotected(UNPROTECTED), { share, contactSupport });
+
+    expect(screen.getByText('Backup erstellt und geprüft')).toBeOnTheScreen();
+    expect(screen.getByText(NOT_REPLACED)).toBeOnTheScreen();
+    expect(screen.getByText(NEXT)).toBeOnTheScreen();
+    expect(screen.getByText(HOLDS_DELETED)).toBeOnTheScreen();
+    // Nothing promises that Heimro keeps it for good.
+    expect(screen.queryByText(/nicht von selbst/)).toBeNull();
+
+    await press(SHARE_NEW);
+    expect(screen.getByText(WAIT_FOR_ARRIVAL)).toBeOnTheScreen();
+    await press(SHARE_PREVIOUS);
+    expect(share.mock.calls).toEqual([[ZIP], [PREVIOUS_ZIP]]);
+    // A later backup may delete this one too, unlike a protected one.
+    expect(screen.getByText(/^Erst noch ein Backup erstellen, wenn die Datei/)).toBeOnTheScreen();
+    expect(screen.queryByText(WAIT_FOR_ARRIVAL)).toBeNull();
+
+    await press(SUPPORT);
+    expect(contactSupport).toHaveBeenCalledTimes(1);
+  });
+
+  it('is counted, and the newest named, if there are several', async () => {
+    await endWith(unprotected({ ...UNPROTECTED, count: 2, shareablePath: null }));
+
+    expect(screen.getByText(/^2 frühere Backups konnte Heimro nicht prüfen/)).toBeOnTheScreen();
+    expect(screen.getByText(new RegExp(`ist vom ${PREVIOUS_MOMENT}`))).toBeOnTheScreen();
+    expect(noButton(SHARE_PREVIOUS)).toBeNull();
+    expect(screen.queryByText(HOLDS_DELETED)).toBeNull();
+    expect(button(SHARE_NEW)).toBeOnTheScreen();
+  });
+
+  it('is not named if none of them could be checked', async () => {
+    await endWith(unprotected('all'));
+
+    expect(screen.getByText(/^Heimro konnte nicht prüfen, welche früheren/)).toBeOnTheScreen();
+    expect(screen.getByText(NEXT)).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: /^Backup vom .* teilen/ })).toBeNull();
+    expect(button(SUPPORT)).toBeOnTheScreen();
+  });
+
+  it('is offered next to a protected one, and a failed share names the right one', async () => {
+    const otherZip = `${DOCUMENTS}/backups/manual/1000/Heimro-Backup.zip`;
+    const outcome = createdWith({
+      missingFiles: 1,
+      protectedBackups: { count: 1, takenAt: 1000, shareablePath: otherZip },
+      unprotectedBackups: UNPROTECTED,
     });
+    await endWith(outcome, { share: () => Promise.reject(new Error('test: no dialog')) });
+    expect(screen.getAllByText(HOLDS_DELETED)).toHaveLength(1);
 
     await press(SHARE_PREVIOUS);
-
     expect(
       screen.getByText(new RegExp(`oder das Backup vom ${PREVIOUS_MOMENT} nicht lesen`)),
     ).toBeOnTheScreen();
-    expect(screen.getByText(`Betroffen ist das Backup vom ${PREVIOUS_MOMENT}.`)).toBeOnTheScreen();
-    // How to restart Heimro stands there once, not again for the failed share.
-    expect(screen.getAllByText(/nach oben wegwischen/)).toHaveLength(1);
-    expect(screen.getByText(HOLDS_DELETED)).toBeOnTheScreen();
-    await press(SUPPORT);
-    expect(contactSupport).toHaveBeenCalledWith({ code: 'archive-failed' });
-  });
-
-  it('names no backup and offers none when it knows none', async () => {
-    await endWith(unprotected({ takenAt: null, shareable: [] }));
-
-    expect(screen.getByText(/Heimro ganz schließen.*den Support kontaktieren/)).toBeOnTheScreen();
-    expect(screen.queryByText(/^Betroffen/)).toBeNull();
-    expect(screen.queryByText(/^Frühere Backups lassen sich/)).toBeNull();
-    expect(screen.queryByText(HOLDS_DELETED)).toBeNull();
-    expect(screen.queryByRole('button', { name: /^Backup vom .* teilen/ })).toBeNull();
-    expect(button('Erneut versuchen')).toBeOnTheScreen();
+    await fireEvent.press(
+      screen.getByRole('button', { name: /^Backup vom Donnerstag, 1[.] Januar 1970, .* teilen/ }),
+    );
+    await settle();
+    expect(screen.getByText(/oder das Backup vom Donnerstag, 1[.] Januar 1970/)).toBeOnTheScreen();
+    expect(screen.getByText(NOT_REPLACED)).toBeOnTheScreen();
   });
 });
 

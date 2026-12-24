@@ -365,7 +365,7 @@ describe('R8 with a connection in the slot', () => {
     });
   });
 
-  it('passes on that protecting failed', async () => {
+  it('ends done and passes on that a backup could not be protected', async () => {
     startWithData();
     makeFolder(inDocuments('backups/manual'));
     makeFolder(inDocuments(MANUAL_FOLDER));
@@ -376,11 +376,10 @@ describe('R8 with a connection in the slot', () => {
     failOnCall('create keep.mark');
 
     expect(await run()).toMatchObject({
-      status: 'failed',
-      failure: { code: 'archive-failed', step: 'B8' },
-      protectingFailed: { takenAt: 1_796_083_200_000 },
+      status: 'done',
+      protectedFolders: [],
+      warnings: [{ step: 'protect-backups', code: 'error', takenAt: 1_796_083_200_000 }],
     });
-    expectNothingWritten();
   });
 
   it('fails instead of reading a connection the slot no longer holds', async () => {

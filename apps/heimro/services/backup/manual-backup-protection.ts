@@ -14,9 +14,9 @@
  * cannot be read, an unjudged folder with a `*.zip`. A ZIP cut short is not: the app cannot restore
  * it, so the rules of ADR-0034 go on deciding about it.
  *
- * Nothing here deletes or renames anything. An error thrown here fails the backup before its
- * rename, so no previous backup is deleted either. If one folder caused it, the error is a
- * `FolderNotProtectedError` with the folder's `<ms>`, so the screen can say which backup it is.
+ * Nothing here deletes or renames anything. A folder that cannot be judged or protected fails neither
+ * the backup nor the restore (ADR-0054, addendum point 4): it is never `replaceable`, so B8 leaves it,
+ * and its `<ms>` is in `notProtected`, so the screen can say which backup it is.
  */
 import {
   readBackupManifest,
@@ -33,7 +33,6 @@ import type { BackupStepFiles } from './backup-service';
 import { EntryTypeRefusedError } from './entry-errors';
 import { createFileHandleByteSource } from './file-handle-byte-source';
 import {
-  isProtected,
   judgeManualBackupFolders,
   mayHoldBackup,
   needsConfirmation,
@@ -90,9 +89,15 @@ export interface ProtectionPlan {
    * confirmed. Empty without an `origin`.
    */
   readonly replaceable: readonly ReplaceableFolder[];
+  /**
+   * The `<ms>` of each folder the plan could not judge or check for a `keep.mark`: a `<ms>` entry whose
+   * kind or list cannot be read, or a `keep.mark` that cannot be checked. None is in `alreadyProtected`,
+   * `toProtect` or `replaceable`.
+   */
+  readonly notProtected: readonly number[];
 }
 
-/** Whether a `keep.mark` is there could not be checked, or it was not there after writing it. */
+/** A `keep.mark` was not there after writing it. */
 export class KeepMarkNotConfirmedError extends Error {
   override readonly name = 'KeepMarkNotConfirmedError';
   readonly code = 'keepMarkNotConfirmed';
@@ -102,59 +107,26 @@ export class KeepMarkNotConfirmedError extends Error {
   }
 }
 
-/** One manual-backup folder could not be judged or protected; `cause` is the error behind it. */
-export class FolderNotProtectedError extends Error {
-  override readonly name = 'FolderNotProtectedError';
-  readonly code = 'folderNotProtected';
-
-  constructor(
-    /** The `<ms>` of the folder. */
-    readonly takenAt: number,
-    options: { readonly cause: unknown },
-  ) {
-    super('a manual backup could not be protected', options);
-  }
-}
-
-/** Runs `action` on `folder`; what it throws becomes the cause of a `FolderNotProtectedError`. */
-function forFolder<T>(folder: string, action: () => T): T {
-  try {
-    return action();
-  } catch (cause) {
-    throw new FolderNotProtectedError(Number(nameOf(folder)), { cause });
-  }
-}
-
 /**
  * Decides which folders in `manualFolder` to protect (the table of ADR-0048 §1, and ADR-0054 §2) and
- * which ones B8 may delete (ADR-0054, addendum point 3). It only reads.
+ * which ones B8 may delete (ADR-0054, addendum point 3). It only reads. One folder that cannot be
+ * judged goes into `notProtected` and stops nothing (addendum point 4); a link or special entry under a
+ * `<ms>` name is foreign and is skipped.
  *
- * @throws whatever checking or listing `manualFolder`, or listing `newFolder`, throws.
- * @throws {FolderNotProtectedError} if another folder cannot be listed; if the kind of a `<ms>`
- *   entry cannot be checked, since it may hide a real backup (a link or special entry there is
- *   foreign and is skipped); or, with a `KeepMarkNotConfirmedError` as cause, if a folder that may
- *   need protection has a `keep.mark` that cannot be checked.
+ * @throws whatever checking or listing `manualFolder` throws: then no folder may go.
  */
 export async function planProtection(options: ProtectionOptions): Promise<ProtectionPlan> {
   const { files, manualFolder, newFolder, reportError } = options;
-  const uncheckable: FolderNotProtectedError[] = [];
+  const notProtected: number[] = [];
   const folders = judgeManualBackupFolders({
-    files: {
-      kind: (path) => files.kind(path),
-      readEnd: (path, maxLength) => files.readEnd(path, maxLength),
-      list: (path) =>
-        path === manualFolder || path === newFolder
-          ? files.list(path)
-          : forFolder(path, () => files.list(path)),
-    },
+    files,
     manualFolder,
     reportReadError: reportError,
-    onSkippedEntry: (path, cause) => {
-      if (path === newFolder || cause instanceof EntryTypeRefusedError) return;
-      uncheckable.push(new FolderNotProtectedError(Number(nameOf(path)), { cause }));
+    onSkippedEntry: (path, error) => {
+      if (path === newFolder || error instanceof EntryTypeRefusedError) return;
+      notProtected.push(Number(nameOf(path)));
     },
   }).filter((folder) => folder.path !== newFolder);
-  if (uncheckable.length > 0) throw uncheckable[0];
 
   const missingEntries = new Set(options.missingFiles.map((path) => `${FILES_PREFIX}${path}`));
   const alreadyProtected: string[] = [];
@@ -167,16 +139,14 @@ export async function planProtection(options: ProtectionOptions): Promise<Protec
     const isFromOtherData = options.origin !== undefined && mayHoldBackup(folder) && !isCurrent;
     if (isFromOtherData) fromOtherData.push(folder.path);
     if (folder.keepMark === 'present') alreadyProtected.push(folder.path);
+    // Reported by the judgement. It counts as protected, so it is not `replaceable` either.
+    else if (folder.keepMark === 'unchecked') notProtected.push(folder.takenAt);
     else if (isFromOtherData || (await mayHoldOneOf(folder, missingEntries, options))) {
-      if (isProtected(folder)) {
-        const cause = new KeepMarkNotConfirmedError();
-        throw new FolderNotProtectedError(folder.takenAt, { cause });
-      }
       toProtect.push(folder.path);
     } else if (isCurrent && hasNoKeepMark(folder, options)) confirmed.add(folder.path);
   }
   const replaceable = replaceableFolders(folders, { toProtect, confirmed }, options);
-  return { alreadyProtected, toProtect, fromOtherData, replaceable };
+  return { alreadyProtected, toProtect, fromOtherData, replaceable, notProtected };
 }
 
 /** The folders the mode of `origin` replaces, without those that need a confirmation and have none. */
@@ -192,29 +162,46 @@ function replaceableFolders(
   );
   return replacedFolders(marked, origin.mode)
     .filter((folder) => !needsConfirmation(folder) || confirmed.has(folder.path))
-    .map(({ path }) => ({ path, confirmed: confirmed.has(path) }));
+    .map((folder) => ({
+      path: folder.path,
+      confirmed: confirmed.has(folder.path),
+      mayHoldBackup: mayHoldBackup(folder),
+    }));
+}
+
+/** Which folders got their `keep.mark`. */
+export interface WrittenKeepMarks {
+  /** The paths of the folders whose `keep.mark` is confirmed. */
+  readonly marked: readonly string[];
+  /** The `<ms>` of the folders without a confirmed one. */
+  readonly notProtected: readonly number[];
 }
 
 /**
- * Writes the `keep.mark` of every folder to protect and confirms each one. Returns the paths of all
- * protected folders. A mark written before a failure stays: its reason holds all the same.
- *
- * @throws {FolderNotProtectedError} for the first folder that fails. Its cause is what
- *   `createEmptyFile` or `kind` threw, full storage included, or a `KeepMarkNotConfirmedError` if
- *   its `keep.mark` is no regular file after it was written.
+ * Writes the `keep.mark` of every folder in `toProtect` and confirms each one. Never throws: what
+ * `createEmptyFile` or `kind` throws, full storage included, and a `keep.mark` that is no regular file
+ * after it was written (`KeepMarkNotConfirmedError`) go to `reportError`, and the other folders still
+ * get theirs. The folder itself stays, since it is not `replaceable` (ADR-0054, addendum point 4).
  */
 export function writeKeepMarks(
   files: Pick<BackupStepFiles, 'kind' | 'createEmptyFile'>,
-  { alreadyProtected, toProtect }: Pick<ProtectionPlan, 'alreadyProtected' | 'toProtect'>,
-): readonly string[] {
+  toProtect: readonly string[],
+  reportError: (error: unknown) => void,
+): WrittenKeepMarks {
+  const marked: string[] = [];
+  const notProtected: number[] = [];
   for (const folder of toProtect) {
-    forFolder(folder, () => {
+    try {
       const mark = joinPath(folder, KEEP_MARKER_FILE);
       files.createEmptyFile(mark);
       if (files.kind(mark) !== 'file') throw new KeepMarkNotConfirmedError();
-    });
+      marked.push(folder);
+    } catch (error) {
+      reportError(error);
+      notProtected.push(Number(nameOf(folder)));
+    }
   }
-  return [...alreadyProtected, ...toProtect];
+  return { marked, notProtected };
 }
 
 /**
@@ -237,14 +224,14 @@ function hasCurrentOrigin(
 }
 
 /**
- * Whether `folder` surely has no `keep.mark`. The judgement checks for one only next to a `*.zip`, so
- * for a folder without one this looks itself; a check that fails is reported and gives false.
+ * Whether `folder`, in which the judgement found no `keep.mark`, surely has none. The judgement checks
+ * for one only next to a `*.zip`, so for a folder without one this looks itself; a check that fails is
+ * reported and gives false.
  */
 function hasNoKeepMark(
   folder: ManualBackupFolder,
   { files, reportError }: ProtectionOptions,
 ): boolean {
-  if (isProtected(folder)) return false;
   if (mayHoldBackup(folder)) return true;
   try {
     return files.kind(joinPath(folder.path, KEEP_MARKER_FILE)) === 'missing';

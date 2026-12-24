@@ -937,13 +937,18 @@ export const de = {
           'Heimro konnte das Teilen nicht öffnen oder die Kopie nicht lesen. Das Sicherheits-Backup und die Daten in Heimro sind unverändert. Erneut teilen. Klappt es wieder nicht, den Support kontaktieren.',
       },
     },
-    // A previous backup may hold missing files (ADR-0048 §3) or other data (ADR-0054 §2), and
-    // Heimro could not protect it.
-    protectingFailed: {
-      message:
-        'Heimro konnte nicht sicherstellen, dass ein früheres Backup erhalten bleibt. Es enthält vielleicht Daten, die auf diesem Gerät fehlen. Deshalb wurde kein neues Backup gespeichert und kein früheres ersetzt. Die Daten sind unverändert.',
-      affected: 'Betroffen ist das Backup vom {{moment}}.',
-      next: 'Erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und das Backup erneut erstellen. Hilft auch das nicht, den Support kontaktieren.',
+    // Next to a finished backup: previous ones it could not check or protect (ADR-0054, addendum
+    // point 4). Never that Heimro keeps them for good: a later backup may replace them.
+    unprotected: {
+      message_one:
+        'Heimro konnte das frühere Backup vom {{moment}} nicht prüfen oder nicht als geschützt kennzeichnen. Das neue Backup hat es deshalb nicht ersetzt, und es belegt weiter Speicher.',
+      message_other:
+        '{{count}} frühere Backups konnte Heimro nicht prüfen oder nicht als geschützt kennzeichnen. Das neue Backup hat sie deshalb nicht ersetzt, und sie belegen weiter Speicher. Das neueste davon ist vom {{moment}}.',
+      all: 'Heimro konnte nicht prüfen, welche früheren Backups auf diesem Gerät liegen. Das neue Backup hat deshalb keines ersetzt. Liegen dort welche, belegen sie weiter Speicher.',
+      next: 'Das nächste Backup prüft die früheren erneut. Kommt dieser Hinweis dann wieder, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und noch ein Backup erstellen. Hilft auch das nicht, den Support kontaktieren.',
+      // After sharing one of them, instead of `created.waitForArrival`.
+      waitForArrival:
+        'Erst noch ein Backup erstellen, wenn die Datei am Ziel angekommen ist. Ein weiteres Backup kann auch das geteilte löschen, und die Übertragung könnte abbrechen.',
     },
     // The title of Android's share dialog.
     shareDialogTitle: 'Backup teilen',

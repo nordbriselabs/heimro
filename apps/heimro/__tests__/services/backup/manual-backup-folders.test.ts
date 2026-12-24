@@ -157,7 +157,6 @@ describe('judgeManualBackupFolders', () => {
   it.each([
     ['checking backups/manual/', 'kind', MANUAL],
     ['listing backups/manual/', 'list', MANUAL],
-    ['listing a folder', 'list', `${MANUAL}/1000`],
   ] as const)('throws when %s fails', (_label, operation, path) => {
     const files = createFakeLeftoverFiles();
     files.addFile(`${MANUAL}/1000/a.zip`, storedZip());
@@ -166,6 +165,28 @@ describe('judgeManualBackupFolders', () => {
     expect(() =>
       judgeManualBackupFolders({ files, manualFolder: MANUAL, reportReadError: () => undefined }),
     ).toThrow(`fake: ${operation} failed`);
+  });
+
+  // ADR-0054, addendum point 4.
+  it('skips and reports a folder that cannot be listed, and judges the others', () => {
+    const files = createFakeLeftoverFiles();
+    files.addFile(`${MANUAL}/1000/a.zip`, storedZip());
+    files.addFile(`${MANUAL}/2000/a.zip`, storedZip());
+    files.failOn('list', `${MANUAL}/1000`);
+    const skipped = jest.fn();
+    const reported = jest.fn();
+
+    const folders = judgeManualBackupFolders({
+      files,
+      manualFolder: MANUAL,
+      reportReadError: reported,
+      onSkippedEntry: skipped,
+    });
+
+    expect(folders.map(({ takenAt }) => takenAt)).toEqual([2000]);
+    const error = new Error('fake: list failed');
+    expect(reported.mock.calls).toEqual([[error]]);
+    expect(skipped.mock.calls).toEqual([[`${MANUAL}/1000`, error]]);
   });
 
   describe('the marker normal-mode.mark (ADR-0034 §1)', () => {

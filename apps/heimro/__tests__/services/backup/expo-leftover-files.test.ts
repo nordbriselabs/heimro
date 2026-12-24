@@ -576,7 +576,8 @@ describe('createExpoLeftoverFiles', () => {
       const folder = `${DOCUMENTS}/backups/manual/1798761600000`;
       addFile(`${folder}/Heimro-Backup.zip`, storedZip());
 
-      expect(cleanUp(createFilesFailingOnce(folder))).toBe('failed');
+      // Skipped, not judged (ADR-0054, addendum point 4), so the cleanup goes on without it.
+      expect(cleanUp(createFilesFailingOnce(folder))).toBe('done');
 
       expect(deletes()).toEqual([]);
       expect(fake.tree.has(pathToFileUri(`${folder}/Heimro-Backup.zip`))).toBe(true);
