@@ -27,7 +27,7 @@ import {
   SQLITE_HEADER_BYTES,
   USER_VERSION_OFFSET,
 } from './checks/header';
-import { restoreNumberOf, writeRestoreNumber } from './restore-number';
+import { readStoredRestoreNumber, restoreNumberOf, writeRestoreNumber } from './restore-number';
 
 const NUMBER = Date.parse('2026-12-23T21:00:00.000Z');
 const LIMIT = 8.64e15;
@@ -341,6 +341,91 @@ describe('restoreNumberOf', () => {
     expect(restoreNumberOf(header.subarray(0, SQLITE_HEADER_BYTES - 1))).toBeNull();
     expect(restoreNumberOf(header.fill(0, 0, 1))).toBeNull();
   });
+});
+
+describe.each(DRIVERS)('readStoredRestoreNumber (%s)', (_driver, openDatabase) => {
+  it('finds no number in a database that was never restored', () => {
+    const { db, activeStatements } = openDatabase();
+
+    expect(readStoredRestoreNumber(db)).toEqual({ status: 'none' });
+    expect(activeStatements()).toBe(0);
+  });
+
+  it.each([1, 2 ** 31 - 1, 2 ** 31, 2 ** 32 - 1, 2 ** 32, 2 ** 32 + 2 ** 31, NUMBER, LIMIT])(
+    'returns %d as it was written, also after a reopen',
+    (number) => {
+      writeRestoreNumber(openDatabase().db, number);
+      closeAll();
+      const { db, activeStatements } = openDatabase();
+
+      expect(readStoredRestoreNumber(db)).toEqual({ status: 'number', number });
+      expect(activeStatements()).toBe(0);
+    },
+  );
+
+  it('sees a number that only the log holds, unlike the bytes of the file', () => {
+    const { db } = openDatabase();
+
+    writeHeaderFields(db, { applicationId: 407, userVersion: -5 });
+
+    expect(restoreNumberOf(headerOfFile())).toBeNull();
+    expect(readStoredRestoreNumber(db)).toEqual({
+      status: 'number',
+      number: 407 * 2 ** 32 + 2 ** 32 - 5,
+    });
+  });
+
+  it.each([
+    ['a negative high part', { applicationId: -1, userVersion: -1 }],
+    ['a negative high part alone', { applicationId: -(2 ** 31), userVersion: 0 }],
+    [
+      'one above the limit',
+      { applicationId: Math.floor(LIMIT / 2 ** 32), userVersion: ((LIMIT % 2 ** 32) + 1) | 0 },
+    ],
+    ['the highest values', { applicationId: 2 ** 31 - 1, userVersion: -1 }],
+  ])('tells values no restore writes from "no number": %s', (_case, fields) => {
+    const { db } = openDatabase();
+    writeHeaderFields(db, fields);
+
+    expect(readStoredRestoreNumber(db)).toEqual({ status: 'invalid' });
+  });
+});
+
+describe('readStoredRestoreNumber', () => {
+  it.each<[ReadBackPragma, readonly unknown[]]>([
+    ['application_id', []],
+    ['application_id', [{ application_id: null }]],
+    ['user_version', [{ user_version: '0' }]],
+    ['user_version', [{ user_version: 0.5 }]],
+  ])('never takes an answer of %s that is no 32-bit integer for "no number"', (name, rows) => {
+    const { db } = openBetterSqlite();
+
+    expect(readStoredRestoreNumber(answering(db, `PRAGMA ${name}`, rows))).toEqual({
+      status: 'invalid',
+    });
+  });
+
+  it.each<ReadBackPragma>(['application_id', 'user_version'])(
+    'wraps a driver error of %s in read-failed',
+    (name) => {
+      const ioError = sqliteDriverError('SQLITE_IOERR_READ');
+      const matches = (text: string): boolean => text === `PRAGMA ${name}`;
+      const db = failingWhen(openBetterSqlite().db, { matches, error: ioError });
+
+      let thrown: unknown;
+      try {
+        readStoredRestoreNumber(db);
+      } catch (error) {
+        thrown = error;
+      }
+
+      expect(thrown).toBeInstanceOf(DatabaseError);
+      expect(thrown).toMatchObject({
+        detail: { code: 'read-failed', entity: null },
+        cause: ioError,
+      });
+    },
+  );
 });
 
 describe('writeHeaderFields', () => {

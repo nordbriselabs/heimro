@@ -2,7 +2,13 @@
 // and the share adapter, over real files and real SQLite in a temp folder
 // (`test-support/node-expo-platform.ts`). Only the platform modules are replaced. Synthetic data.
 import { afterAll, afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { END_RECORDS_MAX_LENGTH, hasIntactEndRecord } from '@nordbrise/home-core';
+import {
+  END_RECORDS_MAX_LENGTH,
+  hasIntactEndRecord,
+  SQLITE_HEADER_BYTES,
+  writeRestoreNumber,
+  type SyncDatabase,
+} from '@nordbrise/home-core';
 import { sql } from 'drizzle-orm';
 import { shareAsync } from 'expo-sharing';
 
@@ -177,13 +183,18 @@ beforeEach(() => {
   container().beforeHandleCall = () => undefined;
 });
 
-afterEach(() => {
+/** Ends the app and deletes everything it stored. */
+function clearDocuments(): void {
   releaseDatabase()?.connection?.close();
   for (const entry of container()
     .documentEntries()
     .filter((path) => !path.includes('/'))) {
     removeTree(inDocuments(entry));
   }
+}
+
+afterEach(() => {
+  clearDocuments();
   container().changes.length = 0;
   container().excluded.length = 0;
   jest.restoreAllMocks();
@@ -516,6 +527,216 @@ describe('createLiveManualBackup', () => {
       failedSteps: ['restore-staging'],
     });
     expect(container().documentEntries()).toContain('data/home.db');
+  });
+});
+
+// The addendum of #402 to ADR-0054, point 1. A restore keeps the `device_id`, so only its number, in
+// the header of the restored `home.db`, tells the data apart. The restore itself is in
+// `restore-number-end-to-end.test.ts`; here the last thing it does to the database is enough.
+describe('a backup after a restore', () => {
+  const FIRST_RESTORE = 1_798_761_600_000;
+  const SECOND_RESTORE = FIRST_RESTORE + 1;
+
+  const liveConnection = (): SyncDatabase => {
+    const database = heldDatabase()?.connection?.database;
+    if (database === undefined) throw new Error('test: no connection');
+    return database;
+  };
+
+  /** What the restore with this number leaves: the same `device_id`, and the number. */
+  const markRestored = (number: number): void => writeRestoreNumber(liveConnection(), number);
+
+  /** Ends the app; `home.db` then holds everything. */
+  function endApp(): void {
+    releaseDatabase()?.connection?.close();
+  }
+
+  const zips = (): string[] =>
+    container()
+      .documentEntries()
+      .filter((path) => path.endsWith('.zip'))
+      .map(inDocuments);
+
+  const originsOf = (takenAt: number): string[] => {
+    const prefix = `backups/manual/${takenAt}/origin-`;
+    return container()
+      .documentEntries()
+      .filter((path) => path.startsWith(prefix))
+      .map((path) => path.slice(path.lastIndexOf('/') + 1));
+  };
+
+  const textOf = (bytes: Uint8Array): string =>
+    Array.from(bytes, (byte) => String.fromCharCode(byte)).join('');
+
+  /** Confirms every question of safe mode. */
+  const confirm: AskDialog = (dialog) =>
+    Promise.resolve(
+      dialog.buttons.find(({ choice }) => choice === 'create-backup')?.choice ??
+        dialog.dismissChoice,
+    );
+
+  const backUp = async () =>
+    createdBackup(await service.createLiveManualBackup(request({ ask: confirm })));
+
+  /** The marker of the live database without a number, as `origin-<device_id>`. */
+  const originName = (): string => originFile().slice(0, -'.mark'.length);
+
+  it.each(['normal', 'safe'])(
+    'keeps the one from before it and replaces only its own, in %s mode',
+    async (mode) => {
+      service.liveNoBackupReason();
+      seed();
+      if (mode === 'safe') failStart();
+      const before = await backUp();
+      const beforeBytes = readBytesOf(before.zipPath);
+      markRestored(FIRST_RESTORE);
+
+      const own = await backUp();
+      const latest = await backUp();
+
+      expect(readBytesOf(before.zipPath)).toEqual(beforeBytes);
+      expect(zips()).toEqual([before.zipPath, latest.zipPath].sort());
+      const kept = { count: 1, takenAt: before.takenAt, shareablePath: before.zipPath };
+      expect([own.otherDataBackups, latest.otherDataBackups]).toEqual([kept, kept]);
+      expect(originsOf(before.takenAt)).toEqual([originFile()]);
+      expect(originsOf(latest.takenAt)).toEqual([`${originName()}-${FIRST_RESTORE}.mark`]);
+    },
+  );
+
+  it('puts the number neither into the manifest nor into the database of the ZIP', async () => {
+    service.liveNoBackupReason();
+    seed();
+    markRestored(FIRST_RESTORE);
+
+    const zip = readBytesOf((await backUp()).zipPath);
+
+    const text = textOf(zip);
+    expect(text).not.toContain(String(FIRST_RESTORE));
+    const start = text.indexOf('SQLite format 3');
+    expect(start).toBeGreaterThan(0);
+    const { byteOffset } = zip.subarray(start);
+    const fields = new DataView(zip.buffer, byteOffset, SQLITE_HEADER_BYTES);
+    // `user_version` and `application_id`.
+    expect([fields.getUint32(60), fields.getUint32(68)]).toEqual([0, 0]);
+  });
+
+  it.each([
+    ['the only restore', null],
+    ['the second of two restores', FIRST_RESTORE],
+  ])('keeps the one with the newer entries when %s is undone', async (_case, earlierNumber) => {
+    service.liveNoBackupReason();
+    if (earlierNumber !== null) markRestored(earlierNumber);
+    endApp();
+    const oldData = readBytesOf(inDocuments('data/home.db'));
+    service.liveNoBackupReason();
+    markRestored(SECOND_RESTORE);
+    seed();
+    const newer = await backUp();
+    const newerBytes = readBytesOf(newer.zipPath);
+    // A power loss undoes the renames of the restore: the old data is back (ADR-0055, case E).
+    endApp();
+    removeTree(inDocuments('data'));
+    makeFolder(inDocuments('data'));
+    writeBytes(inDocuments('data/home.db'), oldData);
+    service.liveNoBackupReason();
+    expect(execute(sql`SELECT id FROM property`)).toEqual([]);
+
+    await backUp();
+    const latest = await backUp();
+
+    expect(readBytesOf(newer.zipPath)).toEqual(newerBytes);
+    expect(zips()).toEqual([newer.zipPath, latest.zipPath].sort());
+  });
+
+  const unreadable: [string, () => void][] = [
+    [
+      'the header holds values no restore writes',
+      () => void execute(sql`PRAGMA application_id = -1`),
+    ],
+    [
+      'the number cannot be read',
+      () => {
+        const database = liveConnection();
+        const { all } = database;
+        jest.spyOn(database, 'all').mockImplementation((query) => {
+          if (query === 'PRAGMA application_id') throw new Error('test: SQLITE_IOERR');
+          return all.call(database, query);
+        });
+      },
+    ],
+    [
+      'the device_id is invalid',
+      () => void execute(sql`UPDATE device_local SET value = 'x' WHERE key = 'device_id'`),
+    ],
+  ];
+
+  it.each(unreadable)('keeps every earlier one when %s', async (_case, breakOrigin) => {
+    service.liveNoBackupReason();
+    const first = await backUp();
+    markRestored(FIRST_RESTORE);
+    const second = await backUp();
+    breakOrigin();
+
+    const third = await backUp();
+
+    expect(originsOf(third.takenAt)).toEqual([]);
+    expect(zips()).toEqual([first.zipPath, second.zipPath, third.zipPath].sort());
+    expect(third.otherDataBackups).toMatchObject({ count: 2, takenAt: second.takenAt });
+  });
+
+  /**
+   * Runs a backup in which the app ends before its change number `changes` to the files: from then
+   * on every call fails. Returns whether the app ended.
+   */
+  async function backUpUntil(changes: number): Promise<boolean> {
+    let left = changes;
+    let ended = false;
+    container().beforeCall = (call) => {
+      if (/^(create|rename|delete|unlink) /.test(call)) left -= 1;
+      if (left < 0) ended = true;
+      if (ended) throw new Error('test: the app ended');
+    };
+    container().beforeHandleCall = () => {
+      if (ended) throw new Error('test: the app ended');
+    };
+    try {
+      await service.createLiveManualBackup(request());
+    } finally {
+      container().beforeCall = () => undefined;
+      container().beforeHandleCall = () => undefined;
+    }
+    return ended;
+  }
+
+  it.each([
+    ['the first backup after the restore', false],
+    ['a later one', true],
+  ])('loses none if the app ends at any step of %s', async (_case, hasOwn) => {
+    let steps = 0;
+    for (let ended = true; ended; steps += 1) {
+      service.liveNoBackupReason();
+      const before = await backUp();
+      const beforeBytes = readBytesOf(before.zipPath);
+      markRestored(FIRST_RESTORE);
+      if (hasOwn) await backUp();
+
+      ended = await backUpUntil(steps);
+
+      expect(readBytesOf(before.zipPath)).toEqual(beforeBytes);
+      // Next to it an intact one of the restored data, once there was one.
+      const own = zips().filter((path) => path !== before.zipPath);
+      if (hasOwn || !ended) expect(own.some(isIntact)).toBe(true);
+
+      // The next start and backup, whose B1 is the leftover cleanup.
+      endApp();
+      service.liveNoBackupReason();
+      const latest = await backUp();
+      expect(readBytesOf(before.zipPath)).toEqual(beforeBytes);
+      expect(zips()).toEqual([before.zipPath, latest.zipPath].sort());
+      clearDocuments();
+    }
+    // Folders and markers, the partial ZIP, keep.mark, the rename, the older backup, backup-work.
+    expect(steps).toBeGreaterThan(7);
   });
 });
 

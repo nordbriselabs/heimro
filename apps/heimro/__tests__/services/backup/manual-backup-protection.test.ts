@@ -1,5 +1,5 @@
 import { describe, expect, it, jest } from '@jest/globals';
-import type { BackupSnapshot, DeviceId } from '@nordbrise/home-core';
+import type { BackupSnapshot, DeviceId, StoredRestoreNumber } from '@nordbrise/home-core';
 
 import {
   runManualBackup,
@@ -288,7 +288,14 @@ interface Data extends StoredZipContent {
   readonly mode?: LiveDataMode['kind'];
   /** The `device_id` of the live database, or what reading it does. */
   readonly deviceId?: DeviceId | null | (() => never);
+  /** The number of the last passed restore in the live database; without it, never restored. */
+  readonly restoreNumber?: StoredRestoreNumber;
 }
+
+/** Data the restore with this number put in place. */
+const restoredBy = (number: number): Pick<Data, 'restoreNumber'> => ({
+  restoreNumber: { status: 'number', number },
+});
 
 interface BackupRun {
   readonly outcome: BackupStepsOutcome;
@@ -320,7 +327,7 @@ function stepsWriting(files: FakeFiles, now: number, content: StoredZipContent):
 async function backUp(
   files: FakeFiles,
   now: number,
-  { mode = 'normal', deviceId = DEVICE_ID, ...content }: Data,
+  { mode = 'normal', deviceId = DEVICE_ID, restoreNumber = { status: 'none' }, ...content }: Data,
   signal: CancelSignal = { aborted: false },
 ): Promise<BackupRun> {
   const reports: BackupReport[] = [];
@@ -334,7 +341,10 @@ async function backUp(
     fileName: ZIP,
     mode:
       mode === 'safe' ? { kind: 'safe' } : { kind: 'normal', recordLastBackupAt: () => undefined },
-    readDeviceId: () => (typeof deviceId === 'function' ? deviceId() : deviceId),
+    readOrigin: () => ({
+      deviceId: typeof deviceId === 'function' ? deviceId() : deviceId,
+      restoreNumber,
+    }),
     deviceBackup: {
       fileStat: fileStatOverKind(files.kind),
       exclusion: createFakeBackupExclusion(),
@@ -603,6 +613,90 @@ describe.each(['normal', 'safe'] as const)('a backup of another database in %s m
   });
 });
 
+// The addendum of #402 to ADR-0054, point 1: a restore keeps the `device_id` but writes its number.
+describe.each(['normal', 'safe'] as const)('the number of a restore in %s mode', (mode) => {
+  const NEVER_RESTORED: Data = { ...BOTH, mode };
+  const FIRST_RESTORE: Data = { ...BOTH, mode, ...restoredBy(1_798_761_600_000) };
+  const SECOND_RESTORE: Data = { ...BOTH, mode, ...restoredBy(1_798_761_600_001) };
+  const markersOf = (files: FakeFiles, takenAt: number): string[] =>
+    files.list(folderOf(takenAt)).filter((name) => name.startsWith('origin-'));
+
+  it('is in the marker, in decimal, and only if the data was restored', async () => {
+    const files = backupFiles();
+    await backUp(files, 1000, NEVER_RESTORED);
+    await backUp(files, 2000, FIRST_RESTORE);
+    await backUp(files, 3000, { ...NEVER_RESTORED, ...restoredBy(8.64e15) });
+
+    expect(markersOf(files, 1000)).toEqual([`origin-${DEVICE_ID}.mark`]);
+    expect(markersOf(files, 2000)).toEqual([`origin-${DEVICE_ID}-1798761600000.mark`]);
+    expect(markersOf(files, 3000)).toEqual([`origin-${DEVICE_ID}-8640000000000000.mark`]);
+  });
+
+  it('keeps the backup from before the restore and replaces the ones made after it', async () => {
+    const files = backupFiles();
+    await backUp(files, 1000, NEVER_RESTORED);
+
+    for (const now of [2000, 3000]) {
+      const { outcome } = await backUp(files, now, FIRST_RESTORE);
+      expect(outcome).toMatchObject({ status: 'done', fromOtherData: [folderOf(1000)] });
+      restart(files);
+      expect(backupsIn(files)).toEqual(['1000+keep', String(now)]);
+    }
+    expect(files.bytesOf(zipOf(1000))).toEqual(storedZip(BOTH));
+  });
+
+  it.each([
+    ['the only restore', NEVER_RESTORED],
+    ['the second of two restores', FIRST_RESTORE],
+  ])('keeps the backup with the newer entries when %s is undone', async (_case, before) => {
+    const files = backupFiles();
+    await backUp(files, 1000, SECOND_RESTORE);
+
+    await backUp(files, 2000, before);
+    await backUp(files, 3000, before);
+
+    expect(backupsIn(files)).toEqual(['1000+keep', '3000']);
+  });
+
+  it('keeps every earlier backup and writes no marker when the number is invalid', async () => {
+    const files = backupFiles();
+    await backUp(files, 1000, NEVER_RESTORED);
+    await backUp(files, 2000, FIRST_RESTORE);
+
+    const { outcome } = await backUp(files, 3000, {
+      ...NEVER_RESTORED,
+      restoreNumber: { status: 'invalid' },
+    });
+
+    expect(outcome).toMatchObject({
+      status: 'done',
+      fromOtherData: [folderOf(1000), folderOf(2000)],
+    });
+    expect(markersOf(files, 3000)).toEqual([]);
+    expect(backupsIn(files)).toEqual(['1000+keep', '2000+keep', '3000']);
+    // Nothing shows where the third one comes from either, so the next backup keeps it.
+    await backUp(files, 4000, NEVER_RESTORED);
+    expect(backupsIn(files)).toEqual(['1000+keep', '2000+keep', '3000+keep', '4000']);
+  });
+
+  it('leaves no folder behind after a cancel', async () => {
+    const files = backupFiles();
+    const signal = { aborted: false };
+    const cancelling: FakeFiles = {
+      ...files,
+      createEmptyFile: (path) => {
+        files.createEmptyFile(path);
+        if (path.includes('/origin-')) signal.aborted = true;
+      },
+    };
+
+    const { outcome } = await backUp(cancelling, 1000, FIRST_RESTORE, signal);
+
+    expect(outcome).toEqual({ status: 'cancelled' });
+    expect(backupsIn(files)).toEqual([]);
+  });
+});
+
 describe('a manual backup that misses files', () => {
   it('keeps two when a normal-mode and a safe-mode backup both hold the file', async () => {
     const files = backupFiles();
@@ -633,7 +727,7 @@ describe('a manual backup that misses files', () => {
 
   // The restore flow itself is not built yet: R8 is real, and the restored data is what the next
   // backup reads.
-  it('keeps a newer protected backup after an older one was restored and backed up', async () => {
+  it('keeps every backup from before after an older one was restored and backed up', async () => {
     const files = backupFiles();
     await backUp(files, 1000, { files: [PHOTO_B] });
     await backUp(files, 2000, { ...BOTH, mode: 'safe' });
@@ -650,10 +744,11 @@ describe('a manual backup that misses files', () => {
     });
     expect(safety).toMatchObject({ status: 'done', protectedFolders: [folderOf(2000)] });
 
-    // The backup of 1000 never knew photo A, so nothing is missing any more.
-    await backUp(files, 4000, { files: [PHOTO_B] });
+    // The backup of 1000 never knew photo A, so nothing is missing any more. It stays all the same:
+    // it was made before the restore, so from other data (addendum to ADR-0054, point 1).
+    await backUp(files, 4000, { files: [PHOTO_B], ...restoredBy(3500) });
 
-    expect(backupsIn(files)).toEqual(['2000+keep', '4000']);
+    expect(backupsIn(files)).toEqual(['1000+keep', '2000+keep', '4000']);
     expect(files.bytesOf(zipOf(2000))).toEqual(storedZip(BOTH));
   });
 

@@ -34,6 +34,7 @@ import {
   type BackupSnapshot,
   type DatabaseErrorDetail,
   type DeviceId,
+  type StoredRestoreNumber,
 } from '@nordbrise/home-core';
 
 import { joinPath, nameOf, parentOf } from '../database/paths';
@@ -80,8 +81,7 @@ import { deletePreviousManualBackups } from './previous-backup-deletion';
 /**
  * Adapter: the file operations of the backup service. The leftover cleanup's (`LeftoverFiles`,
  * which never touch `data/` on the device) plus creating a folder or an empty marker file
- * (`normal-mode.mark`, ADR-0034 §1; `keep.mark`, ADR-0048 §2; `origin-<device_id>.mark`, ADR-0054
- * §1) and opening an earlier backup. Paths are plain absolute paths; each call throws if it fails.
+ * (`normal-mode.mark`, ADR-0034 §1; `keep.mark`, ADR-0048 §2; `originMarkerFile`, ADR-0054 §1) and opening an earlier backup. Paths are plain absolute paths; each call throws if it fails.
  */
 export interface BackupStepFiles extends LeftoverFiles {
   /** Creates the directory `path`, whose parent exists; throws if anything sits at `path`. */
@@ -586,6 +586,14 @@ export type LiveDataMode =
     }
   | { readonly kind: 'safe' };
 
+/** What names the data in the live database (ADR-0054, addendum point 1). */
+export interface LiveDataOrigin {
+  /** Null if the database holds no valid one. */
+  readonly deviceId: DeviceId | null;
+  /** The number of the last passed restore. */
+  readonly restoreNumber: StoredRestoreNumber;
+}
+
 /** What `runManualBackup` needs. */
 export interface ManualBackupOptions {
   readonly lock: DataLock;
@@ -604,11 +612,11 @@ export interface ManualBackupOptions {
   readonly fileName: string;
   readonly mode: LiveDataMode;
   /**
-   * The `device_id` of the live database that `steps` read, or null if it holds no valid one. Read
-   * once under the lock. If it throws, the ID counts as unknown, and every earlier backup stays
-   * (ADR-0054 §2).
+   * The origin of the live database that `steps` read, or null if there is no connection to it. Read
+   * once under the lock. If it throws, or one of its parts is missing or invalid, the origin counts
+   * as unknown, and every earlier backup stays (ADR-0054 §2 and addendum, point 1).
    */
-  readonly readDeviceId: () => DeviceId | null;
+  readonly readOrigin: () => LiveDataOrigin | null;
   /** Keeps `backups/` and `backup-work/` out of the iOS device backup (ADR-0039). */
   readonly deviceBackup: DeviceBackupPorts;
   readonly signal: CancelSignal;
@@ -750,20 +758,31 @@ async function backUpManually(options: ManualBackupOptions): Promise<BackupSteps
  * storage but no data.
  */
 function markOrigin(
-  { files, readDeviceId, report }: ManualBackupOptions,
+  { files, readOrigin, report }: ManualBackupOptions,
   folder: string,
 ): BackupOrigin {
   let markerFile: string | null = null;
   try {
-    const deviceId = readDeviceId();
-    if (deviceId !== null) {
-      markerFile = originMarkerFile(deviceId);
-      files.createEmptyFile(joinPath(folder, markerFile));
-    }
+    markerFile = originMarkerOf(readOrigin());
+    if (markerFile !== null) files.createEmptyFile(joinPath(folder, markerFile));
   } catch (error) {
     report({ name: nameOfError(error), code: codeOfError(error), step: 'origin-mark' });
   }
   return { markerFile };
+}
+
+/** The name of the marker of `origin`, or null if a part of it is unknown: never one of half of it. */
+function originMarkerOf(origin: LiveDataOrigin | null): string | null {
+  if (origin === null || origin.deviceId === null) return null;
+  const { deviceId, restoreNumber } = origin;
+  switch (restoreNumber.status) {
+    case 'number':
+      return originMarkerFile(deviceId, restoreNumber.number);
+    case 'none':
+      return originMarkerFile(deviceId, null);
+    case 'invalid':
+      return null;
+  }
 }
 
 /**

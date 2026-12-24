@@ -8,6 +8,7 @@
  * No backup carries a number: B3 resets both fields in the working copy (`check-copy.ts`).
  */
 import {
+  readHeaderFields,
   setCheckpointFullFsync,
   writeHeaderFields,
   type HeaderFields,
@@ -38,6 +39,37 @@ export function restoreNumberOf(header: Uint8Array): number | null {
     fields.getUint32(APPLICATION_ID_OFFSET) * LOWER_PART_RANGE +
     fields.getUint32(USER_VERSION_OFFSET);
   return isRestoreNumber(number) ? number : null;
+}
+
+/** What the two header fields of an open database hold. */
+export type StoredRestoreNumber =
+  /** The restore with this `created_at` passed its check. */
+  | { readonly status: 'number'; readonly number: number }
+  /** Both fields are 0: the data was never restored. */
+  | { readonly status: 'none' }
+  /** Values no restore writes: nothing is known about the restores of this data. */
+  | { readonly status: 'invalid' };
+
+/**
+ * The number in the header of the open database `db`, also while only `-wal` holds it. The app names
+ * by it the data a manual backup was made from (ADR-0054, addendum point 1), so unlike
+ * `restoreNumberOf` it tells "no number" from values no restore writes. It only reads.
+ *
+ * @throws {DatabaseError} `read-failed` with `entity` null, the driver's error as hidden `cause`.
+ */
+export function readStoredRestoreNumber(db: SyncDatabase): StoredRestoreNumber {
+  let fields: HeaderFields | null;
+  try {
+    fields = readHeaderFields(db);
+  } catch (error) {
+    throw new DatabaseError({ code: 'read-failed', entity: null }, { cause: error });
+  }
+  if (fields === null) return { status: 'invalid' };
+  const { applicationId, userVersion } = fields;
+  if (applicationId === 0 && userVersion === 0) return { status: 'none' };
+  // `>>> 0` reads the lower 32 bits unsigned. A negative high part ends below 1.
+  const number = applicationId * LOWER_PART_RANGE + (userVersion >>> 0);
+  return isRestoreNumber(number) ? { status: 'number', number } : { status: 'invalid' };
 }
 
 /**

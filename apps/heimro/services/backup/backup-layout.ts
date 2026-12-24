@@ -41,18 +41,24 @@ export const NORMAL_MODE_MARKER_FILE = 'normal-mode.mark';
  */
 export const KEEP_MARKER_FILE = 'keep.mark';
 
-/** The `device_id` stands between these two in the name of an origin marker. */
+/** The origin stands between these two in the name of an origin marker. */
 const ORIGIN_MARKER_PREFIX = 'origin-';
 const ORIGIN_MARKER_SUFFIX = '.mark';
 
 /**
- * `origin-<device_id>.mark`, an empty regular file in a `backups/manual/<ms>/` folder: that manual
- * backup was made from the database with this `device_id` (ADR-0054 §1). The name is the whole
- * signal, so there is no content a power loss could cut short. It never goes into the ZIP. Name and
- * meaning are permanent.
+ * An empty regular file in a `backups/manual/<ms>/` folder that names the data this manual backup was
+ * made from (ADR-0054 §1 and its addendum, point 1):
+ * - `origin-<device_id>.mark`: the database with this `device_id`, never restored
+ *   (`restoreNumber` null);
+ * - `origin-<device_id>-<number>.mark`: the data that the restore with this number put in place, the
+ *   number in decimal. A restore keeps the `device_id`, so only the number tells the two apart.
+ *
+ * The name is the whole signal, so there is no content a power loss could cut short. It never goes
+ * into the ZIP. Both names and their meaning are permanent.
  */
-export function originMarkerFile(deviceId: DeviceId): string {
-  return `${ORIGIN_MARKER_PREFIX}${deviceId}${ORIGIN_MARKER_SUFFIX}`;
+export function originMarkerFile(deviceId: DeviceId, restoreNumber: number | null): string {
+  const origin = restoreNumber === null ? deviceId : `${deviceId}-${restoreNumber}`;
+  return `${ORIGIN_MARKER_PREFIX}${origin}${ORIGIN_MARKER_SUFFIX}`;
 }
 
 /** Whether `name` is the name of an origin marker, whatever database it names. */
