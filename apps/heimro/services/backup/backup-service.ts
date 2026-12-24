@@ -15,7 +15,9 @@
  * - **Before it**, a failure ends the backup with the code of its step and a cancel ends it
  *   without one; B9 then deletes the partial outputs (`<name>.zip.partial`, `backup-work/`), never
  *   a final-named ZIP. A cancel wins over a failure that settles after it. The last check for a
- *   cancel comes before the first `keep.mark` is written (ADR-0048 §3).
+ *   cancel comes before the first `keep.mark` is written (ADR-0048 §3). An earlier backup that
+ *   cannot be protected is no such failure: it stays, and the new backup ends with a warning
+ *   (ADR-0054, addendum point 4).
  * - **After it**, the backup is done and verified. Each later step still runs, in order, and a
  *   failure there is only a warning; a cancel no longer undoes anything.
  *
@@ -70,7 +72,6 @@ import {
 } from './leftover-cleanup';
 import { isManualBackupFolderName } from './manual-backup-folders';
 import {
-  FolderNotProtectedError,
   planProtection,
   writeKeepMarks,
   type BackupOrigin,
@@ -141,7 +142,7 @@ export type AfterRenameStep =
  * A step after the rename that did not do its work: a warning, never a failure of the backup.
  * In memory only, for tests and dev logs: no text, no i18n key, no support data (ADR-0020 §3).
  */
-export interface BackupWarning {
+export interface AfterRenameWarning {
   readonly step: AfterRenameStep;
   /**
    * `end-record-not-intact`: the new ZIP's end record did not read back intact, so the previous
@@ -150,15 +151,26 @@ export interface BackupWarning {
   readonly code: 'end-record-not-intact' | 'error';
 }
 
-/** Protecting the manual backups to keep failed (ADR-0048 §3, ADR-0054 §2). In memory only. */
-export interface ProtectingFailed {
-  /** The `<ms>` of the backup that could not be protected, or null if no single one caused it. */
+/**
+ * An earlier manual backup that could not be judged or protected before the rename: it stays, and the
+ * new backup goes on (ADR-0054, addendum point 4). In memory only, one per backup.
+ */
+export interface NotProtectedWarning {
+  readonly step: 'protect-backups';
+  readonly code: 'error';
+  /** Its `<ms>`, or null if none of them could be judged; then every one stays. */
   readonly takenAt: number | null;
 }
 
+/** What did not work although the new backup is done. */
+export type BackupWarning = AfterRenameWarning | NotProtectedWarning;
+
 /** How the backup steps ended. */
 export type BackupStepsOutcome =
-  /** The ZIP is verified under its final name; `warnings` lists the steps after it that failed. */
+  /**
+   * The ZIP is verified under its final name; `warnings` lists the earlier backups that could not be
+   * protected, then the steps after the rename that failed.
+   */
   | {
       readonly status: 'done';
       readonly zipPath: string;
@@ -166,7 +178,7 @@ export type BackupStepsOutcome =
       readonly missingFiles: number;
       /**
        * The paths of the manual backups found or made protected before the rename (ADR-0048 §3);
-       * empty if no file was missing.
+       * empty if no file was missing. One named by a `NotProtectedWarning` is not among them.
        */
       readonly protectedFolders: readonly string[];
       /**
@@ -183,8 +195,6 @@ export type BackupStepsOutcome =
   | {
       readonly status: 'failed';
       readonly failure: BackupStepsFailure;
-      /** Set only if protecting failed: the user then gets the message of ADR-0048 §3. */
-      readonly protectingFailed?: ProtectingFailed;
     };
 
 /**
@@ -242,17 +252,31 @@ interface WorkPaths {
   readonly partialPath: string;
 }
 
+/** What the plan and its marks said about the earlier manual backups. */
+interface EarlierBackups {
+  /** All manual backups found or made protected, for either reason (ADR-0048 §3, ADR-0054 §2). */
+  readonly protectedFolders: readonly string[];
+  /** As in `BackupStepsOutcome`. */
+  readonly fromOtherData: readonly string[];
+  /** As in `AfterRenameAction.run`. */
+  readonly replaceable: readonly ReplaceableFolder[];
+  readonly notProtected: readonly NotProtectedWarning[];
+}
+
+/** Nothing had to be planned, or nothing could be: B8 then deletes nothing. */
+const NO_EARLIER_BACKUPS: EarlierBackups = Object.freeze({
+  protectedFolders: [],
+  fromOtherData: [],
+  replaceable: [],
+  notProtected: [],
+});
+
 /** How the steps up to the rename ended. */
 type UpToRename =
   | {
       readonly status: 'renamed';
       readonly snapshot: BackupSnapshot;
-      /** All manual backups found or made protected, for either reason (ADR-0048 §3, ADR-0054 §2). */
-      readonly protectedFolders: readonly string[];
-      /** As in `BackupStepsOutcome`. */
-      readonly fromOtherData: readonly string[];
-      /** As in `AfterRenameAction.run`. */
-      readonly replaceable: readonly ReplaceableFolder[];
+      readonly earlier: EarlierBackups;
     }
   | Extract<BackupStepsOutcome, { readonly status: 'cancelled' | 'failed' }>;
 
@@ -274,11 +298,7 @@ export const FOLDER_FAILURE: SnapshotStepFailure = Object.freeze({
 /** The `name` reported for a warning that no error caused. */
 const WARNING_WITHOUT_ERROR = 'BackupWarning';
 
-/**
- * The rename at the end of B8 failed (ADR-0020 §1), or protecting the manual backups before it did,
- * full storage included (ADR-0048 §3, §6). For the second, the outcome also has `protectingFailed`,
- * and the message of ADR-0048 §3 applies, not the general one of ADR-0020 §2.
- */
+/** The rename at the end of B8 failed (ADR-0020 §1). */
 const END_OF_B8_FAILURE: BackupArchiveFailure = Object.freeze({
   code: 'archive-failed',
   step: 'B8',
@@ -306,14 +326,15 @@ export async function runBackupSteps(options: BackupStepsOptions): Promise<Backu
     deletePartialOutputs(options, work);
     return upToRename;
   }
+  const { earlier } = upToRename;
   const missingFiles = upToRename.snapshot.missingFiles.length;
   return {
     status: 'done',
     zipPath: options.zipPath,
     missingFiles,
-    protectedFolders: missingFiles > 0 ? upToRename.protectedFolders : [],
-    fromOtherData: upToRename.fromOtherData,
-    warnings: stepsAfterRename(options, work, upToRename.replaceable),
+    protectedFolders: missingFiles > 0 ? earlier.protectedFolders : [],
+    fromOtherData: earlier.fromOtherData,
+    warnings: [...earlier.notProtected, ...stepsAfterRename(options, work, earlier.replaceable)],
   };
 }
 
@@ -366,21 +387,13 @@ async function stepsUpToRename(options: BackupStepsOptions, work: WorkPaths): Pr
     return failed(options, { failure: archiveFailureOf(error), error, phase: 'B8' });
   }
 
-  let protectedFolders: readonly string[] = [];
-  let fromOtherData: readonly string[] = [];
-  let replaceable: readonly ReplaceableFolder[] = [];
+  let earlier = NO_EARLIER_BACKUPS;
   const { missingFiles } = snapshot.value;
   if (missingFiles.length > 0 || options.origin !== undefined) {
     const plan = await settle(() => planBackupProtection(options, work, missingFiles));
     if (signal.aborted) return CANCELLED;
-    try {
-      if (!plan.ok) throw plan.error;
-      // No pause from here to the rename, so a renamed ZIP always has every mark in place.
-      protectedFolders = writeKeepMarks(files, plan.value);
-      ({ fromOtherData, replaceable } = plan.value);
-    } catch (error) {
-      return failedToProtect(options, error);
-    }
+    // No pause from here to the rename, so a renamed ZIP has every mark that could be written.
+    earlier = protectEarlierBackups(options, plan);
   }
 
   try {
@@ -390,13 +403,7 @@ async function stepsUpToRename(options: BackupStepsOptions, work: WorkPaths): Pr
     if (signal.aborted) return CANCELLED;
     return failed(options, { failure: END_OF_B8_FAILURE, error, phase: 'B8' });
   }
-  return {
-    status: 'renamed',
-    snapshot: snapshot.value,
-    protectedFolders,
-    fromOtherData,
-    replaceable,
-  };
+  return { status: 'renamed', snapshot: snapshot.value, earlier };
 }
 
 /**
@@ -414,22 +421,41 @@ function planBackupProtection(
     newFolder: parentOf(zipPath),
     missingFiles,
     origin,
-    reportError: (error) =>
-      report({ name: nameOfError(error), code: codeOfError(error), step: 'protect-backups' }),
+    reportError: reportNotProtected(report),
   });
 }
 
-/** The failure of ADR-0048 §3, with the backup that caused it if the error names one. */
-function failedToProtect(
-  options: BackupStepsOptions,
-  thrown: unknown,
-): Extract<BackupStepsOutcome, { readonly status: 'failed' }> {
-  const [takenAt, error] =
-    thrown instanceof FolderNotProtectedError ? [thrown.takenAt, thrown.cause] : [null, thrown];
+/**
+ * Writes the marks of `plan`. Never throws: what could not be judged or marked is reported and becomes
+ * a warning (ADR-0054, addendum point 4). Without a plan nothing is marked and nothing may go.
+ */
+function protectEarlierBackups(
+  { files, report }: BackupStepsOptions,
+  plan: Settled<ProtectionPlan>,
+): EarlierBackups {
+  const reportError = reportNotProtected(report);
+  if (!plan.ok) {
+    reportError(plan.error);
+    return { ...NO_EARLIER_BACKUPS, notProtected: [notProtectedWarning(null)] };
+  }
+  const { alreadyProtected, toProtect, fromOtherData, replaceable, notProtected } = plan.value;
+  const written = writeKeepMarks(files, toProtect, reportError);
   return {
-    ...failed(options, { failure: END_OF_B8_FAILURE, error, phase: 'B8' }),
-    protectingFailed: { takenAt },
+    protectedFolders: [...alreadyProtected, ...written.marked],
+    fromOtherData,
+    replaceable,
+    notProtected: [...notProtected, ...written.notProtected].map(notProtectedWarning),
   };
+}
+
+function notProtectedWarning(takenAt: number | null): NotProtectedWarning {
+  return { step: 'protect-backups', code: 'error', takenAt };
+}
+
+/** Reports an error the protection of the earlier backups goes on after. */
+function reportNotProtected(report: ReportBackup): (error: unknown) => void {
+  return (error) =>
+    report({ name: nameOfError(error), code: codeOfError(error), step: 'protect-backups' });
 }
 
 /** What `excludeFolderFromDeviceBackup` needs; the options of every backup have it. */
@@ -541,7 +567,7 @@ function stepsAfterRename(
   options: BackupStepsOptions,
   work: WorkPaths,
   replaceable: readonly ReplaceableFolder[],
-): BackupWarning[] {
+): AfterRenameWarning[] {
   const b9: AfterRenameAction = {
     step: 'B9',
     run: () => {
@@ -549,7 +575,7 @@ function stepsAfterRename(
       return null;
     },
   };
-  const warnings: BackupWarning[] = [];
+  const warnings: AfterRenameWarning[] = [];
   for (const action of [...options.afterRename, b9]) {
     const warning = runAfterRename(action, replaceable, options.report);
     if (warning !== null) warnings.push(warning);
@@ -562,8 +588,8 @@ function runAfterRename(
   action: AfterRenameAction,
   replaceable: readonly ReplaceableFolder[],
   report: ReportBackup,
-): BackupWarning | null {
-  let warning: BackupWarning;
+): AfterRenameWarning | null {
+  let warning: AfterRenameWarning;
   let name: string;
   try {
     const code = action.run(replaceable);
@@ -768,8 +794,8 @@ async function backUpManually(options: ManualBackupOptions): Promise<BackupSteps
 
 /**
  * Writes the origin marker of the live database into the new `folder` (ADR-0054 §1) and returns the
- * origin with the mode. A failure is only reported: without the marker a later backup keeps this one, which costs
- * storage but no data.
+ * origin with the mode. A failure is only reported: without the marker a later backup keeps this one,
+ * which costs storage but no data.
  */
 function markOrigin(
   { files, mode, readOrigin, report }: ManualBackupOptions,

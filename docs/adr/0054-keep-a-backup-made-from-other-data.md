@@ -242,7 +242,9 @@ next cleanup or the next plan, never by the same run.
    there but damaged counts as present (ADR-0048, "Not covered").
 4. **B9, the `*.partial` and the folder of its own run.** The run ends before the rename, so it deleted no older backup,
    and `data/` was only read.
-5. **The user's delete.** The chosen backup, after the confirmation, and leftovers as in 1 and 2.
+5. **The user's delete.** The chosen backup, after the confirmation, and leftovers as in 1 and 2. Or a further copy
+   (point 6), after its own confirmation: only its own folder, and only while it is still unjudged or kept only because
+   of a `*.partial`.
 
 **The orders of a power loss around B8,** where each line can also happen together with the others:
 

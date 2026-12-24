@@ -163,8 +163,9 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   plan names the folders B8 may delete, and B8 deletes no other: one that may hold a backup or cannot
   be judged is on that list only if this run confirmed the current origin, no `keep.mark` and no
   missing file, and in safe mode never one from normal mode or one that cannot be judged (ADR-0054
-  addendum point 3). The screen names the newest protected backup, or the one that could not be protected, and offers to
-  share it (`findShareableManualBackups`).
+  addendum point 3). A folder that cannot be judged or marked is not on that list, so it stays, and the new
+  backup ends `done` with a warning (addendum point 4). The screen names the newest protected backup and the
+  newest one that could not be protected, and offers to share each (`findShareableManualBackups`).
 - **Housekeeping round (ADR-0026 points 3–5, ADR-0028 §2):** `runHousekeeping`
   (`apps/heimro/services/housekeeping/housekeeping-run.ts`) is a round of its own next to the
   start cleanup run of ADR-0025, never a step of it. Inside the data lock (without blocking

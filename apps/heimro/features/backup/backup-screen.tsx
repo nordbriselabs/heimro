@@ -21,7 +21,7 @@ import {
 } from '../../services/backup/backup-failure-message';
 import type { BackupStepsFailure } from '../../services/backup/backup-service';
 import { blockedMessageKeys } from '../../services/backup/data-operation';
-import type { NoBackupReason, UnprotectedBackup } from '../../services/backup/manual-backup';
+import type { CreatedBackup, NoBackupReason } from '../../services/backup/manual-backup';
 import type { ShareableManualBackup } from '../../services/backup/previous-manual-backup';
 import type { SupportDataState } from '../../services/backup/support-data';
 import { askWithAlert, type AskDialog } from '../../services/dialog';
@@ -242,9 +242,9 @@ function useMessage(input: MessageInput): Message | null {
     case 'cancelled':
       return { tone: 'plain', title: null, lines: [t('backup.cancelled')], buttons: [] };
     case 'created':
-      return createdMessage(view, share, t);
+      return createdMessage(view, { share, supportButton }, t);
     case 'failed': {
-      const { failure, unprotected, share: progress } = view;
+      const { failure, share: progress } = view;
       const { title, message, actions, waysOut } = failureMessageOf(failure, t);
       const handlers: Readonly<Record<BackupFailureAction, (() => void) | null>> = {
         // A new backup may delete the file the open share dialog still reads.
@@ -258,11 +258,7 @@ function useMessage(input: MessageInput): Message | null {
         const disabled = action === 'retry' && copyBusy;
         return onPress === null ? [] : [{ key: action, label, onPress, disabled }];
       });
-      const error = {
-        tone: 'error',
-        title: unprotected === undefined ? title : t('backupFailure.notCreatedTitle'),
-        lines: unprotected === undefined ? [message] : unprotectedLines(unprotected, t),
-      } as const;
+      const error = { tone: 'error', title, lines: [message] } as const;
       if (!waysOut) {
         // Said, never done here: the app the file was shared with may still be reading it.
         const isFull = actions.some(({ action }) => action === 'manage-storage');
@@ -381,38 +377,53 @@ function unavailableText(reason: Exclude<NoBackupReason, StartFailedState>, t: T
   }
 }
 
+/** What the buttons of `createdMessage` do. */
+interface CreatedActions {
+  readonly share: (zipPath: string) => void;
+  readonly supportButton: () => MessageButton;
+}
+
 /**
- * The finished backup with its date, size and missing files, and the previous backups kept because
- * of them (ADR-0048 §5), also after sharing one failed.
+ * The finished backup with its date, size and missing files, the previous backups kept because of
+ * them (ADR-0048 §5) and those it could not check or protect (ADR-0054, addendum point 4), also after
+ * sharing one failed.
  */
 function createdMessage(
   { backup, share: progress }: Extract<BackupView, { readonly kind: 'created' }>,
-  share: (zipPath: string) => void,
+  { share, supportButton }: CreatedActions,
   t: TFunction,
 ): Message {
-  const { zipPath, takenAt, size, missingFiles, protectedBackups } = backup;
+  const { zipPath, takenAt, size, missingFiles, protectedBackups, unprotectedBackups } = backup;
   const lines: string[] = [t('backup.created.takenAt', { date: format.dateLong(takenAt) })];
   if (size !== null) {
     const megabytes = format.number(megabytesRoundedUp(size));
     lines.push(t('backup.created.size', { megabytes }));
   }
   if (missingFiles > 0) lines.push(t('backup.created.missingFiles', { count: missingFiles }));
-  const previousButtons: MessageButton[] = [];
   if (protectedBackups !== null) {
-    const { count, shareablePath } = protectedBackups;
+    const { count } = protectedBackups;
     const moment = momentOf(protectedBackups.takenAt, t);
     lines.push(t('backup.created.protected', { count, moment }));
-    if (shareablePath !== null) {
-      lines.push(t('backup.previous.holdsDeleted'));
-      previousButtons.push(sharePreviousButton(shareablePath, moment, { t, share }));
-    }
   }
-  const alone = protectedBackups === null;
+  if (unprotectedBackups !== null) lines.push(...unprotectedLines(unprotectedBackups, t));
+  const unprotectedPath =
+    unprotectedBackups === null || unprotectedBackups === 'all'
+      ? null
+      : unprotectedBackups.shareablePath;
+  const previous = [protectedBackups, unprotectedBackups].flatMap((group) =>
+    group === null || group === 'all' || group.shareablePath === null
+      ? []
+      : [{ zipPath: group.shareablePath, moment: momentOf(group.takenAt, t) }],
+  );
+  if (previous.length > 0) lines.push(t('backup.previous.holdsDeleted'));
+  const alone = protectedBackups === null && unprotectedBackups === null;
   lines.push(
     alone ? t('backup.created.shareBeforeLeaving') : t('backup.created.shareNewBeforeLeaving'),
   );
-  // Only for the new backup: the next one never deletes a protected backup.
-  if (progress.shared.includes(zipPath)) lines.push(t('backup.created.waitForArrival'));
+  // Never for a protected backup: the next one does not delete it.
+  if (unprotectedPath !== null && progress.shared.includes(unprotectedPath)) {
+    lines.push(t('backup.unprotected.waitForArrival'));
+  } else if (progress.shared.includes(zipPath)) lines.push(t('backup.created.waitForArrival'));
 
   const newFailed = progress.state === 'failed' && progress.zipPath === zipPath;
   const aloneLabel = newFailed ? t('backup.shareFailed.retry') : t('backup.created.share');
@@ -422,15 +433,18 @@ function createdMessage(
       label: alone ? aloneLabel : t('backup.created.shareNew'),
       onPress: () => share(zipPath),
     },
-    ...previousButtons,
+    ...previous.map((earlier) =>
+      sharePreviousButton(earlier.zipPath, earlier.moment, { t, share }),
+    ),
+    ...(unprotectedBackups === null ? [] : [supportButton()]),
   ];
   if (progress.state !== 'failed') {
     return { tone: 'plain', title: t('backup.created.title'), lines, buttons };
   }
   const reason = (): string => {
-    if (protectedBackups === null) return t('backup.shareFailed.message');
-    if (newFailed) return t('backup.shareFailed.new');
-    return t('backup.shareFailed.previous', { moment: momentOf(protectedBackups.takenAt, t) });
+    const failed = previous.find((earlier) => earlier.zipPath === progress.zipPath);
+    if (failed !== undefined) return t('backup.shareFailed.previous', { moment: failed.moment });
+    return alone ? t('backup.shareFailed.message') : t('backup.shareFailed.new');
   };
   return {
     tone: 'error',
@@ -440,14 +454,16 @@ function createdMessage(
   };
 }
 
-/** A previous backup could not be protected (ADR-0048 §3): which one, and what to do. */
-function unprotectedLines({ takenAt }: UnprotectedBackup, t: TFunction): readonly string[] {
+/** The previous backups that could not be checked or protected: which ones, and what to do. */
+function unprotectedLines(
+  unprotected: NonNullable<CreatedBackup['unprotectedBackups']>,
+  t: TFunction,
+): readonly string[] {
+  if (unprotected === 'all') return [t('backup.unprotected.all'), t('backup.unprotected.next')];
+  const { count, takenAt } = unprotected;
   return [
-    t('backup.protectingFailed.message'),
-    ...(takenAt === null
-      ? []
-      : [t('backup.protectingFailed.affected', { moment: momentOf(takenAt, t) })]),
-    t('backup.protectingFailed.next'),
+    t('backup.unprotected.message', { count, moment: momentOf(takenAt, t) }),
+    t('backup.unprotected.next'),
   ];
 }
 

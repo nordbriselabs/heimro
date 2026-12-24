@@ -10,7 +10,8 @@
  *    file, the outcome offers the folder fallback, which the app confirms a second time. Every other
  *    failure to open ends as `failed` (ADR-0052).
  * 1. B2–B9 into `pending.zip`. If files are missing, the manual backups that may hold them are
- *    protected before the rename, so before R9 (ADR-0048 §1); a failure there stops the restore.
+ *    protected before the rename, so before R9 (ADR-0048 §1); a failure there is only reported and a
+ *    warning, and the restore goes on, since it deletes no manual backup (ADR-0054, addendum point 4).
  *    No step after the rename: the old `safety.zip` is never deleted or
  *    overwritten here (P2 replaces it once the restore passed), and `last_backup_at` is a manual
  *    backup's.
@@ -65,7 +66,6 @@ import {
   type BackupStepsFailure,
   type BackupWarning,
   type CancelSignal,
-  type ProtectingFailed,
   type ReportBackup,
   type SnapshotStepFailure,
 } from './backup-service';
@@ -135,7 +135,7 @@ export type SafetyBackupOutcome =
       readonly missingFiles: number;
       /** The manual backups protected before R9, as in `BackupStepsOutcome` (ADR-0048 §3). */
       readonly protectedFolders: readonly string[];
-      /** Steps after the rename (only B9 here) that did not do their work. */
+      /** Manual backups that could not be protected, then B9 if it did not do its work. */
       readonly warnings: readonly BackupWarning[];
     }
   /**
@@ -155,8 +155,6 @@ export type SafetyBackupOutcome =
   | {
       readonly status: 'failed';
       readonly failure: BackupStepsFailure;
-      /** A manual backup could not be protected, as in `BackupStepsOutcome` (ADR-0048 §3). */
-      readonly protectingFailed?: ProtectingFailed;
     };
 
 type FailedOutcome = Extract<SafetyBackupOutcome, { readonly status: 'failed' }>;

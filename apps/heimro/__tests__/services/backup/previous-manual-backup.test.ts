@@ -1,7 +1,10 @@
 import { describe, expect, it, jest } from '@jest/globals';
 
 import type { BackupReport } from '../../../services/backup/backup-service';
-import { deletePreviousManualBackups } from '../../../services/backup/previous-backup-deletion';
+import {
+  deletePreviousManualBackups,
+  type ReplaceableFolder,
+} from '../../../services/backup/previous-backup-deletion';
 import {
   findPreviousManualBackup,
   findShareableManualBackups,
@@ -25,6 +28,13 @@ const NEWER_ZIP = `${MANUAL}/${NEWER_MS}/Heimro-Backup-2027-01-01.zip`;
 function mark(files: FakeLeftoverFiles, takenAt: number): void {
   files.addFile(`${MANUAL}/${takenAt}/normal-mode.mark`);
 }
+
+/** The folder `<ms>` on the list of B8, as the plan confirms it. */
+const confirmedFolder = (takenAt: number): ReplaceableFolder => ({
+  path: `${MANUAL}/${takenAt}`,
+  confirmed: true,
+  mayHoldBackup: true,
+});
 
 /** Runs the lookup and checks that it changed nothing. */
 function find(files: FakeLeftoverFiles) {
@@ -269,7 +279,7 @@ describe('findPreviousManualBackup', () => {
       manualFolder: MANUAL,
       newFolder,
       mode: 'safe',
-      replaceable: [OLDER_MS, NEWER_MS].map((ms) => ({ path: `${MANUAL}/${ms}`, confirmed: true })),
+      replaceable: [OLDER_MS, NEWER_MS].map(confirmedFolder),
       reportError: () => undefined,
     });
 
@@ -436,7 +446,7 @@ describe('findPreviousManualBackup', () => {
       manualFolder: MANUAL,
       newFolder,
       mode: 'safe',
-      replaceable: [OLDER_MS, NEWER_MS].map((ms) => ({ path: `${MANUAL}/${ms}`, confirmed: true })),
+      replaceable: [OLDER_MS, NEWER_MS].map(confirmedFolder),
       reportError: () => undefined,
     });
 
@@ -461,6 +471,24 @@ describe('findPreviousManualBackup', () => {
     files.addFile(OLDER_ZIP, storedZip());
     files.failOn('list', `${MANUAL}/${OLDER_MS}`);
 
+    expect(find(files).previous).toEqual({ kind: 'unknown' });
+
+    // The others are still judged, and one that goes is named.
+    files.addFile(NEWER_ZIP, storedZip());
+    expect(find(files).previous).toEqual({
+      kind: 'found',
+      takenAt: NEWER_MS,
+      shareablePath: NEWER_ZIP,
+    });
+  });
+
+  it('takes a link under a <ms> name for no backup, but not an entry it cannot check', () => {
+    const files = createFakeLeftoverFiles();
+    files.addLink(`${MANUAL}/${OLDER_MS}`);
+    expect(find(files).previous).toEqual({ kind: 'none' });
+
+    files.addFile(NEWER_ZIP, storedZip());
+    files.failOn('kind', `${MANUAL}/${NEWER_MS}`);
     expect(find(files).previous).toEqual({ kind: 'unknown' });
   });
 

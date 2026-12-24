@@ -52,11 +52,9 @@ const NO_SPACE: CreateBackupOutcome = {
   status: 'failed',
   failure: { code: 'insufficient-storage', bytesNeeded: 512_000_001, bytesAvailable: 1 },
 };
-/** A previous backup could not be protected (ADR-0048 §3). */
-const UNPROTECTED: CreateBackupOutcome = {
+const NOT_WRITTEN: CreateBackupOutcome = {
   status: 'failed',
   failure: { code: 'archive-failed', step: 'B8', reason: 'error' },
-  unprotected: { takenAt: 1000, shareable: [] },
 };
 
 const button = (name: string | RegExp) => screen.getByRole('button', { name });
@@ -151,8 +149,8 @@ describe('which safety backups are offered', () => {
     expect(calls).toEqual(['copy pending', `share ${COPY}`, 'copy safety', `share ${COPY}`]);
   });
 
-  it('offers it too when a previous backup could not be protected (ADR-0048 §3)', async () => {
-    const { calls } = await renderFailed({ create: () => Promise.resolve(UNPROTECTED) });
+  it('offers it too when the new backup could not be written', async () => {
+    const { calls } = await renderFailed({ create: () => Promise.resolve(NOT_WRITTEN) });
 
     await press(SHARE);
 

@@ -182,8 +182,9 @@ export type ReportCleanupError = (error: LeftoverCleanupFailedError) => void;
  *   that could not be removed was reported but does not count as failed. Neither does a
  *   `restore-recovery.started` that could not be removed (ADR-0046 §3), a manual-backup folder the
  *   cleanup could not delete or clear, nor a `*.partial` in one that it could neither delete nor give
- *   its final name (ADR-0034 §3, ADR-0054 addendum point 5): they are reported, and none of them
- *   blocks a backup or a restore. A `pending.zip` or
+ *   its final name (ADR-0034 §3, ADR-0054 addendum point 5), nor manual backups it could not list
+ *   (addendum point 4): they are reported, and none of them blocks a backup or a restore. A
+ *   `pending.zip` or
  *   `pending.zip.partial` that stays is only reported as well (ADR-0055 §4): a backup runs all the
  *   same, and a restore ends in R8 before it changes anything.
  * - `restore-blocked`: a rest of an earlier restore stays under a name the next restore needs:
@@ -418,7 +419,8 @@ export function runLeftoverCleanup(options: LeftoverCleanupOptions): LeftoverCle
     if (names.includes(DATA_FAILED_FOLDER)) throw new FailedDataLeftError();
   });
   keepPendingZips({ files, safety, now: options.now, report });
-  attempt('manual-backups', () =>
+  // `report`, not `attempt`: a new backup gets a folder of its own (ADR-0054, addendum point 4).
+  report('manual-backups', () =>
     cleanManualBackups(files, joinPath(backups, MANUAL_BACKUPS_FOLDER), reportError),
   );
   if (options.snapshotWritesSettled()) {
@@ -597,10 +599,10 @@ function isCutShort(files: LeftoverFiles, path: string, report: AttemptStep): bo
  *
  * An older backup that B8 failed to delete stays until the next manual backup.
  *
- * Entries whose name is no `<ms>`, and `<ms>` entries whose kind cannot be checked, are not
- * judged and stay. Every folder is listed before the first `*.partial` is touched, and listed and read
- * again before the first folder is deleted, so a failed listing deletes no folder and can never make
- * an older backup look like the newest one.
+ * Entries whose name is no `<ms>`, `<ms>` entries whose kind cannot be checked, and folders that cannot
+ * be listed are not judged and stay (ADR-0054, addendum point 4). They push nothing out of a kept set,
+ * so a failed listing only makes this keep more. Every folder is listed before the first `*.partial`
+ * is touched, and listed and read again before the first folder is deleted.
  *
  * A folder outside the kept sets is deleted, or cleared on a refusal, by the rule B8 shares
  * (`removeOrClearFolder`, ADR-0034 §2).
@@ -610,8 +612,7 @@ function isCutShort(files: LeftoverFiles, path: string, report: AttemptStep): bo
  * folder that stays costs only storage, never a backup: each new backup gets a folder of its own
  * `<ms>`.
  *
- * @throws whatever the first listing throws; nothing is changed then.
- * @throws whatever the judgement throws (`judgeManualBackupFolders`); no folder is deleted then.
+ * @throws whatever checking or listing `manual` throws; no folder is deleted then.
  */
 function cleanManualBackups(
   files: LeftoverFiles,
@@ -620,13 +621,16 @@ function cleanManualBackups(
 ): void {
   const report: ReportFolderError = (error) =>
     reportError(new LeftoverCleanupFailedError('manual-backups', error));
-  // A skipped entry is not reported here: the judgement below skips and reports it.
-  const partials = listManualBackupFolders(files, manual, () => undefined).flatMap(({ path }) =>
-    files
-      .list(path)
-      .filter(isPartial)
-      .map((name) => joinPath(path, name)),
-  );
+  // What is skipped is not reported here: the judgement below skips and reports it. If it can list the
+  // folder after all, a `*.partial` that may be a finished backup keeps it for the next cleanup.
+  const partials = listManualBackupFolders(files, manual, () => undefined).flatMap(({ path }) => {
+    try {
+      const names = files.list(path);
+      return names.filter(isPartial).map((name) => joinPath(path, name));
+    } catch {
+      return [];
+    }
+  });
   for (const path of partials) settlePartial(files, path, report);
 
   const folders = judgeManualBackupFolders({

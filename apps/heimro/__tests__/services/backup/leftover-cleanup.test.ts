@@ -983,7 +983,7 @@ describe('runLeftoverCleanup', () => {
         ]);
       });
 
-      it('deletes no folder if one cannot be listed again for the judgement', () => {
+      it('deletes no older folder next to a newer one that cannot be listed again', () => {
         const fake = createFakeLeftoverFiles();
         fake.addFile(`${MANUAL}/1000/${ZIP}`, storedZip().slice(0, -1));
         fake.addFile(`${MANUAL}/2000/${ZIP}`, storedZip());
@@ -1003,8 +1003,8 @@ describe('runLeftoverCleanup', () => {
 
         const { result, errors } = run(files);
 
-        expect(result).toBe('failed');
-        expect(stepsOf(errors)).toEqual(['manual-backups']);
+        expect(result).toBe('done');
+        expect(stepsOf(errors)).toEqual(['manual-backup-check']);
         // The partial file that was cut short is gone; nothing else is.
         expect(files.entries()).toEqual([
           'backups',
@@ -1144,32 +1144,61 @@ describe('runLeftoverCleanup', () => {
         ]);
       });
 
-      it('is not touched if a folder cannot be listed', () => {
+      it('is settled in the other folders if one cannot be listed', () => {
         const files = createFakeLeftoverFiles();
         files.addFile(PARTIAL, storedZip());
         files.addFile(`${MANUAL}/2000/Wallory-Backup.zip.partial`);
-        files.addDirectory(`${MANUAL}/3000`);
+        files.addFile(`${MANUAL}/3000/Wallory-Backup.zip.partial`);
         files.failOn('list', `${MANUAL}/3000`);
-        const before = files.entries();
 
         const { result, errors } = run(files);
 
-        expect(result).toBe('failed');
-        expect(stepsOf(errors)).toEqual(['manual-backups']);
-        expect(files.entries()).toEqual(before);
+        expect(result).toBe('done');
+        expect(stepsOf(errors)).toEqual(['manual-backup-check']);
+        expect(files.entries()).toEqual([
+          'backups',
+          'backups/manual',
+          'backups/manual/1000',
+          'backups/manual/1000/Wallory-Backup.zip',
+          'backups/manual/3000',
+          'backups/manual/3000/Wallory-Backup.zip.partial',
+        ]);
       });
     });
 
-    it('deletes no backup if one folder cannot be listed', () => {
+    // ADR-0054, addendum point 4.
+    it('keeps a folder that cannot be listed and handles the others', () => {
+      const files = createFakeLeftoverFiles();
+      files.addFile(`${MANUAL}/1000/Wallory-Backup.zip`, storedZip().slice(0, -1));
+      files.addFile(`${MANUAL}/2000/Wallory-Backup.zip`, storedZip());
+      files.addDirectory(`${MANUAL}/3000`);
+      files.addFile(`${MANUAL}/4000/Wallory-Backup.zip`, storedZip());
+      files.failOn('list', `${MANUAL}/4000`);
+
+      const { result, errors } = run(files);
+
+      expect(result).toBe('done');
+      expect(stepsOf(errors)).toEqual(['manual-backup-check']);
+      expect(files.entries()).toEqual([
+        'backups',
+        'backups/manual',
+        'backups/manual/2000',
+        'backups/manual/2000/Wallory-Backup.zip',
+        'backups/manual/4000',
+        'backups/manual/4000/Wallory-Backup.zip',
+      ]);
+    });
+
+    it('deletes no manual backup and is done if backups/manual/ cannot be listed', () => {
       const files = createFakeLeftoverFiles();
       files.addFile(`${MANUAL}/1000/Wallory-Backup.zip`);
-      files.addFile(`${MANUAL}/3000/Wallory-Backup.zip`);
-      files.failOn('list', `${MANUAL}/3000`);
+      files.addDirectory(`${MANUAL}/2000`);
+      files.failOn('list', MANUAL);
       const before = files.entries();
 
       const { result, errors } = run(files);
 
-      expect(result).toBe('failed');
+      expect(result).toBe('done');
       expect(stepsOf(errors)).toEqual(['manual-backups']);
       expect(files.entries()).toEqual(before);
     });

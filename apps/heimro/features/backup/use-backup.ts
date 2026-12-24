@@ -21,7 +21,6 @@ import type {
   CreateBackupRequest,
   CreatedBackup,
   NoBackupReason,
-  UnprotectedBackup,
 } from '../../services/backup/manual-backup';
 import type { ShareableManualBackup } from '../../services/backup/previous-manual-backup';
 import type { SafetyBackupKind } from '../../services/backup/safety-backup-copy';
@@ -82,8 +81,6 @@ export type BackupView =
   | {
       readonly kind: 'failed';
       readonly failure: BackupStepsFailure;
-      /** Set if a previous backup could not be protected. */
-      readonly unprotected?: UnprotectedBackup;
       /** The finished backups the screen offers to share where there are ways out. */
       readonly finished: readonly ShareableManualBackup[];
       /** The safety backups the screen offers there too, each as a one-time copy (ADR-0044). */
@@ -158,10 +155,10 @@ function viewOf(outcome: CreateBackupOutcome, service: BackupService): BackupVie
     case 'cancelled':
       return { kind: 'cancelled' };
     case 'failed': {
-      const { failure, unprotected } = outcome;
-      const finished = unprotected?.shareable ?? service.finishedBackups();
+      const { failure } = outcome;
+      const finished = service.finishedBackups();
       const safetyBackups = service.finishedSafetyBackups();
-      return { kind: 'failed', failure, unprotected, finished, safetyBackups, share: NOT_SHARED };
+      return { kind: 'failed', failure, finished, safetyBackups, share: NOT_SHARED };
     }
     case 'unavailable':
       return unavailableView(outcome.reason, service);

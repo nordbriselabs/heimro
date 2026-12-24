@@ -197,7 +197,7 @@ describe('deleteShownBackup', () => {
     const files = twoBackups();
     furtherCopy(files, 3000);
     files.addFile(`${folder(500)}/${ZIP}.partial`);
-    files.failOn('list', folder(3000));
+    files.failOn('list', MANUAL);
     const reports = collectReports();
 
     const result = await deleteShown(
@@ -541,7 +541,7 @@ describe('deleteFurtherCopy', () => {
   it('erases nothing and reloads when the judgement under the lock throws', async () => {
     const files = twoBackups();
     furtherCopy(files, 3000);
-    files.failOn('list', folder(1000));
+    files.failOn('list', MANUAL);
     const reports = collectReports();
 
     await expect(deleteCopy(files, 3000, reports)).resolves.toEqual({ status: 'reload' });
@@ -549,6 +549,15 @@ describe('deleteFurtherCopy', () => {
     expect(reports.reports).toEqual([
       { name: 'Error', code: 'error', step: 'delete-further-copy' },
     ]);
+  });
+
+  it('erases nothing and reloads when the copy itself cannot be listed', async () => {
+    const files = twoBackups();
+    furtherCopy(files, 3000);
+    files.failOn('list', folder(3000));
+
+    await expect(deleteCopy(files, 3000)).resolves.toEqual({ status: 'reload' });
+    expect(files.bytesOf(`${folder(3000)}/${ZIP}`)).toEqual(storedZip());
   });
 
   it('reloads when the copy is gone, or its <ms> entry became a link', async () => {

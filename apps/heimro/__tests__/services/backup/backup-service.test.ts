@@ -1311,10 +1311,10 @@ describe('runManualBackup', () => {
         files.addFile(`${UNMARKED_FOLDER}/${ORIGIN_FILE}`);
         const mode = kind === 'normal' ? normalMode() : ({ kind: 'safe' } as const);
         const { options } = manualOptions(files, { mode });
-        // Only after B1 and the look before the rename, which both end on the same listing.
+        // Only after B1 and the look before the rename, which both read the same listing.
         files.hooks.rename = (from, to, rename) => {
           rename(from, to);
-          files.failOn('list', UNMARKED_FOLDER);
+          files.failOn('list', MANUAL);
         };
 
         const outcome = await runManualBackup(options);

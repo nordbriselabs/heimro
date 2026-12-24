@@ -47,7 +47,11 @@ interface Run {
 
 /** A list with every previous folder, as if the plan had confirmed each one. */
 function allConfirmed(files: FakeLeftoverFiles): ReplaceableFolder[] {
-  return previousFolders(files).map((name) => ({ path: `${MANUAL}/${name}`, confirmed: true }));
+  return previousFolders(files).map((name) => ({
+    path: `${MANUAL}/${name}`,
+    confirmed: true,
+    mayHoldBackup: true,
+  }));
 }
 
 function run(
@@ -87,6 +91,7 @@ describe('deletePreviousManualBackups', () => {
     const listed = (takenAt: number, confirmed: boolean): ReplaceableFolder => ({
       path: `${MANUAL}/${takenAt}`,
       confirmed,
+      mayHoldBackup: confirmed,
     });
 
     it('deletes only folders on the list, also if a keep.mark of the plan is gone', () => {
@@ -253,12 +258,47 @@ describe('deletePreviousManualBackups', () => {
   );
 
   it.each<PreviousBackupDeletionMode>(['normal', 'safe'])(
-    '%s: deletes nothing when the judgement throws',
+    '%s: keeps and reports a folder that cannot be listed, and deletes the others',
     (mode) => {
       const files = withNewBackup(mode);
       intact(files, 1000);
       intact(files, 2000);
       files.failOn('list', `${MANUAL}/2000`);
+
+      const { thrown, reported } = run(files, mode);
+
+      expect(thrown).toBeNull();
+      expect(reported).toHaveLength(1);
+      expect(previousFolders(files)).toEqual(['2000']);
+    },
+  );
+
+  // The plan compared no ZIP in it with the missing files, since it saw none.
+  it('keeps a confirmed folder in which only the judgement here sees a ZIP', () => {
+    const files = withNewBackup('normal');
+    for (const takenAt of [1000, 2000, 3000]) files.addLink(`${MANUAL}/${takenAt}/${MARKER}`);
+    intact(files, 1000);
+    intact(files, 3000);
+    const withoutZip = [1000, 2000].map((takenAt) => ({
+      path: `${MANUAL}/${takenAt}`,
+      confirmed: true,
+      mayHoldBackup: false,
+    }));
+    const withZip = { path: `${MANUAL}/3000`, confirmed: true, mayHoldBackup: true };
+
+    run(files, 'normal', [...withoutZip, withZip]);
+
+    expect(files.bytesOf(`${MANUAL}/1000/${ZIP}`)).toEqual(storedZip());
+    expect(files.bytesOf(`${MANUAL}/3000/${ZIP}`)).toBeUndefined();
+  });
+
+  it.each<PreviousBackupDeletionMode>(['normal', 'safe'])(
+    '%s: deletes nothing when the judgement throws',
+    (mode) => {
+      const files = withNewBackup(mode);
+      intact(files, 1000);
+      intact(files, 2000);
+      files.failOn('list', MANUAL);
 
       const { thrown, reported } = run(files, mode);
 

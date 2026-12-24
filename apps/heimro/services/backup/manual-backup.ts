@@ -22,20 +22,16 @@ import {
   type BackupSteps,
   type BackupStepsFailure,
   type BackupStepsOutcome,
+  type BackupWarning,
   type CancelSignal,
   type LiveDataMode,
   type LiveDataOrigin,
-  type ProtectingFailed,
   type ReportBackup,
 } from './backup-service';
 import type { DataLock } from './data-lock';
 import type { DataOperationOptions, DataOperationOutcome } from './data-operation';
 import type { LeftoverCleanupOptions } from './leftover-cleanup';
-import {
-  findPreviousManualBackup,
-  findShareableManualBackups,
-  type ShareableManualBackup,
-} from './previous-manual-backup';
+import { findPreviousManualBackup, findShareableManualBackups } from './previous-manual-backup';
 import { runConfirmedSafeModeBackup } from './safe-mode-backup-confirmation';
 
 /** Why no backup can be made now. */
@@ -93,24 +89,21 @@ export interface CreatedBackup {
    * screen does not show them yet (ADR-0054 §3).
    */
   readonly otherDataBackups: ProtectedBackups | null;
+  /**
+   * The previous backups that could not be checked or protected and stay for that (ADR-0054, addendum
+   * point 4): `all` if none of them could be checked, or null if there is none. A later backup may
+   * replace them once it can check them.
+   */
+  readonly unprotectedBackups: ProtectedBackups | 'all' | null;
 }
 
-/** The backups that stay for one of the two reasons (ADR-0048 §5, ADR-0054 §2). */
+/** The backups that stay for one of the reasons (ADR-0048 §5, ADR-0054 §2 and addendum point 4). */
 export interface ProtectedBackups {
   readonly count: number;
   /** The `<ms>` of the newest one. */
   readonly takenAt: number;
   /** The ZIP of the newest one, or null if it did not read back intact. */
   readonly shareablePath: string | null;
-}
-
-/** The backup failed because a previous one could not be protected (ADR-0048 §3). */
-export interface UnprotectedBackup extends ProtectingFailed {
-  /**
-   * Every intact manual backup, newest first. Not the safety backup of a restore: it may be shared
-   * only as a one-time copy (ADR-0044), which the screen offers next to these.
-   */
-  readonly shareable: readonly ShareableManualBackup[];
 }
 
 /** Why the backup did not start under the data lock. */
@@ -123,12 +116,7 @@ export type BlockedBackup = Exclude<
 export type CreateBackupOutcome =
   | { readonly status: 'created'; readonly backup: CreatedBackup }
   | { readonly status: 'cancelled' }
-  | {
-      readonly status: 'failed';
-      readonly failure: BackupStepsFailure;
-      /** Set only if protecting a previous backup failed. */
-      readonly unprotected?: UnprotectedBackup;
-    }
+  | { readonly status: 'failed'; readonly failure: BackupStepsFailure }
   | BlockedBackup
   | { readonly status: 'unavailable'; readonly reason: NoBackupReason };
 
@@ -244,35 +232,45 @@ function outcomeOf(
 ): CreateBackupOutcome {
   if (outcome.status !== 'done') return outcome;
   const { value } = outcome;
-  if (value.status === 'cancelled') return value;
-  if (value.status === 'failed') {
-    const { failure, protectingFailed } = value;
-    if (protectingFailed === undefined) return { status: 'failed', failure };
-    const shareable = findShareableManualBackups(deps);
-    return { status: 'failed', failure, unprotected: { ...protectingFailed, shareable } };
-  }
-  const { zipPath, missingFiles, protectedFolders, fromOtherData } = value;
+  if (value.status !== 'done') return value;
+  const { zipPath, missingFiles, protectedFolders, fromOtherData, warnings } = value;
   return {
     status: 'created',
     backup: {
       zipPath,
-      takenAt: Number(nameOf(parentOf(zipPath))),
+      takenAt: takenAtOf(parentOf(zipPath)),
       size: sizeOf(zipPath, deps),
       missingFiles,
-      protectedBackups: protectedBackupsOf(protectedFolders, deps),
-      otherDataBackups: protectedBackupsOf(fromOtherData, deps),
+      protectedBackups: backupsTakenAt(protectedFolders.map(takenAtOf), deps),
+      otherDataBackups: backupsTakenAt(fromOtherData.map(takenAtOf), deps),
+      unprotectedBackups: unprotectedBackupsOf(warnings, deps),
     },
   };
 }
 
-function protectedBackupsOf(
-  folders: readonly string[],
-  deps: CreateBackupDeps,
-): ProtectedBackups | null {
-  if (folders.length === 0) return null;
-  const takenAt = Math.max(...folders.map((folder) => Number(nameOf(folder))));
+/** The `<ms>` of a manual backup's folder. */
+function takenAtOf(folder: string): number {
+  return Number(nameOf(folder));
+}
+
+function backupsTakenAt(times: readonly number[], deps: CreateBackupDeps): ProtectedBackups | null {
+  if (times.length === 0) return null;
+  const takenAt = Math.max(...times);
   const newest = findShareableManualBackups(deps).find((backup) => backup.takenAt === takenAt);
-  return { count: folders.length, takenAt, shareablePath: newest?.shareablePath ?? null };
+  return { count: times.length, takenAt, shareablePath: newest?.shareablePath ?? null };
+}
+
+function unprotectedBackupsOf(
+  warnings: readonly BackupWarning[],
+  deps: CreateBackupDeps,
+): CreatedBackup['unprotectedBackups'] {
+  const times: number[] = [];
+  for (const warning of warnings) {
+    if (warning.step !== 'protect-backups') continue;
+    if (warning.takenAt === null) return 'all';
+    times.push(warning.takenAt);
+  }
+  return backupsTakenAt(times, deps);
 }
 
 /** The ZIP's size; a failed read is reported and never turns the finished backup into a failure. */

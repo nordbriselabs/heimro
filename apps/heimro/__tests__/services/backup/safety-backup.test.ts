@@ -253,7 +253,8 @@ describe('runSafetyBackup when files are missing (ADR-0048)', () => {
     expect(files.kind(KEEP_MARK)).toBe('missing');
   });
 
-  it('stops the restore without a pending.zip when protecting fails', async () => {
+  // ADR-0054, addendum point 4: R8 deletes no manual backup, so the restore goes on.
+  it('ends done with a warning when a manual backup cannot be protected', async () => {
     const files = safetyFiles();
     const manual = storedZip({ files: SNAPSHOT.missingFiles });
     files.addFile(MANUAL_ZIP, manual);
@@ -266,13 +267,30 @@ describe('runSafetyBackup when files are missing (ADR-0048)', () => {
     };
 
     expect(await runSafetyBackup({ ...options, files: full })).toEqual({
-      status: 'failed',
-      failure: { code: 'archive-failed', step: 'B8', reason: 'error' },
-      protectingFailed: { takenAt: 1_796_083_200_000 },
+      status: 'done',
+      zipPath: PENDING_ZIP,
+      missingFiles: 1,
+      protectedFolders: [],
+      fromOtherData: [],
+      warnings: [{ step: 'protect-backups', code: 'error', takenAt: 1_796_083_200_000 }],
     });
-    expect(files.kind(PENDING_ZIP)).toBe('missing');
-    expect(files.kind(PENDING_PARTIAL)).toBe('missing');
+    expect(files.bytesOf(PENDING_ZIP)).toEqual(ARCHIVE_BYTES);
     expect(files.bytesOf(MANUAL_ZIP)).toEqual(manual);
+  });
+
+  it('ends done and touches no manual backup when none of them can be listed', async () => {
+    const files = safetyFiles();
+    const manual = storedZip({ files: SNAPSHOT.missingFiles });
+    files.addFile(MANUAL_ZIP, manual);
+    files.failOn('list', `${BACKUPS}/manual`);
+    const { options } = safetyOptions(files, withHandle(fakeSteps(files)));
+
+    expect(await runSafetyBackup(options)).toMatchObject({
+      status: 'done',
+      warnings: [{ step: 'protect-backups', code: 'error', takenAt: null }],
+    });
+    expect(files.bytesOf(MANUAL_ZIP)).toEqual(manual);
+    expect(files.kind(KEEP_MARK)).toBe('missing');
   });
 });
 

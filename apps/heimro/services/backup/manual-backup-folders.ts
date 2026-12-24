@@ -108,9 +108,9 @@ export interface JudgeManualBackupFoldersOptions {
   readonly manualFolder: string;
   /**
    * Receives every failed read the judgement goes on after: the error of every ZIP whose end
-   * could not be read, of every `<ms>` entry whose kind could not be checked (it is skipped), of
-   * every unjudged folder (once per folder), of every `keep.mark` that could not be checked, and of
-   * a `*.partial` whose type or end could not be read.
+   * could not be read, of every `<ms>` entry whose kind could not be checked and every `<ms>` folder
+   * that could not be listed (both are skipped), of every unjudged folder (once per folder), of every
+   * `keep.mark` that could not be checked, and of a `*.partial` whose type or end could not be read.
    */
   readonly reportReadError: (error: unknown) => void;
   /**
@@ -122,12 +122,13 @@ export interface JudgeManualBackupFoldersOptions {
 
 /**
  * Every directory in `manualFolder` with a `<ms>` name, judged, in listing order. Nothing if
- * `manualFolder` is no directory. A `<ms>` entry whose own kind cannot be checked is skipped and
- * reported, never followed. Every folder is listed and read before this returns, so a caller
- * deletes nothing on a half-read state.
+ * `manualFolder` is no directory. A `<ms>` entry whose own kind cannot be checked, or a folder that
+ * cannot be listed, is skipped and reported, never followed (ADR-0054, addendum point 4). A caller
+ * deletes only folders it got from here, so a skipped one stays, and it pushes no other one out of a
+ * kept set. Every folder is read before this returns, so nothing is deleted in between.
  *
- * @throws whatever `files` throws while checking the kind of `manualFolder` or listing it or one
- *   of its folders; every other failed read is reported instead (`reportReadError`).
+ * @throws whatever `files` throws while checking the kind of `manualFolder` or listing it; every
+ *   other failed read is reported instead (`reportReadError`).
  */
 export function judgeManualBackupFolders({
   files,
@@ -135,10 +136,20 @@ export function judgeManualBackupFolders({
   reportReadError,
   onSkippedEntry,
 }: JudgeManualBackupFoldersOptions): ManualBackupFolder[] {
-  return listManualBackupFolders(files, manualFolder, (path, error) => {
+  const skip = (path: string, error: unknown): void => {
     reportReadError(error);
     onSkippedEntry?.(path, error);
-  }).map((folder) => judgeFolder(files, folder, reportReadError));
+  };
+  return listManualBackupFolders(files, manualFolder, skip).flatMap((folder) => {
+    let names: readonly string[];
+    try {
+      names = files.list(folder.path);
+    } catch (error) {
+      skip(folder.path, error);
+      return [];
+    }
+    return [judgeFolder(files, folder, names, reportReadError)];
+  });
 }
 
 /**
@@ -162,15 +173,15 @@ export function listManualBackupFolders(
 }
 
 /**
- * The marked, unmarked or unjudged folder at `folder`. Listing it may throw; a failed check of
- * its marker or of a `*.zip` entry makes only this folder unjudged.
+ * The marked, unmarked or unjudged folder at `folder`, which holds `names`. Never throws: a failed
+ * check of its marker or of a `*.zip` entry makes only this folder unjudged.
  */
 function judgeFolder(
   files: ManualBackupFolderFiles,
   folder: ManualBackupFolderPlace,
+  names: readonly string[],
   reportReadError: (error: unknown) => void,
 ): ManualBackupFolder {
-  const names = files.list(folder.path);
   const hasZip = names.some((name) => name.endsWith(ZIP_SUFFIX));
   const keepMark = hasZip ? checkKeepMark(files, folder.path, reportReadError) : null;
   const marked = keepMark === null ? folder : { ...folder, keepMark };

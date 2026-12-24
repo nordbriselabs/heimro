@@ -198,7 +198,7 @@ function reporterFor(report: ReportBackup, step: string): (error: unknown) => vo
 
 /**
  * Judges every `<ms>` folder in `manualFolder`, or returns null (reported) if the judgement
- * throws, so a caller acts only on a judgement that read every folder.
+ * throws. A folder that cannot be listed is reported and not in it, so no caller acts on it.
  */
 function judgeOrNull(
   files: LeftoverFiles,
