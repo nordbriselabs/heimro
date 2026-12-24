@@ -255,8 +255,11 @@ export function checkWorkingCopy(
  * `fsync` before B2 could read it, so that data is flushed too, without a write to the live database.
  * On Android the pragma changes nothing: there each `fsync` flushes the drive.
  *
- * The checkpoint syncs only if it has something to bring over. It always has: setting a header field
- * writes page 1 even if the value stays the same, and B3 does that after this call.
+ * The checkpoint syncs only if it has something to bring over. Setting a header field writes page 1
+ * even if the value stays the same, and B3 does that after this call. So it has, unless SQLite has
+ * checkpointed by itself in between; then that checkpoint has synced fully already.
+ *
+ * It covers the state up to here, not later checkpoints of the live database (#438).
  *
  * Never throws: without the full sync the copy is as good as before, so the backup goes on, and B8
  * then deletes no earlier one. True means that the pragma reads back as on. It does not show a device

@@ -339,7 +339,8 @@ Hard limits: no network, no cost, no dependency, no native code. The number is a
     listing of the document directory before it has the same exposure already.
 
 The cleanup is not in this list: by section 4 it deletes no data set and no ZIP in `backups/safety/` that can be restored,
-after any number of restores and power losses. Since the addendum of ADR-0054 (#402) that holds for older manual backups too. An earlier version of this ADR let it delete by a check, and its model found losses.
+after any number of restores and power losses. Since the addendum of ADR-0054 (#402) that holds for older manual backups
+too. An earlier version of this ADR let it delete by a check, and its model found losses.
 
 ### Checked and not checked
 
