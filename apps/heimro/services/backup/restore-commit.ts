@@ -76,8 +76,8 @@ export type CommitRestoreOutcome =
       readonly latch: RestoreLatch;
     }
   /**
-   * This run wrote no marker and `data/` is unchanged. The caller may delete `restore-staging/` and
-   * `pending.zip`, never a marker.
+   * This run wrote no marker and `data/` is unchanged. The caller may delete `restore-staging/`,
+   * and `pending.zip` only if R8 of this restore ended `done` (ADR-0055 §4), never a marker.
    */
   | {
       readonly status: 'not-written';

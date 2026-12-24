@@ -196,7 +196,9 @@ async function recoverWithMarker<Connection>(
 
   const { marker } = reading;
   if (row === 'finish-pass') return finishPass(options, marker.createdAt);
-  const outcome = await swapRestoredData({ ...options, marker }, SWAP_STARTS[row]);
+  // Nothing stores what the user picked, and the steps of a start do not ask for it.
+  const swap = { ...options, marker, source: 'other' } as const;
+  const outcome = await swapRestoredData(swap, SWAP_STARTS[row]);
   switch (outcome.status) {
     case 'restored':
       return outcome;

@@ -99,7 +99,7 @@ function createDevice(setup: Setup = {}): Device {
     swap: async (crashAt = Number.POSITIVE_INFINITY, behaviour = {}) => {
       restart(crashAt);
       const database = createFakeDatabase(files.log, behaviour);
-      await swapRestoredData({ files, database, marker, report });
+      await swapRestoredData({ files, database, marker, source: 'other', report });
     },
     recover: (crashAt = Number.POSITIVE_INFINITY, behaviour = {}) => {
       restart(crashAt);
@@ -388,6 +388,26 @@ describe('recoverInterruptedRestore – unreadable restore.json', () => {
     },
   );
 
+  // Until #411: otherwise the cleanup that follows would delete the only backup of the old data.
+  it('finish-pass: still makes pending.zip the safety backup', async () => {
+    const device = await deviceIn('finish-pass');
+    device.markerBytes = new Uint8Array();
+
+    expect(await device.recover()).toEqual({ status: 'restored', connection: null });
+    runNormalStartCleanup(device);
+    expect(sizeOf(device.stat, SAFETY)).toBe(PENDING_ZIP_SIZE);
+    expect(dataSetAt(device.stat, DATA)).toBe('restored');
+  });
+
+  it('R12: still deletes pending.zip with the rollback', async () => {
+    const device = await deviceIn('R12');
+    device.markerBytes = new Uint8Array();
+
+    expect(await device.recover()).toEqual({ status: 'undone' });
+    expect(device.stat.lstat(PENDING)).toBeNull();
+    expect(sizeOf(device.stat, SAFETY)).toBe(SAFETY_ZIP_SIZE);
+  });
+
   it('finish-pass without pending.zip and data.discard/: only P3', async () => {
     const device = await deviceIn('finish-pass', { pending: false });
     device.stat.remove(real(DISCARD));
@@ -444,6 +464,22 @@ describe('recoverInterruptedRestore – safety backup missing (ADR-0029 §8)', (
     expect(dataSetAt(device.stat, DATA)).toBe('old');
     expect(device.stat.lstat(DAMAGED)).toBeNull();
   });
+
+  it.each([
+    { name: 'passes', behaviour: {}, safety: PENDING_ZIP_SIZE },
+    { name: 'fails', behaviour: { quickCheck: false }, safety: SAFETY_ZIP_SIZE },
+  ])(
+    'R12 with the folder fallback: a start still decides by the pending.zip it finds if the check $name',
+    async ({ behaviour, safety }) => {
+      const device = await deviceIn('R12', { safety: 'folder', pending: true });
+
+      await device.recover(undefined, behaviour);
+
+      expect(device.stat.lstat(PENDING)).toBeNull();
+      expect(sizeOf(device.stat, SAFETY)).toBe(safety);
+      expectNoMarkers(device.stat);
+    },
+  );
 
   it('finish-pass with the folder fallback: creates no other folder', async () => {
     const device = await deviceIn('finish-pass', { safety: 'folder' });
@@ -780,12 +816,13 @@ describe('recoverInterruptedRestore – data/ was never moved (#396)', () => {
   );
 
   it.each([
-    { name: 'before the cleanup', back: [], cleaned: false, row: 'R11' },
-    { name: 'with pending.zip', back: [PENDING], cleaned: true, row: 'finish-pass' },
-    { name: 'alone', back: [], cleaned: true, row: 'finish-pass' },
+    // The undo ended right after it deleted the marker.
+    { name: 'before the other deletes', back: [], endsAfter: 1, row: 'R11' },
+    { name: 'with pending.zip', back: [PENDING], endsAfter: undefined, row: 'finish-pass' },
+    { name: 'alone', back: [], endsAfter: undefined, row: 'finish-pass' },
   ])(
     'keeps an entry added after the undo if a power loss brings the marker back: $name',
-    async ({ back, cleaned, row }) => {
+    async ({ back, endsAfter, row }) => {
       const device = createDevice();
       // The running restore cannot rename `data/` and undoes itself.
       const { rename } = device.files;
@@ -793,12 +830,11 @@ describe('recoverInterruptedRestore – data/ was never moved (#396)', () => {
         if (from === DATA) throw new InjectedFailure();
         rename(from, to);
       };
-      await device.swap();
+      await device.swap(endsAfter);
       expect(startUpRow(device.stat)).toBe('normal');
       device.files.rename = rename;
       const entry = `${DATA}/files/photo/added-after-the-undo.jpg`;
       device.stat.addFile(real(entry), 9);
-      if (cleaned) runNormalStartCleanup(device);
       for (const path of [MARKER, ...back]) device.stat.addFile(real(path), 200);
       expect(startUpRow(device.stat)).toBe(row);
 

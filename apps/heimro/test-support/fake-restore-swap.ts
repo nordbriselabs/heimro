@@ -12,6 +12,7 @@ import type { RestoreMarker, RestoreSafety } from '../services/backup/restore-ma
 import {
   swapRestoredData,
   type RestoredDatabase,
+  type RestoreSource,
   type RestoreSwapFiles,
   type SwapRestoredDataOutcome,
 } from '../services/backup/restore-swap';
@@ -188,6 +189,8 @@ interface Setup {
   earlierSafety?: boolean;
   /** `R11-second` for a restore interrupted between R11's renames; default `R11`. */
   row?: 'R11' | 'R11-second';
+  /** What the user picked; default `other`. */
+  source?: RestoreSource;
 }
 
 function setUpRestore(files: FakeSwapFiles, setup: Setup = {}): RestoreMarker {
@@ -219,13 +222,14 @@ function fixture(setup: Setup = {}, behaviour: FakeDatabaseBehaviour = {}): Fixt
   const marker = setUpRestore(files, setup);
   const database = createFakeDatabase(files.log, behaviour);
   const reports: BackupReport[] = [];
+  const source = setup.source ?? 'other';
   return {
     files,
     database,
     reports,
     marker,
     run: () =>
-      swapRestoredData({ files, database, marker, report: (entry) => reports.push(entry) }),
+      swapRestoredData({ files, database, marker, source, report: (entry) => reports.push(entry) }),
   };
 }
 
@@ -327,6 +331,7 @@ const KNOWN_NAMES = [
   ...['data', 'data.previous', 'data.failed', 'data.discard', 'restore-staging', 'backups'],
   ...['restore.json', 'restore.json.partial', 'restore-rollback.json', 'restore-check.started'],
   ...[`data.damaged-${CREATED_AT}`, 'safety', 'safety.zip', 'pending.zip'],
+  `kept-${CREATED_AT}.zip`,
 ];
 
 /** The real leftover cleanup of a normal start at `now`, with an intact `safety.zip` if there is one. */
