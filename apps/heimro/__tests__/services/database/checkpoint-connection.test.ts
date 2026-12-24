@@ -1,7 +1,10 @@
 import { describe, expect, it } from '@jest/globals';
 import type { DeviceId, MigratedDatabase } from '@nordbrise/home-core';
 
-import { checkpointConnection } from '../../../services/database/checkpoint-connection';
+import {
+  checkpointConnection,
+  setupRanAtStart,
+} from '../../../services/database/checkpoint-connection';
 import type {
   DatabaseStatus,
   StartedDatabase,
@@ -104,5 +107,14 @@ describe('checkpointConnection (ADR-0028 §2: open, and its setup ran)', () => {
 
   it('is null after a failed ROLLBACK, while the connection may still be in a transaction', () => {
     expect(checkpointConnection(started(failed('migration-failed', true)))).toBeNull();
+  });
+});
+
+describe('setupRanAtStart', () => {
+  it('is true for a ready start, and for a failed one only if the setup surely ran', () => {
+    expect(setupRanAtStart(READY)).toBe(true);
+    expect(ALL_REASONS.filter((reason) => setupRanAtStart(failed(reason, true)))).toEqual(
+      SETUP_RAN,
+    );
   });
 });

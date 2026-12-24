@@ -23,6 +23,12 @@
  * addendum point 3): `data/home.db` itself, or a file in `data/files/`. Such a file is tried once
  * more first, and named only if it fails again.
  *
+ * Every R8 first takes the note of the last one (`restore-blocked-note.ts`, addendum point 4) and
+ * deletes it. It writes a new one only if something cannot be read while enough storage is known to be
+ * free and `data/` is in place. The outcome then says whether the same failure already ended the last
+ * R8, before a restart. Nothing is offered because of it yet (#388); a restore that goes on after such
+ * an end has to delete the new note before R9.
+ *
  * Pure over injected dependencies; `expo-restore-safety-backup.ts` wires the device. The caller
  * holds the data lock, with writes blocked, and ran R0 to R7. Nothing calls it yet (#363).
  */
@@ -42,6 +48,7 @@ import {
   type ReportBackup,
 } from './backup-service';
 import { databaseStartReport } from './restore-recovery-log';
+import type { TakenBlockedNote } from './restore-blocked-note';
 import {
   runSafetyBackup,
   type ReopenResult,
@@ -50,7 +57,7 @@ import {
   type SafetyBackupSource,
 } from './safety-backup';
 import type { StoredFileFailure } from './stored-file-failures';
-import type { UnreadableDatabaseKind } from './unreadable-database';
+import type { UnreadableKind } from './unreadable-database';
 
 /** What the steps of one safety backup are bound to. */
 export interface SafetyBackupStepsSource {
@@ -58,6 +65,14 @@ export interface SafetyBackupStepsSource {
   readonly liveDatabase: () => SyncDatabase | null;
   /** Called when a look at or read of a file in `data/files/` fails in B2, B4, B6 or B7. */
   readonly onStoredFileFailure: (failure: StoredFileFailure) => void;
+}
+
+/** The note of a blocked restore (`restore-blocked-note.ts`). Neither call throws. */
+export interface BlockedNotePort {
+  /** Reads the note of the last R8 and deletes it. */
+  readonly take: () => TakenBlockedNote;
+  /** Writes the note for the next process; only after `take` said that nothing is left. */
+  readonly write: (kind: UnreadableKind) => void;
 }
 
 /** What `runRestoreSafetyBackup` needs. */
@@ -78,6 +93,9 @@ export interface RestoreSafetyBackupOptions extends Omit<SafetyBackupOptions, 's
   readonly loadOpener: (
     onUnreadable: (unreadable: UnreadableData) => void,
   ) => () => Promise<OpenedDatabase>;
+  readonly blockedNote: BlockedNotePort;
+  /** Whether `data/` is a folder at its own path; false if unknown. Never throws. */
+  readonly isDataFolderInPlace: () => boolean;
   /** Where the slot lives; `globalThis` in the app. */
   readonly scope?: SlotScope;
 }
@@ -89,13 +107,28 @@ type FailedOutcome = Extract<SafetyBackupOutcome, { readonly status: 'failed' }>
 /** What in `data/` could not be read (ADR-0052, addendum point 3). */
 export interface UnreadableData {
   /** Something in `data/files/`, also not at a second try; or `data/home.db`. */
-  readonly kind: 'stored-files' | UnreadableDatabaseKind;
+  readonly kind: UnreadableKind;
   /** The free storage right after the failure, for `stored-files` the first; null if unknown. */
   readonly bytesAvailable: number | null;
 }
 
+/** No safety backup, because something in `data/` cannot be read. No connection of R8 is open. */
+type UnreadableOutcome = FailedOutcome & { readonly unreadable: UnreadableData };
+
 /** How R8 ended, and what is open afterwards besides the connection the slot names. */
 export type RestoreSafetyBackupOutcome =
+  | Exclude<OutcomeWithoutNote, UnreadableOutcome>
+  | (UnreadableOutcome & {
+      /**
+       * True only if the last R8, in an earlier process with this build, ended on the same kind, its
+       * note is deleted, enough storage is known to be free now, and `data/` is in place. It alone
+       * offers nothing yet (#388).
+       */
+      readonly outlivedRestart: boolean;
+    });
+
+/** The same, before anyone asked what the note of the last R8 says. */
+type OutcomeWithoutNote =
   /**
    * `pending.zip` is complete and verified. `safetyBackupConnection` is the connection opened only
    * for it, or null: the caller closes it in R10 (`closeBeforeSwap`), or itself if the restore ends
@@ -104,8 +137,7 @@ export type RestoreSafetyBackupOutcome =
   | (DoneOutcome & { readonly safetyBackupConnection: OpenedDatabase | null })
   /** No safety backup, and no connection of R8 is open. */
   | UnfinishedOutcome
-  /** The same, because something in `data/` cannot be read. It alone offers nothing yet (#388). */
-  | (FailedOutcome & { readonly unreadable: UnreadableData })
+  | UnreadableOutcome
   /**
    * No safety backup, and a connection to `data/home.db` may be open that could not be shown closed:
    * open and rename nothing any more, lock the slot and ask for a full restart. For the connection
@@ -149,6 +181,23 @@ const REOPEN_STEP = 'R8-reopen';
 export async function runRestoreSafetyBackup(
   options: RestoreSafetyBackupOptions,
 ): Promise<RestoreSafetyBackupOutcome> {
+  const last = options.blockedNote.take();
+  const outcome = await runWithoutNote(options);
+  if (!('unreadable' in outcome)) return outcome;
+  const { kind, bytesAvailable } = outcome.unreadable;
+  // A lack of storage can show as another failure, and R11 could not set a `data/` aside that is no
+  // folder at its own path: neither may lead to an offer (ADR-0052, addendum point 2).
+  const counts =
+    last.gone &&
+    bytesAvailable !== null &&
+    bytesAvailable >= STORAGE_RESERVE_BYTES &&
+    options.isDataFolderInPlace();
+  if (counts) options.blockedNote.write(kind);
+  return { ...outcome, outlivedRestart: counts && last.kind === kind };
+}
+
+/** R8 itself: picks the connection by what the slot holds. */
+async function runWithoutNote(options: RestoreSafetyBackupOptions): Promise<OutcomeWithoutNote> {
   const scope = options.scope ?? globalThis;
   const report: ReportBackup = (entry) =>
     reportingThatNeverThrows(() => options.report(entry))(entry);
@@ -180,7 +229,7 @@ interface HeldConnection {
 async function runHeld(
   options: RestoreSafetyBackupOptions,
   { held, connection, scope }: HeldConnection,
-): Promise<RestoreSafetyBackupOutcome> {
+): Promise<OutcomeWithoutNote> {
   const { database } = connection;
   const noted: NotedFailure = { storedFile: null };
   const { ended, unexpected } = await runMapped(options, () => ({
@@ -229,9 +278,7 @@ function lockedStart(held: StartedDatabase): StartedDatabase {
 }
 
 /** R8 on a connection of its own, which ends closed or with the caller. */
-async function runReopened(
-  options: RestoreSafetyBackupOptions,
-): Promise<RestoreSafetyBackupOutcome> {
+async function runReopened(options: RestoreSafetyBackupOptions): Promise<OutcomeWithoutNote> {
   const reopened: Reopened = {
     connection: null,
     leftOpen: false,
@@ -268,7 +315,7 @@ async function withUnreadable(
   options: RestoreSafetyBackupOptions,
   ended: UnfinishedOutcome,
   { bytesAvailable, stillFails }: StoredFileFailure,
-): Promise<RestoreSafetyBackupOutcome> {
+): Promise<UnfinishedOutcome | UnreadableOutcome> {
   if (ended.status !== 'failed') return ended;
   const { failure } = ended;
   if (!('reason' in failure) || failure.reason !== 'error') return ended;

@@ -362,6 +362,34 @@ describe('the repair with the real adapters', () => {
     expect(container().latchHeld).toBe(true);
   });
 
+  // ADR-0052, addendum point 4. The start cleanup may have run already when the user tries again.
+  it.each([
+    ['ends', 'open', 'nothing', []],
+    ['keeps', 'open', 'open home.db', ['restore-blocked.json']],
+    ['keeps', 'stored-files', 'nothing', ['restore-blocked.json']],
+  ])('%s a note of kind %s if %s fails', async (_label, kind, failing, left) => {
+    const note = `${container().caches}/restore-blocked.json`;
+    writeBytes(note, asBytes(JSON.stringify({ kind, build: BUILD })));
+    // The first run fails and leaves the note alone; the user tries again.
+    container().beforeCall = (call) => {
+      if (call === 'rename restore-staging data') throw new Error('test: EIO');
+    };
+    expect(await startApp()).toMatchObject({ status: 'failed' });
+    expect(container().cacheEntries()).toEqual(['restore-blocked.json']);
+    let guardAtDelete: string | null = null;
+    container().beforeCall = (call) => {
+      if (call === failing) throw new Error('test: EIO');
+      if (call === 'unlink restore-blocked.json') guardAtDelete = guardText();
+    };
+
+    expect((await retryLiveRestoreRecovery(Promise.resolve())).status).toBe('restored');
+
+    expect(container().cacheEntries()).toEqual(left);
+    // A native crash in the delete would still be counted.
+    expect(guardAtDelete).toBe(left.length === 0 ? guardRecord(BUILD, 1) : null);
+    if (left.length > 0) removeTree(note);
+  });
+
   it('requests neither the start cleanup nor any lock beyond its own', async () => {
     await startApp();
 

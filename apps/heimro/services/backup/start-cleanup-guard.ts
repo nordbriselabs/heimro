@@ -26,6 +26,12 @@ export const MAX_UNFINISHED_RUNS = 2;
 /** The unfinished runs an unreadable guard file stands for: one, of the current build. */
 export const UNREADABLE_COUNTS_AS = 1;
 
+/**
+ * The build identifier when expo-constants has no app config. For the guards every start then counts
+ * as the same build, so their bounds still hold.
+ */
+export const UNKNOWN_BUILD = 'unknown';
+
 /** What the guard file holds. */
 export interface GuardRecord {
   /** The identifier of the app build that wrote the file. */

@@ -106,6 +106,8 @@ export interface NodeContainer {
   readonly connections: Set<() => void>;
   /** Every entry below the document directory, relative to it, sorted. */
   documentEntries(): string[];
+  /** The same for the cache directory. */
+  cacheEntries(): string[];
   /** Deletes the container. */
   remove(): void;
 }
@@ -123,6 +125,10 @@ export function createNodeContainer(): NodeContainer {
       const isFolder = fs.lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
       return isFolder ? [path, ...below(path)] : [path];
     });
+  const relativeEntries = (folder: string): string[] =>
+    below(folder)
+      .map((path) => path.slice(folder.length + 1))
+      .sort();
   return {
     root,
     documents,
@@ -134,10 +140,8 @@ export function createNodeContainer(): NodeContainer {
     beforeHandleCall: () => undefined,
     latchHeld: false,
     connections: new Set(),
-    documentEntries: () =>
-      below(documents)
-        .map((path) => path.slice(documents.length + 1))
-        .sort(),
+    documentEntries: () => relativeEntries(documents),
+    cacheEntries: () => relativeEntries(caches),
     remove: () => fs.rmSync(root, { recursive: true, force: true }),
   };
 }

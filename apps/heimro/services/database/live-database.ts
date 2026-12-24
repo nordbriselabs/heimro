@@ -14,6 +14,7 @@ import { drizzle } from 'drizzle-orm/expo-sqlite';
 import * as Crypto from 'expo-crypto';
 import { openDatabaseSync } from 'expo-sqlite';
 
+import { endingDatabaseNote } from '../backup/expo-restore-blocked-note';
 import { databaseStartReport } from '../backup/restore-recovery-log';
 import type { ReportError } from '../report-safely';
 import { closeAfterRollbackFailed } from './close-after-rollback-failed';
@@ -55,12 +56,14 @@ export function startLiveDatabase(): DatabaseStatus {
 /**
  * The retry of safe mode over the real start and `lock`, the app's data lock
  * (`retry-database-start.ts`). It closes the held connection before it opens `home.db` again.
+ * If that works, it ends the note that `home.db` cannot be read (ADR-0052, addendum point 4), since
+ * the start cleanup, which does that otherwise, runs only once per runtime.
  */
 export function createLiveDatabaseStartRetry(
   lock: DatabaseStartRetryDeps['lock'],
 ): DatabaseStartRetry {
   return createDatabaseStartRetry({
-    start: startHomeDatabase,
+    start: endingDatabaseNote(startHomeDatabase),
     recoveryNeed: liveRestoreRecoveryNeed,
     lock,
     reportError: reportInDevelopment,
