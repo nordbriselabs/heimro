@@ -76,26 +76,25 @@ export function readStoredRestoreNumber(db: SyncDatabase): StoredRestoreNumber {
  * Writes `number` into the header of `db` and brings it into the file, synced (ADR-0055 §1). Call
  * it outside a transaction, on the connection of R12, after the check of the restored data passed
  * and before P1. In this order:
- * 1. `PRAGMA checkpoint_fullfsync = ON`, read back. First, because the COMMIT can start a
+ * 1. `PRAGMA checkpoint_fullfsync = ON`, read back. The connection setup asks for it too, but goes on
+ *    without it, and the number may not be written then. First, because the COMMIT can start a
  *    checkpoint by itself, and step 3 would then have nothing left to sync;
  * 2. one transaction sets both fields and reads both back;
- * 3. `checkpointWal`, which must end as `truncated`;
- * 4. `PRAGMA checkpoint_fullfsync = OFF`, read back.
+ * 3. `checkpointWal`, which must end as `truncated`.
  *
  * After a failure the commit may have landed all the same. So the caller closes the connection and
- * then reads the header (`restoreNumberOf`) and the size of `-wal` to decide. The pragma, which
- * belongs to the connection, stays on until that close, whose checkpoint then syncs fully too.
+ * then reads the header (`restoreNumberOf`) and the size of `-wal` to decide. The pragma stays on, so
+ * that close and every later checkpoint of the connection sync fully too.
  *
  * @throws {DatabaseError} `restore-number-failed` with the step, the error behind it as the hidden
  *   `cause`. With step `number`, nothing ran on `db`.
  */
 export function writeRestoreNumber(db: SyncDatabase, number: number): void {
   if (!isRestoreNumber(number)) throw restoreNumberFailed('number');
-  runStep('full-sync-on', () => setCheckpointFullFsync(db, true));
+  runStep('full-sync-on', () => setCheckpointFullFsync(db));
   runStep('write', () => writeInTransaction(db, headerFieldsOf(number)));
   const outcome = runStep('checkpoint', () => checkpointWal(db));
   if (outcome !== 'truncated') throw restoreNumberFailed('checkpoint');
-  runStep('full-sync-off', () => setCheckpointFullFsync(db, false));
 }
 
 /** True for a whole number from 1 to `TIMESTAMP_LIMIT`, the only ones a restore writes. */

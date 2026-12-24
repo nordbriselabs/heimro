@@ -10,6 +10,7 @@ import { openExpoLikeDatabase, type ExpoLikeDatabase } from '../testing/expo-lik
 import { expoSqliteDriverError, failingWhen, sqliteDriverError } from '../testing/failing-database';
 import type { InMemoryDatabase } from '../testing/in-memory-database';
 import {
+  hasCheckpointFullFsync,
   isSupportedSqliteVersion,
   setUpConnection,
   switchToMemoryJournal,
@@ -169,6 +170,54 @@ describe('setUpConnection', () => {
 
     setUpConnection(db);
 
+    expect(secureDeleteOf(db)).toBe(1);
+  });
+
+  // ADR-0054, addendum of #438. The setting lives on the connection, not in the file.
+  it.each<[string, () => SyncDatabase]>([
+    ['better-sqlite3', () => openFile()],
+    ['the expo-sqlite stand-in', () => openExpoLikeFile().db],
+  ])('turns checkpoint_fullfsync on for every new connection to a file: %s', (_driver, open) => {
+    for (const db of [open(), open()]) {
+      expect(hasCheckpointFullFsync(db)).toBe(false);
+
+      setUpConnection(db);
+
+      expect(db.all('PRAGMA checkpoint_fullfsync')).toEqual([{ checkpoint_fullfsync: 1 }]);
+      expect(hasCheckpointFullFsync(db)).toBe(true);
+    }
+  });
+
+  it('has checkpoint_fullfsync on for the checkpoint of the close after a later step failed', () => {
+    const db = openFile();
+    const error = sqliteDriverError('SQLITE_FULL');
+
+    setUpError(failingWhen(db, { matches: (text) => text.includes('journal_mode'), error }));
+
+    expect(hasCheckpointFullFsync(db)).toBe(true);
+  });
+
+  it.each<[string, (db: SyncDatabase) => SyncDatabase]>([
+    [
+      'reads back as off',
+      (db) => withFakedRow(db, /checkpoint_fullfsync/, { checkpoint_fullfsync: 0 }),
+    ],
+    ['answers with no row', (db) => withFakedRow(db, /checkpoint_fullfsync/, undefined)],
+    [
+      'throws',
+      (db) =>
+        failingWhen(db, {
+          matches: (text) => text.includes('checkpoint_fullfsync'),
+          error: sqliteDriverError('SQLITE_ERROR'),
+        }),
+    ],
+  ])('never locks the user out because checkpoint_fullfsync %s', (_case, wrap) => {
+    const db = wrap(openFile());
+
+    setUpConnection(db);
+
+    expect(hasCheckpointFullFsync(db)).toBe(false);
+    expect(db.all('PRAGMA journal_mode')).toEqual([{ journal_mode: 'wal' }]);
     expect(secureDeleteOf(db)).toBe(1);
   });
 

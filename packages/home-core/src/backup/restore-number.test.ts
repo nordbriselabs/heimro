@@ -142,7 +142,8 @@ describe.each(DRIVERS)('writeRestoreNumber (%s)', (_driver, openDatabase) => {
       // Read while the connection is open, so the close did not bring it there.
       expect(restoreNumberOf(headerOfFile())).toBe(number);
       expect(walBytes()).toBe(0);
-      expect(pragma(db, 'checkpoint_fullfsync')).toBe(0);
+      // Stays on for the later checkpoints of this connection, which the app goes on with (#438).
+      expect(pragma(db, 'checkpoint_fullfsync')).toBe(1);
       expect(activeStatements()).toBe(0);
     },
   );
@@ -182,8 +183,6 @@ describe.each(DRIVERS)('writeRestoreNumber (%s)', (_driver, openDatabase) => {
       'PRAGMA user_version',
       'COMMIT',
       'PRAGMA wal_checkpoint(TRUNCATE)',
-      'PRAGMA checkpoint_fullfsync = OFF',
-      'PRAGMA checkpoint_fullfsync',
     ]);
   });
 });
@@ -297,18 +296,6 @@ describe('a failure of writeRestoreNumber', () => {
     open.push(db.$client);
 
     failureOf(db, 'checkpoint');
-  });
-
-  it('turning the pragma off is typed, with the number in the file', () => {
-    failureOf(
-      failingWhen(openBetterSqlite().db, {
-        matches: (text) => text.endsWith('= OFF'),
-        error: sqliteDriverError('SQLITE_ERROR'),
-      }),
-      'full-sync-off',
-    );
-
-    expect(restoreNumberOf(headerOfFile())).toBe(NUMBER);
   });
 });
 

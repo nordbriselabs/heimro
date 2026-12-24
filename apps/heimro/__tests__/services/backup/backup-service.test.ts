@@ -60,7 +60,7 @@ const PREVIOUS_FOLDER = `${MANUAL}/${PREVIOUS_MS}`;
 const PREVIOUS_ZIP = `${PREVIOUS_FOLDER}/Wallory-Backup-2026-12-01.zip`;
 /** The `device_id` of the live database, and the marker of the backups made from it (ADR-0054). */
 const DEVICE_ID = '01900000-0000-7000-8000-0000000000d1' as DeviceId;
-const ORIGIN_FILE = `origin-${DEVICE_ID}.mark`;
+const ORIGIN_FILE = `origin-${DEVICE_ID}-synced.mark`;
 const ORIGIN = `${FOLDER}/${ORIGIN_FILE}`;
 const PREVIOUS_ORIGIN = `${PREVIOUS_FOLDER}/${ORIGIN_FILE}`;
 const LIVE_DATABASE = `${DOCUMENTS}/data/home.db`;
@@ -1267,6 +1267,9 @@ describe('runManualBackup', () => {
           },
         });
         expect(files.kind(ZIP)).toBe('file');
+        // The new backup says so to every later one (addendum of #438).
+        expect(files.kind(ORIGIN)).toBe('missing');
+        expect(files.kind(`${FOLDER}/origin-${DEVICE_ID}.mark`)).toBe('file');
         for (const zip of [PREVIOUS_ZIP, OLDER_ZIP, UNMARKED_ZIP]) {
           expect(files.kind(zip)).toBe('file');
         }

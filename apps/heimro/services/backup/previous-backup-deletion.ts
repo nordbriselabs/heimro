@@ -41,8 +41,9 @@ export type PreviousBackupDeletionMode = 'normal' | 'safe';
 export interface ReplaceableFolder {
   readonly path: string;
   /**
-   * True if the plan read all of this: the folder has the origin marker of the current database, no
-   * `keep.mark` and none of the files missing now. False if it held nothing that needs a confirmation
+   * True if the plan read all of this: the folder has the origin marker of the current database, which
+   * also shows that this was fully synced when the backup was made (addendum of #438), no `keep.mark`
+   * and none of the files missing now. False if it held nothing that needs a confirmation
    * (`needsConfirmation`); it goes only if that still holds.
    */
   readonly confirmed: boolean;

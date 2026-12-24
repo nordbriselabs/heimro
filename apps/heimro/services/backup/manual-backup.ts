@@ -85,15 +85,16 @@ export interface CreatedBackup {
   readonly protectedBackups: ProtectedBackups | null;
   /**
    * The previous backups that stay because nothing shows that they were made from the current
-   * database (ADR-0054 §2), or null if there is none. They may be the last copy of earlier data. The
-   * screen does not show them yet (ADR-0054 §3).
+   * database while that was fully synced (ADR-0054 §2, addendum of #438), or null if there is none.
+   * They may be the last copy of some data. The screen does not show them yet (ADR-0054 §3).
    */
   readonly otherDataBackups: ProtectedBackups | null;
   /**
    * The previous backups that could not be checked or protected and stay for that (ADR-0054, addendum
    * point 4): `all` if none of them could be checked, or null if there is none. A later backup may
    * replace them once it can check them. `not-synced` if every one stays because the live data could
-   * not be fully synced (addendum of #425), whatever else is true of them.
+   * not be fully synced (addendum of #425), whatever else is true of them. The new one then stays too
+   * (addendum of #438).
    */
   readonly unprotectedBackups: ProtectedBackups | 'all' | 'not-synced' | null;
 }

@@ -77,8 +77,12 @@ function backupFiles(): FakeFiles {
 const folderOf = (takenAt: number): string => `${MANUAL}/${takenAt}`;
 const zipOf = (takenAt: number): string => `${folderOf(takenAt)}/${ZIP}`;
 const keepMarkOf = (takenAt: number): string => `${folderOf(takenAt)}/keep.mark`;
+const SYNCED_ORIGIN = `origin-${DEVICE_ID}-synced.mark`;
 const originOf = (takenAt: number, deviceId = DEVICE_ID): string =>
-  `${folderOf(takenAt)}/origin-${deviceId}.mark`;
+  `${folderOf(takenAt)}/origin-${deviceId}-synced.mark`;
+/** The marker of a backup whose sync failed, and of every one by an app version before #438. */
+const unsyncedOriginOf = (takenAt: number): string =>
+  `${folderOf(takenAt)}/origin-${DEVICE_ID}.mark`;
 
 /** The `<ms>` folders in `backups/manual/`, sorted; those with a `keep.mark` end in `+keep`. */
 function backupsIn(files: FakeLeftoverFiles): string[] {
@@ -292,7 +296,7 @@ describe('the replaceable folders of the plan', () => {
       manualFolder: MANUAL,
       newFolder: folderOf(9000),
       missingFiles,
-      origin: { markerFile: `origin-${DEVICE_ID}.mark`, mode },
+      origin: { markerFile: SYNCED_ORIGIN, mode },
       reportError: (error) => errors.push(error),
     });
     const folders = plan.replaceable.map(({ path, confirmed }): [number, boolean] => [
@@ -370,7 +374,7 @@ describe('the replaceable folders of the plan', () => {
         manualFolder: MANUAL,
         newFolder: folderOf(9000),
         missingFiles: [],
-        origin: { markerFile: `origin-${DEVICE_ID}.mark`, mode },
+        origin: { markerFile: SYNCED_ORIGIN, mode },
         reportError: () => undefined,
       });
 
@@ -560,8 +564,9 @@ const WITHOUT_A: Data = { files: [PHOTO_B], missingFiles: [PHOTO_A] };
 const WITHOUT_BOTH: Data = { missingFiles: [PHOTO_A, PHOTO_B] };
 
 describe.each(['normal', 'safe'] as const)('manual backups in %s mode', (mode) => {
-  // ADR-0054, addendum of #425.
-  it('keeps the earlier backups while the data is not fully synced, then replaces them all', async () => {
+  // ADR-0054, addenda of #425 and #438: a power loss may have taken entries out of the database that
+  // only the backups made without the sync hold.
+  it('replaces nothing while the data is not fully synced, and never what was made then', async () => {
     const files = backupFiles();
     await backUp(files, 1000, { ...BOTH, mode });
 
@@ -572,12 +577,58 @@ describe.each(['normal', 'safe'] as const)('manual backups in %s mode', (mode) =
         warnings: [{ step: 'sync-live-data', code: 'error' }],
       });
     }
-    // Without a `keep.mark`: nothing but the sync keeps them.
-    expect(backupsIn(files)).toEqual(['1000', '2000', '3000']);
+    // The first has no `keep.mark`: only the sync that fails now keeps it.
+    expect(backupsIn(files)).toEqual(['1000', '2000+keep', '3000']);
 
     const { outcome } = await backUp(files, 4000, { ...BOTH, mode });
-    expect(outcome).toMatchObject({ status: 'done', warnings: [] });
-    expect(backupsIn(files)).toEqual(['4000']);
+    expect(outcome).toMatchObject({
+      status: 'done',
+      fromOtherData: [folderOf(2000), folderOf(3000)],
+      warnings: [],
+    });
+    expect(backupsIn(files)).toEqual(['2000+keep', '3000+keep', '4000']);
+    restart(files);
+    await backUp(files, 5000, { ...BOTH, mode });
+    // From then on the storage does not grow any more.
+    expect(backupsIn(files)).toEqual(['2000+keep', '3000+keep', '5000']);
+  });
+
+  it.each([
+    ['nothing', []],
+    ['its origin marker', [unsyncedOriginOf(1000)]],
+    ['its origin marker and its keep.mark', [unsyncedOriginOf(1000), keepMarkOf(1000)]],
+  ])('keeps a backup made without the sync when a power loss takes %s', async (_case, lost) => {
+    const files = backupFiles();
+    await backUp(files, 1000, { ...BOTH, mode, liveDataSynced: false });
+    await backUp(files, 2000, { ...BOTH, mode });
+    for (const path of lost) files.removeFile(path);
+
+    restart(files);
+    await backUp(files, 3000, { mode });
+
+    expect(backupsIn(files)).toEqual(['1000+keep', '3000']);
+    expect(files.bytesOf(zipOf(1000))).toEqual(storedZip(BOTH));
+  });
+
+  it('keeps the backup of an app version before #438 once', async () => {
+    const files = backupFiles();
+    files.addFile(zipOf(1000), storedZip(BOTH));
+    files.addFile(unsyncedOriginOf(1000));
+
+    await backUp(files, 2000, { ...BOTH, mode });
+    await backUp(files, 3000, { ...BOTH, mode });
+
+    expect(backupsIn(files)).toEqual(['1000+keep', '3000']);
+  });
+
+  it('leaves no folder behind when a backup without the sync fails later', async () => {
+    const files = backupFiles();
+    files.failOn('rename', `${zipOf(1000)}.partial`);
+
+    const { outcome } = await backUp(files, 1000, { ...BOTH, mode, liveDataSynced: false });
+
+    expect(outcome).toEqual(B8_FAILED);
+    expect(backupsIn(files)).toEqual([]);
   });
 
   // The first backup comes from the same mode. In safe mode that is an unmarked one, which without
@@ -811,7 +862,7 @@ describe.each(['normal', 'safe'] as const)('a backup of another database in %s m
       manualFolder: MANUAL,
       newFolder,
       missingFiles: [],
-      origin: { markerFile: `origin-${DEVICE_ID}.mark`, mode },
+      origin: { markerFile: SYNCED_ORIGIN, mode },
       reportError: () => undefined,
     });
 
@@ -916,9 +967,9 @@ describe.each(['normal', 'safe'] as const)('the number of a restore in %s mode',
     await backUp(files, 2000, FIRST_RESTORE);
     await backUp(files, 3000, { ...NEVER_RESTORED, ...restoredBy(8.64e15) });
 
-    expect(markersOf(files, 1000)).toEqual([`origin-${DEVICE_ID}.mark`]);
-    expect(markersOf(files, 2000)).toEqual([`origin-${DEVICE_ID}-1798761600000.mark`]);
-    expect(markersOf(files, 3000)).toEqual([`origin-${DEVICE_ID}-8640000000000000.mark`]);
+    expect(markersOf(files, 1000)).toEqual([SYNCED_ORIGIN]);
+    expect(markersOf(files, 2000)).toEqual([`origin-${DEVICE_ID}-1798761600000-synced.mark`]);
+    expect(markersOf(files, 3000)).toEqual([`origin-${DEVICE_ID}-8640000000000000-synced.mark`]);
   });
 
   it('keeps the backup from before the restore and replaces the ones made after it', async () => {

@@ -251,11 +251,9 @@ export interface StoredValueLocation {
  * - `full-sync-on`: turning `checkpoint_fullfsync` on, or reading it back. Nothing was written;
  * - `write`: the transaction that sets both header fields and reads them back. If its COMMIT
  *   threw, the number may have landed all the same;
- * - `checkpoint`: the number is committed, but was not shown to be in the file;
- * - `full-sync-off`: the number is in the file; only turning the pragma off again failed.
+ * - `checkpoint`: the number is committed, but was not shown to be in the file.
  */
-export type RestoreNumberStep =
-  'number' | 'full-sync-on' | 'write' | 'checkpoint' | 'full-sync-off';
+export type RestoreNumberStep = 'number' | 'full-sync-on' | 'write' | 'checkpoint';
 
 /** What went wrong, discriminated by `code`. */
 export type DatabaseErrorDetail =

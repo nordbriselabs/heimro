@@ -65,11 +65,12 @@ export interface BackupSnapshot {
   /** The referenced stored paths without a file (`missing_files`), sorted, each once. */
   readonly missingFiles: readonly string[];
   /**
-   * Whether B3 asked the drive to flush, after B2 read the live database (`requestFullSync`). If false,
-   * the snapshot itself is complete, but no earlier backup may go (ADR-0054, addendum of #425).
+   * Whether the live database keeps through a power loss what this snapshot holds: B3 asked the drive to
+   * flush after B2 read the live database, and later checkpoints of its connection do the same. If
+   * false, the snapshot itself is complete, but no earlier backup may go, and no later one may replace
+   * this one (ADR-0054, addenda of #425 and #438).
    *
-   * True is no promise that the live database keeps what this snapshot holds: SQLite does not report a
-   * refused `F_FULLFSYNC`, and a later checkpoint of the live database runs without a full sync (#438).
+   * True is no proof: SQLite does not report a refused `F_FULLFSYNC`.
    */
   readonly liveDataSynced: boolean;
 }

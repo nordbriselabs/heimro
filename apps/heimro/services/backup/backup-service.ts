@@ -57,6 +57,7 @@ import {
   PARTIAL_SUFFIX,
   WORKING_COPY_FILE,
   ZIP_SUFFIX,
+  type MarkedOrigin,
 } from './backup-layout';
 import {
   runDataOperation,
@@ -164,8 +165,9 @@ export interface NotProtectedWarning {
 
 /**
  * The live data the backup was made from could not be fully synced (`BackupSnapshot.liveDataSynced`):
- * after a power loss the database may lack entries that an earlier backup holds. So B8 deletes none
- * (ADR-0054, addendum of #425). In memory only, at most one per backup.
+ * after a power loss the database may lack entries that an earlier backup holds, or this one. So B8
+ * deletes none (ADR-0054, addendum of #425), and the name of this backup's origin marker keeps every
+ * later one from replacing it (addendum of #438). In memory only, at most one per backup.
  */
 export interface NotSyncedWarning {
   readonly step: 'sync-live-data';
@@ -193,7 +195,8 @@ export type BackupStepsOutcome =
       readonly protectedFolders: readonly string[];
       /**
        * The paths of the manual backups that stay because nothing shows that they were made from the
-       * current database (ADR-0054 §2); if a file was missing, they are in `protectedFolders` too.
+       * current database (ADR-0054 §2) while that was fully synced (addendum of #438); if a file was
+       * missing, they are in `protectedFolders` too.
        * Always empty for a safety backup, which replaces no manual backup.
        */
       readonly fromOtherData: readonly string[];
@@ -728,12 +731,13 @@ class InvalidBackupTimeError extends Error {
  * a `keep.mark` and without a file that is missing now. A judged folder with nothing to restore needs
  * no confirmation. Safe mode also keeps every backup from normal mode that may be restorable and every
  * unjudged folder. A folder with a `*.partial` that may be finished always stays (addendum point 5).
- * If B3 could not fully sync the live data, nothing is deleted at all (addendum of #425).
+ * If B3 could not fully sync the live data, nothing is deleted at all (addendum of #425), and no later
+ * backup replaces this one (addendum of #438).
  * Outside safe mode `last_backup_at` is set to `<ms>`, so the reminder and the backup screen share one
  * date; then B9. In normal mode the empty marker
  * `normal-mode.mark` goes into `<ms>/` right after the folder is created and before B2 (ADR-0034
- * §1); safe mode never writes it. In both modes the origin marker follows (ADR-0054 §1). A backup
- * that does not end `done` also deletes its `<ms>/` folder if it holds nothing but these markers
+ * §1); safe mode never writes it. In both modes the origin marker follows after B4 (ADR-0054 §1). A
+ * backup that does not end `done` also deletes its `<ms>/` folder if it holds nothing but these markers
  * (ADR-0034, change 9).
  *
  * The lock is released when the backup settles, also after a warning or an error. The UI shows
@@ -801,16 +805,19 @@ async function backUpManually(options: ManualBackupOptions): Promise<BackupSteps
       return outcome;
     }
   }
-  const origin = markOrigin(options, folder);
+  const origin = knownOriginOf(options);
 
   let outcome: BackupStepsOutcome;
   try {
     outcome = await runBackupSteps({
       files: options.files,
-      steps: options.steps,
+      steps: markingOrigin(options, folder, origin),
       zipPath: paths.zipPath,
       afterRename: manualStepsAfterRename(options, paths),
-      origin,
+      origin: {
+        mode: options.mode.kind,
+        markerFile: origin === null ? null : originMarkerFile({ ...origin, synced: true }),
+      },
       deviceBackup: options.deviceBackup,
       signal: options.signal,
       report: options.report,
@@ -823,37 +830,62 @@ async function backUpManually(options: ManualBackupOptions): Promise<BackupSteps
   return outcome;
 }
 
-/**
- * Writes the origin marker of the live database into the new `folder` (ADR-0054 §1) and returns the
- * origin with the mode. A failure is only reported: without the marker a later backup keeps this one,
- * which costs storage but no data.
- */
-function markOrigin(
-  { files, mode, readOrigin, report }: ManualBackupOptions,
-  folder: string,
-): BackupOrigin {
-  let markerFile: string | null = null;
-  try {
-    markerFile = originMarkerOf(readOrigin());
-    if (markerFile !== null) files.createEmptyFile(joinPath(folder, markerFile));
-  } catch (error) {
-    report({ name: nameOfError(error), code: codeOfError(error), step: 'origin-mark' });
-  }
-  return { markerFile, mode: mode.kind };
-}
+/** An origin whose parts are all known. */
+type KnownOrigin = Pick<MarkedOrigin, 'deviceId' | 'restoreNumber'>;
 
-/** The name of the marker of `origin`, or null if a part of it is unknown: never one of half of it. */
-function originMarkerOf(origin: LiveDataOrigin | null): string | null {
+/** The origin of the live database, or null if a part of it is unknown. Never throws: it reports. */
+function knownOriginOf(options: ManualBackupOptions): KnownOrigin | null {
+  let origin: LiveDataOrigin | null;
+  try {
+    origin = options.readOrigin();
+  } catch (error) {
+    reportOriginMark(options, error);
+    return null;
+  }
   if (origin === null || origin.deviceId === null) return null;
   const { deviceId, restoreNumber } = origin;
   switch (restoreNumber.status) {
     case 'number':
-      return originMarkerFile(deviceId, restoreNumber.number);
+      return { deviceId, restoreNumber: restoreNumber.number };
     case 'none':
-      return originMarkerFile(deviceId, null);
+      return { deviceId, restoreNumber: null };
     case 'invalid':
       return null;
   }
+}
+
+/**
+ * Decorator: the steps of `options`, whose `createSnapshot` also writes the marker of `origin` into the
+ * new `folder` (ADR-0054 §1), unless the origin is unknown. Only then it is known whether the live data
+ * was fully synced, which the name says (addendum of #438). It is written before the archive, so a ZIP
+ * the app could not rename any more has it too. A failure is only reported: without the marker a later
+ * backup keeps this one, which costs storage but no data.
+ */
+function markingOrigin(
+  options: ManualBackupOptions,
+  folder: string,
+  origin: KnownOrigin | null,
+): BackupSteps {
+  const { files, steps } = options;
+  if (origin === null) return steps;
+  return {
+    ...steps,
+    createSnapshot: async (snapshotPath) => {
+      const snapshot = await steps.createSnapshot(snapshotPath);
+      try {
+        const markerFile = originMarkerFile({ ...origin, synced: snapshot.liveDataSynced });
+        files.createEmptyFile(joinPath(folder, markerFile));
+      } catch (error) {
+        reportOriginMark(options, error);
+      }
+      return snapshot;
+    },
+  };
+}
+
+/** Reports that the origin could not be read or marked; the backup goes on. */
+function reportOriginMark({ report }: ManualBackupOptions, error: unknown): void {
+  report({ name: nameOfError(error), code: codeOfError(error), step: 'origin-mark' });
 }
 
 /**

@@ -1296,10 +1296,10 @@ describe('the full sync of the data the backup holds (ADR-0054, addendum of #425
         expect(atCheckpoint?.pragma).toEqual({ checkpoint_fullfsync: 1 });
         // SQLite syncs nothing in a checkpoint that has no frame to bring over.
         expect(atCheckpoint?.walBytes).toBeGreaterThan(0);
-        const [on, firstWrite] = [PRAGMA_ON, 'PRAGMA application_id = 0'].map((text) =>
+        const [on, firstWrite] = [PRAGMA_ON, 'PRAGMA journal_mode = WAL'].map((text) =>
           statements.indexOf(text),
         );
-        expect(on).toBeGreaterThan(statements.indexOf('PRAGMA journal_mode = WAL'));
+        expect(on).toBeGreaterThanOrEqual(0);
         expect(firstWrite).toBeGreaterThan(on ?? Number.NaN);
         const isSetter = (text: string): boolean => text.includes('checkpoint_fullfsync =');
         expect(statements.filter(isSetter)).toEqual([PRAGMA_ON]);
@@ -1337,6 +1337,14 @@ describe('the full sync of the data the backup holds (ADR-0054, addendum of #425
 
       expect(await result).toMatchObject({ checks, liveDataSynced: false });
       expect(copies.closes).toHaveLength(1);
+      expect(rowCounts(copyPath)).toEqual(rowCounts(livePath));
+    });
+
+    // Its later checkpoints could then lose what this backup holds (#438).
+    it('leaves a complete snapshot that says so: the pragma is off on the live connection', async () => {
+      live.run('PRAGMA checkpoint_fullfsync = OFF');
+
+      expect(await snapshot().result).toMatchObject({ checks, liveDataSynced: false });
       expect(rowCounts(copyPath)).toEqual(rowCounts(livePath));
     });
   });
