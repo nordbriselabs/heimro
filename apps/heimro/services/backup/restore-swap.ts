@@ -250,7 +250,6 @@ export async function swapRestoredData<Connection>(
     options,
     connection: null,
     notClosed: null,
-    numberWritten: false,
   };
   const startFailure = runSteps([confirmStartStep(run)]);
   if (startFailure !== null) return restartRequired(run, startFailure, false);
@@ -312,8 +311,6 @@ interface SwapRun<Connection> extends StepContext {
   connection: Connection | null;
   /** The error that says a connection may still be open; null while there is none. */
   notClosed: { readonly error: unknown } | null;
-  /** True once the number is in `data/home.db`: from then on nothing rolls back. */
-  numberWritten: boolean;
 }
 
 /** One step: a single rename or delete (or the close of the rollback), in a fixed order. */
@@ -490,7 +487,6 @@ async function writeNumber<Connection>(
   const { database, marker } = run.options;
   try {
     database.writeNumber(connection, marker.createdAt);
-    run.numberWritten = true;
     return null;
   } catch (error) {
     // First, so the connection is closed before the file is read: the close can bring the number in.
@@ -517,20 +513,22 @@ async function showsNoNumber<Connection>(run: SwapRun<Connection>): Promise<bool
   }
 }
 
-/** P1 → P2 → P3, then hands R12's connection over. */
+/**
+ * P1 → P2 → P3, then hands R12's connection over. The number is written by now, so the restored data is
+ * final whatever fails here.
+ */
 function finishPass<Connection>(
   run: SwapRun<Connection>,
   connection: Connection,
 ): SwapRestoredDataOutcome<Connection> {
   const { paths, entries } = run;
-  const p1Failure = runSteps([
+  const failure = runSteps([
     {
       step: 'P1',
       action: () => entries.rename(paths.previous, oldDataTarget(run), 'directory'),
     },
+    ...passStepsAfterP1(run, damagedTarget(run)),
   ]);
-  if (p1Failure !== null) return restartRequired(run, p1Failure, run.numberWritten);
-  const failure = runSteps(passStepsAfterP1(run, damagedTarget(run)));
   if (failure !== null) return restartRequired(run, failure, true);
   run.connection = null;
   return { status: 'restored', connection };

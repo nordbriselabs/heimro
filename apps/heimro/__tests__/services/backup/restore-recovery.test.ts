@@ -348,6 +348,42 @@ describe('recoverInterruptedRestore – what it tells the user', () => {
 
     expect(await device.repair()).toMatchObject({ status: 'failed', news });
   });
+
+  it.each<[string, Letter, string, string]>([
+    ['the staging', 's', 'ds', 'staging-aside'],
+    ['data/', 'd', 'dp', 'data-aside'],
+    ['data.failed/', 'f', 'df', 'failed-aside'],
+  ])(
+    'says undone after a failed rename only if it moved the folder: %s',
+    async (_label, letter, letters, failure) => {
+      for (const landed of [false, true]) {
+        const device = deviceWith('marker', letters);
+        device.files.fileStat.addFile(real(`${FOLDERS[letter]}/${LOG}`), 4152);
+        const { rename } = device.files;
+        device.files.rename = (from, to) => {
+          if (landed) rename(from, to);
+          throw new InjectedFailure();
+        };
+
+        const news = landed ? { status: 'undone', entriesAside: true } : null;
+        expect(await device.repair()).toEqual({ status: 'failed', failure, news });
+      }
+    },
+  );
+
+  it('does not say undone if nobody knows whether the failed rename moved the folder', async () => {
+    const device = deviceWith('marker', 'ds');
+    device.files.rename = () => {
+      device.files.fileStat.failOn('lstat', STAGING, new InjectedFailure());
+      throw new InjectedFailure();
+    };
+
+    expect(await device.repair()).toEqual({
+      status: 'failed',
+      failure: 'staging-aside',
+      news: null,
+    });
+  });
 });
 
 describe('recoverInterruptedRestore – refused with nothing touched', () => {
@@ -415,8 +451,10 @@ describe('recoverInterruptedRestore – something cannot be read', () => {
       await expectUntouched(create(), 'read-number');
 
       const device = create();
-      expect(await device.repair({ unreadableHeader: 'no-number' })).toMatchObject({
+      // No log is there, but the data may have passed and been used.
+      expect(await device.repair({ unreadableHeader: 'no-number' })).toEqual({
         status: 'undone',
+        entriesAside: true,
       });
       expect(openedIn(device)).toBe('p');
       expect(keptIn(device)).toBe('dps');

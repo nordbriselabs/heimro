@@ -263,8 +263,9 @@ export type RestoreMarkerReadStep =
 
 /**
  * The marker could not be read at all – a link or folder at its name, or an I/O error – so its
- * content is unknown. Start-up recovery then fails (`restore-recovery-failed`) rather than act on
- * a guess. The original error is the hidden `cause`; `message` holds no path.
+ * content is unknown. The start repair refuses a link or folder there before it reads; an I/O error
+ * it only reports and goes on, since the marker decides no step (ADR-0055 §3). The original error is
+ * the hidden `cause`; `message` holds no path.
  */
 export class RestoreMarkerReadError extends Error {
   override readonly name = 'RestoreMarkerReadError';

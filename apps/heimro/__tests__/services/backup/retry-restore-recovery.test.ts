@@ -610,6 +610,32 @@ describe('the last delete landed, but reported a failure (ADR-0046 §6)', () => 
     },
   );
 
+  it('does not say undone over the restored data if the failed run set nothing aside', async () => {
+    const { loadRepair } = options();
+    const unreadableMarker: Partial<Options> = {
+      loadRepair: () => ({
+        ...loadRepair(),
+        readMarker: async () => ({ status: 'unreadable', reason: 'syntax' }),
+      }),
+    };
+    const { rename, readHeader } = files;
+    files.readHeader = () => Promise.reject(new InjectedFailure());
+    files.rename = (from, to) => {
+      if (from === STAGING) throw new InjectedFailure();
+      rename(from, to);
+    };
+    expect(await run(unreadableMarker)).toMatchObject({ failure: 'read-number' });
+    expect(await retry(unreadableMarker)).toMatchObject({ failure: 'staging-aside' });
+
+    // Both faults have passed: the number is read now, and the restored data wins.
+    files.readHeader = readHeader;
+    files.rename = rename;
+
+    expect((await retry(unreadableMarker)).status).toBe('repaired');
+    expect(dataSetAt(files.fileStat, DATA)).toBe('restored');
+    expect(undoneInRuntime(scope)).toBe(false);
+  });
+
   it('mentions the entries of both runs if each set data aside', async () => {
     setNumber(files.fileStat, STAGING, null);
     files.fileStat.addFile(real(`${STAGING}/home.db-wal`), 4152);

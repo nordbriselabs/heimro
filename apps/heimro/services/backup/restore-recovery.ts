@@ -111,8 +111,9 @@ export type RestoreRecoveryNews =
   | {
       readonly status: 'undone';
       /**
-       * True if a folder that was set aside has a `home.db-wal` that is not empty: entries of the user
-       * may be in it, so the message must not say that nothing changed (ADR-0055, remaining risk 2).
+       * True if a folder that was set aside has a `home.db-wal` that is not empty, or a header that
+       * could not be read: entries of the user may be in it, so the message must not say that nothing
+       * changed (ADR-0055, remaining risk 2).
        */
       readonly entriesAside: boolean;
     };
@@ -168,6 +169,7 @@ export async function recoverInterruptedRestore(
   if (createdAt === 'unknown-version') return refused(report, 'marker-version');
 
   const numbered = { data: false, staging: false };
+  const unreadable = new Set<string>();
   for (const folder of ['data', 'staging'] as const) {
     if (!found[folder]) continue;
     const reading = await readRestoreNumber(files, paths[folder]);
@@ -176,13 +178,15 @@ export async function recoverInterruptedRestore(
         return refused(report, 'read-number', reading.error);
       }
       report({ name: nameOf(reading.error), code: NOT_READ_CODE, step: 'read-number' });
+      unreadable.add(paths[folder]);
     }
     numbered[folder] = reading.status === 'number';
   }
 
   const plan = planRepair(found, numbered);
   if (plan === null) return refused(report, 'no-data');
-  return runRepair({ options, paths, entries: confirmingEntries(files), plan, createdAt });
+  const entries = confirmingEntries(files);
+  return runRepair({ options, paths, entries, plan, unreadable, createdAt });
 }
 
 /** Which of the entries of a restore are there. */
@@ -311,6 +315,8 @@ interface RepairRun {
   readonly paths: RestorePaths;
   readonly entries: ConfirmingEntries;
   readonly plan: RepairPlan;
+  /** The folders whose header could not be read: they may have a number, so entries of the user too. */
+  readonly unreadable: ReadonlySet<string>;
   /** The `created_at` of a readable `restore.json`, or null. */
   readonly createdAt: number | null;
 }
@@ -327,14 +333,21 @@ async function runRepair(run: RepairRun): Promise<RestoreRecoveryOutcome> {
 
   for (const step of plan.renames) {
     const { from, to } = actions[step];
-    // Before the rename: one that landed although it reported a failure is not seen again.
-    if (to === 'aside') entriesAside ||= mayHoldEntriesInLog(files, from);
-    undoes ||= plan.undoes.has(step);
+    // Looked at before the rename, noted only after it.
+    const mayHoldEntries =
+      to === 'aside' && (run.unreadable.has(from) || mayHoldEntriesInLog(files, from));
+    const noteMoved = (): void => {
+      entriesAside ||= mayHoldEntries;
+      undoes ||= plan.undoes.has(step);
+    };
     try {
       entries.rename(from, to === 'aside' ? asideName(run) : to, 'directory');
     } catch (error) {
+      // It can have landed although it reported a failure; the next run does not see it then.
+      if (isGone(files, from)) noteMoved();
       return stepFailed(report, step, error, undoneNews());
     }
+    noteMoved();
   }
 
   // While `restore.json` is still there to speak of.
@@ -382,6 +395,15 @@ function mayHoldEntriesInLog({ fileStat }: RestoreSwapFiles, folder: string): bo
     return log !== null && (log.type !== 'file' || log.size > 0);
   } catch {
     return true;
+  }
+}
+
+/** True only if surely nothing sits at `path` any more. */
+function isGone({ fileStat }: RestoreSwapFiles, path: string): boolean {
+  try {
+    return fileStat.lstat(path) === null;
+  } catch {
+    return false;
   }
 }
 
