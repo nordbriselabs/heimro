@@ -16,9 +16,9 @@
  *
  * Safety rules, all checked inside the data lock, right before anything runs:
  * - Only in normal mode: the database status is `ready`. Safe mode has no migrated database.
- * - Never while `restore.json` or `restore-rollback.json` exists (ADR-0026, point 3): start-up
- *   recovery owns such a state. Except one that this start tolerates (`toleratedMarkers`; ADR-0012,
- *   addendum on #430). If the document directory cannot be listed, nothing runs either.
+ * - Never while `restore.json`, `restore-rollback.json` or `data.previous/` exists (ADR-0026, point 3):
+ *   start-up recovery owns such a state. Except one that this start tolerates (`toleratedMarkers`;
+ *   ADR-0012, addenda on #430). If the document directory cannot be listed, nothing runs either.
  * - Under the app-wide data lock (ADR-0012 B1, R0), so it never runs beside a backup, a restore or
  *   a support data write; it waits for them in the lock's queue.
  *
@@ -158,7 +158,7 @@ export type HousekeepingPurgeRecord =
 export type HousekeepingOutcome =
   /** The database is not `ready` (safe mode, or closed after a `rollback-failed`): nothing ran. */
   | { readonly kind: 'not-normal-mode' }
-  /** `restore.json` or `restore-rollback.json` exists: nothing ran. */
+  /** `restore.json`, `restore-rollback.json` or `data.previous/` exists: nothing ran. */
   | { readonly kind: 'restore-marker' }
   /** The database status or the document directory could not be read: nothing ran. */
   | { readonly kind: 'check-failed' }

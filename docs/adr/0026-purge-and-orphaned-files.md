@@ -215,8 +215,8 @@ Rules:
   reports only the groups that are still blocked (e.g. by an active row), with the dialog of
   point 2.
 - Either kind runs only in normal mode, under the app-wide data lock (ADR-0012 B1, R0), and never
-  while `restore.json` or `restore-rollback.json` exists, except one that this start tolerates (addendum of
-  ADR-0012 on #430).
+  while `restore.json`, `restore-rollback.json` or `data.previous/` exists, except one that this start tolerates
+  (addenda of ADR-0012 on #430).
 - **Settings:** a `setting` row is never in a cascade, so it is purged as a group of one. The purge
   never parses `setting.key`: the spec's rule that no key names an entity (#112) is what keeps
   personal data from surviving in a key; the Setting repository enforces it with its key list.

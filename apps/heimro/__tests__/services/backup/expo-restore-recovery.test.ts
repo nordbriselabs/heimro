@@ -432,6 +432,45 @@ describe('the repair with the real adapters', () => {
     },
   );
 
+  it.each([
+    ['alone', ['data.previous']],
+    ['with the marker', ['data.previous', 'restore.json']],
+  ])(
+    'opens the restored data at every start although data.previous/ cannot be set aside (#430), %s',
+    async (_label, left) => {
+      const statuses: (string | undefined)[] = [];
+      for (let start = 0; start < 4; start += 1) {
+        container().beforeCall = (call) => {
+          const isStuck = left.some(
+            (name) => call === `delete ${name}` || call.startsWith(`rename ${name} `),
+          );
+          if (isStuck) throw new Error('test: EPERM');
+        };
+        statuses.push((await startApp())?.status);
+
+        expect(openData()).toBe('restored');
+        expect(heldDatabase()?.toleratedMarkers).toEqual(left);
+        expect(entries()).toEqual(expect.arrayContaining(left));
+        expect(readBytesOf(path('data.previous/home.db'))).toEqual(databases.plain);
+        expect([container().connections.size, container().latchHeld]).toEqual([1, false]);
+        const { database } = readyStatus();
+        if (start === 0) database.run('CREATE TABLE test_entry (start INTEGER)');
+        database.run(`INSERT INTO test_entry VALUES (${start})`);
+        expect(database.all('SELECT start FROM test_entry')).toHaveLength(start + 1);
+        endProcess();
+      }
+      expect(statuses).toEqual(['restored', 'repaired', 'repaired', 'repaired']);
+
+      await startApp();
+      expect(entries()).not.toContain('data.previous');
+      expect(heldDatabase()?.toleratedMarkers).toBeUndefined();
+      expect(readyStatus().database.all('SELECT start FROM test_entry')).toHaveLength(4);
+      expect(entries().filter((entry) => entry.endsWith(OLD_PHOTO))).toEqual([
+        expect.stringMatching(/^data.damaged-/),
+      ]);
+    },
+  );
+
   it('requests neither the start cleanup nor any lock beyond its own', async () => {
     await startApp();
 

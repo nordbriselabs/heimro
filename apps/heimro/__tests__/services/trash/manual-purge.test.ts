@@ -219,7 +219,7 @@ describe('purgeTrashGroupUnderLock', () => {
     expect(reportError).not.toHaveBeenCalled();
   });
 
-  it.each(['restore.json', 'restore-rollback.json'])(
+  it.each(['restore.json', 'restore-rollback.json', 'data.previous'])(
     'runs nothing while %s exists',
     async (marker) => {
       await expect(
@@ -229,21 +229,24 @@ describe('purgeTrashGroupUnderLock', () => {
     },
   );
 
-  it('purges next to a marker that this start tolerates, but not next to another (#430)', async () => {
-    purgeMock.mockReturnValue(purged('truncated'));
-    const next = (...names: readonly string[]) =>
-      purgeTrashGroupUnderLock(
-        CONFIRMED,
-        options({
-          toleratedMarkers: () => ['restore.json'],
-          documentNames: () => ['data', ...names],
-        }),
-      );
+  it.each(['restore.json', 'data.previous'])(
+    'purges next to a %s that this start tolerates, but not next to another rest (#430)',
+    async (tolerated) => {
+      purgeMock.mockReturnValue(purged('truncated'));
+      const next = (...names: readonly string[]) =>
+        purgeTrashGroupUnderLock(
+          CONFIRMED,
+          options({
+            toleratedMarkers: () => [tolerated],
+            documentNames: () => ['data', ...names],
+          }),
+        );
 
-    expect(await next('restore.json', 'restore-rollback.json')).toEqual({ kind: 'restore-marker' });
-    expect(purgeMock).not.toHaveBeenCalled();
-    expect(await next('restore.json')).toMatchObject({ kind: 'purged' });
-  });
+      expect(await next(tolerated, 'restore-rollback.json')).toEqual({ kind: 'restore-marker' });
+      expect(purgeMock).not.toHaveBeenCalled();
+      expect(await next(tolerated)).toMatchObject({ kind: 'purged' });
+    },
+  );
 
   it('runs nothing when the document directory cannot be listed', async () => {
     const outcome = await purgeTrashGroupUnderLock(

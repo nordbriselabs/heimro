@@ -661,6 +661,20 @@ describe('beginRestore, refused by the cleanup of R0', () => {
     expectNothingTouched();
   });
 
+  it('touches nothing next to a data.previous/ that cannot be set aside (#430)', async () => {
+    files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/data.previous/home.db`);
+    hold({ ...ready(), toleratedMarkers: ['data.previous'] });
+
+    expect(await begin()).toEqual({
+      status: 'refused',
+      reason: 'cleanup-failed',
+      code: 'leftoverCleanupFailed',
+      failedSteps: ['data-previous'],
+    });
+    expectNothingTouched();
+    expect(files.kind(`${FAKE_DOCUMENT_DIRECTORY}/data.previous/home.db`)).toBe('file');
+  });
+
   it('names the failed steps of the cleanup, and a save may start again', async () => {
     files.failOn('removeFile', LEFTOVER);
 

@@ -59,19 +59,21 @@ export const RESTORE_MARKERS: readonly string[] = [
 ];
 
 /**
- * Whether a restore marker among `names`, the names in the document directory, stops the app from
- * touching anything. Every marker does, except one in `tolerated`: the start repair of this start could
- * not delete it and showed that `data/` is the data to open all the same (`restore-recovery.ts`;
- * ADR-0012, addendum on #430). Next to `data.previous/` a tolerated one stops the app too: that is not
- * the state the repair saw.
+ * Whether a restore marker or `data.previous/`, which counts as one here, stops the app from touching
+ * anything. `names` are the names in the document directory. Each of them does, except one in
+ * `tolerated`: the start repair of this start could not remove it and showed that `data/` is the data to
+ * open all the same (`restore-recovery.ts`; ADR-0012, addenda on #430). Every other one is not in the
+ * state the repair saw.
  */
 export function isStoppedByRestoreMarker(
   names: readonly string[],
   tolerated: readonly string[] = [],
 ): boolean {
-  const markers = names.filter((name) => RESTORE_MARKERS.includes(name));
-  if (markers.length === 0) return false;
-  return names.includes(DATA_PREVIOUS_FOLDER) || markers.some((name) => !tolerated.includes(name));
+  return names.some(
+    (name) =>
+      (name === DATA_PREVIOUS_FOLDER || RESTORE_MARKERS.includes(name)) &&
+      !tolerated.includes(name),
+  );
 }
 
 /**
@@ -107,9 +109,9 @@ const DATABASE_WAL_FILE = `${DATABASE_FILE}-wal`;
  *   `data/` (`prepareSnapshotsFolder`) and never deleted: alone, it shows that `data/` was lost
  *   (ADR-0049). Whoever creates it earlier, or deletes `data/` before it, breaks this rule.
  *
- * A marker in `toleratedMarkers` does not stop the start next to a `data/` with a database
- * (`isStoppedByRestoreMarker`). Without `data/`, or if `data/` or `home.db` is empty, it does: with any
- * marker, nothing is a first start.
+ * A marker or `data.previous/` in `toleratedMarkers` does not stop the start next to a `data/` with a
+ * database (`isStoppedByRestoreMarker`). Without `data/`, or if `data/` or `home.db` is empty, it does:
+ * next to either, nothing is a first start.
  *
  * Every other state is `unexpected`, and nothing is renamed, deleted or created. Checked before
  * the open, since expo-sqlite creates a missing parent folder itself.
@@ -148,10 +150,7 @@ function lookAtDataFolder(
   const names = files.list(layout.documentDirectory);
   if (isStoppedByRestoreMarker(names, toleratedMarkers)) return 'unexpected';
   const dataKind = files.kind(layout.dataDirectory);
-  if (dataKind === 'directory') {
-    if (names.includes(DATA_PREVIOUS_FOLDER)) return 'unexpected';
-    return checkDatabaseFile(files, layout, names);
-  }
+  if (dataKind === 'directory') return checkDatabaseFile(files, layout, names);
   if (dataKind === 'file' || !isFirstStart(names)) return 'unexpected';
   // Looked up, not taken from `names`: the list may be incomplete (`expo-database-files.ts`).
   if (files.kind(layout.snapshotsDirectory) !== 'missing') return 'unexpected';

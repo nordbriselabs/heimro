@@ -106,13 +106,14 @@ deletes such a folder.
 
 1. **`restore-staging/` has a number:** `data/` aside, if it is there; then `restore-staging/` → `data/`.
 2. **`data.previous/` is there:**
-   - `data/` has a number: `data.previous/` aside;
+   - `data/` has a number: `data.previous/` aside. If that fails, `data/` still opens; the rules are in the second
+     addendum of ADR-0012 on #430;
    - `data/` has none: `data/` aside, then `data.previous/` → `data/`;
    - no `data/`: `data.previous/` → `data/`.
 3. **Still no `data/`, but `data.discard/`:** `data.discard/` → `data/`.
 4. **What is left of `restore-staging/`, `data.failed/` and `data.discard/`:** aside.
 5. Delete `restore-check.started`, then `restore-rollback.json` and `restore.json`. What happens if a marker cannot
-   be deleted is in the addendum of ADR-0012 on #430.
+   be deleted is in the first addendum of ADR-0012 on #430.
 
 Then the database opens through the normal start. The rules behind it:
 
@@ -126,7 +127,9 @@ Then the database opens through the normal start. The rules behind it:
   an unknown `marker_version`.
 - **A header that cannot be read** (an error, not its content): the automatic run touches nothing and ends in
   `restore-recovery-failed`. "Erneut versuchen" then counts it as "no number". So a passing fault does not
-  set the user's data aside, and a lasting one does not lock them out.
+  set the user's data aside, and a lasting one does not lock them out. Except the header of `data/` next to
+  `data.previous/`, unless `restore-staging/` has a number: this run touches nothing either, because `data/` can hold
+  new entries (second addendum of ADR-0012 on #430).
 - **The message:** "restored" if `data/` has the number of a readable `restore.json`; "undone" if the start
   set restored data without a number aside; else none.
 

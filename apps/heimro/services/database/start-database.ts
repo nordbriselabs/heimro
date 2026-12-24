@@ -117,10 +117,10 @@ export interface StartedDatabase {
    */
   readonly dataFolder: DataFolderCheck | null;
   /**
-   * The restore markers this start was allowed to open next to (`StartDatabaseDeps.toleratedMarkers`);
-   * missing if there are none. They count only while the slot holds this start: what replaces it
-   * tolerates nothing. While they are here, no restore starts (`data-operation.ts`), so no marker with
-   * the same name can be a newer one.
+   * The restore markers, and `data.previous`, which counts as one, that this start was allowed to open
+   * next to (`StartDatabaseDeps.toleratedMarkers`); missing if there are none. They count only while the
+   * slot holds this start: what replaces it tolerates nothing. While they are here, no restore starts
+   * (`data-operation.ts`), so no entry with the same name can be a newer one.
    */
   readonly toleratedMarkers?: readonly string[];
 }
@@ -133,8 +133,9 @@ export interface StartDatabaseDeps {
   /** The clock (copy name, `applied_at`) and the UUID v7 generator (device ID). */
   readonly syncDeps: SyncDeps;
   /**
-   * The restore markers that the start repair, right before this start, could not delete and found in no
-   * one's way (`RestoreRecoveryOutcome.markersLeft`). Missing for every other start.
+   * The restore markers that the start repair, right before this start, could not delete, and
+   * `data.previous` if it could not set that folder aside, all found in no one's way
+   * (`RestoreRecoveryOutcome.markersLeft`). Missing for every other start.
    */
   readonly toleratedMarkers?: readonly string[];
   /**

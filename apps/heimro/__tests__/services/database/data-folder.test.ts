@@ -119,6 +119,46 @@ describe('prepareDataFolder', () => {
       },
     );
 
+    it.each([[['data.previous']], [['data.previous', JSON_MARKER, ROLLBACK_MARKER]]])(
+      'opens data/ next to the tolerated %s and changes nothing',
+      (tolerated) => {
+        files.addFile(inDocuments('data/home.db'));
+        files.addFile(inDocuments('data.previous/home.db'));
+        for (const name of tolerated.slice(1)) files.addFile(inDocuments(name));
+        const before = files.entries();
+
+        expect(prepareDataFolder(files, layout, tolerated)).toBe('ready');
+        expect(prepareDataFolder(files, layout)).toBe('unexpected');
+        for (const name of tolerated) {
+          const others = tolerated.filter((other) => other !== name);
+          expect(prepareDataFolder(files, layout, others)).toBe('unexpected');
+        }
+        expect(dataFolderIsInPlace(files, layout)).toBe(false);
+        expect(files.entries()).toEqual(before);
+      },
+    );
+
+    it.each([
+      ['data/ is missing', []],
+      ['data/ has lost its database', ['data/files/photo.jpg']],
+      ['data/ is a file', ['data']],
+    ])('stays closed next to a tolerated data.previous/ if %s', (_label, paths) => {
+      for (const path of ['data.previous/home.db', ...paths]) files.addFile(inDocuments(path));
+      const before = files.entries();
+
+      expect(prepareDataFolder(files, layout, ['data.previous'])).toBe('unexpected');
+      expect(files.entries()).toEqual(before);
+    });
+
+    it('takes neither an empty data/ nor an empty home.db next to a tolerated data.previous/', () => {
+      files.addFile(inDocuments('data.previous/home.db'));
+      files.addDirectory(layout.dataDirectory);
+      expect(prepareDataFolder(files, layout, ['data.previous'])).toBe('unexpected');
+
+      files.addFile(layout.databasePath, 0);
+      expect(prepareDataFolder(files, layout, ['data.previous'])).toBe('unexpected');
+    });
+
     it.each([
       ['the other marker is there', ['data/home.db', ROLLBACK_MARKER]],
       ['both markers are there', ['data/home.db', JSON_MARKER, ROLLBACK_MARKER]],

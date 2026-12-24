@@ -329,8 +329,11 @@ describe('deleteShownBackup', () => {
     expect(manualEntries(files)).toEqual(['1000', '2000', '500']);
   });
 
-  it('erases next to a marker that this start tolerates, but not next to another (#430)', async () => {
-    const [tolerated = '', other = ''] = RESTORE_MARKERS;
+  it.each([
+    ['a marker', RESTORE_MARKERS[0] ?? '', RESTORE_MARKERS[1] ?? ''],
+    ['data.previous/', 'data.previous', RESTORE_MARKERS[0] ?? ''],
+    ['a marker, not data.previous/', RESTORE_MARKERS[0] ?? '', 'data.previous'],
+  ])('erases next to a tolerated rest only (#430): %s', async (_label, tolerated, other) => {
     const files = twoBackups();
     furtherCopy(files, 3000);
     files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/${tolerated}`);

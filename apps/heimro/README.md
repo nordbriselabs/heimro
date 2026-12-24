@@ -106,11 +106,11 @@ shows only a notice, repairs it, and then goes on without a restart (#304). Othe
 1. Check the document directory (ADR-0012 §5). A document path with `%`, `#` or `?` fails as
    `unexpected`, since expo-sqlite would misread it on Android. `data/` is created only on a
    first start; `snapshots/` without `data/` is none, since it is created after `data/`
-   (ADR-0049). A normal start needs `data/` without `data.previous/` or `data.failed/` next to
-   it; `data.discard/` and `data.damaged-<ms>/` may stay (the leftover cleanup of #59 handles
-   them). An empty `home.db` is opened, and a new one created in an empty `data/`, only if nothing
-   shows earlier data (ADR-0053). A restore
-   marker or any other state ends in `failed` with `data-folder-unexpected`, and
+   (ADR-0049). A normal start needs `data/` without `data.previous/` or a restore marker next to
+   it, unless the start repair has just checked that rest and could not remove it (addenda of
+   ADR-0012 on #430). `data.failed/`, `data.discard/` and `data.damaged-<ms>/` may stay.
+   An empty `home.db` is opened, and a new one created in an empty `data/`, only if nothing
+   shows earlier data (ADR-0053). Any other state ends in `failed` with `data-folder-unexpected`, and
    nothing is touched. Checked before the open, because expo-sqlite creates a
    missing folder itself.
 2. Open `data/home.db` with `openDatabaseSync`, wrap it with `drizzle()`, then home-core's

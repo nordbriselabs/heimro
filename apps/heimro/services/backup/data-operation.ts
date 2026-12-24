@@ -6,8 +6,9 @@
  * backup (ADR-0012, addendum on #407). If the operation may run, it also deletes the crash guard of the
  * start cleanup (ADR-0025 §5), so the next start runs the start cleanup again.
  *
- * If this start opened next to a restore marker that cannot be deleted, a backup runs. A restore ends
- * before the cleanup, with nothing touched (ADR-0012, addendum on #430).
+ * If this start opened next to a restore marker that cannot be deleted, or a `data.previous/` that cannot
+ * be set aside, a backup runs. A restore ends before the cleanup, with nothing touched (ADR-0012, addenda
+ * on #430).
  *
  * While the database slot holds `restore-recovery-failed`, nothing starts and nothing is deleted
  * either (#350): the leftovers may be all that makes the start after a reload check for a
@@ -16,9 +17,11 @@
 import type { ParseKeys } from 'i18next';
 
 import type { StartedDatabase } from '../database/start-database';
+import { DATA_PREVIOUS_FOLDER } from './backup-layout';
 import type { DataLock } from './data-lock';
 import {
   LeftoverCleanupFailedError,
+  PreviousDataLeftError,
   RestoreMarkerLeftError,
   runLeftoverCleanup,
   type LeftoverCleanupOptions,
@@ -34,8 +37,9 @@ export type DataOperationOutcome<T> =
   /** The operation ran; `value` is its result. */
   | { readonly status: 'done'; readonly value: T }
   /**
-   * A restore marker exists, or the data is locked after a restore that could not be finished
-   * (`restore-recovery-failed`): nothing was touched, the user has to restart the app.
+   * A restore marker or `data.previous/` exists that this start does not tolerate, or the data is locked
+   * after a restore that could not be finished (`restore-recovery-failed`): nothing was touched, the
+   * user has to restart the app.
    */
   | { readonly status: 'restart-required' }
   /**
@@ -112,10 +116,14 @@ export function runDataOperation<T, Refusal>(
     if (isLockedAfterRestore(held)) return { status: 'restart-required' };
     const toleratedMarkers = held?.toleratedMarkers ?? [];
     if (options.kind === 'restore' && toleratedMarkers.length > 0) {
-      // Also if the marker is gone by now: this start would tolerate the new one of that name, too.
-      const error = new LeftoverCleanupFailedError('restore-marker', new RestoreMarkerLeftError());
-      options.cleanup.reportError(error);
-      return { status: 'cleanup-failed', code: error.code, failedSteps: [error.step] };
+      // Also if it is gone by now: this start would tolerate the new one of that name, too.
+      const errors = whatStays(toleratedMarkers);
+      for (const error of errors) options.cleanup.reportError(error);
+      return {
+        status: 'cleanup-failed',
+        code: 'leftoverCleanupFailed',
+        failedSteps: errors.map(({ step }) => step),
+      };
     }
     const reportedSteps: LeftoverCleanupStep[] = [];
     const cleanup = runLeftoverCleanup({
@@ -137,6 +145,18 @@ export function runDataOperation<T, Refusal>(
     resetStartCleanupGuard(options.cleanup);
     return { status: 'done', value: await operation() };
   }, holding);
+}
+
+/** The errors the cleanup reports for the names in `tolerated`, in its order, without a look at them. */
+function whatStays(tolerated: readonly string[]): readonly LeftoverCleanupFailedError[] {
+  const errors: LeftoverCleanupFailedError[] = [];
+  if (tolerated.includes(DATA_PREVIOUS_FOLDER)) {
+    errors.push(new LeftoverCleanupFailedError('data-previous', new PreviousDataLeftError()));
+  }
+  if (tolerated.some((name) => name !== DATA_PREVIOUS_FOLDER)) {
+    errors.push(new LeftoverCleanupFailedError('restore-marker', new RestoreMarkerLeftError()));
+  }
+  return errors;
 }
 
 /** Whether `started` is the lock of `hold-restore-recovery-failed.ts`. */
