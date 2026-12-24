@@ -26,7 +26,7 @@ import { RESTORE_STAGING_FOLDER } from './backup-layout';
 import { STORED_FILES_FOLDER } from './snapshot-files';
 
 /** The manifest entry of the database (ADR-0012 §1); staged as `home.db`. */
-const DATABASE_ENTRY = 'database.sqlite';
+export const DATABASE_ENTRY = 'database.sqlite';
 
 /** The prefix of every stored file's entry name (ADR-0012 §1); staged below `files/`. */
 export const FILES_ENTRY_PREFIX = `${STORED_FILES_FOLDER}/`;

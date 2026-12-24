@@ -569,6 +569,9 @@ function createRuntime(state: DeviceState, start: AppStart) {
           },
           quickCheck: async () =>
             step('quick check', { waits: true }, () => start.checkPasses ?? true),
+          writeNumber: () => {
+            violations.push('a start wrote the number of a restore');
+          },
           close,
         },
         readMarker: () => readRestoreMarker(markerFiles),

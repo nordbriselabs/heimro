@@ -21,7 +21,12 @@ import { createNobleSha256, type CreateSha256 } from '../../../services/backup/s
 import type { StagingFiles } from '../../../services/backup/staging-entry-sink';
 import type { EntryKind } from '../../../services/database/data-folder';
 import type { EntryStat, FileStat } from '../../../services/files/file-stat';
-import { craftBackup, type ArchiveEntry } from '../../../test-support/crafted-backup';
+import {
+  craftBackup,
+  craftDatabase,
+  HEADER_OFFSETS,
+  type ArchiveEntry,
+} from '../../../test-support/crafted-backup';
 import { createFakeBackupExclusion } from '../../../test-support/fake-backup-exclusion';
 
 const DOCUMENT = '/doc';
@@ -41,7 +46,7 @@ function bytes(length: number, seed: number): Uint8Array {
   return new Uint8Array(length).map((_, index) => (index * 31 + seed) % 256);
 }
 
-const DATABASE_BYTES = bytes(300, 1);
+const DATABASE_BYTES = craftDatabase(300);
 const PHOTO_BYTES = bytes(200, 2);
 
 const GOOD_ENTRIES: readonly ArchiveEntry[] = [
@@ -139,6 +144,8 @@ interface PickedOptions {
   /** Every read after this many successful ones rejects. */
   readonly failAfterReads?: number;
   readonly closeError?: Error;
+  /** The most bytes one read returns; by default as many as asked for. */
+  readonly readLength?: number;
   /** The handle's size; defaults to the archive's length. */
   readonly size?: number | null;
 }
@@ -165,7 +172,8 @@ function picked(archive: Uint8Array, options: PickedOptions = {}) {
           if (options.failAfterReads !== undefined && reads > options.failAfterReads) {
             return Promise.reject(new Error(`fake: read failed at ${DOCUMENT}`));
           }
-          const chunk = archive.slice(offset, offset + length);
+          const most = Math.min(length, options.readLength ?? length);
+          const chunk = archive.slice(offset, offset + most);
           offset += chunk.length;
           return Promise.resolve(chunk);
         },
@@ -429,7 +437,7 @@ describe('stageBackup', () => {
     it('fails on a CRC-32 error even when every digest matches', async () => {
       const state = disk();
       const entries: ArchiveEntry[] = [
-        { name: 'database.sqlite', data: DATABASE_BYTES, crc32: crc32(DATABASE_BYTES) ^ 1 },
+        { name: 'database.sqlite', data: DATABASE_BYTES, crc32: (crc32(DATABASE_BYTES) ^ 1) >>> 0 },
         { name: PHOTO, data: PHOTO_BYTES },
       ];
       const run = options(state, picked(buildArchive(entries)).file);
@@ -441,6 +449,61 @@ describe('stageBackup', () => {
         failure: { code: 'backup-corrupted', reason: 'hash' },
       });
       expect(pathsOn(state)).toEqual([]);
+    });
+
+    // ADR-0055 §2: a backup never brings a number of a passed restore onto the device.
+    it.each([
+      ['a value in application_id', craftDatabase(300, { [HEADER_OFFSETS.applicationId]: 1 })],
+      ['a value in user_version', craftDatabase(300, { [HEADER_OFFSETS.userVersion]: 1 })],
+      ['no database header', bytes(300, 1)],
+      ['fewer than 100 bytes', craftDatabase(100).slice(0, 99)],
+      ['no bytes', new Uint8Array(0)],
+    ])('refuses a database with %s before home.db is created', async (_label, data) => {
+      const state = disk();
+      const entries: ArchiveEntry[] = [
+        { name: 'database.sqlite', data },
+        { name: PHOTO, data: PHOTO_BYTES },
+      ];
+      const pick = picked(buildArchive(entries));
+      const run = options(state, pick.file);
+
+      expect(await stageBackup(run)).toEqual({
+        status: 'failed',
+        step: 'R2',
+        failure: { code: 'backup-corrupted', reason: 'header' },
+      });
+      expect(state.calls).toEqual([`mkdir ${STAGING}`, `rmdir ${STAGING}`]);
+      expect(pathsOn(state)).toEqual([]);
+      expect(pick.calls).toEqual(['open', 'close']);
+      expect(run.reports).toEqual([
+        { name: 'RestoreStagingFailure', code: 'backup-corrupted', step: 'R2' },
+      ]);
+    });
+
+    it.each([1, 40, 99])(
+      'refuses the number of a crafted backup whose bytes come %d at a time',
+      async (readLength) => {
+        const state = disk();
+        const data = craftDatabase(300, { [HEADER_OFFSETS.applicationId]: 418 });
+        const entries: ArchiveEntry[] = [{ name: 'database.sqlite', data }];
+        const pick = picked(buildArchive(entries), { readLength });
+
+        expect(await stageBackup(options(state, pick.file))).toMatchObject({
+          status: 'failed',
+          step: 'R2',
+          failure: { code: 'backup-corrupted', reason: 'header' },
+        });
+        expect(state.calls).toEqual([`mkdir ${STAGING}`, `rmdir ${STAGING}`]);
+      },
+    );
+
+    it('stages a good database whose bytes come a few at a time', async () => {
+      const state = disk();
+      const run = options(state, picked(buildArchive(), { readLength: 7 }).file);
+
+      expect(await stageBackup(run)).toMatchObject({ status: 'verified' });
+      expect(stagedBytes(state, STAGED_DATABASE)).toEqual([...DATABASE_BYTES]);
+      expect(stagedBytes(state, STAGED_PHOTO)).toEqual([...PHOTO_BYTES]);
     });
 
     it('never writes an entry that the manifest does not list', async () => {
@@ -762,7 +825,7 @@ describe('stageBackup and a cancel', () => {
   it('stops in the middle of an entry of R2 and deletes the staging', async () => {
     const state = disk();
     const signal = { aborted: false };
-    const large = bytes(3 * ZIP_READ_CHUNK_BYTES, 5);
+    const large = craftDatabase(3 * ZIP_READ_CHUNK_BYTES);
     const pick = picked(buildArchive([{ name: 'database.sqlite', data: large }]));
     let copiedAtCancel = 0;
     let copied = 0;

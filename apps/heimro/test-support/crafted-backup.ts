@@ -36,7 +36,28 @@ export interface CraftedManifest {
   readonly missingFiles?: readonly string[];
 }
 
-/** A backup archive in format v1 for `entries`, written with home-core's record functions. */
+/** The fields of an SQLite header that `craftDatabase` can set, by their offsets. */
+export const HEADER_OFFSETS = { userVersion: 60, applicationId: 68 } as const;
+
+/**
+ * `length` bytes, at least 100, that start with a database header every rule of R4 (b) accepts and
+ * go on with zeros. `fields` sets 4-byte fields by offset. No database: SQLite cannot open it.
+ */
+export function craftDatabase(
+  length: number,
+  fields: Readonly<Record<number, number>> = {},
+): Uint8Array {
+  const bytes = new Uint8Array(length);
+  bytes.set(Uint8Array.from('SQLite format 3', (character) => character.charCodeAt(0)));
+  const view = new DataView(bytes.buffer);
+  // The schema format and the text encoding (UTF-8).
+  view.setUint32(44, 4);
+  view.setUint32(56, 1);
+  for (const [offset, value] of Object.entries(fields)) view.setUint32(Number(offset), value);
+  return bytes;
+}
+
+/** A backup archive in format v1 for `entries`,written with home-core's record functions. */
 export function craftBackup(
   entries: readonly ArchiveEntry[],
   { schemaVersion, missingFiles = [] }: CraftedManifest,

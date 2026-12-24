@@ -83,6 +83,10 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   (b)–R7) and to B3, not to other synchronous calls (ADR-0018). `restore-commit.ts` is the commit
   point (R9): the staging back in the device backup, then the restart latch, then `restore.json`. Its
   outcome says what the caller may delete and whether only a restart helps (nothing calls it yet).
+- **Number of a passed restore (ADR-0055):** R2 checks the database header of the backup before it
+  creates `home.db` (`staged-header-gate.ts`), so no backup brings a number along. The running restore
+  writes its `created_at` into `data/home.db` after its check and before P1 (`restore-swap.ts`).
+  `restore-number.ts` reads it without SQLite. A start neither writes nor reads it until #411.
 - **Start repair on the device (ADR-0046):** `expo-restore-recovery.ts` wires that run:
   `runLiveRestoreRecovery` for the app start, `retryLiveRestoreRecovery` for "Erneut versuchen"
   (both called by the app start below). The guard file `restore-recovery.started` in the document

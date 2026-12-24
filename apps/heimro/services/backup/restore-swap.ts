@@ -14,7 +14,9 @@
  *    the check fails); `data/home.db` must be a regular file; open it through the injected
  *    `RestoredDatabase` (a new connection through ADR-0011 points 5 and 4); `quick_check` must be
  *    `ok`; every `files` entry of the marker must be a regular file with its size. Any error in
- *    this check is a failure of the check.
+ *    this check is a failure of the check. Last, only in the running restore, the number of the
+ *    restore (the marker's `created_at`) is written into `data/home.db` on the same connection
+ *    (ADR-0055 §1).
  * 3. **Pass** – (P1) rename `data.previous/` → `data.discard/`, or after the folder fallback
  *    → `data.damaged-<created_at>/`; (P2) (a) if `pending.zip` exists, delete `safety.zip` (or keep
  *    it as `kept-<ms>.zip` if the user restored from it) and rename `pending.zip` → `safety.zip`;
@@ -38,6 +40,15 @@
  * undone at once: the marker is deleted if the device shows the state before R11 again, then what
  * this restore wrote (`takeBackMarker`, #396). If that is in doubt, the next paragraph applies.
  *
+ * **When the number cannot be written** (ADR-0055 §1), its commit may have landed all the same. So
+ * the connection is closed first, then the file is read: without a number in it and with a missing or
+ * empty `home.db-wal`, the restore rolls back as after a failed check. A close without an error
+ * proves nothing: SQLite drops the error of the checkpoint it runs then, and the number stays in the
+ * log. In every other case nothing is renamed and the app asks for a restart.
+ *
+ * **A start writes no number.** Until #411 it repairs as before and reads none; from then on it
+ * checks no restored data at all.
+ *
  * **Whose `pending.zip` it is** (ADR-0055 §4). The running restore puts `pending.zip` in place or
  * deletes it only if its marker says `safety: 'zip'`, since then its R8 wrote it. A file at that name
  * proves nothing. A start keeps deciding by whether the file is there (`ZipRules`) until #411 changes
@@ -51,13 +62,14 @@
  * **When a step fails at runtime.** After R9 there is no cancel. Any other failed rename or delete
  * of R11, the pass or the rollback ends with `restart-required`: the app asks the user to close it
  * completely, and start-up recovery continues from the state the step left (ADR-0012 §5; the
- * restart triggers of issue #59). A failed P1 leaves the R12 row with `restore-check.started`,
- * so that start rolls back: "without rollback once its first rename has succeeded", and P1's had
- * not. P3 includes deleting `restore-check.started` after the marker, so a failure there asks
- * for a restart as well (the founder's rule in #59: a pass step fails at runtime), although the
- * state is then a normal start whose leftover cleanup deletes it. Before `restart-required` is
- * returned, an open R12 connection is closed, so nothing writes into data whose fate start-up
- * recovery decides.
+ * restart triggers of issue #59). If P1 fails after the number is written, the restored data is final
+ * (`restored: true`, ADR-0055 §1). The state is the R12 row with `restore-check.started`, so until
+ * #411 the next start still rolls back. Nothing is lost by that: no entry was added yet, and the old
+ * data is complete in `data.previous/`. P3 includes deleting `restore-check.started` after the
+ * marker, so a failure there asks for a restart as well (the founder's rule in #59: a pass step fails
+ * at runtime), although the state is then a normal start whose leftover cleanup deletes it. Before
+ * `restart-required` is returned, an open R12 connection is closed, so nothing writes into data whose
+ * fate start-up recovery decides.
  *
  * A failed step of R11 is a fourth restart trigger besides the three that issue #59 lists: the
  * restart text and UI of #59 (step 7) must cover it too.
@@ -82,7 +94,6 @@
  */
 import { RestoredConnectionNotClosedError } from '../database/close-confirmed';
 import { DATA_FOLDER, DATABASE_FILE, joinPath } from '../database/paths';
-import type { FileStat } from '../files/file-stat';
 import {
   BACKUPS_FOLDER,
   DATA_DAMAGED_PREFIX,
@@ -101,18 +112,15 @@ import {
 } from './backup-layout';
 import type { ReportBackup } from './backup-service';
 import type { RestoreMarker, RestoreMarkerFile } from './restore-marker';
+import { readRestoreNumber, type RestoreNumberFiles } from './restore-number';
 import { STORED_FILES_FOLDER } from './snapshot-files';
 
 /**
  * Adapter: the file operations of the swap. Paths are plain absolute paths in the document
  * directory. Unlike the leftover cleanup's `LeftoverFiles`, `rename` may name `data/`. Each call
- * throws if it fails, and none acts through a link.
+ * throws if it fails, and none acts through a link. The swap decides with `fileStat`.
  */
-export interface RestoreSwapFiles {
-  /** The app's document directory, a plain absolute path without trailing `/`. */
-  readonly documentDirectory: string;
-  /** File facts without following links (ADR-0015); the swap decides with them. */
-  readonly fileStat: FileStat;
+export interface RestoreSwapFiles extends RestoreNumberFiles {
   /**
    * Renames a file or folder within its folder with a real rename, never a copy (iOS `moveItem`,
    * Android `Files.move`, ADR-0012 §5); throws if anything sits at `to`.
@@ -142,6 +150,11 @@ export interface RestoredDatabase<Connection> {
   open(): Promise<Connection>;
   /** Runs `PRAGMA quick_check`; true only if it returns the single row `ok`. */
   quickCheck(connection: Connection): Promise<boolean>;
+  /**
+   * Writes `number` into the header of `data/home.db` and brings it into the file, synced
+   * (`writeRestoreNumber`, ADR-0055 §1). If it throws, the number may have been committed.
+   */
+  writeNumber(connection: Connection, number: number): void;
   /**
    * Closes `connection` and confirms it as R10 does (`isInTransactionSync()` must throw
    * afterwards); throws if it could not be shown closed.
@@ -180,6 +193,8 @@ export type RestoreSwapStep =
    * regular file (the check crashed, so it rolls back) or P1's and P2's targets free.
    */
   | 'R12-start'
+  /** R12, last: the number written into the checked `data/home.db`. */
+  | 'R12-number'
   /** `data.previous/` → `data.discard/` or `data.damaged-<created_at>/`. */
   | 'P1'
   /**
@@ -241,7 +256,9 @@ export type RestoreCheckFailure =
   /** `quick_check` did not return `ok`, or failed. */
   | 'quick-check'
   /** A `files` entry of the marker is missing, has another size, or is no regular file there. */
-  | 'files';
+  | 'files'
+  /** The check passed, but the number could not be written, and it is not on the device. */
+  | 'number';
 
 /** How R11–R12 ended. */
 export type SwapRestoredDataOutcome<Connection> =
@@ -260,9 +277,9 @@ export type SwapRestoredDataOutcome<Connection> =
       readonly status: 'restart-required';
       readonly step: RestoreSwapStep;
       /**
-       * True once P1 has landed: the restored data is final, and the next start only finishes
-       * P2 and P3. False: the next start completes or undoes the restore; either way the data is
-       * complete.
+       * True once the number is written or P1 has landed: the restored data is final. (If P1 failed,
+       * the next start still rolls back until #411.) False: the next start completes or undoes the
+       * restore; either way the data is complete.
        */
       readonly restored: boolean;
       /**
@@ -305,6 +322,9 @@ const CHECK_STEP = 'R12';
 /** The step reported when closing R12's connection before `restart-required` failed. */
 const CLOSE_STEP = 'close-before-restart';
 
+/** The step reported when it could not be read whether a number that failed to be written landed. */
+const READ_NUMBER_STEP = 'R12-read-number';
+
 /**
  * Runs R11 → R12 → pass or rollback as a fixed step sequence (see the module comment). Never throws
  * unless `report` does: every failure of a port ends in an outcome.
@@ -328,6 +348,7 @@ export async function swapRestoredData<Connection>(
     connection: null,
     notClosed: null,
     checkCrashed: false,
+    numberWritten: false,
   };
   const startFailure = runSteps([confirmStartStep(run, from)]);
   if (startFailure !== null) return restartRequired(run, startFailure, false);
@@ -335,7 +356,12 @@ export async function swapRestoredData<Connection>(
   if (swapFailure?.step === 'R11-previous') return takeBackMarker(run, swapFailure);
   if (swapFailure !== null) return restartRequired(run, swapFailure, false);
   const check = await checkRestoredData(run);
-  return check.passed ? finishPass(run, check.connection) : rollBack(run, check);
+  if (!check.passed) return rollBack(run, check);
+  if (from === 'R11-previous') {
+    const notWritten = await writeNumber(run, check.connection);
+    if (notWritten !== null) return notWritten;
+  }
+  return finishPass(run, check.connection);
 }
 
 /** What the steps without a connection need. */
@@ -442,6 +468,7 @@ interface SwapPaths {
   readonly rollbackMarker: string;
   readonly checkStarted: string;
   readonly database: string;
+  readonly databaseLog: string;
   readonly storedFiles: string;
   readonly pendingZip: string;
   readonly safetyZip: string;
@@ -463,6 +490,7 @@ function swapPaths(documentDirectory: string): SwapPaths {
     rollbackMarker: inDocuments(RESTORE_ROLLBACK_MARKER_FILE),
     checkStarted: inDocuments(RESTORE_CHECK_STARTED),
     database: joinPath(data, DATABASE_FILE),
+    databaseLog: joinPath(data, `${DATABASE_FILE}-wal`),
     storedFiles: joinPath(data, STORED_FILES_FOLDER),
     pendingZip: joinPath(safety, PENDING_ZIP),
     safetyZip: joinPath(safety, SAFETY_ZIP),
@@ -512,6 +540,8 @@ interface SwapRun<Connection> extends StepContext {
   notClosed: { readonly error: unknown } | null;
   /** True if `R12-start` found a crashed check: P1's and P2's targets are unchecked, so roll back. */
   checkCrashed: boolean;
+  /** True once the number is in `data/home.db`: from then on nothing rolls back. */
+  numberWritten: boolean;
 }
 
 /** One step: a single rename or delete (or the close of the rollback), in a fixed order. */
@@ -692,6 +722,44 @@ function checkStoredFile<Connection>(
   if (size !== file.size) throw new RestoreSwapPathRefusedError('unexpected-entry');
 }
 
+/**
+ * The last part of R12: writes the restore's number (ADR-0055 §1). Null once it is written; else how
+ * the restore ended (see the module comment).
+ */
+async function writeNumber<Connection>(
+  run: SwapRun<Connection>,
+  connection: Connection,
+): Promise<SwapRestoredDataOutcome<Connection> | null> {
+  const { database, marker } = run.options;
+  try {
+    database.writeNumber(connection, marker.createdAt);
+    run.numberWritten = true;
+    return null;
+  } catch (error) {
+    // First, so the connection is closed before the file is read: the close can bring the number in.
+    const outcome = restartRequired(run, { step: 'R12-number', error }, false);
+    if (run.notClosed !== null || !(await showsNoNumber(run))) return outcome;
+    return rollBack(run, { passed: false, reason: 'number', error });
+  }
+}
+
+/**
+ * True only if `data/` surely holds no number: none in the header of `home.db`, and no log that could
+ * still hold one. False in doubt; a failed look is reported.
+ */
+async function showsNoNumber<Connection>(run: SwapRun<Connection>): Promise<boolean> {
+  const { paths, entries } = run;
+  try {
+    const reading = await readRestoreNumber(run.options.files, paths.data);
+    if (reading.status === 'failed') throw reading.error;
+    if (reading.status === 'number') return false;
+    return entries.isFree(paths.databaseLog) || entries.confirm(paths.databaseLog, 'file') === 0;
+  } catch (error) {
+    run.options.report({ name: nameOf(error), code: STEP_FAILED_CODE, step: READ_NUMBER_STEP });
+    return false;
+  }
+}
+
 /** P1 → P2 → P3, then hands R12's connection over. */
 function finishPass<Connection>(
   run: SwapRun<Connection>,
@@ -704,7 +772,7 @@ function finishPass<Connection>(
       action: () => entries.rename(paths.previous, oldDataTarget(run), 'directory'),
     },
   ]);
-  if (p1Failure !== null) return restartRequired(run, p1Failure, false);
+  if (p1Failure !== null) return restartRequired(run, p1Failure, run.numberWritten);
   const failure = runSteps(passStepsAfterP1(run, damagedTarget(run)));
   if (failure !== null) return restartRequired(run, failure, true);
   run.connection = null;
