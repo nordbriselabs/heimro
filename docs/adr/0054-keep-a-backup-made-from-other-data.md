@@ -13,7 +13,7 @@
   - [ADR-0048](0048-keep-a-backup-that-holds-missing-files.md) §1 to §3: a second reason for
     `keep.mark`, so a complete backup protects too
   - With the addendum of #402: ADR-0012 §4 R8 and §5 (leftover cleanup), ADR-0034 §1 to §5 (which folders go, a folder
-    that cannot be listed, `*.partial` files, "at most two intact"), ADR-0048 §2 (`*.partial`) and §3 (failures), and
+    that cannot be listed, `*.partial` files, "at most two intact"; §4: what the screen shows and may delete), ADR-0048 §2 (`*.partial`) and §3 (failures), and
     [ADR-0020](0020-archive-failed-for-read-back-b8.md) §1 to §3 (one more warning, a final name without a read-back)
 - **Related:** #400, #402, #290, #314, #156,
   [ADR-0055](0055-mark-a-restored-database-before-it-is-used.md) (the number of a restore),
@@ -144,8 +144,9 @@ place that sets data aside would have to remember it.
 **2. The cleanup deletes no manual backup that may be restorable,** whatever its markers say. Unjudged
 folders and those with a `keep.mark` stay as before. It still deletes, each kind on its own as in ADR-0034 §3:
 
-- a folder without anything that may be restorable, such as an interrupted attempt;
-- a folder whose ZIPs are all provably cut short, if an intact backup of its kind is newer.
+- a folder that, after point 5, has neither a `*.zip` nor a `*.partial` that may be restorable, such as an
+  interrupted attempt;
+- a folder whose ZIPs are all provably cut short, only if an intact backup of its kind is newer.
 
 It needs no origin for that, so a lost `keep.mark` or origin marker cannot cost a backup. An older backup that B8 could
 not delete any more stays until the next manual backup, which decides anew with point 3. The backup screen's delete uses
@@ -160,6 +161,10 @@ restorable is on the list only if all of this was read in this run:
 - it holds none of the files missing now (ADR-0048 §1);
 - in safe mode, it surely has no `normal-mode.mark`. So safe mode keeps every backup from normal mode, not only the
   newest. Safe mode writes none, so they do not grow in number, and the next backup in normal mode replaces them.
+
+**Unjudged folders** (ADR-0034 §1) are never on the list in safe mode, as ADR-0034 §5 demands. In normal mode they can be, as
+before, if the first three conditions hold. For one with a `*.zip` the third holds only if no file is missing at all, since
+nothing shows what it holds (ADR-0048 §1).
 
 Folders with nothing that may be restorable are handled as before. The question in safe mode before the backup follows
 the same rule for `normal-mode.mark` and `keep.mark`. It does not know the origin yet, so it can name a backup that then stays.
@@ -202,20 +207,39 @@ deletes only next to a new, verified one, and safe mode keeps all from normal mo
 
 Only B9 deletes a `*.partial` without looking at it: the one its own run wrote, after a failure or a cancel before the rename.
 
+**6. Every copy that stays can be seen and deleted.** Backups are unencrypted, so no copy may stay without the user knowing.
+This changes ADR-0034 §4, which never shows a `*.partial` alone:
+
+- **A folder kept only because of a `*.partial`** (point 5) is on the backup screen as a further copy the app cannot check,
+  with its date (from `<ms>`), its size including the `*.partial` files, and a delete of its own with its own confirmation. It
+  has no share and no restore. "Only" means that the screen does not show it as a backup or a further copy for another
+  reason. An unjudged folder with such a file and no `*.zip` counts too.
+- **Its delete** judges the folder again under the data lock. Until now it goes on only if the folder is unjudged
+  (`deleteFurtherCopy`); now also if the folder is still kept only because of a `*.partial`. In any other state, such as a
+  finished backup after a rename, it deletes nothing and the screen reloads. It erases only this folder, by
+  `removeOrClearFolder`, which also removes `*.partial` files next to a link.
+- **Next to a backup that is shown,** a `*.partial` counts for its size, and goes with its folder.
+- **If the judgement skips a folder** that cannot be listed or an `<ms>` entry whose type cannot be read, the screen says that
+  there may be copies on the device that it cannot show, and offers "Erneut versuchen". Only if that fails again does it name the
+  last way out of ADR-0034 §4, with the same warning: uninstalling removes them and also all data in the app, so the user first
+  shares a backup or exports the data. A link is not meant: the app wrote none, and it holds no copy.
+
 ### Every delete, and why nothing is lost
 
 "The run" is one backup, start to end. A power loss ends it, so names that a power loss changed are met by the
 next cleanup or the next plan, never by the same run.
 
-1. **Cleanup, a `*.partial` or ZIP that is provably cut short.** Nothing can be restored from it, whichever change was
-   undone. The proof is the file's own end, not a marker or a name.
-2. **Cleanup, a folder without anything that may be restorable.** Judged after point 5, by what is in it. If the storage
-   brings a deleted ZIP back without its markers, its origin is unknown and it stays.
+1. **Cleanup, a `*.partial` that is provably cut short, or a folder whose ZIPs all are, next to a newer intact backup of its
+   kind.** Nothing can be restored from it, whichever change was undone. The proof is the file's own end, not a marker or a
+   name.
+2. **Cleanup, a folder with neither a `*.zip` nor a `*.partial` that may be restorable.** Judged after point 5, by what is in
+   it. If the storage brings a deleted ZIP back without its markers, its origin is unknown and it stays.
 3. **B8, a backup on the list.** It was made from the database that is open now: same `device_id`, same number. That
    database is a later state of the same data in `data/`, and B4 found every file of the old backup that it still
-   refers to. So this delete never takes the last copy of data the app still has, even if the new ZIP
-   is lost afterwards. What only the old backup had is what the user has changed or deleted since (risk 1). As before, a
-   file that is there but damaged counts as present (ADR-0048, "Not covered").
+   refers to. What only the old backup had is what the user has changed or deleted since. So if the new ZIP is lost
+   afterwards, the data is still in `data/`. That holds **only if** the storage has kept two things: the renames of
+   the last restore (else risk 1, case E) and the entries SQLite has committed (else risk 8). As before, a file that is
+   there but damaged counts as present (ADR-0048, "Not covered").
 4. **B9, the `*.partial` and the folder of its own run.** The run ends before the rename, so it deleted no older backup,
    and `data/` was only read.
 5. **The user's delete.** The chosen backup, after the confirmation, and leftovers as in 1 and 2.
@@ -231,8 +255,10 @@ next cleanup or the next plan, never by the same run.
   missing file. Risk 2.
 - **The delete is undone,** in full or in part. The backup is back, or a folder with only markers is. The first is judged
   by the next plan, the second is deleted.
-- **The new ZIP is cut short or gone, and the delete stayed.** Then there is no earlier manual backup, but the data is
-  in `data/` (3 above). Risk 1.
+- **The new ZIP is cut short or gone, and the delete stayed.** Then there is no earlier manual backup of this origin. The
+  data is in `data/`, under the two conditions of 3 above. Risk 1.
+- **The same, and the renames of the last restore are undone too** (case E). The entries made since that restore are then in
+  no backup, and not in the app. Risk 1.
 
 ### Storage
 
@@ -250,31 +276,53 @@ next cleanup or the next plan, never by the same run.
 All of this can be freed only on the backup screen, so **#290 has to be in the first build for users**, as before. It has
 to list more than one backup of a kind.
 
+### Privacy
+
+Each backup that stays is a full unencrypted copy. **After every restore the earlier backups stay, with entries the user later
+deletes for good,** until the user deletes these backups too. Restoring one brings the entries back (ADR-0026, "Residual
+risk – older copies"). "Endgültig löschen" and later backups do not change them. The privacy text (#292) and the delete
+confirmation (#290) say so, and how many further backups and copies stay on the device, as ADR-0048 §5 and ADR-0055
+("Privacy") ask for theirs. The copies are part of `backups/`, so they are in no iOS device backup (ADR-0039). A later "Delete
+all data" has to include them, with the folders of point 6.
+
 ### Remaining risks
 
-1. **A power loss right after B8 can leave no manual backup,** if the storage has the delete but not the new ZIP. The data is
-   in `data/`, so it takes a second fault to lose it. An entry the user deleted or changed since the old backup is then
-   in no manual backup any more. Only syncing the ZIP and its folder before the delete closes this (#156).
+1. **A power loss after B8 can leave no manual backup of the current data,** if the storage has the delete but not the new ZIP.
+   - Usually the data is still in `data/`. Only what the user deleted or changed since the old backup is in no manual
+     backup any more.
+   - **Not in case E of ADR-0055.** A restore passes, the user adds entries, a first backup has them, and a second one replaces
+     it. One single power loss can then undo the restore's renames, lose the second ZIP and keep the delete of the first.
+     `data/` holds the old data. The new entries are only in `data.damaged-<ms>/`, which v1 cannot open. If the entry
+     `restore-staging/` is lost as well (ADR-0055, remaining risk 4), they are gone.
+   - Only syncing closes this: the ZIP and its folder before the delete, and the renames of a restore (#156).
 2. **Safe mode without `normal-mode.mark`:** if a power loss took only that file, a safe-mode backup can replace the last one
    this app version can restore. The data itself is in `data/` and in the new backup.
 3. **The number is lost from `home.db`** (ADR-0055, remaining risks 2 and 3). If the restored data stays open without it, a
    backup from before the restore looks like one of the current data, and the next backup replaces it. That data is then only
    in `safety.zip` and in the folder set aside, unless the user deleted them. The backups made since the restore stay.
-4. **A lost `keep.mark` for a missing file:** if the user deletes the entry of that file before the next backup, the
-   file is no longer missing, and the backup that holds it is replaced. With the mark it would have stayed.
-5. **A ZIP renamed by point 5 may never have been read back.** The screen offers it like the others. If it is damaged, a restore
-   refuses it before it changes anything.
-6. **A folder that cannot be listed or checked is not on the backup screen.** The user is told that it exists, but cannot delete
-   it in the app (ADR-0034 §4).
+4. **A `keep.mark` for a missing file that was lost, or never written** because point 4 let the backup go on: if the user
+   deletes the entry of that file before the next backup, the file is no longer missing, and the backup that holds it is
+   replaced. With the mark it would have stayed.
+5. **A ZIP renamed by point 5 may never have been read back.** If it is damaged, a restore refuses it before it changes
+   anything. But it can have `normal-mode.mark`, so by ADR-0034 §4 it would be labelled "lässt sich sicher wiederherstellen",
+   and with full storage the app could offer to delete the verified backup instead. The mark says how the database was
+   opened, not that the ZIP was checked. So neither the label nor the offer may rest on it alone (#290, #291).
+6. **A copy the app cannot show.** A folder that cannot be listed, or an `<ms>` entry whose type cannot be read, can hold
+   a full unencrypted copy that the user cannot delete in the app. Point 6 makes the screen say so and name the last way out.
 7. **Two restores with the same `created_at`,** to the millisecond, with the clock set back in between, would have the same
    origin. Accepted.
+8. **iOS: `data/` can be older than a backup of the same origin.** SQLite syncs a commit with plain `fsync` there. The drive
+   may still hold it in its cache and lose it in a power loss (ADR-0035, "Context"). Then the latest entries are only in the last
+   backup. Its `device_id` and number are the same, so the next backup replaces it. See "Alternatives" for why
+   `last_backup_at` does not close this.
 
 ### Compatibility
 
 - **Stored:** one more form of the marker's name, permanent with its meaning. No new file, no change to database, schema, ZIP or
   manifest. The number keeps the one meaning of ADR-0055 §1 and is only read here.
 - **Backups already on a device** keep `origin-<device_id>.mark`. It goes on to mean "from this database, before any restore". One
-  that an app without this addendum made after a restore has that name too, and stays once.
+  that an app without this addendum made after a restore has that name too, and stays once. In case E it would not: the old
+  data without a number would match it. No such app has been released, and nothing on `main` starts a restore yet.
 - **An app version without this addendum** looks for its own name only, so it keeps every backup with a number in its
   marker. Its B9 knows the new name as a marker (`isOriginMarkerFile`). No version has been released.
 - **ADR-0034 §5** binds later versions to keep more, never less. This does. The golden layouts whose expected result changes
@@ -296,6 +344,14 @@ Hard limits: no network, no cost, no dependency, no native code. The number is a
 - **The marker "earlier backups are not protected",** or deleting nothing at all after one failure – see point 4.
 - **Keep the finished `*.partial` under its name** – safe, but the user could neither see, share nor restore it.
 - **A finished `*.partial` also gets a `keep.mark`** – a full copy for good each time the system ends the app during the read-back.
+- **In normal mode, keep a backup with `normal-mode.mark` whose `<ms>` is greater than `last_backup_at`** (against risk 8) – the
+  sign is right at first: B8 writes `last_backup_at` = `<ms>` as the last commit of a backup, so a smaller value shows that the
+  database is older, or that this write failed or was never reached. But it does not last. The next backup writes its own,
+  larger `<ms>` there, and the one after it deletes the old backup as before. So it only delays the loss by one backup,
+  without a word to the user. With a `keep.mark` it would last. But a `*.zip.partial` renamed by point 5 never reached that
+  write either, so each time the system ends the app during the read-back, a full copy would stay for good. A clock set back
+  also makes older backups look newer. **Better, but a change of its own:** a full sync of the live database
+  (`checkpoint_fullfsync`, as in ADR-0055 §1) before a backup ends. `data/` could then not fall behind that backup.
 - **Delete older backups only at a later start** – always costs a second copy, and a start does not prove that the new ZIP has
   reached the storage. **Revisit** all of this once files and folders can be synced (#156).
 
@@ -328,5 +384,15 @@ Each file with changed logic reaches at least 80 % line and branch coverage.
 - **Power loss:** in a run with every kind of folder, each subset of rename, marks and deletes is undone on its own and together,
   followed by the cleanup and another backup. After each: no backup that may be restorable was deleted unless B8 had confirmed it. The
   app also ends between all steps.
+- **Case E together with B8** (risk 1): restore, new entries, backup, second backup, then a power loss that undoes the restore's
+  renames, loses the second ZIP and keeps the delete of the first. Expected is the named risk, not a kept backup: the old data
+  is in the app, and the entries are in `data.damaged-<ms>/`. With the second ZIP still there, that backup stays.
 - **User's delete:** leftovers never include a folder that may be restorable and was not shown.
+- **Copies in view (point 6):** a folder kept for a `*.partial` whose rename fails, whose final name is taken, and whose name does
+  not end in `.zip.partial`, judged and unjudged: shown with date and size, without share and restore. Its delete removes only that
+  folder, also next to a link. If the folder is a finished backup under the lock, or the judgement throws, nothing is deleted and
+  the screen reloads. A skipped folder: the note, "Erneut versuchen", then the last way out. A link alone: no note.
+- **Unjudged folders in B8:** never deleted in safe mode; in normal mode only with the current origin, no `keep.mark` and no missing file.
+- **Label and offer:** a ZIP renamed by point 5 is not called safe to restore because of `normal-mode.mark` alone, and is not
+  preferred to a verified backup.
 - **Golden layouts:** the changed expectations are listed in the PR, each from "deleted" to "kept" or to the final name.
