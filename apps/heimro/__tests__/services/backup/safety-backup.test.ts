@@ -310,11 +310,15 @@ describe('runSafetyBackup with a handle', () => {
     expect(backupEntries(files)).toEqual(['backups', 'backups/safety', relative(PENDING_ZIP)]);
   });
 
-  it('refuses an entry at pending.zip without running a step or deleting it', async () => {
+  it.each([
+    ['pending.zip', PENDING_ZIP],
+    // It can be a finished backup whose rename a power loss undid (ADR-0055 §4).
+    ['pending.zip.partial', PENDING_PARTIAL],
+  ])('refuses an entry at %s without running a step or deleting it', async (_name, path) => {
     const files = safetyFiles();
     withEarlierBackups(files);
     const stale = Uint8Array.from([1, 2, 3]);
-    files.addFile(PENDING_ZIP, stale);
+    files.addFile(path, stale);
     const steps = fakeSteps(files);
     const { options, reports } = safetyOptions(files, withHandle(steps));
 
@@ -325,7 +329,7 @@ describe('runSafetyBackup with a handle', () => {
       failure: { code: 'snapshot-failed', step: 'B2', reason: 'target-exists' },
     });
     expect(steps.calls).toEqual([]);
-    expect(files.bytesOf(PENDING_ZIP)).toEqual(stale);
+    expect(files.bytesOf(path)).toEqual(stale);
     expectEarlierDataKept(files);
     expect(reports).toEqual([{ name: 'SafetyBackupFailure', code: 'snapshot-failed', step: 'B2' }]);
   });

@@ -16,11 +16,12 @@
  *    `ok`; every `files` entry of the marker must be a regular file with its size. Any error in
  *    this check is a failure of the check.
  * 3. **Pass** – (P1) rename `data.previous/` → `data.discard/`, or after the folder fallback
- *    → `data.damaged-<created_at>/`; (P2) (a) if `pending.zip` exists, delete `safety.zip` and
- *    rename `pending.zip` → `safety.zip`; (b) otherwise, if `data.discard/` exists, rename it to
- *    `data.damaged-<created_at>/`, so the old data is never left for the cleanup without a safety
- *    backup of it (ADR-0029 §1); (c) otherwise nothing; (P3) delete the marker, then
- *    `restore-check.started`. R12's connection becomes the app's one handle.
+ *    → `data.damaged-<created_at>/`; (P2) (a) if `pending.zip` exists, delete `safety.zip` (or keep
+ *    it as `kept-<ms>.zip` if the user restored from it) and rename `pending.zip` → `safety.zip`;
+ *    (b) otherwise, if `data.discard/` exists, rename it to `data.damaged-<created_at>/`, so the old
+ *    data is never left for the cleanup without a safety backup of it (ADR-0029 §1); (c) otherwise
+ *    nothing; (P3) delete the marker, then `restore-check.started`. R12's connection becomes the
+ *    app's one handle.
  * 4. **Fail** – rename the marker to `restore-rollback.json`; close the connection; rename
  *    `data/` → `data.failed/`, then `data.previous/` → `data/`; delete `data.failed/`,
  *    `pending.zip` and `restore-check.started`, then the marker.
@@ -34,8 +35,13 @@
  * rolls back instead of looping.
  *
  * **When `data/` cannot be renamed** (the first rename of R11), nothing has moved, so the restore is
- * undone at once: the marker is deleted if the device shows the state before R11 again
- * (`takeBackMarker`, #396). If that is in doubt, the next paragraph applies.
+ * undone at once: the marker is deleted if the device shows the state before R11 again, then what
+ * this restore wrote (`takeBackMarker`, #396). If that is in doubt, the next paragraph applies.
+ *
+ * **Whose `pending.zip` it is** (ADR-0055 §4). The running restore puts `pending.zip` in place or
+ * deletes it only if its marker says `safety: 'zip'`, since then its R8 wrote it. A file at that name
+ * proves nothing. A start keeps deciding by whether the file is there (`ZipRules`) until #411 changes
+ * the cleanup too: the cleanup of today deletes every `pending.zip` a start leaves.
  *
  * **Only the running restore renames `data/` away in R11.** A start that finds the state before R11
  * undoes the restore instead (`undoAtStart`). Without `fsync`, a power loss can undo renames and
@@ -83,6 +89,7 @@ import {
   DATA_DISCARD_FOLDER,
   DATA_FAILED_FOLDER,
   DATA_PREVIOUS_FOLDER,
+  KEPT_ZIP_PREFIX,
   PENDING_ZIP,
   RESTORE_CHECK_STARTED,
   RESTORE_MARKER_FILE,
@@ -90,6 +97,7 @@ import {
   RESTORE_STAGING_FOLDER,
   SAFETY_BACKUPS_FOLDER,
   SAFETY_ZIP,
+  ZIP_SUFFIX,
 } from './backup-layout';
 import type { ReportBackup } from './backup-service';
 import type { RestoreMarker, RestoreMarkerFile } from './restore-marker';
@@ -144,12 +152,20 @@ export interface RestoredDatabase<Connection> {
 /** Part of the port's contract; re-exported so existing imports keep working. */
 export { RestoredConnectionNotClosedError };
 
+/** What the user restores from: the `safety.zip` of an earlier restore, or any other backup. */
+export type RestoreSource = 'safety-zip' | 'other';
+
 /** What `swapRestoredData` needs. */
 export interface SwapRestoredDataOptions<Connection> {
   readonly files: RestoreSwapFiles;
   readonly database: RestoredDatabase<Connection>;
   /** The marker R9 wrote: R12 checks its `files`, and P1 names the folder by its `safety`. */
   readonly marker: RestoreMarker;
+  /**
+   * With `safety-zip`, P2 keeps the old `safety.zip` as `kept-<ms>.zip` instead of deleting it
+   * (ADR-0055 §4). Nothing stores it, so only the running restore asks for it, never a start.
+   */
+  readonly source: RestoreSource;
   readonly report: ReportBackup;
 }
 
@@ -167,7 +183,7 @@ export type RestoreSwapStep =
   /** `data.previous/` → `data.discard/` or `data.damaged-<created_at>/`. */
   | 'P1'
   /**
-   * (a) `safety.zip` deleted and `pending.zip` → `safety.zip`, if `pending.zip` exists; else
+   * (a) `safety.zip` deleted or kept, `pending.zip` → `safety.zip`, if `pending.zip` exists; else
    * (b) `data.discard/` → `data.damaged-<created_at>/`, if it exists (ADR-0029).
    */
   | 'P2'
@@ -188,7 +204,11 @@ export type RestoreSwapStep =
   /** Undo at a start: `restore-staging/` → `data.damaged-<now>/`. */
   | 'undo-staging'
   /** Undo of the running restore: the state before R11 confirmed, then the marker deleted. */
-  | 'undo-marker';
+  | 'undo-marker'
+  /** The same undo, after the marker: its own `pending.zip` deleted. A failure is only reported. */
+  | 'undo-pending-zip'
+  /** The same undo, last: its own `restore-staging/` deleted. A failure is only reported. */
+  | 'undo-delete-staging';
 
 /** Where `swapRestoredData` starts: at R11, at R11's second rename, or at R12. */
 export type RestoreSwapStart = Extract<
@@ -303,7 +323,7 @@ export async function swapRestoredData<Connection>(
   from: RestoreSwapStart = 'R11-previous',
 ): Promise<SwapRestoredDataOutcome<Connection>> {
   const run: SwapRun<Connection> = {
-    ...stepContext(options.files),
+    ...stepContext(options.files, from === 'R11-previous' ? ownZipRules(options) : ZIPS_AS_FOUND),
     options,
     connection: null,
     notClosed: null,
@@ -425,6 +445,7 @@ interface SwapPaths {
   readonly storedFiles: string;
   readonly pendingZip: string;
   readonly safetyZip: string;
+  readonly keptZipPrefix: string;
 }
 
 function swapPaths(documentDirectory: string): SwapPaths {
@@ -445,6 +466,7 @@ function swapPaths(documentDirectory: string): SwapPaths {
     storedFiles: joinPath(data, STORED_FILES_FOLDER),
     pendingZip: joinPath(safety, PENDING_ZIP),
     safetyZip: joinPath(safety, SAFETY_ZIP),
+    keptZipPrefix: joinPath(safety, KEPT_ZIP_PREFIX),
   };
 }
 
@@ -452,10 +474,33 @@ function swapPaths(documentDirectory: string): SwapPaths {
 interface StepContext {
   readonly paths: SwapPaths;
   readonly entries: ConfirmingEntries;
+  readonly zips: ZipRules;
 }
 
-function stepContext(files: RestoreSwapFiles): StepContext {
-  return { paths: swapPaths(files.documentDirectory), entries: confirmingEntries(files) };
+/** What the steps may do with the ZIPs in `backups/safety/` (ADR-0055 §4). */
+interface ZipRules {
+  /** False if a `pending.zip` is not from this restore: then no step touches it. */
+  readonly usePending: boolean;
+  /** The `<ms>` under which P2 keeps the old `safety.zip`; null if it deletes it. */
+  readonly keepSafetyAs: number | null;
+}
+
+/** For a start: it knows neither whose `pending.zip` it finds nor what the user picked. */
+const ZIPS_AS_FOUND: ZipRules = Object.freeze({ usePending: true, keepSafetyAs: null });
+
+/** For the running restore, which knows both. */
+function ownZipRules({
+  marker,
+  source,
+}: Pick<SwapRestoredDataOptions<unknown>, 'marker' | 'source'>): ZipRules {
+  return {
+    usePending: marker.safety === 'zip',
+    keepSafetyAs: source === 'safety-zip' ? marker.createdAt : null,
+  };
+}
+
+function stepContext(files: RestoreSwapFiles, zips: ZipRules = ZIPS_AS_FOUND): StepContext {
+  return { paths: swapPaths(files.documentDirectory), entries: confirmingEntries(files), zips };
 }
 
 /** The state of one run. */
@@ -554,8 +599,13 @@ function renameSteps({ paths, entries }: StepContext, from: RestoreSwapStart): r
  * before R11 (`confirmBeforeSwap`). In doubt it stays, and start-up recovery decides from the state
  * it finds.
  *
- * Only for the running restore: it has just staged `restore-staging/` itself, so the cleanup may
- * delete it. A start cannot know that (`undoAtStart`).
+ * Then it deletes what this restore wrote, its `pending.zip` (`ZipRules`) and `restore-staging/`, so
+ * no retry leaves a folder as large as the backup behind (ADR-0055 §4). The marker goes first: next to
+ * it, a missing staging looks like a restore that has passed. If a delete fails or the app ends in
+ * between, the restore is undone all the same, and the leftover cleanup finishes.
+ *
+ * Only for the running restore: it has just staged `restore-staging/` itself, and the app never used
+ * that folder. A start cannot know that (`undoAtStart`).
  */
 function takeBackMarker<Connection>(
   run: SwapRun<Connection>,
@@ -570,8 +620,24 @@ function takeBackMarker<Connection>(
       run.entries.removeIfPresent(run.paths.marker, 'file');
     },
   };
-  const undone = runReported([deleteMarker], run.options.report) === null;
-  return undone ? { status: 'undone', check: null } : outcome;
+  const { report } = run.options;
+  if (runReported([deleteMarker], report) !== null) return outcome;
+  const { paths, entries } = run;
+  const deleteOwn: readonly SwapStep[] = [
+    { step: 'undo-pending-zip', action: () => removePendingZip(run) },
+    {
+      step: 'undo-delete-staging',
+      action: () => entries.removeIfPresent(paths.staging, 'directory'),
+    },
+  ];
+  // Each on its own: a failure of the first must not leave the second behind.
+  for (const step of deleteOwn) runReported([step], report);
+  return { status: 'undone', check: null };
+}
+
+/** Deletes `pending.zip` if it is there and this run may touch it (`ZipRules`). */
+function removePendingZip({ paths, entries, zips }: StepContext): void {
+  if (zips.usePending) entries.removeIfPresent(paths.pendingZip, 'file');
 }
 
 /** How R12 ended. */
@@ -646,14 +712,15 @@ function finishPass<Connection>(
 }
 
 /** P2 and P3; `damaged` is P2 (b)'s target. */
-function passStepsAfterP1({ paths, entries }: StepContext, damaged: string): SwapStep[] {
+function passStepsAfterP1(context: StepContext, damaged: string): SwapStep[] {
+  const { paths, entries, zips } = context;
   return [
     {
       step: 'P2',
       action: () => {
         // (a) The safety backup of this restore replaces the earlier one.
-        if (entries.isPresent(paths.pendingZip, 'file')) {
-          entries.removeIfPresent(paths.safetyZip, 'file');
+        if (zips.usePending && entries.isPresent(paths.pendingZip, 'file')) {
+          clearSafetyZip(context);
           entries.rename(paths.pendingZip, paths.safetyZip, 'file');
           return;
         }
@@ -672,6 +739,22 @@ function passStepsAfterP1({ paths, entries }: StepContext, damaged: string): Swa
       },
     },
   ];
+}
+
+/**
+ * Frees the name `safety.zip`: deletes the earlier safety backup or, if the user restored from it,
+ * renames it to `kept-<ms>.zip` with the next free number.
+ */
+function clearSafetyZip({ paths, entries, zips }: StepContext): void {
+  if (zips.keepSafetyAs === null) {
+    entries.removeIfPresent(paths.safetyZip, 'file');
+    return;
+  }
+  if (!entries.isPresent(paths.safetyZip, 'file')) return;
+  const keptZip = (ms: number): string => `${paths.keptZipPrefix}${ms}${ZIP_SUFFIX}`;
+  let ms = zips.keepSafetyAs;
+  while (!entries.isFree(keptZip(ms))) ms += 1;
+  entries.rename(paths.safetyZip, keptZip(ms), 'file');
 }
 
 /** P1's target: `data.discard/`, or `data.damaged-<created_at>/` after the folder fallback. */
@@ -725,7 +808,8 @@ function rollbackMarkerStep({ paths, entries }: StepContext): SwapStep {
 }
 
 /** The rollback after its marker is renamed and the connection closed. */
-function rollbackFolderSteps({ paths, entries }: StepContext): SwapStep[] {
+function rollbackFolderSteps(context: StepContext): SwapStep[] {
+  const { paths, entries } = context;
   return [
     {
       step: 'rollback-failed',
@@ -735,17 +819,18 @@ function rollbackFolderSteps({ paths, entries }: StepContext): SwapStep[] {
       step: 'rollback-previous',
       action: () => entries.rename(paths.previous, paths.data, 'directory'),
     },
-    rollbackCleanupStep({ paths, entries }),
+    rollbackCleanupStep(context),
   ];
 }
 
 /** The end of a rollback and of an undo at a start, with the old data in `data/`. */
-function rollbackCleanupStep({ paths, entries }: StepContext): SwapStep {
+function rollbackCleanupStep(context: StepContext): SwapStep {
+  const { paths, entries } = context;
   return {
     step: 'rollback-cleanup',
     action: () => {
       entries.removeIfPresent(paths.failed, 'directory');
-      entries.removeIfPresent(paths.pendingZip, 'file');
+      removePendingZip(context);
       entries.removeIfPresent(paths.checkStarted, 'file');
       // Last: without the marker the state is a normal start, so everything above must be done.
       entries.removeIfPresent(paths.rollbackMarker, 'file');
@@ -805,6 +890,8 @@ interface ConfirmingEntries {
   confirm(path: string, kind: SwapEntryKind): number;
   /** False if nothing sits at `path`; true if an entry of `kind` does (confirmed); else throws. */
   isPresent(path: string, kind: SwapEntryKind): boolean;
+  /** Whether nothing sits at `path`. */
+  isFree(path: string): boolean;
   /** Throws unless nothing sits at `path`. */
   confirmAbsent(path: string): void;
   /** Renames the confirmed entry of `kind` at `from` to `to`, at which nothing may sit. */
@@ -833,12 +920,14 @@ function confirmingEntries(files: RestoreSwapFiles): ConfirmingEntries {
     confirm(path, kind);
     return true;
   };
+  const isFree = (path: string): boolean => fileStat.lstat(path) === null;
   const confirmAbsent = (path: string): void => {
-    if (fileStat.lstat(path) !== null) throw new RestoreSwapPathRefusedError('target-exists');
+    if (!isFree(path)) throw new RestoreSwapPathRefusedError('target-exists');
   };
   return {
     confirm,
     isPresent,
+    isFree,
     confirmAbsent,
     rename: (from, to, kind) => {
       confirm(from, kind);
