@@ -49,8 +49,9 @@ After its check has passed and before P1, a restore writes its number into the h
 database. A start reads it without SQLite and opens the data that has it. Three rules go with it:
 
 1. **Restored data with a number wins; without one, the old data wins.**
-2. **The start and the cleanup delete no data folder with content and no backup that can be restored.** They
-   rename it. Only the user deletes it.
+2. **The start and the cleanup delete no data folder with content and no ZIP in `backups/safety/` that can be
+   restored.** They rename it. Only the user deletes it. For older manual backups see the addendum of
+   [ADR-0054](0054-keep-a-backup-made-from-other-data.md).
 3. **Only the running restore deletes, and only what it made itself in the same run** (with one confirmed
    exception, the earlier `safety.zip`). So no code has to guess what an entry it finds holds, which restore
    it belongs to, or which of two is newer.
@@ -181,7 +182,7 @@ deletes are `restore-staging/` and `data.failed/`, both by the run that has just
 got their connection. If a power loss later gives a used folder one of these names again, only a start or a cleanup
 sees it, and both rename it. So the argument needs neither the number, nor `safety.zip`, nor the order in which the
 storage loses changes. The other deletes of a backup (`backup-work/`, older manual backups) are not touched here;
-for the latter see ADR-0054 and #402.
+for the latter, also for their `*.partial` files, see the addendum of ADR-0054 (#402).
 
 **What the user does with a kept ZIP.** #290 lists it on the backup screen like the safety backup: with date and
 size, to share, restore or delete. The date comes from its manifest, else from its name. One without an intact end
@@ -234,7 +235,8 @@ backup that no version of the app accepts. Therefore this part has to be merged 
 - **App versions without this ADR:** none has been released, and nothing in the app starts a restore yet. On a
   database with a number such a version would refuse to back up (`header`), or write the unusable safe-mode backup
   of section 5. It ignores a kept ZIP.
-- **`device_id` and ADR-0054** do not change. The number is no identifier and is not in `device_local`.
+- **`device_id`** does not change, and the number is not in `device_local`. It identifies no device. The addendum of
+  ADR-0054 only reads it, as the second part of the origin of a manual backup.
 - **Copies before migrating** in `snapshots/` and support data hold the raw header, so the time of the last
   restore. The app reads neither, and support data holds the whole database anyway.
 - **Permanent:** the two fields, their value and meaning, and the name `backups/safety/kept-<ms>.zip`. No later code
@@ -297,7 +299,8 @@ Hard limits: no network, no cost, no dependency, no native code. The number is a
    folder with `N`. The backup screen shows it with its date and size (#290), and support data includes it. The notice
    about an interrupted restore must not say "nothing changed" then. A manual backup with `N` in it does not help for
    long: both data sets have the same `device_id`, so the next manual backup, made from the old data, replaces it
-   (ADR-0054). #402 is to protect it. This holds for risk 2 as well.
+   (ADR-0054). Once the addendum of ADR-0054 (#402) is implemented, that backup stays, because its marker has the
+   number of the restore and the old data does not. This holds for risk 2 as well.
 2. **The same, if the app ends while R12 writes the number.** The checkpoint writes the page before it syncs it. If the app
    ends in between, the next start reads the number from memory and goes forward. If a power loss later takes the page out
    of `home.db` and also undoes the renames, the start finds no number and sets the restored data with `N` aside, with its
@@ -335,8 +338,9 @@ Hard limits: no network, no cost, no dependency, no native code. The number is a
     read that only never answers is waited for at most 2 s, and the notice then says that entries may be missing. The
     listing of the document directory before it has the same exposure already.
 
-The cleanup is not in this list: by section 4 it deletes no data set and no backup that can be restored, after any number
-of restores and power losses. An earlier version of this ADR let it delete by a check, and its model found losses.
+The cleanup is not in this list: by section 4 it deletes no data set and no ZIP in `backups/safety/` that can be restored,
+after any number of restores and power losses. That does not hold for older manual backups. It will once the addendum of
+ADR-0054 (#402) is implemented. An earlier version of this ADR let it delete by a check, and its model found losses.
 
 ### Checked and not checked
 
