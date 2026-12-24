@@ -135,6 +135,21 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
+it('runs next to a marker that the held start tolerates, and only then (#430)', async () => {
+  mockNames.current = ['data', 'restore.json', 'snapshots'];
+  holdStart(readyStatus());
+  await expect(requestStartHousekeeping()).resolves.toMatchObject({ reason: 'not-normal-start' });
+
+  globalThis.__nordbriseHeimroStartHousekeeping = undefined;
+  globalThis.__nordbriseWalloryLiveDatabase = {
+    status: readyStatus(),
+    connection: null,
+    dataFolder: 'ready',
+    toleratedMarkers: ['restore.json'],
+  };
+  await expect(requestStartHousekeeping()).resolves.toMatchObject({ kind: 'ran' });
+});
+
 /** Lets every pending promise callback run. */
 async function settle(): Promise<void> {
   for (let round = 0; round < 20; round += 1) await Promise.resolve();

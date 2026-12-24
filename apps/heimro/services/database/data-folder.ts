@@ -59,6 +59,22 @@ export const RESTORE_MARKERS: readonly string[] = [
 ];
 
 /**
+ * Whether a restore marker among `names`, the names in the document directory, stops the app from
+ * touching anything. Every marker does, except one in `tolerated`: the start repair of this start could
+ * not delete it and showed that `data/` is the data to open all the same (`restore-recovery.ts`;
+ * ADR-0012, addendum on #430). Next to `data.previous/` a tolerated one stops the app too: that is not
+ * the state the repair saw.
+ */
+export function isStoppedByRestoreMarker(
+  names: readonly string[],
+  tolerated: readonly string[] = [],
+): boolean {
+  const markers = names.filter((name) => RESTORE_MARKERS.includes(name));
+  if (markers.length === 0) return false;
+  return names.includes(DATA_PREVIOUS_FOLDER) || markers.some((name) => !tolerated.includes(name));
+}
+
+/**
  * Folders that, without a marker, only an interrupted swap leaves next to `data/`: with one of them
  * the start repair runs first (`restore-recovery-need.ts`). `data.discard/` and `data.damaged-<ms>/` are
  * not listed: the normal start's leftover cleanup handles them.
@@ -91,11 +107,18 @@ const DATABASE_WAL_FILE = `${DATABASE_FILE}-wal`;
  *   `data/` (`prepareSnapshotsFolder`) and never deleted: alone, it shows that `data/` was lost
  *   (ADR-0049). Whoever creates it earlier, or deletes `data/` before it, breaks this rule.
  *
+ * A marker in `toleratedMarkers` does not count next to `data/` (`isStoppedByRestoreMarker`). Without
+ * `data/` it does: with any marker, nothing is a first start.
+ *
  * Every other state is `unexpected`, and nothing is renamed, deleted or created. Checked before
  * the open, since expo-sqlite creates a missing parent folder itself.
  */
-export function prepareDataFolder(files: DatabaseFiles, layout: DatabaseLayout): DataFolderCheck {
-  const state = lookAtDataFolder(files, layout);
+export function prepareDataFolder(
+  files: DatabaseFiles,
+  layout: DatabaseLayout,
+  toleratedMarkers: readonly string[] = [],
+): DataFolderCheck {
+  const state = lookAtDataFolder(files, layout, toleratedMarkers);
   if (state !== 'first-start') return state;
   files.createDirectory(layout.dataDirectory);
   return 'ready';
@@ -119,9 +142,10 @@ export function dataFolderIsInPlace(files: DataFolderReads, layout: DatabaseLayo
 function lookAtDataFolder(
   files: DataFolderReads,
   layout: DatabaseLayout,
+  toleratedMarkers: readonly string[] = [],
 ): DataFolderCheck | 'first-start' {
   const names = files.list(layout.documentDirectory);
-  if (names.some((name) => RESTORE_MARKERS.includes(name))) return 'unexpected';
+  if (isStoppedByRestoreMarker(names, toleratedMarkers)) return 'unexpected';
   const dataKind = files.kind(layout.dataDirectory);
   if (dataKind === 'directory') {
     if (names.includes(DATA_PREVIOUS_FOLDER)) return 'unexpected';
@@ -207,7 +231,12 @@ function showsEarlierData(
 }
 
 function isFirstStart(names: readonly string[]): boolean {
-  return !names.some((name) => name === RESTORE_STAGING_FOLDER || isDataFolderVariant(name));
+  return !names.some(
+    (name) =>
+      name === RESTORE_STAGING_FOLDER ||
+      RESTORE_MARKERS.includes(name) ||
+      isDataFolderVariant(name),
+  );
 }
 
 function isDataFolderVariant(name: string): boolean {

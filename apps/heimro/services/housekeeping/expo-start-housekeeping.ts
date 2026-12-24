@@ -66,6 +66,7 @@ export function requestStartHousekeeping(): Promise<StartHousekeepingOutcome> {
           databaseStatus: startLiveDatabase,
           clock: liveSyncDeps.clock,
           documentNames: listDocumentNames,
+          toleratedMarkers: () => heldDatabase()?.toleratedMarkers ?? [],
           skipCounter: sessionPurgeSkips,
           checkpointMisses: sessionWalCheckpointMisses,
           keptFiles: sessionKeptPurgedFiles,

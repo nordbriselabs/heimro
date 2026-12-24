@@ -124,6 +124,33 @@ function breakState(): () => void {
   return () => files.fileStat.remove(real(DISCARD));
 }
 
+/**
+ * Makes the delete of the marker fail, `landed` or not, and nobody can tell what sits at `data/` after
+ * it, so the repair fails there. Lasts until the function it returns is called.
+ */
+function breakLastStep({ landed }: { readonly landed: boolean }): () => void {
+  const intact = files;
+  let isUnclear = false;
+  files = {
+    ...intact,
+    fileStat: {
+      ...intact.fileStat,
+      lstat: (path) => {
+        if (isUnclear && path === DATA) throw new InjectedFailure();
+        return intact.fileStat.lstat(path);
+      },
+    },
+    removeFile: (path) => {
+      if (landed) intact.removeFile(path);
+      isUnclear = path === MARKER;
+      throw new InjectedFailure();
+    },
+  };
+  return () => {
+    files = intact;
+  };
+}
+
 /** `run-restore-recovery.ts` as Fast Refresh leaves it: a new module in the same runtime. */
 function afterFastRefresh(): typeof import('../../../services/backup/run-restore-recovery') {
   let fresh: typeof import('../../../services/backup/run-restore-recovery') | undefined;
@@ -505,16 +532,12 @@ describe('a signal that rejects', () => {
   });
 });
 
-describe('the last delete landed, but reported a failure (ADR-0046 §6)', () => {
+describe('the last delete landed, but reported a failure, and the state was unclear (ADR-0046 §6)', () => {
   /** The marker is gone, so later runs find a normal start. */
   async function failInLastStep(): Promise<void> {
-    const { removeFile } = files;
-    files.removeFile = (path) => {
-      removeFile(path);
-      files.removeFile = removeFile;
-      throw new InjectedFailure();
-    };
+    const mend = breakLastStep({ landed: true });
     const result = await run();
+    mend();
     expect(result).toMatchObject({
       status: 'failed',
       failure: 'delete-marker',
@@ -596,14 +619,13 @@ describe('the last delete landed, but reported a failure (ADR-0046 §6)', () => 
     async (entriesAside) => {
       setNumber(files.fileStat, STAGING, null);
       if (entriesAside) files.fileStat.addFile(real(`${STAGING}/home.db-wal`), 4152);
-      const { removeFile } = files;
-      files.removeFile = () => {
-        throw new InjectedFailure();
-      };
+      let mend = breakLastStep({ landed: false });
       expect(await run()).toMatchObject({ status: 'failed', failure: 'delete-marker' });
+      mend();
       // It fails again: the data is set aside already, and what the first run did stays known.
+      mend = breakLastStep({ landed: false });
       expect(await retry()).toMatchObject({ status: 'failed', failure: 'delete-marker' });
-      files.removeFile = removeFile;
+      mend();
 
       expect(await retry()).toMatchObject({ status: 'undone', entriesAside });
       expect(undoneInRuntime(scope)).toBe(true);
@@ -639,12 +661,9 @@ describe('the last delete landed, but reported a failure (ADR-0046 §6)', () => 
   it('mentions the entries of both runs if each set data aside', async () => {
     setNumber(files.fileStat, STAGING, null);
     files.fileStat.addFile(real(`${STAGING}/home.db-wal`), 4152);
-    const { removeFile } = files;
-    files.removeFile = () => {
-      throw new InjectedFailure();
-    };
-    await run();
-    files.removeFile = removeFile;
+    const mend = breakLastStep({ landed: false });
+    expect(await run()).toMatchObject({ status: 'failed', failure: 'delete-marker' });
+    mend();
     files.fileStat.addFile(real(`${STAGING}/home.db`), 1);
 
     expect(await retry()).toMatchObject({ status: 'undone', entriesAside: true });

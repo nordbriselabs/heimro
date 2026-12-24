@@ -8,8 +8,9 @@
  * - Only in the database the confirmed group was read from (#354). If a restore replaced the data
  *   while the dialog was open or the purge waited, nothing runs: the restored data can hold the
  *   same group unchanged, so home-core's check of the group would not stop it.
- * - Never while `restore.json` or `restore-rollback.json` exists (ADR-0026, point 3). If the
- *   document directory cannot be listed, nothing runs either.
+ * - Never while `restore.json` or `restore-rollback.json` exists (ADR-0026, point 3), except one that
+ *   this start tolerates (`toleratedMarkers`; ADR-0012, addendum on #430). If the document directory
+ *   cannot be listed, nothing runs either.
  * - Under the data lock (ADR-0012 B1, R0), so it never runs beside a backup, a restore or a support
  *   data write; it waits for them in the lock's queue. It does not block writes itself: the purge
  *   is one synchronous write transaction.
@@ -33,7 +34,7 @@ import {
 } from '@nordbrise/home-core';
 
 import type { DataLock } from '../backup/data-lock';
-import { RESTORE_MARKERS } from '../database/data-folder';
+import { isStoppedByRestoreMarker } from '../database/data-folder';
 import type { DatabaseStatus } from '../database/start-database';
 import {
   keptFileCount,
@@ -65,6 +66,11 @@ export interface ManualPurgeOptions {
   readonly clock: Clock;
   /** The names in the document directory, for the restore markers. May throw. */
   readonly documentNames: () => readonly string[];
+  /**
+   * The restore markers this start opened next to (`StartedDatabase.toleratedMarkers`), asked inside the
+   * lock. Without it every marker stops the purge.
+   */
+  readonly toleratedMarkers?: () => readonly string[];
   /**
    * Deletes the purged rows' files (ADR-0026, point 4; #51), after the purge committed, still under
    * the lock. May throw or reject: the error is reported, and the purge stays done. The step on the
@@ -187,7 +193,12 @@ export type PreconditionCheck =
 export function checkPreconditions(
   options: Pick<
     ManualPurgeOptions,
-    'databaseStatus' | 'isConfirmedDatabase' | 'documentNames' | 'clock' | 'reportError'
+    | 'databaseStatus'
+    | 'isConfirmedDatabase'
+    | 'documentNames'
+    | 'toleratedMarkers'
+    | 'clock'
+    | 'reportError'
   >,
 ): PreconditionCheck {
   try {
@@ -195,7 +206,7 @@ export function checkPreconditions(
     if (status.kind !== 'ready') return { kind: 'not-normal-mode' };
     // Before the markers: their messages speak of the group as still in this trash.
     if (!options.isConfirmedDatabase(status.database)) return { kind: 'data-replaced' };
-    if (options.documentNames().some((name) => RESTORE_MARKERS.includes(name))) {
+    if (isStoppedByRestoreMarker(options.documentNames(), options.toleratedMarkers?.())) {
       return { kind: 'restore-marker' };
     }
     return {

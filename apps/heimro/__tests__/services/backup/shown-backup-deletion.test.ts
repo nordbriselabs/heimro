@@ -329,6 +329,38 @@ describe('deleteShownBackup', () => {
     expect(manualEntries(files)).toEqual(['1000', '2000', '500']);
   });
 
+  it('erases next to a marker that this start tolerates, but not next to another (#430)', async () => {
+    const [tolerated = '', other = ''] = RESTORE_MARKERS;
+    const files = twoBackups();
+    furtherCopy(files, 3000);
+    files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/${tolerated}`);
+    const options = {
+      lock: createDataLock(),
+      files,
+      report: () => undefined,
+      toleratedMarkers: () => [tolerated],
+    };
+    const shown = { backups: [1000, 2000], furtherCopies: [3000] };
+
+    expect(await deleteShownBackup({ ...options, takenAt: 2000, shown })).toMatchObject({
+      status: 'done',
+    });
+    expect(await deleteFurtherCopy({ ...options, takenAt: 3000 })).toMatchObject({
+      status: 'done',
+    });
+    // The link in the further copy stays with its folder.
+    expect(files.entries().filter((entry) => entry.endsWith('.zip'))).toEqual([
+      `backups/manual/1000/${ZIP}`,
+    ]);
+    expect(files.entries()).toContain(tolerated);
+
+    files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/${other}`);
+    expect(await deleteShownBackup({ ...options, takenAt: 1000, shown })).toEqual({
+      status: 'restart-required',
+    });
+    expect(manualEntries(files)).toContain('1000');
+  });
+
   it('rejects, erasing nothing, when the document directory cannot be listed', async () => {
     const files = twoBackups();
     files.failOn('list', FAKE_DOCUMENT_DIRECTORY);

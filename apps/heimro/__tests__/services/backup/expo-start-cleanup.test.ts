@@ -390,6 +390,25 @@ describe('requestStartCleanup', () => {
     });
   });
 
+  it.each([
+    ['cleans up next to a marker the held start tolerates', ['restore.json'], 'restore-blocked'],
+    ['touches nothing next to one it does not', undefined, 'restart-required'],
+  ] as const)('%s, and keeps the marker (#430)', async (_label, toleratedMarkers, outcome) => {
+    holdStart('ready');
+    const held = globalThis.__nordbriseWalloryLiveDatabase;
+    if (held === undefined) throw new Error('test: no start');
+    globalThis.__nordbriseWalloryLiveDatabase = { ...held, toleratedMarkers };
+    addFile(`${DOCUMENTS}/restore.json`);
+    addFile(`${DOCUMENTS}/backup-work/database.sqlite`);
+    markFirstScreenShown();
+
+    await expect(requestStartCleanup()).resolves.toBe(outcome);
+
+    expect(fake.tree.has(`${DOCS}/restore.json`)).toBe(true);
+    const isCleaned = entriesBelow(`${DOCUMENTS}/backup-work`).length === 0;
+    expect(isCleaned).toBe(outcome === 'restore-blocked');
+  });
+
   it.each<[string, DataFolderCheck | null | undefined]>([
     ['unexpected (e.g. a restore marker)', 'unexpected'],
     ['a start that ended before the check', null],

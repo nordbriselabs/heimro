@@ -23,12 +23,13 @@
  * type inside refuses that. Nothing is ever followed through a link.
  *
  * With a restore marker in the document directory nothing is erased: start-up recovery has not
- * finished that restore yet, and a manual backup may be the last good copy of the data.
+ * finished that restore yet, and a manual backup may be the last good copy of the data. Only a marker
+ * that this start tolerates (`toleratedMarkers`) stops nothing: that restore is finished.
  *
  * Logs: only `name`, `code` and `step` of each error, through `report`; never a `cause`, a
  * `message` or a path (ADR-0012 §11).
  */
-import { RESTORE_MARKERS } from '../database/data-folder';
+import { isStoppedByRestoreMarker } from '../database/data-folder';
 import { joinPath } from '../database/paths';
 import { BACKUPS_FOLDER, MANUAL_BACKUPS_FOLDER } from './backup-layout';
 import { codeOfError, nameOfError, type ReportBackup } from './backup-service';
@@ -87,6 +88,11 @@ export type FurtherCopyDeletion =
 interface ManualBackupDeleteOptions {
   readonly lock: Pick<DataLock, 'runExclusive'>;
   readonly files: LeftoverFiles;
+  /**
+   * The restore markers this start opened next to (`StartedDatabase.toleratedMarkers`), asked under the
+   * lock. Without it every marker stops the delete.
+   */
+  readonly toleratedMarkers?: () => readonly string[];
   /** The `<ms>` of the entry the user chose to delete. */
   readonly takenAt: number;
   /** Receives every error the delete goes on after, for dev logs. */
@@ -150,7 +156,7 @@ export function deleteShownBackup(options: DeleteShownBackupOptions): Promise<Sh
     return Promise.reject(new InvalidBackupDeleteRequestError());
   }
   return options.lock.runExclusive(async (): Promise<ShownBackupDeletion> => {
-    if (restoreMarkerExists(options.files)) return { status: 'restart-required' };
+    if (isStoppedByMarker(options)) return { status: 'restart-required' };
     return { status: 'done', remains: eraseShownBackup(options) };
   }, LETS_WRITES_THROUGH);
 }
@@ -167,7 +173,7 @@ export function deleteShownBackup(options: DeleteShownBackupOptions): Promise<Sh
 export function deleteFurtherCopy(options: DeleteFurtherCopyOptions): Promise<FurtherCopyDeletion> {
   if (!isFolderTime(options.takenAt)) return Promise.reject(new InvalidBackupDeleteRequestError());
   return options.lock.runExclusive(async (): Promise<FurtherCopyDeletion> => {
-    if (restoreMarkerExists(options.files)) return { status: 'restart-required' };
+    if (isStoppedByMarker(options)) return { status: 'restart-required' };
     return eraseFurtherCopy(options);
   }, LETS_WRITES_THROUGH);
 }
@@ -178,12 +184,12 @@ function isFolderTime(takenAt: number): boolean {
 }
 
 /**
- * Whether a restore marker sits in the document directory.
+ * Whether a restore marker that this start does not tolerate sits in the document directory.
  *
  * @throws whatever listing the document directory throws.
  */
-function restoreMarkerExists(files: LeftoverFiles): boolean {
-  return files.list(files.documentDirectory).some((name) => RESTORE_MARKERS.includes(name));
+function isStoppedByMarker({ files, toleratedMarkers }: ManualBackupDeleteOptions): boolean {
+  return isStoppedByRestoreMarker(files.list(files.documentDirectory), toleratedMarkers?.());
 }
 
 /** The path of `backups/manual/`. */

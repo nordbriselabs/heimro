@@ -24,6 +24,7 @@ import {
   liveSyncDeps,
   startLiveDatabase,
 } from '../database/live-database';
+import { heldDatabase } from '../database/live-database-slot';
 import { createLivePurgedFilesStep } from '../housekeeping/expo-purged-files-step';
 import { sessionKeptPurgedFiles } from '../housekeeping/kept-purged-files';
 import { sessionWalCheckpointMisses } from '../housekeeping/wal-checkpoint-misses';
@@ -49,6 +50,7 @@ export function purgeTrashGroupLive(
     isConfirmedDatabase: (database) => isDatabaseOfHeldAccess(readFrom, database),
     clock: liveSyncDeps.clock,
     documentNames: listDocumentNames,
+    toleratedMarkers: () => heldDatabase()?.toleratedMarkers ?? [],
     deletePurgedFiles: createLivePurgedFilesStep(),
     checkpointMisses: sessionWalCheckpointMisses,
     keptFiles: sessionKeptPurgedFiles,
@@ -74,6 +76,7 @@ export function emptyTrashLive(
     isConfirmedDatabase: (database) => isDatabaseOfHeldAccess(readFrom, database),
     clock: liveSyncDeps.clock,
     documentNames: listDocumentNames,
+    toleratedMarkers: () => heldDatabase()?.toleratedMarkers ?? [],
     deletePurgedFiles: createLivePurgedFilesStep(),
     checkpointMisses: sessionWalCheckpointMisses,
     keptFiles: sessionKeptPurgedFiles,

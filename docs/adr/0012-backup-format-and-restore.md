@@ -719,15 +719,72 @@ takes back the rename `data.previous/` → `data/`, the next start does it again
 | `rollback-failed`: `data/`                              | **closed.** Unchecked restored data has the only path the app opens; the old data is whole in `data.previous/` |
 | `rollback-previous`, or `undo-previous` and every start | **closed.** The old data is whole in `data.previous/`, but cannot get to `data/`                               |
 | P1 `data.previous/`, also aside at a start              | **closed**, although `data/` has the number                                                                    |
-| deleting `restore.json` or `restore-rollback.json`      | **closed**, although `data/` is right                                                                          |
+| deleting `restore.json` or `restore-rollback.json`      | opens since the addendum on #430                                                                               |
 
 The last four are not solved here. The first two of them need the app to open data under another name. The other
 two need the check before the open and the cleanup to accept `data.previous/` or a marker, which today are
-the signs that nothing may be touched. In all of them both data sets stay whole.
+the signs that nothing may be touched. In all of them both data sets stay whole. The marker is solved in the
+addendum on #430 below.
 
 - **It costs** storage while the rest stays, and the backup screen does not list a folder under its first
   name. The next start or cleanup that can rename it does so.
 - **Only derived:** that such a lasting fault exists on a device. The tests play it on a fake one.
+
+## Addendum 2026-12-24: a marker that cannot be deleted (#430, first part)
+
+Until now, a `restore.json` or `restore-rollback.json` that could not be deleted kept the app closed at every
+start, although `data/` was right. New rule: **if no other data set can win any more, the app opens `data/`
+next to that marker.** Which data wins does not change (ADR-0055 §3), and nothing more is deleted.
+
+**Not part of this:** `data.previous/` that cannot be renamed. The repair still ends there, before it gets to
+the markers, and the app stays closed as in the addendum on #407. That is the second part of #430.
+
+**When the start goes on.** After each failed delete of a marker, the device must show all of this:
+
+- `data/` in place, by `lstat` and `realpath`, and nothing at `data.previous/`;
+- the marker as a regular file at its own path, or gone (the delete had landed);
+- no `restore-staging/`, or one whose header can be read, just then, and has no number.
+
+Otherwise, or if one of these looks fails, the repair ends in `restore-recovery-failed` as before, and does not
+try to delete the second marker. A `restore.json` with an unknown `marker_version` is still refused before the
+first step. A marker that cannot be read at all stops nothing, as before: no step depends on it.
+
+**Only what this start checked.** The repair hands the names of the markers it left to the database start right
+after it, and that start keeps them (`StartedDatabase.toleratedMarkers`). Nothing is stored on the device: the
+next start repairs and checks again, and tries the delete again. Any other marker stops everything as before,
+and so does a tolerated one next to `data.previous/` or without `data/`.
+
+**What runs next to a tolerated marker:**
+
+- **Check before the open** (`data-folder.ts`): lets `data/` through. Never a first start.
+- **Leftover cleanup:** runs. It keeps the marker and deletes no ZIP that can be restored; `pending.zip` gets
+  its kept name (ADR-0055 §4). Its result is `restore-blocked`.
+- **Manual backup:** runs, also in safe mode.
+- **New restore:** does not start, and ends before the cleanup, so it changes nothing. That holds until the next
+  start, also if the marker is gone by then: a new marker would have a name this start tolerates.
+- **Housekeeping and deleting for good** ("Endgültig löschen", "Papierkorb leeren"): run. This refines ADR-0026
+  §3. They were stopped because the repair could still exchange `data/`, and it has decided now.
+- **Deleting a shown backup or a further copy:** may run, if the caller hands over the tolerated markers. Without
+  them it stays blocked. No screen calls it yet (#290).
+- **Deleting the copy of an undone restore** (`removeUndoneSnapshot`): stays blocked. In doubt the copy stays.
+- **"Erneut versuchen" in safe mode:** runs the repair first, as with any marker.
+
+**The message comes once.** The marker would bring "restored" or "undone" at every start. So while one stays,
+only a run that renamed a folder or deleted `restore-check.started` tells it. Later runs find that done.
+
+**Why new entries survive every further start.** The marker decides nothing, so each start picks the data by the
+number and by `data.previous/`. If a power loss takes back a rename, the entries are in the folder that was
+renamed, and the next start picks that folder again, as without a marker.
+
+- **It costs:** every start shows the notice of the repair and loads the native module while the marker stays. No
+  backup can be restored in that time, also not in safe mode.
+- **The message can be missing** if the app ends between the last change and the message, or if nothing at all can
+  be renamed or deleted. It comes once more when a later start can delete `restore.json` after all.
+- **Residual risk:** after "Erneut versuchen" with an unreadable header, `restore-staging/` is set aside as "no
+  number" (ADR-0055 §3). If a power loss takes that rename back and the header can then be read and has a number,
+  the staging wins, and entries made since are set aside with `data/`. A marker that comes back has the same
+  effect today. Nothing is deleted.
+- **Only derived,** as in the addendum on #407: that this fault exists on a device.
 
 ## References
 

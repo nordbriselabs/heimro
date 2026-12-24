@@ -87,6 +87,7 @@ export function requestStartCleanup(): Promise<StartCleanupOutcome> {
           reportError,
           // The database start, the only writer of `snapshots/*.partial`, has run by now.
           snapshotWritesSettled: () => heldDatabase() !== undefined,
+          toleratedMarkers: heldDatabase()?.toleratedMarkers ?? [],
         }),
       excludeFromDeviceBackup: excludeFromDeviceBackupAtStart,
       reportError: reportInDevelopment,

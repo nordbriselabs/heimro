@@ -34,13 +34,21 @@
  * repair goes on and leaves the entry where it is, for a folder only if `lstat` and `realpath` then show
  * `data/` in place, nothing at `data.previous/`, and the folder at its own path or gone from it. Not for
  * a `restore-staging/` whose header could not be read: it may have a number, and then it must win.
- * Every other failed step ends the repair.
+ * Every other failed rename ends the repair.
+ *
+ * **A marker that cannot be deleted** does not either (ADR-0012, addendum on #430), if no other data set
+ * can win any more: after the failed delete the device must show `data/` in place, nothing at
+ * `data.previous/`, the marker at its own path or gone, and no `restore-staging/`, or one whose header
+ * was read again and has no number. The outcome names the marker (`markersLeft`), and only this start may
+ * open next to it. In doubt the repair ends, and nothing more is deleted. While `data.previous/` cannot be
+ * moved, the repair ends before it gets to the markers.
  *
  * **Refused, with nothing touched:** no data set to open, an entry of another type at one of the names,
  * a state or, in the automatic run, a header that cannot be read, and an unknown `marker_version`.
  *
  * **Logs.** Only `name`, `code` and `step` through `report`, never a path (ADR-0012 §11).
  */
+import { RESTORE_MARKER_FILE, RESTORE_ROLLBACK_MARKER_FILE } from './backup-layout';
 import type { ReportBackup } from './backup-service';
 import type { RestoreMarkerReading } from './restore-marker';
 import { readRestoreNumber } from './restore-number';
@@ -128,10 +136,15 @@ export type RestoreRecoveryNews =
 /** How the repair ended. Unless it failed or was not needed, the start opens `data/home.db` now. */
 export type RestoreRecoveryOutcome =
   /** Nothing is to be repaired: the start goes on with its own check. Nothing was touched. */
-  | { readonly status: 'not-needed' }
-  | RestoreRecoveryNews
-  /** Repaired, and there is nothing to tell the user. */
-  | { readonly status: 'repaired' }
+  | { readonly status: 'not-needed'; readonly markersLeft?: undefined }
+  /** `repaired`: there is nothing to tell the user. */
+  | ((RestoreRecoveryNews | { readonly status: 'repaired' }) & {
+      /**
+       * The names of the markers that could not be deleted, for the database start right after this run,
+       * which may open next to them; missing if there are none.
+       */
+      readonly markersLeft?: readonly string[];
+    })
   /** `restore-recovery-failed`: `data/home.db` must not be opened. */
   | {
       readonly status: 'failed';
@@ -354,6 +367,8 @@ async function runRepair(run: RepairRun): Promise<RestoreRecoveryOutcome> {
   const actions = renameActions(run);
   let undoes = false;
   let entriesAside = false;
+  /** Whether this run changed anything but the markers. */
+  let hasChanged = false;
   const undoneNews = (): RestoreRecoveryNews | null =>
     undoes ? { status: 'undone', entriesAside } : null;
 
@@ -372,31 +387,69 @@ async function runRepair(run: RepairRun): Promise<RestoreRecoveryOutcome> {
       // It can have landed although it reported a failure; the next run does not see it then.
       const hasMoved = isGone(files, from);
       if (hasMoved) noteMoved();
+      hasChanged ||= hasMoved;
       const failure = stepFailed(report, step, error, undoneNews());
       if (!MAY_STAY.has(step) || run.unreadable.has(from) || !isSettled(run, from)) return failure;
       if (!hasMoved && run.isFirstNews) noteMoved();
       continue;
     }
     noteMoved();
+    hasChanged = true;
   }
 
   // While `restore.json` is still there to speak of.
   const news = (await dataIsFromMarker(run)) ? ({ status: 'restored' } as const) : undoneNews();
-  const deletes: readonly (readonly [RestoreRecoveryStep, string])[] = [
-    ['delete-check-started', paths.checkStarted],
-    ['delete-rollback-marker', paths.rollbackMarker],
-    ['delete-marker', paths.marker],
-  ];
-  for (const [step, path] of deletes) {
+
+  const hadCheckStarted = !isGone(files, paths.checkStarted);
+  try {
+    entries.removeIfPresent(paths.checkStarted, 'file');
+  } catch (error) {
+    // Without a marker it is no sign of anything to repair; the leftover cleanup tries again.
+    stepFailed(report, 'delete-check-started', error, news);
+  }
+  hasChanged ||= hadCheckStarted && isGone(files, paths.checkStarted);
+
+  const markers = [
+    ['delete-rollback-marker', paths.rollbackMarker, RESTORE_ROLLBACK_MARKER_FILE],
+    ['delete-marker', paths.marker, RESTORE_MARKER_FILE],
+  ] as const;
+  const markersLeft: string[] = [];
+  for (const [step, path, name] of markers) {
     try {
       entries.removeIfPresent(path, 'file');
     } catch (error) {
       const failure = stepFailed(report, step, error, news);
-      // Without a marker it is no sign of anything to repair; the leftover cleanup tries again.
-      if (step !== 'delete-check-started') return failure;
+      const left = await lookNextToMarker(run, path);
+      if (left === 'unclear') return failure;
+      if (left === 'marker-left') markersLeft.push(name);
     }
   }
-  return news ?? { status: 'repaired' };
+  if (markersLeft.length === 0) return news ?? { status: 'repaired' };
+  // The marker would bring the same news at every start. So only a run that renamed a folder or deleted
+  // `restore-check.started` tells it: later runs find that done.
+  const told = hasChanged ? news : null;
+  return { ...(told ?? { status: 'repaired' }), markersLeft };
+}
+
+/**
+ * What the device shows after the delete of the marker at `path` failed. `unclear` unless `data/` is
+ * surely the only data set that can win, now and at the next start: see the module comment.
+ */
+async function lookNextToMarker(
+  { options, paths, entries }: RepairRun,
+  path: string,
+): Promise<'marker-gone' | 'marker-left' | 'unclear'> {
+  try {
+    if (entries.isPresent(paths.staging, 'directory')) {
+      const reading = await readRestoreNumber(options.files, paths.staging);
+      if (reading.status === 'number' || reading.status === 'failed') return 'unclear';
+    }
+    entries.confirm(paths.data, 'directory');
+    entries.confirmAbsent(paths.previous);
+    return entries.isPresent(path, 'file') ? 'marker-left' : 'marker-gone';
+  } catch {
+    return 'unclear';
+  }
 }
 
 /** What each rename moves; `aside` stands for a free `data.damaged-<ms>/`. */

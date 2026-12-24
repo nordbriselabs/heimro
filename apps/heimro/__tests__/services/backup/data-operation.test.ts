@@ -18,6 +18,7 @@ import {
   holdDatabase,
   type SlotScope,
 } from '../../../services/database/live-database-slot';
+import type { StartedDatabase } from '../../../services/database/start-database';
 import {
   createFakeLeftoverFiles,
   FAKE_DOCUMENT_DIRECTORY,
@@ -74,6 +75,77 @@ describe('runDataOperation', () => {
       expect(files.bytesOf(PENDING_ZIP)).toEqual(new Uint8Array([9]));
     },
   );
+
+  describe('after a start next to a marker that cannot be deleted (#430)', () => {
+    const heldStart = (): StartedDatabase => ({
+      status: {
+        kind: 'failed',
+        reason: 'unexpected',
+        restartRequired: false,
+        storageFull: false,
+        bytesNeeded: null,
+      },
+      connection: null,
+      dataFolder: 'ready',
+      toleratedMarkers: ['restore.json'],
+    });
+    const deviceWith = (...names: readonly string[]): FakeLeftoverFiles => {
+      const files = createFakeLeftoverFiles();
+      for (const name of ['data/home.db', 'backup-work/database.sqlite', ...names]) {
+        files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/${name}`);
+      }
+      files.addFile(PENDING_ZIP);
+      return files;
+    };
+
+    it('runs a backup after the cleanup, and the marker stays', async () => {
+      const files = deviceWith('restore.json');
+
+      const outcome = await runDataOperation(
+        { ...optionsFor(files), heldStart },
+        async () => 'backed up',
+      );
+
+      expect(outcome).toEqual({ status: 'done', value: 'backed up' });
+      expect(files.entries()).toContain('restore.json');
+      expect(files.entries()).not.toContain('backup-work');
+    });
+
+    it.each([
+      ['the marker is there', ['restore.json']],
+      // A new restore would write one with the name this start tolerates.
+      ['the marker is gone by now', []],
+    ])('starts no restore and touches nothing: %s', async (_label, names) => {
+      const files = deviceWith(...names);
+      const before = files.entries();
+      const operation = jest.fn(async () => 'restored');
+      const reported: LeftoverCleanupFailedError[] = [];
+      const options = optionsFor(files, 'restore');
+      const cleanup = {
+        ...options.cleanup,
+        reportError: (error: LeftoverCleanupFailedError) => reported.push(error),
+      };
+
+      expect(await runDataOperation({ ...options, cleanup, heldStart }, operation)).toEqual({
+        status: 'cleanup-failed',
+        code: 'leftoverCleanupFailed',
+        failedSteps: ['restore-marker'],
+      });
+      expect(operation).not.toHaveBeenCalled();
+      expect(files.entries()).toEqual(before);
+      expect(reported.map(({ step }) => step)).toEqual(['restore-marker']);
+    });
+
+    it('starts nothing next to a marker that start did not see', async () => {
+      const files = deviceWith('restore.json', 'restore-rollback.json');
+      const before = files.entries();
+
+      expect(
+        await runDataOperation({ ...optionsFor(files), heldStart }, async () => 'backed up'),
+      ).toEqual({ status: 'restart-required' });
+      expect(files.entries()).toEqual(before);
+    });
+  });
 
   it.each(['backup', 'restore'] as const)(
     'starts no %s and keeps restore-staging/ while data/ is missing (#390)',

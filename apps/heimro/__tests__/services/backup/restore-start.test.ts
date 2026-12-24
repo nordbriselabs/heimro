@@ -648,6 +648,19 @@ describe('beginRestore, refused by the cleanup of R0', () => {
     expectNothingTouched();
   });
 
+  it('touches nothing next to a marker that this start tolerates (#430)', async () => {
+    files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/restore.json`);
+    hold({ ...ready(), toleratedMarkers: ['restore.json'] });
+
+    expect(await begin()).toEqual({
+      status: 'refused',
+      reason: 'cleanup-failed',
+      code: 'leftoverCleanupFailed',
+      failedSteps: ['restore-marker'],
+    });
+    expectNothingTouched();
+  });
+
   it('names the failed steps of the cleanup, and a save may start again', async () => {
     files.failOn('removeFile', LEFTOVER);
 

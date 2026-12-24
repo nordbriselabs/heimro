@@ -81,8 +81,11 @@ export interface RunRestoreRecoveryOptions {
   readonly loadLatch: () => RestoreLatch;
   /** Builds the adapters of the repair, which load `FileStat`. Changes nothing itself. May throw. */
   readonly loadRepair: () => RestoreRepair;
-  /** Runs the normal database start, once after the repair (`startDatabase`). */
-  readonly startDatabase: () => StartedDatabase;
+  /**
+   * Runs the normal database start, once after the repair (`startDatabase`). `markersLeft` are the
+   * markers this repair could not delete, which that start tolerates; usually none.
+   */
+  readonly startDatabase: (markersLeft: readonly string[]) => StartedDatabase;
   /** Receives an error that `startDatabase` throws against its contract. */
   readonly reportDatabaseError: ReportError;
   /** Receives every failure of the run, for logs in development builds only. */
@@ -382,8 +385,9 @@ function createRun(options: RunRestoreRecoveryOptions, trigger: RecoveryTrigger)
         const result = failed(outcome.failure, false);
         return afterFailure(outcome.news === null ? result : { ...result, news: outcome.news });
       }
+      const { markersLeft = [], ...told } = outcome;
       const start = startDatabaseAfterRestore({
-        start: options.startDatabase,
+        start: () => options.startDatabase(markersLeft),
         reportError: options.reportDatabaseError,
         scope,
       });
@@ -392,7 +396,7 @@ function createRun(options: RunRestoreRecoveryOptions, trigger: RecoveryTrigger)
       const result =
         start.outcome === 'refused'
           ? refused('start-refused', started, strayConnection)
-          : { ...outcome, started };
+          : { ...told, started };
       return { result, strayConnection };
     } catch {
       return afterFailure(failedHere('unexpected', true));

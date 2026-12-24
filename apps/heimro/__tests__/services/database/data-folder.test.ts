@@ -100,6 +100,40 @@ describe('prepareDataFolder', () => {
     expect(prepareDataFolder(files, layout)).toBe('ready');
   });
 
+  // The start repair, which runs first, could not delete it (#430).
+  describe('with a tolerated restore marker', () => {
+    const JSON_MARKER = 'restore.json';
+    const ROLLBACK_MARKER = 'restore-rollback.json';
+
+    it.each([[[JSON_MARKER]], [[ROLLBACK_MARKER]], [[JSON_MARKER, ROLLBACK_MARKER]]])(
+      'opens data/ next to %s and changes nothing',
+      (markers) => {
+        for (const name of ['data/home.db', ...markers]) files.addFile(inDocuments(name));
+        const before = files.entries();
+
+        expect(prepareDataFolder(files, layout, markers)).toBe('ready');
+        expect(files.entries()).toEqual(before);
+        expect(prepareDataFolder(files, layout)).toBe('unexpected');
+        // A restore never starts next to one.
+        expect(dataFolderIsInPlace(files, layout)).toBe(false);
+      },
+    );
+
+    it.each([
+      ['the other marker is there', ['data/home.db', ROLLBACK_MARKER]],
+      ['both markers are there', ['data/home.db', JSON_MARKER, ROLLBACK_MARKER]],
+      ['data.previous/ is there', ['data/home.db', 'data.previous/home.db', JSON_MARKER]],
+      ['data/ is missing', [JSON_MARKER]],
+      ['data/ has lost its database', ['data/files/photo.jpg', JSON_MARKER]],
+    ])('stays closed and changes nothing if %s', (_label, paths) => {
+      for (const path of paths) files.addFile(inDocuments(path));
+      const before = files.entries();
+
+      expect(prepareDataFolder(files, layout, [JSON_MARKER])).toBe('unexpected');
+      expect(files.entries()).toEqual(before);
+    });
+  });
+
   describe('leaves every other state untouched', () => {
     it.each([
       ['restore.json next to data/', ['data/home.db', 'restore.json']],

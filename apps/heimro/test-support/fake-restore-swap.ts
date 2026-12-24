@@ -391,9 +391,17 @@ function namesIn(stat: FakeFileStat, path: string): string[] {
     .filter((name) => !name.includes('/'));
 }
 
-/** The real leftover cleanup of a normal start at `now`. A ZIP ends intact if it has its full size. */
-function cleanUpAfterStart(files: FakeSwapFiles, now: number): void {
+/**
+ * The real leftover cleanup of a normal start at `now`, next to the markers this start tolerates. A ZIP
+ * ends intact if it has its full size.
+ */
+function cleanUpAfterStart(
+  files: FakeSwapFiles,
+  now: number,
+  toleratedMarkers: readonly string[] = [],
+): void {
   const stat = files.fileStat;
+  const isBlocked = toleratedMarkers.some((name) => stat.lstat(doc(name)) !== null);
   const result = runLeftoverCleanup({
     files: {
       documentDirectory: DOCUMENT,
@@ -424,11 +432,12 @@ function cleanUpAfterStart(files: FakeSwapFiles, now: number): void {
     },
     now: () => now,
     reportError: (error) => {
-      throw error;
+      if (!isBlocked || error.step !== 'restore-marker') throw error;
     },
     snapshotWritesSettled: () => false,
+    toleratedMarkers,
   });
-  expect(result).toBe('done');
+  expect(result).toBe(isBlocked ? 'restore-blocked' : 'done');
 }
 
 /** The size of the regular file at `path`, or null. */

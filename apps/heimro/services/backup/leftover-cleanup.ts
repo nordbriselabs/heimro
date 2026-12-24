@@ -3,8 +3,9 @@
  * before a restore (R0). It removes what an interrupted backup or restore left behind, so no
  * leftover blocks the next run: renames and `VACUUM INTO` never overwrite.
  *
- * It never runs with a restore marker, and it never touches `data/`: every path it names is a
- * fixed name next to `data/` or below `backups/`.
+ * It never runs with a restore marker, except one that this start tolerates (`toleratedMarkers`), and
+ * it never deletes one. It never touches `data/`: every path it names is a fixed name next to `data/`
+ * or below `backups/`.
  *
  * What a restore left of either data set is renamed, never deleted (ADR-0055 §4): `restore-staging/`
  * and `data.discard/` to `data.damaged-<ms>/`, and `pending.zip` to `kept-<ms>.zip`. No sign here
@@ -31,7 +32,7 @@ import {
   SQLITE_HEADER_BYTES,
 } from '@nordbrise/home-core';
 
-import { RESTORE_MARKERS, type EntryKind } from '../database/data-folder';
+import { isStoppedByRestoreMarker, RESTORE_MARKERS, type EntryKind } from '../database/data-folder';
 import {
   DATA_FOLDER,
   DATABASE_FILE,
@@ -171,6 +172,12 @@ export interface LeftoverCleanupOptions {
    * data lock from before its first step until that start is done, so no cleanup runs in between.
    */
   readonly snapshotWritesSettled: () => boolean;
+  /**
+   * The restore markers this start opened next to (`StartedDatabase.toleratedMarkers`), read under the
+   * data lock. The cleanup runs next to them and leaves them where they are. Missing or empty: every
+   * marker stops it.
+   */
+  readonly toleratedMarkers?: readonly string[];
 }
 
 /** Receives an error of the cleanup; the cleanup reports nothing else. */
@@ -188,10 +195,10 @@ export type ReportCleanupError = (error: LeftoverCleanupFailedError) => void;
  *   same, and a restore ends in R8 before it changes anything.
  * - `restore-blocked`: a rest of an earlier restore stays under a name the next restore needs:
  *   `restore-staging/`, `data.failed/`, `data.discard/`, `restore-check.started` or
- *   `restore-interrupted.noticed`. Everything else is done. A backup uses none of these names and runs;
- *   a restore must not start (ADR-0012, addendum on #407).
- * - `restart-required`: a restore marker exists, so nothing was touched; start-up recovery must
- *   finish that restore first, and the app asks the user to restart.
+ *   `restore-interrupted.noticed`, or a tolerated restore marker. Everything else is done. A backup uses
+ *   none of these names and runs; a restore must not start (ADR-0012, addenda on #407 and #430).
+ * - `restart-required`: a restore marker exists that is not tolerated, so nothing was touched; start-up
+ *   recovery must finish that restore first, and the app asks the user to restart.
  * - `failed`: at least one step failed. Every other step still ran, unless the documents could not
  *   be listed or `restore-staging/` may hold the only data: then nothing was touched. Nothing under
  *   `data/` was touched in any case. A backup or restore must not start (R0).
@@ -219,6 +226,8 @@ export type LeftoverCleanupStep =
   | 'data-discard'
   /** `data.failed/` is there. The cleanup never touches it: the start repair renames it. */
   | 'data-failed'
+  /** A tolerated restore marker is there. The cleanup never touches it: the start repair deletes it. */
+  | 'restore-marker'
   /**
    * Deleting the start cleanup's guard file after a cleanup that ended `done` (`runDataOperation`,
    * ADR-0025 §5). Reported only: it never fails the cleanup or stops the operation.
@@ -280,6 +289,19 @@ export class FailedDataLeftError extends Error {
 
   constructor() {
     super('the data of an undone restore is still under its first name; it was not touched');
+  }
+}
+
+/**
+ * A restore marker that the start repair could not delete is there (ADR-0012, addendum on #430); the
+ * repair tries again at every start. The marker was not touched. `message` holds no path.
+ */
+export class RestoreMarkerLeftError extends Error {
+  override readonly name = 'RestoreMarkerLeftError';
+  readonly code = 'restoreMarkerLeft';
+
+  constructor() {
+    super('the marker of an earlier restore is still there; it was not touched');
   }
 }
 
@@ -358,7 +380,7 @@ export function runLeftoverCleanup(options: LeftoverCleanupOptions): LeftoverCle
     names = files.list(documents);
   });
   if (failed) return 'failed';
-  if (names.some((name) => RESTORE_MARKERS.includes(name))) return 'restart-required';
+  if (isStoppedByRestoreMarker(names, options.toleratedMarkers)) return 'restart-required';
 
   const inDocuments = (name: string): string => joinPath(documents, name);
   /** Renames `name` to a free `data.damaged-<ms>/`, with `suffix` at its end. */
@@ -416,6 +438,9 @@ export function runLeftoverCleanup(options: LeftoverCleanupOptions): LeftoverCle
   if (mayMoveDiscard) attemptForRestore('data-discard', () => setAside(DATA_DISCARD_FOLDER));
   attemptForRestore('data-failed', () => {
     if (names.includes(DATA_FAILED_FOLDER)) throw new FailedDataLeftError();
+  });
+  attemptForRestore('restore-marker', () => {
+    if (names.some((name) => RESTORE_MARKERS.includes(name))) throw new RestoreMarkerLeftError();
   });
   keepPendingZips({ files, safety, now: options.now, report });
   attempt('manual-backups', () =>

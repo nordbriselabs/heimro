@@ -126,6 +126,70 @@ describe('runLeftoverCleanup', () => {
     },
   );
 
+  describe('next to a restore marker that this start tolerates (#430)', () => {
+    const MARKER = `${FAKE_DOCUMENT_DIRECTORY}/restore.json`;
+    const runNextTo = (files: FakeLeftoverFiles) => {
+      const errors: unknown[] = [];
+      const result = runLeftoverCleanup({
+        files,
+        now: () => NOW,
+        reportError: (error) => errors.push(error),
+        snapshotWritesSettled: () => true,
+        toleratedMarkers: ['restore.json'],
+      });
+      return { result, errors };
+    };
+
+    it('cleans up, keeps the marker and every ZIP, and blocks a restore', () => {
+      const files = createFakeLeftoverFiles();
+      withLiveData(files);
+      files.addFile(MARKER);
+      files.addFile(PENDING_ZIP, new Uint8Array([7]));
+      files.addFile(SAFETY_ZIP, storedZip());
+      files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/backup-work/database.sqlite`);
+
+      for (let start = 0; start < 3; start += 1) {
+        const { result, errors } = runNextTo(files);
+        expect(result).toBe('restore-blocked');
+        expect(stepsOf(errors)).toEqual(['restore-marker']);
+        expect((errors[0] as Error).cause).toMatchObject({ code: 'restoreMarkerLeft' });
+      }
+
+      expect(files.entries()).toEqual(
+        [
+          'backups',
+          'backups/safety',
+          KEPT,
+          'backups/safety/safety.zip',
+          ...LIVE_DATA,
+          'restore.json',
+        ].sort(),
+      );
+    });
+
+    it('is done once the marker is gone', () => {
+      const files = createFakeLeftoverFiles();
+      withLiveData(files);
+
+      expect(runNextTo(files)).toEqual({ result: 'done', errors: [] });
+    });
+
+    it.each([
+      ['another marker', 'restore-rollback.json'],
+      ['data.previous/', 'data.previous/home.db'],
+    ])('touches nothing if %s is there as well', (_label, name) => {
+      const files = createFakeLeftoverFiles();
+      withLiveData(files);
+      files.addFile(MARKER);
+      files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/${name}`);
+      files.addFile(PENDING_ZIP);
+      const before = files.entries();
+
+      expect(runNextTo(files)).toEqual({ result: 'restart-required', errors: [] });
+      expect(files.entries()).toEqual(before);
+    });
+  });
+
   it('fails and touches nothing if the document directory cannot be listed', () => {
     const files = createFakeLeftoverFiles();
     files.addFile(PENDING_ZIP);

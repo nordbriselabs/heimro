@@ -383,6 +383,32 @@ describe('startDatabase', () => {
       expect(startDatabase(deps).dataFolder).toBe('unexpected');
     });
 
+    it('names the tolerated markers only if the data folder passed the check (#430)', () => {
+      const toleratedMarkers = ['restore.json'];
+      files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/restore.json`);
+      const closed = startDatabase({ ...deps, toleratedMarkers });
+      expect(closed.status).toMatchObject({ reason: 'data-folder-unexpected' });
+      expect(closed).not.toHaveProperty('toleratedMarkers');
+
+      files.addFile(`${DATA_DIRECTORY}/home.db`);
+      expect(startDatabase({ ...deps, toleratedMarkers })).toMatchObject({
+        status: { kind: 'ready' },
+        toleratedMarkers,
+      });
+      expect(startDatabase({ ...deps, toleratedMarkers: [] })).not.toHaveProperty(
+        'toleratedMarkers',
+      );
+
+      // Also in safe mode, whose backup has to run.
+      mockedRun.mockImplementation(() => {
+        throw databaseError(migrationFailedDetail);
+      });
+      expect(startDatabase({ ...deps, toleratedMarkers })).toMatchObject({
+        status: { kind: 'failed' },
+        toleratedMarkers,
+      });
+    });
+
     it('records null when the start ended before the check returned', () => {
       const failingFiles = {
         ...files,

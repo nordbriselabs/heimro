@@ -111,7 +111,8 @@ deletes such a folder.
    - no `data/`: `data.previous/` → `data/`.
 3. **Still no `data/`, but `data.discard/`:** `data.discard/` → `data/`.
 4. **What is left of `restore-staging/`, `data.failed/` and `data.discard/`:** aside.
-5. Delete `restore-check.started`, then `restore-rollback.json` and `restore.json`.
+5. Delete `restore-check.started`, then `restore-rollback.json` and `restore.json`. What happens if a marker cannot
+   be deleted is in the addendum of ADR-0012 on #430.
 
 Then the database opens through the normal start. The rules behind it:
 

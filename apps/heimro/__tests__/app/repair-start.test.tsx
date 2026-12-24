@@ -1032,10 +1032,39 @@ describe('the result of the repair (#305, ADR-0046 §6)', () => {
     ['restored', interruptedRestore, 'restored', RESTORED],
     ['undone', rolledBackAndMarked, 'old', UNDONE],
   ])(
-    'says "%s" after the retry if only the marker was left',
+    'says "%s" once and shows the data at every start if the marker cannot be deleted (#430)',
     async (_label, arrange, data, title) => {
       arrange();
-      failCalls((call) => /^(unlink|delete) restore\.json$/.test(call));
+      for (let start = 0; start < 3; start += 1) {
+        failCalls((call) => /^(unlink|delete) restore\.json$/.test(call));
+        await openApp();
+        await drawNotice();
+        await settle();
+
+        expectHomeShows(data);
+        expect(titles()).toEqual([title]);
+        expect(entries().filter((name) => name.startsWith('restore'))).toEqual(['restore.json']);
+        expect(await cleanupRun()).toBe('restore-blocked');
+        expect(await globalThis.__nordbriseHeimroStartHousekeeping).toMatchObject({ kind: 'ran' });
+        await screen.unmount();
+        endProcess();
+      }
+    },
+  );
+
+  it.each<[string, () => void, DataSet, string]>([
+    ['restored', interruptedRestore, 'restored', RESTORED],
+    ['undone', rolledBackAndMarked, 'old', UNDONE],
+  ])(
+    'says "%s" after the retry if nobody knew whether the marker may stay',
+    async (_label, arrange, data, title) => {
+      arrange();
+      let isUnclear = false;
+      failCalls((call) => {
+        const isDelete = /^(unlink|delete) restore\.json$/.test(call);
+        isUnclear ||= isDelete;
+        return isDelete || (isUnclear && call === 'lstat data');
+      });
       await openApp();
       await drawNotice();
       await settle();

@@ -116,6 +116,13 @@ export interface StartedDatabase {
    * with `restore-recovery-failed`.
    */
   readonly dataFolder: DataFolderCheck | null;
+  /**
+   * The restore markers this start was allowed to open next to (`StartDatabaseDeps.toleratedMarkers`);
+   * missing if there are none. They count only while the slot holds this start: what replaces it
+   * tolerates nothing. While they are here, no restore starts (`data-operation.ts`), so no marker with
+   * the same name can be a newer one.
+   */
+  readonly toleratedMarkers?: readonly string[];
 }
 
 /** What `startDatabase` needs from the platform. */
@@ -125,6 +132,11 @@ export interface StartDatabaseDeps {
   readonly files: DatabaseFiles;
   /** The clock (copy name, `applied_at`) and the UUID v7 generator (device ID). */
   readonly syncDeps: SyncDeps;
+  /**
+   * The restore markers that the start repair, right before this start, could not delete and found in no
+   * one's way (`RestoreRecoveryOutcome.markersLeft`). Missing for every other start.
+   */
+  readonly toleratedMarkers?: readonly string[];
   /**
    * Receives every error the start turns into a failed status, and every failed deletion of an
    * old copy (`SnapshotRemovalFailedError`, which leaves the status `ready`), for logs in
@@ -155,12 +167,24 @@ export interface StartDatabaseDeps {
  * never turn a ready start into a failed one.
  */
 export function startDatabase(deps: StartDatabaseDeps): StartedDatabase {
+  const { toleratedMarkers = [] } = deps;
+  const started = openAndMigrate(deps, toleratedMarkers);
+  // Only next to a data folder that passed its check: nothing else may go on with a marker.
+  if (toleratedMarkers.length === 0 || started.dataFolder !== 'ready') return started;
+  return { ...started, toleratedMarkers };
+}
+
+/** The steps of `startDatabase`. */
+function openAndMigrate(
+  deps: StartDatabaseDeps,
+  toleratedMarkers: readonly string[],
+): StartedDatabase {
   const reportError = reportingThatNeverThrows(deps.reportError);
   let connection: OpenedDatabase | null = null;
   let dataFolder: DataFolderCheck | null = null;
   try {
     const layout = databaseLayout(supportedDocumentDirectory(deps.files.documentDirectory));
-    const dataCheck = prepareDataFolder(deps.files, layout);
+    const dataCheck = prepareDataFolder(deps.files, layout, toleratedMarkers);
     // Set only once both checks returned: `ready` lets the start cleanup delete old backups.
     dataFolder = dataCheck === 'ready' ? prepareSnapshotsFolder(deps.files, layout) : dataCheck;
     if (dataFolder !== 'ready') {

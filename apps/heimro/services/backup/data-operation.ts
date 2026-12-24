@@ -6,6 +6,9 @@
  * backup (ADR-0012, addendum on #407). If the operation may run, it also deletes the crash guard of the
  * start cleanup (ADR-0025 §5), so the next start runs the start cleanup again.
  *
+ * If this start opened next to a restore marker that cannot be deleted, a backup runs. A restore ends
+ * before the cleanup, with nothing touched (ADR-0012, addendum on #430).
+ *
  * While the database slot holds `restore-recovery-failed`, nothing starts and nothing is deleted
  * either (#350): the leftovers may be all that makes the start after a reload check for a
  * connection that is still open (`restore-check.started`).
@@ -16,6 +19,7 @@ import type { StartedDatabase } from '../database/start-database';
 import type { DataLock } from './data-lock';
 import {
   LeftoverCleanupFailedError,
+  RestoreMarkerLeftError,
   runLeftoverCleanup,
   type LeftoverCleanupOptions,
   type LeftoverCleanupStep,
@@ -104,10 +108,19 @@ export function runDataOperation<T, Refusal>(
   return options.lock.runExclusive(async (): Promise<Outcome> => {
     const refusal = options.refuse?.() ?? null;
     if (refusal !== null) return { status: 'refused', refusal };
-    if (isLockedAfterRestore(options.heldStart())) return { status: 'restart-required' };
+    const held = options.heldStart();
+    if (isLockedAfterRestore(held)) return { status: 'restart-required' };
+    const toleratedMarkers = held?.toleratedMarkers ?? [];
+    if (options.kind === 'restore' && toleratedMarkers.length > 0) {
+      // Also if the marker is gone by now: this start would tolerate the new one of that name, too.
+      const error = new LeftoverCleanupFailedError('restore-marker', new RestoreMarkerLeftError());
+      options.cleanup.reportError(error);
+      return { status: 'cleanup-failed', code: error.code, failedSteps: [error.step] };
+    }
     const reportedSteps: LeftoverCleanupStep[] = [];
     const cleanup = runLeftoverCleanup({
       ...options.cleanup,
+      toleratedMarkers,
       reportError: (error) => {
         reportedSteps.push(error.step);
         options.cleanup.reportError(error);
