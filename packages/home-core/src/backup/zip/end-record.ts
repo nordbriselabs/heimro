@@ -1,9 +1,10 @@
 /**
  * Whether a finished archive still ends the way the ZIP writer ends it (ADR-0012, sections 5, 6
  * and 9). expo-file-system has no `fsync`, so a power loss can cut a just-written file short; the
- * app offers a ZIP for sharing or restoring only if its end record is intact, and deletes a leftover
- * `pending.zip.partial` only if it is not. This is the cheap check of the last bytes, for backups and support
- * data alike; a restore still reads the whole archive strictly (`copyBackupEntries`).
+ * app offers a ZIP for sharing or restoring only if its end record is intact, and deletes a
+ * leftover `pending.zip.partial` only if it is not. This is the cheap check of the last bytes, for
+ * backups and support data alike; a restore still reads the whole archive strictly
+ * (`copyBackupEntries`).
  */
 
 import {
@@ -69,8 +70,8 @@ export function hasIntactEndRecord(tail: Uint8Array, fileSize: number): boolean 
 
 /**
  * The values the end records hold, taken from the ZIP64 end record where the end record marks a
- * field with `0xFFFF` or `0xFFFFFFFF`, so each fits the field the writer puts it in. Null if the tail is too short for the records it needs or a
- * 64-bit value is beyond `Number.MAX_SAFE_INTEGER`.
+ * field with `0xFFFF` or `0xFFFFFFFF`, so each fits the field the writer puts it in. Null if the
+ * tail is too short for the records it needs or a 64-bit value is beyond `Number.MAX_SAFE_INTEGER`.
  */
 function claimedEndValues(tail: Uint8Array): ZipEndValues | null {
   if (tail.length < END_LENGTH) return null;

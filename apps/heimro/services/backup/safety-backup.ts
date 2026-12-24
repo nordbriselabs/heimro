@@ -1,7 +1,9 @@
 /**
  * R8 of a restore: the safety backup of the current data into `backups/safety/pending.zip`
  * (ADR-0012 R8 and §6, as replaced by ADR-0013 §6). It runs B2–B9 through `runBackupSteps`, the
- * same pipeline as the manual backup, and adds what ADR-0013 §6 asks of a restore:
+ * same pipeline as the manual backup, and adds what ADR-0013 §6 asks of a restore. Before all of it
+ * R8 checks that `pending.zip` and `pending.zip.partial` are free, and otherwise ends as `failed`
+ * (`target-exists`) without opening, writing or offering anything (ADR-0055 §4).
  *
  * 0. **No handle on `data/home.db`** (R0 lets a restore start then): `reopen` opens it again,
  *    with ADR-0011's connection setup and no migration. If SQLite says twice that it cannot read the
@@ -29,7 +31,8 @@
  * only read, under the restore's data lock. `pending.zip` appears only by B8's rename after the
  * read-back, so its name always means complete and verified. Every leftover of a crash or failure
  * (`backup-work/`, `pending.zip(.partial)`) is one the leftover cleanup of the next start or R0
- * deletes or keeps under another name; `safety.zip` and the manual backup stay. Until R9 writes the marker, a crash anywhere leaves `data/` as it was.
+ * deletes or keeps under another name; `safety.zip` and the manual backup stay. Until R9 writes the
+ * marker, a crash anywhere leaves `data/` as it was.
  *
  * The caller holds the data lock and ran R0–R7; it writes the marker (R9) with `safety` `zip` after
  * `done`, or `folder` after a confirmed fallback. If the restore ends before R9 (ADR-0012 R9), it
@@ -137,9 +140,10 @@ export type SafetyBackupOutcome =
     }
   /**
    * No handle on `data/home.db`, even after `reopen`, because SQLite cannot read it: nothing was
-   * written. The app asks a second time; if confirmed, the marker gets `safety` `folder` and P1
-   * keeps the old data as `data.damaged-<created_at>/` (ADR-0013 §6, point 0, as amended by
-   * ADR-0052). Otherwise the restore ends.
+   * written, and nothing sits at `pending.zip` or `pending.zip.partial`. The app asks a
+   * second time; if confirmed, the marker gets `safety` `folder` and P1 keeps the old data as
+   * `data.damaged-<created_at>/` (ADR-0013 §6, point 0, as amended by ADR-0052). Otherwise the
+   * restore ends.
    */
   | { readonly status: 'folder-fallback-offered'; readonly reason: 'no-handle' }
   /** The user cancelled before the rename; the partial outputs are deleted. */
@@ -155,6 +159,8 @@ export type SafetyBackupOutcome =
       readonly protectingFailed?: ProtectingFailed;
     };
 
+type FailedOutcome = Extract<SafetyBackupOutcome, { readonly status: 'failed' }>;
+
 const NO_HANDLE = Object.freeze({
   status: 'folder-fallback-offered',
   reason: 'no-handle',
@@ -163,8 +169,9 @@ const NO_HANDLE = Object.freeze({
 /**
  * Something already sits at `pending.zip` or `pending.zip.partial`. R0's leftover cleanup frees
  * both names, so either that failed, which it only reports, or there is a bug. R8 neither runs a
- * backup that the final rename would refuse nor deletes what it did not write. The partial file can be a finished backup whose rename a power loss
- * undid (ADR-0055 §4), and `runBackupSteps` would overwrite or delete it.
+ * backup that the final rename would refuse, nor deletes what it did not write, nor offers the
+ * folder fallback (`refuseTakenNames`). The partial file can be a finished backup whose rename a
+ * power loss undid (ADR-0055 §4), and `runBackupSteps` would overwrite or delete it.
  *
  * `target-exists` is reused here although home-core describes it for B2's working copy path
  * (`DatabaseErrorDetail`): the meaning – an entry sits where the backup must write, nothing was
@@ -192,6 +199,10 @@ const RERUN_STEP = 'R8-rerun';
  */
 export async function runSafetyBackup(options: SafetyBackupOptions): Promise<SafetyBackupOutcome> {
   if (options.signal.aborted) return CANCELLED;
+  const zipPath = pendingZipPath(options.files.documentDirectory);
+  const refused = refuseTakenNames(options, zipPath);
+  if (refused !== null) return refused;
+
   const source = await openSource(options.source);
   // A handle `reopen` opened stays the caller's to close (`SafetyBackupSource`), so dropping the
   // steps here leaves nothing open that the caller does not know about.
@@ -199,8 +210,7 @@ export async function runSafetyBackup(options: SafetyBackupOptions): Promise<Saf
   if (source.status === 'unreadable') return NO_HANDLE;
   if (source.status === 'failed') return source;
 
-  const zipPath = pendingZipPath(options.files.documentDirectory);
-  const prepared = prepareSafetyFolder(options, zipPath);
+  const prepared = prepareSafetyFolder(options);
   if (prepared !== null) return prepared;
 
   return runBackupSteps({
@@ -230,31 +240,43 @@ function safetyFolderPath(documentDirectory: string): string {
 }
 
 /**
- * Creates `backups/` and `backups/safety/` if missing, sets the device backup attribute on
- * `backups/` (ADR-0039 §3; a failure is only reported) and refuses an entry at `pending.zip` or
- * `pending.zip.partial`. Returns the failure, or null when R8 may write. Never touches `safety.zip`.
+ * Refuses an entry at `pending.zip` or `pending.zip.partial`, and a name that cannot be checked.
+ * Returns the failure, or null if both names are free. Changes nothing.
+ *
+ * It runs once, before anything else, so no way to the folder fallback leads past it, and it never
+ * meets a partial file of this run. Next to an entry of someone else the fallback would not be
+ * safe: with `safety` `folder` in the marker, a start could delete the entry, or replace the older
+ * `safety.zip` with it.
  */
-function prepareSafetyFolder(
-  options: SafetyBackupOptions,
-  zipPath: string,
-): Extract<SafetyBackupOutcome, { readonly status: 'failed' }> | null {
+function refuseTakenNames(options: SafetyBackupOptions, zipPath: string): FailedOutcome | null {
   const { files } = options;
-  const backups = joinPath(files.documentDirectory, BACKUPS_FOLDER);
-  let namesAreFree: boolean;
   try {
-    ensureFolders(files, [backups, safetyFolderPath(files.documentDirectory)]);
-    namesAreFree = [zipPath, `${zipPath}${PARTIAL_SUFFIX}`].every(
-      (path) => files.kind(path) === 'missing',
-    );
+    const names = [zipPath, `${zipPath}${PARTIAL_SUFFIX}`];
+    if (names.every((path) => files.kind(path) === 'missing')) return null;
   } catch (error) {
     return failed(options, { failure: FOLDER_FAILURE, error, phase: 'B2' });
   }
-  excludeFolderFromDeviceBackup(options, BACKUPS_FOLDER);
-  if (namesAreFree) return null;
   // Reported like a step's failure, with a name of its own, since no error caused it.
   const { code, step } = PENDING_EXISTS_FAILURE;
   options.report({ name: FAILURE_NAME, code, step });
   return { status: 'failed', failure: PENDING_EXISTS_FAILURE };
+}
+
+/**
+ * Creates `backups/` and `backups/safety/` if missing and sets the device backup attribute on
+ * `backups/` (ADR-0039 §3; a failure is only reported). Returns the failure, or null when R8 may
+ * write. Never touches `safety.zip`.
+ */
+function prepareSafetyFolder(options: SafetyBackupOptions): FailedOutcome | null {
+  const { files } = options;
+  const backups = joinPath(files.documentDirectory, BACKUPS_FOLDER);
+  try {
+    ensureFolders(files, [backups, safetyFolderPath(files.documentDirectory)]);
+  } catch (error) {
+    return failed(options, { failure: FOLDER_FAILURE, error, phase: 'B2' });
+  }
+  excludeFolderFromDeviceBackup(options, BACKUPS_FOLDER);
+  return null;
 }
 
 /**

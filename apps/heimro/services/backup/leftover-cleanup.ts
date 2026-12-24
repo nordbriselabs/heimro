@@ -253,8 +253,8 @@ export function isSnapshotPartialName(name: string): boolean {
  * a failure is reported only), every `*.partial` file directly in the document directory, a
  * `backups/safety/pending.zip.partial` that is cut short, and the manual-backup folders that
  * `cleanManualBackups` lets go. If `snapshotWritesSettled`, every regular file in `snapshots/` that
- * `isSnapshotPartialName` accepts; a failure there is reported only (`snapshot-partial`). Finished copies stay: their retention runs after a
- * migration (`snapshot-retention.ts`), never here.
+ * `isSnapshotPartialName` accepts; a failure there is reported only (`snapshot-partial`). Finished
+ * copies stay: their retention runs after a migration (`snapshot-retention.ts`), never here.
  *
  * Renames `data.discard/` to `data.damaged-<ms>/`, whatever `safety.zip` looks like, and what
  * `keepPendingZips` finds. Without a `data/` folder `data.discard/` stays, and the cleanup fails.
@@ -337,7 +337,8 @@ function removeEntry(files: LeftoverFiles, path: string): void {
  * Deletes `path` if it is a regular file: for the names that are only ever single files
  * (`restore-interrupted.noticed`, `restore-recovery.started`, and `start-cleanup.started` in
  * `start-cleanup-guard.ts`; ADR-0025 §5, ADR-0046 §3). A folder there is refused, and a link or
- * another entry type is refused by `kind` (#175), so neither is deleted or followed. Nothing at `path` is fine.
+ * another entry type is refused by `kind` (#175), so neither is deleted or followed. Nothing at
+ * `path` is fine.
  *
  * @throws {EntryNotAFileError} if a folder sits at `path`.
  * @throws whatever `files` throws, before or instead of the delete.

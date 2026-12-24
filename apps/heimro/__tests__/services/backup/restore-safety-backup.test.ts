@@ -635,6 +635,27 @@ describe('R8 after opening the database failed', () => {
     expectNothingWritten();
   });
 
+  // No `unreadable` either: nothing may offer to set `data/` aside while the entry is there.
+  it.each([PENDING, `${PENDING}.partial`])(
+    'offers no fallback next to %s, and names nothing unreadable',
+    async (path) => {
+      failedToOpen();
+      const foreign = storedZip();
+      writeBytes(inDocuments(path), foreign);
+      const before = entries();
+      const home = recordHome();
+      mockCurrent.setupResultCodes = [11];
+
+      expect(await run()).toEqual({
+        status: 'failed',
+        failure: { code: 'snapshot-failed', step: 'B2', reason: 'target-exists' },
+      });
+      expect(home).toEqual([]);
+      expect(entries()).toEqual(before);
+      expect(readBytesOf(inDocuments(path))).toEqual(foreign);
+    },
+  );
+
   it.each([11, 26])('goes on with the safety backup if code %s does not return', async (code) => {
     failedToOpen();
     const home = recordHome();
