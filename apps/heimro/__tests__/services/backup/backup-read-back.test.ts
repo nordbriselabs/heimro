@@ -154,6 +154,7 @@ async function written(schemaVersion = SCHEMA_VERSION): Promise<Written> {
       { storedPath: PHOTO, size: photo.length },
     ],
     missingFiles: [],
+    liveDataSynced: true,
   };
   const archive = await writeBackupArchive(snapshot, {
     documentDirectory: DOCUMENT,

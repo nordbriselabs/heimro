@@ -64,6 +64,12 @@ export interface BackupSnapshot {
   readonly files: readonly BackupSnapshotFile[];
   /** The referenced stored paths without a file (`missing_files`), sorted, each once. */
   readonly missingFiles: readonly string[];
+  /**
+   * Whether B3 asked the drive to flush, after B2 read the live database (`requestFullSync`): a power
+   * loss then does not take entries out of `data/home.db` that this snapshot holds. If false, the
+   * snapshot itself is complete, but no earlier backup may go (ADR-0054, addendum of #425).
+   */
+  readonly liveDataSynced: boolean;
 }
 
 /**
@@ -105,6 +111,7 @@ export async function createBackupSnapshot(
       checks: checked.checks,
       files: collected.files,
       missingFiles: collected.missingFiles,
+      liveDataSynced: checked.liveDataSynced,
     });
   } catch (error) {
     throw isSnapshotError(error) ? error : mapSnapshotFailure(error, site);

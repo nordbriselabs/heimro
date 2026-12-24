@@ -74,6 +74,9 @@ const SUPPORT = 'Support kontaktieren';
 const WAIT_FOR_ARRIVAL = /^Erst ein neues Backup erstellen, wenn die Datei am Ziel/;
 const KEEP_HEIMRO = 'Heimro selbst und die Daten von Heimro dabei nicht löschen';
 const UNENCRYPTED = /nicht verschlüsselt und enthält alles/;
+const NOT_SYNCED =
+  /^Heimro konnte nicht sicherstellen, dass .* dauerhaft auf diesem Gerät gespeichert sind[.] .* kein früheres ersetzt[.]/;
+const NEXT_ALL = /^Heimro ganz schließen: .* höchstens ein weiteres Backup .* Support/;
 
 const button = (name: string) => screen.getByRole('button', { name });
 const noButton = (name: string) => screen.queryByRole('button', { name });
@@ -119,6 +122,7 @@ describe('from the tap to the shared file', () => {
     checks: 'full',
     files: [],
     missingFiles: ['photo/a.jpg', 'photo/b.jpg'],
+    liveDataSynced: true,
   };
 
   /** The real flow over `files`, whose archive step waits for `gate`. */
@@ -126,11 +130,12 @@ describe('from the tap to the shared file', () => {
     files: FakeLeftoverFiles,
     source: BackupSource,
     gate: Promise<void> = Promise.resolve(),
+    snapshot: BackupSnapshot = SNAPSHOT,
   ): BackupService {
     const steps: BackupSteps = {
       createSnapshot: (path) => {
         files.addFile(path);
-        return Promise.resolve(SNAPSHOT);
+        return Promise.resolve(snapshot);
       },
       writeArchive: async (_snapshot, partialPath) => {
         await gate;
@@ -255,6 +260,22 @@ describe('from the tap to the shared file', () => {
 
     expect(screen.getByText('Backup erstellt und geprüft')).toBeOnTheScreen();
     expect(screen.getByText(/^Heimro konnte nicht prüfen, welche früheren/)).toBeOnTheScreen();
+    expect(files.bytesOf(PREVIOUS_ZIP)).toBeDefined();
+  });
+
+  // ADR-0054, addendum of #425.
+  it('says that it replaced nothing when the data was not fully synced', async () => {
+    const files = createFakeLeftoverFiles();
+    files.addFile(PREVIOUS_ZIP, storedZip());
+    files.addFile(`${DOCUMENTS}/backups/manual/${PREVIOUS_MS}/origin-${DEVICE_ID}.mark`);
+    const source: BackupSource = { kind: 'normal', recordLastBackupAt: () => undefined };
+    const snapshot = { ...SNAPSHOT, missingFiles: [], liveDataSynced: false };
+    await render(<BackupScreen service={realService(files, source, undefined, snapshot)} />);
+
+    await press(CREATE);
+
+    expect(screen.getByText('Backup erstellt und geprüft')).toBeOnTheScreen();
+    expect(screen.getByText(NOT_SYNCED)).toBeOnTheScreen();
     expect(files.bytesOf(PREVIOUS_ZIP)).toBeDefined();
   });
 
@@ -706,6 +727,17 @@ describe('a previous backup that could not be protected', () => {
     expect(screen.getByText(/^Heimro konnte nicht prüfen, welche früheren/)).toBeOnTheScreen();
     expect(screen.getByText(NEXT)).toBeOnTheScreen();
     expect(screen.queryByRole('button', { name: /^Backup vom .* teilen/ })).toBeNull();
+    expect(button(SUPPORT)).toBeOnTheScreen();
+  });
+
+  it('is not named if the data was not fully synced: then none was replaced', async () => {
+    await endWith(unprotected('not-synced'));
+
+    expect(screen.getByText('Backup erstellt und geprüft')).toBeOnTheScreen();
+    expect(screen.getByText(NOT_SYNCED)).toBeOnTheScreen();
+    expect(screen.getByText(NEXT_ALL)).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: /^Backup vom .* teilen/ })).toBeNull();
+    expect(button(SHARE_NEW)).toBeOnTheScreen();
     expect(button(SUPPORT)).toBeOnTheScreen();
   });
 

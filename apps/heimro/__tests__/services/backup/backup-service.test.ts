@@ -73,6 +73,7 @@ const SNAPSHOT: BackupSnapshot = Object.freeze({
   checks: 'full',
   files: [],
   missingFiles: ['photo/0194f3a2-7c1e-7abc-8def-0123456789ab.jpg'],
+  liveDataSynced: true,
 });
 
 /** What the fake B2–B4 return: a snapshot with a missing file, unless a describe changes it. */
@@ -1232,6 +1233,51 @@ describe('runManualBackup', () => {
         warnings: [{ step: 'previous-backup', code: 'error' }],
       },
     };
+
+    // ADR-0054, addendum of #425: after a power loss the database may lack what these backups hold.
+    it.each<LiveDataMode['kind']>(['normal', 'safe'])(
+      '%s: deletes nothing and warns when the live data was not fully synced',
+      async (kind) => {
+        const files = backupFiles();
+        const steps = withMarkedAndUnmarkedAfterB1(files);
+        const attempt = `${MANUAL}/${OLDER_MS - 1000}`;
+        files.addDirectory(attempt);
+        files.failOn('removeDirectory', attempt); // B1 leaves it, so B8 meets it.
+        const removed: string[] = [];
+        snapshotOfRun = { ...SNAPSHOT, missingFiles: [], liveDataSynced: false };
+        const normal = normalMode();
+        const { options, reports } = manualOptions(
+          {
+            ...files,
+            removeDirectory: (path) => {
+              removed.push(path);
+              files.removeDirectory(path);
+            },
+          },
+          { mode: kind === 'normal' ? normal : { kind: 'safe' }, steps },
+        );
+
+        const outcome = await runManualBackup(options);
+
+        expect(outcome).toEqual({
+          status: 'done',
+          value: {
+            ...DONE_WITHOUT_WARNINGS.value,
+            warnings: [{ step: 'sync-live-data', code: 'error' }],
+          },
+        });
+        expect(files.kind(ZIP)).toBe('file');
+        for (const zip of [PREVIOUS_ZIP, OLDER_ZIP, UNMARKED_ZIP]) {
+          expect(files.kind(zip)).toBe('file');
+        }
+        // Once by the cleanup of B1, never by B8.
+        expect(removed.filter((path) => path !== BACKUP_WORK)).toEqual([attempt]);
+        expect(normal.recorded).toEqual(kind === 'normal' ? [NOW] : []);
+        expect(reports).toEqual([
+          { name: 'BackupWarning', code: 'error', step: 'sync-live-data' },
+        ]);
+      },
+    );
 
     it('in safe mode keeps every marked folder and deletes the unmarked', async () => {
       const files = backupFiles();

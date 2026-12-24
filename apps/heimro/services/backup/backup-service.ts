@@ -162,14 +162,24 @@ export interface NotProtectedWarning {
   readonly takenAt: number | null;
 }
 
+/**
+ * The live data the backup was made from could not be fully synced (`BackupSnapshot.liveDataSynced`):
+ * after a power loss the database may lack entries that an earlier backup holds. So B8 deletes none
+ * (ADR-0054, addendum of #425). In memory only, at most one per backup.
+ */
+export interface NotSyncedWarning {
+  readonly step: 'sync-live-data';
+  readonly code: 'error';
+}
+
 /** What did not work although the new backup is done. */
-export type BackupWarning = AfterRenameWarning | NotProtectedWarning;
+export type BackupWarning = AfterRenameWarning | NotProtectedWarning | NotSyncedWarning;
 
 /** How the backup steps ended. */
 export type BackupStepsOutcome =
   /**
    * The ZIP is verified under its final name; `warnings` lists the earlier backups that could not be
-   * protected, then the steps after the rename that failed.
+   * protected, then a failed sync of the live data, then the steps after the rename that failed.
    */
   | {
       readonly status: 'done';
@@ -326,16 +336,36 @@ export async function runBackupSteps(options: BackupStepsOptions): Promise<Backu
     deletePartialOutputs(options, work);
     return upToRename;
   }
-  const { earlier } = upToRename;
-  const missingFiles = upToRename.snapshot.missingFiles.length;
+  const { earlier, snapshot } = upToRename;
+  const missingFiles = snapshot.missingFiles.length;
+  const notSynced = notSyncedWarnings(options, snapshot);
+  const replaceable = notSynced.length === 0 ? earlier.replaceable : [];
   return {
     status: 'done',
     zipPath: options.zipPath,
     missingFiles,
     protectedFolders: missingFiles > 0 ? earlier.protectedFolders : [],
     fromOtherData: earlier.fromOtherData,
-    warnings: [...earlier.notProtected, ...stepsAfterRename(options, work, earlier.replaceable)],
+    warnings: [
+      ...earlier.notProtected,
+      ...notSynced,
+      ...stepsAfterRename(options, work, replaceable),
+    ],
   };
+}
+
+/**
+ * The warning that B8 must delete nothing, reported, or none (ADR-0054, addendum of #425). The new
+ * backup itself is complete, so it ends `done`. A safety backup replaces no earlier one: no warning.
+ */
+function notSyncedWarnings(
+  { origin, report }: BackupStepsOptions,
+  { liveDataSynced }: BackupSnapshot,
+): readonly NotSyncedWarning[] {
+  if (origin === undefined || liveDataSynced) return [];
+  const warning: NotSyncedWarning = { step: 'sync-live-data', code: 'error' };
+  report({ name: WARNING_WITHOUT_ERROR, ...warning });
+  return [warning];
 }
 
 function workPaths(options: BackupStepsOptions): WorkPaths {
@@ -698,6 +728,7 @@ class InvalidBackupTimeError extends Error {
  * a `keep.mark` and without a file that is missing now. A judged folder with nothing to restore needs
  * no confirmation. Safe mode also keeps every backup from normal mode that may be restorable and every
  * unjudged folder. A folder with a `*.partial` that may be finished always stays (addendum point 5).
+ * If B3 could not fully sync the live data, nothing is deleted at all (addendum of #425).
  * Outside safe mode `last_backup_at` is set to `<ms>`, so the reminder and the backup screen share one
  * date; then B9. In normal mode the empty marker
  * `normal-mode.mark` goes into `<ms>/` right after the folder is created and before B2 (ADR-0034
