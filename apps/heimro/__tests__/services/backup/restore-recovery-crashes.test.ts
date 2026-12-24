@@ -402,8 +402,8 @@ function failsAt(name: string): SwapStart {
 const SECOND_CONNECTION = 'a second connection to home.db';
 
 describe('a power loss undoes changes after a passed restore (ADR-0055 §6, A to D and F)', () => {
-  /** What the power loss leaves of the marker, if it is there: some of it, nothing, all. */
-  const markerLengths = [undefined, 0, VALID.length] as const;
+  /** What is left of a marker that came back: all of it, nothing, some of it. */
+  const markerLengths = [null, 0, 100] as const;
 
   /**
    * Loses every selection of `changes` from `used`, starts again, and expects the app with `entry` in
@@ -418,9 +418,13 @@ describe('a power loss undoes changes after a passed restore (ADR-0055 §6, A to
   ): Promise<Set<string>> {
     const rows = new Set<string>();
     const seen = new Set<string>();
+    const markers = new Set<number>();
     for (const lost of selectionsOf(changes)) {
+      const back = losePower(used, undefined, lost);
       for (const length of markerLengths) {
-        const state = losePower(used, length, lost);
+        const state = length === null ? back : losePower(back, length);
+        const text = textOf(state, MARKER);
+        if (text !== null) markers.add(text.length);
         const key = JSON.stringify(state);
         if (seen.has(key)) continue;
         seen.add(key);
@@ -440,6 +444,9 @@ describe('a power loss undoes changes after a passed restore (ADR-0055 §6, A to
         expect(isReadable ? ['restored'] : silent).toContain(next.automatic?.status);
       }
     }
+    // If a marker could come back, it did: whole, empty and cut short.
+    const canReturn = changes.some((change) => change.kind === 'delete' && change.path === MARKER);
+    expect(markers.size).toBe(canReturn ? 3 : 0);
     return rows;
   }
 
