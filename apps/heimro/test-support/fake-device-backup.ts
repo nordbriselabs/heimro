@@ -213,6 +213,9 @@ export async function runDeviceBackup(
         checks: 'full',
         files: [],
         missingFiles: [...missingFiles],
+        // `home.db` never loses a committed entry here, so nothing on this device tests the sync
+        // (ADR-0054, addendum of #425).
+        liveDataSynced: true,
       };
     },
     writeArchive: async (_snapshot, partialPath) => {

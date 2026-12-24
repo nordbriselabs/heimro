@@ -63,7 +63,11 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   a `VACUUM INTO` snapshot, every referenced file. The snapshot never carries the number of a passed
   restore, which home-core writes into the database header (ADR-0055 §1, §5): B3 resets it in the
   working copy and requires a complete checkpoint, since SQLite reports no error of the one at the
-  close. Format, ZIP container, path rule and the checks of a staged backup live in
+  close. That checkpoint runs with `checkpoint_fullfsync`, so on iOS the drive flushes all entries the
+  backup holds before B8 deletes an earlier one. If the pragma fails, B8 deletes none, and the backup
+  ends `done` with a warning (ADR-0054, addendum of #425). Later checkpoints of the open database are not
+  covered (#438).
+  Format, ZIP container, path rule and the checks of a staged backup live in
   `packages/home-core/src/backup`; file access, hashing, staging, the folder swap and start-up
   recovery (`restore-recovery.ts`) in `apps/heimro/services/backup`. `run-restore-recovery.ts` runs
   that recovery once under the data lock, behind the crash guard and the restart latch (ADR-0046 §2),

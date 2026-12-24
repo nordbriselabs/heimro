@@ -301,10 +301,9 @@ Hard limits: no network, no cost, no dependency, no native code. The number is a
 
 1. **On the device, but not in the app:** case E. The old data opens, and the user may go on with it. v1 cannot open the
    folder with `N`. The backup screen shows it with its date and size (#290), and support data includes it. The notice
-   about an interrupted restore must not say "nothing changed" then. A manual backup with `N` in it does not help for
-   long: both data sets have the same `device_id`, so the next manual backup, made from the old data, replaces it
-   (ADR-0054). Once the addendum of ADR-0054 (#402) is implemented, that backup stays, because its marker has the
-   number of the restore and the old data does not. This holds for risk 2 as well.
+   about an interrupted restore must not say "nothing changed" then. A manual backup with `N` in it
+   stays, although both data sets have the same `device_id`: its marker has the number of the restore, and the old data
+   does not (addendum of ADR-0054, #402). This holds for risk 2 as well.
 2. **The same, if the app ends while R12 writes the number.** The checkpoint writes the page before it syncs it. If the app
    ends in between, the next start reads the number from memory and goes forward. If a power loss later takes the page out
    of `home.db` and also undoes the renames, the start finds no number and sets the restored data with `N` aside, with its
@@ -343,8 +342,8 @@ Hard limits: no network, no cost, no dependency, no native code. The number is a
     listing of the document directory before it has the same exposure already.
 
 The cleanup is not in this list: by section 4 it deletes no data set and no ZIP in `backups/safety/` that can be restored,
-after any number of restores and power losses. That does not hold for older manual backups. It will once the addendum of
-ADR-0054 (#402) is implemented. An earlier version of this ADR let it delete by a check, and its model found losses.
+after any number of restores and power losses. Since the addendum of ADR-0054 (#402) that holds for older manual backups
+too. An earlier version of this ADR let it delete by a check, and its model found losses.
 
 ### Checked and not checked
 

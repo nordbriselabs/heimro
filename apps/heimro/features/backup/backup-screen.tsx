@@ -385,8 +385,8 @@ interface CreatedActions {
 
 /**
  * The finished backup with its date, size and missing files, the previous backups kept because of
- * them (ADR-0048 §5) and those it could not check or protect (ADR-0054, addendum point 4), also after
- * sharing one failed.
+ * them (ADR-0048 §5) and those it could not check or protect (ADR-0054, addendum point 4) or did not
+ * replace because the data was not fully synced (addendum of #425), also after sharing one failed.
  */
 function createdMessage(
   { backup, share: progress }: Extract<BackupView, { readonly kind: 'created' }>,
@@ -407,11 +407,11 @@ function createdMessage(
   }
   if (unprotectedBackups !== null) lines.push(...unprotectedLines(unprotectedBackups, t));
   const unprotectedPath =
-    unprotectedBackups === null || unprotectedBackups === 'all'
+    unprotectedBackups === null || typeof unprotectedBackups === 'string'
       ? null
       : unprotectedBackups.shareablePath;
   const previous = [protectedBackups, unprotectedBackups].flatMap((group) =>
-    group === null || group === 'all' || group.shareablePath === null
+    group === null || typeof group === 'string' || group.shareablePath === null
       ? []
       : [{ zipPath: group.shareablePath, moment: momentOf(group.takenAt, t) }],
   );
@@ -460,6 +460,9 @@ function unprotectedLines(
   t: TFunction,
 ): readonly string[] {
   if (unprotected === 'all') return [t('backup.unprotected.all'), t('backup.unprotected.nextAll')];
+  if (unprotected === 'not-synced') {
+    return [t('backup.unprotected.notSynced'), t('backup.unprotected.nextAll')];
+  }
   const { count, takenAt } = unprotected;
   return [
     t('backup.unprotected.message', { count, moment: momentOf(takenAt, t) }),

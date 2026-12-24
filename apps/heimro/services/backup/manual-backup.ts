@@ -92,9 +92,10 @@ export interface CreatedBackup {
   /**
    * The previous backups that could not be checked or protected and stay for that (ADR-0054, addendum
    * point 4): `all` if none of them could be checked, or null if there is none. A later backup may
-   * replace them once it can check them.
+   * replace them once it can check them. `not-synced` if every one stays because the live data could
+   * not be fully synced (addendum of #425), whatever else is true of them.
    */
-  readonly unprotectedBackups: ProtectedBackups | 'all' | null;
+  readonly unprotectedBackups: ProtectedBackups | 'all' | 'not-synced' | null;
 }
 
 /** The backups that stay for one of the reasons (ADR-0048 §5, ADR-0054 §2 and addendum point 4). */
@@ -264,6 +265,7 @@ function unprotectedBackupsOf(
   warnings: readonly BackupWarning[],
   deps: CreateBackupDeps,
 ): CreatedBackup['unprotectedBackups'] {
+  if (warnings.some(({ step }) => step === 'sync-live-data')) return 'not-synced';
   const times: number[] = [];
   for (const warning of warnings) {
     if (warning.step !== 'protect-backups') continue;

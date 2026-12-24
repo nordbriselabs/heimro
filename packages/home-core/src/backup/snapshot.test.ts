@@ -271,6 +271,7 @@ describe('createBackupSnapshot at the app schema version (P5-1)', () => {
         checks: 'full',
         files: EXPECTED_FILES,
         missingFiles: ['document/r.pdf'],
+        liveDataSynced: true,
       });
       expect(isDeeplyFrozen(taken)).toBe(true);
       expect(copies.opened).toEqual([copyPath]);
@@ -1257,6 +1258,87 @@ describe('the checkpoint of what B3 wrote (ADR-0055 §5)', () => {
     expect(
       await failureOf({ copies: failingCopy(isCheckpoint, sqliteDriverError('SQLITE_CORRUPT')) }),
     ).toMatchObject({ code: 'snapshot-damaged', check: 'statistics' });
+  });
+});
+
+describe('the full sync of the data the backup holds (ADR-0054, addendum of #425)', () => {
+  const PRAGMA_ON = 'PRAGMA checkpoint_fullfsync = ON';
+  const migrateFor = (checks: 'full' | 'reduced'): void => {
+    const targetVersion = checks === 'full' ? APP_SCHEMA_VERSION : APP_SCHEMA_VERSION - 1;
+    runMigrations(live, { ...noCopy, targetVersion });
+  };
+
+  describe.each(['better-sqlite3', 'expo-like'] as const)('on %s', (driver) => {
+    it.each(['full', 'reduced'] as const)(
+      'is on before B3 writes, and its checkpoint has something to sync (%s checks)',
+      async (checks) => {
+        // Never restored: B3 then sets both header fields to the 0 they have already.
+        migrateFor(checks);
+        const liveBefore = readFileSync(livePath);
+        const statements: string[] = [];
+        let atCheckpoint: { readonly pragma: unknown; readonly walBytes: number } | undefined;
+        const wrap = (db: SyncDatabase): SyncDatabase =>
+          failingWhen(db, {
+            matches: (text) => {
+              statements.push(text);
+              if (isCheckpoint(text)) {
+                const [pragma] = db.all('PRAGMA checkpoint_fullfsync');
+                atCheckpoint = { pragma, walBytes: statSync(`${copyPath}-wal`).size };
+              }
+              return false;
+            },
+            error: null,
+          });
+
+        const taken = await snapshot({ copies: { driver, wrap } }).result;
+
+        expect(taken).toMatchObject({ checks, liveDataSynced: true });
+        expect(atCheckpoint?.pragma).toEqual({ checkpoint_fullfsync: 1 });
+        // SQLite syncs nothing in a checkpoint that has no frame to bring over.
+        expect(atCheckpoint?.walBytes).toBeGreaterThan(0);
+        const [on, firstWrite] = [PRAGMA_ON, 'PRAGMA application_id = 0'].map((text) =>
+          statements.indexOf(text),
+        );
+        expect(on).toBeGreaterThan(statements.indexOf('PRAGMA journal_mode = WAL'));
+        expect(firstWrite).toBeGreaterThan(on ?? Number.NaN);
+        const isSetter = (text: string): boolean => text.includes('checkpoint_fullfsync =');
+        expect(statements.filter(isSetter)).toEqual([PRAGMA_ON]);
+        // The live database is only read.
+        expect(readFileSync(livePath).equals(liveBefore)).toBe(true);
+      },
+    );
+  });
+
+  describe.each(['full', 'reduced'] as const)('that was not possible (%s checks)', (checks) => {
+    beforeEach(() => migrateFor(checks));
+
+    it.each<[string, (db: SyncDatabase) => SyncDatabase]>([
+      [
+        'the pragma throws',
+        (db) =>
+          failingWhen(db, {
+            matches: (text) => text === PRAGMA_ON,
+            error: sqliteDriverError('SQLITE_ERROR'),
+          }),
+      ],
+      [
+        'the pragma reads back as off',
+        (db) =>
+          answeringWhen(db, (text) => text === 'PRAGMA checkpoint_fullfsync', [
+            { checkpoint_fullfsync: 0 },
+          ]),
+      ],
+      [
+        'the pragma answers with no row',
+        (db) => answeringWhen(db, (text) => text === 'PRAGMA checkpoint_fullfsync', []),
+      ],
+    ])('leaves a complete snapshot that says so: %s', async (_case, wrap) => {
+      const { result, copies } = snapshot({ copies: { wrap } });
+
+      expect(await result).toMatchObject({ checks, liveDataSynced: false });
+      expect(copies.closes).toHaveLength(1);
+      expect(rowCounts(copyPath)).toEqual(rowCounts(livePath));
+    });
   });
 });
 

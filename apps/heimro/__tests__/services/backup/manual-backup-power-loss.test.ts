@@ -294,7 +294,8 @@ describe('a power loss undoes any subset of the steps around B8', () => {
         }
       }
       for (const count of Object.values(seen)) expect(count).toBeGreaterThan(0);
-      // Thousands of states with two backups each, more time on a slow machine.
+      // Thousands of states with two backups each, more time on a slow machine. Every subset is
+      // replayed, so each further step around B8 doubles the time.
     },
     180_000,
   );
