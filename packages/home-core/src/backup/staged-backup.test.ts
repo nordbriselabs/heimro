@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { DrizzleError, sql } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DatabaseError } from '../database/errors';
 import type { SyncDatabase } from '../database/types';
@@ -1092,6 +1093,122 @@ describe('checkStagedBackup: R7', () => {
     expect(await failureOf(check(ports))).toStrictEqual(restoreCheckFailed('R7', 'SQLITE_IOERR'));
     expect(deletes).toBe(2);
     expect(stagedDeviceLocal()).toEqual([{ key: 'device_id', value: BACKUP_DEVICE_ID }]);
+    expect(ports.closes()).toBe(1);
+  });
+});
+
+// ADR-0053, addendum of #421: the log of a database the app used can hold entries. So a restore that
+// ends anywhere in R4 to R7 must not leave one, or its staging would count as used.
+describe('checkStagedBackup: what is on disk if the app ends (#421)', () => {
+  /** What sits next to and in the staged file, as a start after the end of the app finds it. */
+  interface LeftOnDisk {
+    readonly logBytes: number;
+    readonly hasJournal: boolean;
+    readonly headerPasses: boolean;
+  }
+
+  const leftOnDisk = (): LeftOnDisk => ({
+    logBytes: existsSync(`${stagedPath}-wal`) ? readFileSync(`${stagedPath}-wal`).length : 0,
+    hasJournal: existsSync(`${stagedPath}-journal`),
+    headerPasses:
+      checkRestoreHeader(
+        Uint8Array.from(readFileSync(stagedPath).subarray(0, SQLITE_HEADER_BYTES)),
+      ) === null,
+  });
+
+  const NO_SIGN_OF_USE: LeftOnDisk = { logBytes: 0, hasJournal: false, headerPasses: true };
+
+  /** Ports that look at the disk before each statement on the copy; `seen` starts with the state before R4. */
+  function watchedPorts(driver: CheckCopyDriver) {
+    const seen: { readonly before: string; readonly left: LeftOnDisk }[] = [];
+    const ports = nodePorts({
+      driver,
+      wrap: (db) =>
+        failingWhen(db, {
+          matches: (text) => {
+            seen.push({ before: text, left: leftOnDisk() });
+            return false;
+          },
+          error: null,
+        }),
+    });
+    return { ports, seen };
+  }
+
+  it.each<[CheckCopyDriver, number]>([
+    ['better-sqlite3', 0],
+    ['expo-like', 0],
+    ['better-sqlite3', LATEST_VERSION],
+    ['expo-like', LATEST_VERSION],
+  ])(
+    'leaves no log and no journal before any statement (%s, a backup at version %i)',
+    async (driver, version) => {
+      writeStagedCopy(version);
+      const { ports, seen } = watchedPorts(driver);
+
+      await check(ports, { manifest: manifestAt(version) });
+
+      const isWrite = (text: string) => /^(insert|update|delete|create|alter|commit)/i.test(text);
+      expect(seen.filter(({ before }) => isWrite(before)).length).toBeGreaterThan(2);
+      expect(
+        seen.filter(({ left }) => JSON.stringify(left) !== JSON.stringify(NO_SIGN_OF_USE)),
+      ).toEqual([]);
+      expect(stagedSidecars()).toEqual([]);
+      expect(stagedChecks()).toEqual({ integrity: [{ integrity_check: 'ok' }], foreignKeys: [] });
+    },
+  );
+
+  it('leaves no log and no journal if the connection cannot be closed', async () => {
+    writeStagedCopy(0);
+    const client = new Database(stagedPath);
+    client.pragma('trusted_schema = OFF');
+    client.pragma('cell_size_check = ON');
+    const openCheckCopy: OpenCheckCopy = () =>
+      Promise.resolve({
+        status: 'opened',
+        copy: {
+          header: new Uint8Array(0),
+          db: drizzle({ client }),
+          close: () => Promise.reject(new Error('synthetic')),
+        },
+      });
+    try {
+      expect(
+        await failureOf(check(nodePorts(), { openCheckCopy, manifest: manifestAt(0) })),
+      ).toMatchObject({ code: 'restore-check-failed', reason: 'not-closed' });
+
+      expect(client.open).toBe(true);
+      expect(leftOnDisk()).toEqual(NO_SIGN_OF_USE);
+    } finally {
+      client.close();
+    }
+  });
+
+  // R12 would otherwise switch `data/home.db` itself, with a journal whose delete is not synced.
+  it('hands the file over in WAL mode', async () => {
+    writeStagedCopy();
+
+    await check();
+
+    const header = readFileSync(stagedPath);
+    expect([header[WRITE_VERSION_OFFSET], header[READ_VERSION_OFFSET]]).toEqual([2, 2]);
+  });
+
+  it.each([
+    ['R4', 'PRAGMA journal_mode = MEMORY'],
+    ['R7', 'PRAGMA journal_mode = WAL'],
+  ])('gives restore-check-failed at %s if "%s" fails there', async (step, pragma) => {
+    writeStagedCopy();
+    const cause = sqliteDriverError('SQLITE_BUSY');
+    let isAfterTheSetup = false;
+    const ports = nodePorts(
+      failingOn((text) => {
+        isAfterTheSetup ||= isIntegrityCheck(text);
+        return isAfterTheSetup && text === pragma;
+      }, cause),
+    );
+
+    expect(await failureOf(check(ports))).toStrictEqual(restoreCheckFailed(step, 'SQLITE_BUSY'));
     expect(ports.closes()).toBe(1);
   });
 });

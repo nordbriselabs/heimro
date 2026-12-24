@@ -9,6 +9,7 @@
  * never shown or put into support data (ADR-0012 §11). The live database is only read: which file
  * it is on (R4) and its `device_local` rows (R7).
  */
+import { switchToMemoryJournal, switchToWriteAheadLog } from '../database/connection';
 import type { SyncDatabase } from '../database/types';
 import type { Clock } from '../sync';
 import { requireSeparateConnection, type CheckCopy, type OpenCheckCopy } from './check-copy';
@@ -199,6 +200,10 @@ async function checkAndClose(
 /**
  * Step 4: R4 on the connection, then R5 and R6, then R7. Each step maps its own failures; a throw
  * one of them leaves unmapped is mapped at its step (`inStep`).
+ *
+ * R5 to R7 write with a rollback journal in memory, so `home.db-wal` never has content and there is
+ * never a `home.db-journal`, wherever the app ends and also if the close fails. The leftover cleanup
+ * relies on it (`stagingWasNeverUsed` in the app). The file is handed over in WAL mode.
  */
 function checkOpenedCopy(db: SyncDatabase, context: CheckContext): CheckedStagedBackup {
   const { options, header } = context;
@@ -215,6 +220,9 @@ function checkOpenedCopy(db: SyncDatabase, context: CheckContext): CheckedStaged
     ),
   );
   if (finding !== null) throw new BackupError(finding);
+  // From here on the copy is written to. A log left by an app that ended would look like one with
+  // entries of the user (ADR-0053, addendum of #421).
+  inStep('R4', bytesNeeded, () => switchToMemoryJournal(db));
   const migrated = inStep('R6', bytesNeeded, () =>
     migrateAndCheckStagedCopy(db, {
       manifest,
@@ -226,6 +234,8 @@ function checkOpenedCopy(db: SyncDatabase, context: CheckContext): CheckedStaged
   const deviceLocalRows = inStep('R7', bytesNeeded, () =>
     carryOverDeviceLocal(db, options.live, bytesNeeded),
   );
+  // The last step: a write after it would go into the log.
+  inStep('R7', bytesNeeded, () => switchToWriteAheadLog(db));
   return Object.freeze({ ...migrated, deviceLocalRows });
 }
 

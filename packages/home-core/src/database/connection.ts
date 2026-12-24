@@ -1,7 +1,7 @@
 /**
  * The connection setup of ADR-0011 (point 5), as amended by ADR-0012 (amendment 8) and ADR-0028
  * (§1, the fifth step: `secure_delete`), and the pragmas of the number of a passed restore
- * (ADR-0055 §1).
+ * (ADR-0055 §1). Also the journal of a restore's staged copy (ADR-0053, addendum of #421).
  *
  * The SQL is text run as strings. `packages/home-core/CLAUDE.md` allows that in this file, besides
  * the migration runner and tests. It is fixed text, except the two numbers of `writeHeaderFields`,
@@ -82,12 +82,47 @@ export function isSupportedSqliteVersion(version: string): boolean {
  *   null, and the driver's error as `cause` when the driver throws.
  */
 export function setUpConnection(db: SyncDatabase): void {
-  try {
+  asSetupFailure(() => {
     requireSupportedSqliteVersion(db);
     enableForeignKeys(db);
     enableWriteAheadLog(db);
     setSynchronousFull(db);
     enableSecureDelete(db);
+  });
+}
+
+/**
+ * Switches `db`, which `setUpConnection` set up, from WAL to a rollback journal in memory, and reads
+ * the mode back. From then on its writes go straight into the file: nothing is ever in `-wal`, and
+ * there is no `-journal` file. Only for the staged copy of a restore (ADR-0053, addendum of #421):
+ * if the app ends during a write, the file can be damaged beyond repair, so never call it on data of
+ * the user. Rolling back still works while the app runs. Call it outside a transaction, with no
+ * other connection on the file.
+ *
+ * @throws {DatabaseError} `connection-setup-failed`, as `setUpConnection` does.
+ */
+export function switchToMemoryJournal(db: SyncDatabase): void {
+  asSetupFailure(() => {
+    const actual = stringOrNull(readColumn(db, 'PRAGMA journal_mode = MEMORY', 'journal_mode'));
+    if (actual !== IN_MEMORY_JOURNAL) throw setupFailed({ reason: 'journal-mode', actual });
+  });
+}
+
+/**
+ * Undoes `switchToMemoryJournal`: `db` is in WAL mode again, as every database the app opens. It
+ * writes only the header, and without a `-journal` file: one whose delete a power loss undoes would
+ * be rolled back into the database at a later open.
+ *
+ * @throws {DatabaseError} `connection-setup-failed`, as `setUpConnection` does.
+ */
+export function switchToWriteAheadLog(db: SyncDatabase): void {
+  asSetupFailure(() => enableWriteAheadLog(db));
+}
+
+/** `run()`; an error of the driver becomes `connection-setup-failed`. */
+function asSetupFailure(run: () => void): void {
+  try {
+    run();
   } catch (error) {
     if (error instanceof DatabaseError) throw error;
     throw setupFailed({ reason: 'error', resultCode: sqliteErrorCode(error) }, { cause: error });

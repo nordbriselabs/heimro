@@ -399,6 +399,9 @@ function isEmptyFolder(files: LeftoverFiles, path: string): boolean {
  * `files/` next to it. R2 writes `home.db` whole before it creates `files/`, so only then R2 had just
  * begun. Everything else may have been used, also a `home.db` that is missing or cut short.
  *
+ * A restore itself never leaves a log with content here, wherever it ends: `checkStagedBackup` writes
+ * without one (ADR-0053, addendum of #421).
+ *
  * @throws whatever `files` throws; the folder then counts as used.
  */
 function stagingWasNeverUsed(files: LeftoverFiles, staging: string): boolean {

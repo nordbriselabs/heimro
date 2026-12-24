@@ -1,12 +1,16 @@
 // R1–R7 of a restore over the device adapters, on real files and real SQLite in a temp folder
 // (`test-support/node-expo-platform.ts`): only the platform modules are replaced. Synthetic data.
 import { afterAll, afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { sql } from 'drizzle-orm';
+import { runMigrations, setUpConnection } from '@nordbrise/home-core';
+import { sql, type SQLWrapper } from 'drizzle-orm';
+import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core';
+import type { SQLiteDatabase } from 'expo-sqlite';
 
 import type { ReadableFile } from '../../../services/backup/backup-archive';
 import type { BackupReport } from '../../../services/backup/backup-service';
 import { createOpenCheckCopy } from '../../../services/backup/check-copy';
 import { createDataLock } from '../../../services/backup/data-lock';
+import { runLeftoverCleanup } from '../../../services/backup/leftover-cleanup';
 import {
   classifyRestoreMarker,
   encodeRestoreMarker,
@@ -83,6 +87,17 @@ const { runLiveRestoreSafetyBackup } = jest.requireActual<
 const { loadStoredFileStat } = jest.requireActual<
   typeof import('../../../modules/stored-file-stat')
 >('../../../modules/stored-file-stat');
+
+const { drizzle } =
+  jest.requireActual<typeof import('drizzle-orm/expo-sqlite')>('drizzle-orm/expo-sqlite');
+const { openDatabaseSync } = jest.requireMock<{
+  openDatabaseSync(name: string, options: undefined, directory: string): SQLiteDatabase;
+}>('expo-sqlite');
+
+const dialect = new SQLiteSyncDialect();
+/** The SQL text of `query`, with `?` for every value. */
+const sqlTextOf = (query: SQLWrapper | string): string =>
+  typeof query === 'string' ? query : dialect.sqlToQuery(query.getSQL()).sql;
 
 const PROPERTY_ID = '01900000-0000-7000-8000-0000000000a1';
 const PHOTO = 'photo/01900000-0000-7000-8000-0000000000c1.jpg';
@@ -791,6 +806,159 @@ describe('prepareRestore', () => {
           ? [KEPT]
           : [KEPT, { name: 'BackupError', code: 'restore-check-failed', step: 'R7' }],
       );
+    });
+  });
+
+  // ADR-0053, addendum of #421. The database never got its first page, for example because storage was
+  // full, and the restore ends after it has written to its own copy.
+  describe('that ends after it wrote to the staging, on a new device with an empty home.db', () => {
+    const OLDEST_VERSION = 0;
+
+    /** A backup of a device whose app had the oldest schema, with a photo no row names. */
+    function oldBackup(): Uint8Array {
+      const path = `${container().root}/old.db`;
+      const client = openDatabaseSync('old.db', undefined, container().root);
+      const db = drizzle(client);
+      setUpConnection(db);
+      runMigrations(db, {
+        clock: { now: () => new Date(1) },
+        copyBeforeMigrating: { kind: 'none' },
+        targetVersion: OLDEST_VERSION,
+      });
+      client.closeSync();
+      const database = readBytesOf(path);
+      removeTree(path);
+      return craftBackup(
+        [
+          { name: 'database.sqlite', data: database },
+          { name: `files/${UNREFERENCED}`, data: UNREFERENCED_BYTES },
+        ],
+        { schemaVersion: OLDEST_VERSION, missingFiles: [] },
+      );
+    }
+
+    function newDevice(): void {
+      makeFolder(inDocuments('data'));
+      writeBytes(inDocuments('data/home.db'), new Uint8Array());
+    }
+
+    /**
+     * The opener of the device, whose process ends right after the first statements that match
+     * `last` one after the other: nothing reaches SQLite any more, also no ROLLBACK and no close.
+     */
+    function endingAfter(...last: readonly RegExp[]): PrepareRestoreOptions['createOpenCheckCopy'] {
+      return (events) => {
+        const open = createExpoOpenCheckCopy(events);
+        return async (path) => {
+          const opened = await open(path);
+          if (opened.status !== 'opened') return opened;
+          let seen = 0;
+          const call =
+            (method: 'run' | 'all') =>
+            (query: SQLWrapper | string): unknown => {
+              const next = last[seen];
+              if (next === undefined) throw new Error('test: the app has ended');
+              const result = opened.copy.db[method](query);
+              if (next.test(sqlTextOf(query))) seen += 1;
+              return result;
+            };
+          const db = new Proxy(opened.copy.db, {
+            get: (target, property, receiver) =>
+              property === 'run' || property === 'all'
+                ? call(property)
+                : Reflect.get(target, property, receiver),
+          });
+          const close = (): Promise<void> => {
+            events.onNotClosed();
+            return Promise.reject(new Error('test: the app has ended'));
+          };
+          return { status: 'opened', copy: { ...opened.copy, db, close } };
+        };
+      };
+    }
+
+    const cleanUp = () =>
+      runLeftoverCleanup({
+        files: createExpoLeftoverFiles(loadStoredFileStat),
+        now: () => 1_700_000_000_000,
+        reportError: (error) => {
+          throw error;
+        },
+        snapshotWritesSettled: () => true,
+      });
+
+    const setAside = (): string[] =>
+      container()
+        .documentEntries()
+        .filter((path) => path.startsWith('data.') && !path.includes('/'));
+
+    it.each<[string, Partial<PrepareRestoreOptions>]>([
+      [
+        'in the middle of a migration of R5',
+        { createOpenCheckCopy: endingAfter(/^insert into .?schema_migration/i) },
+      ],
+      ['after a migration of R5 was committed', { createOpenCheckCopy: endingAfter(/^commit/i) }],
+      [
+        'after R7 deleted the rows of the backup',
+        { createOpenCheckCopy: endingAfter(/^delete from .?device_local/i) },
+      ],
+      [
+        'between the commit of R7 and the close',
+        { createOpenCheckCopy: endingAfter(/^delete from .?device_local/i, /^commit/i) },
+      ],
+      ['because the connection cannot be closed', {}],
+    ])('leaves the next restore and the next start free: %s', async (_label, overrides) => {
+      const archive = oldBackup();
+      newDevice();
+      container().beforeCall = (call) => {
+        if (call === 'close home.db') throw new Error('close failed');
+      };
+      const run = options(archive, { liveDatabase: () => null, ...overrides });
+
+      expect(await prepareRestore(run)).toMatchObject({ status: 'failed' });
+      container().beforeCall = () => undefined;
+      expect(stagedEntries()).toContain(`restore-staging/files/${UNREFERENCED}`);
+      const stagedDatabase = readBytesOf(staged('home.db'));
+
+      expect(cleanUp()).toBe('done');
+
+      expect(setAside()).toEqual(['data.damaged-1700000000000-unused']);
+      // Nothing was deleted for it (ADR-0055 §4).
+      expect(readBytesOf(inDocuments(`${setAside()[0]}/home.db`))).toEqual(stagedDatabase);
+      expect(await prepareRestore(options(archive, { liveDatabase: () => null }))).toMatchObject({
+        status: 'prepared',
+      });
+      startLiveDatabase();
+      expect(heldDatabase()?.status.kind).toBe('ready');
+    });
+
+    it('still counts data as used whose entries are only in the log, also without a number', async () => {
+      startLiveDatabase();
+      liveDatabase().all(
+        sql`INSERT INTO property (id, name, created_at, updated_at) VALUES (${PROPERTY_ID}, 'Synthetic house', 1, 1)`,
+      );
+      // What a power loss can bring back: the used folder has the name of the staging again.
+      const used = ['home.db', 'home.db-wal'].map(
+        (name) => [name, readBytesOf(inDocuments(`data/${name}`))] as const,
+      );
+      expect(used[1]?.[1].length).toBeGreaterThan(0);
+      releaseDatabase()?.connection?.close();
+      removeTree(inDocuments('data'));
+      newDevice();
+      makeFolder(inDocuments('restore-staging'));
+      for (const [name, bytes] of used) writeBytes(staged(name), bytes);
+
+      expect(cleanUp()).toBe('done');
+
+      expect(setAside()).toEqual(['data.damaged-1700000000000']);
+      startLiveDatabase();
+      expect(heldDatabase()?.status).toMatchObject({
+        kind: 'failed',
+        reason: 'data-folder-unexpected',
+      });
+      for (const [name, bytes] of used) {
+        expect(readBytesOf(inDocuments(`data.damaged-1700000000000/${name}`))).toEqual(bytes);
+      }
     });
   });
 
