@@ -519,18 +519,66 @@ describe('what an interrupted restore can leave (ADR-0055 §3)', () => {
     expect(globalThis.__nordbriseHeimroStartHousekeeping).toBeUndefined();
   });
 
-  it('no marker, with restore-staging/: a normal start, whose cleanup says what happened', async () => {
+  it.each<[string, DataSet, boolean, RegExp]>([
+    ['with a number', 'restored', false, /^(?!.*unverändert).*können fehlen.*Backup-Bildschirm/],
+    ['with a log', 'unchecked', true, /^(?!.*unverändert).*können fehlen.*Backup-Bildschirm/],
+    ['with neither', 'unchecked', false, /Die Daten sind unverändert/],
+  ])(
+    'no marker, but restore-staging/ %s: a normal start, which sets it aside and says what happened',
+    async (_label, staged, hasLog, text) => {
+      usedDevice();
+      putData('data', 'old');
+      putData('restore-staging', staged);
+      if (hasLog) writeBytes(path('restore-staging/home.db-wal'), PHOTO_BYTES);
+
+      await openApp();
+
+      expectHomeShows('old');
+      await settle();
+      expect(happened('acquire latch')).toBe(0);
+      expect(alert).toHaveBeenCalledTimes(1);
+      expect(alert).toHaveBeenCalledWith(
+        'Wiederherstellung wurde unterbrochen',
+        expect.stringMatching(text),
+        [{ text: 'OK' }],
+      );
+      const top = entries().filter((entry) => !entry.includes('/'));
+      expect(top).toEqual([
+        'backups',
+        'data',
+        expect.stringMatching(/^data.damaged-[0-9]+$/),
+        'snapshots',
+      ]);
+      expect(readBytesOf(path(`${top[2]}/home.db`))).toEqual(databases[staged]);
+      expect(readBytesOf(path(`${top[2]}/files/${PHOTO}`))).toEqual(PHOTO_BYTES);
+    },
+  );
+
+  // A power loss undid R11 of a passed restore, and the delete of an earlier restore's notice file.
+  it('no marker, restore-staging/ with a number and an old notice file: says it once all the same', async () => {
     usedDevice();
     putData('data', 'old');
     putData('restore-staging', 'restored');
+    writeBytes(path('restore-interrupted.noticed'), new Uint8Array());
 
     await openApp();
+    await settle();
 
     expectHomeShows('old');
-    await settle();
-    expect(happened('acquire latch')).toBe(0);
-    expect(alert).toHaveBeenCalledTimes(1);
     expect(entries()).not.toContain('restore-staging');
+    expect(alert).toHaveBeenCalledTimes(1);
+    expect(alert).toHaveBeenCalledWith(
+      'Wiederherstellung wurde unterbrochen',
+      expect.stringMatching(/können fehlen.*Backup-Bildschirm/),
+      [{ text: 'OK' }],
+    );
+
+    await screen.unmount();
+    endProcess();
+    await openApp();
+    await settle();
+    expect(alert).toHaveBeenCalledTimes(1);
+    expect(entries()).not.toContain('restore-interrupted.noticed');
   });
 
   it('no marker and no data: a first start', async () => {
@@ -794,9 +842,9 @@ describe('the result of the repair (#305, ADR-0046 §6)', () => {
     };
   }
 
-  /** Whether `call` deletes something in or at `restore-staging`. */
-  const deletesStaging = (call: string): boolean =>
-    /^(unlink|delete) .*restore-staging/.test(call) || call === 'delete restore-staging';
+  /** Whether `call` renames a `restore-staging/` after the user was told about the undo. */
+  const renamesStagingAfterUndo = (call: string): boolean =>
+    mockRun.events.includes(UNDONE) && call.startsWith('rename restore-staging ');
 
   async function nextStart(): Promise<void> {
     await screen.unmount();
@@ -859,16 +907,16 @@ describe('the result of the repair (#305, ADR-0046 §6)', () => {
     expect(titles()).toEqual([UNDONE]);
   });
 
-  it('replaces the notice also on the next start if restore-staging/ cannot be deleted', async () => {
+  it('replaces the notice also on the next start if restore-staging/ cannot be renamed', async () => {
     undoneBeforeSwap();
     jest.mocked(Alert.alert).mockImplementation((title) => {
       mockRun.events.push(String(title));
       // An undo at the start sets the folder aside. Only the undo of a running restore (#364) leaves
-      // it, so the test puts one there.
-      if (title === UNDONE) putData('restore-staging', 'restored');
+      // it, so the test puts one there. It has no number: such a restore never got to its check.
+      if (title === UNDONE) putData('restore-staging', 'unchecked');
     });
     await openApp();
-    failCalls(deletesStaging);
+    failCalls(renamesStagingAfterUndo);
     await drawNotice();
     await settle();
 

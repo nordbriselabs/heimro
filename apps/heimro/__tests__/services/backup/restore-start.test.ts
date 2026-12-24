@@ -597,7 +597,12 @@ describe('beginRestore after a start that could not check the data folder (#390)
     files.addFile(inDocuments('restore-staging/home.db'));
 
     expect(await begin()).toEqual({ status: 'done', value: 'restored' });
-    expect(files.entries()).toEqual(['data', 'data/home.db']);
+    expect(files.entries()).toEqual([
+      'data',
+      'data.damaged-1000',
+      'data.damaged-1000/home.db',
+      'data/home.db',
+    ]);
   });
 
   it('looks only once it holds the lock', async () => {

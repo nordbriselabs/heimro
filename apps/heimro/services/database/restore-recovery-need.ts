@@ -40,8 +40,8 @@ const ALWAYS_NEEDED: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Folders the leftover cleanup deletes (`restore-staging/`) or renames (`data.discard/`) next to
- * `data/`; without it they may hold the only data.
+ * Folders the leftover cleanup sets aside next to `data/`; without it they may hold the only data, and
+ * the repair looks for them under these names.
  */
 const NEEDED_WITHOUT_DATA: ReadonlySet<string> = new Set([
   RESTORE_STAGING_FOLDER,

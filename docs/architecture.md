@@ -91,6 +91,11 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   old data does. Every other data folder is renamed to `data.damaged-<ms>/`. It opens no database,
   deletes only the markers and `restore-check.started`, and touches no ZIP. `restore-steps.ts` holds the
   names and link checks it shares with the running restore.
+- **No code deletes a folder the app has used as its data (ADR-0055 §4).** Without a marker the leftover
+  cleanup (`leftover-cleanup.ts`) renames `restore-staging/` and `data.discard/` to
+  `data.damaged-<ms>/`, whatever they hold; it deletes only an empty staging. Only the running restore
+  deletes folders with content, its own and before the app used them. `staging-entries.ts` looks at the
+  number and the log only for the text of the notice about an interrupted restore.
 - **Start repair on the device (ADR-0046):** `expo-restore-recovery.ts` wires that run:
   `runLiveRestoreRecovery` for the app start, `retryLiveRestoreRecovery` for "Erneut versuchen"
   (both called by the app start below). The guard file `restore-recovery.started` in the document

@@ -19,7 +19,7 @@
  * **After a failure or cancel** `restore-staging/` is deleted, but only once every check connection
  * is closed (ADR-0012 R9): `checkStagedBackup` settles after the close, and if a close failed, the
  * folder stays. That, and a delete that fails, is reported; the leftover cleanup of the next start
- * or R0 removes the folder then (ADR-0012 §5).
+ * or R0 sets the folder aside then, and only the user deletes it (ADR-0055 §4).
  *
  * **A check that hangs** (R4 (a)): `onStuck` is called once and the promise stays pending for good,
  * so the caller keeps the data lock until the user closes the app.

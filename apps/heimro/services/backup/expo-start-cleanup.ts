@@ -17,7 +17,7 @@ import Constants from 'expo-constants';
 import { File, Paths } from 'expo-file-system';
 
 import { loadStoredFileStat } from '../../modules/stored-file-stat';
-import { listDocumentNames } from '../database/expo-database-files';
+import { createExpoDatabaseFiles, listDocumentNames } from '../database/expo-database-files';
 import { heldDatabase } from '../database/live-database-slot';
 import { fileUriToPath } from '../database/paths';
 import {
@@ -30,6 +30,7 @@ import { appCaptureLock } from '../photos/capture-lock';
 import { emptyPhotoPipelineFolder } from '../photos/photo-pipeline-cleanup';
 import { RESTORE_INTERRUPTED_NOTICED_FILE, RESTORE_RECOVERY_GUARD_FILE } from './backup-layout';
 import { appDataLock } from './data-lock';
+import { readDatabaseHeader } from './expo-check-copy';
 import { createExpoLeftoverFiles } from './expo-leftover-files';
 import { discardSafetyBackupCopyAtStart } from './expo-safety-backup-copy';
 import { createExpoSupportDataFiles, discardSupportDataAtStart } from './expo-support-data';
@@ -38,6 +39,7 @@ import {
   needsInterruptedRestoreNotice,
   raiseInterruptedRestoreNotice,
   showInterruptedRestoreNotice,
+  type InterruptedRestoreNotice,
 } from './restore-notice';
 import { undoneInRuntime } from './restore-recovery-slot';
 import {
@@ -48,6 +50,7 @@ import {
   type StartCleanupOutcome,
 } from './start-cleanup';
 import { START_CLEANUP_GUARD_FILE, type GuardFile } from './start-cleanup-guard';
+import { stagingMayHoldEntries } from './staging-entries';
 
 /**
  * The build identifier of the guard when expo-constants has no app config. Every start then
@@ -70,7 +73,9 @@ export function requestStartCleanup(): Promise<StartCleanupOutcome> {
       build: installedBuild,
       documentNames: listDocumentNames,
       restoreUndone: () => undoneInRuntime(globalThis),
-      raiseRestoreNotice: () => raiseInterruptedRestoreNotice(),
+      stagingMayHoldEntries: () =>
+        stagingMayHoldEntries({ ...createExpoDatabaseFiles(), readHeader: readDatabaseHeader }),
+      raiseRestoreNotice: (notice) => raiseInterruptedRestoreNotice(notice),
       removeSupportData: discardSupportDataAtStart,
       captureLock: appCaptureLock(),
       // The support data adapter has exactly the cache access step 1a needs: the cache directory,
@@ -116,7 +121,9 @@ export function excludeFromDeviceBackupAtStart(report: ReportDeviceBackup): void
  *
  * @returns the unsubscribe function.
  */
-export function onInterruptedRestoreNotice(show: () => void): () => void {
+export function onInterruptedRestoreNotice(
+  show: (notice: InterruptedRestoreNotice) => void,
+): () => void {
   return showInterruptedRestoreNotice({ show, recordShown: recordRestoreNoticeShown });
 }
 

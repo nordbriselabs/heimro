@@ -104,10 +104,12 @@ function Screens() {
   }, []);
   useEffect(
     () =>
-      onInterruptedRestoreNotice(() => {
-        Alert.alert(t('restoreInterrupted.title'), t('restoreInterrupted.message'), [
-          { text: t('restoreInterrupted.ok') },
-        ]);
+      onInterruptedRestoreNotice((notice) => {
+        const message =
+          notice === 'entries-aside'
+            ? t('restoreInterrupted.messageEntriesAside')
+            : t('restoreInterrupted.message');
+        Alert.alert(t('restoreInterrupted.title'), message, [{ text: t('restoreInterrupted.ok') }]);
       }),
     [t],
   );

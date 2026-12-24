@@ -97,8 +97,8 @@ export interface CreateStagingEntrySinkOptions {
 
 /**
  * Creates `restore-staging/` new and returns the sink that stages one restore's entries into it.
- * Call it once per restore run: the folder must be absent (the leftover cleanup of R0 removed any
- * earlier one), so a sink can never write into a staging another run left behind.
+ * Call it once per restore run: the folder must be absent (the leftover cleanup of R0 set any
+ * earlier one aside), so a sink can never write into a staging another run left behind.
  *
  * @throws {StagingPathRefusedError} `staging-exists` if anything sits at `restore-staging/`
  *   (nothing was created), or `redirected` if the created folder is not where it is named.

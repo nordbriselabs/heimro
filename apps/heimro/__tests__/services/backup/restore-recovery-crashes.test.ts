@@ -10,9 +10,11 @@ import { describe, expect, it } from '@jest/globals';
 
 import { classifyRestoreMarker } from '../../../services/backup/restore-marker';
 import { MAX_UNFINISHED_RECOVERIES } from '../../../services/backup/restore-recovery-guard';
+import { stagingMayHoldEntries } from '../../../services/backup/staging-entries';
 import { guardRecord } from '../../../test-support/fake-guard-file';
 import {
   ADDED_ENTRY,
+  ADDED_ENTRY_SIZE,
   createDeviceState,
   DEVICE_BUILD,
   DEVICE_NOW,
@@ -42,6 +44,7 @@ import {
   dataSetAt,
   DISCARD,
   doc,
+  DOCUMENT,
   ENTRY_IDS,
   FAILED,
   MARKER,
@@ -53,6 +56,7 @@ import {
   ROLLBACK,
   SAFETY,
   SAFETY_ZIP_SIZE,
+  setNumber,
   setUpRestore,
   sizeOf,
   STAGING,
@@ -133,13 +137,31 @@ function selectionsOf<T>(items: readonly T[]): T[][] {
 }
 
 /**
- * Case E of ADR-0055: nothing says that a restore was interrupted, so the start is a normal one, and
- * the cleanup still deletes `restore-staging/` (#406).
+ * Case E of ADR-0055: nothing says that a restore was interrupted, so the start is a normal one.
+ * `data/` stays what it is, and the cleanup sets `restore-staging/` aside.
  */
 const isUnmarkedStaging = (state: DeviceState): boolean =>
-  has(state, STAGING) &&
-  has(state, DATA) &&
-  [MARKER, ROLLBACK, PREVIOUS, FAILED].every((path) => !has(state, path));
+  has(state, STAGING) && startUpRow(filesOf(state).fileStat) === 'normal';
+
+/** The data folder that holds `entry`, by its entry, whatever its name is now. */
+function holderOf(state: DeviceState, entry: string): string | undefined {
+  const inFolder = entry.slice(DATA.length);
+  const path = state.files.find(([name]) => name.endsWith(inFolder))?.[0];
+  if (path === undefined) return undefined;
+  return filesOf(state).fileStat.tagAt(path.slice(0, -inFolder.length)).id;
+}
+
+/** What the start asks for the text of its notice about `restore-staging/`. */
+function mayHoldEntries(state: DeviceState): Promise<boolean> {
+  const { fileStat, readHeader } = filesOf(state);
+  return stagingMayHoldEntries({
+    documentDirectory: DOCUMENT,
+    list: () => [],
+    exists: (path) => fileStat.lstat(path) !== null,
+    size: (path) => sizeOf(fileStat, path) ?? 0,
+    readHeader,
+  });
+}
 
 /** A start kept every data folder and every ZIP, and did nothing that is forbidden. */
 function expectKept(before: DeviceState, outcome: AppStartOutcome): void {
@@ -148,13 +170,17 @@ function expectKept(before: DeviceState, outcome: AppStartOutcome): void {
   expect(zipsIn(outcome.after)).toEqual(zipsIn(before));
 }
 
-/** One more start with "Erneut versuchen", and the cleanup, which only an open app runs. */
+/**
+ * One more start with "Erneut versuchen", and the cleanup, which only an open app runs. Every data
+ * folder is still there afterwards, whatever its name (ADR-0055 §4).
+ */
 async function nextStart(state: DeviceState): Promise<AppStartOutcome & { cleaned: DeviceState }> {
   const outcome = await startApp(state, { retries: true });
   expectKept(state, outcome);
   const { started, after } = outcome;
   const cleaned =
     started?.status.kind === 'ready' ? runSession(after, { adds: null }).after : after;
+  expect(foldersIn(cleaned).sort()).toEqual(foldersIn(state).sort());
   return { ...outcome, cleaned };
 }
 
@@ -401,20 +427,29 @@ function failsAt(name: string): SwapStart {
 /** The violation a second open of `data/home.db` is, as the fake device names it. */
 const SECOND_CONNECTION = 'a second connection to home.db';
 
-describe('a power loss undoes changes after a passed restore (ADR-0055 §6, A to D and F)', () => {
+describe('a power loss undoes changes after a passed restore (ADR-0055 §6, A to F)', () => {
   /** What is left of a marker that came back: all of it, nothing, some of it. */
   const markerLengths = [null, 0, 100] as const;
+  /** How many states of case E `expectInTheApp` met. */
+  let caseE = 0;
 
   /**
    * Loses every selection of `changes` from `used`, starts again, and expects the app with `entry` in
-   * the data set `data`. The case E is left out (`isUnmarkedStaging`).
+   * the data set `data`. In case E (`isUnmarkedStaging`) the app stays with the data in `data/`; the
+   * other one, with its entry, is set aside, and the notice does not say that nothing changed.
    *
    * @returns the names of the states seen (`startUpRow`).
    */
   async function expectInTheApp(
     used: DeviceState,
     changes: readonly FileChange[],
-    expected: { readonly data: string; readonly entry?: string; readonly marker?: string },
+    expected: {
+      readonly data: string;
+      readonly entry?: string;
+      /** False if `entry` is in a data set that an earlier start had set aside. Default true. */
+      readonly isInTheApp?: boolean;
+      readonly marker?: string;
+    },
   ): Promise<Set<string>> {
     const rows = new Set<string>();
     const seen = new Set<string>();
@@ -431,12 +466,22 @@ describe('a power loss undoes changes after a passed restore (ADR-0055 §6, A to
         const next = await nextStart(state);
         expect(foldersIn(next.cleaned)).toContain(OLD);
         expect(sizeAt(next.cleaned, SAFETY)).toBe(sizeAt(state, SAFETY));
-        if (isUnmarkedStaging(state)) continue;
         rows.add(startUpRow(filesOf(state).fileStat));
         expect(next.started?.status.kind).toBe('ready');
-        expect(openedIn(next.cleaned)).toBe(expected.data);
         const entry = expected.entry ?? ADDED_ENTRY;
-        expect([copiesOf(next.cleaned, entry), has(next.cleaned, entry)]).toEqual([1, true]);
+        const holder = holderOf(state, entry);
+        const isCaseE = isUnmarkedStaging(state);
+        const data = isCaseE ? openedIn(state) : expected.data;
+        expect(openedIn(next.cleaned)).toBe(data);
+        const isInTheApp = holder === data;
+        expect([copiesOf(next.cleaned, entry), has(next.cleaned, entry)]).toEqual([1, isInTheApp]);
+        expect(has(next.cleaned, STAGING)).toBe(false);
+        if (isCaseE) {
+          caseE += 1;
+          expect(await mayHoldEntries(state)).toBe(true);
+        } else if (expected.isInTheApp ?? true) {
+          expect(isInTheApp).toBe(true);
+        }
         // "Restored" only by the readable marker of that restore, and never "undone".
         const marker = expected.marker ?? VALID;
         const isReadable = textOf(state, MARKER) === marker;
@@ -451,8 +496,9 @@ describe('a power loss undoes changes after a passed restore (ADR-0055 §6, A to
   }
 
   it.each(['zip', 'folder'] as const)(
-    'the new entries are in the app, and the old data is kept (safety: %s)',
+    'the new entries are in the app or, in case E, set aside, and the old data is kept (safety: %s)',
     async (safety) => {
+      caseE = 0;
       const marker = markerText(markerFor(safety));
       const whole = await swapFrom({ safety });
       expect(whole.outcome?.status).toBe('restored');
@@ -466,6 +512,7 @@ describe('a power loss undoes changes after a passed restore (ADR-0055 §6, A to
       expect(rows).toEqual(
         new Set(['R11', 'R11-second', 'R12', 'finish-pass', 'normal', 'anything-else']),
       );
+      expect(caseE).toBeGreaterThan(0);
     },
     60_000,
   );
@@ -491,14 +538,15 @@ describe('a power loss undoes changes after a passed restore (ADR-0055 §6, A to
     const changes = [...whole.changes, ...session.changes];
     for (const lost of [changes, ...changes.map((change) => [change])]) {
       const back = losePower(session.after, undefined, lost);
-      if (isUnmarkedStaging(back)) continue;
       const second = await startApp(back);
+      // In case E the user goes on with the old data.
+      const data = isUnmarkedStaging(back) ? OLD : RESTORED;
+      expect(openedIn(second.after)).toBe(data);
       const used = runSession(endProcess(second.after), { adds: LATER_ENTRY });
       for (const entry of [ADDED_ENTRY, LATER_ENTRY]) {
-        await expectInTheApp(used.after, [...second.changes, ...used.changes], {
-          data: RESTORED,
-          entry,
-        });
+        const isInTheApp = data === RESTORED || entry === LATER_ENTRY;
+        const changed = [...second.changes, ...used.changes];
+        await expectInTheApp(used.after, changed, { data, entry, isInTheApp });
       }
     }
   }, 60_000);
@@ -579,7 +627,7 @@ describe('a power loss undoes changes after a passed restore (ADR-0055 §6, A to
         const first = await swapFrom({}, start);
         const between = runSession(endProcess(first.after));
         const second = await runSwap(stageSecond(between.after), SECOND_MARKER);
-        expect(second.outcome?.status).toBe('restored');
+        expect([second.outcome?.status, second.violations]).toEqual(['restored', []]);
         const used = runSession(endProcess(second.after), { adds: SECOND_ENTRY });
         const markerBack = first.changes.filter(
           (change) => change.kind === 'delete' && change.path === firstMarker,
@@ -612,6 +660,7 @@ describe('a power loss undoes changes after a passed restore (ADR-0055 §6, A to
         const second = await runSwap(stageSecond(between.after), SECOND_MARKER, {
           endsAt: endsAfter(step),
         });
+        expect(second.violations).toEqual([]);
 
         const next = await nextStart(endProcess(second.after));
 
@@ -694,7 +743,7 @@ describe('the number is not synced (ADR-0055, remaining risk 2)', () => {
       const state = losePower(session.after, undefined, lost);
       const next = await nextStart(state);
       expect(foldersIn(next.cleaned)).toContain(OLD);
-      if (isUnmarkedStaging(state)) continue;
+      if (isUnmarkedStaging(state)) expect(await mayHoldEntries(state)).toBe(true);
       expect(copiesOf(next.cleaned)).toBe(1);
       const isInTheApp = has(next.cleaned, ADDED_ENTRY);
       const status = next.automatic?.status ?? 'none';
@@ -707,6 +756,9 @@ describe('the number is not synced (ADR-0055, remaining risk 2)', () => {
     expect(ends).toEqual(
       new Set([
         'none, in the app',
+        // Case E, without and with `restore-check.started`.
+        'none, aside',
+        'not-needed, aside',
         'not-needed, in the app',
         'repaired, in the app',
         'undone, aside',
@@ -715,6 +767,79 @@ describe('the number is not synced (ADR-0055, remaining risk 2)', () => {
         'failed, aside',
       ]),
     );
+  });
+});
+
+// Review of #417: the start gives `data/` back first, and the next one takes what is left for normal.
+describe('a repair without a marker that does not get to restore-staging/', () => {
+  const STAGED_ENTRY = `${STAGING}${ADDED_ENTRY.slice(DATA.length)}`;
+
+  /** Only `folder` with the old data, and a staging with an entry of the user. */
+  const withoutMarker = (folder: string, number: number | null): DeviceState =>
+    createDeviceState((files) => {
+      setUpRestore(files);
+      const { fileStat } = files;
+      fileStat.remove(real(MARKER));
+      fileStat.move(real(DATA), real(folder));
+      fileStat.addFile(real(STAGED_ENTRY), ADDED_ENTRY_SIZE);
+      fileStat.setTag(real(STAGING), { id: RESTORED, used: true });
+      setNumber(fileStat, STAGING, number);
+    }, '');
+
+  const isStagingAside = ({ name }: DeviceStep): boolean =>
+    name.startsWith('rename restore-staging data.damaged-');
+
+  describe.each([
+    ['data.previous', PREVIOUS],
+    ['data.discard', DISCARD],
+  ])('with %s/', (name, folder) => {
+    it.each<[string, AppStart]>([
+      ['the app ends after data/ is back', { endsAt: endsAfter(`rename ${name} data`) }],
+      ['the staging cannot be set aside', { fails: isStagingAside }],
+    ])('%s: the next start and its cleanup keep the staging', async (_label, start) => {
+      for (const isUnreadable of [false, true]) {
+        // A header that stays unreadable counts as "no number" for "Erneut versuchen".
+        const state = withoutMarker(folder, isUnreadable ? CREATED_AT : null);
+        const failsToRead = (step: DeviceStep) =>
+          isUnreadable && step.name === 'read header restore-staging/home.db';
+        const first = await startApp(state, {
+          ...start,
+          fails: (step) => failsToRead(step) || (start.fails?.(step) ?? false),
+          retries: isUnreadable,
+        });
+        expectKept(state, first);
+        expect([has(first.after, DATA), has(first.after, STAGING)]).toEqual([true, true]);
+
+        const next = await nextStart(endProcess(first.after));
+
+        expect(next.automatic).toBeNull();
+        expect(openedIn(next.cleaned)).toBe(OLD);
+        expect(foldersIn(next.cleaned).sort()).toEqual([OLD, RESTORED].sort());
+        expect([copiesOf(next.cleaned), has(next.cleaned, STAGING)]).toEqual([1, false]);
+      }
+    });
+  });
+});
+
+describe('restore-staging/ of a running restore', () => {
+  it('is gone once the run has taken itself back, so no attempt leaves a folder behind', async () => {
+    let state = beforeSwap();
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      const undone = await runSwap(state, markerFor('zip'), failsAt('rename data data.previous'));
+      expect(undone.outcome?.status).toBe('undone');
+
+      const session = runSession(endProcess(undone.after), { adds: null });
+
+      expect(session.changes).toEqual([]);
+      expect(foldersIn(session.after)).toEqual([OLD]);
+      // The next attempt stages the same backup again.
+      const { fileStat } = filesOf(session.after);
+      const staged = beforeSwap().files.filter(([path]) =>
+        [STAGING, MARKER, PENDING].some((own) => path.startsWith(real(own))),
+      );
+      fileStat.restore([...fileStat.snapshot(), ...staged]);
+      state = { ...session.after, files: fileStat.snapshot() };
+    }
   });
 });
 
@@ -756,6 +881,7 @@ describe('the ZIPs of a restore', () => {
     const { steps } = await runSwap(ready, marker);
     for (const { index } of steps.filter(({ changes }) => changes)) {
       const ended = await runSwap(ready, marker, { endsAt: endsAtIndex(index, 'after') });
+      expect(ended.violations).toEqual([]);
       const state = losePower(ended.after, undefined, cleanup.changes);
       expect(sizeAt(state, PENDING)).toBe(PENDING_ZIP_SIZE);
 
@@ -1151,6 +1277,29 @@ describe('the fake device', () => {
       { kind: 'delete', path: MARKER, entries: [] },
     ];
     expect(losePower(back, VALID.length, taken)).toEqual(back);
+  });
+
+  it('reports the delete of a folder the app has used, whoever deletes it', async () => {
+    const files = filesOf(beforeSwap());
+    files.fileStat.setTag(real(STAGING), { id: RESTORED, used: true });
+    const state = { ...beforeSwap(), files: files.fileStat.snapshot() };
+    const undo = failsAt('rename data data.previous');
+
+    const used = await runSwap(state, markerFor('zip'), undo);
+    expect(used.violations).toEqual([`deleted a folder the app has used: ${RESTORED}`]);
+    expect((await swapFrom({}, undo)).violations).toEqual([]);
+  });
+
+  it('knows which folders the app has used', async () => {
+    const usedIn = (state: DeviceState): string[] =>
+      [OLD, RESTORED].filter((id) => {
+        const path = pathOf(state.files, id);
+        return path !== null && filesOf(state).fileStat.tagAt(path).used === true;
+      });
+    expect(usedIn(beforeSwap())).toEqual([OLD]);
+    expect(usedIn((await swapFrom({}, { endsAt: endsAfter('sync number') })).after)).toEqual([OLD]);
+    expect(usedIn((await swapFrom({})).after)).toEqual([OLD, RESTORED]);
+    expect(usedIn((await startApp(await afterNumber())).after)).toEqual([OLD, RESTORED]);
   });
 
   it('takes a rename back only for the entry it moved', () => {

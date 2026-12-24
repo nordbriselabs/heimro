@@ -84,6 +84,8 @@ export interface FakeEntryTag {
   readonly id?: string;
   /** The number of a restore in the header of this database file (ADR-0055 §1). */
   readonly restoreNumber?: number;
+  /** True for a folder the app has used as its data: no code may ever delete it (ADR-0055 §4). */
+  readonly used?: true;
 }
 
 type Entry =

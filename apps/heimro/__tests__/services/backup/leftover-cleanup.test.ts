@@ -11,6 +11,7 @@ import {
   FAKE_DOCUMENT_DIRECTORY,
   type FakeLeftoverFiles,
 } from '../../../test-support/fake-leftover-files';
+import { headerWith } from '../../../test-support/fake-restore-swap';
 import { storedZip } from '../../../test-support/stored-zip';
 
 const NOW = 1_764_201_600_000;
@@ -24,6 +25,9 @@ const RECOVERY_GUARD = `${FAKE_DOCUMENT_DIRECTORY}/restore-recovery.started`;
 
 /** `kept-<ms>.zip` of a cleanup at `NOW`, relative to the document directory. */
 const KEPT = `backups/safety/kept-${NOW}.zip`;
+
+/** A `restore-staging/` with a `home.db`, as a cleanup at `NOW` leaves it. */
+const STAGING_ASIDE = [`data.damaged-${NOW}`, `data.damaged-${NOW}/home.db`];
 
 /** The live data, which every test checks is left as it was. */
 function withLiveData(files: FakeLeftoverFiles): void {
@@ -66,7 +70,7 @@ function stepsOf(errors: readonly unknown[]): LeftoverCleanupStep[] {
 }
 
 describe('runLeftoverCleanup', () => {
-  it('removes every leftover of an interrupted backup or restore and keeps data/', () => {
+  it('clears every leftover of an interrupted backup or restore away and keeps data/', () => {
     const files = createFakeLeftoverFiles();
     withLiveData(files);
     files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/restore-staging/home.db`);
@@ -81,13 +85,16 @@ describe('runLeftoverCleanup', () => {
 
     expect(result).toBe('done');
     expect(errors).toEqual([]);
-    expect(files.entries()).toEqual([
-      'backups',
-      'backups/safety',
-      KEPT,
-      'backups/safety/safety.zip',
-      ...LIVE_DATA,
-    ]);
+    expect(files.entries()).toEqual(
+      [
+        'backups',
+        'backups/safety',
+        KEPT,
+        'backups/safety/safety.zip',
+        ...LIVE_DATA,
+        ...STAGING_ASIDE,
+      ].sort(),
+    );
   });
 
   it('is done with nothing to clean up', () => {
@@ -171,6 +178,91 @@ describe('runLeftoverCleanup', () => {
     });
   });
 
+  // The number and the log are never asked: they decide what opens, not what is deleted (ADR-0055 §4).
+  describe('restore-staging/ next to data/', () => {
+    const DATABASE = `${STAGING}/home.db`;
+    const ASIDE = `${FAKE_DOCUMENT_DIRECTORY}/data.damaged-${NOW}`;
+
+    /** What `add` puts into `restore-staging/`, by its path in the folder. */
+    function staging(add: (files: FakeLeftoverFiles) => void): FakeLeftoverFiles {
+      const files = createFakeLeftoverFiles();
+      withLiveData(files);
+      add(files);
+      return files;
+    }
+
+    it.each<[string, Uint8Array]>([
+      ['with the number of a passed restore', headerWith(1_798_761_600_000)],
+      ['without a number and a log', headerWith(undefined)],
+      ['with a home.db that is cut short', headerWith(undefined).slice(0, 10)],
+      ['with an empty home.db', new Uint8Array()],
+    ])('is set aside whole: %s', (_case, database) => {
+      const files = staging((device) => {
+        device.addFile(DATABASE, database);
+        device.addFile(`${STAGING}/files/photo/new.jpg`, new Uint8Array([6]));
+      });
+      const kept = files.entries().filter((name) => name.startsWith('restore-staging/'));
+
+      expect(run(files)).toEqual({ result: 'done', errors: [] });
+
+      const moved = kept.map((name) => name.replace('restore-staging', `data.damaged-${NOW}`));
+      expect(files.entries()).toEqual([...LIVE_DATA, `data.damaged-${NOW}`, ...moved].sort());
+      expect(files.bytesOf(`${ASIDE}/home.db`)).toEqual(database);
+      expect(files.bytesOf(`${ASIDE}/files/photo/new.jpg`)).toEqual(new Uint8Array([6]));
+    });
+
+    it('is set aside without a home.db too', () => {
+      const files = staging((device) => device.addFile(`${STAGING}/files/photo/new.jpg`));
+
+      expect(run(files)).toEqual({ result: 'done', errors: [] });
+      expect(files.entries()).toContain(`data.damaged-${NOW}/files/photo/new.jpg`);
+    });
+
+    it('is deleted if it is empty: a restore that had just begun', () => {
+      const files = staging((device) => device.addDirectory(STAGING));
+
+      expect(run(files)).toEqual({ result: 'done', errors: [] });
+      expect(files.entries()).toEqual(LIVE_DATA);
+    });
+
+    it('is set aside if it cannot be listed, since it may not be empty', () => {
+      const files = staging((device) => device.addFile(DATABASE, new Uint8Array([4])));
+      files.failOn('list', STAGING);
+
+      expect(run(files)).toEqual({ result: 'done', errors: [] });
+      expect(files.entries()).toEqual([...LIVE_DATA, ...STAGING_ASIDE].sort());
+    });
+
+    it('gets a name of its own next to data.discard/ and earlier folders', () => {
+      const files = staging((device) => {
+        device.addFile(DATABASE, new Uint8Array([4]));
+        device.addFile(`${FAKE_DOCUMENT_DIRECTORY}/data.discard/home.db`, new Uint8Array([5]));
+        device.addFile(`${ASIDE}/home.db`, new Uint8Array([3]));
+      });
+
+      expect(run(files)).toEqual({ result: 'done', errors: [] });
+
+      const databases = [0, 1, 2].map((step) =>
+        files.bytesOf(`${FAKE_DOCUMENT_DIRECTORY}/data.damaged-${NOW + step}/home.db`),
+      );
+      expect(databases).toEqual([[3], [4], [5]].map((bytes) => Uint8Array.from(bytes)));
+      expect(files.entries()).not.toContain('restore-staging');
+      expect(files.entries()).not.toContain('data.discard');
+    });
+
+    it('is neither followed nor renamed if it is a link', () => {
+      const files = staging((device) => device.addLink(STAGING));
+      const before = files.entries();
+
+      const { result, errors } = run(files);
+
+      expect(result).toBe('failed');
+      expect(stepsOf(errors)).toEqual(['restore-staging']);
+      expect((errors[0] as Error).cause).toBeInstanceOf(EntryTypeRefusedError);
+      expect(files.entries()).toEqual(before);
+    });
+  });
+
   it('removes a leftover that is a file where a folder belongs', () => {
     const files = createFakeLeftoverFiles();
     files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/backup-work`);
@@ -204,7 +296,7 @@ describe('runLeftoverCleanup', () => {
 
       expect(result).toBe('done');
       expect(errors).toEqual([]);
-      expect(files.entries()).toEqual(LIVE_DATA);
+      expect(files.entries()).toEqual([...LIVE_DATA, ...STAGING_ASIDE].sort());
     });
 
     it('deletes it when restore-staging/ is absent', () => {
@@ -217,12 +309,12 @@ describe('runLeftoverCleanup', () => {
       expect(files.entries()).toEqual(LIVE_DATA);
     });
 
-    it('keeps it while restore-staging/ cannot be removed, so the notice does not repeat', () => {
+    it('keeps it while restore-staging/ cannot be renamed, so the notice does not repeat', () => {
       const files = createFakeLeftoverFiles();
       withLiveData(files);
       files.addFile(`${STAGING}/home.db`);
       files.addFile(NOTICED);
-      files.failOn('removeDirectory', STAGING);
+      files.failOn('rename', STAGING);
 
       const { result, errors } = run(files);
 
@@ -337,7 +429,7 @@ describe('runLeftoverCleanup', () => {
     files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/restore-staging/home.db`);
     files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/backup-work/database.sqlite`);
     files.addFile(PENDING_ZIP);
-    files.failOn('removeDirectory', `${FAKE_DOCUMENT_DIRECTORY}/restore-staging`);
+    files.failOn('rename', STAGING);
 
     const { result, errors } = run(files);
 

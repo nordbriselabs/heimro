@@ -359,8 +359,10 @@ describe('requestStartCleanup', () => {
     const dataBefore = entriesBelow(DATA);
     markFirstScreenShown();
 
-    await expect(requestStartCleanup()).resolves.toBe('failed');
+    // The folder is renamed with the link in it, and nothing looks behind the link.
+    await expect(requestStartCleanup()).resolves.toBe('done');
 
+    expect(entriesBelow(`${DOCUMENTS}/restore-staging`)).toEqual([]);
     expect(entriesBelow(DATA)).toEqual(dataBefore);
     expect(leftoverDeletes()).toEqual([]);
     expect(stat.lstat(`${DOCUMENTS}/restore-staging/data`)).toEqual({ type: 'symlink' });
@@ -670,8 +672,8 @@ describe('requestStartCleanup', () => {
 
     it('is shown once, and its file is created only after it was shown', async () => {
       addFile(`${DOCUMENTS}/restore-staging/manifest.json`);
-      // The cleanup cannot remove restore-staging/, so it is still there at the next start.
-      addSymlink(`${DOCUMENTS}/restore-staging/data`, DATA);
+      // The cleanup cannot rename restore-staging/, so it is still there at the next start.
+      stat.failOn('realpath', `${DOCUMENTS}/restore-staging`, new Error('EIO'));
       const seenFileWhenShown: boolean[] = [];
       const show = jest.fn(() => {
         seenFileWhenShown.push(fake.tree.has(NOTICED_URI));

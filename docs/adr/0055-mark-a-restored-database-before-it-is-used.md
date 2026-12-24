@@ -14,6 +14,9 @@
     cleanup of `data.discard/`, and its accepted residual risk, which is closed here
   - [ADR-0046](0046-native-file-checks-in-the-start-repair.md) §2 step 5 (the steps and the table
     of the repair) and step 6 (a repair hands over no connection any more)
+  - [ADR-0025](0025-lazy-file-stat-in-the-start-cleanup.md) §4: the notice also looks at the log and the
+    header in `restore-staging/`, without `FileStat`, and says "unchanged" only if neither shows entries.
+    If one does and `restore-interrupted.noticed` is there, the notice comes once the folder is set aside
 - **Related:** #406, #364, #407, #289, #290; #156 and PR #159 (`fsync`);
   [ADR-0028](0028-secure-delete-and-wal-checkpoint.md) (checkpoint),
   [ADR-0035](0035-durable-stored-file-before-its-row.md),
@@ -166,6 +169,8 @@ changed are met by a start or a cleanup.
 | Start                           | the markers, `restore-check.started`            | They hold no user data.                                                                                                                        |
 | Cleanup                         | an empty `restore-staging/`                     | It holds nothing.                                                                                                                              |
 | Cleanup                         | a `pending.zip.partial` that is cut short       | Nothing can be restored from it. R8 only read the folder it was made from, and no row of this table deletes that folder.                       |
+| Cleanup                         | `*.partial` files in the document directory     | Only a file, never a folder. The one the app writes there is `restore.json.partial`, a marker that was never finished: no user data.           |
+| Run, R6                         | files in its `restore-staging/` without a row   | Its own staging, never opened as the app's data. The picked backup, which is only read, still has them.                                        |
 | Run, end before R9              | its `restore-staging/`, `pending.zip(.partial)` | `data/` was only read. The app never opened the staging as its data, and the picked backup is only read.                                       |
 | Run, R12 not passed             | its `data.failed/` and `pending.zip`            | The run has just moved the old data back to `data/`. `data.failed/` was never handed to the app, so it has no entry of the user.               |
 | Run, `data/` cannot be renamed  | its `restore-staging/` and `pending.zip`        | `lstat` and `realpath` show the old data in `data/`; nothing was moved.                                                                        |
@@ -317,6 +322,18 @@ Hard limits: no network, no cost, no dependency, no native code. The number is a
 8. **P2 deletes the `safety.zip` of an earlier restore.** Shortest way to a loss: a first restore replaces data X, the user
    deletes the folder with X on the backup screen, a second restore passes. X is then on the device no more. That is what
    the user confirmed twice, for the folder and for the ZIP, and not an effect of a power loss.
+
+9. **The notice in case E can be missing or come twice.** A power loss can also bring `restore-interrupted.noticed` back
+   from an earlier restore. The start therefore speaks all the same once it has set aside a staging that may hold entries.
+   It stays silent if the app ends between that rename and the notice, or if the start could not rename the folder and the
+   cleanup before a backup or restore does it later. The user reads it twice if the first rename fails and a later start
+   succeeds. The file is empty, so it cannot say which folder it belongs to; an identity in it would be a new stored format.
+   Nothing is deleted, and the backup screen lists the folder (#290).
+10. **A native crash in the look for the notice.** It lists `restore-staging/` and reads at most 100 bytes of `home.db`
+    through expo-file-system, before the crash guard of ADR-0025 §5, because a run the guard skips still owes the notice. A
+    crash there, or a call that blocks the JavaScript thread, is counted by no guard and would come back at every start. A
+    read that only never answers is waited for at most 2 s, and the notice then says that entries may be missing. The
+    listing of the document directory before it has the same exposure already.
 
 The cleanup is not in this list: by section 4 it deletes no data set and no backup that can be restored, after any number
 of restores and power losses. An earlier version of this ADR let it delete by a check, and its model found losses.
