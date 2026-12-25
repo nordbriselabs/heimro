@@ -19,6 +19,10 @@ import {
   type StartDatabaseDeps,
   type SyncDatabase,
 } from '../../../services/database/start-database';
+import {
+  keepSnapshotsUntilReady,
+  type SnapshotKeepingScope,
+} from '../../../services/database/snapshot-keeping';
 import { SnapshotRemovalFailedError } from '../../../services/database/snapshot-retention';
 import {
   createFakeDatabaseFiles,
@@ -239,6 +243,62 @@ describe('startDatabase', () => {
 
       expect(startDatabase(deps).status).toMatchObject({ kind: 'failed' });
       expect(files.entries()).toEqual(before);
+    });
+
+    describe('after a restore without existing data (ADR-0057 §5)', () => {
+      let scope: SnapshotKeepingScope;
+      const start = () => startDatabase({ ...deps, scope });
+
+      beforeEach(() => {
+        scope = {};
+        keepSnapshotsUntilReady(scope);
+        addCopies(1, 2, 3, 400);
+      });
+
+      it('deletes nothing at the first ready, and prunes again after it', () => {
+        const before = files.entries();
+
+        expect(start().status).toMatchObject({ kind: 'ready', snapshotPath: newCopyPath });
+        expect(files.entries()).toEqual(before);
+
+        expect(start().status).toMatchObject({ kind: 'ready' });
+        expect(snapshotEntries()).toHaveLength(3);
+      });
+
+      it('goes on through every failed start', () => {
+        const before = files.entries();
+        mockedRun.mockImplementationOnce(() => {
+          throw databaseError(migrationFailedDetail);
+        });
+        expect(start().status.kind).toBe('failed');
+        mockedEnsureDeviceId.mockImplementationOnce(() => {
+          throw databaseError({ code: 'device-id-invalid' });
+        });
+        expect(start().status.kind).toBe('failed');
+
+        expect(start().status.kind).toBe('ready');
+        expect(files.entries()).toEqual(before);
+      });
+
+      it('ends with a ready start that migrated nothing', () => {
+        mockedRun.mockReturnValueOnce(migrationRun({ snapshotPath: null, appliedVersions: [] }));
+
+        start();
+        start();
+
+        expect(snapshotEntries()).toHaveLength(3);
+      });
+
+      it('is kept in globalThis unless a test says otherwise', () => {
+        const before = files.entries();
+        keepSnapshotsUntilReady();
+        expect(globalThis.__nordbriseHeimroSnapshotKeeping).toBe(true);
+
+        startDatabase(deps);
+
+        expect(files.entries()).toEqual(before);
+        expect(globalThis.__nordbriseHeimroSnapshotKeeping).toBeUndefined();
+      });
     });
 
     it('stays ready and reports it when an old copy cannot be deleted', () => {

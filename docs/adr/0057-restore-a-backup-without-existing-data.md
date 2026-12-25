@@ -130,6 +130,11 @@ marker:
 no `data/`, `data.previous/`, `data.failed/`, `data.discard/` and no marker. In every other state without a data set to open,
 the repair still touches nothing (`no-data`).
 
+`restore-check.started` does not count as something else to repair. It is no data and no marker, and it says nothing about
+which data to open. An earlier restore can have left it, or a power loss can bring it back. The repair deletes it as its last
+step, as after every repair (ADR-0055 §3 step 5), whether the folder was set aside or became `data/`. If something other than a
+file sits at that name, nothing is touched.
+
 - **The name** follows the rule of the cleanup (`stagingWasNeverUsed`): `data.damaged-<ms>-unused/` if the app surely never
   used it, else `data.damaged-<ms>/`. Nothing is deleted. A start cannot know whose folder it is, and after a power loss it
   could be used data that lost its number (ADR-0055, remaining risks 2 and 3).
@@ -205,6 +210,14 @@ The run has one commit (the number, synced) and one rename (not synced).
   `restore-staging/`, with every entry since the restore, aside as `data.damaged-<ms>/`. This is case E of ADR-0055 §6: nothing
   is deleted, but those entries are not in the app (risk 7). If the start does not accept what came back, for example without a
   `home.db`, it ends as `data-folder-unexpected`, and both folders stay as they are.
+- **Only an empty `data/` comes back,** or one with an empty `home.db`, again next to a numbered `restore-staging/`. What is in
+  `snapshots/` then decides (`showsEarlierData`, ADR-0053), since `restore-staging/` is no sign of earlier data there:
+  - with a copy in it, the start ends as `data-folder-unexpected` and touches nothing;
+  - if `snapshots/` is empty as well, and nothing else shows earlier data, this looks like a first start that ended early. **The app
+    opens an empty database,** and the cleanup sets the restored data with every entry since aside as `data.damaged-<ms>/`. Nothing is
+    deleted, and the notice says that entries may be missing, but they are not in the app (risk 7). It takes a `data/` that
+    comes back without its content, no copy in `snapshots/`, and two changes undone at once. Not counting it as a first start would
+    need a read of the header in `restore-staging/` at every start with such a folder (see "Alternatives").
 - **A marker of an earlier restore comes back:** next to a numbered data set it decides nothing. Next to a `restore-staging/`
   without a number the app stays closed, and nothing is touched.
 
@@ -274,7 +287,7 @@ The run has one commit (the number, synced) and one rename (not synced).
 6. **The user goes on in the backup although newer data is in a `data.damaged-*` folder.** The confirmation says so before. The
    folder stays.
 7. **On the device, but not in the app:** the missing `data/` comes back and the rename is undone (section 7). The app opens the old
-   data, and the restored data with every entry since goes to `data.damaged-<ms>/`. As in ADR-0055, remaining risk 1: v1 cannot
+   data, or an empty database if that `data/` and `snapshots/` are empty, and the restored data with every entry since goes to `data.damaged-<ms>/`. As in ADR-0055, remaining risk 1: v1 cannot
    open that folder, the backup screen lists it (#290), support data includes it, and the notice about an interrupted restore must
    not say that nothing changed.
 

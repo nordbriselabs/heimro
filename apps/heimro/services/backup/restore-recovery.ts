@@ -68,7 +68,8 @@
  * the one from before that restore, and the start that follows ends as `data-folder-unexpected` again.
  * Its new name is `data.damaged-<now>-unused/` if the app surely never used it (`stagingWasNeverUsed`),
  * else `data.damaged-<now>/`; nothing in it is deleted. If its header cannot be read, nothing is touched,
- * in both modes: it may be the only data.
+ * in both modes: it may be the only data. The copies in `snapshots/` may be all that is left of the lost
+ * data, so right before the rename to `data/` the repair has them kept (`keepSnapshots`, ADR-0057 §5).
  *
  * **Refused, with nothing touched:** no data set to open, an entry of another type at one of the names,
  * a state or, in the automatic run, a header or the names in the document directory that cannot be read,
@@ -128,6 +129,12 @@ export interface RestoreRecoveryOptions {
    * touches nothing, `no-number` goes on as if a `data.damaged-<ms>-unread/` may be there.
    */
   readonly unreadableHeader: 'refuse' | 'no-number';
+  /**
+   * From now on no database start of this runtime deletes a copy in `snapshots/`, up to and including
+   * the first one that ends as `ready` (`keepSnapshotsUntilReady`, ADR-0057 §5). Called right before a
+   * `restore-staging/` that is the only data set becomes `data/`; if it throws, nothing is renamed.
+   */
+  readonly keepSnapshots: () => void;
   readonly report: ReportBackup;
 }
 
@@ -288,8 +295,9 @@ export async function recoverInterruptedRestore(
 
   const entries = confirmingEntries(files);
   // Unread, it may have a number or not: nothing says which of the two rows of ADR-0057 §3 holds.
+  const lacksEarlierData = isOnlyStaging(found);
   const stagingAlone =
-    isOnlyStaging(found) &&
+    lacksEarlierData &&
     !unreadable.has(paths.staging) &&
     snapshotsAreInPlace(entries, joinPath(files.documentDirectory, SNAPSHOTS_FOLDER));
   let plan = planRepair(found, numbered, unreadable.has(paths.staging));
@@ -312,6 +320,7 @@ export async function recoverInterruptedRestore(
     untoldFolders,
     createdAt,
     isFirstNews,
+    lacksEarlierData,
     stagingAlone,
     stagingNeverUsed,
   });
@@ -340,6 +349,9 @@ function snapshotsAreInPlace(entries: ConfirmingEntries, snapshots: string): boo
  * True only if `home.db-wal` is missing or empty, and `home.db` has a header as R2 lets it through,
  * which has no number, or is empty without a `files/` next to it. Everything else may have been used,
  * also an empty folder, a `home.db` cut short, and whatever cannot be read. Never rejects.
+ *
+ * The name `-unused` keeps a folder from counting as earlier data (`showsEarlierData`), so both rules
+ * have to agree: `restore-recovery-without-data.test.ts` runs them against the same cases.
  */
 async function stagingWasNeverUsed(files: RestoreRecoveryFiles, staging: string): Promise<boolean> {
   try {
@@ -530,6 +542,11 @@ interface RepairRun {
    */
   readonly isFirstNews: boolean;
   /**
+   * True if `restore-staging/` is the only data set, whatever `snapshots/` looks like: if the look at it
+   * failed, copies may be there all the same.
+   */
+  readonly lacksEarlierData: boolean;
+  /**
    * True if `restore-staging/` is the only data set, with a header that was read (ADR-0057 §3): the
    * plan then makes it `data/`, or sets it aside and leaves no `data/`.
    */
@@ -590,6 +607,8 @@ async function runRepair(run: RepairRun): Promise<RestoreRecoveryOutcome> {
           ? UNUSED_STAGING_SUFFIX
           : '';
       const target = to === 'aside' ? asideName(run, suffix) : to;
+      // Before the rename: it can land and still report a failure, and the next run finds nothing to do.
+      if (run.lacksEarlierData && step === 'staging-to-data') options.keepSnapshots();
       entries.rename(from, target, 'directory');
       if (isUnreadStaging) untold.push(target);
     } catch (error) {

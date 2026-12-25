@@ -16,6 +16,11 @@ import {
   startDatabaseOnce,
   type SlotScope,
 } from '../../../services/database/live-database-slot';
+import {
+  areSnapshotsKept,
+  keepSnapshotsUntilReady,
+  type SnapshotKeepingScope,
+} from '../../../services/database/snapshot-keeping';
 import { SnapshotRemovalFailedError } from '../../../services/database/snapshot-retention';
 import {
   createRestoredDatabaseStart,
@@ -65,7 +70,7 @@ const COPIES = [undefined, 1, 2, 3].map((days) =>
 const syncDeps: SyncDeps = { clock: { now: () => new Date(NOW) }, newId: () => DEVICE_ID };
 
 let files: FakeDatabaseFiles;
-let scope: SlotScope;
+let scope: SlotScope & SnapshotKeepingScope;
 let reportError: jest.Mock<(error: unknown) => void>;
 /** How many connections were ever opened, and how many are open now. */
 let opened: number;
@@ -417,6 +422,18 @@ describe('createRestoredDatabaseStart', () => {
 
       expect(files.list(SNAPSHOTS_DIRECTORY)).toHaveLength(3);
       expect(files.exists(COPY)).toBe(true);
+    });
+
+    it('deletes none if it is the first ready after a restore without data (ADR-0057 §5)', () => {
+      for (const path of COPIES) files.addFile(path);
+      keepSnapshotsUntilReady(scope);
+      migrationTakes(COPY);
+      const { start, connection } = checkedConnection();
+
+      start.handOver(connection);
+
+      expect(files.list(SNAPSHOTS_DIRECTORY)).toHaveLength(4);
+      expect(areSnapshotsKept(scope)).toBe(false);
     });
 
     it('stays ready when an old copy cannot be deleted, also with a throwing logger', () => {
