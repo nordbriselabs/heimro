@@ -121,7 +121,8 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   no `data/`, the backup is checked and gets its number while it is still in `restore-staging/`. Then one
   rename makes it `data/`. There is no marker, no safety backup, no leftover cleanup and no copy in
   `snapshots/`. A start that finds such a staging without a number sets it aside, so the state is the one
-  from before.
+  from before. The button for it comes only once the backup screen can list and delete `data.damaged-*` in
+  this state (#290).
 - **Start repair on the device (ADR-0046):** `expo-restore-recovery.ts` wires that run:
   `runLiveRestoreRecovery` for the app start, `retryLiveRestoreRecovery` for "Erneut versuchen"
   (both called by the app start below). The guard file `restore-recovery.started` in the document

@@ -12,10 +12,12 @@
     `data.damaged-*` folders do not refuse the restore
   - [ADR-0055](0055-mark-a-restored-database-before-it-is-used.md) §1 (where the number is written) and §3 (a
     `restore-staging/` that is the only data set; the message)
-  - [ADR-0046](0046-native-file-checks-in-the-start-repair.md) §2 step 6 and §5 (one more row for the latch)
+  - [ADR-0046](0046-native-file-checks-in-the-start-repair.md) §2 step 6 (section 5 here) and §5 (one more row for
+    the latch, in section 2 here)
   - [ADR-0039](0039-exclude-backup-folders-from-the-ios-device-backup.md) §3 (when the attribute is cleared)
   - [ADR-0053](0053-an-empty-database-next-to-earlier-data-is-no-first-start.md), addendum of #419: the start gives
-    the name `-unused`, too
+    the name `-unused`, too; addendum of #421, point 1: a staging can keep a log with content, if the app ends while
+    the number is written (section 2 here)
 - **Not changed:** [ADR-0029](0029-keep-old-data-when-the-safety-backup-is-missing.md). Its steps P1 and P2 never run
   here. [ADR-0056](0056-stay-closed-when-the-data-cannot-get-to-its-place.md) holds as it is (case 3a, 3d)
 - **Related:** #360, #2, #287, #342; implementation: #370, #371; #289, #290;
@@ -56,8 +58,14 @@ restore ends as in section 2: it deletes at most its own `restore-staging/`. The
 saves, the data lock with writes blocked, the database slot (it holds `data-folder-unexpected` and no connection), an earlier runtime, the latch.
 
 **`data.damaged-*` folders are allowed,** with every suffix. ADR-0051 §6 refused them. But a restore that ended early can
-leave one (section 3), and the user could then never try again. No step of a restore or a start touches such a folder,
-and one next to a new `data/` is normal after any restore. The confirmation says that older data may be on the device.
+leave one (section 3), and the user could then never try again. One next to a new `data/` is normal after any restore.
+The confirmation says that older data may be on the device.
+
+No step of a restore or a start changes or deletes what is in such a folder, and none renames one, with one exception:
+**`data.damaged-<ms>-unread/`** (ADR-0055, addendum on #441). A repair that sets a `restore-staging/` without a number
+aside also finds such a folder of an earlier run. It then says that newer entries may be in the older data, and renames the
+folder to `data.damaged-<now>/` as its last step (`takeUnreadNamesAway`). That is right here as well: the user was not told
+yet. A repair that finishes a restore leaves the name.
 
 ### 2. The steps
 
@@ -90,6 +98,20 @@ creates an empty or unchecked `data/`. An empty one after a crash would look lik
 
 Where the app asks for a restart, the slot must keep everything else from running, as after every restore.
 
+**The latch after a reload.** Without a marker, another name has to lead the next runtime to the latch. This row is added to
+the table of ADR-0046 §5:
+
+| Where the connection may stay open                                                                    | Name left on the device            |
+| ----------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| The connection on `restore-staging/` is not shown closed, or the runtime is reloaded while it is open | `restore-staging/` without `data/` |
+
+That name calls for the repair (ADR-0046 §1), which asks for the latch before it touches anything.
+
+**A log in the staging.** Up to the end of R7 the staging has no log with content (ADR-0053, addendum of #421). The connection
+of the check uses WAL, so the number is in the log until its checkpoint is done. If the app ends in between, the log stays.
+The folder then counts as possibly used and gets the name without `-unused` (section 3, risk 5). That is the safe direction.
+The comment at `stagingWasNeverUsed`, which says that no restore leaves such a log, changes with #371.
+
 ### 3. The start
 
 The trigger does not change: `restore-staging/` without `data/` already needs the repair (ADR-0046 §1). ADR-0055 §3 has
@@ -119,8 +141,9 @@ the repair still touches nothing (`no-data`).
 **What the user is told:**
 
 - **Undone:** a text of its own. "The earlier data is back" would be wrong, since there was none. It says that the restore was
-  not finished, that nothing else on the device was changed, and that it can be started again. If the folder is not surely
-  unused, it also says that newer entries may be in it.
+  not finished, that no other data on the device was changed, and that it can be started again. If the folder is not surely
+  unused, or if the repair found a `data.damaged-<ms>-unread/` (section 1), it also says that newer entries may be in the
+  data set aside.
 - **Restored:** also without a marker, if the repair made `data/` from a `restore-staging/` that was the only data set. After a
   power loss this can come a second time. It is still true.
 
@@ -141,10 +164,19 @@ the repair still touches nothing (`no-data`).
   also not after a crash. `removeUndoneSnapshot` is not called and does not change.
 - **`pruneSnapshots` is not reached,** since it runs only after a migration that took a copy.
 - **One exception:** the app was updated between the number and the start that finishes the restore. That start migrates with a
-  copy, and the retention would delete old ones. So the repair tells the database start right after it to delete none, in memory
-  like `toleratedMarkers`. The comment at `pruneSnapshots` names this.
+  copy, and the retention would delete old ones. So **from right before the repair renames the lone `restore-staging/`, no database
+  start of this runtime deletes a copy, up to and including the first one that ends as `ready`.**
+  - It holds for "Erneut versuchen", too. If that migration fails, for example on full storage, the retry starts the database
+    without a repair (`retry-database-start.ts`, `live-database.ts`) and would otherwise prune.
+  - It is set before the rename, because a rename can land and still report a failure. The next run then finds nothing to repair.
+  - It is kept in memory, but not in the database slot like `toleratedMarkers`: a retry replaces what the slot holds. Nothing is
+    stored, so the end of the app, or a reload, ends it (risk 1).
+  - The comment at `pruneSnapshots` names this.
 - **After that the normal retention applies** (three copies, 180 days). A later update can delete the copies of the lost data. See
   "Remaining risks".
+- **The user cannot get at these copies after the restore.** No screen shows them, and support data packs `snapshots/` only in
+  `data-folder-unexpected` (ADR-0051 §2). Only the retention deletes them, and only after a migration that took a copy. See
+  "Consequences".
 
 ### 6. `backups/`
 
@@ -152,8 +184,13 @@ The running restore, its undo and the repair touch nothing in `backups/`. `safet
 stay under their names, whatever the outcome. If the user picks `safety.zip`, it is only read.
 
 After a passed restore the app has data again, and the next leftover cleanup runs as always. It gives `pending.zip` its kept
-name, keeps every backup that may be restorable (ADR-0055 §4, ADR-0054), and deletes only a `pending.zip.partial` that is provably
-cut short. The next manual backup replaces none of the earlier ones, because the database has a new `device_id` (ADR-0054).
+name and keeps every backup that may be restorable (ADR-0055 §4, ADR-0054). In `backups/` it deletes only:
+
+- `pending.zip.partial` and each `*.partial` in a folder of `backups/manual/`, if provably cut short;
+- a folder in `backups/manual/` without a restorable backup: one with neither a ZIP nor a `*.partial` that may be one, or one whose
+  ZIPs are all cut short while a newer backup of its kind is intact.
+
+The next manual backup replaces none of the earlier ones, because the database has a new `device_id` (ADR-0054).
 
 ### 7. Power loss
 
@@ -162,8 +199,12 @@ The run has one commit (the number, synced) and one rename (not synced).
 - **The rename is undone,** also weeks later: `restore-staging/` has the number and all entries. The start renames it again.
 - **The setting aside is undone:** the start does it again.
 - **The deletion of an undone run's `restore-staging/` is undone,** in full or in part: it has no number and is set aside.
-- **The missing `data/` comes back** together with a numbered `restore-staging/`: ADR-0055 §3 sets `data/` aside. It is not
-  deleted.
+- **The missing `data/` comes back,** and the rename is undone, so a numbered `restore-staging/` lies next to it. Without a marker,
+  `data.previous/`, `data.failed/` and `restore-check.started` nothing calls for the repair (`restoreRecoveryNeed` and
+  `findEntries`), and step 1 of ADR-0055 §3 does not run. **The old `data/` opens.** The next leftover cleanup sets
+  `restore-staging/`, with every entry since the restore, aside as `data.damaged-<ms>/`. This is case E of ADR-0055 §6: nothing
+  is deleted, but those entries are not in the app (risk 7). If the start does not accept what came back, for example without a
+  `home.db`, it ends as `data-folder-unexpected`, and both folders stay as they are.
 - **A marker of an earlier restore comes back:** next to a numbered data set it decides nothing. Next to a `restore-staging/`
   without a number the app stays closed, and nothing is touched.
 
@@ -183,6 +224,10 @@ The run has one commit (the number, synced) and one rename (not synced).
   a rollback, and a migration with a copy in `snapshots/`.
 - **Create an empty `data/` and run the normal restore.** A crash then looks like a first start.
 - **The start deletes a `restore-staging/` without a number.** Saves storage, but goes against ADR-0055 rule 2.
+- **A numbered `restore-staging/` next to `data/` calls for the repair,** also without a marker. Would open the restored data if the
+  missing `data/` comes back (section 7). But the start would have to read a header on every start with a leftover staging, before
+  the first screen, and the rule would change case E of every restore (ADR-0055 §6). It takes two undone changes at once, and
+  nothing is deleted. Not here.
 - **Leave it as `no-data`,** as today. Then one crash in R2 turns a state in which a restore is possible into one that stays closed
   for good.
 - **The retention never deletes a copy that is older than the number of the live database.** Would keep the copies of the lost data
@@ -196,26 +241,42 @@ The run has one commit (the number, synced) and one rename (not synced).
 - **No new stored name or format.** The number keeps its meaning: "the restore with this time passed its check".
 - **It costs** a second flow next to R8 to R12, whose check must run on another folder than `data/`, and one more open of the
   database.
-- **Storage and privacy:** each restore that is cut short leaves a folder up to the size of the backup, unencrypted and on iOS in the
-  device backup. Only the user deletes it. So the backup screen has to list and delete `data.damaged-*` in this state, too (#290).
+- **Storage and privacy, the folders:** each restore that is cut short leaves a folder up to the size of the backup, unencrypted. On
+  iOS it normally stays out of the device backup: R2 excludes `restore-staging/`, and the attribute moves with the rename
+  (ADR-0039). It is in the device backup if R2 could not set the attribute, or if the restore ended after the preparation (R9)
+  had cleared it. Only the user deletes such a folder.
+- **Condition for the button:** in this state "Backup wiederherstellen" appears only once the backup screen lists and deletes
+  `data.damaged-*` under `data-folder-unexpected` as well, also with `-unused` and `-unread` (#290). Otherwise each failed attempt
+  would take storage that nobody can free. ADR-0055 asks the same for the normal restore. The delete must not run the leftover
+  cleanup, which touches `backups/` (ADR-0051 §4).
+- **Storage and privacy, the copies in `snapshots/`:** after a restore that passed, the copies of the lost data stay. They are
+  unencrypted and can hold entries the user has deleted for good. The user can neither see, share nor delete them in the app
+  (section 5), and without a later migration they stay for good. On iOS they are out of the device backup (ADR-0039).
+  **Follow-up work, as an issue of its own:** the backup screen shows the copies in `snapshots/` and lets the user delete them, and
+  offers a way to share them after a restore. A later "Delete all data" has to include them.
 - **Not included:** the button, the confirmation and its texts (#289). The confirmation offers the ways out of ADR-0051 §1 first.
 - Hard limits: no network, no cost, no dependency, no native code.
 
 ### Remaining risks
 
-1. **The copies of the lost data can go with a later update.** Also with the first one, if the app ends between the rename and the
-   migration in the exception of section 5, or if they are older than 180 days. Until then the user can share them as support data,
-   but only before the restore, since support data packs `snapshots/` only in this state (ADR-0051 §2). The confirmation has to say
-   that.
+1. **The copies of the lost data can go with a later update.** Also with the first one, if the app ends or is reloaded in the exception
+   of section 5, after the rename and before a start is `ready`, or if they are older than 180 days. The user can share them
+   as support data only before the restore, and after it neither see nor delete them (section 5, "Consequences"). The confirmation
+   has to say that they can be shared only now.
 2. **The number, or the folder itself, is lost** (ADR-0055, remaining risks 2 to 4). As after a normal restore. The folder with the
    entries is then set aside, and the app ends as `data-folder-unexpected`, not in older data.
 3. **Files of the backup can be missing after a power loss,** although the app says "restored" (ADR-0055, remaining risk 5).
-4. **The app stays closed** if the rename never works or the header can never be read (ADR-0056). The ways out remain, but not the
-   restore.
+4. **The app stays closed** if the rename never works or the header can never be read (ADR-0056), or if a power loss brings an old
+   marker back next to a `restore-staging/` without a number (section 7): nothing is touched then (`no-data`). The ways out remain,
+   but not the restore.
 5. **The number is in the log only** when the app ends. The folder then counts as possibly used, and the message is more careful than
    needed.
 6. **The user goes on in the backup although newer data is in a `data.damaged-*` folder.** The confirmation says so before. The
    folder stays.
+7. **On the device, but not in the app:** the missing `data/` comes back and the rename is undone (section 7). The app opens the old
+   data, and the restored data with every entry since goes to `data.damaged-<ms>/`. As in ADR-0055, remaining risk 1: v1 cannot
+   open that folder, the backup screen lists it (#290), support data includes it, and the notice about an interrupted restore must
+   not say that nothing changed.
 
 ### Checked and not checked
 
@@ -235,7 +296,17 @@ For #370 (start):
   expect `no-data` for exactly the new row.
 - The rename fails, and lands although it reported a failure. The header cannot be read, in both modes, then can be again.
 - The app ends before and after every step, over several starts. A power loss takes the rename back, with new entries in the data.
+- A power loss takes the rename back and brings the missing `data/` back, with new entries in the restored data and no marker: no
+  repair runs, the old `data/` opens, and the cleanup sets the numbered `restore-staging/` aside as `data.damaged-<ms>/` with its
+  entries and log. Nothing is deleted, and the notice says that entries may be missing.
+- An old marker next to a `restore-staging/` without a number and without `data/`: closed, nothing touched, in both modes.
+- A `data.damaged-<ms>-unread/` next to a `restore-staging/` without a number: the message says that newer entries may be there, and
+  the folder is `data.damaged-<now>/` afterwards, with the same content. If that rename fails, it is only reported. Next to a
+  numbered `restore-staging/` the name stays. Other `data.damaged-*` folders keep their names in both cases.
 - The start finishes the restore and has a pending migration: no copy is deleted. The next migration after it prunes as always.
+- The same, but the migration fails on full storage, once and several times, and then "Erneut versuchen" reaches `ready`: no copy that
+  was there before is deleted. Also if the rename landed although it reported a failure.
+- The latch is held after a reload with only `restore-staging/` there: nothing is opened or renamed, and the app asks for a restart.
 - The messages: undone with its own text, restored without a marker.
 
 For #371 (running restore):
