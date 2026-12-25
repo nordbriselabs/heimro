@@ -22,7 +22,9 @@ import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-librar
 import { useEffect } from 'react';
 import { AccessibilityInfo, Alert, Linking } from 'react-native';
 
+import type { LiveRestoreResult } from '../../services/backup/expo-restore';
 import { encodeRestoreMarker } from '../../services/backup/restore-marker';
+import { runShownRestore } from '../../services/backup/shown-restore';
 import { heldDatabase } from '../../services/database/live-database-slot';
 import { guardRecord } from '../../test-support/fake-guard-file';
 import {
@@ -112,6 +114,7 @@ globalThis.__nordbriseHeimroAppStart = {
   repair: null,
   repairFailure: null,
   repairResult: null,
+  restoreSinceResult: false,
   restartRequired: false,
   listeners: new Set(),
 };
@@ -126,7 +129,7 @@ const EditPropertyRoute = jest.requireActual<
 const BackupRoute = jest.requireActual<typeof import('../../app/(tabs)/more/backup')>(
   '../../app/(tabs)/more/backup',
 ).default;
-const { retryLiveStart } = jest.requireActual<
+const { retryLiveRepair, retryLiveStart } = jest.requireActual<
   typeof import('../../services/app-start/live-app-start')
 >('../../services/app-start/live-app-start');
 const { startLiveDatabase } = jest.requireActual<
@@ -199,6 +202,7 @@ function endProcess(): void {
   globalThis.__nordbriseHeimroStartHousekeeping = undefined;
   globalThis.__nordbriseHeimroRestoreNotice = undefined;
   globalThis.__nordbriseHeimroAppStart = undefined;
+  globalThis.__nordbriseHeimroShownRestore = undefined;
 }
 
 function clearDocuments(): void {
@@ -873,6 +877,71 @@ describe('after a failed repair (#305)', () => {
   });
 });
 
+describe('next to a restore in the running app (#367)', () => {
+  const COVER = 'Backup wird wiederhergestellt';
+
+  /** A restore that goes on until the test ends it. */
+  async function startRestore(): Promise<() => Promise<void>> {
+    let end: (result: LiveRestoreResult) => void = () => undefined;
+    await act(() => {
+      void runShownRestore(
+        () => new Promise((resolve) => (end = resolve)),
+        () => undefined,
+      );
+    });
+    return () =>
+      act(async () => end({ outcome: { status: 'cancelled' }, database: heldDatabase() }));
+  }
+
+  // From R10 to the renewal the slot looks like a failed repair, without the need of a restart.
+  it('shows no retry of the repair while the restore runs, and starts none', async () => {
+    interruptedRestore();
+    container().beforeCall = (call) => {
+      mockRun.events.push(call);
+      if (call.startsWith('rename restore-staging ')) throw new MockForeignError('EIO');
+    };
+    await openApp();
+    await drawNotice();
+    expect(screen.getByRole('button', { name: RETRY })).toBeOnTheScreen();
+
+    const end = await startRestore();
+    expect(heldDatabase()?.status).toMatchObject({
+      reason: 'restore-recovery-failed',
+      restartRequired: false,
+    });
+    expect(screen.queryByText(RETRY)).toBeNull();
+    // Not awaited: a repair that starts would wait for its notice.
+    await act(() => void retryLiveRepair());
+    expect(screen.getByRole('header', { name: COVER })).toBeOnTheScreen();
+    expect(globalThis.__nordbriseHeimroAppStart?.repair).toBeNull();
+    await end();
+    expect(screen.queryByText(RETRY)).toBeNull();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Weiter' }));
+    await fireEvent.press(screen.getByRole('button', { name: RETRY }));
+    expect(screen.getByRole('header', { name: NOTICE })).toBeOnTheScreen();
+    await drawNotice();
+  });
+
+  it('draws only the notice while a repair runs, and the restore after it', async () => {
+    interruptedRestore();
+    await openApp();
+
+    const end = await startRestore();
+    expect(screen.getByText(NOTICE)).toBeOnTheScreen();
+    expect(screen.queryByText(COVER, { includeHiddenElements: true })).toBeNull();
+    await drawNotice();
+
+    expect(screen.getByText(COVER)).toBeOnTheScreen();
+    expect(screen.queryByText(NOTICE)).toBeNull();
+    // The result of the repair waits until the restore was confirmed.
+    expect(alert).not.toHaveBeenCalled();
+    await end();
+    await fireEvent.press(screen.getByRole('button', { name: 'Weiter' }));
+    expect(alert).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('the result of the repair (#305, ADR-0046 §6)', () => {
   const RESTORED = 'Backup wiederhergestellt';
   const UNDONE = 'Wiederherstellung rückgängig gemacht';
@@ -956,7 +1025,12 @@ describe('the result of the repair (#305, ADR-0046 §6)', () => {
 
     await drawNotice();
     expectHomeShows(data);
-    expect(alert).toHaveBeenCalledWith(title, expect.stringMatching(text), [{ text: 'OK' }]);
+    expect(alert).toHaveBeenCalledWith(
+      title,
+      expect.stringMatching(text),
+      [{ text: 'OK', onPress: expect.any(Function) }],
+      { onDismiss: expect.any(Function) },
+    );
     await settle();
     await act(() => loadApp());
     expect(titles()).toEqual([title]);

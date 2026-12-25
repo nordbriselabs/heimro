@@ -1,7 +1,8 @@
 /**
  * Wiring: a restore in the running app on the device (`run-restore.ts`), over the app's data lock, its
  * open-save guard, the restart latch, the database slot and the expo adapters of R0 to R12. The start
- * repair after a restore that was cut off is `expo-restore-recovery.ts`.
+ * repair after a restore that was cut off is `expo-restore-recovery.ts`. `startLiveRestore` is the entry
+ * for the screens: it shows the restore over the whole app (`shown-restore.ts`).
  *
  * **Nothing in `app/` or `features/` may call it yet**: the restore screen comes with #289.
  *
@@ -17,6 +18,7 @@ import { Paths } from 'expo-file-system';
 
 import { loadRestoreLatch, loadStoredFileStat } from '../../modules/stored-file-stat';
 import { loadRuntimeCount } from '../../modules/stored-file-stat/runtime-count';
+import { appStartPhase, forgetRepairResult, noteRestoreStarted } from '../app-start/app-start';
 import { renewLiveDataAccess } from '../data-access/live-data-access';
 import { createHomeDatabaseStart } from '../database/live-database';
 import { heldDatabase } from '../database/live-database-slot';
@@ -48,6 +50,7 @@ import {
 import { createExpoStagingFiles } from './expo-staging-files';
 import { installedBuild } from './expo-start-cleanup';
 import { createExpoSupportDataFiles } from './expo-support-data';
+import { keepNoticeTrueAfterRestore } from './restore-notice';
 import { prepareRestore } from './restore-preparation';
 import { databaseStartReport, reportRestoreInDevelopment } from './restore-recovery-log';
 import type { PickedBackupFile, StageBackupOptions } from './restore-staging';
@@ -56,6 +59,7 @@ import type { RestoreSource } from './restore-swap';
 import type { RestoreToMarkerOptions } from './restore-to-marker';
 import { runRestore, type RestoreOutcome, type RunRestoreOptions } from './run-restore';
 import { createNobleSha256 } from './sha256';
+import { runShownRestore, type RestoreProgress } from './shown-restore';
 import { checkIsStuck, markCheckStuck, toldIfStuck } from './stuck-check';
 
 /** What the restore screen passes (#289). */
@@ -109,6 +113,42 @@ export async function runLiveRestore(request: LiveRestoreRequest): Promise<LiveR
         () => runRestore(liveOptions(request)),
       );
   return { outcome, database: heldDatabase() };
+}
+
+/**
+ * Restores the picked backup like `runLiveRestore` and shows it over all screens from this call until
+ * the user confirmed the result (#367). The promise never rejects. The caller's screen may be built
+ * anew before it settles, so it is only for work that needs no screen.
+ *
+ * @returns null if nothing was started: another restore or its result is still shown, or the start
+ *   repair runs behind its notice. The two never lie over each other.
+ */
+export function startLiveRestore(
+  request: Omit<LiveRestoreRequest, keyof RestoreProgress>,
+): Promise<LiveRestoreResult | null> | null {
+  if (appStartPhase().kind === 'repairing') return null;
+  return runShownRestore(
+    (progress) => {
+      noteRestoreStarted();
+      return runLiveRestore({ ...request, ...progress });
+    },
+    () =>
+      reportRestoreInDevelopment({
+        name: 'RestoreStepUnexpectedError',
+        code: 'restoreStepUnexpected',
+        step: 'start',
+      }),
+  );
+}
+
+/**
+ * Drops what speaks of the replaced data: an untold result of the start repair, a waiting notice about
+ * an interrupted restore, and the counters. Entries set aside are still told.
+ */
+function forgetReplacedData(): void {
+  keepNoticeTrueAfterRestore();
+  forgetRepairResult();
+  resetCountersOfReplacedData();
 }
 
 /** The dependencies of one restore. Loads, opens and changes nothing itself. */
@@ -178,7 +218,7 @@ function liveOptions(request: LiveRestoreRequest): RunRestoreOptions<RestoredCon
       // As after the start repair: this start comes after the start cleanup, which ends that note.
       startDatabase: endingDatabaseNote(() => homeStart.start()),
     },
-    resetCountersOfReplacedData,
+    resetCountersOfReplacedData: forgetReplacedData,
     renewDataAccess: () => void renewLiveDataAccess(),
   };
 }

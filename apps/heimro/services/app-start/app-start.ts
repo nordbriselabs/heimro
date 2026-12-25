@@ -8,6 +8,7 @@
  * re-runs modules and would reset a module variable. The screens read their data below that, so
  * nothing about the repair is lost when they are built anew.
  */
+import { raiseInterruptedRestoreNotice, type RestoreNoticeScope } from '../backup/restore-notice';
 import type {
   RestoreRecoveryRetryResult,
   RestoreRecoveryRunFailure,
@@ -92,6 +93,12 @@ const TOLD_WITHOUT_DATA: ReadonlySet<RepairResult> = new Set([
   'undoneNoEarlierDataEntriesAside',
 ]);
 
+/** The results that name entries which were set aside. */
+const NAMES_ENTRIES_ASIDE: ReadonlySet<RepairResult | null> = new Set([
+  'undoneEntriesAside',
+  'undoneNoEarlierDataEntriesAside',
+]);
+
 /** The app start of one runtime. */
 interface AppStartSlot {
   begun: boolean;
@@ -102,6 +109,8 @@ interface AppStartSlot {
   repairFailure: RestoreRecoveryRunFailure | null;
   /** The result the user was not told yet (`showRepairResult`); null if there is none. */
   repairResult: RepairResult | null;
+  /** True if a restore in the running app started after `repairResult` was set (`noteRestoreStarted`). */
+  restoreSinceResult: boolean;
   /**
    * True once a repair said that only a restart helps, until the runtime ends: the database slot
    * does not always say so (`start-refused`), nor does the result of a later call.
@@ -119,7 +128,8 @@ declare global {
 }
 
 /** Where the slot lives: `globalThis` in the app, a plain object in tests. */
-export type AppStartScope = Partial<Pick<typeof globalThis, typeof SLOT_PROPERTY>>;
+export type AppStartScope = Partial<Pick<typeof globalThis, typeof SLOT_PROPERTY>> &
+  RestoreNoticeScope;
 
 const STARTED: AppStartPhase = Object.freeze({ kind: 'started' });
 
@@ -131,6 +141,7 @@ function appStartSlot(scope: AppStartScope): AppStartSlot {
     repair: null,
     repairFailure: null,
     repairResult: null,
+    restoreSinceResult: false,
     restartRequired: false,
     listeners: new Set(),
   });
@@ -207,6 +218,38 @@ export function showRepairResult(
   slot.repairResult = null;
   show(result);
   recordShown();
+}
+
+/**
+ * Drops a result the user was not told yet. A restore in the running app calls it once its data
+ * replaced the data that result speaks of (#367). Entries set aside are still told (`replaceResult`).
+ */
+export function forgetRepairResult(scope: AppStartScope = globalThis): void {
+  replaceResult(scope, null);
+}
+
+/**
+ * A restore in the running app starts (#367). A "restored" that nobody was told yet is dropped, however
+ * the new restore ends: the user would take it for the backup just picked, and might delete that file.
+ * An "undone" stays: it is still true if the new restore changes nothing (see `rememberEnd`).
+ */
+export function noteRestoreStarted(scope: AppStartScope = globalThis): void {
+  const slot = appStartSlot(scope);
+  if (slot.repairResult === 'restored') slot.repairResult = null;
+  slot.restoreSinceResult = true;
+}
+
+/**
+ * Puts `next` in place of a result the user was not told yet. Entries that the old one names stay set
+ * aside whatever came after, so unless `next` names some as well, the notice tells of them.
+ */
+function replaceResult(scope: AppStartScope, next: RepairResult | null): void {
+  const slot = appStartSlot(scope);
+  if (NAMES_ENTRIES_ASIDE.has(slot.repairResult) && !NAMES_ENTRIES_ASIDE.has(next)) {
+    raiseInterruptedRestoreNotice('earlier-entries-aside', scope);
+  }
+  slot.repairResult = next;
+  slot.restoreSinceResult = false;
 }
 
 function showPhase(slot: AppStartSlot, phase: AppStartPhase): void {
@@ -289,7 +332,7 @@ function behindNotice(
   });
   slot.repair = run(drawn).then((result) => {
     slot.repair = null;
-    rememberEnd(slot, result);
+    rememberEnd(scope, result);
     // A retry can finish a restore that began in this runtime, after the counters counted (#365).
     // `repaired` too: the restored data can have won without a readable marker. In doubt a hint is lost,
     // but none speaks of replaced data.
@@ -311,7 +354,8 @@ function behindNotice(
  * Keeps what `repairProblem` and `showRepairResult` need above the screens: a renewed data access
  * builds them anew.
  */
-function rememberEnd(slot: AppStartSlot, result: RestoreRecoveryRetryResult): void {
+function rememberEnd(scope: AppStartScope, result: RestoreRecoveryRetryResult): void {
+  const slot = appStartSlot(scope);
   if (result.status === 'not-started') {
     // Nothing ran, so the step of the last run still is the one to name.
     if (result.reason === 'restart-required') slot.restartRequired = true;
@@ -320,20 +364,23 @@ function rememberEnd(slot: AppStartSlot, result: RestoreRecoveryRetryResult): vo
   if (result.status === 'failed') {
     slot.repairFailure = result.failure;
     // What an earlier repair did may no longer be true.
-    slot.repairResult = null;
+    replaceResult(scope, null);
     if (result.restartRequired) slot.restartRequired = true;
     return;
   }
   slot.repairFailure = null;
-  // `repaired` and `not-needed` have nothing to tell, so a result that still waits stays.
-  if (result.status === 'restored') slot.repairResult = 'restored';
+  // `repaired` and `not-needed` have nothing to tell, so a result that still waits stays. Unless a
+  // restore started after it: with `repaired` that one's data can have won, and "undone" would be wrong.
+  if (result.status === 'repaired' && slot.restoreSinceResult) replaceResult(scope, null);
+  if (result.status === 'restored') replaceResult(scope, 'restored');
   if (result.status === 'undone') {
     if (result.noEarlierData) {
-      slot.repairResult = result.entriesAside
-        ? 'undoneNoEarlierDataEntriesAside'
-        : 'undoneNoEarlierData';
+      replaceResult(
+        scope,
+        result.entriesAside ? 'undoneNoEarlierDataEntriesAside' : 'undoneNoEarlierData',
+      );
     } else {
-      slot.repairResult = result.entriesAside ? 'undoneEntriesAside' : 'undone';
+      replaceResult(scope, result.entriesAside ? 'undoneEntriesAside' : 'undone');
     }
   }
 }

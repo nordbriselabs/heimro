@@ -3,6 +3,8 @@ import type { DeviceId, MigratedDatabase } from '@nordbrise/home-core';
 
 import {
   appStartPhase,
+  forgetRepairResult,
+  noteRestoreStarted,
   onAppStartPhaseChanged,
   repairBehindNotice,
   repairProblem,
@@ -406,6 +408,87 @@ describe('showRepairResult (#305, ADR-0046 §6)', () => {
     showNow(READY);
 
     expect(events).toEqual([]);
+  });
+
+  it('forgets it if a running restore replaced the data it speaks of (#367)', async () => {
+    await repairEndsWith({ ...UNDONE, started: FAILED });
+
+    forgetRepairResult(scope);
+    showNow(READY);
+
+    expect(events).toEqual([]);
+  });
+
+  describe('after a new restore started in this runtime (#367)', () => {
+    const notice = () => scope.__nordbriseHeimroRestoreNotice?.pending ?? null;
+    const REPAIRED = { status: 'repaired', started: READY } as const;
+
+    it('no longer says that the earlier backup was restored', async () => {
+      await repairEndsWith({ status: 'restored', started: FAILED });
+
+      noteRestoreStarted(scope);
+      showNow(READY);
+
+      expect(events).toEqual([]);
+    });
+
+    it('keeps an earlier "undone", which stays true if the new one changes nothing', async () => {
+      await repairEndsWith({ ...UNDONE, started: FAILED });
+
+      noteRestoreStarted(scope);
+      showNow(READY);
+
+      expect(events).toEqual(['shows undone', 'recorded']);
+    });
+
+    // The backup's data can have won, so nobody may say that the data before is back.
+    it.each([{}, { noEarlierData: true }] as const)('drops it if "repaired": %j', async (data) => {
+      await repairEndsWith({ ...UNDONE, ...data, started: FAILED });
+      noteRestoreStarted(scope);
+
+      await repairEndsWith(REPAIRED);
+      showNow(READY);
+
+      expect(events).toEqual([]);
+      expect(notice()).toBeNull();
+    });
+
+    it('drops only results from before that restore', async () => {
+      noteRestoreStarted(scope);
+      await repairEndsWith({ ...UNDONE, started: FAILED });
+
+      await repairEndsWith(REPAIRED);
+      showNow(READY);
+
+      expect(events).toEqual(['shows undone', 'recorded']);
+    });
+
+    describe.each([{}, { noEarlierData: true }] as const)('with entries aside: %j', (data) => {
+      beforeEach(async () => {
+        await repairEndsWith({ status: 'undone', entriesAside: true, ...data, started: FAILED });
+        noteRestoreStarted(scope);
+      });
+
+      it.each<[string, () => Promise<void> | void]>([
+        ['repaired', () => repairEndsWith(REPAIRED)],
+        ['failed', () => repairEndsWith(failedResult(false))],
+        ['restored by the repair', () => repairEndsWith({ status: 'restored', started: READY })],
+        ['undone by the repair', () => repairEndsWith({ ...UNDONE, started: READY })],
+        ['restored', () => forgetRepairResult(scope)],
+      ])('still tells of them once it ended %s', async (_label, end) => {
+        await end();
+
+        expect(notice()).toBe('earlier-entries-aside');
+      });
+
+      it('tells of them only once if the new result names some as well', async () => {
+        await repairEndsWith({ status: 'undone', entriesAside: true, started: READY });
+        showNow(READY);
+
+        expect(events).toEqual(['shows undoneEntriesAside', 'recorded']);
+        expect(notice()).toBeNull();
+      });
+    });
   });
 
   it('shows no result while only a restart helps', async () => {

@@ -10,6 +10,7 @@ import {
   RepairProblemProvider,
   type RepairProblemState,
 } from '../features/backup/repair-problem-context';
+import { RestoreCovered } from '../features/backup/restore-cover';
 import { RestoreRepairNotice } from '../features/backup/restore-repair-notice';
 import { appStartPhase, onAppStartPhaseChanged } from '../services/app-start/app-start';
 import {
@@ -22,6 +23,11 @@ import {
   markFirstScreenShown,
   onInterruptedRestoreNotice,
 } from '../services/backup/expo-start-cleanup';
+import {
+  endInterruptedRestoreNoticeHold,
+  holdInterruptedRestoreNotice,
+} from '../services/backup/restore-notice';
+import { onShownRestoreChanged, shownRestore } from '../services/backup/shown-restore';
 import {
   DataAccessProvider,
   useRenewableDataAccess,
@@ -70,9 +76,13 @@ if (__DEV__) {
 
 /**
  * Root layout: the screens, or only the notice while an interrupted restore is repaired (#304). No
- * screen is mounted below the notice, whatever route is open.
+ * screen is mounted below the notice, whatever route is open. A restore in the running app (#367) is
+ * drawn only with the screens, so never together with the notice.
  */
 export default function RootLayout() {
+  // Once per mount, before the screens show any dialog. Android mounts all this again with a new
+  // activity: the dialog of the one before is gone then, maybe without calling back.
+  useState(() => endInterruptedRestoreNoticeHold());
   const phase = useSyncExternalStore(onAppStartPhaseChanged, appStartPhase);
   if (phase.kind === 'repairing') return <RestoreRepairNotice onDrawn={phase.noticeDrawn} />;
   return <Screens />;
@@ -84,6 +94,9 @@ export default function RootLayout() {
  * The mount effect gives the start cleanup the signal "first screen shown". This is the only place
  * that shows the notice about an interrupted restore (ADR-0025 §4), once the start cleanup raised
  * it, and the result of the repair, which takes its place (ADR-0046 §6).
+ *
+ * A restore in the running app lies over them until its result was confirmed (#367). Its slot is above
+ * the data access, so it survives that the screens are built anew.
  */
 function Screens() {
   const { t } = useTranslation();
@@ -91,34 +104,46 @@ function Screens() {
   const [atStart] = useState(liveDataAccess);
   const dataAccess = useRenewableDataAccess(atStart);
   const repairProblem = useLiveRepairProblem();
-  // Once per renewed data access: a result waits until the database is open.
+  // Only whether there is one: its progress must not draw the screens again and again.
+  const isCovered = useSyncExternalStore(onShownRestoreChanged, () => shownRestore() !== null);
+  // Once per renewed data access: a result waits until the database is open, and until no restore
+  // lies over the screens.
   useEffect(() => {
+    if (isCovered) return;
     showLiveRepairResult((result) => {
-      Alert.alert(t(`repairResult.${result}.title`), t(`repairResult.${result}.message`), [
-        { text: t('repairResult.ok') },
-      ]);
+      // The notice below waits until this one is closed: on Android it would replace it unread.
+      const closed = holdInterruptedRestoreNotice();
+      Alert.alert(
+        t(`repairResult.${result}.title`),
+        t(`repairResult.${result}.message`),
+        [{ text: t('repairResult.ok'), onPress: closed }],
+        { onDismiss: closed },
+      );
     });
-  }, [dataAccess, t]);
+  }, [dataAccess, isCovered, t]);
   useEffect(() => {
     markFirstScreenShown();
   }, []);
-  useEffect(
-    () =>
-      onInterruptedRestoreNotice((notice) => {
-        const message =
-          notice === 'entries-aside'
-            ? t('restoreInterrupted.messageEntriesAside')
-            : t('restoreInterrupted.message');
-        Alert.alert(t('restoreInterrupted.title'), message, [{ text: t('restoreInterrupted.ok') }]);
-      }),
-    [t],
-  );
+  // Its slot keeps the notice as well, until no restore lies over the screens and the result above
+  // is closed.
+  useEffect(() => {
+    if (isCovered) return undefined;
+    return onInterruptedRestoreNotice((notice) => {
+      Alert.alert(
+        t(`restoreInterrupted.${notice}.title`),
+        t(`restoreInterrupted.${notice}.message`),
+        [{ text: t('restoreInterrupted.ok') }],
+      );
+    });
+  }, [isCovered, t]);
   return (
-    <RepairProblemProvider value={repairProblem}>
-      <DataAccessProvider value={dataAccess}>
-        <Slot />
-      </DataAccessProvider>
-    </RepairProblemProvider>
+    <RestoreCovered>
+      <RepairProblemProvider value={repairProblem}>
+        <DataAccessProvider value={dataAccess}>
+          <Slot />
+        </DataAccessProvider>
+      </RepairProblemProvider>
+    </RestoreCovered>
   );
 }
 
