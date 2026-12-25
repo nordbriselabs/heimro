@@ -421,10 +421,13 @@ function createdMessage(
   lines.push(
     alone ? t('backup.created.shareBeforeLeaving') : t('backup.created.shareNewBeforeLeaving'),
   );
-  // Never for a protected backup: the next one does not delete it.
+  // Never for a protected backup, nor for the new one if the data was not fully synced (ADR-0054,
+  // addendum of #438): the next one does not delete it.
   if (unprotectedPath !== null && progress.shared.includes(unprotectedPath)) {
     lines.push(t('backup.unprotected.waitForArrival'));
-  } else if (progress.shared.includes(zipPath)) lines.push(t('backup.created.waitForArrival'));
+  } else if (unprotectedBackups !== 'not-synced' && progress.shared.includes(zipPath)) {
+    lines.push(t('backup.created.waitForArrival'));
+  }
 
   const newFailed = progress.state === 'failed' && progress.zipPath === zipPath;
   const aloneLabel = newFailed ? t('backup.shareFailed.retry') : t('backup.created.share');

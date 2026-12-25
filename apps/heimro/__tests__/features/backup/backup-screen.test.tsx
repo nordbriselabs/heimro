@@ -75,7 +75,7 @@ const WAIT_FOR_ARRIVAL = /^Erst ein neues Backup erstellen, wenn die Datei am Zi
 const KEEP_HEIMRO = 'Heimro selbst und die Daten von Heimro dabei nicht löschen';
 const UNENCRYPTED = /nicht verschlüsselt und enthält alles/;
 const NOT_SYNCED =
-  /^Heimro konnte nicht sicherstellen, dass .* dauerhaft auf diesem Gerät gespeichert sind[.] Das neue Backup enthält sie[.] .* kein früheres ersetzt, und auch spätere Backups ersetzen es nicht[.]/;
+  /^Heimro konnte nicht sicherstellen, dass .* dauerhaft auf diesem Gerät gespeichert sind[.] Das neue Backup enthält sie[.] .* kein früheres ersetzt, und auch spätere Backups ersetzen es nicht[.] Es belegt deshalb weiter Speicher[.] Liegen auf diesem Gerät frühere Backups, belegen auch sie weiter Speicher[.]$/;
 const NEXT_ALL = /^Heimro ganz schließen: .* höchstens ein weiteres Backup .* Support/;
 
 const button = (name: string) => screen.getByRole('button', { name });
@@ -277,6 +277,18 @@ describe('from the tap to the shared file', () => {
     expect(screen.getByText('Backup erstellt und geprüft')).toBeOnTheScreen();
     expect(screen.getByText(NOT_SYNCED)).toBeOnTheScreen();
     expect(files.bytesOf(PREVIOUS_ZIP)).toBeDefined();
+  });
+
+  it('claims no earlier backup when the first one was made without a full sync', async () => {
+    const files = createFakeLeftoverFiles();
+    const source: BackupSource = { kind: 'normal', recordLastBackupAt: () => undefined };
+    const snapshot = { ...SNAPSHOT, missingFiles: [], liveDataSynced: false };
+    await render(<BackupScreen service={realService(files, source, undefined, snapshot)} />);
+
+    await press(CREATE);
+
+    expect(screen.getByText(NOT_SYNCED)).toBeOnTheScreen();
+    expect(screen.queryByText(/Alle diese Backups/)).toBeNull();
   });
 
   it('is still a finished backup when only its size cannot be read', async () => {
@@ -743,6 +755,26 @@ describe('a previous backup that could not be protected', () => {
     expect(screen.queryByRole('button', { name: /^Backup vom .* teilen/ })).toBeNull();
     expect(button(SHARE_NEW)).toBeOnTheScreen();
     expect(button(SUPPORT)).toBeOnTheScreen();
+  });
+
+  // Later backups do not replace the new one then, so none can delete the file being read (#447).
+  it('asks for no wait after sharing the new backup if the data was not fully synced', async () => {
+    const share = jest.fn<BackupService['share']>().mockResolvedValue();
+    await endWith(unprotected('not-synced'), { share });
+
+    await press(SHARE_NEW);
+
+    expect(share.mock.calls).toEqual([[ZIP]]);
+    expect(screen.getByText(NOT_SYNCED)).toBeOnTheScreen();
+    expect(screen.queryByText(WAIT_FOR_ARRIVAL)).toBeNull();
+  });
+
+  it('still asks to wait after sharing the new backup if none could be checked', async () => {
+    await endWith(unprotected('all'));
+
+    await press(SHARE_NEW);
+
+    expect(screen.getByText(WAIT_FOR_ARRIVAL)).toBeOnTheScreen();
   });
 
   it('is offered next to a protected one, and a failed share names the right one', async () => {
