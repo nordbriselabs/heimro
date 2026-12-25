@@ -6,6 +6,7 @@
 import { describe, expect, it } from '@jest/globals';
 
 import type { BackupReport } from '../../../services/backup/backup-service';
+import { runLeftoverCleanup } from '../../../services/backup/leftover-cleanup';
 import {
   recoverInterruptedRestore,
   type RestoreRecoveryOptions,
@@ -21,6 +22,7 @@ import {
   doc,
   FAILED,
   InjectedFailure,
+  leftoverFilesOf,
   MARKER,
   PENDING,
   PREVIOUS,
@@ -52,9 +54,11 @@ interface Device {
   readonly files: FakeSwapFiles;
   readonly stat: Stat;
   readonly reports: BackupReport[];
+  /** What was at `data/` at each call of `keepSnapshots`. */
+  readonly keptWith: string[];
   /** Runs the repair; `endAfter` renames and deletes the app ends. */
   repair(
-    options?: Partial<Pick<RestoreRecoveryOptions, 'unreadableHeader'>>,
+    options?: Partial<Pick<RestoreRecoveryOptions, 'unreadableHeader' | 'keepSnapshots'>>,
     endAfter?: number,
   ): Promise<RestoreRecoveryOutcome>;
 }
@@ -75,10 +79,12 @@ function deviceWith(number: number | null, change: (stat: Stat) => void = () => 
   stat.addFile(real(SAFETY), 400);
   change(stat);
   const reports: BackupReport[] = [];
+  const keptWith: string[] = [];
   return {
     files,
     stat,
     reports,
+    keptWith,
     repair: (options = {}, endAfter = Number.POSITIVE_INFINITY) => {
       files.log.length = 0;
       files.crashAfter(endAfter);
@@ -87,6 +93,7 @@ function deviceWith(number: number | null, change: (stat: Stat) => void = () => 
         readMarker: async () => ({ status: 'unreadable', reason: 'syntax' }),
         now: () => NOW,
         unreadableHeader: 'refuse',
+        keepSnapshots: () => keptWith.push(stat.lstat(DATA) === null ? 'no data/' : 'data/'),
         report: (entry) => reports.push(entry),
         ...options,
       });
@@ -107,7 +114,7 @@ const keptOf = (device: Device): unknown[] =>
   [doc('backups'), SNAPSHOTS, ...OLDER].flatMap((folder) => contentOf(device, folder));
 
 /** Where the staged data is now; null if it is nowhere. */
-function restoredAt({ stat }: Device): string | null {
+function restoredAt({ stat }: Pick<Device, 'stat'>): string | null {
   const found = stat.snapshot().find(([, entry]) => 'tag' in entry && entry.tag?.id === 'restored');
   return found === undefined ? null : found[0];
 }
@@ -202,7 +209,7 @@ describe('the name of a restore-staging/ that is set aside (ADR-0057 §3)', () =
     suffix: '' | '-unused',
   ];
 
-  it.each<NameCase>([
+  const NAME_CASES: NameCase[] = [
     ['a whole home.db and files', () => undefined, '-unused'],
     ['only home.db', (stat) => stat.remove(real(`${STAGING}/files`)), '-unused'],
     ['an empty log', (stat) => stat.addFile(real(LOG), 0), '-unused'],
@@ -242,7 +249,9 @@ describe('the name of a restore-staging/ that is set aside (ADR-0057 §3)', () =
       },
       '',
     ],
-  ])('%s: "%s"', async (_label, change, suffix) => {
+  ];
+
+  it.each(NAME_CASES)('%s: "%s"', async (_label, change, suffix) => {
     const device = deviceWith(null);
     change(device.stat, device.files);
     const kept = keptOf(device);
@@ -253,6 +262,36 @@ describe('the name of a restore-staging/ that is set aside (ADR-0057 §3)', () =
     expect(device.stat.lstat(DATA)).toBeNull();
     expect(keptOf(device)).toEqual(kept);
   });
+
+  // `-unused` keeps a folder from counting as earlier data (`showsEarlierData`), so the two rules
+  // (`stagingWasNeverUsed` in both files) must not drift apart. Only an empty folder has no name there.
+  it.each(NAME_CASES.filter(([label]) => label !== 'an empty folder'))(
+    'the leftover cleanup next to a data/ gives the same name: %s: "%s"',
+    (_label, change, suffix) => {
+      const { files, stat } = deviceWith(null, (device) => {
+        device.addFile(real(`${DATA}/home.db`), 4096);
+      });
+      change(stat, files);
+      const cleanupFiles = leftoverFilesOf(files);
+      const { databaseHeader: header } = files;
+
+      const result = runLeftoverCleanup({
+        files: {
+          ...cleanupFiles,
+          readStart: (path, length) => {
+            const read = cleanupFiles.readStart(path, length);
+            return header instanceof Uint8Array ? { ...read, start: header } : read;
+          },
+        },
+        now: () => NOW,
+        reportError: () => undefined,
+        snapshotWritesSettled: () => false,
+      });
+
+      expect(result).toBe('done');
+      expect(restoredAt({ stat })).toBe(real(`${ASIDE}${suffix}`));
+    },
+  );
 
   it('counts it as used if the header cannot be read a second time', async () => {
     const device = deviceWith(null);
@@ -412,6 +451,60 @@ describe('a rename fails', () => {
     expect(restoredAt(device)).toBe(real(DATA));
     expect(await device.repair()).toEqual({ status: 'not-needed' });
   });
+});
+
+describe('the copies in snapshots/ (ADR-0057 §5)', () => {
+  const fails = (device: Device): void => device.files.failOn('rename', STAGING);
+
+  it.each<[string, (device: Device) => void]>([
+    ['works', () => undefined],
+    ['fails', fails],
+    // Copies may be there all the same.
+    ['works, but nobody can confirm snapshots/', ({ stat }) => stat.remove(real(SNAPSHOTS))],
+    // None of them says that the missing data is still there.
+    ['works next to restore.json', ({ stat }) => stat.addFile(real(MARKER), 200)],
+    ['works next to restore-rollback.json', ({ stat }) => stat.addFile(real(ROLLBACK), 200)],
+    ['works next to data.failed/', ({ stat }) => stat.addFile(real(`${FAILED}/home.db`), 4096)],
+    ['works next to data.discard/', ({ stat }) => stat.addFile(real(`${DISCARD}/home.db`), 4096)],
+  ])('are kept from right before the rename to data/, if it %s', async (_label, change) => {
+    const device = deviceWith(CREATED_AT);
+    change(device);
+
+    await device.repair();
+
+    expect(device.keptWith).toEqual(['no data/']);
+  });
+
+  it('renames nothing if they cannot be kept', async () => {
+    const device = deviceWith(CREATED_AT);
+    const before = device.stat.snapshot();
+
+    const outcome = await device.repair({
+      keepSnapshots: () => {
+        throw new InjectedFailure();
+      },
+    });
+
+    expect(outcome).toEqual({ status: 'failed', failure: 'staging-to-data', news: null });
+    expect(device.stat.snapshot()).toEqual(before);
+  });
+
+  it.each<[string, number | null, (stat: Stat) => void]>([
+    ['the staging is set aside', null, () => undefined],
+    ['there is a data/', CREATED_AT, (stat) => addWithMarker(stat, DATA)],
+    ['there is a data.previous/', CREATED_AT, (stat) => addWithMarker(stat, PREVIOUS)],
+  ])('follow the normal retention if %s', async (_label, number, change) => {
+    const device = deviceWith(number, change);
+
+    expect((await device.repair()).status).not.toBe('failed');
+
+    expect(device.keptWith).toEqual([]);
+  });
+
+  function addWithMarker(stat: Stat, folder: string): void {
+    stat.addFile(real(`${folder}/home.db`), 4096);
+    stat.addFile(real(MARKER), 200);
+  }
 });
 
 describe('a data.damaged-<ms>-unread/ next to it (ADR-0057 §1)', () => {

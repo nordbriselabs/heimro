@@ -95,6 +95,7 @@ function deviceWith(
         readMarker: async () => VALID,
         now: () => NOW,
         unreadableHeader: 'refuse',
+        keepSnapshots: () => undefined,
         report: (entry) => reports.push(entry),
         ...options,
       });

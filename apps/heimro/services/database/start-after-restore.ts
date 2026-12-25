@@ -21,6 +21,7 @@ import { prepareSnapshotsFolder } from './data-folder';
 import { heldDatabase, replaceHeldDatabase, type SlotScope } from './live-database-slot';
 import { databaseLayout, type DatabaseLayout } from './paths';
 import { startAndHold } from './retry-database-start';
+import type { SnapshotKeepingScope } from './snapshot-keeping';
 import { removeUndoneSnapshot } from './snapshot-retention';
 import {
   finishStart,
@@ -54,8 +55,8 @@ export interface RestoredDatabaseStartDeps extends Pick<
   StartDatabaseDeps,
   'files' | 'syncDeps' | 'reportError'
 > {
-  /** Where the slot lives; `globalThis` in the app. */
-  readonly scope?: SlotScope;
+  /** Where the slots live; `globalThis` in the app. */
+  readonly scope?: SlotScope & SnapshotKeepingScope;
 }
 
 /** The parts of a database start around the check of restored data (R12 to P3, or the rollback). */

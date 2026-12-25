@@ -127,7 +127,8 @@ function options(changes: Partial<RunRestoreRecoveryOptions> = {}): RunRestoreRe
     },
     loadRepair: () => {
       log().push('load repair');
-      return { files, readMarker: async () => marker, now: () => NOW };
+      const keepSnapshots = (): void => undefined;
+      return { files, readMarker: async () => marker, now: () => NOW, keepSnapshots };
     },
     startDatabase: () => {
       log().push('normal start');

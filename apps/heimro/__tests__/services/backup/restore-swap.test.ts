@@ -311,6 +311,7 @@ describe('swapRestoredData – whose ZIP it is (ADR-0055 §4)', () => {
       readMarker: async () => ({ status: 'valid', marker }),
       now: () => CREATED_AT + 1,
       unreadableHeader: 'refuse',
+      keepSnapshots: () => undefined,
       report: (entry) => reports.push(entry),
     });
     expect(started).toEqual({ status: 'restored' });
