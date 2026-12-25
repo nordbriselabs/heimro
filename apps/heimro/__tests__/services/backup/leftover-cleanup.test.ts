@@ -138,6 +138,23 @@ describe('runLeftoverCleanup', () => {
       expect(files.entries()).toEqual([...LIVE_DATA, 'restore-check.started'].sort());
     });
 
+    it('keeps restore-check.started also if the list of the documents lacks it', () => {
+      const files = createFakeLeftoverFiles();
+      withLiveData(files);
+      files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/restore-check.started`);
+      const unlisted: FakeLeftoverFiles = {
+        ...files,
+        list: (path) => files.list(path).filter((name) => name !== 'restore-check.started'),
+      };
+
+      const { result, errors } = runNextToConnection(unlisted);
+
+      expect(result).toBe('restore-blocked');
+      expect(stepsOf(errors)).toEqual(['restore-check-started']);
+      expect((errors[0] as Error).cause).toMatchObject({ code: 'nameForReloadKept' });
+      expect(files.entries()).toContain('restore-check.started');
+    });
+
     it('is done if the file is not there', () => {
       const files = createFakeLeftoverFiles();
       withLiveData(files);
@@ -446,11 +463,36 @@ describe('runLeftoverCleanup', () => {
       },
     );
 
-    // A first start that ended early, and then a restore that did: the start opens this `data/`.
-    it.each<[string, (files: FakeLeftoverFiles) => void]>([
+    const EMPTY: readonly [string, (files: FakeLeftoverFiles) => void][] = [
       ['an empty data/', (files) => files.addDirectory(inDocuments('data'))],
       ['an empty home.db', (files) => files.addFile(DATABASE)],
-    ])('sets restore-staging/ aside next to %s and nothing else', (_case, addData) => {
+    ];
+
+    describe.each(REMAINS.filter(([folder]) => folder !== 'restore-staging'))(
+      '%s/ next to a data/ without content',
+      (folder, step, code) => {
+        it.each(EMPTY)(
+          'touches nothing next to %s, also if the list lacks it',
+          (_case, addData) => {
+            const files = withRemains(folder);
+            addData(files);
+            const before = files.entries();
+
+            for (const seen of [files, withoutListing(files, folder)]) {
+              const { result, errors } = run(seen);
+
+              expect(result).toBe('failed');
+              expect(stepsOf(errors)).toEqual([step]);
+              expect((errors[0] as Error).cause).toMatchObject({ code });
+              expect(files.entries()).toEqual(before);
+            }
+          },
+        );
+      },
+    );
+
+    // A first start that ended early, and then a restore that did: the start opens this `data/`.
+    it.each(EMPTY)('sets restore-staging/ aside next to %s and nothing else', (_case, addData) => {
       const files = withRemains('restore-staging');
       addData(files);
 

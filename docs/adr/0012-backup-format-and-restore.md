@@ -889,7 +889,9 @@ as it is now, the cleanup deletes and renames nothing at all.** It fails, and no
 - **Nothing changes after a normal start.** `data/` then has its database, and the check passes at once.
 - **It costs** a backup or restore in a state where files have disappeared. After a restart the start repair takes over if
   `data/` is missing. Otherwise the start ends as `data-folder-unexpected`, with the ways out of
-  [ADR-0051](0051-ways-out-when-the-data-folder-looks-unexpected.md).
+  [ADR-0051](0051-ways-out-when-the-data-folder-looks-unexpected.md). While the cleanup stops, `backup-work/` (an
+  unencrypted copy of the database), every `*.partial` and `pending.zip` stay too, and entries deleted for good can stay
+  readable in them for that time ([ADR-0026](0026-purge-and-orphaned-files.md), "Residual risk – older copies").
 - **Only derived:** no way of the app is known that leads there after a normal start.
 
 ## References

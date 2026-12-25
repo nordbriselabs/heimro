@@ -396,6 +396,31 @@ describe('prepareDataFolder', () => {
     });
   });
 
+  describe.each(['data.discard', 'data.failed'])('%s/ that the list lacks (#393)', (folder) => {
+    const unlisted = (): FakeDatabaseFiles => ({
+      ...files,
+      list: (path) => files.list(path).filter((name) => name !== folder),
+    });
+
+    beforeEach(() => files.addFile(inDocuments(`${folder}/home.db`)));
+
+    it('is found next to an empty data/ and an empty home.db', () => {
+      files.addDirectory(layout.dataDirectory);
+      expect(prepareDataFolder(unlisted(), layout)).toBe('unexpected');
+      expect(mayOpenDataFolder(unlisted(), layout)).toBe(false);
+
+      files.addFile(layout.databasePath, 0);
+      expect(prepareDataFolder(unlisted(), layout)).toBe('unexpected');
+      expect(mayOpenDataFolder(unlisted(), layout)).toBe(false);
+    });
+
+    it('does not stop the start next to a database', () => {
+      files.addFile(layout.databasePath);
+
+      expect(prepareDataFolder(unlisted(), layout)).toBe('ready');
+    });
+  });
+
   it('lets a file system error through, so the start reports it', () => {
     const failing = {
       ...files,

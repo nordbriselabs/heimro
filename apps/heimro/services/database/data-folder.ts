@@ -7,6 +7,7 @@
 import type { SnapshotFiles } from '@nordbrise/home-core';
 
 import {
+  DATA_DISCARD_FOLDER,
   DATA_FAILED_FOLDER,
   DATA_PREVIOUS_FOLDER,
   isUnusedStagingFolder,
@@ -218,8 +219,9 @@ function checkDatabaseFile(
  * `data.damaged-<ms>-unused/`, the name the cleanup gives such a folder if the app surely never used
  * it. Every other `data.*` counts, since it may hold the user's data.
  *
- * Names in `data/` are both listed and looked up, since either can miss an entry that is there
- * (`expo-database-files.ts`).
+ * Names in `data/`, `data.discard/` and `data.failed/` are both listed and looked up, since either can
+ * miss an entry that is there (`expo-database-files.ts`). `data.damaged-<ms>/` can only be listed: its
+ * name has a changing part.
  *
  * @throws whatever `files` throws; the state is unknown then.
  */
@@ -231,6 +233,9 @@ function showsEarlierData(
   if (documentNames.some((name) => isDataFolderVariant(name) && !isUnusedStagingFolder(name))) {
     return true;
   }
+  const isInDocuments = (name: string): boolean =>
+    files.kind(joinPath(layout.documentDirectory, name)) !== 'missing';
+  if (isInDocuments(DATA_DISCARD_FOLDER) || isInDocuments(DATA_FAILED_FOLDER)) return true;
   if (documentNames.some((name) => RESTORE_MARKERS.includes(name))) return true;
   const names = files.list(layout.dataDirectory);
   const isThere = (name: string): boolean =>

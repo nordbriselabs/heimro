@@ -479,7 +479,11 @@ export function runLeftoverCleanup(options: LeftoverCleanupOptions): LeftoverCle
   });
   attempt('backup-work', () => removeEntry(files, inDocuments(BACKUP_WORK_FOLDER)));
   attemptForRestore('restore-check-started', () => {
-    if (options.connectionMayBeOpen === true && names.includes(RESTORE_CHECK_STARTED)) {
+    // Also looked up, since the delete below goes by the path: the list could lack the name.
+    if (
+      options.connectionMayBeOpen === true &&
+      (names.includes(RESTORE_CHECK_STARTED) || isThere(RESTORE_CHECK_STARTED))
+    ) {
       throw new NameForReloadKeptError();
     }
     removeEntry(files, inDocuments(RESTORE_CHECK_STARTED));
@@ -524,7 +528,8 @@ function mayBeThere(files: LeftoverFiles, path: string): boolean {
   try {
     return files.kind(path) !== 'missing';
   } catch {
-    // The step that handles this name looks again and reports the error.
+    // If `data/` is fine, the step that handles this name looks again and reports the error. If not, the
+    // cleanup ends before that step and reports why it stopped, but not this error.
     return true;
   }
 }
