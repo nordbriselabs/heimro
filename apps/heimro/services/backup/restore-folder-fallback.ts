@@ -15,7 +15,8 @@
  * next try: the note of the blocked restore is only touched after that.
  *
  * `data/` is never touched here. The caller ran R0 to R8 and holds the same data lock, with writes
- * blocked, from R8 to the end of R9, also while the user is asked. Nothing calls it yet (#363).
+ * blocked, from R8 to the end of R9, also while the user is asked: `restore-to-marker.ts`, which
+ * also looks at the cancel signal one last time between the two steps.
  */
 import { reportingThatNeverThrows } from '../report-safely';
 import {

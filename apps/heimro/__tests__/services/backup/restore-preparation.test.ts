@@ -108,6 +108,9 @@ const UNREFERENCED_NAME = '01900000-0000-7000-8000-0000000000c4.jpg';
 const UNREFERENCED = `photo/${UNREFERENCED_NAME}`;
 const NEWER_SCHEMA_VERSION = 9_999;
 
+/** A cancel after which no check connection can be open, so the staging is gone. */
+const CANCELLED_AND_CLOSED = { status: 'cancelled', connectionMayBeOpen: false };
+
 const bytesOf = (text: string): Uint8Array => Uint8Array.from(text, (char) => char.charCodeAt(0));
 const PHOTO_BYTES = bytesOf('synthetic photo');
 const OTHER_PHOTO_BYTES = bytesOf('another synthetic photo');
@@ -508,6 +511,7 @@ describe('prepareRestore', () => {
       expect(outcome).toEqual({
         status: 'failed',
         failure: expect.objectContaining(expected.failure),
+        connectionMayBeOpen: false,
       });
       expect(stagedEntries()).toEqual([]);
       expect(run.reports).toEqual([expected.report]);
@@ -524,6 +528,7 @@ describe('prepareRestore', () => {
     const FAILED_R1 = {
       status: 'failed',
       failure: { code: 'restore-staging-failed', step: 'R1', source: 'internal' },
+      connectionMayBeOpen: false,
     };
     const DATABASE_FILES = ['data/home.db', 'data/home.db-wal'];
 
@@ -587,6 +592,7 @@ describe('prepareRestore', () => {
           bytesNeeded,
           bytesAvailable: bytesNeeded - 1,
         },
+        connectionMayBeOpen: false,
       });
       expect(stagedEntries()).toEqual([]);
       expect(tooLittle.reports).toEqual([
@@ -676,6 +682,7 @@ describe('prepareRestore', () => {
       expect(await prepareLeavingDataAlone(run)).toEqual({
         status: 'failed',
         failure: { code: 'restore-check-failed', step: 'R6', reason: 'error', resultCode: null },
+        connectionMayBeOpen: false,
       });
 
       expect(failed).toBe(true);
@@ -716,7 +723,7 @@ describe('prepareRestore', () => {
       const calls = recordCalls();
       const run = options(goodBackup(entries), { signal: { aborted: true } });
 
-      expect(await prepareRestore(run)).toEqual({ status: 'cancelled' });
+      expect(await prepareRestore(run)).toEqual(CANCELLED_AND_CLOSED);
 
       expect(calls).toEqual([]);
     });
@@ -732,7 +739,7 @@ describe('prepareRestore', () => {
         },
       });
 
-      expect(await prepareLeavingDataAlone(run)).toEqual({ status: 'cancelled' });
+      expect(await prepareLeavingDataAlone(run)).toEqual(CANCELLED_AND_CLOSED);
 
       expect(calls.filter(({ call }) => call.startsWith('open '))).toEqual([]);
       expect(stagedEntries()).toEqual([]);
@@ -762,7 +769,7 @@ describe('prepareRestore', () => {
         ...overrides,
       });
 
-      expect(await prepareLeavingDataAlone(run)).toEqual({ status: 'cancelled' });
+      expect(await prepareLeavingDataAlone(run)).toEqual(CANCELLED_AND_CLOSED);
 
       const names = calls.map(({ call }) => call);
       expect(names).toContain('open home.db');
@@ -796,8 +803,11 @@ describe('prepareRestore', () => {
       const outcome = await prepareRestore(run);
 
       const failure = { code: 'restore-check-failed', step: 'R7', reason: 'not-closed' };
+      // The caller learns it from the outcome, and lets no restore start in this process (#363).
       expect(outcome).toMatchObject(
-        cancels ? { status: 'cancelled' } : { status: 'failed', failure },
+        cancels
+          ? { status: 'cancelled', connectionMayBeOpen: true }
+          : { status: 'failed', failure, connectionMayBeOpen: true },
       );
       expect(stagedEntries()).toContain('restore-staging/home.db');
       expect(dataState()).toEqual(before);
