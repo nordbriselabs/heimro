@@ -145,7 +145,8 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   wires it, and the root layout calls `startLiveApp` at module scope, once per runtime. The names in
   the document directory say first whether a restore was interrupted (`restore-recovery-need.ts`). If
   not: database, start cleanup, housekeeping, all before the first drawing. If so, the root layout
-  draws only `restore-repair-notice.tsx` and no screen; the repair runs, and in one synchronous step
+  draws only `restore-repair-notice.tsx` and no screen, and `app/+native-intent.ts` drops every link, also
+  the one the app was started with (#487); the repair runs, and in one synchronous step
   after it come the renewed data access, the start cleanup (not if the crash guard stopped the
   repair), the housekeeping (only with an open database) and the screens. If the names cannot be
   read, the database slot holds a failed start and nothing opens `home.db` until "Erneut versuchen"
