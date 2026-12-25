@@ -31,6 +31,7 @@ import {
 } from '../services/backup/backup-layout';
 import type { BackupReport } from '../services/backup/backup-service';
 import { createDataLock } from '../services/backup/data-lock';
+import type { RestoreLatch } from '../services/backup/restore-latch';
 import {
   encodeRestoreMarker,
   readRestoreMarker,
@@ -67,6 +68,7 @@ import {
   DATA,
   doc,
   DOCUMENT,
+  ENTRY_IDS,
   headerWith,
   MARKER,
   PENDING,
@@ -357,6 +359,32 @@ export function pathOf(snapshot: FakeFileStatSnapshot, id: string | undefined): 
   return found?.[0] ?? null;
 }
 
+/** Whether anything is at `path`, as the app names it. */
+export function has(state: DeviceState, path: string): boolean {
+  return filesOf(state).fileStat.lstat(path) !== null;
+}
+
+/** Which data set `data/` is, by the entry and not by its content; undefined for none. */
+export function openedIn(state: DeviceState): string | undefined {
+  return filesOf(state).fileStat.tagAt(real(DATA)).id;
+}
+
+/** Every data folder on the device, by its entry, under whatever name. */
+export function foldersIn(state: DeviceState): string[] {
+  return state.files.flatMap(([, entry]) =>
+    entry.type === 'directory' && entry.tag?.id !== undefined ? [entry.tag.id] : [],
+  );
+}
+
+/** The data the next start has to open: the restored one only if its number is in the file. */
+export function expectedData({ after }: { readonly after: DeviceState }): string {
+  const { old, restored } = ENTRY_IDS;
+  const folder = pathOf(after.files, restored);
+  if (folder === null) return old;
+  const { restoreNumber } = filesOf(after).fileStat.tagAt(`${folder}/home.db`);
+  return restoreNumber === undefined ? old : restored;
+}
+
 /** Marks the folder that is `data/` now as used by the app. */
 function markDataUsed({ fileStat }: FakeSwapFiles): void {
   fileStat.setTag(real(DATA), { ...fileStat.tagAt(real(DATA)), used: true });
@@ -563,7 +591,7 @@ export function createStepper({ endsAt, fails }: Pick<AppStart, 'endsAt' | 'fail
  * running restore. In a `start`, each touch of a ZIP, each delete of more than the markers and the
  * check file, and each new file is a violation (ADR-0055 §3).
  */
-function createRuntime(state: DeviceState, start: AppStart, kind: 'start' | 'restore') {
+export function createRuntime(state: DeviceState, start: AppStart, kind: 'start' | 'restore') {
   const changes: FileChange[] = [];
   const violations: string[] = [];
   const files = noteChanges(filesOf(state), changes, violations);
@@ -751,24 +779,26 @@ function createRuntime(state: DeviceState, start: AppStart, kind: 'start' | 'res
     removeFile: swapFiles.removeFile,
   };
 
+  const loadLatch = (): RestoreLatch =>
+    step('load latch', {}, () => ({
+      acquire: () =>
+        step('acquire latch', { changes: true }, () => {
+          const free = !latchHeld;
+          latchHeld = true;
+          return free;
+        }),
+      release: () =>
+        step('release latch', { changes: true }, () => {
+          latchHeld = false;
+        }),
+    }));
+
   const options = (): RunRestoreRecoveryOptions => ({
     lock,
     noticeDrawn: Promise.resolve(),
     guardFile,
     build: () => start.build ?? DEVICE_BUILD,
-    loadLatch: () =>
-      step('load latch', {}, () => ({
-        acquire: () =>
-          step('acquire latch', { changes: true }, () => {
-            const free = !latchHeld;
-            latchHeld = true;
-            return free;
-          }),
-        release: () =>
-          step('release latch', { changes: true }, () => {
-            latchHeld = false;
-          }),
-      })),
+    loadLatch,
     loadRepair: () =>
       step('load file stat', {}, () => ({
         files: swapFiles,
@@ -786,7 +816,13 @@ function createRuntime(state: DeviceState, start: AppStart, kind: 'start' | 'res
 
   return {
     scope,
+    lock,
+    step,
     steps,
+    connect,
+    close,
+    loadLatch,
+    startDatabase,
     violations,
     reports,
     changes,

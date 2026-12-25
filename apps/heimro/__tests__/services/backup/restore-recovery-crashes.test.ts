@@ -21,9 +21,13 @@ import {
   DEVICE_BUILD,
   DEVICE_NOW,
   endProcess,
+  expectedData,
   filesOf,
+  foldersIn,
+  has,
   losePower,
   markerText,
+  openedIn,
   pathOf,
   reloadRuntime,
   runSession,
@@ -104,21 +108,9 @@ async function afterNumber(): Promise<DeviceState> {
 }
 
 const textOf = (state: DeviceState, path: string) => filesOf(state).fileStat.textAt(real(path));
-const has = (state: DeviceState, path: string): boolean =>
-  filesOf(state).fileStat.lstat(path) !== null;
 const sizeAt = (state: DeviceState, path: string) => sizeOf(filesOf(state).fileStat, path);
 const namesOf = (steps: readonly DeviceStep[]): string[] => steps.map(({ name }) => name);
 const isGuardStep = ({ name }: DeviceStep): boolean => name.startsWith('guard ');
-
-/** Which data set `data/` is, by the entry and not by its content; undefined for none. */
-const openedIn = (state: DeviceState) => filesOf(state).fileStat.tagAt(real(DATA)).id;
-
-/** Every data folder on the device, by its entry, under whatever name. */
-function foldersIn(state: DeviceState): string[] {
-  return state.files.flatMap(([, entry]) =>
-    entry.type === 'directory' && entry.tag?.id !== undefined ? [entry.tag.id] : [],
-  );
-}
 
 const BACKUPS = doc('backups');
 
@@ -281,14 +273,6 @@ async function everyEndOf(setup: Setup, start: SwapStart): Promise<SwapRunOutcom
   return ends;
 }
 
-/** The data the next start has to open: the restored one only if its number is in the file. */
-function expectedData({ after }: Pick<SwapRunOutcome, 'after'>): string {
-  const { fileStat } = filesOf(after);
-  const folder = pathOf(after.files, RESTORED);
-  if (folder === null) return OLD;
-  return fileStat.tagAt(`${folder}/home.db`).restoreNumber === undefined ? OLD : RESTORED;
-}
-
 describe('the app ends at any step of a restore and of the starts, any number of times', () => {
   /** What a start may meet besides its end: each is one way a step can go wrong on the device. */
   const conditions: readonly AppStart[] = [
@@ -314,6 +298,14 @@ describe('the app ends at any step of a restore and of the starts, any number of
       ].map((prefix) => ({ fails: ({ name }) => name.startsWith(prefix) && failure })),
     ),
   ];
+
+  // The search below skips each start up to its first failure, because the condition without `fails`
+  // covers it. That holds only if there is such a condition for each one.
+  it('has the same condition without its failure for each one', () => {
+    for (const { fails: _fails, ...rest } of [...conditions, ...repairConditions]) {
+      expect(conditions).toContainEqual(rest);
+    }
+  });
 
   it.each(swaps)('%s: the next start ends the restore', async (_label, setup, start) => {
     for (const end of await everyEndOf(setup, start)) {
@@ -395,8 +387,10 @@ describe('the app ends at any step of a restore and of the starts, any number of
       // The gap ADR-0046 leaves: the next start does not know that the app's own connection is still
       // open. It opens a second one, and does nothing worse.
       for (const [state, data] of leftOpen.values()) {
-        const { violations, after } = await startApp(state, { retries: true });
-        expect(violations.filter((violation) => violation !== SECOND_CONNECTION)).toEqual([]);
+        const { violations, after, automatic } = await startApp(state, { retries: true });
+        // Once, and never if the start needs a repair and finds the latch held.
+        const isStopped = state.latchHeld && automatic !== null;
+        expect(violations).toEqual(isStopped ? [] : [SECOND_CONNECTION]);
         expect(openedIn(after)).toBe(data);
       }
 
@@ -1625,13 +1619,12 @@ describe('a connection of the running restore that may still be open (ADR-0046 Â
 });
 
 describe('the app ends while it writes the marker (R9)', () => {
-  /** What a power loss leaves of a file: nothing, some of it, all but its last character. */
-  const cuts = [0, 100, VALID.length - 1];
-
   it.each(['zip', 'folder'] as const)(
     'the next start opens the old data, and undoes the restore if there is a marker (safety: %s)',
     async (safety) => {
       const marker = markerFor(safety);
+      /** What a power loss leaves of a file: nothing, some of it, all but its last character. */
+      const cuts = [0, 100, markerText(marker).length - 1];
       const beforeR9 = createDeviceState((files) => {
         setUpRestore(files, { safety });
         files.fileStat.remove(real(MARKER));

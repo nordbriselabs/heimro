@@ -894,6 +894,8 @@ describe('next to the marker of an earlier restore, which R0 rules out', () => {
     expect(deletes.at(-1)).toBe('delete pending.zip');
     expect(deletes.at(-2)).toBe(`delete ${STAGING}`);
     const statuses: string[] = [];
+    // The adapter deletes file by file, so the staging is also met half deleted.
+    let halfDeleted = 0;
 
     for (let endsAt = 0; endsAt <= deletes.length; endsAt += 1) {
       arrangeAgain();
@@ -902,6 +904,9 @@ describe('next to the marker of an earlier restore, which R0 rules out', () => {
       const left = documents();
       const pending = left.get(PENDING_ZIP);
       expect(left.has(MARKER)).toBe(true);
+      const inStaging = [`${STAGING}/home.db`, `${STAGING}/files/${PHOTO}`];
+      const isWhole = inStaging.every((path) => left.has(path));
+      if (left.has(STAGING) && !isWhole) halfDeleted += 1;
       expect([left.has(STAGING), pending !== undefined]).toEqual([
         endsAt < deletes.length - 1,
         endsAt < deletes.length,
@@ -924,6 +929,7 @@ describe('next to the marker of an earlier restore, which R0 rules out', () => {
       expect(now.get('backups/safety/kept-1797000000000.zip')).toBe(pending);
     }
 
+    expect(halfDeleted).toBeGreaterThan(1);
     // Never "restored": the live data has no number.
     expect(new Set(statuses)).toEqual(new Set(['undone', 'repaired']));
   });
