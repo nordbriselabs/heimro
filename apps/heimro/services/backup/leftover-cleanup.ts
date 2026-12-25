@@ -505,6 +505,9 @@ function isEmptyFolder(files: LeftoverFiles, path: string): boolean {
  * A restore itself never leaves a log with content here, wherever it ends: `checkStagedBackup` writes
  * without one (ADR-0053, addendum of #421).
  *
+ * The start repair has the same rule over its own adapters (`stagingWasNeverUsed` in
+ * `restore-recovery.ts`). `restore-recovery-without-data.test.ts` runs both against the same cases.
+ *
  * @throws whatever `files` throws; the folder then counts as used.
  */
 function stagingWasNeverUsed(files: LeftoverFiles, staging: string): boolean {

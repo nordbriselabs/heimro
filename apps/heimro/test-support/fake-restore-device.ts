@@ -774,6 +774,8 @@ function createRuntime(state: DeviceState, start: AppStart, kind: 'start' | 'res
         files: swapFiles,
         readMarker: () => readRestoreMarker(markerFiles),
         now: () => DEVICE_NOW,
+        // The database start of this device never migrates, so it has no copy to delete.
+        keepSnapshots: () => undefined,
       })),
     startDatabase,
     endBlockedNote: () => undefined,

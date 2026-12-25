@@ -30,6 +30,11 @@ import {
   snapshotPath,
   type DatabaseLayout,
 } from './paths';
+import {
+  areSnapshotsKept,
+  endSnapshotKeeping,
+  type SnapshotKeepingScope,
+} from './snapshot-keeping';
 import { pruneSnapshots } from './snapshot-retention';
 
 /** The Drizzle database home-core works on (its `SyncDatabase`, which it does not export). */
@@ -145,6 +150,8 @@ export interface StartDatabaseDeps {
    * Called last, and an error it throws is dropped (`reportingThatNeverThrows`).
    */
   readonly reportError: ReportError;
+  /** Where `snapshot-keeping.ts` keeps its slot; `globalThis` in the app. */
+  readonly scope?: SnapshotKeepingScope;
 }
 
 /**
@@ -158,7 +165,8 @@ export interface StartDatabaseDeps {
  * 4. `setUpConnection`, then `runMigrations` with a `VACUUM INTO` copy into `snapshots/`.
  * 5. `ensureDeviceId` on the migrated database.
  * 6. Only if step 4 took a copy: delete old copies (`pruneSnapshots`). Its errors are reported,
- *    never thrown, and the status stays `ready`.
+ *    never thrown, and the status stays `ready`. None is deleted at the first `ready` after a
+ *    restore without existing data (`snapshot-keeping.ts`).
  *
  * After a failed ROLLBACK it closes the connection, so nothing writes on it again.
  *
@@ -248,7 +256,7 @@ export interface FinishStartInput {
  */
 export function finishStart(
   { connection, migrated }: FinishStartInput,
-  deps: Pick<StartDatabaseDeps, 'files' | 'syncDeps' | 'reportError'>,
+  deps: Pick<StartDatabaseDeps, 'files' | 'syncDeps' | 'reportError' | 'scope'>,
 ): StartedDatabase {
   const reportError = reportingThatNeverThrows(deps.reportError);
   const { database, snapshotPath: copyPath, layout } = migrated;
@@ -258,10 +266,13 @@ export function finishStart(
   } catch (error) {
     return failedStart({ error, connection, dataFolder: 'ready', reportError });
   }
-  // Only after the whole start succeeded, and only for a copy of the live database just taken.
-  if (copyPath !== null) {
+  const scope = deps.scope ?? globalThis;
+  // Only after the whole start succeeded, and only for a copy of the live database just taken. Not at
+  // the first `ready` after a restore without existing data (ADR-0057 §5).
+  if (copyPath !== null && !areSnapshotsKept(scope)) {
     pruneSnapshots(deps.files, layout.snapshotsDirectory, copyPath, reportError);
   }
+  endSnapshotKeeping(scope);
   return {
     status: { kind: 'ready', database, deviceId, snapshotPath: copyPath },
     connection,

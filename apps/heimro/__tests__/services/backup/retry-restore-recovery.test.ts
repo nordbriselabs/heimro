@@ -102,6 +102,7 @@ function options(changes: Partial<Options> = {}): Options {
         files,
         readMarker: async () => ({ status: 'valid', marker: markerFor('zip') }),
         now: () => 0,
+        keepSnapshots: () => undefined,
       };
     },
     startDatabase: () => {

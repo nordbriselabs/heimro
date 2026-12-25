@@ -87,6 +87,10 @@ function newestFirst(a: Candidate, b: Candidate): number {
  * app was updated after R5. So the same amendment's rule for a live migration applies, and older
  * copies are deleted, but only after P3. If the restore is undone instead, none of them is, and the
  * copy of the backup's data goes (`removeUndoneSnapshot`), so it never displaces one of the user's.
+ *
+ * One exception (ADR-0057 §5): after the start repair finished a restore without existing data, the
+ * copies may be all that is left of the lost data. Then nobody calls this up to and including the first
+ * start that ends as `ready` (`snapshot-keeping.ts`, asked by `finishStart`).
  */
 export function pruneSnapshots(
   files: SnapshotRetentionFiles,

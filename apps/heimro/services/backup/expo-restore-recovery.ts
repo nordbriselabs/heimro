@@ -19,6 +19,7 @@
  */
 import { loadRestoreLatch, loadStoredFileStat } from '../../modules/stored-file-stat';
 import { createHomeDatabaseStart } from '../database/live-database';
+import { keepSnapshotsUntilReady } from '../database/snapshot-keeping';
 import { RESTORE_RECOVERY_GUARD_FILE } from './backup-layout';
 import type { BackupReport } from './backup-service';
 import { appDataLock } from './data-lock';
@@ -94,6 +95,8 @@ function loadRepair(): RestoreRepair {
     },
     readMarker: () => readRestoreMarker(markerFiles),
     now: () => Date.now(),
+    // The same slot that every database start of the app asks (`finishStart`).
+    keepSnapshots: () => keepSnapshotsUntilReady(),
   };
 }
 

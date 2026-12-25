@@ -125,9 +125,11 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   cleanup and no copy in `snapshots/`. The start repair knows that state (`restore-recovery.ts`): a staging
   with a number becomes `data/`, and the user is told "restored" without a marker. One without a number
   goes aside as `data.damaged-<ms>-unused/` or `data.damaged-<ms>/`, so the state is the one from before,
-  and the user is told so with a text of its own, over `data-folder-unexpected`. Still open from #370: no
-  database start deletes a copy in `snapshots/` after such a repair (ADR-0057 §5). The button for the
-  restore comes only once the backup screen can list and delete `data.damaged-*` in this state (#290).
+  and the user is told so with a text of its own, over `data-folder-unexpected`. From right
+  before the rename to `data/`, if neither `data/` nor `data.previous/` was found, no database start of
+  this runtime deletes a copy in `snapshots/`, up to and including the first one that ends as `ready`
+  (`snapshot-keeping.ts`, §5). The button for the restore comes only once the backup screen
+  can list and delete `data.damaged-*` in this state (#290).
 - **Start repair on the device (ADR-0046):** `expo-restore-recovery.ts` wires that run:
   `runLiveRestoreRecovery` for the app start, `retryLiveRestoreRecovery` for "Erneut versuchen"
   (both called by the app start below). The guard file `restore-recovery.started` in the document
