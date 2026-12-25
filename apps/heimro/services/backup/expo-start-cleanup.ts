@@ -20,6 +20,7 @@ import { loadStoredFileStat } from '../../modules/stored-file-stat';
 import { createExpoDatabaseFiles, listDocumentNames } from '../database/expo-database-files';
 import { heldDatabase } from '../database/live-database-slot';
 import { fileUriToPath } from '../database/paths';
+import { namesStrayConnection } from '../database/start-after-restore';
 import {
   applyDeviceBackupExclusionAtStart,
   type ReportDeviceBackup,
@@ -78,8 +79,9 @@ export function requestStartCleanup(): Promise<StartCleanupOutcome> {
       emptyPhotoPipeline: () => emptyPhotoPipelineFolder(createExpoSupportDataFiles()),
       removeSharedBackups: discardSafetyBackupCopyAtStart,
       endRestoreBlockedNote: () => endLiveDatabaseNote(heldDatabase()),
-      runLeftoverCleanup: (reportError) =>
-        runLeftoverCleanup({
+      runLeftoverCleanup: (reportError) => {
+        const held = heldDatabase();
+        return runLeftoverCleanup({
           files: createExpoLeftoverFiles(loadStoredFileStat),
           now: () => Date.now(),
           // The run's own wrapper of `reportInDevelopment`, which never throws, so a broken logger
@@ -87,8 +89,10 @@ export function requestStartCleanup(): Promise<StartCleanupOutcome> {
           reportError,
           // The database start, the only writer of `snapshots/*.partial`, has run by now.
           snapshotWritesSettled: () => heldDatabase() !== undefined,
-          toleratedMarkers: heldDatabase()?.toleratedMarkers ?? [],
-        }),
+          toleratedMarkers: held?.toleratedMarkers ?? [],
+          connectionMayBeOpen: held !== undefined && namesStrayConnection(held),
+        });
+      },
       excludeFromDeviceBackup: excludeFromDeviceBackupAtStart,
       reportError: reportInDevelopment,
     }),

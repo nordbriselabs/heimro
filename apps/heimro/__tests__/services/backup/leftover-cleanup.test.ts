@@ -111,6 +111,41 @@ describe('runLeftoverCleanup', () => {
     expect(files.entries()).toEqual(LIVE_DATA);
   });
 
+  describe('while a connection to home.db may be open (#459)', () => {
+    const runNextToConnection = (files: FakeLeftoverFiles) => {
+      const errors: unknown[] = [];
+      const result = runLeftoverCleanup({
+        files,
+        now: () => NOW,
+        reportError: (error) => errors.push(error),
+        snapshotWritesSettled: () => true,
+        connectionMayBeOpen: true,
+      });
+      return { result, errors };
+    };
+
+    it('keeps restore-check.started, blocks a restore and removes the rest', () => {
+      const files = createFakeLeftoverFiles();
+      withLiveData(files);
+      files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/restore-check.started`);
+      files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/backup-work/database.sqlite`);
+
+      const { result, errors } = runNextToConnection(files);
+
+      expect(result).toBe('restore-blocked');
+      expect(stepsOf(errors)).toEqual(['restore-check-started']);
+      expect((errors[0] as Error).cause).toMatchObject({ code: 'nameForReloadKept' });
+      expect(files.entries()).toEqual([...LIVE_DATA, 'restore-check.started'].sort());
+    });
+
+    it('is done if the file is not there', () => {
+      const files = createFakeLeftoverFiles();
+      withLiveData(files);
+
+      expect(runNextToConnection(files)).toEqual({ result: 'done', errors: [] });
+    });
+  });
+
   it.each([
     ['restore.json', 'restore.json'],
     ['restore-rollback.json', 'restore-rollback.json'],
