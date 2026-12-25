@@ -28,7 +28,7 @@
  *
  * **Logs.** Only fixed `name`, `code` and `step` through `report`, never a path or native text.
  */
-import { holdRestoreRecoveryFailed } from '../database/hold-restore-recovery-failed';
+import { lockForRestoreRecovery } from '../database/hold-restore-recovery-failed';
 import { heldDatabase, type SlotScope } from '../database/live-database-slot';
 import {
   isReplaceable,
@@ -87,6 +87,12 @@ export interface RunRestoreRecoveryOptions {
    * start tolerates them. Usually none.
    */
   readonly startDatabase: (markersLeft: readonly string[]) => StartedDatabase;
+  /**
+   * Deletes the note of a blocked restore, whatever it holds. Called once the repair finished a
+   * restore, or may have: a power loss can have brought the note back, and it speaks of the data that
+   * was replaced. After `undone` that data is back, and the note stays. An error of it is dropped.
+   */
+  readonly endBlockedNote: () => void;
   /** Receives an error that `startDatabase` throws against its contract. */
   readonly reportDatabaseError: ReportError;
   /** Receives every failure of the run, for logs in development builds only. */
@@ -260,14 +266,8 @@ function createRun(options: RunRestoreRecoveryOptions, trigger: RecoveryTrigger)
     return held === undefined || isReplaceable(held) ? null : held;
   }
 
-  /**
-   * Holds `restore-recovery-failed`. A database that became ready next to the run would be a second
-   * connection nobody planned, so it asks for a restart instead of being taken for usable.
-   */
-  function holdFailed(restartRequired: boolean): StartedDatabase {
-    const besideReady = heldDatabase(scope)?.status.kind === 'ready';
-    return holdRestoreRecoveryFailed({ restartRequired: restartRequired || besideReady, scope });
-  }
+  const holdFailed = (restartRequired: boolean): StartedDatabase =>
+    lockForRestoreRecovery({ restartRequired, scope });
 
   /** Ends the run as failed, with `restore-recovery-failed` in the slot. */
   function failed(failure: RestoreRecoveryRunFailure, restartRequired: boolean): FailedRun {
@@ -367,6 +367,12 @@ function createRun(options: RunRestoreRecoveryOptions, trigger: RecoveryTrigger)
     try {
       const unreadableHeader = trigger === 'requested' ? 'no-number' : 'refuse';
       const outcome = await recoverInterruptedRestore({ ...repair, unreadableHeader, report });
+      // `repaired` too: the restored data can have won without a readable marker. In doubt a note is
+      // deleted, which costs the user at most one more restart.
+      const ended = outcome.status === 'failed' ? outcome.news?.status : outcome.status;
+      if (ended === 'restored' || ended === 'repaired') {
+        reportingThatNeverThrows(() => options.endBlockedNote())(undefined);
+      }
       if (outcome.status === 'failed') {
         const result = failed(outcome.failure, false);
         return afterFailure(outcome.news === null ? result : { ...result, news: outcome.news });

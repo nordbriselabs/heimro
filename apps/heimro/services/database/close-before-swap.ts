@@ -3,7 +3,7 @@
  * shows it closed, right before R11 renames `data/`. A connection still open then would delete the
  * restored database's `home.db-wal` when it closes (`../backup/restore-swap.ts`).
  *
- * Nothing calls it yet; the running restore (#287) will.
+ * Called by the running restore (`../backup/run-restore.ts`).
  */
 import { reportingThatNeverThrows, type ReportError } from '../report-safely';
 import { tryClose } from './close-connection';
@@ -46,7 +46,8 @@ export type CloseBeforeSwapResult =
  *   waits for the data lock, may replace the placeholder by an equal start meanwhile.
  * - `restart-required`: the same status with `restartRequired`, naming the connection that may be
  *   open (the held one if neither closed). Also if the held start already required a restart: a
- *   connection may be open that nobody can name, and the one it names is not touched again.
+ *   connection may be open that nobody can name, and the one it names is not touched again. The same
+ *   if the held start is ready but names no connection, which no code produces today.
  *
  * The caller holds the data lock, with writes blocked, and wrote the marker (R9). Never throws.
  */
@@ -54,7 +55,9 @@ export function closeBeforeSwap(options: CloseBeforeSwapOptions): CloseBeforeSwa
   const scope = options.scope ?? globalThis;
   const held = heldDatabase(scope);
   const heldConnection = held?.connection ?? null;
-  const alreadyRequired = held !== undefined && requiresRestart(held);
+  // A ready start without a connection is in use through one that nobody can close.
+  const isUnnamed = held?.status.kind === 'ready' && heldConnection === null;
+  const alreadyRequired = held !== undefined && (requiresRestart(held) || isUnnamed);
 
   let maybeOpen = alreadyRequired ? heldConnection : null;
   const errors: unknown[] = [];

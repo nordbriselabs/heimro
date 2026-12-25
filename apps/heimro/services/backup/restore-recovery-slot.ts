@@ -15,8 +15,9 @@ interface RestoreRecoverySlot {
   /** The run in progress, automatic or requested; null while none is. */
   running: Promise<RestoreRecoveryRunResult> | null;
   /**
-   * What failed runs did with the data before they failed, until a run succeeds, or ends as
-   * `database-in-use` or `start-refused`, or a new restore starts; see `resultInRuntime`.
+   * What failed runs, or a running restore whose last steps failed (`rememberFinishedRestore`), did
+   * with the data, until a run succeeds, or ends as `database-in-use` or `start-refused`, or a new
+   * restore starts; see `resultInRuntime`.
    */
   untold: RestoreRecoveryNews | null;
   /** True once a run ended as `undone`, until the runtime ends; see `undoneInRuntime`. */
@@ -59,6 +60,20 @@ export function forgetUntoldNews(scope: RestoreRecoveryScope): void {
 }
 
 /**
+ * Remembers that a running restore finished with the data, although one of its last steps failed: if
+ * only `restore-check.started` is left, the repair finds nothing to do, and says "restored" by this
+ * (`resultInRuntime`). The caller holds the data lock.
+ */
+export function rememberFinishedRestore(scope: RestoreRecoveryScope): void {
+  slotOf(scope).untold = { status: 'restored' };
+}
+
+/** The slot of this runtime, created on first use. */
+function slotOf(scope: RestoreRecoveryScope): RestoreRecoverySlot {
+  return (scope[SLOT_PROPERTY] ??= { running: null, untold: null, undone: false });
+}
+
+/**
  * Returns the run in progress, or calls `start` and keeps its run until it settles. Every caller
  * gets the same promise, so the same result. The promise of `start` should never reject; if it does
  * all the same, its callers get the rejection, and the next call starts a new run.
@@ -67,11 +82,7 @@ export function joinOrStartRecovery(
   start: () => Promise<RestoreRecoveryRunResult>,
   scope: RestoreRecoveryScope,
 ): Promise<RestoreRecoveryRunResult> {
-  const slot = (scope[SLOT_PROPERTY] ??= {
-    running: null,
-    untold: null,
-    undone: false,
-  });
+  const slot = slotOf(scope);
   if (slot.running !== null) return slot.running;
   const run = start().then(
     (result) => {

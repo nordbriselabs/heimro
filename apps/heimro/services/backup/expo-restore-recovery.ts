@@ -23,7 +23,7 @@ import { RESTORE_RECOVERY_GUARD_FILE } from './backup-layout';
 import type { BackupReport } from './backup-service';
 import { appDataLock } from './data-lock';
 import { createExpoLeftoverFiles } from './expo-leftover-files';
-import { endingDatabaseNote } from './expo-restore-blocked-note';
+import { endingDatabaseNote, endLiveBlockedNote } from './expo-restore-blocked-note';
 import { createExpoRestoreMarkerFiles } from './expo-restore-marker-files';
 import { createExpoRestoreSwapFiles } from './expo-restore-swap-files';
 import { createExpoGuardFile, installedBuild } from './expo-start-cleanup';
@@ -75,6 +75,7 @@ function liveOptions(noticeDrawn: Promise<void>): RunRestoreRecoveryOptions {
     loadLatch: loadRestoreLatch,
     loadRepair,
     startDatabase: (markersLeft) => endingDatabaseNote(() => start(markersLeft))(),
+    endBlockedNote: endLiveBlockedNote,
     reportDatabaseError,
     report: reportInDevelopment,
     scope: globalThis,

@@ -84,7 +84,7 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   open `data/home.db` mean that it cannot be read. R8 writes such a failure to
   `<cache>/restore-blocked.json` (`restore-blocked-note.ts`), so that the next R8 can tell whether it
   outlived a restart. Every R8 first deletes the note of the last one; a manual backup that read
-  everything and a start that opened the database end it, too. If the same
+  everything, a start that opened the database and a restore that finished end it, too. If the same
   failure outlived a restart, R8 offers to keep the old data as a folder and to restore without a safety
   backup; at the first failure it asks for a restart. `restore-folder-fallback.ts` takes that offer, and
   the one because SQLite cannot read the database, to the marker (nothing calls it yet): each has its own
@@ -303,7 +303,16 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   (`restore-staging/`, its own `pending.zip`) and leaves `data/` as it was. A cancel counts until
   right before R9. If a connection cannot be shown closed, or a marker may exist, nothing more is
   deleted than is safe, and the database slot holds `restore-recovery-failed` until the app was
-  closed completely. Not wired on the device, and nothing calls it, while R10 to R12 are missing.
+  closed completely.
+- **A whole restore (#364):** `runRestore` (`apps/heimro/services/backup/run-restore.ts`) adds R10
+  (`close-before-swap.ts`), R11 and R12 (`restore-swap.ts`) and the hand-over
+  (`start-after-restore.ts`) under the same data lock, and returns one outcome. After "restored" the
+  connection of R12 is the app's; after "undone" the normal start runs once. The restart latch is
+  released only once the slot holds the one connection or none can be open. If it stays held after the
+  markers are gone, `restore-check.started` is created again, so that a start after a JavaScript reload
+  asks the latch before it opens the database. If a step of the swap fails with no connection open,
+  "Erneut versuchen" of the start repair may go on in the same process. Not wired on the device, and
+  nothing calls it (#366, #289).
 - **iOS device backup (ADR-0039):** the iOS-only local Expo module
   `apps/heimro/modules/backup-exclusion/` sets `isExcludedFromBackup` on `backups/`,
   `backup-work/`, `restore-staging/` and `snapshots/` – never on `data/`, a `data.*` folder, a

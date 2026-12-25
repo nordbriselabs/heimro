@@ -66,6 +66,19 @@ export function holdRestoreRecoveryFailed(
 }
 
 /**
+ * `holdRestoreRecoveryFailed` for the end of a start repair or of a restore that could not be
+ * finished: never throws. A database that became ready next to it is a second connection nobody
+ * planned, so the slot then asks for a restart instead of that database being taken for usable.
+ */
+export function lockForRestoreRecovery(options: HoldRestoreRecoveryFailedOptions): StartedDatabase {
+  const besideReady = heldDatabase(options.scope)?.status.kind === 'ready';
+  return holdRestoreRecoveryFailed({
+    ...options,
+    restartRequired: options.restartRequired || besideReady,
+  });
+}
+
+/**
  * The failed start `restore-recovery-failed`, for the slot: `connection` is one that may still be
  * open, and then `restartRequired` is true. Also what R10 of a running restore holds
  * (`close-before-swap.ts`). Changes nothing itself.

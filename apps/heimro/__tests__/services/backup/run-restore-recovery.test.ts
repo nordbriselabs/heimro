@@ -133,6 +133,7 @@ function options(changes: Partial<RunRestoreRecoveryOptions> = {}): RunRestoreRe
       log().push('normal start');
       return readyStart();
     },
+    endBlockedNote: () => undefined,
     reportDatabaseError: (error) => databaseErrors.push(error),
     report: (entry) => reports.push(entry),
     scope,
@@ -280,6 +281,17 @@ describe('the begin of a run (ADR-0046 §2)', () => {
     scope.__nordbriseWalloryLiveDatabase = failedStart('unexpected');
 
     expect((await run()).status).toBe('restored');
+  });
+
+  it('goes on if ending the note of a blocked restore throws', async () => {
+    const endBlockedNote = jest.fn(() => {
+      throw new Error('test: /secret/path');
+    });
+
+    expect((await run({ endBlockedNote })).status).toBe('restored');
+
+    expect(endBlockedNote).toHaveBeenCalledTimes(1);
+    expect(reports).toEqual([]);
   });
 
   it('uses the globalThis slot when no scope is given', async () => {

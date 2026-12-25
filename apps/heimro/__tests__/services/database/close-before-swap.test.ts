@@ -341,6 +341,14 @@ describe('closeBeforeSwap, not shown closed', () => {
     expect(named?.calls ?? []).toEqual([]);
   });
 
+  it('requires a restart for a ready start without a connection, and closes the other one', () => {
+    const backup = connection();
+    hold({ ...ready(connection()), connection: null });
+
+    expect(close(backup)).toEqual({ outcome: 'restart-required', started: locked(true) });
+    expect(backup.isOpen()).toBe(false);
+  });
+
   it('updates the slot before it reports, and drops what the report throws', () => {
     const live = connection('throws');
     hold(ready(live));

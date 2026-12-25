@@ -34,7 +34,10 @@ export function createLiveBlockedNote(build: string): BlockedNotePort {
   };
 }
 
-/** A manual backup got through the database and every stored file, so no note holds any longer. */
+/**
+ * No note holds any longer: a manual backup got through the database and every stored file, or the
+ * start repair finished a restore, so the data the note speaks of was replaced.
+ */
 export function endLiveBlockedNote(): void {
   endBlockedNote(LIVE);
 }

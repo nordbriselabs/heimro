@@ -26,6 +26,9 @@ const KNOWN_NAMES: ReadonlySet<string> = new Set([
   'RestoreRecoveryRunFailed',
   'RestoreRecoveryRefused',
   'RestoreCheckFailure',
+  // Reports of the running restore after its marker (`run-restore.ts`).
+  'RestoreStepUnexpectedError',
+  'RestoreStartRefused',
   // Guard, swap and marker.
   'RestoreRecoveryGuardError',
   'RestoreSwapPathRefusedError',
