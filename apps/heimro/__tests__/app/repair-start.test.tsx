@@ -22,6 +22,7 @@ import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-librar
 import { useEffect } from 'react';
 import { AccessibilityInfo, Alert, Linking } from 'react-native';
 
+import * as nativeIntent from '../../app/+native-intent';
 import type { LiveRestoreResult } from '../../services/backup/expo-restore';
 import { encodeRestoreMarker } from '../../services/backup/restore-marker';
 import { runShownRestore } from '../../services/backup/shown-restore';
@@ -150,7 +151,23 @@ const ROUTES = {
   index: ObservedHome,
   'property/edit': EditPropertyRoute,
   'more/backup': BackupRoute,
+  '+native-intent': nativeIntent,
 };
+
+let onLink: (event: { url: string }) => void = () => {
+  throw new Error('test: the router listens to no links');
+};
+// Expo Router's test library mocks the module. Set before the first render, since the router keeps it.
+jest.requireMock<{ addEventListener: unknown }>('expo-linking').addEventListener = (
+  _type: 'url',
+  listener: typeof onLink,
+) => {
+  onLink = listener;
+  return { remove: () => undefined };
+};
+
+/** The system hands the running app a link. */
+const openLink = (url: string) => act(async () => onLink({ url }));
 
 const NOTICE = 'Wiederherstellung wird abgeschlossen';
 const NOT_LOADED = 'Daten nicht geladen';
@@ -705,21 +722,66 @@ describe('an interrupted restore on a new device with an empty home.db (#419)', 
 });
 
 describe('the notice', () => {
-  it('stays through a deep link and the back button; the linked screen follows', async () => {
+  it('stays through the back button', async () => {
     interruptedRestore();
-    const url = `/property/edit?propertyId=${PROPERTY_ID}`;
 
-    const router = await openApp(url);
-    expectOnlyNotice();
-    expect(screen.queryByLabelText('Name')).toBeNull();
+    await openApp();
     await act(() => {
       expect([...mockBackListeners].reverse().some((listener) => listener() === true)).toBe(true);
     });
     expectOnlyNotice();
 
     await drawNotice();
-    expect(router.getPathname()).toBe('/property/edit');
-    expect(screen.getByLabelText('Name').props.value).toBe(NAME_OF.restored);
+    expectHomeShows('restored');
+  });
+
+  // Expo Router draws its page for an unknown route in place of the root layout (#487).
+  describe.each([
+    ['a known route', `property/edit?propertyId=${PROPERTY_ID}`],
+    ['an unknown route', 'gibtsnicht'],
+  ])('and a link to %s', (_label, link) => {
+    it('stays if the link arrives meanwhile, and the app is at Home afterwards', async () => {
+      interruptedRestore();
+      const app = await openApp();
+
+      await openLink(`heimro://${link}`);
+      expectOnlyNotice();
+      expect(app.getPathname()).toBe('/');
+
+      await drawNotice();
+      expectHomeShows('restored');
+      expect(app.getPathname()).toBe('/');
+      await openLink('heimro://more/backup');
+      expect(app.getPathname()).toBe('/more/backup');
+    });
+
+    it('is shown if the app was started with the link, and the app is at Home afterwards', async () => {
+      interruptedRestore();
+
+      const app = await openApp(`/${link}`);
+      expectOnlyNotice();
+
+      await drawNotice();
+      expectHomeShows('restored');
+      expect(app.getPathname()).toBe('/');
+      await openLink('heimro://more/backup');
+      expect(app.getPathname()).toBe('/more/backup');
+    });
+
+    it('changes nothing about the link without a repair', async () => {
+      usedDevice();
+      putData('data', 'old');
+      const pathname = `/${link}`.replace(/[?].*$/, '');
+
+      const started = await openApp(`/${link}`);
+      expect(started.getPathname()).toBe(pathname);
+      await screen.unmount();
+
+      const app = await openApp();
+      expectHomeShows('old');
+      await openLink(`heimro://${link}`);
+      expect(app.getPathname()).toBe(pathname);
+    });
   });
 
   it('is read out, and names what to do', async () => {
@@ -864,8 +926,10 @@ describe('after a failed repair (#305)', () => {
   it('shows the message on a linked screen too, and Home with the data after the retry', async () => {
     interruptedRestore();
     failRename();
-    await openApp(`/property/edit?propertyId=${PROPERTY_ID}`);
+    const app = await openApp();
     await drawNotice();
+    await openLink(`heimro://property/edit?propertyId=${PROPERTY_ID}`);
+    expect(app.getPathname()).toBe('/property/edit');
     expect(screen.getByRole('header', { name: REPAIR_FAILED })).toBeOnTheScreen();
 
     repairWorksAgain();
@@ -1255,8 +1319,9 @@ describe('the backup screen after a failed repair (#305)', () => {
         throw new MockForeignError('EIO /private/secret');
       }
     };
-    await openApp('/more/backup');
+    await openApp();
     await drawNotice();
+    await openLink('heimro://more/backup');
 
     expect(screen.getByRole('header', { name: REPAIR_FAILED })).toBeOnTheScreen();
     // This is the backup screen, not the message on Home, which has the retry.
@@ -1271,8 +1336,9 @@ describe('the backup screen after a failed repair (#305)', () => {
   it('asks only for the restart if nothing else helps', async () => {
     interruptedRestore();
     container().latchHeld = true;
-    await openApp('/more/backup');
+    await openApp();
     await drawNotice();
+    await openLink('heimro://more/backup');
 
     expect(screen.getByRole('header', { name: RESTART_REQUIRED })).toBeOnTheScreen();
     expect(screen.queryByText(/Wiederherstellung/)).toBeNull();
