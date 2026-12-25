@@ -286,6 +286,7 @@ function repairOptions(): RunRestoreRecoveryOptions {
       files,
       readMarker: async () => ({ status: 'valid', marker: markerFor('zip') }),
       now: () => CREATED_AT + 1,
+      keepSnapshots: () => undefined,
     }),
     startDatabase,
     endBlockedNote: () => undefined,
@@ -783,6 +784,21 @@ describe('a step of the swap that fails with no connection open', () => {
       () => {
         files.failOn('rename', DATA);
         files.failOn('removeFile', MARKER);
+      },
+      'R11-previous',
+      false,
+      'undone',
+      'old',
+    ],
+    [
+      'R11, renamed all the same',
+      () => {
+        const { rename } = files;
+        const renameAndFail: typeof rename = (from, to) => {
+          rename(from, to);
+          if (from === DATA) throw secretError();
+        };
+        swapChanges = { files: { ...files, rename: renameAndFail } };
       },
       'R11-previous',
       false,
