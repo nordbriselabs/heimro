@@ -312,9 +312,10 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   connection of R12 is the app's; after "undone" the normal start runs once. The restart latch is
   released only once the slot holds the one connection or none can be open. If it stays held after the
   markers are gone, `restore-check.started` is created again, so that a start after a JavaScript reload
-  asks the latch before it opens the database. If a step of the swap fails with no connection open,
-  "Erneut versuchen" of the start repair may go on in the same process. Not wired on the device, and
-  nothing calls it (#366, #289).
+  asks the latch before it opens the database. The start repair does the same (`name-for-reload.ts`), and
+  the leftover cleanup keeps that file while the database slot names a connection that could not be closed
+  (ADR-0046 §5). If a step of the swap fails with no connection open, "Erneut versuchen" of the start
+  repair may go on in the same process. Not wired on the device, and nothing calls it (#366, #289).
 - **iOS device backup (ADR-0039):** the iOS-only local Expo module
   `apps/heimro/modules/backup-exclusion/` sets `isExcludedFromBackup` on `backups/`,
   `backup-work/`, `restore-staging/` and `snapshots/` – never on `data/`, a `data.*` folder, a

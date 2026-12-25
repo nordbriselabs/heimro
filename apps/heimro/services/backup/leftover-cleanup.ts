@@ -179,6 +179,12 @@ export interface LeftoverCleanupOptions {
    * `data.previous/` stop it.
    */
   readonly toleratedMarkers?: readonly string[];
+  /**
+   * True if the database slot names a connection that could not be closed (`namesStrayConnection`), read
+   * under the data lock: `restore-check.started` can then be the only name that makes a start after a
+   * JavaScript reload ask the restart latch (ADR-0046 §5). The cleanup then keeps that file. `runDataOperation` sets it from the slot itself. Missing: the file is deleted.
+   */
+  readonly connectionMayBeOpen?: boolean;
 }
 
 /** Receives an error of the cleanup; the cleanup reports nothing else. */
@@ -325,6 +331,20 @@ export class RestoreMarkerLeftError extends Error {
 }
 
 /**
+ * `restore-check.started` is there while a connection to `data/home.db` may be open
+ * (`LeftoverCleanupOptions.connectionMayBeOpen`). It was not touched; a cleanup after a full restart
+ * deletes it. `message` holds no path.
+ */
+export class NameForReloadKeptError extends Error {
+  override readonly name = 'NameForReloadKeptError';
+  readonly code = 'nameForReloadKept';
+
+  constructor() {
+    super('the name that leads to the restart latch was kept; a connection may be open');
+  }
+}
+
+/**
  * A step of the leftover cleanup failed. `message` is fixed and holds no path; the original error
  * is the `cause`.
  */
@@ -361,9 +381,9 @@ export function isSnapshotPartialName(name: string): boolean {
  *
  * Renames `restore-staging/`, whatever is in it; only an empty one is deleted. The new name is
  * `data.damaged-<ms>-unused/` if `stagingWasNeverUsed`, else `data.damaged-<ms>/`. Then it removes
- * `restore-interrupted.noticed` (a single regular file only), `backup-work/`, `restore-check.started`,
- * `restore-recovery.started` (a single regular file only; a failure is reported only), every
- * `*.partial` file directly in the document directory, a
+ * `restore-interrupted.noticed` (a single regular file only), `backup-work/`, `restore-check.started`
+ * (kept if `connectionMayBeOpen`), `restore-recovery.started` (a single regular file only; a failure is
+ * reported only), every `*.partial` file directly in the document directory, a
  * `backups/safety/pending.zip.partial` that is cut short, and the manual-backup folders that
  * `cleanManualBackups` lets go. If `snapshotWritesSettled`, every regular file in `snapshots/` that
  * `isSnapshotPartialName` accepts; a failure there is reported only (`snapshot-partial`). Finished
@@ -435,9 +455,12 @@ export function runLeftoverCleanup(options: LeftoverCleanupOptions): LeftoverCle
     removeSingleFile(files, inDocuments(RESTORE_INTERRUPTED_NOTICED_FILE));
   });
   attempt('backup-work', () => removeEntry(files, inDocuments(BACKUP_WORK_FOLDER)));
-  attemptForRestore('restore-check-started', () =>
-    removeEntry(files, inDocuments(RESTORE_CHECK_STARTED)),
-  );
+  attemptForRestore('restore-check-started', () => {
+    if (options.connectionMayBeOpen === true && names.includes(RESTORE_CHECK_STARTED)) {
+      throw new NameForReloadKeptError();
+    }
+    removeEntry(files, inDocuments(RESTORE_CHECK_STARTED));
+  });
   // `report`, not `attempt`: this file blocks no backup or restore (ADR-0046 §3).
   report('restore-recovery-guard', () =>
     removeSingleFile(files, inDocuments(RESTORE_RECOVERY_GUARD_FILE)),

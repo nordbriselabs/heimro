@@ -3,6 +3,7 @@ import type { DeviceId, MigratedDatabase } from '@nordbrise/home-core';
 
 import type { BackupReport } from '../../../services/backup/backup-service';
 import { createDataLock, type DataLock } from '../../../services/backup/data-lock';
+import { runDataOperation } from '../../../services/backup/data-operation';
 import type { RestoreMarkerReading } from '../../../services/backup/restore-marker';
 import {
   NOTICE_WAIT_CAP_MS,
@@ -16,6 +17,7 @@ import {
   startDatabaseOnce,
   type SlotScope,
 } from '../../../services/database/live-database-slot';
+import { restoreRecoveryNeed } from '../../../services/database/restore-recovery-need';
 import type {
   OpenedDatabase,
   StartedDatabase,
@@ -31,6 +33,7 @@ import {
   type FakeRestoreLatchProcess,
 } from '../../../test-support/fake-restore-latch';
 import {
+  CHECK_STARTED,
   createFakeSwapFiles,
   CREATED_AT,
   DATA,
@@ -38,6 +41,7 @@ import {
   DISCARD,
   FAILED,
   InjectedFailure,
+  leftoverFilesOf,
   MARKER,
   markerFor,
   PREVIOUS,
@@ -582,7 +586,9 @@ describe('the order and the end of a run', () => {
     const result = await run();
 
     expectFailed(result, 'unexpected', { restartRequired: true });
-    expect(steps()).toEqual(['unexpected']);
+    // The name for the reload needs the same files, so it fails as well and is only reported.
+    expect(steps()).toEqual(['unexpected', 'name-for-reload']);
+    expect(JSON.stringify(reports)).not.toContain('secret');
     expect([latch.held, guard.text]).toEqual([true, null]);
   });
 
@@ -824,6 +830,120 @@ describe('the restart latch (ADR-0046 §5)', () => {
     expect(dataState()).toEqual(before);
     expect(heldAtRelease).toEqual([result.started]);
     expect([latch.held, guard.text]).toEqual([false, null]);
+  });
+});
+
+describe('a connection that may stay open after the markers are gone (#459)', () => {
+  const has = (path: string): boolean => files.fileStat.lstat(path) !== null;
+  const needAtNextStart = () =>
+    restoreRecoveryNeed({ files: leftoverFilesOf(files), reportError: () => undefined });
+  /** The ROLLBACK of the database start failed, and closing its connection too. */
+  const strayStart = (): StartedDatabase => failedStart('unexpected', openedDatabase(), true);
+  /** The cleanup before a backup, over what the slot holds. */
+  const cleanUpBeforeBackup = () =>
+    runDataOperation(
+      {
+        kind: 'backup',
+        lock,
+        heldStart: () => heldDatabase(scope),
+        cleanup: {
+          files: leftoverFilesOf(files),
+          now: () => NOW,
+          reportError: () => undefined,
+          snapshotWritesSettled: () => true,
+        },
+      },
+      async () => 'backed up',
+    );
+
+  /** Only the name and the latch are left after a JavaScript reload; then a real restart. */
+  async function expectClosedUntilRestart(): Promise<void> {
+    latch.reload();
+    scope = {};
+    files.log.length = 0;
+    const before = files.fileStat.snapshot();
+    expect(needAtNextStart()).toBe('needed');
+    expectFailed(await run(), 'latch-held', { restartRequired: true });
+    expect(dataCalls()).toEqual([]);
+    expect(files.fileStat.snapshot()).toEqual(before);
+
+    latch.restart();
+    scope = {};
+    expect(needAtNextStart()).toBe('needed');
+    expect(await run()).toMatchObject({
+      status: 'not-needed',
+      started: { status: { kind: 'ready' } },
+    });
+    expect(latch.held).toBe(false);
+    expect(await cleanUpBeforeBackup()).toMatchObject({ status: 'done' });
+    expect(needAtNextStart()).toBe('not-needed');
+  }
+
+  it.each<['restored' | 'undone' | 'not-needed', () => void]>([
+    ['restored', () => undefined],
+    ['undone', () => setNumber(files.fileStat, STAGING, null)],
+    [
+      'not-needed',
+      () => {
+        files.fileStat.remove(real(MARKER));
+        files.fileStat.move(real(PREVIOUS), real(DATA));
+        files.fileStat.addFile(real(CHECK_STARTED), 0);
+      },
+    ],
+  ])('%s: a reload finds the latch held, also after a cleanup', async (status, arrange) => {
+    arrange();
+
+    expect((await run({ startDatabase: strayStart })).status).toBe(status);
+
+    expect([has(MARKER), has(CHECK_STARTED), latch.held]).toEqual([false, true, true]);
+    expect(await cleanUpBeforeBackup()).toMatchObject({ status: 'done' });
+    expect(has(CHECK_STARTED)).toBe(true);
+    await expectClosedUntilRestart();
+  });
+
+  it('leaves the name also after an error no contract names', async () => {
+    let held: StartedDatabase | undefined;
+    let isBroken = false;
+    scope = {
+      get __nordbriseWalloryLiveDatabase() {
+        if (isBroken) {
+          isBroken = false;
+          throw new Error('/private/secret/path');
+        }
+        return held;
+      },
+      set __nordbriseWalloryLiveDatabase(started) {
+        held = started;
+      },
+    };
+    const { loadRepair } = options();
+    const removeFile = (path: string): void => {
+      files.removeFile(path);
+      if (path === MARKER) isBroken = true;
+    };
+
+    const result = await run({
+      loadRepair: () => ({ ...loadRepair(), files: { ...files, removeFile } }),
+    });
+
+    expectFailed(result, 'unexpected', { restartRequired: true });
+    expect([has(MARKER), has(CHECK_STARTED), latch.held]).toEqual([false, true, true]);
+    await expectClosedUntilRestart();
+  });
+
+  it('only reports a name that cannot be created', async () => {
+    files.failOn('createEmptyFile', CHECK_STARTED);
+
+    expect((await run({ startDatabase: strayStart })).status).toBe('restored');
+
+    expect(reports).toEqual([{ name: 'Error', code: 'error', step: 'name-for-reload' }]);
+    expect([latch.held, guard.text]).toEqual([true, null]);
+  });
+
+  it('creates no name once the latch is released', async () => {
+    expect((await run()).status).toBe('restored');
+
+    expect([has(CHECK_STARTED), latch.held]).toEqual([false, false]);
   });
 });
 

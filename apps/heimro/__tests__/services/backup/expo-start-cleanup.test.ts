@@ -15,6 +15,7 @@ import {
 import { holdDatabase } from '../../../services/database/live-database-slot';
 import { pathToFileUri } from '../../../services/database/paths';
 import type { DataFolderCheck } from '../../../services/database/data-folder';
+import type { SyncDatabase } from '../../../services/database/start-database';
 import type { StartCleanupOutcome } from '../../../services/backup/start-cleanup';
 import type { BackupExclusion } from '../../../services/files/backup-exclusion';
 import type { ListingFileStat } from '../../../services/files/file-stat';
@@ -408,6 +409,29 @@ describe('requestStartCleanup', () => {
     const isCleaned = entriesBelow(`${DOCUMENTS}/backup-work`).length === 0;
     expect(isCleaned).toBe(outcome === 'restore-blocked');
   });
+
+  it.each([
+    [true, 'restore-blocked'],
+    [false, 'done'],
+  ] as const)(
+    'keeps restore-check.started only while the named connection may be open: %s (#459)',
+    async (restartRequired, outcome) => {
+      holdStart('ready');
+      const held = globalThis.__nordbriseWalloryLiveDatabase;
+      if (held?.status.kind !== 'failed') throw new Error('test: no failed start');
+      globalThis.__nordbriseWalloryLiveDatabase = {
+        ...held,
+        status: { ...held.status, restartRequired },
+        connection: { database: {} as SyncDatabase, close: () => undefined },
+      };
+      addFile(`${DOCUMENTS}/restore-check.started`);
+      markFirstScreenShown();
+
+      await expect(requestStartCleanup()).resolves.toBe(outcome);
+
+      expect(fake.tree.has(`${DOCS}/restore-check.started`)).toBe(restartRequired);
+    },
+  );
 
   it.each<[string, DataFolderCheck | null | undefined]>([
     ['unexpected (e.g. a restore marker)', 'unexpected'],
