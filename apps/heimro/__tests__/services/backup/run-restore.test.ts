@@ -146,6 +146,22 @@ function putIntoSlot(started: StartedDatabase): void {
   scope.__nordbriseWalloryLiveDatabase = started;
 }
 
+/** The swap's delete of `target` lands and reports an error all the same; `then` runs in between. */
+function deleteAndFail(target: string, then: () => void = () => undefined): void {
+  const { removeFile } = files;
+  swapChanges = {
+    files: {
+      ...files,
+      removeFile: (path) => {
+        removeFile(path);
+        if (path !== target) return;
+        then();
+        throw secretError();
+      },
+    },
+  };
+}
+
 function markerFiles(): RestoreMarkerFiles {
   return {
     documentDirectory: DOCUMENT,
@@ -661,6 +677,45 @@ describe('a connection that cannot be shown closed', () => {
     await expectClosedUntilRestart();
   });
 
+  it.each<[string, () => void, string, boolean, 'old' | 'restored']>([
+    [
+      'P3, on R12’s connection',
+      () => {
+        deleteAndFail(CHECK_STARTED);
+        behaviour.closeError = new RestoredConnectionNotClosedError();
+      },
+      'P3',
+      true,
+      'restored',
+    ],
+    [
+      'the undo of R11, next to another start',
+      () => {
+        files.failOn('rename', DATA);
+        deleteAndFail(MARKER, () => putIntoSlot(intruder()));
+      },
+      'R11-previous',
+      false,
+      'old',
+    ],
+  ])(
+    'after a delete that landed but reported an error, a name is left for a reload: %s',
+    async (_label, arrange, cause, restored, data) => {
+      arrange();
+
+      expect(await run()).toMatchObject({
+        status: 'restart-required',
+        cause,
+        restored,
+        repairCanGoOn: false,
+      });
+
+      expect([has(MARKER), has(CHECK_STARTED)]).toEqual([false, true]);
+      await expectClosedUntilRestart();
+      await expectNextStart('not-needed', data);
+    },
+  );
+
   it('at the hand-over: a name on the device keeps a reload from opening home.db (#351)', async () => {
     // The device ID fails on a connection whose ROLLBACK failed, after P3 deleted every marker.
     jest.mocked(ensureDeviceId).mockImplementation(() => {
@@ -913,30 +968,63 @@ describe('an end before the swap', () => {
   });
 });
 
-it('locks everything after an error no contract names, and never shows its text', async () => {
-  swapChanges = {
-    asOpenedDatabase: () => {
-      throw secretError();
+it.each<[string, () => void, boolean, string, 'old' | 'restored']>([
+  [
+    'after the swap, with the restored data final',
+    () => {
+      swapChanges = {
+        asOpenedDatabase: () => {
+          throw secretError();
+        },
+      };
     },
-  };
+    true,
+    'not-needed',
+    'restored',
+  ],
+  [
+    'in the swap, before anything was renamed',
+    () => {
+      const { documentDirectory } = files;
+      let reads = 0;
+      const swapFiles = { ...files };
+      Object.defineProperty(swapFiles, 'documentDirectory', {
+        get: () => {
+          reads += 1;
+          if (reads === 1) throw secretError();
+          return documentDirectory;
+        },
+      });
+      swapChanges = { files: swapFiles };
+    },
+    false,
+    'undone',
+    'old',
+  ],
+])(
+  'locks everything after an error no contract names, and never shows its text: %s',
+  async (_label, arrange, restored, status, data) => {
+    arrange();
 
-  const { outcome, held } = await runAndLookWhenFree();
+    const { outcome, held } = await runAndLookWhenFree();
 
-  expect(outcome).toEqual({
-    status: 'restart-required',
-    cause: 'unexpected',
-    restored: false,
-    repairCanGoOn: false,
-    protection: PROTECTION,
-  });
-  expect(held).toMatchObject(NEEDS_RESTART);
-  expect(reports).toEqual([
-    { name: 'RestoreStepUnexpectedError', code: 'restoreStepUnexpected', step: 'R10-R12' },
-  ]);
-  expect(JSON.stringify([outcome, reports])).not.toContain('secret');
-  await expectClosedUntilRestart();
-  await expectNextStart('not-needed', 'restored');
-});
+    expect(outcome).toEqual({
+      status: 'restart-required',
+      cause: 'unexpected',
+      restored,
+      repairCanGoOn: false,
+      protection: PROTECTION,
+    });
+    expect(held).toMatchObject(NEEDS_RESTART);
+    expect(endNote).toHaveBeenCalledTimes(restored ? 1 : 0);
+    expect(reports).toEqual([
+      { name: 'RestoreStepUnexpectedError', code: 'restoreStepUnexpected', step: 'R10-R12' },
+    ]);
+    expect(JSON.stringify([outcome, reports])).not.toContain('secret');
+    await expectClosedUntilRestart();
+    await expectNextStart(status, data);
+  },
+);
 
 it('lets no name of a foreign error of the swap through', async () => {
   behaviour.openError = secretError();

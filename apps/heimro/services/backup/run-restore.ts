@@ -19,17 +19,20 @@
  * | the same, its connection not closed    | that start, needs restart | held     | `restore-check.started` |
  * | R10 not shown closed                   | locked, needs restart     | held     | `restore.json`          |
  * | a step of the swap failed              | locked                    | released | what the step left      |
- * | the same, a connection may be open     | locked, needs restart     | held     | a marker                |
+ * | the same, a connection may be open     | locked, needs restart     | held     | `restore-check.started` |
  * | the slot was taken (`refused`)         | locked, needs restart     | held     | `restore-check.started` |
- * | an error no contract names             | locked, needs restart     | held     | what is there           |
+ * | an error no contract names             | locked, needs restart     | held     | `restore-check.started` |
+ *
+ * With `restore-check.started` a marker is there too if the step that failed left one.
  *
  * "Locked" is `restore-recovery-failed`. Without the need of a restart "Erneut versuchen" may go on
  * with the start repair in this process.
  *
  * **The latch** (ADR-0046 §5) is released once the slot holds the app's one connection or none can be
  * open. It works after a JavaScript reload only if a name on the device leads to a run that asks it. A
- * restore that ended has deleted its markers, so an end that keeps the latch then creates
- * `restore-check.started` again: without a marker that name says only that a connection may be open.
+ * restore that ended has deleted its markers, and a delete that reported an error can have landed too. So
+ * every end after R10 that keeps the latch creates `restore-check.started` again if it is gone: without
+ * a marker that name says only that a connection may be open.
  * After a real restart the latch is free, and the leftover cleanup deletes the file.
  *
  * **After the number is written** (`restored: true`) the restored data is final. Then the note of a
@@ -150,8 +153,9 @@ export type RestoreOutcome =
       readonly status: 'restart-required';
       readonly cause: RestoreStopCause;
       /**
-       * True if the restored data is final. If false, the old data stays, unless the start repair finds
-       * that the number landed after all; after `live-connection` the next start undoes the restore.
+       * True if the restored data is final, also if an `unexpected` error came after that. If false, the
+       * old data stays, unless the start repair finds that the number landed after all; after
+       * `live-connection` the next start undoes the restore.
        */
       readonly restored: boolean;
       /** True if no connection is open, so "Erneut versuchen" may run in this process. */
@@ -183,6 +187,8 @@ interface Run<Connection> {
   /** Never throws, and lets only fixed names through. */
   readonly report: ReportBackup;
   readonly reportDatabaseError: ReportError;
+  /** True once the swap ended with the restored data final; an error after that changes nothing of it. */
+  isFinal: boolean;
 }
 
 /**
@@ -205,7 +211,15 @@ export async function runRestore<Connection>(
     scope,
   });
   const database = swap.createDatabase((opened) => start.setUp(opened));
-  const run: Run<Connection> = { options, scope, start, database, report, reportDatabaseError };
+  const run: Run<Connection> = {
+    options,
+    scope,
+    start,
+    database,
+    report,
+    reportDatabaseError,
+    isFinal: false,
+  };
 
   const outcome = await runRestoreToMarker<RestoreOutcome>({
     ...toMarker,
@@ -224,11 +238,12 @@ async function afterMarker<Connection>(
   try {
     return await swapAndHandOver(run, written);
   } catch {
-    // Nobody knows how far it came: the slot is locked, the latch stays held, nothing is deleted.
+    // Nobody knows how far it came, except whether the restored data is final: the slot is locked, the
+    // latch stays held, and nothing more is deleted.
     lockForRestoreRecovery({ restartRequired: true, scope: run.scope });
     run.report(UNEXPECTED);
     leaveNameForReload(run);
-    return stopped(written, { cause: 'unexpected', restored: false, repairCanGoOn: false });
+    return stopped(written, { cause: 'unexpected', restored: run.isFinal, repairCanGoOn: false });
   }
 }
 
@@ -252,10 +267,17 @@ async function swapAndHandOver<Connection>(
 
   const { files, source } = swap;
   const swapped = await swapRestoredData({ files, database, marker, source, report });
+  if (
+    swapped.status === 'restored' ||
+    (swapped.status === 'restart-required' && swapped.restored)
+  ) {
+    // At once, before a step that could throw: the catch of `afterMarker` then finds both done.
+    run.isFinal = true;
+    endBlockedNote(run);
+  }
   switch (swapped.status) {
     case 'restored': {
       const result = start.handOver(swap.asOpenedDatabase(swapped.connection));
-      endBlockedNote(run);
       if (!settle(run, written, result)) return refused(written, true);
       const missingFiles = marker.missingFiles.length;
       return { status: 'restored', missingFiles, started: result.started, protection };
@@ -275,12 +297,11 @@ async function swapAndHandOver<Connection>(
       const { step: cause, restored } = swapped;
       const mayBeOpen = swapped.connectionMayBeOpen === true;
       const locked = lockForRestoreRecovery({ restartRequired: mayBeOpen, scope });
-      if (restored) {
-        rememberFinishedRestore(scope);
-        endBlockedNote(run);
-      }
+      if (restored) rememberFinishedRestore(scope);
       const repairCanGoOn = !requiresRestart(locked);
       if (repairCanGoOn) releaseLatch(run, written);
+      // The step can have deleted the last name and still have reported an error.
+      else leaveNameForReload(run);
       return stopped(written, { cause, restored, repairCanGoOn });
     }
   }

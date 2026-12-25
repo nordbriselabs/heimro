@@ -5,8 +5,9 @@
  * file. The slot survives Fast Refresh, but not a JavaScript reload; for that ADR-0046 §5 has the
  * latch in process memory.
  *
- * For the repair at start. R10 of the running restore holds the same start through
- * `restoreRecoveryFailedStart` (`close-before-swap.ts`).
+ * For the repair at start and for the running restore: both lock through `lockForRestoreRecovery` when
+ * they could not finish (`run-restore-recovery.ts`, `run-restore.ts`). R10 of the running restore holds
+ * the same start through `restoreRecoveryFailedStart` (`close-before-swap.ts`).
  */
 import { heldDatabase, holdDatabase, releaseDatabase, type SlotScope } from './live-database-slot';
 import type { OpenedDatabase, StartedDatabase } from './start-database';

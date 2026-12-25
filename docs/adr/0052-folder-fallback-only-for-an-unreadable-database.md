@@ -223,7 +223,10 @@ holds no path, no user data and no time.
   residual risk below applies.
 - **It also ends earlier:** whatever its kind, when B2 to B7 of a manual backup got through the database
   and all referenced files; for every kind but `stored-files`, when `data/home.db` opened and was set up
-  at a start (then in the start cleanup), in a retry of safe mode or after the start repair.
+  at a start (then in the start cleanup), in a retry of safe mode or after the start repair. Also,
+  whatever its kind, when a restore is finished (added on 2026-12-25, #364): by the running restore, or by
+  the start repair, there also for `repaired`, where the restored data may have won. The note speaks of
+  the data that was replaced. After `undone` it stays.
 - **Rules for the file:** a regular file at its own path (`lstat`, `realpath`), at most 1 KiB, never
   through a link. The kind and its code come from fixed lists. The build `unknown` never matches. It is
   deleted, created and read back as in `start-cleanup-guard.ts`. Whatever breaks a rule does not count.

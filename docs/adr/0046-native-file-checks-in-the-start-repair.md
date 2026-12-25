@@ -152,13 +152,17 @@ releaseRestoreLatch(): void;
 This works after a reload because every state with a possibly open connection leaves one of the
 names of section 1, which leads to a run that asks the latch first:
 
-| Where the connection may stay open                      | Name left on the device |
-| ------------------------------------------------------- | ----------------------- |
-| Reload during the check; P1, P2 or marker rename failed | `restore.json`          |
-| Closing failed in the rollback                          | `restore-rollback.json` |
-| P3 failed at the marker                                 | `restore.json`          |
-| P3 failed at `restore-check.started`                    | `restore-check.started` |
-| R10 could not show the live connection closed (#287)    | `restore.json`          |
+| Where the connection may stay open                             | Name left on the device                |
+| -------------------------------------------------------------- | -------------------------------------- |
+| Reload during the check; P1, P2 or marker rename failed        | `restore.json`                         |
+| Closing failed in the rollback                                 | `restore-rollback.json`                |
+| P3 failed at the marker                                        | `restore.json`                         |
+| P3 failed at `restore-check.started`                           | `restore-check.started`                |
+| R10 could not show the live connection closed (#287)           | `restore.json`                         |
+| Hand-over or start after P3 or the undo refused, or not closed | `restore-check.started`, created again |
+
+The last row was added with #364. The running restore creates that file again at every end after R10 that
+keeps the latch, if it is gone.
 
 Within one runtime, `restartRequired` in the database slot also stops the retry of safe mode. The
 running restore (#287) takes the same latch before it writes the marker, does not start if the latch
@@ -298,7 +302,8 @@ With the fake file system and a fake latch that outlives a simulated reload but 
 - **Residual risk – no name left:** if the file system reports that deleting `restore-check.started`
   failed although it is gone, the connection cannot be shown closed, and the runtime is reloaded,
   the start opens the database. That needs three faults at once, and the app itself never triggers a
-  reload.
+  reload. Since #364 the running restore creates the file again then, so a fourth fault is needed: that
+  this fails too.
 - **Residual risk – an old connection after a reload:** the latch is released once the connection is
   in the database slot. If expo-sqlite fails to close that connection on a later reload, the new
   runtime does not know, and a restore started in the same process (#287) could rename `data/` under
