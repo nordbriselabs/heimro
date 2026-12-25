@@ -75,3 +75,4 @@ All architecture decisions of Nordbrise Labs live here – for all products and 
 | 0054 | [Keep a manual backup that was made from other data](0054-keep-a-backup-made-from-other-data.md)                                | heimro    | Proposed   |
 | 0055 | [Mark a restored database before the app uses it](0055-mark-a-restored-database-before-it-is-used.md)                           | heimro    | Proposed   |
 | 0056 | [Stay closed when the complete data cannot get to `data/`](0056-stay-closed-when-the-data-cannot-get-to-its-place.md)           | heimro    | Proposed   |
+| 0057 | [Restore a backup when `snapshots/` is there but `data/` is missing](0057-restore-a-backup-without-existing-data.md)            | heimro    | Proposed   |

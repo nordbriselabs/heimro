@@ -117,6 +117,11 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
 - **Live data is only ever in `data/` (ADR-0056).** If the data that wins cannot be renamed to `data/`, the
   app stays closed with `restore-recovery-failed` and tries the rename again at every start. It never opens
   or copies another data folder; the backup screen shares what is on the device.
+- **Restore without existing data (ADR-0057, decided, not built yet: #370, #371):** with `snapshots/` but
+  no `data/`, the backup is checked and gets its number while it is still in `restore-staging/`. Then one
+  rename makes it `data/`. There is no marker, no safety backup, no leftover cleanup and no copy in
+  `snapshots/`. A start that finds such a staging without a number sets it aside, so the state is the one
+  from before.
 - **Start repair on the device (ADR-0046):** `expo-restore-recovery.ts` wires that run:
   `runLiveRestoreRecovery` for the app start, `retryLiveRestoreRecovery` for "Erneut versuchen"
   (both called by the app start below). The guard file `restore-recovery.started` in the document
