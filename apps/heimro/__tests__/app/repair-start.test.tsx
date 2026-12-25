@@ -909,7 +909,8 @@ describe('next to a restore in the running app (#367)', () => {
       restartRequired: false,
     });
     expect(screen.queryByText(RETRY)).toBeNull();
-    await act(() => retryLiveRepair());
+    // Not awaited: a repair that starts would wait for its notice.
+    await act(() => void retryLiveRepair());
     expect(screen.getByRole('header', { name: COVER })).toBeOnTheScreen();
     expect(globalThis.__nordbriseHeimroAppStart?.repair).toBeNull();
     await end();
