@@ -84,8 +84,14 @@ function deferred<T>(): { readonly promise: Promise<T>; resolve(value: T): void 
   return { promise, resolve: (value) => settleWith(value) };
 }
 
-/** The screen after a failed backup; the service records its safety backup calls in `calls`. */
-async function renderFailed(overrides: Partial<BackupService> = {}) {
+/**
+ * The screen after a failed backup, or with `create` null as it opens; the service records its safety
+ * backup calls in `calls`.
+ */
+async function renderFailed(
+  overrides: Partial<BackupService> = {},
+  create: string | null = 'Backup erstellen',
+) {
   const calls: string[] = [];
   const service: BackupService = {
     noBackupReason: () => null,
@@ -110,7 +116,7 @@ async function renderFailed(overrides: Partial<BackupService> = {}) {
     },
     ...overrides,
     copySafetyBackup: (kind, signal) => {
-      calls.push(`copy ${kind}`);
+      calls.push(`copy ${JSON.stringify(kind).replaceAll('"', '')}`);
       return overrides.copySafetyBackup?.(kind, signal) ?? Promise.resolve(COPY);
     },
     shareSafetyBackupCopy: (zipPath, signal) => {
@@ -119,7 +125,7 @@ async function renderFailed(overrides: Partial<BackupService> = {}) {
     },
   };
   const { unmount } = await render(<BackupScreen service={service} />);
-  await press('Backup erstellen');
+  if (create !== null) await press(create);
   return { calls, unmount };
 }
 
@@ -162,6 +168,83 @@ describe('which safety backups are offered', () => {
 
     expect(screen.queryByRole('button', { name: SHARE })).toBeNull();
   });
+});
+
+describe('safety backups that were set aside (#443)', () => {
+  const KEPT_AT = new Date(2026, 11, 1, 9, 5).getTime();
+  const LATER = new Date(2026, 11, 2, 18, 30).getTime();
+  const ASIDE = 'beiseitegelegt am Dienstag, 1. Dezember 2026, 09:05 Uhr';
+  const SHARE_KEPT = `Sicherheits-Backup teilen, ${ASIDE}`;
+  const SHARE_LATER =
+    'Sicherheits-Backup teilen, beiseitegelegt am Mittwoch, 2. Dezember 2026, 18:30 Uhr';
+  const NOT_THE_DATE = /nicht der Zeitpunkt, von dem die Daten darin sind/;
+  const HOLDS_DELETED = /Einträge enthalten, die inzwischen endgültig gelöscht sind\. Heimro teilt/;
+
+  it('says nothing about them without one', async () => {
+    await renderFailed({ finishedSafetyBackups: () => ['pending', 'safety'] });
+
+    expect(screen.queryByText(NOT_THE_DATE)).toBeNull();
+    expect(screen.queryByRole('button', { name: /beiseitegelegt/ })).toBeNull();
+  });
+
+  it('shares the one the user chose, and says what its date is and is not', async () => {
+    const copied: unknown[] = [];
+    await renderFailed({
+      finishedSafetyBackups: () => ['safety', { keptAt: LATER }, { keptAt: KEPT_AT }],
+      copySafetyBackup: (backup) => {
+        copied.push(backup);
+        return Promise.resolve(COPY);
+      },
+    });
+
+    expect(screen.getByText(NOT_THE_DATE)).toBeOnTheScreen();
+    expect(screen.getByText(HOLDS_DELETED)).toBeOnTheScreen();
+    await press(SHARE_KEPT);
+    await press(SHARE_LATER);
+    await press(SHARE);
+
+    expect(copied).toEqual([{ keptAt: KEPT_AT }, { keptAt: LATER }, 'safety']);
+  });
+
+  it('numbers those set aside in the same minute, so each has its own button', async () => {
+    const copied: unknown[] = [];
+    await renderFailed({
+      finishedSafetyBackups: () => [
+        { keptAt: LATER },
+        { keptAt: KEPT_AT + 1 },
+        { keptAt: KEPT_AT },
+      ],
+      copySafetyBackup: (backup) => {
+        copied.push(backup);
+        return Promise.resolve(COPY);
+      },
+    });
+
+    expect(button(SHARE_LATER)).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: SHARE_KEPT })).toBeNull();
+    await press(`Sicherheits-Backup Nr. 1 teilen, ${ASIDE}`);
+    await press(`Sicherheits-Backup Nr. 2 teilen, ${ASIDE}`);
+
+    expect(copied).toEqual([{ keptAt: KEPT_AT + 1 }, { keptAt: KEPT_AT }]);
+  });
+
+  it.each(['restore-recovery-failed', 'data-folder-unexpected'] as const)(
+    'offers the only backup left after the start ended as %s',
+    async (reason) => {
+      await renderFailed(
+        {
+          noBackupReason: () => reason,
+          finishedBackups: () => [],
+          finishedSafetyBackups: () => [{ keptAt: KEPT_AT }],
+        },
+        null,
+      );
+
+      expect(button(SHARE_KEPT)).toBeOnTheScreen();
+      expect(screen.getByText(HOLDS_DELETED)).toBeOnTheScreen();
+      expect(screen.queryByText(/kein Backup gefunden/)).toBeNull();
+    },
+  );
 });
 
 describe('sharing one', () => {

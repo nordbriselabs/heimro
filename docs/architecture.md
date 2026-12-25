@@ -150,8 +150,9 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   the screen also shares every finished manual backup and support data (`use-support-data.ts`,
   `expo-share-support-data.ts`). Support data leaves out what it cannot read and counts it for the
   manifest (`missing`) and the screen (`support-data-gaps.ts`, ADR-0050). It is deleted when the
-  screen loses the focus, also for another tab, and at every start. `safety.zip` and `pending.zip`
-  are never shared themselves: `safety-backup-copy.ts` makes a verified copy at a new random
+  screen loses the focus, also for another tab, and at every start. The files in
+  `backups/safety/` (`safety.zip`, `pending.zip` and every `kept-<ms>.zip`, ADR-0055 §4) are never
+  shared themselves: `safety-backup-copy.ts` makes a verified copy at a new random
   path in `<cache>/shared-backup/` for each share, directly under the data lock, and it is deleted
   like the support data (start cleanup step 1b). `cache-copies.ts` holds the one
   link-safe removal rule for both folders. If the start ended as `data-folder-unexpected`, Home leads

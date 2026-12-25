@@ -18,41 +18,45 @@ import {
   discardSharedBackups,
   findSafetyBackups,
   removeSharedBackups,
-  type SafetyBackupKind,
+  type SafetyBackup,
 } from './safety-backup-copy';
 import { createNobleSha256 } from './sha256';
 
 /** The intact safety backups on the device, for the ways out of ADR-0012 §9; never throws. */
-export function finishedLiveSafetyBackups(): readonly SafetyBackupKind[] {
+export function finishedLiveSafetyBackups(): readonly SafetyBackup[] {
   return findSafetyBackups(createExpoLeftoverFiles(loadStoredFileStat), reportBackupInDevelopment);
 }
 
 /**
- * Makes a verified copy of the safety backup `kind` and returns its path, or null if `signal` was
+ * Makes a verified copy of the safety backup `backup` and returns its path, or null if `signal` was
  * aborted before.
  *
  * @throws {SafetyBackupCopyError} as `copySafetyBackup` does.
  */
 export function copyLiveSafetyBackup(
-  kind: SafetyBackupKind,
+  backup: SafetyBackup,
   signal: CancelSignal,
 ): Promise<string | null> {
   return copySafetyBackup({
     documentDirectory: fileUriToPath(Paths.document.uri),
     files: createExpoSupportDataFiles(),
     lock: appDataLock(),
-    kind,
+    backup,
     signal,
     randomValues: (array) => {
       Crypto.getRandomValues(array);
     },
     createSha256: createNobleSha256,
-    fileBaseName:
-      kind === 'pending'
-        ? i18n.t('backup.safety.pendingFileName')
-        : i18n.t('backup.safety.fileName'),
+    fileBaseName: fileBaseNameOf(backup),
     report: reportBackupInDevelopment,
   });
+}
+
+function fileBaseNameOf(backup: SafetyBackup): string {
+  if (backup === 'pending') return i18n.t('backup.safety.pendingFileName');
+  return backup === 'safety'
+    ? i18n.t('backup.safety.fileName')
+    : i18n.t('backup.safety.keptFileName');
 }
 
 /**

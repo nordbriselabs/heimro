@@ -26,6 +26,26 @@ export const PENDING_ZIP = 'pending.zip';
  */
 export const KEPT_ZIP_PREFIX = 'kept-';
 
+const KEPT_ZIP_NAME = /^kept-(0|[1-9][0-9]{0,15})\.zip$/;
+
+/** The last ms a `Date` can hold: a later one is from no clock and could not be shown. */
+const LATEST_TIME = 8.64e15;
+
+/** `kept-<ms>.zip`. */
+export function keptZipFile(keptAt: number): string {
+  return `${KEPT_ZIP_PREFIX}${keptAt}${ZIP_SUFFIX}`;
+}
+
+/**
+ * The `<ms>` of `kept-<ms>.zip`, or null for any other name, also one that only resembles it. It says
+ * when the backup was set aside, not when it was made.
+ */
+export function keptZipTime(name: string): number | null {
+  const digits = KEPT_ZIP_NAME.exec(name)?.[1];
+  const keptAt = digits === undefined ? null : Number(digits);
+  return keptAt === null || keptAt > LATEST_TIME ? null : keptAt;
+}
+
 /**
  * Empty regular file in a `backups/manual/<ms>/` folder: that manual backup was written in normal
  * mode (ADR-0034 §1). Its existence is the whole signal; it is never read. Name and meaning are

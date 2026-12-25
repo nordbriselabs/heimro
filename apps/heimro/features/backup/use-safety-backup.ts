@@ -10,22 +10,22 @@ import { useCallback, useRef, useState } from 'react';
 import type { CancelSignal } from '../../services/backup/backup-service';
 import {
   SafetyBackupCopyError,
+  type SafetyBackup,
   type SafetyBackupCopyFailure,
-  type SafetyBackupKind,
 } from '../../services/backup/safety-backup-copy';
 import { nextFrame } from './next-frame';
 
 /** What sharing a safety backup needs from the device; must be stable. */
 export interface SafetyBackupService {
   /** The safety backups on the device whose ZIP is intact; never throws. */
-  finishedSafetyBackups(): readonly SafetyBackupKind[];
+  finishedSafetyBackups(): readonly SafetyBackup[];
   /**
-   * Makes a new copy of `kind`, after deleting the previous one, and resolves with its path, or with
+   * Makes a new copy of `backup`, after deleting the previous one, and resolves with its path, or with
    * null if `signal` was aborted before.
    *
    * @throws {SafetyBackupCopyError} if there is no copy; nothing of it stays then.
    */
-  copySafetyBackup(kind: SafetyBackupKind, signal: CancelSignal): Promise<string | null>;
+  copySafetyBackup(backup: SafetyBackup, signal: CancelSignal): Promise<string | null>;
   /**
    * Checks the copy at `zipPath` and opens the share dialog, unless `signal` is aborted by then;
    * rejects if it cannot.
@@ -55,7 +55,7 @@ export interface SafetyBackupSharing {
   /** The copy on the device, or null; it outlives a retry of the backup. */
   readonly copy: SafetyBackupCopyOnDevice | null;
   /** Copies and shares; a tap while one runs starts nothing. */
-  readonly share: (kind: SafetyBackupKind) => void;
+  readonly share: (backup: SafetyBackup) => void;
   /** Forgets that the last try failed, for a new backup; a running one goes on. */
   readonly clearFailure: () => void;
 }
@@ -92,7 +92,7 @@ export function useSafetyBackup(service: SafetyBackupService): SafetyBackupShari
   );
 
   const share = useCallback(
-    (kind: SafetyBackupKind) => {
+    (backup: SafetyBackup) => {
       const visit = current.current;
       if (visit === null || visit.running) return;
       const show = (next: SafetyBackupProgress): void => {
@@ -111,7 +111,7 @@ export function useSafetyBackup(service: SafetyBackupService): SafetyBackupShari
         showCopy(null);
         let zipPath: string | null;
         try {
-          zipPath = await service.copySafetyBackup(kind, visit);
+          zipPath = await service.copySafetyBackup(backup, visit);
         } catch (error) {
           const failure =
             error instanceof SafetyBackupCopyError ? error.detail : UNEXPECTED_FAILURE;

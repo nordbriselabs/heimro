@@ -908,17 +908,24 @@ export const de = {
     noneFound: 'Heimro hat auf diesem Gerät kein Backup gefunden, das sich teilen lässt.',
     // The backups a restore makes of the data before it, shared only as a one-time copy (ADR-0044).
     safety: {
-      // The copies' file names, without `.zip`; the second is for an interrupted restore. Renaming
-      // one: append the new name to `SHARED_BACKUP_BASE_NAMES` in
+      // The copies' file names, without `.zip`; the second is for an interrupted restore, the third
+      // for a backup that was set aside (`kept-<ms>.zip`, ADR-0055 §4). Renaming one: append the new name to `SHARED_BACKUP_BASE_NAMES` in
       // `services/backup/safety-backup-copy.ts` and never remove the old one, or copies written
       // under it stay in the cache. Plain ASCII.
       fileName: 'Heimro-Sicherheits-Backup',
       pendingFileName: 'Heimro-Sicherheits-Backup-unterbrochene-Wiederherstellung',
+      keptFileName: 'Heimro-Sicherheits-Backup-beiseitegelegt',
       // No start is promised for the deletion: a start can skip its clean-up (ADR-0025 §5).
       intro:
         'Vor dem Wiederherstellen legt Heimro ein Sicherheits-Backup der bisherigen Daten an. Es kann Einträge enthalten, die inzwischen endgültig gelöscht sind. Heimro teilt davon eine Kopie und löscht sie vom Gerät, sobald diese Seite verlassen wird. Klappt das nicht, versucht Heimro es bei einem späteren Start noch einmal. Das Sicherheits-Backup selbst bleibt auf dem Gerät.',
       share: 'Sicherheits-Backup teilen',
       sharePending: 'Sicherheits-Backup der unterbrochenen Wiederherstellung teilen',
+      // `moment` is `backup.moment`: when it was set aside, never the date of what it holds.
+      shareKept: 'Sicherheits-Backup teilen, beiseitegelegt am {{moment}}',
+      // For several that were set aside in the same minute.
+      shareKeptNumbered: 'Sicherheits-Backup Nr. {{number}} teilen, beiseitegelegt am {{moment}}',
+      keptDate:
+        'Manche Sicherheits-Backups hat Heimro beiseitegelegt, statt sie zu löschen. Bei ihnen steht, wann das war. Das ist nicht der Zeitpunkt, von dem die Daten darin sind: Sie können älter sein.',
       copying:
         'Eine Kopie des Sicherheits-Backups wird erstellt und geprüft. Das kann bei vielen Fotos einige Minuten dauern. Diese Seite geöffnet lassen: Wer sie verlässt, bricht das Teilen ab.',
       // After sharing: the target app may still be reading the copy.

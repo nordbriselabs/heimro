@@ -36,6 +36,7 @@ import { TRASH_ROUTE } from '../more/more-screen';
 import { ActionButton } from '../ui/action-button';
 import { useAnnouncement } from '../ui/save-failure';
 import { announcementOf, MessageBox, type Message, type MessageButton } from './message-box';
+import { momentOf } from './moment';
 import { SafetyBackupSection, SafetyBackupWaitNote } from './safety-backup-section';
 import {
   SupportDataMissingNote,
@@ -503,11 +504,6 @@ function sharePreviousButton(
     label: t('backup.sharePrevious', { moment }),
     onPress: () => share(zipPath),
   };
-}
-
-/** The date and time of a previous backup. */
-function momentOf(takenAt: number, t: TFunction): string {
-  return t('backup.moment', { date: format.dateLong(takenAt), time: format.time(takenAt) });
 }
 
 const styles = StyleSheet.create({
