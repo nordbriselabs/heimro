@@ -114,6 +114,7 @@ globalThis.__nordbriseHeimroAppStart = {
   repair: null,
   repairFailure: null,
   repairResult: null,
+  restoreSinceResult: false,
   restartRequired: false,
   listeners: new Set(),
 };

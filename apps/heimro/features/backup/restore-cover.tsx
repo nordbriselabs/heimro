@@ -40,8 +40,10 @@ export function RestoreCovered({ children }: { readonly children: ReactNode }) {
   const isCovered = restore !== null;
   return (
     <View style={styles.app}>
+      {/* Never flattened: Fabric would move the native screens when the cover comes or goes. */}
       <View
         accessibilityElementsHidden={isCovered}
+        collapsable={false}
         importantForAccessibility={isCovered ? 'no-hide-descendants' : 'auto'}
         pointerEvents={isCovered ? 'none' : 'auto'}
         style={styles.app}

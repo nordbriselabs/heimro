@@ -112,17 +112,17 @@ function Screens() {
   useEffect(() => {
     markFirstScreenShown();
   }, []);
-  useEffect(
-    () =>
-      onInterruptedRestoreNotice((notice) => {
-        const message =
-          notice === 'entries-aside'
-            ? t('restoreInterrupted.messageEntriesAside')
-            : t('restoreInterrupted.message');
-        Alert.alert(t('restoreInterrupted.title'), message, [{ text: t('restoreInterrupted.ok') }]);
-      }),
-    [t],
-  );
+  // Its slot keeps the notice as well, until no restore lies over the screens.
+  useEffect(() => {
+    if (isCovered) return undefined;
+    return onInterruptedRestoreNotice((notice) => {
+      Alert.alert(
+        t(`restoreInterrupted.${notice}.title`),
+        t(`restoreInterrupted.${notice}.message`),
+        [{ text: t('restoreInterrupted.ok') }],
+      );
+    });
+  }, [isCovered, t]);
   return (
     <RestoreCovered>
       <RepairProblemProvider value={repairProblem}>

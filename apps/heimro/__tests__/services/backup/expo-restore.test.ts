@@ -4,7 +4,9 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { sql } from 'drizzle-orm';
 
+import type { RepairResult } from '../../../services/app-start/app-start';
 import type { LiveRestoreRequest } from '../../../services/backup/expo-restore';
+import { raiseInterruptedRestoreNotice } from '../../../services/backup/restore-notice';
 import { onShownRestoreChanged, shownRestore } from '../../../services/backup/shown-restore';
 import { CONNECTION_CALL_TIMEOUT_MS } from '../../../services/backup/stuck-call';
 import { onDataAccessRenewed } from '../../../services/data-access/data-access-slot';
@@ -366,16 +368,18 @@ describe('a restore started for the screens (#367)', () => {
   afterEach(() => {
     globalThis.__nordbriseHeimroShownRestore = undefined;
     globalThis.__nordbriseHeimroAppStart = undefined;
+    globalThis.__nordbriseHeimroRestoreNotice = undefined;
   });
 
   /** Leaves an untold result of the start repair behind, as after a database that did not open. */
-  const untoldRepair = () => {
+  const untoldRepair = (repairResult: RepairResult = 'undone') => {
     globalThis.__nordbriseHeimroAppStart = {
       begun: true,
       phase: { kind: 'started' },
       repair: null,
       repairFailure: null,
-      repairResult: 'undone',
+      repairResult,
+      restoreSinceResult: false,
       restartRequired: false,
       listeners: new Set(),
     };
@@ -424,12 +428,45 @@ describe('a restore started for the screens (#367)', () => {
     },
   );
 
+  // The user would take it for the backup just picked, and might delete that file.
+  it.each<[string, readonly string[]]>([
+    ['undone', ['rename data data.previous']],
+    ['failed', ['create restore.json.partial']],
+  ])('drops an untold "restored" of an earlier backup also if it ends %s', async (end, failing) => {
+    const appStart = untoldRepair('restored');
+    before(failing, failWithPath);
+
+    const result = await startLiveRestore(request());
+
+    expect(result?.outcome.status).toBe(end);
+    expect(appStart.repairResult).toBeNull();
+  });
+
+  it.each([
+    ['unchanged', [], null],
+    ['entries-aside', [], 'earlier-entries-aside'],
+    ['unchanged', ['rename data data.previous'], 'unchanged'],
+    ['entries-aside', ['rename data data.previous'], 'entries-aside'],
+  ] as const)(
+    'keeps the waiting notice "%s" true, with failing steps %j',
+    async (notice, failing, left) => {
+      raiseInterruptedRestoreNotice(notice);
+      if (failing.length > 0) before(failing, failWithPath);
+
+      await startLiveRestore(request());
+
+      expect(globalThis.__nordbriseHeimroRestoreNotice?.pending).toBe(left);
+    },
+  );
+
   it('does not start while the start repair runs behind its notice', () => {
-    untoldRepair().phase = { kind: 'repairing', noticeDrawn: () => undefined };
+    const appStart = untoldRepair('restored');
+    appStart.phase = { kind: 'repairing', noticeDrawn: () => undefined };
 
     expect(startLiveRestore(request())).toBeNull();
 
     expect(shownRestore()).toBeNull();
+    expect(appStart.repairResult).toBe('restored');
     expect(mockCurrent.loaded).toEqual([]);
   });
 

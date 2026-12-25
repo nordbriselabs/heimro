@@ -34,7 +34,12 @@ export type InterruptedRestoreNotice =
    * Entries of the user may be missing in the app and be in `restore-staging/`, which the cleanup sets
    * aside as older data.
    */
-  | 'entries-aside';
+  | 'entries-aside'
+  /**
+   * The same of an earlier restore, once a later one may have replaced the data (#367): the entries are
+   * still set aside, but nothing is said of the data shown now. Speaks of no `restore-staging/`.
+   */
+  | 'earlier-entries-aside';
 
 /** The notice state of one runtime, in a `globalThis` slot. */
 interface RestoreNoticeSlot {
@@ -76,6 +81,17 @@ export function raiseInterruptedRestoreNotice(
   for (const listener of [...slot.listeners]) listener();
 }
 
+/**
+ * Keeps a notice that still waits true once a restore in the running app replaced the data (#367):
+ * "unchanged" is dropped, and entries set aside are told without a word on the data shown now.
+ */
+export function keepNoticeTrueAfterRestore(scope: RestoreNoticeScope = globalThis): void {
+  const slot = restoreNoticeSlot(scope);
+  if (slot.pending !== null) {
+    slot.pending = slot.pending === 'unchanged' ? null : 'earlier-entries-aside';
+  }
+}
+
 /** What `showInterruptedRestoreNotice` needs. */
 export interface ShowRestoreNoticeOptions {
   /** Shows the notice to the user. If it throws, the notice is not recorded as shown. */
@@ -89,7 +105,8 @@ export interface ShowRestoreNoticeOptions {
  * Subscribes the root layout: whenever the notice is raised – also if it was raised before this
  * call – it calls `show` once and then `recordShown`. Recording only after showing means a notice
  * is never recorded before it was shown: if the app ends before, the next start shows it again
- * (ADR-0025 §4).
+ * (ADR-0025 §4). `earlier-entries-aside` is not recorded: `restore-interrupted.noticed` speaks of the
+ * `restore-staging/` that is there, and would hide the notice of a later restore.
  *
  * @returns the unsubscribe function, for the layout's effect cleanup.
  */
@@ -101,7 +118,7 @@ export function showInterruptedRestoreNotice(options: ShowRestoreNoticeOptions):
     // Cleared before showing, so a second subscriber or a re-raise cannot show it twice.
     slot.pending = null;
     options.show(pending);
-    options.recordShown();
+    if (pending !== 'earlier-entries-aside') options.recordShown();
   };
   slot.listeners.add(listener);
   listener();

@@ -13,6 +13,10 @@ import { ActionButton } from '../../features/ui/action-button';
 import { showLiveRepairResult } from '../../services/app-start/live-app-start';
 import type { LiveRestoreResult } from '../../services/backup/expo-restore';
 import {
+  raiseInterruptedRestoreNotice,
+  type InterruptedRestoreNotice,
+} from '../../services/backup/restore-notice';
+import {
   runShownRestore,
   shownRestore,
   type RestoreProgress,
@@ -45,7 +49,13 @@ jest.mock('../../services/data-access/live-data-access', () => ({
 }));
 jest.mock('../../services/backup/expo-start-cleanup', () => ({
   markFirstScreenShown: jest.fn(),
-  onInterruptedRestoreNotice: jest.fn(() => () => undefined),
+  // The real slot; only the file that records it is left out.
+  onInterruptedRestoreNotice: (show: (notice: InterruptedRestoreNotice) => void) =>
+    jest
+      .requireActual<typeof import('../../services/backup/restore-notice')>(
+        '../../services/backup/restore-notice',
+      )
+      .showInterruptedRestoreNotice({ show, recordShown: () => undefined }),
 }));
 jest.mock('../../modules/stored-file-stat/self-test-menu', () => ({
   registerStoredFileStatSelfTest: jest.fn(),
@@ -132,6 +142,7 @@ afterEach(() => {
   globalThis.__nordbriseHeimroShownRestore = undefined;
   globalThis.__nordbriseHeimroDataAccess = undefined;
   globalThis.__nordbriseHeimroAppStart = undefined;
+  globalThis.__nordbriseHeimroRestoreNotice = undefined;
 });
 
 describe('the cover', () => {
@@ -157,6 +168,20 @@ describe('the cover', () => {
     expect(screen.queryByText(ENDED)).toBeNull();
     // Nothing was replaced, so nothing was typed in vain.
     expect(screen.getByLabelText('Name').props.value).toBe('Haus Muster');
+  });
+
+  // Otherwise Fabric may flatten the view, and move the native screens when the cover comes or goes.
+  it('keeps the view around the screens as a native one', async () => {
+    await renderRouter(ROUTES);
+    const around = () => {
+      let view = screen.getByLabelText('Name', HIDDEN).parent;
+      while (view && view.props.importantForAccessibility === undefined) view = view.parent;
+      return view?.props;
+    };
+
+    expect(around()).toMatchObject({ collapsable: false, pointerEvents: 'auto' });
+    await startRestore();
+    expect(around()).toMatchObject({ collapsable: false, pointerEvents: 'none' });
   });
 
   it('lets no touch, back button or link through, and gives them back afterwards', async () => {
@@ -324,6 +349,37 @@ describe('screens that are built anew during a restore', () => {
 
     expect(screen.queryByText(ENDED)).toBeNull();
     expect(shownRestore()).toBeNull();
+  });
+});
+
+describe('next to the notice about an interrupted restore', () => {
+  it('lets the notice wait until the restore was confirmed, and shows it once', async () => {
+    await renderRouter(ROUTES);
+    await startRestore();
+    await act(() => raiseInterruptedRestoreNotice('unchanged'));
+    await endRestore();
+    expect(Alert.alert).not.toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Weiter' }));
+
+    expect(jest.mocked(Alert.alert).mock.calls).toEqual([
+      [
+        'Wiederherstellung wurde unterbrochen',
+        expect.stringContaining('unverändert'),
+        expect.anything(),
+      ],
+    ]);
+  });
+
+  it('says nothing of the data now shown if the entries were set aside earlier', async () => {
+    await renderRouter(ROUTES);
+
+    await act(() => raiseInterruptedRestoreNotice('earlier-entries-aside'));
+
+    const [title, message] = jest.mocked(Alert.alert).mock.calls[0] ?? [];
+    expect(title).toBe('Frühere Wiederherstellung wurde unterbrochen');
+    expect(message).toContain('die älteren Daten nicht löschen');
+    expect(message).not.toMatch(/Heimro zeigt jetzt|unverändert/);
   });
 });
 

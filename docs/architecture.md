@@ -335,8 +335,10 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   draws it over all screens (`features/backup/restore-cover.tsx`), so it survives the renewed screens
   and Fast Refresh. Below it nothing takes touches or is read out, the back button does nothing, and
   `app/+native-intent.ts` drops links. It is never drawn together with the notice of the start repair: no
-  restore starts while that is shown, and the result of a repair waits until the restore was confirmed.
-  Once the restored data is final, a result of the start repair that nobody was told yet is dropped.
+  restore starts while that is shown, and the result of a repair and the notice about an interrupted
+  restore wait until the restore was confirmed. An untold "restored" of the start repair is dropped when
+  a restore starts; any other result, and "unchanged", once the restored data is final. Entries that were
+  set aside are still told then, without a word on the data now shown (`earlier-entries-aside`).
 - **iOS device backup (ADR-0039):** the iOS-only local Expo module
   `apps/heimro/modules/backup-exclusion/` sets `isExcludedFromBackup` on `backups/`,
   `backup-work/`, `restore-staging/` and `snapshots/` – never on `data/`, a `data.*` folder, a

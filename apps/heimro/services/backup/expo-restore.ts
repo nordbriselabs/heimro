@@ -18,7 +18,7 @@ import { Paths } from 'expo-file-system';
 
 import { loadRestoreLatch, loadStoredFileStat } from '../../modules/stored-file-stat';
 import { loadRuntimeCount } from '../../modules/stored-file-stat/runtime-count';
-import { appStartPhase, forgetRepairResult } from '../app-start/app-start';
+import { appStartPhase, forgetRepairResult, noteRestoreStarted } from '../app-start/app-start';
 import { renewLiveDataAccess } from '../data-access/live-data-access';
 import { createHomeDatabaseStart } from '../database/live-database';
 import { heldDatabase } from '../database/live-database-slot';
@@ -50,6 +50,7 @@ import {
 import { createExpoStagingFiles } from './expo-staging-files';
 import { installedBuild } from './expo-start-cleanup';
 import { createExpoSupportDataFiles } from './expo-support-data';
+import { keepNoticeTrueAfterRestore } from './restore-notice';
 import { prepareRestore } from './restore-preparation';
 import { databaseStartReport, reportRestoreInDevelopment } from './restore-recovery-log';
 import type { PickedBackupFile, StageBackupOptions } from './restore-staging';
@@ -127,7 +128,10 @@ export function startLiveRestore(
 ): Promise<LiveRestoreResult | null> | null {
   if (appStartPhase().kind === 'repairing') return null;
   return runShownRestore(
-    (progress) => runLiveRestore({ ...request, ...progress }),
+    (progress) => {
+      noteRestoreStarted();
+      return runLiveRestore({ ...request, ...progress });
+    },
     () =>
       reportRestoreInDevelopment({
         name: 'RestoreStepUnexpectedError',
@@ -137,8 +141,12 @@ export function startLiveRestore(
   );
 }
 
-/** Drops what speaks of the replaced data: an untold result of the start repair, and the counters. */
+/**
+ * Drops what speaks of the replaced data: an untold result of the start repair, a waiting notice about
+ * an interrupted restore, and the counters. Entries set aside are still told.
+ */
 function forgetReplacedData(): void {
+  keepNoticeTrueAfterRestore();
   forgetRepairResult();
   resetCountersOfReplacedData();
 }

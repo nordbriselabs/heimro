@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
 
 import {
+  keepNoticeTrueAfterRestore,
   needsInterruptedRestoreNotice,
   raiseInterruptedRestoreNotice,
   type RestoreNoticeScope,
@@ -92,6 +93,33 @@ describe('showInterruptedRestoreNotice', () => {
     raiseInterruptedRestoreNotice('unchanged', scope);
 
     expect(show).not.toHaveBeenCalled();
+  });
+
+  // The file would outlive the folder it speaks of and hide the notice of a later restore.
+  it('records nothing for a notice that speaks of no restore-staging/', () => {
+    const scope: RestoreNoticeScope = {};
+    const show = jest.fn();
+    const recordShown = jest.fn();
+    raiseInterruptedRestoreNotice('earlier-entries-aside', scope);
+
+    showInterruptedRestoreNotice({ show, recordShown, scope });
+
+    expect(show.mock.calls).toEqual([['earlier-entries-aside']]);
+    expect(recordShown).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['unchanged', null],
+    ['entries-aside', 'earlier-entries-aside'],
+    ['earlier-entries-aside', 'earlier-entries-aside'],
+    [null, null],
+  ] as const)('once a restore replaced the data, a waiting %s becomes %s', (before, after) => {
+    const scope: RestoreNoticeScope = {};
+    if (before !== null) raiseInterruptedRestoreNotice(before, scope);
+
+    keepNoticeTrueAfterRestore(scope);
+
+    expect(scope.__nordbriseHeimroRestoreNotice?.pending ?? null).toBe(after);
   });
 
   it('keeps its state in globalThis by default', () => {
