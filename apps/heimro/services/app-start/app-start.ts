@@ -43,6 +43,8 @@ export interface AppStartDeps {
   readonly runRepair: (noticeDrawn: Promise<void>) => Promise<RestoreRecoveryRunResult>;
   /** Runs a failed repair again because the user asked for it (`retryLiveRestoreRecovery`). */
   readonly retryRepair: (noticeDrawn: Promise<void>) => Promise<RestoreRecoveryRetryResult>;
+  /** Resets the counters that speak of the data a restore replaced (`resetCountersOfReplacedData`). */
+  readonly resetCountersOfReplacedData: () => void;
   /**
    * Hands the screens the data access over what the database slot holds, and starts the database if
    * the slot is empty (`renewLiveDataAccess`).
@@ -245,7 +247,8 @@ export function startAppOnce(deps: AppStartDeps, scope: AppStartScope = globalTh
  * A call while a repair runs joins it and gets its result.
  *
  * After every end, also a failed one, in one synchronous step and so before any input of the user:
- * 1. The screens get the data access over what the slot holds now.
+ * 1. The screens get the data access over what the slot holds now. Right before, if the repair put
+ *    restored data in place, the counters that speak of the replaced data are reset.
  * 2. The start cleanup is requested, unless the crash guard stopped the repair: it would load the
  *    same native module (ADR-0046 §2). After a failed repair it touches no data folder.
  * 3. The housekeeping round is requested if the database is open. It is requested once per runtime,
@@ -286,6 +289,8 @@ function behindNotice(
   slot.repair = run(drawn).then((result) => {
     slot.repair = null;
     rememberEnd(slot, result);
+    // A retry can finish a restore that began in this runtime, after the counters counted (#365).
+    if (result.status === 'restored') deps.resetCountersOfReplacedData();
     // Over an empty slot this would open the database, which no repair has allowed.
     if (result.started !== undefined) deps.renewDataAccess();
     if (mayCleanUpAfter(result)) deps.requestStartCleanup();

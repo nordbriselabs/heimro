@@ -68,6 +68,21 @@ describe('createKeptPurgedFilesCounter', () => {
     expect(counter.takePending()).toBe(3);
   });
 
+  it('is empty after a reset, and drops a note deferred from before it (#365)', () => {
+    const counter = createKeptPurgedFilesCounter();
+    counter.recordManual(2);
+    counter.recordAutomatic(1);
+
+    counter.reset();
+    // "Papierkorb leeren" defers its note only once the user closed its last dialog.
+    counter.deferNote(2);
+
+    expect(counter.read()).toEqual({ manual: 0, automatic: 0, pending: 0 });
+    counter.recordManual(1);
+    counter.deferNote(1);
+    expect(counter.read()).toEqual({ manual: 1, automatic: 0, pending: 1 });
+  });
+
   it('adds automatic purges to the session total and to the pending note', () => {
     const counter = createKeptPurgedFilesCounter();
 

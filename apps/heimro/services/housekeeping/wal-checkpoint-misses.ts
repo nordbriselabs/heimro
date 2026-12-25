@@ -34,11 +34,18 @@ export interface WalCheckpointMissCounter {
    * Never throws. A time that is no safe integer ≥ 0 counts the miss but keeps the last time.
    */
   record(outcome: string, at: number): void;
+  /** Forgets every miss, once other data replaced the app's (`replaced-data-counters.ts`). */
+  reset(): void;
   /** The counts so far. */
   read(): WalCheckpointMissCounts;
 }
 
 const NO_MISS: WalCheckpointMissCount = Object.freeze({ count: 0, lastAt: null });
+const NO_MISSES: WalCheckpointMissCounts = Object.freeze({
+  blocked: NO_MISS,
+  'not-wal': NO_MISS,
+  failed: NO_MISS,
+});
 
 /** Whether `outcome` is one of `WAL_CHECKPOINT_MISSES`. */
 export function isWalCheckpointMiss(outcome: string): outcome is WalCheckpointMiss {
@@ -47,11 +54,7 @@ export function isWalCheckpointMiss(outcome: string): outcome is WalCheckpointMi
 
 /** A fresh counter in memory, with every count at 0. */
 export function createWalCheckpointMissCounter(): WalCheckpointMissCounter {
-  let counts: WalCheckpointMissCounts = Object.freeze({
-    blocked: NO_MISS,
-    'not-wal': NO_MISS,
-    failed: NO_MISS,
-  });
+  let counts = NO_MISSES;
   return {
     record(outcome, at) {
       if (!isWalCheckpointMiss(outcome)) return;
@@ -61,6 +64,9 @@ export function createWalCheckpointMissCounter(): WalCheckpointMissCounter {
         ...counts,
         [outcome]: Object.freeze({ count: previous.count + 1, lastAt }),
       });
+    },
+    reset() {
+      counts = NO_MISSES;
     },
     read: () => counts,
   };

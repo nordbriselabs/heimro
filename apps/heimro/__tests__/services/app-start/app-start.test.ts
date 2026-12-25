@@ -90,6 +90,7 @@ beforeEach(() => {
       noticeDrawn = drawn;
       return new Promise((resolve) => (endRetry = resolve));
     },
+    resetCountersOfReplacedData: noting('counters'),
     renewDataAccess: noting('data access'),
     requestStartCleanup: noting('cleanup'),
     requestStartHousekeeping: noting('housekeeping'),
@@ -124,7 +125,14 @@ describe('startAppOnce', () => {
     endRepair({ status: 'restored', started: READY });
     await scope.__nordbriseHeimroAppStart?.repair;
 
-    expect(events.slice(2)).toEqual(['data access', 'cleanup', 'housekeeping', 'shows started']);
+    // The counters first (#365): a screen built anew takes the pending note at once.
+    expect(events.slice(2)).toEqual([
+      'counters',
+      'data access',
+      'cleanup',
+      'housekeeping',
+      'shows started',
+    ]);
   });
 
   it.each(['not-needed', 'needed', 'unknown'] as const)(
@@ -202,7 +210,7 @@ describe('retryRepairBehindNotice and repairProblem (#305)', () => {
     endRetry({ status: 'restored', started: READY });
     await Promise.all([first, second]);
 
-    expect(events).toEqual(['retry', 'data access', 'cleanup', 'housekeeping']);
+    expect(events).toEqual(['retry', 'counters', 'data access', 'cleanup', 'housekeeping']);
     expect(appStartPhase(scope).kind).toBe('started');
     expect(problem(READY)).toBeNull();
   });
@@ -447,8 +455,9 @@ describe('repairBehindNotice', () => {
     [
       'restored',
       { status: 'restored', started: READY },
-      ['data access', 'cleanup', 'housekeeping'],
+      ['counters', 'data access', 'cleanup', 'housekeeping'],
     ],
+    // From here on the data are the same, so the counters stay (#365).
     ['undone', { ...UNDONE, started: READY }, ['data access', 'cleanup', 'housekeeping']],
     [
       'finished, but the database did not open',

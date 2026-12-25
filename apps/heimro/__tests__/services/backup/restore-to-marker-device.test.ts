@@ -18,6 +18,7 @@ import {
 } from '../../../services/backup/restore-to-marker';
 import { runRestore, type RunRestoreOptions } from '../../../services/backup/run-restore';
 import { createNobleSha256 } from '../../../services/backup/sha256';
+import type { Repositories } from '../../../services/data-access/guarded-repositories';
 import {
   heldDatabase,
   holdDatabase,
@@ -151,6 +152,10 @@ const { createDeviceBackupExclusion, isBackupExclusionUnavailable } = jest.requi
 const { loadRestoreLatch, loadStoredFileStat } = jest.requireActual<
   typeof import('../../../modules/stored-file-stat')
 >('../../../modules/stored-file-stat');
+
+const { liveDataAccess, renewLiveDataAccess } = jest.requireActual<
+  typeof import('../../../services/data-access/live-data-access')
+>('../../../services/data-access/live-data-access');
 
 const PROPERTY_ID = '01900000-0000-7000-8000-0000000000a1';
 const PHOTO = 'photo/01900000-0000-7000-8000-0000000000c1.jpg';
@@ -351,6 +356,7 @@ afterEach(() => {
   mockCurrent.beforeCall = () => undefined;
   mockCurrent.unreadableForR8 = false;
   releaseDatabase();
+  globalThis.__nordbriseHeimroDataAccess = undefined;
   for (const close of [...container().connections]) close();
   container().latchHeld = false;
   container().excluded.length = 0;
@@ -628,6 +634,8 @@ describe('from R0 to R12 and the open database (#364)', () => {
     return {
       ...toMarker,
       blockedNote: createLiveBlockedNote('1.4.0'),
+      resetCountersOfReplacedData: () => undefined,
+      renewDataAccess: renewLiveDataAccess,
       swap: {
         files: createExpoRestoreSwapFiles(fileStat, createExpoLeftoverFiles(loadStoredFileStat)),
         source: 'other',
@@ -638,6 +646,93 @@ describe('from R0 to R12 and the open database (#364)', () => {
       },
     };
   }
+
+  /** The repositories the screens hold now, over the real slot (#365). */
+  function screenRepositories(): Repositories {
+    const access = liveDataAccess();
+    if (access.kind !== 'ready') throw new Error('test: expected a ready data access');
+    return access.repositories;
+  }
+
+  /** The names of the errors that every method of `repositories` throws; `none` for one that runs. */
+  function refusals(repositories: Repositories): string[] {
+    const names = Object.values(repositories).flatMap((repository: object) =>
+      Object.values(repository).map((method: () => unknown) => {
+        try {
+          method();
+          return 'none';
+        } catch (error) {
+          return error instanceof Error ? error.name : 'none';
+        }
+      }),
+    );
+    return [...new Set(names)];
+  }
+
+  /** Runs `runRestore` and asks the old repositories at each call of the platform after R10. */
+  async function runUnderScreens(): Promise<{ old: Repositories; atSteps: Set<string> }> {
+    const old = screenRepositories();
+    const hook = mockCurrent.beforeCall;
+    const atSteps = new Set<string>();
+    let swaps = false;
+    mockCurrent.beforeCall = (call) => {
+      swaps ||= call === 'rename data data.previous';
+      if (swaps) for (const name of refusals(old)) atSteps.add(name);
+      hook(call);
+    };
+    await runRestore(restoreOptions());
+    mockCurrent.beforeCall = () => undefined;
+    return { old, atSteps };
+  }
+
+  it.each<[string, () => void, string]>([
+    ['restored', () => undefined, 'Synthetic house'],
+    ['undone by the check', () => void before(['sql data PRAGMA quick_check'], failing), LIVE_NAME],
+    [
+      'undone before the swap',
+      () => void before(['rename data data.previous'], failing),
+      LIVE_NAME,
+    ],
+  ])(
+    'refuses every old repository from R10 on, and the screens read the data in place: %s',
+    async (_label, arrangeFailure, name) => {
+      arrangeFailure();
+
+      const { old, atSteps } = await runUnderScreens();
+
+      expect([...atSteps]).toEqual(['DataReplacedError']);
+      expect(refusals(old)).toEqual(['DataReplacedError']);
+      expect(screenRepositories()).not.toBe(old);
+      expect(
+        screenRepositories()
+          .property.list()
+          .map((property) => property.name),
+      ).toEqual([name]);
+    },
+  );
+
+  it('refuses them after a swap that got stuck too, and the screens lose the data access', async () => {
+    mockCurrent.beforeCall = (call) => {
+      if (call === 'rename data data.previous' || call === 'delete restore.json') failing();
+    };
+
+    const { old, atSteps } = await runUnderScreens();
+
+    expect([...atSteps]).toEqual(['DataReplacedError']);
+    expect(refusals(old)).toEqual(['DataReplacedError']);
+    expect(liveDataAccess()).toEqual({ kind: 'unavailable', reason: 'restore-recovery-failed' });
+  });
+
+  it('keeps the repositories of the screens if it ends before R10', async () => {
+    const old = screenRepositories();
+    const cancelled = before([RENAME_PENDING], () => abort.abort());
+
+    expect(await runRestore(restoreOptions())).toEqual({ status: 'cancelled' });
+
+    expect(cancelled()).toBe(true);
+    expect(screenRepositories()).toBe(old);
+    expect(old.property.list().map((property) => property.name)).toEqual([LIVE_NAME]);
+  });
 
   const propertyNames = (): unknown =>
     heldDatabase()?.connection?.database.all(sql`SELECT name FROM property`);
