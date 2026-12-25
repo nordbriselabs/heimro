@@ -752,13 +752,84 @@ describe('recoverInterruptedRestore – a staging with an unreadable header (#44
     expect(has(device, UNREAD)).toBe(true);
   });
 
-  it('touches nothing if the names cannot be read', async () => {
-    const device = withUnreadFolder('marker', 'p');
-    device.files.list = () => {
-      throw new InjectedFailure();
+  describe('the names in the document directory cannot be read', () => {
+    const NOT_LISTED = {
+      name: 'InjectedFailure',
+      code: 'restoreRecoveryNotRead',
+      step: 'read-state',
+    };
+    const withoutNames = (device: Device): Device => {
+      device.files.list = () => {
+        throw new InjectedFailure();
+      };
+      return device;
     };
 
-    await expectUntouched(device, 'read-state');
+    it('the automatic run touches nothing, with and without such a folder', async () => {
+      await expectUntouched(withoutNames(withUnreadFolder('marker', 'p')), 'read-state');
+      await expectUntouched(withoutNames(deviceWith('marker', 'p')), 'read-state');
+    });
+
+    it.each<[string, Markers, string, Partial<Record<Letter, number>>, Letter]>([
+      ['data.previous/ alone', 'marker', 'p', {}, 'p'],
+      ['data.discard/ alone', 'none', 'x', {}, 'x'],
+      ['data/ with a number next to data.previous/', 'none', 'dp', { d: CREATED_AT }, 'd'],
+    ])('the retry opens the data and says that entries may be aside: %s', async (...args) => {
+      const [, markers, letters, numbered, data] = args;
+      const readMarker = async () => UNREADABLE;
+      const device = withoutNames(withUnreadFolder(markers, letters, numbered));
+
+      expect(await device.repair({ ...RETRY, readMarker })).toEqual(TOLD);
+
+      expect([openedIn(device), keptIn(device)]).toEqual([data, letters]);
+      expect(device.reports).toEqual([NOT_LISTED]);
+      // Nobody could find it, so a later repair that can tells it once more.
+      expect(has(device, UNREAD)).toBe(true);
+    });
+
+    it.each<[string, Markers, string, Partial<Record<Letter, number>>, string]>([
+      ['the restored data of the marker', 'marker', 'dp', { d: CREATED_AT }, 'restored'],
+      ['a staging with a number', 'none', 'ps', { s: CREATED_AT }, 'repaired'],
+    ])('the retry does not say so if %s opens', async (...args) => {
+      const [, markers, letters, numbered, status] = args;
+      const device = withoutNames(deviceWith(markers, letters, numbered));
+
+      expect(await device.repair(RETRY)).toEqual({ status });
+    });
+
+    it('the retry sets an unread staging aside first and gives it its plain name', async () => {
+      const device = withoutNames(withUnreadStaging('none', 'ps'));
+
+      expect(await device.repair(RETRY)).toEqual(TOLD);
+
+      expect(changesOf(device).filter((entry) => entry.startsWith('rename'))).toEqual([
+        `rename restore-staging data.damaged-${NOW}-unread`,
+        'rename data.previous data',
+        `rename data.damaged-${NOW}-unread data.damaged-${NOW}`,
+      ]);
+    });
+
+    it('the retry moves nothing else while an unread staging is stuck', async () => {
+      for (const letters of ['ps', 'xs', 'dps']) {
+        const device = withoutNames(withUnreadStaging('none', letters));
+        device.files.failOn('rename', STAGING);
+        const before = device.files.fileStat.snapshot();
+
+        for (let count = 0; count < 2; count += 1) {
+          expect(await device.repair(RETRY)).toMatchObject({ failure: 'staging-aside' });
+          expect(device.files.fileStat.snapshot()).toEqual(before);
+        }
+      }
+    });
+
+    it('the retry says it again next to a marker that stays', async () => {
+      const device = withoutNames(deviceWith('marker', 'd'));
+      device.files.failOn('removeFile', MARKER);
+
+      for (let count = 0; count < 2; count += 1) {
+        expect(await device.repair(RETRY)).toEqual({ ...TOLD, markersLeft: ['restore.json'] });
+      }
+    });
   });
 });
 

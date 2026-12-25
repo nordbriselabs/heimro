@@ -423,7 +423,15 @@ new name says it: **`data.damaged-<ms>-unread/`** means "set aside with an unrea
   error but landed, and a run that ended closed at a later step.
 - If the restored data wins (a staging with a number, or `data/` with the number of the marker), nothing is said and the
   name stays.
-- The repair lists the document directory for it. If that fails, it touches nothing (`read-state`).
+- **The names cannot be read.** The repair lists the document directory to find such a folder. One entry that the native
+  `list` cannot classify, or whose name is no UTF-8, hides all names, and that can last for good.
+  - The automatic run touches nothing (`read-state`). It cannot know that there is no such folder: only "Erneut versuchen"
+    makes one, but nothing else that is left shows it. A passing fault would lose the message for good, or show it without
+    a reason.
+  - "Erneut versuchen" goes on and says the same as if such a folder were there, unless the restored data wins. So a lasting
+    fault costs one tap and does not keep the app closed. The order above stays, since no rename depends on the names. A
+    folder set aside in the same run loses its suffix; one of an earlier run keeps it, and a later repair that can read
+    the names says it once more.
 - **Permanent:** the suffix and its meaning. Everything else treats the folder like `data.damaged-<ms>/`: only the user
   deletes it, support data packs it, and next to an empty `home.db` it counts as earlier data (ADR-0053). A list of these
   folders (#290) has to accept the name.
@@ -441,5 +449,11 @@ good, since every later repair would tell it again.
   repair (#289). The same holds if a power loss keeps the last rename but takes back an earlier one.
 - **The old data then cannot get to `data/`.** The staging is aside already, so it does not win any more, even if its header
   can be read later. Both data sets are whole, and the app says where the entries may be once it opens.
+- **A suffix that is left over can cause a wrong message later.** A later restore succeeds, and a power loss brings
+  `data.previous/` back without a marker. The repair then only sets that folder aside and keeps the restored data, but it
+  finds the old suffix and says that the restore was undone. #289 has to decide about it, for example with the question
+  whether a message outlives a restart.
+- **Names that cannot be read can cause the same wrong message** after "Erneut versuchen", also if there never was such a
+  folder. If a marker or `data.previous/` cannot be moved or deleted either, every start needs that tap and says it again.
 
 Nothing is deleted in any of them. As in section 3, all this is derived from the code and tested on a fake device only.

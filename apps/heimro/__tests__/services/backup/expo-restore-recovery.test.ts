@@ -375,6 +375,21 @@ describe('the repair with the real adapters', () => {
     expect(readBytesOf(path(aside[1] ?? ''))).toEqual(databases.plain);
   });
 
+  it('opens at "Erneut versuchen" although the native list never reads the names (#441)', async () => {
+    arrangeInterruptedRestore(false);
+    container().beforeCall = (call) => {
+      if (call.startsWith('list ')) throw new Error('EILSEQ');
+    };
+    const before = entries().filter((name) => name.startsWith('data'));
+
+    expect(await startApp()).toMatchObject({ status: 'failed', failure: 'read-state' });
+    expect(entries().filter((name) => name.startsWith('data'))).toEqual(before);
+
+    const retry = await retryLiveRestoreRecovery(Promise.resolve());
+    expect(retry).toMatchObject({ status: 'undone', entriesAside: true });
+    expect(openData()).toBe('old');
+  });
+
   it('asks for a restart after a reload that left the latch held', async () => {
     container().latchHeld = true;
     const before = entries();

@@ -722,7 +722,8 @@ takes back the rename `data.previous/` → `data/`, the next start does it again
 | deleting `restore.json` or `restore-rollback.json`      | opens since the first addendum on #430                                                                         |
 
 The two closed ones are not solved here: they need the app to open data under another name. In both, both data
-sets stay whole. [ADR-0056](0056-stay-closed-when-the-data-cannot-get-to-its-place.md) decides that the app stays closed. The last two needed the check before the open and the cleanup to accept `data.previous/` or a
+sets stay whole. [ADR-0056](0056-stay-closed-when-the-data-cannot-get-to-its-place.md) decides that the app
+stays closed. The last two needed the check before the open and the cleanup to accept `data.previous/` or a
 marker, which were the signs that nothing may be touched. The addenda on #430 below solve them.
 
 - **It costs** storage while the rest stays, and the backup screen does not list a folder under its first

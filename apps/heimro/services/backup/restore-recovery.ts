@@ -24,6 +24,10 @@
  * Its new name is `data.damaged-<now>-unread/`. The run that opens the other data tells the user that newer
  * entries may be in it, also if it is a later one, and as its last step takes the `-unread` away.
  *
+ * **Names that cannot be read.** One entry the native `list` cannot classify hides all names, for good.
+ * Then nobody knows whether such a folder is there. The automatic run touches nothing, "Erneut versuchen"
+ * goes on and tells the user the same as if one were there. No rename depends on the names.
+ *
  * **What it deletes** is only those three files, never data or a ZIP. It does not look at
  * `backups/safety/` at all; the leftover cleanup keeps what it finds there (ADR-0055 §4).
  *
@@ -57,9 +61,10 @@
  * finds it gone, may go on, and tells about it by the name it got.
  *
  * **Refused, with nothing touched:** no data set to open, an entry of another type at one of the names,
- * a state or, in the automatic run, a header that cannot be read, and an unknown `marker_version`. The
- * header of `data/` next to `data.previous/` is never counted as "no number": an earlier start may have
- * opened that `data/` next to a stuck `data.previous/`, so it can hold new entries.
+ * a state or, in the automatic run, a header or the names in the document directory that cannot be read,
+ * and an unknown `marker_version`. The header of `data/` next to `data.previous/` is never counted as "no
+ * number": an earlier start may have opened that `data/` next to a stuck `data.previous/`, so it can hold
+ * new entries.
  *
  * **Logs.** Only `name`, `code` and `step` through `report`, never a path (ADR-0012 §11).
  */
@@ -104,6 +109,9 @@ export interface RestoreRecoveryOptions {
    * run, so a passing fault sets no data aside. `no-number` goes on, for "Erneut versuchen", so a
    * lasting fault does not lock the user out. Only `data/` next to `data.previous/` is refused all the
    * same, unless the staging has a number: it may hold new entries (see the module comment).
+   *
+   * It decides in the same way about names in the document directory that cannot be read: `refuse`
+   * touches nothing, `no-number` goes on as if a `data.damaged-<ms>-unread/` may be there.
    */
   readonly unreadableHeader: 'refuse' | 'no-number';
   readonly report: ReportBackup;
@@ -142,7 +150,9 @@ export type RestoreRecoveryFailure =
   | 'unknown-state'
   /** No data set is left that could be opened; nothing was touched. */
   | 'no-data'
-  /** The state could not be read (`lstat` failed); nothing was touched. */
+  /**
+   * The state could not be read (`lstat` failed, or `list` in the automatic run); nothing was touched.
+   */
   | 'read-state'
   /** A database header that decides could not be read (`unreadableHeader`); nothing was touched. */
   | 'read-number'
@@ -210,15 +220,23 @@ export async function recoverInterruptedRestore(
   const { files, report } = options;
   const paths = restorePaths(files.documentDirectory);
   let found: FoundEntries | 'none' | 'unknown';
-  let untoldFolders: readonly string[] = [];
   try {
     found = findEntries(files, paths);
-    if (found !== 'none') untoldFolders = findUnreadStagings(files);
   } catch (error) {
     return refused(report, 'read-state', error);
   }
   if (found === 'none') return { status: 'not-needed' };
   if (found === 'unknown') return refused(report, 'unknown-state');
+
+  let untoldFolders: readonly string[] | 'unknown';
+  let listError: unknown;
+  try {
+    untoldFolders = findUnreadStagings(files);
+  } catch (error) {
+    if (options.unreadableHeader === 'refuse') return refused(report, 'read-state', error);
+    untoldFolders = 'unknown';
+    listError = error;
+  }
 
   const createdAt = found.marker ? await readCreatedAt(options) : null;
   if (createdAt === 'unknown-version') return refused(report, 'marker-version');
@@ -247,6 +265,9 @@ export async function recoverInterruptedRestore(
 
   const plan = planRepair(found, numbered, unreadable.has(paths.staging));
   if (plan === null) return refused(report, 'no-data');
+  if (untoldFolders === 'unknown') {
+    report({ name: nameOf(listError), code: NOT_READ_CODE, step: 'read-state' });
+  }
   const entries = confirmingEntries(files);
   const isFirstNews = found.marker || found.rollbackMarker || found.previous;
   return runRepair({
@@ -413,8 +434,11 @@ interface RepairRun {
    * the user too.
    */
   readonly unreadable: ReadonlyMap<string, unknown>;
-  /** What an earlier run set aside unread and did not tell the user about (`findUnreadStagings`). */
-  readonly untoldFolders: readonly string[];
+  /**
+   * What an earlier run set aside unread and did not tell the user about (`findUnreadStagings`);
+   * `unknown` if the names could not be read, so there may be such a folder.
+   */
+  readonly untoldFolders: readonly string[] | 'unknown';
   /** The `created_at` of a readable `restore.json`, or null. */
   readonly createdAt: number | null;
   /**
@@ -448,7 +472,9 @@ async function runRepair(run: RepairRun): Promise<RestoreRecoveryOutcome> {
   /** Whether `data.previous/` could not be set aside, although `data/` has the number. */
   let previousStays = false;
   // Next to restored data that wins now, such a folder keeps its name: this run does not tell about it.
-  const untold = plan.renames.includes('staging-to-data') ? [] : [...run.untoldFolders];
+  const tellsAboutEarlier = !plan.renames.includes('staging-to-data');
+  const mayHaveUnlisted = tellsAboutEarlier && run.untoldFolders === 'unknown';
+  const untold = tellsAboutEarlier && run.untoldFolders !== 'unknown' ? [...run.untoldFolders] : [];
   const undoneNews = (): RestoreRecoveryNews | null =>
     undoes ? { status: 'undone', entriesAside } : null;
 
@@ -485,7 +511,8 @@ async function runRepair(run: RepairRun): Promise<RestoreRecoveryOutcome> {
     hasChanged = true;
   }
 
-  if (untold.length > 0) {
+  const tellsOfUnread = mayHaveUnlisted || untold.length > 0;
+  if (tellsOfUnread) {
     undoes = true;
     entriesAside = true;
   }
@@ -527,9 +554,9 @@ async function runRepair(run: RepairRun): Promise<RestoreRecoveryOutcome> {
     hasChanged ||= hadMarker && isGone(files, path);
   }
   // Last, since every end before this one leaves the message to a later run.
-  if (news?.status === 'undone' && untold.length > 0) {
+  if (news?.status === 'undone' && tellsOfUnread) {
     takeUnreadNamesAway(run, untold);
-    // Told even if a folder kept its name: rather twice than never.
+    // Told even if a folder kept its name or could not be listed: rather twice than never.
     hasChanged = true;
   }
   if (markersLeft.length === 0) return news ?? { status: 'repaired' };
