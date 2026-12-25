@@ -402,16 +402,22 @@ describe('the repair with the real adapters', () => {
   });
 
   // ADR-0052, addendum point 4. The start cleanup may have run already when the user tries again.
+  // A finished restore ends every note: it speaks of the data that was replaced (#364).
   it.each([
-    ['ends', 'open', 'nothing', []],
-    ['keeps', 'open', 'open home.db', ['restore-blocked.json']],
-    ['keeps', 'stored-files', 'nothing', ['restore-blocked.json']],
-  ])('%s a note of kind %s if %s fails', async (_label, kind, failing, left) => {
+    ['ends', 'open', 'restored', 'nothing', []],
+    ['ends', 'open', 'restored', 'open home.db', []],
+    ['ends', 'stored-files', 'restored', 'nothing', []],
+    ['ends', 'open', 'undone', 'nothing', []],
+    ['keeps', 'open', 'undone', 'open home.db', ['restore-blocked.json']],
+    ['keeps', 'stored-files', 'undone', 'nothing', ['restore-blocked.json']],
+  ])('%s a note of kind %s after %s if %s fails', async (_label, kind, status, failing, left) => {
+    arrangeInterruptedRestore(status === 'restored');
+    const back = status === 'restored' ? 'restore-staging' : 'data.previous';
     const note = `${container().caches}/restore-blocked.json`;
     writeBytes(note, asBytes(JSON.stringify({ kind, build: BUILD })));
     // The first run fails and leaves the note alone; the user tries again.
     container().beforeCall = (call) => {
-      if (call === 'rename restore-staging data') throw new Error('test: EIO');
+      if (call === `rename ${back} data`) throw new Error('test: EIO');
     };
     expect(await startApp()).toMatchObject({ status: 'failed' });
     expect(container().cacheEntries()).toEqual(['restore-blocked.json']);
@@ -421,7 +427,7 @@ describe('the repair with the real adapters', () => {
       if (call === 'unlink restore-blocked.json') guardAtDelete = guardText();
     };
 
-    expect((await retryLiveRestoreRecovery(Promise.resolve())).status).toBe('restored');
+    expect((await retryLiveRestoreRecovery(Promise.resolve())).status).toBe(status);
 
     expect(container().cacheEntries()).toEqual(left);
     // A native crash in the delete would still be counted.

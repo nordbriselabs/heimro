@@ -93,7 +93,7 @@ export type DatabaseStatus =
        * closed it, and only a full restart of the app helps (`SnapshotKeptReason` in home-core).
        * The retry of safe mode sets it too when it could not close the held connection
        * (`retry-database-start.ts`), and `restore-recovery-failed` when one may still be open
-       * (`hold-restore-recovery-failed.ts`).
+       * (`hold-restore-recovery-failed.ts`, `close-before-swap.ts`).
        */
       readonly restartRequired: boolean;
       /** True if SQLite ran out of storage (`storage-full`): freeing storage and retrying helps. */

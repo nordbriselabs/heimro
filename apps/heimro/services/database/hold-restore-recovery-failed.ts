@@ -5,8 +5,9 @@
  * file. The slot survives Fast Refresh, but not a JavaScript reload; for that ADR-0046 §5 has the
  * latch in process memory.
  *
- * For the repair at start. R10 of the running restore holds the same start through
- * `restoreRecoveryFailedStart` (`close-before-swap.ts`).
+ * For the repair at start and for the running restore: both lock through `lockForRestoreRecovery` when
+ * they could not finish (`run-restore-recovery.ts`, `run-restore.ts`). R10 of the running restore holds
+ * the same start through `restoreRecoveryFailedStart` (`close-before-swap.ts`).
  */
 import { heldDatabase, holdDatabase, releaseDatabase, type SlotScope } from './live-database-slot';
 import type { OpenedDatabase, StartedDatabase } from './start-database';
@@ -63,6 +64,19 @@ export function holdRestoreRecoveryFailed(
   releaseDatabase(scope);
   holdDatabase(locked, scope);
   return locked;
+}
+
+/**
+ * `holdRestoreRecoveryFailed` for the end of a start repair or of a restore that could not be
+ * finished: never throws. A database that became ready next to it is a second connection nobody
+ * planned, so the slot then asks for a restart instead of that database being taken for usable.
+ */
+export function lockForRestoreRecovery(options: HoldRestoreRecoveryFailedOptions): StartedDatabase {
+  const besideReady = heldDatabase(options.scope)?.status.kind === 'ready';
+  return holdRestoreRecoveryFailed({
+    ...options,
+    restartRequired: options.restartRequired || besideReady,
+  });
 }
 
 /**

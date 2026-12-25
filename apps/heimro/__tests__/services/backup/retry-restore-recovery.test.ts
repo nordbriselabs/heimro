@@ -109,6 +109,7 @@ function options(changes: Partial<Options> = {}): Options {
       log().push('normal start');
       return readyStart();
     },
+    endBlockedNote: () => undefined,
     reportDatabaseError: () => undefined,
     report: ({ step }) => steps.push(step),
     scope,

@@ -1,7 +1,8 @@
 // A restore from R0 to the marker over the device adapters (#363), on real files and real SQLite in a
 // temp folder (`test-support/node-expo-platform.ts`): only the platform modules are replaced. Each
 // step fails once and is cancelled once, and the whole document directory is compared. The order of
-// the steps and every other end are in `restore-to-marker.test.ts`. Synthetic data.
+// the steps and every other end are in `restore-to-marker.test.ts`. The last part goes on to R12 and the
+// hand-over (#364); every other end of that is in `run-restore.test.ts`. Synthetic data.
 import { afterAll, afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { sql } from 'drizzle-orm';
 
@@ -15,6 +16,7 @@ import {
   type RestoreToMarkerOptions,
   type RestoreToMarkerOutcome,
 } from '../../../services/backup/restore-to-marker';
+import { runRestore, type RunRestoreOptions } from '../../../services/backup/run-restore';
 import { createNobleSha256 } from '../../../services/backup/sha256';
 import {
   heldDatabase,
@@ -107,7 +109,7 @@ const { File, FileMode, Paths } =
   jest.requireMock<ReturnType<Platform['createNodeFileSystem']>>('expo-file-system');
 const { openDatabaseSync } =
   jest.requireMock<ReturnType<Platform['createNodeSqlite']>>('expo-sqlite');
-const { startLiveDatabase } = jest.requireActual<
+const { createHomeDatabaseStart, startLiveDatabase } = jest.requireActual<
   typeof import('../../../services/database/live-database')
 >('../../../services/database/live-database');
 const { createExpoOpenCheckCopy, openExpoScratchDatabase, readDatabaseHeader } = jest.requireActual<
@@ -134,6 +136,12 @@ const { createLiveBlockedNote } = jest.requireActual<
 const { runLiveRestoreSafetyBackup } = jest.requireActual<
   typeof import('../../../services/backup/expo-restore-safety-backup')
 >('../../../services/backup/expo-restore-safety-backup');
+const { asOpenedDatabase, createExpoRestoredDatabase } = jest.requireActual<
+  typeof import('../../../services/backup/expo-restored-database')
+>('../../../services/backup/expo-restored-database');
+const { createExpoRestoreSwapFiles } = jest.requireActual<
+  typeof import('../../../services/backup/expo-restore-swap-files')
+>('../../../services/backup/expo-restore-swap-files');
 const { runLiveRestoreRecovery } = jest.requireActual<
   typeof import('../../../services/backup/expo-restore-recovery')
 >('../../../services/backup/expo-restore-recovery');
@@ -606,6 +614,117 @@ describe('each step over the device adapters', () => {
       expect(documents()).toEqual(earlier);
     },
   );
+});
+
+describe('from R0 to R12 and the open database (#364)', () => {
+  type Connection = Parameters<typeof asOpenedDatabase>[0];
+
+  const NOTE = 'restore-blocked.json';
+
+  function restoreOptions(): RunRestoreOptions<Connection> {
+    const { afterMarker: _afterMarker, ...toMarker } = options();
+    const fileStat = loadStoredFileStat();
+    const { deps, start } = createHomeDatabaseStart(() => undefined);
+    return {
+      ...toMarker,
+      blockedNote: createLiveBlockedNote('1.4.0'),
+      swap: {
+        files: createExpoRestoreSwapFiles(fileStat, createExpoLeftoverFiles(loadStoredFileStat)),
+        source: 'other',
+        createDatabase: (setUp) => createExpoRestoredDatabase({ fileStat, setUp }),
+        asOpenedDatabase,
+        startDeps: deps,
+        startDatabase: start,
+      },
+    };
+  }
+
+  const propertyNames = (): unknown =>
+    heldDatabase()?.connection?.database.all(sql`SELECT name FROM property`);
+  const photoText = (): string | undefined => documents().get(`data/files/${PHOTO}`);
+
+  /** `data/`, `backups/` and everything next to them, without what is inside. */
+  const topEntries = (): string[] =>
+    [...documents().keys()].filter((path) => !path.includes('/')).sort();
+
+  it('runs the steps in order and opens the restored data on one connection', async () => {
+    const MARKED = 'rename restore.json.partial restore.json';
+    const order = [
+      // R0: the look at the latch gives it back, then the cleanup.
+      'release latch',
+      `delete ${LEFTOVER}`,
+      `create ${STAGING}`,
+      RENAME_PENDING,
+      MARKED,
+      'close home.db',
+      'rename data data.previous',
+      `rename ${STAGING} data`,
+      `create ${LEFTOVER}`,
+      'sql data PRAGMA quick_check',
+      'rename data.previous data.discard',
+      'rename pending.zip safety.zip',
+      'delete restore.json',
+      `delete ${LEFTOVER}`,
+      'release latch',
+    ];
+    const calls: string[] = [];
+    mockCurrent.beforeCall = (call) => {
+      // The checks of R4 to R8 close connections of their own before the marker.
+      const isCheck = call === 'close home.db' && !calls.includes(MARKED);
+      if (order.includes(call) && !isCheck) calls.push(call);
+      // A power loss brings the note back that was deleted before R9; it speaks of the old data.
+      if (call === 'rename data.previous data.discard') {
+        const note = JSON.stringify({ kind: 'stored-files', build: '1.4.0' });
+        writeBytes(`${container().caches}/${NOTE}`, bytesOf(note));
+      }
+    };
+
+    const outcome = await runRestore(restoreOptions());
+
+    mockCurrent.beforeCall = () => undefined;
+    expect(outcome).toMatchObject({
+      status: 'restored',
+      missingFiles: 0,
+      started: { status: { kind: 'ready' } },
+    });
+    expect(calls).toEqual(order);
+    expect(propertyNames()).toEqual([{ name: 'Synthetic house' }]);
+    expect(photoText()).toBe(bytesOf('photo in the backup').join());
+    expect(topEntries()).toEqual(['backups', 'data', 'data.discard', 'snapshots']);
+    expect(container().cacheEntries()).not.toContain(NOTE);
+    expect([container().connections.size, container().latchHeld]).toEqual([1, false]);
+    expect(reports).toEqual([]);
+  });
+
+  it('opens the old data again if data/ cannot be renamed', async () => {
+    const failed = before(['rename data data.previous'], failing);
+
+    const outcome = await runRestore(restoreOptions());
+
+    expect(failed()).toBe(true);
+    expect(outcome).toMatchObject({
+      status: 'undone',
+      check: null,
+      started: { status: { kind: 'ready' } },
+    });
+    expect(propertyNames()).toEqual([{ name: LIVE_NAME }]);
+    expect(photoText()).toBe(bytesOf('photo of the live data').join());
+    expect(topEntries()).toEqual(['backups', 'data', 'snapshots']);
+    expect([container().connections.size, container().latchHeld]).toEqual([1, false]);
+    expect(JSON.stringify(reports)).not.toContain('secret');
+  });
+
+  it('rolls back and opens the old data again if the check fails', async () => {
+    const failed = before(['sql data PRAGMA quick_check'], failing);
+
+    const outcome = await runRestore(restoreOptions());
+
+    expect(failed()).toBe(true);
+    expect(outcome).toMatchObject({ status: 'undone', check: 'quick-check' });
+    expect(propertyNames()).toEqual([{ name: LIVE_NAME }]);
+    expect(topEntries()).toEqual(['backups', 'data', 'snapshots']);
+    expect([container().connections.size, container().latchHeld]).toEqual([1, false]);
+  });
 });
 
 /** The process ends: connections close, the latch is free, and nothing in memory is left. */

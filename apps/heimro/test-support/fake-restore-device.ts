@@ -778,6 +778,7 @@ function createRuntime(state: DeviceState, start: AppStart, kind: 'start' | 'res
         keepSnapshots: () => undefined,
       })),
     startDatabase,
+    endBlockedNote: () => undefined,
     reportDatabaseError: () => undefined,
     report: (entry) => reports.push(entry),
     scope,

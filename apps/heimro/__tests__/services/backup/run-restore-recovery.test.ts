@@ -134,6 +134,7 @@ function options(changes: Partial<RunRestoreRecoveryOptions> = {}): RunRestoreRe
       log().push('normal start');
       return readyStart();
     },
+    endBlockedNote: () => undefined,
     reportDatabaseError: (error) => databaseErrors.push(error),
     report: (entry) => reports.push(entry),
     scope,
@@ -281,6 +282,78 @@ describe('the begin of a run (ADR-0046 §2)', () => {
     scope.__nordbriseWalloryLiveDatabase = failedStart('unexpected');
 
     expect((await run()).status).toBe('restored');
+  });
+
+  it('goes on if ending the note of a blocked restore throws', async () => {
+    const endBlockedNote = jest.fn(() => {
+      throw new Error('test: /secret/path');
+    });
+
+    expect((await run({ endBlockedNote })).status).toBe('restored');
+
+    expect(endBlockedNote).toHaveBeenCalledTimes(1);
+    expect(reports).toEqual([]);
+  });
+
+  describe('the note of a blocked restore (ADR-0052)', () => {
+    /** `restore.json` cannot be deleted, and then nobody can tell what else is there. */
+    function failAtMarker(): Partial<RunRestoreRecoveryOptions> {
+      const { loadRepair } = options();
+      const removeFile = (path: string): void => {
+        if (path === MARKER) {
+          files.fileStat.failOn('lstat', STAGING, new InjectedFailure());
+          throw new InjectedFailure();
+        }
+        files.removeFile(path);
+      };
+      return { loadRepair: () => ({ ...loadRepair(), files: { ...files, removeFile } }) };
+    }
+    const notRestored = (): void => setNumber(files.fileStat, STAGING, null);
+
+    it.each<[string, object, number, () => Partial<RunRestoreRecoveryOptions> | void]>([
+      ['restored', { status: 'restored' }, 1, () => undefined],
+      [
+        'repaired, with an unreadable marker',
+        { status: 'repaired' },
+        1,
+        () => void (marker = { status: 'unreadable', reason: 'syntax' }),
+      ],
+      [
+        'failed after the restore was finished',
+        { status: 'failed', failure: 'delete-marker', news: { status: 'restored' } },
+        1,
+        failAtMarker,
+      ],
+      ['undone', { status: 'undone' }, 0, notRestored],
+      [
+        'failed after the undo',
+        { status: 'failed', failure: 'delete-marker', news: { status: 'undone' } },
+        0,
+        () => {
+          notRestored();
+          return failAtMarker();
+        },
+      ],
+      [
+        'not needed',
+        { status: 'not-needed' },
+        0,
+        () => {
+          files.fileStat.remove(real(MARKER));
+          files.fileStat.move(real(PREVIOUS), real(DATA));
+        },
+      ],
+      ['failed with nothing done', { status: 'failed', failure: 'unknown-state' }, 0, unknownState],
+    ])('ends only if restored data may have won: %s', async (_label, end, calls, arrange) => {
+      const endBlockedNote = jest.fn();
+      const changes = arrange() ?? {};
+
+      const result = await run({ ...changes, endBlockedNote });
+
+      expect(result).toMatchObject(end);
+      expect('news' in result).toBe('news' in end);
+      expect(endBlockedNote).toHaveBeenCalledTimes(calls);
+    });
   });
 
   it('uses the globalThis slot when no scope is given', async () => {
