@@ -22,8 +22,9 @@
  *    file is someone else's and stays, as does every `pending.zip.partial` (ADR-0055 §4).
  *
  * The staging goes first. Should the app end in between next to a marker of an earlier restore,
- * which R0 rules out, a start then finds no staging to swap in: the live data stays, whatever that
- * start does with a `pending.zip` that is left.
+ * which R0 rules out, a start then finds no staging to swap in: the live data stays. No start touches
+ * a ZIP (ADR-0055 §3), so `safety.zip` stays as well, and the leftover cleanup keeps a `pending.zip`
+ * that is left under another name.
  *
  * **Ends that need a full restart of the app.** The database slot then holds
  * `restore-recovery-failed` with `restartRequired`, set before the data lock is released, so neither
@@ -38,7 +39,7 @@
  * | `unexpected`               | a step threw what no contract names                       | nothing         |
  *
  * After `marker-may-exist` and `unexpected` the connection that R8 opened only for itself is still
- * closed: closing is no delete, and no R10 follows in this process.
+ * closed, once the slot is locked: closing is no delete, and no R10 follows in this process.
  *
  * **An error of `afterMarker`** is no outcome: it reaches the caller unchanged. `restore.json` is
  * there then and the swap may be half done, so the slot is locked the same way first, and nothing is
@@ -269,8 +270,8 @@ export async function runRestoreToMarker<T>(
       try {
         return { ...reached, value: await options.afterMarker(reached.written) };
       } catch (error) {
-        // `restore.json` is there and the swap is not done: nothing may open `data/home.db` in this
-        // process once the data lock is free.
+        // `restore.json` is there and the swap may be half done: nothing may open `data/home.db` in
+        // this process once the data lock is free.
         holdRestoreRecoveryFailed({ restartRequired: true, scope });
         throw error;
       }
@@ -299,9 +300,7 @@ async function reachMarker(
   } catch {
     // Nobody knows which connection is open or whether a marker landed, so nothing is deleted.
     report(UNEXPECTED);
-    // Closing is no delete: the connection of R8 that this run knows of ends here.
-    closeOwnConnection(run);
-    return restartRequired(run, 'unexpected', null);
+    return restartKeepingFiles(run, 'unexpected', null);
   }
 }
 
@@ -419,8 +418,7 @@ function afterCommit(
   }
   if (committed.status === 'marker-may-exist') {
     // Nothing is deleted: the next start decides by what it finds (ADR-0012 §5).
-    closeOwnConnection(run);
-    return restartRequired(run, 'marker-may-exist', protection);
+    return restartKeepingFiles(run, 'marker-may-exist', protection);
   }
   if (committed.restartRequired) {
     return undo(run, restartRequired(run, 'earlier-restore', protection));
@@ -474,6 +472,20 @@ function removePendingZip({ options, report }: Run, zipPath: string): void {
   } catch (error) {
     report({ name: nameOfError(error), code: 'error', step: PENDING_ZIP_CLEANUP_STEP });
   }
+}
+
+/**
+ * The end that deletes nothing, and still closes the connection R8 opened only for itself. The slot
+ * is locked first, so whatever closing does, nothing opens `data/home.db` in this process.
+ */
+function restartKeepingFiles(
+  run: Run,
+  cause: 'marker-may-exist' | 'unexpected',
+  protection: RestoreProtection | null,
+): Reached {
+  const ended = restartRequired(run, cause, protection);
+  closeOwnConnection(run);
+  return ended;
 }
 
 /**

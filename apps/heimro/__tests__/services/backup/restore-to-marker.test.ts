@@ -1114,6 +1114,39 @@ describe('an end that needs a full restart of the app', () => {
     await expectNoNewRun();
   });
 
+  it.each<[string, () => Signal | undefined]>([
+    [
+      'after an unexpected error',
+      () => {
+        const signal = throwingAfterR8();
+        safetyBackup.mockImplementation(() => {
+          signal.arm();
+          return backUp(ownConnection);
+        });
+        return signal;
+      },
+    ],
+    [
+      'if the marker may exist',
+      () => {
+        markerFailures.add('rename-landed');
+        safetyBackup.mockImplementation(() => backUp(ownConnection));
+        return undefined;
+      },
+    ],
+  ])('locks the slot before it closes the connection of R8 %s', async (_label, arrange) => {
+    const signal = arrange();
+    let slotAtClose: unknown = null;
+    ownConnection.close.mockImplementation(() => {
+      slotAtClose = heldDatabase(scope)?.status;
+    });
+
+    expect(await run(signal)).toMatchObject({ status: 'restart-required' });
+
+    // Whatever closing does, nothing can open `data/home.db` in this process any more.
+    expect(slotAtClose).toMatchObject(LOCKED);
+  });
+
   it('reports a connection of R8 that cannot be closed after an unexpected error', async () => {
     const signal = throwingAfterR8();
     ownConnection.close.mockImplementation(() => {
