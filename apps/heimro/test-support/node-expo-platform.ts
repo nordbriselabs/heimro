@@ -337,6 +337,8 @@ export function createNodeNativeModules(container: NodeContainer) {
     },
     BackupExclusion: {
       setExcludedFromBackup: (path: string, excluded: boolean) => {
+        const index = container.excluded.indexOf(path);
+        if (index !== -1) container.excluded.splice(index, 1);
         if (excluded) container.excluded.push(path);
       },
       isExcludedFromBackup: (path: string) => container.excluded.includes(path),

@@ -17,3 +17,30 @@ export interface RestoreLatch {
    */
   release(): void;
 }
+
+/** Why a run did not take the latch; a fixed identifier, also for logs. */
+export type LatchNotTaken =
+  /** The native module could not be loaded. */
+  | 'load-latch'
+  /** Whether the latch is held is not known. */
+  | 'take-latch'
+  /** An earlier run or runtime of this process holds it: only a full restart helps. */
+  | 'latch-held';
+
+/**
+ * Loads the latch and takes it. Returns it if the caller holds it now and may release it, else why
+ * not. Never throws.
+ */
+export function takeRestoreLatch(load: () => RestoreLatch): RestoreLatch | LatchNotTaken {
+  let latch: RestoreLatch;
+  try {
+    latch = load();
+  } catch {
+    return 'load-latch';
+  }
+  try {
+    return latch.acquire() ? latch : 'latch-held';
+  } catch {
+    return 'take-latch';
+  }
+}
