@@ -1,4 +1,5 @@
-import { describe, expect, it } from '@jest/globals';
+import { describe, expect, it, jest } from '@jest/globals';
+import type { DeviceId, MigratedDatabase, SyncDatabase } from '@nordbrise/home-core';
 
 import {
   LeftoverCleanupFailedError,
@@ -15,12 +16,56 @@ import {
   type PreviousBackupDeletionMode,
 } from '../../../services/backup/previous-backup-deletion';
 import {
+  dataFilesIn,
+  folderOf,
+  intactBackupsIn,
+  runDeviceBackup,
+  type DeviceBackupRun,
+  type DeviceBackupStart,
+} from '../../../test-support/fake-device-backup';
+import { runDeviceRestore, type LiveConnection } from '../../../test-support/fake-device-restore';
+import {
   createFakeLeftoverFiles,
   FAKE_DOCUMENT_DIRECTORY,
   type FakeLeftoverFiles,
 } from '../../../test-support/fake-leftover-files';
+import {
+  ADDED_ENTRY,
+  createDeviceState,
+  DEVICE_NOW,
+  filesOf,
+  has,
+  openedIn,
+  textOf,
+  type DeviceState,
+} from '../../../test-support/fake-restore-device';
+import {
+  CREATED_AT,
+  DAMAGED,
+  DATA,
+  ENTRY_IDS,
+  INVOICE,
+  markerFor,
+  PHOTO,
+  real,
+  SAFETY,
+} from '../../../test-support/fake-restore-swap';
 import { keepNewestBeforeAddendum } from '../../../test-support/keep-rule-before-addendum';
 import { cutShortZip, storedZip } from '../../../test-support/stored-zip';
+
+// Only the sequence cases open a database, and theirs runs no SQL (`fake-device-restore.ts`).
+jest.mock('@nordbrise/home-core', () => ({
+  ...jest.requireActual<typeof import('@nordbrise/home-core')>('@nordbrise/home-core'),
+  setUpConnection: () => undefined,
+  runMigrations: (database: SyncDatabase) => ({
+    fromVersion: 2,
+    toVersion: 2,
+    appliedVersions: [],
+    snapshotPath: null,
+    database: database as MigratedDatabase,
+  }),
+  ensureDeviceId: () => '019a0000-0000-7000-8000-0000000000aa' as DeviceId,
+}));
 
 // Golden layouts of ADR-0034 §5: one table fixes the kept sets for named folder layouts in
 // `backups/manual/` and runs every deletion path of the rule against each of them. The addendum of
@@ -29,10 +74,8 @@ import { cutShortZip, storedZip } from '../../../test-support/stored-zip';
 // Like the golden backups of ADR-0012 §12, the cases only grow: no case is removed or changed
 // while the rule holds. A later rule PR adds its layouts and its runs here instead of building a
 // table of its own. B8 runs in safe mode against every layout, and in normal mode against the
-// layouts with a refused entry (#99, #101). Still open from ADR-0034 §5:
-// - #103: the sequence case – an older marked and a newer unmarked folder, a restore of the
-//   marked backup in safe mode, then a normal-mode B8 (the unmarked folder's data is then in
-//   `safety.zip`, or in `data.damaged-<ms>/`).
+// layouts with a refused entry (#99, #101). `GOLDEN_SEQUENCES` at the end holds the
+// sequence case of ADR-0034 §5: a whole restore, then a whole backup.
 //
 // Synthetic data only. A link or another entry type is simulated by a `kind` that throws, as the
 // file adapter's `kind` does for one (#175), or by the fake's `addLink`, which `removeFile`,
@@ -1101,6 +1144,121 @@ describe('golden layouts of backups/manual/ (ADR-0034 §5)', () => {
           expectB8Run(layout, 'normal', normalModeB8);
         });
       }
+    },
+  );
+});
+
+/**
+ * The sequence of ADR-0034 §5: an older marked and a newer unmarked backup, a restore of the marked one
+ * in safe mode, then a manual backup in normal mode. Since the addendum of ADR-0054 the unmarked backup
+ * stays, as it was made from other data than the new one.
+ */
+interface GoldenSequence {
+  readonly name: string;
+  readonly live: Extract<LiveConnection, 'held-in-safe-mode' | 'unreadable'>;
+  readonly safety: 'zip' | 'folder';
+  /** Fails unless the data from before the restore, as it was in `before`, is still in `after`. */
+  readonly expectOldData: (after: DeviceState, before: DeviceState) => void;
+}
+
+const MARKED_MS = 1000;
+const UNMARKED_MS = 2000;
+/** After the restore, which runs at `DEVICE_NOW`. */
+const NEXT_MS = DEVICE_NOW + 60_000;
+
+const GOLDEN_SEQUENCES: readonly GoldenSequence[] = [
+  {
+    name: 'with a safety backup, the data from before the restore is in safety.zip',
+    live: 'held-in-safe-mode',
+    safety: 'zip',
+    expectOldData: (after, before) => {
+      const { fileStat } = filesOf(after);
+      expect(fileStat.tagAt(real(SAFETY)).id).toBe(ENTRY_IDS.pending);
+      expect(fileStat.textAt(real(SAFETY))).toBe(textOf(storedZip({ files: dataFilesIn(before) })));
+    },
+  },
+  {
+    // Without a connection: with one, damage does not lead to the folder fallback (#57).
+    name: 'with the confirmed folder fallback, that data is in data.damaged-<ms>/',
+    live: 'unreadable',
+    safety: 'folder',
+    expectOldData: (after, before) => {
+      const { fileStat } = filesOf(after);
+      expect(fileStat.tagAt(real(DAMAGED)).id).toBe(ENTRY_IDS.old);
+      expect(entriesBelow(after, DAMAGED)).toEqual(entriesBelow(before, DATA));
+      // The restore made no safety backup, so the one of an earlier restore stays.
+      expect(fileStat.tagAt(real(SAFETY)).id).toBe(ENTRY_IDS.safety);
+    },
+  },
+];
+
+/** Every entry below `folder`, by its path relative to it. */
+function entriesBelow(state: DeviceState, folder: string): unknown[] {
+  const prefix = `${real(folder)}/`;
+  return state.files
+    .filter(([path]) => path.startsWith(prefix))
+    .map(([path, entry]) => [path.slice(prefix.length), entry]);
+}
+
+/** A device that was never restored, with the files that `markerFor` names, and an older safety backup. */
+function neverRestored(): DeviceState {
+  return createDeviceState(({ fileStat }) => {
+    fileStat.addFile(real(`${DATA}/home.db`), 1);
+    for (const path of [PHOTO, INVOICE]) fileStat.addFile(real(`${DATA}/files/${path}`), 1);
+    fileStat.setTag(real(DATA), { id: ENTRY_IDS.old, used: true });
+    fileStat.addFile(real(SAFETY), 1);
+    fileStat.setTag(real(SAFETY), { id: ENTRY_IDS.safety });
+  }, '');
+}
+
+/** The user adds a photo. */
+function withAddedEntry(state: DeviceState): DeviceState {
+  const { fileStat } = filesOf(state);
+  fileStat.addFile(real(ADDED_ENTRY), 1);
+  return { ...state, files: fileStat.snapshot() };
+}
+
+/** A whole backup that has to end `done` without a warning or a report. */
+async function backUp(state: DeviceState, start: DeviceBackupStart): Promise<DeviceBackupRun> {
+  const run = await runDeviceBackup(state, start);
+  expect(run.outcome).toMatchObject({ status: 'done', value: { status: 'done', warnings: [] } });
+  expect(run.reports).toEqual([]);
+  return run;
+}
+
+describe('golden sequence: a restore of the marked backup in safe mode, then a normal backup', () => {
+  it.each(GOLDEN_SEQUENCES.map((sequence) => [sequence.name, sequence] as const))(
+    '%s',
+    async (_name, { live, safety, expectOldData }) => {
+      const marked = await backUp(neverRestored(), { takenAt: MARKED_MS });
+      const unmarked = await backUp(withAddedEntry(marked.after), {
+        takenAt: UNMARKED_MS,
+        mode: 'safe',
+      });
+      const isMarked = (takenAt: number) => has(unmarked.after, `${folderOf(takenAt)}/${MARKER}`);
+      expect([isMarked(MARKED_MS), isMarked(UNMARKED_MS)]).toEqual([true, false]);
+      const before = { ...unmarked.after, openConnections: live === 'held-in-safe-mode' ? 1 : 0 };
+
+      const restore = await runDeviceRestore(before, markerFor(safety), { live });
+
+      expect([restore.outcome?.status, restore.violations]).toEqual(['restored', []]);
+      expect(restore.started?.status.kind).toBe('ready');
+      expect(openedIn(restore.after)).toBe(ENTRY_IDS.restored);
+      // The fake stages fixed files, which are those of the marked backup.
+      expect(dataFilesIn(restore.after).sort()).toEqual([...marked.backup.files].sort());
+
+      const next = await backUp(restore.after, { takenAt: NEXT_MS });
+
+      expect([unmarked.backup.number, next.backup.number]).toEqual([null, CREATED_AT]);
+      expect(next.outcome).toMatchObject({
+        value: { fromOtherData: [folderOf(MARKED_MS), folderOf(UNMARKED_MS)] },
+      });
+      const made = [marked, unmarked, next].map(({ backup }) => backup.id);
+      expect(intactBackupsIn(next.after).sort()).toEqual(made.sort());
+      for (const takenAt of [MARKED_MS, UNMARKED_MS]) {
+        expect(has(next.after, `${folderOf(takenAt)}/${KEEP_MARK}`)).toBe(true);
+      }
+      expectOldData(next.after, before);
     },
   );
 });

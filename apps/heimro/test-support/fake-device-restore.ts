@@ -6,7 +6,8 @@
  * Real are R0 with its leftover cleanup, R8 up to the steps that read the database, the folder
  * fallback, R9, R10, the swap, the hand-over, the latch and the locks. Fakes are the steps that read the
  * picked file (R1 to R7), which only write `restore-staging/` entry by entry, the steps of R8 that read
- * the database, and SQLite.
+ * the database, and SQLite. The safety backup names the files that are in `data/files/` when it is
+ * written, so a test can tell which data it was made from.
  *
  * Every call to the platform is a step the app can end at. A folder is deleted entry by entry, so
  * the app can also end with half of it gone.
@@ -39,6 +40,7 @@ import { createFileSaveGuard } from '../services/files/file-save-guard';
 import { createFakeBackupExclusion, fileStatOverKind } from './fake-backup-exclusion';
 import { fakeMarkerFiles } from './fake-backup-step-files';
 import { createFakeDatabaseFiles } from './fake-database-files';
+import { dataFilesIn } from './fake-device-backup';
 import {
   createRuntime,
   DEVICE_NOW,
@@ -64,11 +66,11 @@ import { createFakeRuntimeCountProcess } from './fake-runtime-count';
 import { storedZip } from './stored-zip';
 
 /**
- * What the app has open when the restore starts: the connection of its start (`held`), or none because
- * the start failed. Then R8 opens `data/home.db` itself (`reopened`), or cannot read it
- * (`unreadable`), which leads to the folder fallback.
+ * What the app has open when the restore starts: the connection of its start (`held`), also if that start
+ * failed (`held-in-safe-mode`), or none because the start failed. Then R8 opens `data/home.db` itself
+ * (`reopened`), or cannot read it (`unreadable`), which leads to the folder fallback.
  */
-export type LiveConnection = 'held' | 'reopened' | 'unreadable';
+export type LiveConnection = 'held' | 'held-in-safe-mode' | 'reopened' | 'unreadable';
 
 /** How one restore goes. */
 export interface DeviceRestoreStart extends Pick<AppStart, 'endsAt' | 'fails'> {
@@ -115,7 +117,8 @@ const FAILED_START: StartedDatabase = {
 
 /**
  * R0 to the open database in the running app, with the marker `marker` in R9. `state` is the device
- * with the app open on it; with `live` `held` its connection is among `openConnections`.
+ * with the app open on it; with `live` `held` or `held-in-safe-mode` its connection is among
+ * `openConnections`.
  */
 export async function runDeviceRestore(
   state: DeviceState,
@@ -192,7 +195,6 @@ export async function runDeviceRestore(
     return { status: 'prepared', files: stored, missingFiles };
   };
 
-  const zip = textOf(storedZip());
   const backupSteps: BackupSteps = {
     createSnapshot: async (databasePath) => {
       write(databasePath, 'whole', () => fileStat.addFile(real(databasePath), 1));
@@ -207,6 +209,7 @@ export async function runDeviceRestore(
       };
     },
     writeArchive: async (_snapshot, partialPath) => {
+      const zip = textOf(storedZip({ files: dataFilesIn(runtime.state()) }));
       files.createEmptyFile(partialPath);
       fileStat.setTag(real(partialPath), { id: ENTRY_IDS.pending });
       write(partialPath, '1/2', () =>
@@ -230,7 +233,14 @@ export async function runDeviceRestore(
     },
   });
 
-  holdDatabase(live === 'held' ? startedOn(connectionOf({} as SyncDatabase)) : FAILED_START, scope);
+  const own = connectionOf({} as SyncDatabase);
+  const held: Record<LiveConnection, StartedDatabase> = {
+    held: startedOn(own),
+    'held-in-safe-mode': { ...FAILED_START, connection: own },
+    reopened: FAILED_START,
+    unreadable: FAILED_START,
+  };
+  holdDatabase(held[live], scope);
   const signal = new AbortController().signal;
   const running = runRestore<Connection>({
     start: {
