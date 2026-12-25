@@ -110,7 +110,9 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   names and link checks it shares with the running restore.
 - **No code deletes a folder the app has used as its data (ADR-0055 §4).** Without a marker the leftover
   cleanup (`leftover-cleanup.ts`) renames `restore-staging/` and `data.discard/` to
-  `data.damaged-<ms>/`, whatever they hold; it deletes only an empty staging. Only the running restore
+  `data.damaged-<ms>/`, whatever they hold; it deletes only an empty staging. If one of them or
+  `data.failed/` is there but the start would not open `data/` as it is, the cleanup touches nothing,
+  whoever calls it (ADR-0012, addendum on #393). Only the running restore
   deletes folders with content, its own and before the app used them. `staging-entries.ts` looks at the
   number and the log only for the text of the notice about an interrupted restore. A staging that surely
   was never the app's data becomes `data.damaged-<ms>-unused/`: the start (`data-folder.ts`) does not take

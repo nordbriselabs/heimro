@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from '@jest/globals';
 
 import {
   dataFolderIsInPlace,
+  mayOpenDataFolder,
   prepareDataFolder,
   prepareSnapshotsFolder,
 } from '../../../services/database/data-folder';
@@ -20,6 +21,11 @@ describe('prepareDataFolder', () => {
 
   beforeEach(() => {
     files = createFakeDatabaseFiles();
+  });
+
+  it('is not open to the leftover cleanup before a first start, and the look creates nothing', () => {
+    expect(mayOpenDataFolder(files, layout)).toBe(false);
+    expect(files.entries()).toEqual([]);
   });
 
   it('creates data/ on a first start with an empty document directory', () => {
@@ -134,6 +140,8 @@ describe('prepareDataFolder', () => {
           expect(prepareDataFolder(files, layout, others)).toBe('unexpected');
         }
         expect(dataFolderIsInPlace(files, layout)).toBe(false);
+        expect(mayOpenDataFolder(files, layout, tolerated)).toBe(true);
+        expect(mayOpenDataFolder(files, layout)).toBe(false);
         expect(files.entries()).toEqual(before);
       },
     );
@@ -385,6 +393,31 @@ describe('prepareDataFolder', () => {
 
       expect(() => prepareDataFolder({ ...files, list }, layout)).toThrow('io');
       expect(() => inPlace({ list })).toThrow('io');
+    });
+  });
+
+  describe.each(['data.discard', 'data.failed'])('%s/ that the list lacks (#393)', (folder) => {
+    const unlisted = (): FakeDatabaseFiles => ({
+      ...files,
+      list: (path) => files.list(path).filter((name) => name !== folder),
+    });
+
+    beforeEach(() => files.addFile(inDocuments(`${folder}/home.db`)));
+
+    it('is found next to an empty data/ and an empty home.db', () => {
+      files.addDirectory(layout.dataDirectory);
+      expect(prepareDataFolder(unlisted(), layout)).toBe('unexpected');
+      expect(mayOpenDataFolder(unlisted(), layout)).toBe(false);
+
+      files.addFile(layout.databasePath, 0);
+      expect(prepareDataFolder(unlisted(), layout)).toBe('unexpected');
+      expect(mayOpenDataFolder(unlisted(), layout)).toBe(false);
+    });
+
+    it('does not stop the start next to a database', () => {
+      files.addFile(layout.databasePath);
+
+      expect(prepareDataFolder(unlisted(), layout)).toBe('ready');
     });
   });
 

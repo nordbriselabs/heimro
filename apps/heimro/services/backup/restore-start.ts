@@ -89,7 +89,10 @@ export type RestoreStartRefusalReason =
    * open. Never "restart needed": after a restart it would usually fail again.
    */
   | 'process-state-unknown'
-  /** A restore marker exists: after a full restart the start-up recovery finishes that restore. */
+  /**
+   * A restore marker or `data.previous/` exists that this start did not check: after a full restart the
+   * start-up recovery finishes that restore.
+   */
   | 'restore-marker';
 
 type CleanupFailed = Extract<DataOperationOutcome<unknown>, { readonly status: 'cleanup-failed' }>;
@@ -179,7 +182,7 @@ async function runUnderLock<T>(
     case 'refused':
       return outcome.refusal;
     case 'restart-required':
-      // `refuse` answered every state of the slot, so only a marker is left.
+      // `refuse` answered every state of the slot, so only a marker or `data.previous/` is left.
       return refused('restore-marker');
     case 'cleanup-failed':
       return { ...outcome, status: 'refused', reason: 'cleanup-failed' };

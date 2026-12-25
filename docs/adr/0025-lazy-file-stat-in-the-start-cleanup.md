@@ -95,7 +95,9 @@ After that signal or timeout, the run does, in this order:
    `restore-recovery-failed`, `unexpected` (for example `data/` without `home.db`,
    `data.previous/` or `data.failed/` without a marker, or no `data/` but a `restore-staging/`),
    or a start that ended before the check returned – step 2 is skipped, and nothing is renamed or
-   deleted. Start-up recovery owns those states.
+   deleted. Start-up recovery owns those states. Since 2026-12-24 a marker, `data.previous/` or
+   `data.failed/` that the start repair checked but could not remove no longer stops the start, and
+   step 2 runs next to it (ADR-0012, addenda on #407 and #430).
 
 A failure of step 1 does not skip step 2.
 

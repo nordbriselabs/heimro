@@ -15,6 +15,10 @@
  * A staging that has neither a number nor a log gets the name `data.damaged-<ms>-unused/`, so that it
  * does not count as earlier data next to a database that never started (`stagingWasNeverUsed`).
  *
+ * Without a `data/` that the start would open (`mayOpenDataFolder`), `restore-staging/`, `data.discard/`
+ * or `data.failed/` may hold the only data. The cleanup then touches nothing at all, whoever calls it:
+ * the backups it would delete or rename may be the only other copy (ADR-0012, addendum on #393).
+ *
  * A manual backup counts as finished only if its ZIP's end record is intact (founder decision on
  * PR #172): a power loss right after B8's rename can cut it short. It can also undo that rename, so a
  * `*.zip.partial` that is not provably cut short gets its final name instead of being deleted
@@ -32,10 +36,15 @@ import {
   SQLITE_HEADER_BYTES,
 } from '@nordbrise/home-core';
 
-import { isStoppedByRestoreMarker, RESTORE_MARKERS, type EntryKind } from '../database/data-folder';
 import {
-  DATA_FOLDER,
+  isStoppedByRestoreMarker,
+  mayOpenDataFolder,
+  RESTORE_MARKERS,
+  type EntryKind,
+} from '../database/data-folder';
+import {
   DATABASE_FILE,
+  databaseLayout,
   joinPath,
   parseSnapshotName,
   SNAPSHOTS_FOLDER,
@@ -122,8 +131,8 @@ export interface LeftoverFiles {
   /** The names of the entries directly inside the directory `path`. */
   list(path: string): readonly string[];
   /**
-   * The size in bytes of the file `path` itself; throws for anything else. For the look at `data/`
-   * before a restore (`dataFolderIsInPlace`) and at the log of a staging.
+   * The size in bytes of the file `path` itself; throws for anything else. For the looks at `data/`
+   * (`dataFolderIsInPlace`, `mayOpenDataFolder`) and at the log of a staging.
    */
   size(path: string): number;
   /** Deletes the regular file `path`, never through a link. */
@@ -182,7 +191,8 @@ export interface LeftoverCleanupOptions {
   /**
    * True if the database slot names a connection that could not be closed (`namesStrayConnection`), read
    * under the data lock: `restore-check.started` can then be the only name that makes a start after a
-   * JavaScript reload ask the restart latch (ADR-0046 §5). The cleanup then keeps that file. `runDataOperation` sets it from the slot itself. Missing: the file is deleted.
+   * JavaScript reload ask the restart latch (ADR-0046 §5). The cleanup then keeps that file.
+   * `runDataOperation` sets it from the slot itself. Missing: the file is deleted.
    */
   readonly connectionMayBeOpen?: boolean;
 }
@@ -209,7 +219,7 @@ export type ReportCleanupError = (error: LeftoverCleanupFailedError) => void;
  * - `restart-required`: a restore marker or `data.previous/` exists that is not tolerated, so nothing was
  *   touched; start-up recovery must finish that restore first, and the app asks the user to restart.
  * - `failed`: at least one step failed. Every other step still ran, unless the documents could not
- *   be listed or `restore-staging/` may hold the only data: then nothing was touched. Nothing under
+ *   be listed or a rest of a restore may hold the only data: then nothing was touched. Nothing under
  *   `data/` was touched in any case. A backup or restore must not start (R0).
  */
 export type LeftoverCleanupResult = 'done' | 'restore-blocked' | 'restart-required' | 'failed';
@@ -233,7 +243,10 @@ export type LeftoverCleanupStep =
   | 'manual-backups'
   | 'manual-backup-check'
   | 'data-discard'
-  /** `data.failed/` is there. The cleanup never touches it: the start repair renames it. */
+  /**
+   * `data.failed/` is there. The cleanup never touches it: the start repair renames it. Without a
+   * `data/` that the start would open, this fails the whole cleanup.
+   */
   | 'data-failed'
   /** A tolerated `data.previous/` is there. The cleanup never touches it: the start repair renames it. */
   | 'data-previous'
@@ -251,29 +264,30 @@ export type LeftoverCleanupStep =
   | 'data-folder-check';
 
 /**
- * `restore-staging/` is there without a `data/` folder, so it may hold the only data, and the start-up
- * recovery looks for it under this name (ADR-0055 §3). Nothing was deleted or renamed. `message` holds
- * no path.
+ * `restore-staging/` is there without a `data/` that the start would open, so it may hold the only data,
+ * and the start-up recovery looks for it under this name (ADR-0055 §3). Nothing was deleted or renamed.
+ * `message` holds no path.
  */
 export class StagingWithoutDataError extends Error {
   override readonly name = 'StagingWithoutDataError';
   readonly code = 'stagingWithoutData';
 
   constructor() {
-    super('a staged restore was found without the data folder; nothing was deleted or renamed');
+    super('a staged restore was found without usable data; nothing was deleted or renamed');
   }
 }
 
 /**
- * `data.discard/` is there without a `data/` folder, so it may hold the only data, and the start-up
- * recovery needs it under this name (ADR-0055 §3). It was not renamed. `message` holds no path.
+ * `data.discard/` is there without a `data/` that the start would open, so it may hold the only data, and
+ * the start-up recovery needs it under this name (ADR-0055 §3). Nothing was deleted or renamed.
+ * `message` holds no path.
  */
 export class DiscardWithoutDataError extends Error {
   override readonly name = 'DiscardWithoutDataError';
   readonly code = 'discardWithoutData';
 
   constructor() {
-    super('old data was found without the data folder; it was not renamed');
+    super('old data was found without usable data; nothing was deleted or renamed');
   }
 }
 
@@ -375,9 +389,11 @@ export function isSnapshotPartialName(name: string): boolean {
  * reported and the others go on, and the result is `failed`, or `restore-blocked` if only the next
  * restore needs what the step should have freed.
  *
- * Touches nothing and ends as `failed` (step `restore-staging`) if `restore-staging/` is there but
- * `data/` is no folder or its kind cannot be read: the staging may then hold the only data (#390).
- * After a restart the start-up recovery takes over (`restoreRecoveryNeed`).
+ * Touches nothing and ends as `failed` if `restore-staging/`, `data.discard/` or `data.failed/` is or may
+ * be there, and `data/` is not as the start would open it or cannot be read: that folder may then hold
+ * the only data (#390, #393). Each is looked up by its path, since a listing could lack it. After a
+ * restart the start-up recovery takes over (`restoreRecoveryNeed`), or the start ends as
+ * `data-folder-unexpected` and everything stays.
  *
  * Renames `restore-staging/`, whatever is in it; only an empty one is deleted. The new name is
  * `data.damaged-<ms>-unused/` if `stagingWasNeverUsed`, else `data.damaged-<ms>/`. Then it removes
@@ -390,7 +406,7 @@ export function isSnapshotPartialName(name: string): boolean {
  * copies stay: their retention runs after a migration (`snapshot-retention.ts`), never here.
  *
  * Renames `data.discard/` to `data.damaged-<ms>/`, whatever `safety.zip` looks like, and what
- * `keepPendingZips` finds. Without a `data/` folder `data.discard/` stays, and the cleanup fails.
+ * `keepPendingZips` finds.
  */
 export function runLeftoverCleanup(options: LeftoverCleanupOptions): LeftoverCleanupResult {
   const { files, reportError } = options;
@@ -429,14 +445,21 @@ export function runLeftoverCleanup(options: LeftoverCleanupOptions): LeftoverCle
     names = [...names, target];
     files.rename(inDocuments(name), inDocuments(target));
   };
-  // Before every other step: they would delete older backups and `pending.zip` too.
-  attempt('restore-staging', () => {
-    if (!names.includes(RESTORE_STAGING_FOLDER)) return;
-    if (files.kind(inDocuments(DATA_FOLDER)) !== 'directory') throw new StagingWithoutDataError();
-  });
+  const isThere = (name: string): boolean => files.kind(inDocuments(name)) !== 'missing';
+  /** Fails `step` if `name` may be there and `data/` is not as the start would open it. */
+  const protect = (step: LeftoverCleanupStep, name: string, refusal: () => Error): void =>
+    attempt(step, () => {
+      if (!mayBeThere(files, inDocuments(name))) return;
+      const layout = databaseLayout(documents);
+      if (!mayOpenDataFolder(files, layout, options.toleratedMarkers)) throw refusal();
+    });
+  // Before every other step: they would delete older backups and rename `pending.zip`.
+  protect('restore-staging', RESTORE_STAGING_FOLDER, () => new StagingWithoutDataError());
+  protect('data-discard', DATA_DISCARD_FOLDER, () => new DiscardWithoutDataError());
+  protect('data-failed', DATA_FAILED_FOLDER, () => new FailedDataLeftError());
   if (failed) return 'failed';
   attemptForRestore('restore-staging', () => {
-    if (names.includes(RESTORE_STAGING_FOLDER)) {
+    if (isThere(RESTORE_STAGING_FOLDER)) {
       const staging = inDocuments(RESTORE_STAGING_FOLDER);
       // R2 writes `home.db` first, so an empty one is a restore that had just begun.
       if (isEmptyFolder(files, staging)) {
@@ -456,7 +479,11 @@ export function runLeftoverCleanup(options: LeftoverCleanupOptions): LeftoverCle
   });
   attempt('backup-work', () => removeEntry(files, inDocuments(BACKUP_WORK_FOLDER)));
   attemptForRestore('restore-check-started', () => {
-    if (options.connectionMayBeOpen === true && names.includes(RESTORE_CHECK_STARTED)) {
+    // Also looked up, since the delete below goes by the path: the list could lack the name.
+    if (
+      options.connectionMayBeOpen === true &&
+      (names.includes(RESTORE_CHECK_STARTED) || isThere(RESTORE_CHECK_STARTED))
+    ) {
       throw new NameForReloadKeptError();
     }
     removeEntry(files, inDocuments(RESTORE_CHECK_STARTED));
@@ -471,15 +498,11 @@ export function runLeftoverCleanup(options: LeftoverCleanupOptions): LeftoverCle
 
   const backups = inDocuments(BACKUPS_FOLDER);
   const safety = joinPath(backups, SAFETY_BACKUPS_FOLDER);
-  let mayMoveDiscard = false;
-  attempt('data-discard', () => {
-    if (!names.includes(DATA_DISCARD_FOLDER)) return;
-    if (files.kind(inDocuments(DATA_FOLDER)) !== 'directory') throw new DiscardWithoutDataError();
-    mayMoveDiscard = true;
+  attemptForRestore('data-discard', () => {
+    if (isThere(DATA_DISCARD_FOLDER)) setAside(DATA_DISCARD_FOLDER);
   });
-  if (mayMoveDiscard) attemptForRestore('data-discard', () => setAside(DATA_DISCARD_FOLDER));
   attemptForRestore('data-failed', () => {
-    if (names.includes(DATA_FAILED_FOLDER)) throw new FailedDataLeftError();
+    if (isThere(DATA_FAILED_FOLDER)) throw new FailedDataLeftError();
   });
   attemptForRestore('data-previous', () => {
     if (names.includes(DATA_PREVIOUS_FOLDER)) throw new PreviousDataLeftError();
@@ -498,6 +521,17 @@ export function runLeftoverCleanup(options: LeftoverCleanupOptions): LeftoverCle
 
   if (failed) return 'failed';
   return restoreBlocked ? 'restore-blocked' : 'done';
+}
+
+/** Whether anything may be at `path`: also a link, or an entry that cannot be looked up. */
+function mayBeThere(files: LeftoverFiles, path: string): boolean {
+  try {
+    return files.kind(path) !== 'missing';
+  } catch {
+    // If `data/` is fine, the step that handles this name looks again and reports the error. If not, the
+    // cleanup ends before that step and reports why it stopped, but not this error.
+    return true;
+  }
 }
 
 /**
