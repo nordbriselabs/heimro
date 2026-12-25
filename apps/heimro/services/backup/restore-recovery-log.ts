@@ -1,6 +1,6 @@
 /**
- * What a development log may hold of the start repair (ADR-0046 §8, ADR-0025 §6): a fixed `name`,
- * `code` and `step`. The repair passes on `error.name`, and its database start passes on raw
+ * What a development log may hold of the start repair and of a restore (ADR-0046 §8, ADR-0025 §6): a
+ * fixed `name`, `code` and `step`. Both pass on `error.name`, and their database start passes on raw
  * errors. A foreign or native error can carry any text there, a path or a stored value included,
  * so only the names listed here get through; every other one becomes `Error`.
  */
@@ -18,8 +18,8 @@ const OTHER_ERROR_CODE = 'error';
 const DATABASE_START_STEP = 'database-start';
 
 /**
- * The fixed names of the app's own errors and reports that can reach the repair. A name missing
- * here is only logged as `Error`.
+ * The fixed names of the app's own errors and reports that can reach the repair or a restore. A name
+ * missing here is only logged as `Error`.
  */
 const KNOWN_NAMES: ReadonlySet<string> = new Set([
   // Reports of the repair without an error behind them.
@@ -29,13 +29,36 @@ const KNOWN_NAMES: ReadonlySet<string> = new Set([
   // Reports of the running restore after its marker (`run-restore.ts`).
   'RestoreStepUnexpectedError',
   'RestoreStartRefused',
-  // Guard, swap and marker.
+  // Reports of the running restore up to its marker, R8 included, without an error behind them.
+  'SafetyBackupEstimateIncomplete',
+  'RestoreStagingFailure',
+  'RestoreStagingKept',
+  'RestoreSafetyBackupRefused',
+  'SafetyBackupFailure',
+  'BackupWarning',
+  'FolderFallbackQuestionFailed',
+  'DeviceBackupExclusion',
+  // Leftover cleanup, staging, checks and safety backup.
+  'LeftoverCleanupFailedError',
+  'RestoreStagingError',
+  'BackupError',
+  'BackupArchiveError',
+  'NewEntryRefusedError',
+  'EntryNotAFileError',
+  'KeepMarkNotConfirmedError',
+  'BlockedNoteNotReadBackError',
+  // Guard, swap, marker and latch.
   'RestoreRecoveryGuardError',
   'RestoreSwapPathRefusedError',
   'RestoredConnectionNotClosedError',
   'RestoreMarkerReadError',
+  'RestoreMarkerWriteError',
+  'RestoreLatchFailedError',
   'HeaderCutShortError',
   // File adapters.
+  'BackupExclusionPathRefusedError',
+  'BackupExclusionFailedError',
+  'BackupExclusionUnavailableError',
   'FileStatPathRefusedError',
   'FileStatFailedError',
   'FileStatUnavailableError',
@@ -76,4 +99,12 @@ export function databaseStartReport(error: unknown): BackupReport {
   }
   const name = error instanceof Error ? error.name : OTHER_ERROR_NAME;
   return loggableRecoveryReport({ name, code: OTHER_ERROR_CODE, step: DATABASE_START_STEP });
+}
+
+/**
+ * The `ReportBackup` of a restore in the running app, with R8 and the note of a blocked restore: logs
+ * only what `loggableRecoveryReport` lets through, in development builds only.
+ */
+export function reportRestoreInDevelopment(report: BackupReport): void {
+  if (__DEV__) console.warn('Restore step reported', loggableRecoveryReport(report));
 }

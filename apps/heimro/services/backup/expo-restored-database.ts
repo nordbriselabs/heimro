@@ -41,6 +41,7 @@ import type { FileStat } from '../files/file-stat';
 import { UnexpectedEntryKindError } from './expo-leftover-files';
 import { confirmNamedEntry, type NamedEntryCheck } from './named-entry';
 import type { RestoredDatabase } from './restore-swap';
+import { orStuck } from './stuck-call';
 import type { OpenStep } from './unreadable-database';
 
 /** Part of the port's contract (`restore-swap.ts`); re-exported so existing imports keep working. */
@@ -91,6 +92,12 @@ export interface ExpoRestoredDatabaseOptions {
    * free storage. `open` rejects the same with and without it. Only R8 passes one. Must not throw.
    */
   readonly onOpenFailure?: (step: OpenStep, error: unknown) => void;
+  /**
+   * Called if opening the connection never ends (`orStuck`): `open` then stays pending, so the data lock
+   * stays held, and the app asks the user to close it. A connection that opens after that is closed at
+   * once, without a setup.
+   */
+  readonly onStuck: () => void;
 }
 
 /**
@@ -136,7 +143,10 @@ export function createExpoRestoredDatabase(
       telling('look-up', () => confirmNonEmptyFile(databaseFile));
       let client: SQLiteDatabase;
       try {
-        client = await openDatabaseAsync(DATABASE_FILE, NEW_CONNECTION, layout.dataDirectory);
+        client = await orStuck(
+          () => openDatabaseAsync(DATABASE_FILE, NEW_CONNECTION, layout.dataDirectory),
+          { onStuck: options.onStuck, onLate: closeConfirmed },
+        );
       } catch (error) {
         options.onOpenFailure?.('open', error);
         throw error;

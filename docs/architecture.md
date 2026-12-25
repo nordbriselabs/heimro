@@ -321,7 +321,15 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   over what the slot then holds; an end before R10 renews nothing. If the restored data is final, the
   counters that speak of the replaced data are reset right before
   (`services/housekeeping/replaced-data-counters.ts`, #365), also when the start repair finishes the
-  restore or may have finished it. Not wired on the device, and nothing calls it (#366, #289).
+  restore or may have finished it.
+- **The restore on the device (#366):** `runLiveRestore` (`apps/heimro/services/backup/expo-restore.ts`)
+  runs `runRestore` over the device adapters, the app's data lock, open-save guard and restart latch,
+  and `createHomeDatabaseStart`. No screen calls it yet (#289; a test checks that). R2 and R9 get the
+  same `BackupExclusion`. Every report, R8's included, is logged in development builds only and only
+  through `loggableRecoveryReport`. A check that hangs, or an open or close of a connection that does
+  not end within a minute (`stuck-call.ts`), never settles and keeps the data lock. `stuck-check.ts`
+  holds that for the backup and the restore together: every open request is told, and later ones are
+  refused as `check-stuck` until the app was closed.
 - **iOS device backup (ADR-0039):** the iOS-only local Expo module
   `apps/heimro/modules/backup-exclusion/` sets `isExcludedFromBackup` on `backups/`,
   `backup-work/`, `restore-staging/` and `snapshots/` – never on `data/`, a `data.*` folder, a

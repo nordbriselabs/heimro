@@ -550,7 +550,7 @@ describe('R8 after opening the database failed', () => {
         ended: { status: 'failed', failure: { reason: 'storage-full' } },
         connection: { close: expect.any(Function) },
       });
-      expect(console.warn).toHaveBeenCalledWith('Backup step reported', {
+      expect(console.warn).toHaveBeenCalledWith('Restore step reported', {
         name: 'RestoredConnectionNotClosedError',
         code: 'error',
         step: 'R8-reopen',
@@ -949,7 +949,7 @@ describe('R8 after a start that failed in the connection setup', () => {
         ...held,
         status: { ...held.status, restartRequired: true },
       });
-      expect(console.warn).toHaveBeenCalledWith('Backup step reported', {
+      expect(console.warn).toHaveBeenCalledWith('Restore step reported', {
         name: 'RestoredConnectionNotClosedError',
         code: 'error',
         step: 'R8-reopen',

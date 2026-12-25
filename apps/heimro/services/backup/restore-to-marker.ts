@@ -53,8 +53,8 @@
  * what the database slot and the note of a blocked restore say.
  *
  * Pure over injected dependencies. Only `run-restore.ts` calls it, with R10 to R12 as `afterMarker`: a
- * marker without the swap must never be written. **Not wired on the device** (#366). The copy of the
- * picked file is the screen's to delete (#289, ADR-0044).
+ * marker without the swap must never be written. The copy of the picked file is the screen's to delete
+ * (#289, ADR-0044).
  *
  * Logs: only `name`, `code` and `step` through `report`; never a path or an error's own text.
  */

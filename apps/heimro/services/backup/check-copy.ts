@@ -6,6 +6,8 @@
  */
 import type { CheckCopy, OpenCheckCopy, OpenedCheckCopy, SyncDatabase } from '@nordbrise/home-core';
 
+import { atMostOnce, orStuck } from './stuck-call';
+
 /**
  * The calls the opener makes on a connection, as expo-sqlite's `SQLiteDatabase` has them. Only
  * the database's own methods, each of which finishes its statement (#127): no `prepare*`, no
@@ -39,10 +41,11 @@ export interface OpenCheckCopyDeps {
    */
   openConnection(path: string): Promise<OpenedConnection>;
   /**
-   * Called once when the schema load has timed out and still not settled after the grace period.
-   * The open then stays pending for good, and the app asks the user to close the app; the next
-   * normal start's cleanup removes the copy (ADR-0012 R4 (a)). If it throws, the error is dropped:
-   * the open has no one left to report it to.
+   * Called at most once per open: when the schema load has timed out and still not settled after the
+   * grace period, or when opening or closing the connection never ends (`orStuck`). The open, or the
+   * close of the copy, then stays pending for good, and the app asks the user to close the app; the
+   * next normal start's cleanup removes the copy (ADR-0012 R4 (a)). If it throws, the error is
+   * dropped: the open has no one left to report it to.
    */
   onStuck(): void;
   /**
@@ -109,6 +112,10 @@ const TIMED_OUT = 'timed-out';
  * If step 3 or 4 fails, the connection is closed before the open rejects with the error, so no
  * connection stays open (ADR-0012 R9). `setUpConnection` is not run: home-core runs it.
  *
+ * If step 2 or a close of the connection never ends, `onStuck` is called after
+ * `CONNECTION_CALL_TIMEOUT_MS` and the call stays pending (#366). A connection that opens after that is
+ * closed at once.
+ *
  * @throws what `readHeader`, `openConnection`, the pragmas or the schema load throw; a failing
  *   close after one of them joins it in an `AggregateError` whose `cause` is the first error. A
  *   failing interrupt or close after a timeout rejects too, once the load has settled.
@@ -117,14 +124,18 @@ export function createOpenCheckCopy(deps: OpenCheckCopyDeps): OpenCheckCopy {
   const timing = deps.timing ?? CHECK_COPY_TIMING;
   return async (path) => {
     const header = await deps.readHeader(path);
-    const { connection: opened, db } = await deps.openConnection(path);
-    const connection = reportingFailedClose(opened, () => deps.onNotClosed?.());
+    const onStuck = atMostOnce(() => deps.onStuck());
+    const { connection: opened, db } = await orStuck(() => deps.openConnection(path), {
+      onStuck,
+      onLate: (late) => late.connection.closeAsync(),
+    });
+    const connection = watchingClose(opened, { onStuck, onNotClosed: () => deps.onNotClosed?.() });
     const hardened = await settle(() => setHardeningPragmas(connection));
     if (hardened.failed) throw await closeAfterFailure(connection, hardened.error);
     const load = settle(() => connection.getFirstAsync(SCHEMA_LOAD));
     const loaded = await withinTimeout(load, timing.schemaLoadTimeoutMs);
     if (loaded === TIMED_OUT) {
-      return interruptUntilSettled({ connection, load, timing, onStuck: deps.onStuck });
+      return interruptUntilSettled({ connection, load, timing, onStuck });
     }
     if (loaded.failed) throw await closeAfterFailure(connection, loaded.error);
     const copy: CheckCopy = { header, db, close: () => connection.closeAsync() };
@@ -132,10 +143,13 @@ export function createOpenCheckCopy(deps: OpenCheckCopyDeps): OpenCheckCopy {
   };
 }
 
-/** Decorator: `connection`, which calls `onNotClosed` whenever its close fails. */
-function reportingFailedClose(
+/**
+ * Decorator: `connection`, which calls `onNotClosed` whenever its close fails and `onStuck` if the
+ * close never ends.
+ */
+function watchingClose(
   connection: CheckConnection,
-  onNotClosed: () => void,
+  { onStuck, onNotClosed }: { readonly onStuck: () => void; readonly onNotClosed: () => void },
 ): CheckConnection {
   return {
     runAsync: (source) => connection.runAsync(source),
@@ -143,7 +157,7 @@ function reportingFailedClose(
     interruptSync: () => connection.interruptSync(),
     closeAsync: async () => {
       try {
-        await connection.closeAsync();
+        await orStuck(() => connection.closeAsync(), { onStuck });
       } catch (error) {
         onNotClosed();
         throw error;
@@ -184,6 +198,7 @@ interface TimedOutLoad {
   /** The schema load that timed out, still running. */
   readonly load: Promise<Settled>;
   readonly timing: CheckCopyTiming;
+  /** Never throws. */
   readonly onStuck: () => void;
 }
 
@@ -210,7 +225,7 @@ function interruptUntilSettled(timedOut: TimedOutLoad): Promise<OpenedCheckCopy>
     const interval = setInterval(interrupt, timing.interruptIntervalMs);
     const grace = setTimeout(() => {
       stuck = true;
-      callOnStuck(timedOut.onStuck);
+      timedOut.onStuck();
     }, timing.gracePeriodMs);
     void timedOut.load.then(async () => {
       clearInterval(interval);
@@ -234,18 +249,6 @@ function interruptUntilSettled(timedOut: TimedOutLoad): Promise<OpenedCheckCopy>
       }
     });
   });
-}
-
-/**
- * Calls `onStuck` from the grace timer. An error it throws is dropped on purpose: the open stays
- * pending and has no one to reject to, and thrown from a timer it would be an uncaught error.
- */
-function callOnStuck(onStuck: () => void): void {
-  try {
-    onStuck();
-  } catch (error) {
-    void error;
-  }
 }
 
 /** Closes `connection` after `error` and returns what the open rejects with. */

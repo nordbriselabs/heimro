@@ -87,7 +87,11 @@ async function restore(): Promise<StartAfterRestoreResult> {
     reportError: () => undefined,
     scope,
   });
-  const database = createExpoRestoredDatabase({ fileStat: files.fileStat, setUp: start.setUp });
+  const database = createExpoRestoredDatabase({
+    fileStat: files.fileStat,
+    setUp: start.setUp,
+    onStuck: () => undefined,
+  });
   const outcome = await swapRestoredData({
     files,
     database: { ...database, writeNumber: () => undefined },

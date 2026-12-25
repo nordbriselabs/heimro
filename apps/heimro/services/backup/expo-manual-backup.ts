@@ -34,26 +34,7 @@ import {
 } from './manual-backup';
 import { findShareableManualBackups, type ShareableManualBackup } from './previous-manual-backup';
 import { ShareableZip } from './shareable-zip';
-
-/**
- * Set once the check of a copy hung for good (`check-copy.ts`): that backup never settles and holds
- * the data lock until the app is closed, so a new one would wait forever.
- */
-let checkIsStuck = false;
-
-/**
- * Every request that has not settled. More than one is open when the user left the screen during a
- * backup and started the next one, which waits for the lock the first one holds.
- */
-const openRequests = new Set<CreateBackupRequest>();
-
-/** Refuses every later backup and tells every open request, since none of them can end any more. */
-function markCheckStuck(): void {
-  checkIsStuck = true;
-  const waiting = [...openRequests];
-  openRequests.clear();
-  for (const request of waiting) request.onStuck();
-}
+import { checkIsStuck, markCheckStuck, toldIfStuck } from './stuck-check';
 
 /** Why no backup can be made right now, or null if one can; the screen reads it when it opens. */
 export function liveNoBackupReason(): NoBackupReason | null {
@@ -61,16 +42,17 @@ export function liveNoBackupReason(): NoBackupReason | null {
   return source.kind === 'none' ? source.reason : null;
 }
 
-/** "Backup erstellen" on the device, see `createManualBackup`. */
+/**
+ * "Backup erstellen" on the device, see `createManualBackup`. If a backup or restore hangs for good,
+ * every open request is told, and no later one starts (`stuck-check.ts`).
+ */
 export async function createLiveManualBackup(
   request: CreateBackupRequest,
 ): Promise<CreateBackupOutcome> {
-  openRequests.add(request);
-  try {
-    return await runLiveManualBackup(request);
-  } finally {
-    openRequests.delete(request);
-  }
+  return toldIfStuck(
+    () => request.onStuck(),
+    () => runLiveManualBackup(request),
+  );
 }
 
 function runLiveManualBackup(request: CreateBackupRequest): Promise<CreateBackupOutcome> {
@@ -89,7 +71,7 @@ function runLiveManualBackup(request: CreateBackupRequest): Promise<CreateBackup
     steps: endingBlockedNote(
       createExpoBackupSteps({
         liveDatabase: () => connectionIfStillHeld(started),
-        onStuck: markCheckStuck,
+        onStuck: () => markCheckStuck(),
         signal: request.signal,
       }),
     ),
@@ -158,7 +140,7 @@ function startedDatabase(): StartedDatabase | undefined {
  * mode offers it (`safeModeMessageKeys`): with a connection, enough storage and no restart needed.
  */
 function sourceOf(started: StartedDatabase | undefined): BackupSource {
-  if (checkIsStuck) return { kind: 'none', reason: 'check-stuck' };
+  if (checkIsStuck()) return { kind: 'none', reason: 'check-stuck' };
   if (started === undefined) return { kind: 'none', reason: 'not-opened' };
   const { status, connection } = started;
   if (status.kind === 'ready') {

@@ -129,6 +129,7 @@ function runSwap(
   const database = createExpoRestoredDatabase({
     fileStat: loadStoredFileStat(),
     setUp: start.setUp,
+    onStuck: () => undefined,
   });
   return swapRestoredData({
     files: swapFiles(),
