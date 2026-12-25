@@ -40,7 +40,7 @@ import { reportingThatNeverThrows, type ReportError } from '../report-safely';
 import { settledWithin } from '../settled-within';
 import type { ReportBackup } from './backup-service';
 import type { DataLock } from './data-lock';
-import type { RestoreLatch } from './restore-latch';
+import { takeRestoreLatch, type RestoreLatch } from './restore-latch';
 import {
   recoverInterruptedRestore,
   type RestoreRecoveryFailure,
@@ -329,7 +329,7 @@ function createRun(options: RunRestoreRecoveryOptions, trigger: RecoveryTrigger)
       return failedHere('crash-guard');
     }
 
-    const latch = takeLatch();
+    const latch = takeRestoreLatch(options.loadLatch);
     if (latch === 'latch-held') {
       const result = failedHere(latch, true);
       putBackRecoveryGuard(entry, guard);
@@ -346,21 +346,6 @@ function createRun(options: RunRestoreRecoveryOptions, trigger: RecoveryTrigger)
     if (!strayConnection) release(latch);
     leaveRecoveryGuard(guard);
     return result;
-  }
-
-  /** The latch if this run took it, else why not. */
-  function takeLatch(): RestoreLatch | 'load-latch' | 'take-latch' | 'latch-held' {
-    let latch: RestoreLatch;
-    try {
-      latch = options.loadLatch();
-    } catch {
-      return 'load-latch';
-    }
-    try {
-      return latch.acquire() ? latch : 'latch-held';
-    } catch {
-      return 'take-latch';
-    }
   }
 
   /** A failure is only reported: a later run in this process then asks for a restart. */

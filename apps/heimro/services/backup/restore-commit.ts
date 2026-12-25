@@ -40,7 +40,7 @@ import {
 } from '../files/backup-exclusion';
 import { reportingThatNeverThrows } from '../report-safely';
 import type { ReportBackup } from './backup-service';
-import type { RestoreLatch } from './restore-latch';
+import { takeRestoreLatch, type RestoreLatch } from './restore-latch';
 import {
   RestoreMarkerInvalidError,
   RestoreMarkerPathRefusedError,
@@ -128,7 +128,7 @@ export async function commitRestore(options: CommitRestoreOptions): Promise<Comm
     return notWritten(false);
   }
 
-  const latch = takeLatch(options.loadLatch);
+  const latch = takeRestoreLatch(options.loadLatch);
   if (typeof latch === 'string') {
     reportStep(latch);
     return notWritten(latch === 'latch-held');
@@ -158,23 +158,6 @@ export async function commitRestore(options: CommitRestoreOptions): Promise<Comm
 
 function notWritten(restartRequired: boolean): CommitRestoreOutcome {
   return { status: 'not-written', restartRequired };
-}
-
-/** The latch if this run took it, else why not. */
-function takeLatch(
-  load: () => RestoreLatch,
-): RestoreLatch | 'load-latch' | 'take-latch' | 'latch-held' {
-  let latch: RestoreLatch;
-  try {
-    latch = load();
-  } catch {
-    return 'load-latch';
-  }
-  try {
-    return latch.acquire() ? latch : 'latch-held';
-  } catch {
-    return 'take-latch';
-  }
 }
 
 /** What a failed write means for the restore. */
