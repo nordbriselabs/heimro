@@ -457,6 +457,12 @@ describe('repairBehindNotice', () => {
       { status: 'restored', started: READY },
       ['counters', 'data access', 'cleanup', 'housekeeping'],
     ],
+    // The restored data can have won without a readable marker (#365).
+    [
+      'repaired',
+      { status: 'repaired', started: READY },
+      ['counters', 'data access', 'cleanup', 'housekeeping'],
+    ],
     // From here on the data are the same, so the counters stay (#365).
     ['undone', { ...UNDONE, started: READY }, ['data access', 'cleanup', 'housekeeping']],
     [
