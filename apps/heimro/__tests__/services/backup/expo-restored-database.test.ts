@@ -14,6 +14,7 @@ import {
   type ExpoRestoredDatabaseOptions,
   type RestoredConnection,
 } from '../../../services/backup/expo-restored-database';
+import { CONNECTION_CALL_TIMEOUT_MS } from '../../../services/backup/stuck-call';
 import { InvalidFileUriError } from '../../../services/database/paths';
 import { UnsupportedDocumentPathError } from '../../../services/database/start-database';
 import { createFakeFileStat, type FakeFileStat } from '../../../test-support/fake-file-stat';
@@ -26,6 +27,8 @@ interface FakePlatform {
   openError: Error | null;
   /** If set, runs while opening, before the connection is returned: a change racing the open. */
   duringOpen: (() => void) | null;
+  /** If set, the connection is returned only once it resolves. */
+  openGate: Promise<void> | null;
   /** If set, Drizzle throws it instead of wrapping the connection. */
   drizzleError: Error | null;
   /** The rows `PRAGMA quick_check` returns, or the error it rejects with. */
@@ -44,6 +47,7 @@ jest.mock('expo-file-system', () => {
     documentUri: '',
     openError: null,
     duringOpen: null,
+    openGate: null,
     drizzleError: null,
     quickCheck: [],
     closeError: null,
@@ -85,6 +89,7 @@ jest.mock('expo-sqlite', () => {
     openDatabaseAsync: (name: string, options: unknown, directory?: string) => {
       fake.calls.push(`openDatabaseAsync ${name} ${JSON.stringify(options)} ${directory}`);
       fake.duringOpen?.();
+      if (fake.openGate !== null) return fake.openGate.then(() => client(name));
       return fake.openError === null
         ? Promise.resolve(client(name))
         : Promise.reject(fake.openError);
@@ -113,8 +118,9 @@ let stat: FakeFileStat;
 let setUpCalls: unknown[];
 let setUpError: Error | null;
 
-function createDatabase(options: Pick<ExpoRestoredDatabaseOptions, 'onOpenFailure'> = {}) {
+function createDatabase(options: Partial<ExpoRestoredDatabaseOptions> = {}) {
   return createExpoRestoredDatabase({
+    onStuck: () => undefined,
     ...options,
     fileStat: stat,
     setUp: (database) => {
@@ -130,6 +136,7 @@ beforeEach(() => {
   fake.documentUri = `file://${DOCUMENTS}/`;
   fake.openError = null;
   fake.duringOpen = null;
+  fake.openGate = null;
   fake.drizzleError = null;
   fake.quickCheck = [{ quick_check: 'ok' }];
   fake.closeError = null;
@@ -247,6 +254,33 @@ describe('createExpoRestoredDatabase', () => {
 
       await expect(createDatabase().open()).rejects.toThrow('SQLITE_CANTOPEN');
       expect(fake.calls).toEqual([OPEN_CALL]);
+    });
+
+    it('tells once if opening never ends, and closes a connection that comes later (#366)', async () => {
+      jest.useFakeTimers();
+      try {
+        let openLate = (): void => undefined;
+        fake.openGate = new Promise((resolve) => {
+          openLate = resolve;
+        });
+        const onStuck = jest.fn();
+        const settled = jest.fn();
+        void createDatabase({ onStuck }).open().then(settled, settled);
+
+        await jest.advanceTimersByTimeAsync(CONNECTION_CALL_TIMEOUT_MS - 1);
+        expect(onStuck).not.toHaveBeenCalled();
+        await jest.advanceTimersByTimeAsync(1);
+        expect(onStuck).toHaveBeenCalledTimes(1);
+
+        openLate();
+        await jest.advanceTimersByTimeAsync(CONNECTION_CALL_TIMEOUT_MS);
+
+        expect(fake.calls).toEqual([OPEN_CALL, 'closeSync', 'isInTransactionSync']);
+        expect(settled).not.toHaveBeenCalled();
+        expect(onStuck).toHaveBeenCalledTimes(1);
+      } finally {
+        jest.useRealTimers();
+      }
     });
 
     it.each([

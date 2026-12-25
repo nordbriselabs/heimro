@@ -1,7 +1,7 @@
 /**
  * Wiring: R8 of a running restore on the device (`restore-safety-backup.ts`), over the database slot
  * and the steps of the manual backup (`expo-backup-steps.ts`). Importing this file opens nothing and
- * loads no native module of ours. Nothing calls it yet (#366).
+ * loads no native module of ours. The restore on the device runs it as its R8 (`expo-restore.ts`).
  */
 import { setUpConnection } from '@nordbrise/home-core';
 import { Paths } from 'expo-file-system';
@@ -11,12 +11,13 @@ import { DATA_FOLDER, fileUriToPath, joinPath } from '../database/paths';
 import type { OpenedDatabase } from '../database/start-database';
 import { createDeviceBackupExclusion } from '../files/expo-backup-exclusion';
 import { lazyFileStat } from '../files/lazy-file-stat';
-import { reportBackupInDevelopment, type CancelSignal } from './backup-service';
+import type { CancelSignal } from './backup-service';
 import { createExpoBackupSteps, createExpoManualBackupFiles } from './expo-backup-steps';
 import { createLiveBlockedNote } from './expo-restore-blocked-note';
 import { asOpenedDatabase, createExpoRestoredDatabase } from './expo-restored-database';
 import { installedBuild } from './expo-start-cleanup';
 import { confirmNamedEntry } from './named-entry';
+import { reportRestoreInDevelopment } from './restore-recovery-log';
 import {
   runRestoreSafetyBackup,
   type RestoreSafetyBackupOutcome,
@@ -28,7 +29,10 @@ import { unreadableDatabaseKind } from './unreadable-database';
 /** What the running restore passes to R8. */
 export interface LiveRestoreSafetyBackupRequest {
   readonly signal: CancelSignal;
-  /** The check of the copy hangs for good (`check-copy.ts`): R8 then never settles. */
+  /**
+   * The check of the copy (`check-copy.ts`) or opening `data/home.db` hangs for good: R8 then never
+   * settles.
+   */
   readonly onStuck: () => void;
 }
 
@@ -46,7 +50,7 @@ export async function runLiveRestoreSafetyBackup({
   return runRestoreSafetyBackup({
     files: createExpoManualBackupFiles(),
     createSteps: (source) => createExpoBackupSteps({ ...source, onStuck, signal }),
-    loadOpener,
+    loadOpener: (onUnreadable) => loadOpener(onUnreadable, onStuck),
     blockedNote: createLiveBlockedNote(installedBuild()),
     isDataFolderInPlace,
     deviceBackup: {
@@ -54,7 +58,7 @@ export async function runLiveRestoreSafetyBackup({
       exclusion: createDeviceBackupExclusion(),
     },
     signal,
-    report: reportBackupInDevelopment,
+    report: reportRestoreInDevelopment,
   });
 }
 
@@ -83,10 +87,12 @@ function isDataFolderInPlace(): boolean {
  */
 function loadOpener(
   onUnreadable: (unreadable: UnreadableData) => void,
+  onStuck: () => void,
 ): () => Promise<OpenedDatabase> {
   const database = createExpoRestoredDatabase({
     fileStat: loadStoredFileStat(),
     setUp: setUpConnection,
+    onStuck,
     onOpenFailure: (step, error) => {
       const kind = unreadableDatabaseKind(step, error);
       if (kind === null) return;

@@ -1,0 +1,184 @@
+/**
+ * Wiring: a restore in the running app on the device (`run-restore.ts`), over the app's data lock, its
+ * open-save guard, the restart latch, the database slot and the expo adapters of R0 to R12. The start
+ * repair after a restore that was cut off is `expo-restore-recovery.ts`.
+ *
+ * **Nothing in `app/` or `features/` may call it yet**: the restore screen comes with #289.
+ *
+ * **Loading.** Importing this file opens nothing and loads no native module of `modules/`. A run loads
+ * `StoredFileStat` only under the data lock, after the database slot let the restore start, so a module
+ * that does not load only refuses the restore, before anything was changed.
+ *
+ * **Logs.** Everything a run reports goes through `reportRestoreInDevelopment`: fixed names only, since
+ * the `name` of a foreign error can carry a path, and only in development builds.
+ */
+import { systemClock } from '@nordbrise/home-core';
+import { Paths } from 'expo-file-system';
+
+import { loadRestoreLatch, loadStoredFileStat } from '../../modules/stored-file-stat';
+import { loadRuntimeCount } from '../../modules/stored-file-stat/runtime-count';
+import { renewLiveDataAccess } from '../data-access/live-data-access';
+import { createHomeDatabaseStart } from '../database/live-database';
+import { heldDatabase } from '../database/live-database-slot';
+import type { StartedDatabase } from '../database/start-database';
+import {
+  createDeviceBackupExclusion,
+  isBackupExclusionUnavailable,
+} from '../files/expo-backup-exclusion';
+import { appFileSaveGuard } from '../files/file-save-guard';
+import { lazyFileStat } from '../files/lazy-file-stat';
+import { resetCountersOfReplacedData } from '../housekeeping/replaced-data-counters';
+import { appDataLock } from './data-lock';
+import { createExpoManualBackupFiles } from './expo-backup-steps';
+import {
+  createExpoOpenCheckCopy,
+  openExpoScratchDatabase,
+  readDatabaseHeader,
+} from './expo-check-copy';
+import { createExpoLeftoverFiles } from './expo-leftover-files';
+import { createLiveBlockedNote, endingDatabaseNote } from './expo-restore-blocked-note';
+import { createExpoRestoreMarkerFiles } from './expo-restore-marker-files';
+import { runLiveRestoreSafetyBackup } from './expo-restore-safety-backup';
+import { createExpoRestoreSwapFiles } from './expo-restore-swap-files';
+import {
+  asOpenedDatabase,
+  createExpoRestoredDatabase,
+  type RestoredConnection,
+} from './expo-restored-database';
+import { createExpoStagingFiles } from './expo-staging-files';
+import { installedBuild } from './expo-start-cleanup';
+import { createExpoSupportDataFiles } from './expo-support-data';
+import { prepareRestore } from './restore-preparation';
+import { databaseStartReport, reportRestoreInDevelopment } from './restore-recovery-log';
+import type { PickedBackupFile, StageBackupOptions } from './restore-staging';
+import type { BeginRestoreOptions } from './restore-start';
+import type { RestoreSource } from './restore-swap';
+import type { RestoreToMarkerOptions } from './restore-to-marker';
+import { runRestore, type RestoreOutcome, type RunRestoreOptions } from './run-restore';
+import { createNobleSha256 } from './sha256';
+import { checkIsStuck, markCheckStuck, toldIfStuck } from './stuck-check';
+
+/** What the restore screen passes (#289). */
+export interface LiveRestoreRequest {
+  /** The copy of the picked file; it stays the screen's to delete (ADR-0044). */
+  readonly picked: PickedBackupFile;
+  /** What the user restores from: `safety-zip` for the app's own safety backup. */
+  readonly source: RestoreSource;
+  /** Cancels the restore until `onCommitting`, also while it waits. */
+  readonly signal: BeginRestoreOptions['signal'];
+  /** The second confirmation of the folder fallback, asked while the data lock is held. */
+  readonly questions: RestoreToMarkerOptions<never>['questions'];
+  /** See `BeginRestoreOptions.onWaitingForSave`. */
+  readonly onWaitingForSave: () => void;
+  /** The bytes copied so far and their total, see `StageBackupOptions.onProgress`. */
+  readonly onProgress: NonNullable<StageBackupOptions['onProgress']>;
+  /** See `RestoreToMarkerOptions.onCommitting`: from now on a cancel does nothing. */
+  readonly onCommitting: () => void;
+  /**
+   * This restore, or a backup or restore it waits for, hangs for good: `runLiveRestore` then never
+   * settles, and only closing the app completely helps. Called at most once.
+   */
+  readonly onStuck: () => void;
+}
+
+/** How a restore on the device ended. */
+export interface LiveRestoreResult {
+  readonly outcome:
+    | RestoreOutcome
+    /** An earlier backup or restore hangs and holds the data lock until the app is closed. */
+    | { readonly status: 'refused'; readonly reason: 'check-stuck' };
+  /**
+   * What the database slot holds now, whatever the outcome. The screen shows this and never what it
+   * knew before: R8 can have closed the connection of the start although the restore then ended.
+   */
+  readonly database: StartedDatabase | undefined;
+}
+
+/**
+ * Restores the picked backup on the device, see `runRestore`.
+ *
+ * @throws {InvalidFileUriError} if the document directory is no `file://` URI, and what else
+ *   `runRestore` throws for a wiring error, before anything was changed. Its text may hold a path: show
+ *   and log only a fixed one.
+ */
+export async function runLiveRestore(request: LiveRestoreRequest): Promise<LiveRestoreResult> {
+  const outcome = checkIsStuck()
+    ? ({ status: 'refused', reason: 'check-stuck' } as const)
+    : await toldIfStuck(
+        () => request.onStuck(),
+        () => runRestore(liveOptions(request)),
+      );
+  return { outcome, database: heldDatabase() };
+}
+
+/** The dependencies of one restore. Loads, opens and changes nothing itself. */
+function liveOptions(request: LiveRestoreRequest): RunRestoreOptions<RestoredConnection> {
+  const report = reportRestoreInDevelopment;
+  const fileStat = lazyFileStat(loadStoredFileStat);
+  const leftoverFiles = createExpoLeftoverFiles(loadStoredFileStat);
+  // One instance for R2 and R9: it remembers whether the native module could be loaded, so a staging
+  // that R2 excluded from the device backup can never become `data/` unnoticed (ADR-0039 §3).
+  const backupExclusion = createDeviceBackupExclusion();
+  const onStuck = (): void => markCheckStuck();
+  const homeStart = createHomeDatabaseStart((error) => report(databaseStartReport(error)));
+  return {
+    start: {
+      guard: appFileSaveGuard(),
+      lock: appDataLock(),
+      cleanup: {
+        files: leftoverFiles,
+        now: () => Date.now(),
+        reportError: ({ name, code, step }) => report({ name, code, step }),
+        // As in the start cleanup: the database start, the only writer of these files, has run.
+        snapshotWritesSettled: () => heldDatabase() !== undefined,
+      },
+      loadRuntimeCount,
+      loadLatch: loadRestoreLatch,
+      onWaitingForSave: request.onWaitingForSave,
+    },
+    prepare: (step) =>
+      prepareRestore({
+        ...step,
+        picked: request.picked,
+        stagingFiles: createExpoStagingFiles(fileStat),
+        cleanupFiles: leftoverFiles,
+        dataFiles: createExpoSupportDataFiles(),
+        createSha256: createNobleSha256,
+        availableDiskSpace: () => Paths.availableDiskSpace,
+        onProgress: request.onProgress,
+        backupExclusion,
+        liveDatabase: () => heldDatabase()?.connection?.database ?? null,
+        readStagedHeader: readDatabaseHeader,
+        createOpenCheckCopy: createExpoOpenCheckCopy,
+        openScratchDatabase: openExpoScratchDatabase,
+        clock: systemClock,
+        report,
+      }),
+    safetyBackup: runLiveRestoreSafetyBackup,
+    questions: request.questions,
+    blockedNote: createLiveBlockedNote(installedBuild()),
+    commit: {
+      now: () => Date.now(),
+      backupExclusion,
+      isExclusionUnavailable: isBackupExclusionUnavailable,
+      loadLatch: loadRestoreLatch,
+      markerFiles: createExpoRestoreMarkerFiles(fileStat, leftoverFiles),
+    },
+    files: createExpoManualBackupFiles(),
+    signal: request.signal,
+    onStuck,
+    onCommitting: request.onCommitting,
+    report,
+    swap: {
+      files: createExpoRestoreSwapFiles(fileStat, leftoverFiles),
+      source: request.source,
+      createDatabase: (setUp) => createExpoRestoredDatabase({ fileStat, setUp, onStuck }),
+      asOpenedDatabase,
+      startDeps: homeStart.deps,
+      // As after the start repair: this start comes after the start cleanup, which ends that note.
+      startDatabase: endingDatabaseNote(() => homeStart.start()),
+    },
+    resetCountersOfReplacedData,
+    renewDataAccess: () => void renewLiveDataAccess(),
+  };
+}

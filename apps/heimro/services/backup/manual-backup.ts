@@ -52,7 +52,7 @@ export type NoBackupReason =
   | 'restore-recovery-failed'
   /** A ROLLBACK failed, at the start or later: only a full restart opens the database again. */
   | 'restart-required'
-  /** The check of an earlier backup hangs and holds the data lock until the app is closed. */
+  /** An earlier backup or restore hangs and holds the data lock until the app is closed. */
   | 'check-stuck';
 
 /** What a backup would read: the live database in its mode, or nothing. */
@@ -67,7 +67,10 @@ export interface CreateBackupRequest {
   /** Aborted when the user cancels or leaves the screen. */
   readonly signal: CancelSignal;
   readonly onPhase: (phase: BackupPhase) => void;
-  /** The check of the copy hangs for good: `createManualBackup` then never settles. */
+  /**
+   * This backup, or a restore or backup it waits for, hangs for good: `createManualBackup` then never
+   * settles.
+   */
   readonly onStuck: () => void;
   readonly ask: AskDialog;
 }

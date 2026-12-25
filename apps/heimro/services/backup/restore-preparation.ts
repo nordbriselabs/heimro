@@ -28,7 +28,7 @@
  * so the caller keeps the data lock until the user closes the app.
  *
  * The caller holds the data lock and ran the leftover cleanup (R0, `runDataOperation`):
- * `restore-to-marker.ts` runs it as its R1–R7. Not wired on the device yet (#366).
+ * `restore-to-marker.ts` runs it as its R1–R7; `expo-restore.ts` wires the device.
  *
  * Logs: only `name`, `code` and `step` through `report`; never a `cause`, a `message`, a path or a
  * file name (ADR-0012 §11).

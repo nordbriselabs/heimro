@@ -48,7 +48,7 @@
  * Nothing after the marker rejects: an error of a step can carry a path in its `name` or `message`, so
  * only fixed names get out (`loggableRecoveryReport`).
  *
- * Pure over injected dependencies. **Not wired on the device, and nothing calls it** (#366, #289).
+ * Pure over injected dependencies; `expo-restore.ts` wires the device. **No screen calls it yet** (#289).
  */
 import { closeBeforeSwap } from '../database/close-before-swap';
 import { lockForRestoreRecovery } from '../database/hold-restore-recovery-failed';

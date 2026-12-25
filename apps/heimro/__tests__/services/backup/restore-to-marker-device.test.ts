@@ -639,7 +639,8 @@ describe('from R0 to R12 and the open database (#364)', () => {
       swap: {
         files: createExpoRestoreSwapFiles(fileStat, createExpoLeftoverFiles(loadStoredFileStat)),
         source: 'other',
-        createDatabase: (setUp) => createExpoRestoredDatabase({ fileStat, setUp }),
+        createDatabase: (setUp) =>
+          createExpoRestoredDatabase({ fileStat, setUp, onStuck: toMarker.onStuck }),
         asOpenedDatabase,
         startDeps: deps,
         startDatabase: start,

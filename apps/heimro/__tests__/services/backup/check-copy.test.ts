@@ -7,6 +7,7 @@ import {
   type CheckConnection,
   type OpenCheckCopyDeps,
 } from '../../../services/backup/check-copy';
+import { CONNECTION_CALL_TIMEOUT_MS } from '../../../services/backup/stuck-call';
 
 const COPY_PATH = '/doc/backup-work/home.db';
 const HEADER = new Uint8Array([83, 81, 76]);
@@ -388,6 +389,71 @@ describe('createOpenCheckCopy', () => {
       expect(rejection).toBeInstanceOf(AggregateError);
       expect((rejection as AggregateError).errors).toEqual([interruptError, closeError]);
       expect((rejection as AggregateError).cause).toBe(interruptError);
+    });
+  });
+
+  // The data lock stays held then, so the user has to hear of it (#366).
+  describe('a connection that never opens or closes', () => {
+    it('asks to close the app, stays pending and closes a connection that opens later', async () => {
+      const late = deferred();
+      const connection = fakeConnection();
+      const { deps, onStuck } = harness({
+        openConnection: () => late.promise.then(() => ({ connection, db: DRIZZLE_DB })),
+      });
+      const open = track(createOpenCheckCopy(deps)(COPY_PATH));
+
+      await jest.advanceTimersByTimeAsync(CONNECTION_CALL_TIMEOUT_MS - 1);
+      expect(onStuck).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+      expect(onStuck).toHaveBeenCalledTimes(1);
+
+      late.resolve(undefined);
+      await jest.advanceTimersByTimeAsync(CONNECTION_CALL_TIMEOUT_MS);
+
+      expect(connection.calls).toEqual(['close']);
+      expect(open.state()).toBe('pending');
+      expect(onStuck).toHaveBeenCalledTimes(1);
+    });
+
+    /** `harness` whose connection never ends its close. */
+    function hangingClose(): Harness & { readonly onNotClosed: jest.Mock<() => void> } {
+      const onNotClosed = jest.fn();
+      const made = harness({ onNotClosed });
+      made.connection.closeAsync = () => {
+        made.connection.calls.push('close');
+        return new Promise(() => undefined);
+      };
+      return { ...made, onNotClosed };
+    }
+
+    it('asks to close the app if the close of the copy never ends', async () => {
+      const { deps, onStuck, onNotClosed } = hangingClose();
+      const opened = await createOpenCheckCopy(deps)(COPY_PATH);
+      if (opened.status !== 'opened') throw new Error('expected an opened copy');
+      const settled = jest.fn();
+      void opened.copy.close().then(settled, settled);
+
+      await jest.advanceTimersByTimeAsync(CONNECTION_CALL_TIMEOUT_MS);
+
+      expect(onStuck).toHaveBeenCalledTimes(1);
+      expect([settled.mock.calls, onNotClosed.mock.calls]).toEqual([[], []]);
+    });
+
+    it.each([
+      ['a load that timed out', gracePeriodMs - 1],
+      ['a load that hung', gracePeriodMs],
+    ])('asks only once if the close after %s never ends', async (_label, settlesAfterMs) => {
+      const { connection, deps, onStuck } = hangingClose();
+      connection.load = deferred();
+      const open = track(createOpenCheckCopy(deps)(COPY_PATH));
+      await jest.advanceTimersByTimeAsync(schemaLoadTimeoutMs + settlesAfterMs);
+      connection.load.reject(new Error('interrupted'));
+
+      await jest.advanceTimersByTimeAsync(CONNECTION_CALL_TIMEOUT_MS);
+
+      expect(connection.calls.at(-1)).toBe('close');
+      expect(onStuck).toHaveBeenCalledTimes(1);
+      expect(open.state()).toBe('pending');
     });
   });
 

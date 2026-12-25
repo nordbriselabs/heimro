@@ -9,7 +9,6 @@ import { loadStoredFileStat } from '../../modules/stored-file-stat';
 import { setupRanAtStart } from '../database/checkpoint-connection';
 import { fileUriToPath, pathToFileUri } from '../database/paths';
 import type { StartedDatabase } from '../database/start-database';
-import { reportBackupInDevelopment } from './backup-service';
 import {
   endBlockedNote,
   endDatabaseNote,
@@ -19,9 +18,10 @@ import {
   type BlockedNoteFiles,
   type BlockedNoteOptions,
 } from './restore-blocked-note';
+import { reportRestoreInDevelopment } from './restore-recovery-log';
 import type { BlockedNotePort } from './restore-safety-backup';
 
-const LIVE: BlockedNoteOptions = { loadFiles, report: reportBackupInDevelopment };
+const LIVE: BlockedNoteOptions = { loadFiles, report: reportRestoreInDevelopment };
 
 /** The note for R8 and the chosen folder way, of the installed `build`. */
 export function createLiveBlockedNote(build: string): BlockedNotePort {
