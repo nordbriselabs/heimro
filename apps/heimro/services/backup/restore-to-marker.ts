@@ -37,6 +37,13 @@
  * | `marker-may-exist`         | R9: the marker of this run may have landed                | nothing         |
  * | `unexpected`               | a step threw what no contract names                       | nothing         |
  *
+ * After `marker-may-exist` and `unexpected` the connection that R8 opened only for itself is still
+ * closed: closing is no delete, and no R10 follows in this process.
+ *
+ * **An error of `afterMarker`** is no outcome: it reaches the caller unchanged. `restore.json` is
+ * there then and the swap may be half done, so the slot is locked the same way first, and nothing is
+ * deleted or closed: only the next start of the app goes on, by what it finds (ADR-0012 §5).
+ *
  * **Cancel.** It counts up to the moment right before R9 and never after: `onCommitting` is called
  * in the same synchronous step as the last look at the signal, so a run never writes a marker and
  * reports `cancelled`. On the folder way that moment is before the manual backups are protected.
@@ -82,6 +89,7 @@ import {
 import type { RestoreLatch } from './restore-latch';
 import type { RestoreMarker } from './restore-marker';
 import type { RestorePreparationFailure, RestorePreparationOutcome } from './restore-preparation';
+import { databaseStartReport } from './restore-recovery-log';
 import type { RestoreRecoveryScope } from './restore-recovery-slot';
 import type { RestoreSafetyBackupOutcome, UnreadableData } from './restore-safety-backup';
 import { removeRestoreStaging } from './restore-staging';
@@ -124,7 +132,7 @@ export interface RestoreToMarkerOptions<T> {
   readonly onCommitting: () => void;
   /**
    * R10 to R12, called only once the marker is written, under the same data lock. An error of it
-   * reaches the caller unchanged.
+   * reaches the caller unchanged, after the database slot was locked until a full restart.
    */
   readonly afterMarker: (written: WrittenMarker) => Promise<T>;
   readonly report: ReportBackup;
@@ -245,8 +253,9 @@ const UNEXPECTED = Object.freeze({
 /**
  * Runs R0 to R9 and, after the marker, `afterMarker`; see the module comment.
  *
- * @throws what `beginRestore` throws for a wiring error, and what `afterMarker` rejects with. No
- *   failure of R1 to R9 rejects: each is in the outcome.
+ * @throws what `beginRestore` throws for a wiring error, and what `afterMarker` rejects with,
+ *   unchanged: the database slot is then locked until a full restart, before the data lock is
+ *   released. No failure of R1 to R9 rejects: each is in the outcome.
  */
 export async function runRestoreToMarker<T>(
   options: RestoreToMarkerOptions<T>,
@@ -257,7 +266,14 @@ export async function runRestoreToMarker<T>(
     async (): Promise<RestoreToMarkerOutcome<T>> => {
       const reached = await reachMarker(options, scope);
       if (reached.status !== 'marker-written') return reached;
-      return { ...reached, value: await options.afterMarker(reached.written) };
+      try {
+        return { ...reached, value: await options.afterMarker(reached.written) };
+      } catch (error) {
+        // `restore.json` is there and the swap is not done: nothing may open `data/home.db` in this
+        // process once the data lock is free.
+        holdRestoreRecoveryFailed({ restartRequired: true, scope });
+        throw error;
+      }
     },
   );
   return begun.status === 'done' ? begun.value : begun;
@@ -283,6 +299,8 @@ async function reachMarker(
   } catch {
     // Nobody knows which connection is open or whether a marker landed, so nothing is deleted.
     report(UNEXPECTED);
+    // Closing is no delete: the connection of R8 that this run knows of ends here.
+    closeOwnConnection(run);
     return restartRequired(run, 'unexpected', null);
   }
 }
@@ -432,7 +450,8 @@ function protectionOf(ended: Reached): RestoreProtection | null {
 
 /**
  * Closes the connection R8 opened only for itself, if there is one. Its `close` is the confirmed
- * one, so true means that it is shown closed. A failure is reported.
+ * one, so true means that it is shown closed. A failure is reported with fixed names only, as R8
+ * reports it: the `name` of a driver error can carry a path.
  */
 function closeOwnConnection(run: Run): boolean {
   if (run.connection === null) return true;
@@ -441,7 +460,7 @@ function closeOwnConnection(run: Run): boolean {
     run.connection = null;
     return true;
   }
-  run.report({ name: nameOfError(close.error), code: 'error', step: CLOSE_STEP });
+  run.report({ ...databaseStartReport(close.error), step: CLOSE_STEP });
   return false;
 }
 

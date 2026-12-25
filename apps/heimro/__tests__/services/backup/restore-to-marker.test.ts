@@ -3,7 +3,7 @@
 // are fakes that leave what the real steps leave: they have their own tests over real files
 // (`restore-preparation.test.ts`, `restore-safety-backup.test.ts`). Synthetic data.
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
-import type { DeviceId, MigratedDatabase } from '@nordbrise/home-core';
+import { DatabaseError, type DeviceId, type MigratedDatabase } from '@nordbrise/home-core';
 
 import type { WritableFile } from '../../../services/backup/backup-archive';
 import type { BackupReport, BackupStepFiles } from '../../../services/backup/backup-service';
@@ -437,13 +437,42 @@ describe('a run that reaches the marker', () => {
     expect(onStuck).toHaveBeenCalledTimes(2);
   });
 
-  it('lets an error of what follows the marker reach the caller, with the locks given back', async () => {
-    afterMarker.mockImplementation(() => Promise.reject(new Error('test: R10')));
+  it('locks the slot before the data lock is free if what follows the marker throws', async () => {
+    const error = new Error('test: R10');
+    afterMarker.mockImplementation(() => Promise.reject(error));
+    safetyBackup.mockImplementation(() => backUp(ownConnection));
+    let lockedWhenFree: unknown = null;
+    const outcome = run();
+    const next = lock.runExclusive(
+      () => {
+        lockedWhenFree = heldDatabase(scope)?.status;
+        return Promise.resolve();
+      },
+      { blocksWrites: false },
+    );
 
-    await expect(run()).rejects.toThrow('test: R10');
+    // The error reaches the caller unchanged.
+    await expect(outcome).rejects.toBe(error);
+    await next;
 
+    // `restore.json` is there and the swap is not done: nothing opens `data/home.db` any more.
+    expect(lockedWhenFree).toMatchObject(LOCKED);
     expectLocksFree();
+    const left = documents();
     expect(disk.kind(MARKER)).toBe('file');
+    expect(disk.kind(STAGED_DATABASE)).toBe('file');
+    expect(disk.kind(PENDING_ZIP)).toBe('file');
+    expect(disk.bytesOf(SAFETY_ZIP)).toEqual(SAFETY_BYTES);
+    expect(disk.bytesOf(`${DOC}/data/home.db`)).toEqual(LIVE_BYTES);
+    // The run does not know how far R10 came, so it neither closes nor reports anything itself.
+    expect(ownConnection.close).not.toHaveBeenCalled();
+    expect(reports).toEqual([]);
+
+    prepare.mockClear();
+    abort = new AbortController();
+    expect(await run()).toEqual({ status: 'refused', reason: 'restart-required' });
+    expect(prepare).not.toHaveBeenCalled();
+    expect(documents()).toEqual(left);
   });
 
   it('is not stopped by what onCommitting throws', async () => {
@@ -938,7 +967,8 @@ describe('an end that needs a full restart of the app', () => {
     async (_label, end, protection) => {
       const before = documents();
       ownConnection.close.mockImplementation(() => {
-        throw new Error('test: /secret/path');
+        // A driver error can carry a path in its `name` as well: only fixed names are reported.
+        throw Object.assign(new Error('test: /secret/path'), { name: '/secret/path/home.db' });
       });
       safetyBackup.mockImplementation(() => {
         end();
@@ -1040,6 +1070,68 @@ describe('an end that needs a full restart of the app', () => {
     ]);
     expect(disk.kind(STAGED_DATABASE)).toBe('file');
     expect(disk.bytesOf(`${DOC}/data/home.db`)).toEqual(LIVE_BYTES);
+    await expectNoNewRun();
+  });
+
+  /** A signal whose look right after R8 throws, once: what no contract names, with R8's connection open. */
+  function throwingAfterR8(): Signal & { arm(): void } {
+    let armed = false;
+    return {
+      arm: () => {
+        armed = true;
+      },
+      get aborted(): boolean {
+        if (!armed) return false;
+        armed = false;
+        throw new Error('test: bug');
+      },
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    };
+  }
+
+  it('closes the connection of R8 after an unexpected error, and still deletes nothing', async () => {
+    const signal = throwingAfterR8();
+    safetyBackup.mockImplementation(() => {
+      signal.arm();
+      return backUp(ownConnection);
+    });
+
+    expect(await run(signal)).toEqual({
+      status: 'restart-required',
+      cause: 'unexpected',
+      protection: null,
+    });
+
+    // Closing is no delete.
+    expect(ownConnection.close).toHaveBeenCalledTimes(1);
+    expect(reports).toEqual([
+      { name: 'RestoreStepUnexpectedError', code: 'restoreStepUnexpected', step: 'R1-R9' },
+    ]);
+    expect(disk.kind(STAGED_DATABASE)).toBe('file');
+    expect(disk.kind(PENDING_ZIP)).toBe('file');
+    expect(disk.kind(MARKER)).toBe('missing');
+    await expectNoNewRun();
+  });
+
+  it('reports a connection of R8 that cannot be closed after an unexpected error', async () => {
+    const signal = throwingAfterR8();
+    ownConnection.close.mockImplementation(() => {
+      throw new DatabaseError({ code: 'rollback-failed' });
+    });
+    safetyBackup.mockImplementation(() => {
+      signal.arm();
+      return backUp(ownConnection);
+    });
+
+    expect(await run(signal)).toMatchObject({ status: 'restart-required', cause: 'unexpected' });
+
+    expect(reports).toEqual([
+      { name: 'RestoreStepUnexpectedError', code: 'restoreStepUnexpected', step: 'R1-R9' },
+      { name: 'DatabaseError', code: 'rollback-failed', step: 'R8-close' },
+    ]);
+    expect(disk.kind(STAGED_DATABASE)).toBe('file');
+    expect(disk.kind(PENDING_ZIP)).toBe('file');
     await expectNoNewRun();
   });
 });
