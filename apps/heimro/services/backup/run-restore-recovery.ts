@@ -20,6 +20,9 @@
  * | repair ran, no stray connection            | released     | deleted             |
  * | repair ran, a connection may still be open | stays held   | deleted             |
  *
+ * In the last row the run also creates `restore-check.started` if it is gone, so that a start after a
+ * JavaScript reload asks the latch before it opens `data/home.db` (`name-for-reload.ts`).
+ *
  * A run stopped by the guard, or by a held latch, did no repair step. It proves nothing, so it must
  * not change the count of the runs that crashed (ADR-0046 §3): if the old guard file was deleted
  * but the new one could not be written, the earlier count is put back. The guard never stops a run
@@ -40,6 +43,7 @@ import { reportingThatNeverThrows, type ReportError } from '../report-safely';
 import { settledWithin } from '../settled-within';
 import type { ReportBackup } from './backup-service';
 import type { DataLock } from './data-lock';
+import { leaveNameForReload } from './name-for-reload';
 import { takeRestoreLatch, type RestoreLatch } from './restore-latch';
 import {
   recoverInterruptedRestore,
@@ -357,6 +361,7 @@ function createRun(options: RunRestoreRecoveryOptions, trigger: RecoveryTrigger)
     }
   }
 
+  /** If the latch has to stay held, the repair may have deleted every name that leads to it. */
   async function repairAndStart(): Promise<RepairResult> {
     let repair: RestoreRepair;
     try {
@@ -364,6 +369,12 @@ function createRun(options: RunRestoreRecoveryOptions, trigger: RecoveryTrigger)
     } catch {
       return afterFailure(failedHere('load-repair'));
     }
+    const end = await repairWith(repair);
+    if (end.strayConnection) leaveNameForReload(repair.files, report);
+    return end;
+  }
+
+  async function repairWith(repair: RestoreRepair): Promise<RepairResult> {
     try {
       const unreadableHeader = trigger === 'requested' ? 'no-number' : 'refuse';
       const outcome = await recoverInterruptedRestore({ ...repair, unreadableHeader, report });

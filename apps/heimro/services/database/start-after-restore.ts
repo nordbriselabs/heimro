@@ -200,13 +200,18 @@ export function requiresRestart({ status }: StartedDatabase): boolean {
   return status.kind === 'failed' && status.restartRequired;
 }
 
+/**
+ * True for a failed start that requires a restart and names a connection: closing it failed, so it may
+ * still be open. Without a connection it was closed. The leftover cleanup asks this too
+ * (`LeftoverCleanupOptions.connectionMayBeOpen`).
+ */
+export function namesStrayConnection(started: StartedDatabase): boolean {
+  return requiresRestart(started) && started.connection !== null;
+}
+
 /** The result for a start just stored. Its connection is stray only if closing it failed. */
 function heldResult(started: StartedDatabase): StartAfterRestoreResult {
-  return {
-    outcome: 'held',
-    started,
-    strayConnection: requiresRestart(started) && started.connection !== null,
-  };
+  return { outcome: 'held', started, strayConnection: namesStrayConnection(started) };
 }
 
 /** Closes `connection`, unless it is the one the slot holds, and leaves the slot as it is. */

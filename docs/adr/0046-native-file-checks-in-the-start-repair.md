@@ -55,7 +55,7 @@ runs the repair only if one of these is true:
 - `restore-staging/` or `data.discard/` is there, but no `data/`;
 - `restore-check.started` is there. Without a marker this is the one state in which a connection
   can still be open and no other name shows it: P3 deleted the marker, then failed to delete
-  this file (section 5).
+  this file, or a run that keeps the latch created it again (section 5).
 
 Every other start stays as it is: synchronous, and no native module of `apps/heimro/modules/` is
 loaded before the first screen. If the listing fails, nothing is opened, as today. A `data/`
@@ -160,9 +160,30 @@ names of section 1, which leads to a run that asks the latch first:
 | P3 failed at `restore-check.started`                           | `restore-check.started`                |
 | R10 could not show the live connection closed (#287)           | `restore.json`                         |
 | Hand-over or start after P3 or the undo refused, or not closed | `restore-check.started`, created again |
+| The database start after a repair refused, or not closed       | `restore-check.started`, created again |
 
-The last row was added with #364. The running restore creates that file again at every end after R10 that
-keeps the latch, if it is gone.
+The last two rows were added with #364 and #459. The running restore, at every end after R10 that keeps
+the latch, and the start repair, at every end that keeps it, create that file again if it is gone. If that
+fails, it is only reported.
+
+**The cleanup keeps the name (#459).** While the database slot requires a restart and names a connection
+that could not be closed, the leftover cleanup does not touch `restore-check.started`, neither at start
+nor before a data operation. That blocks a restore, which that slot refuses anyway, and no backup. After a
+real restart the file leads to one more run of the repair: the latch is free, nothing is to be repaired,
+the database opens, and the cleanup deletes the file.
+
+**Accepted: a connection left open without a repair (#459).** The same can happen to a connection when the
+latch is free: at a start without a repair, in the retry of safe mode, or after a failed ROLLBACK in the
+running app. If closing it fails as well and the runtime is reloaded, the start opens `data/home.db` a
+second time. This stays as it is:
+
+- It needs a failed ROLLBACK, a failed close and a reload, and the app itself never triggers a reload.
+- The worst expected result is a locked database until the app is closed completely. What the first
+  connection had not committed was never saved. This was concluded from the code, not reproduced.
+- Nothing renames `data/` under that connection: after a reload no restore starts (addendum below).
+- A name alone would not help, since the latch is free: the repair would take it and open the database.
+  Closing the gap would mean to load the native module and take the latch exactly when the database start
+  has failed, on starts that section 1 keeps free of it.
 
 Within one runtime, `restartRequired` in the database slot also stops the retry of safe mode. The
 running restore (#287) takes the same latch before it writes the marker, does not start if the latch
@@ -302,8 +323,10 @@ With the fake file system and a fake latch that outlives a simulated reload but 
 - **Residual risk – no name left:** if the file system reports that deleting `restore-check.started`
   failed although it is gone, the connection cannot be shown closed, and the runtime is reloaded,
   the start opens the database. That needs three faults at once, and the app itself never triggers a
-  reload. Since #364 the running restore creates the file again then, so a fourth fault is needed: that
-  this fails too.
+  reload. Since #364 the running restore, and since #459 the start repair, create the file again then, so a
+  fourth fault is needed: that this fails too. The same holds if the start repair deleted the markers and
+  the database start after it left a connection that could not be closed. A start without a repair takes no
+  latch and leaves no name; section 5 says why that is accepted.
 - **Residual risk – an old connection after a reload:** the latch is released once the connection is
   in the database slot. If expo-sqlite fails to close that connection on a later reload, the new
   runtime does not know, and a restore started in the same process (#287) could rename `data/` under

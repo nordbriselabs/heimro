@@ -31,9 +31,8 @@
  * **The latch** (ADR-0046 §5) is released once the slot holds the app's one connection or none can be
  * open. It works after a JavaScript reload only if a name on the device leads to a run that asks it. A
  * restore that ended has deleted its markers, and a delete that reported an error can have landed too. So
- * every end after R10 that keeps the latch creates `restore-check.started` again if it is gone: without
- * a marker that name says only that a connection may be open.
- * After a real restart the latch is free, and the leftover cleanup deletes the file.
+ * every end after R10 that keeps the latch creates `restore-check.started` again if it is gone
+ * (`name-for-reload.ts`).
  *
  * **After the number is written** (`restored: true`) the restored data is final. Then the note of a
  * blocked restore ends, whatever it holds: it speaks of the data that was replaced, and a power loss
@@ -65,10 +64,11 @@ import {
 import type { OpenedDatabase, StartedDatabase, SyncDatabase } from '../database/start-database';
 import { reportingThatNeverThrows, type ReportError } from '../report-safely';
 import type { ReportBackup } from './backup-service';
+import { leaveNameForReload } from './name-for-reload';
 import { databaseStartReport, loggableRecoveryReport } from './restore-recovery-log';
 import { rememberFinishedRestore, type RestoreRecoveryScope } from './restore-recovery-slot';
 import type { BlockedNotePort } from './restore-safety-backup';
-import { restorePaths, type RestoreSwapFiles } from './restore-steps';
+import type { RestoreSwapFiles } from './restore-steps';
 import {
   swapRestoredData,
   type RestoreCheckFailure,
@@ -275,7 +275,7 @@ async function swapOrLock<Connection>(
     // latch stays held, and nothing more is deleted.
     lockForRestoreRecovery({ restartRequired: true, scope: run.scope });
     run.report(UNEXPECTED);
-    leaveNameForReload(run);
+    leaveNameForReload(run.options.swap.files, run.report);
     return stopped(written, { cause: 'unexpected', restored: run.isFinal, repairCanGoOn: false });
   }
 }
@@ -334,7 +334,7 @@ async function swapAndHandOver<Connection>(
       const repairCanGoOn = !requiresRestart(locked);
       if (repairCanGoOn) releaseLatch(run, written);
       // The step can have deleted the last name and still have reported an error.
-      else leaveNameForReload(run);
+      else leaveNameForReload(run.options.swap.files, run.report);
       return stopped(written, { cause, restored, repairCanGoOn });
     }
   }
@@ -354,7 +354,7 @@ function settle<Connection>(
     lockForRestoreRecovery({ restartRequired: true, scope: run.scope });
     run.report(START_REFUSED);
   }
-  if (isRefused || strayConnection) leaveNameForReload(run);
+  if (isRefused || strayConnection) leaveNameForReload(run.options.swap.files, run.report);
   else releaseLatch(run, written);
   return !isRefused;
 }
@@ -378,20 +378,6 @@ function releaseLatch<Connection>(run: Run<Connection>, { latch }: WrittenMarker
     latch.release();
   } catch (error) {
     run.report({ ...databaseStartReport(error), step: 'release-latch' });
-  }
-}
-
-/**
- * Creates `restore-check.started` if nothing sits there, so that after a JavaScript reload the start
- * asks the latch before it opens `data/home.db` (`restoreRecoveryNeed`). A failure is only reported.
- */
-function leaveNameForReload<Connection>({ options, report }: Run<Connection>): void {
-  const { files } = options.swap;
-  try {
-    const { checkStarted } = restorePaths(files.documentDirectory);
-    if (files.fileStat.lstat(checkStarted) === null) files.createEmptyFile(checkStarted);
-  } catch (error) {
-    report({ ...databaseStartReport(error), step: 'name-for-reload' });
   }
 }
 

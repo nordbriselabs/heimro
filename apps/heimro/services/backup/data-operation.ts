@@ -12,10 +12,12 @@
  *
  * While the database slot holds `restore-recovery-failed`, nothing starts and nothing is deleted
  * either (#350): the leftovers may be all that makes the start after a reload check for a
- * connection that is still open (`restore-check.started`).
+ * connection that is still open (`restore-check.started`). If another failed start names
+ * a connection that could not be closed, a backup runs, but the cleanup keeps that file (ADR-0046 §5).
  */
 import type { ParseKeys } from 'i18next';
 
+import { namesStrayConnection } from '../database/start-after-restore';
 import type { StartedDatabase } from '../database/start-database';
 import { DATA_PREVIOUS_FOLDER } from './backup-layout';
 import type { DataLock } from './data-lock';
@@ -129,6 +131,7 @@ export function runDataOperation<T, Refusal>(
     const cleanup = runLeftoverCleanup({
       ...options.cleanup,
       toleratedMarkers,
+      connectionMayBeOpen: held !== undefined && namesStrayConnection(held),
       reportError: (error) => {
         reportedSteps.push(error.step);
         options.cleanup.reportError(error);

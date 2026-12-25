@@ -18,7 +18,7 @@ import {
   holdDatabase,
   type SlotScope,
 } from '../../../services/database/live-database-slot';
-import type { StartedDatabase } from '../../../services/database/start-database';
+import type { StartedDatabase, SyncDatabase } from '../../../services/database/start-database';
 import {
   createFakeLeftoverFiles,
   FAKE_DOCUMENT_DIRECTORY,
@@ -176,6 +176,45 @@ describe('runDataOperation', () => {
       },
     );
   });
+
+  it.each([
+    ['backup', true, true, { status: 'done', value: 'ran' }],
+    [
+      'restore',
+      true,
+      true,
+      {
+        status: 'cleanup-failed',
+        code: 'leftoverCleanupFailed',
+        failedSteps: ['restore-check-started'],
+      },
+    ],
+    ['backup', false, false, { status: 'done', value: 'ran' }],
+    ['restore', false, false, { status: 'done', value: 'ran' }],
+  ] as const)(
+    'before a %s, next to a named connection and restartRequired %s, keeps restore-check.started: %s (#459)',
+    async (kind, restartRequired, isKept, outcome) => {
+      const files = createFakeLeftoverFiles();
+      files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/restore-check.started`);
+      const heldStart = (): StartedDatabase => ({
+        status: {
+          kind: 'failed',
+          reason: 'rollback-failed',
+          restartRequired,
+          storageFull: false,
+          bytesNeeded: null,
+        },
+        connection: { database: {} as SyncDatabase, close: () => undefined },
+        dataFolder: 'ready',
+      });
+
+      expect(
+        await runDataOperation({ ...optionsFor(files, kind), heldStart }, async () => 'ran'),
+      ).toEqual(outcome);
+
+      expect(files.entries().includes('restore-check.started')).toBe(isKept);
+    },
+  );
 
   it.each(['backup', 'restore'] as const)(
     'starts no %s and keeps restore-staging/ while data/ is missing (#390)',
