@@ -315,7 +315,11 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   asks the latch before it opens the database. The start repair does the same (`name-for-reload.ts`), and
   the leftover cleanup keeps that file while the database slot names a connection that could not be closed
   (ADR-0046 §5). If a step of the swap fails with no connection open, "Erneut versuchen" of the start
-  repair may go on in the same process. Not wired on the device, and nothing calls it (#366, #289).
+  repair may go on in the same process. After every end from R10 on the screens get a new data access
+  over what the slot then holds; an end before R10 renews nothing. If the restored data is final, the
+  counters that speak of the replaced data are reset right before
+  (`services/housekeeping/replaced-data-counters.ts`, #365), also when the start repair finishes the
+  restore or may have finished it. Not wired on the device, and nothing calls it (#366, #289).
 - **iOS device backup (ADR-0039):** the iOS-only local Expo module
   `apps/heimro/modules/backup-exclusion/` sets `isExcludedFromBackup` on `backups/`,
   `backup-work/`, `restore-staging/` and `snapshots/` – never on `data/`, a `data.*` folder, a

@@ -45,7 +45,7 @@ import { sessionWalCheckpointMisses } from './wal-checkpoint-misses';
 
 /**
  * Where the clock guard counts its skips this session (ADR-0026 §3: device-local, in memory).
- * The support data does not read it yet.
+ * The support data does not read it yet. Kept after a restore; why is in `replaced-data-counters.ts`.
  */
 export const sessionPurgeSkips: PurgeSkipCounter = createInMemoryPurgeSkipCounter();
 

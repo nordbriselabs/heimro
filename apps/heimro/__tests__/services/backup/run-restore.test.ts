@@ -106,6 +106,11 @@ let liveCloseError: Error | null;
 let ownConnection: OpenedDatabase | null;
 let endNote: jest.Mock<() => boolean>;
 let startDatabase: jest.Mock<() => StartedDatabase>;
+/**
+ * What the run did for the screens: `counters reset`, or what the slot held at a renewal and whether
+ * the data lock still blocked writes.
+ */
+let screens: ('counters reset' | { readonly held: unknown; readonly blocked: boolean })[];
 /** The parts a test replaces. */
 let changes: Partial<Options>;
 let swapChanges: Partial<Options['swap']>;
@@ -252,6 +257,9 @@ function options(): Options {
     onCommitting: () => undefined,
     report: (entry) => reports.push(entry),
     scope,
+    resetCountersOfReplacedData: () => screens.push('counters reset'),
+    renewDataAccess: () =>
+      screens.push({ held: heldDatabase(scope)?.status, blocked: lock.writesBlocked() }),
     swap: {
       files,
       source: 'other',
@@ -366,6 +374,7 @@ beforeEach(() => {
   latch = createFakeRestoreLatchProcess(files.log);
   abort = new AbortController();
   reports = [];
+  screens = [];
   behaviour = {};
   liveCloseError = null;
   ownConnection = null;
@@ -924,6 +933,91 @@ describe('a step of the swap that fails with no connection open', () => {
       expect(dataSetAt(files.fileStat, DATA)).toBe(data);
     },
   );
+});
+
+describe('the screens and the counters (#365)', () => {
+  const failsHandOver = (): void => {
+    swapChanges = {
+      asOpenedDatabase: () => {
+        throw secretError();
+      },
+    };
+  };
+
+  it.each<[string, () => void, string, 'old' | 'restored']>([
+    ['restored', () => undefined, 'ready', 'restored'],
+    ['undone', () => (behaviour.quickCheck = false), 'ready', 'old'],
+    ['undone, data/ never renamed', () => files.failOn('rename', DATA), 'ready', 'old'],
+    ['R10 not shown closed', () => (liveCloseError = secretError()), 'failed', 'old'],
+    [
+      'the rollback failed',
+      () => {
+        behaviour.quickCheck = false;
+        files.failOn('rename', PREVIOUS);
+      },
+      'failed',
+      'old',
+    ],
+    ['P1 failed', () => files.failOn('rename', PREVIOUS), 'failed', 'restored'],
+    ['an error no contract names', failsHandOver, 'failed', 'restored'],
+  ])(
+    'renews the screens once, over what the slot then holds: %s',
+    async (_label, arrange, kind, data) => {
+      arrange();
+
+      await run();
+
+      const held = heldDatabase(scope)?.status;
+      expect(held?.kind).toBe(kind);
+      // The counters first: a screen built anew takes the pending note at once.
+      const renewal = { held, blocked: true };
+      expect(screens).toEqual(data === 'restored' ? ['counters reset', renewal] : [renewal]);
+    },
+  );
+
+  it.each<[string, () => void, string]>([
+    ['refused', () => (scope = {}), 'refused'],
+    ['cancelled', () => abort.abort(), 'cancelled'],
+    [
+      'a step before the marker failed',
+      () => (changes = { safetyBackup: () => Promise.reject(secretError()) }),
+      'restart-required',
+    ],
+    [
+      'cancelled right before the marker',
+      () => {
+        const { safetyBackup } = options();
+        changes = {
+          safetyBackup: (request) => {
+            abort.abort();
+            return safetyBackup(request);
+          },
+        };
+      },
+      'cancelled',
+    ],
+  ])('renews nothing and keeps the counters before R10: %s', async (_label, arrange, status) => {
+    arrange();
+
+    expect((await run()).status).toBe(status);
+
+    expect(screens).toEqual([]);
+  });
+
+  it('only reports a reset and a renewal that throw, without their text', async () => {
+    const throwing = (): never => {
+      throw secretError();
+    };
+    changes = { resetCountersOfReplacedData: throwing, renewDataAccess: throwing };
+
+    expect((await run()).status).toBe('restored');
+
+    expect(reports).toEqual([
+      { name: 'Error', code: 'error', step: 'reset-counters' },
+      { name: 'Error', code: 'error', step: 'renew-data-access' },
+    ]);
+    expect(latch.held).toBe(false);
+  });
 });
 
 describe('an end before the swap', () => {

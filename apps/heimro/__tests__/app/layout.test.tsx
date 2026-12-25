@@ -101,6 +101,7 @@ describe('RootLayout', () => {
         return new Promise((resolve) => (endRepair = resolve));
       },
       retryRepair: () => Promise.reject(new Error('test: no retry expected')),
+      resetCountersOfReplacedData: () => undefined,
       renewDataAccess: () => undefined,
       requestStartCleanup: () => undefined,
       requestStartHousekeeping: () => undefined,

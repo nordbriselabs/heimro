@@ -35,11 +35,14 @@ export interface KeptPurgedFilesCounter {
   recordAutomatic(count: number): void;
   /**
    * Adds `count` files, already recorded by a manual purge, to the pending count only: nobody saw
-   * their note. Never throws; ignores what `recordManual` ignores.
+   * their note. Never throws; ignores what `recordManual` ignores, and more files than manual purges
+   * recorded: those were counted before a `reset`, so they are not files of the data in place (#365).
    */
   deferNote(count: number): void;
   /** The pending count, which is reset to 0: the caller shows the note once. */
   takePending(): number;
+  /** Sets every count to 0, once other data replaced the app's (`replaced-data-counters.ts`). */
+  reset(): void;
   /** The counts so far. */
   read(): KeptPurgedFilesCounts;
 }
@@ -83,13 +86,16 @@ export function createKeptPurgedFilesCounter(): KeptPurgedFilesCounter {
       });
     },
     deferNote(count) {
-      if (!isPositive(count)) return;
+      if (!isPositive(count) || count > counts.manual) return;
       counts = Object.freeze({ ...counts, pending: add(counts.pending, count) });
     },
     takePending() {
       const { pending } = counts;
       if (pending > 0) counts = Object.freeze({ ...counts, pending: 0 });
       return pending;
+    },
+    reset() {
+      counts = NOTHING_KEPT;
     },
     read: () => counts,
   };

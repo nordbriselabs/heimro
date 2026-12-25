@@ -18,6 +18,7 @@ import {
   type DatabaseStartRetryOutcome,
 } from '../database/retry-database-start';
 import { requestStartHousekeeping } from '../housekeeping/expo-start-housekeeping';
+import { resetCountersOfReplacedData } from '../housekeeping/replaced-data-counters';
 import {
   repairBehindNotice,
   repairProblem,
@@ -36,6 +37,7 @@ const liveDeps: AppStartDeps = {
   holdUnopenedStart: () => void startDatabaseOnce(() => UNEXPECTED_START),
   runRepair: runLiveRestoreRecovery,
   retryRepair: retryLiveRestoreRecovery,
+  resetCountersOfReplacedData,
   renewDataAccess: () => void renewLiveDataAccess(),
   requestStartCleanup: () => void requestStartCleanup(),
   requestStartHousekeeping: () => void requestStartHousekeeping(),

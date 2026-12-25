@@ -39,6 +39,12 @@
  * can have brought it back since R9. If a last step failed, the slot of the repair remembers that the
  * restore is finished, so a repair that finds nothing left to do still says "restored".
  *
+ * **The screens** (#365). After every end from R10 on, once the slot holds the result and still under the
+ * data lock, `renewDataAccess` runs once: the repositories of the closed connection refuse every call,
+ * so without it the open screens would stay dead. If the restored data is final, the counters that speak
+ * of the replaced data are reset right before; otherwise they stay, for the data are the same. An end
+ * before R10 renews nothing, so no screen loses its input.
+ *
  * Nothing after the marker rejects: an error of a step can carry a path in its `name` or `message`, so
  * only fixed names get out (`loggableRecoveryReport`).
  *
@@ -107,6 +113,10 @@ export interface RunRestoreOptions<Connection> extends Omit<
   /** The note of a blocked restore; also ended once the restored data is final. */
   readonly blockedNote: Omit<BlockedNotePort, 'take'>;
   readonly swap: RestoreSwapOptions<Connection>;
+  /** Resets the counters that speak of the replaced data (`resetCountersOfReplacedData`). */
+  readonly resetCountersOfReplacedData: () => void;
+  /** Hands the screens the data access over what the slot holds now (`renewLiveDataAccess`). */
+  readonly renewDataAccess: () => void;
 }
 
 /** Where a restore that needs a restart or the start repair stopped; a fixed identifier. */
@@ -230,8 +240,31 @@ export async function runRestore<Connection>(
   return { ...outcome, restored: false, repairCanGoOn: false };
 }
 
-/** R10 to the open database. Never rejects. */
+/** R10 to the open database and the renewed screens. Never rejects. */
 async function afterMarker<Connection>(
+  run: Run<Connection>,
+  written: WrittenMarker,
+): Promise<RestoreOutcome> {
+  const outcome = await swapOrLock(run, written);
+  renewScreens(run);
+  return outcome;
+}
+
+/** The counters first: a screen built anew takes the pending note at once. Errors are only reported. */
+function renewScreens<Connection>({ options, isFinal, report }: Run<Connection>): void {
+  const attempt = (step: string, action: () => void): void => {
+    try {
+      action();
+    } catch (error) {
+      report({ ...databaseStartReport(error), step });
+    }
+  };
+  if (isFinal) attempt('reset-counters', options.resetCountersOfReplacedData);
+  attempt('renew-data-access', options.renewDataAccess);
+}
+
+/** R10 to the open database, or the locked slot after an error no contract names. Never rejects. */
+async function swapOrLock<Connection>(
   run: Run<Connection>,
   written: WrittenMarker,
 ): Promise<RestoreOutcome> {
@@ -271,7 +304,7 @@ async function swapAndHandOver<Connection>(
     swapped.status === 'restored' ||
     (swapped.status === 'restart-required' && swapped.restored)
   ) {
-    // At once, before a step that could throw: the catch of `afterMarker` then finds both done.
+    // At once, before a step that could throw: the catch of `swapOrLock` then finds both done.
     run.isFinal = true;
     endBlockedNote(run);
   }

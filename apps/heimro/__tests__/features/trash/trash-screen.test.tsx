@@ -739,6 +739,8 @@ describe('TrashScreen "Papierkorb leeren"', () => {
         await gate;
         const outcome = outcomes.shift();
         if (outcome === undefined) throw new Error('test: more runs than outcomes');
+        // As `emptyTrashUnderLock` does before it returns.
+        if (outcome.kind === 'emptied') counter.recordManual(outcome.keptFiles);
         return outcome;
       };
       const takePending = () => counter.takePending();
