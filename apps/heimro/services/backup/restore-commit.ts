@@ -16,15 +16,19 @@
  * | latch not known                          | not released         | no      |
  * | latch held by an earlier run             | stays held           | yes     |
  * | a marker of an earlier run exists        | stays held           | yes     |
+ * | the look for such a marker failed        | stays held           | yes     |
  * | write failed, no marker of this run      | released             | no      |
  * | the marker may exist                     | stays held           | yes     |
  *
  * With a marker of an earlier run on the device, the next start repairs. The latch stays held so
  * that a mere JavaScript reload cannot start that repair while the connection of this runtime may
- * still be open (ADR-0046 §5: after "restart required" the latch stays held).
+ * still be open (ADR-0046 §5: after "restart required" the latch stays held). If the look at
+ * `restore.json` or `restore-rollback.json` fails, nobody knows whether such a marker is there, so
+ * that end is treated the same (#363): a retry in this process could otherwise go on next to it.
  *
  * This module deletes nothing but its own `restore.json.partial`, never a marker. The caller holds
- * the data lock, with writes blocked, and ran R0 to R8. Nothing calls it yet (#363).
+ * the data lock, with writes blocked, and ran R0 to R8: `restore-to-marker.ts`, directly or through
+ * the folder fallback.
  *
  * Logs: every failure has the name and code of a failed marker write (ADR-0039 §3: no new code), and
  * a fixed step; never a path or an error's own text.
@@ -85,7 +89,10 @@ export type CommitRestoreOutcome =
    */
   | {
       readonly status: 'not-written';
-      /** True if only closing the app completely helps: latch held, or an earlier run's marker. */
+      /**
+       * True if only closing the app completely helps: latch held, or an earlier run's marker is
+       * there or cannot be ruled out.
+       */
       readonly restartRequired: boolean;
     }
   /** The marker may exist: delete nothing. The repair at the next start decides (ADR-0012 §5). */
@@ -184,8 +191,11 @@ function judgeFailure(error: unknown): WriteFailure {
     return { step: 'unexpected', left: 'maybe-marker' };
   const { step, cause, markerMayExist } = error;
   if (markerMayExist) return { step, left: 'maybe-marker' };
-  if (cause instanceof RestoreMarkerPathRefusedError && cause.reason === 'marker-exists') {
-    return { step: cause.reason, left: 'earlier-marker' };
-  }
-  return { step, left: 'no-marker' };
+  if (step !== 'check') return { step, left: 'no-marker' };
+  const refusal = cause instanceof RestoreMarkerPathRefusedError ? cause.reason : null;
+  if (refusal === 'marker-exists') return { step: refusal, left: 'earlier-marker' };
+  // Only its own partial file is shown to be the one in the way. After a look that failed, a marker
+  // of an earlier run may be there.
+  if (refusal === 'partial-exists') return { step, left: 'no-marker' };
+  return { step: 'check-unknown', left: 'earlier-marker' };
 }

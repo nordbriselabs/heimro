@@ -439,6 +439,12 @@ describe('the offer again', () => {
       () => writeBytes(inDocuments('restore.json'), SAFETY_BYTES),
     ],
     ['a restart latch that is held', () => (container().latchHeld = true)],
+    // #363: nobody knows then whether an earlier restore left its marker.
+    ['a look for an earlier marker that failed', () => fail('lstat restore.json')],
+    [
+      'a look for an earlier rollback marker that failed',
+      () => fail('lstat restore-rollback.json'),
+    ],
   ])('not after %s, since the next start may change data/', async (_label, arrange) => {
     const offer = await offered(READ_PHOTO);
     arrange();

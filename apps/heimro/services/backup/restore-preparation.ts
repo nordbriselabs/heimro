@@ -18,14 +18,17 @@
  *
  * **After a failure or cancel** `restore-staging/` is deleted, but only once every check connection
  * is closed (ADR-0012 R9): `checkStagedBackup` settles after the close, and if a close failed, the
- * folder stays. That, and a delete that fails, is reported; the leftover cleanup of the next start
- * or R0 sets the folder aside then, and only the user deletes it (ADR-0055 §4).
+ * folder stays and the outcome says `connectionMayBeOpen`. The caller then lets no restore start in
+ * this process any more (`restore-to-marker.ts`), since its R0 would set the folder aside under a
+ * connection that may be open; the leftover cleanup of the next start does that, and only the user
+ * deletes the folder (ADR-0055 §4). A delete that fails is reported, and that folder goes the same
+ * way, at the next start or R0.
  *
  * **A check that hangs** (R4 (a)): `onStuck` is called once and the promise stays pending for good,
  * so the caller keeps the data lock until the user closes the app.
  *
- * The caller holds the data lock and ran the leftover cleanup (R0, `runDataOperation`). Not wired
- * yet: nothing in the app calls this.
+ * The caller holds the data lock and ran the leftover cleanup (R0, `runDataOperation`):
+ * `restore-to-marker.ts` runs it as its R1–R7. Not wired on the device yet (#366).
  *
  * Logs: only `name`, `code` and `step` through `report`; never a `cause`, a `message`, a path or a
  * file name (ADR-0012 §11).
@@ -105,9 +108,22 @@ export type RestorePreparationOutcome =
    */
   | ({ readonly status: 'prepared' } & Pick<RestoreMarker, 'files' | 'missingFiles'>)
   /** The user cancelled; the staging is deleted. */
-  | { readonly status: 'cancelled' }
+  | ({ readonly status: 'cancelled' } & UnpreparedEnd)
   /** A step failed; the staging is deleted. */
-  | { readonly status: 'failed'; readonly failure: RestorePreparationFailure };
+  | ({ readonly status: 'failed'; readonly failure: RestorePreparationFailure } & UnpreparedEnd);
+
+/** What every end but `prepared` says about the staging. */
+interface UnpreparedEnd {
+  /**
+   * True if closing a check connection failed, so it may still be open on the staged database. Then
+   * `restore-staging/` was not deleted, and nothing may delete or rename it in this process: only a
+   * full restart of the app helps.
+   */
+  readonly connectionMayBeOpen: boolean;
+}
+
+/** Ends before a check connection was opened, or after each one was closed. */
+const CLOSED = { connectionMayBeOpen: false } as const;
 
 /** What `stageBackup` returns after R3. */
 type VerifiedStaging = Extract<StageBackupOutcome, { readonly status: 'verified' }>;
@@ -138,16 +154,16 @@ const STAGING_KEPT_REPORT = Object.freeze({
 export async function prepareRestore(
   options: PrepareRestoreOptions,
 ): Promise<RestorePreparationOutcome> {
-  if (options.signal.aborted) return CANCELLED;
+  if (options.signal.aborted) return { ...CANCELLED, ...CLOSED };
   let staged: StageBackupOutcome;
   try {
     staged = await stageBackup({ ...options, safetyBackupBytes: safetyBackupBytes(options) });
   } catch (error) {
     if (!(error instanceof RestoreStagingError)) throw error;
-    return { status: 'failed', failure: error.detail };
+    return { status: 'failed', failure: error.detail, ...CLOSED };
   }
-  if (staged.status === 'failed') return { status: 'failed', failure: staged.failure };
-  if (staged.status === 'cancelled') return staged;
+  if (staged.status === 'failed') return { status: 'failed', failure: staged.failure, ...CLOSED };
+  if (staged.status === 'cancelled') return { ...CANCELLED, ...CLOSED };
   return checkStaging(options, staged);
 }
 
@@ -177,9 +193,11 @@ async function checkStaging(
   staged: VerifiedStaging,
 ): Promise<RestorePreparationOutcome> {
   let mayBeOpen = false;
-  const removeStaging = (): void => {
+  /** Deletes the staging unless a connection may be open on it, and says which it was. */
+  const removeStaging = (): UnpreparedEnd => {
     if (mayBeOpen) options.report(STAGING_KEPT_REPORT);
     else removeRestoreStaging(options.cleanupFiles, staged.stagingDirectory, options.report);
+    return { connectionMayBeOpen: mayBeOpen };
   };
   const { manifest } = staged.verdict;
   try {
@@ -195,18 +213,17 @@ async function checkStaging(
       };
     }
   } catch (error) {
-    removeStaging();
-    if (options.signal.aborted) return CANCELLED;
+    const end = removeStaging();
+    if (options.signal.aborted) return { ...CANCELLED, ...end };
     const failure = error instanceof BackupError ? error.detail : checkFailed('R4');
     options.report({
       name: nameOfError(error),
       code: failure.code,
       step: 'step' in failure ? failure.step : CHECK_STEPS,
     });
-    return { status: 'failed', failure };
+    return { status: 'failed', failure, ...end };
   }
-  removeStaging();
-  return CANCELLED;
+  return { ...CANCELLED, ...removeStaging() };
 }
 
 /** R4–R7 on the staged database. Settles only once its connection is closed or `onNotClosed` ran. */

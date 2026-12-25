@@ -17,7 +17,7 @@
  * the runtime count, that an earlier runtime existed; the latch, a connection that a repair left
  * open and the slot does not name.
  *
- * Pure over injected dependencies. Nothing calls it yet (#363).
+ * Pure over injected dependencies. `restore-to-marker.ts` runs it as its R0.
  */
 import { dataFolderIsInPlace } from '../database/data-folder';
 import { heldDatabase, type SlotScope } from '../database/live-database-slot';

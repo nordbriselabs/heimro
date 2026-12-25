@@ -32,7 +32,9 @@
  * `commitChosenFolder` (`restore-chosen-folder.ts`) may write the marker.
  *
  * Pure over injected dependencies; `expo-restore-safety-backup.ts` wires the device. The caller
- * holds the data lock, with writes blocked, and ran R0 to R7. Nothing calls it yet (#363).
+ * holds the data lock, with writes blocked, and ran R0 to R7: `restore-to-marker.ts` runs it as its
+ * R8, locks the slot after `restart-required` and closes the connection of `done` if the restore
+ * ends before R10.
  */
 import { DatabaseError, STORAGE_RESERVE_BYTES } from '@nordbrise/home-core';
 

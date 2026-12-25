@@ -291,7 +291,15 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   guard, then the data lock; under it, before the cleanup of R0 changes anything, the database slot,
   the data folder if the start could not check it (#390), the earlier runtime and the restart latch.
   A restart is asked for only where one can help: a native module that does not answer has its own
-  reason. Nothing calls it yet (#363).
+  reason.
+- **A restore up to its marker (#363):** `runRestoreToMarker`
+  (`apps/heimro/services/backup/restore-to-marker.ts`) runs R0 to R9 in the order of ADR-0012 §4
+  under one data lock: `beginRestore`, R1–R7, R8, the second confirmation of the folder fallback if
+  R8 offers it, then R9. An end before the marker takes back only what the run made
+  (`restore-staging/`, its own `pending.zip`) and leaves `data/` as it was. A cancel counts until
+  right before R9. If a connection cannot be shown closed, or a marker may exist, nothing more is
+  deleted than is safe, and the database slot holds `restore-recovery-failed` until the app was
+  closed completely. Not wired on the device, and nothing calls it, while R10 to R12 are missing.
 - **iOS device backup (ADR-0039):** the iOS-only local Expo module
   `apps/heimro/modules/backup-exclusion/` sets `isExcludedFromBackup` on `backups/`,
   `backup-work/`, `restore-staging/` and `snapshots/` – never on `data/`, a `data.*` folder, a

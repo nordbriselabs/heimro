@@ -298,4 +298,31 @@ describe('commitRestore', () => {
       expect(restore.latch.load().acquire()).toBe(false);
     },
   );
+
+  // #363: a look that fails says nothing, so a marker of an earlier run may be there.
+  it.each([MARKER, ROLLBACK])(
+    'asks for a restart and keeps the latch if the look at %s fails',
+    async (path) => {
+      const restore = setUp();
+      restore.fileStat.failOn('lstat', path, new Error(`fake: EIO at ${path}`));
+
+      expect(await restore.run()).toEqual(RESTART);
+
+      restore.expectUntouched();
+      expect(restore.steps()).toEqual(['R9-check-unknown']);
+      expect(restore.latch.held).toBe(true);
+    },
+  );
+
+  it('gives the latch back if only its own partial file is in the way', async () => {
+    const restore = setUp();
+    restore.fileStat.addTextFile(real(PARTIAL), 'left over');
+    const before = restore.fileStat.snapshot();
+
+    expect(await restore.run()).toEqual(NOT_WRITTEN);
+
+    expect(restore.fileStat.snapshot()).toEqual(before);
+    expect(restore.steps()).toEqual(['R9-check']);
+    expect(restore.latch.held).toBe(false);
+  });
 });
