@@ -287,8 +287,8 @@ The run has one commit (the number, synced) and one rename (not synced).
 6. **The user goes on in the backup although newer data is in a `data.damaged-*` folder.** The confirmation says so before. The
    folder stays.
 7. **On the device, but not in the app:** the missing `data/` comes back and the rename is undone (section 7). The app opens the old
-   data, or an empty database if that `data/` and `snapshots/` are empty, and the restored data with every entry since goes to `data.damaged-<ms>/`. As in ADR-0055, remaining risk 1: v1 cannot
-   open that folder, the backup screen lists it (#290), support data includes it, and the notice about an interrupted restore must
+   data, or an empty database if that `data/` and `snapshots/` are empty, and the restored data with every entry since goes to
+   `data.damaged-<ms>/`. As in ADR-0055, remaining risk 1: v1 cannot open that folder, the backup screen lists it (#290), support data includes it, and the notice about an interrupted restore must
    not say that nothing changed.
 
 ### Checked and not checked

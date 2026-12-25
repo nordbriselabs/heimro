@@ -294,8 +294,8 @@ export async function recoverInterruptedRestore(
   }
 
   const entries = confirmingEntries(files);
-  // Unread, it may have a number or not: nothing says which of the two rows of ADR-0057 §3 holds.
   const lacksEarlierData = isOnlyStaging(found);
+  // Unread, it may have a number or not: nothing says which of the two rows of ADR-0057 §3 holds.
   const stagingAlone =
     lacksEarlierData &&
     !unreadable.has(paths.staging) &&
