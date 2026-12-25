@@ -78,7 +78,17 @@ export type RepairResult =
   | 'restored'
   | 'undone'
   /** Undone, but data that was set aside may hold newer entries (ADR-0055, remaining risk 2). */
-  | 'undoneEntriesAside';
+  | 'undoneEntriesAside'
+  /** Undone, and the restore had no data to replace: none is there now either (ADR-0057 §3). */
+  | 'undoneNoEarlierData'
+  /** The same, but what was set aside may hold newer entries. */
+  | 'undoneNoEarlierDataEntriesAside';
+
+/** The results that speak of no data in the app: they are told without an open database. */
+const TOLD_WITHOUT_DATA: ReadonlySet<RepairResult> = new Set([
+  'undoneNoEarlierData',
+  'undoneNoEarlierDataEntriesAside',
+]);
 
 /** The app start of one runtime. */
 interface AppStartSlot {
@@ -172,6 +182,10 @@ export interface ShowRepairResultActions {
  * Tells the user the result of the repair, once. `held` is the status in the database slot: only an
  * open database shows the data the message speaks of. Until then the result waits, so a retry of the
  * start that succeeds in this runtime still brings it; call this after every new start.
+ *
+ * A restore that had no data to replace leaves none when it is undone (ADR-0057 §3). The start then
+ * ends as `data-folder-unexpected`, and its result is told over that state: no later start of this
+ * runtime could open a database.
  */
 export function showRepairResult(
   held: DatabaseStatus | undefined,
@@ -180,7 +194,13 @@ export function showRepairResult(
 ): void {
   const slot = appStartSlot(scope);
   const result = slot.repairResult;
-  if (result === null || held?.kind !== 'ready' || repairProblem(held, scope) !== null) return;
+  if (result === null || repairProblem(held, scope) !== null) return;
+  const showsItsState =
+    held?.kind === 'ready' ||
+    (TOLD_WITHOUT_DATA.has(result) &&
+      held?.kind === 'failed' &&
+      held.reason === 'data-folder-unexpected');
+  if (!showsItsState) return;
   // Cleared before showing, so a second call cannot show it twice.
   slot.repairResult = null;
   show(result);
@@ -298,7 +318,13 @@ function rememberEnd(slot: AppStartSlot, result: RestoreRecoveryRetryResult): vo
   // `repaired` and `not-needed` have nothing to tell, so a result that still waits stays.
   if (result.status === 'restored') slot.repairResult = 'restored';
   if (result.status === 'undone') {
-    slot.repairResult = result.entriesAside ? 'undoneEntriesAside' : 'undone';
+    if (result.noEarlierData) {
+      slot.repairResult = result.entriesAside
+        ? 'undoneNoEarlierDataEntriesAside'
+        : 'undoneNoEarlierData';
+    } else {
+      slot.repairResult = result.entriesAside ? 'undoneEntriesAside' : 'undone';
+    }
   }
 }
 

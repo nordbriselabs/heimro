@@ -1300,6 +1300,18 @@ export const de = {
       message:
         'Eine Wiederherstellung wurde unterbrochen. Heimro zeigt jetzt den Stand von vor der Wiederherstellung. Einträge, die danach dazugekommen sind, können fehlen. Sie sind dann noch auf dem Gerät, in den älteren Daten auf dem Backup-Bildschirm. Diese Version von Heimro kann diese Daten nicht öffnen. Fehlt etwas, die älteren Daten nicht löschen und den Support kontaktieren.',
     },
+    // Undone, and the restore had no data to replace, so none is back either (ADR-0057 §3).
+    undoneNoEarlierData: {
+      title: 'Wiederherstellung nicht abgeschlossen',
+      message:
+        'Eine Wiederherstellung wurde unterbrochen, bevor Heimro die Daten aus dem Backup übernehmen konnte. Heimro zeigt deshalb weiterhin keine Daten an. An den anderen Daten auf dem Gerät hat sich nichts geändert. Um das Backup zu übernehmen, die Wiederherstellung erneut starten.',
+    },
+    // The same, but what was set aside may hold entries (ADR-0057 §3, ADR-0055, remaining risk 2).
+    undoneNoEarlierDataEntriesAside: {
+      title: 'Wiederherstellung nicht abgeschlossen',
+      message:
+        'Eine Wiederherstellung wurde unterbrochen, bevor Heimro die Daten aus dem Backup übernehmen konnte. Heimro zeigt deshalb weiterhin keine Daten an. In den Daten, die Heimro dabei beiseitegelegt hat, können neuere Einträge stehen. Sie sind noch auf dem Gerät, in den älteren Daten auf dem Backup-Bildschirm. Diese Version von Heimro kann diese Daten nicht öffnen. Die älteren Daten nicht löschen und den Support kontaktieren. Um das Backup zu übernehmen, die Wiederherstellung erneut starten.',
+    },
     ok: 'OK',
   },
   // Shown once at a normal start after a restore was interrupted (ADR-0012 §5, ADR-0025 §4).

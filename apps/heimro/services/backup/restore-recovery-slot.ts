@@ -112,12 +112,15 @@ function resultInRuntime(
   return news === null ? result : { ...news, started: result.started };
 }
 
-/** The later news, but entries that an earlier run set aside stay mentioned. */
+/**
+ * The later news, but entries that an earlier run set aside stay mentioned. Whether there is earlier
+ * data to speak of (`noEarlierData`) is what the later run found.
+ */
 function newsTogether(
   earlier: RestoreRecoveryNews | null,
   later: RestoreRecoveryNews | null,
 ): RestoreRecoveryNews | null {
   if (later === null || earlier === null) return later ?? earlier;
   if (later.status !== 'undone' || earlier.status !== 'undone') return later;
-  return { status: 'undone', entriesAside: earlier.entriesAside || later.entriesAside };
+  return { ...later, entriesAside: earlier.entriesAside || later.entriesAside };
 }

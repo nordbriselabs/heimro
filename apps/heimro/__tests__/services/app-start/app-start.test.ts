@@ -340,6 +340,57 @@ describe('showRepairResult (#305, ADR-0046 §6)', () => {
     expect(events).toEqual(['shows undone', 'recorded']);
   });
 
+  describe('a restore that had no data to replace (ADR-0057 §3)', () => {
+    const WITHOUT_DATA: StartedDatabase = {
+      ...FAILED,
+      status: { ...FAILED.status, reason: 'data-folder-unexpected' } as StartedDatabase['status'],
+    };
+    const UNDONE_WITHOUT_DATA = { ...UNDONE, noEarlierData: true } as const;
+
+    it.each<[RepairResult, boolean]>([
+      ['undoneNoEarlierData', false],
+      ['undoneNoEarlierDataEntriesAside', true],
+    ])('shows "%s" although no database is open', async (shown, entriesAside) => {
+      await repairEndsWith({ ...UNDONE_WITHOUT_DATA, entriesAside, started: WITHOUT_DATA });
+
+      showNow(WITHOUT_DATA);
+      showNow(WITHOUT_DATA);
+
+      expect(events).toEqual([`shows ${shown}`, 'recorded']);
+    });
+
+    it('shows it over an open database as well', async () => {
+      await repairEndsWith({ ...UNDONE_WITHOUT_DATA, started: READY });
+
+      showNow(READY);
+
+      expect(events).toEqual(['shows undoneNoEarlierData', 'recorded']);
+    });
+
+    it('waits while the start failed for another reason, or the repair did', async () => {
+      await repairEndsWith({ ...UNDONE_WITHOUT_DATA, started: FAILED });
+
+      showNow(FAILED);
+      showNow({
+        ...FAILED,
+        status: { ...FAILED.status, reason: 'unexpected' } as StartedDatabase['status'],
+      });
+      showNow(undefined);
+
+      expect(events).toEqual([]);
+    });
+
+    it('keeps every other result until the database is open', async () => {
+      await repairEndsWith({ ...UNDONE, started: WITHOUT_DATA });
+      showNow(WITHOUT_DATA);
+      expect(events).toEqual([]);
+      await repairEndsWith({ status: 'restored', started: WITHOUT_DATA });
+      showNow(WITHOUT_DATA);
+
+      expect(events).toEqual([]);
+    });
+  });
+
   it('forgets it if a later repair fails', async () => {
     await repairEndsWith({ status: 'restored', started: FAILED });
     await repairEndsWith(failedResult(false));

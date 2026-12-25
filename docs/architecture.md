@@ -119,12 +119,15 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
 - **Live data is only ever in `data/` (ADR-0056).** If the data that wins cannot be renamed to `data/`, the
   app stays closed with `restore-recovery-failed` and tries the rename again at every start. It never opens
   or copies another data folder; the backup screen shares what is on the device.
-- **Restore without existing data (ADR-0057, decided, not built yet: #370, #371):** with `snapshots/` but
-  no `data/`, the backup is checked and gets its number while it is still in `restore-staging/`. Then one
-  rename makes it `data/`. There is no marker, no safety backup, no leftover cleanup and no copy in
-  `snapshots/`. A start that finds such a staging without a number sets it aside, so the state is the one
-  from before. The button for it comes only once the backup screen can list and delete `data.damaged-*` in
-  this state (#290).
+- **Restore without existing data (ADR-0057; the running restore is not built yet: #371):** with
+  `snapshots/` but no `data/`, the backup is checked and gets its number while it is still in
+  `restore-staging/`. Then one rename makes it `data/`. There is no marker, no safety backup, no leftover
+  cleanup and no copy in `snapshots/`. The start repair knows that state (`restore-recovery.ts`): a staging
+  with a number becomes `data/`, and the user is told "restored" without a marker. One without a number
+  goes aside as `data.damaged-<ms>-unused/` or `data.damaged-<ms>/`, so the state is the one from before,
+  and the user is told so with a text of its own, over `data-folder-unexpected`. Still open from #370: no
+  database start deletes a copy in `snapshots/` after such a repair (ADR-0057 §5). The button for the
+  restore comes only once the backup screen can list and delete `data.damaged-*` in this state (#290).
 - **Start repair on the device (ADR-0046):** `expo-restore-recovery.ts` wires that run:
   `runLiveRestoreRecovery` for the app start, `retryLiveRestoreRecovery` for "Erneut versuchen"
   (both called by the app start below). The guard file `restore-recovery.started` in the document
@@ -149,7 +152,8 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   It leads to the backup screen, which offers the ways out below for `restore-recovery-failed` too.
   After a repair that ended well, `showRepairResult` says once, over the open data, whether the backup
   was restored or the restore undone. It takes the place of the start cleanup's notice about an
-  interrupted restore (ADR-0046 §6).
+  interrupted restore (ADR-0046 §6). Only an undone restore that had no data to replace is told without
+  an open database, over `data-folder-unexpected` (ADR-0057 §3).
 - **Backup screen (#284, ADR-0044):** `features/backup/` creates and shares a manual backup. The flow
   is `services/backup/manual-backup.ts`, its device wiring `expo-manual-backup.ts`; the steps B2–B8
   on the device are `expo-backup-steps.ts`, which the safety backup of a restore reuses. Only
