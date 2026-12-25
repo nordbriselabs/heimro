@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
 
 import {
+  endInterruptedRestoreNoticeHold,
+  holdInterruptedRestoreNotice,
   keepNoticeTrueAfterRestore,
   needsInterruptedRestoreNotice,
   raiseInterruptedRestoreNotice,
@@ -120,6 +122,53 @@ describe('showInterruptedRestoreNotice', () => {
     keepNoticeTrueAfterRestore(scope);
 
     expect(scope.__nordbriseHeimroRestoreNotice?.pending ?? null).toBe(after);
+  });
+
+  it('waits while another dialog is open, then goes once to whoever is subscribed', () => {
+    const scope: RestoreNoticeScope = {};
+    const recordShown = jest.fn();
+    const earlier = jest.fn();
+    const show = jest.fn();
+    const closed = holdInterruptedRestoreNotice(scope);
+    raiseInterruptedRestoreNotice('unchanged', scope);
+
+    showInterruptedRestoreNotice({ show: earlier, recordShown, scope })();
+    showInterruptedRestoreNotice({ show, recordShown, scope });
+    expect(show).not.toHaveBeenCalled();
+    expect(recordShown).not.toHaveBeenCalled();
+    closed();
+    closed();
+
+    expect(earlier).not.toHaveBeenCalled();
+    expect(show.mock.calls).toEqual([['unchanged']]);
+    expect(recordShown).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for the later of two dialogs, which closes the earlier one on Android', () => {
+    const scope: RestoreNoticeScope = {};
+    const show = jest.fn();
+    showInterruptedRestoreNotice({ show, recordShown: () => undefined, scope });
+    const firstClosed = holdInterruptedRestoreNotice(scope);
+    const secondClosed = holdInterruptedRestoreNotice(scope);
+    raiseInterruptedRestoreNotice('unchanged', scope);
+
+    firstClosed();
+    expect(show).not.toHaveBeenCalled();
+    secondClosed();
+
+    expect(show).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits no longer once the dialog is forgotten', () => {
+    const scope: RestoreNoticeScope = {};
+    const show = jest.fn();
+    holdInterruptedRestoreNotice(scope);
+    raiseInterruptedRestoreNotice('unchanged', scope);
+
+    endInterruptedRestoreNoticeHold(scope);
+    showInterruptedRestoreNotice({ show, recordShown: () => undefined, scope });
+
+    expect(show).toHaveBeenCalledTimes(1);
   });
 
   it('keeps its state in globalThis by default', () => {

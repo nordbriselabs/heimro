@@ -23,6 +23,10 @@ import {
   markFirstScreenShown,
   onInterruptedRestoreNotice,
 } from '../services/backup/expo-start-cleanup';
+import {
+  endInterruptedRestoreNoticeHold,
+  holdInterruptedRestoreNotice,
+} from '../services/backup/restore-notice';
 import { onShownRestoreChanged, shownRestore } from '../services/backup/shown-restore';
 import {
   DataAccessProvider,
@@ -76,6 +80,9 @@ if (__DEV__) {
  * drawn only with the screens, so never together with the notice.
  */
 export default function RootLayout() {
+  // Once per mount, before the screens show any dialog. Android mounts all this again with a new
+  // activity: the dialog of the one before is gone then, maybe without calling back.
+  useState(() => endInterruptedRestoreNoticeHold());
   const phase = useSyncExternalStore(onAppStartPhaseChanged, appStartPhase);
   if (phase.kind === 'repairing') return <RestoreRepairNotice onDrawn={phase.noticeDrawn} />;
   return <Screens />;
@@ -104,15 +111,21 @@ function Screens() {
   useEffect(() => {
     if (isCovered) return;
     showLiveRepairResult((result) => {
-      Alert.alert(t(`repairResult.${result}.title`), t(`repairResult.${result}.message`), [
-        { text: t('repairResult.ok') },
-      ]);
+      // The notice below waits until this one is closed: on Android it would replace it unread.
+      const closed = holdInterruptedRestoreNotice();
+      Alert.alert(
+        t(`repairResult.${result}.title`),
+        t(`repairResult.${result}.message`),
+        [{ text: t('repairResult.ok'), onPress: closed }],
+        { onDismiss: closed },
+      );
     });
   }, [dataAccess, isCovered, t]);
   useEffect(() => {
     markFirstScreenShown();
   }, []);
-  // Its slot keeps the notice as well, until no restore lies over the screens.
+  // Its slot keeps the notice as well, until no restore lies over the screens and the result above
+  // is closed.
   useEffect(() => {
     if (isCovered) return undefined;
     return onInterruptedRestoreNotice((notice) => {

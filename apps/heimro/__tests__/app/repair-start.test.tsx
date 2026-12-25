@@ -1025,7 +1025,12 @@ describe('the result of the repair (#305, ADR-0046 §6)', () => {
 
     await drawNotice();
     expectHomeShows(data);
-    expect(alert).toHaveBeenCalledWith(title, expect.stringMatching(text), [{ text: 'OK' }]);
+    expect(alert).toHaveBeenCalledWith(
+      title,
+      expect.stringMatching(text),
+      [{ text: 'OK', onPress: expect.any(Function) }],
+      { onDismiss: expect.any(Function) },
+    );
     await settle();
     await act(() => loadApp());
     expect(titles()).toEqual([title]);

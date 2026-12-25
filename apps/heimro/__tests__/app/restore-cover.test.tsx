@@ -397,4 +397,63 @@ describe('next to the start repair', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Weiter' }));
     expect(showResult).toHaveBeenCalledTimes(1);
   });
+
+  const UNDONE = 'Wiederherstellung rückgängig gemacht';
+  const EARLIER = 'Frühere Wiederherstellung wurde unterbrochen';
+  const titles = () => jest.mocked(Alert.alert).mock.calls.map(([title]) => title);
+
+  /** The result and the notice both wait below a restore, which is then confirmed. */
+  async function confirmWithBothPending() {
+    const app = await renderRouter(ROUTES);
+    await startRestore();
+    jest.mocked(showLiveRepairResult).mockImplementationOnce((show) => show('undone'));
+    await act(() => raiseInterruptedRestoreNotice('earlier-entries-aside'));
+    await endRestore();
+    await fireEvent.press(screen.getByRole('button', { name: 'Weiter' }));
+    return app;
+  }
+
+  /** The system closes the result's dialog: with its button, or without one. */
+  const closeResult = (how: 'button' | 'dismissed') =>
+    act(() => {
+      const [, , buttons, options] = jest.mocked(Alert.alert).mock.calls[0] ?? [];
+      if (how === 'button') buttons?.[0]?.onPress?.();
+      else options?.onDismiss?.();
+    });
+
+  // On Android the second alert would close the first before anyone read it.
+  it.each(['button', 'dismissed'] as const)(
+    'shows the notice only once the result of the repair is closed: %s',
+    async (how) => {
+      await confirmWithBothPending();
+      expect(titles()).toEqual([UNDONE]);
+
+      await closeResult(how);
+      await closeResult(how);
+
+      expect(titles()).toEqual([UNDONE, EARLIER]);
+    },
+  );
+
+  it('keeps that order over a renewal of the screens and a Fast Refresh', async () => {
+    await confirmWithBothPending();
+
+    await renew();
+    await act(() => jest.isolateModules(() => void jest.requireActual('../../app/_layout')));
+    expect(titles()).toEqual([UNDONE]);
+    await closeResult('button');
+
+    expect(titles()).toEqual([UNDONE, EARLIER]);
+  });
+
+  // Android then closes the dialog with its activity, and may call nothing back.
+  it('no longer waits for the result if the whole app is built anew', async () => {
+    const app = await confirmWithBothPending();
+
+    await app.unmount();
+    expect(titles()).toEqual([UNDONE]);
+    await renderRouter(ROUTES);
+
+    expect(titles()).toEqual([UNDONE, EARLIER]);
+  });
 });

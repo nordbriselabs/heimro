@@ -45,6 +45,8 @@ export type InterruptedRestoreNotice =
 interface RestoreNoticeSlot {
   /** Set by the run, cleared to null by the one listener that shows the notice. */
   pending: InterruptedRestoreNotice | null;
+  /** The dialog the notice waits for (`holdInterruptedRestoreNotice`); null if there is none. */
+  heldBy: object | null;
   readonly listeners: Set<() => void>;
 }
 
@@ -66,7 +68,7 @@ export type RestoreNoticeScope = Partial<Pick<typeof globalThis, typeof SLOT_PRO
 function restoreNoticeSlot(scope: RestoreNoticeScope): RestoreNoticeSlot {
   const held = scope[SLOT_PROPERTY];
   if (held !== undefined) return held;
-  const slot: RestoreNoticeSlot = { pending: null, listeners: new Set() };
+  const slot: RestoreNoticeSlot = { pending: null, heldBy: null, listeners: new Set() };
   scope[SLOT_PROPERTY] = slot;
   return slot;
 }
@@ -78,7 +80,38 @@ export function raiseInterruptedRestoreNotice(
 ): void {
   const slot = restoreNoticeSlot(scope);
   slot.pending = notice;
+  notifyListeners(slot);
+}
+
+function notifyListeners(slot: RestoreNoticeSlot): void {
   for (const listener of [...slot.listeners]) listener();
+}
+
+/**
+ * Lets the notice wait while another dialog is open: on Android a new alert closes the one that is
+ * shown, or takes the place of one that waits for the app to come back, so nobody reads that one.
+ * Kept in the slot, so it holds over new screens and Fast Refresh.
+ *
+ * @returns call it once the dialog is closed; the notice then goes to whoever is subscribed. It does
+ *   nothing once a later dialog holds the notice.
+ */
+export function holdInterruptedRestoreNotice(scope: RestoreNoticeScope = globalThis): () => void {
+  const slot = restoreNoticeSlot(scope);
+  const dialog = {};
+  slot.heldBy = dialog;
+  return () => {
+    if (slot.heldBy !== dialog) return;
+    slot.heldBy = null;
+    notifyListeners(slot);
+  };
+}
+
+/**
+ * Forgets a dialog that may have gone without a word: Android removes it with its activity. The root
+ * layout calls this when it is mounted anew, before it draws anything; its screens then subscribe.
+ */
+export function endInterruptedRestoreNoticeHold(scope: RestoreNoticeScope = globalThis): void {
+  restoreNoticeSlot(scope).heldBy = null;
 }
 
 /**
@@ -96,16 +129,20 @@ export function keepNoticeTrueAfterRestore(scope: RestoreNoticeScope = globalThi
 export interface ShowRestoreNoticeOptions {
   /** Shows the notice to the user. If it throws, the notice is not recorded as shown. */
   readonly show: (notice: InterruptedRestoreNotice) => void;
-  /** Records that the notice was shown (creates `restore-interrupted.noticed`). */
+  /**
+   * Records that the notice was shown (creates `restore-interrupted.noticed`), unless
+   * `restore-staging/` went while the notice waited.
+   */
   readonly recordShown: () => void;
   readonly scope?: RestoreNoticeScope;
 }
 
 /**
  * Subscribes the root layout: whenever the notice is raised – also if it was raised before this
- * call – it calls `show` once and then `recordShown`. Recording only after showing means a notice
- * is never recorded before it was shown: if the app ends before, the next start shows it again
- * (ADR-0025 §4). `earlier-entries-aside` is not recorded: `restore-interrupted.noticed` speaks of the
+ * call – it calls `show` once and then `recordShown`, but only while no other dialog is open
+ * (`holdInterruptedRestoreNotice`). Recording only after showing means a notice is never recorded
+ * before it was shown: if the app ends before, the next start shows it again (ADR-0025 §4).
+ * `earlier-entries-aside` is not recorded: `restore-interrupted.noticed` speaks of the
  * `restore-staging/` that is there, and would hide the notice of a later restore.
  *
  * @returns the unsubscribe function, for the layout's effect cleanup.
@@ -114,7 +151,7 @@ export function showInterruptedRestoreNotice(options: ShowRestoreNoticeOptions):
   const slot = restoreNoticeSlot(options.scope ?? globalThis);
   const listener = (): void => {
     const { pending } = slot;
-    if (pending === null) return;
+    if (pending === null || slot.heldBy !== null) return;
     // Cleared before showing, so a second subscriber or a re-raise cannot show it twice.
     slot.pending = null;
     options.show(pending);

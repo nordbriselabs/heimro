@@ -118,14 +118,15 @@ export function excludeFromDeviceBackupAtStart(report: ReportDeviceBackup): void
 /**
  * Subscribes the root layout to the notice about an interrupted restore (ADR-0025 §4): calls
  * `show` once the start cleanup run raised it, and only after `show` returned creates
- * `restore-interrupted.noticed`, so it is never recorded before it was shown.
+ * `restore-interrupted.noticed`, so it is never recorded before it was shown. Like the result of the
+ * repair, only if `restore-staging/` is still there: the notice can wait until the cleanup removed it.
  *
  * @returns the unsubscribe function.
  */
 export function onInterruptedRestoreNotice(
   show: (notice: InterruptedRestoreNotice) => void,
 ): () => void {
-  return showInterruptedRestoreNotice({ show, recordShown: recordRestoreNoticeShown });
+  return showInterruptedRestoreNotice({ show, recordShown: recordRepairResultShown });
 }
 
 /**
@@ -143,11 +144,12 @@ function recordRestoreNoticeShown(): void {
 }
 
 /**
- * After the app told the user the result of the start repair: creates `restore-interrupted.noticed`,
- * so no later start shows the notice for the same restore (ADR-0046 §6). Only if `restore-staging/`
- * is still there, checked in the same synchronous step: without it the file would outlive its
- * restore and hide a later notice. Never throws; an error is reported, and the notice may then come
- * on the next start, which is the safe side.
+ * After the app told the user the result of the start repair, or showed the notice about an
+ * interrupted restore: creates `restore-interrupted.noticed`, so no later start shows the notice for
+ * the same restore (ADR-0046 §6). Only if `restore-staging/` is still there, checked in the same
+ * synchronous step: without it the file would outlive its restore and hide a later notice. Never
+ * throws; an error is reported, and the notice may then come on the next start, which is the safe
+ * side.
  */
 export function recordRepairResultShown(): void {
   let owed: boolean;

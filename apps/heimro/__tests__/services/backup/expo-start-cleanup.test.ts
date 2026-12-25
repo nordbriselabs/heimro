@@ -12,6 +12,7 @@ import {
   recordRepairResultShown,
   requestStartCleanup,
 } from '../../../services/backup/expo-start-cleanup';
+import { raiseInterruptedRestoreNotice } from '../../../services/backup/restore-notice';
 import { holdDatabase } from '../../../services/database/live-database-slot';
 import { pathToFileUri } from '../../../services/database/paths';
 import type { DataFolderCheck } from '../../../services/database/data-folder';
@@ -752,7 +753,7 @@ describe('requestStartCleanup', () => {
       expect(show).toHaveBeenCalledTimes(2);
     });
 
-    it('is shown when the layout subscribes only after the run, and the next cleanup deletes the file', async () => {
+    it('is shown when the layout subscribes only after the run, without a file once the folder is gone', async () => {
       addFile(`${DOCUMENTS}/restore-staging/manifest.json`);
       holdStart('ready');
       markFirstScreenShown();
@@ -762,7 +763,7 @@ describe('requestStartCleanup', () => {
       onInterruptedRestoreNotice(show)();
 
       expect(show).toHaveBeenCalledTimes(1);
-      expect(fake.tree.get(NOTICED_URI)).toBe('');
+      expect(fake.tree.has(NOTICED_URI)).toBe(false);
 
       restartApp();
       forgetWhatTheExpoFakeDeleted();
@@ -782,6 +783,21 @@ describe('requestStartCleanup', () => {
       expect(fake.tree.has(NOTICED_URI)).toBe(false);
       expect(fake.calls).toContain(`File.delete ${NOTICED_URI}`);
     });
+
+    // The file would outlive its restore and hide the notice of a later one.
+    it.each(['unchanged', 'entries-aside'] as const)(
+      'creates no file if restore-staging/ was gone before the waiting notice was shown: %s',
+      (notice) => {
+        const show = jest.fn();
+        raiseInterruptedRestoreNotice(notice);
+
+        onInterruptedRestoreNotice(show)();
+
+        expect(show.mock.calls).toEqual([[notice]]);
+        expect(fake.tree.has(NOTICED_URI)).toBe(false);
+        expect(consoleError).not.toHaveBeenCalled();
+      },
+    );
 
     it('is recorded with the result of the repair only while restore-staging/ is there', () => {
       recordRepairResultShown();
@@ -825,17 +841,23 @@ describe('requestStartCleanup', () => {
 
     it('reports a file it cannot create with fixed identifiers only, and still shows the notice', async () => {
       addFile(`${DOCUMENTS}/restore-staging/manifest.json`);
+      // The cleanup cannot rename restore-staging/, so the file is still owed.
+      stat.failOn('realpath', `${DOCUMENTS}/restore-staging`, new Error('EIO'));
       const show = jest.fn();
       holdStart('ready');
       markFirstScreenShown();
       await requestStartCleanup();
-      // A folder at the name makes `create` fail, as it does on a device.
-      setInTree(NOTICED_URI, 'directory');
+      consoleError.mockClear();
+      jest.mocked(fake.tree.set).mockImplementationOnce((uri) => {
+        throw new Error(`exists: ${uri}`);
+      });
 
       onInterruptedRestoreNotice(show)();
 
       expect(show).toHaveBeenCalledTimes(1);
-      expect(fake.tree.get(NOTICED_URI)).toBe('directory');
+      expect(fake.calls).toContain(`File.create ${NOTICED_URI}`);
+      expect(fake.tree.has(NOTICED_URI)).toBe(false);
+      expect(consoleError).toHaveBeenCalledTimes(1);
       expect(consoleError).toHaveBeenCalledWith('Start cleanup reported an error', {
         name: 'Error',
       });

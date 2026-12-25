@@ -338,7 +338,8 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   restore starts while that is shown, and the result of a repair and the notice about an interrupted
   restore wait until the restore was confirmed. An untold "restored" of the start repair is dropped when
   a restore starts; any other result, and "unchanged", once the restored data is final. Entries that were
-  set aside are still told then, without a word on the data now shown (`earlier-entries-aside`).
+  set aside are still told then, without a word on the data now shown (`earlier-entries-aside`). If both
+  are due, the notice waits until the dialog with the result is closed.
 - **iOS device backup (ADR-0039):** the iOS-only local Expo module
   `apps/heimro/modules/backup-exclusion/` sets `isExcludedFromBackup` on `backups/`,
   `backup-work/`, `restore-staging/` and `snapshots/` – never on `data/`, a `data.*` folder, a
