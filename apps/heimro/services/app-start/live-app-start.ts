@@ -8,6 +8,7 @@ import { appDataLock } from '../backup/data-lock';
 import { retryLiveRestoreRecovery, runLiveRestoreRecovery } from '../backup/expo-restore-recovery';
 import { recordRepairResultShown, requestStartCleanup } from '../backup/expo-start-cleanup';
 import type { RestoreRecoveryRetryResult } from '../backup/run-restore-recovery';
+import { shownRestore } from '../backup/shown-restore';
 import type { DataAccess } from '../data-access/data-access';
 import { renewLiveDataAccess } from '../data-access/live-data-access';
 import { createLiveDatabaseStartRetry, liveRestoreRecoveryNeed } from '../database/live-database';
@@ -61,8 +62,12 @@ export function showLiveRepairResult(show: (result: RepairResult) => void): void
   showRepairResult(heldDatabase()?.status, { show, recordShown: recordRepairResultShown });
 }
 
-/** "Erneut versuchen" after a failed repair (`retryRepairBehindNotice`). Never rejects. */
-export function retryLiveRepair(): Promise<void> {
+/**
+ * "Erneut versuchen" after a failed repair (`retryRepairBehindNotice`). Does nothing while a restore
+ * or its result is shown (#367): the database slot can look like a failed repair then. Never rejects.
+ */
+export async function retryLiveRepair(): Promise<void> {
+  if (shownRestore() !== null) return;
   return retryRepairBehindNotice(liveDeps);
 }
 

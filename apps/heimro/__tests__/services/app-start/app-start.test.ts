@@ -3,6 +3,7 @@ import type { DeviceId, MigratedDatabase } from '@nordbrise/home-core';
 
 import {
   appStartPhase,
+  forgetRepairResult,
   onAppStartPhaseChanged,
   repairBehindNotice,
   repairProblem,
@@ -403,6 +404,15 @@ describe('showRepairResult (#305, ADR-0046 §6)', () => {
     await repairEndsWith({ status: 'restored', started: FAILED });
     await repairEndsWith(failedResult(false));
 
+    showNow(READY);
+
+    expect(events).toEqual([]);
+  });
+
+  it('forgets it if a running restore replaced the data it speaks of (#367)', async () => {
+    await repairEndsWith({ ...UNDONE, started: FAILED });
+
+    forgetRepairResult(scope);
     showNow(READY);
 
     expect(events).toEqual([]);

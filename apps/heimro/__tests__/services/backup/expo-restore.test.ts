@@ -5,7 +5,9 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, jest } from '@je
 import { sql } from 'drizzle-orm';
 
 import type { LiveRestoreRequest } from '../../../services/backup/expo-restore';
+import { onShownRestoreChanged, shownRestore } from '../../../services/backup/shown-restore';
 import { CONNECTION_CALL_TIMEOUT_MS } from '../../../services/backup/stuck-call';
+import { onDataAccessRenewed } from '../../../services/data-access/data-access-slot';
 import {
   heldDatabase,
   holdDatabase,
@@ -86,7 +88,7 @@ jest.mock('expo-constants', () => ({
   default: { expoConfig: { version: '1.4.0' } },
 }));
 
-const { runLiveRestore } = jest.requireActual<
+const { runLiveRestore, startLiveRestore } = jest.requireActual<
   typeof import('../../../services/backup/expo-restore')
 >('../../../services/backup/expo-restore');
 /** What importing the wiring, and all it imports, had loaded and opened. */
@@ -357,6 +359,96 @@ describe('a restore on the device', () => {
     expect(database).toBe(heldDatabase());
     expect(database).toMatchObject({ status: { kind: 'failed' }, connection: null });
     expect(container().connections.size).toBe(0);
+  });
+});
+
+describe('a restore started for the screens (#367)', () => {
+  afterEach(() => {
+    globalThis.__nordbriseHeimroShownRestore = undefined;
+    globalThis.__nordbriseHeimroAppStart = undefined;
+  });
+
+  /** Leaves an untold result of the start repair behind, as after a database that did not open. */
+  const untoldRepair = () => {
+    globalThis.__nordbriseHeimroAppStart = {
+      begun: true,
+      phase: { kind: 'started' },
+      repair: null,
+      repairFailure: null,
+      repairResult: 'undone',
+      restartRequired: false,
+      listeners: new Set(),
+    };
+    return globalThis.__nordbriseHeimroAppStart;
+  };
+
+  it('is shown from its start until after the screens got the restored data', async () => {
+    shownNames();
+    const seen: string[] = [];
+    let atRenewal: unknown;
+    onShownRestoreChanged(() => {
+      const shown = shownRestore();
+      const next = shown?.kind === 'running' ? shown.step : (shown?.kind ?? 'none');
+      if (seen.at(-1) !== next) seen.push(next);
+    });
+    onDataAccessRenewed(() => (atRenewal = shownRestore()));
+
+    const result = await startLiveRestore(request());
+
+    expect(result?.outcome.status).toBe('restored');
+    // The copy of a small file ends with its first chunk.
+    expect(seen).toEqual(['starting', 'copying', 'checking', 'swapping', 'ended']);
+    expect(atRenewal).toMatchObject({ kind: 'running', step: 'swapping', canCancel: false });
+    expect(shownRestore()).toEqual({ kind: 'ended', result });
+    expect(shownNames()).toEqual([BACKUP_NAME]);
+  });
+
+  it.each<[string, readonly string[], string | null]>([
+    ['restored', [], null],
+    ['restored, but the marker stays', ['unlink restore.json', 'delete restore.json'], null],
+    // The data are the ones that result speaks of.
+    ['undone', ['rename data data.previous'], 'undone'],
+    ['failed before the marker', ['create restore.json.partial'], 'undone'],
+  ])(
+    'drops an untold result of the start repair only once its data is replaced: %s',
+    async (_label, failing, left) => {
+      const appStart = untoldRepair();
+      if (failing.length > 0) before(failing, failWithPath);
+
+      const result = await startLiveRestore(request());
+
+      const { outcome } = result ?? {};
+      const isFinal = outcome !== undefined && 'restored' in outcome && outcome.restored;
+      expect(outcome?.status === 'restored' || isFinal).toBe(left === null);
+      expect(appStart.repairResult).toBe(left);
+    },
+  );
+
+  it('does not start while the start repair runs behind its notice', () => {
+    untoldRepair().phase = { kind: 'repairing', noticeDrawn: () => undefined };
+
+    expect(startLiveRestore(request())).toBeNull();
+
+    expect(shownRestore()).toBeNull();
+    expect(mockCurrent.loaded).toEqual([]);
+  });
+
+  it('ends without a result after a wiring error, and logs only fixed names', async () => {
+    const documents = jest.replaceProperty(Paths, 'document', {
+      uri: '/secret/no-file-uri',
+    } as never);
+
+    expect(await startLiveRestore(request())).toBeNull();
+
+    documents.restore();
+    expect(shownRestore()).toEqual({ kind: 'ended', result: null });
+    expect(logged).toEqual([
+      [
+        'Restore step reported',
+        { name: 'RestoreStepUnexpectedError', code: 'restoreStepUnexpected', step: 'start' },
+      ],
+    ]);
+    expect(shownNames()).toEqual([LIVE_NAME]);
   });
 });
 

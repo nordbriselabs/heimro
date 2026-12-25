@@ -1282,6 +1282,35 @@ export const de = {
     message:
       'Heimro bringt eine unterbrochene Wiederherstellung zu Ende. Das kann etwas dauern. Heimro bitte offen lassen, bis die Daten erscheinen.',
   },
+  // Over all screens from the start of a restore until its result was confirmed (#367).
+  shownRestore: {
+    running: {
+      title: 'Backup wird wiederhergestellt',
+      message:
+        'Das kann bei vielen Fotos einige Minuten dauern. Heimro bitte offen lassen, bis hier steht, dass die Wiederherstellung beendet ist.',
+    },
+    step: {
+      starting: 'Die Wiederherstellung wird vorbereitet …',
+      'waiting-for-save': 'Heimro speichert noch ein Foto. Danach geht es weiter …',
+      copying: 'Das Backup wird kopiert: {{percent}} %',
+      checking: 'Das Backup wird geprüft, und die bisherigen Daten werden gesichert …',
+      swapping: 'Die Daten werden ausgetauscht …',
+    },
+    noCancel: 'Abbrechen geht jetzt nicht mehr.',
+    // Never "unchanged": it can hang after the data was exchanged as well.
+    stuck: {
+      title: 'Wiederherstellung reagiert nicht mehr',
+      message:
+        'Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Heimro prüft dann, welche Daten vollständig sind. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
+    },
+    // The same for every outcome until each has its own text (#289), so it names none.
+    ended: {
+      title: 'Wiederherstellung beendet',
+      message:
+        'Die Wiederherstellung läuft nicht mehr. Nach „Weiter“ zeigt Heimro die Daten, die jetzt geöffnet sind, oder was noch zu tun ist.',
+      confirm: 'Weiter',
+    },
+  },
   // Shown once over the data after the repair of an interrupted restore (#305, ADR-0046 §6).
   repairResult: {
     restored: {

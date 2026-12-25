@@ -209,6 +209,14 @@ export function showRepairResult(
   recordShown();
 }
 
+/**
+ * Drops a result the user was not told yet. A restore in the running app calls it once its data
+ * replaced the data that result speaks of (#367).
+ */
+export function forgetRepairResult(scope: AppStartScope = globalThis): void {
+  appStartSlot(scope).repairResult = null;
+}
+
 function showPhase(slot: AppStartSlot, phase: AppStartPhase): void {
   slot.phase = phase;
   for (const listener of [...slot.listeners]) listener();

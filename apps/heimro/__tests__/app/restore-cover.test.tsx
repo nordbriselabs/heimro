@@ -1,0 +1,344 @@
+// The restore over all screens (#367): the real root layout, router and slots, with a restore that the
+// test runs by hand. The restore of the device behind it is tested in expo-restore.test.ts, a failed
+// start repair next to it in repair-start.test.tsx. Synthetic data.
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { router } from 'expo-router';
+import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-library';
+import { useState } from 'react';
+import { AccessibilityInfo, Alert, Keyboard, Platform, Text, TextInput } from 'react-native';
+
+import * as nativeIntent from '../../app/+native-intent';
+import RootLayout from '../../app/_layout';
+import { ActionButton } from '../../features/ui/action-button';
+import { showLiveRepairResult } from '../../services/app-start/live-app-start';
+import type { LiveRestoreResult } from '../../services/backup/expo-restore';
+import {
+  runShownRestore,
+  shownRestore,
+  type RestoreProgress,
+} from '../../services/backup/shown-restore';
+import { useDataAccess } from '../../services/data-access/data-access-context';
+import { renewDataAccess } from '../../services/data-access/data-access-slot';
+import type { DatabaseStatus } from '../../services/database/start-database';
+
+/** The listeners of Android's back button; the newest is asked first. */
+const mockBackListeners: (() => boolean | null | undefined)[] = [];
+
+// The tests run as iOS, where React Native's own `BackHandler` does nothing.
+jest.mock('react-native/Libraries/Utilities/BackHandler', () => ({
+  __esModule: true,
+  default: {
+    exitApp: () => undefined,
+    addEventListener: (_event: string, listener: () => boolean | null | undefined) => {
+      mockBackListeners.push(listener);
+      return { remove: () => mockBackListeners.splice(mockBackListeners.indexOf(listener), 1) };
+    },
+  },
+}));
+jest.mock('../../services/app-start/live-app-start', () => ({
+  startLiveApp: jest.fn(),
+  liveRepairProblem: jest.fn(() => null),
+  showLiveRepairResult: jest.fn(),
+}));
+jest.mock('../../services/data-access/live-data-access', () => ({
+  liveDataAccess: jest.fn(() => ({ kind: 'unavailable', reason: 'unexpected' })),
+}));
+jest.mock('../../services/backup/expo-start-cleanup', () => ({
+  markFirstScreenShown: jest.fn(),
+  onInterruptedRestoreNotice: jest.fn(() => () => undefined),
+}));
+jest.mock('../../modules/stored-file-stat/self-test-menu', () => ({
+  registerStoredFileStatSelfTest: jest.fn(),
+}));
+
+const RUNNING = 'Backup wird wiederhergestellt';
+const ENDED = 'Wiederherstellung beendet';
+const HIDDEN = { includeHiddenElements: true } as const;
+const RESULT: LiveRestoreResult = { outcome: { status: 'cancelled' }, database: undefined };
+
+/** A screen with input, which shows which data it is over. */
+function Home() {
+  const access = useDataAccess();
+  const [text, setText] = useState('');
+  return (
+    <>
+      <Text>{`Daten: ${access.kind === 'unavailable' ? access.reason : access.kind}`}</Text>
+      <TextInput accessibilityLabel="Name" value={text} onChangeText={setText} />
+      <ActionButton label="Papierkorb" onPress={() => router.push('/trash')} />
+    </>
+  );
+}
+
+const ROUTES = {
+  _layout: RootLayout,
+  index: Home,
+  trash: () => <Text>Papierkorb leer</Text>,
+  '+native-intent': nativeIntent,
+};
+
+let progress: RestoreProgress;
+let end: (result: LiveRestoreResult) => void;
+let onLink: (event: { url: string }) => void = () => {
+  throw new Error('test: the router listens to no links');
+};
+// Expo Router's test library mocks the module. Set before the first render, since the router keeps it.
+jest.requireMock<{ addEventListener: unknown }>('expo-linking').addEventListener = (
+  _type: 'url',
+  listener: typeof onLink,
+) => {
+  onLink = listener;
+  return { remove: () => undefined };
+};
+
+/** The system hands the running app a link. */
+const openLink = (url: string) => act(async () => onLink({ url }));
+
+/** Starts a restore that goes on only as the test says. */
+const startRestore = () =>
+  act(() => {
+    void runShownRestore(
+      (told) => {
+        progress = told;
+        return new Promise((resolve) => (end = resolve));
+      },
+      () => undefined,
+    );
+  });
+
+const endRestore = () => act(async () => end(RESULT));
+
+/** As a restore does once the slot holds another start. */
+const renew = () =>
+  act(() => {
+    const status: DatabaseStatus = {
+      kind: 'failed',
+      reason: 'rollback-failed',
+      restartRequired: false,
+      storageFull: false,
+      bytesNeeded: null,
+    };
+    renewDataAccess(status, () => ({ kind: 'unavailable', reason: 'rollback-failed' }));
+  });
+
+const pressBack = () =>
+  act(() => void [...mockBackListeners].reverse().some((listener) => listener() === true));
+
+beforeEach(() => {
+  jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
+  globalThis.__nordbriseHeimroShownRestore = undefined;
+  globalThis.__nordbriseHeimroDataAccess = undefined;
+  globalThis.__nordbriseHeimroAppStart = undefined;
+});
+
+describe('the cover', () => {
+  it('lies over the screens from the start until the result is confirmed, and keeps their input', async () => {
+    await renderRouter(ROUTES);
+    await fireEvent.changeText(screen.getByLabelText('Name'), 'Haus Muster');
+    const dismiss = jest.spyOn(Keyboard, 'dismiss');
+
+    await startRestore();
+
+    expect(screen.getByRole('header', { name: RUNNING })).toBeOnTheScreen();
+    expect(screen.getByText(/Heimro bitte offen lassen/)).toBeOnTheScreen();
+    expect(dismiss).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.queryByLabelText('Name')).toBeNull();
+
+    await endRestore();
+    expect(screen.getByRole('header', { name: ENDED })).toBeOnTheScreen();
+    expect(screen.queryByText(RUNNING)).toBeNull();
+    expect(screen.queryByLabelText('Name')).toBeNull();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Weiter' }));
+    expect(screen.queryByText(ENDED)).toBeNull();
+    // Nothing was replaced, so nothing was typed in vain.
+    expect(screen.getByLabelText('Name').props.value).toBe('Haus Muster');
+  });
+
+  it('lets no touch, back button or link through, and gives them back afterwards', async () => {
+    const app = await renderRouter(ROUTES);
+    await openLink('heimro://trash');
+    expect(app.getPathname()).toBe('/trash');
+    await startRestore();
+    await act(() => jest.advanceTimersByTimeAsync(1));
+
+    await pressBack();
+    expect(app.getPathname()).toBe('/trash');
+    await openLink('heimro://');
+    expect(app.getPathname()).toBe('/trash');
+    await endRestore();
+    await pressBack();
+    expect(screen.getByText(ENDED)).toBeOnTheScreen();
+    expect(app.getPathname()).toBe('/trash');
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Weiter' }));
+    await openLink('heimro://');
+    expect(app.getPathname()).toBe('/');
+    await startRestore();
+    await fireEvent.press(screen.getByText('Papierkorb', HIDDEN));
+    expect(app.getPathname()).toBe('/');
+  });
+
+  // Android can build the whole app anew in the same process, with the router's listener last.
+  it('keeps the back button if the whole app is built anew during a restore', async () => {
+    const app = await renderRouter(ROUTES);
+    await startRestore();
+    await app.unmount();
+    expect(mockBackListeners).toEqual([]);
+
+    const again = await renderRouter(ROUTES, { initialUrl: '/' });
+    await act(() => jest.advanceTimersByTimeAsync(1));
+    await act(() => router.push('/trash'));
+    await pressBack();
+
+    expect(again.getPathname()).toBe('/trash');
+    expect(screen.getByText(RUNNING)).toBeOnTheScreen();
+  });
+
+  it('still lets the app start with a link', () => {
+    void runShownRestore(
+      () => new Promise(() => undefined),
+      () => undefined,
+    );
+
+    const path = 'heimro://trash';
+    expect(nativeIntent.redirectSystemPath({ path, initial: true })).toBe(path);
+    expect(nativeIntent.redirectSystemPath({ path, initial: false })).toBeNull();
+  });
+
+  it('says what the restore does, and once a cancel does nothing any more', async () => {
+    await renderRouter(ROUTES);
+    await startRestore();
+    const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
+
+    expect(screen.getByText(/wird vorbereitet/)).toBeOnTheScreen();
+    await act(() => progress.onWaitingForSave());
+    expect(screen.getByText(/speichert noch ein Foto/)).toBeOnTheScreen();
+    await act(() => progress.onProgress(2, 5));
+    expect(screen.getByText('Das Backup wird kopiert: 40 %')).toBeOnTheScreen();
+    await act(() => progress.onProgress(5, 5));
+    expect(screen.getByText(/wird geprüft/)).toBeOnTheScreen();
+    expect(screen.queryByText('Abbrechen geht jetzt nicht mehr.')).toBeNull();
+
+    announce.mockClear();
+    await act(() => progress.onCommitting());
+
+    expect(screen.getByText(/werden ausgetauscht/)).toBeOnTheScreen();
+    expect(screen.getByText('Abbrechen geht jetzt nicht mehr.')).toBeOnTheScreen();
+    expect(announce.mock.calls).toEqual([['Abbrechen geht jetzt nicht mehr.']]);
+  });
+
+  it('is read out once per state, and never its percentage', async () => {
+    await renderRouter(ROUTES);
+    const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
+    announce.mockClear();
+
+    await startRestore();
+    await act(() => progress.onProgress(1, 5));
+    await act(() => progress.onProgress(2, 5));
+
+    expect(announce.mock.calls).toEqual([[expect.stringMatching(/offen lassen/)]]);
+    // Android reads the live region, which the percentage is not in.
+    const region = screen.getByRole('header', { name: RUNNING }).parent;
+    expect(region?.props.accessibilityLiveRegion).toBe('assertive');
+    expect(region).not.toHaveTextContent(/%/);
+
+    await endRestore();
+    expect(announce).toHaveBeenLastCalledWith(expect.stringContaining(ENDED));
+  });
+
+  it('asks to close the app if the restore hangs, instead of keeping it open', async () => {
+    await renderRouter(ROUTES);
+    await startRestore();
+
+    await act(() => progress.onStuck());
+
+    expect(screen.getByText(/Heimro ganz schließen/)).toBeOnTheScreen();
+    expect(screen.queryByText(/offen lassen/)).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.queryByLabelText('Name')).toBeNull();
+  });
+
+  it('is part of the app window on Android, which has no overlay window', async () => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await renderRouter(ROUTES);
+
+    await startRestore();
+
+    expect(screen.getByRole('header', { name: RUNNING })).toBeOnTheScreen();
+    expect(screen.queryByLabelText('Name')).toBeNull();
+    expect(warn).not.toHaveBeenCalled();
+  });
+});
+
+describe('screens that are built anew during a restore', () => {
+  it('stay covered, and the result appears once after them', async () => {
+    await renderRouter(ROUTES);
+    await fireEvent.changeText(screen.getByLabelText('Name'), 'Haus Muster');
+    await startRestore();
+    await act(() => progress.onCommitting());
+
+    await renew();
+    expect(screen.getByText('Daten: rollback-failed', HIDDEN)).toBeOnTheScreen();
+    expect(screen.queryByText('Daten: rollback-failed')).toBeNull();
+    expect(screen.getByText(RUNNING)).toBeOnTheScreen();
+    await endRestore();
+
+    expect(screen.getByText(ENDED)).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole('button', { name: 'Weiter' }));
+    expect(screen.queryByText(ENDED)).toBeNull();
+    expect(screen.getByText('Daten: rollback-failed')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Name').props.value).toBe('');
+  });
+
+  it('keep the progress and the result over a Fast Refresh, and show it only once', async () => {
+    /** The root layout of modules that ran again. */
+    const reloaded = (): typeof RootLayout => {
+      let Layout = RootLayout;
+      jest.isolateModules(() => {
+        Layout =
+          jest.requireActual<typeof import('../../app/_layout')>('../../app/_layout').default;
+      });
+      return Layout;
+    };
+    const app = await renderRouter(ROUTES);
+    await startRestore();
+    await act(() => void reloaded());
+    expect(screen.getByText(RUNNING)).toBeOnTheScreen();
+    await renew();
+    await endRestore();
+    await act(() => void reloaded());
+    expect(screen.getByText(ENDED)).toBeOnTheScreen();
+
+    // Even if everything is mounted again.
+    await app.unmount();
+    await renderRouter(ROUTES);
+    await fireEvent.press(screen.getByRole('button', { name: 'Weiter' }));
+    await renew();
+    await act(() => void reloaded());
+
+    expect(screen.queryByText(ENDED)).toBeNull();
+    expect(shownRestore()).toBeNull();
+  });
+});
+
+describe('next to the start repair', () => {
+  it('lets the result of a repair wait until the restore was confirmed', async () => {
+    const showResult = jest.mocked(showLiveRepairResult);
+    await renderRouter(ROUTES);
+    showResult.mockClear();
+
+    await startRestore();
+    await renew();
+    await endRestore();
+    expect(showResult).not.toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Weiter' }));
+    expect(showResult).toHaveBeenCalledTimes(1);
+  });
+});

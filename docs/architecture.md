@@ -330,6 +330,13 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   not end within a minute (`stuck-call.ts`), never settles and keeps the data lock. `stuck-check.ts`
   holds that for the backup and the restore together: every open request is told, and later ones are
   refused as `check-stuck` until the app was closed.
+- **What the user sees of it (#367):** `startLiveRestore` runs it through `shown-restore.ts`, a
+  `globalThis` slot with the progress and then the result, until the user confirmed it. The root layout
+  draws it over all screens (`features/backup/restore-cover.tsx`), so it survives the renewed screens
+  and Fast Refresh. Below it nothing takes touches or is read out, the back button does nothing, and
+  `app/+native-intent.ts` drops links. It is never drawn together with the notice of the start repair: no
+  restore starts while that is shown, and the result of a repair waits until the restore was confirmed.
+  Once the restored data is final, a result of the start repair that nobody was told yet is dropped.
 - **iOS device backup (ADR-0039):** the iOS-only local Expo module
   `apps/heimro/modules/backup-exclusion/` sets `isExcludedFromBackup` on `backups/`,
   `backup-work/`, `restore-staging/` and `snapshots/` – never on `data/`, a `data.*` folder, a
