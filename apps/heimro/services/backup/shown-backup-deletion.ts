@@ -89,8 +89,8 @@ interface ManualBackupDeleteOptions {
   readonly lock: Pick<DataLock, 'runExclusive'>;
   readonly files: LeftoverFiles;
   /**
-   * The restore markers this start opened next to (`StartedDatabase.toleratedMarkers`), asked under the
-   * lock. Without it every marker stops the delete.
+   * The restore markers and `data.previous/` this start opened next to
+   * (`StartedDatabase.toleratedMarkers`), asked under the lock. Without it each of them stops the delete.
    */
   readonly toleratedMarkers?: () => readonly string[];
   /** The `<ms>` of the entry the user chose to delete. */
@@ -184,7 +184,8 @@ function isFolderTime(takenAt: number): boolean {
 }
 
 /**
- * Whether a restore marker that this start does not tolerate sits in the document directory.
+ * Whether a restore marker or `data.previous/` that this start does not tolerate sits in the document
+ * directory.
  *
  * @throws whatever listing the document directory throws.
  */

@@ -299,7 +299,8 @@ Before the database is opened:
   if `safety.zip`'s end record is intact; otherwise rename it to `data.damaged-<ms>/`. Renames and
   `VACUUM INTO` never overwrite, so no leftover may block the next run. Exception (2026-12-23, #390):
   `restore-staging/` without a `data/` folder may hold the only data, so the cleanup then deletes
-  nothing and fails, and no backup or restore starts.
+  nothing and fails, and no backup or restore starts. The addendum on #393 extends this.
+  `restore-check.started` stays while a connection may be open (ADR-0046 §5).
 - If the normal start found `restore-staging/`, the app says the restore was interrupted and the
   data is unchanged. The picked file's copy in the cache is deleted when a restore ends and on
   every normal start. Every start, with or without a marker, empties `<cache>/support/`.
@@ -858,6 +859,8 @@ since no marker decides.
 
 - **It costs** storage for the old data, which no screen shows under that name yet (#290), the notice of the repair
   at every start, and no new restore in that time.
+- **Entries deleted for good** stay readable in `data.previous/` as long as the folder is stuck, as in every older copy
+  ([ADR-0026](0026-purge-and-orphaned-files.md), "Residual risk – older copies").
 - **Residual risk 1:** the number itself is lost (ADR-0055, remaining risks 2 and 3), or a power loss takes back both
   renames of the swap and the marker is gone (its case E). The entries are then set aside with their folder, as
   without a stuck `data.previous/`. New is only: if the number is lost and `data.previous/` is still stuck, the app
@@ -865,6 +868,29 @@ since no marker decides.
 - **Residual risk 2:** that of the first addendum, for an unreadable header of `restore-staging/`. It is still
   counted as "no number" in "Erneut versuchen".
 - **Only derived,** as above: that this fault exists on a device.
+
+## Addendum 2026-12-25: the cleanup protects the only data itself (#393)
+
+Until now the leftover cleanup stopped only for `restore-staging/` without a `data/` folder (#390). For the rest it
+relied on its callers, which run it only after a start that accepted `data/`. But files can disappear while the app
+runs. New rule: **if `restore-staging/`, `data.discard/` or `data.failed/` is there and the start would not open `data/`
+as it is now, the cleanup deletes and renames nothing at all.** It fails, and no backup or restore starts.
+
+- **"Would open"** is the check before the open itself (`prepareDataFolder` in `data-folder.ts`), only read. So the row
+  "none, yes, no, any" of section 5 keeps its meaning for both: `data/` has a `home.db` with content, or `home.db` or
+  `data/` is empty and nothing shows earlier data (ADR-0053).
+- **An empty `data/` stays allowed** next to `restore-staging/`: a first start that ended early, then a restore that did.
+  The staging is set aside as before. Next to `data.discard/` or `data.failed/` an empty `data/` is not allowed, since
+  both are signs of earlier data. The start refuses that state as well.
+- **`data/` with other entries but no `home.db`** has lost its database. The staging can then be the only data, and
+  `pending.zip` or an older manual backup the only other copy.
+- **The three folders are looked up by path,** not in the list of the document directory. One that cannot be looked up
+  counts as there. If `data/` is fine, it only blocks a restore, as before.
+- **Nothing changes after a normal start.** `data/` then has its database, and the check passes at once.
+- **It costs** a backup or restore in a state where files have disappeared. After a restart the start repair takes over if
+  `data/` is missing. Otherwise the start ends as `data-folder-unexpected`, with the ways out of
+  [ADR-0051](0051-ways-out-when-the-data-folder-looks-unexpected.md).
+- **Only derived:** no way of the app is known that leads there after a normal start.
 
 ## References
 

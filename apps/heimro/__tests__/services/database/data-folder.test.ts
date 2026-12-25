@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from '@jest/globals';
 
 import {
   dataFolderIsInPlace,
+  mayOpenDataFolder,
   prepareDataFolder,
   prepareSnapshotsFolder,
 } from '../../../services/database/data-folder';
@@ -20,6 +21,11 @@ describe('prepareDataFolder', () => {
 
   beforeEach(() => {
     files = createFakeDatabaseFiles();
+  });
+
+  it('is not open to the leftover cleanup before a first start, and the look creates nothing', () => {
+    expect(mayOpenDataFolder(files, layout)).toBe(false);
+    expect(files.entries()).toEqual([]);
   });
 
   it('creates data/ on a first start with an empty document directory', () => {
@@ -134,6 +140,8 @@ describe('prepareDataFolder', () => {
           expect(prepareDataFolder(files, layout, others)).toBe('unexpected');
         }
         expect(dataFolderIsInPlace(files, layout)).toBe(false);
+        expect(mayOpenDataFolder(files, layout, tolerated)).toBe(true);
+        expect(mayOpenDataFolder(files, layout)).toBe(false);
         expect(files.entries()).toEqual(before);
       },
     );

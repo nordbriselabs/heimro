@@ -181,8 +181,8 @@ export interface HousekeepingOptions {
   /** The names in the document directory, for the restore markers. May throw. */
   readonly documentNames: () => readonly string[];
   /**
-   * The restore markers this start opened next to (`StartedDatabase.toleratedMarkers`), asked inside the
-   * lock. Without it every marker stops the round.
+   * The restore markers and `data.previous/` this start opened next to
+   * (`StartedDatabase.toleratedMarkers`), asked inside the lock. Without it each of them stops the round.
    */
   readonly toleratedMarkers?: () => readonly string[];
   /** Where the clock guard counts its skips: in memory for the session (ADR-0026, point 4). */

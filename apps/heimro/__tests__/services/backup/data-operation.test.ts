@@ -302,7 +302,7 @@ describe('runDataOperation', () => {
     async (folder, failedStep) => {
       for (const kind of ['backup', 'restore'] as const) {
         const files = createFakeLeftoverFiles();
-        files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/data/home.db`);
+        files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/data/home.db`, new Uint8Array([1]));
         files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/${folder}/home.db`);
         files.failOn('rename', `${FAKE_DOCUMENT_DIRECTORY}/${folder}`);
         const before = files.entries();
@@ -361,7 +361,7 @@ describe('runDataOperation', () => {
       for (const operation of ['kind', 'list', 'size', 'readEnd'] as const) {
         files.failOn(operation, damaged);
       }
-      files.addDirectory(`${FAKE_DOCUMENT_DIRECTORY}/data`);
+      files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/data/home.db`, new Uint8Array([1]));
       files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/data.discard/home.db`);
 
       const outcome = await runDataOperation(optionsFor(files, kind), async () => kind);
@@ -373,7 +373,26 @@ describe('runDataOperation', () => {
         'data.damaged-1000/home.db',
         'data.damaged-1001',
         'data.damaged-1001/home.db',
+        'data/home.db',
       ]);
+    },
+  );
+
+  it.each(['backup', 'restore'] as const)(
+    'runs no %s and touches nothing next to a rest of a restore without the data (#393)',
+    async (kind) => {
+      const files = createFakeLeftoverFiles();
+      files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/data/files/photo/a.jpg`);
+      files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/data.discard/home.db`);
+      files.addFile(PENDING_ZIP, storedZip());
+      const before = files.entries();
+      const operation = jest.fn(async () => kind);
+
+      const outcome = await runDataOperation(optionsFor(files, kind), operation);
+
+      expect(outcome).toMatchObject({ status: 'cleanup-failed', failedSteps: ['data-discard'] });
+      expect(operation).not.toHaveBeenCalled();
+      expect(files.entries()).toEqual(before);
     },
   );
 

@@ -319,6 +319,170 @@ describe('runLeftoverCleanup', () => {
     });
   });
 
+  // The rule of the start (`mayOpenDataFolder`): what it would not open is not in place here either.
+  describe('remains of a restore next to a data/ without its data (#393)', () => {
+    const inDocuments = (name: string): string => `${FAKE_DOCUMENT_DIRECTORY}/${name}`;
+    const DATABASE = inDocuments('data/home.db');
+    const REMAINS: readonly [string, LeftoverCleanupStep, string][] = [
+      ['restore-staging', 'restore-staging', 'stagingWithoutData'],
+      ['data.discard', 'data-discard', 'discardWithoutData'],
+      ['data.failed', 'data-failed', 'failedDataLeft'],
+    ];
+
+    /** `folder` with a database, and everything a cleanup would delete, rename or judge. */
+    function withRemains(folder: string): FakeLeftoverFiles {
+      const files = createFakeLeftoverFiles();
+      files.addFile(inDocuments(`${folder}/home.db`), new Uint8Array([4]));
+      files.addFile(inDocuments('backup-work/database.sqlite'));
+      files.addFile(inDocuments('restore-check.started'));
+      files.addFile(NOTICED);
+      files.addFile(PENDING_ZIP, storedZip());
+      files.addFile(`${PENDING_ZIP}.partial`);
+      files.addFile(`${MANUAL}/1000/old.zip`, storedZip().slice(0, -1));
+      files.addFile(`${MANUAL}/2000/new.zip`, storedZip());
+      return files;
+    }
+
+    /** `files` whose listing of the document directory lacks `folder`. */
+    function withoutListing(files: FakeLeftoverFiles, folder: string): FakeLeftoverFiles {
+      return { ...files, list: (path) => files.list(path).filter((name) => name !== folder) };
+    }
+
+    const LOST: readonly [string, (files: FakeLeftoverFiles) => void][] = [
+      ['data/ is missing', () => undefined],
+      ['data/ is a file', (files) => files.addFile(inDocuments('data'))],
+      ['data/ has files but no home.db', (files) => files.addFile(inDocuments('data/files/a.jpg'))],
+      ['data/ has only a log', (files) => files.addFile(`${DATABASE}-wal`, new Uint8Array([1]))],
+      ['home.db is a folder', (files) => files.addDirectory(DATABASE)],
+      ['home.db is a link', (files) => files.addLink(DATABASE)],
+      [
+        'home.db is empty next to stored files',
+        (files) => {
+          files.addFile(DATABASE);
+          files.addFile(inDocuments('data/files/a.jpg'));
+        },
+      ],
+      [
+        'data/ is empty next to a copy before a migration',
+        (files) => {
+          files.addDirectory(inDocuments('data'));
+          files.addFile(`${SNAPSHOTS}/pre-migration-1-2-1.db`);
+        },
+      ],
+      [
+        'the size of home.db cannot be read',
+        (files) => {
+          files.addFile(DATABASE, new Uint8Array([1]));
+          files.failOn('size', DATABASE);
+        },
+      ],
+    ];
+
+    describe.each(REMAINS)('%s/', (folder, step, code) => {
+      it.each(LOST)('fails and touches nothing if %s', (_case, addData) => {
+        const files = withRemains(folder);
+        addData(files);
+        const before = files.entries();
+
+        const { result, errors } = run(files);
+
+        expect(result).toBe('failed');
+        expect(stepsOf(errors)).toEqual([step]);
+        expect(files.entries()).toEqual(before);
+      });
+
+      it('names the reason without a path', () => {
+        const cause = (run(withRemains(folder)).errors[0] as Error).cause as Error;
+
+        expect(cause).toMatchObject({ code });
+        expect(cause.message).not.toContain('/');
+      });
+
+      it('is found by its path if the list of the documents lacks it', () => {
+        const files = withRemains(folder);
+        const before = files.entries();
+
+        expect(run(withoutListing(files, folder)).result).toBe('failed');
+        expect(files.entries()).toEqual(before);
+      });
+
+      it('fails and touches nothing if nobody knows whether it is there', () => {
+        const files = withRemains(folder);
+        files.failOn('kind', inDocuments(folder));
+        const before = files.entries();
+
+        const { result, errors } = run(files);
+
+        expect(result).toBe('failed');
+        expect(stepsOf(errors)).toEqual([step]);
+        expect(files.entries()).toEqual(before);
+      });
+
+      it('only blocks a restore if it cannot be looked up next to the data', () => {
+        const files = withRemains(folder);
+        withLiveData(files);
+        files.failOn('kind', inDocuments(folder));
+
+        const { result, errors } = run(files);
+
+        expect(result).toBe('restore-blocked');
+        expect(stepsOf(errors)).toEqual([step]);
+        expect(files.entries()).toContain(`${folder}/home.db`);
+        expect(files.entries()).not.toContain('backup-work');
+      });
+    });
+
+    it.each(['restore-staging', 'data.discard'])(
+      'sets %s/ aside next to the data, also if the list lacks it',
+      (folder) => {
+        const files = withRemains(folder);
+        withLiveData(files);
+
+        expect(run(withoutListing(files, folder))).toEqual({ result: 'done', errors: [] });
+        expect(files.bytesOf(inDocuments(`data.damaged-${NOW}/home.db`))).toEqual(
+          new Uint8Array([4]),
+        );
+        expect(files.entries()).not.toContain(folder);
+      },
+    );
+
+    // A first start that ended early, and then a restore that did: the start opens this `data/`.
+    it.each<[string, (files: FakeLeftoverFiles) => void]>([
+      ['an empty data/', (files) => files.addDirectory(inDocuments('data'))],
+      ['an empty home.db', (files) => files.addFile(DATABASE)],
+    ])('sets restore-staging/ aside next to %s and nothing else', (_case, addData) => {
+      const files = withRemains('restore-staging');
+      addData(files);
+
+      expect(run(files)).toEqual({ result: 'done', errors: [] });
+      expect(files.bytesOf(inDocuments(`data.damaged-${NOW}/home.db`))).toEqual(
+        new Uint8Array([4]),
+      );
+      expect(files.entries()).toContain(KEPT);
+    });
+
+    it('fails and touches nothing next to a tolerated data.previous/ and an empty data/', () => {
+      const files = withRemains('restore-staging');
+      files.addDirectory(inDocuments('data'));
+      files.addFile(inDocuments('data.previous/home.db'));
+      const before = files.entries();
+
+      expect(run(files, true, ['data.previous']).result).toBe('failed');
+      expect(files.entries()).toEqual(before);
+    });
+
+    it('reports each of them', () => {
+      const files = withRemains('restore-staging');
+      files.addFile(inDocuments('data.discard/home.db'));
+      files.addFile(inDocuments('data.failed/home.db'));
+
+      const { result, errors } = run(files);
+
+      expect(result).toBe('failed');
+      expect(stepsOf(errors)).toEqual(['restore-staging', 'data-discard', 'data-failed']);
+    });
+  });
+
   // The number and the log decide what opens and the new name, never what is deleted (ADR-0055 §4).
   describe('restore-staging/ next to data/', () => {
     const DATABASE = `${STAGING}/home.db`;

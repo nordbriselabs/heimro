@@ -67,8 +67,8 @@ export interface ManualPurgeOptions {
   /** The names in the document directory, for the restore markers. May throw. */
   readonly documentNames: () => readonly string[];
   /**
-   * The restore markers this start opened next to (`StartedDatabase.toleratedMarkers`), asked inside the
-   * lock. Without it every marker stops the purge.
+   * The restore markers and `data.previous/` this start opened next to
+   * (`StartedDatabase.toleratedMarkers`), asked inside the lock. Without it each of them stops the purge.
    */
   readonly toleratedMarkers?: () => readonly string[];
   /**

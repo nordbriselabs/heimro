@@ -141,6 +141,20 @@ export function dataFolderIsInPlace(files: DataFolderReads, layout: DatabaseLayo
   );
 }
 
+/**
+ * Whether the start would open `data/` as it is now, by the rules of `prepareDataFolder`: with a
+ * database, or empty and without a sign of earlier data. Only read, for the leftover cleanup.
+ *
+ * @throws whatever `files` throws; the state is unknown then.
+ */
+export function mayOpenDataFolder(
+  files: DataFolderReads,
+  layout: DatabaseLayout,
+  toleratedMarkers: readonly string[] = [],
+): boolean {
+  return lookAtDataFolder(files, layout, toleratedMarkers) === 'ready';
+}
+
 /** The checks of `prepareDataFolder`; changes nothing. */
 function lookAtDataFolder(
   files: DataFolderReads,
