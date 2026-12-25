@@ -1094,6 +1094,7 @@ describe('the ways out after a failed repair of an interrupted restore (#305)', 
         makeFolder(inDocuments(folder));
       }
       writeBytes(inDocuments('backups/safety/pending.zip'), storedZip());
+      writeBytes(inDocuments('backups/safety/kept-1000.zip'), storedZip());
       writeBytes(inDocuments('data.previous/home.db'), PHOTO_BYTES);
       writeBytes(inDocuments('restore.json'), PHOTO_BYTES);
       holdRestoreRecoveryFailed({ restartRequired });
@@ -1104,9 +1105,12 @@ describe('the ways out after a failed repair of an interrupted restore (#305)', 
         status: 'unavailable',
         reason: 'restore-recovery-failed',
       });
-      expect(safetyBackupCopy.finishedLiveSafetyBackups()).toEqual(['pending']);
-      const copy = await safetyBackupCopy.copyLiveSafetyBackup('pending', { aborted: false });
-      expect(isIntact(copy ?? '')).toBe(true);
+      const safetyBackups = safetyBackupCopy.finishedLiveSafetyBackups();
+      expect(safetyBackups).toEqual(['pending', { keptAt: 1000 }]);
+      for (const backup of safetyBackups) {
+        const copy = await safetyBackupCopy.copyLiveSafetyBackup(backup, { aborted: false });
+        expect(isIntact(copy ?? '')).toBe(true);
+      }
       const { path } = await supportData.writeLiveSupportData('restore-recovery-failed');
       const text = Array.from(readBytesOf(path), (byte) => String.fromCharCode(byte)).join('');
       expect(text).toContain('"state":"restore-recovery-failed"');

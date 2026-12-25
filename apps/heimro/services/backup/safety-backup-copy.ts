@@ -1,8 +1,9 @@
 /**
- * The one-time copy of a safety backup for sharing (ADR-0044, "A shared URI never delivers other
- * data later"). `safety.zip` and `pending.zip` always have the same path, so an app that once got
- * one of them could read every later one. They are therefore never shared themselves: each share
- * gets a new copy in `<cache>/shared-backup/<random 128-bit name>/`.
+ * The safety backups on the device, and the one-time copy of one for sharing (ADR-0044, "A shared URI
+ * never delivers other data later"). `safety.zip` and `pending.zip` always have the same path, so an
+ * app that once got one of them could read every later one. They are therefore never shared
+ * themselves: each share gets a new copy in `<cache>/shared-backup/<random 128-bit name>/`. The same
+ * goes for a `kept-<ms>.zip` (ADR-0055 §4).
  *
  * `copySafetyBackup` runs under the data lock, taken directly and not through `runDataOperation`:
  * that one does not start while a restore marker exists, when `pending.zip` may be the only copy of
@@ -25,6 +26,8 @@ import {
 import { joinPath } from '../database/paths';
 import {
   BACKUPS_FOLDER,
+  keptZipFile,
+  keptZipTime,
   PARTIAL_SUFFIX,
   PENDING_ZIP,
   SAFETY_BACKUPS_FOLDER,
@@ -48,30 +51,31 @@ import { checkedFreeStorage } from './snapshot-files';
 import type { ReadableFile, SupportDataFiles } from './support-data';
 
 /**
- * Every base name the copy was ever written under, one per UI text `backup.safety.fileName` and
- * `backup.safety.pendingFileName` of any locale and app version. Append-only, like
- * `SUPPORT_FILE_BASE_NAMES`: a removed name would leave its copies, unencrypted full backups, in the
- * cache.
+ * Every base name the copy was ever written under, one per UI text `backup.safety.fileName`,
+ * `backup.safety.pendingFileName` and `backup.safety.keptFileName` of any locale and app version.
+ * Append-only, like `SUPPORT_FILE_BASE_NAMES`: a removed name would leave its copies, unencrypted full
+ * backups, in the cache.
  */
 export const SHARED_BACKUP_BASE_NAMES: readonly string[] = Object.freeze([
   'Heimro-Sicherheits-Backup',
   'Heimro-Sicherheits-Backup-unterbrochene-Wiederherstellung',
+  'Heimro-Sicherheits-Backup-beiseitegelegt',
 ]);
 
 /** `<cache>/shared-backup/`: the one folder of the copies. */
 const SHARED_BACKUPS = cacheCopyKind('shared-backup', SHARED_BACKUP_BASE_NAMES);
 
-/**
- * The safety backups: `safety` of the last completed restore, `pending` of one that has not ended.
- * The newer one first.
- */
-export type SafetyBackupKind = 'pending' | 'safety';
+/** `kept-<ms>.zip`: a safety backup that was set aside instead of deleted (ADR-0055 §4). */
+export interface KeptSafetyBackup {
+  /** The `<ms>`: when it was set aside, never the date of what it holds. */
+  readonly keptAt: number;
+}
 
-const ZIP_NAMES: Readonly<Record<SafetyBackupKind, string>> = {
-  pending: PENDING_ZIP,
-  safety: SAFETY_ZIP,
-};
-const KINDS: readonly SafetyBackupKind[] = ['pending', 'safety'];
+/**
+ * A safety backup on the device: `safety` of the last completed restore, `pending` of one that has not
+ * ended, or one that was set aside.
+ */
+export type SafetyBackup = 'pending' | 'safety' | KeptSafetyBackup;
 
 /** The file access of the copy; the support data adapter fits. */
 export interface SafetyBackupCopyFiles
@@ -89,7 +93,8 @@ export interface CopySafetyBackupOptions {
   readonly files: SafetyBackupCopyFiles;
   /** The app-wide data lock. */
   readonly lock: DataLock;
-  readonly kind: SafetyBackupKind;
+  /** The safety backup to copy, one of `findSafetyBackups`. */
+  readonly backup: SafetyBackup;
   /** Aborted when the user leaves the screen. */
   readonly signal: CancelSignal;
   /** Fills the array with cryptographically random bytes in place. */
@@ -153,32 +158,45 @@ export function isSharedBackupZipPath(cacheDirectory: string, path: string): boo
 }
 
 /**
- * The safety backups on the device whose end record is intact, `pending` first. Never throws: one
- * that cannot be read is reported and left out.
+ * The safety backups on the device whose end record is intact: `pending`, `safety`, then those set
+ * aside, the latest first. Never throws: one that cannot be read is reported and left out, and if the
+ * folder cannot be listed, `pending` and `safety` are still found.
  */
 export function findSafetyBackups(
-  files: Pick<LeftoverFiles, 'documentDirectory' | 'kind' | 'readEnd'>,
+  files: Pick<LeftoverFiles, 'documentDirectory' | 'kind' | 'list' | 'readEnd'>,
   report: ReportBackup,
-): readonly SafetyBackupKind[] {
-  const backups = joinPath(files.documentDirectory, BACKUPS_FOLDER);
-  const isIntact = (kind: SafetyBackupKind): boolean => {
-    const zipPath = safetyZipPath(files.documentDirectory, kind);
+): readonly SafetyBackup[] {
+  const { documentDirectory } = files;
+  const attempt = <Result>(read: () => Result, otherwise: Result): Result => {
     try {
-      if (files.kind(backups) !== 'directory') return false;
-      if (files.kind(joinPath(backups, SAFETY_BACKUPS_FOLDER)) !== 'directory') return false;
-      if (files.kind(zipPath) !== 'file') return false;
-      const { size, tail } = files.readEnd(zipPath, END_RECORDS_MAX_LENGTH);
-      return hasIntactEndRecord(tail, size);
+      return read();
     } catch (error) {
       report({ name: nameOfError(error), ...LOOKUP_REPORT });
-      return false;
+      return otherwise;
     }
   };
-  return KINDS.filter(isIntact);
+  const safety = safetyFolder(documentDirectory);
+  const isThere = (): boolean =>
+    files.kind(joinPath(documentDirectory, BACKUPS_FOLDER)) === 'directory' &&
+    files.kind(safety) === 'directory';
+  if (!attempt(isThere, false)) return [];
+  const isIntact = (backup: SafetyBackup): boolean => {
+    const zipPath = safetyZipPath(documentDirectory, backup);
+    if (files.kind(zipPath) !== 'file') return false;
+    const { size, tail } = files.readEnd(zipPath, END_RECORDS_MAX_LENGTH);
+    return hasIntactEndRecord(tail, size);
+  };
+  const kept = attempt(() => files.list(safety), [])
+    .map(keptZipTime)
+    .filter((keptAt) => keptAt !== null)
+    .sort((a, b) => b - a)
+    .map((keptAt): KeptSafetyBackup => ({ keptAt }));
+  const all: readonly SafetyBackup[] = ['pending', 'safety', ...kept];
+  return all.filter((backup) => attempt(() => isIntact(backup), false));
 }
 
 /**
- * Makes a new, verified copy of the safety backup `kind` and returns its path, or null if `signal`
+ * Makes a new, verified copy of the safety backup `backup` and returns its path, or null if `signal`
  * was aborted before it was done. The previous copy is deleted first.
  *
  * @throws {SafetyBackupCopyError} only. Nothing of the new copy stays then; if deleting it fails too,
@@ -230,10 +248,19 @@ export function removeSharedBackups(files: CacheCopyFiles): void {
   if (removal !== 'removed') throw new SharedBackupFolderUnexpectedError(removal);
 }
 
-/** `<document>/backups/safety/safety.zip` or `pending.zip`. */
-function safetyZipPath(documentDirectory: string, kind: SafetyBackupKind): string {
-  const safety = joinPath(joinPath(documentDirectory, BACKUPS_FOLDER), SAFETY_BACKUPS_FOLDER);
-  return joinPath(safety, ZIP_NAMES[kind]);
+/** `<document>/backups/safety/`. */
+function safetyFolder(documentDirectory: string): string {
+  return joinPath(joinPath(documentDirectory, BACKUPS_FOLDER), SAFETY_BACKUPS_FOLDER);
+}
+
+/** The path of `backup` in `backups/safety/`: `pending.zip`, `safety.zip` or `kept-<ms>.zip`. */
+function safetyZipPath(documentDirectory: string, backup: SafetyBackup): string {
+  return joinPath(safetyFolder(documentDirectory), zipNameOf(backup));
+}
+
+function zipNameOf(backup: SafetyBackup): string {
+  if (backup === 'pending') return PENDING_ZIP;
+  return backup === 'safety' ? SAFETY_ZIP : keptZipFile(backup.keptAt);
 }
 
 /** Steps 1–5 of the module comment. */
@@ -249,7 +276,7 @@ async function copySteps(options: CopySafetyBackupOptions): Promise<string> {
     throw new SharedBackupFolderUnexpectedError('not-a-folder');
   }
 
-  const sourcePath = safetyZipPath(documentDirectory, options.kind);
+  const sourcePath = safetyZipPath(documentDirectory, options.backup);
   const { fileStat } = files;
   const source = confirmNamedEntry({ fileStat, documentDirectory, path: sourcePath });
   if (source.type !== 'file') throw new CopyDiffersError();

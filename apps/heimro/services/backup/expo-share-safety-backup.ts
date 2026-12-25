@@ -15,7 +15,7 @@ import { ShareableZip } from './shareable-zip';
  * Opens the share dialog for the copy at `zipPath`, after checking its ZIP end. Opens nothing once
  * `signal` is aborted: the user left the screen, so the copy is being deleted.
  *
- * @throws {ZipNotShareableError} if it is no finished copy, `safety.zip` and `pending.zip` included.
+ * @throws {ZipNotShareableError} if it is no finished copy, so also for a file in `backups/safety/`.
  * @throws {ShareFailedError} if the dialog could not be opened.
  */
 export async function shareLiveSafetyBackupCopy(

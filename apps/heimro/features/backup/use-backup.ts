@@ -23,7 +23,7 @@ import type {
   NoBackupReason,
 } from '../../services/backup/manual-backup';
 import type { ShareableManualBackup } from '../../services/backup/previous-manual-backup';
-import type { SafetyBackupKind } from '../../services/backup/safety-backup-copy';
+import type { SafetyBackup } from '../../services/backup/safety-backup-copy';
 import type { SupportDataState } from '../../services/backup/support-data';
 import type { AskDialog } from '../../services/dialog';
 import type { SupportDiagnosis } from '../../services/support/contact-support';
@@ -84,7 +84,7 @@ export type BackupView =
       /** The finished backups the screen offers to share where there are ways out. */
       readonly finished: readonly ShareableManualBackup[];
       /** The safety backups the screen offers there too, each as a one-time copy (ADR-0044). */
-      readonly safetyBackups: readonly SafetyBackupKind[];
+      readonly safetyBackups: readonly SafetyBackup[];
       readonly share: ShareProgress;
     }
   | { readonly kind: 'blocked'; readonly blocked: BlockedBackup }
@@ -95,7 +95,7 @@ export type BackupView =
       /** With the state `restore-recovery-failed`: the problem of the repair. */
       readonly repair: RepairProblem | null;
       readonly finished: readonly ShareableManualBackup[];
-      readonly safetyBackups: readonly SafetyBackupKind[];
+      readonly safetyBackups: readonly SafetyBackup[];
       readonly share: ShareProgress;
     }
   | {

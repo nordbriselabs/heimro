@@ -7,20 +7,21 @@ import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
 import { format } from '../../i18n/format';
-import type { SafetyBackupKind } from '../../services/backup/safety-backup-copy';
+import type { KeptSafetyBackup, SafetyBackup } from '../../services/backup/safety-backup-copy';
 import { megabytesRoundedUp } from '../../services/storage-megabytes';
 import { ActionButton } from '../ui/action-button';
 import { useAnnouncement } from '../ui/save-failure';
 import { announcementOf, MessageBox, type Message } from './message-box';
+import { momentOf } from './moment';
 import type { SafetyBackupCopyOnDevice, SafetyBackupProgress } from './use-safety-backup';
 
 /** Props of `SafetyBackupSection`. */
 export interface SafetyBackupSectionProps {
   /** The safety backups to offer; nothing is shown without one. */
-  readonly backups: readonly SafetyBackupKind[];
+  readonly backups: readonly SafetyBackup[];
   readonly progress: SafetyBackupProgress;
   readonly disabled: boolean;
-  readonly onShare: (kind: SafetyBackupKind) => void;
+  readonly onShare: (backup: SafetyBackup) => void;
   /** Opens the storage settings, or null where nothing can. */
   readonly manageStorage: (() => void) | null;
 }
@@ -35,6 +36,7 @@ export function SafetyBackupSection(props: SafetyBackupSectionProps) {
   return (
     <View style={styles.section}>
       <Text>{t('backup.safety.intro')}</Text>
+      {backups.some(isKept) ? <Text>{t('backup.safety.keptDate')}</Text> : null}
       {progress.kind === 'copying' ? (
         <>
           <ActivityIndicator accessible={false} />
@@ -42,16 +44,38 @@ export function SafetyBackupSection(props: SafetyBackupSectionProps) {
         </>
       ) : null}
       {message === null ? null : <MessageBox message={message} />}
-      {backups.map((kind) => (
+      {backups.map((backup) => (
         <ActionButton
-          key={kind}
-          label={kind === 'safety' ? t('backup.safety.share') : t('backup.safety.sharePending')}
-          onPress={() => onShare(kind)}
+          key={isKept(backup) ? backup.keptAt : backup}
+          label={shareLabelOf(backup, backups, t)}
+          onPress={() => onShare(backup)}
           disabled={disabled}
         />
       ))}
     </View>
   );
+}
+
+function isKept(backup: SafetyBackup): backup is KeptSafetyBackup {
+  return typeof backup === 'object';
+}
+
+/**
+ * The label of the button for `backup`. Those set aside show when that was. One cleanup can set two
+ * aside at once, so those of the same minute are numbered, in the order of `backups`.
+ */
+function shareLabelOf(
+  backup: SafetyBackup,
+  backups: readonly SafetyBackup[],
+  t: TFunction,
+): string {
+  if (backup === 'safety') return t('backup.safety.share');
+  if (backup === 'pending') return t('backup.safety.sharePending');
+  const moment = momentOf(backup.keptAt, t);
+  const sameMoment = backups.filter(isKept).filter(({ keptAt }) => momentOf(keptAt, t) === moment);
+  if (sameMoment.length === 1) return t('backup.safety.shareKept', { moment });
+  const number = format.number(sameMoment.indexOf(backup) + 1);
+  return t('backup.safety.shareKeptNumbered', { moment, number });
 }
 
 /**

@@ -1,6 +1,6 @@
-// The one-time copy of `safety.zip` and `pending.zip` (ADR-0044, guard 5), as it is wired for the
-// device, over real files in a temp folder (`test-support/node-expo-platform.ts`). Only the platform
-// modules are replaced. Synthetic data.
+// Finding the safety backups and the one-time copy of one (ADR-0044, guard 5; `kept-<ms>.zip`: ADR-0055
+// §4), as they are wired for the device, over real files in a temp folder
+// (`test-support/node-expo-platform.ts`). Only the platform modules are replaced. Synthetic data.
 import { afterAll, afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { STORAGE_RESERVE_BYTES } from '@nordbrise/home-core';
 import { shareAsync } from 'expo-sharing';
@@ -8,6 +8,7 @@ import { shareAsync } from 'expo-sharing';
 import { i18n } from '../../../i18n';
 import type { ReportBackup } from '../../../services/backup/backup-service';
 import { appDataLock, createDataLock } from '../../../services/backup/data-lock';
+import { runLeftoverCleanup } from '../../../services/backup/leftover-cleanup';
 import {
   copySafetyBackup,
   removeSharedBackups,
@@ -74,6 +75,12 @@ const { shareLiveSafetyBackupCopy } = jest.requireActual<
 const { createExpoSupportDataFiles } = jest.requireActual<
   typeof import('../../../services/backup/expo-support-data')
 >('../../../services/backup/expo-support-data');
+const { createExpoLeftoverFiles } = jest.requireActual<
+  typeof import('../../../services/backup/expo-leftover-files')
+>('../../../services/backup/expo-leftover-files');
+const { loadStoredFileStat } = jest.requireActual<
+  typeof import('../../../modules/stored-file-stat')
+>('../../../modules/stored-file-stat');
 
 const SAFETY_BYTES = storedZip();
 const PENDING_BYTES = storedZip({ files: ['photo/a.jpg'] });
@@ -108,7 +115,7 @@ function copyWith(
     documentDirectory: container().documents,
     files: { ...real, ...files },
     lock: createDataLock(),
-    kind: 'safety',
+    backup: 'safety',
     signal: STAYS,
     randomValues: (array) => {
       array.fill(0xab);
@@ -502,7 +509,143 @@ describe('finishedLiveSafetyBackups', () => {
   });
 });
 
+describe('kept-<ms>.zip (#443)', () => {
+  const inSafety = (name: string): string => inDocuments(`backups/safety/${name}`);
+  const KEPT_BYTES = storedZip({ files: ['photo/b.jpg'] });
+  /** The names of what was reported; no report may hold a path. */
+  const warned = (): string => JSON.stringify(jest.mocked(console.warn).mock.calls);
+
+  afterEach(() => {
+    container().beforeCall = () => undefined;
+  });
+
+  it('finds every intact one, the latest set aside first, after the other two', () => {
+    writeBytes(inSafety('pending.zip'), PENDING_BYTES);
+    writeBytes(inSafety('kept-999.zip'), KEPT_BYTES);
+    writeBytes(inSafety('kept-1796083200000.zip'), KEPT_BYTES);
+    writeBytes(inSafety('kept-1796083200001.zip'), KEPT_BYTES);
+    writeBytes(inSafety('kept-1796083200002.zip'), cutShortZip());
+
+    expect(live.finishedLiveSafetyBackups()).toEqual([
+      'pending',
+      'safety',
+      { keptAt: 1796083200001 },
+      { keptAt: 1796083200000 },
+      { keptAt: 999 },
+    ]);
+  });
+
+  it('finds one that is the only backup left', () => {
+    removeTree(inSafety('safety.zip'));
+    writeBytes(inSafety('kept-1000.zip'), KEPT_BYTES);
+
+    expect(live.finishedLiveSafetyBackups()).toEqual([{ keptAt: 1000 }]);
+  });
+
+  it('finds the pending.zip that the cleanup set aside', () => {
+    writeBytes(inSafety('pending.zip'), PENDING_BYTES);
+    makeFolder(inDocuments('data'));
+
+    const outcome = runLeftoverCleanup({
+      files: createExpoLeftoverFiles(loadStoredFileStat),
+      now: () => 1796083200000,
+      reportError: () => undefined,
+      snapshotWritesSettled: () => false,
+    });
+
+    expect(outcome).toBe('done');
+    expect(live.finishedLiveSafetyBackups()).toEqual(['safety', { keptAt: 1796083200000 }]);
+  });
+
+  it('counts only a regular file with exactly that name', () => {
+    writeBytes(inDocuments('elsewhere.zip'), KEPT_BYTES);
+    makeLink(inSafety('kept-1.zip'), inDocuments('elsewhere.zip'));
+    makeFolder(inSafety('kept-2.zip'));
+    for (const name of [
+      'kept-3.zip.partial',
+      'kept-.zip',
+      'kept-03.zip',
+      'kept--3.zip',
+      'kept-3a.zip',
+      'kept-3 (1).zip',
+      'my-kept-3.zip',
+      'Kept-3.zip',
+      'kept-3.ZIP',
+      // Later than any date there is, so it could not even be shown.
+      'kept-8640000000000001.zip',
+    ]) {
+      writeBytes(inSafety(name), KEPT_BYTES);
+    }
+
+    expect(live.finishedLiveSafetyBackups()).toEqual(['safety']);
+    // The link is reported, without its path.
+    expect(console.warn).toHaveBeenCalledTimes(1);
+    expect(warned()).not.toContain('kept-');
+  });
+
+  it('keeps the others if the folder cannot be listed or one cannot be read', () => {
+    writeBytes(inSafety('kept-1.zip'), KEPT_BYTES);
+    writeBytes(inSafety('kept-2.zip'), KEPT_BYTES);
+    const failAt = (failing: string): void => {
+      container().beforeCall = (call) => {
+        if (call === failing) throw new Error(`test: ${inSafety('kept-1.zip')}`);
+      };
+    };
+
+    failAt('lstat kept-1.zip');
+    expect(live.finishedLiveSafetyBackups()).toEqual(['safety', { keptAt: 2 }]);
+    failAt('list safety');
+    expect(live.finishedLiveSafetyBackups()).toEqual(['safety']);
+
+    expect(console.warn).toHaveBeenCalledTimes(2);
+    expect(warned()).not.toContain(container().documents);
+  });
+
+  it('shares a verified copy under its own name, only reads the original and deletes the copy', async () => {
+    writeBytes(inSafety('kept-1.zip'), SAFETY_BYTES);
+    writeBytes(inSafety('kept-2.zip'), KEPT_BYTES);
+    const before = container().documentEntries();
+
+    const path = await live.copyLiveSafetyBackup({ keptAt: 2 }, STAYS);
+
+    if (path === null) throw new Error('test: no copy');
+    expect(path.slice(container().caches.length + 1)).toMatch(
+      /^shared-backup\/[0-9a-f]{32}\/Heimro-Sicherheits-Backup-beiseitegelegt\.zip$/,
+    );
+    expect(readBytesOf(path)).toEqual(KEPT_BYTES);
+    await shareLiveSafetyBackupCopy(path, STAYS);
+    expect(shareAsync).toHaveBeenCalledTimes(1);
+    await live.discardLiveSafetyBackupCopy();
+    expect(cacheEntries()).toEqual([]);
+    expect(container().documentEntries()).toEqual(before);
+    expect(readBytesOf(inSafety('kept-2.zip'))).toEqual(KEPT_BYTES);
+  });
+
+  it('never shares the original or copies through a link', async () => {
+    writeBytes(inSafety('kept-1.zip'), KEPT_BYTES);
+    makeLink(inSafety('kept-2.zip'), inSafety('kept-1.zip'));
+
+    await expect(shareLiveSafetyBackupCopy(inSafety('kept-1.zip'), STAYS)).rejects.toMatchObject({
+      code: 'zipNotShareable',
+    });
+    await expect(live.copyLiveSafetyBackup({ keptAt: 2 }, STAYS)).rejects.toMatchObject({
+      detail: { code: 'copy-failed' },
+    });
+    expect(shareAsync).not.toHaveBeenCalled();
+    expect(cacheEntries()).toEqual([]);
+  });
+});
+
 describe('SHARED_BACKUP_BASE_NAMES', () => {
+  it('still holds every name an app version ever wrote', () => {
+    // Append-only: a name taken out of this list would leave its copies in the cache.
+    expect(SHARED_BACKUP_BASE_NAMES).toEqual([
+      'Heimro-Sicherheits-Backup',
+      'Heimro-Sicherheits-Backup-unterbrochene-Wiederherstellung',
+      'Heimro-Sicherheits-Backup-beiseitegelegt',
+    ]);
+  });
+
   it('holds the file name of every locale in plain ASCII, so the start deletes what it copies', () => {
     const languages = Object.keys(i18n.options.resources ?? {});
     expect(languages.length).toBeGreaterThan(0);
@@ -512,6 +655,9 @@ describe('SHARED_BACKUP_BASE_NAMES', () => {
       );
       expect(SHARED_BACKUP_BASE_NAMES).toContain(
         i18n.getFixedT(language)('backup.safety.pendingFileName'),
+      );
+      expect(SHARED_BACKUP_BASE_NAMES).toContain(
+        i18n.getFixedT(language)('backup.safety.keptFileName'),
       );
     }
     for (const name of SHARED_BACKUP_BASE_NAMES) expect(name).toMatch(/^[A-Za-z0-9][A-Za-z0-9-]*$/);
