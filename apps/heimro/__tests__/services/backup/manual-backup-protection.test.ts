@@ -2,6 +2,7 @@ import { describe, expect, it, jest } from '@jest/globals';
 import type { BackupSnapshot, DeviceId, StoredRestoreNumber } from '@nordbrise/home-core';
 
 import {
+  protectWithoutSafetyBackup,
   runManualBackup,
   type BackupReport,
   type BackupStepFiles,
@@ -166,6 +167,38 @@ describe('planProtection', () => {
     files.addFile(zipOf(1000), zip);
 
     expect(await plan(files)).toEqual({ plan: expected, errors: [] });
+  });
+
+  // The folder fallback of a restore (ADR-0048 §1): the same table without a manifest.
+  it('protects every backup but one cut short if the missing files are unknown', async () => {
+    const files = backupFiles();
+    files.addFile(zipOf(1000), storedZip());
+    files.addFile(zipOf(2000), storedZipWithBrokenStart());
+    files.addFile(zipOf(3000), storedZip());
+    files.failOn('readEnd', zipOf(3000));
+    files.addLink(`${folderOf(4000)}/${ZIP}`);
+    files.addFile(zipOf(5000), cutShortZip());
+    files.addFile(`${folderOf(6000)}/${ZIP}.partial`, storedZip());
+    files.addDirectory(folderOf(7000));
+    files.addFile(zipOf(8000), storedZip());
+    files.addFile(keepMarkOf(8000));
+    files.addFile(`${MANUAL}/not-ours/${ZIP}`, storedZip());
+    const open = jest.spyOn(files, 'openForReading');
+
+    const planned = await planProtection({
+      files,
+      manualFolder: MANUAL,
+      newFolder: null,
+      missingFiles: 'unknown',
+      reportError: () => undefined,
+    });
+
+    expect(planned).toEqual({
+      ...NOTHING,
+      alreadyProtected: [folderOf(8000)],
+      toProtect: [1000, 2000, 3000, 4000].map(folderOf),
+    });
+    expect(open).not.toHaveBeenCalled();
   });
 
   it('protects a backup whose end or start cannot be read, and reports it', async () => {
@@ -1109,6 +1142,50 @@ describe('a manual backup that misses files', () => {
 
     expect(backupsIn(files)).toEqual(['1000+keep', '2000+keep', '4000']);
     expect(files.bytesOf(zipOf(2000))).toEqual(storedZip(BOTH));
+  });
+
+  // The folder fallback (ADR-0048 §1): no safety backup, so the missing files are unknown.
+  describe.each([
+    ['passed', restoredBy(3500), ['1000+keep', '2000+keep', '4000']],
+    // The origin is the same as before, so only the marks keep the earlier ones.
+    ['was undone', {}, ['1000+keep', '2000+keep', '4000']],
+  ] as const)('after a restore without a safety backup that %s', (_end, origin, expected) => {
+    it('keeps every backup from before, although nothing is missing', async () => {
+      const files = backupFiles();
+      await backUp(files, 1000, { files: [PHOTO_B] });
+      await backUp(files, 2000, { ...BOTH, mode: 'safe' });
+
+      expect(await protectWithoutSafetyBackup({ files, report: () => undefined })).toEqual({
+        protectedFolders: [folderOf(1000), folderOf(2000)],
+        warnings: [],
+      });
+      await backUp(files, 4000, { files: [PHOTO_B], ...origin });
+
+      expect(backupsIn(files)).toEqual(expected);
+      expect(files.bytesOf(zipOf(2000))).toEqual(storedZip(BOTH));
+    });
+  });
+
+  it('keeps the backup that could not be protected before a passed restore', async () => {
+    const files = backupFiles();
+    await backUp(files, 1000, BOTH);
+    const reports: BackupReport[] = [];
+    const failing: FakeFiles = {
+      ...files,
+      createEmptyFile: () => {
+        throw new Error('fake: storage full');
+      },
+    };
+
+    const report = (entry: BackupReport): void => void reports.push(entry);
+    expect(await protectWithoutSafetyBackup({ files: failing, report })).toEqual({
+      protectedFolders: [],
+      warnings: [notProtected(1000)],
+    });
+    expect(reports).toEqual([{ name: 'Error', code: 'error', step: 'protect-backups' }]);
+    await backUp(files, 4000, { ...BOTH, ...restoredBy(3500) });
+
+    expect(backupsIn(files)).toEqual(['1000+keep', '4000']);
   });
 
   // ADR-0054, addendum point 3: the judgement after the rename only takes folders off the list.

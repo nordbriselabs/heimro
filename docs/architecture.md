@@ -86,9 +86,11 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   outlived a restart. Every R8 first deletes the note of the last one; a manual backup that read
   everything and a start that opened the database end it, too. If the same
   failure outlived a restart, R8 offers to keep the old data as a folder and to restore without a safety
-  backup; at the first failure it asks for a restart. After an explicit yes
-  `restore-chosen-folder.ts` writes the marker, only once the note is shown to be gone and no pending
-  safety backup is in the way (nothing calls it yet). Only the schema load of a staged copy runs off
+  backup; at the first failure it asks for a restart. `restore-folder-fallback.ts` takes that offer, and
+  the one because SQLite cannot read the database, to the marker (nothing calls it yet): each has its own
+  question, and after an explicit yes every manual backup that may be restorable gets a `keep.mark`
+  first (ADR-0048 §1). For unreadable data `restore-chosen-folder.ts` then writes the marker, only once
+  the note is shown to be gone and no pending safety backup is in the way. Only the schema load of a staged copy runs off
   the JS thread with a timeout; the checks after it run synchronously, a residual risk with a
   device threshold of 5 s that applies only to that block (R4 (b)–R7) and to B3, not to other
   synchronous calls (ADR-0018). `restore-commit.ts` is the commit point (R9): the staging back in the device backup, then the restart latch, then `restore.json`. Its
