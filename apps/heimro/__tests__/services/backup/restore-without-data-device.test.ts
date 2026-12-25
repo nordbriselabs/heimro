@@ -276,6 +276,27 @@ describe('the copies in snapshots/ after an update between the number and the st
     expectCopiesKept(1);
   });
 
+  // What an earlier restore left, or a power loss brought back (section 7).
+  it.each<[string, () => void]>([
+    ['restore.json', () => writeBytes(path('restore.json'), PHOTO_BYTES)],
+    ['restore-rollback.json', () => writeBytes(path('restore-rollback.json'), PHOTO_BYTES)],
+    ['data.failed/', () => addDataFolder('data.failed')],
+    ['data.discard/', () => addDataFolder('data.discard')],
+  ])('deletes none for a numbered staging beside %s, without data/', async (_label, arrange) => {
+    arrange();
+
+    await startApp();
+
+    expect(readyStatus().snapshotPath).not.toBeNull();
+    expect(readEntries()).toEqual(['from the backup']);
+    expectCopiesKept(1);
+  });
+
+  function addDataFolder(folder: string): void {
+    makeFolder(path(folder));
+    writeBytes(path(`${folder}/home.db`), databases.old);
+  }
+
   it('prunes as always at the next migration', async () => {
     await startApp();
     endProcess();
@@ -443,11 +464,15 @@ describe('a power loss after a restore without existing data (ADR-0057 §7)', ()
     expectWholeIn('restore-staging', written);
   });
 
-  describe('and an empty data/ comes back', () => {
+  describe.each<[string, () => void]>([
+    ['an empty data/', () => undefined],
+    ['a data/ with an empty home.db', () => writeBytes(path('data/home.db'), new Uint8Array(0))],
+  ])('and %s comes back', (_label, fill) => {
     it('opens an empty database if snapshots/ is empty too, and deletes nothing', async () => {
       const written = await useRestored([]);
       undoRename();
       makeFolder(path('data'));
+      fill();
 
       expect(await startApp()).toBeNull();
 
@@ -471,6 +496,7 @@ describe('a power loss after a restore without existing data (ADR-0057 §7)', ()
       const written = await useRestored();
       undoRename();
       makeFolder(path('data'));
+      fill();
       const before = entries();
 
       expect(await startApp()).toBeNull();

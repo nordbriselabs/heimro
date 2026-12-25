@@ -4,10 +4,10 @@
  * updated between the number and that start, the start migrates with a new copy, and the retention
  * would delete old ones (`pruneSnapshots`).
  *
- * From right before the repair renames `restore-staging/` to `data/`, no database start of this runtime
- * deletes a copy, up to and including the first one that ends as `ready`. That covers "Erneut versuchen"
- * after a failed migration too, which starts the database without a repair. After it the retention
- * applies as always.
+ * From right before the repair renames `restore-staging/` to `data/`, having found neither `data/` nor
+ * `data.previous/`, no database start of this runtime deletes a copy, up to and including the first one
+ * that ends as `ready`. That covers "Erneut versuchen" after a failed migration too, which starts the
+ * database without a repair. After it the retention applies as always.
  *
  * In a `globalThis` slot of its own, like the database handle (`live-database-slot.ts`): Fast Refresh
  * would reset a module variable, and a retry replaces what the database slot holds. Nothing is stored,

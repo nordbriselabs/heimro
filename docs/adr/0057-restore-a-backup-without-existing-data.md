@@ -169,8 +169,11 @@ file sits at that name, nothing is touched.
   also not after a crash. `removeUndoneSnapshot` is not called and does not change.
 - **`pruneSnapshots` is not reached,** since it runs only after a migration that took a copy.
 - **One exception:** the app was updated between the number and the start that finishes the restore. That start migrates with a
-  copy, and the retention would delete old ones. So **from right before the repair renames the lone `restore-staging/`, no database
-  start of this runtime deletes a copy, up to and including the first one that ends as `ready`.**
+  copy, and the retention would delete old ones. So **if the repair finds neither `data/` nor `data.previous/`, then from
+  right before it renames `restore-staging/` to `data/` no database start of this runtime deletes a copy, up to and including the
+  first one that ends as `ready`.**
+  - It holds also next to a marker of an earlier restore (section 7), `data.failed/` or `data.discard/`: none of them says that the
+    missing data is still there.
   - It holds for "Erneut versuchen", too. If that migration fails, for example on full storage, the retry starts the database
     without a repair (`retry-database-start.ts`, `live-database.ts`) and would otherwise prune.
   - It is set before the rename, because a rename can land and still report a failure. The next run then finds nothing to repair.

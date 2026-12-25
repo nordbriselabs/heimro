@@ -68,8 +68,11 @@
  * the one from before that restore, and the start that follows ends as `data-folder-unexpected` again.
  * Its new name is `data.damaged-<now>-unused/` if the app surely never used it (`stagingWasNeverUsed`),
  * else `data.damaged-<now>/`; nothing in it is deleted. If its header cannot be read, nothing is touched,
- * in both modes: it may be the only data. The copies in `snapshots/` may be all that is left of the lost
- * data, so right before the rename to `data/` the repair has them kept (`keepSnapshots`, ADR-0057 §5).
+ * in both modes: it may be the only data.
+ *
+ * **The copies in `snapshots/`** may be all that is left of the lost data if neither `data/` nor
+ * `data.previous/` is there. So the repair has them kept right before it renames a `restore-staging/` to
+ * `data/` then (`keepSnapshots`, ADR-0057 §5), also next to a marker, `data.failed/` or `data.discard/`.
  *
  * **Refused, with nothing touched:** no data set to open, an entry of another type at one of the names,
  * a state or, in the automatic run, a header or the names in the document directory that cannot be read,
@@ -132,7 +135,8 @@ export interface RestoreRecoveryOptions {
   /**
    * From now on no database start of this runtime deletes a copy in `snapshots/`, up to and including
    * the first one that ends as `ready` (`keepSnapshotsUntilReady`, ADR-0057 §5). Called right before a
-   * `restore-staging/` that is the only data set becomes `data/`; if it throws, nothing is renamed.
+   * `restore-staging/` becomes `data/` if neither `data/` nor `data.previous/` was found; if it throws,
+   * nothing is renamed.
    */
   readonly keepSnapshots: () => void;
   readonly report: ReportBackup;
@@ -294,10 +298,9 @@ export async function recoverInterruptedRestore(
   }
 
   const entries = confirmingEntries(files);
-  const lacksEarlierData = isOnlyStaging(found);
   // Unread, it may have a number or not: nothing says which of the two rows of ADR-0057 §3 holds.
   const stagingAlone =
-    lacksEarlierData &&
+    isOnlyStaging(found) &&
     !unreadable.has(paths.staging) &&
     snapshotsAreInPlace(entries, joinPath(files.documentDirectory, SNAPSHOTS_FOLDER));
   let plan = planRepair(found, numbered, unreadable.has(paths.staging));
@@ -320,7 +323,7 @@ export async function recoverInterruptedRestore(
     untoldFolders,
     createdAt,
     isFirstNews,
-    lacksEarlierData,
+    lacksEarlierData: !found.data && !found.previous,
     stagingAlone,
     stagingNeverUsed,
   });
@@ -542,8 +545,9 @@ interface RepairRun {
    */
   readonly isFirstNews: boolean;
   /**
-   * True if `restore-staging/` is the only data set, whatever `snapshots/` looks like: if the look at it
-   * failed, copies may be there all the same.
+   * True if neither `data/` nor `data.previous/` was found. A marker, `data.failed/` or `data.discard/`
+   * does not change it: none of them says that the missing data is still there. Nor does the look at
+   * `snapshots/`: if it failed, copies may be there all the same.
    */
   readonly lacksEarlierData: boolean;
   /**

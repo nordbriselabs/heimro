@@ -461,6 +461,11 @@ describe('the copies in snapshots/ (ADR-0057 §5)', () => {
     ['fails', fails],
     // Copies may be there all the same.
     ['works, but nobody can confirm snapshots/', ({ stat }) => stat.remove(real(SNAPSHOTS))],
+    // None of them says that the missing data is still there.
+    ['works next to restore.json', ({ stat }) => stat.addFile(real(MARKER), 200)],
+    ['works next to restore-rollback.json', ({ stat }) => stat.addFile(real(ROLLBACK), 200)],
+    ['works next to data.failed/', ({ stat }) => stat.addFile(real(`${FAILED}/home.db`), 4096)],
+    ['works next to data.discard/', ({ stat }) => stat.addFile(real(`${DISCARD}/home.db`), 4096)],
   ])('are kept from right before the rename to data/, if it %s', async (_label, change) => {
     const device = deviceWith(CREATED_AT);
     change(device);
