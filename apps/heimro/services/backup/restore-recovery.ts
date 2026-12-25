@@ -15,7 +15,8 @@
  * 2. `data.previous/` is there: if `data/` has a number, `data.previous/` aside. If it has none, `data/`
  *    aside, then `data.previous/` → `data/`; without a `data/`, only the second rename.
  * 3. Still no `data/`, but `data.discard/`: `data.discard/` → `data/`.
- * 4. What is left of `restore-staging/`, `data.failed/` and `data.discard/`: aside.
+ * 4. What is left of `restore-staging/`, `data.failed/` and `data.discard/`: aside. Without a `data/` only
+ *    a `restore-staging/` that is the only data set goes aside (see below).
  * 5. Delete `restore-check.started`, `restore-rollback.json` and last `restore.json`.
  *
  * **A `restore-staging/` whose header cannot be read** (ADR-0055, addendum on #441) goes aside before every
@@ -60,6 +61,15 @@
  * deleted. So does the run that set a `restore-staging/` with an unreadable header aside; the next one
  * finds it gone, may go on, and tells about it by the name it got.
  *
+ * **A `restore-staging/` that is the only data set** (ADR-0057 §3): `snapshots/` is a folder at its own
+ * path, and there is no `data/`, `data.previous/`, `data.failed/`, `data.discard/` and no marker. It is
+ * what a restore without existing data leaves, which writes no marker. With a number, step 1 makes it
+ * `data/`, and the user is told "restored" without a marker. Without one it is set aside, so the state is
+ * the one from before that restore, and the start that follows ends as `data-folder-unexpected` again.
+ * Its new name is `data.damaged-<now>-unused/` if the app surely never used it (`stagingWasNeverUsed`),
+ * else `data.damaged-<now>/`; nothing in it is deleted. If its header cannot be read, nothing is touched,
+ * in both modes: it may be the only data.
+ *
  * **Refused, with nothing touched:** no data set to open, an entry of another type at one of the names,
  * a state or, in the automatic run, a header or the names in the document directory that cannot be read,
  * and an unknown `marker_version`. The header of `data/` next to `data.previous/` is never counted as "no
@@ -68,13 +78,16 @@
  *
  * **Logs.** Only `name`, `code` and `step` through `report`, never a path (ADR-0012 §11).
  */
-import { joinPath } from '../database/paths';
+import { checkRestoreHeader, SQLITE_HEADER_BYTES } from '@nordbrise/home-core';
+
+import { DATABASE_FILE, joinPath, SNAPSHOTS_FOLDER } from '../database/paths';
 import {
   DATA_PREVIOUS_FOLDER,
   isUnreadStagingFolder,
   RESTORE_MARKER_FILE,
   RESTORE_ROLLBACK_MARKER_FILE,
   UNREAD_STAGING_SUFFIX,
+  UNUSED_STAGING_SUFFIX,
 } from './backup-layout';
 import type { ReportBackup } from './backup-service';
 import type { RestoreMarkerReading } from './restore-marker';
@@ -90,6 +103,7 @@ import {
   type RestoreSwapFiles,
   type SwapEntryKind,
 } from './restore-steps';
+import { STORED_FILES_FOLDER } from './snapshot-files';
 
 /** Adapter: the file operations of the repair. Each call throws if it fails. */
 export interface RestoreRecoveryFiles extends RestoreSwapFiles {
@@ -162,17 +176,26 @@ export type RestoreRecoveryFailure =
 
 /** What the user is told about the data (ADR-0055 §3). */
 export type RestoreRecoveryNews =
-  /** `data/` has the number of a readable `restore.json`. */
+  /**
+   * `data/` has the number of a readable `restore.json`, or the repair made it from a numbered
+   * `restore-staging/` that was the only data set (ADR-0057 §3).
+   */
   | { readonly status: 'restored' }
   /** Restored data without a number was set aside. */
   | {
       readonly status: 'undone';
       /**
        * True if a folder that was set aside has a `home.db-wal` that is not empty, or a header that
-       * could not be read: entries of the user may be in it, so the message must not say that nothing
-       * changed (ADR-0055, remaining risk 2).
+       * could not be read, or if a `restore-staging/` that was the only data set is not surely unused:
+       * entries of the user may be in it, so the message must not say that nothing changed (ADR-0055,
+       * remaining risk 2).
        */
       readonly entriesAside: boolean;
+      /**
+       * True if the restore had no data to replace (ADR-0057 §3): no `data/` is there now either, so
+       * the message must not say that the earlier data is back. Missing otherwise.
+       */
+      readonly noEarlierData?: true;
     };
 
 /** How the repair ended. Unless it failed or was not needed, the start opens `data/home.db` now. */
@@ -263,12 +286,22 @@ export async function recoverInterruptedRestore(
     report({ name: nameOf(error), code: NOT_READ_CODE, step: 'read-number' });
   }
 
-  const plan = planRepair(found, numbered, unreadable.has(paths.staging));
-  if (plan === null) return refused(report, 'no-data');
+  const entries = confirmingEntries(files);
+  // Unread, it may have a number or not: nothing says which of the two rows of ADR-0057 §3 holds.
+  const stagingAlone =
+    isOnlyStaging(found) &&
+    !unreadable.has(paths.staging) &&
+    snapshotsAreInPlace(entries, joinPath(files.documentDirectory, SNAPSHOTS_FOLDER));
+  let plan = planRepair(found, numbered, unreadable.has(paths.staging));
+  let stagingNeverUsed = false;
+  if (plan === null) {
+    if (!stagingAlone) return refused(report, 'no-data');
+    plan = SET_ONLY_STAGING_ASIDE;
+    stagingNeverUsed = await stagingWasNeverUsed(files, paths.staging);
+  }
   if (untoldFolders === 'unknown') {
     report({ name: nameOf(listError), code: NOT_READ_CODE, step: 'read-state' });
   }
-  const entries = confirmingEntries(files);
   const isFirstNews = found.marker || found.rollbackMarker || found.previous;
   return runRepair({
     options,
@@ -279,7 +312,49 @@ export async function recoverInterruptedRestore(
     untoldFolders,
     createdAt,
     isFirstNews,
+    stagingAlone,
+    stagingNeverUsed,
   });
+}
+
+/** Whether `restore-staging/` is the only entry of a restore that was found, next to no marker. */
+function isOnlyStaging(found: FoundEntries): boolean {
+  const { marker, rollbackMarker, data, previous, staging, failed, discard } = found;
+  return staging && ![marker, rollbackMarker, data, previous, failed, discard].some(Boolean);
+}
+
+/** True only if `snapshots/` is surely a folder at its own path. */
+function snapshotsAreInPlace(entries: ConfirmingEntries, snapshots: string): boolean {
+  try {
+    return entries.isPresent(snapshots, 'directory');
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether the app surely never used `staging` as its data: the rule of the leftover cleanup
+ * (`stagingWasNeverUsed` in `leftover-cleanup.ts`, ADR-0053, addendum), over the adapters of the
+ * repair. It decides only the name of the folder and the message, never whether the folder is kept.
+ *
+ * True only if `home.db-wal` is missing or empty, and `home.db` has a header as R2 lets it through,
+ * which has no number, or is empty without a `files/` next to it. Everything else may have been used,
+ * also an empty folder, a `home.db` cut short, and whatever cannot be read. Never rejects.
+ */
+async function stagingWasNeverUsed(files: RestoreRecoveryFiles, staging: string): Promise<boolean> {
+  try {
+    if (mayHoldEntriesInLog(files, staging)) return false;
+    const database = joinPath(staging, DATABASE_FILE);
+    const entry = files.fileStat.lstat(database);
+    if (entry?.type !== 'file') return false;
+    if (entry.size === 0) {
+      return files.fileStat.lstat(joinPath(staging, STORED_FILES_FOLDER)) === null;
+    }
+    const header = await files.readHeader(database);
+    return header.length === SQLITE_HEADER_BYTES && checkRestoreHeader(header) === null;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -423,6 +498,12 @@ function planRepair(
   return { renames, undoes };
 }
 
+/** The plan for a `restore-staging/` without a number that is the only data set (ADR-0057 §3). */
+const SET_ONLY_STAGING_ASIDE: RepairPlan = {
+  renames: ['staging-aside'],
+  undoes: new Set<RenameStep>(['staging-aside']),
+};
+
 /** What `runRepair` works with. */
 interface RepairRun {
   readonly options: RestoreRecoveryOptions;
@@ -448,6 +529,13 @@ interface RepairRun {
    * tells "undone" once more.
    */
   readonly isFirstNews: boolean;
+  /**
+   * True if `restore-staging/` is the only data set, with a header that was read (ADR-0057 §3): the
+   * plan then makes it `data/`, or sets it aside and leaves no `data/`.
+   */
+  readonly stagingAlone: boolean;
+  /** With `stagingAlone` and no number: whether the app surely never used it (`stagingWasNeverUsed`). */
+  readonly stagingNeverUsed: boolean;
 }
 
 /** The renames of step 4. Whether they land or not, `data/` is the data to open. */
@@ -475,22 +563,33 @@ async function runRepair(run: RepairRun): Promise<RestoreRecoveryOutcome> {
   const tellsAboutEarlier = !plan.renames.includes('staging-to-data');
   const mayHaveUnlisted = tellsAboutEarlier && run.untoldFolders === 'unknown';
   const untold = tellsAboutEarlier && run.untoldFolders !== 'unknown' ? [...run.untoldFolders] : [];
-  const undoneNews = (): RestoreRecoveryNews | null =>
-    undoes ? { status: 'undone', entriesAside } : null;
+  /** Whether the staging that is the only data set goes aside, so that no `data/` is left. */
+  const leavesNoData = run.stagingAlone && !plan.renames.includes('staging-to-data');
+  const undoneNews = (): RestoreRecoveryNews | null => {
+    if (!undoes) return null;
+    return { status: 'undone', entriesAside, ...(leavesNoData ? { noEarlierData: true } : {}) };
+  };
 
   for (const step of plan.renames) {
     const { from, to } = actions[step];
     // Looked at before the rename, noted only after it.
     const mayHoldEntries =
-      to === 'aside' && (run.unreadable.has(from) || mayHoldEntriesInLog(files, from));
+      to === 'aside' &&
+      (leavesNoData
+        ? !run.stagingNeverUsed
+        : run.unreadable.has(from) || mayHoldEntriesInLog(files, from));
     const noteMoved = (): void => {
       entriesAside ||= mayHoldEntries;
       undoes ||= plan.undoes.has(step);
     };
     const isUnreadStaging = step === 'staging-aside' && run.unreadable.has(from);
     try {
-      const target =
-        to === 'aside' ? asideName(run, isUnreadStaging ? UNREAD_STAGING_SUFFIX : '') : to;
+      const suffix = isUnreadStaging
+        ? UNREAD_STAGING_SUFFIX
+        : leavesNoData && run.stagingNeverUsed
+          ? UNUSED_STAGING_SUFFIX
+          : '';
+      const target = to === 'aside' ? asideName(run, suffix) : to;
       entries.rename(from, target, 'directory');
       if (isUnreadStaging) untold.push(target);
     } catch (error) {
@@ -498,7 +597,10 @@ async function runRepair(run: RepairRun): Promise<RestoreRecoveryOutcome> {
       const hasMoved = isGone(files, from);
       if (hasMoved) noteMoved();
       hasChanged ||= hasMoved;
-      const failure = stepFailed(report, step, error, undoneNews());
+      // The only data set is `data/` now, although nobody said so: the next run finds nothing to do.
+      const hasRestored = run.stagingAlone && step === 'staging-to-data' && hasMoved;
+      const told = hasRestored ? ({ status: 'restored' } as const) : undoneNews();
+      const failure = stepFailed(report, step, error, told);
       if (step === 'previous-aside') {
         if (!(await dataHasNumber(run))) return failure;
         previousStays = !hasMoved;
@@ -516,8 +618,10 @@ async function runRepair(run: RepairRun): Promise<RestoreRecoveryOutcome> {
     undoes = true;
     entriesAside = true;
   }
-  // While `restore.json` is still there to speak of.
-  const news = (await dataIsFromMarker(run)) ? ({ status: 'restored' } as const) : undoneNews();
+  // While `restore.json` is still there to speak of. A restore without existing data writes none: its
+  // number in what was the only data set says the same (ADR-0057 §3).
+  const isRestored = (run.stagingAlone && !leavesNoData) || (await dataIsFromMarker(run));
+  const news = isRestored ? ({ status: 'restored' } as const) : undoneNews();
 
   const markersLeft: string[] = [];
   if (previousStays) {

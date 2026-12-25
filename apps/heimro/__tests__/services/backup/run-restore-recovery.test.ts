@@ -752,3 +752,75 @@ describe('the restart latch (ADR-0046 §5)', () => {
     expect([latch.held, guard.text]).toEqual([false, null]);
   });
 });
+
+describe('restore-staging/ is the only data set (ADR-0057 §2 and §3)', () => {
+  const SNAPSHOT = '/var/doc/snapshots/home-0007-1798000000000.db';
+  /** What the normal start finds without a `data/` next to `snapshots/`. */
+  const withoutData: StartedDatabase = {
+    status: {
+      kind: 'failed',
+      reason: 'data-folder-unexpected',
+      restartRequired: false,
+      storageFull: false,
+      bytesNeeded: null,
+    },
+    connection: null,
+    dataFolder: 'unexpected',
+  };
+
+  beforeEach(() => {
+    files = createFakeSwapFiles();
+    files.fileStat.addFile(real(`${STAGING}/home.db`), 4096);
+    files.fileStat.addFile(real(SNAPSHOT), 2048);
+    latch = createFakeRestoreLatchProcess(files.log);
+  });
+
+  it('sets one without a number aside, starts the database once and tells it', async () => {
+    const result = await run({ startDatabase: () => withoutData });
+
+    expect(result).toEqual({
+      status: 'undone',
+      entriesAside: false,
+      noEarlierData: true,
+      started: withoutData,
+    });
+    expect(heldDatabase(scope)).toBe(withoutData);
+    expect(dataCalls().filter((call) => !call.startsWith('read-header'))).toEqual([
+      'load repair',
+      `rename restore-staging data.damaged-${NOW}-unused`,
+    ]);
+    expect(files.fileStat.lstat(DATA)).toBeNull();
+    expect([latch.held, guard.text]).toEqual([false, null]);
+  });
+
+  it('makes one with a number data/ and says "restored"', async () => {
+    setNumber(files.fileStat, STAGING, CREATED_AT);
+
+    const result = await run();
+
+    expect(result).toMatchObject({ status: 'restored', started: { status: { kind: 'ready' } } });
+    expect(dataCalls().filter((call) => !call.startsWith('read-header'))).toEqual([
+      'load repair',
+      'rename restore-staging data',
+      'normal start',
+    ]);
+  });
+
+  it.each([null, CREATED_AT])(
+    'opens and renames nothing while a reload left the latch held, and asks for a restart (%s)',
+    async (number) => {
+      // The connection of the restore's check may still be open on `restore-staging/`.
+      latch.load().acquire();
+      latch.reload();
+      setNumber(files.fileStat, STAGING, number);
+      const before = files.fileStat.snapshot();
+      files.log.length = 0;
+
+      expectFailed(await run(), 'latch-held', { restartRequired: true });
+
+      expect(dataCalls()).toEqual([]);
+      expect(files.fileStat.snapshot()).toEqual(before);
+      expect(latch.held).toBe(true);
+    },
+  );
+});
