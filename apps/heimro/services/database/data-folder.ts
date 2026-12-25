@@ -83,7 +83,7 @@ export function isStoppedByRestoreMarker(
  */
 export const SWAP_FOLDERS: readonly string[] = [DATA_PREVIOUS_FOLDER, DATA_FAILED_FOLDER];
 
-/** `data.previous/`, `data.failed/`, `data.discard/`, `data.damaged-<ms>/`, also with `-unused`. */
+/** `data.previous/`, `data.failed/`, `data.discard/`, `data.damaged-<ms>/`, also with a suffix. */
 const DATA_FOLDER_VARIANT_PREFIX = `${DATA_FOLDER}.`;
 
 /** SQLite's write-ahead log next to `home.db`. */

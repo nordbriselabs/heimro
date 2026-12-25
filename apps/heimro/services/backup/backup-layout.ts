@@ -124,6 +124,22 @@ export function isUnusedStagingFolder(name: string): boolean {
 }
 
 /**
+ * Ends the name of a `restore-staging/` that the start repair set aside although its header could not be
+ * read: `data.damaged-<ms>-unread/` (ADR-0055, addendum on #441). It says that the repair which opens the
+ * other data still has to tell the user that newer entries may be in this folder; the repair that does so
+ * takes the suffix away. Name and meaning are permanent. Like every `data.damaged-*`, only the user
+ * deletes the folder.
+ */
+export const UNREAD_STAGING_SUFFIX = '-unread';
+
+const UNREAD_STAGING_NAME = /^data\.damaged-(0|[1-9][0-9]{0,15})-unread$/;
+
+/** Whether `name` is `data.damaged-<ms>-unread`, exactly; a name that only resembles it is not. */
+export function isUnreadStagingFolder(name: string): boolean {
+  return UNREAD_STAGING_NAME.test(name);
+}
+
+/**
  * The commit point of a restore (R9): written once as `restore.json.partial`, then renamed; never
  * rewritten (`restore-marker.ts`).
  */

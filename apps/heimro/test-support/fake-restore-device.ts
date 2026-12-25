@@ -672,6 +672,7 @@ function createRuntime(state: DeviceState, start: AppStart, kind: 'start' | 'res
       realpath: (path) =>
         step(`realpath ${relative(path)}`, {}, () => files.fileStat.realpath(path)),
     },
+    list: (path) => step('list documents', {}, () => files.list(path)),
     readHeader: async (path) =>
       step(`read header ${relative(path)}`, { waits: true }, () => {
         const { restoreNumber } = files.fileStat.tagAt(real(path));

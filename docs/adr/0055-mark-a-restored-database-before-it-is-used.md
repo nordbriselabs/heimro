@@ -113,7 +113,8 @@ deletes such a folder.
    - `data/` has none: `data/` aside, then `data.previous/` → `data/`;
    - no `data/`: `data.previous/` → `data/`.
 3. **Still no `data/`, but `data.discard/`:** `data.discard/` → `data/`.
-4. **What is left of `restore-staging/`, `data.failed/` and `data.discard/`:** aside.
+4. **What is left of `restore-staging/`, `data.failed/` and `data.discard/`:** aside. A `restore-staging/` whose header
+   cannot be read goes aside before step 2 (addendum on #441, at the end).
 5. Delete `restore-check.started`, then `restore-rollback.json` and `restore.json`. What happens if a marker cannot
    be deleted is in the first addendum of ADR-0012 on #430.
 
@@ -400,3 +401,63 @@ too. An earlier version of this ADR let it delete by a check, and its model foun
 
 **Revisit** when the module can sync folders (#156), or if support sees `data.damaged-*` folders or kept ZIPs after a power
 loss.
+
+## Addendum 2026-12-24: a `restore-staging/` that cannot be read goes aside first (#441)
+
+Section 3 lets "Erneut versuchen" count an unreadable header as "no number". The old data went to `data/` first and the
+staging aside last. If that last rename failed without a marker, nothing asked for a repair any more, and the next
+start opened the old data, although the staging can have a number and newer entries
+([ADR-0056](0056-stay-closed-when-the-data-cannot-get-to-its-place.md), case 3d).
+
+**The order.** If the header of `restore-staging/` cannot be read and there is other data to open, "Erneut versuchen" sets
+the staging aside before every other rename. The rest of section 3 stays as it is.
+
+- **The rename fails:** nothing else is moved. `data.previous/`, a missing `data/`, `data.failed/` or the marker keeps
+  asking for the repair, so the app stays closed at every start. If the header can be read again, the number decides.
+- **No other data:** nothing is touched (`no-data`), as before.
+- **A header that can be read and has no number** keeps its place in step 4. That staging may stay where it is (addendum of
+  ADR-0012 on #407), but only once `data/` is in place.
+
+**The message.** If the app ends after that rename, the next start opens the old data and has no staging to speak of. So the
+new name says it: **`data.damaged-<ms>-unread/`** means "set aside with an unreadable header, and the user was not told yet".
+
+- A repair that opens other data and finds such a folder says that newer entries may be in the older data. Then, as its
+  last step, it renames the folder to `data.damaged-<now>/`. If that fails, the next repair says it once more.
+- The name and the rename are one step, so no end of the app can separate them. It also covers a rename that reports an
+  error but landed, and a run that ended closed at a later step.
+- If the restored data wins (a staging with a number, or `data/` with the number of the marker), nothing is said and the
+  name stays.
+- **The names cannot be read.** The repair lists the document directory to find such a folder. One entry that the native
+  `list` cannot classify, or whose name is no UTF-8, hides all names, and that can last for good.
+  - The automatic run touches nothing (`read-state`). It cannot know that there is no such folder: only "Erneut versuchen"
+    makes one, but nothing else that is left shows it. A passing fault would lose the message for good, or show it without
+    a reason.
+  - "Erneut versuchen" goes on and says the same as if such a folder were there, unless the restored data wins. So a lasting
+    fault costs one tap and does not keep the app closed. The order above stays, since no rename depends on the names. A
+    folder set aside in the same run loses its suffix; one of an earlier run keeps it, and a later repair that can read
+    the names says it once more.
+- **Permanent:** the suffix and its meaning. Everything else treats the folder like `data.damaged-<ms>/`: only the user
+  deletes it, support data packs it, and next to an empty `home.db` it counts as earlier data (ADR-0053). A list of these
+  folders (#290) has to accept the name.
+
+**Not chosen:** a separate file for "not told yet", which a power loss could keep or lose apart from the rename; telling it
+for every `data.damaged-*` with a number or a log, since such folders stay for other reasons too; keeping the suffix for
+good, since every later repair would tell it again.
+
+**Limits:**
+
+- **A power loss takes back only the setting aside.** `data/` and `restore-staging/` are there without a sign, and `data/`
+  opens. That is like case E. The cleanup sets the staging aside, and the notice says that entries may be missing.
+- **The app ends after the old data is in `data/` and before the message is shown.** Without a marker the next start is a
+  normal one and says nothing, though the folder may keep its suffix for a later repair. That is open for every message of the
+  repair (#289). The same holds if a power loss keeps the last rename but takes back an earlier one.
+- **The old data then cannot get to `data/`.** The staging is aside already, so it does not win any more, even if its header
+  can be read later. Both data sets are whole, and the app says where the entries may be once it opens.
+- **A suffix that is left over can cause a wrong message later.** A later restore succeeds, and a power loss brings
+  `data.previous/` back without a marker. The repair then only sets that folder aside and keeps the restored data, but it
+  finds the old suffix and says that the restore was undone. #289 has to decide about it, for example with the question
+  whether a message outlives a restart.
+- **Names that cannot be read can cause the same wrong message** after "Erneut versuchen", also if there never was such a
+  folder. If a marker or `data.previous/` cannot be moved or deleted either, every start needs that tap and says it again.
+
+Nothing is deleted in any of them. As in section 3, all this is derived from the code and tested on a fake device only.

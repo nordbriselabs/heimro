@@ -1,11 +1,11 @@
 /**
  * What support data packs (ADR-0012 §6, #162): per data folder found in the document directory
  * (`data/`, `data.previous/`, `data.failed/`, `data.discard/`, `data.damaged-<ms>/`,
- * `data.damaged-<ms>-unused/`, `restore-staging/`) only its known layout – `home.db`, `home.db-wal`
- * and `files/` down to the path rule's eight levels, with names that pass the path rule. No `-shm`
- * (SQLite rebuilds it from the WAL), nothing else in the folder, nothing outside it. If the data
- * folder looked unexpected at the start, also the copies before migrations in `snapshots/`
- * (ADR-0051).
+ * `data.damaged-<ms>-unused/`, `data.damaged-<ms>-unread/`, `restore-staging/`) only its known
+ * layout – `home.db`, `home.db-wal` and `files/` down to the path rule's eight levels, with names
+ * that pass the path rule. No `-shm` (SQLite rebuilds it from the WAL), nothing else in the folder,
+ * nothing outside it. If the data folder looked unexpected at the start, also the copies before
+ * migrations in `snapshots/` (ADR-0051).
  *
  * Every decision is made with the injected `FileStat` (ADR-0015): `lstat` never follows a link,
  * so a link, a socket or a device is skipped, and every file's `realpath` must lie inside the
@@ -27,6 +27,7 @@ import type { EntryStat, FileStat } from '../files/file-stat';
 import {
   DATA_DAMAGED_PREFIX,
   DATA_DISCARD_FOLDER,
+  isUnreadStagingFolder,
   isUnusedStagingFolder,
   RESTORE_STAGING_FOLDER,
 } from './backup-layout';
@@ -68,7 +69,8 @@ const FIXED_DATA_FOLDERS: ReadonlySet<string> = new Set([
 
 /**
  * What follows `data.damaged-` in `data.damaged-<ms>`: the `<ms>` a decimal number without sign or
- * leading zeros. `data.damaged-<ms>-unused` is told by `isUnusedStagingFolder`.
+ * leading zeros. `data.damaged-<ms>-unused` is told by `isUnusedStagingFolder`, and
+ * `data.damaged-<ms>-unread` by `isUnreadStagingFolder`.
  */
 const DAMAGED_FOLDER_SUFFIX = /^(0|[1-9][0-9]{0,15})$/;
 
@@ -193,7 +195,8 @@ function sortedNames(names: readonly string[]): string[] {
 
 /** Whether `name` is one of the data folders ADR-0012 §6 names. */
 function isDataFolderName(name: string): boolean {
-  if (FIXED_DATA_FOLDERS.has(name) || isUnusedStagingFolder(name)) return true;
+  if (FIXED_DATA_FOLDERS.has(name)) return true;
+  if (isUnusedStagingFolder(name) || isUnreadStagingFolder(name)) return true;
   return (
     name.startsWith(DATA_DAMAGED_PREFIX) &&
     DAMAGED_FOLDER_SUFFIX.test(name.slice(DATA_DAMAGED_PREFIX.length))

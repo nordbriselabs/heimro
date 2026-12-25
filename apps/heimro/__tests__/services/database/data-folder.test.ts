@@ -262,6 +262,7 @@ describe('prepareDataFolder', () => {
     it.each([
       ['a stored file', 'data/files/photo/a.jpg'],
       ['a WAL with content', 'data/home.db-wal'],
+      ['data.damaged-<ms>-unread/', 'data.damaged-1795107600000-unread/home.db'],
       ['a copy before a migration', 'snapshots/pre-migration-1-2-1.db'],
       ['an unfinished copy', 'snapshots/pre-migration-1-2-1.db.partial'],
       ['data.damaged-<ms>/', 'data.damaged-1795107600000/home.db'],
