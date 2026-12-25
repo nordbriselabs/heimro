@@ -463,7 +463,7 @@ function planBackupProtection(
  * a warning (ADR-0054, addendum point 4). Without a plan nothing is marked and nothing may go.
  */
 function protectEarlierBackups(
-  { files, report }: BackupStepsOptions,
+  { files, report }: Pick<BackupStepsOptions, 'files' | 'report'>,
   plan: Settled<ProtectionPlan>,
 ): EarlierBackups {
   const reportError = reportNotProtected(report);
@@ -479,6 +479,39 @@ function protectEarlierBackups(
     replaceable,
     notProtected: [...notProtected, ...written.notProtected].map(notProtectedWarning),
   };
+}
+
+/** What the protection before a restore without a safety backup did. */
+export interface ProtectionWithoutSafetyBackup {
+  /** The paths of the manual backups found or made protected (ADR-0048 §3). */
+  readonly protectedFolders: readonly string[];
+  /** The manual backups that could not be protected; they stay all the same. */
+  readonly warnings: readonly NotProtectedWarning[];
+}
+
+/**
+ * Protects every manual backup that may be restorable, for a restore that makes no safety backup
+ * (folder fallback, ADR-0048 §1): nothing says which files are missing, so no manifest is read. It only
+ * writes `keep.mark` files. A failure is reported and becomes a warning, as in a backup (ADR-0054,
+ * addendum point 4).
+ *
+ * @throws only what `report` throws.
+ */
+export async function protectWithoutSafetyBackup({
+  files,
+  report,
+}: Pick<BackupStepsOptions, 'files' | 'report'>): Promise<ProtectionWithoutSafetyBackup> {
+  const plan = await settle(() =>
+    planProtection({
+      files,
+      manualFolder: manualFolderPath(files.documentDirectory),
+      newFolder: null,
+      missingFiles: 'unknown',
+      reportError: reportNotProtected(report),
+    }),
+  );
+  const { protectedFolders, notProtected } = protectEarlierBackups({ files, report }, plan);
+  return { protectedFolders, warnings: notProtected };
 }
 
 function notProtectedWarning(takenAt: number | null): NotProtectedWarning {

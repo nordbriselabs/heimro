@@ -16,6 +16,10 @@
  * cannot be read, an unjudged folder with a `*.zip`. A ZIP cut short is not: the app cannot restore
  * it, so the rules of ADR-0034 go on deciding about it.
  *
+ * A restore that makes no safety backup knows no missing files. Before its marker it protects every folder
+ * that may hold a backup, without reading a manifest (folder fallback, ADR-0048 §1;
+ * `protectWithoutSafetyBackup`).
+ *
  * Nothing here deletes or renames anything. A folder that cannot be judged or protected fails neither
  * the backup nor the restore (ADR-0054, addendum point 4): it is never `replaceable`, so B8 leaves it,
  * and its `<ms>` is in `notProtected`, so the screen can say which backup it is.
@@ -62,10 +66,14 @@ export interface ProtectionOptions {
   readonly files: Pick<BackupStepFiles, 'kind' | 'list' | 'readEnd' | 'openForReading'>;
   /** The path of `backups/manual/`. */
   readonly manualFolder: string;
-  /** The folder the new backup is written into; it is never judged. */
-  readonly newFolder: string;
-  /** The stored file paths the new backup misses (B4). If empty, no manifest is read. */
-  readonly missingFiles: readonly string[];
+  /** The folder the new backup is written into; it is never judged. Null without a new backup. */
+  readonly newFolder: string | null;
+  /**
+   * The stored file paths the new backup misses (B4). If empty, no manifest is read. `unknown` if a
+   * restore makes no safety backup (folder fallback, ADR-0048 §1): then every folder that may hold a
+   * backup is protected, and no manifest is read either.
+   */
+  readonly missingFiles: readonly string[] | 'unknown';
   /**
    * Where the new backup comes from. Without it no folder is protected for its origin, and none is
    * replaceable.
@@ -132,7 +140,11 @@ export async function planProtection(options: ProtectionOptions): Promise<Protec
     },
   }).filter((folder) => folder.path !== newFolder);
 
-  const missingEntries = new Set(options.missingFiles.map((path) => `${FILES_PREFIX}${path}`));
+  const { missingFiles } = options;
+  const missingEntries =
+    missingFiles === 'unknown'
+      ? missingFiles
+      : new Set(missingFiles.map((path) => `${FILES_PREFIX}${path}`));
   const alreadyProtected: string[] = [];
   const toProtect: string[] = [];
   const fromOtherData: string[] = [];
@@ -253,12 +265,16 @@ function keepMarkIn(
   }
 }
 
-/** Whether `folder` holds one of `missingEntries`, or a backup nobody can rule that out for. */
+/**
+ * Whether `folder` holds one of `missingEntries`, or a backup nobody can rule that out for: any backup
+ * if the missing files are unknown.
+ */
 async function mayHoldOneOf(
   folder: ManualBackupFolder,
-  missingEntries: ReadonlySet<string>,
+  missingEntries: ReadonlySet<string> | 'unknown',
   options: ProtectionOptions,
 ): Promise<boolean> {
+  if (missingEntries === 'unknown') return mayHoldBackup(folder);
   if (missingEntries.size === 0) return false;
   if (folder.marking === 'unjudged') return folder.hasZip;
   switch (folder.state.kind) {

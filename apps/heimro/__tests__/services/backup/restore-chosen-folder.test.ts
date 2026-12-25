@@ -1,10 +1,12 @@
 // The chosen folder way of a restore (#388; ADR-0052, addendum points 2, 4 and 7), from the offer of R8
 // to the marker of R9, as it is wired for the device: over real files and real SQLite in a temp
-// folder. Synthetic data.
+// folder. At the end the whole folder fallback for both reasons, with the protection of the manual
+// backups (`restore-folder-fallback.ts`, #362). Synthetic data.
 import { afterAll, afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { sql } from 'drizzle-orm';
 
 import type { CommitRestoreOptions } from '../../../services/backup/restore-commit';
+import type { FolderFallbackOffer } from '../../../services/backup/restore-folder-fallback';
 import type {
   ChosenFolderOffer,
   RestoreSafetyBackupOutcome,
@@ -21,6 +23,7 @@ import {
   writeBytes,
   type NodeContainer,
 } from '../../../test-support/node-expo-platform';
+import { cutShortZip, storedZip, storedZipWithManifest } from '../../../test-support/stored-zip';
 
 type Platform = typeof import('../../../test-support/node-expo-platform');
 type NodeClient = ReturnType<ReturnType<Platform['createNodeSqlite']>['openDatabaseSync']>;
@@ -109,6 +112,15 @@ const { runLiveRestoreSafetyBackup } = jest.requireActual<
 const { commitChosenFolder } = jest.requireActual<
   typeof import('../../../services/backup/restore-chosen-folder')
 >('../../../services/backup/restore-chosen-folder');
+const { createExpoManualBackupFiles } = jest.requireActual<
+  typeof import('../../../services/backup/expo-backup-steps')
+>('../../../services/backup/expo-backup-steps');
+const { protectWithoutSafetyBackup } = jest.requireActual<
+  typeof import('../../../services/backup/backup-service')
+>('../../../services/backup/backup-service');
+const { askFolderFallback, commitFolderFallback } = jest.requireActual<
+  typeof import('../../../services/backup/restore-folder-fallback')
+>('../../../services/backup/restore-folder-fallback');
 const { expoSqliteError } = jest.requireActual<Platform>(
   '../../../test-support/node-expo-platform',
 );
@@ -197,26 +209,31 @@ async function offered(failing: string): Promise<ChosenFolderOffer> {
   return offerOf(await runR8());
 }
 
-/** What R9 does after the user's "yes", with the marker's files of the device. */
-function commit(offer: ChosenFolderOffer, changes: Partial<CommitRestoreOptions> = {}) {
+/** What R9 gets, with the marker's files of the device. */
+function commitOptions(reports: string[]): Omit<CommitRestoreOptions, 'safety'> {
   const fileStat = loadStoredFileStat();
   const entries = createExpoLeftoverFiles(() => fileStat);
   const { files, missingFiles } = markerFor('folder');
+  return {
+    prepared: { files, missingFiles },
+    now: () => CREATED_AT,
+    backupExclusion: createFakeBackupExclusion(),
+    isExclusionUnavailable: () => false,
+    loadLatch: loadRestoreLatch,
+    markerFiles: createExpoRestoreMarkerFiles(fileStat, entries),
+    report: ({ step }) => reports.push(step),
+  };
+}
+
+/** What R9 does after the user's "yes". */
+function commit(offer: ChosenFolderOffer, changes: Partial<CommitRestoreOptions> = {}) {
   const reports: string[] = [];
+  const { kind } = createExpoLeftoverFiles(loadStoredFileStat);
   const outcome = commitChosenFolder({
     offer,
     blockedNote: createLiveBlockedNote('1.4.0'),
-    files: { documentDirectory: container().documents, kind: entries.kind },
-    commit: {
-      prepared: { files, missingFiles },
-      now: () => CREATED_AT,
-      backupExclusion: createFakeBackupExclusion(),
-      isExclusionUnavailable: () => false,
-      loadLatch: loadRestoreLatch,
-      markerFiles: createExpoRestoreMarkerFiles(fileStat, entries),
-      report: ({ step }) => reports.push(step),
-      ...changes,
-    },
+    files: { documentDirectory: container().documents, kind },
+    commit: { ...commitOptions(reports), ...changes },
   });
   return { outcome, reports };
 }
@@ -567,5 +584,261 @@ describe('data/ before the "yes" and up to the marker', () => {
     } while (calls.length >= at);
 
     expect([...seen].sort()).toEqual(['not-written', 'written']);
+  });
+});
+
+// ADR-0048 §1 and §7, with the addendum of ADR-0054 (point 4): the protection comes after the "yes" and
+// before R9, for both reasons of the offer.
+describe('the folder fallback', () => {
+  jest.setTimeout(60_000);
+
+  const MANUAL = 'backups/manual';
+  const UNREADABLE_MANIFEST = storedZipWithManifest('no json');
+  /** By `<ms>`; 5000 has no ZIP. */
+  const BACKUPS: Readonly<Record<string, Uint8Array>> = {
+    1000: storedZip(),
+    2000: cutShortZip(),
+    3000: UNREADABLE_MANIFEST,
+    4000: storedZip(),
+  };
+  /** The ones that need a new mark; 4000 has one already. */
+  const TO_PROTECT = ['1000', '3000'];
+  const folderPath = (takenAt: string): string => inDocuments(`${MANUAL}/${takenAt}`);
+
+  /** The offer of R8 because of `home.db` that is no database, on the device. */
+  async function offeredWithoutHandle(): Promise<FolderFallbackOffer> {
+    restart(OPEN_HOME);
+    removeTree(inDocuments('data/home.db'));
+    writeBytes(
+      inDocuments('data/home.db'),
+      Uint8Array.from({ length: 4096 }, () => 7),
+    );
+    onCall(null);
+    const outcome = await runR8();
+    if (outcome.status !== 'folder-fallback-offered') {
+      throw new Error(`test: ended ${outcome.status}`);
+    }
+    expect(outcome.reason).toBe('no-handle');
+    return outcome;
+  }
+
+  const OFFERS: [string, () => Promise<FolderFallbackOffer>][] = [
+    ['no-handle', offeredWithoutHandle],
+    ['unreadable', () => offered(READ_PHOTO)],
+  ];
+
+  function run(offer: FolderFallbackOffer, changes: Partial<CommitRestoreOptions> = {}) {
+    const reports: string[] = [];
+    const outcome = commitFolderFallback({
+      confirmed: { status: 'confirmed', offer },
+      files: createExpoManualBackupFiles(),
+      blockedNote: createLiveBlockedNote('1.4.0'),
+      commit: { ...commitOptions(reports), ...changes },
+    });
+    return { outcome, reports };
+  }
+
+  /** The `<ms>` folders with a `keep.mark`. */
+  const markedBackups = (): string[] =>
+    [...TO_PROTECT, '2000', '4000', '5000']
+      .filter((name) => container().documentEntries().includes(`${MANUAL}/${name}/keep.mark`))
+      .sort();
+
+  function expectBackupsKept(): void {
+    expect(container().documentEntries()).toContain(`${MANUAL}/5000`);
+    for (const [takenAt, bytes] of Object.entries(BACKUPS)) {
+      expect(readBytesOf(`${folderPath(takenAt)}/Heimro.zip`)).toEqual(bytes);
+    }
+  }
+
+  beforeEach(() => {
+    makeFolder(inDocuments(MANUAL));
+    makeFolder(folderPath('5000'));
+    for (const [takenAt, bytes] of Object.entries(BACKUPS)) {
+      makeFolder(folderPath(takenAt));
+      writeBytes(`${folderPath(takenAt)}/Heimro.zip`, bytes);
+    }
+    writeBytes(`${folderPath('4000')}/keep.mark`, new Uint8Array());
+  });
+
+  describe.each(OFFERS)('offered as %s', (reason, makeOffer) => {
+    it.each([
+      ['a "no"', false, 'declined'],
+      ['a cancel', true, 'cancelled'],
+    ])('changes nothing on the device after %s', async (_label, cancels, status) => {
+      const offer = await makeOffer();
+      const before = [container().documentEntries(), container().cacheEntries(), dataOnDisk()];
+      const signal = { aborted: false };
+      const answer = () => {
+        signal.aborted = cancels;
+        return Promise.resolve(cancels);
+      };
+
+      const questions = { 'no-handle': answer, unreadable: answer };
+      const report = () => undefined;
+      expect(await askFolderFallback({ offer, questions, signal, report })).toEqual({ status });
+
+      expect([container().documentEntries(), container().cacheEntries(), dataOnDisk()]).toEqual(
+        before,
+      );
+    });
+
+    it('marks every backup that may be restorable, then writes the marker', async () => {
+      const offer = await makeOffer();
+      const data = dataOnDisk();
+      const calls: string[] = [];
+      const atFirstMark: boolean[] = [];
+      onCall((call) => {
+        if (call === 'create keep.mark' && atFirstMark.length === 0) atFirstMark.push(hasNote());
+        calls.push(call);
+      });
+
+      const { outcome, reports } = run(offer);
+
+      expect(await outcome).toEqual({
+        commit: { status: 'written', latch: expect.anything() },
+        protectedFolders: ['4000', ...TO_PROTECT].map(folderPath),
+        warnings: [],
+      });
+      expect(reports).toEqual([]);
+      expect(markedBackups()).toEqual(['1000', '3000', '4000']);
+      expectBackupsKept();
+      // No manifest is read.
+      expect(calls).not.toContain('read Heimro.zip');
+      const inOrder = [`unlink ${NOTE_FILE}`, 'create keep.mark', 'acquire latch'];
+      expect(calls.filter((call) => inOrder.includes(call))).toEqual([
+        'create keep.mark',
+        'create keep.mark',
+        ...(reason === 'unreadable' ? [`unlink ${NOTE_FILE}`] : []),
+        'acquire latch',
+      ]);
+      expect(atFirstMark).toEqual([reason === 'unreadable']);
+
+      const marker = String.fromCharCode(...readBytesOf(inDocuments('restore.json')));
+      expect(JSON.parse(marker)).toMatchObject({ safety: 'folder', created_at: CREATED_AT });
+      const safetyEntries = container()
+        .documentEntries()
+        .filter((path) => path.startsWith('backups/safety/'));
+      expect(safetyEntries).toEqual(['backups/safety/safety.zip']);
+      expect(hasNote()).toBe(false);
+      expect(dataOnDisk()).toEqual(data);
+    });
+
+    it.each([
+      ['a keep.mark cannot be written', 'create keep.mark', [1000, 3000], ['4000']],
+      ['a backup cannot be listed', 'list 1000', [1000], ['4000', '3000']],
+      ['no backup can be listed', 'list manual', [null], []],
+    ])('goes on and names the backup if %s', async (_label, failing, notProtected, marked) => {
+      const offer = await makeOffer();
+      fail(failing);
+
+      const { outcome, reports } = run(offer);
+
+      expect(await outcome).toEqual({
+        commit: { status: 'written', latch: expect.anything() },
+        protectedFolders: marked.map(folderPath),
+        warnings: notProtected.map((takenAt) => ({
+          step: 'protect-backups',
+          code: 'error',
+          takenAt,
+        })),
+      });
+      expect(new Set(reports)).toEqual(new Set(['protect-backups']));
+      onCall(null);
+      expectBackupsKept();
+    });
+
+    it('names what it protected if R9 then writes no marker', async () => {
+      const offer = await makeOffer();
+      fail('create restore.json.partial');
+
+      const { outcome, reports } = run(offer);
+
+      expect(await outcome).toEqual({
+        commit: NOT_WRITTEN,
+        protectedFolders: ['4000', ...TO_PROTECT].map(folderPath),
+        warnings: [],
+      });
+      expect(reports).toEqual(['R9-create']);
+      expect(hasMarker()).toBe(false);
+      expect(hasNote()).toBe(reason === 'unreadable');
+    });
+
+    it('never throws because of the reporter', async () => {
+      const offer = await makeOffer();
+      fail('list manual', 'create restore.json.partial');
+      const report = () => {
+        throw new Error('test: logger');
+      };
+
+      expect(await run(offer, { report }).outcome).toEqual({
+        commit: NOT_WRITTEN,
+        protectedFolders: [],
+        warnings: [{ step: 'protect-backups', code: 'error', takenAt: null }],
+      });
+    });
+
+    it.each([
+      ['any single call fails', false],
+      ['the app ends at any call', true],
+    ])('loses nothing if %s', async (_label, ends) => {
+      const offer = await makeOffer();
+      const data = dataOnDisk();
+      const seen = new Set<string>();
+      let calls = 0;
+      let at = 0;
+
+      do {
+        at += 1;
+        calls = 0;
+        for (const takenAt of TO_PROTECT) {
+          if (markedBackups().includes(takenAt)) removeTree(`${folderPath(takenAt)}/keep.mark`);
+        }
+        container().latchHeld = false;
+        onCall(() => {
+          calls += 1;
+          if (ends ? calls >= at : calls === at) throw new Error('test: /secret/path');
+        });
+        const { commit: end, protectedFolders, warnings } = await run(offer).outcome;
+        onCall(null);
+
+        seen.add(end.status);
+        expect(dataOnDisk()).toEqual(data);
+        expectBackupsKept();
+        if (hasMarker()) {
+          expect(hasNote()).toBe(false);
+          // Every backup got its mark before the marker, or the result names it. An app that ended has
+          // no result, so then only the marks count.
+          const named = ends ? [] : warnings.map(({ takenAt }) => String(takenAt));
+          const unnamed = TO_PROTECT.filter(
+            (takenAt) => !markedBackups().includes(takenAt) && !named.includes(takenAt),
+          );
+          if (!named.includes('null')) expect(unnamed).toEqual([]);
+          removeTree(inDocuments('restore.json'));
+        }
+        for (const path of protectedFolders) {
+          expect(markedBackups().map(folderPath)).toContain(path);
+        }
+        const partial = 'restore.json.partial';
+        if (container().documentEntries().includes(partial)) removeTree(inDocuments(partial));
+      } while (calls >= at);
+
+      expect(seen).toContain('not-written');
+      expect(seen).toContain('written');
+    });
+  });
+
+  it('is offered again if the app ended while the backups were being protected', async () => {
+    const offer = await offered(READ_PHOTO);
+    onCall(null);
+    await protectWithoutSafetyBackup({
+      files: createExpoManualBackupFiles(),
+      report: () => undefined,
+    });
+
+    restart(READ_PHOTO);
+
+    expect(hasMarker()).toBe(false);
+    expect(offerOf(await runR8())).toEqual(offer);
   });
 });

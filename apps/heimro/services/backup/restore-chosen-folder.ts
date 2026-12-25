@@ -15,7 +15,7 @@
  * earlier restore holds the latch or left its marker.
  *
  * `data/` is never touched here. The caller holds the data lock, with writes blocked, ran R0 to R8 and
- * protected the manual backups (ADR-0048 §1). Nothing calls it yet (#362, #363).
+ * protected the manual backups (ADR-0048 §1); `restore-folder-fallback.ts` does that last part.
  */
 import { reportingThatNeverThrows } from '../report-safely';
 import {
