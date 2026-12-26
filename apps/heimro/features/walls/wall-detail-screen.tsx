@@ -35,6 +35,7 @@ import { canOpenOverlay, overlayHref } from '../overlay/overlay-selection';
 import { photoEditorHref } from '../photo-editor/photo-editor-screen';
 import { editPhotoHref } from '../photos/edit-photo-screen';
 import { isCaptureShown, PhotoCaptureView } from '../photos/photo-capture-view';
+import { PhotoProgress } from '../photos/photo-progress';
 import { photoViewerHref } from '../photos/photo-viewer';
 import { usePhotoCapture, type PhotoCaptureService } from '../photos/use-photo-capture';
 import { useCascadeDelete } from '../trash/use-cascade-delete';
@@ -89,6 +90,7 @@ export function WallDetailScreen({ wallId, resolveUri, photoCapture }: WallDetai
           photoRepository={access.repositories.photo}
           reload={reload}
           addFromGallery={() => capture.start({ wall: found.wall, access })}
+          isPicking={capture.state.kind === 'picking'}
         />
       )}
     </RouteEntityScreen>
@@ -108,6 +110,7 @@ function WallDetail({
   photoRepository,
   reload,
   addFromGallery,
+  isPicking,
 }: {
   readonly wall: Wall;
   readonly photos: WallPhotosRead;
@@ -115,6 +118,8 @@ function WallDetail({
   readonly photoRepository: PhotoDeleteRepository;
   readonly reload: () => void;
   readonly addFromGallery: () => void;
+  /** The picker is open, or the system still loads the picked photo, for example from iCloud. */
+  readonly isPicking: boolean;
 }) {
   const { t } = useTranslation();
   // After a delete, and after a failure whose outcome is open, the Wall is read again: what is
@@ -141,7 +146,12 @@ function WallDetail({
         <Text accessibilityRole="header" style={styles.sectionTitle}>
           {t('wallDetail.photosTitle')}
         </Text>
-        <ActionButton label={t('wallDetail.fromGallery')} onPress={addFromGallery} />
+        <ActionButton
+          label={t('wallDetail.fromGallery')}
+          onPress={addFromGallery}
+          disabled={isPicking}
+        />
+        {isPicking ? <PhotoProgress text={t('photoCapture.picking')} /> : null}
         {canOpenOverlay(photos) ? (
           <ActionButton
             label={t('wallDetail.overlay')}

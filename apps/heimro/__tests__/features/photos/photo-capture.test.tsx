@@ -10,7 +10,7 @@ import {
   type Photo,
   type PhotoInput,
 } from '@nordbrise/home-core';
-import { Stack, useLocalSearchParams } from 'expo-router';
+import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
 import { AccessibilityInfo, Text } from 'react-native';
 
@@ -21,6 +21,7 @@ import { WallDetailScreen } from '../../../features/walls/wall-detail-screen';
 import type { ReadyDataAccess } from '../../../services/data-access/data-access';
 import { DataAccessProvider } from '../../../services/data-access/data-access-context';
 import {
+  DataReplacedError,
   RestartRequiredError,
   WritesBlockedError,
   type Repositories,
@@ -231,6 +232,16 @@ const press = async (name: string) => {
 };
 const pickPhoto = () => press('Foto aus der Galerie');
 
+/** Two taps before React draws again, so the button is still there for the second one. */
+async function doubleTap(name: string): Promise<void> {
+  const tap = button(name).props.onClick as (event: object) => void;
+  await act(async () => {
+    tap({});
+    tap({});
+    await Promise.resolve();
+  });
+}
+
 /** Picks a photo and waits for the save step. */
 async function openSaveStep(setup: Setup) {
   const view = await openWall(setup);
@@ -335,27 +346,85 @@ describe('a photo from the gallery', () => {
     setup.pick.mockReturnValue(picking.promise);
     await openWall(setup);
 
-    await pickPhoto();
-    await pickPhoto();
+    await doubleTap('Foto aus der Galerie');
 
     expect(setup.pick).toHaveBeenCalledTimes(1);
   });
 
-  it('ignores a picker that answers after the screen is gone', async () => {
+  it('shows that it waits for the photo, and an unchanged page when the picker is closed', async () => {
     const picking = held<PickedPhoto>();
     const setup = setUp();
     setup.pick.mockReturnValue(picking.promise);
-    const view = await openWall(setup);
+    await openWall(setup);
+    expect(screen.queryByText('Warten auf das Foto …')).toBeNull();
+
     await pickPhoto();
 
-    await view.unmount();
-    await act(async () => {
-      picking.resolve(PICKED);
-      await Promise.resolve();
-    });
-
-    expect(setup.process).not.toHaveBeenCalled();
+    expect(screen.getByText('Warten auf das Foto …')).toBeOnTheScreen();
+    expect(button('Foto aus der Galerie')).toBeDisabled();
+    expect(screen.getByRole('header', { name: 'Nordwand' })).toBeOnTheScreen();
+    await act(async () => picking.resolve({ kind: 'canceled' }));
+    expect(screen.queryByText('Warten auf das Foto …')).toBeNull();
+    expect(button('Foto aus der Galerie')).toBeEnabled();
+    expect(alert.shown()).toEqual([]);
   });
+
+  // The library's copy still has its EXIF with GPS; only processing moves and deletes it
+  // (ADR-0027 §8).
+  const REFUSED: PhotoProcessingResult = {
+    ok: false,
+    failure: { kind: 'refused-structure', source: 'gallery' },
+  };
+  it.each([
+    ['lost', 'processed', () => Promise.resolve(PROCESSED)],
+    ['lost', 'refused', () => Promise.resolve(REFUSED)],
+    ['left', 'processed', () => Promise.resolve(PROCESSED)],
+    ['left', 'refused', () => Promise.resolve(REFUSED)],
+    ['left', 'rejected', () => Promise.reject(new Error(SECRET))],
+  ] as const)(
+    'cleans up and drops a photo handed over after the screen is %s (%s)',
+    async (way, _outcome, process) => {
+      const picking = held<PickedPhoto>();
+      const setup = setUp();
+      setup.pick.mockReturnValue(picking.promise);
+      setup.process.mockImplementation(process);
+      const view = await openWall(setup);
+      await pickPhoto();
+      if (way === 'lost') await view.unmount();
+      else await act(async () => router.back());
+
+      await act(async () => {
+        picking.resolve(PICKED);
+        await Promise.resolve();
+      });
+
+      expect(setup.process.mock.calls).toEqual([[PICKED.kind === 'picked' ? PICKED.image : null]]);
+      expect(setup.service.seenAppErrors.size).toBe(0);
+      expect(setup.writes.calls).toEqual([]);
+      if (way === 'lost') return;
+      expect(view.getPathname()).toBe('/');
+      await act(async () => router.push(`/wall/${WALL_ID}`));
+      expect(button('Foto aus der Galerie')).toBeEnabled();
+      expect(screen.queryByRole('header', { name: /^Foto / })).toBeNull();
+    },
+  );
+
+  it.each(['canceled', 'not-loaded'] as const)(
+    'ignores a picker that answers "%s" after the screen is left',
+    async (kind) => {
+      const picking = held<PickedPhoto>();
+      const setup = setUp();
+      setup.pick.mockReturnValue(picking.promise);
+      await openWall(setup);
+      await pickPhoto();
+      await act(async () => router.back());
+
+      await act(async () => picking.resolve({ kind }));
+
+      expect(setup.process).not.toHaveBeenCalled();
+      expect(screen.getByText('Übersicht')).toBeOnTheScreen();
+    },
+  );
 
   it('shows progress while it is processed; back asks and drops the late result', async () => {
     const processing = held<PhotoProcessingResult>();
@@ -506,14 +575,8 @@ describe('saving the photo', () => {
   it('stores one photo for a double tap', async () => {
     const setup = setUp();
     await openSaveStep(setup);
-    // Both taps before React draws again, so the button is still there for the second one.
-    const tap = button('Speichern').props.onClick as (event: object) => void;
 
-    await act(async () => {
-      tap({});
-      tap({});
-      await Promise.resolve();
-    });
+    await doubleTap('Speichern');
 
     await screen.findByRole('header', { name: 'Vor dem Verputzen, 1 Foto' });
     expect(setup.rows).toHaveLength(1);
@@ -544,6 +607,7 @@ describe('saving the photo', () => {
     await press('Speichern');
     expect(await screen.findByRole('header', { name: 'Foto nicht gespeichert' })).toBeOnTheScreen();
     expect(screen.getByRole('radio', { name: 'Fertig' })).toBeChecked();
+    expect(screen.getByRole('radio', { name: 'Rohbau' })).toBeDisabled();
     expect(shownText()).not.toContain('IMG_0815');
     expect(setup.rows).toEqual([]);
 
@@ -605,9 +669,12 @@ describe('saving the photo', () => {
     expect(await screen.findByText('Unter „Mehr“ im Papierkorb', { exact: false })).toBeVisible();
     expect(setup.writes.calls).toEqual([]);
 
+    // Nothing was tried with the first stage, so it can still be changed.
+    await fireEvent.press(screen.getByRole('radio', { name: 'Fertig' }));
     setup.wallReads.gone = false;
     await press('Erneut versuchen');
-    await screen.findByRole('header', { name: 'Vor dem Verputzen, 1 Foto' });
+    await screen.findByRole('header', { name: 'Fertig, 1 Foto' });
+    expect(setup.rows).toEqual([expect.objectContaining({ stage: 'finished' })]);
   });
 
   it('explains a failed read of the wall and keeps the photo', async () => {
@@ -626,6 +693,7 @@ describe('saving the photo', () => {
 
   it.each([
     ['a restart is needed', (setup: Setup) => (setup.wallReads.error = new RestartRequiredError())],
+    ['the data was replaced', (setup: Setup) => (setup.wallReads.error = new DataReplacedError())],
     ['a restore runs', (setup: Setup) => setup.guard.startRestore()],
   ])('offers only to close when %s', async (_case, prepare) => {
     const setup = setUp();
@@ -635,6 +703,7 @@ describe('saving the photo', () => {
     await press('Speichern');
     await screen.findByRole('header', { name: 'Foto nicht gespeichert' });
     expect(screen.queryByRole('button', { name: 'Erneut versuchen' })).toBeNull();
+    expect(screen.getByRole('radio', { name: 'Fertig' })).toBeDisabled();
     setup.wallReads.error = null;
     await press('Schließen');
 
@@ -716,6 +785,15 @@ describe('leaving a photo that is not saved (ADR-0035)', () => {
     expect(restoreMayStart(setup)).toBe(true);
   });
 
+  /** The open dialog keeps its text, so the text must be true whichever way the save ends. */
+  const expectOpenOutcome = (): void => {
+    const { title, message } = alert.last();
+    expect(title).toBe('Foto verwerfen?');
+    expect(message).toMatch(/vielleicht/i);
+    expect(message).toContain('zuerst bei den Fotos der Wand nachsehen');
+    expect(message).not.toMatch(/nicht (in Heimro )?gespeichert|gerade/);
+  };
+
   it('a save that finishes while the question is open is kept, whatever the answer', async () => {
     const setup = setUp();
     const sync = setup.sync.holdNext();
@@ -723,13 +801,66 @@ describe('leaving a photo that is not saved (ADR-0035)', () => {
     await press('Speichern');
     await act(() => sync.called);
     await press('Abbrechen');
+    expectOpenOutcome();
 
     await act(async () => sync.resolve());
     await screen.findByRole('header', { name: 'Vor dem Verputzen, 1 Foto' });
     await alert.press('Verwerfen');
 
+    expect(alert.shown()).toHaveLength(1);
     expect(screen.getByRole('header', { name: 'Vor dem Verputzen, 1 Foto' })).toBeOnTheScreen();
     expect(setup.rows).toHaveLength(1);
+  });
+
+  it('a save that ends unclear while the question is open was never called "not saved"', async () => {
+    const setup = setUp();
+    setup.failCreate(COMMIT_FAILED, true);
+    const sync = setup.sync.holdNext();
+    await openSaveStep(setup);
+    await press('Speichern');
+    await act(() => sync.called);
+    await press('Abbrechen');
+    expectOpenOutcome();
+
+    await act(async () => sync.resolve());
+    await screen.findByRole('header', { name: 'Speichern nicht bestätigt' });
+    await alert.press('Verwerfen');
+
+    expect(alert.shown()).toHaveLength(1);
+    expect(screen.getByRole('header', { name: 'Vor dem Verputzen, 1 Foto' })).toBeOnTheScreen();
+  });
+
+  it('back during the retry of an unclear save still says that the photo may be saved', async () => {
+    const setup = setUp();
+    setup.failCreate(COMMIT_FAILED, true);
+    await openSaveStep(setup);
+    await press('Speichern');
+    await screen.findByRole('header', { name: 'Speichern nicht bestätigt' });
+    const cleanup = held<void>();
+    void setup.lock.runExclusive(() => cleanup.promise);
+    await press('Erneut versuchen');
+    expect(screen.getByText('Foto wird gespeichert …')).toBeOnTheScreen();
+
+    await pressBack();
+
+    expectOpenOutcome();
+    expect(alert.last().message).toContain('vielleicht schon gespeichert');
+    await alert.press('Verwerfen');
+    await act(async () => cleanup.resolve());
+    expect(screen.getByRole('header', { name: 'Vor dem Verputzen, 1 Foto' })).toBeOnTheScreen();
+    expect(setup.rows).toHaveLength(1);
+  });
+
+  it('says that the photo is not saved after an attempt that surely stored nothing', async () => {
+    const setup = setUp();
+    setup.sync.rejectNext(new Error(SECRET));
+    await openSaveStep(setup);
+    await press('Speichern');
+    await screen.findByRole('header', { name: 'Foto nicht gespeichert' });
+
+    await press('Abbrechen');
+
+    expect(alert.last().message).toContain('noch nicht in Heimro gespeichert');
   });
 
   it('another tab keeps a waiting error with the photo, and a restore stays refused', async () => {

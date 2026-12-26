@@ -100,10 +100,13 @@ export function usePhotoCapture(service: PhotoCaptureService): PhotoCapture {
       };
       const capture = async (): Promise<void> => {
         const picked = await service.pick();
-        if (!isCurrent()) return;
-        if (picked.kind === 'canceled') return close();
-        if (picked.kind === 'not-loaded') return fail(picked);
-        setState({ kind: 'processing' });
+        if (picked.kind !== 'picked') {
+          if (!isCurrent()) return;
+          return picked.kind === 'canceled' ? close() : fail(picked);
+        }
+        // The picker's copy lies in the cache with its EXIF and GPS, and only processing moves and
+        // deletes it (ADR-0027 §8). So it runs even if the screen is gone; its result is then dropped.
+        if (isCurrent()) setState({ kind: 'processing' });
         const failure = await service.process(picked.image).then(
           (result) => {
             if (!result.ok) return result.failure;

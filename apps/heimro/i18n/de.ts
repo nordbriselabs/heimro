@@ -397,6 +397,8 @@ export const de = {
   // A new photo from the picker until it is processed (#294, ADR-0027 §5, ADR-0037): the progress
   // and one text per kind of failure. Nothing of it is saved then.
   photoCapture: {
+    // From the tap until the picker hands the photo over; the picker covers it while it is open.
+    picking: 'Warten auf das Foto …',
     processing: 'Foto wird aufbereitet …',
     cancel: 'Abbrechen',
     notLoadedTitle: 'Foto nicht geladen',
@@ -442,6 +444,10 @@ export const de = {
     title: 'Foto verwerfen?',
     unsaved:
       'Das Foto ist noch nicht in Heimro gespeichert. Nach dem Verwerfen muss es erneut hinzugefügt werden.',
+    // Asked while the save runs. The save can end while the question is open, and the text stays, so
+    // it must be true whichever way the save ends.
+    saving:
+      'Das Speichern hat schon begonnen. Vielleicht bleibt das Foto trotz „Verwerfen“ gespeichert. Danach zuerst bei den Fotos der Wand nachsehen. Nur wenn es dort fehlt, es erneut hinzufügen.',
     maybeSaved:
       'Das Foto ist vielleicht schon gespeichert. Nach dem Verwerfen zuerst bei den Fotos der Wand nachsehen. Nur wenn es dort fehlt, es erneut hinzufügen.',
     keep: 'Behalten',

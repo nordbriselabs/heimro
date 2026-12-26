@@ -3,7 +3,7 @@
  * before "Speichern". A failure keeps the photo and the stage and says what now. It knows nothing of
  * where the photo came from, so the camera (#295) uses it as well.
  *
- * The stage is fixed with the first "Speichern": a failed attempt may have stored the photo with it
+ * The stage is fixed once a save is open: a failed attempt may have stored the photo with it
  * (ADR-0058). It can be changed on the Wall's page after the save.
  */
 import type { PhotoStage, Wall } from '@nordbrise/home-core';
@@ -25,9 +25,9 @@ import { useAnnouncement } from '../ui/save-failure';
 import { useManageStorage } from '../ui/use-manage-storage';
 import { PhotoProgress } from './photo-progress';
 import { StageChoice } from './stage-choice';
-import { useDiscardQuestion } from './use-discard-question';
+import { useDiscardQuestion, type DiscardQuestion } from './use-discard-question';
 import type { PhotoCaptureService } from './use-photo-capture';
-import { usePhotoSave } from './use-photo-save';
+import { usePhotoSave, type PhotoSaveView } from './use-photo-save';
 
 /** The stage a new photo starts with. */
 const DEFAULT_STAGE: PhotoStage = 'before_plaster';
@@ -41,6 +41,18 @@ export interface SavePhotoStepProps {
   readonly service: Pick<PhotoCaptureService, 'openSave' | 'openStorageSettings'>;
   /** Leaves the step: the photo is stored, or the user gave it up. */
   readonly onClose: () => void;
+}
+
+/** What a discard means now, while the photo can still be saved. */
+function lossOf(view: PhotoSaveView): DiscardQuestion['about'] {
+  switch (view.kind) {
+    case 'choosing':
+      return 'unsaved';
+    case 'saving':
+      return view.maybeSaved ? 'maybe-saved' : 'saving';
+    case 'failed':
+      return view.problem.maybeSaved === true ? 'maybe-saved' : 'unsaved';
+  }
 }
 
 export function SavePhotoStep({ photo, wall, access, service, onClose }: SavePhotoStepProps) {
@@ -60,8 +72,9 @@ export function SavePhotoStep({ photo, wall, access, service, onClose }: SavePho
     problem === null ? null : photoSaveFailureMessage(problem, { t, formatNumber: format.number });
   // Without a retry the photo cannot be saved any more, and the message has said so.
   const isOver = text !== null && !text.actions.some(({ action }) => action === 'retry');
+  const isStageFixed = view.kind === 'saving' || (view.kind === 'failed' && view.isStageFixed);
   const leave = useDiscardQuestion({
-    about: isOver ? 'none' : problem?.maybeSaved === true ? 'maybe-saved' : 'unsaved',
+    about: isOver ? 'none' : lossOf(view),
     discard: () => {
       end();
       onClose();
@@ -98,7 +111,7 @@ export function SavePhotoStep({ photo, wall, access, service, onClose }: SavePho
           label={t('photoSaveStep.stageLabel')}
           stage={stage}
           onChoose={setStage}
-          disabled={view.kind !== 'choosing'}
+          disabled={isStageFixed || isOver}
         />
         <Text>{t('photoSaveStep.stageHint')}</Text>
       </View>

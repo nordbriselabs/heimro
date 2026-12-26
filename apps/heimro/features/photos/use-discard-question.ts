@@ -12,13 +12,20 @@ import { askWithAlert } from '../../services/dialog';
 /** What leaving means now. */
 export interface DiscardQuestion {
   /**
-   * `unsaved`: the photo is lost. `maybe-saved`: an attempt may have stored it. `none`: there is
-   * nothing to lose, so nothing is asked.
+   * `unsaved`: the photo is lost. `saving`: its first save runs and can still end either way, also
+   * while the question is open. `maybe-saved`: an attempt may have stored it (ADR-0058). `none`:
+   * there is nothing to lose, so nothing is asked.
    */
-  readonly about: 'unsaved' | 'maybe-saved' | 'none';
+  readonly about: 'unsaved' | 'saving' | 'maybe-saved' | 'none';
   /** Drops the photo and shows the page the photo began on. */
   readonly discard: () => void;
 }
+
+const MESSAGES = {
+  unsaved: 'photoDiscard.unsaved',
+  saving: 'photoDiscard.saving',
+  'maybe-saved': 'photoDiscard.maybeSaved',
+} as const;
 
 /** Keeps the screen while it is mounted; returns what "Abbrechen" calls. */
 export function useDiscardQuestion({ about, discard }: DiscardQuestion): () => void {
@@ -31,7 +38,7 @@ export function useDiscardQuestion({ about, discard }: DiscardQuestion): () => v
     isAsking.current = true;
     const choice = await askWithAlert({
       title: t('photoDiscard.title'),
-      message: t(about === 'unsaved' ? 'photoDiscard.unsaved' : 'photoDiscard.maybeSaved'),
+      message: t(MESSAGES[about]),
       buttons: [
         { choice: 'keep', label: t('photoDiscard.keep'), style: 'cancel' },
         { choice: 'discard', label: t('photoDiscard.discard'), style: 'destructive' },

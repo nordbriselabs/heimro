@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { ReadyDataAccess } from '../../services/data-access/data-access';
 import {
+  DataReplacedError,
   RestartRequiredError,
   type Repositories,
 } from '../../services/data-access/guarded-repositories';
@@ -20,8 +21,14 @@ import type { PhotoCaptureService } from './use-photo-capture';
 export type PhotoSaveView =
   /** Nothing was tried yet: the stage can still be chosen. */
   | { readonly kind: 'choosing' }
-  | { readonly kind: 'saving' }
-  | { readonly kind: 'failed'; readonly problem: PhotoSaveProblem };
+  /** `maybeSaved`: an earlier attempt may have stored the photo (ADR-0058). */
+  | { readonly kind: 'saving'; readonly maybeSaved: boolean }
+  | {
+      readonly kind: 'failed';
+      readonly problem: PhotoSaveProblem;
+      /** False if no save was opened: nothing was tried, so the stage can still be chosen. */
+      readonly isStageFixed: boolean;
+    };
 
 /** What the save needs. */
 export interface PhotoSaveOptions {
@@ -36,7 +43,7 @@ export interface PhotoSaveOptions {
 /** The save as the step uses it. */
 export interface PhotoSaveControl {
   readonly view: PhotoSaveView;
-  /** Saves with `stage`, or tries again; the first call fixes the stage. */
+  /** Saves with `stage`, or tries again; the first call that opens a save fixes the stage. */
   readonly save: (stage: PhotoSaveRequest['stage']) => void;
   /** The confirmed discard: no later step stores the photo. */
   readonly end: () => void;
@@ -64,18 +71,23 @@ export function usePhotoSave(options: PhotoSaveOptions): PhotoSaveControl {
     if (open.current === null) {
       const opened = openFor({ photo, wallId, access, openSave, stage });
       if (typeof opened === 'string') {
-        setView({ kind: 'failed', problem: { failure: opened } });
+        setView({ kind: 'failed', problem: { failure: opened }, isStageFixed: false });
         return;
       }
       open.current = opened;
     }
     isSaving.current = true;
-    setView({ kind: 'saving' });
+    setView({
+      kind: 'saving',
+      maybeSaved: view.kind === 'failed' && view.problem.maybeSaved === true,
+    });
     void open.current.save().then((outcome) => {
       isSaving.current = false;
       if (hasEnded.current) return;
       if (outcome.kind === 'saved') onSaved();
-      if (outcome.kind === 'failed') setView({ kind: 'failed', problem: outcome });
+      if (outcome.kind === 'failed') {
+        setView({ kind: 'failed', problem: outcome, isStageFixed: true });
+      }
     });
   };
 
@@ -100,7 +112,10 @@ function openFor({
     // there is no note. If it does, the user still gets a message and keeps the photo.
     return start.kind === 'refused' ? start.failure : 'row-not-created';
   } catch (error: unknown) {
-    return error instanceof RestartRequiredError ? 'restart-required' : 'row-not-created';
+    if (error instanceof RestartRequiredError) return 'restart-required';
+    // This save holds the old repositories, so no retry of it can succeed.
+    if (error instanceof DataReplacedError) return 'data-replaced';
+    return 'row-not-created';
   }
 }
 
