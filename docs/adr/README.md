@@ -77,3 +77,4 @@ All architecture decisions of Nordbrise Labs live here – for all products and 
 | 0056 | [Stay closed when the complete data cannot get to `data/`](0056-stay-closed-when-the-data-cannot-get-to-its-place.md)           | heimro    | Proposed   |
 | 0057 | [Restore a backup when `snapshots/` is there but `data/` is missing](0057-restore-a-backup-without-existing-data.md)            | heimro    | Proposed   |
 | 0058 | [Keep the photo's ID while its file cannot be checked](0058-keep-the-photo-id-while-its-file-cannot-be-checked.md)              | heimro    | Proposed   |
+| 0059 | [Storage of the kind of a document](0059-storage-of-the-document-kind.md)                                                       | home-core | Proposed   |
