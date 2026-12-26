@@ -6,7 +6,7 @@ import {
   LeftoverCleanupFailedError,
   type LeftoverCleanupResult,
 } from '../../../services/backup/leftover-cleanup';
-import type { InterruptedRestoreNotice } from '../../../services/backup/restore-notice';
+import type { RaisedRestoreNotice } from '../../../services/backup/restore-notice';
 import {
   describeStartCleanupError,
   DeviceBackupExclusionAtStartError,
@@ -76,8 +76,9 @@ describe('runStartCleanup', () => {
   let reportError: jest.Mock<(error: unknown) => void>;
   let normalStart: boolean;
   let documentNames: string[];
-  let raiseRestoreNotice: jest.Mock<(notice: InterruptedRestoreNotice) => void>;
+  let raiseRestoreNotice: jest.Mock<(notice: RaisedRestoreNotice) => void>;
   let stagingMayHoldEntries: jest.Mock<() => Promise<boolean>>;
+  let openDataMayBeRestored: jest.Mock<() => boolean>;
   let removeSupportData: jest.Mock<() => void>;
   let captureLock: CaptureLock;
   let emptyPhotoPipeline: jest.Mock<() => void>;
@@ -96,6 +97,7 @@ describe('runStartCleanup', () => {
       documentNames: () => documentNames,
       restoreUndone: () => false,
       stagingMayHoldEntries,
+      openDataMayBeRestored,
       raiseRestoreNotice,
       removeSupportData,
       captureLock,
@@ -126,8 +128,9 @@ describe('runStartCleanup', () => {
     reportError = jest.fn<(error: unknown) => void>();
     normalStart = true;
     documentNames = ['data'];
-    raiseRestoreNotice = jest.fn<(notice: InterruptedRestoreNotice) => void>();
+    raiseRestoreNotice = jest.fn<(notice: RaisedRestoreNotice) => void>();
     stagingMayHoldEntries = jest.fn(async () => false);
+    openDataMayBeRestored = jest.fn(() => false);
     removeSupportData = jest.fn<() => void>(() => {
       // While the support data is removed, the guard records this attempt (ADR-0025 §5).
       expect(guardFile.text).toBe(JSON.stringify({ build: BUILD, attempts: 1 }));
@@ -757,7 +760,7 @@ describe('runStartCleanup', () => {
       expect(stagingMayHoldEntries).not.toHaveBeenCalled();
     });
 
-    it.each<[InterruptedRestoreNotice, boolean]>([
+    it.each<[RaisedRestoreNotice, boolean]>([
       ['unchanged', false],
       ['entries-aside', true],
     ])('says "%s" by what restore-staging/ may hold, before the cleanup', async (notice, may) => {
@@ -772,6 +775,34 @@ describe('runStartCleanup', () => {
 
       expect(raiseRestoreNotice.mock.calls).toEqual([[notice]]);
       expect(runLeftoverCleanup).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([false, true])(
+      'says nothing about data that may be restored itself (#524), staging may hold entries: %s',
+      async (may) => {
+        documentNames = ['data', 'restore-staging'];
+        stagingMayHoldEntries.mockResolvedValue(may);
+        openDataMayBeRestored.mockReturnValue(true);
+        markShown();
+
+        await expect(runStartCleanup(options())).resolves.toBe('done');
+
+        expect(raiseRestoreNotice.mock.calls).toEqual([['unclear']]);
+        expect(runLeftoverCleanup).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it('says nothing about data it cannot ask, and reports that (#524)', async () => {
+      documentNames = ['data', 'restore-staging'];
+      openDataMayBeRestored.mockImplementation(() => {
+        throw new Error(`${SECRET}: SQLITE_IOERR`);
+      });
+      markShown();
+
+      await expect(runStartCleanup(options())).resolves.toBe('done');
+
+      expect(raiseRestoreNotice.mock.calls).toEqual([['unclear']]);
+      expect(reportError).toHaveBeenCalledTimes(1);
     });
 
     describe('with a notice file that says it was shown', () => {
@@ -797,17 +828,24 @@ describe('runStartCleanup', () => {
       });
 
       // A power loss can bring the file back from an earlier restore.
-      it('raises it once a folder that may hold entries was set aside', async () => {
-        stagingMayHoldEntries.mockResolvedValue(true);
-        runLeftoverCleanup.mockImplementation(() => {
-          expect(raiseRestoreNotice).not.toHaveBeenCalled();
-          return setsAside();
-        });
+      it.each([
+        ['entries-aside', false],
+        ['unclear', true],
+      ])(
+        'raises "%s" once a folder that may hold entries was set aside, data may be restored: %s',
+        async (notice, mayBeRestored) => {
+          stagingMayHoldEntries.mockResolvedValue(true);
+          openDataMayBeRestored.mockReturnValue(mayBeRestored);
+          runLeftoverCleanup.mockImplementation(() => {
+            expect(raiseRestoreNotice).not.toHaveBeenCalled();
+            return setsAside();
+          });
 
-        await expect(runStartCleanup(options())).resolves.toBe('done');
+          await expect(runStartCleanup(options())).resolves.toBe('done');
 
-        expect(raiseRestoreNotice.mock.calls).toEqual([['entries-aside']]);
-      });
+          expect(raiseRestoreNotice.mock.calls).toEqual([[notice]]);
+        },
+      );
 
       it('does not repeat it on every start while the folder cannot be set aside', async () => {
         stagingMayHoldEntries.mockResolvedValue(true);

@@ -1357,7 +1357,7 @@ export const de = {
       message:
         'Die letzte Wiederherstellung aus einem Backup wurde unterbrochen, zum Beispiel weil das Gerät ausgegangen ist. Heimro zeigt jetzt den Stand von vor der Wiederherstellung. Einträge, die danach dazugekommen sind, können fehlen. Sie sind dann noch auf dem Gerät, in den älteren Daten auf dem Backup-Bildschirm. Diese Version von Heimro kann diese Daten nicht öffnen. Fehlt etwas, die älteren Daten nicht löschen und den Support kontaktieren.',
     },
-    // The same once a later restore or repair may have changed the data (#367): nothing on what is shown.
+    // The same once a later restore or repair may have changed the data (#367, #524): nothing on what is shown.
     'earlier-entries-aside': {
       title: 'Frühere Wiederherstellung wurde unterbrochen',
       message:

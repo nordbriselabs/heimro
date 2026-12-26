@@ -512,3 +512,23 @@ where it is used.
 - **A power loss that takes `restore-staging/` away completely** (remaining risk 4) also leaves `data.previous/` alone. "Undone"
   is right then, but the older data the message points to does not exist.
 - **Unclear cases** get "entries aside" also if the folder has none: rather that than no word after an interrupted restore.
+
+## Addendum 2026-12-26: the notice of the start cleanup asks the open data too (#524)
+
+The same fault as in the addendum on #500, in the notice of ADR-0025 §4. Restored data is open, and a `restore-staging/` without
+number and log cannot be moved. The repair has nothing to tell, and the cleanup of that start, or of a later one, said that
+the state from before the restore is shown.
+
+**The rule.** "Unchanged", and the text that says the same and that entries may be missing, are shown only if the open
+data surely has no number. Otherwise the notice is the text of `earlier-entries-aside`, which says nothing about the open
+data. That also holds if the header cannot be read or no usable connection is open.
+
+- **No comparison.** Without a marker nothing says when the restore that left the folder began. Its own number, if it has one,
+  would, but the neutral text is true then as well.
+- **The number is read through the open connection,** as for a manual backup (ADR-0054), not from the file: closing the
+  file would drop the locks of the connection.
+- **Shown once per folder:** unlike the notice of the repair, it creates `restore-interrupted.noticed`.
+- What is opened, renamed or deleted does not change, and nothing new is stored.
+
+**Limit:** once data was restored, a later restore that ends before its marker is told by the neutral text too, although
+the data is unchanged then. It says that entries may be in older data, not that the restore can be started again.

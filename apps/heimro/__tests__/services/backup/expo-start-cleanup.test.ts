@@ -735,6 +735,36 @@ describe('requestStartCleanup', () => {
       expect(show).toHaveBeenCalledTimes(1);
     });
 
+    // With real SQLite: `expo-restore-recovery.test.ts`.
+    it.each([
+      ['no connection is held', false, false, 0],
+      ['the connection must not be used any more', true, true, 0],
+      ['the header cannot be read', true, false, 1],
+    ])(
+      'says nothing about the open data if %s (#524)',
+      async (_label, isConnected, restartRequired, reports) => {
+        addFile(`${DOCUMENTS}/restore-staging/manifest.json`);
+        holdStart('ready');
+        const held = globalThis.__nordbriseWalloryLiveDatabase;
+        if (held?.status.kind !== 'failed') throw new Error('test: no failed start');
+        globalThis.__nordbriseWalloryLiveDatabase = {
+          ...held,
+          status: { ...held.status, restartRequired },
+          // Every use of this database throws.
+          connection: isConnected ? { database: {} as SyncDatabase, close: () => undefined } : null,
+        };
+        markFirstScreenShown();
+        const show = jest.fn();
+        const unsubscribe = onInterruptedRestoreNotice(show);
+
+        await requestStartCleanup();
+        unsubscribe();
+
+        expect(show.mock.calls).toEqual([['earlier-entries-aside']]);
+        expect(consoleError).toHaveBeenCalledTimes(reports);
+      },
+    );
+
     it('is shown again for a new interrupted restore once the cleanup removed the old one', async () => {
       const show = jest.fn();
       addFile(`${DOCUMENTS}/restore-staging/manifest.json`);
