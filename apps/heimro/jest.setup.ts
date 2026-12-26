@@ -1,5 +1,6 @@
 // Runs before every test file (`setupFilesAfterEnv`).
 import { afterEach, jest } from '@jest/globals';
+import { AppState } from 'react-native';
 
 import { i18n } from './i18n';
 
@@ -15,6 +16,9 @@ jest.mock('expo-localization', () => ({
   ...jest.requireActual<typeof import('expo-localization')>('expo-localization'),
   getLocales: () => [{ languageTag: 'de-DE', regionCode: 'DE' }],
 }));
+
+// The app is in the foreground unless a test says otherwise. React Native's mock leaves a function here.
+AppState.currentState = 'active';
 
 // Fails every test that rendered a key missing from `de.ts`. The type check catches typos in
 // literal keys; this catches what it cannot see: casts, a wrong namespace, i18n not initialised.

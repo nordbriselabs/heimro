@@ -6,7 +6,7 @@
  */
 import { appDataLock } from '../backup/data-lock';
 import { retryLiveRestoreRecovery, runLiveRestoreRecovery } from '../backup/expo-restore-recovery';
-import { recordRepairResultShown, requestStartCleanup } from '../backup/expo-start-cleanup';
+import { recordRestoreMessageShown, requestStartCleanup } from '../backup/expo-start-cleanup';
 import type { RestoreRecoveryRetryResult } from '../backup/run-restore-recovery';
 import { shownRestore } from '../backup/shown-restore';
 import type { DataAccess } from '../data-access/data-access';
@@ -59,7 +59,7 @@ export function liveRepairProblem(): RepairProblem | null {
  * after it creates `restore-interrupted.noticed` if `restore-staging/` is still there.
  */
 export function showLiveRepairResult(show: (result: RepairResult) => void): void {
-  showRepairResult(heldDatabase()?.status, { show, recordShown: recordRepairResultShown });
+  showRepairResult(heldDatabase()?.status, { show, recordShown: recordRestoreMessageShown });
 }
 
 /**

@@ -126,7 +126,7 @@ export function excludeFromDeviceBackupAtStart(report: ReportDeviceBackup): void
 export function onInterruptedRestoreNotice(
   show: (notice: InterruptedRestoreNotice) => void,
 ): () => void {
-  return showInterruptedRestoreNotice({ show, recordShown: recordRepairResultShown });
+  return showInterruptedRestoreNotice({ show, recordShown: recordRestoreMessageShown });
 }
 
 /**
@@ -135,7 +135,7 @@ export function onInterruptedRestoreNotice(
  * the name, or the write fails – the error is reported, and the notice may come again on the next
  * start, which is the safe side.
  */
-function recordRestoreNoticeShown(): void {
+function createNoticedFile(): void {
   try {
     new File(Paths.document, RESTORE_INTERRUPTED_NOTICED_FILE).create();
   } catch (error) {
@@ -151,7 +151,7 @@ function recordRestoreNoticeShown(): void {
  * throws; an error is reported, and the notice may then come on the next start, which is the safe
  * side.
  */
-export function recordRepairResultShown(): void {
+export function recordRestoreMessageShown(): void {
   let owed: boolean;
   try {
     owed = needsInterruptedRestoreNotice(listDocumentNames());
@@ -159,7 +159,7 @@ export function recordRepairResultShown(): void {
     reportInDevelopment(error);
     return;
   }
-  if (owed) recordRestoreNoticeShown();
+  if (owed) createNoticedFile();
 }
 
 /** Gives the run the "first screen shown" signal. Safe to call more than once. */

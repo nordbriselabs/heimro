@@ -89,7 +89,9 @@ function notifyListeners(slot: RestoreNoticeSlot): void {
 
 /**
  * Lets the notice wait while another dialog is open: on Android a new alert closes the one that is
- * shown, or takes the place of one that waits for the app to come back, so nobody reads that one.
+ * shown, so nobody reads that one. Show that dialog only while the app is in the foreground: Android
+ * loses one that comes in the background and never says that it is closed, so the notice would wait
+ * until the root layout is mounted anew (#488).
  * Kept in the slot, so it holds over new screens and Fast Refresh.
  *
  * @returns call it once the dialog is closed; the notice then goes to whoever is subscribed. It does
@@ -140,8 +142,16 @@ export interface ShowRestoreNoticeOptions {
 /**
  * Subscribes the root layout: whenever the notice is raised – also if it was raised before this
  * call – it calls `show` once and then `recordShown`, but only while no other dialog is open
- * (`holdInterruptedRestoreNotice`). Recording only after showing means a notice is never recorded
- * before it was shown: if the app ends before, the next start shows it again (ADR-0025 §4).
+ * (`holdInterruptedRestoreNotice`). Subscribe only while the app is in the foreground, and unsubscribe
+ * when it leaves: the notice then waits in the slot. Recording only after showing means a notice is
+ * never recorded before it was shown.
+ *
+ * If the app ends before, the next start decides anew by what is on the device: it shows the notice
+ * only if `restore-staging/` is still there (ADR-0025 §4). A notice that still waited after the cleanup
+ * set that folder aside is lost, and so is every `earlier-entries-aside`. That is accepted (#488;
+ * ADR-0055, remaining risk 9): the entries stay in `data.damaged-<ms>/`, which only the user deletes,
+ * so the folder itself, not a stored notice, is what tells the backup screen of them (#290).
+ *
  * `earlier-entries-aside` is not recorded: `restore-interrupted.noticed` speaks of the
  * `restore-staging/` that is there, and would hide the notice of a later restore.
  *
