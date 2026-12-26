@@ -246,8 +246,9 @@ this ADR fixes the kind, the data and the way out:
 - **`decode-failed`** (`source: 'camera' | 'gallery'`): decoding failed for any other reason
   (broken file, other format, `mimeType` missing). Gallery: "Anderes Foto wählen" and "Mit der
   Kamera aufnehmen"; camera: "Erneut aufnehmen".
-- **`cache-io`** (`step: 'save' | 'read' | 'move'`): writing or reading the cache failed, usually
-  because the storage is full. The text says so and that freeing space helps. The pipeline's
+- **`cache-io`** (`step: 'save' | 'read' | 'move'`; amended by the addendum on #542, which adds
+  the kind `camera-photo-kept` for a camera shot whose move failed): writing or reading the cache
+  failed, usually because the storage is full. The text says so and that freeing space helps. The pipeline's
   temporary files are already deleted (§8), so "Erneut versuchen" starts the source again: the
   gallery picker for a gallery photo, the camera for a camera shot. Android may add a button to
   the system's storage settings; iOS has no public link to them, so there the text only names the
@@ -374,9 +375,11 @@ proposes the wording that matches question 1 to the founder.
     later run that can use `FileStat`, or until the operating system evicts them.
 - So a crash or kill mid-pipeline leaves no GPS original in `photo-pipeline/` past the next start
   cleanup run that can use `FileStat`. The same holds for a picked original that was never moved: it
-  lies in `<cache>/ImagePicker/`, which step 1a empties too (corrected by the addendum on #536). Only
-  a file of the camera or the manipulator that the crash left before its move is still up to the
-  operating system's cache eviction. Nothing in the cache is part of a backup or of support data.
+  lies in `<cache>/ImagePicker/`, which step 1a empties too (corrected by the addendum on #536), and
+  for a file of the camera or the manipulator that the crash left before its move: step 1a empties
+  `<cache>/Camera/` and `<cache>/ImageManipulator/` as well (corrected by the addendum on #542;
+  this sentence used to leave them to the operating system's cache eviction). Nothing in the cache
+  is part of a backup or of support data.
 - **Unit tests (Jest, no mock of the byte step):** synthetic JPEGs built byte by byte in the test
   (no real photos): APP0, APP1 Exif with a GPS IFD and a thumbnail, APP1 Exif with `Orientation`
   1, 6 and an unreadable IFD0 (both byte orders), APP1 XMP, APP2 ICC and MPF, COM, fill bytes
@@ -447,6 +450,11 @@ proposes the wording that matches question 1 to the founder.
   run waits for the first screen and up to 5 seconds (ADR-0025 §1), and may be skipped or fail
   (ADR-0025 §3, §5), so the camera would be blocked at start, and a skipped run would need its own
   release rule. ADR-0026 D3 needs the capture lock anyway, so reusing it adds no new mechanism.
+  (Still rejected as a replacement for the lock. The addenda on #536 and #542 add a wait next to
+  the lock, for the two libraries that write into the cache without it: the picker opens and the
+  camera's shutter is free only once the run has ended, in whatever outcome. The objections above
+  are answered there: the wait is bounded like the run, the preview and the permission do not
+  wait, and a skipped or failed run ends the wait like any other.)
 - **Hold the capture lock from capture until the row exists, in one piece** – simplest, but the
   row is written after the assignment screens, so the lock would be held across user input or
   hours in the background, and step 1a, the purge's file step, the orphan cleanup and, behind
@@ -517,16 +525,122 @@ changed:
 - **The picker opens only once the start cleanup has ended or was skipped** (`startCleanupEnded`). The
   capture lock is not enough, because the library copies without it, and holding it while the picker is
   open would be a wait for the user (§8). The alternative rejected above, "Allow capture only after
-  step 1a has run", would have replaced the lock and blocked the camera; this wait is only for the
-  picker. It ends: every wait inside the run is bounded, and its promise never rejects. Without a
+  step 1a has run", would have replaced the lock and blocked the camera; this wait was only for the
+  picker (the addendum on #542 adds the same wait for the camera's shutter). It ends: every wait
+  inside the run is bounded, and its promise never rejects. Without a
   requested run (the crash guard stopped the start repair) nothing waits, and no data is open to pick
   a photo for.
 - **A failed move deletes the picker's copy at once,** in the pipeline's `finally`, only below the cache
   directory and only for a gallery photo, which the user still has in the gallery. A camera shot
-  stays, since no other copy exists. If that delete fails too, step 1a removes the file.
+  stays, since no other copy exists (amended by the addendum on #542: it stays only while the
+  capture offers it again, and is deleted otherwise). If that delete fails too, step 1a removes the
+  file.
 - **What remains:** a run that is skipped or cannot use `FileStat` deletes nothing. Leftovers of
-  `expo-camera` and `expo-image-manipulator` in their own folders are not covered. On iOS, if copying
+  `expo-camera` and `expo-image-manipulator` in their own folders were not covered here; the addendum
+  on #542 covers them. On iOS, if copying
   the original directly fails, `ImageUtils.write` of `expo-image-picker` 58.0.10 writes the file with
   `.atomic` (read in its source). If the app dies during that write, a temporary file with another
   name could stay, possibly with EXIF and GPS; step 1a would leave it and report it on every start.
   Whether it would be created in this folder at all is not checked; the device check is in #59.
+
+## Addendum 2026-12-26: leftovers of the camera and the manipulator, and a shot whose move failed (#542)
+
+`expo-camera` writes a shot, with its EXIF (time, device model; no GPS is expected), to
+`<cache>/Camera/` before the app learns its URI, and `expo-image-manipulator` saves the resized
+JPEG to `<cache>/ImageManipulator/`. §8 and the addendum on #536 left what stays there to the
+operating system, and kept a camera shot whose move failed without ever offering it again. Both are
+changed. Everything about the libraries is read from the source of `expo-camera` 58.0.15,
+`expo-image-manipulator` 58.0.16 and `expo-modules-core` 58.2.3, not checked on a device (#59).
+
+- **Step 1a covers four folders.** After `photo-pipeline/` and `ImagePicker/` it empties
+  `<cache>/Camera/`, then `<cache>/ImageManipulator/`, on every start and by the same `FileStat`
+  rules: `lstat` and `realpath` of the folder, only regular files, one by one, never through a link,
+  never recursive, the folder only once it is empty. A failure in one folder skips neither another
+  folder nor a later step. They report `CameraCleanupFailedError` (`code` `cameraCleanupFailed`,
+  `step` `'camera'`) and `ImageManipulatorCleanupFailedError` (`code`
+  `imageManipulatorCleanupFailed`, `step` `'image-manipulator'`), both added to the codes of
+  ADR-0025 §6 and logged without a path or name.
+- **Names.** `isCameraFileName` and `isImageManipulatorFileName` decide, each for its folder: a UUID
+  v4 and `.jpg`, in lowercase on Android (`UUID.randomUUID()` in `FileSystemUtils.kt` and
+  `FileUtils.kt`) and in uppercase on iOS (`UUID().uuidString` in `FileSystemUtilities.swift` and
+  `ImageManipulatorUtils.swift`). Heimro asks neither library for another format, so `.png` and
+  `.webp` do not pass. Any other entry stays and fails the step. `isPipelineFileName` and
+  `isImagePickerFileName` are unchanged. An upgrade of either library re-checks folder and names.
+- **What can stay in `<cache>/Camera/`.** On Android the file is written directly under its final
+  name (`writeStreamToFile` in `ResolveTakenPicture.kt`), so a write that breaks off (full storage)
+  leaves a partial file of the same name, and an error after the write (`addExifData`) a whole one;
+  both reject the promise, so the app never learns the URI. On both platforms a shot stays if the
+  app dies before the pipeline moves it.
+- **What can stay in `<cache>/ImageManipulator/`.** The pipeline's output: on Android written
+  directly under its final name by `Bitmap.compress` (a partial file is possible), on iOS with
+  `.atomic`. It is a re-encoded bitmap of at most 3000 px. Android's `Bitmap.compress` writes no
+  EXIF; iOS's `jpegData` writes what the encoder adds for the bitmap (size, orientation, colour),
+  and nothing of the source's EXIF or GPS reaches it by this API. That is not verified on a device,
+  and the strip-and-verify step does not rely on it. A file stays there if the app dies between the
+  save and the move, or if the move and the delete after it both fail. One folder with its own name
+  check is enough, so it is part of step 1a and needs no issue of its own.
+- **Does an answer still come after `cleanupCamera()` on Android?** The two reviews of #541
+  disagreed. From the source: `ExpoCameraView.takePicture` starts `ResolveTakenPicture.resolve()` with
+  `scope.launch` on the view's scope, and `cleanupCamera()` cancels that scope (`cancelCoroutineScope`).
+  `resolve()` runs `processImage()` and `onComplete()` in one `withContext(Dispatchers.IO)` block
+  without a suspension point between them, and cancellation takes effect only at a suspension
+  point. So:
+  - If the block already runs, the file is written and the promise is settled all the same: resolved
+    with the URI, and the capture then processes and deletes the file even though the photo is not
+    wanted any more (`use-photo-capture.ts`), or rejected by an error, which is the case above.
+  - If the block has not started (the scope is cancelled before `onCaptureSuccess`, before the
+    launched coroutine runs, or before the `IO` dispatcher starts the block), nothing is written and
+    the promise is never settled. The capture never waits for it.
+  - If CameraX reports the capture as failed after `unbindAll()` (`onError`; CameraX itself was not
+    read for this), the promise is rejected and nothing is written.
+
+  So a cancellation alone leaves no file whose URI the app does not learn; only an error after the
+  write and the death of the process do. On iOS, `CameraPhotoCapture.cleanup()` throws into the
+  waiting continuation only while no photo was delivered; once processing has taken the
+  continuation, the file is written and the answer comes. All of this is a reading of the source;
+  the device check stays in #59. The rest of this addendum holds whichever way a device answers.
+
+- **The camera shoots only once the start cleanup has ended or was skipped** (`cameraMayShoot`, which
+  is `startCleanupEnded`). The library writes into `Camera/` without the capture lock, and a kept
+  shot (below) lies there outside every lock, so step 1a must not run while a capture may hold one.
+  Until then the shutter is locked and the screen says, visibly and as a live region for screen
+  readers, that Heimro is still cleaning up; the preview and the permission do not wait.
+  `takePhoto` waits for the same promise itself, so no caller can shoot earlier. The wait ends in
+  every outcome of the run, a failed or skipped one included, and at once without a requested run.
+  This is the wait of the addendum on #536, now for both libraries; the alternative "Allow capture
+  only after step 1a has run" is still rejected as a replacement for the capture lock.
+- **A camera shot whose move failed (changes §5 `cache-io` and the addendum on #536).** If the move
+  of the camera's own file into `photo-pipeline/` fails and the file is surely still there, the
+  pipeline answers with the new kind **`camera-photo-kept`** (with the `taken_at` of the shot, and
+  nothing else) instead of `cache-io`:
+  - While the user stays in the capture, Heimro keeps the file and offers **"Erneut versuchen"**,
+    which processes the **same** file, with the moment of the shot as `taken_at`.
+  - The file is deleted when processing succeeds (by the pipeline), when the user discards it, when
+    the capture screen goes away, and when the user takes a new shot or picks a photo instead
+    ("Erneut aufnehmen" deletes it before the camera opens). So at most one such file exists.
+  - Leaving asks "Foto verwerfen?" while the shot is kept.
+  - The text says that the photo is not saved yet, to free storage and then choose "Erneut
+    versuchen", and that the photo is lost if Heimro is ended before. It is shown for this kind
+    only.
+  - If the app is ended before, the shot is gone: the next step 1a deletes it. That is §8 for every
+    photo that is not saved yet.
+  - If the file is gone after the failed move, or nothing tells whether it is there, the pipeline
+    answers `cache-io` as before, promises nothing and deletes what may be left. After `cache-io`
+    and every other failure of a camera photo the shot is deleted, and the texts say to take the
+    photo again.
+
+  Rejected: deleting the shot at once (it destroys the only copy although freeing a little storage
+  is often enough), and keeping or offering it again across a start (photos without a wall would
+  lie in the cache without a bound, and the system may delete them at any time).
+
+- **A file that is not wanted any more goes at once,** by its own URI and only below the cache
+  directory: a kept shot that the user discarded or that a newer shot overtook
+  (`discardCameraPhoto`, under the capture lock), and in the pipeline's `finally` the manipulator's
+  output and the picker's copy after a failed move. If such a delete fails, step 1a removes the
+  file.
+- **What remains:** a run that is skipped or cannot use `FileStat` deletes nothing, and the shutter
+  is then free all the same. iOS writes the camera's file with `.atomic` too (`ExpoCameraUtils.write`),
+  and so does the manipulator (`saveImage`): if the app dies during that write, a temporary file
+  with another name could stay; step 1a would leave it and report it on every start. Whether it
+  would be created in these folders at all is not checked (#59). On iOS a write that fails answers
+  without a URI; `takePhoto` treats that as no photo.

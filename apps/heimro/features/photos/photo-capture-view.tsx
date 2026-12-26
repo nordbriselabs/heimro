@@ -77,8 +77,11 @@ function CaptureFailed({
 }: PhotoCaptureViewProps & { readonly state: Extract<ShownState, { readonly kind: 'failed' }> }) {
   const { t } = useTranslation();
   const { source, failure, repeated, target } = state;
-  // There is no photo to lose, so back only leads to the page.
-  const leave = useDiscardQuestion({ about: 'none', discard: capture.close });
+  // Only a camera shot that is kept for another try can be lost; else back only leads to the page.
+  const leave = useDiscardQuestion({
+    about: failure.kind === 'camera-photo-kept' ? 'unsaved' : 'none',
+    discard: capture.close,
+  });
   const manageStorage = useManageStorage(service.openStorageSettings, askWithAlert);
   const text = photoCaptureFailureMessage(failure, {
     t,
@@ -93,6 +96,8 @@ function CaptureFailed({
         return capture.start(target);
       case 'camera':
         return capture.openCamera(target);
+      case 'process-again':
+        return capture.retry();
       case 'manage-storage':
         return manageStorage?.();
       case 'report': {

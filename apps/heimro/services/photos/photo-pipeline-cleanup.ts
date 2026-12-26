@@ -1,19 +1,30 @@
 /**
- * Step 1a of the start cleanup run (ADR-0027 §8 and its addendum on #536, amends ADR-0025 §1):
- * empties the two cache folders in which an original with its EXIF and GPS can stay behind.
+ * Step 1a of the start cleanup run (ADR-0027 §8 and its addenda on #536 and #542, amends ADR-0025
+ * §1): empties the cache folders in which a photo can stay behind, an original with its EXIF and,
+ * from the gallery, its GPS.
  * - `<cache>/photo-pipeline/`, after a crash or kill in the middle of a capture's processing phase.
  * - `<cache>/ImagePicker/`, where `expo-image-picker` copies the picked original: after a copy that
  *   broke off, a crash or kill before the pipeline moved it, or a move and delete that failed.
+ * - `<cache>/Camera/`, where `expo-camera` writes a shot: after a write that broke off, an error
+ *   after the write, a crash or kill before the pipeline moved it, or a shot whose move failed and
+ *   that the capture kept for another try.
+ * - `<cache>/ImageManipulator/`, where `expo-image-manipulator` saves the resized JPEG: after a
+ *   crash or kill before the pipeline moved it, or a move and delete that failed.
  *
  * It decides every delete with `FileStat`, the way `removeSupportData` does for `<cache>/support/`
  * (#250), so nothing is ever deleted through a link: only a `file` entry, by `lstat`, with a name
  * of the folder's own form is deleted, one by one, never recursively. The start cleanup run calls it
- * under the data lock and the capture lock, so no capture moves a file in or out while it runs. The
- * library copies without that lock, so the picker opens only once the run has ended
- * (`pick-photo.ts`).
+ * under the data lock and the capture lock, so no capture moves a file in or out while it runs, and
+ * the manipulator saves only inside a capture's processing phase. The picker and the camera write
+ * without that lock, so the picker opens and the camera shoots only once the run has ended
+ * (`pick-photo.ts`, `device-camera.ts`).
  */
 import {
+  CAMERA_FOLDER,
+  IMAGE_MANIPULATOR_FOLDER,
   IMAGE_PICKER_FOLDER,
+  isCameraFileName,
+  isImageManipulatorFileName,
   isImagePickerFileName,
   isPipelineFileName,
   PHOTO_PIPELINE_FOLDER,
@@ -40,7 +51,7 @@ export interface PipelineFolderFiles {
 }
 
 /**
- * A folder of step 1a is not what the pipeline or the picker writes, and the unexpected entry was
+ * A folder of step 1a is not what the pipeline or its library writes, and the unexpected entry was
  * left as it is. `not-a-folder`: the name itself is no folder (a link included) or not the folder it
  * names (a link in a parent folder); nothing was deleted. `unknown-entry`: the folder holds an entry
  * of another name or type (a link, a folder, a socket); every file of its own was deleted all the
@@ -71,6 +82,11 @@ const IMAGE_PICKER: PhotoCacheFolder = {
   folder: IMAGE_PICKER_FOLDER,
   isOwnFileName: isImagePickerFileName,
 };
+const CAMERA: PhotoCacheFolder = { folder: CAMERA_FOLDER, isOwnFileName: isCameraFileName };
+const IMAGE_MANIPULATOR: PhotoCacheFolder = {
+  folder: IMAGE_MANIPULATOR_FOLDER,
+  isOwnFileName: isImageManipulatorFileName,
+};
 
 /** Empties `<cache>/photo-pipeline/` by the rules of `emptyPhotoCacheFolder`. */
 export function emptyPhotoPipelineFolder(files: PipelineFolderFiles): void {
@@ -83,6 +99,20 @@ export function emptyPhotoPipelineFolder(files: PipelineFolderFiles): void {
  */
 export function emptyImagePickerFolder(files: PipelineFolderFiles): void {
   emptyPhotoCacheFolder(files, IMAGE_PICKER);
+}
+
+/**
+ * Empties `<cache>/Camera/` by the rules of `emptyPhotoCacheFolder` (#542). Never call it while the
+ * camera may be writing a shot or a shot was not processed yet: it deletes a shot that a capture
+ * still keeps.
+ */
+export function emptyCameraFolder(files: PipelineFolderFiles): void {
+  emptyPhotoCacheFolder(files, CAMERA);
+}
+
+/** Empties `<cache>/ImageManipulator/` by the rules of `emptyPhotoCacheFolder` (#542). */
+export function emptyImageManipulatorFolder(files: PipelineFolderFiles): void {
+  emptyPhotoCacheFolder(files, IMAGE_MANIPULATOR);
 }
 
 /**

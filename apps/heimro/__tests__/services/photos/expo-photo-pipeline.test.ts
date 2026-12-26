@@ -5,6 +5,7 @@ import {
   createExpoPipelineFiles,
   deviceClock,
   devicePlatform,
+  discardCameraPhotoOnDevice,
   JPEG_QUALITY,
   processCapturedPhotoOnDevice,
 } from '../../../services/photos/expo-photo-pipeline';
@@ -363,6 +364,86 @@ describe('processCapturedPhotoOnDevice', () => {
       expect(appCaptureLock().isBusy()).toBe(false);
       logged.mockRestore();
     });
+  });
+});
+
+describe('discardCameraPhotoOnDevice (#542)', () => {
+  const SHOT = 'file:///cache/Camera/9F1C2D3E-4A5B-4C6D-8E7F-0123456789AB.jpg';
+
+  afterEach(() => {
+    delete globalThis.__nordbriseWalloryCaptureLock;
+  });
+
+  it('deletes the kept shot as a single file, under the capture lock', async () => {
+    fake.tree.set(SHOT, Uint8Array.from([0]));
+    const lockHeldAtDelete: boolean[] = [];
+    const deleteFromTree = fake.tree.delete.bind(fake.tree);
+    const spy = jest.spyOn(fake.tree, 'delete').mockImplementation((uri) => {
+      lockHeldAtDelete.push(appCaptureLock().isBusy());
+      return deleteFromTree(uri);
+    });
+
+    await discardCameraPhotoOnDevice({ source: 'camera', uri: SHOT });
+    spy.mockRestore();
+
+    expect(fake.calls).toEqual([
+      ['File.exists', SHOT],
+      ['File.delete', SHOT],
+    ]);
+    expect(lockHeldAtDelete).toEqual([true]);
+    expect(fake.tree.has(SHOT)).toBe(false);
+    expect(appCaptureLock().isBusy()).toBe(false);
+  });
+
+  it('waits for a processing phase that holds the lock', async () => {
+    fake.tree.set(SHOT, Uint8Array.from([0]));
+    let release: () => void = () => undefined;
+    const holder = appCaptureLock().runExclusive(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+
+    const discarding = discardCameraPhotoOnDevice({ source: 'camera', uri: SHOT });
+    for (let round = 0; round < 10; round += 1) await Promise.resolve();
+    expect(fake.tree.has(SHOT)).toBe(true);
+
+    release();
+    await holder;
+    await discarding;
+
+    expect(fake.tree.has(SHOT)).toBe(false);
+  });
+
+  it('touches nothing outside the cache and no photo from the gallery', async () => {
+    const stored = 'file:///document/data/files/photo/x.jpg';
+    const picked = 'file:///cache/ImagePicker/picked.jpg';
+    fake.tree.set(stored, Uint8Array.from([0]));
+    fake.tree.set(picked, Uint8Array.from([0]));
+
+    await discardCameraPhotoOnDevice({ source: 'camera', uri: stored });
+    await discardCameraPhotoOnDevice({ source: 'gallery', uri: picked });
+
+    expect(fake.calls).toEqual([]);
+    expect([...fake.tree.keys()]).toEqual([stored, picked]);
+  });
+
+  it('never rejects, and logs only kind and step in development', async () => {
+    const logged = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    globalThis.__nordbriseWalloryCaptureLock = {
+      isBusy: () => false,
+      runExclusive: () => Promise.reject(new Error(SHOT)),
+    };
+
+    await expect(
+      discardCameraPhotoOnDevice({ source: 'camera', uri: SHOT }),
+    ).resolves.toBeUndefined();
+
+    expect(logged.mock.calls).toEqual([
+      ['Photo processing', { kind: 'cleanup-failed', step: 'cleanup' }],
+    ]);
+    logged.mockRestore();
   });
 });
 

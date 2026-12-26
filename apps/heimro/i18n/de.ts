@@ -400,6 +400,9 @@ export const de = {
     checking: 'Kamera wird geöffnet …',
     starting: 'Kamera startet …',
     shooting: 'Foto wird aufgenommen …',
+    // Right after the app start: the shutter is locked until the start cleanup has ended (#542).
+    waitingForCleanup:
+      'Heimro räumt nach dem Start noch Zwischendateien auf. Auslösen ist gleich möglich …',
     // Read by screen readers for the live picture of the camera.
     preview: 'Kamerabild',
     shutter: 'Auslösen',
@@ -458,8 +461,24 @@ export const de = {
     // iOS has no link to its storage settings, so the text names the place.
     cacheIoNoSettings:
       'Das Gerät konnte beim Aufbereiten eine Zwischendatei nicht speichern oder lesen. Meist ist der Speicher voll. Unter Einstellungen → Allgemein → iPhone-Speicher nachsehen, andere Fotos oder nicht mehr benötigte Apps löschen und erneut versuchen. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
+    // After a failure of a camera photo the shot itself is deleted, so these texts say to take it
+    // again. The one exception is `photoKept` below.
+    cacheIoCamera:
+      'Das Gerät konnte beim Aufbereiten eine Zwischendatei nicht speichern oder lesen. Das Foto ist nicht gespeichert. Meist ist der Speicher voll. Andere Fotos in der Galerie oder nicht mehr benötigte Apps löschen und das Foto erneut aufnehmen. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
+    cacheIoCameraNoSettings:
+      'Das Gerät konnte beim Aufbereiten eine Zwischendatei nicht speichern oder lesen. Das Foto ist nicht gespeichert. Meist ist der Speicher voll. Unter Einstellungen → Allgemein → iPhone-Speicher nachsehen, andere Fotos oder nicht mehr benötigte Apps löschen und das Foto erneut aufnehmen. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
+    // Only for a camera shot that could not be moved and is still in the cache (#542): "Erneut
+    // versuchen" processes that same file. Every other way on deletes it.
+    photoKeptTitle: 'Foto noch nicht gespeichert',
+    photoKept:
+      'Heimro konnte das aufgenommene Foto nicht aufbereiten. Es ist noch nicht gespeichert, Heimro behält es aber vorerst. Meist ist der Speicher voll. Speicher freigeben, zum Beispiel andere Fotos in der Galerie oder nicht mehr benötigte Apps löschen, und dann „Erneut versuchen“ wählen. Wird Heimro vorher beendet, ist das Foto verloren. „Erneut aufnehmen“ verwirft es und öffnet die Kamera. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
+    // iOS has no link to its storage settings, so the text names the place.
+    photoKeptNoSettings:
+      'Heimro konnte das aufgenommene Foto nicht aufbereiten. Es ist noch nicht gespeichert, Heimro behält es aber vorerst. Meist ist der Speicher voll. Speicher freigeben: unter Einstellungen → Allgemein → iPhone-Speicher nachsehen und andere Fotos oder nicht mehr benötigte Apps löschen. Dann „Erneut versuchen“ wählen. Wird Heimro vorher beendet, ist das Foto verloren. „Erneut aufnehmen“ verwirft es und öffnet die Kamera. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
     appError:
       'Heimro konnte das Foto nicht sicher aufbereiten und hat es deshalb nicht gespeichert. Das ist ein Fehler der App, nicht des Fotos. Erneut versuchen. Klappt es wieder nicht, das Problem melden.',
+    appErrorCamera:
+      'Heimro konnte das Foto nicht sicher aufbereiten und hat es deshalb nicht gespeichert. Das ist ein Fehler der App, nicht des Fotos. Das Foto erneut aufnehmen. Klappt es wieder nicht, das Problem melden.',
     appErrorRepeated:
       'Heimro konnte das Foto wieder nicht sicher aufbereiten und hat es deshalb nicht gespeichert. Das ist ein Fehler der App, nicht des Fotos. Bitte das Problem melden: Der E-Mail-Entwurf enthält nur die Art des Fehlers, den Schritt und die Versionen von Heimro und Betriebssystem, nicht das Foto.',
     action: {

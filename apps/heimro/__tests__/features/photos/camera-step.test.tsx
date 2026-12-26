@@ -14,7 +14,8 @@ import type { CameraService } from '../../../features/photos/use-camera-access';
 import type { PhotoCaptureService } from '../../../features/photos/use-photo-capture';
 import { WallDetailScreen } from '../../../features/walls/wall-detail-screen';
 import { DataAccessProvider } from '../../../services/data-access/data-access-context';
-import type { CameraPermission } from '../../../services/photos/device-camera';
+import { startCleanupOnce, type StartCleanupOutcome } from '../../../services/backup/start-cleanup';
+import { cameraMayShoot, type CameraPermission } from '../../../services/photos/device-camera';
 import type {
   PhotoProcessingFailure,
   PhotoProcessingResult,
@@ -85,9 +86,11 @@ function held<T>() {
 function setUp({
   permission = 'granted',
   openStorageSettings = null,
+  mayShoot = () => Promise.resolve(),
 }: {
   readonly permission?: CameraPermission;
   readonly openStorageSettings?: PhotoCaptureService['openStorageSettings'];
+  readonly mayShoot?: CameraService['mayShoot'];
 } = {}) {
   const device = { free: STORAGE_RESERVE_BYTES as number | null };
   const readPermission = jest.fn<CameraService['readPermission']>().mockResolvedValue(permission);
@@ -106,10 +109,18 @@ function setUp({
     kind: 'invalid',
     issues: [],
   });
+  const discard = jest.fn<PhotoCaptureService['discard']>().mockResolvedValue(undefined);
   const service: PhotoCaptureService = {
     pick,
-    camera: { readPermission, requestPermission, openAppSettings, freeStorage: () => device.free },
+    camera: {
+      readPermission,
+      requestPermission,
+      openAppSettings,
+      freeStorage: () => device.free,
+      mayShoot,
+    },
     process,
+    discard,
     openSave,
     contactSupport: () => Promise.resolve(),
     openStorageSettings,
@@ -123,6 +134,7 @@ function setUp({
     openAppSettings,
     pick,
     process,
+    discard,
     openSave,
   };
 }
@@ -715,6 +727,359 @@ describe('leaving during a shot', () => {
     expect(camerasOn()).toBe(0);
     expect(getPathname()).toBe(`/wall/${WALL_ID}`);
     expect(button('Foto aufnehmen')).toBeOnTheScreen();
+  });
+});
+
+describe('the start cleanup, whose step 1a empties <cache>/Camera/ (#542)', () => {
+  const WAITING = 'Heimro räumt nach dem Start noch Zwischendateien auf';
+
+  afterEach(() => {
+    delete globalThis.__nordbriseHeimroStartCleanup;
+  });
+
+  /** The start cleanup run of this runtime, which the test ends. */
+  function runningCleanup() {
+    const run = held<StartCleanupOutcome>();
+    void startCleanupOnce(() => run.promise);
+    return run;
+  }
+
+  it.each<StartCleanupOutcome>(['done', 'failed', 'skipped-by-guard', 'not-a-normal-start'])(
+    'locks the shutter and says so until the run has ended as "%s"',
+    async (outcome) => {
+      const cleanup = runningCleanup();
+      const setup = setUp({ mayShoot: cameraMayShoot });
+      await openCamera(setup);
+
+      // The camera is ready, and still no shot is possible.
+      expect(screen.queryByText('Kamera startet …')).toBeNull();
+      expect(button('Auslösen')).toBeDisabled();
+      expect(screen.getByText(WAITING, { exact: false })).toBeOnTheScreen();
+      expect(screen.getByText(WAITING, { exact: false }).props.accessibilityLiveRegion).toBe(
+        'polite',
+      );
+      await press('Auslösen');
+      expect(takePicture).not.toHaveBeenCalled();
+
+      await act(async () => cleanup.resolve(outcome));
+
+      expect(screen.queryByText(WAITING, { exact: false })).toBeNull();
+      expect(button('Auslösen')).toBeEnabled();
+      await press('Auslösen');
+      expect(takePicture).toHaveBeenCalledTimes(1);
+      expect(await screen.findByRole('header', { name: 'Foto speichern' })).toBeOnTheScreen();
+    },
+  );
+
+  it('frees the shutter at once when no run was requested', async () => {
+    await openCamera(setUp({ mayShoot: cameraMayShoot }));
+
+    expect(screen.queryByText(WAITING, { exact: false })).toBeNull();
+    expect(button('Auslösen')).toBeEnabled();
+  });
+
+  it('still waits for the camera once the run has ended', async () => {
+    const cleanup = runningCleanup();
+    await openWall(setUp({ mayShoot: cameraMayShoot }));
+    await press('Foto aufnehmen');
+    await screen.findByRole('image', { name: 'Kamerabild' });
+
+    await act(async () => cleanup.resolve('done'));
+
+    expect(screen.getByText('Kamera startet …')).toBeOnTheScreen();
+    expect(button('Auslösen')).toBeDisabled();
+    await cameraGetsReady();
+    expect(button('Auslösen')).toBeEnabled();
+  });
+
+  it('leaves quietly while it waits', async () => {
+    const cleanup = runningCleanup();
+    const view = await openCamera(setUp({ mayShoot: cameraMayShoot }));
+
+    await press('Abbrechen');
+    await act(async () => cleanup.resolve('done'));
+
+    expect(alert.shown()).toEqual([]);
+    expect(button('Foto aufnehmen')).toBeOnTheScreen();
+    await view.unmount();
+  });
+});
+
+describe('a shot that could not be moved into the pipeline (#542)', () => {
+  const TAKEN_AT = 1_763_812_800_007;
+  const KEPT: PhotoProcessingResult = {
+    ok: false,
+    failure: { kind: 'camera-photo-kept', takenAt: TAKEN_AT },
+  };
+  const GONE: PhotoProcessingResult = { ok: false, failure: { kind: 'cache-io', step: 'move' } };
+  /** The shot as it is processed again and discarded: with the moment of the first try. */
+  const keptImage = (name: string) => ({ ...imageOf(name), takenAt: TAKEN_AT });
+  const keptMessage = () => screen.queryByRole('header', { name: 'Foto noch nicht gespeichert' });
+  const shownButtons = () =>
+    ['Speicher verwalten', 'Erneut versuchen', 'Erneut aufnehmen', 'Foto aus der Galerie'].filter(
+      (name) => screen.queryByRole('button', { name }) !== null,
+    );
+
+  /** Takes a shot whose move fails, up to the message about the kept photo. */
+  async function keptShot(setup: Setup) {
+    setup.process.mockResolvedValueOnce(KEPT);
+    const view = await openCamera(setup);
+    await press('Auslösen');
+    await screen.findByRole('header', { name: 'Foto noch nicht gespeichert' });
+    return view;
+  }
+
+  it('is kept, and the text says what that means', async () => {
+    const setup = setUp();
+    await keptShot(setup);
+
+    for (const part of [
+      'Es ist noch nicht gespeichert',
+      'Speicher freigeben',
+      'iPhone-Speicher',
+      'dann „Erneut versuchen“ wählen',
+      'Wird Heimro vorher beendet, ist das Foto verloren',
+      '„Erneut aufnehmen“ verwirft es',
+    ]) {
+      expect(screen.getByText(part, { exact: false })).toBeOnTheScreen();
+    }
+    expect(shownButtons()).toEqual(['Erneut versuchen', 'Erneut aufnehmen']);
+    expect(shownText()).not.toContain('file:');
+    expect(setup.discard).not.toHaveBeenCalled();
+    expect(camerasOn()).toBe(0);
+  });
+
+  it('offers the storage settings where the app can open them', async () => {
+    const openStorageSettings = jest.fn(() => Promise.resolve(true));
+    const setup = setUp({ openStorageSettings });
+    await keptShot(setup);
+
+    expect(shownButtons()).toEqual(['Speicher verwalten', 'Erneut versuchen', 'Erneut aufnehmen']);
+    expect(screen.queryByText('iPhone-Speicher', { exact: false })).toBeNull();
+    await press('Speicher verwalten');
+    expect(openStorageSettings).toHaveBeenCalledTimes(1);
+    // The photo is still kept when the user comes back.
+    expect(keptMessage()).toBeOnTheScreen();
+    expect(setup.discard).not.toHaveBeenCalled();
+  });
+
+  it('"Erneut versuchen" processes the same file, which is gone after the success', async () => {
+    const setup = setUp();
+    await keptShot(setup);
+
+    await press('Erneut versuchen');
+
+    expect(await screen.findByRole('header', { name: 'Foto speichern' })).toBeOnTheScreen();
+    expect(setup.process.mock.calls).toEqual([[imageOf('synthetic')], [keptImage('synthetic')]]);
+    expect(takePicture).toHaveBeenCalledTimes(1);
+    // Processing moved and deleted it; nothing is left to discard, now or when the save step closes.
+    await press('Abbrechen');
+    await alert.press('Verwerfen');
+    expect(setup.discard).not.toHaveBeenCalled();
+  });
+
+  it('keeps one file however often the retry fails', async () => {
+    const setup = setUp();
+    await keptShot(setup);
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      setup.process.mockResolvedValueOnce(KEPT);
+      await press('Erneut versuchen');
+      await screen.findByRole('header', { name: 'Foto noch nicht gespeichert' });
+    }
+
+    expect(takePicture).toHaveBeenCalledTimes(1);
+    expect(setup.process.mock.calls.map(([image]) => image.uri)).toEqual(
+      Array.from({ length: 4 }, () => imageOf('synthetic').uri),
+    );
+    expect(setup.discard).not.toHaveBeenCalled();
+  });
+
+  it('starts one retry for a double tap', async () => {
+    const setup = setUp();
+    await keptShot(setup);
+    const again = held<PhotoProcessingResult>();
+    setup.process.mockReturnValueOnce(again.promise);
+
+    const tap = button('Erneut versuchen').props.onClick as (event: object) => void;
+    await act(async () => {
+      tap({});
+      tap({});
+    });
+
+    expect(setup.process).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('Foto wird aufbereitet …')).toBeOnTheScreen();
+    await act(async () => again.resolve(processed(1)));
+    expect(saveStep()).toBeOnTheScreen();
+  });
+
+  it('is not promised any more when the retry lost it: only a new shot is offered', async () => {
+    const setup = setUp();
+    await keptShot(setup);
+    setup.process.mockResolvedValueOnce(GONE);
+
+    await press('Erneut versuchen');
+
+    expect(await screen.findByRole('header', { name: 'Foto nicht aufbereitet' })).toBeOnTheScreen();
+    expect(shownButtons()).toEqual(['Erneut aufnehmen']);
+    expect(setup.discard).not.toHaveBeenCalled();
+  });
+
+  it('"Erneut aufnehmen" deletes it before the camera opens, and the new shot is saved', async () => {
+    const setup = setUp();
+    await keptShot(setup);
+    takePicture.mockResolvedValueOnce(picture('second'));
+
+    await press('Erneut aufnehmen');
+
+    expect(setup.discard.mock.calls).toEqual([[keptImage('synthetic')]]);
+    await screen.findByRole('image', { name: 'Kamerabild' });
+    await cameraGetsReady();
+    await press('Auslösen');
+    expect(await screen.findByRole('header', { name: 'Foto speichern' })).toBeOnTheScreen();
+    expect(setup.process.mock.calls).toEqual([[imageOf('synthetic')], [imageOf('second')]]);
+    // Leaving the camera or the save step deletes nothing a second time.
+    expect(setup.discard).toHaveBeenCalledTimes(1);
+  });
+
+  describe('leaving', () => {
+    const ways: [string, () => Promise<void>][] = [
+      ['"Abbrechen"', () => press('Abbrechen')],
+      ['going back', () => act(async () => router.back())],
+      ['a tap on the Home tab', tapHomeTab],
+    ];
+
+    it.each(ways)('%s asks "Foto verwerfen?"; "Behalten" keeps the photo', async (_way, leave) => {
+      const setup = setUp();
+      await keptShot(setup);
+
+      await leave();
+
+      expect(alert.shown()).toHaveLength(1);
+      expect(alert.last()).toMatchObject({ title: 'Foto verwerfen?' });
+      await alert.press('Behalten');
+      expect(keptMessage()).toBeOnTheScreen();
+      expect(setup.discard).not.toHaveBeenCalled();
+      await press('Erneut versuchen');
+      expect(await screen.findByRole('header', { name: 'Foto speichern' })).toBeOnTheScreen();
+    });
+
+    it.each(ways)('%s and "Verwerfen" delete it and lead to the wall', async (_way, leave) => {
+      const setup = setUp();
+      const { getPathname } = await keptShot(setup);
+
+      await leave();
+      await alert.press('Verwerfen');
+
+      expect(setup.discard.mock.calls).toEqual([[keptImage('synthetic')]]);
+      expect(getPathname()).toBe(`/wall/${WALL_ID}`);
+      expect(button('Foto aufnehmen')).toBeOnTheScreen();
+    });
+
+    it('asks nothing when the shot is gone, and promises no kept photo', async () => {
+      const setup = setUp();
+      setup.process.mockResolvedValueOnce(GONE);
+      await openCamera(setup);
+      await press('Auslösen');
+      await screen.findByRole('header', { name: 'Foto nicht aufbereitet' });
+
+      expect(shownButtons()).toEqual(['Erneut aufnehmen']);
+      expect(screen.getByText('das Foto erneut aufnehmen', { exact: false })).toBeOnTheScreen();
+      expect(screen.queryByText('behält', { exact: false })).toBeNull();
+      await press('Abbrechen');
+
+      expect(alert.shown()).toEqual([]);
+      expect(button('Foto aufnehmen')).toBeOnTheScreen();
+      expect(setup.discard).not.toHaveBeenCalled();
+    });
+
+    it('deletes it when the screen goes away', async () => {
+      const setup = setUp();
+      const view = await keptShot(setup);
+
+      await view.unmount();
+
+      expect(setup.discard.mock.calls).toEqual([[keptImage('synthetic')]]);
+    });
+  });
+
+  describe('when it is not wanted any more', () => {
+    it('is deleted at once when a newer shot took its place', async () => {
+      const setup = setUp();
+      await openCamera(setup);
+      const first = await interruptedShot();
+      const second = await startShot();
+      setup.process.mockResolvedValueOnce(processed(2)).mockResolvedValueOnce(KEPT);
+
+      await act(async () => second.resolve(picture('second')));
+      await act(async () => first.resolve(picture('first')));
+
+      expect(setup.discard.mock.calls).toEqual([[imageOf('first')]]);
+      // The newer photo is still the one to save, and nothing is said about the older one.
+      expect(saveStep()).toBeOnTheScreen();
+      expect(keptMessage()).toBeNull();
+    });
+
+    it('is deleted at once when the user discarded it while it was processed', async () => {
+      const setup = setUp();
+      const result = held<PhotoProcessingResult>();
+      setup.process.mockReturnValueOnce(result.promise);
+      await openCamera(setup);
+      await press('Auslösen');
+      await screen.findByText('Foto wird aufbereitet …');
+      await press('Abbrechen');
+      await alert.press('Verwerfen');
+      expect(setup.discard).not.toHaveBeenCalled();
+
+      await act(async () => result.resolve(KEPT));
+
+      expect(setup.discard.mock.calls).toEqual([[imageOf('synthetic')]]);
+      expect(keptMessage()).toBeNull();
+      expect(button('Foto aufnehmen')).toBeOnTheScreen();
+    });
+
+    it('is deleted at once when the user discarded it during the retry', async () => {
+      const setup = setUp();
+      await keptShot(setup);
+      const again = held<PhotoProcessingResult>();
+      setup.process.mockReturnValueOnce(again.promise);
+      await press('Erneut versuchen');
+      await press('Abbrechen');
+      await alert.press('Verwerfen');
+      // The retry owns the file until it ends.
+      expect(setup.discard).not.toHaveBeenCalled();
+
+      await act(async () => again.resolve(KEPT));
+
+      expect(setup.discard.mock.calls).toEqual([[keptImage('synthetic')]]);
+    });
+
+    it('is deleted when processing ended in an error the pipeline did not expect', async () => {
+      const setup = setUp();
+      setup.process.mockRejectedValue(new Error('file:///cache/Camera/x.jpg'));
+      await openCamera(setup);
+
+      await press('Auslösen');
+
+      expect(await screen.findByRole('header', { name: 'Foto nicht aufgenommen' })).toBeVisible();
+      expect(setup.discard.mock.calls).toEqual([[imageOf('synthetic')]]);
+      expect(shownButtons()).toEqual(['Erneut aufnehmen']);
+    });
+
+    it('is deleted when the user takes a photo from the gallery instead', async () => {
+      const setup = setUp({ permission: 'denied' });
+      // A kept shot, then the permission is taken away in the settings.
+      setup.readPermission.mockResolvedValueOnce('granted');
+      await keptShot(setup);
+      await press('Erneut aufnehmen');
+      expect(setup.discard).toHaveBeenCalledTimes(1);
+      await screen.findByRole('header', { name: 'Kamera nicht erlaubt' });
+
+      await press('Foto aus der Galerie');
+
+      expect(await screen.findByRole('header', { name: 'Foto speichern' })).toBeOnTheScreen();
+      expect(setup.discard).toHaveBeenCalledTimes(1);
+    });
   });
 });
 

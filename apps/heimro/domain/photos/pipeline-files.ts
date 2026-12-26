@@ -1,8 +1,8 @@
 /**
  * Names and URIs of the photo pipeline's temporary files in `<cache>/photo-pipeline/`
  * (ADR-0027 §2 point 1, §8). `isPipelineFileName` is shared with step 1a of the start cleanup run,
- * which empties the folder. Also the folder and the names of the copies `expo-image-picker` makes,
- * which the same step empties.
+ * which empties the folder. Also the folders and the names of the files `expo-image-picker`,
+ * `expo-camera` and `expo-image-manipulator` write, which the same step empties.
  */
 
 /** The cache subfolder that holds the pipeline's temporary files. */
@@ -49,6 +49,41 @@ const IOS_PICKER_FILE_NAME =
 /** Whether `name` has exactly the form of a copy `expo-image-picker` made, on either platform. */
 export function isImagePickerFileName(name: string): boolean {
   return ANDROID_PICKER_FILE_NAME.test(name) || IOS_PICKER_FILE_NAME.test(name);
+}
+
+/**
+ * The cache subfolder `expo-camera` writes a shot into, before the app learns its URI
+ * (`DIRECTORY_NAME` in `ResolveTakenPicture.kt` on Android, `generatePathInCache(…, in: "Camera", …)`
+ * in `CameraPhotoCapture.swift` on iOS).
+ */
+export const CAMERA_FOLDER = 'Camera';
+
+/**
+ * The cache subfolder `expo-image-manipulator` saves its output into (`generateRandomOutputPath` in
+ * `FileUtils.kt` on Android, `saveImage` in `ImageManipulatorUtils.swift` on iOS).
+ */
+export const IMAGE_MANIPULATOR_FOLDER = 'ImageManipulator';
+
+/**
+ * The name both libraries give a JPEG, by the source of `expo-camera` 58.0.15 and
+ * `expo-image-manipulator` 58.0.16: on Android `UUID.randomUUID()`, a lowercase UUID v4, and on iOS
+ * `UUID().uuidString`, an uppercase one, each with `.jpg`. Heimro asks neither for another format.
+ * On Android a file that was written only in part has this name too.
+ */
+const LIBRARY_JPEG_FILE_NAME =
+  /^(?:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|[0-9A-F]{8}-[0-9A-F]{4}-4[0-9A-F]{3}-[89AB][0-9A-F]{3}-[0-9A-F]{12})\.jpg$/;
+
+/** Whether `name` has exactly the form of a shot `expo-camera` wrote, on either platform. */
+export function isCameraFileName(name: string): boolean {
+  return LIBRARY_JPEG_FILE_NAME.test(name);
+}
+
+/**
+ * Whether `name` has exactly the form of a JPEG `expo-image-manipulator` saved, on either platform.
+ * Its own function: the two libraries name their files independently of each other.
+ */
+export function isImageManipulatorFileName(name: string): boolean {
+  return LIBRARY_JPEG_FILE_NAME.test(name);
 }
 
 /**

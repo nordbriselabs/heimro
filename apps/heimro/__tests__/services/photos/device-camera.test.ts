@@ -4,7 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals
 import { Camera, PermissionStatus, type PermissionResponse } from 'expo-camera';
 import { Linking } from 'react-native';
 
+import { startCleanupOnce, type StartCleanupOutcome } from '../../../services/backup/start-cleanup';
 import {
+  cameraMayShoot,
   openAppSettings,
   readCameraPermission,
   requestCameraPermission,
@@ -22,6 +24,7 @@ const URI = 'file:///cache/Camera/synthetic.jpg';
 
 beforeEach(() => {
   jest.clearAllMocks();
+  delete globalThis.__nordbriseHeimroStartCleanup;
 });
 
 afterEach(() => {
@@ -74,6 +77,56 @@ describe('takePhoto', () => {
     expect(view.takePictureAsync.mock.calls).toEqual([
       [{ quality: 1, exif: true, skipProcessing: false }],
     ]);
+  });
+
+  it('hands over no photo when the library answers without a URI (iOS could not write the file)', async () => {
+    const withoutUri = { exif: { Orientation: 6 }, width: 12, height: 9, format: 'jpg' };
+
+    await expect(takePhoto(camera(Promise.resolve(withoutUri)))).resolves.toEqual({
+      kind: 'not-taken',
+    });
+    await expect(takePhoto(camera(Promise.resolve({ ...withoutUri, uri: null })))).resolves.toEqual(
+      { kind: 'not-taken' },
+    );
+  });
+
+  describe('and the start cleanup, whose step 1a empties <cache>/Camera/ (#542)', () => {
+    /** A start cleanup run the test ends. */
+    function runningCleanup() {
+      let end: (outcome: StartCleanupOutcome) => void = () => undefined;
+      void startCleanupOnce(() => new Promise<StartCleanupOutcome>((resolve) => (end = resolve)));
+      return { end: (outcome: StartCleanupOutcome) => end(outcome) };
+    }
+
+    it.each<StartCleanupOutcome>(['done', 'failed', 'skipped-by-guard', 'not-a-normal-start'])(
+      'shoots only once the run has ended as "%s"',
+      async (outcome) => {
+        const cleanup = runningCleanup();
+        const view = camera(Promise.resolve(PICTURE));
+        const mayShoot = jest.fn();
+        void cameraMayShoot().then(mayShoot);
+
+        const taken = takePhoto(view);
+        for (let round = 0; round < 10; round += 1) await Promise.resolve();
+        expect(view.takePictureAsync).not.toHaveBeenCalled();
+        expect(mayShoot).not.toHaveBeenCalled();
+
+        cleanup.end(outcome);
+
+        await expect(taken).resolves.toMatchObject({ kind: 'taken' });
+        expect(view.takePictureAsync).toHaveBeenCalledTimes(1);
+        expect(mayShoot).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it('shoots at once when no run was requested, and requests none', async () => {
+      const view = camera(Promise.resolve(PICTURE));
+
+      await expect(cameraMayShoot()).resolves.toBeUndefined();
+      await expect(takePhoto(view)).resolves.toMatchObject({ kind: 'taken' });
+
+      expect(globalThis.__nordbriseHeimroStartCleanup).toBeUndefined();
+    });
   });
 
   it('hands over no error of the library, and none for a view that is gone', async () => {

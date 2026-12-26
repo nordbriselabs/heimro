@@ -19,9 +19,10 @@ export type PhotoCaptureFailure =
 
 /**
  * A button besides "Abbrechen". `pick` opens the picker and `camera` the camera, each also again;
+ * `process-again` processes the camera shot that is kept in the cache once more (#542);
  * `manage-storage` opens the device's storage settings, and `report` the support draft for `kind`.
  */
-export type PhotoCaptureAction = 'pick' | 'camera' | 'manage-storage' | 'report';
+export type PhotoCaptureAction = 'pick' | 'camera' | 'process-again' | 'manage-storage' | 'report';
 
 /** One button, ready to show. */
 interface PhotoCaptureButton {
@@ -49,6 +50,18 @@ export interface PhotoCaptureMessageDeps {
 
 type PhotoCaptureKey = Extract<ParseKeys, `photoCapture.${string}`>;
 
+/**
+ * The text of `cache-io`. After it the camera's shot is deleted, so its text says to take the photo
+ * again, while a picked photo is still in the gallery and is tried again.
+ */
+const CACHE_IO_TEXT = {
+  gallery: { settings: 'photoCapture.cacheIo', noSettings: 'photoCapture.cacheIoNoSettings' },
+  camera: {
+    settings: 'photoCapture.cacheIoCamera',
+    noSettings: 'photoCapture.cacheIoCameraNoSettings',
+  },
+} as const satisfies Record<PhotoSource, Record<'settings' | 'noSettings', PhotoCaptureKey>>;
+
 /** Whether `failure` is a fault of the app or the platform, not of the photo; then its kind. */
 export function appErrorKindOf(failure: PhotoCaptureFailure): JpegCheckFailureKind | null {
   switch (failure.kind) {
@@ -75,6 +88,9 @@ export function photoCaptureFailureMessage(
   const chooseAnother = button('pick', 'photoCapture.action.chooseAnother');
   // The shot itself is gone, so a retry of a camera photo is a new shot.
   const retry = source === 'camera' ? takeAgain : button('pick', 'photoCapture.action.retry');
+  const manageStorage = canManageStorage
+    ? [button('manage-storage', 'photoCapture.action.manageStorage')]
+    : [];
   switch (failure.kind) {
     case 'not-loaded':
       return {
@@ -125,21 +141,30 @@ export function photoCaptureFailureMessage(
       return {
         title: t('photoCapture.notProcessedTitle'),
         // Without a button, the text names where the storage settings are (iOS).
-        message: t(canManageStorage ? 'photoCapture.cacheIo' : 'photoCapture.cacheIoNoSettings'),
+        message: t(CACHE_IO_TEXT[source][canManageStorage ? 'settings' : 'noSettings']),
+        actions: [...manageStorage, retry],
+      };
+    case 'camera-photo-kept':
+      return {
+        title: t('photoCapture.photoKeptTitle'),
+        message: t(
+          canManageStorage ? 'photoCapture.photoKept' : 'photoCapture.photoKeptNoSettings',
+        ),
+        // The shot is still in the cache: the retry processes that file, a new shot discards it.
         actions: [
-          ...(canManageStorage
-            ? [button('manage-storage', 'photoCapture.action.manageStorage')]
-            : []),
-          retry,
+          ...manageStorage,
+          button('process-again', 'photoCapture.action.retry'),
+          takeAgain,
         ],
       };
     case 'refused-structure':
     case 'orientation-not-applied':
     case 'verification-failed': {
       const report = button('report', 'photoCapture.action.report');
+      const first = source === 'camera' ? 'photoCapture.appErrorCamera' : 'photoCapture.appError';
       return {
         title: t('photoCapture.notProcessedTitle'),
-        message: t(repeated ? 'photoCapture.appErrorRepeated' : 'photoCapture.appError'),
+        message: t(repeated ? 'photoCapture.appErrorRepeated' : first),
         // It can repeat for every photo, so trying again is offered once (ADR-0027 §5).
         actions: repeated ? [report] : [retry, report],
       };

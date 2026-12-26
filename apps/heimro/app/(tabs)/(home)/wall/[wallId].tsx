@@ -6,11 +6,15 @@ import { WallDetailScreen } from '../../../../features/walls/wall-detail-screen'
 import { freeStorageOrNull } from '../../../../services/backup/snapshot-files';
 import { storedFileUri } from '../../../../services/files/stored-file-uri';
 import {
+  cameraMayShoot,
   openAppSettings,
   readCameraPermission,
   requestCameraPermission,
 } from '../../../../services/photos/device-camera';
-import { processCapturedPhotoOnDevice } from '../../../../services/photos/expo-photo-pipeline';
+import {
+  discardCameraPhotoOnDevice,
+  processCapturedPhotoOnDevice,
+} from '../../../../services/photos/expo-photo-pipeline';
 import { openPhotoSaveOnDevice } from '../../../../services/photos/expo-save-photo';
 import { pickPhotoFromGallery } from '../../../../services/photos/pick-photo';
 import { storageSettingsOpener } from '../../../../services/storage-settings';
@@ -29,8 +33,10 @@ const livePhotoCapture: PhotoCaptureService = {
     requestPermission: requestCameraPermission,
     openAppSettings,
     freeStorage: () => freeStorageOrNull(() => Paths.availableDiskSpace),
+    mayShoot: cameraMayShoot,
   },
   process: processCapturedPhotoOnDevice,
+  discard: discardCameraPhotoOnDevice,
   openSave: openPhotoSaveOnDevice,
   contactSupport: (diagnosis) => contactSupport({ diagnosis }),
   openStorageSettings: storageSettingsOpener(),

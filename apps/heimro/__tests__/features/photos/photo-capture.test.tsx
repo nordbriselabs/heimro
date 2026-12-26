@@ -162,6 +162,7 @@ function setUp(over: Partial<PhotoCaptureService> = {}) {
   const pick = jest.fn<PhotoCaptureService['pick']>().mockResolvedValue(PICKED);
   const process = jest.fn<PhotoCaptureService['process']>().mockResolvedValue(PROCESSED);
   const contactSupport = jest.fn<PhotoCaptureService['contactSupport']>().mockResolvedValue(null);
+  const discard = jest.fn<PhotoCaptureService['discard']>().mockResolvedValue(undefined);
   const service: PhotoCaptureService = {
     pick,
     camera: {
@@ -169,8 +170,10 @@ function setUp(over: Partial<PhotoCaptureService> = {}) {
       requestPermission: () => Promise.resolve('granted'),
       openAppSettings: () => Promise.resolve(true),
       freeStorage: () => space.free,
+      mayShoot: () => Promise.resolve(),
     },
     process,
+    discard,
     contactSupport,
     openSave: (request, from) =>
       openPhotoSave(request, {
@@ -195,6 +198,7 @@ function setUp(over: Partial<PhotoCaptureService> = {}) {
     service,
     pick,
     process,
+    discard,
     contactSupport,
     writes,
     sync,
