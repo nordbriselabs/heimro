@@ -49,12 +49,23 @@ describe('photoSaveFailureMessage', () => {
       expect(message).toMatch(/Foto ist vielleicht (schon|trotzdem) gespeichert/);
       expect(message).not.toMatch(/nicht gespeichert|Foto verloren|[/{}]|photoSave/);
       // Taking it again comes only after looking for it.
-      const [beforeRetake = ''] = message.split('es erneut aufnehmen');
+      const [beforeRetake = ''] = message.split('erneut aufnehmen');
       expect(beforeRetake === message).toBe(!message.includes('erneut aufnehmen'));
       expect(beforeRetake === message || beforeRetake.includes('nachsehen. Nur wenn')).toBe(true);
       expect(actions).toEqual(messageOf(failure).actions);
     },
   );
+
+  it('names the next step for a place that is gone for good while the photo may be saved', () => {
+    const { message } = photoSaveFailureMessage(
+      { failure: 'target-missing', maybeSaved: true },
+      DEPS,
+    );
+    const [, goneForGood = ''] = message.split('Gibt es die Stelle nicht mehr, ');
+
+    expect(goneForGood).toMatch(/^abbrechen und zuerst .* nachsehen\. Nur wenn das Foto dort/);
+    expect(goneForGood).toContain('für eine andere Stelle erneut aufnehmen oder erneut auswählen');
+  });
 
   it('has its own text for every kind', () => {
     expect(new Set(KINDS.map((kind) => messageOf(kind).message)).size).toBe(KINDS.length);

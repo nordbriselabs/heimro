@@ -174,8 +174,8 @@ export function openPhotoSave(request: PhotoSaveRequest, deps: PhotoSaveDeps): P
   let jpeg: VerifiedJpeg | null = photo.jpeg;
   /** The file of the last create, which failed. */
   let synced: SyncedFile | null = null;
-  /** Whether a create ended without a clear answer, so that its row may exist. */
-  let maybeSaved = false;
+  /** The IDs whose create ended without a clear answer, so that a row with that ID may exist. */
+  const mayHaveRow = new Set<EntityId>();
   let running: Promise<PhotoSaveOutcome> | null = null;
   let saved: PhotoSaveOutcome | null = null;
 
@@ -187,7 +187,7 @@ export function openPhotoSave(request: PhotoSaveRequest, deps: PhotoSaveDeps): P
   const failed = (failure: PhotoSaveFailure): PhotoSaveOutcome => ({
     kind: 'failed',
     failure,
-    maybeSaved,
+    maybeSaved: mayHaveRow.size > 0,
   });
 
   /** One save phase of ADR-0027 §8, under the capture lock. Never throws. */
@@ -198,8 +198,9 @@ export function openPhotoSave(request: PhotoSaveRequest, deps: PhotoSaveDeps): P
       const state = lookAtFile(deps.files, synced);
       if (state === 'whole') return createRow(synced);
       // Its row may exist, so a new ID could make a second photo; the next attempt looks again.
-      if (state === 'unknown' && maybeSaved) return failed('storage-unavailable');
-      if (state === 'missing') maybeSaved = false;
+      if (state === 'unknown' && mayHaveRow.has(synced.id)) return failed('storage-unavailable');
+      // Says nothing about an earlier ID of this save, whose row may still exist.
+      if (state === 'missing') mayHaveRow.delete(synced.id);
       synced = null;
     }
     const written = await writeNewFile(jpeg);
@@ -233,7 +234,7 @@ export function openPhotoSave(request: PhotoSaveRequest, deps: PhotoSaveDeps): P
       if (!created.ok) return open.isOpen ? failed('row-not-created') : ENDED;
     } catch (error: unknown) {
       if (!isEntityExists(error)) {
-        if (mayHaveStoredRow(error)) maybeSaved = true;
+        if (mayHaveStoredRow(error)) mayHaveRow.add(file.id);
         return open.isOpen ? failed(rowFailure(error)) : ENDED;
       }
     }
