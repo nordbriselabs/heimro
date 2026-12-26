@@ -27,6 +27,7 @@ import {
 } from '../testing/golden-backup';
 import { openNodeScratchDatabase } from '../testing/scratch-database';
 import { insertRawRow } from '../testing/upgrade-fixtures';
+import { checkRestoreHeader } from './checks/header';
 import { FILES_PREFIX } from './format';
 import { checkStagedBackup } from './staged-backup';
 
@@ -280,6 +281,18 @@ describe('golden backups (ADR-0012 §12)', () => {
 
     it('is unchanged since it was checked in', () => {
       expect(sha256Hex(read())).toBe(sha256);
+    });
+
+    // #501: a restore accepts only the file format versions 2 and 2, so every backup needs them.
+    it('has the header of a database in WAL mode, which a restore accepts', async () => {
+      const stagingDir = join(directory, 'target', 'restore-staging');
+      const staged = await stageBackupArchive(memorySource(read()), stagingDir);
+      if (!staged.ok) throw new Error(`staging failed: ${JSON.stringify(staged.error)}`);
+
+      const header = await readNodeStagedHeader(staged.value.stagedPath);
+
+      expect([header[18], header[19]]).toEqual([2, 2]);
+      expect(checkRestoreHeader(header)).toBeNull();
     });
 
     it.each(DRIVERS)('restores onto a fresh install as it was backed up (%s)', async (driver) => {

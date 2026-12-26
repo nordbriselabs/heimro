@@ -72,7 +72,7 @@ export const UNBUNDLED_VERSION: BackupCorruptedDetail = Object.freeze({
  *    version never reaches the caller;
  * 2. R4 (b) on the header bytes, the restore's rules (`checkRestoreHeader`): bytes that are no
  *    SQLite header (a 0-byte file, a wrong magic), a field other than the reference's, a file
- *    format version above 2 or a schema format outside 1–4 are `header`. In a restore this
+ *    format version other than 2 or a schema format outside 1–4 are `header`. In a restore this
  *    duplicates the check `checkStagedBackup` ran on the same bytes before the open port was
  *    called (ADR-0014 §5), so it only guards a caller that skipped it. Checked before any
  *    statement of home-core, since after the WAL switch of the setup even a 0-byte file has a
@@ -87,7 +87,8 @@ export const UNBUNDLED_VERSION: BackupCorruptedDetail = Object.freeze({
  * Steps 3–6 run inside `options.runStep`: 3 and 4 as `setup`, 5 as `reference`, and each check of
  * step 6 as its own `DatabaseCheck`. Steps 1 and 2 run no SQL and are not wrapped.
  *
- * It writes no row; the setup only switches the copy to WAL. It does not close the copy.
+ * It writes no row, and the setup changes no journal mode: step 2 lets only a copy in WAL mode
+ * through. It does not close the copy.
  *
  * @returns the finding as `backup-corrupted`, or null when the copy passes R4.
  * @throws whatever steps 3–6 throw, as it is (see the module comment).

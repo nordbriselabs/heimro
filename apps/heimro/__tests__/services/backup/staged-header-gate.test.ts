@@ -5,7 +5,11 @@ import {
   gatedByDatabaseHeader,
   StagedHeaderRefusedError,
 } from '../../../services/backup/staged-header-gate';
-import { craftDatabase, HEADER_OFFSETS } from '../../../test-support/crafted-backup';
+import {
+  craftDatabase,
+  HEADER_OFFSETS,
+  withoutWalMode,
+} from '../../../test-support/crafted-backup';
 
 const PHOTO = 'files/photo/0194f3a2-7c1e-7abc-8def-0123456789ab.jpg';
 const entry = (path: string): BackupManifestEntry => ({ path, size: 0, sha256: '' });
@@ -62,13 +66,14 @@ describe('gatedByDatabaseHeader', () => {
     expect(written.get('database.sqlite')).toEqual([...database]);
   });
 
-  it('never opens a refused database, and closes quietly after the refusal', async () => {
+  it.each([
+    ['with a number', craftDatabase(200, { [HEADER_OFFSETS.applicationId]: 1 })],
+    ['that is not in WAL mode (#501)', withoutWalMode(craftDatabase(200))],
+  ])('never opens a database %s, and closes quietly after the refusal', async (_case, database) => {
     const { sink, calls } = fakeSink();
     const writer = await gatedByDatabaseHeader(sink).openEntry(entry('database.sqlite'));
 
-    await expect(
-      writer.write(craftDatabase(200, { [HEADER_OFFSETS.applicationId]: 1 })),
-    ).rejects.toThrow(StagedHeaderRefusedError);
+    await expect(writer.write(database)).rejects.toThrow(StagedHeaderRefusedError);
     await expect(writer.close()).resolves.toBeUndefined();
     expect(calls).toEqual([]);
   });

@@ -14,6 +14,7 @@ import { fixtureMigration } from '../testing/fixture-migrations';
 import { nodeBackupFiles } from '../testing/node-backup-files';
 import { openNodeScratchDatabase } from '../testing/scratch-database';
 import { buildStoredZip } from '../testing/stored-zip';
+import { checkRestoreHeader, SQLITE_HEADER_BYTES } from './checks/header';
 import { readBackupManifest, readBackupManifestAtSchemaVersion } from './manifest';
 import { checkBackupManifestCaps, encodeBackupManifest } from './manifest-writer';
 import { createBackupSnapshot } from './snapshot';
@@ -123,6 +124,17 @@ async function writeBackup() {
 }
 
 describe('B8 read-back of a safe-mode backup newer than the app', () => {
+  // #501: the newer app that restores it accepts only the file format versions 2 and 2.
+  it('holds a database in WAL mode, whose header a restore accepts', async () => {
+    const { snapshot, entryData } = await writeBackup();
+    expect(snapshot.checks).toBe('reduced');
+
+    const header = entryData[0]?.data.subarray(0, SQLITE_HEADER_BYTES) ?? new Uint8Array(0);
+
+    expect([header[18], header[19]]).toEqual([2, 2]);
+    expect(checkRestoreHeader(header)).toBeNull();
+  });
+
   it('reads back the manifest, every entry and its digest at the snapshot schema version', async () => {
     const { snapshot, input, entryData, archive } = await writeBackup();
     expect(snapshot.checks).toBe('reduced');

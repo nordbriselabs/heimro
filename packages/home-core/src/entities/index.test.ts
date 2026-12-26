@@ -131,6 +131,7 @@ describe('public API (src/index.ts)', () => {
       'invertAlignmentTransform',
       'isDeleted',
       'isStoredFilePath',
+      'isUnusedStagingHeader',
       'measureBackupManifest',
       'planBackupZip',
       'planStoredZip',

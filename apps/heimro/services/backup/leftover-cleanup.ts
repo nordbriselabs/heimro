@@ -30,9 +30,9 @@
  * errors and never fails the cleanup: a leftover in `snapshots/` blocks no backup or restore.
  */
 import {
-  checkRestoreHeader,
   END_RECORDS_MAX_LENGTH,
   hasIntactEndRecord,
+  isUnusedStagingHeader,
   SQLITE_HEADER_BYTES,
 } from '@nordbrise/home-core';
 
@@ -555,9 +555,10 @@ function isEmptyFolder(files: LeftoverFiles, path: string): boolean {
  *
  * A restore syncs its number into `home.db` before the app gets the data (ADR-0055 §1), so entries of
  * the user are in a log or next to a number. True only without both: `home.db-wal` is missing or
- * empty, and `home.db` has a header as R2 lets it through, which has no number, or is empty without a
- * `files/` next to it. R2 writes `home.db` whole before it creates `files/`, so only then R2 had just
- * begun. Everything else may have been used, also a `home.db` that is missing or cut short.
+ * empty, and `home.db` has a header as R2 or a later step of a restore leaves it, which has no number
+ * (`isUnusedStagingHeader`), or is empty without a `files/` next to it. R2 writes `home.db` whole
+ * before it creates `files/`, so only then R2 had just begun. Everything else may have been used, also
+ * a `home.db` that is missing or cut short.
  *
  * A restore itself never leaves a log with content here, wherever it ends: `checkStagedBackup` writes
  * without one (ADR-0053, addendum of #421).
@@ -574,7 +575,7 @@ function stagingWasNeverUsed(files: LeftoverFiles, staging: string): boolean {
   if (files.kind(database) !== 'file') return false;
   const { size, start } = files.readStart(database, SQLITE_HEADER_BYTES);
   if (size === 0) return files.kind(joinPath(staging, STORED_FILES_FOLDER)) === 'missing';
-  return checkRestoreHeader(start) === null;
+  return isUnusedStagingHeader(start);
 }
 
 /** Deletes whatever sits at `path`, if anything. */

@@ -17,7 +17,7 @@ import {
 } from '../../../services/database/live-database-slot';
 import type { DatabaseStatus } from '../../../services/database/start-database';
 import { sessionWalCheckpointMisses } from '../../../services/housekeeping/wal-checkpoint-misses';
-import { craftBackup } from '../../../test-support/crafted-backup';
+import { craftBackup, inWalMode } from '../../../test-support/crafted-backup';
 import {
   makeFolder,
   readBytesOf,
@@ -146,7 +146,7 @@ function arrange(): void {
   live.all(sql`VACUUM INTO ${copy}`);
   const backup = craftBackup(
     [
-      { name: 'database.sqlite', data: readBytesOf(copy) },
+      { name: 'database.sqlite', data: inWalMode(readBytesOf(copy)) },
       { name: `files/${PHOTO}`, data: bytesOf('photo in the backup') },
     ],
     { schemaVersion: row?.version ?? 0 },

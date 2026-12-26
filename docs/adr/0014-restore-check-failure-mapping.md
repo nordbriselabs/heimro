@@ -494,6 +494,31 @@ Each replaces the quoted text of ADR-0012 (line numbers of the accepted file). T
   - expo-sqlite's error form, with every expo-sqlite upgrade;
   - whether a deterministic `restore-check-failed` on a new phone needs another way out.
 
+## Addendum 2026-12-26: only a database in WAL mode (#501)
+
+Where this addendum and section 5 or amendment 4 of section 7 differ, the addendum holds.
+
+**Rule.** In a restore, header bytes 18 and 19 are both exactly 2, no longer "at most 2". Anything else, such as
+1/1, 1/2 or 2/1, is `backup-corrupted` with `header`, in R2 (ADR-0055 §2) and in R4, before the file is opened.
+
+**Why.** 1/1 is a database with a rollback journal. `setUpConnection` would switch such a copy to WAL, and SQLite
+does that with a `home.db-journal` whose delete it does not sync. After a power loss the file could be back next to
+the restored data and roll old pages into it (ADR-0053, addendum of #421, "Why in memory"). Derived from SQLite's
+source, not reproduced.
+
+**No backup of the app is refused.** B3 runs `setUpConnection` on its copy in both modes, before any check. It reads
+the mode back as `wal`, refuses a copy in memory, and brings the log into the file. So the database of every backup
+has 2/2, or there is no backup. Tests hold this for all golden backups (schema versions 3 to 6), for the output of
+B3 at every bundled version, and for safe mode with an older and a newer schema. Format v1 does not change.
+
+**What a restore leaves behind is judged apart.** While R5 to R7 write with a journal in memory, the header of
+`restore-staging/home.db` says 1/1. If the app ends there, the folder still counts as never used (ADR-0053,
+addendum of #419, point 1). So the cleanup and the start repair use `isUnusedStagingHeader`, which keeps "at most 2",
+and no longer `checkRestoreHeader`. That function never accepts a backup.
+
+**Consequence.** A backup whose database someone rewrote with another tool, outside WAL mode, was accepted before and
+is refused now, with the data unchanged.
+
 ## References
 
 - ADR-0012 §4 (R4–R9), §7, §9, §11, §13; ADR-0013 §2–§5; ADR-0011 point 5.

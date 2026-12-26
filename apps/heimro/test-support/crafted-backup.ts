@@ -39,6 +39,9 @@ export interface CraftedManifest {
 /** The fields of an SQLite header that `craftDatabase` can set, by their offsets. */
 export const HEADER_OFFSETS = { userVersion: 60, applicationId: 68 } as const;
 
+/** Offset of the file format write version; the read version follows it, one byte each. */
+const FILE_FORMAT_VERSIONS_OFFSET = 18;
+
 /**
  * `length` bytes, at least 100, that start with a database header every rule of R4 (b) accepts and
  * go on with zeros. `fields` sets 4-byte fields by offset. No database: SQLite cannot open it.
@@ -49,11 +52,32 @@ export function craftDatabase(
 ): Uint8Array {
   const bytes = new Uint8Array(length);
   bytes.set(Uint8Array.from('SQLite format 3', (character) => character.charCodeAt(0)));
+  // The file format write and read versions: WAL mode.
+  bytes.set([2, 2], FILE_FORMAT_VERSIONS_OFFSET);
   const view = new DataView(bytes.buffer);
   // The schema format and the text encoding (UTF-8).
   view.setUint32(44, 4);
   view.setUint32(56, 1);
   for (const [offset, value] of Object.entries(fields)) view.setUint32(Number(offset), value);
+  return bytes;
+}
+
+/** A copy of `database` with the file format versions 1 and 1, as outside WAL mode. */
+export function withoutWalMode(database: Uint8Array): Uint8Array {
+  return withFileFormatVersions(database, 1);
+}
+
+/**
+ * A copy of `database`, the bytes of a closed `VACUUM INTO` output, in WAL mode. SQLite writes that
+ * output with a rollback journal; in a backup, B3 has switched it.
+ */
+export function inWalMode(database: Uint8Array): Uint8Array {
+  return withFileFormatVersions(database, 2);
+}
+
+function withFileFormatVersions(database: Uint8Array, version: number): Uint8Array {
+  const bytes = Uint8Array.from(database);
+  bytes.set([version, version], FILE_FORMAT_VERSIONS_OFFSET);
   return bytes;
 }
 

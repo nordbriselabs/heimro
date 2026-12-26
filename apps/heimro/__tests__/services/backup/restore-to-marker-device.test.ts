@@ -25,7 +25,7 @@ import {
   releaseDatabase,
 } from '../../../services/database/live-database-slot';
 import { createFileSaveGuard } from '../../../services/files/file-save-guard';
-import { craftBackup } from '../../../test-support/crafted-backup';
+import { craftBackup, inWalMode } from '../../../test-support/crafted-backup';
 import { createFakeRuntimeCountProcess } from '../../../test-support/fake-runtime-count';
 import {
   makeFolder,
@@ -224,7 +224,7 @@ function pickBackup(sha256?: string): void {
   const photo = { name: `files/${PHOTO}`, data: bytesOf('photo in the backup') };
   const backup = craftBackup(
     [
-      { name: 'database.sqlite', data: readBytesOf(copy) },
+      { name: 'database.sqlite', data: inWalMode(readBytesOf(copy)) },
       sha256 === undefined ? photo : { ...photo, sha256 },
       { name: `files/photo/${UNREFERENCED_NAME}`, data: bytesOf('no row names this one') },
     ],

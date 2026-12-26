@@ -10,6 +10,7 @@ export {
   END_RECORDS_MAX_LENGTH,
   hasIntactEndRecord,
   isStoredFilePath,
+  isUnusedStagingHeader,
   measureBackupManifest,
   planBackupZip,
   planStoredZip,

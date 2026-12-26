@@ -1,6 +1,6 @@
 /** The public part of the backup module, re-exported by `src/index.ts`. */
 export type { CheckCopy, OpenCheckCopy, OpenedCheckCopy, SnapshotChecks } from './check-copy';
-export { checkRestoreHeader, SQLITE_HEADER_BYTES } from './checks/header';
+export { checkRestoreHeader, isUnusedStagingHeader, SQLITE_HEADER_BYTES } from './checks/header';
 export type { OpenScratchDatabase, ScratchDatabase } from './checks/reference-schema';
 export {
   BackupError,
