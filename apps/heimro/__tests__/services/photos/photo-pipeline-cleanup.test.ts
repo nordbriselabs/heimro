@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from '@jest/globals';
 
 import type { FileStat } from '../../../services/files/file-stat';
 import {
+  emptyImagePickerFolder,
   emptyPhotoPipelineFolder,
   PipelineFolderUnexpectedError,
   type PipelineFolderFiles,
@@ -34,15 +35,117 @@ function withFileStat(files: PipelineFolderFiles, fileStat: () => FileStat): Pip
   };
 }
 
-/** The error `emptyPhotoPipelineFolder` threw, or a failure if it threw none. */
-function thrownBy(files: PipelineFolderFiles): unknown {
+/** The error `empty` threw, or a failure if it threw none. */
+function thrownBy(files: PipelineFolderFiles, empty = emptyPhotoPipelineFolder): unknown {
   try {
-    emptyPhotoPipelineFolder(files);
+    empty(files);
   } catch (error) {
     return error;
   }
-  throw new Error('expected emptyPhotoPipelineFolder to throw');
+  throw new Error(`expected ${empty.name} to throw`);
 }
+
+describe('emptyImagePickerFolder (step 1a, ADR-0027 addendum on #536)', () => {
+  const PICKER = `${CACHE}/ImagePicker`;
+  const ANDROID_COPY = `${PICKER}/3b241101-e2bb-4255-8caf-4136c566a962.jpeg`;
+  const IOS_COPY = `${PICKER}/9F1C2D3E-4A5B-4C6D-8E7F-0123456789AB.HEIC`;
+  let files: FakePipelineFolderFiles;
+
+  beforeEach(() => {
+    files = createFakePipelineFolderFiles(CACHE);
+    files.addFile(PHOTO_FILE);
+  });
+
+  it('does nothing when the folder is absent', () => {
+    emptyImagePickerFolder(files);
+
+    expect(files.calls).toEqual([]);
+  });
+
+  it('deletes whole and partial copies one by one, then the empty folder', () => {
+    files.addFile(ANDROID_COPY);
+    // A copy that broke off has the same name form and no bytes yet.
+    files.addFile(IOS_COPY);
+    files.stat.addFile(IOS_COPY, 0);
+
+    emptyImagePickerFolder(files);
+
+    expect(files.calls).toEqual([
+      `list ${PICKER}`,
+      `removeFile ${ANDROID_COPY}`,
+      `removeFile ${IOS_COPY}`,
+      `removeEmptyDirectory ${PICKER}`,
+    ]);
+    expect(files.has(PICKER)).toBe(false);
+    expect(files.has(PHOTO_FILE)).toBe(true);
+  });
+
+  it('deletes nothing when a symbolic link sits at the folder name', () => {
+    const target = `${OTHER_FOLDER}/3b241101-e2bb-4255-8caf-4136c566a962.jpeg`;
+    files.addFile(target);
+    files.addSymlink(PICKER, OTHER_FOLDER);
+
+    const error = thrownBy(files, emptyImagePickerFolder);
+
+    expect((error as PipelineFolderUnexpectedError).reason).toBe('not-a-folder');
+    expect(files.calls).toEqual([]);
+    expect(files.has(target)).toBe(true);
+  });
+
+  it('deletes nothing when the real path differs (a link in a parent folder)', () => {
+    files.addFile(ANDROID_COPY);
+    const moved: FileStat = {
+      lstat: (path) => files.stat.lstat(path),
+      realpath: (path) => (path === PICKER ? OTHER_FOLDER : files.stat.realpath(path)),
+    };
+
+    const error = thrownBy(
+      withFileStat(files, () => moved),
+      emptyImagePickerFolder,
+    );
+
+    expect((error as PipelineFolderUnexpectedError).reason).toBe('not-a-folder');
+    expect(files.calls).toEqual([]);
+  });
+
+  it('keeps every foreign entry and the folder, deletes the copies, and fails without a name', () => {
+    const link = `${PICKER}/0A1B2C3D-4E5F-4A6B-9C7D-8E9FA0B1C2D3.jpg`;
+    const folder = `${PICKER}/0a1b2c3d-4e5f-4a6b-9c7d-8e9fa0b1c2d3.jpeg`;
+    files.addFile(ANDROID_COPY);
+    files.addSymlink(link, PHOTO_FILE);
+    files.addFile(`${folder}/${CAPTURE_ORIGINAL}`);
+    files.addFile(`${PICKER}/IMG_0001.HEIC`);
+
+    const error = thrownBy(files, emptyImagePickerFolder) as PipelineFolderUnexpectedError;
+
+    expect(error).toBeInstanceOf(PipelineFolderUnexpectedError);
+    expect(error.reason).toBe('unknown-entry');
+    expect(error.message).not.toMatch(/IMG|ImagePicker|Caches/);
+    expect(files.calls).toEqual([`list ${PICKER}`, `removeFile ${ANDROID_COPY}`]);
+    expect(files.stat.lstat(link)).toEqual({ type: 'symlink' });
+    expect(files.has(`${folder}/${CAPTURE_ORIGINAL}`)).toBe(true);
+    expect(files.has(`${PICKER}/IMG_0001.HEIC`)).toBe(true);
+    expect(files.has(PHOTO_FILE)).toBe(true);
+  });
+
+  it('deletes nothing when FileStat throws', () => {
+    files.addFile(ANDROID_COPY);
+    const failure = new Error('EIO');
+    files.stat.failOn('lstat', PICKER, failure);
+
+    expect(thrownBy(files, emptyImagePickerFolder)).toBe(failure);
+    expect(files.calls).toEqual([]);
+  });
+
+  it('leaves the pipeline folder alone', () => {
+    files.addFile(`${PIPELINE}/${CAPTURE_ORIGINAL}`);
+    files.addFile(ANDROID_COPY);
+
+    emptyImagePickerFolder(files);
+
+    expect(files.has(`${PIPELINE}/${CAPTURE_ORIGINAL}`)).toBe(true);
+  });
+});
 
 describe('emptyPhotoPipelineFolder (step 1a, ADR-0027 §8)', () => {
   let files: FakePipelineFolderFiles;

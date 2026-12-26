@@ -12,11 +12,13 @@ import {
   DeviceBackupExclusionAtStartError,
   FIRST_SCREEN_WAIT_CAP_MS,
   firstScreenSignal,
+  ImagePickerCleanupFailedError,
   PhotoPipelineCleanupFailedError,
   runStartCleanup,
   SharedBackupAtStartError,
   STAGING_LOOK_CAP_MS,
   type FirstScreenSignal,
+  startCleanupEnded,
   startCleanupOnce,
   SupportDataAtStartError,
   type StartCleanupOptions,
@@ -29,7 +31,9 @@ import {
 } from '../../../services/backup/start-cleanup-guard';
 import type { ReportDeviceBackup } from '../../../services/files/backup-exclusion';
 import { createCaptureLock, type CaptureLock } from '../../../services/photos/capture-lock';
+import { processCapturedPhoto } from '../../../services/photos/photo-pipeline';
 import {
+  emptyImagePickerFolder,
   emptyPhotoPipelineFolder,
   PipelineFolderUnexpectedError,
 } from '../../../services/photos/photo-pipeline-cleanup';
@@ -82,6 +86,7 @@ describe('runStartCleanup', () => {
   let removeSupportData: jest.Mock<() => void>;
   let captureLock: CaptureLock;
   let emptyPhotoPipeline: jest.Mock<() => void>;
+  let emptyImagePicker: jest.Mock<() => void>;
   let removeSharedBackups: jest.Mock<() => void>;
   let endRestoreBlockedNote: jest.Mock<() => void>;
   let excludeFromDeviceBackup: jest.Mock<(report: ReportDeviceBackup) => void>;
@@ -102,6 +107,7 @@ describe('runStartCleanup', () => {
       removeSupportData,
       captureLock,
       emptyPhotoPipeline,
+      emptyImagePicker,
       removeSharedBackups,
       endRestoreBlockedNote,
       runLeftoverCleanup,
@@ -139,6 +145,10 @@ describe('runStartCleanup', () => {
     excludeFromDeviceBackup = jest.fn<(report: ReportDeviceBackup) => void>();
     emptyPhotoPipeline = jest.fn<() => void>(() => {
       // Step 1a runs behind the guard and holds the capture lock (ADR-0027 §8).
+      expect(guardFile.text).toBe(JSON.stringify({ build: BUILD, attempts: 1 }));
+      expect(captureLock.isBusy()).toBe(true);
+    });
+    emptyImagePicker = jest.fn<() => void>(() => {
       expect(guardFile.text).toBe(JSON.stringify({ build: BUILD, attempts: 1 }));
       expect(captureLock.isBusy()).toBe(true);
     });
@@ -570,6 +580,111 @@ describe('runStartCleanup', () => {
         'SupportDataAtStartError',
         'PhotoPipelineCleanupFailedError',
       ]);
+    });
+
+    describe('and <cache>/ImagePicker/ (addendum on #536)', () => {
+      const PICKER = `${CACHE}/ImagePicker`;
+      const PICKED_COPY = `${PICKER}/9F1C2D3E-4A5B-4C6D-8E7F-0123456789AB.HEIC`;
+
+      /** Step 1a over the fake cache with the real link-safe removal of both folders. */
+      function bothFolders(): Partial<StartCleanupOptions> {
+        return { ...realStep(), emptyImagePicker: () => emptyImagePickerFolder(files) };
+      }
+
+      it.each([true, false])('is emptied too, on a normal start: %s', async (normal) => {
+        normalStart = normal;
+        files.addFile(CRASH_ORIGINAL);
+        files.addFile(PICKED_COPY);
+        markShown();
+
+        await runStartCleanup(options(bothFolders()));
+
+        expect(files.has(PIPELINE)).toBe(false);
+        expect(files.has(PICKER)).toBe(false);
+        expect(files.has(STORED_PHOTO)).toBe(true);
+        expect(reportError).not.toHaveBeenCalled();
+      });
+
+      it('runs behind the guard, under the capture lock and before step 2', async () => {
+        markShown();
+
+        await expect(runStartCleanup(options())).resolves.toBe('done');
+
+        const [step = 0] = emptyImagePicker.mock.invocationCallOrder;
+        expect(emptyPhotoPipeline.mock.invocationCallOrder[0]).toBeLessThan(step);
+        expect(step).toBeLessThan(runLeftoverCleanup.mock.invocationCallOrder[0] ?? 0);
+        expect(reportError).not.toHaveBeenCalled();
+      });
+
+      it('is emptied although photo-pipeline/ failed', async () => {
+        files.addFile(CRASH_ORIGINAL);
+        files.addFile(PICKED_COPY);
+        files.stat.failOn('lstat', PIPELINE, new Error('EIO'));
+        markShown();
+
+        await expect(runStartCleanup(options(bothFolders()))).resolves.toBe('done');
+
+        expect(files.has(PICKER)).toBe(false);
+        expect(files.has(CRASH_ORIGINAL)).toBe(true);
+        expect(reportError.mock.calls).toEqual([[expect.any(PhotoPipelineCleanupFailedError)]]);
+      });
+
+      it('keeps photo-pipeline/ emptied and the later steps running when it fails', async () => {
+        files.addFile(CRASH_ORIGINAL);
+        files.addFile(PICKED_COPY);
+        files.addFile(`${PICKER}/IMG_0001.HEIC`);
+        markShown();
+
+        await expect(runStartCleanup(options(bothFolders()))).resolves.toBe('done');
+
+        expect(files.has(PIPELINE)).toBe(false);
+        expect(files.has(PICKED_COPY)).toBe(false);
+        expect(files.has(`${PICKER}/IMG_0001.HEIC`)).toBe(true);
+        expect(removeSharedBackups).toHaveBeenCalledTimes(1);
+        expect(runLeftoverCleanup).toHaveBeenCalledTimes(1);
+        expect(captureLock.isBusy()).toBe(false);
+        expect(reportError).toHaveBeenCalledTimes(1);
+        const reported = reportError.mock.calls[0]?.[0] as ImagePickerCleanupFailedError;
+        expect(reported).toBeInstanceOf(ImagePickerCleanupFailedError);
+        expect(reported.message).not.toMatch(/IMG|HEIC|Caches/);
+        expect(describeStartCleanupError(reported)).toEqual({
+          name: 'ImagePickerCleanupFailedError',
+          code: 'imagePickerCleanupFailed',
+          step: 'image-picker',
+        });
+      });
+
+      it('loses the original that a failed move and a failed delete left there', async () => {
+        files.addFile(PICKED_COPY);
+        const refuse = (): never => {
+          throw new Error('EIO');
+        };
+        const result = await processCapturedPhoto(
+          { source: 'gallery', uri: `file://${PICKED_COPY}` },
+          {
+            files: {
+              cacheDirectoryUri: `file://${CACHE}/`,
+              createDirectory: () => undefined,
+              move: async () => refuse(),
+              exists: () => true,
+              readBytes: async () => refuse(),
+              deleteFile: refuse,
+            },
+            converter: { decode: async () => refuse() },
+            platform: 'ios',
+            clock: { now: () => 1, localToUtcMs: () => 1 },
+            newUuid: () => '3b241101-e2bb-4255-8caf-4136c566a962',
+            report: () => undefined,
+          },
+        );
+        expect(result).toEqual({ ok: false, failure: { kind: 'cache-io', step: 'move' } });
+        expect(files.has(PICKED_COPY)).toBe(true);
+        markShown();
+
+        await runStartCleanup(options(bothFolders()));
+
+        expect(files.has(PICKED_COPY)).toBe(false);
+      });
     });
 
     it('releases the capture lock when step 1a fails, so the next capture runs', async () => {
@@ -1313,6 +1428,39 @@ describe('startCleanupOnce', () => {
   it('keeps its state in globalThis by default', () => {
     expect(firstScreenSignal()).toBe(firstScreenSignal());
     expect(globalThis.__nordbriseHeimroStartCleanup?.firstScreen).toBe(firstScreenSignal());
+  });
+});
+
+describe('startCleanupEnded', () => {
+  it('waits for the run of this runtime', async () => {
+    const scope: StartCleanupScope = {};
+    const order: string[] = [];
+    let end: (outcome: StartCleanupOutcome) => void = () => undefined;
+    void startCleanupOnce(
+      () =>
+        new Promise<StartCleanupOutcome>((resolve) => {
+          end = resolve;
+        }),
+      scope,
+    );
+    const ended = startCleanupEnded(scope).then(() => order.push('ended'));
+    await settle();
+    expect(order).toEqual([]);
+
+    end('failed');
+    await ended;
+
+    expect(order).toEqual(['ended']);
+  });
+
+  it('settles at once when no run was requested, and requests none', async () => {
+    const scope: StartCleanupScope = {};
+
+    await expect(startCleanupEnded(scope)).resolves.toBeUndefined();
+
+    firstScreenSignal(scope);
+    await expect(startCleanupEnded(scope)).resolves.toBeUndefined();
+    expect(scope.__nordbriseHeimroStartCleanup?.run).toBeNull();
   });
 });
 

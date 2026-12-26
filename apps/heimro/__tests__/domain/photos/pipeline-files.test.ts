@@ -2,6 +2,7 @@ import { describe, expect, it } from '@jest/globals';
 
 import {
   isFileUriBelow,
+  isImagePickerFileName,
   isPipelineFileName,
   isPipelineSourceUri,
   pipelineFileName,
@@ -36,6 +37,49 @@ describe('isPipelineFileName', () => {
     ['', false],
   ])('%p → %p', (name, expected) => {
     expect(isPipelineFileName(name)).toBe(expected);
+  });
+});
+
+describe('isImagePickerFileName', () => {
+  const IOS_UUID = UUID.toUpperCase();
+
+  it.each([
+    // Android: a lowercase UUID and one of the library's five extensions.
+    [`${UUID}.jpeg`, true],
+    [`${UUID}.png`, true],
+    [`${UUID}.gif`, true],
+    [`${UUID}.bmp`, true],
+    [`${UUID}.webp`, true],
+    [`${UUID}.jpg`, false],
+    [`${UUID}.heic`, false],
+    [`${UUID}.JPEG`, false],
+    [`${UUID}.`, false],
+    // iOS: an uppercase UUID and the extension of the original, in its own case or empty.
+    [`${IOS_UUID}.HEIC`, true],
+    [`${IOS_UUID}.heic`, true],
+    [`${IOS_UUID}.jpg`, true],
+    [`${IOS_UUID}.DNG`, true],
+    [`${IOS_UUID}.jp2`, true],
+    [`${IOS_UUID}.`, true],
+    [`${IOS_UUID}.abcdefghijklmnopq`, false],
+    [`${IOS_UUID}.tar.gz`, false],
+    [`${IOS_UUID}.he ic`, false],
+    [`${IOS_UUID}.jpg\n`, false],
+    // Neither form.
+    [UUID, false],
+    [IOS_UUID, false],
+    [`3b241101-E2BB-4255-8caf-4136c566a962.jpeg`, false],
+    [`x${UUID}.jpeg`, false],
+    [`../${IOS_UUID}.jpg`, false],
+    [`${UUID}.jpeg.bak`, false],
+    // Version 7 and an invalid variant are no UUID v4.
+    ['0190a0f0-0000-7000-8000-000000000000.jpeg', false],
+    ['3B241101-E2BB-4255-7CAF-4136C566A962.jpg', false],
+    ['IMG_0001.HEIC', false],
+    ['.nomedia', false],
+    ['', false],
+  ])('%p → %p', (name, expected) => {
+    expect(isImagePickerFileName(name)).toBe(expected);
   });
 });
 

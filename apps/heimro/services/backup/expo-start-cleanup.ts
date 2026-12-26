@@ -1,7 +1,8 @@
 /**
  * Wiring: the start cleanup run on the device (ADR-0025), over the app's data lock and capture
  * lock, the held database start, expo-file-system, expo-constants, the link-safe support data
- * removal (#250), the link-safe emptying of `<cache>/photo-pipeline/` (ADR-0027 §8), the link-safe
+ * removal (#250), the link-safe emptying of `<cache>/photo-pipeline/` and `<cache>/ImagePicker/`
+ * (ADR-0027 §8), the link-safe
  * removal of shared backup copies (ADR-0044), the link-safe leftover adapter (#175) and the iOS
  * device backup exclusion (ADR-0039). The app start
  * (`services/app-start/`) calls `requestStartCleanup` directly after the database start, or after
@@ -30,7 +31,7 @@ import {
 import { createDeviceBackupExclusion } from '../files/expo-backup-exclusion';
 import { lazyFileStat } from '../files/lazy-file-stat';
 import { appCaptureLock } from '../photos/capture-lock';
-import { emptyPhotoPipelineFolder } from '../photos/photo-pipeline-cleanup';
+import { emptyImagePickerFolder, emptyPhotoPipelineFolder } from '../photos/photo-pipeline-cleanup';
 import { RESTORE_INTERRUPTED_NOTICED_FILE, RESTORE_RECOVERY_GUARD_FILE } from './backup-layout';
 import { appDataLock } from './data-lock';
 import { readDatabaseHeader } from './expo-check-copy';
@@ -59,7 +60,7 @@ import { stagingMayHoldEntries } from './staging-entries';
 /**
  * Requests the start cleanup run once per runtime; a Fast Refresh re-run of the root layout gets
  * the same run. Never throws, and the returned promise never rejects; nothing at start needs to
- * wait for it.
+ * wait for it, only the photo picker does (`startCleanupEnded`).
  */
 export function requestStartCleanup(): Promise<StartCleanupOutcome> {
   return startCleanupOnce((firstScreen) =>
@@ -80,6 +81,7 @@ export function requestStartCleanup(): Promise<StartCleanupOutcome> {
       // The support data adapter has exactly the cache access step 1a needs: the cache directory,
       // a lazily loaded `FileStat`, `list`, the single-file delete and the empty-folder delete.
       emptyPhotoPipeline: () => emptyPhotoPipelineFolder(createExpoSupportDataFiles()),
+      emptyImagePicker: () => emptyImagePickerFolder(createExpoSupportDataFiles()),
       removeSharedBackups: discardSafetyBackupCopyAtStart,
       endRestoreBlockedNote: () => endLiveDatabaseNote(heldDatabase()),
       runLeftoverCleanup: (reportError) => {

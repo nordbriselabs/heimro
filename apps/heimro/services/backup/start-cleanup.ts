@@ -1,7 +1,8 @@
 /**
  * The start cleanup run of ADR-0025 §1: under the data lock, after the first screen, behind the
  * crash guard of §5, it empties `<cache>/support/` on every start (step 1, #250), empties
- * `<cache>/photo-pipeline/` under the capture lock on every start (step 1a, ADR-0027 §8), empties
+ * `<cache>/photo-pipeline/` and `<cache>/ImagePicker/` under the capture lock on every start (step 1a,
+ * ADR-0027 §8), empties
  * `<cache>/shared-backup/` on every start (step 1b, ADR-0044), ends the note that `home.db` cannot be
  * read if this start opened it (step 1c, ADR-0052, addendum point 4), runs the leftover cleanup of
  * ADR-0012 §5 on a normal start (step 2) and keeps the backup folders out of the iOS device backup on
@@ -10,6 +11,7 @@
  *
  * The run never blocks the start and never fails it: `startLiveDatabase()` and the first screen
  * never wait for it or read its outcome, and every error ends in its outcome and in `reportError`.
+ * Only the photo picker waits for its end (`startCleanupEnded`).
  */
 import type { ReportDeviceBackup } from '../files/backup-exclusion';
 import type { CaptureLock } from '../photos/capture-lock';
@@ -97,7 +99,8 @@ export interface StartCleanupOptions {
   readonly removeSupportData: () => void;
   /**
    * The app-wide capture lock (ADR-0027 §8): step 1a holds it while it empties
-   * `<cache>/photo-pipeline/`, inside the run's data lock (lock order: data lock first).
+   * `<cache>/photo-pipeline/` and `<cache>/ImagePicker/`, inside the run's data lock (lock order:
+   * data lock first).
    */
   readonly captureLock: CaptureLock;
   /**
@@ -106,6 +109,11 @@ export interface StartCleanupOptions {
    * with step 2.
    */
   readonly emptyPhotoPipeline: () => void;
+  /**
+   * Empties `<cache>/ImagePicker/` with the link-safe removal (`emptyImagePickerFolder`), which loads
+   * `FileStat` on its first use. May throw; the run reports the error and goes on.
+   */
+  readonly emptyImagePicker: () => void;
   /**
    * Empties `<cache>/shared-backup/` with the link-safe removal (`removeSharedBackups`), which loads
    * `FileStat` on its first use. May throw; the run reports the error and goes on with step 2.
@@ -144,8 +152,9 @@ export interface StartCleanupOptions {
  * 4. On every start, empties `<cache>/support/` (ADR-0025 §1, step 1). A failure is reported and
  *    does not skip the steps after it.
  * 5. On every start, takes the capture lock, waiting for a running capture phase, and empties
- *    `<cache>/photo-pipeline/` (ADR-0027 §8, step 1a). A failure is reported and does not skip
- *    the steps after it.
+ *    `<cache>/photo-pipeline/`, then `<cache>/ImagePicker/` in the same way (ADR-0027 §8 and its
+ *    addendum on #536, step 1a). A failure of either is reported and skips neither the other nor the
+ *    steps after it.
  * 6. On every start, a restore marker or not, empties `<cache>/shared-backup/` (ADR-0044, step 1b).
  *    A failure is reported and does not skip step 7. Then ends the note that `home.db` cannot be
  *    read, if this start opened it (ADR-0052, addendum point 4, step 1c).
@@ -190,6 +199,7 @@ async function cleanUpBehindGuard(options: StartCleanupOptions): Promise<StartCl
   try {
     removeSupportDataSafely(options);
     await emptyPhotoPipelineSafely(options);
+    await emptyImagePickerSafely(options);
     removeSharedBackupsSafely(options);
     options.endRestoreBlockedNote();
     try {
@@ -336,6 +346,35 @@ export class PhotoPipelineCleanupFailedError extends Error {
 }
 
 /**
+ * The second folder of step 1a: empties `<cache>/ImagePicker/` on every start (ADR-0027, addendum on
+ * #536), also when `<cache>/photo-pipeline/` failed, and under the capture lock like it. That lock
+ * does not cover the picker itself, which opens only after the run (`startCleanupEnded`). Never
+ * rejects: an error is reported as an `ImagePickerCleanupFailedError`, and the later steps still run.
+ */
+async function emptyImagePickerSafely(options: StartCleanupOptions): Promise<void> {
+  try {
+    await options.captureLock.runExclusive(async () => options.emptyImagePicker());
+  } catch (error) {
+    options.reportError(new ImagePickerCleanupFailedError(error));
+  }
+}
+
+/**
+ * Step 1a of the run, emptying `<cache>/ImagePicker/`, failed (ADR-0027, addendum on #536).
+ * `message` is fixed and holds no path or name; the original error is the `cause`, which is never
+ * logged (ADR-0025 §6).
+ */
+export class ImagePickerCleanupFailedError extends Error {
+  override readonly name = 'ImagePickerCleanupFailedError';
+  readonly code = 'imagePickerCleanupFailed';
+  readonly step = 'image-picker';
+
+  constructor(cause: unknown) {
+    super('emptying the image picker folder at start failed', { cause });
+  }
+}
+
+/**
  * Step 1b: empties `<cache>/shared-backup/` on every start, whatever the data folder's state
  * (ADR-0044). Never throws: an error is reported as a `SharedBackupAtStartError`, so the steps after
  * it still run, and the copy stays until a later run or the next copy.
@@ -468,6 +507,16 @@ export function startCleanupOnce(
   return slot.run;
 }
 
+/**
+ * Settles once the run of this runtime has ended, in whatever outcome; never rejects. Every wait
+ * inside the run is bounded, so this one ends too. Settles at once if no run was requested, and
+ * requests none: the app start leaves it out only when the crash guard stopped the start repair
+ * (ADR-0046 §2), and then no data is open that a photo could go to.
+ */
+export async function startCleanupEnded(scope: StartCleanupScope = globalThis): Promise<void> {
+  await scope[SLOT_PROPERTY]?.run;
+}
+
 /** The `name` logged for every error that is not one of the run's own step errors. */
 const OTHER_ERROR_NAME = 'Error';
 
@@ -483,6 +532,7 @@ export function describeStartCleanupError(error: unknown): Readonly<Record<strin
     error instanceof StartCleanupGuardError ||
     error instanceof SupportDataAtStartError ||
     error instanceof PhotoPipelineCleanupFailedError ||
+    error instanceof ImagePickerCleanupFailedError ||
     error instanceof SharedBackupAtStartError ||
     error instanceof DeviceBackupExclusionAtStartError
   ) {

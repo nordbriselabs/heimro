@@ -381,28 +381,55 @@ describe('processCapturedPhoto – cache I/O fails: no partial file', () => {
     expect(leftInPipeline(platform.tree)).toEqual([]);
   });
 
-  it('move throws before anything was written: nothing to delete, nothing reported', async () => {
+  it("move throws before anything was written: only the picker's copy is deleted (#536)", async () => {
     const platform = fakePlatform({ files: { moveFails: 'before-write' } });
 
     const result = await processCapturedPhoto(GALLERY_HEIC, platform.deps);
 
     expect(failureOf(result)).toEqual({ kind: 'cache-io', step: 'move' });
     expect(platform.events).toEqual([{ kind: 'cache-io', step: 'move' }]);
-    expect(platform.deleted).toEqual([]);
+    expect(platform.deleted).toEqual([PICKED]);
     expect(platform.decodedUris).toEqual([]);
+    expect([...platform.tree.keys()]).toEqual([]);
+  });
+
+  it('a camera shot whose move failed stays: no other copy of it exists', async () => {
+    const platform = fakePlatform({ files: { moveFails: 'before-write' } });
+
+    await processCapturedPhoto({ source: 'camera', uri: PICKED }, platform.deps);
+
+    expect(platform.deleted).toEqual([]);
+    expect(platform.tree.has(PICKED)).toBe(true);
+  });
+
+  it("the picker's copy cannot be deleted either: reported, and it stays for the start cleanup", async () => {
+    const platform = fakePlatform({
+      files: { moveFails: 'before-write', deleteFailsFor: 'ImagePicker' },
+    });
+
+    const result = await processCapturedPhoto(GALLERY_HEIC, platform.deps);
+
+    expect(failureOf(result)).toEqual({ kind: 'cache-io', step: 'move' });
+    expect(platform.events).toEqual([
+      { kind: 'cache-io', step: 'move' },
+      { kind: 'cleanup-failed', step: 'cleanup' },
+    ]);
     expect([...platform.tree.keys()]).toEqual([PICKED]);
   });
 
-  it('move throws after the target was written: the target is deleted', async () => {
+  it("move throws after the target was written: the target and the picker's copy are deleted", async () => {
     const platform = fakePlatform({ files: { moveFails: 'after-write' } });
 
     const result = await processCapturedPhoto(GALLERY_HEIC, platform.deps);
 
     expect(failureOf(result)).toEqual({ kind: 'cache-io', step: 'move' });
     expect(platform.events).toEqual([{ kind: 'cache-io', step: 'move' }]);
-    expect(platform.deleted).toEqual([`${PIPELINE}/00000000-0000-4000-8000-000000000001.heic`]);
+    expect(platform.deleted).toEqual([
+      `${PIPELINE}/00000000-0000-4000-8000-000000000001.heic`,
+      PICKED,
+    ]);
     expect(platform.decodedUris).toEqual([]);
-    expect(leftInPipeline(platform.tree)).toEqual([]);
+    expect([...platform.tree.keys()]).toEqual([]);
   });
 
   it('moving the output throws after writing it: both pipeline files are deleted', async () => {
@@ -439,7 +466,7 @@ describe('processCapturedPhoto – cache I/O fails: no partial file', () => {
     const result = await processCapturedPhoto(GALLERY_HEIC, platform.deps);
 
     expect(failureOf(result)).toEqual({ kind: 'cache-io', step: 'move' });
-    expect(platform.tree.has(PICKED)).toBe(true);
+    expect(platform.deleted).toEqual([PICKED]);
   });
 
   it('reading the output fails', async () => {
