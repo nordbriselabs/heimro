@@ -241,3 +241,10 @@ nothing was changed, and what to do: free storage if that is the reason, else re
   before.
 - Tested on real SQLite: the files on disk before every statement of R4 to R7, and the cleanup, the next restore and
   the next start after each of the three ends. Not verified on a device, such as the switch on expo-sqlite (#115).
+
+## Addendum 2026-12-26: the check of the header has a name of its own (#501)
+
+A restore now accepts only a backup in WAL mode ([ADR-0014](0014-restore-check-failure-mapping.md), addendum of #501), so
+`setUpConnection` never creates a `home.db-journal` next to the staged copy. The header of a staging that R5 to R7 were
+writing is not in WAL mode. Point 1 of the addendum of #419 therefore no longer uses `checkRestoreHeader` but
+`isUnusedStagingHeader`, with the same rules as before. The names of the folders do not change.

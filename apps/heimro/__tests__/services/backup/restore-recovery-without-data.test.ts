@@ -12,7 +12,7 @@ import {
   type RestoreRecoveryOptions,
   type RestoreRecoveryOutcome,
 } from '../../../services/backup/restore-recovery';
-import { craftDatabase } from '../../../test-support/crafted-backup';
+import { craftDatabase, withoutWalMode } from '../../../test-support/crafted-backup';
 import {
   CHECK_STARTED,
   createFakeSwapFiles,
@@ -213,6 +213,13 @@ describe('the name of a restore-staging/ that is set aside (ADR-0057 §3)', () =
     ['a whole home.db and files', () => undefined, '-unused'],
     ['only home.db', (stat) => stat.remove(real(`${STAGING}/files`)), '-unused'],
     ['an empty log', (stat) => stat.addFile(real(LOG), 0), '-unused'],
+    [
+      'a home.db that R5 to R7 were writing, with a journal in memory',
+      (_stat, files) => {
+        files.databaseHeader = withoutWalMode(craftDatabase(100));
+      },
+      '-unused',
+    ],
     [
       'an empty home.db alone: R2 had just begun',
       (stat) => {

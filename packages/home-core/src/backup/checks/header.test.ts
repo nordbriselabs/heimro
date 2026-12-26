@@ -13,6 +13,7 @@ import {
   checkHeader,
   checkRestoreHeader,
   InvalidSqliteHeaderError,
+  isUnusedStagingHeader,
   SQLITE_HEADER_BYTES,
 } from './header';
 
@@ -199,6 +200,11 @@ function withByte(header: Uint8Array, offset: number, value: number): Uint8Array
   return changed;
 }
 
+/** `header` with both file format versions set. */
+function withVersions(header: Uint8Array, write: number, read: number): Uint8Array {
+  return withByte(withByte(header, WRITE_VERSION_OFFSET, write), READ_VERSION_OFFSET, read);
+}
+
 /** `header` with the schema format number set to `value`. */
 function withSchemaFormat(header: Uint8Array, value: number): Uint8Array {
   const changed = Uint8Array.from(header);
@@ -229,20 +235,25 @@ describe('checkRestoreHeader', () => {
     expect(checkRestoreHeader(headerOf(path))).toStrictEqual(HEADER_FAILURE);
   });
 
+  // #501: only 2/2 is WAL mode. The setup would switch any other file with a `home.db-journal`.
   it.each([
-    ['write', WRITE_VERSION_OFFSET],
-    ['read', READ_VERSION_OFFSET],
-  ])('fails a file format %s version of 3', (_case, offset) => {
-    expect(checkRestoreHeader(withByte(walHeader(), offset, 3))).toStrictEqual(HEADER_FAILURE);
+    [1, 1],
+    [1, 2],
+    [2, 1],
+    [0, 0],
+    [3, 2],
+    [2, 3],
+  ])('fails the file format write version %i with the read version %i', (write, read) => {
+    expect(checkRestoreHeader(withVersions(walHeader(), write, read))).toStrictEqual(
+      HEADER_FAILURE,
+    );
   });
 
-  it.each([
-    ['write', WRITE_VERSION_OFFSET, 1],
-    ['write', WRITE_VERSION_OFFSET, 2],
-    ['read', READ_VERSION_OFFSET, 1],
-    ['read', READ_VERSION_OFFSET, 2],
-  ])('passes a file format %s version of %i', (_case, offset, value) => {
-    expect(checkRestoreHeader(withByte(walHeader(), offset, value))).toBeNull();
+  it('fails the header of a database file SQLite wrote with a rollback journal', () => {
+    const header = headerOf(databaseFile());
+
+    expect([header[WRITE_VERSION_OFFSET], header[READ_VERSION_OFFSET]]).toEqual([1, 1]);
+    expect(checkRestoreHeader(header)).toStrictEqual(HEADER_FAILURE);
   });
 
   it.each([0, 5, 256, 261])('fails a schema format number of %i', (value) => {
@@ -263,5 +274,26 @@ describe('checkRestoreHeader', () => {
     expect(
       checkRestoreHeader(buffer.subarray(SQLITE_HEADER_BYTES, 2 * SQLITE_HEADER_BYTES)),
     ).toBeNull();
+  });
+});
+
+describe('isUnusedStagingHeader', () => {
+  // R5 to R7 write with a journal in memory, and the header says 1/1 meanwhile (ADR-0053, #421).
+  it.each([
+    [2, 2],
+    [1, 1],
+  ])('is true for the file format versions %i and %i', (write, read) => {
+    expect(isUnusedStagingHeader(withVersions(walHeader(), write, read))).toBe(true);
+  });
+
+  it.each<[string, (header: Uint8Array) => Uint8Array]>([
+    ['99 bytes', (header) => header.subarray(0, SQLITE_HEADER_BYTES - 1)],
+    ['a wrong magic', (header) => withByte(header, 14, 0x34)],
+    ['a user_version of 1', (header) => withByte(header, 63, 1)],
+    ['a file format write version of 3', (header) => withVersions(header, 3, 2)],
+    ['a file format read version of 3', (header) => withVersions(header, 2, 3)],
+    ['a schema format number of 5', (header) => withSchemaFormat(header, 5)],
+  ])('is false for %s', (_case, change) => {
+    expect(isUnusedStagingHeader(change(walHeader()))).toBe(false);
   });
 });

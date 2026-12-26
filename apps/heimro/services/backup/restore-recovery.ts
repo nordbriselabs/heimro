@@ -82,7 +82,7 @@
  *
  * **Logs.** Only `name`, `code` and `step` through `report`, never a path (ADR-0012 §11).
  */
-import { checkRestoreHeader, SQLITE_HEADER_BYTES } from '@nordbrise/home-core';
+import { isUnusedStagingHeader } from '@nordbrise/home-core';
 
 import { DATABASE_FILE, joinPath, SNAPSHOTS_FOLDER } from '../database/paths';
 import {
@@ -349,9 +349,10 @@ function snapshotsAreInPlace(entries: ConfirmingEntries, snapshots: string): boo
  * (`stagingWasNeverUsed` in `leftover-cleanup.ts`, ADR-0053, addendum), over the adapters of the
  * repair. It decides only the name of the folder and the message, never whether the folder is kept.
  *
- * True only if `home.db-wal` is missing or empty, and `home.db` has a header as R2 lets it through,
- * which has no number, or is empty without a `files/` next to it. Everything else may have been used,
- * also an empty folder, a `home.db` cut short, and whatever cannot be read. Never rejects.
+ * True only if `home.db-wal` is missing or empty, and `home.db` has a header as R2 or a later step of a
+ * restore leaves it, which has no number (`isUnusedStagingHeader`), or is empty without a `files/` next
+ * to it. Everything else may have been used, also an empty folder, a `home.db` cut short, and whatever
+ * cannot be read. Never rejects.
  *
  * The name `-unused` keeps a folder from counting as earlier data (`showsEarlierData`), so both rules
  * have to agree: `restore-recovery-without-data.test.ts` runs them against the same cases.
@@ -366,7 +367,7 @@ async function stagingWasNeverUsed(files: RestoreRecoveryFiles, staging: string)
       return files.fileStat.lstat(joinPath(staging, STORED_FILES_FOLDER)) === null;
     }
     const header = await files.readHeader(database);
-    return header.length === SQLITE_HEADER_BYTES && checkRestoreHeader(header) === null;
+    return isUnusedStagingHeader(header);
   } catch {
     return false;
   }

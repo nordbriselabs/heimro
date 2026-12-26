@@ -22,7 +22,7 @@ import {
 } from '../../../services/backup/restore-preparation';
 import { createNobleSha256 } from '../../../services/backup/sha256';
 import { heldDatabase, releaseDatabase } from '../../../services/database/live-database-slot';
-import { craftBackup, type ArchiveEntry } from '../../../test-support/crafted-backup';
+import { craftBackup, inWalMode, type ArchiveEntry } from '../../../test-support/crafted-backup';
 import { createFakeBackupExclusion } from '../../../test-support/fake-backup-exclusion';
 import {
   makeFolder,
@@ -158,7 +158,7 @@ function liveDataAndBackup(): { readonly entries: readonly ArchiveEntry[] } {
 
   const copy = `${container().root}/copy.db`;
   live.all(sql`VACUUM INTO ${copy}`);
-  const database = readBytesOf(copy);
+  const database = inWalMode(readBytesOf(copy));
   removeTree(copy);
   // Written after the backup, so only R7 can bring it into the staged copy.
   live.all(sql`INSERT INTO device_local (key, value) VALUES ('last_backup_at', '42')`);

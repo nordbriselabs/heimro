@@ -23,7 +23,7 @@ import { nodeBackupFiles } from '../testing/node-backup-files';
 import { openNodeScratchDatabase } from '../testing/scratch-database';
 import { insertRawRow, type RawRow } from '../testing/upgrade-fixtures';
 import type { OpenCheckCopy } from './check-copy';
-import { checkRestoreHeader, SQLITE_HEADER_BYTES } from './checks/header';
+import { checkRestoreHeader, isUnusedStagingHeader, SQLITE_HEADER_BYTES } from './checks/header';
 import type { OpenScratchDatabase } from './checks/reference-schema';
 import { BackupError, type BackupErrorDetail } from './errors';
 import type { BackupManifestEntry } from './manifest-types';
@@ -535,6 +535,17 @@ describe('checkStagedBackup: R4 before the open (ADR-0014 §5)', () => {
     ['a wrong magic', () => patchStagedByte(14, 0x34)],
     ['a write version of 3', () => patchStagedByte(WRITE_VERSION_OFFSET, 3)],
     ['a read version of 3', () => patchStagedByte(READ_VERSION_OFFSET, 3)],
+    // #501: opening these would switch them to WAL through a `home.db-journal`.
+    ['a write version of 1', () => patchStagedByte(WRITE_VERSION_OFFSET, 1)],
+    ['a read version of 1', () => patchStagedByte(READ_VERSION_OFFSET, 1)],
+    [
+      'a whole database in DELETE mode (versions 1 and 1)',
+      () => {
+        const client = new Database(stagedPath);
+        client.pragma('journal_mode = DELETE');
+        client.close();
+      },
+    ],
     ['a schema format of 0', () => patchStagedField(SCHEMA_FORMAT_OFFSET, 0)],
     ['a schema format of 5', () => patchStagedField(SCHEMA_FORMAT_OFFSET, 5)],
     ['a schema format of 256 (low byte 0)', () => patchStagedField(SCHEMA_FORMAT_OFFSET, 256)],
@@ -557,16 +568,6 @@ describe('checkStagedBackup: R4 before the open (ADR-0014 §5)', () => {
       expect(ports.statements).toEqual([]);
     },
   );
-
-  it.each([
-    ['write', WRITE_VERSION_OFFSET],
-    ['read', READ_VERSION_OFFSET],
-  ])('passes a file format %s version of 1', async (_case, offset) => {
-    writeStagedCopy();
-    patchStagedByte(offset, 1);
-
-    expect(await check()).toMatchObject({ deviceLocalRows: 1 });
-  });
 
   it('gives restore-check-failed with R4 when the header port rejects', async () => {
     writeStagedCopy();
@@ -1110,10 +1111,9 @@ describe('checkStagedBackup: what is on disk if the app ends (#421)', () => {
   const leftOnDisk = (): LeftOnDisk => ({
     logBytes: existsSync(`${stagedPath}-wal`) ? readFileSync(`${stagedPath}-wal`).length : 0,
     hasJournal: existsSync(`${stagedPath}-journal`),
-    headerPasses:
-      checkRestoreHeader(
-        Uint8Array.from(readFileSync(stagedPath).subarray(0, SQLITE_HEADER_BYTES)),
-      ) === null,
+    headerPasses: isUnusedStagingHeader(
+      Uint8Array.from(readFileSync(stagedPath).subarray(0, SQLITE_HEADER_BYTES)),
+    ),
   });
 
   const NO_SIGN_OF_USE: LeftOnDisk = { logBytes: 0, hasJournal: false, headerPasses: true };
@@ -1157,6 +1157,31 @@ describe('checkStagedBackup: what is on disk if the app ends (#421)', () => {
       expect(stagedChecks()).toEqual({ integrity: [{ integrity_check: 'ok' }], foreignKeys: [] });
     },
   );
+
+  // Why `isUnusedStagingHeader` takes 1/1, which a restore refuses in a backup (#501).
+  it('has the file format versions 1 and 1 while R7 writes, which no backup may have', async () => {
+    writeStagedCopy();
+    const headers: Uint8Array[] = [];
+    const ports = nodePorts({
+      wrap: (db) =>
+        failingWhen(db, {
+          matches: (text) => {
+            if (text.startsWith('delete from "device_local"')) {
+              headers.push(Uint8Array.from(readFileSync(stagedPath).subarray(0, 100)));
+            }
+            return false;
+          },
+          error: null,
+        }),
+    });
+
+    await check(ports);
+
+    const [header = new Uint8Array(0)] = headers;
+    expect([header[WRITE_VERSION_OFFSET], header[READ_VERSION_OFFSET]]).toEqual([1, 1]);
+    expect(isUnusedStagingHeader(header)).toBe(true);
+    expect(checkRestoreHeader(header)).not.toBeNull();
+  });
 
   it('leaves no log and no journal if the connection cannot be closed', async () => {
     writeStagedCopy(0);

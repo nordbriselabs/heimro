@@ -19,9 +19,9 @@
  * Layout as SQLite 3.53.3 (expo-sqlite 58.0.18) defines it: the magic `SQLite format 3` and
  * U+0000 at offset 0 (`SQLITE_FILE_HEADER`), then 4-byte big-endian fields at offset
  * 36 + 4 × index (`BTREE_DEFAULT_CACHE_SIZE` 3, `BTREE_TEXT_ENCODING` 5, `BTREE_USER_VERSION` 6,
- * `BTREE_APPLICATION_ID` 8). Internal, except `SQLITE_HEADER_BYTES` and `checkRestoreHeader`, which
- * `src/index.ts` exports: the app's adapters read the bytes, and a restore checks them before it
- * creates `home.db` (ADR-0055 §2).
+ * `BTREE_APPLICATION_ID` 8). Internal, except what `src/index.ts` exports: `SQLITE_HEADER_BYTES`,
+ * since the app's adapters read the bytes; `checkRestoreHeader`, which a restore runs before it
+ * creates `home.db` (ADR-0055 §2); and `isUnusedStagingHeader` for what a restore left behind.
  */
 import { checkFailure, type CheckFailure } from './check-failure';
 
@@ -56,8 +56,11 @@ const REQUIRED_FIELDS: readonly RequiredField[] = [
   { offset: APPLICATION_ID_OFFSET, value: 0 },
 ];
 
-/** The highest file format write and read version (bytes 18 and 19) SQLite opens read-write. */
-const MAX_FILE_FORMAT_VERSION = 2;
+/**
+ * The file format write and read version (bytes 18 and 19) of a database in WAL mode; 1 is a
+ * rollback journal. Also the highest version SQLite opens read-write.
+ */
+const WAL_FILE_FORMAT_VERSION = 2;
 
 /** Offsets of the file format write and read versions, one byte each. */
 const FILE_FORMAT_WRITE_VERSION_OFFSET = 18;
@@ -130,27 +133,52 @@ export function isSqliteHeader(header: Uint8Array): boolean {
  * 1. exactly 100 bytes with the magic: the file passed R3, so other bytes are the backup's, not
  *    the adapter's error as in B3;
  * 2. the fields of `checkHeader`;
- * 3. the file format write and read versions (bytes 18 and 19) at most 2: a write version above
- *    it opens the file read-only, so the WAL switch would fail with a listed code on every retry;
+ * 3. the file format write and read versions (bytes 18 and 19) both 2, which is WAL mode (ADR-0014,
+ *    addendum of #501): the setup would switch any other file to WAL through a `home.db-journal`,
+ *    whose delete SQLite does not sync, so a power loss could bring it back and roll old pages into
+ *    the data. A write version above 2 opens the file read-only, so the setup would fail with a
+ *    listed code on every retry;
  * 4. the schema format number at offset 44 from 1 to 4, compared as the whole 32-bit value
  *    (SQLite reads only its low byte, so 256 would pass as 0 and 261 fail as 5).
  *
  * B3 output (WAL mode, format 4) passes every rule, so no backup an app writes is rejected.
  */
 export function checkRestoreHeader(header: Uint8Array): CheckFailure | null {
-  if (!isSqliteHeader(header)) return checkFailure('header');
-  if (checkHeader(header) !== null) return checkFailure('header');
-  return hasReadableFormat(header) ? null : checkFailure('header');
+  const isAccepted =
+    isSqliteHeader(header) &&
+    checkHeader(header) === null &&
+    fileFormatVersions(header).every((version) => version === WAL_FILE_FORMAT_VERSION) &&
+    hasReadableSchemaFormat(header);
+  return isAccepted ? null : checkFailure('header');
 }
 
-/** Rules 3 and 4 of `checkRestoreHeader`, on a header of exactly 100 bytes. */
-function hasReadableFormat(header: Uint8Array): boolean {
+/**
+ * Whether `header` is one that a restore which ended early leaves in its `restore-staging/`: the
+ * rules of `checkRestoreHeader`, but with file format versions below 2 too. R5 to R7 write to the
+ * staged copy with a journal in memory, and its header says 1 and 1 until the switch back to WAL
+ * (ADR-0053, addendum of #421). Never use it to accept a backup.
+ */
+export function isUnusedStagingHeader(header: Uint8Array): boolean {
+  return (
+    isSqliteHeader(header) &&
+    checkHeader(header) === null &&
+    fileFormatVersions(header).every((version) => version <= WAL_FILE_FORMAT_VERSION) &&
+    hasReadableSchemaFormat(header)
+  );
+}
+
+/** The file format write and read versions of a header of exactly 100 bytes. */
+function fileFormatVersions(header: Uint8Array): readonly number[] {
   const fields = new DataView(header.buffer, header.byteOffset, header.byteLength);
-  const writeVersion = fields.getUint8(FILE_FORMAT_WRITE_VERSION_OFFSET);
-  const readVersion = fields.getUint8(FILE_FORMAT_READ_VERSION_OFFSET);
-  if (writeVersion > MAX_FILE_FORMAT_VERSION || readVersion > MAX_FILE_FORMAT_VERSION) {
-    return false;
-  }
+  return [
+    fields.getUint8(FILE_FORMAT_WRITE_VERSION_OFFSET),
+    fields.getUint8(FILE_FORMAT_READ_VERSION_OFFSET),
+  ];
+}
+
+/** Rule 4 of `checkRestoreHeader`, on a header of exactly 100 bytes. */
+function hasReadableSchemaFormat(header: Uint8Array): boolean {
+  const fields = new DataView(header.buffer, header.byteOffset, header.byteLength);
   const schemaFormat = fields.getUint32(SCHEMA_FORMAT_OFFSET);
   return schemaFormat >= MIN_SCHEMA_FORMAT && schemaFormat <= MAX_SCHEMA_FORMAT;
 }
