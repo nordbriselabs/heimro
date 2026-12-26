@@ -24,8 +24,8 @@ photo of the same shot. Found in the code, not seen on a device.
 
 ## Decision
 
-A retry after a failed create decides by the file and by what the failed creates of this save can
-have stored:
+A retry after a failed create decides by the file and by what the failed creates with this file's ID
+can have stored:
 
 | The file                       | No create can have stored a row | A create may have stored a row    |
 | ------------------------------ | ------------------------------- | --------------------------------- |
@@ -42,9 +42,12 @@ trashed parent, a mismatch), or when it ended with `write-failed` at `begin` or 
 rolled back. **It may have stored the row** after `write-failed` at `commit`, after `rollback-failed`,
 which can follow a failed `COMMIT`, and after every error not listed here.
 
-The save remembers that a row may exist and says so with every later failure. The message then does
-not claim that the photo is not saved, and asks the user to look for it before taking it again. A
-missing file ends this: the app deletes only files that no row names, so no row has that ID.
+The save remembers each ID whose row may exist, and says so with every later failure while there is
+at least one. The message then does not claim that the photo is not saved, and asks the user to look
+for it before taking it again. A missing file ends this for its own ID only: the app deletes only
+files that no row names, so no row has that ID. It says nothing about an earlier ID of the same save.
+An ID given up for a new one because its file changed is not looked at again, so it stays remembered
+until the save ends.
 
 ## Alternatives
 

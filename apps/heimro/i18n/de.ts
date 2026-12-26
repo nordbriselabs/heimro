@@ -431,7 +431,7 @@ export const de = {
       writesBlocked:
         'Das Foto ist vielleicht schon gespeichert. Heimro kann das gerade nicht prüfen, weil es Daten aus einem Backup wiederherstellt oder die Daten für den Support schreibt. Warten, bis der Vorgang abgeschlossen ist, dann erneut versuchen.',
       targetMissing:
-        'Das Foto ist vielleicht schon gespeichert. Die gewählte Stelle, zum Beispiel die Wand oder der Raum, gibt es aber nicht mehr, oder sie liegt im Papierkorb. Liegt sie im Papierkorb, sie dort wiederherstellen und zuerst bei ihren Fotos nachsehen. Fehlt das Foto dort, erneut versuchen.',
+        'Das Foto ist vielleicht schon gespeichert. Die gewählte Stelle, zum Beispiel die Wand oder der Raum, gibt es aber nicht mehr, oder sie liegt im Papierkorb. Liegt sie im Papierkorb, sie dort wiederherstellen und zuerst bei ihren Fotos nachsehen. Fehlt das Foto dort, erneut versuchen. Gibt es die Stelle nicht mehr, abbrechen und zuerst bei den übrigen Fotos des Zuhauses nachsehen. Nur wenn das Foto dort fehlt, es für eine andere Stelle erneut aufnehmen oder erneut auswählen.',
       storageFull:
         'Das Foto ist vielleicht schon gespeichert. Heimro konnte das nicht prüfen, weil auf dem Gerät kein Speicher mehr frei ist. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut versuchen. Heimro dabei nicht schließen. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
       rowNotCreated:

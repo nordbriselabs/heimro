@@ -34,6 +34,7 @@ const ROOM = '019a0000-0000-7000-8000-0000000000b1';
 const WALL = '019a0000-0000-7000-8000-0000000000c1';
 const FIRST_ID = '019a0000-0000-7000-8000-000000000001';
 const SECOND_ID = '019a0000-0000-7000-8000-000000000002';
+const THIRD_ID = '019a0000-0000-7000-8000-000000000003';
 const TAKEN_AT = 1_795_107_600_000;
 
 const pathOf = (id: EntityId): string => `${DATA}/files/photo/${id}.jpg`;
@@ -100,7 +101,7 @@ function setUp(over: Partial<PhotoSaveDeps> = {}) {
       return { ok: true, value: { id, ...input } as unknown as Photo };
     },
   };
-  const ids = [FIRST_ID, SECOND_ID];
+  const ids = [FIRST_ID, SECOND_ID, THIRD_ID];
   const fileStat = {
     lstat: (path: string) => {
       const entry = tree.lstat(path);
@@ -533,6 +534,93 @@ describe('a failed create', () => {
     free = 0;
 
     await expect(save.save()).resolves.toEqual(failedWith('low-storage', maybeSaved));
+  });
+
+  describe('over several IDs', () => {
+    type Test = ReturnType<typeof setUp>;
+    /** How the create of one ID failed, and how its file is at the next attempt. */
+    interface Attempt {
+      readonly create: 'unclear, row stored' | 'unclear, no row' | 'refused';
+      readonly file: 'missing' | 'changed' | 'unreadable';
+    }
+    const planCreate = ({ failCreate }: Test, create: Attempt['create']): void => {
+      if (create === 'refused') failCreate(new WritesBlockedError());
+      else failCreate(COMMIT_FAILED, create === 'unclear, row stored');
+    };
+    const changeFile = ({ tree }: Test, id: EntityId, file: Attempt['file']): void => {
+      if (file === 'missing') tree.remove(pathOf(id));
+      else if (file === 'changed') tree.addFile(pathOf(id), 3);
+      else tree.failOn('lstat', pathOf(id), platformError());
+    };
+
+    it('still says that the first may be saved when only the file of the second is missing', async () => {
+      let free = STORAGE_RESERVE_BYTES;
+      const test = setUp({ availableDiskSpace: () => free });
+      const save = test.open();
+      planCreate(test, 'unclear, row stored');
+      await save.save();
+      changeFile(test, FIRST_ID, 'changed');
+      planCreate(test, 'refused');
+      await expect(save.save()).resolves.toEqual(failedWith('writes-blocked', true));
+      changeFile(test, SECOND_ID, 'missing');
+      free = 0;
+
+      await expect(save.save()).resolves.toEqual(failedWith('low-storage', true));
+      expect([...test.rows.keys()]).toEqual([FIRST_ID]);
+    });
+
+    const creates = ['unclear, row stored', 'unclear, no row', 'refused'] as const;
+    const files = ['missing', 'changed', 'unreadable'] as const;
+    // The app deletes only files that no row names, so a stored row never misses its file.
+    const attempts: Attempt[] = creates
+      .flatMap((create) => files.map((file) => ({ create, file })))
+      .filter(({ create, file }) => create !== 'unclear, row stored' || file !== 'missing');
+    const mayExist = ({ create, file }: Attempt): boolean =>
+      create !== 'refused' && file !== 'missing';
+    const keepsItsId = (attempt: Attempt): boolean =>
+      mayExist(attempt) && attempt.file === 'unreadable';
+    const cases = attempts
+      .filter((first) => !keepsItsId(first))
+      .flatMap((first) =>
+        attempts.map((second): [string, Attempt, Attempt] => [
+          `${first.create} and ${first.file}, then ${second.create} and ${second.file}`,
+          first,
+          second,
+        ]),
+      );
+
+    it.each(cases)('knows whether a row may exist: %s', async (_name, first, second) => {
+      let free = STORAGE_RESERVE_BYTES;
+      const test = setUp({ availableDiskSpace: () => free });
+      const save = test.open();
+      planCreate(test, first.create);
+      await save.save();
+      changeFile(test, FIRST_ID, first.file);
+      planCreate(test, second.create);
+      await save.save();
+      changeFile(test, SECOND_ID, second.file);
+      free = 0;
+
+      const maybeSaved = mayExist(first) || mayExist(second);
+      await expect(save.save()).resolves.toEqual(
+        failedWith(keepsItsId(second) ? 'storage-unavailable' : 'low-storage', maybeSaved),
+      );
+      expect(maybeSaved || test.rows.size === 0).toBe(true);
+    });
+
+    it('takes a new file when the unreadable one certainly has no row, whatever the first has', async () => {
+      const test = setUp();
+      const save = test.open();
+      planCreate(test, 'unclear, no row');
+      await save.save();
+      changeFile(test, FIRST_ID, 'changed');
+      planCreate(test, 'refused');
+      await save.save();
+      changeFile(test, SECOND_ID, 'unreadable');
+
+      await expect(save.save()).resolves.toEqual({ kind: 'saved', photoId: THIRD_ID });
+      expect([...test.rows.keys()]).toEqual([THIRD_ID]);
+    });
   });
 
   it.each<[string, unknown]>([
