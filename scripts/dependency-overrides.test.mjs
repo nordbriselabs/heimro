@@ -1,11 +1,11 @@
-// The security overrides in `pnpm-workspace.yaml` give three packages a dependency that is a major
-// version newer than the one they ask for (#278). These tests run the calling packages on it, so
-// an incompatible version fails here and not in an iOS prebuild. The input that triggered the
-// advisory is included where the old version contained the vulnerable code. All three newer
+// The security overrides in `pnpm-workspace.yaml` give some packages a dependency that is a major
+// version newer than the one they ask for (#278, #532). These tests run the calling packages on it,
+// so an incompatible version fails here and not in an iOS prebuild. The input that triggered the
+// advisory is included where the old version contained the vulnerable code. All these newer
 // versions are ES modules that a CommonJS package loads with `require`.
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { createRequire, registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -35,6 +35,113 @@ test('css-select selects with the overridden css-what', () => {
   assert.deepEqual(selectAll('*[color], *[fill], *[stroke]', svg), [path, circle]);
   assert.deepEqual(selectAll('svg > g circle, #one.x', svg), [path, circle]);
   assert.deepEqual(selectAll('path + g:has(circle), path:not(.x)', svg), [group]);
+});
+
+test('css-select reads the tree with the overridden domutils as its default adapter', () => {
+  const cssSelect = require('css-select');
+  const text = { type: 'text', data: 'Hallo', parent: null, next: null, prev: null };
+  const span = element('tspan', { id: 'one' }, [text]);
+  const label = element('text', {}, [span]);
+  const line = element('line');
+  const svg = element('svg', {}, [label, line]);
+
+  // The default export is `selectAll`; react-native-svg/css imports it.
+  assert.deepEqual(cssSelect.default('text', svg), [label]);
+  assert.deepEqual(cssSelect.selectAll(':contains("Hallo")', svg), [label, span]);
+  assert.deepEqual(cssSelect.selectAll('line:last-child, text:first-child', svg), [label, line]);
+  assert.deepEqual(cssSelect.selectAll('text ~ line, text + line', svg), [line]);
+  // Nodes inside another given node are searched only once.
+  assert.deepEqual(cssSelect.selectAll('[id="one"]', [svg, label]), [span]);
+  assert.equal(cssSelect.selectOne('line', svg), line);
+  assert.equal(cssSelect.is(span, 'text > #one'), true);
+  assert.equal(cssSelect.is(line, 'text > #one'), false);
+});
+
+test('domutils walks deeply nested documents (GHSA-5pwf-qwq7-cwxj, GHSA-f3vc-4w2g-4762)', () => {
+  const domutils = createRequire(require.resolve('css-select'))('domutils');
+  const text = { type: 'text', data: 'x', parent: null, next: null, prev: null };
+  const leaf = element('path', {}, [text]);
+  let root = leaf;
+  for (let depth = 0; depth < 20_000; depth++) root = element('g', {}, [root]);
+  const isLeaf = (node) => node === leaf;
+
+  // Compared with `===`: printing a tree this deep in a failure message would itself overflow.
+  assert.ok(domutils.findOne(isLeaf, [root]) === leaf);
+  assert.ok(domutils.existsOne(isLeaf, [root]));
+  assert.equal(domutils.getText(root), 'x');
+  assert.equal(domutils.textContent(root), 'x');
+  assert.equal(domutils.innerText(root), 'x');
+});
+
+/**
+ * Loads react-native-svg/css with a stub for `react-native`, whose Flow source Node cannot run.
+ * XML parser, style code, adapter and css-select are the real ones.
+ */
+function loadSvgCss() {
+  const url = 'heimro-stub:react-native';
+  const source = `
+    const stub = new Proxy(function () {}, {
+      get: (target, key) => target[key] ?? (typeof key === 'symbol' ? undefined : stub),
+      apply: () => stub,
+    });
+    module.exports = stub;`;
+  const hooks = registerHooks({
+    resolve: (specifier, context, next) =>
+      specifier === 'react-native' ? { url, shortCircuit: true } : next(specifier, context),
+    load: (loaded, context, next) =>
+      loaded === url ? { format: 'commonjs', source, shortCircuit: true } : next(loaded, context),
+  });
+  try {
+    const { parse } = require('react-native-svg');
+    const { inlineStyles } = require('react-native-svg/css');
+    // The same call as in SvgCss and SvgWithCss.
+    return (xml) => parse(xml, inlineStyles);
+  } finally {
+    hooks.deregister();
+  }
+}
+
+test('react-native-svg/css applies <style> with its own adapter on the overridden css-select', () => {
+  const parseWithCss = loadSvgCss();
+  const svg = parseWithCss(`<svg>
+    <style>
+      :root { --main: #123456 }
+      path { fill: red; stroke-width: 2 }
+      .a { fill: green }
+      #one { fill: blue }
+      g > circle { fill: yellow }
+      path + rect[mask="m"] { fill: pink }
+      g line { stroke: black }
+      .own { fill: gray; stroke: gray !important }
+      linearGradient { color: teal }
+      lineargradient { color: navy }
+    </style>
+    <path class="a"/>
+    <path class="a" id="one"/>
+    <rect mask="m"/>
+    <rect mask="m"/>
+    <g><circle/><g><line/></g></g>
+    <circle/>
+    <path class="own" style="fill:orange;stroke:orange"/>
+    <linearGradient/>
+    <ellipse fill="var(--main)"/>
+  </svg>`);
+  // React elements; the first one is the `<style>`.
+  const [, one, two, pink, plain, group, circle, own, gradient, ellipse] = svg.children;
+  const [inner, nested] = group.props.children;
+
+  assert.deepEqual(one.props.style, { fill: 'green', strokeWidth: '2' });
+  assert.deepEqual(two.props.style, { fill: 'blue', strokeWidth: '2' });
+  assert.deepEqual(pink.props.style, { fill: 'pink' });
+  assert.equal(plain.props.style, undefined);
+  assert.deepEqual(inner.props.style, { fill: 'yellow' });
+  assert.deepEqual(nested.props.children[0].props.style, { stroke: 'black' });
+  assert.equal(circle.props.style, undefined);
+  // An inline style wins, except over `!important`.
+  assert.deepEqual(own.props.style, { fill: 'orange', stroke: 'gray', strokeWidth: '2' });
+  // `xmlMode`: tag names are case-sensitive.
+  assert.deepEqual(gradient.props.style, { color: 'teal' });
+  assert.equal(ellipse.props.fill, '#123456');
 });
 
 test('css-what parses deeply nested selectors (GHSA-2xp8-p559-r942)', () => {

@@ -64,14 +64,21 @@ overrides:
   # calls only `transform`/`transformSync` with options esbuild 0.25 still accepts. Dev tooling
   # only. Remove once drizzle-kit drops @esbuild-kit or core-utils requires esbuild >=0.25.0.
   '@esbuild-kit/core-utils>esbuild': ^0.25.12
-  # The next four entries (#278) are major versions that are ES modules only; their CommonJS
+  # The remaining entries (#278, #532) bring major versions that are ES modules only; their CommonJS
   # parents load them with `require`, which every Node version Expo SDK 58 supports can do.
   # `scripts/dependency-overrides.test.mjs` runs each parent on its override.
-  # GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942 and GHSA-9j36-46c5-8qff: css-select 5 (from
-  # react-native-svg, also in 15.16.2) asks for css-what 6; 8.1.0 fixes all three. Only
-  # `react-native-svg/css` loads css-select, and ADR-0042 forbids that subpath, so it is not in the
-  # app bundle. Remove once react-native-svg brings a css-select that requires css-what >=8.1.0.
-  css-select>css-what: ^8.1.0
+  # react-native-svg (also 15.16.2) asks for css-select 5 with domutils 3 and css-what 6:
+  # - domutils, fixed in 4.1.0: GHSA-42h4-gpjh-8xhf, GHSA-67qx-9g9r-35qr, GHSA-qx47-vpjg-465w,
+  #   GHSA-f3vc-4w2g-4762, GHSA-5pwf-qwq7-cwxj and GHSA-pvqx-4ghw-x6gp
+  # - css-what, fixed in 8.1.0: GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942 and GHSA-9j36-46c5-8qff
+  # css-select 5 breaks on domutils 4 (#531), so css-select itself moves to 7. That still allows
+  # vulnerable versions of both, so the two floors keep them on fixed ones. Only
+  # `react-native-svg/css` loads css-select, and ADR-0042 forbids that subpath, so none of this is
+  # in the app bundle. Remove the first entry once react-native-svg itself requires css-select >=7,
+  # and each floor once css-select requires domutils >=4.1.0 or css-what >=8.1.0.
+  react-native-svg>css-select: ^7.0.0
+  css-select@7>domutils: ^4.1.0
+  css-select@7>css-what: ^8.1.0
   # GHSA-rwwr-mcmf-whxp: xcode 4 (from @expo/config-plugins, iOS prebuild only) brings simple-plist
   # with plist 3, which has no binary parser and so not the vulnerable code; 5.0.1 clears the
   # finding. Remove once simple-plist requires plist >=5.0.1 or xcode drops it.
