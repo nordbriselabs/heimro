@@ -22,14 +22,14 @@
  * as a whole, or cleared by its regular `*.zip` and `*.partial` files if a link or another entry
  * type inside refuses that. Nothing is ever followed through a link.
  *
- * With a restore marker or `data.previous/` in the document directory nothing is erased: start-up
- * recovery has not finished that restore yet, and a manual backup may be the last good copy of the data.
- * Only one that this start tolerates (`toleratedMarkers`) stops nothing: that restore is finished.
+ * While a restore may be unfinished nothing is erased, since a manual backup may then be the last good
+ * copy of the data: with `restore-recovery-failed` or nothing in the database slot, or next to a restore
+ * marker or `data.previous/` that this start does not tolerate. Both are asked under the lock
+ * (`isUserDeletionLocked`).
  *
  * Logs: only `name`, `code` and `step` of each error, through `report`; never a `cause`, a
  * `message` or a path (ADR-0012 §11).
  */
-import { isStoppedByRestoreMarker } from '../database/data-folder';
 import { joinPath } from '../database/paths';
 import { BACKUPS_FOLDER, MANUAL_BACKUPS_FOLDER } from './backup-layout';
 import { codeOfError, nameOfError, type ReportBackup } from './backup-service';
@@ -42,6 +42,7 @@ import {
   keptManualBackupFolders,
   type ManualBackupFolder,
 } from './manual-backup-folders';
+import { isUserDeletionLocked, type UserDeletionLockOptions } from './user-deletion-lock';
 
 /** What the screen showed when the user chose a delete, each entry by its `<ms>`. */
 export interface ShownManualBackups {
@@ -69,7 +70,7 @@ export type ChosenFolderRemains = 'nothing' | 'refused-entries' | 'zip';
 export type ShownBackupDeletion =
   /** The delete ran; `remains` says what stayed of the chosen folder. */
   | { readonly status: 'done'; readonly remains: ChosenFolderRemains }
-  /** A restore marker exists: nothing was erased; the user has to restart the app. */
+  /** A restore may be unfinished: nothing was erased; the user has to restart the app. */
   | { readonly status: 'restart-required' };
 
 /** How a further copy's delete ended. */
@@ -81,7 +82,7 @@ export type FurtherCopyDeletion =
    * or the folders could not be judged: nothing was erased, and the screen reads the folders again.
    */
   | { readonly status: 'reload' }
-  /** A restore marker exists: nothing was erased; the user has to restart the app. */
+  /** A restore may be unfinished: nothing was erased; the user has to restart the app. */
   | { readonly status: 'restart-required' };
 
 /** What both deletes need. */
@@ -89,10 +90,10 @@ interface ManualBackupDeleteOptions {
   readonly lock: Pick<DataLock, 'runExclusive'>;
   readonly files: LeftoverFiles;
   /**
-   * The restore markers and `data.previous/` this start opened next to
-   * (`StartedDatabase.toleratedMarkers`), asked under the lock. Without it each of them stops the delete.
+   * What the database slot holds (`heldDatabase`). Read once the lock is held, never before: the
+   * slot can change while the delete waits.
    */
-  readonly toleratedMarkers?: () => readonly string[];
+  readonly heldStart: UserDeletionLockOptions['heldStart'];
   /** The `<ms>` of the entry the user chose to delete. */
   readonly takenAt: number;
   /** Receives every error the delete goes on after, for dev logs. */
@@ -156,7 +157,7 @@ export function deleteShownBackup(options: DeleteShownBackupOptions): Promise<Sh
     return Promise.reject(new InvalidBackupDeleteRequestError());
   }
   return options.lock.runExclusive(async (): Promise<ShownBackupDeletion> => {
-    if (isStoppedByMarker(options)) return { status: 'restart-required' };
+    if (isUserDeletionLocked(options)) return { status: 'restart-required' };
     return { status: 'done', remains: eraseShownBackup(options) };
   }, LETS_WRITES_THROUGH);
 }
@@ -173,7 +174,7 @@ export function deleteShownBackup(options: DeleteShownBackupOptions): Promise<Sh
 export function deleteFurtherCopy(options: DeleteFurtherCopyOptions): Promise<FurtherCopyDeletion> {
   if (!isFolderTime(options.takenAt)) return Promise.reject(new InvalidBackupDeleteRequestError());
   return options.lock.runExclusive(async (): Promise<FurtherCopyDeletion> => {
-    if (isStoppedByMarker(options)) return { status: 'restart-required' };
+    if (isUserDeletionLocked(options)) return { status: 'restart-required' };
     return eraseFurtherCopy(options);
   }, LETS_WRITES_THROUGH);
 }
@@ -181,16 +182,6 @@ export function deleteFurtherCopy(options: DeleteFurtherCopyOptions): Promise<Fu
 /** Whether `takenAt` names a manual-backup folder. */
 function isFolderTime(takenAt: number): boolean {
   return Number.isSafeInteger(takenAt) && isManualBackupFolderName(String(takenAt));
-}
-
-/**
- * Whether a restore marker or `data.previous/` that this start does not tolerate sits in the document
- * directory.
- *
- * @throws whatever listing the document directory throws.
- */
-function isStoppedByMarker({ files, toleratedMarkers }: ManualBackupDeleteOptions): boolean {
-  return isStoppedByRestoreMarker(files.list(files.documentDirectory), toleratedMarkers?.());
 }
 
 /** The path of `backups/manual/`. */
@@ -220,7 +211,7 @@ function judgeOrNull(
   }
 }
 
-/** The steps of a shown backup's delete, under the lock and after the marker check. */
+/** The steps of a shown backup's delete, under the lock and after `isUserDeletionLocked`. */
 function eraseShownBackup(options: DeleteShownBackupOptions): ChosenFolderRemains {
   const { files, takenAt } = options;
   const reportError = reporterFor(options.report, SHOWN_BACKUP_STEP);
@@ -279,7 +270,7 @@ function isGone(
   }
 }
 
-/** The steps of a further copy's delete, under the lock and after the marker check. */
+/** The steps of a further copy's delete, under the lock and after `isUserDeletionLocked`. */
 function eraseFurtherCopy(options: DeleteFurtherCopyOptions): FurtherCopyDeletion {
   const { files, takenAt } = options;
   const reportError = reporterFor(options.report, FURTHER_COPY_STEP);
