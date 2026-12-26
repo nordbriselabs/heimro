@@ -23,6 +23,11 @@
   - [ADR-0058](0058-keep-the-photo-id-while-its-file-cannot-be-checked.md): its scope is the photo
     save; its table, the remembered IDs and its message apply to `DocumentRepository.create` too
     (§1, §3).
+  - [ADR-0026](0026-purge-and-orphaned-files.md) §4: the purge's file step gets one more step, the
+    emptying of `document-out/`, with the fixed code `documentCopiesCleanupFailed` (§8).
+  - [ADR-0012](0012-backup-format-and-restore.md) §4 (R11, the swap by renames, as amended by
+    [ADR-0029](0029-keep-old-data-when-the-safety-backup-is-missing.md)): the step that swaps the
+    data folder also empties `document-out/`, with the same fixed code (§8).
 - **Related:** #464 (this decision), proposal #455, #476 (document photo), #477 (PDF), #478 (view,
   open, share), #502 and #510 (file dialog), #469 (document repository);
   [ADR-0011](0011-data-access-migrations-and-storage.md) §8,
@@ -108,8 +113,8 @@ The picked copy is checked before the form opens, in a pure function plus one fi
 by the bytes of the copy alone:
 
 1. **A regular file.** `lstat` of the copy is a `file` (never a link), its real path lies directly
-   in `realpath(<cache>)/DocumentPicker/`, and its name has the picker's form (§3, "The source
-   path").
+   in `realpath(<cache>)/DocumentPicker/`, and its name begins with the picker's UUID (§3, "The
+   source path"). What follows the UUID is not checked.
 2. **Size.** The size `lstat` reports is at least 1 byte and at most the limit of §3.
 3. **Header.** Bytes 0–4 are `%PDF-`, byte 5 is `1` or `2`, byte 6 is `.`, byte 7 is a digit.
    Nothing may stand before the header.
@@ -190,9 +195,13 @@ by the bytes of the copy alone:
   - **The source path is checked like the destination.** `index.ts` refuses a `sourcePath` that is
     not absolute, holds a NUL, or has a `.` or `..` segment, before any native call. The file
     service passes a source only if it comes from a `VerifiedPdf` and its real path lies directly
-    in `realpath(<cache>)/DocumentPicker/` (no subfolder). The copy's name must be what the picker
-    writes, a UUID plus an extension of ASCII letters and digits; a name with any other character
-    ends the check of §2 with `not-a-pdf` and never reaches a native call.
+    in `realpath(<cache>)/DocumentPicker/` (no subfolder). The name check covers only the UUID at
+    the start of the copy's name, in upper or lower case, as in ADR-0044 "Picking": the extension
+    comes from another app, so a name with any extension or with none is accepted, and a valid PDF
+    is never refused for it (§2). A name that does not begin with a UUID is not the picker's; it
+    ends the check of §2 with `not-a-pdf` and never reaches a native call. The name carries no
+    security: that rests on `lstat` showing a regular file, on the real path directly in the
+    folder, on the path rules of `index.ts` above and on `O_NOFOLLOW`.
   - So the memory a PDF save needs is one 64 KiB buffer in native code plus one chunk at a time in
     JavaScript for the digests, whatever the size of the file.
 
@@ -216,8 +225,9 @@ by the bytes of the copy alone:
   as ADR-0035 §1, amended by ADR-0058, says: the table of ADR-0058 applies to
   `DocumentRepository.create`, with the remembered IDs and the message that does not claim "nicht
   gespeichert" (§1). A reused ID means the same stored file; steps 1–6 are not run again for it.
-  "Erneut versuchen" uses the same `VerifiedPdf` and the same input and never
-  creates a second document.
+  "Erneut versuchen" uses the same `VerifiedPdf` and the same input and creates no second
+  document, except in the one case ADR-0058 leaves open: the row was stored, and its file then has
+  another size or is no regular file. The retry then takes a new ID (see "Residual risks").
 
 - **The cache copy** is only read. It stays while the form or a save of it is open, and is deleted
   when the row exists, when the user discards or leaves, when a check fails, and at every start
@@ -318,8 +328,7 @@ of "A missing or wrong file" below. The content check of §6 guards only what le
     `Context.revokeUriPermission(<root URI of the provider's one path>, FLAG_GRANT_READ_URI_PERMISSION)`.
     By the documentation this ends every grant for that URI and for all URIs below it, so it needs
     no memory of the last URI and works after a restart of the app. The app calls it before
-    **every** emptying of `document-out/` (§8) that follows an `openPdf`, and in step 1b at every
-    start. A failure is a fixed code and never stops the emptying. What it cannot do: an app that
+    **every** emptying of `document-out/` (§8), and in step 1b at every start. A failure is a fixed code and never stops the emptying. What it cannot do: an app that
     already holds the file open, or copied it, keeps what it has. `expo-sharing` grants and never
     revokes (ADR-0044); for shared copies that stays as it is, since their URIs belong to its
     provider.
@@ -329,7 +338,9 @@ of "A missing or wrong file" below. The content check of §6 guards only what le
   - Errors are fixed codes (`no-viewer`, `cannot-preview`, `refused-path`, `failed`) without path,
     URI, `message` or `cause`. One adapter file imports the module, and it accepts only the branded
     value of §6. On Android the adapter's open function also takes a branded confirmation value
-    that only the confirmed notice creates, so no code path reaches `openPdf` without it.
+    that only the confirmed notice creates, so no code path reaches `openPdf` without it. The value
+    is good for one call and for one document: it holds that document's ID, the adapter refuses it
+    for another document, and the call uses it up, so the same value opens nothing a second time.
 - **What a PDF never may do in Heimro:**
   - Heimro's own code never parses, renders or executes it: no WebView, no pdf.js, no PDF
     library, no JavaScript engine, in any version without a new ADR. **In which process Quick Look
@@ -499,8 +510,9 @@ Jest tests, added by the PR that adds the code they guard:
    untrusted fields set to misleading values change no result and appear in no failure or log line.
 3. **PDF save:** the recorded order is copy, `lstat`, compare, sync, create; a digest that differs,
    a missing cache copy and too little storage each leave no row; nothing but a `VerifiedPdf`
-   reaches the write; a source path outside `DocumentPicker/`, in a subfolder of it, or with an
-   unexpected character in its name reaches no native call. **Retry after a failed create, for a
+   reaches the write; a source path outside `DocumentPicker/`, in a subfolder of it, or whose name
+   does not begin with a UUID reaches no native call; a name with a UUID and an unusual extension
+   (a space, a second dot, a `~`) or with none is accepted. **Retry after a failed create, for a
    photo and for a PDF:** one case per cell of ADR-0058's table. In particular, a create that
    failed at its commit followed by a file that cannot be checked (the module does not load,
    `lstat` throws, `data/files/` is not its folder) fails the attempt, keeps the ID, writes no
@@ -518,7 +530,8 @@ Jest tests, added by the PR that adds the code they guard:
    message holds a path or URI leaves the adapter as a fixed code only. **No `openPdf` without the
    confirmation on Android:** the page calls the module only after the notice was confirmed, on
    every open; cancelling the notice calls nothing and makes no copy; the adapter refuses a call
-   without the branded confirmation value; the Android button's text is the key of "In anderer App
+   without the branded confirmation value, with a value already used for one call, and with a
+   value made for another document; the Android button's text is the key of "In anderer App
    öffnen". **The module's manifest, read as text:** a Jest test reads the module's
    `AndroidManifest.xml` and its paths XML and fails unless the provider has `exported="false"`
    and the authority `${applicationId}.documentviewer`, the paths XML has exactly one path entry
@@ -653,7 +666,10 @@ Added to #59 by the PRs that bring the code, on iOS and on Android (API 26 and a
   is then neither shared nor opened as a PDF, and stays until the user deletes the document. A
   file with `file_type` `image` is still handed to the system's image decoder for display without
   a check, as every wall photo from a backup is (§5). Where Quick Look renders and what it leaves
-  behind is unchecked (§10), and so is the system's copy of a picked file on iOS (§7).
+  behind is unchecked (§10), and so is the system's copy of a picked file on iOS (§7). A retry
+  after a failed create can store a document twice in the one case of ADR-0058 ("Consequences"):
+  the row was committed, and its file then has another size or is no regular file (§3). That needs
+  damage from outside; the second, whole document is the smaller harm.
 - **Re-examine** when a document should hold several files, when text recognition or the PDF export
   (F6) reads stored PDFs, when users report refused PDFs or the limit, when the device check of
   §10 measures more than 10 seconds for checking plus saving a 50 MiB PDF, or more than 5 seconds
