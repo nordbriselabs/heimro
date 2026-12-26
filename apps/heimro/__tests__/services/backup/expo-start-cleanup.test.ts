@@ -246,8 +246,8 @@ describe('requestStartCleanup', () => {
     markFirstScreenShown();
 
     await expect(run).resolves.toBe('done');
-    // Once by each of steps 1, 1a, 1b, 2 and 3, on first use.
-    expect(mockedLoad).toHaveBeenCalledTimes(5);
+    // Once by each of steps 1, 1b, 2 and 3 and by both folders of step 1a, on first use.
+    expect(mockedLoad).toHaveBeenCalledTimes(6);
     expect(entriesBelow(`${DOCUMENTS}/restore-staging`)).toEqual([]);
     expect(fake.tree.has(GUARD_URI)).toBe(false);
     expect(entriesBelow(DATA)).toEqual([`${DOCS}/data`, `${DOCS}/data/home.db`]);
@@ -261,7 +261,7 @@ describe('requestStartCleanup', () => {
 
     expect(requestStartCleanup()).toBe(first);
     await first;
-    expect(mockedLoad).toHaveBeenCalledTimes(5);
+    expect(mockedLoad).toHaveBeenCalledTimes(6);
   });
 
   it.each([
@@ -549,6 +549,22 @@ describe('requestStartCleanup', () => {
       expect(globalThis.__nordbriseWalloryCaptureLock?.isBusy()).toBe(false);
     });
 
+    it("go together with the picker's copies in <cache>/ImagePicker/ (#536)", async () => {
+      holdStart('ready');
+      const picker = `${CACHES}/ImagePicker`;
+      addFile(CRASH_ORIGINAL);
+      addFile(`${picker}/3b241101-e2bb-4255-8caf-4136c566a962.jpeg`);
+      addFile(`${picker}/9F1C2D3E-4A5B-4C6D-8E7F-0123456789AB.HEIC`);
+      markFirstScreenShown();
+
+      await expect(requestStartCleanup()).resolves.toBe('done');
+
+      expect(entriesBelow(PIPELINE)).toEqual([]);
+      expect(entriesBelow(picker)).toEqual([]);
+      expect(entriesBelow(DATA)).toEqual([`${DOCS}/data`, `${DOCS}/data/home.db`]);
+      expect(consoleError).not.toHaveBeenCalled();
+    });
+
     it('are never deleted through a link at the folder name', async () => {
       holdStart('ready');
       const elsewhere = `${DATA}/files/photo`;
@@ -625,7 +641,7 @@ describe('requestStartCleanup', () => {
 
     await expect(requestStartCleanup()).resolves.toBe('done');
 
-    expect(mockedLoad).toHaveBeenCalledTimes(5);
+    expect(mockedLoad).toHaveBeenCalledTimes(6);
     expect(fake.tree.has(GUARD_URI)).toBe(false);
   });
 

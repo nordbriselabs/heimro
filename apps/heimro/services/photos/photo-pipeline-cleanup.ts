@@ -1,15 +1,23 @@
 /**
- * Step 1a of the start cleanup run (ADR-0027 §8, amends ADR-0025 §1): empties
- * `<cache>/photo-pipeline/`, which a crash or kill in the middle of a capture's processing phase
- * can leave with temporary files – among them the original with its EXIF and GPS.
+ * Step 1a of the start cleanup run (ADR-0027 §8 and its addendum on #536, amends ADR-0025 §1):
+ * empties the two cache folders in which an original with its EXIF and GPS can stay behind.
+ * - `<cache>/photo-pipeline/`, after a crash or kill in the middle of a capture's processing phase.
+ * - `<cache>/ImagePicker/`, where `expo-image-picker` copies the picked original: after a copy that
+ *   broke off, a crash or kill before the pipeline moved it, or a move and delete that failed.
  *
  * It decides every delete with `FileStat`, the way `removeSupportData` does for `<cache>/support/`
  * (#250), so nothing is ever deleted through a link: only a `file` entry, by `lstat`, with a name
- * of the pipeline's own form (`isPipelineFileName`) is deleted, one by one, never recursively. The
- * start cleanup run calls it under the data lock and the capture lock, so no capture moves a file
- * in or out while it runs.
+ * of the folder's own form is deleted, one by one, never recursively. The start cleanup run calls it
+ * under the data lock and the capture lock, so no capture moves a file in or out while it runs. The
+ * library copies without that lock, so the picker opens only once the run has ended
+ * (`pick-photo.ts`).
  */
-import { isPipelineFileName, PHOTO_PIPELINE_FOLDER } from '../../domain/photos/pipeline-files';
+import {
+  IMAGE_PICKER_FOLDER,
+  isImagePickerFileName,
+  isPipelineFileName,
+  PHOTO_PIPELINE_FOLDER,
+} from '../../domain/photos/pipeline-files';
 import { joinPath } from '../database/paths';
 import type { FileStat } from '../files/file-stat';
 
@@ -32,11 +40,11 @@ export interface PipelineFolderFiles {
 }
 
 /**
- * `<cache>/photo-pipeline` is not what the pipeline writes, and the unexpected entry was left as
- * it is. `not-a-folder`: the name itself is no folder (a link included) or not the folder it names
- * (a link in a parent folder); nothing was deleted. `unknown-entry`: the folder holds an entry of
- * another name or type (a link, a folder, a socket); every pipeline file was deleted all the same,
- * and the folder stays. `message` holds no path or name.
+ * A folder of step 1a is not what the pipeline or the picker writes, and the unexpected entry was
+ * left as it is. `not-a-folder`: the name itself is no folder (a link included) or not the folder it
+ * names (a link in a parent folder); nothing was deleted. `unknown-entry`: the folder holds an entry
+ * of another name or type (a link, a folder, a socket); every file of its own was deleted all the
+ * same, and the folder stays. `message` holds no path or name.
  */
 export class PipelineFolderUnexpectedError extends Error {
   override readonly name = 'PipelineFolderUnexpectedError';
@@ -44,37 +52,69 @@ export class PipelineFolderUnexpectedError extends Error {
   readonly reason: 'not-a-folder' | 'unknown-entry';
 
   constructor(reason: PipelineFolderUnexpectedError['reason']) {
-    super(`the photo pipeline folder is unexpected: ${reason}`);
+    super(`a cache folder for photos is unexpected: ${reason}`);
     this.reason = reason;
   }
 }
 
+/** One folder of step 1a: directly in the cache directory, with files of one name form. */
+interface PhotoCacheFolder {
+  readonly folder: string;
+  readonly isOwnFileName: (name: string) => boolean;
+}
+
+const PIPELINE: PhotoCacheFolder = {
+  folder: PHOTO_PIPELINE_FOLDER,
+  isOwnFileName: isPipelineFileName,
+};
+const IMAGE_PICKER: PhotoCacheFolder = {
+  folder: IMAGE_PICKER_FOLDER,
+  isOwnFileName: isImagePickerFileName,
+};
+
+/** Empties `<cache>/photo-pipeline/` by the rules of `emptyPhotoCacheFolder`. */
+export function emptyPhotoPipelineFolder(files: PipelineFolderFiles): void {
+  emptyPhotoCacheFolder(files, PIPELINE);
+}
+
 /**
- * Deletes every pipeline file in `<cache>/photo-pipeline/`, then the folder once it is empty.
+ * Empties `<cache>/ImagePicker/` by the rules of `emptyPhotoCacheFolder`. Never call it while the
+ * picker may be open or its result was not processed yet.
+ */
+export function emptyImagePickerFolder(files: PipelineFolderFiles): void {
+  emptyPhotoCacheFolder(files, IMAGE_PICKER);
+}
+
+/**
+ * Deletes every file of the folder's own name form, then the folder once it is empty.
  * - `lstat` of the folder: absent – nothing to do; anything but a folder (a link included) – throws
  *   and deletes nothing.
- * - Its real path must be `realpath(<cache>)/photo-pipeline`, else it throws and deletes nothing.
- * - Each entry whose `lstat` type is `file` and whose name passes `isPipelineFileName` is deleted
- *   as a single file. Any other entry is never followed, entered or deleted; after the files, it
- *   throws `unknown-entry`, and the folder stays.
+ * - Its real path must be `realpath(<cache>)/<folder>`, else it throws and deletes nothing.
+ * - Each entry whose `lstat` type is `file` and whose name passes `isOwnFileName` is deleted as a
+ *   single file. Any other entry is never followed, entered or deleted; after the files, it throws
+ *   `unknown-entry`, and the folder stays.
  *
  * Call it under the data lock and the capture lock. Without a usable `FileStat` the first call to
  * it throws before anything is deleted.
  *
  * @throws {PipelineFolderUnexpectedError} `not-a-folder` (nothing deleted) or `unknown-entry`
- *   (every pipeline file deleted).
+ *   (every file of the folder's own deleted).
  * @throws whatever `FileStat` or the file operations throw.
  */
-export function emptyPhotoPipelineFolder(files: PipelineFolderFiles): void {
-  const folderPath = joinPath(files.cacheDirectory, PHOTO_PIPELINE_FOLDER);
-  const folder = files.fileStat.lstat(folderPath);
-  if (folder === null) return;
-  if (folder.type !== 'directory') throw new PipelineFolderUnexpectedError('not-a-folder');
-  confirmPipelineFolder(files, folderPath);
+function emptyPhotoCacheFolder(
+  files: PipelineFolderFiles,
+  { folder, isOwnFileName }: PhotoCacheFolder,
+): void {
+  const folderPath = joinPath(files.cacheDirectory, folder);
+  const entry = files.fileStat.lstat(folderPath);
+  if (entry === null) return;
+  if (entry.type !== 'directory' || !isFolderItNames(files, folder)) {
+    throw new PipelineFolderUnexpectedError('not-a-folder');
+  }
   let unexpected = false;
   for (const name of files.list(folderPath)) {
     const filePath = joinPath(folderPath, name);
-    if (!isPipelineFileName(name) || files.fileStat.lstat(filePath)?.type !== 'file') {
+    if (!isOwnFileName(name) || files.fileStat.lstat(filePath)?.type !== 'file') {
       unexpected = true;
       continue;
     }
@@ -85,14 +125,10 @@ export function emptyPhotoPipelineFolder(files: PipelineFolderFiles): void {
 }
 
 /**
- * Throws if `<cache>/photo-pipeline`, which `lstat` saw as a folder, is not the folder it names:
- * its real path must be `realpath(<cache>)/photo-pipeline`, so a link in a parent folder is
- * refused too.
+ * Whether `<cache>/<folder>`, which `lstat` saw as a folder, is the folder it names: its real path
+ * must be `realpath(<cache>)/<folder>`, so a link in a parent folder is refused too.
  */
-function confirmPipelineFolder(files: PipelineFolderFiles, folderPath: string): void {
-  const { fileStat } = files;
-  const expected = joinPath(fileStat.realpath(files.cacheDirectory), PHOTO_PIPELINE_FOLDER);
-  if (fileStat.realpath(folderPath) !== expected) {
-    throw new PipelineFolderUnexpectedError('not-a-folder');
-  }
+function isFolderItNames({ cacheDirectory, fileStat }: PipelineFolderFiles, folder: string) {
+  const expected = joinPath(fileStat.realpath(cacheDirectory), folder);
+  return fileStat.realpath(joinPath(cacheDirectory, folder)) === expected;
 }
