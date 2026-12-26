@@ -1,7 +1,8 @@
 // The native side of the `FileTree` port on iOS (ADR-0015, sections 2 and 3; ADR-0026 point 5):
 // `lstat(2)` without following links, `realpath(3)`, a folder listing over `readdir` with a
 // non-following `fstatat` per entry, and `unlink(2)`, as synchronous functions over plain absolute
-// paths.
+// paths; and the asynchronous `syncToStorage` of ADR-0035 §2 (`open`, `fstat`, `fsync`,
+// `fcntl(F_FULLFSYNC)`, `close`).
 //
 // - No `FileManager` and no `fileSystemRepresentation`: the first turns errors into booleans, the
 //   second raises an Objective-C exception on a path it cannot represent, which Swift cannot catch.
@@ -26,8 +27,9 @@ internal final class FileStatException: GenericException<String>, @unchecked Sen
 }
 
 /// The local Expo module `StoredFileStat` (ADR-0015, extended by ADR-0026 point 5). Four
-/// synchronous functions, plus `createDirectory` and the asynchronous `writeNewFile` of ADR-0040;
-/// Debug builds add the functions of the device self-tests (ADR-0015 §7, #205; ADR-0040 §5).
+/// synchronous functions, plus `createDirectory` and the asynchronous `writeNewFile` of ADR-0040
+/// and the asynchronous `syncToStorage` of ADR-0035 §2; Debug builds add the functions of the
+/// device self-tests (ADR-0015 §7, #205; ADR-0040 §5).
 public final class StoredFileStatModule: Module {
   public func definition() -> ModuleDefinition {
     Name("StoredFileStat")
@@ -63,6 +65,13 @@ public final class StoredFileStatModule: Module {
     // JS array during the write cannot change what is written (ADR-0040 §1).
     AsyncFunction("writeNewFile") { (path: String, bytes: Data) throws in
       try guarded { try writeNewFileEntry(path, bytes) }
+    }
+
+    // ADR-0035 §2: asynchronous, so the flush to storage runs off the JavaScript thread. A `Void`
+    // result reaches JS as `undefined`.
+    AsyncFunction("syncToStorage") {
+      (filePath: String, topDirectory: String, expectedSize: Double) throws in
+      try guarded { try syncFileToStorage(filePath, topDirectory, expectedSize) }
     }
 
     // ADR-0046 §5: the restart latch, in release builds too. No path, no file. Deliberately no
@@ -380,6 +389,134 @@ private func checkWrittenFile(_ descriptor: Int32, expectedSize: Int) throws {
   }
 }
 
+/// The largest size a JS number holds exactly (`Number.MAX_SAFE_INTEGER`).
+private let maxSafeSize: Double = 9_007_199_254_740_991
+
+/// The byte value of `/`.
+private let slashByte = UInt8(ascii: "/")
+
+/// Flushes the regular file at `filePath`, whose size must be `expectedSize`, and every folder
+/// from its parent up to and including `topDirectory` to storage (ADR-0035 §2 "Native steps"):
+/// 1. open the file with `O_RDONLY | O_NOFOLLOW | O_CLOEXEC`, `fstat` it (a regular file of
+///    `expectedSize` bytes), `fsync` it; its descriptor stays open until step 3;
+/// 2. each folder: open with `O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_DIRECTORY`, `fstat` (a
+///    folder), `fsync`, close;
+/// 3. `fcntl(F_FULLFSYNC)` on the file's descriptor, once, so the drive writes its buffers to
+///    permanent storage; then the file's descriptor is closed.
+/// Every error throws, a failed `close` too; no error holds a path.
+private func syncFileToStorage(_ filePath: String, _ topDirectory: String, _ expectedSize: Double)
+  throws
+{
+  try refuseNul(filePath)
+  try refuseNul(topDirectory)
+  let size = try checkedSize(expectedSize)
+  let folders = try foldersUpTo(filePath, topDirectory)
+  try withDescriptor(filePath, O_RDONLY | O_NOFOLLOW | O_CLOEXEC) { (file: Int32) throws -> Void in
+    let info = try fstatDescriptor(file)
+    if info.st_mode & S_IFMT != S_IFREG {
+      throw FileStatException("NotRegularFile")
+    }
+    if info.st_size != size {
+      throw FileStatException("SizeMismatch")
+    }
+    try fsyncDescriptor(file)
+    for folder in folders {
+      try withDescriptor(folder, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_DIRECTORY) {
+        (directory: Int32) throws -> Void in
+        if try fstatDescriptor(directory).st_mode & S_IFMT != S_IFDIR {
+          throw FileStatException("NotDirectory")
+        }
+        try fsyncDescriptor(directory)
+      }
+    }
+    if fcntl(file, F_FULLFSYNC) == -1 {
+      let failure = errno
+      throw FileStatException(errnoName(failure))
+    }
+  }
+}
+
+/// `expectedSize` as a file size: a whole number from 0 to `Number.MAX_SAFE_INTEGER`. `index.ts`
+/// refuses anything else first; `NaN` fails every comparison and is refused here too.
+private func checkedSize(_ expectedSize: Double) throws -> off_t {
+  guard expectedSize >= 0, expectedSize <= maxSafeSize,
+    expectedSize.rounded(.towardZero) == expectedSize
+  else {
+    throw FileStatException("InvalidSize")
+  }
+  return off_t(expectedSize)
+}
+
+/// The folders from the parent of `filePath` up to and including `topDirectory`, nearest first.
+/// Compared byte by byte (UTF-8), never by Swift's canonical string equality, so a folder is
+/// exactly the one the path names. `index.ts` checks first that `filePath` starts with
+/// `topDirectory + "/"`; this check keeps the walk bounded whatever arrives.
+private func foldersUpTo(_ filePath: String, _ topDirectory: String) throws -> [String] {
+  let file = Array(filePath.utf8)
+  let top = Array(topDirectory.utf8)
+  guard file.count > top.count + 1, file.starts(with: top), file[top.count] == slashByte else {
+    throw FileStatException("OutsideTopDirectory")
+  }
+  var folders: [String] = []
+  var end = file.count
+  // `file[top.count]` is a `/`, so the search never ends below it: the last folder is `top`.
+  while end > top.count {
+    guard let slash = file[..<end].lastIndex(of: slashByte) else {
+      throw FileStatException("OutsideTopDirectory")
+    }
+    end = slash
+    folders.append(String(decoding: file[..<end], as: UTF8.self))
+  }
+  return folders
+}
+
+/// Opens `path` with `flags`, runs `body` on the descriptor and closes it on every way out. A
+/// failed `close` after `body` succeeded throws; after `body` threw, its error is kept.
+private func withDescriptor<Result>(
+  _ path: String, _ flags: Int32, _ body: (Int32) throws -> Result
+) throws -> Result {
+  // errno is read inside the closure, right after the failing call, before anything can change it.
+  let (descriptor, openFailure): (Int32, Int32) = path.withCString { cPath in
+    let opened = open(cPath, flags)
+    return (opened, opened < 0 ? errno : 0)
+  }
+  if descriptor < 0 {
+    throw FileStatException(errnoName(openFailure))
+  }
+  var isOpen = true
+  defer {
+    if isOpen {
+      close(descriptor)
+    }
+  }
+  let result = try body(descriptor)
+  // Never closed twice: after a failed `close` the descriptor's state is unspecified.
+  isOpen = false
+  if close(descriptor) != 0 {
+    let failure = errno
+    throw FileStatException(errnoName(failure))
+  }
+  return result
+}
+
+/// `fstat(2)` of an open descriptor; every error throws.
+private func fstatDescriptor(_ descriptor: Int32) throws -> stat {
+  var info = stat()
+  if fstat(descriptor, &info) != 0 {
+    let failure = errno
+    throw FileStatException(errnoName(failure))
+  }
+  return info
+}
+
+/// `fsync(2)` of an open descriptor; every error throws.
+private func fsyncDescriptor(_ descriptor: Int32) throws {
+  if fsync(descriptor) != 0 {
+    let failure = errno
+    throw FileStatException(errnoName(failure))
+  }
+}
+
 /// The symbolic name of an errno value, the only diagnostic an error carries. Darwin has no
 /// function for it (`strerror` gives a sentence), so the values `lstat`, `realpath`, `open`,
 /// `readdir`, `fstatat` and `unlink` document are named here; any other is `ERRNO_<n>`. Internal,
@@ -412,6 +549,8 @@ internal func errnoName(_ value: Int32) -> String {
   case EAGAIN: return "EAGAIN"
   case EINTR: return "EINTR"
   case EMLINK: return "EMLINK"
+  // `fcntl(F_FULLFSYNC)` on a file system that does not support it (ADR-0035 §2).
+  case ENOTSUP: return "ENOTSUP"
   default: return "ERRNO_\(value)"
   }
 }

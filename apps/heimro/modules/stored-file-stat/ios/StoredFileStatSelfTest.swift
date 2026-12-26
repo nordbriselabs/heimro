@@ -28,6 +28,8 @@ private let modeOwnerAll: mode_t = 0o700
 private let modeOwnerReadWrite: mode_t = 0o600
 /// No permission at all.
 private let modeNone: mode_t = 0o000
+/// The size of the file whose `syncToStorage` time the self-test records: 3 MB, about a photo.
+private let largeFileSize = 3 * 1024 * 1024
 
 /// The scratch folder of the self-test in the app's cache directory, as a plain absolute path.
 func selfTestScratchRoot(_ appContext: AppContext?) throws -> String {
@@ -66,6 +68,15 @@ func createSelfTestFixture(root: String) throws -> [String: Any] {
   try writeFile(unreadable)
   try changeMode(unreadable, to: modeNone)
 
+  // The cases of `syncToStorage` (ADR-0035 §4): a link to a folder, so a file below it has a link
+  // among its folders, and a 3 MB file for the time of one call.
+  let folderLink = join(root, "folder-link")
+  try manager.createSymbolicLink(atPath: folderLink, withDestinationPath: folder)
+  let largeFile = join(root, "large.bin")
+  guard manager.createFile(atPath: largeFile, contents: Data(count: largeFileSize)) else {
+    throw FileStatException("CreateFileFailed")
+  }
+
   return [
     "root": root,
     "file": file,
@@ -78,6 +89,10 @@ func createSelfTestFixture(root: String) throws -> [String: Any] {
     "unsearchableEntry": unsearchableEntry,
     "unreadableFile": unreadable,
     "unreadableFileSize": fileContent.count,
+    "folderLink": folderLink,
+    "fileBelowFolderLink": join(folderLink, "file.txt"),
+    "largeFile": largeFile,
+    "largeFileSize": largeFileSize,
   ]
 }
 

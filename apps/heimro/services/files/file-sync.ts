@@ -3,9 +3,9 @@
  * file and its folders to storage before the row that names it is created (ADR-0011 §8). Its own
  * small interface beside `FileStat`, so adapters that only read file facts stay untouched.
  *
- * The native function and its `index.ts` wrapper come with #154 (ADR-0035 §5 point 1); the file
- * service (`stored-files.ts`) writes against this interface and is tested with the
- * fake in `test-support/fake-file-sync.ts` until then.
+ * The live adapter is `loadStoredFileSync` of the module's `index.ts` (#156). The file service
+ * (`stored-files.ts`) writes against this interface; its tests use the fake in
+ * `test-support/fake-file-sync.ts`.
  */
 export interface FileSync {
   /**

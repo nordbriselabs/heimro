@@ -46,6 +46,9 @@ private val MODE_OWNER_READ_WRITE = OsConstants.S_IRUSR or OsConstants.S_IWUSR
 /** No permission at all. */
 private const val MODE_NONE = 0
 
+/** The size of the file whose `syncToStorage` time the self-test records: 3 MB, about a photo. */
+private const val LARGE_FILE_SIZE = 3 * 1024 * 1024
+
 /**
  * Adds the self-test's two functions to the module. [cacheDirectory] is the app's cache
  * directory, read on each call.
@@ -82,6 +85,11 @@ private fun createFixture(root: Path): Map<String, Any> {
   val unreadable = Files.write(root.resolve(UNREADABLE_FILE), FILE_CONTENT)
   changeMode(unreadable, MODE_NONE)
 
+  // The cases of `syncToStorage` (ADR-0035 §4): a link to a folder, so a file below it has a link
+  // among its folders, and a 3 MB file for the time of one call.
+  val folderLink = Files.createSymbolicLink(root.resolve("folder-link"), folder)
+  val largeFile = Files.write(root.resolve("large.bin"), ByteArray(LARGE_FILE_SIZE))
+
   // A JS number, as `lstat` passes sizes.
   val size = FILE_CONTENT.size.toDouble()
   return mapOf(
@@ -96,6 +104,10 @@ private fun createFixture(root: Path): Map<String, Any> {
     "unsearchableEntry" to unsearchableEntry.toString(),
     "unreadableFile" to unreadable.toString(),
     "unreadableFileSize" to size,
+    "folderLink" to folderLink.toString(),
+    "fileBelowFolderLink" to folderLink.resolve("file.txt").toString(),
+    "largeFile" to largeFile.toString(),
+    "largeFileSize" to LARGE_FILE_SIZE.toDouble(),
   )
 }
 
