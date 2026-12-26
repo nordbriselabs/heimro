@@ -35,6 +35,11 @@
  * **The markers do not decide.** Which of the two is there, whether it can be read and what it says
  * changes no step. It is read for the message, and because a `marker_version` of a later app is refused.
  *
+ * **"Undone" is said only over data from before the restore** (ADR-0055, addendum on #500). A power loss can
+ * bring back what an earlier restore left while the data of a later one is open. So a number in the data
+ * that opens is compared with the times of the markers (`judgeOpenedData`). If it is not surely older, the
+ * user is only told that entries may be in data that was set aside.
+ *
  * **Ended in between,** by a crash, a failed step or a power loss: every state between two steps leads
  * the next run to the same data. Step 1 moves `data/` away only while the staging has a number, and
  * step 2 only while `data.previous/` is there, so one complete data set always stays under a name the
@@ -94,8 +99,8 @@ import {
   UNUSED_STAGING_SUFFIX,
 } from './backup-layout';
 import type { ReportBackup } from './backup-service';
-import type { RestoreMarkerReading } from './restore-marker';
-import { readRestoreNumber } from './restore-number';
+import type { RestoreMarkerName, RestoreMarkerReading } from './restore-marker';
+import { readRestoreNumber, type RestoreNumberReading } from './restore-number';
 import {
   confirmingEntries,
   databaseLogIn,
@@ -118,8 +123,11 @@ export interface RestoreRecoveryFiles extends RestoreSwapFiles {
 /** What `recoverInterruptedRestore` needs. */
 export interface RestoreRecoveryOptions {
   readonly files: RestoreRecoveryFiles;
-  /** Reads `restore.json` (`readRestoreMarker`); called only if it is there. */
-  readonly readMarker: () => Promise<RestoreMarkerReading>;
+  /**
+   * Reads the marker with that name (`readRestoreMarker`); called only if it is there, and for
+   * `restore-rollback.json` only if its time decides the message.
+   */
+  readonly readMarker: (name: RestoreMarkerName) => Promise<RestoreMarkerReading>;
   /** The clock, in ms UTC: the `<ms>` of a folder that is set aside. */
   readonly now: () => number;
   /**
@@ -192,7 +200,12 @@ export type RestoreRecoveryNews =
    * `restore-staging/` that was the only data set (ADR-0057 §3).
    */
   | { readonly status: 'restored' }
-  /** Restored data without a number was set aside. */
+  /**
+   * What an earlier restore left was set aside, and entries of the user may be in it. The data that opens
+   * may be restored data itself, so nothing is said about it.
+   */
+  | { readonly status: 'entries-aside' }
+  /** Restored data without a number was set aside, and data from before that restore opens. */
   | {
       readonly status: 'undone';
       /**
@@ -272,10 +285,10 @@ export async function recoverInterruptedRestore(
     listError = error;
   }
 
-  const createdAt = found.marker ? await readCreatedAt(options) : null;
+  const createdAt = found.marker ? await readCreatedAt(options, RESTORE_MARKER_FILE) : null;
   if (createdAt === 'unknown-version') return refused(report, 'marker-version');
 
-  const numbered = { data: false, staging: false };
+  const numbers: FoundNumbers = { data: NO_NUMBER, staging: NO_NUMBER };
   const unreadable = new Map<string, unknown>();
   for (const folder of ['data', 'staging'] as const) {
     if (!found[folder]) continue;
@@ -286,8 +299,12 @@ export async function recoverInterruptedRestore(
       }
       unreadable.set(paths[folder], reading.error);
     }
-    numbered[folder] = reading.status === 'number';
+    numbers[folder] = reading;
   }
+  const numbered = {
+    data: numbers.data.status === 'number',
+    staging: numbers.staging.status === 'number',
+  };
   // Only the number says whether `data/` is what the user worked with last, also next to a
   // `data.previous/` that was stuck. A staging with a number wins over both.
   if (found.previous && !numbered.staging && unreadable.has(paths.data)) {
@@ -313,6 +330,7 @@ export async function recoverInterruptedRestore(
   if (untoldFolders === 'unknown') {
     report({ name: nameOf(listError), code: NOT_READ_CODE, step: 'read-state' });
   }
+  const openedData = await judgeOpenedData(options, found, plan, numbers, createdAt);
   const isFirstNews = found.marker || found.rollbackMarker || found.previous;
   return runRepair({
     options,
@@ -322,6 +340,7 @@ export async function recoverInterruptedRestore(
     unreadable,
     untoldFolders,
     createdAt,
+    openedData,
     isFirstNews,
     lacksEarlierData: !found.data && !found.previous,
     stagingAlone,
@@ -436,15 +455,15 @@ function findEntries(
 }
 
 /**
- * The `created_at` of `restore.json`; null if it says nothing. A marker that cannot be read at all
+ * The `created_at` of the marker `name`; null if it says nothing. A marker that cannot be read at all
  * stops nothing, since no step depends on it: that is only reported.
  */
-async function readCreatedAt({
-  readMarker,
-  report,
-}: RestoreRecoveryOptions): Promise<number | 'unknown-version' | null> {
+async function readCreatedAt(
+  { readMarker, report }: RestoreRecoveryOptions,
+  name: RestoreMarkerName,
+): Promise<number | 'unknown-version' | null> {
   try {
-    const reading = await readMarker();
+    const reading = await readMarker(name);
     if (reading.status === 'unknown-version') return reading.status;
     return reading.status === 'valid' ? reading.marker.createdAt : null;
   } catch (error) {
@@ -453,11 +472,53 @@ async function readCreatedAt({
   }
 }
 
+/** What the headers of the two folders say whose number decides. */
+type FoundNumbers = Record<'data' | 'staging', RestoreNumberReading>;
+
+const NO_NUMBER: RestoreNumberReading = { status: 'none' };
+
+/**
+ * What the data that opens is, if restored data without a number goes aside:
+ * - `earlier`: data from before that restore, or none at all, so "undone" is true;
+ * - `restored`: data of a restore that passed later;
+ * - `unclear`: one of the two.
+ */
+type OpenedData = 'earlier' | 'restored' | 'unclear';
+
+/**
+ * Judges the data that `plan` opens (ADR-0055, addendum on #500). A number alone does not say that it is
+ * of a later restore: data from before a restore can have the number of one before that. So it is compared
+ * with the `created_at` of the markers. It decides the message only, never a step.
+ */
+async function judgeOpenedData(
+  options: RestoreRecoveryOptions,
+  found: FoundEntries,
+  { renames }: RepairPlan,
+  numbers: FoundNumbers,
+  createdAt: number | null,
+): Promise<OpenedData> {
+  // Only what a restore replaced gets these names, so its number is of one before that.
+  if (renames.includes('previous-to-data') || renames.includes('discard-to-data')) return 'earlier';
+  const opened = renames.includes('staging-to-data') ? numbers.staging : numbers.data;
+  if (opened.status === 'none') return 'earlier';
+  if (opened.status === 'failed') return 'unclear';
+  const times = found.marker ? [createdAt] : [];
+  if (found.rollbackMarker) {
+    const time = await readCreatedAt(options, RESTORE_ROLLBACK_MARKER_FILE);
+    times.push(time === 'unknown-version' ? null : time);
+  }
+  if (times.some((time) => time !== null && time > opened.number)) return 'earlier';
+  return times.includes(null) ? 'unclear' : 'restored';
+}
+
 /** What the repair does, decided before the first step. */
 interface RepairPlan {
   /** The renames of steps 1 to 4, with that of a staging that could not be read before all others. */
   readonly renames: readonly RenameStep[];
-  /** Those of them that set restored data without a number aside. */
+  /**
+   * Those of them that set restored data without a number aside, or show that an earlier run did: a
+   * `data.previous/` without `data/`, `restore-staging/` and `data.failed/`.
+   */
   readonly undoes: ReadonlySet<RenameStep>;
 }
 
@@ -494,6 +555,8 @@ function planRepair(
         renames.push('data-aside');
         undoes.add('data-aside');
       }
+      // An earlier run ended after it had set the restored data aside, and told nobody (#500).
+      if (!data && !staging && !found.failed) undoes.add('previous-to-data');
       renames.push('previous-to-data');
       data = true;
     }
@@ -538,6 +601,8 @@ interface RepairRun {
   readonly untoldFolders: readonly string[] | 'unknown';
   /** The `created_at` of a readable `restore.json`, or null. */
   readonly createdAt: number | null;
+  /** What the data to open is: only over `earlier` data the message may say "undone". */
+  readonly openedData: OpenedData;
   /**
    * True if a marker or `data.previous/` was there. A repair that ends removes both or names them
    * (`markersLeft`), so "undone" about a folder that stays is told once and not again at every start. It
@@ -587,8 +652,13 @@ async function runRepair(run: RepairRun): Promise<RestoreRecoveryOutcome> {
   const untold = tellsAboutEarlier && run.untoldFolders !== 'unknown' ? [...run.untoldFolders] : [];
   /** Whether the staging that is the only data set goes aside, so that no `data/` is left. */
   const leavesNoData = run.stagingAlone && !plan.renames.includes('staging-to-data');
-  const undoneNews = (): RestoreRecoveryNews | null => {
+  const asideNews = (): RestoreRecoveryNews | null => {
     if (!undoes) return null;
+    if (run.openedData !== 'earlier') {
+      // Unclear, a restore may have been undone: the user is not left without a word.
+      const tells = entriesAside || run.openedData === 'unclear';
+      return tells ? { status: 'entries-aside' } : null;
+    }
     return { status: 'undone', entriesAside, ...(leavesNoData ? { noEarlierData: true } : {}) };
   };
 
@@ -596,10 +666,12 @@ async function runRepair(run: RepairRun): Promise<RestoreRecoveryOutcome> {
     const { from, to } = actions[step];
     // Looked at before the rename, noted only after it.
     const mayHoldEntries =
-      to === 'aside' &&
-      (leavesNoData
-        ? !run.stagingNeverUsed
-        : run.unreadable.has(from) || mayHoldEntriesInLog(files, from));
+      to === 'aside'
+        ? leavesNoData
+          ? !run.stagingNeverUsed
+          : run.unreadable.has(from) || mayHoldEntriesInLog(files, from)
+        : // An earlier run set the folder aside, so nobody looks at its log any more.
+          plan.undoes.has(step);
     const noteMoved = (): void => {
       entriesAside ||= mayHoldEntries;
       undoes ||= plan.undoes.has(step);
@@ -623,7 +695,7 @@ async function runRepair(run: RepairRun): Promise<RestoreRecoveryOutcome> {
       hasChanged ||= hasMoved;
       // The only data set is `data/` now, although nobody said so: the next run finds nothing to do.
       const hasRestored = run.stagingAlone && step === 'staging-to-data' && hasMoved;
-      const told = hasRestored ? ({ status: 'restored' } as const) : undoneNews();
+      const told = hasRestored ? ({ status: 'restored' } as const) : asideNews();
       const failure = stepFailed(report, step, error, told);
       if (step === 'previous-aside') {
         if (!(await dataHasNumber(run))) return failure;
@@ -645,7 +717,7 @@ async function runRepair(run: RepairRun): Promise<RestoreRecoveryOutcome> {
   // While `restore.json` is still there to speak of. A restore without existing data writes none: its
   // number in what was the only data set says the same (ADR-0057 §3).
   const isRestored = (run.stagingAlone && !leavesNoData) || (await dataIsFromMarker(run));
-  const news = isRestored ? ({ status: 'restored' } as const) : undoneNews();
+  const news = isRestored ? ({ status: 'restored' } as const) : asideNews();
 
   const markersLeft: string[] = [];
   if (previousStays) {
@@ -682,7 +754,7 @@ async function runRepair(run: RepairRun): Promise<RestoreRecoveryOutcome> {
     hasChanged ||= hadMarker && isGone(files, path);
   }
   // Last, since every end before this one leaves the message to a later run.
-  if (news?.status === 'undone' && tellsOfUnread) {
+  if (news !== null && news.status !== 'restored' && tellsOfUnread) {
     takeUnreadNamesAway(run, untold);
     // Told even if a folder kept its name or could not be listed: rather twice than never.
     hasChanged = true;

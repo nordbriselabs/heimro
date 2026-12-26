@@ -7,6 +7,7 @@ import { describe, expect, it } from '@jest/globals';
 import type { RestoreRecoveryNews } from '../../../services/backup/restore-recovery';
 import {
   joinOrStartRecovery,
+  undoneInRuntime,
   type RestoreRecoveryScope,
 } from '../../../services/backup/restore-recovery-slot';
 import type { RestoreRecoveryRunResult } from '../../../services/backup/run-restore-recovery';
@@ -41,6 +42,37 @@ const runsEndingWith = async (
   for (const result of results) last = await joinOrStartRecovery(async () => result, scope);
   return last;
 };
+
+describe('entries aside, with nothing said about the open data (#500)', () => {
+  const ASIDE = { status: 'entries-aside' } as const;
+
+  it('is kept from a failed run, and counts as told for the start cleanup', async () => {
+    const scope: RestoreRecoveryScope = {};
+    await joinOrStartRecovery(async () => failedWith(ASIDE), scope);
+    expect(undoneInRuntime(scope)).toBe(false);
+
+    const last = { status: 'repaired', started: STARTED } as const;
+    expect(await joinOrStartRecovery(async () => last, scope)).toEqual({
+      ...ASIDE,
+      started: STARTED,
+    });
+    expect(undoneInRuntime(scope)).toBe(true);
+  });
+
+  it('stays mentioned in a later "undone", and takes the place of an earlier one', async () => {
+    const undone = { status: 'undone', entriesAside: false } as const;
+
+    expect(await runsEndingWith([failedWith(ASIDE), { ...undone, started: STARTED }])).toEqual({
+      status: 'undone',
+      entriesAside: true,
+      started: STARTED,
+    });
+    expect(await runsEndingWith([failedWith(undone), { ...ASIDE, started: STARTED }])).toEqual({
+      ...ASIDE,
+      started: STARTED,
+    });
+  });
+});
 
 describe('the news of a run after failed runs, without earlier data (ADR-0057 §3)', () => {
   const WITHOUT_DATA = { status: 'undone', entriesAside: true, noEarlierData: true } as const;

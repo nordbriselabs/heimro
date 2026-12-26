@@ -20,7 +20,7 @@ interface RestoreRecoverySlot {
    * restore starts; see `resultInRuntime`.
    */
   untold: RestoreRecoveryNews | null;
-  /** True once a run ended as `undone`, until the runtime ends; see `undoneInRuntime`. */
+  /** True once a run ended as `undone` or `entries-aside`, until the runtime ends (`undoneInRuntime`). */
   undone: boolean;
 }
 
@@ -43,8 +43,8 @@ export function runningRecovery(
 }
 
 /**
- * Whether a run of this runtime undid a restore. The start cleanup must then not take a
- * `restore-staging/` for a restore the user was not told about (ADR-0046 §6).
+ * Whether a run of this runtime undid a restore, or told of what one left. The start cleanup must then
+ * not take a `restore-staging/` for a restore the user was not told about (ADR-0046 §6).
  */
 export function undoneInRuntime(scope: RestoreRecoveryScope): boolean {
   return scope[SLOT_PROPERTY]?.undone ?? false;
@@ -116,10 +116,11 @@ function resultInRuntime(
     slot.untold = inUse ? null : newsTogether(slot.untold, result.news ?? null);
     return result;
   }
-  const hasNews = result.status === 'restored' || result.status === 'undone';
+  const { status } = result;
+  const hasNews = status === 'restored' || status === 'undone' || status === 'entries-aside';
   const news = newsTogether(slot.untold, hasNews ? result : null);
   slot.untold = null;
-  if (news?.status === 'undone') slot.undone = true;
+  if (news !== null && news.status !== 'restored') slot.undone = true;
   return news === null ? result : { ...news, started: result.started };
 }
 
@@ -132,6 +133,7 @@ function newsTogether(
   later: RestoreRecoveryNews | null,
 ): RestoreRecoveryNews | null {
   if (later === null || earlier === null) return later ?? earlier;
-  if (later.status !== 'undone' || earlier.status !== 'undone') return later;
-  return { ...later, entriesAside: earlier.entriesAside || later.entriesAside };
+  if (later.status !== 'undone' || earlier.status === 'restored') return later;
+  const wereNamed = earlier.status === 'entries-aside' || earlier.entriesAside;
+  return { ...later, entriesAside: wereNamed || later.entriesAside };
 }

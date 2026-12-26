@@ -291,8 +291,8 @@ export function startAppOnce(deps: AppStartDeps, scope: AppStartScope = globalTh
  *
  * After every end, also a failed one, in one synchronous step and so before any input of the user:
  * 1. The screens get the data access over what the slot holds now. Right before, if the repair
- *    finished a restore, or may have (`repaired`), the counters that speak of the replaced data are
- *    reset.
+ *    finished a restore, or may have (`repaired`, `entries-aside`), the counters that speak of the
+ *    replaced data are reset.
  * 2. The start cleanup is requested, unless the crash guard stopped the repair: it would load the
  *    same native module (ADR-0046 §2). After a failed repair it touches no data folder.
  * 3. The housekeeping round is requested if the database is open. It is requested once per runtime,
@@ -334,9 +334,9 @@ function behindNotice(
     slot.repair = null;
     rememberEnd(scope, result);
     // A retry can finish a restore that began in this runtime, after the counters counted (#365).
-    // `repaired` too: the restored data can have won without a readable marker. In doubt a hint is lost,
-    // but none speaks of replaced data.
-    if (result.status === 'restored' || result.status === 'repaired') {
+    // The other two too: the restored data can have won without a readable marker. In doubt a hint is
+    // lost, but none speaks of replaced data.
+    if (['restored', 'repaired', 'entries-aside'].includes(result.status)) {
       deps.resetCountersOfReplacedData();
     }
     // Over an empty slot this would open the database, which no repair has allowed.
@@ -373,6 +373,12 @@ function rememberEnd(scope: AppStartScope, result: RestoreRecoveryRetryResult): 
   // restore started after it: with `repaired` that one's data can have won, and "undone" would be wrong.
   if (result.status === 'repaired' && slot.restoreSinceResult) replaceResult(scope, null);
   if (result.status === 'restored') replaceResult(scope, 'restored');
+  if (result.status === 'entries-aside') {
+    // Restored data may be open, so an "undone" that still waits may be wrong. The notice says nothing of
+    // the data shown (ADR-0055, addendum on #500).
+    replaceResult(scope, null);
+    raiseInterruptedRestoreNotice('earlier-entries-aside', scope);
+  }
   if (result.status === 'undone') {
     if (result.noEarlierData) {
       replaceResult(

@@ -675,6 +675,43 @@ describe('a power loss undoes changes after a passed restore (ADR-0055 §6, A to
       60_000,
     );
 
+    it('never says undone over the second if only data.failed/ of the first comes back (#500)', async () => {
+      const first = await swapFrom({}, { checkPasses: false });
+      const between = runSession(endProcess(first.after));
+      const second = await runSwap(stageSecond(between.after), SECOND_MARKER);
+      const used = runSession(endProcess(second.after), { adds: SECOND_ENTRY });
+      const isBack = (path: string) => (change: FileChange) =>
+        change.kind === 'delete' && change.path === path;
+
+      for (const paths of [[FAILED], [FAILED, ROLLBACK]]) {
+        const lost = paths.flatMap((path) => first.changes.filter(isBack(path)));
+        expect(lost).toHaveLength(paths.length);
+        const state = losePower(used.after, undefined, lost);
+        expect(paths.map((path) => has(state, path))).toEqual(paths.map(() => true));
+
+        const next = await nextStart(state);
+
+        expect(next.automatic?.status).toBe('repaired');
+        expect([openedIn(next.cleaned), has(next.cleaned, SECOND_ENTRY)]).toEqual([SECOND, true]);
+      }
+    });
+
+    it('says undone if the app ends in the rollback of the second, over the number of the first', async () => {
+      const first = await swapFrom({});
+      const between = runSession(endProcess(first.after));
+      const second = await runSwap(stageSecond(between.after), SECOND_MARKER, {
+        checkPasses: false,
+        endsAt: endsAfter('rename data.previous data'),
+      });
+      const state = endProcess(second.after);
+      expect([FAILED, ROLLBACK].map((path) => has(state, path))).toEqual([true, true]);
+
+      const next = await nextStart(state);
+
+      expect(next.automatic?.status).toBe('undone');
+      expect([openedIn(next.cleaned), has(next.cleaned, ADDED_ENTRY)]).toEqual([RESTORED, true]);
+    });
+
     it('undoes the second, also if the first left a number', async () => {
       const first = await swapFrom({});
       const between = runSession(endProcess(first.after));
@@ -865,7 +902,9 @@ describe('a repair without a marker that does not get to restore-staging/', () =
     const isStuck = (step: DeviceStep): boolean => isStagingRead(step) || isStagingAside(step);
     const statusOf = ({ started }: AppStartOutcome) => started?.status;
     const CLOSED = { kind: 'failed', reason: 'restore-recovery-failed' };
-    const TOLD = { status: 'undone', entriesAside: true };
+    // Data with a number may be restored data itself, so nobody says "undone" over it (#500).
+    const TOLD =
+      otherData === OTHER ? { status: 'entries-aside' } : { status: 'undone', entriesAside: true };
 
     /** The device after three starts, each with "Erneut versuchen", that all ended closed. */
     async function closedThreeTimes(state: DeviceState): Promise<DeviceState> {
