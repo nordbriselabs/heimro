@@ -345,7 +345,8 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   restore wait until the restore was confirmed. An untold "restored" of the start repair is dropped when
   a restore starts; any other result, and "unchanged", once the restored data is final. Entries that were
   set aside are still told then, without a word on the data now shown (`earlier-entries-aside`). The start
-  repair says the same if restored data may be open (#500). If both
+  repair says the same if restored data may be open (#500), and so does the start cleanup about a
+  `restore-staging/` it finds then (#524). If both
   are due, the notice waits until the dialog with the result is closed. Neither is shown or recorded
   while the app is not in the foreground, where Android would lose the dialog. A message still waiting
   when the app ends is not stored (#488): entries set aside stay in `data.damaged-<ms>/`.

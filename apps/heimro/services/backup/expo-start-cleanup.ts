@@ -13,6 +13,7 @@
  * the native `BackupExclusion` module only by step 3's first call (ADR-0039 §3, amending ADR-0025
  * §2). Importing this file loads nothing.
  */
+import { readStoredRestoreNumber } from '@nordbrise/home-core';
 import Constants from 'expo-constants';
 import { File, Paths } from 'expo-file-system';
 
@@ -21,6 +22,7 @@ import { createExpoDatabaseFiles, listDocumentNames } from '../database/expo-dat
 import { heldDatabase } from '../database/live-database-slot';
 import { fileUriToPath } from '../database/paths';
 import { namesStrayConnection } from '../database/start-after-restore';
+import type { StartedDatabase } from '../database/start-database';
 import {
   applyDeviceBackupExclusionAtStart,
   type ReportDeviceBackup,
@@ -71,6 +73,7 @@ export function requestStartCleanup(): Promise<StartCleanupOutcome> {
       restoreUndone: () => undoneInRuntime(globalThis),
       stagingMayHoldEntries: () =>
         stagingMayHoldEntries({ ...createExpoDatabaseFiles(), readHeader: readDatabaseHeader }),
+      openDataMayBeRestored: () => mayBeRestored(heldDatabase()),
       raiseRestoreNotice: (notice) => raiseInterruptedRestoreNotice(notice),
       removeSupportData: discardSupportDataAtStart,
       captureLock: appCaptureLock(),
@@ -97,6 +100,20 @@ export function requestStartCleanup(): Promise<StartCleanupOutcome> {
       reportError: reportInDevelopment,
     }),
   );
+}
+
+/**
+ * Whether the data of the held start may be that of a restore: false only if its header surely has no
+ * number (ADR-0055 §1). Asked through the held connection, never by reading `data/home.db` as a file:
+ * closing that would drop the locks the connection holds on it.
+ *
+ * @throws {DatabaseError} if the header cannot be read.
+ */
+function mayBeRestored(held: StartedDatabase | undefined): boolean {
+  if (held === undefined || held.connection === null) return true;
+  // Nothing uses such a connection any more (`StartedDatabase.connection`).
+  if (held.status.kind === 'failed' && held.status.restartRequired) return true;
+  return readStoredRestoreNumber(held.connection.database).status !== 'none';
 }
 
 /**

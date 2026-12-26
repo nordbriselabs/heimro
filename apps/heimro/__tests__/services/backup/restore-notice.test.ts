@@ -110,8 +110,22 @@ describe('showInterruptedRestoreNotice', () => {
     expect(recordShown).not.toHaveBeenCalled();
   });
 
+  // Not recorded, it would come at every start while restore-staging/ cannot be moved (#524).
+  it('shows "unclear" by the neutral text, and records it', () => {
+    const scope: RestoreNoticeScope = {};
+    const show = jest.fn();
+    const recordShown = jest.fn();
+    raiseInterruptedRestoreNotice('unclear', scope);
+
+    showInterruptedRestoreNotice({ show, recordShown, scope });
+
+    expect(show.mock.calls).toEqual([['earlier-entries-aside']]);
+    expect(recordShown).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     ['unchanged', null],
+    ['unclear', 'earlier-entries-aside'],
     ['entries-aside', 'earlier-entries-aside'],
     ['earlier-entries-aside', 'earlier-entries-aside'],
     [null, null],

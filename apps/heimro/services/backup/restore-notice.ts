@@ -5,7 +5,8 @@
  * anything itself.
  *
  * It says that the data is unchanged only if `restore-staging/` surely holds no entries of the user
- * (`staging-entries.ts`; ADR-0055, remaining risks 1 and 2).
+ * (`staging-entries.ts`; ADR-0055, remaining risks 1 and 2) and the open data was surely never restored
+ * (ADR-0055, addendum on #524).
  *
  * Observer: the run raises a flag in a `globalThis` slot and notifies the subscribed root layout,
  * which may subscribe before or after the flag is raised.
@@ -41,10 +42,17 @@ export type InterruptedRestoreNotice =
    */
   | 'earlier-entries-aside';
 
+/**
+ * What can be raised. `unclear` is about a `restore-staging/` next to data that may be restored itself, so
+ * nothing may be said of that data (#524). It is shown as `earlier-entries-aside`, but recorded, since it
+ * speaks of that folder: otherwise it would come at every start while the folder cannot be moved.
+ */
+export type RaisedRestoreNotice = InterruptedRestoreNotice | 'unclear';
+
 /** The notice state of one runtime, in a `globalThis` slot. */
 interface RestoreNoticeSlot {
   /** Set by the run, cleared to null by the one listener that shows the notice. */
-  pending: InterruptedRestoreNotice | null;
+  pending: RaisedRestoreNotice | null;
   /** The dialog the notice waits for (`holdInterruptedRestoreNotice`); null if there is none. */
   heldBy: object | null;
   readonly listeners: Set<() => void>;
@@ -75,7 +83,7 @@ function restoreNoticeSlot(scope: RestoreNoticeScope): RestoreNoticeSlot {
 
 /** Raises the notice and tells every subscriber. Called by the start cleanup run. */
 export function raiseInterruptedRestoreNotice(
-  notice: InterruptedRestoreNotice,
+  notice: RaisedRestoreNotice,
   scope: RestoreNoticeScope = globalThis,
 ): void {
   const slot = restoreNoticeSlot(scope);
@@ -164,7 +172,7 @@ export function showInterruptedRestoreNotice(options: ShowRestoreNoticeOptions):
     if (pending === null || slot.heldBy !== null) return;
     // Cleared before showing, so a second subscriber or a re-raise cannot show it twice.
     slot.pending = null;
-    options.show(pending);
+    options.show(pending === 'unclear' ? 'earlier-entries-aside' : pending);
     if (pending !== 'earlier-entries-aside') options.recordShown();
   };
   slot.listeners.add(listener);

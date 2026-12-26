@@ -18,7 +18,7 @@ import { settledWithin } from '../settled-within';
 import { RESTORE_STAGING_FOLDER } from './backup-layout';
 import type { DataLock } from './data-lock';
 import { LeftoverCleanupFailedError, type LeftoverCleanupResult } from './leftover-cleanup';
-import { needsInterruptedRestoreNotice, type InterruptedRestoreNotice } from './restore-notice';
+import { needsInterruptedRestoreNotice, type RaisedRestoreNotice } from './restore-notice';
 import {
   enterGuard,
   leaveGuard,
@@ -81,8 +81,15 @@ export interface StartCleanupOptions {
    * `STAGING_LOOK_CAP_MS`.
    */
   readonly stagingMayHoldEntries: () => Promise<boolean>;
+  /**
+   * Whether the open data may be that of a restore. The notice then says nothing about it: nothing on
+   * the device tells whether that restore was before or after the one that left `restore-staging/`
+   * (ADR-0055, addendum on #524). Asked only if a notice may be raised. If it throws, that is reported
+   * and counts as true.
+   */
+  readonly openDataMayBeRestored: () => boolean;
   /** Raises the notice about an interrupted restore for the root layout (`restore-notice.ts`). */
-  readonly raiseRestoreNotice: (notice: InterruptedRestoreNotice) => void;
+  readonly raiseRestoreNotice: (notice: RaisedRestoreNotice) => void;
   /**
    * Empties `<cache>/support/` with the link-safe removal (`removeSupportData`), which loads
    * `FileStat` on its first use. May throw; the run reports the error and goes on with step 2.
@@ -163,7 +170,7 @@ export function runStartCleanup(options: StartCleanupOptions): Promise<StartClea
 
 async function cleanUpAfterFirstScreen(options: StartCleanupOptions): Promise<StartCleanupOutcome> {
   await settledWithin(options.firstScreenShown, FIRST_SCREEN_WAIT_CAP_MS);
-  const isHeldBack = await raiseRestoreNoticeIfOwed(options);
+  const heldBack = await raiseRestoreNoticeIfOwed(options);
   try {
     return await cleanUpBehindGuard(options);
   } catch (error) {
@@ -171,7 +178,7 @@ async function cleanUpAfterFirstScreen(options: StartCleanupOptions): Promise<St
     options.reportError(error);
     return 'failed';
   } finally {
-    if (isHeldBack) raiseHeldBackNotice(options);
+    if (heldBack !== null) raiseHeldBackNotice(options, heldBack);
   }
 }
 
@@ -203,22 +210,39 @@ async function cleanUpBehindGuard(options: StartCleanupOptions): Promise<StartCl
  * Needs no `FileStat`. Never rejects: an error is reported, and the notice is then not raised on this
  * start.
  *
- * @returns true if the notice was held back although the folder may hold entries of the user, since
- *   `restore-interrupted.noticed` is there. A power loss can bring that file back from an earlier
- *   restore, so it does not prove that the user was told about this folder (`raiseHeldBackNotice`).
+ * @returns the notice that was held back although the folder may hold entries of the user, since
+ *   `restore-interrupted.noticed` is there; else null. A power loss can bring that file back from an
+ *   earlier restore, so it does not prove that the user was told about this folder
+ *   (`raiseHeldBackNotice`).
  */
-async function raiseRestoreNoticeIfOwed(options: StartCleanupOptions): Promise<boolean> {
+async function raiseRestoreNoticeIfOwed(
+  options: StartCleanupOptions,
+): Promise<RaisedRestoreNotice | null> {
   try {
-    if (!options.normalStart() || options.restoreUndone()) return false;
+    if (!options.normalStart() || options.restoreUndone()) return null;
     const names = options.documentNames();
-    if (!names.includes(RESTORE_STAGING_FOLDER)) return false;
+    if (!names.includes(RESTORE_STAGING_FOLDER)) return null;
     const mayHoldEntries = await stagingMayHoldEntriesWithinCap(options);
-    if (!needsInterruptedRestoreNotice(names)) return mayHoldEntries;
-    options.raiseRestoreNotice(mayHoldEntries ? 'entries-aside' : 'unchanged');
+    const isOwed = needsInterruptedRestoreNotice(names);
+    if (!isOwed && !mayHoldEntries) return null;
+    const notice = noticeAbout(options, mayHoldEntries);
+    if (!isOwed) return notice;
+    options.raiseRestoreNotice(notice);
   } catch (error) {
     options.reportError(error);
   }
-  return false;
+  return null;
+}
+
+/** What the notice may say; `unclear` unless the open data was surely never restored. */
+function noticeAbout(options: StartCleanupOptions, mayHoldEntries: boolean): RaisedRestoreNotice {
+  try {
+    if (options.openDataMayBeRestored()) return 'unclear';
+  } catch (error) {
+    options.reportError(error);
+    return 'unclear';
+  }
+  return mayHoldEntries ? 'entries-aside' : 'unchanged';
 }
 
 /**
@@ -226,10 +250,10 @@ async function raiseRestoreNoticeIfOwed(options: StartCleanupOptions): Promise<b
  * folder stays, nothing is said, so the notice does not repeat on every start; at worst the user reads
  * it once more when the folder is set aside at last. Never throws: an error is reported.
  */
-function raiseHeldBackNotice(options: StartCleanupOptions): void {
+function raiseHeldBackNotice(options: StartCleanupOptions, notice: RaisedRestoreNotice): void {
   try {
     if (options.documentNames().includes(RESTORE_STAGING_FOLDER)) return;
-    options.raiseRestoreNotice('entries-aside');
+    options.raiseRestoreNotice(notice);
   } catch (error) {
     options.reportError(error);
   }

@@ -69,6 +69,10 @@ jest.mock('expo-constants', () => ({
 const { retryLiveRestoreRecovery, runLiveRestoreRecovery } = jest.requireActual<
   typeof import('../../../services/backup/expo-restore-recovery')
 >('../../../services/backup/expo-restore-recovery');
+const { markFirstScreenShown, onInterruptedRestoreNotice, requestStartCleanup } =
+  jest.requireActual<typeof import('../../../services/backup/expo-start-cleanup')>(
+    '../../../services/backup/expo-start-cleanup',
+  );
 const { createExpoDatabaseFiles } = jest.requireActual<
   typeof import('../../../services/database/expo-database-files')
 >('../../../services/database/expo-database-files');
@@ -137,6 +141,8 @@ function newRuntime(): void {
   globalThis.__nordbriseWalloryLiveDatabase = undefined;
   globalThis.__nordbriseWalloryDataLock = undefined;
   globalThis.__nordbriseHeimroRestoreRecovery = undefined;
+  globalThis.__nordbriseHeimroStartCleanup = undefined;
+  globalThis.__nordbriseHeimroRestoreNotice = undefined;
 }
 
 function clearDocuments(): void {
@@ -271,6 +277,51 @@ describe('loading the native module', () => {
     expect((await retryLiveRestoreRecovery(Promise.resolve())).status).toBe('restored');
     expect(openData()).toBe('restored');
     expect(guardText()).toBeNull();
+  });
+});
+
+describe('the notice next to a restore-staging/ that cannot be moved (#524)', () => {
+  /** The app start with its cleanup; what the notice about an interrupted restore says. */
+  async function startAndClean(): Promise<{ status: string | null; told: string[] }> {
+    container().beforeCall = (call) => {
+      if (call.startsWith('rename restore-staging ')) throw new Error('test: EIO');
+    };
+    const result = await startApp();
+    const told: string[] = [];
+    const unsubscribe = onInterruptedRestoreNotice((notice) => void told.push(notice));
+    markFirstScreenShown();
+    await requestStartCleanup();
+    unsubscribe();
+    return { status: result?.status ?? null, told };
+  }
+
+  beforeEach(() => {
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    // A staging without a number and without a log next to `data/`.
+    arrangeInterruptedRestore(false, 'data');
+  });
+
+  const NEUTRAL = 'earlier-entries-aside';
+
+  it.each([
+    ['restored data', 'after a repair', 'numbered', 'repaired', NEUTRAL],
+    ['restored data', 'at a start without a marker', 'numbered', null, NEUTRAL],
+    ['data that was never restored', 'at a start without a marker', 'plain', null, 'unchanged'],
+  ] as const)('over %s %s is told once', async (_data, _start, database, status, notice) => {
+    removeTree(path('data/home.db'));
+    writeBytes(path('data/home.db'), databases[database]);
+    const marker = readBytesOf(path('restore.json'));
+    removeTree(path('restore.json'));
+    // The marker of the restore that is open, so the repair has nothing to tell.
+    if (status !== null) writeBytes(path('restore-rollback.json'), marker);
+
+    expect(await startAndClean()).toEqual({ status, told: [notice] });
+
+    expect(heldIsNumbered()).toBe(database === 'numbered');
+    expect(entries()).toContain('restore-staging/home.db');
+    expect(entries().filter((name) => name.startsWith('data.'))).toEqual([]);
+    endProcess();
+    expect(await startAndClean()).toEqual({ status: null, told: [] });
   });
 });
 
