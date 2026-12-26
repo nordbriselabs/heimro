@@ -1,13 +1,12 @@
 /**
  * The start cleanup run of ADR-0025 §1: under the data lock, after the first screen, behind the
  * crash guard of §5, it empties `<cache>/support/` on every start (step 1, #250), empties
- * `<cache>/photo-pipeline/` and `<cache>/ImagePicker/` under the capture lock on every start (step 1a,
- * ADR-0027 §8), empties
- * `<cache>/shared-backup/` on every start (step 1b, ADR-0044), ends the note that `home.db` cannot be
- * read if this start opened it (step 1c, ADR-0052, addendum point 4), runs the leftover cleanup of
- * ADR-0012 §5 on a normal start (step 2) and keeps the backup folders out of the iOS device backup on
- * every start (step 3, ADR-0039 §3). Pure over injected dependencies;
- * `expo-start-cleanup.ts` wires the real ones.
+ * `<cache>/photo-pipeline/` and `<cache>/ImagePicker/` under the capture lock on every start
+ * (step 1a, ADR-0027 §8), empties `<cache>/shared-backup/` on every start (step 1b, ADR-0044), ends
+ * the note that `home.db` cannot be read if this start opened it (step 1c, ADR-0052, addendum
+ * point 4), runs the leftover cleanup of ADR-0012 §5 on a normal start (step 2) and keeps the backup
+ * folders out of the iOS device backup on every start (step 3, ADR-0039 §3). Pure over injected
+ * dependencies; `expo-start-cleanup.ts` wires the real ones.
  *
  * The run never blocks the start and never fails it: `startLiveDatabase()` and the first screen
  * never wait for it or read its outcome, and every error ends in its outcome and in `reportError`.

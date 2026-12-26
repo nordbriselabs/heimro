@@ -525,4 +525,8 @@ changed:
   directory and only for a gallery photo, which the user still has in the gallery. A camera shot
   stays, since no other copy exists. If that delete fails too, step 1a removes the file.
 - **What remains:** a run that is skipped or cannot use `FileStat` deletes nothing. Leftovers of
-  `expo-camera` and `expo-image-manipulator` in their own folders are not covered.
+  `expo-camera` and `expo-image-manipulator` in their own folders are not covered. On iOS, if copying
+  the original directly fails, `ImageUtils.write` of `expo-image-picker` 58.0.10 writes the file with
+  `.atomic` (read in its source). If the app dies during that write, a temporary file with another
+  name could stay, possibly with EXIF and GPS; step 1a would leave it and report it on every start.
+  Whether it would be created in this folder at all is not checked; the device check is in #59.

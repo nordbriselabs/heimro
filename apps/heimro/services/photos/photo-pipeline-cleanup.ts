@@ -93,13 +93,17 @@ export function emptyImagePickerFolder(files: PipelineFolderFiles): void {
  * - Each entry whose `lstat` type is `file` and whose name passes `isOwnFileName` is deleted as a
  *   single file. Any other entry is never followed, entered or deleted; after the files, it throws
  *   `unknown-entry`, and the folder stays.
+ * - An error on one entry (`lstat` or the delete) does not stop the others: that entry stays, the
+ *   rest is deleted by the same rules, then the first such error is thrown, before `unknown-entry`,
+ *   and the folder stays (#539). So one file that can never be deleted keeps no other original.
  *
  * Call it under the data lock and the capture lock. Without a usable `FileStat` the first call to
  * it throws before anything is deleted.
  *
  * @throws {PipelineFolderUnexpectedError} `not-a-folder` (nothing deleted) or `unknown-entry`
  *   (every file of the folder's own deleted).
- * @throws whatever `FileStat` or the file operations throw.
+ * @throws whatever `FileStat` or the file operations throw: on the folder itself before anything is
+ *   deleted, on an entry only after all entries were tried.
  */
 function emptyPhotoCacheFolder(
   files: PipelineFolderFiles,
@@ -112,14 +116,20 @@ function emptyPhotoCacheFolder(
     throw new PipelineFolderUnexpectedError('not-a-folder');
   }
   let unexpected = false;
+  const failures: unknown[] = [];
   for (const name of files.list(folderPath)) {
     const filePath = joinPath(folderPath, name);
-    if (!isOwnFileName(name) || files.fileStat.lstat(filePath)?.type !== 'file') {
-      unexpected = true;
-      continue;
+    try {
+      if (!isOwnFileName(name) || files.fileStat.lstat(filePath)?.type !== 'file') {
+        unexpected = true;
+        continue;
+      }
+      files.removeFile(filePath);
+    } catch (error) {
+      failures.push(error);
     }
-    files.removeFile(filePath);
   }
+  if (failures.length > 0) throw failures[0];
   if (unexpected) throw new PipelineFolderUnexpectedError('unknown-entry');
   files.removeEmptyDirectory(folderPath);
 }
