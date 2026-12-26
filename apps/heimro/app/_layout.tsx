@@ -12,6 +12,7 @@ import {
 } from '../features/backup/repair-problem-context';
 import { RestoreCovered } from '../features/backup/restore-cover';
 import { RestoreRepairNotice } from '../features/backup/restore-repair-notice';
+import { useAppIsActive } from '../features/ui/use-app-is-active';
 import { appStartPhase, onAppStartPhaseChanged } from '../services/app-start/app-start';
 import {
   liveRepairProblem,
@@ -106,10 +107,13 @@ function Screens() {
   const repairProblem = useLiveRepairProblem();
   // Only whether there is one: its progress must not draw the screens again and again.
   const isCovered = useSyncExternalStore(onShownRestoreChanged, () => shownRestore() !== null);
-  // Once per renewed data access: a result waits until the database is open, and until no restore
-  // lies over the screens.
+  // In the background Android would lose the dialog of either message below, which would then count as
+  // shown (#488).
+  const isActive = useAppIsActive();
+  // Once per renewed data access: a result waits until the database is open, until no restore lies
+  // over the screens, and until the app is in the foreground.
   useEffect(() => {
-    if (isCovered) return;
+    if (isCovered || !isActive) return;
     showLiveRepairResult((result) => {
       // The notice below waits until this one is closed: on Android it would replace it unread.
       const closed = holdInterruptedRestoreNotice();
@@ -120,14 +124,13 @@ function Screens() {
         { onDismiss: closed },
       );
     });
-  }, [dataAccess, isCovered, t]);
+  }, [dataAccess, isActive, isCovered, t]);
   useEffect(() => {
     markFirstScreenShown();
   }, []);
-  // Its slot keeps the notice as well, until no restore lies over the screens and the result above
-  // is closed.
+  // Its slot keeps the notice as well, until all that holds and the result above is closed.
   useEffect(() => {
-    if (isCovered) return undefined;
+    if (isCovered || !isActive) return undefined;
     return onInterruptedRestoreNotice((notice) => {
       Alert.alert(
         t(`restoreInterrupted.${notice}.title`),
@@ -135,7 +138,7 @@ function Screens() {
         [{ text: t('restoreInterrupted.ok') }],
       );
     });
-  }, [isCovered, t]);
+  }, [isActive, isCovered, t]);
   return (
     <RestoreCovered>
       <RepairProblemProvider value={repairProblem}>

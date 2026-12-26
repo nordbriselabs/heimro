@@ -20,7 +20,7 @@ import { writeRestoreNumber } from '@nordbrise/home-core';
 import { sql } from 'drizzle-orm';
 import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-library';
 import { useEffect } from 'react';
-import { AccessibilityInfo, Alert, Linking } from 'react-native';
+import { AccessibilityInfo, Alert, AppState, Linking } from 'react-native';
 
 import * as nativeIntent from '../../app/+native-intent';
 import type { LiveRestoreResult } from '../../services/backup/expo-restore';
@@ -1303,6 +1303,34 @@ describe('the result of the repair (#305, ADR-0046 §6)', () => {
       expect(await cleanupRun()).toBe('done');
       expect(readBytesOf(path(`data/files/${PHOTO}`))).toEqual(PHOTO_BYTES);
       expect(entries().filter((name) => name.startsWith('restore'))).toEqual([]);
+    });
+
+    // Why no message is stored for the next start (#488): the entries it speaks of stay as they are, in
+    // a folder the backup screen can show at any time.
+    it('in the background, with entries aside: keeps them over the next starts', async () => {
+      rolledBackWithLog();
+      const database = readBytesOf(path('data/home.db'));
+      AppState.currentState = 'background';
+      try {
+        await openApp();
+        await drawNotice();
+        await settle();
+        expect(titles()).toEqual([]);
+      } finally {
+        AppState.currentState = 'active';
+      }
+
+      await nextStart();
+      await nextStart();
+
+      expect(titles()).toEqual([]);
+      expectHomeShows('old');
+      const [aside, ...others] = entries().filter((name) => /^data[.][^/]+$/.test(name));
+      expect(aside).toMatch(/^data[.]damaged-[0-9]+$/);
+      expect(others).toEqual([]);
+      expect(readBytesOf(path(`${aside}/home.db`))).toEqual(database);
+      expect(readBytesOf(path(`${aside}/home.db-wal`))).toEqual(PHOTO_BYTES);
+      expect(readBytesOf(path(`${aside}/files/${PHOTO}`))).toEqual(PHOTO_BYTES);
     });
   });
 });

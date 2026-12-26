@@ -9,7 +9,7 @@ import {
   installedBuild,
   markFirstScreenShown,
   onInterruptedRestoreNotice,
-  recordRepairResultShown,
+  recordRestoreMessageShown,
   requestStartCleanup,
 } from '../../../services/backup/expo-start-cleanup';
 import { raiseInterruptedRestoreNotice } from '../../../services/backup/restore-notice';
@@ -800,12 +800,12 @@ describe('requestStartCleanup', () => {
     );
 
     it('is recorded with the result of the repair only while restore-staging/ is there', () => {
-      recordRepairResultShown();
+      recordRestoreMessageShown();
       expect(fake.tree.has(NOTICED_URI)).toBe(false);
 
       addFile(`${DOCUMENTS}/restore-staging/manifest.json`);
-      recordRepairResultShown();
-      recordRepairResultShown();
+      recordRestoreMessageShown();
+      recordRestoreMessageShown();
 
       expect(fake.tree.get(NOTICED_URI)).toBe('');
       expect(fake.calls.filter((call) => call.startsWith('File.create'))).toHaveLength(1);
@@ -816,7 +816,7 @@ describe('requestStartCleanup', () => {
       const { documentUri } = fake;
       fake.documentUri = 'file:///missing';
       try {
-        recordRepairResultShown();
+        recordRestoreMessageShown();
       } finally {
         fake.documentUri = documentUri;
       }
