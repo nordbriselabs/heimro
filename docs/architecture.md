@@ -188,8 +188,9 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   new path ("Delete all data") uses both too.
   - **Before the user deletes a copy:** under the data lock, `user-deletion-lock.ts` is the one check for
     it (shown backups now; safety backups and folders set aside later). Nothing is deleted while the
-    database slot is empty or holds `restore-recovery-failed`, or next to a rest of a restore that the
-    start does not tolerate. `expo-shown-backup-deletion.ts` wires the delete; no screen calls it yet.
+    database slot is empty or holds `restore-recovery-failed`, next to a rest of a restore that the
+    start does not tolerate, or if the start could not check the data folder and a repair may be due
+    (ADR-0012, addendum on #494). `expo-shown-backup-deletion.ts` wires the delete; no screen calls it yet.
   - **Origin (ADR-0054, addendum point 1):** each backup has an empty file that names the data it was made
     from: `origin-<device_id>-synced.mark` for data that was never restored, else
     `origin-<device_id>-<number>-synced.mark` with the number of the last passed restore (ADR-0055) in

@@ -23,9 +23,9 @@
  * type inside refuses that. Nothing is ever followed through a link.
  *
  * While a restore may be unfinished nothing is erased, since a manual backup may then be the last good
- * copy of the data: with `restore-recovery-failed` or nothing in the database slot, or next to a restore
- * marker or `data.previous/` that this start does not tolerate. Both are asked under the lock
- * (`isUserDeletionLocked`).
+ * copy of the data: with `restore-recovery-failed` or nothing in the database slot, next to a restore
+ * marker or `data.previous/` that this start does not tolerate, or if the start could not check the data
+ * folder and a repair may be due. All of it is asked under the lock (`isUserDeletionLocked`).
  *
  * Logs: only `name`, `code` and `step` of each error, through `report`; never a `cause`, a
  * `message` or a path (ADR-0012 §11).

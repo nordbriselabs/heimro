@@ -57,7 +57,15 @@ export function restoreRecoveryNeed(deps: RestoreRecoveryNeedDeps): RestoreRecov
     reportingThatNeverThrows(deps.reportError)(error);
     return 'unknown';
   }
-  if (names.some((name) => ALWAYS_NEEDED.has(name))) return 'needed';
-  if (names.includes(DATA_FOLDER)) return 'not-needed';
-  return names.some((name) => NEEDED_WITHOUT_DATA.has(name)) ? 'needed' : 'not-needed';
+  return namesNeedRecovery(names) ? 'needed' : 'not-needed';
+}
+
+/**
+ * The rule of `restoreRecoveryNeed` over names that are already listed: whether `names`, those in the
+ * document directory, call for a repair.
+ */
+export function namesNeedRecovery(names: readonly string[]): boolean {
+  if (names.some((name) => ALWAYS_NEEDED.has(name))) return true;
+  if (names.includes(DATA_FOLDER)) return false;
+  return names.some((name) => NEEDED_WITHOUT_DATA.has(name));
 }

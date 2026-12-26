@@ -12,6 +12,7 @@ import {
 } from '../../../services/backup/shown-backup-deletion';
 import { RESTORE_MARKERS } from '../../../services/database/data-folder';
 import { restoreRecoveryFailedStart } from '../../../services/database/hold-restore-recovery-failed';
+import { UNEXPECTED_START } from '../../../services/database/retry-database-start';
 import type { StartedDatabase } from '../../../services/database/start-database';
 import { failedStart } from '../../../test-support/failed-start';
 import {
@@ -482,6 +483,27 @@ describe('the database slot under the data lock (#494)', () => {
       run({ lock: createDataLock(), heldStart: locked, files, report: () => undefined }),
     ).resolves.toEqual({ status: 'restart-required' });
     expect(files.entries()).toEqual(before);
+  });
+
+  describe.each(deletes)('%s after a start that could not check the data', (_name, run) => {
+    it.each([
+      'data.failed/home.db',
+      'restore-check.started',
+      'restore-staging/home.db',
+      'data.discard/home.db',
+    ])('erases nothing if there is no data/ but %s', async (rest) => {
+      const files = twoBackups();
+      furtherCopy(files, 3000);
+      files.addFile(`${folder(500)}/${ZIP}.partial`);
+      files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/${rest}`);
+      const before = files.entries();
+      const heldStart = () => UNEXPECTED_START;
+
+      await expect(
+        run({ lock: createDataLock(), heldStart, files, report: () => undefined }),
+      ).resolves.toEqual({ status: 'restart-required' });
+      expect(files.entries()).toEqual(before);
+    });
   });
 
   it.each(deletes)('%s looks at the slot only once it holds the lock', async (_name, run) => {

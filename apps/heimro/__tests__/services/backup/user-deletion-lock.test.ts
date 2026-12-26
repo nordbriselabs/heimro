@@ -6,6 +6,7 @@ import {
 } from '../../../services/backup/user-deletion-lock';
 import { RESTORE_MARKERS } from '../../../services/database/data-folder';
 import { restoreRecoveryFailedStart } from '../../../services/database/hold-restore-recovery-failed';
+import { UNEXPECTED_START } from '../../../services/database/retry-database-start';
 import { failedStart } from '../../../test-support/failed-start';
 import {
   createFakeLeftoverFiles,
@@ -68,10 +69,43 @@ describe('isUserDeletionLocked', () => {
     expect(heldStart).toHaveBeenCalledTimes(1);
   });
 
-  it('throws if the document directory cannot be listed', () => {
+  describe('after a start that could not check the data folder', () => {
+    const heldStart = () => UNEXPECTED_START;
+
+    it.each([
+      ['only data.failed/', ['data.failed/home.db']],
+      ['data.failed/ next to data/', ['data/home.db', 'data.failed/home.db']],
+      ['only restore-check.started', ['restore-check.started']],
+      ['restore-staging/ without data/', ['restore-staging/home.db']],
+      ['data.discard/ without data/', ['data.discard/home.db']],
+    ])('is locked while a repair may be due: %s', (_label, names) => {
+      expect(isUserDeletionLocked({ files: filesWith(...names), heldStart })).toBe(true);
+    });
+
+    it.each([
+      ['an ordinary data/', ['data/home.db']],
+      ['restore-staging/ next to data/', ['data/home.db', 'restore-staging/home.db']],
+    ])('is open if no repair is due: %s', (_label, names) => {
+      expect(isUserDeletionLocked({ files: filesWith(...names), heldStart })).toBe(false);
+    });
+  });
+
+  it.each(['unexpected', 'data-folder-unexpected'] as const)(
+    'is open next to data.failed/ if the start that failed as %s checked the data folder (#407)',
+    (reason) => {
+      const files = filesWith('data/home.db', 'data.failed/home.db');
+
+      expect(isUserDeletionLocked({ files, heldStart: () => failedStart(reason) })).toBe(false);
+    },
+  );
+
+  it.each([
+    ['checked the data folder', failedStart('unexpected')],
+    ['could not check it', UNEXPECTED_START],
+  ])('throws if the document directory cannot be listed, and the start %s', (_label, held) => {
     const files = filesWith();
     files.failOn('list', FAKE_DOCUMENT_DIRECTORY);
-    const heldStart = () => failedStart('unexpected');
+    const heldStart = () => held;
 
     expect(() => isUserDeletionLocked({ files, heldStart })).toThrow('fake: list failed');
   });

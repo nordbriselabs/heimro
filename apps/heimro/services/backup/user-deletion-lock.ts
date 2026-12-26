@@ -9,6 +9,7 @@
  * never before.
  */
 import { isStoppedByRestoreMarker } from '../database/data-folder';
+import { namesNeedRecovery } from '../database/restore-recovery-need';
 import type { StartedDatabase } from '../database/start-database';
 import type { LeftoverFiles } from './leftover-cleanup';
 
@@ -24,14 +25,21 @@ export interface UserDeletionLockOptions {
  * - the slot holds `restore-recovery-failed`, also without a marker (such as only `data.failed/`);
  * - the slot is empty: no start says yet that a restore needs no repair;
  * - a restore marker or `data.previous/` is there that the held start does not tolerate
- *   (`StartedDatabase.toleratedMarkers`; ADR-0012, addenda on #430).
+ *   (`StartedDatabase.toleratedMarkers`; ADR-0012, addenda on #430);
+ * - the held start could not check the data folder (`dataFolder: null`), and the names there now call
+ *   for a repair that never ran (`namesNeedRecovery`), such as only `data.failed/`.
+ *
+ * `data.failed/` does not lock after a start that did check: the repair may have left it next to the
+ * right `data/` (ADR-0012, addendum on #407). `data-folder-unexpected` does not lock by itself either.
  *
  * @throws whatever listing the document directory throws; delete nothing then.
  */
 export function isUserDeletionLocked({ heldStart, files }: UserDeletionLockOptions): boolean {
   const held = heldStart();
   if (held === undefined || isLockedAfterRestore(held)) return true;
-  return isStoppedByRestoreMarker(files.list(files.documentDirectory), held.toleratedMarkers);
+  const names = files.list(files.documentDirectory);
+  if (held.dataFolder === null && namesNeedRecovery(names)) return true;
+  return isStoppedByRestoreMarker(names, held.toleratedMarkers);
 }
 
 /** Whether `started` is the lock of `hold-restore-recovery-failed.ts`. */
