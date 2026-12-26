@@ -324,6 +324,22 @@ export function createNodeNativeModules(container: NodeContainer) {
         fs.unlinkSync(path);
         container.changes.push(path);
       },
+      createDirectory: (path: string) => {
+        container.beforeCall(`create ${nameOf(path)}`);
+        fs.mkdirSync(path);
+        container.changes.push(path);
+      },
+      writeNewFile: async (path: string, bytes: Uint8Array) => {
+        container.beforeCall(`write ${nameOf(path)}`);
+        writeBytes(path, bytes);
+        container.changes.push(path);
+      },
+      // Checks what the native code checks; Node's `fsync` would prove nothing here.
+      syncToStorage: async (path: string, _topDirectory: string, expectedSize: number) => {
+        container.beforeCall(`sync ${nameOf(path)}`);
+        const entry = lstat(path);
+        if (entry?.type !== 'file' || entry.size !== expectedSize) throw new Error('fake: refused');
+      },
       acquireRestoreLatch: () => {
         container.beforeCall('acquire latch');
         const free = !container.latchHeld;
