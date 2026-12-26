@@ -21,12 +21,15 @@
  *
  * ADR-0040 adds the writing functions `createDirectory` and `writeNewFile`, loaded on their own by
  * `loadStoredFileWrites` (at the end of this file) with the same path refusal and error rules.
+ * ADR-0035 §2 adds the asynchronous `syncToStorage` (`open`, `fstat`, `fsync`, on iOS
+ * `fcntl(F_FULLFSYNC)`), loaded on its own by `loadStoredFileSync` when a stored file is saved.
  * ADR-0046 §5 adds the restart latch, loaded on its own by `loadRestoreLatch`; it takes no path.
  */
 import { requireNativeModule } from 'expo';
 
 import type { RestoreLatch } from '../../services/backup/restore-latch';
 import type { EntryStat, EntryType, FileTree, ListedEntry } from '../../services/files/file-stat';
+import type { FileSync } from '../../services/files/file-sync';
 import type { StoredFileWrites } from '../../services/files/stored-files';
 
 /** The name the Swift and Kotlin modules register under (`Name("StoredFileStat")`). */
@@ -71,10 +74,11 @@ interface NativeStoredFileStat {
 
 /**
  * The operation that failed, for the error. Never the path. `createDirectory` and `writeNewFile`
- * are the writing functions of ADR-0040 (`loadStoredFileWrites`).
+ * are the writing functions of ADR-0040 (`loadStoredFileWrites`), `syncToStorage` is the addition of
+ * ADR-0035 §2 (`loadStoredFileSync`).
  */
 export type FileStatOperation =
-  'lstat' | 'realpath' | 'list' | 'unlink' | 'createDirectory' | 'writeNewFile';
+  'lstat' | 'realpath' | 'list' | 'unlink' | 'createDirectory' | 'writeNewFile' | 'syncToStorage';
 
 /**
  * A path was refused before any native call (ADR-0015, section 1). A wiring error, not user
@@ -94,6 +98,11 @@ export class FileStatPathRefusedError extends Error {
  * `snapshot-failed` `error` on it; the file service maps a failed `createDirectory` or
  * `writeNewFile` to `write-failed` (ADR-0040 §3). `message` holds no path, and there is no
  * `cause`: native messages can hold the path.
+ *
+ * For `syncToStorage` (ADR-0035 §2) it is also the rejection for a request refused before any
+ * native call – a path against ADR-0015 §1, a file outside the top folder, a size that is no
+ * non-negative safe integer – with `diagnostic` null; the file service fails the write with
+ * `sync-failed` on it.
  */
 export class FileStatFailedError extends Error {
   override readonly name = 'FileStatFailedError';
@@ -364,6 +373,78 @@ function hasWriteFunctions(native: unknown): native is NativeStoredFileWrites {
  */
 function isNoResult(result: unknown): boolean {
   return result === undefined || result === null;
+}
+
+// --- Syncing stored files (ADR-0035 §2) ---
+
+/** The sync function of the native module, an `AsyncFunction`: it runs off the JavaScript thread. */
+interface NativeStoredFileSync {
+  syncToStorage(filePath: string, topDirectory: string, expectedSize: number): unknown;
+}
+
+/**
+ * Loads the native module and returns the `FileSync` port over its `syncToStorage` (ADR-0035 §2),
+ * the live adapter for `StoredFilesDeps.loadFileSync`. The file service calls it on a save, so
+ * app start never depends on the module (ADR-0015 §4, ADR-0025).
+ *
+ * @throws {FileStatUnavailableError} if the native module cannot be loaded, or is a build without
+ *   `syncToStorage`.
+ */
+export function loadStoredFileSync(): FileSync {
+  const native = requireStoredFileSync();
+  return {
+    // An `async` function: every refusal and every native error, thrown at once or not, is a
+    // rejected promise (ADR-0035 §2).
+    syncToStorage: async (filePath, topDirectory, expectedSize) => {
+      if (!isAcceptedSyncRequest(filePath, topDirectory, expectedSize)) {
+        throw new FileStatFailedError('syncToStorage', null);
+      }
+      let result: unknown;
+      try {
+        result = await native.syncToStorage(filePath, topDirectory, expectedSize);
+      } catch (error: unknown) {
+        throw new FileStatFailedError('syncToStorage', nativeDiagnostic(error));
+      }
+      if (!isNoResult(result)) throw new FileStatFailedError('syncToStorage', null);
+    },
+  };
+}
+
+/**
+ * True if both paths pass ADR-0015 §1, the file lies below the top folder (`topDirectory + '/'`,
+ * never a bare prefix, so `/a/data-old/x` is not below `/a/data`) and the size is a non-negative
+ * safe integer (ADR-0035 §2 "Path and size rules").
+ */
+function isAcceptedSyncRequest(
+  filePath: string,
+  topDirectory: string,
+  expectedSize: number,
+): boolean {
+  return (
+    isAcceptedPath(filePath) &&
+    isAcceptedPath(topDirectory) &&
+    filePath.startsWith(topDirectory + SEPARATOR) &&
+    Number.isSafeInteger(expectedSize) &&
+    expectedSize >= 0
+  );
+}
+
+function requireStoredFileSync(): NativeStoredFileSync {
+  let native: unknown;
+  try {
+    native = requireNativeModule(NATIVE_MODULE_NAME);
+  } catch {
+    // Dropped on purpose, as in `requireStoredFileStat`: nothing native leaves this wrapper.
+    throw new FileStatUnavailableError();
+  }
+  if (!hasSyncFunction(native)) throw new FileStatUnavailableError();
+  return native;
+}
+
+/** True if the module has `syncToStorage`; a build from before #156 does not. */
+function hasSyncFunction(native: unknown): native is NativeStoredFileSync {
+  if (typeof native !== 'object' || native === null) return false;
+  return typeof (native as Readonly<Record<string, unknown>>).syncToStorage === 'function';
 }
 
 // --- The restart latch (ADR-0046 §5) ---

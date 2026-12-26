@@ -22,9 +22,10 @@
  * the service does not take itself, and with an `OpenFileSave` of the open-save guard
  * (`file-save-guard.ts`), so no restore swaps `data/` under it (#34 AC 3, ADR-0035 §1).
  *
- * Platform access is injected (`StoredFilesDeps`), so the tests run on fakes. The live wiring
- * comes with the module's `syncToStorage` and the live `StoredFileWrites` adapter (#154, ADR-0035
- * §5 point 1) and the photo save (#35).
+ * Platform access is injected (`StoredFilesDeps`), so the tests run on fakes. The live
+ * adapters are `loadStoredFileSync` of the `stored-file-stat` module (#156, ADR-0035 §2) and
+ * `createDeviceStoredFileWrites` (`expo-stored-file-writes.ts`, ADR-0040); the photo save (#35)
+ * wires them.
  */
 import { isStoredFilePath } from '@nordbrise/home-core';
 

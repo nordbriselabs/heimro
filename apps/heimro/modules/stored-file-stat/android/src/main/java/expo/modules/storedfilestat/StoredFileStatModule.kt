@@ -1,6 +1,7 @@
 // The native side of the `FileTree` port on Android (ADR-0015, sections 2 and 3; ADR-0026 point 5):
 // `lstat` without following links, `realpath`, a folder listing with a non-following `lstat` per
-// entry, and `unlink`, as synchronous functions over plain absolute paths.
+// entry, and `unlink`, as synchronous functions over plain absolute paths; and the asynchronous
+// `syncToStorage` of ADR-0035 §2 (`Os.open`, `Os.fstat`, `Os.fsync`, `Os.close`).
 //
 // - java.nio.file (API 26+, `minSdkVersion` 26) and, for `unlink`, `android.system.Os.unlink`: no
 //   `java.io.File`, which turns errors into booleans, and no `Files.delete`, `Files.deleteIfExists`
@@ -48,8 +49,9 @@ internal class FileStatException(diagnostic: String) :
 
 /**
  * The local Expo module `StoredFileStat` (ADR-0015, extended by ADR-0026 point 5). Four synchronous
- * functions, plus `createDirectory` and the asynchronous `writeNewFile` of ADR-0040; debug builds
- * add the functions of the device self-tests (ADR-0015 §7, #205; ADR-0040 §5).
+ * functions, plus `createDirectory` and the asynchronous `writeNewFile` of ADR-0040 and the
+ * asynchronous `syncToStorage` of ADR-0035 §2; debug builds add the functions of the device
+ * self-tests (ADR-0015 §7, #205; ADR-0040 §5).
  */
 class StoredFileStatModule : Module() {
   // #351: counts this JavaScript runtime. Not in `OnCreate`: on Android, JavaScript may use the
@@ -86,6 +88,12 @@ class StoredFileStatModule : Module() {
     // memory, so a change of the JS array during the write cannot change what is written.
     AsyncFunction("writeNewFile") { path: String, bytes: ByteArray ->
       guarded { writeNewFileEntry(path, bytes) }
+    }
+
+    // ADR-0035 §2: asynchronous, so the flush to storage runs off the JavaScript thread. Expo
+    // resolves a `Unit` result with `null`.
+    AsyncFunction("syncToStorage") { filePath: String, topDirectory: String, expectedSize: Double ->
+      guarded { syncFileToStorage(filePath, topDirectory, expectedSize) }
     }
 
     // ADR-0046 §5: the restart latch, in release builds too. No path, no file. Deliberately no
@@ -288,6 +296,100 @@ private fun closeAfterFailure(descriptor: FileDescriptor) {
     Os.close(descriptor)
   } catch (ignored: ErrnoException) {
     // The descriptor counts as closed either way; the earlier error says what went wrong.
+  }
+}
+
+// --- Syncing stored files (ADR-0035 §2) ---
+
+/** The largest size a JS number holds exactly (`Number.MAX_SAFE_INTEGER`). */
+private const val MAX_SAFE_SIZE = 9_007_199_254_740_991.0
+
+/**
+ * The flags of every `open` of [syncFileToStorage]. Never `OsConstants.O_CLOEXEC`: it exists only
+ * since API 27, and reading it on API 26 (`minSdkVersion`) throws `NoSuchFieldError` (ADR-0035 §2).
+ * `OsConstants` has no `O_DIRECTORY`; the `fstat` check covers it.
+ */
+private val SYNC_OPEN_FLAGS = OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW
+
+/**
+ * Flushes the regular file at [filePath], whose size must be [expectedSize], and every folder
+ * from its parent up to and including [topDirectory] to storage (ADR-0035 §2 "Native steps"):
+ * 1. open the file with `O_RDONLY | O_NOFOLLOW`, `fstat` it (a regular file of [expectedSize]
+ *    bytes), `fsync` it; its descriptor stays open until the folders are done;
+ * 2. each folder: open with the same flags, `fstat` (a folder), `fsync`, close.
+ *
+ * Linux `fsync` also flushes the drive's cache, so there is no step like iOS's `F_FULLFSYNC`.
+ * Only `Os.*` and `OsConstants` of API 21; no `FileChannel`, `FileOutputStream` or `java.io.File`.
+ * Every error throws, a failed close too; `guarded` turns an `ErrnoException` into its errno name.
+ */
+private fun syncFileToStorage(filePath: String, topDirectory: String, expectedSize: Double) {
+  refuseNul(filePath)
+  refuseNul(topDirectory)
+  val size = checkedSize(expectedSize)
+  val folders = foldersUpTo(filePath, topDirectory)
+  withDescriptor(filePath) { file ->
+    val info = Os.fstat(file)
+    if (!OsConstants.S_ISREG(info.st_mode)) throw FileStatException("NotRegularFile")
+    if (info.st_size != size) throw FileStatException("SizeMismatch")
+    Os.fsync(file)
+    for (folder in folders) {
+      withDescriptor(folder) { directory ->
+        if (!OsConstants.S_ISDIR(Os.fstat(directory).st_mode)) {
+          throw FileStatException("NotDirectory")
+        }
+        Os.fsync(directory)
+      }
+    }
+  }
+}
+
+/**
+ * [expectedSize] as a file size: a whole number from 0 to `Number.MAX_SAFE_INTEGER`. `index.ts`
+ * refuses anything else first; `NaN` fails every comparison and is refused here too.
+ */
+private fun checkedSize(expectedSize: Double): Long {
+  if (!(expectedSize >= 0.0 && expectedSize <= MAX_SAFE_SIZE && expectedSize == Math.floor(expectedSize))) {
+    throw FileStatException("InvalidSize")
+  }
+  return expectedSize.toLong()
+}
+
+/**
+ * The folders from the parent of [filePath] up to and including [topDirectory], nearest first.
+ * `index.ts` checks first that [filePath] starts with `topDirectory + "/"`; this check keeps the
+ * walk bounded whatever arrives: as `filePath[topDirectory.length]` is a `/`, the backward search
+ * never ends below it, and the last folder is [topDirectory].
+ */
+private fun foldersUpTo(filePath: String, topDirectory: String): List<String> {
+  if (filePath.length <= topDirectory.length + 1 || !filePath.startsWith("$topDirectory/")) {
+    throw FileStatException("OutsideTopDirectory")
+  }
+  val folders = mutableListOf<String>()
+  var end = filePath.length
+  while (end > topDirectory.length) {
+    end = filePath.lastIndexOf('/', end - 1)
+    folders.add(filePath.substring(0, end))
+  }
+  return folders
+}
+
+/**
+ * Opens [path] with [SYNC_OPEN_FLAGS], runs [block] on the descriptor and closes it on every way
+ * out. A failed close after [block] succeeded throws; after [block] threw, its error is kept and
+ * the close is only attempted.
+ */
+private fun withDescriptor(path: String, block: (FileDescriptor) -> Unit) {
+  val descriptor = Os.open(path, SYNC_OPEN_FLAGS, 0)
+  var succeeded = false
+  try {
+    block(descriptor)
+    succeeded = true
+  } finally {
+    if (succeeded) {
+      Os.close(descriptor)
+    } else {
+      closeAfterFailure(descriptor)
+    }
   }
 }
 
