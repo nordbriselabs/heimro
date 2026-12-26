@@ -439,6 +439,9 @@ export const de = {
     notTakenTitle: 'Foto nicht aufgenommen',
     notTaken:
       'Die Kamera hat kein Foto geliefert, deshalb ist nichts gespeichert. Das Foto erneut aufnehmen. Klappt es wieder nicht, andere Apps mit Kamera schließen und prüfen, ob auf dem Gerät noch Speicher frei ist.',
+    // The camera failed before the photo of the last shot came.
+    shotLost:
+      'Die Kamera ist ausgefallen, und die letzte Aufnahme wurde nicht übernommen. Vielleicht benutzt gerade eine andere App die Kamera. Andere Apps mit Kamera schließen und das Foto erneut aufnehmen. Oder ein Foto aus der Galerie nehmen.',
     cameraUnavailableTitle: 'Kamera startet nicht',
     cameraUnavailable:
       'Das Gerät konnte die Kamera nicht starten. Vielleicht benutzt sie gerade eine andere App. Andere Apps mit Kamera schließen und erneut versuchen. Oder ein Foto aus der Galerie nehmen.',

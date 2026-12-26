@@ -11,10 +11,11 @@ import type { PhotoProcessingFailure } from '../../services/photos/photo-pipelin
 
 /**
  * Why there is no processed photo: the pipeline's failures, the picked photo was never loaded, the
- * shot gave no photo, or the camera did not start.
+ * shot gave no photo, the camera did not start, or it failed before the photo of a shot came.
  */
 export type PhotoCaptureFailure =
-  PhotoProcessingFailure | { readonly kind: 'not-loaded' | 'not-taken' | 'camera-unavailable' };
+  | PhotoProcessingFailure
+  | { readonly kind: 'not-loaded' | 'not-taken' | 'camera-unavailable' | 'shot-lost' };
 
 /**
  * A button besides "Abbrechen". `pick` opens the picker and `camera` the camera, each also again;
@@ -95,6 +96,12 @@ export function photoCaptureFailureMessage(
           button('camera', 'photoCapture.action.retry'),
           button('pick', 'photoCapture.action.useGallery'),
         ],
+      };
+    case 'shot-lost':
+      return {
+        title: t('photoCapture.notTakenTitle'),
+        message: t('photoCapture.shotLost'),
+        actions: [takeAgain, button('pick', 'photoCapture.action.useGallery')],
       };
     case 'unsupported-format':
       return {

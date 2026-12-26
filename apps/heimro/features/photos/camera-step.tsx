@@ -35,8 +35,11 @@ export interface CameraStepProps {
 export function CameraStep({ state, capture, service }: CameraStepProps) {
   const { t } = useTranslation();
   const access = useCameraAccess(service.camera);
-  // There is no photo to lose yet, so back only leads to the page.
-  const leave = useDiscardQuestion({ about: 'none', discard: capture.close });
+  // Only a running shot can be lost; without one, back only leads to the page.
+  const leave = useDiscardQuestion({
+    about: state.shot === 'running' ? 'unsaved' : 'none',
+    discard: capture.close,
+  });
 
   if (access === 'granted') {
     return <Viewfinder state={state} capture={capture} service={service} onCancel={leave} />;

@@ -29,6 +29,7 @@ import {
 } from '../../../test-support/fake-camera-view';
 import {
   fakeReadAccess,
+  syntheticFloor,
   syntheticRoom,
   syntheticWall,
 } from '../../../test-support/fake-read-access';
@@ -40,6 +41,7 @@ jest.mock('expo-camera', () => ({
   ).FakeCameraView,
 }));
 
+const PROPERTY_ID = '019a0000-0000-7000-8000-0000000000a1';
 const FLOOR_ID = '019a0000-0000-7000-8000-0000000000a2';
 const ROOM_ID = '019a0000-0000-7000-8000-0000000000a3';
 const WALL_ID = '019a0000-0000-7000-8000-0000000000a4';
@@ -49,10 +51,12 @@ const CHECKED = stripAndVerifyJpeg(syntheticJpeg({ width: 12, height: 9 }), {
   heightPx: 9,
 });
 if (!CHECKED.ok) throw new Error('synthetic JPEG did not verify');
-const PROCESSED: PhotoProcessingResult = {
+const { jpeg } = CHECKED;
+/** A processed photo; `takenAt` tells two of them apart. */
+const processed = (takenAt: number): PhotoProcessingResult => ({
   ok: true,
-  photo: { jpeg: CHECKED.jpeg, takenAt: 1_763_812_800_000 },
-};
+  photo: { jpeg, takenAt },
+});
 
 const picture = (name: string): CameraCapturedPicture => ({
   uri: `file:///cache/Camera/${name}.jpg`,
@@ -95,23 +99,39 @@ function setUp({
     kind: 'picked',
     image: { source: 'gallery', uri: 'file:///cache/ImagePicker/synthetic.jpeg' },
   });
-  const process = jest.fn<PhotoCaptureService['process']>().mockResolvedValue(PROCESSED);
+  const process = jest
+    .fn<PhotoCaptureService['process']>()
+    .mockResolvedValue(processed(1_763_812_800_000));
+  const openSave = jest.fn<PhotoCaptureService['openSave']>().mockReturnValue({
+    kind: 'invalid',
+    issues: [],
+  });
   const service: PhotoCaptureService = {
     pick,
     camera: { readPermission, requestPermission, openAppSettings, freeStorage: () => device.free },
     process,
-    openSave: () => ({ kind: 'invalid', issues: [] }),
+    openSave,
     contactSupport: () => Promise.resolve(),
     openStorageSettings,
     seenAppErrors: new Set(),
   };
-  return { service, device, readPermission, requestPermission, openAppSettings, pick, process };
+  return {
+    service,
+    device,
+    readPermission,
+    requestPermission,
+    openAppSettings,
+    pick,
+    process,
+    openSave,
+  };
 }
 
 type Setup = ReturnType<typeof setUp>;
 
 async function openWall({ service }: Setup) {
   const access = fakeReadAccess({
+    floors: [syntheticFloor(FLOOR_ID, PROPERTY_ID, 'Erdgeschoss', 0)],
     rooms: [syntheticRoom(ROOM_ID, 'Küche', FLOOR_ID)],
     walls: [syntheticWall(WALL_ID, ROOM_ID, 'Nordwand')],
   });
@@ -165,6 +185,24 @@ const appGoes = (state: AppStateStatus) =>
   });
 
 const shownText = (): string => JSON.stringify(screen.toJSON());
+const saveStep = () => screen.queryByRole('header', { name: 'Foto speichern' });
+
+/** Starts a shot that the test ends. */
+async function startShot() {
+  const shot = held<CameraCapturedPicture>();
+  takePicture.mockReturnValueOnce(shot.promise);
+  await press('Auslösen');
+  return shot;
+}
+
+/** Starts a shot, leaves the app during it, and comes back to a camera that is ready again. */
+async function interruptedShot() {
+  const shot = await startShot();
+  await appGoes('background');
+  await appGoes('active');
+  await cameraGetsReady();
+  return shot;
+}
 
 let alert: AlertSpy;
 
@@ -447,6 +485,7 @@ describe('giving the camera back', () => {
 
     await act(async () => router.back());
 
+    expect(alert.shown()).toEqual([]);
     expect(camerasOn()).toBe(0);
     expect(getPathname()).toBe(`/wall/${WALL_ID}`);
     expect(button('Foto aufnehmen')).toBeOnTheScreen();
@@ -500,51 +539,183 @@ describe('giving the camera back', () => {
     expect(setup.process.mock.calls).toEqual([[imageOf('second')]]);
   });
 
-  it('uses the photo of an interrupted shot that still comes, and only cleans up a later one', async () => {
-    const first = held<CameraCapturedPicture>();
-    const second = held<CameraCapturedPicture>();
-    takePicture.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  it.each<[string, PhotoProcessingResult]>([
+    ['can be processed', processed(1)],
+    [
+      'cannot be processed',
+      { ok: false, failure: { kind: 'refused-structure', source: 'camera' } },
+    ],
+  ])(
+    'keeps the new shot when the photo of the interrupted one comes during it and %s',
+    async (_case, lateResult) => {
+      const setup = setUp();
+      await openCamera(setup);
+      const first = await interruptedShot();
+      const second = await startShot();
+
+      setup.process.mockResolvedValueOnce(lateResult);
+      await act(async () => first.resolve(picture('first')));
+
+      // Only processing removes the file from the cache (ADR-0027 §8).
+      expect(setup.process.mock.calls).toEqual([[imageOf('first')]]);
+      expect(saveStep()).toBeNull();
+      expect(screen.getByText('Foto wird aufgenommen …')).toBeOnTheScreen();
+
+      setup.process.mockResolvedValueOnce(processed(2));
+      await act(async () => second.resolve(picture('second')));
+
+      expect(setup.process.mock.calls).toEqual([[imageOf('first')], [imageOf('second')]]);
+      expect(setup.service.seenAppErrors.size).toBe(0);
+      await press('Speichern');
+      expect(setup.openSave.mock.calls.map(([{ photo }]) => photo.takenAt)).toEqual([2]);
+    },
+  );
+
+  it('only cleans up the photo of an interrupted shot that comes after the new one', async () => {
     const setup = setUp();
     await openCamera(setup);
-    await press('Auslösen');
-    await appGoes('background');
-    await appGoes('active');
-    await cameraGetsReady();
-    await press('Auslösen');
+    const first = await interruptedShot();
+    const second = await startShot();
+    setup.process.mockResolvedValueOnce(processed(2)).mockResolvedValueOnce(processed(1));
+
+    await act(async () => second.resolve(picture('second')));
+    await act(async () => first.resolve(picture('first')));
+
+    expect(setup.process.mock.calls).toEqual([[imageOf('second')], [imageOf('first')]]);
+    await press('Speichern');
+    expect(setup.openSave.mock.calls.map(([{ photo }]) => photo.takenAt)).toEqual([2]);
+  });
+
+  it('uses the late photo of an interrupted shot if the user has not taken a new one', async () => {
+    const setup = setUp();
+    await openCamera(setup);
+    const first = await interruptedShot();
 
     await act(async () => first.resolve(picture('first')));
-    expect(await screen.findByRole('header', { name: 'Foto speichern' })).toBeOnTheScreen();
-    setup.process.mockResolvedValueOnce({
-      ok: false,
-      failure: { kind: 'refused-structure', source: 'camera' },
-    });
-    await act(async () => second.resolve(picture('second')));
 
-    // Only processing removes the file from the cache (ADR-0027 §8).
-    expect(setup.process.mock.calls).toEqual([[imageOf('first')], [imageOf('second')]]);
-    expect(screen.getByRole('header', { name: 'Foto speichern' })).toBeOnTheScreen();
-    expect(setup.service.seenAppErrors.size).toBe(0);
+    expect(setup.process.mock.calls).toEqual([[imageOf('first')]]);
+    expect(saveStep()).toBeOnTheScreen();
   });
+
+  it('says so when the new shot fails after the photo of the interrupted one was dropped', async () => {
+    const setup = setUp();
+    await openCamera(setup);
+    const first = await interruptedShot();
+    const second = await startShot();
+    await act(async () => first.resolve(picture('first')));
+
+    await act(async () => second.reject(new Error('camera is closed')));
+
+    expect(screen.getByRole('header', { name: 'Foto nicht aufgenommen' })).toBeOnTheScreen();
+    expect(button('Erneut aufnehmen')).toBeOnTheScreen();
+    expect(saveStep()).toBeNull();
+  });
+
+  it('another tab interrupts the shot without a question, and the new shot counts', async () => {
+    const setup = setUp();
+    await openCamera(setup);
+    const first = await startShot();
+
+    await press('Mehr');
+    expect(camerasOn()).toBe(0);
+    await press('Home');
+
+    expect(alert.shown()).toEqual([]);
+    expect(screen.getByText('Aufnahme wurde unterbrochen', { exact: false })).toBeOnTheScreen();
+    await cameraGetsReady();
+    const second = await startShot();
+    await act(async () => first.resolve(picture('first')));
+    expect(saveStep()).toBeNull();
+    await act(async () => second.resolve(picture('second')));
+    expect(saveStep()).toBeOnTheScreen();
+  });
+
+  it.each(['during', 'after an interruption of'] as const)(
+    'says that the shot is lost when the camera fails %s it',
+    async (when) => {
+      const setup = setUp();
+      await openCamera(setup);
+      const shot = when === 'during' ? await startShot() : await interruptedShot();
+
+      await cameraFailsToStart('camera 0 in use by com.example');
+
+      expect(screen.getByRole('header', { name: 'Foto nicht aufgenommen' })).toBeOnTheScreen();
+      expect(
+        screen.getByText('letzte Aufnahme wurde nicht übernommen', { exact: false }),
+      ).toBeOnTheScreen();
+      expect(button('Foto aus der Galerie')).toBeOnTheScreen();
+      // Its photo is only cleaned up, as the text says.
+      await act(async () => shot.resolve(picture('late')));
+      expect(setup.process.mock.calls).toEqual([[imageOf('late')]]);
+      expect(saveStep()).toBeNull();
+      await press('Erneut aufnehmen');
+      expect(await screen.findByRole('image', { name: 'Kamerabild' })).toBeOnTheScreen();
+    },
+  );
 
   it.each(['cancelled', 'lost'] as const)(
     'cleans up and drops a photo that comes after the camera is %s',
     async (way) => {
-      const shot = held<CameraCapturedPicture>();
-      takePicture.mockReturnValue(shot.promise);
       const setup = setUp();
       const view = await openCamera(setup);
-      await press('Auslösen');
+      const shot = await startShot();
       if (way === 'lost') await view.unmount();
-      else await press('Abbrechen');
+      else {
+        await press('Abbrechen');
+        await alert.press('Verwerfen');
+      }
 
       await act(async () => shot.resolve(picture('late')));
 
       expect(setup.process.mock.calls).toEqual([[imageOf('late')]]);
       if (way === 'lost') return;
       expect(button('Foto aufnehmen')).toBeOnTheScreen();
-      expect(screen.queryByRole('header', { name: 'Foto speichern' })).toBeNull();
+      expect(saveStep()).toBeNull();
     },
   );
+});
+
+/** The tab bar goes back to the first page a moment after the tap, on Jest's fake timers. */
+async function tapHomeTab(): Promise<void> {
+  await press('Home');
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(50);
+  });
+}
+
+describe('leaving during a shot', () => {
+  const ways: [string, () => Promise<void>][] = [
+    ['"Abbrechen"', () => press('Abbrechen')],
+    ['going back', () => act(async () => router.back())],
+    ['a tap on the Home tab', tapHomeTab],
+  ];
+
+  it.each(ways)('%s asks first; "Behalten" leads to the save step', async (_way, leave) => {
+    await openCamera(setUp());
+    const shot = await startShot();
+
+    await leave();
+
+    expect(alert.shown()).toHaveLength(1);
+    expect(alert.last()).toMatchObject({ title: 'Foto verwerfen?' });
+    // The shot goes on while the question is open.
+    expect(camerasOn()).toBe(1);
+    await act(async () => shot.resolve(picture('synthetic')));
+    await alert.press('Behalten');
+    expect(saveStep()).toBeOnTheScreen();
+  });
+
+  it.each(ways)('%s and "Verwerfen" lead to the wall', async (_way, leave) => {
+    const { getPathname } = await openCamera(setUp());
+    await startShot();
+
+    await leave();
+    await alert.press('Verwerfen');
+
+    expect(camerasOn()).toBe(0);
+    expect(getPathname()).toBe(`/wall/${WALL_ID}`);
+    expect(button('Foto aufnehmen')).toBeOnTheScreen();
+  });
 });
 
 describe('low storage', () => {

@@ -80,11 +80,11 @@ export interface PhotoCapture {
   /** Runs one shot of the open camera; does nothing while another one runs. */
   readonly shoot: (takePhoto: () => Promise<TakenPhoto>) => void;
   /**
-   * The camera goes away. A shot that runs may then never end, so it does not block the next one; if
-   * its photo still comes first, it is used.
+   * The camera goes away. A shot that runs may then never end, so it does not block the next one. Its
+   * photo is still used if it comes before the user starts a new shot.
    */
   readonly interruptShot: () => void;
-  /** The open camera could not be started. */
+  /** The open camera could not be started, or failed later; a shot without a photo is then lost. */
   readonly cameraFailed: () => void;
   /** Drops the photo and goes back to the page, after a save or a discard. */
   readonly close: () => void;
@@ -94,7 +94,12 @@ export interface PhotoCapture {
 interface Run {
   readonly target: PhotoCaptureTarget;
   /** Null from the moment the run has its photo, and always for the picker. */
-  camera: { shot: symbol | null } | null;
+  camera: {
+    /** The shot started last, the only one whose photo counts; an interruption does not clear it. */
+    readonly lastShot: symbol | null;
+    /** Whether that shot runs and was not interrupted. */
+    readonly isShooting: boolean;
+  } | null;
 }
 
 const IDLE: PhotoCaptureState = { kind: 'idle' };
@@ -173,27 +178,27 @@ export function usePhotoCapture(service: PhotoCaptureService): PhotoCapture {
 
   const openCamera = useCallback((target: PhotoCaptureTarget) => {
     if (current.current !== null) return;
-    current.current = { target, camera: { shot: null } };
+    current.current = { target, camera: { lastShot: null, isShooting: false } };
     setState({ kind: 'camera', target, shot: 'none' });
   }, []);
 
   const shoot = useCallback(
     (takePhoto: () => Promise<TakenPhoto>) => {
       const run = current.current;
-      if (run === null || run.camera === null || run.camera.shot !== null) return;
+      if (run === null || run.camera === null || run.camera.isShooting) return;
       const { target } = run;
       const shot = Symbol('shot');
-      run.camera.shot = shot;
+      run.camera = { lastShot: shot, isShooting: true };
       setState({ kind: 'camera', target, shot: 'running' });
       void takePhoto().then((taken) => {
-        const isOpen = current.current === run && run.camera !== null;
+        // The save step shows no picture, so an older photo must never take the place of a new shot.
+        const counts = current.current === run && run.camera?.lastShot === shot;
         if (taken.kind === 'taken') {
-          // The first photo of the run counts, also one of an interrupted shot.
-          if (isOpen) run.camera = null;
-          return process(run, taken.image, isOpen);
+          if (counts) run.camera = null;
+          return process(run, taken.image, counts);
         }
-        // After an interruption the user already knows, and may be taking the next one.
-        if (isOpen && run.camera?.shot === shot) fail(target, 'camera', taken);
+        // After an interruption the user already knows.
+        if (counts && run.camera?.isShooting === true) fail(target, 'camera', taken);
       });
     },
     [fail, process],
@@ -201,15 +206,17 @@ export function usePhotoCapture(service: PhotoCaptureService): PhotoCapture {
 
   const interruptShot = useCallback(() => {
     const run = current.current;
-    if (run === null || run.camera === null || run.camera.shot === null) return;
-    run.camera.shot = null;
+    if (run === null || run.camera === null || !run.camera.isShooting) return;
+    run.camera = { ...run.camera, isShooting: false };
     setState({ kind: 'camera', target: run.target, shot: 'interrupted' });
   }, []);
 
   const cameraFailed = useCallback(() => {
     const run = current.current;
     if (run === null || run.camera === null) return;
-    fail(run.target, 'camera', { kind: 'camera-unavailable' });
+    // The run ends here, so the photo of a shot that has not ended is not used any more.
+    const isShotLost = run.camera.lastShot !== null;
+    fail(run.target, 'camera', { kind: isShotLost ? 'shot-lost' : 'camera-unavailable' });
   }, [fail]);
 
   return { state, start, openCamera, shoot, interruptShot, cameraFailed, close };
