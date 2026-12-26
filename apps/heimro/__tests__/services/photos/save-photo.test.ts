@@ -158,7 +158,11 @@ function setUp(over: Partial<PhotoSaveDeps> = {}) {
   };
 }
 
-const failedWith = (failure: string) => ({ kind: 'failed', failure });
+const failedWith = (failure: string, maybeSaved = failure === 'maybe-saved') => ({
+  kind: 'failed',
+  failure,
+  maybeSaved,
+});
 
 describe('openPhotoSave', () => {
   it('writes, checks and syncs the file before it creates the row, under the capture lock', async () => {
@@ -439,19 +443,18 @@ describe('a failed create', () => {
     await start.save.save();
 
     unreadable = true;
-    await expect(start.save.save()).resolves.toEqual(failedWith('storage-unavailable'));
+    await expect(start.save.save()).resolves.toEqual(failedWith('storage-unavailable', true));
     unreadable = false;
 
     await expect(start.save.save()).resolves.toEqual({ kind: 'saved', photoId: FIRST_ID });
     expect(test.rows.size).toBe(1);
   });
 
-  const writeFailed = (step: 'statement' | 'commit', reason: 'storage-full' | 'error') =>
+  const writeFailed = (step: 'begin' | 'statement' | 'commit', reason: 'storage-full' | 'error') =>
     databaseError({ code: 'write-failed', step, reason, entity: 'photo' });
   it.each<[string, unknown, string]>([
     ['blocked writes', new WritesBlockedError(), 'writes-blocked'],
     ['a needed restart', new RestartRequiredError(), 'restart-required'],
-    ['a failed rollback', databaseError({ code: 'rollback-failed' }), 'restart-required'],
     ['replaced data', new DataReplacedError(), 'data-replaced'],
     [
       'a wall that is gone',
@@ -485,6 +488,67 @@ describe('a failed create', () => {
 
     expect(outcome).toEqual(failedWith(failure));
     expect(test.tree.lstat(pathOf(FIRST_ID))).not.toBeNull();
+  });
+
+  it('says that the photo may be saved after a failed rollback, which can follow a COMMIT', async () => {
+    const test = setUp();
+    test.failCreate(databaseError({ code: 'rollback-failed' }));
+
+    await expect(test.open().save()).resolves.toEqual(failedWith('restart-required', true));
+  });
+
+  it.each<[string, unknown, string]>([
+    ['blocked writes', new WritesBlockedError(), 'writes-blocked'],
+    ['a needed restart', new RestartRequiredError(), 'restart-required'],
+    ['replaced data', new DataReplacedError(), 'data-replaced'],
+    [
+      'a wall in the trash',
+      databaseError({ code: 'entity-deleted', entity: 'wall', id: WALL }),
+      'target-missing',
+    ],
+    ['a failed statement', writeFailed('statement', 'error'), 'row-not-created'],
+    ['no storage', writeFailed('statement', 'storage-full'), 'storage-full'],
+  ])('keeps saying that the photo may be saved on %s after it', async (_name, error, failure) => {
+    const test = setUp();
+    test.failCreate(COMMIT_FAILED, true);
+    test.failCreate(error);
+    const save = test.open();
+    await save.save();
+
+    await expect(save.save()).resolves.toEqual(failedWith(failure, true));
+    await expect(save.save()).resolves.toEqual({ kind: 'saved', photoId: FIRST_ID });
+    expect(test.rows.size).toBe(1);
+  });
+
+  it.each<[string, boolean, (test: ReturnType<typeof setUp>) => void]>([
+    ['is missing: not saved', false, ({ tree }) => tree.remove(pathOf(FIRST_ID))],
+    ['has another size: may be saved', true, ({ tree }) => tree.addFile(pathOf(FIRST_ID), 3)],
+  ])('knows after an unclear create whose file %s', async (_name, maybeSaved, change) => {
+    let free = STORAGE_RESERVE_BYTES;
+    const test = setUp({ availableDiskSpace: () => free });
+    test.failCreate(COMMIT_FAILED);
+    const save = test.open();
+    await save.save();
+    change(test);
+    free = 0;
+
+    await expect(save.save()).resolves.toEqual(failedWith('low-storage', maybeSaved));
+  });
+
+  it.each<[string, unknown]>([
+    ['blocked writes', new WritesBlockedError()],
+    ['a failed BEGIN', writeFailed('begin', 'error')],
+    ['a failed statement', writeFailed('statement', 'error')],
+    ['a missing wall', databaseError({ code: 'entity-not-found', entity: 'wall', id: WALL })],
+  ])('takes a new file after %s when the first one stays unreadable', async (_name, error) => {
+    const test = setUp();
+    test.failCreate(error);
+    const save = test.open();
+    await save.save();
+    test.tree.failOn('lstat', pathOf(FIRST_ID), platformError());
+
+    await expect(save.save()).resolves.toEqual({ kind: 'saved', photoId: SECOND_ID });
+    expect([...test.rows.keys()]).toEqual([SECOND_ID]);
   });
 
   it('counts a refusal by home-core as not created', async () => {

@@ -68,6 +68,7 @@ function idOf(result: { readonly ok: boolean; readonly value?: { readonly id: En
   return result.value.id;
 }
 
+const failedWith = (failure: string) => ({ kind: 'failed', failure, maybeSaved: false });
 const storedPhotos = () => access.repositories.photo.listByProperty(request.propertyId);
 const photoFiles = () =>
   container()
@@ -148,7 +149,7 @@ describe('openPhotoSaveOnDevice', () => {
     };
     const save = openSave();
 
-    await expect(save.save()).resolves.toEqual({ kind: 'failed', failure: 'file-not-written' });
+    await expect(save.save()).resolves.toEqual(failedWith('file-not-written'));
     expect(storedPhotos()).toHaveLength(rowsBefore);
 
     container().beforeCall = () => undefined;
@@ -164,7 +165,7 @@ describe('openPhotoSaveOnDevice', () => {
 
     await appDataLock().runExclusive(
       async () => {
-        await expect(save.save()).resolves.toEqual({ kind: 'failed', failure: 'writes-blocked' });
+        await expect(save.save()).resolves.toEqual(failedWith('writes-blocked'));
       },
       { blocksWrites: true },
     );
@@ -178,7 +179,7 @@ describe('openPhotoSaveOnDevice', () => {
     const rowsBefore = storedPhotos().length;
     const save = openSave({ roomId: null });
 
-    await expect(save.save()).resolves.toEqual({ kind: 'failed', failure: 'target-missing' });
+    await expect(save.save()).resolves.toEqual(failedWith('target-missing'));
     save.end();
 
     expect(storedPhotos()).toHaveLength(rowsBefore);
@@ -189,7 +190,7 @@ describe('openPhotoSaveOnDevice', () => {
     container().freeBytes = 199_999_999;
     const save = openSave();
 
-    await expect(save.save()).resolves.toEqual({ kind: 'failed', failure: 'low-storage' });
+    await expect(save.save()).resolves.toEqual(failedWith('low-storage'));
     save.end();
 
     expect(photoFiles()).toEqual(filesBefore);

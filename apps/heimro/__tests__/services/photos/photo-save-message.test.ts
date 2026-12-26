@@ -5,11 +5,8 @@ import { createFormatters } from '../../../i18n/format';
 import { photoSaveFailureMessage } from '../../../services/photos/photo-save-message';
 import type { PhotoSaveFailure } from '../../../services/photos/save-photo';
 
-const messageOf = (failure: PhotoSaveFailure) =>
-  photoSaveFailureMessage(failure, {
-    t: i18n.t,
-    formatNumber: createFormatters('de-DE').number,
-  });
+const DEPS = { t: i18n.t, formatNumber: createFormatters('de-DE').number };
+const messageOf = (failure: PhotoSaveFailure) => photoSaveFailureMessage({ failure }, DEPS);
 
 /** The buttons and the next step of every kind; a kind without an entry fails the type check. */
 const EXPECTED: Readonly<Record<PhotoSaveFailure, readonly [string[], string]>> = {
@@ -39,6 +36,25 @@ describe('photoSaveFailureMessage', () => {
     expect(actions.map(({ label }) => label)).toEqual(labels);
     expect(message).not.toMatch(/[/{}]|photoSave/);
   });
+
+  it.each(KINDS.filter((kind) => kind !== 'restore-running'))(
+    'never says for %s that a photo is not saved while it may be',
+    (failure) => {
+      const { title, message, actions } = photoSaveFailureMessage(
+        { failure, maybeSaved: true },
+        DEPS,
+      );
+
+      expect(title).toBe('Speichern nicht bestätigt');
+      expect(message).toMatch(/Foto ist vielleicht (schon|trotzdem) gespeichert/);
+      expect(message).not.toMatch(/nicht gespeichert|Foto verloren|[/{}]|photoSave/);
+      // Taking it again comes only after looking for it.
+      const [beforeRetake = ''] = message.split('es erneut aufnehmen');
+      expect(beforeRetake === message).toBe(!message.includes('erneut aufnehmen'));
+      expect(beforeRetake === message || beforeRetake.includes('nachsehen. Nur wenn')).toBe(true);
+      expect(actions).toEqual(messageOf(failure).actions);
+    },
+  );
 
   it('has its own text for every kind', () => {
     expect(new Set(KINDS.map((kind) => messageOf(kind).message)).size).toBe(KINDS.length);

@@ -10,8 +10,9 @@
  * - **One attempt, one phase.** Every `save()` takes the capture lock for its bounded work and
  *   releases it before the outcome reaches the user. It never asks for the data lock.
  * - **A retry never makes a second photo.** After a failed write it uses a new ID and a new file.
- *   After a failed create, whose row may exist, it first looks at the file: still whole, it creates
- *   the row under the same ID, and `entity-exists` means saved.
+ *   After a failed create it first looks at the file: still whole, it creates the row under the same
+ *   ID, and `entity-exists` means saved. If the row may exist and the device cannot say how the file
+ *   is, the attempt fails and keeps the ID (ADR-0058, which also names the one case that is left).
  * - **The end.** `end()` is the confirmed discard or the lost screen: no later step creates a row. A
  *   create that runs is synchronous and finishes.
  *
@@ -109,7 +110,15 @@ export type PhotoSaveOutcome =
   /** The photo is stored; the save has ended. */
   | { readonly kind: 'saved'; readonly photoId: EntityId }
   /** The save is still open: `save()` tries again, `end()` gives up. */
-  | { readonly kind: 'failed'; readonly failure: PhotoSaveFailure }
+  | {
+      readonly kind: 'failed';
+      readonly failure: PhotoSaveFailure;
+      /**
+       * Whether this attempt or an earlier one may have stored the photo all the same. The user must
+       * then not be told that it is not saved.
+       */
+      readonly maybeSaved: boolean;
+    }
   /** `end()` was called before the row was created. */
   | { readonly kind: 'ended' };
 
@@ -163,8 +172,10 @@ export function openPhotoSave(request: PhotoSaveRequest, deps: PhotoSaveDeps): P
     heightPx: photo.jpeg.heightPx,
   };
   let jpeg: VerifiedJpeg | null = photo.jpeg;
-  /** The file of a create that failed: its row may exist. */
-  let unconfirmed: SyncedFile | null = null;
+  /** The file of the last create, which failed. */
+  let synced: SyncedFile | null = null;
+  /** Whether a create ended without a clear answer, so that its row may exist. */
+  let maybeSaved = false;
   let running: Promise<PhotoSaveOutcome> | null = null;
   let saved: PhotoSaveOutcome | null = null;
 
@@ -173,20 +184,28 @@ export function openPhotoSave(request: PhotoSaveRequest, deps: PhotoSaveDeps): P
     open.end();
   };
 
+  const failed = (failure: PhotoSaveFailure): PhotoSaveOutcome => ({
+    kind: 'failed',
+    failure,
+    maybeSaved,
+  });
+
   /** One save phase of ADR-0027 §8, under the capture lock. Never throws. */
   const runPhase = async (): Promise<PhotoSaveOutcome> => {
     // The save can have ended while this attempt waited for the lock.
     if (jpeg === null) return ENDED;
-    if (unconfirmed !== null) {
-      const state = lookAtFile(deps.files, unconfirmed);
-      if (state === 'whole') return createRow(unconfirmed);
-      if (state === 'unknown') return failed('storage-unavailable');
-      unconfirmed = null;
+    if (synced !== null) {
+      const state = lookAtFile(deps.files, synced);
+      if (state === 'whole') return createRow(synced);
+      // Its row may exist, so a new ID could make a second photo; the next attempt looks again.
+      if (state === 'unknown' && maybeSaved) return failed('storage-unavailable');
+      if (state === 'missing') maybeSaved = false;
+      synced = null;
     }
     const written = await writeNewFile(jpeg);
     if (!open.isOpen) return ENDED;
     if (typeof written === 'string') return failed(written);
-    unconfirmed = written;
+    synced = written;
     return createRow(written);
   };
 
@@ -213,7 +232,10 @@ export function openPhotoSave(request: PhotoSaveRequest, deps: PhotoSaveDeps): P
       );
       if (!created.ok) return open.isOpen ? failed('row-not-created') : ENDED;
     } catch (error: unknown) {
-      if (!isEntityExists(error)) return open.isOpen ? failed(rowFailure(error)) : ENDED;
+      if (!isEntityExists(error)) {
+        if (mayHaveStoredRow(error)) maybeSaved = true;
+        return open.isOpen ? failed(rowFailure(error)) : ENDED;
+      }
     }
     end();
     saved = { kind: 'saved', photoId: file.id };
@@ -234,16 +256,28 @@ export function openPhotoSave(request: PhotoSaveRequest, deps: PhotoSaveDeps): P
 }
 
 /**
- * Whether the file of a failed create can still get its row (ADR-0035 §1): `whole` if it is in place
- * with the size written. `gone` if it is not; the orphan cleanup deletes only files no row names, so
- * then no row has its ID. `unknown` if the device did not say: the row may exist, so a new file
- * under a new ID could become a second photo.
+ * How the file of a failed create is now (ADR-0035 §1, amended by ADR-0058):
+ * - `whole`: in place with the size written, so it can still get its row.
+ * - `missing`: the app deletes only files no row names, so no row has its ID.
+ * - `changed`: another size, or no regular file. This says nothing about the row: after a COMMIT
+ *   without a clear answer it can exist, and the photo saved anew is then a second one, next to one
+ *   whose file is broken.
+ * - `unknown`: the device did not say.
  */
-function lookAtFile(files: StoredFilesDeps, file: SyncedFile): 'whole' | 'gone' | 'unknown' {
+function lookAtFile(
+  files: StoredFilesDeps,
+  file: SyncedFile,
+): 'whole' | 'missing' | 'changed' | 'unknown' {
   const location = locateStoredFile(files, file.filePath);
-  if (location.ok) return location.size === file.size ? 'whole' : 'gone';
-  const { failure } = location;
-  return failure === 'missing' || failure === 'not-a-file' ? 'gone' : 'unknown';
+  if (location.ok) return location.size === file.size ? 'whole' : 'changed';
+  switch (location.failure) {
+    case 'missing':
+      return 'missing';
+    case 'not-a-file':
+      return 'changed';
+    default:
+      return 'unknown';
+  }
 }
 
 /** `save-ended` never reaches the user: the attempt then ends as `ended`. */
@@ -276,10 +310,17 @@ function rowFailure(error: unknown): PhotoSaveFailure {
   }
 }
 
-function isEntityExists(error: unknown): boolean {
-  return error instanceof DatabaseError && error.detail.code === 'entity-exists';
+/**
+ * Whether the create that threw `error` may have stored its row (ADR-0058). Certainly not after a
+ * refusal by the guard, which never calls the repository, a refusal by `home-core` before its first
+ * write, or a `write-failed` at BEGIN or a statement, which was rolled back. A failed COMMIT can
+ * still land, and `rollback-failed` can follow one. An error not known here counts as "may have".
+ */
+function mayHaveStoredRow(error: unknown): boolean {
+  if (error instanceof DatabaseError && error.detail.code === 'rollback-failed') return true;
+  return rowFailure(error) === 'maybe-saved';
 }
 
-function failed(failure: PhotoSaveFailure): PhotoSaveOutcome {
-  return { kind: 'failed', failure };
+function isEntityExists(error: unknown): boolean {
+  return error instanceof DatabaseError && error.detail.code === 'entity-exists';
 }

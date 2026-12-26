@@ -393,7 +393,9 @@ export const de = {
     stageIssue: 'Heimro kann das Foto ohne Stufe nicht speichern. Eine Stufe wählen.',
   },
   // A new photo that could not be saved (#293, ADR-0035); one text per kind in `save-photo.ts`. The
-  // photo exists only in memory until then, so each text without a retry says to take it again.
+  // photo exists only in memory until then, so each text without a retry says to take it again. The
+  // texts under `unconfirmed` stand in while an attempt may have saved it all the same (ADR-0058):
+  // they never say that it is not saved, and ask to look for it before taking it again.
   photoSave: {
     notSavedTitle: 'Foto nicht gespeichert',
     maybeSavedTitle: 'Speichern nicht bestätigt',
@@ -419,6 +421,26 @@ export const de = {
       'Ein Speichervorgang konnte nicht sauber abgebrochen werden. Bisher Gespeichertes bleibt erhalten, dieses Foto geht beim Neustart verloren. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und das Foto erneut aufnehmen oder erneut auswählen.',
     dataReplaced:
       'Heimro hat die Daten inzwischen neu geladen, zum Beispiel aus einem Backup. Das Foto gehörte zum Stand davor und wurde nicht gespeichert. Es erneut aufnehmen oder erneut auswählen.',
+    unconfirmed: {
+      lowStorage:
+        'Das Foto ist vielleicht schon gespeichert, Heimro konnte es aber nicht bestätigen. Für einen neuen Versuch sind auf dem Gerät weniger als {{megabytes}} MB frei. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut versuchen. Heimro dabei nicht schließen. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
+      storageUnavailable:
+        'Das Foto ist vielleicht schon gespeichert. Heimro kann das gerade nicht prüfen, weil es nicht auf den Ordner für die Fotos zugreifen kann. Erneut versuchen. Klappt es wieder nicht, abbrechen, Heimro ganz schließen und wieder öffnen. Dann zuerst bei den Fotos der Wand oder der anderen gewählten Stelle nachsehen. Nur wenn das Foto dort fehlt, es erneut aufnehmen oder erneut auswählen.',
+      fileNotWritten:
+        'Das Foto ist vielleicht schon gespeichert, Heimro konnte es aber nicht bestätigen. Beim neuen Versuch konnte das Gerät die Bilddatei nicht vollständig speichern. Erneut versuchen. Klappt es wieder nicht, abbrechen und zuerst bei den Fotos der Wand oder der anderen gewählten Stelle nachsehen. Nur wenn das Foto dort fehlt, es erneut aufnehmen oder erneut auswählen.',
+      writesBlocked:
+        'Das Foto ist vielleicht schon gespeichert. Heimro kann das gerade nicht prüfen, weil es Daten aus einem Backup wiederherstellt oder die Daten für den Support schreibt. Warten, bis der Vorgang abgeschlossen ist, dann erneut versuchen.',
+      targetMissing:
+        'Das Foto ist vielleicht schon gespeichert. Die gewählte Stelle, zum Beispiel die Wand oder der Raum, gibt es aber nicht mehr, oder sie liegt im Papierkorb. Liegt sie im Papierkorb, sie dort wiederherstellen und zuerst bei ihren Fotos nachsehen. Fehlt das Foto dort, erneut versuchen.',
+      storageFull:
+        'Das Foto ist vielleicht schon gespeichert. Heimro konnte das nicht prüfen, weil auf dem Gerät kein Speicher mehr frei ist. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut versuchen. Heimro dabei nicht schließen. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
+      rowNotCreated:
+        'Das Foto ist vielleicht schon gespeichert. Beim neuen Versuch hat das Gerät einen Fehler gemeldet. Erneut versuchen. Klappt es wieder nicht, abbrechen, Heimro ganz schließen und wieder öffnen. Dann zuerst bei den Fotos der Wand oder der anderen gewählten Stelle nachsehen. Nur wenn das Foto dort fehlt, es erneut aufnehmen oder erneut auswählen.',
+      restartRequired:
+        'Ein Speichervorgang konnte nicht sauber abgebrochen werden. Das Foto ist vielleicht trotzdem gespeichert. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und zuerst bei den Fotos der Wand oder der anderen gewählten Stelle nachsehen. Nur wenn das Foto dort fehlt, es erneut aufnehmen oder erneut auswählen.',
+      dataReplaced:
+        'Heimro hat die Daten inzwischen neu geladen, zum Beispiel aus einem Backup. Das Foto ist vielleicht trotzdem gespeichert. Zuerst bei den Fotos der Wand oder der anderen gewählten Stelle nachsehen. Nur wenn das Foto dort fehlt, es erneut aufnehmen oder erneut auswählen.',
+    },
     action: {
       retry: 'Erneut versuchen',
       manageStorage: 'Speicher verwalten',
