@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 
 function onAppStateChanged(listener: () => void): () => void {
@@ -7,6 +7,7 @@ function onAppStateChanged(listener: () => void): () => void {
 }
 
 const isActive = (): boolean => AppState.currentState === 'active';
+const isInBackground = (): boolean => AppState.currentState === 'background';
 
 /**
  * Whether the app is in the foreground and takes input. Show an alert that matters only then: Android
@@ -16,4 +17,23 @@ const isActive = (): boolean => AppState.currentState === 'active';
  */
 export function useAppIsActive(): boolean {
   return useSyncExternalStore(onAppStateChanged, isActive);
+}
+
+/**
+ * Whether the user has left the app. Unlike with `useAppIsActive`, a short `inactive` on iOS, such as
+ * the control centre or a system dialog over the app, does not count.
+ */
+export function useAppIsInBackground(): boolean {
+  return useSyncExternalStore(onAppStateChanged, isInBackground);
+}
+
+/** Calls `onReturn`, which must be stable, each time the app becomes active again. */
+export function useOnAppReturn(onReturn: () => void): void {
+  useEffect(
+    () =>
+      onAppStateChanged(() => {
+        if (isActive()) onReturn();
+      }),
+    [onReturn],
+  );
 }

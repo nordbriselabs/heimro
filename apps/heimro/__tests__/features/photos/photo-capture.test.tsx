@@ -32,6 +32,7 @@ import type { PhotoProcessingResult } from '../../../services/photos/photo-pipel
 import type { PickedPhoto } from '../../../services/photos/pick-photo';
 import { openPhotoSave } from '../../../services/photos/save-photo';
 import { spyOnAlert, type AlertSpy } from '../../../test-support/alert-spy';
+import { cameraGetsReady, takePicture } from '../../../test-support/fake-camera-view';
 import { createFakeFileStat } from '../../../test-support/fake-file-stat';
 import { createFakeFileSync } from '../../../test-support/fake-file-sync';
 import {
@@ -43,6 +44,12 @@ import {
 } from '../../../test-support/fake-read-access';
 import { createFakeStoredFileWrites } from '../../../test-support/fake-stored-file-writes';
 import { syntheticJpeg } from '../../../test-support/synthetic-jpeg';
+
+jest.mock('expo-camera', () => ({
+  CameraView: jest.requireActual<typeof import('../../../test-support/fake-camera-view')>(
+    '../../../test-support/fake-camera-view',
+  ).FakeCameraView,
+}));
 
 /** The listeners of Android's back button; the newest is asked first. */
 const mockBackListeners: (() => boolean | null | undefined)[] = [];
@@ -157,6 +164,12 @@ function setUp(over: Partial<PhotoCaptureService> = {}) {
   const contactSupport = jest.fn<PhotoCaptureService['contactSupport']>().mockResolvedValue(null);
   const service: PhotoCaptureService = {
     pick,
+    camera: {
+      readPermission: () => Promise.resolve('granted'),
+      requestPermission: () => Promise.resolve('granted'),
+      openAppSettings: () => Promise.resolve(true),
+      freeStorage: () => space.free,
+    },
     process,
     contactSupport,
     openSave: (request, from) =>
@@ -457,19 +470,33 @@ describe('a photo that cannot be loaded or processed', () => {
     return view;
   }
   const findFailure = () => screen.findByRole('header', { name: /^Foto (nicht|kann nicht) / });
-  const labels = () =>
-    ['Anderes Foto wählen', 'Erneut versuchen', 'Speicher verwalten', 'Problem melden'].filter(
-      (name) => screen.queryByRole('button', { name }) !== null,
-    );
+  /** The ways out in the order they are shown, the main one first. */
+  const labels = () => {
+    const place = (name: string) => shownText().indexOf(`"${name}"`);
+    return [
+      'Anderes Foto wählen',
+      'Mit der Kamera aufnehmen',
+      'Erneut aufnehmen',
+      'Erneut versuchen',
+      'Speicher verwalten',
+      'Problem melden',
+    ]
+      .filter((name) => screen.queryByRole('button', { name }) !== null)
+      .sort((one, other) => place(one) - place(other));
+  };
 
   it.each([
     ['not-loaded', 'Online-Speicher', ['Erneut versuchen']],
     [
       { kind: 'unsupported-format', source: 'gallery', format: 'heic' },
       'HEIC-Format',
-      ['Anderes Foto wählen'],
+      ['Mit der Kamera aufnehmen', 'Anderes Foto wählen'],
     ],
-    [{ kind: 'decode-failed', source: 'gallery' }, 'beschädigt', ['Anderes Foto wählen']],
+    [
+      { kind: 'decode-failed', source: 'gallery' },
+      'beschädigt',
+      ['Anderes Foto wählen', 'Mit der Kamera aufnehmen'],
+    ],
     [{ kind: 'cache-io', step: 'move' }, 'iPhone-Speicher', ['Erneut versuchen']],
     [
       { kind: 'refused-structure', source: 'gallery' },
@@ -514,7 +541,7 @@ describe('a photo that cannot be loaded or processed', () => {
     const openStorageSettings = jest.fn(() => Promise.resolve(false));
     const setup = setUp({ openStorageSettings });
     await openFailure(setup, { ok: false, failure: { kind: 'cache-io', step: 'save' } });
-    expect(labels()).toEqual(['Erneut versuchen', 'Speicher verwalten']);
+    expect(labels()).toEqual(['Speicher verwalten', 'Erneut versuchen']);
     expect(shownText()).not.toContain('iPhone');
 
     await press('Speicher verwalten');
@@ -535,6 +562,30 @@ describe('a photo that cannot be loaded or processed', () => {
 
     expect(await screen.findByRole('header', { name: 'Foto speichern' })).toBeOnTheScreen();
     expect(setup.pick).toHaveBeenCalledTimes(2);
+  });
+
+  it('takes the photo with the camera instead and stores it like one from the gallery', async () => {
+    const setup = setUp();
+    await openFailure(setup, {
+      ok: false,
+      failure: { kind: 'unsupported-format', source: 'gallery', format: 'heic' },
+    });
+    setup.process.mockResolvedValue(PROCESSED);
+    takePicture.mockResolvedValue({ uri: SECRET, width: 12, height: 9, format: 'jpg' });
+
+    await press('Mit der Kamera aufnehmen');
+    await screen.findByRole('image', { name: 'Kamerabild' });
+    await cameraGetsReady();
+    await press('Auslösen');
+    await screen.findByRole('header', { name: 'Foto speichern' });
+    expect(setup.rows).toEqual([]);
+    await press('Speichern');
+
+    await screen.findByRole('header', { name: 'Vor dem Verputzen, 1 Foto' });
+    expect(setup.process).toHaveBeenLastCalledWith({ source: 'camera', uri: SECRET });
+    expect(setup.rows).toEqual([
+      expect.objectContaining({ wallId: WALL_ID, stage: 'before_plaster', takenAt: TAKEN_AT }),
+    ]);
   });
 
   it('offers one retry for an app error; when the kind repeats, only reporting it is left', async () => {

@@ -1,7 +1,7 @@
 /**
- * What takes the place of the page a new photo began on, from the moment the photo was picked
- * (#294): the progress of processing it, why that failed with the ways out of ADR-0027 §5, or the
- * save step. Same route, so the photo needs no navigation parameter.
+ * What takes the place of the page a new photo began on, from the open camera (#295) or the picked
+ * photo (#294) on: the camera, the progress of processing, why there is no photo with the ways out
+ * of ADR-0027 §5, or the save step. Same route, so the photo needs no navigation parameter.
  */
 import { useTranslation } from 'react-i18next';
 import { ScrollView, StyleSheet } from 'react-native';
@@ -12,6 +12,7 @@ import { announcementOf, MessageBox, type Message } from '../backup/message-box'
 import { ActionButton } from '../ui/action-button';
 import { useAnnouncement } from '../ui/save-failure';
 import { useManageStorage } from '../ui/use-manage-storage';
+import { CameraStep } from './camera-step';
 import {
   appErrorKindOf,
   photoCaptureFailureMessage,
@@ -33,12 +34,14 @@ export function isCaptureShown(state: PhotoCaptureState): state is ShownState {
 /** Props of `PhotoCaptureView`. */
 export interface PhotoCaptureViewProps {
   readonly state: ShownState;
-  readonly capture: Pick<PhotoCapture, 'start' | 'close'>;
+  readonly capture: Omit<PhotoCapture, 'state'>;
   readonly service: PhotoCaptureService;
 }
 
 export function PhotoCaptureView({ state, capture, service }: PhotoCaptureViewProps) {
   switch (state.kind) {
+    case 'camera':
+      return <CameraStep state={state} capture={capture} service={service} />;
     case 'processing':
       return <Processing onClose={capture.close} />;
     case 'failed':
@@ -73,20 +76,23 @@ function CaptureFailed({
   service,
 }: PhotoCaptureViewProps & { readonly state: Extract<ShownState, { readonly kind: 'failed' }> }) {
   const { t } = useTranslation();
-  const { failure, repeated, target } = state;
+  const { source, failure, repeated, target } = state;
   // There is no photo to lose, so back only leads to the page.
   const leave = useDiscardQuestion({ about: 'none', discard: capture.close });
   const manageStorage = useManageStorage(service.openStorageSettings, askWithAlert);
   const text = photoCaptureFailureMessage(failure, {
     t,
+    source,
     repeated,
     canManageStorage: manageStorage !== null,
   });
 
   const run = (action: PhotoCaptureAction): void => {
     switch (action) {
-      case 'pick-again':
+      case 'pick':
         return capture.start(target);
+      case 'camera':
+        return capture.openCamera(target);
       case 'manage-storage':
         return manageStorage?.();
       case 'report': {

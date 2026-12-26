@@ -1,8 +1,9 @@
 /**
  * A `ready` data access for Jest whose repositories answer only the reads the screens use
- * (`property.list`, `floor.listByProperty`, `room.listByFloor`, `room.findById`, `wall.findById`,
- * `photo.findById`, `photo.listByWall`, `annotation.listByPhoto`, `measurement.listByAnnotation`,
- * `calibration.getByPhoto`, `photoAlignment.getByPair`, `hint.isSeen`) from fixed lists. The lists
+ * (`property.list`, `floor.findById`, `floor.listByProperty`, `room.listByFloor`, `room.findById`,
+ * `wall.findById`, `photo.findById`, `photo.listByWall`, `annotation.listByPhoto`,
+ * `measurement.listByAnnotation`, `calibration.getByPhoto`, `photoAlignment.getByPair`,
+ * `hint.isSeen`) from fixed lists. The lists
  * stand for what a repository returns: they come back in the order given, so a test passes them in
  * the stored order (`sortOrder`, for photos `takenAt`, for markings and distances `createdAt`) with
  * no row from the trash, as `home-core` reads them. No other repository or method exists, and
@@ -194,6 +195,7 @@ export function fakeReadAccess(data: FakeReadData): DataAccess {
   const repositories = {
     property: { list: () => data.properties ?? [] },
     floor: {
+      findById: (id: EntityId) => data.floors?.find((floor) => floor.id === id) ?? null,
       listByProperty: (propertyId: EntityId) =>
         (data.floors ?? []).filter((floor) => floor.propertyId === propertyId),
     },
