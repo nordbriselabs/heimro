@@ -1,0 +1,55 @@
+/**
+ * "Foto verwerfen?" before a photo that is not saved is dropped (ADR-0035 "When an open save
+ * ends"): by "Abbrechen", and by everything that would remove the screen, such as the back button,
+ * the back gesture or a tap on the Home tab. Switching to another tab removes nothing.
+ */
+import { usePreventRemove } from 'expo-router';
+import { useRef } from 'react';
+import { useTranslation } from 'react-i18next';
+
+import { askWithAlert } from '../../services/dialog';
+
+/** What leaving means now. */
+export interface DiscardQuestion {
+  /**
+   * `unsaved`: the photo is lost. `saving`: its first save runs and can still end either way, also
+   * while the question is open. `maybe-saved`: an attempt may have stored it (ADR-0058). `none`:
+   * there is nothing to lose, so nothing is asked.
+   */
+  readonly about: 'unsaved' | 'saving' | 'maybe-saved' | 'none';
+  /** Drops the photo and shows the page the photo began on. */
+  readonly discard: () => void;
+}
+
+const MESSAGES = {
+  unsaved: 'photoDiscard.unsaved',
+  saving: 'photoDiscard.saving',
+  'maybe-saved': 'photoDiscard.maybeSaved',
+} as const;
+
+/** Keeps the screen while it is mounted; returns what "Abbrechen" calls. */
+export function useDiscardQuestion({ about, discard }: DiscardQuestion): () => void {
+  const { t } = useTranslation();
+  const isAsking = useRef(false);
+
+  const leave = async (): Promise<void> => {
+    if (about === 'none') return discard();
+    if (isAsking.current) return;
+    isAsking.current = true;
+    const choice = await askWithAlert({
+      title: t('photoDiscard.title'),
+      message: t(MESSAGES[about]),
+      buttons: [
+        { choice: 'keep', label: t('photoDiscard.keep'), style: 'cancel' },
+        { choice: 'discard', label: t('photoDiscard.discard'), style: 'destructive' },
+      ],
+      dismissChoice: 'keep',
+    });
+    isAsking.current = false;
+    if (choice === 'discard') discard();
+  };
+
+  // The blocked step is not repeated: the page the photo began on is where the user goes back to.
+  usePreventRemove(true, () => void leave());
+  return () => void leave();
+}

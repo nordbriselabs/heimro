@@ -35,6 +35,7 @@ import type { SupportDiagnosis } from '../../services/support/contact-support';
 import { TRASH_ROUTE } from '../more/more-screen';
 import { ActionButton } from '../ui/action-button';
 import { useAnnouncement } from '../ui/save-failure';
+import { useManageStorage } from '../ui/use-manage-storage';
 import { announcementOf, MessageBox, type Message, type MessageButton } from './message-box';
 import { momentOf } from './moment';
 import { SafetyBackupSection, SafetyBackupWaitNote } from './safety-backup-section';
@@ -73,7 +74,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
     safetyBackup.clearFailure();
     create();
   };
-  const manageStorage = useManageStorage(service, ask);
+  const manageStorage = useManageStorage(service.openStorageSettings, ask);
   const message = useMessage({
     view,
     service,
@@ -199,25 +200,6 @@ interface MessageInput {
   readonly supportFileOnDevice: boolean;
   /** Whether the copy of a safety backup still takes up storage. */
   readonly safetyCopyOnDevice: boolean;
-}
-
-/** Opens the device's storage settings, or says how to get there; null where nothing can. */
-function useManageStorage(service: BackupService, ask: AskDialog): (() => void) | null {
-  const { t } = useTranslation();
-  const { openStorageSettings } = service;
-  if (openStorageSettings === null) return null;
-  const open = async (): Promise<void> => {
-    if (await openStorageSettings()) return;
-    await ask({
-      title: t('backup.storageSettingsFailed.title'),
-      message: t('backup.storageSettingsFailed.message'),
-      buttons: [
-        { choice: 'close', label: t('backup.storageSettingsFailed.close'), style: 'cancel' },
-      ],
-      dismissChoice: 'close',
-    });
-  };
-  return () => void open();
 }
 
 /** The message for `view`, or null while there is nothing to say. */

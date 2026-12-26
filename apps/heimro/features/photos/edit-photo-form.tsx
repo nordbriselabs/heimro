@@ -4,14 +4,13 @@
  * save the screen is left, and the wall detail below reads again and shows the Photo in its new
  * stage. "Abbrechen" leaves without writing.
  */
-import { PHOTO_STAGES, type Photo, type PhotoStage } from '@nordbrise/home-core';
+import type { Photo, PhotoStage } from '@nordbrise/home-core';
 import { useContext, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { HeaderHeightContext } from 'expo-router/react-navigation';
 import {
   KeyboardAvoidingView,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -30,6 +29,7 @@ import {
 import { useSaveLock } from '../ui/save-lock';
 import type { PhotoRecheck, PhotoSaveOutcome } from './edit-photo';
 import { noteIssueText, stageIssueText } from './photo-edit-issue';
+import { StageChoice } from './stage-choice';
 
 /** Android's minimum touch target, as in `ActionButton`. */
 const MIN_TOUCH_TARGET = 48;
@@ -126,20 +126,7 @@ export function EditPhotoForm({ photo, save, recheck, leave, cancel }: EditPhoto
 
       <View style={styles.field}>
         <Text style={styles.label}>{t('photoEdit.stageLabel')}</Text>
-        <View
-          accessibilityRole="radiogroup"
-          accessibilityLabel={t('photoEdit.stageLabel')}
-          style={styles.stages}
-        >
-          {PHOTO_STAGES.map((option) => (
-            <StageOption
-              key={option}
-              label={t(`photoStage.${option}`)}
-              selected={option === stage}
-              onPress={() => chooseStage(option)}
-            />
-          ))}
-        </View>
+        <StageChoice label={t('photoEdit.stageLabel')} stage={stage} onChoose={chooseStage} />
         <FieldIssue text={stageIssue} />
       </View>
 
@@ -156,30 +143,6 @@ export function EditPhotoForm({ photo, save, recheck, leave, cancel }: EditPhoto
       {lock.writesHidden ? null : <ActionButton label={t('photoEdit.save')} onPress={submit} />}
       <ActionButton label={t('photoEdit.cancel')} onPress={cancel} />
     </KeyboardAwareScroll>
-  );
-}
-
-/** One stage to choose, as a radio button with its label. */
-function StageOption({
-  label,
-  selected,
-  onPress,
-}: {
-  readonly label: string;
-  readonly selected: boolean;
-  readonly onPress: () => void;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="radio"
-      accessibilityLabel={label}
-      accessibilityState={{ checked: selected }}
-      onPress={onPress}
-      style={[styles.stage, selected ? styles.stageSelected : null]}
-    >
-      <View style={[styles.radio, selected ? styles.radioSelected : null]} />
-      <Text style={styles.stageText}>{label}</Text>
-    </Pressable>
   );
 }
 
@@ -240,19 +203,4 @@ const styles = StyleSheet.create({
   noteInput: { minHeight: NOTE_MIN_HEIGHT, paddingVertical: 12 },
   inputInvalid: { borderColor: '#B3261E', borderWidth: 2 },
   issue: { color: '#B3261E' },
-  stages: { gap: 8 },
-  stage: {
-    minHeight: MIN_TOUCH_TARGET,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 12,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#6B7280',
-  },
-  stageSelected: { borderColor: '#0B5CAD', borderWidth: 2, backgroundColor: '#EAF1FA' },
-  radio: { width: 20, height: 20, borderRadius: 10, borderWidth: 2, borderColor: '#6B7280' },
-  radioSelected: { borderColor: '#0B5CAD', borderWidth: 6 },
-  stageText: { fontSize: 16, color: '#1A1A1A' },
 });
