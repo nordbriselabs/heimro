@@ -30,6 +30,7 @@ import {
   type LeftoverCleanupStep,
 } from './leftover-cleanup';
 import { removeGuardFileAfterCleanup } from './start-cleanup-guard';
+import { isLockedAfterRestore } from './user-deletion-lock';
 
 /** The data operations that run under the data lock after the leftover cleanup. */
 export type DataOperationKind = 'backup' | 'restore';
@@ -160,11 +161,6 @@ function whatStays(tolerated: readonly string[]): readonly LeftoverCleanupFailed
     errors.push(new LeftoverCleanupFailedError('restore-marker', new RestoreMarkerLeftError()));
   }
   return errors;
-}
-
-/** Whether `started` is the lock of `hold-restore-recovery-failed.ts`. */
-function isLockedAfterRestore(started: StartedDatabase | undefined): boolean {
-  return started?.status.kind === 'failed' && started.status.reason === 'restore-recovery-failed';
 }
 
 /**

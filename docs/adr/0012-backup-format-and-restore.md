@@ -894,6 +894,24 @@ as it is now, the cleanup deletes and renames nothing at all.** It fails, and no
   readable in them for that time ([ADR-0026](0026-purge-and-orphaned-files.md), "Residual risk – older copies").
 - **Only derived:** no way of the app is known that leads there after a normal start.
 
+## Addendum 2026-12-26: when the user may delete a backup (#494)
+
+This replaces what both addenda on #430 say about deleting a shown backup or a further copy: the caller no longer
+hands over `toleratedMarkers`. The delete reads the database slot itself, under the data lock and in one synchronous
+step with the delete (`user-deletion-lock.ts`), and takes the tolerated names from there. **After a repair that did not
+finish or never ran, a manual backup can be the last good copy, so nothing is deleted if:**
+
+- the slot holds `restore-recovery-failed`, also without a marker, for example next to only `data.failed/`;
+- the slot is empty;
+- a marker or `data.previous/` is there that the held start does not tolerate, as before;
+- the start could not check the data folder (`dataFolder: null`), and the names there now call for the start repair
+  (ADR-0046 §1).
+
+If the document directory cannot be listed, nothing is deleted either. `data.failed/` next to a `data/` that the start
+has checked blocks nothing, since it may stay there (addendum on #407). `data-folder-unexpected` alone does not block.
+
+- **It costs** a restart, or "Erneut versuchen", before a backup can be deleted in these states.
+
 ## References
 
 - [APPNOTE], sections 4.3–4.5: local header, data descriptor, ZIP64.

@@ -7,9 +7,14 @@ import {
   deleteFurtherCopy,
   deleteShownBackup,
   InvalidBackupDeleteRequestError,
+  type DeleteFurtherCopyOptions,
   type ShownManualBackups,
 } from '../../../services/backup/shown-backup-deletion';
 import { RESTORE_MARKERS } from '../../../services/database/data-folder';
+import { restoreRecoveryFailedStart } from '../../../services/database/hold-restore-recovery-failed';
+import { UNEXPECTED_START } from '../../../services/database/retry-database-start';
+import type { StartedDatabase } from '../../../services/database/start-database';
+import { failedStart } from '../../../test-support/failed-start';
 import {
   createFakeLeftoverFiles,
   FAKE_DOCUMENT_DIRECTORY,
@@ -61,17 +66,20 @@ function collectReports(): Reports {
   return { reports, report: (report) => reports.push(report) };
 }
 
+/** A start that locks no delete and tolerates no rest of a restore. */
+const heldStart = (): StartedDatabase => failedStart('unexpected');
+
 function deleteShown(
   files: FakeLeftoverFiles,
   takenAt: number,
   shown: ShownManualBackups,
   { report }: Reports = collectReports(),
 ) {
-  return deleteShownBackup({ lock: createDataLock(), files, takenAt, shown, report });
+  return deleteShownBackup({ lock: createDataLock(), heldStart, files, takenAt, shown, report });
 }
 
 function deleteCopy(files: FakeLeftoverFiles, takenAt: number, { report } = collectReports()) {
-  return deleteFurtherCopy({ lock: createDataLock(), files, takenAt, report });
+  return deleteFurtherCopy({ lock: createDataLock(), heldStart, files, takenAt, report });
 }
 
 /** The `<ms>` entries left in `backups/manual/`, sorted by name. */
@@ -341,7 +349,7 @@ describe('deleteShownBackup', () => {
       lock: createDataLock(),
       files,
       report: () => undefined,
-      toleratedMarkers: () => [tolerated],
+      heldStart: () => failedStart('unexpected', [tolerated]),
     };
     const shown = { backups: [1000, 2000], furtherCopies: [3000] };
 
@@ -391,7 +399,7 @@ describe('deleteShownBackup', () => {
     };
 
     await expect(
-      deleteShownBackup({ lock, files, takenAt, shown, report: () => undefined }),
+      deleteShownBackup({ lock, heldStart, files, takenAt, shown, report: () => undefined }),
     ).rejects.toBeInstanceOf(InvalidBackupDeleteRequestError);
     expect(lockTaken).toBe(false);
     expect(manualEntries(files)).toEqual(['1000', '2000']);
@@ -411,6 +419,7 @@ describe('deleteShownBackup', () => {
 
     const deletion = deleteShownBackup({
       lock,
+      heldStart,
       files,
       takenAt: 2000,
       shown: { backups: [1000, 2000], furtherCopies: [] },
@@ -439,6 +448,113 @@ describe('deleteShownBackup', () => {
       expect(JSON.stringify(report)).not.toContain('/');
       expect(JSON.stringify(report)).not.toContain('2000');
     }
+  });
+});
+
+describe('the database slot under the data lock (#494)', () => {
+  type SharedOptions = Omit<DeleteFurtherCopyOptions, 'takenAt'>;
+  const shown = { backups: [1000, 2000], furtherCopies: [3000] };
+  const deletes = [
+    [
+      'deleteShownBackup',
+      (options: SharedOptions) => deleteShownBackup({ ...options, takenAt: 2000, shown }),
+    ],
+    [
+      'deleteFurtherCopy',
+      (options: SharedOptions) => deleteFurtherCopy({ ...options, takenAt: 3000 }),
+    ],
+  ] as const;
+
+  /** The device after a repair that failed without a marker: the backups may be the last copies. */
+  function afterFailedRepair(): FakeLeftoverFiles {
+    const files = twoBackups();
+    furtherCopy(files, 3000);
+    files.addFile(`${folder(500)}/${ZIP}.partial`);
+    files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/data.failed/home.db`);
+    return files;
+  }
+
+  it.each(deletes)('%s erases nothing after restore-recovery-failed', async (_name, run) => {
+    const files = afterFailedRepair();
+    const before = files.entries();
+    const locked = () => restoreRecoveryFailedStart(false, null);
+
+    await expect(
+      run({ lock: createDataLock(), heldStart: locked, files, report: () => undefined }),
+    ).resolves.toEqual({ status: 'restart-required' });
+    expect(files.entries()).toEqual(before);
+  });
+
+  describe.each(deletes)('%s after a start that could not check the data', (_name, run) => {
+    it.each([
+      'data.failed/home.db',
+      'restore-check.started',
+      'restore-staging/home.db',
+      'data.discard/home.db',
+    ])('erases nothing if there is no data/ but %s', async (rest) => {
+      const files = twoBackups();
+      furtherCopy(files, 3000);
+      files.addFile(`${folder(500)}/${ZIP}.partial`);
+      files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/${rest}`);
+      const before = files.entries();
+      const heldStart = () => UNEXPECTED_START;
+
+      await expect(
+        run({ lock: createDataLock(), heldStart, files, report: () => undefined }),
+      ).resolves.toEqual({ status: 'restart-required' });
+      expect(files.entries()).toEqual(before);
+    });
+  });
+
+  it.each(deletes)('%s looks at the slot only once it holds the lock', async (_name, run) => {
+    const lock = createDataLock();
+    const files = afterFailedRepair();
+    const before = files.entries();
+    let held = failedStart('unexpected');
+    let looks = 0;
+    let release: () => void = () => undefined;
+    const running = lock.runExclusive(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+      { blocksWrites: true },
+    );
+    const lookAtSlot = () => {
+      looks += 1;
+      return held;
+    };
+
+    const deletion = run({ lock, heldStart: lookAtSlot, files, report: () => undefined });
+    await Promise.resolve();
+    expect(looks).toBe(0);
+    held = restoreRecoveryFailedStart(true, null);
+    release();
+    await running;
+
+    await expect(deletion).resolves.toEqual({ status: 'restart-required' });
+    expect(looks).toBe(1);
+    expect(files.entries()).toEqual(before);
+  });
+
+  it.each(deletes)('%s counts only what the start tolerates by then', async (_name, run) => {
+    const lock = createDataLock();
+    const files = afterFailedRepair();
+    files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/restore.json`);
+    const before = files.entries();
+    let held = failedStart('unexpected', ['restore.json']);
+    const running = lock.runExclusive(
+      async () => {
+        held = failedStart('unexpected');
+      },
+      { blocksWrites: false },
+    );
+
+    const deletion = run({ lock, heldStart: () => held, files, report: () => undefined });
+    await running;
+
+    await expect(deletion).resolves.toEqual({ status: 'restart-required' });
+    expect(files.entries()).toEqual(before);
   });
 });
 
