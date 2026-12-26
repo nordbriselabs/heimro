@@ -164,8 +164,9 @@ Expo Router, the routes in `app/` (spec → "Screens and navigation", #305):
   `floor/edit?propertyId=…` (sorting with up and down buttons, so a screen reader can do it) and
   `floor/rename?floorId=…` (`features/floors/`), `room/new?floorId=…` and `room/rename?roomId=…`
   (`features/rooms/`), `room/[roomId]` and `wall/[wallId]` (also adds a photo from the
-  gallery: picked, processed and saved on this route, never without "Speichern", and dropped only
-  after "Foto verwerfen?", `features/photos/`), `photo/[photoId]` (full view) and
+  camera or the gallery: taken or picked, processed and saved on this route, never without
+  "Speichern", and dropped only after "Foto verwerfen?", `features/photos/`), `photo/[photoId]`
+  (full view) and
   `photo/edit?photoId=…` (note and stage, `features/photos/`), `photo/markings?photoId=…` (the
   photo editor with the stored markings, where a line or polyline of one of the eight utilities is
   drawn by tapping and saved after each stroke, and a point named Steckdose, Anschluss or Ventil is

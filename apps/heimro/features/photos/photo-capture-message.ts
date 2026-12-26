@@ -1,32 +1,46 @@
 /**
- * The message of a photo that could not be loaded or processed (ADR-0027 §5, ADR-0037): what
- * happened, what was wrong and what now. Decided by the failure's kind only, so no message can hold
- * a path, a MIME type or an error text. The buttons to the camera come with the camera (#295).
+ * The message of a photo that could not be taken, loaded or processed (ADR-0027 §5, ADR-0037): what
+ * happened, what was wrong and what now. Decided by the failure's kind and by where the photo came
+ * from, so no message can hold a path, a MIME type or an error text.
  */
 import type { ParseKeys, TFunction } from 'i18next';
 
+import type { PhotoSource } from '../../domain/photos/orientation';
 import type { JpegCheckFailureKind } from '../../domain/photos/verified-jpeg';
 import type { PhotoProcessingFailure } from '../../services/photos/photo-pipeline';
 
-/** Why there is no processed photo: the pipeline's failures, or the photo was never loaded. */
-export type PhotoCaptureFailure = PhotoProcessingFailure | { readonly kind: 'not-loaded' };
+/**
+ * Why there is no processed photo: the pipeline's failures, the picked photo was never loaded, the
+ * shot gave no photo, the camera did not start, or it failed before the photo of a shot came.
+ */
+export type PhotoCaptureFailure =
+  | PhotoProcessingFailure
+  | { readonly kind: 'not-loaded' | 'not-taken' | 'camera-unavailable' | 'shot-lost' };
 
 /**
- * A button besides "Abbrechen". `pick-again` opens the picker again; `manage-storage` opens the
- * device's storage settings, and `report` the support draft for `kind`.
+ * A button besides "Abbrechen". `pick` opens the picker and `camera` the camera, each also again;
+ * `manage-storage` opens the device's storage settings, and `report` the support draft for `kind`.
  */
-export type PhotoCaptureAction = 'pick-again' | 'manage-storage' | 'report';
+export type PhotoCaptureAction = 'pick' | 'camera' | 'manage-storage' | 'report';
+
+/** One button, ready to show. */
+interface PhotoCaptureButton {
+  readonly action: PhotoCaptureAction;
+  readonly label: string;
+}
 
 /** The message of one failure, ready to show. */
 export interface PhotoCaptureMessage {
   readonly title: string;
   readonly message: string;
-  readonly actions: readonly { readonly action: PhotoCaptureAction; readonly label: string }[];
+  readonly actions: readonly PhotoCaptureButton[];
 }
 
 /** What the message depends on besides the failure. */
 export interface PhotoCaptureMessageDeps {
   readonly t: TFunction;
+  /** Where the photo came from: a retry goes there again. */
+  readonly source: PhotoSource;
   /** Whether this kind has occurred before in this run of the app. */
   readonly repeated: boolean;
   /** Whether the app can open the device's storage settings (Android only). */
@@ -50,29 +64,63 @@ export function appErrorKindOf(failure: PhotoCaptureFailure): JpegCheckFailureKi
 /** Maps a failure to its message and buttons. */
 export function photoCaptureFailureMessage(
   failure: PhotoCaptureFailure,
-  { t, repeated, canManageStorage }: PhotoCaptureMessageDeps,
+  { t, source, repeated, canManageStorage }: PhotoCaptureMessageDeps,
 ): PhotoCaptureMessage {
-  const pickAgain = (label: PhotoCaptureKey) =>
-    ({ action: 'pick-again', label: t(label) }) as const;
+  const button = (action: PhotoCaptureAction, label: PhotoCaptureKey): PhotoCaptureButton => ({
+    action,
+    label: t(label),
+  });
+  const takeAgain = button('camera', 'photoCapture.action.takeAgain');
+  const useCamera = button('camera', 'photoCapture.action.useCamera');
+  const chooseAnother = button('pick', 'photoCapture.action.chooseAnother');
+  // The shot itself is gone, so a retry of a camera photo is a new shot.
+  const retry = source === 'camera' ? takeAgain : button('pick', 'photoCapture.action.retry');
   switch (failure.kind) {
     case 'not-loaded':
       return {
         title: t('photoCapture.notLoadedTitle'),
         message: t('photoCapture.notLoaded'),
-        actions: [pickAgain('photoCapture.action.retry')],
+        actions: [retry],
+      };
+    case 'not-taken':
+      return {
+        title: t('photoCapture.notTakenTitle'),
+        message: t('photoCapture.notTaken'),
+        actions: [takeAgain],
+      };
+    case 'camera-unavailable':
+      return {
+        title: t('photoCapture.cameraUnavailableTitle'),
+        message: t('photoCapture.cameraUnavailable'),
+        actions: [
+          button('camera', 'photoCapture.action.retry'),
+          button('pick', 'photoCapture.action.useGallery'),
+        ],
+      };
+    case 'shot-lost':
+      return {
+        title: t('photoCapture.notTakenTitle'),
+        message: t('photoCapture.shotLost'),
+        actions: [takeAgain, button('pick', 'photoCapture.action.useGallery')],
       };
     case 'unsupported-format':
       return {
         title: t('photoCapture.notOpenedTitle'),
         message: t('photoCapture.unsupportedFormat'),
-        actions: [pickAgain('photoCapture.action.chooseAnother')],
+        actions: [useCamera, chooseAnother],
       };
     case 'decode-failed':
-      return {
-        title: t('photoCapture.notOpenedTitle'),
-        message: t('photoCapture.decodeFailed'),
-        actions: [pickAgain('photoCapture.action.chooseAnother')],
-      };
+      return source === 'camera'
+        ? {
+            title: t('photoCapture.notOpenedTitle'),
+            message: t('photoCapture.decodeFailedCamera'),
+            actions: [takeAgain],
+          }
+        : {
+            title: t('photoCapture.notOpenedTitle'),
+            message: t('photoCapture.decodeFailed'),
+            actions: [chooseAnother, useCamera],
+          };
     case 'cache-io':
       return {
         title: t('photoCapture.notProcessedTitle'),
@@ -80,25 +128,20 @@ export function photoCaptureFailureMessage(
         message: t(canManageStorage ? 'photoCapture.cacheIo' : 'photoCapture.cacheIoNoSettings'),
         actions: [
           ...(canManageStorage
-            ? [
-                {
-                  action: 'manage-storage',
-                  label: t('photoCapture.action.manageStorage'),
-                } as const,
-              ]
+            ? [button('manage-storage', 'photoCapture.action.manageStorage')]
             : []),
-          pickAgain('photoCapture.action.retry'),
+          retry,
         ],
       };
     case 'refused-structure':
     case 'orientation-not-applied':
     case 'verification-failed': {
-      const report = { action: 'report', label: t('photoCapture.action.report') } as const;
+      const report = button('report', 'photoCapture.action.report');
       return {
         title: t('photoCapture.notProcessedTitle'),
         message: t(repeated ? 'photoCapture.appErrorRepeated' : 'photoCapture.appError'),
         // It can repeat for every photo, so trying again is offered once (ADR-0027 §5).
-        actions: repeated ? [report] : [pickAgain('photoCapture.action.retry'), report],
+        actions: repeated ? [report] : [retry, report],
       };
     }
   }

@@ -83,6 +83,12 @@ const notFaked = (): never => {
 };
 const NO_CAPTURE: PhotoCaptureService = {
   pick: notFaked,
+  camera: {
+    readPermission: notFaked,
+    requestPermission: notFaked,
+    openAppSettings: notFaked,
+    freeStorage: notFaked,
+  },
   process: notFaked,
   openSave: notFaked,
   contactSupport: notFaked,
@@ -179,7 +185,9 @@ describe('WallDetailScreen', () => {
     expect(
       screen.getAllByRole('button').map((button) => button.props.accessibilityLabel as unknown),
     ).toEqual([
-      // "Foto aus der Galerie" (#294) and "Überlagerung" (#252), read by their labels.
+      // "Foto aufnehmen" (#295), "Foto aus der Galerie" (#294) and "Überlagerung" (#252), read by
+      // their labels.
+      undefined,
       undefined,
       undefined,
       'Foto vom 22.11.2025, Rohbau',
@@ -284,6 +292,7 @@ describe('WallDetailScreen', () => {
     expect(screen.getByRole('header', { name: 'Ostwand' })).toBeOnTheScreen();
     expect(screen.getByText('An dieser Wand gibt es noch keine Fotos.')).toBeOnTheScreen();
     expect(screen.getAllByRole('button')).toEqual([
+      screen.getByRole('button', { name: 'Foto aufnehmen' }),
       screen.getByRole('button', { name: 'Foto aus der Galerie' }),
     ]);
   });

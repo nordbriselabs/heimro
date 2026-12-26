@@ -15,9 +15,9 @@
  * is. The file stays until the purge. With at least two Photos read, "Überlagerung" below the
  * section heading opens the before/after overlay of the Wall (`/wall/overlay`, #252).
  *
- * "Foto aus der Galerie" (#294) opens the system's picker. Once a photo is picked, its progress and
- * the save step (`PhotoCaptureView`) take the place of the Wall until the photo is saved or given
- * up; the Wall is then read anew. Nothing else is written here.
+ * "Foto aufnehmen" (#295) opens the camera, "Foto aus der Galerie" (#294) the system's picker. The
+ * camera, the photo's progress and the save step (`PhotoCaptureView`) take the place of the Wall
+ * until the photo is saved or given up; the Wall is then read anew. Nothing else is written here.
  */
 import type { Photo, Wall } from '@nordbrise/home-core';
 import { router } from 'expo-router';
@@ -64,7 +64,7 @@ export interface WallDetailScreenProps {
   readonly wallId: RouteParam;
   /** Where a stored photo file lies on the device (`storedFileUri` over the document directory). */
   readonly resolveUri: ResolveStoredFileUri;
-  /** Picking, processing and saving a new photo; must be stable. */
+  /** Taking, picking, processing and saving a new photo; must be stable. */
   readonly photoCapture: PhotoCaptureService;
 }
 
@@ -89,6 +89,7 @@ export function WallDetailScreen({ wallId, resolveUri, photoCapture }: WallDetai
           resolveUri={resolveUri}
           photoRepository={access.repositories.photo}
           reload={reload}
+          takePhoto={() => capture.openCamera({ wall: found.wall, access })}
           addFromGallery={() => capture.start({ wall: found.wall, access })}
           isPicking={capture.state.kind === 'picking'}
         />
@@ -109,6 +110,7 @@ function WallDetail({
   resolveUri,
   photoRepository,
   reload,
+  takePhoto,
   addFromGallery,
   isPicking,
 }: {
@@ -117,6 +119,7 @@ function WallDetail({
   readonly resolveUri: ResolveStoredFileUri;
   readonly photoRepository: PhotoDeleteRepository;
   readonly reload: () => void;
+  readonly takePhoto: () => void;
   readonly addFromGallery: () => void;
   /** The picker is open, or the system still loads the picked photo, for example from iCloud. */
   readonly isPicking: boolean;
@@ -146,6 +149,7 @@ function WallDetail({
         <Text accessibilityRole="header" style={styles.sectionTitle}>
           {t('wallDetail.photosTitle')}
         </Text>
+        <ActionButton label={t('wallDetail.takePhoto')} onPress={takePhoto} disabled={isPicking} />
         <ActionButton
           label={t('wallDetail.fromGallery')}
           onPress={addFromGallery}

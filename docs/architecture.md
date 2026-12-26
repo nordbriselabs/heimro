@@ -372,9 +372,11 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   under that lock, and `ImagePicker/`, the picker's own cache folder, in the same way; so the picker
   opens only once that run has ended. The save (`services/photos/save-photo.ts`, #293) is open with the open-save guard
   from before its first step until its row exists or it is given up; each attempt writes the file,
-  then creates the row, and never deletes a file. On the wall page, "Foto aus der Galerie" (#294,
-  `features/photos/use-photo-capture.ts`) picks, processes and then shows the save step in the same
-  route, so the photo stays in that screen's memory. The camera is the only permission, with
+  then creates the row, and never deletes a file. On the wall page, "Foto aus der Galerie" (#294) and
+  "Foto aufnehmen" (#295) pick or take the photo (`features/photos/use-photo-capture.ts`), process it
+  and then show the save step in the same route, so the photo stays in that screen's memory. The
+  camera is on only while its screen (`features/photos/camera-step.tsx`) is the one the user sees. The
+  camera is the only permission, asked for when that screen first opens, with
   the same German purpose text in both config plugins; microphone and photo library stay off on
   iOS and Android. The original is not kept in v1.0. `expo-camera` is built from source
   (`expo.autolinking` in `apps/heimro/package.json`, Android and iOS) with its barcode and document
