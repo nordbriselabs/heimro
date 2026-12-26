@@ -443,6 +443,65 @@ describe('a photo from the gallery', () => {
     },
   );
 
+  describe('while the picker still waits to open (#540)', () => {
+    /** A picker like `pickPhotoFromGallery`: it waits, asks whether its run counts, then opens. */
+    function waitingPicker(setup: Setup) {
+      const waiting = held<undefined>();
+      const opened = jest.fn();
+      setup.pick.mockImplementation(async (isCurrent) => {
+        await waiting.promise;
+        if (!isCurrent()) return { kind: 'canceled' };
+        opened();
+        return PICKED;
+      });
+      const endWait = () =>
+        act(async () => {
+          waiting.resolve(undefined);
+          await Promise.resolve();
+        });
+      return { opened, endWait };
+    }
+
+    it.each(['left', 'lost'] as const)(
+      'opens no picker once the screen is %s, and ends silently',
+      async (way) => {
+        const setup = setUp();
+        const { opened, endWait } = waitingPicker(setup);
+        const view = await openWall(setup);
+        await pickPhoto();
+        if (way === 'lost') await view.unmount();
+        else await act(async () => router.back());
+
+        await endWait();
+
+        expect(opened).not.toHaveBeenCalled();
+        expect(setup.process).not.toHaveBeenCalled();
+        expect(setup.service.seenAppErrors.size).toBe(0);
+        expect(setup.writes.calls).toEqual([]);
+        expect(alert.shown()).toEqual([]);
+        if (way === 'lost') return;
+        expect(screen.getByText('Übersicht')).toBeOnTheScreen();
+        await act(async () => router.push(`/wall/${WALL_ID}`));
+        expect(button('Foto aus der Galerie')).toBeEnabled();
+        expect(screen.queryByText('Warten auf das Foto …')).toBeNull();
+        expect(screen.queryByRole('header', { name: /^Foto / })).toBeNull();
+      },
+    );
+
+    it('opens the picker as before while the user stays on the page', async () => {
+      const setup = setUp();
+      const { opened, endWait } = waitingPicker(setup);
+      await openWall(setup);
+      await pickPhoto();
+      expect(screen.getByText('Warten auf das Foto …')).toBeOnTheScreen();
+
+      await endWait();
+
+      expect(opened).toHaveBeenCalledTimes(1);
+      expect(await screen.findByRole('header', { name: 'Foto speichern' })).toBeOnTheScreen();
+    });
+  });
+
   it('shows progress while it is processed; back asks and drops the late result', async () => {
     const processing = held<PhotoProcessingResult>();
     const setup = setUp();
