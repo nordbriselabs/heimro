@@ -24,8 +24,11 @@ import type { CameraService } from './use-camera-access';
 
 /** What a capture needs from the device; must be stable. */
 export interface PhotoCaptureService {
-  /** Opens the system's picker; never rejects. */
-  readonly pick: () => Promise<PickedPhoto>;
+  /**
+   * Opens the system's picker; never rejects. If it has to wait first, it asks `isCurrent` right
+   * before it opens, and answers `canceled` without opening once the run does not count any more (#540).
+   */
+  readonly pick: (isCurrent: () => boolean) => Promise<PickedPhoto>;
   readonly camera: CameraService;
   /** The processing phase, under the capture lock (`processCapturedPhotoOnDevice`). */
   readonly process: (image: CapturedImage) => Promise<PhotoProcessingResult>;
@@ -165,7 +168,7 @@ export function usePhotoCapture(service: PhotoCaptureService): PhotoCapture {
       const run: Run = { target, camera: null };
       current.current = run;
       const pick = async (): Promise<void> => {
-        const picked = await service.pick();
+        const picked = await service.pick(() => current.current === run);
         if (picked.kind === 'picked') return process(run, picked.image, true);
         if (current.current !== run) return;
         return picked.kind === 'canceled' ? close() : fail(target, 'gallery', picked);

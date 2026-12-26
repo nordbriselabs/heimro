@@ -521,6 +521,11 @@ changed:
   picker. It ends: every wait inside the run is bounded, and its promise never rejects. Without a
   requested run (the crash guard stopped the start repair) nothing waits, and no data is open to pick
   a photo for.
+- **After that wait the picker opens only if its run still counts** (#540). The user may have left the
+  wall page meanwhile; `pickPhotoFromGallery` asks the hook's `isCurrent` once, right before it opens,
+  and otherwise answers `canceled` without opening: no message, no processing, no changed state. Once
+  the picker is open nothing is asked again, so a picked photo is still processed and its result
+  dropped (§8).
 - **A failed move deletes the picker's copy at once,** in the pipeline's `finally`, only below the cache
   directory and only for a gallery photo, which the user still has in the gallery. A camera shot
   stays, since no other copy exists. If that delete fails too, step 1a removes the file.

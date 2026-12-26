@@ -25,9 +25,16 @@ export type PickedPhoto =
  * Opens the system's picker for one image, once the start cleanup has ended or was skipped: its step
  * 1a empties `<cache>/ImagePicker/`, where the library copies the photo without the capture lock
  * (ADR-0027, addendum on #536). Never rejects.
+ *
+ * `isCurrent` is asked once, after that wait and right before the picker opens: the user may have
+ * left the page meanwhile, and a picker above another screen would take a photo only to drop it
+ * (#540). Then nothing opens and the outcome is `canceled`. Once the picker is open it is not asked
+ * again: a picked photo is always handed over, since only processing removes its copy from the cache
+ * (ADR-0027 §8).
  */
-export async function pickPhotoFromGallery(): Promise<PickedPhoto> {
+export async function pickPhotoFromGallery(isCurrent: () => boolean): Promise<PickedPhoto> {
   await startCleanupEnded();
+  if (!isCurrent()) return { kind: 'canceled' };
   try {
     const result = await launchImageLibraryAsync({
       mediaTypes: ['images'],
