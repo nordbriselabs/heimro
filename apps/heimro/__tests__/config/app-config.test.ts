@@ -78,6 +78,15 @@ describe('Android minimum version (ADR-0012 §5)', () => {
   });
 });
 
+describe('Expo Router config', () => {
+  // With async routes the root layout's module, which starts the app, could run only after the router
+  // read the start link, and `app/+native-intent.ts` would not know the start phase yet (#487, #491).
+  // Expo reads the option from the plugin's options and from `extra.router`; nowhere is it needed.
+  it('sets asyncRoutes nowhere, which leaves it off on iOS and Android', () => {
+    expect(JSON.stringify(appJson)).not.toContain('asyncRoutes');
+  });
+});
+
 describe('EAS config', () => {
   it('defines the development, preview and production profiles', () => {
     expect(Object.keys(easJson.build)).toEqual(
