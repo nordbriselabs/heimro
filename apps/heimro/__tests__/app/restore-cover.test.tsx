@@ -224,16 +224,34 @@ describe('the cover', () => {
     expect(screen.getByText(RUNNING)).toBeOnTheScreen();
   });
 
-  it('still lets the app start with a link', () => {
-    void runShownRestore(
-      () => new Promise(() => undefined),
-      () => undefined,
-    );
+  // Android then reads the link the app was started with once more. Expo Router draws its page for an
+  // unknown route in place of the root layout, and so in place of the cover (#491).
+  it.each([
+    ['a known route', '/trash'],
+    ['an unknown route', '/gibtsnicht'],
+  ])(
+    'stays if the whole app is built anew with a start link to %s, and leaves it at Home',
+    async (_label, link) => {
+      const app = await renderRouter(ROUTES, { initialUrl: link });
+      expect(app.getPathname()).toBe(link);
+      await startRestore();
+      await app.unmount();
 
-    const path = 'heimro://trash';
-    expect(nativeIntent.redirectSystemPath({ path, initial: true })).toBe(path);
-    expect(nativeIntent.redirectSystemPath({ path, initial: false })).toBeNull();
-  });
+      const again = await renderRouter(ROUTES, { initialUrl: link });
+      expect(screen.getByText(RUNNING)).toBeOnTheScreen();
+      expect(again.getPathname()).toBe('/');
+
+      // The result counts as well, until it was confirmed.
+      await endRestore();
+      await again.unmount();
+      const last = await renderRouter(ROUTES, { initialUrl: link });
+      await fireEvent.press(screen.getByRole('button', { name: 'Weiter' }));
+      expect(last.getPathname()).toBe('/');
+      expect(screen.getByLabelText('Name')).toBeOnTheScreen();
+      await openLink('heimro://trash');
+      expect(last.getPathname()).toBe('/trash');
+    },
+  );
 
   it('says what the restore does, and once a cancel does nothing any more', async () => {
     await renderRouter(ROUTES);

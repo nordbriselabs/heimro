@@ -2,19 +2,22 @@ import { appStartPhase } from '../services/app-start/app-start';
 import { shownRestore } from '../services/backup/shown-restore';
 
 /**
- * Drops links while the app must show something else:
+ * Drops every link while the app must show something else: the notice of the start repair (#487), or
+ * a restore over the screens until its result was confirmed (#367).
  *
- * - While an interrupted restore is repaired (#487), every link: Expo Router draws its page for an
- *   unknown route in place of the root layout, and so in place of the notice. If the app was started
- *   with the link, it starts at Home. The root layout's module has run by then, so the phase is known.
- * - While a restore lies over the screens (#367): a link would change them unseen, and on iOS a
- *   full-screen modal it opens would lie above the cover. The link the app was started with still
- *   goes through.
+ * Expo Router draws its page for an unknown route in place of the root layout, and so in place of
+ * both. A known route would change the screens unseen, and on iOS a full-screen modal it opens would
+ * lie above the cover.
+ *
+ * With the link the app was started with, it starts at Home. Android reads that link again when it
+ * builds the app anew in the same process, also during a restore (#491). The root layout's module has
+ * run by then, so the start phase is known (not with `asyncRoutes`, see `app-config.test.ts`).
  */
 export function redirectSystemPath(event: {
   readonly path: string;
   readonly initial: boolean;
 }): string | null {
-  if (appStartPhase().kind === 'repairing') return event.initial ? '/' : null;
-  return !event.initial && shownRestore() !== null ? null : event.path;
+  const mustStay = appStartPhase().kind === 'repairing' || shownRestore() !== null;
+  if (!mustStay) return event.path;
+  return event.initial ? '/' : null;
 }
