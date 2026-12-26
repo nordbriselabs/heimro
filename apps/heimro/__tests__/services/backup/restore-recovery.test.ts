@@ -327,7 +327,7 @@ describe('recoverInterruptedRestore – what it tells the user', () => {
     ['no marker', 'none', 'dp', { d: CREATED_AT }, VALID, 'repaired'],
     ['only restore-rollback.json', 'rollback', 'd', { d: CREATED_AT }, VALID, 'repaired'],
     ['no number: taken back before', 'marker', 'd', {}, VALID, 'repaired'],
-    ['only old data to put back', 'rollback', 'p', {}, VALID, 'repaired'],
+    ['only old data to put back: a run ended early', 'rollback', 'p', {}, VALID, 'undone'],
     ['a staging without a number', 'marker', 'ds', {}, UNREADABLE, 'undone'],
     ['restored data without a number', 'marker', 'dp', {}, VALID, 'undone'],
     ['restored data the rollback had moved', 'rollback', 'pf', {}, VALID, 'undone'],
@@ -407,6 +407,188 @@ describe('recoverInterruptedRestore – what it tells the user', () => {
       failure: 'staging-aside',
       news: null,
     });
+  });
+});
+
+describe('recoverInterruptedRestore – "undone" only over data from before the restore (#500)', () => {
+  /** Newer than the number in `data/`, so of a later restore; and older. */
+  const NEWER = CREATED_AT + 1;
+  const OLDER = CREATED_AT - 1;
+  const RETRY = { unreadableHeader: 'no-number' } as const;
+  const LATER_VERSION: RestoreMarkerReading = { status: 'unknown-version', markerVersion: 2 };
+  const markerAt = (createdAt: number): RestoreMarkerReading => ({
+    status: 'valid',
+    marker: markerFor('zip', createdAt),
+  });
+
+  /** A repair reads both markers: `restore.json` and `restore-rollback.json`. */
+  const reading =
+    (marker: RestoreMarkerReading, rollback = marker): RestoreRecoveryOptions['readMarker'] =>
+    async (name) =>
+      name === 'restore.json' ? marker : rollback;
+
+  type Case = readonly [
+    label: string,
+    markers: Markers,
+    letters: string,
+    numbered: Partial<Record<Letter, number>>,
+    readMarker: RestoreRecoveryOptions['readMarker'],
+    /** With an empty log in the folder that goes aside, and with one that may hold entries. */
+    expected: readonly [string, string],
+  ];
+  const N = CREATED_AT;
+  const ASIDE = 'entries-aside';
+  it.each<Case>([
+    ['only data.failed/ came back', 'none', 'df', { d: N }, reading(VALID), ['repaired', ASIDE]],
+    ['next to a staging', 'none', 'sf', { s: N }, reading(VALID), ['repaired', ASIDE]],
+    [
+      'the marker of its rollback came back too',
+      'rollback',
+      'df',
+      { d: N },
+      reading(VALID, markerAt(OLDER)),
+      ['repaired', ASIDE],
+    ],
+    // From here on `data/` has the number of a restore before the one that was undone.
+    [
+      'old data, the rollback ended early',
+      'rollback',
+      'df',
+      { d: N },
+      reading(VALID, markerAt(NEWER)),
+      ['undone', 'undone'],
+    ],
+    [
+      'old data, the swap never began',
+      'marker',
+      'dsf',
+      { d: N },
+      reading(markerAt(NEWER)),
+      ['undone', 'undone'],
+    ],
+    ['old data put back', 'none', 'pf', { p: N }, reading(UNREADABLE), ['undone', 'undone']],
+    [
+      'old data put back from data.discard/',
+      'none',
+      'xf',
+      { x: N },
+      reading(VALID),
+      ['undone', 'undone'],
+    ],
+    // Nobody can tell the two apart, so the message claims nothing, but there is one.
+    ['the marker is unreadable', 'marker', 'df', { d: N }, reading(UNREADABLE), [ASIDE, ASIDE]],
+    [
+      'the marker of the rollback is unreadable',
+      'rollback',
+      'df',
+      { d: N },
+      reading(VALID, UNREADABLE),
+      [ASIDE, ASIDE],
+    ],
+    [
+      'the marker of the rollback is of a later version',
+      'rollback',
+      'df',
+      { d: N },
+      reading(VALID, LATER_VERSION),
+      [ASIDE, ASIDE],
+    ],
+  ])('%s', async (_label, markers, letters, numbered, readMarker, expected) => {
+    for (const [index, size] of [0, 4152].entries()) {
+      const device = deviceWith(markers, letters, numbered);
+      device.files.fileStat.addFile(real(`${FAILED}/home.db-wal`), size);
+
+      expect((await device.repair({ readMarker })).status).toBe(expected[index]);
+      expect(keptIn(device)).toBe([...letters].sort().join(''));
+    }
+  });
+
+  it.each(['data.previous/', 'data.failed/'])(
+    'a left-over data.damaged-<ms>-unread/, with %s back: names the entries and takes the suffix away',
+    async (back) => {
+      const device = deviceWith('none', back === 'data.previous/' ? 'dp' : 'df', { d: N });
+      const stat = device.files.fileStat;
+      stat.addFile(real(`${doc('data.damaged-7-unread')}/home.db`), 4096);
+
+      expect(await device.repair()).toEqual({ status: ASIDE });
+
+      expect(stat.lstat(doc('data.damaged-7-unread'))).toBeNull();
+      expect(stat.lstat(`${aside(1)}/home.db`)).not.toBeNull();
+      expect(await device.repair()).toEqual({ status: 'not-needed' });
+    },
+  );
+
+  it('the names cannot be read: "Erneut versuchen" names entries that may be aside', async () => {
+    const device = deviceWith('none', 'dp', { d: N });
+    const stat = device.files.fileStat;
+    stat.addFile(real(`${doc('data.damaged-7-unread')}/home.db`), 4096);
+    device.files.list = () => {
+      throw new InjectedFailure();
+    };
+
+    expect(await device.repair(RETRY)).toEqual({ status: ASIDE });
+
+    expect([openedIn(device), keptIn(device)]).toEqual(['d', 'dp']);
+    expect(device.reports.map(({ step }) => step)).toEqual(['read-state']);
+    // Nobody could find it, so a later repair that can tells of it once more.
+    expect(stat.lstat(doc('data.damaged-7-unread'))).not.toBeNull();
+  });
+
+  it('the header of data/ cannot be read: it may be restored data, so nothing is claimed', async () => {
+    const device = deviceWith('none', 'df', { d: N });
+    device.files.fileStat.failOn('realpath', `${DATA}/home.db`, new InjectedFailure());
+
+    expect(await device.repair(RETRY)).toEqual({ status: ASIDE });
+  });
+
+  it('claims nothing either if a later step fails, for the run that finishes the repair', async () => {
+    const device = deviceWith('rollback', 'df', { d: N });
+    device.files.fileStat.addFile(real(`${FAILED}/home.db-wal`), 4152);
+    failDelete(device, () => device.files.fileStat.addDirectory(real(PREVIOUS)));
+
+    expect(await device.repair({ readMarker: reading(VALID, markerAt(OLDER)) })).toMatchObject({
+      status: 'failed',
+      news: { status: ASIDE },
+    });
+  });
+
+  it('reads restore-rollback.json only if its time decides the message', async () => {
+    const read: string[] = [];
+    const readMarker: RestoreRecoveryOptions['readMarker'] = async (name) => {
+      read.push(name);
+      return VALID;
+    };
+
+    await deviceWith('both', 'dpf').repair({ readMarker });
+    expect(read).toEqual(['restore.json']);
+
+    read.length = 0;
+    await deviceWith('both', 'df', { d: 7 }).repair({ readMarker });
+    expect(read).toEqual(['restore.json', 'restore-rollback.json']);
+  });
+});
+
+describe('recoverInterruptedRestore – the app ended before the message (#500)', () => {
+  it('says undone if only data.previous/ is left, since only a repair leaves that', async () => {
+    for (const markers of Object.keys(MARKERS) as Markers[]) {
+      const device = deviceWith(markers, 'dp');
+      // The app ends after `data/` was set aside.
+      await device.repair({}, 1);
+      expect([openedIn(device), keptIn(device)]).toEqual([null, 'dp']);
+
+      // Nobody looks at the log of the folder that is aside already.
+      expect(await device.repair()).toEqual({ status: 'undone', entriesAside: true });
+      expect(openedIn(device)).toBe('p');
+      expect(await device.repair()).toEqual({ status: 'not-needed' });
+    }
+  });
+
+  it('says nothing once the old data is back: the folder that is aside is the note', async () => {
+    const device = deviceWith('none', 'dp');
+    await device.repair({}, 2);
+
+    expect(await device.repair()).toEqual({ status: 'not-needed' });
+    expect([openedIn(device), keptIn(device)]).toEqual(['p', 'dp']);
   });
 });
 
@@ -562,8 +744,8 @@ describe('recoverInterruptedRestore – a rest that cannot be moved (#407)', () 
   it.each<[string, string, Mutation, string, string]>([
     ['staging-aside', 'ps', 'rename', STAGING, 'undone'],
     ['failed-aside', 'pf', 'rename', FAILED, 'undone'],
-    ['discard-aside', 'px', 'rename', DISCARD, 'repaired'],
-    ['delete-check-started', 'p', 'removeFile', CHECK_STARTED, 'repaired'],
+    ['discard-aside', 'px', 'rename', DISCARD, 'undone'],
+    ['delete-check-started', 'p', 'removeFile', CHECK_STARTED, 'undone'],
   ])(
     '%s: the old data opens at every start, the rest stays whole, and the news comes once',
     async (step, letters, mutation, path, status) => {
@@ -774,7 +956,6 @@ describe('recoverInterruptedRestore – a staging with an unreadable header (#44
     it.each<[string, Markers, string, Partial<Record<Letter, number>>, Letter]>([
       ['data.previous/ alone', 'marker', 'p', {}, 'p'],
       ['data.discard/ alone', 'none', 'x', {}, 'x'],
-      ['data/ with a number next to data.previous/', 'none', 'dp', { d: CREATED_AT }, 'd'],
     ])('the retry opens the data and says that entries may be aside: %s', async (...args) => {
       const [, markers, letters, numbered, data] = args;
       const readMarker = async () => UNREADABLE;

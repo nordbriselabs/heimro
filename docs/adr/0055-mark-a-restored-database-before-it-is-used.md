@@ -134,7 +134,8 @@ Then the database opens through the normal start. The rules behind it:
   `data.previous/`, unless `restore-staging/` has a number: this run touches nothing either, because `data/` can hold
   new entries (second addendum of ADR-0012 on #430).
 - **The message:** "restored" if `data/` has the number of a readable `restore.json`; "undone" if the start
-  set restored data without a number aside; else none.
+  set restored data without a number aside and data from before that restore is open (addendum on #500, at the
+  end); else none.
 
 ### 4. The cleanup, and ZIPs that are kept
 
@@ -449,15 +450,65 @@ good, since every later repair would tell it again.
 - **A power loss takes back only the setting aside.** `data/` and `restore-staging/` are there without a sign, and `data/`
   opens. That is like case E. The cleanup sets the staging aside, and the notice says that entries may be missing.
 - **The app ends after the old data is in `data/` and before the message is shown.** Without a marker the next start is a
-  normal one and says nothing, though the folder may keep its suffix for a later repair. That is open for every message of the
-  repair (#289). The same holds if a power loss keeps the last rename but takes back an earlier one.
+  normal one and says nothing, though the folder may keep its suffix for a later repair. That is accepted (addendum on
+  #500). The same holds if a power loss keeps the last rename but takes back an earlier one.
 - **The old data then cannot get to `data/`.** The staging is aside already, so it does not win any more, even if its header
   can be read later. Both data sets are whole, and the app says where the entries may be once it opens.
-- **A suffix that is left over can cause a wrong message later.** A later restore succeeds, and a power loss brings
-  `data.previous/` back without a marker. The repair then only sets that folder aside and keeps the restored data, but it
-  finds the old suffix and says that the restore was undone. #289 has to decide about it, for example with the question
-  whether a message outlives a restart.
-- **Names that cannot be read can cause the same wrong message** after "Erneut versuchen", also if there never was such a
-  folder. If a marker or `data.previous/` cannot be moved or deleted either, every start needs that tap and says it again.
+- **A suffix that is left over is told late.** A later restore succeeds, and a power loss brings `data.previous/` back
+  without a marker. The repair then only sets that folder aside and keeps the restored data. It finds the old suffix and
+  says that newer entries may be in the older data, but no longer that the restore was undone (addendum on #500).
+- **Names that cannot be read cause the same message** after "Erneut versuchen", also if there never was such a folder.
+  If a marker or `data.previous/` cannot be moved or deleted either, every start needs that tap and says it again.
 
 Nothing is deleted in any of them. As in section 3, all this is derived from the code and tested on a fake device only.
+
+## Addendum 2026-12-26: "undone" is said only over data from before the restore (#500)
+
+Changes the message of section 3 and settles what the addendum on #441 left to #289. No step changes: the start opens,
+renames and deletes the same as before. Nothing new is stored.
+
+**The fault.** A first restore was rolled back, a second passed. A power loss brings only `data.failed/` of the first back.
+The start kept the right data and set `data.failed/` aside, but said "undone". A left-over `-unread` folder, and names that
+cannot be read, did the same.
+
+**The rule.** The start first judges the data that opens:
+
+1. It was `data.previous/` or `data.discard/`, or it has no number: earlier data, "undone".
+2. It has a number, and a marker that is there has a later `created_at`: earlier data, "undone".
+3. It has a number, and no marker is there or each has the same `created_at` or an earlier one: restored data,
+   "entries aside" if entries may be in a folder that was set aside, else no message.
+4. Its header cannot be read, or it has a number and a marker cannot be read (and rule 2 does not hold): unclear,
+   "entries aside".
+
+- A number alone is no proof: the data from before a restore can have the number of one before that. So the times decide.
+- "Restored" keeps its rule and goes before all of them. A message comes only when it came before: if something of a restore
+  went aside.
+- **"Entries aside"** says that an earlier restore was interrupted and that newer entries may be in the older data. It says
+  nothing about the data that is open. It is the notice `earlier-entries-aside`, which exists already.
+- **`restore-rollback.json` is read for this,** only if its time decides the message. That changes ADR-0012 (§5 and the first
+  addendum on #430: "never read"). It is the same file as `restore.json`, renamed. If it cannot be read or is of a later app
+  version, the case is "unclear"; it still refuses nothing.
+
+**Does a message outlive a restart? No.** The folder that was set aside is the lasting note, and the backup screen lists it
+(#290, as for #488). A stored message could itself be lost or brought back by a power loss. The two cases that were open:
+
+- **The app ends after `data/` went aside and before `data.previous/` is back.** The next start says "undone" and that newer
+  entries may be in the older data. It needs no note for that: only a repair leaves `data.previous/` without `data/`,
+  `restore-staging/` and `data.failed/`. It did not look at the log of the folder itself, so it does not say that nothing
+  changed.
+- **The app ends after the old data is back and before the message is shown.** Nothing is said. Without a marker the start is
+  a normal one. That is accepted: it is a short moment, the data in the app is right, and the folder stays on the backup
+  screen until the user deletes it.
+
+**"Restored" names no number of missing files.** `missing_files` in `restore.json` counts what was missing when the backup
+was made. The start checks no file, and after a power loss restored ones can be missing too (remaining risk 5). So the number
+could be too low and would look like a complete check. The marker can also be unreadable. The app shows a missing file
+where it is used.
+
+**Limits:**
+
+- **A clock that was set back** between two restores can make the times wrong: "undone" over restored data, or silence or
+  "entries aside" where "undone" was right. What opens does not depend on it.
+- **A power loss that takes `restore-staging/` away completely** (remaining risk 4) also leaves `data.previous/` alone. "Undone"
+  is right then, but the older data the message points to does not exist.
+- **Unclear cases** get "entries aside" also if the folder has none: rather that than no word after an interrupted restore.

@@ -419,6 +419,16 @@ describe('showRepairResult (#305, ADR-0046 §6)', () => {
     expect(events).toEqual([]);
   });
 
+  it('tells of entries aside by the notice, never that a restore was undone (#500)', async () => {
+    await repairEndsWith({ ...UNDONE, started: FAILED });
+
+    await repairEndsWith({ status: 'entries-aside', started: READY });
+    showNow(READY);
+
+    expect(events).toEqual([]);
+    expect(scope.__nordbriseHeimroRestoreNotice?.pending).toBe('earlier-entries-aside');
+  });
+
   describe('after a new restore started in this runtime (#367)', () => {
     const notice = () => scope.__nordbriseHeimroRestoreNotice?.pending ?? null;
     const REPAIRED = { status: 'repaired', started: READY } as const;
@@ -544,6 +554,11 @@ describe('repairBehindNotice', () => {
     [
       'repaired',
       { status: 'repaired', started: READY },
+      ['counters', 'data access', 'cleanup', 'housekeeping'],
+    ],
+    [
+      'ended with entries aside, over data that may be restored (#500)',
+      { status: 'entries-aside', started: READY },
       ['counters', 'data access', 'cleanup', 'housekeeping'],
     ],
     // From here on the data are the same, so the counters stay (#365).

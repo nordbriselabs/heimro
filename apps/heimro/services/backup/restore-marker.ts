@@ -21,8 +21,8 @@
  *   opens it.
  * - `missing_files`: the manifest's stored paths whose file was missing at backup time.
  *
- * The marker is never rewritten, only renamed once to `restore-rollback.json` (R12, fail), which
- * is never read: its name is enough. So this module reads `restore.json` only.
+ * The marker is never rewritten, only renamed once to `restore-rollback.json` (R12, fail). Under that
+ * name it is read only for the message of the start repair (ADR-0055, addendum on #500).
  *
  * **Writing** (R9): `restore.json.partial` is created new, fully written and closed, and only then
  * renamed to `restore.json`, so the final name always means a complete marker. "New" is a check
@@ -122,9 +122,12 @@ export type RestoreMarkerClassification =
   /** A positive `marker_version` this app does not know: `restore-recovery-failed`. */
   | { readonly status: 'unknown-version'; readonly markerVersion: number };
 
-/** What `readRestoreMarker` found at `restore.json`. */
+/** The names a marker can have. */
+export type RestoreMarkerName = typeof RESTORE_MARKER_FILE | typeof RESTORE_ROLLBACK_MARKER_FILE;
+
+/** What `readRestoreMarker` found at the name. */
 export type RestoreMarkerReading =
-  /** No entry at `restore.json`. */
+  /** No entry at the name. */
   { readonly status: 'missing' } | RestoreMarkerClassification;
 
 /**
@@ -353,25 +356,28 @@ export async function writeRestoreMarker(
 }
 
 /**
- * Reads `restore.json` and classifies it (`classifyRestoreMarker`). Never follows a link: the
- * entry must be a regular file by `lstat` at exactly `realpath(<document>)/restore.json`.
+ * Reads the marker `name` and classifies it (`classifyRestoreMarker`). Never follows a link: the
+ * entry must be a regular file by `lstat` at exactly `realpath(<document>)/<name>`.
  *
  * @throws {RestoreMarkerReadError} if a link or another entry sits at the name, or the file
  *   cannot be read; bad content never throws.
  */
-export async function readRestoreMarker(files: RestoreMarkerFiles): Promise<RestoreMarkerReading> {
-  const paths = markerPaths(files.documentDirectory);
+export async function readRestoreMarker(
+  files: RestoreMarkerFiles,
+  name: RestoreMarkerName = RESTORE_MARKER_FILE,
+): Promise<RestoreMarkerReading> {
+  const path = joinPath(files.documentDirectory, name);
   let size: number;
   try {
-    if (files.fileStat.lstat(paths.marker) === null) return { status: 'missing' };
-    size = confirmRegularFile(files, paths.marker);
+    if (files.fileStat.lstat(path) === null) return { status: 'missing' };
+    size = confirmRegularFile(files, path);
   } catch (error) {
     throw new RestoreMarkerReadError('check', error);
   }
   if (size > RESTORE_MARKER_MAX_BYTES) return unreadable('too-large');
   let bytes: Uint8Array | null;
   try {
-    bytes = await readAll(files.openForReading(paths.marker));
+    bytes = await readAll(files.openForReading(path));
   } catch (error) {
     throw new RestoreMarkerReadError('read', error);
   }

@@ -94,7 +94,8 @@ export interface RunRestoreRecoveryOptions {
   /**
    * Deletes the note of a blocked restore, whatever it holds. Called once the repair finished a
    * restore, or may have: a power loss can have brought the note back, and it speaks of the data that
-   * was replaced. After `undone` that data is back, and the note stays. An error of it is dropped.
+   * was replaced. So also after `entries-aside`, when restored data may be open. After `undone` the
+   * earlier data is back, and the note stays. An error of it is dropped.
    */
   readonly endBlockedNote: () => void;
   /** Receives an error that `startDatabase` throws against its contract. */
@@ -381,7 +382,7 @@ function createRun(options: RunRestoreRecoveryOptions, trigger: RecoveryTrigger)
       // `repaired` too: the restored data can have won without a readable marker. In doubt a note is
       // deleted, which costs the user at most one more restart.
       const ended = outcome.status === 'failed' ? outcome.news?.status : outcome.status;
-      if (ended === 'restored' || ended === 'repaired') {
+      if (ended === 'restored' || ended === 'repaired' || ended === 'entries-aside') {
         reportingThatNeverThrows(() => options.endBlockedNote())(undefined);
       }
       if (outcome.status === 'failed') {

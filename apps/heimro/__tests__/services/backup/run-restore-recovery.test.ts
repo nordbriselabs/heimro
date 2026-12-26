@@ -328,6 +328,16 @@ describe('the begin of a run (ADR-0046 §2)', () => {
         1,
         failAtMarker,
       ],
+      [
+        'entries aside, over data that may be restored',
+        { status: 'entries-aside' },
+        1,
+        () => {
+          // Next to the restored data that wins, what an earlier restore had rolled back.
+          marker = { status: 'unreadable', reason: 'syntax' };
+          files.fileStat.addFile(real(`${FAILED}/home.db-wal`), 4152);
+        },
+      ],
       ['undone', { status: 'undone' }, 0, notRestored],
       [
         'failed after the undo',

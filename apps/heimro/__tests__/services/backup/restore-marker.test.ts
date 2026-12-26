@@ -792,6 +792,17 @@ describe('readRestoreMarker', () => {
     });
   });
 
+  it('reads the marker of a rollback by its name, and only that one', async () => {
+    const state = disk();
+    state.tree.set(ROLLBACK, { type: 'file', bytes: json({ marker_version: 3 }) });
+
+    await expect(readRestoreMarker(state.files)).resolves.toEqual({ status: 'missing' });
+    await expect(readRestoreMarker(state.files, 'restore-rollback.json')).resolves.toEqual({
+      status: 'unknown-version',
+      markerVersion: 3,
+    });
+  });
+
   it('finds a file above the byte cap unreadable without opening it', async () => {
     const state = disk();
     state.tree.set(MARKER, { type: 'file', bytes: new Uint8Array(RESTORE_MARKER_MAX_BYTES + 1) });

@@ -93,7 +93,7 @@ function loadRepair(): RestoreRepair {
       ...createExpoRestoreSwapFiles(fileStat, leftoverFiles),
       list: (path) => leftoverFiles.list(path),
     },
-    readMarker: () => readRestoreMarker(markerFiles),
+    readMarker: (name) => readRestoreMarker(markerFiles, name),
     now: () => Date.now(),
     // The same slot that every database start of the app asks (`finishStart`).
     keepSnapshots: () => keepSnapshotsUntilReady(),
