@@ -6,7 +6,8 @@
  *
  * The capture lock (`capture-lock.ts`, ADR-0026 D3) is taken around a whole `processCapturedPhoto`
  * call by `processCapturedPhotoOnDevice`. Files a failed delete leaves in `<cache>/photo-pipeline/`
- * or `<cache>/ImagePicker/` are removed by step 1a of the start cleanup run (`photo-pipeline-cleanup.ts`, ADR-0027 §8).
+ * or `<cache>/ImagePicker/` are removed by step 1a of the start cleanup run
+ * (`photo-pipeline-cleanup.ts`, ADR-0027 §8).
  */
 import { readAllowedExifTags, type AllowedExifTags } from '../../domain/photos/exif-tags';
 import {

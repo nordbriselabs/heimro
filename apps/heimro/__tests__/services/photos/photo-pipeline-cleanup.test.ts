@@ -147,6 +147,85 @@ describe('emptyImagePickerFolder (step 1a, ADR-0027 addendum on #536)', () => {
   });
 });
 
+describe.each([
+  {
+    empty: emptyPhotoPipelineFolder,
+    folder: PIPELINE,
+    names: [CAPTURE_ORIGINAL, MANIPULATOR_OUTPUT],
+  },
+  {
+    empty: emptyImagePickerFolder,
+    folder: `${CACHE}/ImagePicker`,
+    names: ['9F1C2D3E-4A5B-4C6D-8E7F-0123456789AB.HEIC', CAPTURE_ORIGINAL.replace('heic', 'jpeg')],
+  },
+])('$empty.name after an error on one file (#539)', ({ empty, folder, names }) => {
+  const [first, second] = names.map((name) => `${folder}/${name}`) as [string, string];
+  let files: FakePipelineFolderFiles;
+
+  beforeEach(() => {
+    files = createFakePipelineFolderFiles(CACHE);
+    files.addFile(first);
+    files.addFile(second);
+  });
+
+  /** The files with a `removeFile` that throws the error `failures` holds for a path. */
+  function withFailingDelete(failures: ReadonlyMap<string, Error>): PipelineFolderFiles {
+    return {
+      ...withFileStat(files, () => files.stat),
+      removeFile: (path) => {
+        const failure = failures.get(path);
+        if (failure !== undefined) throw failure;
+        files.removeFile(path);
+      },
+    };
+  }
+
+  it('deletes the second file when the first cannot be deleted, then passes the error on', () => {
+    const failure = new Error('EBUSY');
+
+    expect(thrownBy(withFailingDelete(new Map([[first, failure]])), empty)).toBe(failure);
+    expect(files.has(first)).toBe(true);
+    expect(files.has(second)).toBe(false);
+    expect(files.calls).toEqual([`list ${folder}`, `removeFile ${second}`]);
+  });
+
+  it('deletes the second file when lstat throws on the first, which stays', () => {
+    const failure = new Error('EACCES');
+    files.stat.failOn('lstat', first, failure);
+
+    expect(thrownBy(files, empty)).toBe(failure);
+    expect(files.has(first)).toBe(true);
+    expect(files.has(second)).toBe(false);
+    expect(files.calls).toEqual([`list ${folder}`, `removeFile ${second}`]);
+  });
+
+  it('throws the first of several errors', () => {
+    const lstatFailure = new Error('EACCES');
+    files.stat.failOn('lstat', first, lstatFailure);
+
+    const error = thrownBy(withFailingDelete(new Map([[second, new Error('EBUSY')]])), empty);
+
+    expect(error).toBe(lstatFailure);
+    expect(files.calls).toEqual([`list ${folder}`]);
+  });
+
+  it('throws the error of a file rather than unknown-entry, whichever comes first', () => {
+    const failure = new Error('EBUSY');
+    const foreign = `${folder}/notes.txt`;
+    const failing = withFailingDelete(new Map([[first, failure]]));
+    files.addFile(foreign);
+
+    expect(thrownBy(failing, empty)).toBe(failure);
+    const foreignFirst = { ...failing, list: () => ['notes.txt', ...names] };
+    files.addFile(second);
+    expect(thrownBy(foreignFirst, empty)).toBe(failure);
+
+    expect(files.has(foreign)).toBe(true);
+    expect(files.has(second)).toBe(false);
+    expect(files.has(folder)).toBe(true);
+  });
+});
+
 describe('emptyPhotoPipelineFolder (step 1a, ADR-0027 §8)', () => {
   let files: FakePipelineFolderFiles;
 
@@ -281,7 +360,7 @@ describe('emptyPhotoPipelineFolder (step 1a, ADR-0027 §8)', () => {
     expect(files.has(`${PIPELINE}/${CAPTURE_ORIGINAL}`)).toBe(true);
   });
 
-  it('stops at an entry FileStat cannot read, and keeps the folder', () => {
+  it('passes on the error of an entry FileStat cannot read, and keeps the folder', () => {
     files.addFile(`${PIPELINE}/${CAPTURE_ORIGINAL}`);
     files.addFile(`${PIPELINE}/${MANIPULATOR_OUTPUT}`);
     const failure = new Error('EACCES');
