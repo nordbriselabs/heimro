@@ -7,6 +7,7 @@ import {
   UIImagePickerPreferredAssetRepresentationMode,
 } from 'expo-image-picker';
 
+import { startCleanupEnded } from '../backup/start-cleanup';
 import type { CapturedImage } from './photo-pipeline';
 
 /** The outcome of the picker. */
@@ -20,8 +21,13 @@ export type PickedPhoto =
    */
   | { readonly kind: 'not-loaded' };
 
-/** Opens the system's picker for one image. Never rejects. */
+/**
+ * Opens the system's picker for one image, once the start cleanup has ended or was skipped: its step
+ * 1a empties `<cache>/ImagePicker/`, where the library copies the photo without the capture lock
+ * (ADR-0027, addendum on #536). Never rejects.
+ */
 export async function pickPhotoFromGallery(): Promise<PickedPhoto> {
+  await startCleanupEnded();
   try {
     const result = await launchImageLibraryAsync({
       mediaTypes: ['images'],

@@ -3,6 +3,7 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import * as ImagePicker from 'expo-image-picker';
 
+import { startCleanupOnce, type StartCleanupOutcome } from '../../../services/backup/start-cleanup';
 import { pickPhotoFromGallery } from '../../../services/photos/pick-photo';
 
 jest.mock('expo-image-picker', () => ({
@@ -26,6 +27,7 @@ const ASSET: ImagePicker.ImagePickerAsset = {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  delete globalThis.__nordbriseHeimroStartCleanup;
 });
 
 describe('pickPhotoFromGallery', () => {
@@ -48,6 +50,26 @@ describe('pickPhotoFromGallery', () => {
     ]);
     expect(ImagePicker.requestMediaLibraryPermissionsAsync).not.toHaveBeenCalled();
     expect(ImagePicker.requestCameraPermissionsAsync).not.toHaveBeenCalled();
+  });
+
+  it('opens the picker only after the start cleanup has ended (#536)', async () => {
+    launch.mockResolvedValue({ canceled: true, assets: null });
+    let endCleanup: (outcome: StartCleanupOutcome) => void = () => undefined;
+    void startCleanupOnce(
+      () =>
+        new Promise<StartCleanupOutcome>((resolve) => {
+          endCleanup = resolve;
+        }),
+    );
+
+    const picked = pickPhotoFromGallery();
+    for (let round = 0; round < 10; round += 1) await Promise.resolve();
+    expect(launch).not.toHaveBeenCalled();
+
+    endCleanup('skipped-by-guard');
+
+    await expect(picked).resolves.toEqual({ kind: 'canceled' });
+    expect(launch).toHaveBeenCalledTimes(1);
   });
 
   it('hands over only what the pipeline reads', async () => {

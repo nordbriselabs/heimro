@@ -6,7 +6,7 @@
  *
  * The capture lock (`capture-lock.ts`, ADR-0026 D3) is taken around a whole `processCapturedPhoto`
  * call by `processCapturedPhotoOnDevice`. Files a failed delete leaves in `<cache>/photo-pipeline/`
- * are removed by step 1a of the start cleanup run (`photo-pipeline-cleanup.ts`, ADR-0027 §8).
+ * or `<cache>/ImagePicker/` are removed by step 1a of the start cleanup run (`photo-pipeline-cleanup.ts`, ADR-0027 §8).
  */
 import { readAllowedExifTags, type AllowedExifTags } from '../../domain/photos/exif-tags';
 import {
@@ -131,7 +131,8 @@ const HEIC_MIME_TYPES: ReadonlySet<string> = new Set(['image/heic', 'image/heif'
 /**
  * Processes `image` into a `ProcessedPhoto`, or a typed failure. Every file the pipeline moved,
  * or started to move, into `<cache>/photo-pipeline/` is deleted in a `finally`, on success and on
- * failure, each by its own URI; a delete that fails is reported and left to step 1a of the start cleanup run.
+ * failure, each by its own URI, and so is the picker's copy if moving it failed; a delete that fails
+ * is reported and left to step 1a of the start cleanup run.
  */
 export async function processCapturedPhoto(
   image: CapturedImage,
@@ -140,25 +141,28 @@ export async function processCapturedPhoto(
   const exif = readAllowedExifTags(image.exif);
   // Right when the library returned, so the camera's moment and the import moment are now.
   const takenAt = photoTakenAt(image.source, exif, deps.clock);
-  const movedFiles: string[] = [];
+  const filesToDelete: string[] = [];
   try {
-    const outcome = await convertAndVerify({ image, exif, deps, movedFiles });
+    const outcome = await convertAndVerify({ image, exif, deps, filesToDelete });
     if (!outcome.ok) {
       deps.report({ kind: outcome.failure.kind, step: outcome.step });
       return { ok: false, failure: outcome.failure };
     }
     return { ok: true, photo: { jpeg: outcome.jpeg, takenAt } };
   } finally {
-    deleteMovedFiles(movedFiles, deps);
+    deleteFiles(filesToDelete, deps);
   }
 }
 
-/** The inputs of one pipeline run; `movedFiles` collects every move target in the folder. */
+/**
+ * The inputs of one pipeline run; `filesToDelete` collects every move target in the folder, and the
+ * picker's copy if its move failed.
+ */
 interface PipelineRun {
   readonly image: CapturedImage;
   readonly exif: AllowedExifTags;
   readonly deps: PhotoPipelineDeps;
-  readonly movedFiles: string[];
+  readonly filesToDelete: string[];
 }
 
 /** The result of the conversion, with the step a failure happened in for the log. */
@@ -225,11 +229,14 @@ async function moveIntoPipeline(
   const target = `${directory}/${pipelineFileName(newUuid(), uri)}`;
   if (!isPipelineSourceUri(target, directory)) return 'failed';
   // Recorded before the move: a move that rejects may still have written the target.
-  run.movedFiles.push(target);
+  run.filesToDelete.push(target);
   try {
     files.createDirectory(directory);
     await files.move(uri, target);
   } catch {
+    // The picker's copy goes too, with its EXIF and GPS (#536): the user's photo is still in the
+    // gallery. A camera shot stays, since no other copy of it exists.
+    if (run.image.source === 'gallery' && uri === run.image.uri) run.filesToDelete.push(uri);
     // The kind is all the user and the log get (ADR-0027 §5); the error text may hold a path.
     return 'failed';
   }
@@ -287,8 +294,8 @@ function decodeFailure(image: CapturedImage): PhotoProcessingFailure {
  * Deletes each recorded file by its own URI; one a failed move never wrote counts as deleted. A
  * failed check or delete is reported, the rest go on.
  */
-function deleteMovedFiles(movedFiles: readonly string[], deps: PhotoPipelineDeps): void {
-  for (const uri of movedFiles) {
+function deleteFiles(uris: readonly string[], deps: PhotoPipelineDeps): void {
+  for (const uri of uris) {
     try {
       if (!deps.files.exists(uri)) continue;
       deps.files.deleteFile(uri);

@@ -373,9 +373,10 @@ proposes the wording that matches question 1 to the founder.
     (ADR-0025 §5) deletes nothing here; the files then stay in the app's private cache until a
     later run that can use `FileStat`, or until the operating system evicts them.
 - So a crash or kill mid-pipeline leaves no GPS original in `photo-pipeline/` past the next start
-  cleanup run that can use `FileStat`. A file the crash left before its move lies where its
-  library put it and is up to the operating system's cache eviction. Nothing in the cache is part
-  of a backup or of support data.
+  cleanup run that can use `FileStat`. The same holds for a picked original that was never moved: it
+  lies in `<cache>/ImagePicker/`, which step 1a empties too (corrected by the addendum on #536). Only
+  a file of the camera or the manipulator that the crash left before its move is still up to the
+  operating system's cache eviction. Nothing in the cache is part of a backup or of support data.
 - **Unit tests (Jest, no mock of the byte step):** synthetic JPEGs built byte by byte in the test
   (no real photos): APP0, APP1 Exif with a GPS IFD and a thumbnail, APP1 Exif with `Orientation`
   1, 6 and an unreadable IFD0 (both byte orders), APP1 XMP, APP2 ICC and MPF, COM, fill bytes
@@ -493,3 +494,35 @@ proposes the wording that matches question 1 to the founder.
   HEIC (then the local module); Skia arrives in M3 and covers the job; the beta reports HEIC
   refusals on Android or `verification-failed` reports; the founder wants originals kept; Expo
   documents metadata handling in the manipulator.
+
+## Addendum 2026-12-26: step 1a empties the picker's cache folder too (#536)
+
+`expo-image-picker` copies the picked original, with its EXIF and GPS, to `<cache>/ImagePicker/`
+before the app learns its URI. A whole or partial copy stays there if the copy breaks off, if the app
+dies before the move, or if the move fails. §8 left such a file to the operating system. That is
+changed:
+
+- **Step 1a covers both folders.** After `photo-pipeline/` it empties `<cache>/ImagePicker/`, on every
+  start and by the same `FileStat` rules: `lstat` and `realpath` of the folder, only regular files,
+  one by one, never through a link, never recursive, the folder only once it is empty. A failure in
+  one folder skips neither the other nor a later step. The second folder reports
+  `ImagePickerCleanupFailedError` with `code` `imagePickerCleanupFailed` and `step` `'image-picker'`
+  (added to the codes of ADR-0025 §6).
+- **Names.** `isImagePickerFileName` decides, from the source of `expo-image-picker` 58.0.10, not
+  checked on a device: on Android a lowercase UUID v4 with `.jpeg`, `.png`, `.gif`, `.bmp` or `.webp`;
+  on iOS an uppercase UUID v4 with the original's extension. That one comes from outside, so up to 16
+  letters and digits pass, and none at all; with a list, an unlisted format would keep its GPS in the
+  cache. Any other entry stays and fails the step. An upgrade of the library re-checks folder and
+  names.
+- **The picker opens only once the start cleanup has ended or was skipped** (`startCleanupEnded`). The
+  capture lock is not enough, because the library copies without it, and holding it while the picker is
+  open would be a wait for the user (§8). The alternative rejected above, "Allow capture only after
+  step 1a has run", would have replaced the lock and blocked the camera; this wait is only for the
+  picker. It ends: every wait inside the run is bounded, and its promise never rejects. Without a
+  requested run (the crash guard stopped the start repair) nothing waits, and no data is open to pick
+  a photo for.
+- **A failed move deletes the picker's copy at once,** in the pipeline's `finally`, only below the cache
+  directory and only for a gallery photo, which the user still has in the gallery. A camera shot
+  stays, since no other copy exists. If that delete fails too, step 1a removes the file.
+- **What remains:** a run that is skipped or cannot use `FileStat` deletes nothing. Leftovers of
+  `expo-camera` and `expo-image-manipulator` in their own folders are not covered.
