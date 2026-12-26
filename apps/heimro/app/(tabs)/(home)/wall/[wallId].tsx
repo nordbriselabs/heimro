@@ -3,7 +3,13 @@ import { useLocalSearchParams } from 'expo-router';
 
 import type { PhotoCaptureService } from '../../../../features/photos/use-photo-capture';
 import { WallDetailScreen } from '../../../../features/walls/wall-detail-screen';
+import { freeStorageOrNull } from '../../../../services/backup/snapshot-files';
 import { storedFileUri } from '../../../../services/files/stored-file-uri';
+import {
+  openAppSettings,
+  readCameraPermission,
+  requestCameraPermission,
+} from '../../../../services/photos/device-camera';
 import { processCapturedPhotoOnDevice } from '../../../../services/photos/expo-photo-pipeline';
 import { openPhotoSaveOnDevice } from '../../../../services/photos/expo-save-photo';
 import { pickPhotoFromGallery } from '../../../../services/photos/pick-photo';
@@ -18,6 +24,12 @@ function resolveOnDevice(filePath: string): string | null {
 /** A new photo on the device; stable, as its hook needs, and one for the whole run of the app. */
 const livePhotoCapture: PhotoCaptureService = {
   pick: pickPhotoFromGallery,
+  camera: {
+    readPermission: readCameraPermission,
+    requestPermission: requestCameraPermission,
+    openAppSettings,
+    freeStorage: () => freeStorageOrNull(() => Paths.availableDiskSpace),
+  },
   process: processCapturedPhotoOnDevice,
   openSave: openPhotoSaveOnDevice,
   contactSupport: (diagnosis) => contactSupport({ diagnosis }),
@@ -28,7 +40,7 @@ const livePhotoCapture: PhotoCaptureService = {
 /**
  * The wall detail (`/wall/<wallId>`, spec "Screens and navigation", F2), reached from a wall's row
  * in the room detail: its photos by stage, each opening the full view (#187), and a new photo from
- * the gallery (#294). Works offline: the files are read from the device.
+ * the camera (#295) or the gallery (#294). Works offline: the files are read from the device.
  */
 export default function WallDetailRoute() {
   const { wallId } = useLocalSearchParams<{ wallId: string }>();

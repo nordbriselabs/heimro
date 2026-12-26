@@ -116,7 +116,8 @@ export const de = {
   wallDetail: {
     photosTitle: 'Fotos',
     noPhotos: 'An dieser Wand gibt es noch keine Fotos.',
-    // Opens the system's photo picker for a new photo of this wall (#294).
+    // Opens the camera (#295) or the system's photo picker (#294) for a new photo of this wall.
+    takePhoto: 'Foto aufnehmen',
     fromGallery: 'Foto aus der Galerie',
     // Read by screen readers for a stage's heading: the stage and its number of photos. `count`
     // picks the plural form, `number` is the count formatted with `format.number`.
@@ -394,8 +395,39 @@ export const de = {
     },
     stageIssue: 'Heimro kann das Foto ohne Stufe nicht speichern. Eine Stufe wählen.',
   },
-  // A new photo from the picker until it is processed (#294, ADR-0027 §5, ADR-0037): the progress
-  // and one text per kind of failure. Nothing of it is saved then.
+  // The camera for a new photo (#295, ADR-0027 §1): the permission, the preview and the shutter.
+  photoCamera: {
+    checking: 'Kamera wird geöffnet …',
+    starting: 'Kamera startet …',
+    shooting: 'Foto wird aufgenommen …',
+    // Read by screen readers for the live picture of the camera.
+    preview: 'Kamerabild',
+    shutter: 'Auslösen',
+    cancel: 'Abbrechen',
+    // The user left the app or the page during the shot.
+    interrupted: 'Die letzte Aufnahme wurde unterbrochen. Bitte erneut auslösen.',
+    deniedTitle: 'Kamera nicht erlaubt',
+    // Android's page of the app can also delete its data, so the text warns of that.
+    denied:
+      'Heimro darf die Kamera nicht benutzen und kann deshalb kein Foto aufnehmen. In den Einstellungen von Heimro die Kamera erlauben (auf manchen Geräten unter „Berechtigungen“) und dann hierher zurückkehren. Oder ein Foto aus der Galerie nehmen, dafür ist keine Erlaubnis nötig. In den Einstellungen die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
+    openSettings: 'Zu den Einstellungen',
+    fromGallery: 'Foto aus der Galerie',
+    settingsFailed: {
+      title: 'Einstellungen nicht geöffnet',
+      message:
+        'Heimro konnte die Einstellungen nicht öffnen. Die Einstellungen des Geräts selbst öffnen, dort nach „Heimro“ suchen und die Kamera erlauben. Die Daten von Heimro dabei nicht löschen, sonst gehen alle Daten verloren.',
+      close: 'Schließen',
+    },
+    lowStorageTitle: 'Wenig Speicher frei',
+    lowStorage:
+      'Auf dem Gerät sind weniger als {{megabytes}} MB frei. Heimro kann ein neues Foto dann nicht speichern. Vor der Aufnahme andere Fotos in der Galerie oder nicht mehr benötigte Apps löschen. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
+    // iOS has no link to its storage settings, so the text names the place.
+    lowStorageNoSettings:
+      'Auf dem Gerät sind weniger als {{megabytes}} MB frei. Heimro kann ein neues Foto dann nicht speichern. Vor der Aufnahme unter Einstellungen → Allgemein → iPhone-Speicher nachsehen und andere Fotos oder nicht mehr benötigte Apps löschen. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
+    manageStorage: 'Speicher verwalten',
+  },
+  // A new photo from the picker (#294) or the camera (#295) until it is processed (ADR-0027 §5,
+  // ADR-0037): the progress and one text per kind of failure. Nothing of it is saved then.
   photoCapture: {
     // From the tap until the picker hands the photo over; the picker covers it while it is open.
     picking: 'Warten auf das Foto …',
@@ -404,11 +436,19 @@ export const de = {
     notLoadedTitle: 'Foto nicht geladen',
     notLoaded:
       'Heimro konnte das gewählte Foto nicht laden. Vielleicht liegt es nur in einem Online-Speicher, zum Beispiel iCloud oder Google Drive, und das Gerät ist gerade offline. Das Gerät mit dem Internet verbinden oder das Foto zuerst auf dem Gerät speichern, dann erneut versuchen. Oder ein anderes Foto wählen.',
+    notTakenTitle: 'Foto nicht aufgenommen',
+    notTaken:
+      'Die Kamera hat kein Foto geliefert, deshalb ist nichts gespeichert. Das Foto erneut aufnehmen. Klappt es wieder nicht, andere Apps mit Kamera schließen und prüfen, ob auf dem Gerät noch Speicher frei ist.',
+    cameraUnavailableTitle: 'Kamera startet nicht',
+    cameraUnavailable:
+      'Das Gerät konnte die Kamera nicht starten. Vielleicht benutzt sie gerade eine andere App. Andere Apps mit Kamera schließen und erneut versuchen. Oder ein Foto aus der Galerie nehmen.',
     notOpenedTitle: 'Foto kann nicht geöffnet werden',
     unsupportedFormat:
-      'Das Foto ist im HEIC-Format gespeichert (Fotoformat von iPhones), das dieses Gerät nicht öffnen kann. Ein anderes Foto wählen. Oder sich dieses Foto als JPEG schicken lassen, zum Beispiel über „Teilen“ auf dem iPhone, und dann das JPEG wählen. Für künftige Fotos auf dem iPhone unter Einstellungen → Kamera → Formate „Maximale Kompatibilität“ einstellen.',
+      'Das Foto ist im HEIC-Format gespeichert (Fotoformat von iPhones), das dieses Gerät nicht öffnen kann. Die Wand mit der Kamera aufnehmen oder ein anderes Foto wählen. Oder sich dieses Foto als JPEG schicken lassen, zum Beispiel über „Teilen“ auf dem iPhone, und dann das JPEG wählen. Für künftige Fotos auf dem iPhone unter Einstellungen → Kamera → Formate „Maximale Kompatibilität“ einstellen.',
     decodeFailed:
-      'Heimro konnte das gewählte Foto nicht öffnen. Vielleicht ist die Datei beschädigt oder hat ein Format, das dieses Gerät nicht kennt. Ein anderes Foto wählen.',
+      'Heimro konnte das gewählte Foto nicht öffnen. Vielleicht ist die Datei beschädigt oder hat ein Format, das dieses Gerät nicht kennt. Ein anderes Foto wählen oder die Wand mit der Kamera aufnehmen.',
+    decodeFailedCamera:
+      'Heimro konnte das aufgenommene Foto nicht öffnen, wahrscheinlich ist die Datei beschädigt. Es ist nicht gespeichert. Das Foto erneut aufnehmen.',
     notProcessedTitle: 'Foto nicht aufbereitet',
     cacheIo:
       'Das Gerät konnte beim Aufbereiten eine Zwischendatei nicht speichern oder lesen. Meist ist der Speicher voll. Andere Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut versuchen. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
@@ -422,6 +462,9 @@ export const de = {
     action: {
       retry: 'Erneut versuchen',
       chooseAnother: 'Anderes Foto wählen',
+      takeAgain: 'Erneut aufnehmen',
+      useCamera: 'Mit der Kamera aufnehmen',
+      useGallery: 'Foto aus der Galerie',
       manageStorage: 'Speicher verwalten',
       report: 'Problem melden',
     },
