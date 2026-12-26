@@ -14,6 +14,7 @@ import { overlayHref } from '../../../features/overlay/overlay-selection';
 import { photoEditorHref } from '../../../features/photo-editor/photo-editor-screen';
 import { editPhotoHref } from '../../../features/photos/edit-photo-screen';
 import { photoViewerHref } from '../../../features/photos/photo-viewer';
+import type { PhotoCaptureService } from '../../../features/photos/use-photo-capture';
 import {
   WALL_PHOTO_PREVIEW_TEST_ID,
   WALL_PHOTO_UNAVAILABLE_TEST_ID,
@@ -76,6 +77,19 @@ const PHOTOS: readonly Photo[] = [FINISHED, SHELL_FIRST, OTHER_WALL, SHELL_SECON
 /** A URI per stored path, as the device would give one. */
 const resolveUri: ResolveStoredFileUri = (filePath) => `file:///document/data/files/${filePath}`;
 
+/** A new photo is tested in `__tests__/features/photos/photo-capture.test.tsx`; nothing adds one here. */
+const notFaked = (): never => {
+  throw new Error('not faked: no test here adds a photo');
+};
+const NO_CAPTURE: PhotoCaptureService = {
+  pick: notFaked,
+  process: notFaked,
+  openSave: notFaked,
+  contactSupport: notFaked,
+  openStorageSettings: null,
+  seenAppErrors: new Set(),
+};
+
 /** Placeholders are hidden from screen readers; the row's label tells. */
 const HIDDEN = { includeHiddenElements: true } as const;
 
@@ -119,7 +133,11 @@ async function renderScreen(
         options.access ?? { kind: 'ready', repositories: readyRepositories(), newId: () => '' }
       }
     >
-      <WallDetailScreen wallId={wallId} resolveUri={options.resolve ?? resolveUri} />
+      <WallDetailScreen
+        wallId={wallId}
+        resolveUri={options.resolve ?? resolveUri}
+        photoCapture={NO_CAPTURE}
+      />
     </DataAccessProvider>,
   );
 }
@@ -161,7 +179,8 @@ describe('WallDetailScreen', () => {
     expect(
       screen.getAllByRole('button').map((button) => button.props.accessibilityLabel as unknown),
     ).toEqual([
-      // "Überlagerung" (#252), read by its label.
+      // "Foto aus der Galerie" (#294) and "Überlagerung" (#252), read by their labels.
+      undefined,
       undefined,
       'Foto vom 22.11.2025, Rohbau',
       'Foto vom 22.11.2025, Rohbau, bearbeiten',
@@ -264,7 +283,9 @@ describe('WallDetailScreen', () => {
 
     expect(screen.getByRole('header', { name: 'Ostwand' })).toBeOnTheScreen();
     expect(screen.getByText('An dieser Wand gibt es noch keine Fotos.')).toBeOnTheScreen();
-    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.getAllByRole('button')).toEqual([
+      screen.getByRole('button', { name: 'Foto aus der Galerie' }),
+    ]);
   });
 
   it('explains an unknown stage with a retry, never as another stage', async () => {

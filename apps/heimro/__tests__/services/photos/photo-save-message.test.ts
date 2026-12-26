@@ -10,17 +10,20 @@ const messageOf = (failure: PhotoSaveFailure) => photoSaveFailureMessage({ failu
 
 /** The buttons and the next step of every kind; a kind without an entry fails the type check. */
 const EXPECTED: Readonly<Record<PhotoSaveFailure, readonly [string[], string]>> = {
-  'restore-running': [[], 'danach erneut aufnehmen oder erneut auswählen'],
+  'restore-running': [[], 'danach erneut hinzufügen'],
   'low-storage': [['Speicher verwalten', 'Erneut versuchen'], 'weniger als 200 MB frei'],
   'storage-unavailable': [['Erneut versuchen'], 'Ordner für die Fotos'],
   'file-not-written': [['Erneut versuchen'], 'Bilddatei nicht vollständig'],
   'writes-blocked': [['Erneut versuchen'], 'Warten, bis der Vorgang abgeschlossen ist'],
-  'target-missing': [['Erneut versuchen'], 'dort wiederherstellen und erneut versuchen'],
+  'target-missing': [['Erneut versuchen'], 'sie wiederherstellen und erneut versuchen'],
   'storage-full': [['Speicher verwalten', 'Erneut versuchen'], 'kein Speicher mehr frei'],
   'row-not-created': [['Erneut versuchen'], 'Fehler gemeldet. Erneut versuchen'],
-  'maybe-saved': [['Erneut versuchen'], 'speichert das Foto nicht doppelt'],
+  'maybe-saved': [
+    ['Erneut versuchen'],
+    'Heimro prüft dabei zuerst, ob das Foto schon gespeichert ist',
+  ],
   'restart-required': [[], 'Heimro ganz schließen'],
-  'data-replaced': [[], 'erneut aufnehmen oder erneut auswählen'],
+  'data-replaced': [[], 'Es erneut hinzufügen'],
 };
 const KINDS = Object.keys(EXPECTED) as PhotoSaveFailure[];
 
@@ -48,23 +51,27 @@ describe('photoSaveFailureMessage', () => {
       expect(title).toBe('Speichern nicht bestätigt');
       expect(message).toMatch(/Foto ist vielleicht (schon|trotzdem) gespeichert/);
       expect(message).not.toMatch(/nicht gespeichert|Foto verloren|[/{}]|photoSave/);
-      // Taking it again comes only after looking for it.
-      const [beforeRetake = ''] = message.split('erneut aufnehmen');
-      expect(beforeRetake === message).toBe(!message.includes('erneut aufnehmen'));
-      expect(beforeRetake === message || beforeRetake.includes('nachsehen. Nur wenn')).toBe(true);
+      // Adding it again comes only after looking for it.
+      const [beforeAdding = ''] = message.split('erneut hinzufügen');
+      expect(beforeAdding === message || beforeAdding.includes('nachsehen. ')).toBe(true);
       expect(actions).toEqual(messageOf(failure).actions);
     },
   );
 
-  it('names the next step for a place that is gone for good while the photo may be saved', () => {
-    const { message } = photoSaveFailureMessage(
-      { failure: 'target-missing', maybeSaved: true },
-      DEPS,
-    );
-    const [, goneForGood = ''] = message.split('Gibt es die Stelle nicht mehr, ');
+  it.each([false, true])(
+    'leads to the trash and to another wall when the wall is gone (maybe saved: %s)',
+    (maybeSaved) => {
+      const { message } = photoSaveFailureMessage({ failure: 'target-missing', maybeSaved }, DEPS);
 
-    expect(goneForGood).toMatch(/^abbrechen und zuerst .* nachsehen\. Nur wenn das Foto dort/);
-    expect(goneForGood).toContain('für eine andere Stelle erneut aufnehmen oder erneut auswählen');
+      expect(message).toContain('Unter „Mehr“ im Papierkorb nachsehen.');
+      expect(message).toContain('an einer anderen Wand erneut hinzufügen');
+      // There is no screen with the photos of the whole home.
+      expect(message).not.toContain('Fotos des Zuhauses');
+    },
+  );
+
+  it('never promises that a retry cannot store the photo twice (ADR-0058)', () => {
+    expect(KINDS.map((kind) => messageOf(kind).message).join(' ')).not.toContain('doppelt');
   });
 
   it('has its own text for every kind', () => {
