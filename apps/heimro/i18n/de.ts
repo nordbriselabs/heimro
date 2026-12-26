@@ -392,6 +392,38 @@ export const de = {
     },
     stageIssue: 'Heimro kann das Foto ohne Stufe nicht speichern. Eine Stufe wählen.',
   },
+  // A new photo that could not be saved (#293, ADR-0035); one text per kind in `save-photo.ts`. The
+  // photo exists only in memory until then, so each text without a retry says to take it again.
+  photoSave: {
+    notSavedTitle: 'Foto nicht gespeichert',
+    maybeSavedTitle: 'Speichern nicht bestätigt',
+    restoreRunning:
+      'Gerade läuft eine Wiederherstellung. Das Foto wurde nicht gespeichert. Es danach erneut aufnehmen oder erneut auswählen.',
+    lowStorage:
+      'Auf dem Gerät sind weniger als {{megabytes}} MB frei. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut versuchen. Heimro dabei nicht schließen, sonst geht dieses Foto verloren. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
+    storageUnavailable:
+      'Heimro kann gerade nicht auf den Ordner für die Fotos zugreifen. Erneut versuchen. Klappt es wieder nicht, abbrechen, Heimro ganz schließen und wieder öffnen. Das Foto dann erneut aufnehmen oder erneut auswählen.',
+    fileNotWritten:
+      'Das Gerät konnte die Bilddatei nicht vollständig speichern. Erneut versuchen. Klappt es wieder nicht, prüfen, ob auf dem Gerät genug Speicher frei ist.',
+    writesBlocked:
+      'Gerade stellt Heimro Daten aus einem Backup wieder her oder schreibt die Daten für den Support. Solange das läuft, speichert Heimro nichts. Warten, bis der Vorgang abgeschlossen ist, dann erneut versuchen.',
+    targetMissing:
+      'Die gewählte Stelle für das Foto, zum Beispiel die Wand oder der Raum, gibt es nicht mehr, oder sie liegt im Papierkorb. Liegt sie im Papierkorb, sie dort wiederherstellen und erneut versuchen. Sonst abbrechen und das Foto für eine andere Stelle erneut aufnehmen oder erneut auswählen.',
+    storageFull:
+      'Auf dem Gerät ist kein Speicher mehr frei. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut versuchen. Heimro dabei nicht schließen, sonst geht dieses Foto verloren. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
+    rowNotCreated:
+      'Beim Speichern hat das Gerät einen Fehler gemeldet. Erneut versuchen. Klappt es wieder nicht, abbrechen, Heimro ganz schließen und wieder öffnen. Das Foto dann erneut aufnehmen oder erneut auswählen.',
+    maybeSaved:
+      'Beim Abschließen des Speicherns hat das Gerät einen Fehler gemeldet. Das Foto ist vielleicht trotzdem gespeichert. Erneut versuchen: Heimro prüft das dabei und speichert das Foto nicht doppelt.',
+    restartRequired:
+      'Ein Speichervorgang konnte nicht sauber abgebrochen werden. Bisher Gespeichertes bleibt erhalten, dieses Foto geht beim Neustart verloren. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und das Foto erneut aufnehmen oder erneut auswählen.',
+    dataReplaced:
+      'Heimro hat die Daten inzwischen neu geladen, zum Beispiel aus einem Backup. Das Foto gehörte zum Stand davor und wurde nicht gespeichert. Es erneut aufnehmen oder erneut auswählen.',
+    action: {
+      retry: 'Erneut versuchen',
+      manageStorage: 'Speicher verwalten',
+    },
+  },
   // The labels of a photo's stage (spec F2, `photo.stage`); one per value of `PHOTO_STAGES`.
   photoStage: {
     shell: 'Rohbau',

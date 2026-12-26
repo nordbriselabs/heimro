@@ -368,7 +368,9 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   cache folder `photo-pipeline/`; `manipulate` gets only local file URIs there. A capture holds the
   capture lock in two short phases (processing, then saving after the user's confirmation), never
   across user input, and step 1a of the start cleanup run (ADR-0025) empties the folder with `FileStat`
-  under that lock. The camera is the only permission, with
+  under that lock. The save (`services/photos/save-photo.ts`, #293) is open with the open-save guard
+  from before its first step until its row exists or it is given up; each attempt writes the file,
+  then creates the row, and never deletes a file. The camera is the only permission, with
   the same German purpose text in both config plugins; microphone and photo library stay off on
   iOS and Android. The original is not kept in v1.0. `expo-camera` is built from source
   (`expo.autolinking` in `apps/heimro/package.json`, Android and iOS) with its barcode and document
