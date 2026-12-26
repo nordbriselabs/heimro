@@ -1,16 +1,17 @@
 /**
  * The start cleanup run of ADR-0025 §1: under the data lock, after the first screen, behind the
  * crash guard of §5, it empties `<cache>/support/` on every start (step 1, #250), empties
- * `<cache>/photo-pipeline/` and `<cache>/ImagePicker/` under the capture lock on every start
- * (step 1a, ADR-0027 §8), empties `<cache>/shared-backup/` on every start (step 1b, ADR-0044), ends
- * the note that `home.db` cannot be read if this start opened it (step 1c, ADR-0052, addendum
- * point 4), runs the leftover cleanup of ADR-0012 §5 on a normal start (step 2) and keeps the backup
- * folders out of the iOS device backup on every start (step 3, ADR-0039 §3). Pure over injected
- * dependencies; `expo-start-cleanup.ts` wires the real ones.
+ * `<cache>/photo-pipeline/`, `<cache>/ImagePicker/`, `<cache>/Camera/` and
+ * `<cache>/ImageManipulator/` under the capture lock on every start (step 1a, ADR-0027 §8), empties
+ * `<cache>/shared-backup/` on every start (step 1b, ADR-0044), ends the note that `home.db` cannot
+ * be read if this start opened it (step 1c, ADR-0052, addendum point 4), runs the leftover cleanup
+ * of ADR-0012 §5 on a normal start (step 2) and keeps the backup folders out of the iOS device
+ * backup on every start (step 3, ADR-0039 §3). Pure over injected dependencies;
+ * `expo-start-cleanup.ts` wires the real ones.
  *
  * The run never blocks the start and never fails it: `startLiveDatabase()` and the first screen
  * never wait for it or read its outcome, and every error ends in its outcome and in `reportError`.
- * Only the photo picker waits for its end (`startCleanupEnded`).
+ * Only the photo picker and the camera's shutter wait for its end (`startCleanupEnded`).
  */
 import type { ReportDeviceBackup } from '../files/backup-exclusion';
 import type { CaptureLock } from '../photos/capture-lock';
@@ -98,8 +99,8 @@ export interface StartCleanupOptions {
   readonly removeSupportData: () => void;
   /**
    * The app-wide capture lock (ADR-0027 §8): step 1a holds it while it empties
-   * `<cache>/photo-pipeline/` and `<cache>/ImagePicker/`, inside the run's data lock (lock order:
-   * data lock first).
+   * `<cache>/photo-pipeline/`, `<cache>/ImagePicker/`, `<cache>/Camera/` and
+   * `<cache>/ImageManipulator/`, inside the run's data lock (lock order: data lock first).
    */
   readonly captureLock: CaptureLock;
   /**
@@ -113,6 +114,16 @@ export interface StartCleanupOptions {
    * `FileStat` on its first use. May throw; the run reports the error and goes on.
    */
   readonly emptyImagePicker: () => void;
+  /**
+   * Empties `<cache>/Camera/` with the link-safe removal (`emptyCameraFolder`), which loads
+   * `FileStat` on its first use. May throw; the run reports the error and goes on.
+   */
+  readonly emptyCamera: () => void;
+  /**
+   * Empties `<cache>/ImageManipulator/` with the link-safe removal (`emptyImageManipulatorFolder`),
+   * which loads `FileStat` on its first use. May throw; the run reports the error and goes on.
+   */
+  readonly emptyImageManipulator: () => void;
   /**
    * Empties `<cache>/shared-backup/` with the link-safe removal (`removeSharedBackups`), which loads
    * `FileStat` on its first use. May throw; the run reports the error and goes on with step 2.
@@ -151,9 +162,9 @@ export interface StartCleanupOptions {
  * 4. On every start, empties `<cache>/support/` (ADR-0025 §1, step 1). A failure is reported and
  *    does not skip the steps after it.
  * 5. On every start, takes the capture lock, waiting for a running capture phase, and empties
- *    `<cache>/photo-pipeline/`, then `<cache>/ImagePicker/` in the same way (ADR-0027 §8 and its
- *    addendum on #536, step 1a). A failure of either is reported and skips neither the other nor the
- *    steps after it.
+ *    `<cache>/photo-pipeline/`, then `<cache>/ImagePicker/`, `<cache>/Camera/` and
+ *    `<cache>/ImageManipulator/` in the same way (ADR-0027 §8 and its addenda on #536 and #542, step
+ *    1a). A failure of one is reported and skips neither the others nor the steps after it.
  * 6. On every start, a restore marker or not, empties `<cache>/shared-backup/` (ADR-0044, step 1b).
  *    A failure is reported and does not skip step 7. Then ends the note that `home.db` cannot be
  *    read, if this start opened it (ADR-0052, addendum point 4, step 1c).
@@ -199,6 +210,8 @@ async function cleanUpBehindGuard(options: StartCleanupOptions): Promise<StartCl
     removeSupportDataSafely(options);
     await emptyPhotoPipelineSafely(options);
     await emptyImagePickerSafely(options);
+    await emptyCameraSafely(options);
+    await emptyImageManipulatorSafely(options);
     removeSharedBackupsSafely(options);
     options.endRestoreBlockedNote();
     try {
@@ -374,6 +387,64 @@ export class ImagePickerCleanupFailedError extends Error {
 }
 
 /**
+ * The third folder of step 1a: empties `<cache>/Camera/` on every start (ADR-0027, addendum on #542),
+ * also when a folder before it failed, and under the capture lock like them. That lock does not cover
+ * the camera itself, which shoots only after the run (`startCleanupEnded`). Never rejects: an error
+ * is reported as a `CameraCleanupFailedError`, and the later steps still run.
+ */
+async function emptyCameraSafely(options: StartCleanupOptions): Promise<void> {
+  try {
+    await options.captureLock.runExclusive(async () => options.emptyCamera());
+  } catch (error) {
+    options.reportError(new CameraCleanupFailedError(error));
+  }
+}
+
+/**
+ * Step 1a of the run, emptying `<cache>/Camera/`, failed (ADR-0027, addendum on #542). `message` is
+ * fixed and holds no path or name; the original error is the `cause`, which is never logged
+ * (ADR-0025 §6).
+ */
+export class CameraCleanupFailedError extends Error {
+  override readonly name = 'CameraCleanupFailedError';
+  readonly code = 'cameraCleanupFailed';
+  readonly step = 'camera';
+
+  constructor(cause: unknown) {
+    super('emptying the camera folder at start failed', { cause });
+  }
+}
+
+/**
+ * The fourth folder of step 1a: empties `<cache>/ImageManipulator/` on every start (ADR-0027,
+ * addendum on #542), also when a folder before it failed. The library saves there only inside a
+ * capture's processing phase, which the capture lock held here keeps out. Never rejects: an error is
+ * reported as an `ImageManipulatorCleanupFailedError`, and the later steps still run.
+ */
+async function emptyImageManipulatorSafely(options: StartCleanupOptions): Promise<void> {
+  try {
+    await options.captureLock.runExclusive(async () => options.emptyImageManipulator());
+  } catch (error) {
+    options.reportError(new ImageManipulatorCleanupFailedError(error));
+  }
+}
+
+/**
+ * Step 1a of the run, emptying `<cache>/ImageManipulator/`, failed (ADR-0027, addendum on #542).
+ * `message` is fixed and holds no path or name; the original error is the `cause`, which is never
+ * logged (ADR-0025 §6).
+ */
+export class ImageManipulatorCleanupFailedError extends Error {
+  override readonly name = 'ImageManipulatorCleanupFailedError';
+  readonly code = 'imageManipulatorCleanupFailed';
+  readonly step = 'image-manipulator';
+
+  constructor(cause: unknown) {
+    super('emptying the image manipulator folder at start failed', { cause });
+  }
+}
+
+/**
  * Step 1b: empties `<cache>/shared-backup/` on every start, whatever the data folder's state
  * (ADR-0044). Never throws: an error is reported as a `SharedBackupAtStartError`, so the steps after
  * it still run, and the copy stays until a later run or the next copy.
@@ -532,6 +603,8 @@ export function describeStartCleanupError(error: unknown): Readonly<Record<strin
     error instanceof SupportDataAtStartError ||
     error instanceof PhotoPipelineCleanupFailedError ||
     error instanceof ImagePickerCleanupFailedError ||
+    error instanceof CameraCleanupFailedError ||
+    error instanceof ImageManipulatorCleanupFailedError ||
     error instanceof SharedBackupAtStartError ||
     error instanceof DeviceBackupExclusionAtStartError
   ) {

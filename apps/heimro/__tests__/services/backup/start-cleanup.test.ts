@@ -8,10 +8,12 @@ import {
 } from '../../../services/backup/leftover-cleanup';
 import type { RaisedRestoreNotice } from '../../../services/backup/restore-notice';
 import {
+  CameraCleanupFailedError,
   describeStartCleanupError,
   DeviceBackupExclusionAtStartError,
   FIRST_SCREEN_WAIT_CAP_MS,
   firstScreenSignal,
+  ImageManipulatorCleanupFailedError,
   ImagePickerCleanupFailedError,
   PhotoPipelineCleanupFailedError,
   runStartCleanup,
@@ -33,6 +35,8 @@ import type { ReportDeviceBackup } from '../../../services/files/backup-exclusio
 import { createCaptureLock, type CaptureLock } from '../../../services/photos/capture-lock';
 import { processCapturedPhoto } from '../../../services/photos/photo-pipeline';
 import {
+  emptyCameraFolder,
+  emptyImageManipulatorFolder,
   emptyImagePickerFolder,
   emptyPhotoPipelineFolder,
   PipelineFolderUnexpectedError,
@@ -87,6 +91,8 @@ describe('runStartCleanup', () => {
   let captureLock: CaptureLock;
   let emptyPhotoPipeline: jest.Mock<() => void>;
   let emptyImagePicker: jest.Mock<() => void>;
+  let emptyCamera: jest.Mock<() => void>;
+  let emptyImageManipulator: jest.Mock<() => void>;
   let removeSharedBackups: jest.Mock<() => void>;
   let endRestoreBlockedNote: jest.Mock<() => void>;
   let excludeFromDeviceBackup: jest.Mock<(report: ReportDeviceBackup) => void>;
@@ -108,6 +114,8 @@ describe('runStartCleanup', () => {
       captureLock,
       emptyPhotoPipeline,
       emptyImagePicker,
+      emptyCamera,
+      emptyImageManipulator,
       removeSharedBackups,
       endRestoreBlockedNote,
       runLeftoverCleanup,
@@ -149,6 +157,14 @@ describe('runStartCleanup', () => {
       expect(captureLock.isBusy()).toBe(true);
     });
     emptyImagePicker = jest.fn<() => void>(() => {
+      expect(guardFile.text).toBe(JSON.stringify({ build: BUILD, attempts: 1 }));
+      expect(captureLock.isBusy()).toBe(true);
+    });
+    emptyCamera = jest.fn<() => void>(() => {
+      expect(guardFile.text).toBe(JSON.stringify({ build: BUILD, attempts: 1 }));
+      expect(captureLock.isBusy()).toBe(true);
+    });
+    emptyImageManipulator = jest.fn<() => void>(() => {
       expect(guardFile.text).toBe(JSON.stringify({ build: BUILD, attempts: 1 }));
       expect(captureLock.isBusy()).toBe(true);
     });
@@ -684,6 +700,152 @@ describe('runStartCleanup', () => {
         await runStartCleanup(options(bothFolders()));
 
         expect(files.has(PICKED_COPY)).toBe(false);
+      });
+    });
+
+    describe('and <cache>/Camera/ and <cache>/ImageManipulator/ (addendum on #542)', () => {
+      const PICKER = `${CACHE}/ImagePicker`;
+      const CAMERA = `${CACHE}/Camera`;
+      const MANIPULATOR = `${CACHE}/ImageManipulator`;
+      const PICKED_COPY = `${PICKER}/9F1C2D3E-4A5B-4C6D-8E7F-0123456789AB.HEIC`;
+      const SHOT = `${CAMERA}/9F1C2D3E-4A5B-4C6D-8E7F-0123456789AB.jpg`;
+      const HALF_SHOT = `${CAMERA}/3b241101-e2bb-4255-8caf-4136c566a962.jpg`;
+      const RESIZED = `${MANIPULATOR}/0a1b2c3d-4e5f-4a6b-9c7d-8e9fa0b1c2d3.jpg`;
+
+      /** Step 1a over the fake cache with the real link-safe removal of all four folders. */
+      function allFolders(): Partial<StartCleanupOptions> {
+        return {
+          ...realStep(),
+          emptyImagePicker: () => emptyImagePickerFolder(files),
+          emptyCamera: () => emptyCameraFolder(files),
+          emptyImageManipulator: () => emptyImageManipulatorFolder(files),
+        };
+      }
+
+      it.each([true, false])('are emptied too, on a normal start: %s', async (normal) => {
+        normalStart = normal;
+        files.addFile(CRASH_ORIGINAL);
+        files.addFile(PICKED_COPY);
+        files.addFile(SHOT);
+        files.addFile(HALF_SHOT);
+        files.stat.addFile(HALF_SHOT, 0);
+        files.addFile(RESIZED);
+        markShown();
+
+        await runStartCleanup(options(allFolders()));
+
+        for (const folder of [PIPELINE, PICKER, CAMERA, MANIPULATOR]) {
+          expect(files.has(folder)).toBe(false);
+        }
+        expect(files.has(STORED_PHOTO)).toBe(true);
+        expect(reportError).not.toHaveBeenCalled();
+      });
+
+      it('run behind the guard, under the capture lock, after the picker folder and before step 2', async () => {
+        markShown();
+
+        await expect(runStartCleanup(options())).resolves.toBe('done');
+
+        const [camera = 0] = emptyCamera.mock.invocationCallOrder;
+        const [manipulator = 0] = emptyImageManipulator.mock.invocationCallOrder;
+        expect(emptyImagePicker.mock.invocationCallOrder[0]).toBeLessThan(camera);
+        expect(camera).toBeLessThan(manipulator);
+        expect(manipulator).toBeLessThan(removeSharedBackups.mock.invocationCallOrder[0] ?? 0);
+        expect(manipulator).toBeLessThan(runLeftoverCleanup.mock.invocationCallOrder[0] ?? 0);
+        // The checks inside the default steps (guard entered, capture lock held) passed.
+        expect(reportError).not.toHaveBeenCalled();
+        expect(captureLock.isBusy()).toBe(false);
+      });
+
+      it('are emptied although both folders before them failed', async () => {
+        files.addFile(CRASH_ORIGINAL);
+        files.addFile(PICKED_COPY);
+        files.addFile(SHOT);
+        files.addFile(RESIZED);
+        files.stat.failOn('lstat', PIPELINE, new Error('EIO'));
+        files.stat.failOn('lstat', PICKER, new Error('EIO'));
+        markShown();
+
+        await expect(runStartCleanup(options(allFolders()))).resolves.toBe('done');
+
+        expect(files.has(CAMERA)).toBe(false);
+        expect(files.has(MANIPULATOR)).toBe(false);
+        expect(files.has(CRASH_ORIGINAL)).toBe(true);
+        expect(files.has(PICKED_COPY)).toBe(true);
+        expect(reportError.mock.calls).toEqual([
+          [expect.any(PhotoPipelineCleanupFailedError)],
+          [expect.any(ImagePickerCleanupFailedError)],
+        ]);
+      });
+
+      it('each report their own step error without a path or name, and every other step runs', async () => {
+        files.addFile(CRASH_ORIGINAL);
+        files.addFile(PICKED_COPY);
+        files.addFile(SHOT);
+        files.addFile(`${CAMERA}/IMG_0001.jpg`);
+        files.addFile(RESIZED);
+        files.addSymlink(`${MANIPULATOR}/3b241101-e2bb-4255-8caf-4136c566a962.jpg`, STORED_PHOTO);
+        markShown();
+
+        await expect(runStartCleanup(options(allFolders()))).resolves.toBe('done');
+
+        expect(files.has(PIPELINE)).toBe(false);
+        expect(files.has(PICKER)).toBe(false);
+        expect(files.has(SHOT)).toBe(false);
+        expect(files.has(RESIZED)).toBe(false);
+        expect(files.has(`${CAMERA}/IMG_0001.jpg`)).toBe(true);
+        expect(files.has(STORED_PHOTO)).toBe(true);
+        expect(removeSharedBackups).toHaveBeenCalledTimes(1);
+        expect(runLeftoverCleanup).toHaveBeenCalledTimes(1);
+        expect(excludeFromDeviceBackup).toHaveBeenCalledTimes(1);
+        expect(captureLock.isBusy()).toBe(false);
+        expect(guardFile.text).toBeNull();
+        const reported = reportError.mock.calls.map(([error]) => error as Error);
+        expect(reported).toEqual([
+          expect.any(CameraCleanupFailedError),
+          expect.any(ImageManipulatorCleanupFailedError),
+        ]);
+        for (const error of reported) {
+          expect(error.cause).toBeInstanceOf(PipelineFolderUnexpectedError);
+          expect(error.message).not.toMatch(/\/|IMG|Caches|[0-9a-f]{8}-/);
+        }
+        expect(reported.map(describeStartCleanupError)).toEqual([
+          { name: 'CameraCleanupFailedError', code: 'cameraCleanupFailed', step: 'camera' },
+          {
+            name: 'ImageManipulatorCleanupFailedError',
+            code: 'imageManipulatorCleanupFailed',
+            step: 'image-manipulator',
+          },
+        ]);
+      });
+
+      it('delete nothing without FileStat, and the other steps still run', async () => {
+        files.addFile(SHOT);
+        files.addFile(RESIZED);
+        files.stat.failOn('lstat', CAMERA, new Error(`${SECRET}: FileStat unavailable`));
+        files.stat.failOn('lstat', MANIPULATOR, new Error(`${SECRET}: FileStat unavailable`));
+        markShown();
+
+        await expect(runStartCleanup(options(allFolders()))).resolves.toBe('done');
+
+        expect(files.has(SHOT)).toBe(true);
+        expect(files.has(RESIZED)).toBe(true);
+        expect(files.calls).toEqual([]);
+        expect(runLeftoverCleanup).toHaveBeenCalledTimes(1);
+        expect(reportError.mock.calls.map(([error]) => (error as Error).name)).toEqual([
+          'CameraCleanupFailedError',
+          'ImageManipulatorCleanupFailedError',
+        ]);
+      });
+
+      it('are not touched when the crash guard skips the run', async () => {
+        guardFile.text = JSON.stringify({ build: BUILD, attempts: 2 });
+        markShown();
+
+        await expect(runStartCleanup(options())).resolves.toBe('skipped-by-guard');
+
+        expect(emptyCamera).not.toHaveBeenCalled();
+        expect(emptyImageManipulator).not.toHaveBeenCalled();
       });
     });
 

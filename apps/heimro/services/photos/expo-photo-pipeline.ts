@@ -20,6 +20,7 @@ import type { PixelSize } from '../../domain/photos/target-size';
 import { reportingThatNeverThrows } from '../report-safely';
 import { appCaptureLock } from './capture-lock';
 import {
+  discardCameraPhoto,
   processCapturedPhoto,
   type CapturedImage,
   type ImageConverter,
@@ -49,6 +50,21 @@ export function processCapturedPhotoOnDevice(image: CapturedImage): Promise<Phot
       report: reportInDevelopment,
     }),
   );
+}
+
+/**
+ * Deletes a camera shot that processing kept after `camera-photo-kept` and that the capture does
+ * not want any more (#542), under the app's capture lock, so behind a processing phase or step 1a
+ * that runs. Never rejects: whatever fails leaves the file to step 1a of the next start cleanup.
+ */
+export async function discardCameraPhotoOnDevice(image: CapturedImage): Promise<void> {
+  try {
+    await appCaptureLock().runExclusive(async () =>
+      discardCameraPhoto(image, { files: createExpoPipelineFiles(), report: reportInDevelopment }),
+    );
+  } catch {
+    reportInDevelopment({ kind: 'cleanup-failed', step: 'cleanup' });
+  }
 }
 
 /** The pipeline's cache files over expo-file-system's `File` and `Directory`. */

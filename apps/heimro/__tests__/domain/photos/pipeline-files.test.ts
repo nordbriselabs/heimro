@@ -1,7 +1,9 @@
 import { describe, expect, it } from '@jest/globals';
 
 import {
+  isCameraFileName,
   isFileUriBelow,
+  isImageManipulatorFileName,
   isImagePickerFileName,
   isPipelineFileName,
   isPipelineSourceUri,
@@ -80,6 +82,45 @@ describe('isImagePickerFileName', () => {
     ['', false],
   ])('%p → %p', (name, expected) => {
     expect(isImagePickerFileName(name)).toBe(expected);
+  });
+});
+
+describe.each([
+  ['isCameraFileName', isCameraFileName],
+  ['isImageManipulatorFileName', isImageManipulatorFileName],
+])('%s', (_name, isOwnFileName) => {
+  const IOS_UUID = UUID.toUpperCase();
+
+  it.each([
+    // Android: a lowercase UUID and `.jpg`. iOS: an uppercase UUID and `.jpg`.
+    [`${UUID}.jpg`, true],
+    [`${IOS_UUID}.jpg`, true],
+    // Neither library is asked for another format.
+    [`${UUID}.png`, false],
+    [`${IOS_UUID}.png`, false],
+    [`${UUID}.jpeg`, false],
+    [`${UUID}.webp`, false],
+    [`${UUID}.heic`, false],
+    [`${UUID}.JPG`, false],
+    [`${IOS_UUID}.JPG`, false],
+    [`${UUID}.`, false],
+    [UUID, false],
+    [IOS_UUID, false],
+    // Mixed case, more text, a path.
+    ['3b241101-E2BB-4255-8caf-4136c566a962.jpg', false],
+    [`x${UUID}.jpg`, false],
+    [`${UUID}.jpg.tmp`, false],
+    [`${UUID}.jpg\n`, false],
+    [`${UUID} .jpg`, false],
+    [`../${UUID}.jpg`, false],
+    // Version 7 and an invalid variant are no UUID v4.
+    ['0190a0f0-0000-7000-8000-000000000000.jpg', false],
+    ['3B241101-E2BB-4255-7CAF-4136C566A962.jpg', false],
+    ['IMG_0001.jpg', false],
+    ['.nomedia', false],
+    ['', false],
+  ])('%p → %p', (name, expected) => {
+    expect(isOwnFileName(name)).toBe(expected);
   });
 });
 

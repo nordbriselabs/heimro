@@ -18,6 +18,26 @@ export interface CameraService {
   readonly openAppSettings: () => Promise<boolean>;
   /** The free bytes for photos; null if unknown. */
   readonly freeStorage: () => number | null;
+  /**
+   * Settles once the camera may shoot (`cameraMayShoot`): the start cleanup, which empties the
+   * camera's cache folder, has ended in whatever way or was skipped (#542).
+   */
+  readonly mayShoot: () => Promise<void>;
+}
+
+/** Whether the camera may shoot yet; false until `camera.mayShoot` settled. `camera` must be stable. */
+export function useCameraMayShoot(camera: Pick<CameraService, 'mayShoot'>): boolean {
+  const [mayShoot, setMayShoot] = useState(false);
+  useEffect(() => {
+    let isMounted = true;
+    void camera.mayShoot().then(() => {
+      if (isMounted) setMayShoot(true);
+    });
+    return () => {
+      isMounted = false;
+    };
+  }, [camera]);
+  return mayShoot;
 }
 
 /** `camera` must be stable. */

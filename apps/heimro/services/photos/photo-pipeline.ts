@@ -5,9 +5,9 @@
  * the live wiring is `expo-photo-pipeline.ts`.
  *
  * The capture lock (`capture-lock.ts`, ADR-0026 D3) is taken around a whole `processCapturedPhoto`
- * call by `processCapturedPhotoOnDevice`. Files a failed delete leaves in `<cache>/photo-pipeline/`
- * or `<cache>/ImagePicker/` are removed by step 1a of the start cleanup run
- * (`photo-pipeline-cleanup.ts`, ADR-0027 §8).
+ * call by `processCapturedPhotoOnDevice`. Files a failed delete leaves in `<cache>/photo-pipeline/`,
+ * `<cache>/ImagePicker/`, `<cache>/Camera/` or `<cache>/ImageManipulator/` are removed by step 1a of
+ * the start cleanup run (`photo-pipeline-cleanup.ts`, ADR-0027 §8).
  */
 import { readAllowedExifTags, type AllowedExifTags } from '../../domain/photos/exif-tags';
 import {
@@ -41,6 +41,11 @@ export interface CapturedImage {
   readonly mimeType?: string | null;
   /** The library's EXIF object; only the allow-listed tags are read from it. */
   readonly exif?: unknown;
+  /**
+   * Only for a camera shot that is processed again after `camera-photo-kept`: the `takenAt` of that
+   * failure, so the photo keeps the moment of the shot and not that of the later try.
+   */
+  readonly takenAt?: number;
 }
 
 /** The cache step that failed in a `cache-io` failure. */
@@ -55,6 +60,17 @@ export type PhotoProcessingFailure =
   | { readonly kind: 'unsupported-format'; readonly source: 'gallery'; readonly format: 'heic' }
   | { readonly kind: 'decode-failed'; readonly source: PhotoSource }
   | { readonly kind: 'cache-io'; readonly step: CacheIoStep }
+  /**
+   * The camera's shot could not be moved into the pipeline folder and is still where the camera
+   * wrote it, the only copy. Processing the same `CapturedImage` again may work; a capture that
+   * does not want it any more calls `discardCameraPhoto` (#542). After every other failure the
+   * shot is gone.
+   */
+  | {
+      readonly kind: 'camera-photo-kept';
+      /** `taken_at` of the shot, ms UTC: goes into `CapturedImage.takenAt` of the next try. */
+      readonly takenAt: number;
+    }
   | { readonly kind: JpegCheckFailureKind; readonly source: PhotoSource };
 
 /** A processed photo, ready for the save phase. Held in memory only (ADR-0027 §8). */
@@ -132,8 +148,10 @@ const HEIC_MIME_TYPES: ReadonlySet<string> = new Set(['image/heic', 'image/heif'
 /**
  * Processes `image` into a `ProcessedPhoto`, or a typed failure. Every file the pipeline moved,
  * or started to move, into `<cache>/photo-pipeline/` is deleted in a `finally`, on success and on
- * failure, each by its own URI, and so is the picker's copy if moving it failed; a delete that fails
- * is reported and left to step 1a of the start cleanup run.
+ * failure, each by its own URI, and so is a file whose move failed: the picker's copy, the
+ * manipulator's output, and a camera shot that is not kept. A delete that fails is reported and left
+ * to step 1a of the start cleanup run. Only after `camera-photo-kept` the camera's file is still
+ * there, on purpose.
  */
 export async function processCapturedPhoto(
   image: CapturedImage,
@@ -141,10 +159,10 @@ export async function processCapturedPhoto(
 ): Promise<PhotoProcessingResult> {
   const exif = readAllowedExifTags(image.exif);
   // Right when the library returned, so the camera's moment and the import moment are now.
-  const takenAt = photoTakenAt(image.source, exif, deps.clock);
+  const takenAt = image.takenAt ?? photoTakenAt(image.source, exif, deps.clock);
   const filesToDelete: string[] = [];
   try {
-    const outcome = await convertAndVerify({ image, exif, deps, filesToDelete });
+    const outcome = await convertAndVerify({ image, exif, deps, filesToDelete, takenAt });
     if (!outcome.ok) {
       deps.report({ kind: outcome.failure.kind, step: outcome.step });
       return { ok: false, failure: outcome.failure };
@@ -156,14 +174,16 @@ export async function processCapturedPhoto(
 }
 
 /**
- * The inputs of one pipeline run; `filesToDelete` collects every move target in the folder, and the
- * picker's copy if its move failed.
+ * The inputs of one pipeline run; `filesToDelete` collects every move target in the folder, and
+ * the source of a failed move unless it is a camera shot that is kept.
  */
 interface PipelineRun {
   readonly image: CapturedImage;
   readonly exif: AllowedExifTags;
   readonly deps: PhotoPipelineDeps;
   readonly filesToDelete: string[];
+  /** `taken_at` of the photo, ms UTC. */
+  readonly takenAt: number;
 }
 
 /** The result of the conversion, with the step a failure happened in for the log. */
@@ -181,6 +201,9 @@ async function convertAndVerify(run: PipelineRun): Promise<ConversionOutcome> {
   const sourceInPipeline = await moveIntoPipeline(run, image.uri);
   if (sourceInPipeline === 'not-in-cache') return failed({ kind: 'decode-failed', source }, 'move');
   if (sourceInPipeline === 'failed') return failed({ kind: 'cache-io', step: 'move' }, 'move');
+  if (sourceInPipeline === 'camera-photo-kept') {
+    return failed({ kind: 'camera-photo-kept', takenAt: run.takenAt }, 'move');
+  }
 
   const decoded = await decodeOrNull(deps.converter, sourceInPipeline);
   if (decoded === null || !isPixelCount(decoded.width) || !isPixelCount(decoded.height)) {
@@ -198,7 +221,12 @@ async function convertAndVerify(run: PipelineRun): Promise<ConversionOutcome> {
   const savedUri = await saveOrNull(decoded, fix, target);
   if (savedUri === null) return failed({ kind: 'cache-io', step: 'save' }, 'save');
   const savedInPipeline = await moveIntoPipeline(run, savedUri);
-  if (savedInPipeline === 'not-in-cache' || savedInPipeline === 'failed') {
+  // `camera-photo-kept` is only ever the answer for the camera's own URI, which is moved by now.
+  if (
+    savedInPipeline === 'not-in-cache' ||
+    savedInPipeline === 'failed' ||
+    savedInPipeline === 'camera-photo-kept'
+  ) {
     return failed({ kind: 'cache-io', step: 'move' }, 'move');
   }
 
@@ -217,31 +245,63 @@ function pipelineDirectoryUri(files: PipelineFiles): string {
 /**
  * Moves the file at `uri`, exactly as a library returned it, into the pipeline folder under a
  * fresh name (ADR-0027 §8) and records it for the final delete. `not-in-cache` if `uri` is no
- * local file below the cache directory – such a file is never touched – and `failed` if the built
- * target is no pipeline source URI, or creating the folder or the move failed.
+ * local file below the cache directory – such a file is never touched. If the built target is no
+ * pipeline source URI, or creating the folder or the move failed: `camera-photo-kept` for the
+ * camera's own file if it is surely still there, else `failed`, and the file at `uri` is recorded
+ * for the final delete too.
  */
 async function moveIntoPipeline(
   run: PipelineRun,
   uri: string,
-): Promise<string | 'not-in-cache' | 'failed'> {
+): Promise<string | 'not-in-cache' | 'failed' | 'camera-photo-kept'> {
   const { files, newUuid } = run.deps;
   if (!isFileUriBelow(uri, files.cacheDirectoryUri)) return 'not-in-cache';
   const directory = pipelineDirectoryUri(files);
   const target = `${directory}/${pipelineFileName(newUuid(), uri)}`;
-  if (!isPipelineSourceUri(target, directory)) return 'failed';
-  // Recorded before the move: a move that rejects may still have written the target.
-  run.filesToDelete.push(target);
-  try {
-    files.createDirectory(directory);
-    await files.move(uri, target);
-  } catch {
-    // The picker's copy goes too, with its EXIF and GPS (#536): the user's photo is still in the
-    // gallery. A camera shot stays, since no other copy of it exists.
-    if (run.image.source === 'gallery' && uri === run.image.uri) run.filesToDelete.push(uri);
-    // The kind is all the user and the log get (ADR-0027 §5); the error text may hold a path.
-    return 'failed';
+  if (isPipelineSourceUri(target, directory)) {
+    // Recorded before the move: a move that rejects may still have written the target.
+    run.filesToDelete.push(target);
+    try {
+      files.createDirectory(directory);
+      await files.move(uri, target);
+      return target;
+    } catch {
+      // The kind is all the user and the log get (ADR-0027 §5); the error text may hold a path.
+    }
   }
-  return target;
+  // The only copy of a camera shot stays where it is, for another try with the same file (#542).
+  if (run.image.source === 'camera' && uri === run.image.uri && existsForSure(files, uri)) {
+    return 'camera-photo-kept';
+  }
+  // Nothing offers any other file again, so it goes at once, by its own URI below the cache: the
+  // picker's copy with its EXIF and GPS (#536; the user's photo is still in the gallery), the
+  // manipulator's output, and a camera shot that cannot be promised to the user.
+  run.filesToDelete.push(uri);
+  return 'failed';
+}
+
+/** Whether a file is at `uri`; false also when that cannot be checked. */
+function existsForSure(files: PipelineFiles, uri: string): boolean {
+  try {
+    return files.exists(uri);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Deletes a camera shot that `processCapturedPhoto` kept after `camera-photo-kept` and that is not
+ * wanted any more: the user discarded it, took a new one instead, or left the capture (#542). Only
+ * the shot's own URI, only below the cache directory, as a single file; anything else is never
+ * touched. Never throws: a failed delete is reported and left to step 1a of the start cleanup run.
+ */
+export function discardCameraPhoto(
+  image: CapturedImage,
+  deps: Pick<PhotoPipelineDeps, 'files' | 'report'>,
+): void {
+  if (image.source !== 'camera') return;
+  if (!isFileUriBelow(image.uri, deps.files.cacheDirectoryUri)) return;
+  deleteFiles([image.uri], deps);
 }
 
 /** The decoded image, or null if the library could not decode it. */
@@ -295,7 +355,10 @@ function decodeFailure(image: CapturedImage): PhotoProcessingFailure {
  * Deletes each recorded file by its own URI; one a failed move never wrote counts as deleted. A
  * failed check or delete is reported, the rest go on.
  */
-function deleteFiles(uris: readonly string[], deps: PhotoPipelineDeps): void {
+function deleteFiles(
+  uris: readonly string[],
+  deps: Pick<PhotoPipelineDeps, 'files' | 'report'>,
+): void {
   for (const uri of uris) {
     try {
       if (!deps.files.exists(uri)) continue;

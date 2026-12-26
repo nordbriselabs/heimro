@@ -246,8 +246,8 @@ describe('requestStartCleanup', () => {
     markFirstScreenShown();
 
     await expect(run).resolves.toBe('done');
-    // Once by each of steps 1, 1b, 2 and 3 and by both folders of step 1a, on first use.
-    expect(mockedLoad).toHaveBeenCalledTimes(6);
+    // Once by each of steps 1, 1b, 2 and 3 and by the four folders of step 1a, on first use.
+    expect(mockedLoad).toHaveBeenCalledTimes(8);
     expect(entriesBelow(`${DOCUMENTS}/restore-staging`)).toEqual([]);
     expect(fake.tree.has(GUARD_URI)).toBe(false);
     expect(entriesBelow(DATA)).toEqual([`${DOCS}/data`, `${DOCS}/data/home.db`]);
@@ -261,7 +261,7 @@ describe('requestStartCleanup', () => {
 
     expect(requestStartCleanup()).toBe(first);
     await first;
-    expect(mockedLoad).toHaveBeenCalledTimes(6);
+    expect(mockedLoad).toHaveBeenCalledTimes(8);
   });
 
   it.each([
@@ -565,6 +565,41 @@ describe('requestStartCleanup', () => {
       expect(consoleError).not.toHaveBeenCalled();
     });
 
+    it('go together with the leftovers of the camera and the manipulator (#542)', async () => {
+      holdStart('ready');
+      const camera = `${CACHES}/Camera`;
+      const manipulator = `${CACHES}/ImageManipulator`;
+      addFile(`${camera}/3b241101-e2bb-4255-8caf-4136c566a962.jpg`);
+      addFile(`${camera}/9F1C2D3E-4A5B-4C6D-8E7F-0123456789AB.jpg`);
+      addFile(`${manipulator}/0a1b2c3d-4e5f-4a6b-9c7d-8e9fa0b1c2d3.jpg`);
+      markFirstScreenShown();
+
+      await expect(requestStartCleanup()).resolves.toBe('done');
+
+      expect(entriesBelow(camera)).toEqual([]);
+      expect(entriesBelow(manipulator)).toEqual([]);
+      expect(entriesBelow(DATA)).toEqual([`${DOCS}/data`, `${DOCS}/data/home.db`]);
+      expect(consoleError).not.toHaveBeenCalled();
+    });
+
+    it('keep a foreign entry in <cache>/Camera/ and log only fixed identifiers (#542)', async () => {
+      holdStart('ready');
+      const camera = `${CACHES}/Camera`;
+      addFile(`${camera}/3b241101-e2bb-4255-8caf-4136c566a962.jpg`);
+      addFile(`${camera}/IMG_0001.jpg`);
+      markFirstScreenShown();
+
+      await expect(requestStartCleanup()).resolves.toBe('done');
+
+      expect(entriesBelow(camera)).toHaveLength(2);
+      expect(consoleError.mock.calls).toEqual([
+        [
+          'Start cleanup reported an error',
+          { name: 'CameraCleanupFailedError', code: 'cameraCleanupFailed', step: 'camera' },
+        ],
+      ]);
+    });
+
     it('are never deleted through a link at the folder name', async () => {
       holdStart('ready');
       const elsewhere = `${DATA}/files/photo`;
@@ -641,7 +676,7 @@ describe('requestStartCleanup', () => {
 
     await expect(requestStartCleanup()).resolves.toBe('done');
 
-    expect(mockedLoad).toHaveBeenCalledTimes(6);
+    expect(mockedLoad).toHaveBeenCalledTimes(8);
     expect(fake.tree.has(GUARD_URI)).toBe(false);
   });
 

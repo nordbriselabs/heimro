@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it } from '@jest/globals';
 
 import type { FileStat } from '../../../services/files/file-stat';
 import {
+  emptyCameraFolder,
+  emptyImageManipulatorFolder,
   emptyImagePickerFolder,
   emptyPhotoPipelineFolder,
   PipelineFolderUnexpectedError,
@@ -148,10 +150,155 @@ describe('emptyImagePickerFolder (step 1a, ADR-0027 addendum on #536)', () => {
 });
 
 describe.each([
+  { empty: emptyCameraFolder, folderName: 'Camera' },
+  { empty: emptyImageManipulatorFolder, folderName: 'ImageManipulator' },
+])('$empty.name (step 1a, ADR-0027 addendum on #542)', ({ empty, folderName }) => {
+  const FOLDER = `${CACHE}/${folderName}`;
+  const ANDROID_FILE = `${FOLDER}/3b241101-e2bb-4255-8caf-4136c566a962.jpg`;
+  const IOS_FILE = `${FOLDER}/9F1C2D3E-4A5B-4C6D-8E7F-0123456789AB.jpg`;
+  let files: FakePipelineFolderFiles;
+
+  beforeEach(() => {
+    files = createFakePipelineFolderFiles(CACHE);
+    files.addFile(PHOTO_FILE);
+  });
+
+  it('does nothing when the folder is absent', () => {
+    empty(files);
+
+    expect(files.calls).toEqual([]);
+  });
+
+  it('deletes whole and partial files one by one, then the empty folder', () => {
+    files.addFile(IOS_FILE);
+    // A write that broke off on Android has the same name and only a part of the bytes, or none.
+    files.addFile(ANDROID_FILE);
+    files.stat.addFile(ANDROID_FILE, 0);
+
+    empty(files);
+
+    expect(files.calls).toEqual([
+      `list ${FOLDER}`,
+      `removeFile ${IOS_FILE}`,
+      `removeFile ${ANDROID_FILE}`,
+      `removeEmptyDirectory ${FOLDER}`,
+    ]);
+    expect(files.has(FOLDER)).toBe(false);
+    expect(files.has(PHOTO_FILE)).toBe(true);
+  });
+
+  it('deletes nothing when a symbolic link sits at the folder name', () => {
+    const target = `${OTHER_FOLDER}/3b241101-e2bb-4255-8caf-4136c566a962.jpg`;
+    files.addFile(target);
+    files.addSymlink(FOLDER, OTHER_FOLDER);
+
+    const error = thrownBy(files, empty);
+
+    expect((error as PipelineFolderUnexpectedError).reason).toBe('not-a-folder');
+    expect(files.calls).toEqual([]);
+    expect(files.has(target)).toBe(true);
+  });
+
+  it('deletes nothing when a file sits at the folder name', () => {
+    files.addFile(FOLDER);
+
+    const error = thrownBy(files, empty);
+
+    expect((error as PipelineFolderUnexpectedError).reason).toBe('not-a-folder');
+    expect(files.calls).toEqual([]);
+    expect(files.has(FOLDER)).toBe(true);
+  });
+
+  it('deletes nothing when the real path differs (a link in a parent folder)', () => {
+    files.addFile(ANDROID_FILE);
+    const moved: FileStat = {
+      lstat: (path) => files.stat.lstat(path),
+      realpath: (path) => (path === FOLDER ? OTHER_FOLDER : files.stat.realpath(path)),
+    };
+
+    const error = thrownBy(
+      withFileStat(files, () => moved),
+      empty,
+    );
+
+    expect((error as PipelineFolderUnexpectedError).reason).toBe('not-a-folder');
+    expect(files.calls).toEqual([]);
+    expect(files.has(ANDROID_FILE)).toBe(true);
+  });
+
+  it('keeps every foreign entry and the folder, deletes its own files, and fails without a name', () => {
+    const link = `${FOLDER}/0A1B2C3D-4E5F-4A6B-9C7D-8E9FA0B1C2D3.jpg`;
+    const folder = `${FOLDER}/0a1b2c3d-4e5f-4a6b-9c7d-8e9fa0b1c2d3.jpg`;
+    const otherFormat = `${FOLDER}/1a1b2c3d-4e5f-4a6b-9c7d-8e9fa0b1c2d3.png`;
+    files.addFile(ANDROID_FILE);
+    files.addSymlink(link, PHOTO_FILE);
+    files.addFile(`${folder}/${CAPTURE_ORIGINAL}`);
+    files.addFile(`${FOLDER}/IMG_0001.jpg`);
+    files.addFile(otherFormat);
+
+    const error = thrownBy(files, empty) as PipelineFolderUnexpectedError;
+
+    expect(error).toBeInstanceOf(PipelineFolderUnexpectedError);
+    expect(error.reason).toBe('unknown-entry');
+    expect(error.message).not.toMatch(/IMG|Camera|ImageManipulator|Caches/);
+    expect(files.calls).toEqual([`list ${FOLDER}`, `removeFile ${ANDROID_FILE}`]);
+    expect(files.stat.lstat(link)).toEqual({ type: 'symlink' });
+    expect(files.has(`${folder}/${CAPTURE_ORIGINAL}`)).toBe(true);
+    expect(files.has(`${FOLDER}/IMG_0001.jpg`)).toBe(true);
+    expect(files.has(otherFormat)).toBe(true);
+    expect(files.has(PHOTO_FILE)).toBe(true);
+  });
+
+  it('deletes nothing when FileStat throws', () => {
+    files.addFile(ANDROID_FILE);
+    const failure = new Error('EIO');
+    files.stat.failOn('lstat', FOLDER, failure);
+
+    expect(thrownBy(files, empty)).toBe(failure);
+    expect(files.calls).toEqual([]);
+    expect(files.has(ANDROID_FILE)).toBe(true);
+  });
+
+  it('deletes nothing when FileStat cannot be used at all', () => {
+    files.addFile(ANDROID_FILE);
+    const failure = new Error('no native module');
+    const unusable = withFileStat(files, () => {
+      throw failure;
+    });
+
+    expect(thrownBy(unusable, empty)).toBe(failure);
+    expect(files.calls).toEqual([]);
+  });
+
+  it('leaves the other photo folders of the cache alone', () => {
+    const others = ['photo-pipeline', 'ImagePicker', 'Camera', 'ImageManipulator']
+      .filter((name) => name !== folderName)
+      .map((name) => `${CACHE}/${name}/3b241101-e2bb-4255-8caf-4136c566a962.jpg`);
+    for (const other of others) files.addFile(other);
+    files.addFile(ANDROID_FILE);
+
+    empty(files);
+
+    expect(files.has(ANDROID_FILE)).toBe(false);
+    for (const other of others) expect(files.has(other)).toBe(true);
+  });
+});
+
+describe.each([
   {
     empty: emptyPhotoPipelineFolder,
     folder: PIPELINE,
     names: [CAPTURE_ORIGINAL, MANIPULATOR_OUTPUT],
+  },
+  {
+    empty: emptyCameraFolder,
+    folder: `${CACHE}/Camera`,
+    names: ['9F1C2D3E-4A5B-4C6D-8E7F-0123456789AB.jpg', MANIPULATOR_OUTPUT],
+  },
+  {
+    empty: emptyImageManipulatorFolder,
+    folder: `${CACHE}/ImageManipulator`,
+    names: ['9F1C2D3E-4A5B-4C6D-8E7F-0123456789AB.jpg', MANIPULATOR_OUTPUT],
   },
   {
     empty: emptyImagePickerFolder,

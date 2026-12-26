@@ -21,7 +21,7 @@ import { useAnnouncement } from '../ui/save-failure';
 import { useAppIsInBackground, useOnAppReturn } from '../ui/use-app-is-active';
 import { useManageStorage } from '../ui/use-manage-storage';
 import { PhotoProgress } from './photo-progress';
-import { useCameraAccess } from './use-camera-access';
+import { useCameraAccess, useCameraMayShoot } from './use-camera-access';
 import { useDiscardQuestion } from './use-discard-question';
 import type { PhotoCapture, PhotoCaptureService, PhotoCaptureState } from './use-photo-capture';
 
@@ -101,6 +101,8 @@ function Viewfinder({
   const isWide = width > height;
   const camera = useRef<CameraView>(null);
   const [isReady, setIsReady] = useState(false);
+  // Until the start cleanup has ended, it could delete the shot before the pipeline moves it (#542).
+  const mayShoot = useCameraMayShoot(service.camera);
   const lowStorage = useLowStorageWarning(service);
   // Another tab keeps this screen mounted, so the camera has to be given back here.
   const isFocused = useIsFocused();
@@ -150,10 +152,11 @@ function Viewfinder({
         ) : null}
         {isShooting ? <PhotoProgress text={t('photoCamera.shooting')} /> : null}
         {isReady ? null : <PhotoProgress text={t('photoCamera.starting')} />}
+        {mayShoot ? null : <PhotoProgress text={t('photoCamera.waitingForCleanup')} />}
         <ActionButton
           label={t('photoCamera.shutter')}
           onPress={press}
-          disabled={!isReady || isShooting}
+          disabled={!isReady || !mayShoot || isShooting}
         />
         <ActionButton label={t('photoCamera.cancel')} onPress={onCancel} />
       </ScrollView>

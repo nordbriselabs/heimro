@@ -369,8 +369,11 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   cache folder `photo-pipeline/`; `manipulate` gets only local file URIs there. A capture holds the
   capture lock in two short phases (processing, then saving after the user's confirmation), never
   across user input, and step 1a of the start cleanup run (ADR-0025) empties the folder with
-  `FileStat` under that lock, and `ImagePicker/`, the picker's own cache folder, in the same way; so
-  the picker opens only once that run has ended. The save (`services/photos/save-photo.ts`, #293) is
+  `FileStat` under that lock, and in the same way the libraries' own cache folders `ImagePicker/`,
+  `Camera/` and `ImageManipulator/`; so the picker opens and the camera shoots only once that run
+  has ended. A camera shot that could not be moved into `photo-pipeline/` stays in `Camera/` for
+  "Erneut versuchen" while the user stays in the capture, and is deleted when the capture goes on
+  without it (ADR-0027, addendum on #542). The save (`services/photos/save-photo.ts`, #293) is
   open with the open-save guard from before its first step until its row exists or it is given up;
   each attempt writes the file, then creates the row, and never deletes a file. On the wall page,
   "Foto aus der Galerie" (#294) and "Foto aufnehmen" (#295) pick or take the photo
