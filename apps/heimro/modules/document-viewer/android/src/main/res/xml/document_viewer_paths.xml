@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Exactly one entry (ADR-0060 §5). `name` is the root of every URI; `revokeGrants` uses it. -->
+<paths>
+  <cache-path name="document-out" path="document-out/" />
+</paths>

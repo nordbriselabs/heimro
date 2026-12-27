@@ -58,20 +58,22 @@ startLiveApp();
 
 // Development builds only: the dev-menu items of the `stored-file-stat` self-test (#205), its write
 // self-test (ADR-0040 §5), the `backup-exclusion` check (ADR-0039 §4), the restart latch
-// (ADR-0046 §5) and the earlier runtime (#351), in one call, since each call replaces the items
-// before. A `require` inside `__DEV__`, so Metro drops them all from release bundles. Registering
-// loads no native module of our own; only tapping an item does.
+// (ADR-0046 §5), the earlier runtime (#351) and the `document-viewer` checks (ADR-0060 §10), in one
+// call, since each call replaces the items before. A `require` inside `__DEV__`, so Metro drops them
+// all from release bundles. Registering loads no native module of our own; only tapping an item does.
 if (__DEV__) {
   const selfTestMenu: typeof import('../modules/stored-file-stat/self-test-menu') = require('../modules/stored-file-stat/self-test-menu');
   const exclusionCheck: typeof import('../modules/backup-exclusion/check-menu') = require('../modules/backup-exclusion/check-menu');
   const writeSelfTest: typeof import('../modules/stored-file-stat/write-self-test-menu') = require('../modules/stored-file-stat/write-self-test-menu');
   const restoreLatch: typeof import('../modules/stored-file-stat/restore-latch-menu') = require('../modules/stored-file-stat/restore-latch-menu');
   const runtimeCount: typeof import('../modules/stored-file-stat/runtime-count-menu') = require('../modules/stored-file-stat/runtime-count-menu');
+  const documentViewer: typeof import('../modules/document-viewer/check-menu') = require('../modules/document-viewer/check-menu');
   selfTestMenu.registerStoredFileStatSelfTest([
     writeSelfTest.storedFileWriteSelfTestItem,
     exclusionCheck.backupExclusionCheckItem,
     ...restoreLatch.restoreLatchItems,
     runtimeCount.runtimeCountItem,
+    ...documentViewer.documentViewerCheckItems,
   ]);
 }
 
