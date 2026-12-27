@@ -91,6 +91,16 @@ function addLinks(): void {
   }
 }
 
+/** The error `action` throws. */
+function thrownBy(action: () => unknown): Error {
+  try {
+    action();
+  } catch (error: unknown) {
+    return error as Error;
+  }
+  throw new Error('test: expected the call to throw');
+}
+
 describe('createExpoFolderWithLinksRemoval', () => {
   beforeEach(createContainer);
   afterEach(() => container.remove());
@@ -158,6 +168,32 @@ describe('createExpoFolderWithLinksRemoval', () => {
       `${NAME}/files`,
       `${NAME}/files/pipe`,
     ]);
+  });
+
+  // Expo puts the `file://` URI (Android) or the system's text (iOS) into its message; the messages of
+  // our native module can hold a path too, and its wrapper drops them.
+  it.each([
+    ['delete', { name: 'FolderDeleteFailedError', code: 'folderDeleteFailed' }],
+    ['unlink', { name: 'FileStatFailedError', operation: 'unlink' }],
+    ['list', { name: 'FileStatFailedError', operation: 'list' }],
+    ['lstat', { name: 'FileStatFailedError', operation: 'lstat' }],
+    ['realpath', { name: 'FileStatFailedError', operation: 'realpath' }],
+  ])('lets no path out when %s fails', (operation, expected) => {
+    const secret = inDocuments(NAME);
+    container.beforeCall = (call) => {
+      if (call.startsWith(`${operation} `)) {
+        throw new Error(`failed to ${operation} 'file://${secret}'`, { cause: secret });
+      }
+    };
+
+    const error = thrownBy(remove);
+
+    expect(error).toMatchObject(expected);
+    expect(error).not.toHaveProperty('cause');
+    expect(error.message).not.toContain('/');
+    expect(error.stack ?? '').not.toContain(secret);
+    expect(JSON.stringify(Object.entries(error))).not.toContain('/');
+    expect(container.documentEntries()).toContain(NAME);
   });
 
   it('leaves the rest under its name when the app ends at any step, and the next try finishes', () => {

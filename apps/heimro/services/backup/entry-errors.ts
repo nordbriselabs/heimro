@@ -7,13 +7,17 @@
  */
 import type { EntryKind } from '../database/data-folder';
 
-/** An operation named `data/` or a path inside it, or one that leads there. `message` holds no path. */
+/**
+ * An operation named `data/` or a path inside it, or one that leads there; that entry was not
+ * touched. `removeFolderWithLinks` can throw it in the middle of a delete, so a caller must not
+ * conclude from the class that nothing was deleted. `message` holds no path.
+ */
 export class DataFolderProtectedError extends Error {
   override readonly name = 'DataFolderProtectedError';
   readonly code = 'dataFolderProtected';
 
   constructor() {
-    super('the leftover cleanup never touches the data folder');
+    super('the path is, or leads to, the protected data folder');
   }
 }
 
@@ -39,14 +43,15 @@ export class DirectoryNotEmptyError extends Error {
 
 /**
  * A symbolic link or another entry that is neither a regular file nor a folder sat at the path or
- * inside the tree to delete. Nothing was deleted, the link included.
+ * inside the tree to delete; that entry was not touched. `removeFolderWithLinks` can throw it in the
+ * middle of a delete, so a caller must not conclude from the class that nothing was deleted.
  */
 export class EntryTypeRefusedError extends Error {
   override readonly name = 'EntryTypeRefusedError';
   readonly code = 'entryTypeRefused';
 
   constructor() {
-    super('a link or special entry was found; nothing was deleted');
+    super('a link or special entry was found and refused');
   }
 }
 

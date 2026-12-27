@@ -20,7 +20,9 @@
  * **What it cannot rule out:** the checks and the delete are separate calls on paths. If something
  * swaps a folder on the way for a link, or fills an empty one, between the last check and the
  * delete, that delete acts on what is there then. Nothing of ours can: all calls are synchronous and
- * the caller holds the data lock. Closing the gap needs native code (`openat`, `unlinkat`).
+ * the caller holds the data lock. Closing the gap for a swapped folder on the way needs `openat` and
+ * `unlinkat`. `android.system.Os` offers no `openat` (ADR-0040), so on Android that takes NDK code of
+ * our own.
  */
 import { DATA_FOLDER, joinPath } from '../database/paths';
 import type { FileTree } from '../files/file-stat';
