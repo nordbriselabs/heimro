@@ -12,7 +12,9 @@ import { openMigratedDatabase, type MigratedTestDatabase } from '../testing/migr
 import { databaseErrorOf, steppingClock } from '../testing/repository-test-kit';
 import {
   contactRow,
+  deviceRow,
   documentRow,
+  eventRow,
   floorRow,
   insertRow,
   moveToTrash,
@@ -128,10 +130,40 @@ describe('listTrashGroupsForScreen', () => {
 
     expect(groups.map((group) => [group.root.entity, group.deletedAt, group.label])).toEqual([
       ['floor', TRASHED_AT + 2, { kind: 'name', name: 'OG' }],
-      ['contact', TRASHED_AT + 1, { kind: 'none' }],
+      ['contact', TRASHED_AT + 1, { kind: 'name', name: 'Synthetic contact' }],
       ['photo', TRASHED_AT, { kind: 'photo', stage: 'before_plaster', takenAt: 1_700_000_000_000 }],
       ['property', null, { kind: 'name', name: 'Haus am See' }],
     ]);
+  });
+
+  it('labels a device and a contact with the name, a document with the title (#470)', () => {
+    const device = id('d1');
+    insertRow(opened.database, 'device', {
+      ...deviceRow(device, { propertyId: PROPERTY }),
+      name: 'Heizung',
+    });
+    setColumn(opened.database, 'contact', CONTACT, 'name', 'Erika Beispiel');
+    setColumn(opened.database, 'contact', CONTACT, 'company', 'Beispiel GmbH');
+    setColumn(opened.database, 'document', DOCUMENT, 'title', 'Rechnung Heizung');
+    trash.moveToTrash({ entity: 'device', id: device });
+    trash.moveToTrash({ entity: 'contact', id: CONTACT });
+    trash.moveToTrash({ entity: 'document', id: DOCUMENT });
+
+    expect(
+      listTrashGroupsForScreen(opened.database).map((group) => [group.root.entity, group.label]),
+    ).toEqual([
+      ['document', { kind: 'name', name: 'Rechnung Heizung' }],
+      ['contact', { kind: 'name', name: 'Erika Beispiel' }],
+      ['device', { kind: 'name', name: 'Heizung' }],
+    ]);
+  });
+
+  it('has no label for a table without a name', () => {
+    const event = id('e1');
+    insertRow(opened.database, 'event', eventRow(event, PROPERTY));
+    moveToTrash(opened.database, 'event', event, { marker: event });
+
+    expect(listTrashGroupsForScreen(opened.database)).toMatchObject([{ label: { kind: 'none' } }]);
   });
 
   it('orders groups with the same deleted_at by the root id', () => {
@@ -198,7 +230,7 @@ describe('listTrashGroupsForScreen', () => {
   });
 
   describe('readTrashGroupLabel', () => {
-    it.each(['property', 'photo'] as const)(
+    it.each(['property', 'photo', 'document'] as const)(
       'refuses a %s root without a row as entity-not-found',
       (entity) => {
         const missing = id('ff');

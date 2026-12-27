@@ -84,9 +84,10 @@ export interface TrashRepository {
   /**
    * Every trash group, as the trash screen lists them (#186): newest first by the root's
    * `deleted_at`, groups whose `deleted_at` is not readable last. Each item is the group's
-   * `describeGroup` summary plus a label: the name of a Property, Floor, Room or Wall root, the
-   * stage and `taken_at` of a Photo root, none for other tables. Groups are found as the purge and
-   * the restore find them (anchored by `trash_group_id`). Reads only, outside a transaction.
+   * `describeGroup` summary plus a label: the name of a Property, Floor, Room, Wall, Device or
+   * Contact root, the title of a Document root, the stage and `taken_at` of a Photo root, none for
+   * other tables. Groups are found as the purge and the restore find them (anchored by
+   * `trash_group_id`). Reads only, outside a transaction.
    *
    * @throws {DatabaseError} `read-failed` if the driver throws; `unknown-enum-value` for a Photo
    *   root whose stored `stage` this version does not know (ADR-0011, point 10).

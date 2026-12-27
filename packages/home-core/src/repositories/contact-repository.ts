@@ -17,11 +17,14 @@ import {
 } from '../store/entity-writes';
 import { readEnumValue } from '../store/enum-value';
 import type { SyncedRow } from '../store/synced-tables';
+import type { CascadeCounts } from '../store/trash-cascade';
+import type { RestoreOutcome } from '../store/trash-restore';
 import { writeTransaction } from '../store/transaction';
 import type { EntityId } from '../sync';
 import { requireActiveProperty } from './chain';
 import type { RepositoryContext } from './context';
 import { entityColumns, readRows, whereActive } from './reads';
+import { trashEntryPoints } from './trash-entry';
 
 /**
  * Stores and reads Contacts: contractors and companies with their trade (spec F9, "Data model").
@@ -35,7 +38,8 @@ import { entityColumns, readRows, whereActive } from './reads';
  *
  * A Device links a Contact through `DeviceRepository.setContact`, a Document through
  * `DocumentRepository.setContact`; linking a Contact of another Property makes it a Contact for all
- * (`requireLinkableContact`). Not here yet: deleting and restoring.
+ * (`requireLinkableContact`). Deleting and restoring go through the soft-delete cascade of #1 with
+ * the Contact as root (#470).
  */
 export interface ContactRepository {
   /**
@@ -103,6 +107,43 @@ export interface ContactRepository {
    *   `rollback-failed` from the write transaction.
    */
   update(id: EntityId, patch: ContactPatch): Result<Contact, ValidationError<keyof ContactPatch>>;
+
+  /**
+   * What deleting the Contact `id` would take along, for the delete dialog: nothing today, so an
+   * empty object. Its Devices, Documents and Events are linked, not placed below it. The same
+   * selection as `moveToTrash`. Reads only.
+   *
+   * @throws {DatabaseError} `entity-not-found` or `entity-deleted` if the Contact is missing or in
+   *   the trash; `read-failed` if the driver throws.
+   * @throws {EntityWriteRejectedError} `invalidId` before any SQL for an `id` that is no string.
+   */
+  countCascade(id: EntityId): CascadeCounts;
+
+  /**
+   * Moves the Contact `id` to the trash in one write transaction, as a trash group of its own.
+   * Devices, Documents and Events keep `contact_id`, and Documents the company name in `vendor`;
+   * only the purge clears `contact_id`, and it leaves `vendor` (ADR-0026, point 2). The stored
+   * `trade` is not checked, and is kept.
+   *
+   * @returns The counts of the rows taken along, as `countCascade` reports them.
+   * @throws {DatabaseError} `entity-not-found` or `entity-deleted` if the Contact is missing or
+   *   already in the trash; nothing is written. `write-failed` or `rollback-failed` from the
+   *   transaction.
+   * @throws {EntityWriteRejectedError} `invalidId` before any SQL for an `id` that is no string.
+   */
+  moveToTrash(id: EntityId): CascadeCounts;
+
+  /**
+   * Restores the trash group of the Contact `id` in one write transaction, exactly as
+   * `TrashRepository.restore` does (ADR-0026, point 6): whatever still names it is linked again.
+   * If its Property lies in another trash group, the Contact comes back for all, and
+   * `clearedAssignments` names the `property_id` cleared.
+   *
+   * @throws {DatabaseError} `entity-not-found` if `id` is no group root, with nothing written.
+   *   `write-failed` or `rollback-failed` from the transaction.
+   * @throws {EntityWriteRejectedError} `invalidId` before any SQL for an `id` that is no string.
+   */
+  restore(id: EntityId): RestoreOutcome;
 }
 
 /** Facade: the Contact repository over the write path of #47 and the central reads. */
@@ -158,6 +199,8 @@ export function createContactRepository(context: RepositoryContext): ContactRepo
       });
       return { ok: true, value: stored };
     },
+
+    ...trashEntryPoints(context, 'contact'),
   };
 }
 

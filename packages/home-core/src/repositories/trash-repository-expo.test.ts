@@ -7,10 +7,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setUpConnection } from '../database/connection';
 import { runMigrations } from '../migrations/runner';
 import { ensureDeviceId } from '../store/device-id';
+import { purgeGroup } from '../store/purge-group';
 import { openExpoLikeDatabase, type ExpoLikeDatabase } from '../testing/expo-like-database';
 import { steppingClock } from '../testing/repository-test-kit';
 import {
   annotationRow,
+  contactRow,
+  deviceRow,
+  documentRow,
   floorRow,
   insertRow,
   measurementRow,
@@ -22,6 +26,10 @@ import {
   wallRow,
 } from '../testing/trash-seed';
 import { createUuidV7Generator } from '../uuid';
+import { createContactRepository } from './contact-repository';
+import type { RepositoryContext } from './context';
+import { createDeviceRepository } from './device-repository';
+import { createDocumentRepository } from './document-repository';
 import { createPhotoRepository, type PhotoRepository } from './photo-repository';
 import { createTrashRepository, type TrashRepository } from './trash-repository';
 import { createWallRepository, type WallRepository } from './wall-repository';
@@ -34,9 +42,14 @@ const PHOTO = '019a8f3c-5e2b-7d41-9c3a-0000000000a5';
 const LONE_PHOTO = '019a8f3c-5e2b-7d41-9c3a-0000000000b5';
 const ANNOTATION = '019a8f3c-5e2b-7d41-9c3a-0000000000a6';
 const MEASUREMENT = '019a8f3c-5e2b-7d41-9c3a-0000000000a7';
+const CONTACT = '019a8f3c-5e2b-7d41-9c3a-0000000000c1';
+const DEVICE = '019a8f3c-5e2b-7d41-9c3a-0000000000d1';
+const DOCUMENT = '019a8f3c-5e2b-7d41-9c3a-0000000000e1';
+const REMINDER = '019a8f3c-5e2b-7d41-9c3a-0000000000f1';
 
 describe('TrashRepository on the expo-sqlite stand-in', () => {
   let opened: ExpoLikeDatabase;
+  let context: RepositoryContext;
   let trash: TrashRepository;
   let walls: WallRepository;
   let photos: PhotoRepository;
@@ -54,9 +67,10 @@ describe('TrashRepository on the expo-sqlite stand-in', () => {
       database,
       createUuidV7Generator({ clock, randomValues: (bytes) => randomFillSync(bytes) }),
     );
-    trash = createTrashRepository({ db: database, clock, deviceId });
-    walls = createWallRepository({ db: database, clock, deviceId });
-    photos = createPhotoRepository({ db: database, clock, deviceId });
+    context = { db: database, clock, deviceId };
+    trash = createTrashRepository(context);
+    walls = createWallRepository(context);
+    photos = createPhotoRepository(context);
     insertRow(database, 'property', propertyRow(PROPERTY));
     insertRow(database, 'floor', floorRow(FLOOR, PROPERTY));
     insertRow(database, 'room', roomRow(ROOM, FLOOR));
@@ -125,5 +139,64 @@ describe('TrashRepository on the expo-sqlite stand-in', () => {
     expect(trash.restore(root)).toMatchObject({ restoredRows: 2 });
     expect(opened.activeStatements()).toBe(0);
     expect(storedRow(opened.db, 'measurement', MEASUREMENT)).toMatchObject({ deleted_at: null });
+  });
+
+  it('counts, trashes, lists, restores and purges a Contact, a Device and a Document (#470)', () => {
+    const placement = { propertyId: PROPERTY, roomId: ROOM };
+    insertRow(opened.db, 'contact', contactRow(CONTACT, PROPERTY));
+    insertRow(opened.db, 'device', deviceRow(DEVICE, placement, CONTACT));
+    insertRow(opened.db, 'document', {
+      ...documentRow(DOCUMENT, placement, CONTACT),
+      device_id: DEVICE,
+    });
+    insertRow(opened.db, 'reminder', {
+      id: REMINDER,
+      document_id: DOCUMENT,
+      remind_at: '2027-01-01',
+    });
+    const settled = <T>(run: () => T): T => {
+      const result = run();
+      expect(opened.activeStatements()).toBe(0);
+      return result;
+    };
+
+    for (const { entity, rowId, repository, along, name } of [
+      {
+        entity: 'contact',
+        rowId: CONTACT,
+        repository: createContactRepository(context),
+        along: {},
+        name: 'Synthetic contact',
+      },
+      {
+        entity: 'device',
+        rowId: DEVICE,
+        repository: createDeviceRepository(context),
+        along: {},
+        name: 'Synthetic boiler',
+      },
+      {
+        entity: 'document',
+        rowId: DOCUMENT,
+        repository: createDocumentRepository(context),
+        along: { reminder: 1 },
+        name: 'Synthetic invoice',
+      },
+    ] as const) {
+      const rows = 1 + Object.keys(along).length;
+      expect(settled(() => repository.countCascade(rowId))).toEqual(along);
+      expect(settled(() => repository.moveToTrash(rowId))).toEqual(along);
+      expect(settled(() => trash.listGroups())).toMatchObject([
+        { root: { entity, id: rowId }, label: { kind: 'name', name } },
+      ]);
+      expect(settled(() => repository.restore(rowId))).toMatchObject({ restoredRows: rows });
+      expect(storedRow(opened.db, entity, rowId)).toMatchObject({ deleted_at: null });
+
+      settled(() => repository.moveToTrash(rowId));
+      expect(settled(() => purgeGroup(context, { entity, id: rowId }))).toMatchObject({
+        purgedRows: rows,
+      });
+      expect(storedRow(opened.db, entity, rowId)).toBeUndefined();
+    }
   });
 });
