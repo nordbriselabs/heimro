@@ -20,12 +20,15 @@ import {
 } from '../store/entity-writes';
 import { readEnumValue } from '../store/enum-value';
 import type { SyncedRow } from '../store/synced-tables';
+import type { CascadeCounts } from '../store/trash-cascade';
+import type { RestoreOutcome } from '../store/trash-restore';
 import { writeTransaction, type Writer } from '../store/transaction';
 import type { EntityId } from '../sync';
 import { requireActiveDocumentAssignment, requireActiveProperty } from './chain';
 import { requireLinkableContact } from './contact-link';
 import type { RepositoryContext } from './context';
 import { entityColumns, readRows, whereActive } from './reads';
+import { trashEntryPoints } from './trash-entry';
 
 /**
  * The order of every list: newest `date` first, then the documents without a date (SQLite sorts
@@ -73,9 +76,10 @@ export interface InvoiceSum {
  * Every Document returned has its stored `kind`, `file_type` and `currency` checked (ADR-0011,
  * point 10; ADR-0059 §6): a value this version does not know fails the read with
  * `unknown-enum-value` instead of being mapped to another one, and no method here changes such a
- * Document.
+ * Document, except that it can be deleted and restored, which keeps the stored value.
  *
- * Not here yet: deleting and restoring. No row of `reminder` is written.
+ * Deleting and restoring go through the soft-delete cascade of #1 with the Document as root
+ * (#470). Not here yet: creating or changing a `reminder`.
  */
 export interface DocumentRepository {
   /**
@@ -217,6 +221,45 @@ export interface DocumentRepository {
    *   either. `write-failed` or `rollback-failed` from the write transaction.
    */
   setContact(id: EntityId, contactId: EntityId | null): Document;
+
+  /**
+   * What deleting the Document `id` would take along, for the delete dialog: the count per table,
+   * the Document not counted, tables without rows left out – its reminder and its links to Events
+   * (`event_document`), never the Events themselves. The same selection as `moveToTrash`. Reads
+   * only; a write in between can change the numbers.
+   *
+   * @throws {DatabaseError} `entity-not-found` or `entity-deleted` if the Document is missing or
+   *   in the trash; `read-failed` if the driver throws.
+   * @throws {EntityWriteRejectedError} `invalidId` before any SQL for an `id` that is no string.
+   */
+  countCascade(id: EntityId): CascadeCounts;
+
+  /**
+   * Moves the Document `id` and its cascade (see `countCascade`) to the trash in one write
+   * transaction. Rows already in the trash stay in their own group. The stored file is not
+   * touched: it stays needed until the Document is deleted for good (ADR-0026, point 4).
+   *
+   * @returns The counts of the rows taken along, as `countCascade` reports them.
+   * @throws {DatabaseError} `entity-not-found` or `entity-deleted` if the Document is missing or
+   *   already in the trash; nothing is written. `write-failed` or `rollback-failed` from the
+   *   transaction.
+   * @throws {EntityWriteRejectedError} `invalidId` before any SQL for an `id` that is no string.
+   */
+  moveToTrash(id: EntityId): CascadeCounts;
+
+  /**
+   * Restores the trash group of the Document `id` in one write transaction, exactly as
+   * `TrashRepository.restore` does (ADR-0026, point 6). If its Room lies in another trash group,
+   * the Document comes back without a Room, and `clearedAssignments` names the `room_id` cleared.
+   * A link to an Event in the trash stays there and comes back with the Event (`movedLinkRows`).
+   * Links to a Device or Contact stay as they are, also to one in the trash.
+   *
+   * @throws {DatabaseError} `entity-not-found` if `id` is no group root; `restore-blocked` (e.g.
+   *   its Property lies in another trash group). Both with nothing written. `write-failed` or
+   *   `rollback-failed` from the transaction.
+   * @throws {EntityWriteRejectedError} `invalidId` before any SQL for an `id` that is no string.
+   */
+  restore(id: EntityId): RestoreOutcome;
 }
 
 /**
@@ -323,6 +366,8 @@ export function createDocumentRepository(context: RepositoryContext): DocumentRe
         return toDocument(updateEntity(writer, 'document', id, { contactId, vendor }).row);
       });
     },
+
+    ...trashEntryPoints(context, 'document'),
   };
 }
 

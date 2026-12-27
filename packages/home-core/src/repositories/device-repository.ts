@@ -14,12 +14,15 @@ import {
   refuseNonStringId,
   updateEntity,
 } from '../store/entity-writes';
+import type { CascadeCounts } from '../store/trash-cascade';
+import type { RestoreOutcome } from '../store/trash-restore';
 import { writeTransaction, type Writer } from '../store/transaction';
 import type { EntityId } from '../sync';
 import { requireActiveAssignment, requireActiveProperty } from './chain';
 import { requireLinkableContact } from './contact-link';
 import type { RepositoryContext } from './context';
 import { entityColumns, readRows, whereActive } from './reads';
+import { trashEntryPoints } from './trash-entry';
 
 /** The order of every list: oldest first, equal times by ID. */
 const LIST_ORDER = [asc(device.createdAt), asc(device.id)];
@@ -37,7 +40,7 @@ type ListColumn = typeof device.propertyId | typeof device.roomId | typeof devic
  * `update` changes the form fields only. The Room changes through `setRoom` and the Contact who
  * installed it through `setContact`, each with its full check in the same transaction.
  *
- * Not here yet: deleting and restoring.
+ * Deleting and restoring go through the soft-delete cascade of #1 with the Device as root (#470).
  */
 export interface DeviceRepository {
   /**
@@ -158,6 +161,47 @@ export interface DeviceRepository {
    *   the write transaction.
    */
   setContact(id: EntityId, contactId: EntityId | null): Device;
+
+  /**
+   * What deleting the Device `id` would take along, for the delete dialog: nothing today, so an
+   * empty object. Its Documents are linked, not placed below it. The same selection as
+   * `moveToTrash`. Reads only.
+   *
+   * @throws {DatabaseError} `entity-not-found` or `entity-deleted` if the Device is missing or in
+   *   the trash; `read-failed` if the driver throws.
+   * @throws {EntityWriteRejectedError} `invalidId` before any SQL for an `id` that is no string.
+   */
+  countCascade(id: EntityId): CascadeCounts;
+
+  /**
+   * Moves the Device `id` to the trash in one write transaction, as a trash group of its own. Its
+   * Documents stay in their Room or Property and keep `device_id`; only the purge clears that
+   * (ADR-0026, point 2).
+   *
+   * @returns The counts of the rows taken along, as `countCascade` reports them.
+   * @throws {DatabaseError} `entity-not-found` or `entity-deleted` if the Device is missing or
+   *   already in the trash; nothing is written. `write-failed` or `rollback-failed` from the
+   *   transaction.
+   * @throws {EntityWriteRejectedError} `invalidId` before any SQL for an `id` that is no string.
+   */
+  moveToTrash(id: EntityId): CascadeCounts;
+
+  /**
+   * Restores the trash group of the Device `id` in one write transaction, exactly as
+   * `TrashRepository.restore` does (ADR-0026, point 6): Documents that name it are its own again.
+   *
+   * If its Room lies in another trash group, the Device comes back without a Room, and
+   * `clearedAssignments` names the `room_id` cleared. Unlike `setRoom`, this moves no Document:
+   * those of that Room lie in the trash with it and come back to it, and an active one is in
+   * another Room that is not in the trash. So a Document can be in a Room its Device is not in;
+   * `setRoom` with a Room, or `DocumentRepository.setAssignment`, brings them together again.
+   *
+   * @throws {DatabaseError} `entity-not-found` if `id` is no group root; `restore-blocked` if its
+   *   Property lies in another trash group. Both with nothing written. `write-failed` or
+   *   `rollback-failed` from the transaction.
+   * @throws {EntityWriteRejectedError} `invalidId` before any SQL for an `id` that is no string.
+   */
+  restore(id: EntityId): RestoreOutcome;
 }
 
 /**
@@ -250,6 +294,8 @@ export function createDeviceRepository(context: RepositoryContext): DeviceReposi
         return updateEntity(writer, 'device', id, { contactId }).row;
       });
     },
+
+    ...trashEntryPoints(context, 'device'),
   };
 }
 
