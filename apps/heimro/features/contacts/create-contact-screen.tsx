@@ -1,6 +1,7 @@
 /**
  * "Kontakt anlegen" for the Property the route names (spec F9, #472), reached with "+ Kontakt" in
- * the Documents tab. After saving, the screen goes back to the list, which reads again.
+ * the Documents tab or "Neuer Kontakt" in the form of a device (#474). After saving, the screen
+ * goes back to the list, which reads again, or to that form, which gets the new contact.
  */
 import type { Contact, EntityId, Property } from '@nordbrise/home-core';
 import { router } from 'expo-router';
@@ -10,6 +11,7 @@ import type { ReadyDataAccess } from '../../services/data-access/data-access';
 import type { FindEntity, RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
 import { ContactForm } from './contact-form';
+import { deliverNewContact } from './new-contact-request';
 import { recheckContact, saveContact, type ContactTarget } from './save-contact';
 
 /** Module level, so the screen's lookup runs once per ID, not on every render. */
@@ -19,10 +21,12 @@ const findProperty: FindEntity<Property> = (repositories, id) => repositories.pr
 export interface CreateContactScreenProps {
   /** The route's `propertyId`, as `useLocalSearchParams` hands it over. */
   readonly propertyId: RouteParam;
+  /** The route's `requestId`: the form below that waits for the new Contact, if any (#474). */
+  readonly requestId?: RouteParam;
 }
 
 /** The form for a new Contact, or why it cannot be shown. */
-export function CreateContactScreen({ propertyId }: CreateContactScreenProps) {
+export function CreateContactScreen({ propertyId, requestId }: CreateContactScreenProps) {
   return (
     <RouteEntityScreen
       param={propertyId}
@@ -38,7 +42,10 @@ export function CreateContactScreen({ propertyId }: CreateContactScreenProps) {
         <NewContactForm
           propertyId={property.id}
           access={access}
-          onSaved={() => router.back()}
+          onSaved={(contact) => {
+            deliverNewContact(requestId, contact);
+            router.back();
+          }}
           onGone={() => router.back()}
         />
       )}

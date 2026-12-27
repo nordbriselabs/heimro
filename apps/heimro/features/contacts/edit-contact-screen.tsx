@@ -32,7 +32,7 @@ export function EditContactScreen({ contactId }: EditContactScreenProps) {
         title: 'routeEntity.contact.notFoundTitle',
         message: 'routeEntity.contact.notFound',
       }}
-      wayOut={{ label: 'routeEntity.toContacts', route: DOCUMENTS_ROUTE }}
+      wayOut={{ label: 'routeEntity.toDocuments', route: DOCUMENTS_ROUTE }}
       // A form keeps its input and its outcome: no read on return may replace it.
       reloadOnReturn={false}
     >

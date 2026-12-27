@@ -60,7 +60,8 @@ export interface RouteEntityScreenProps<Entity> {
    * Whether to look the entity up again when the user comes back to the screen (default: yes).
    * A form switches it off: a failed read on return would replace the form with the error view,
    * and its retry would mount a new form – typed input, the ID of a new entity and the lock after
-   * an uncertain save would be lost. No screen is pushed on top of a form, so it misses nothing.
+   * an uncertain save would be lost. A form whose lists can change on another screen reads them
+   * again itself (`features/documents/link-choices.ts`).
    */
   readonly reloadOnReturn?: boolean;
   /**

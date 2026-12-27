@@ -3,8 +3,8 @@
  * "Dokumente", "Geräte" and "Kontakte", one tap apart, opening on the documents. Without a home it
  * says so and leads to creating one on Home; a start or a read that failed explains itself with a
  * next step (`apps/heimro/CLAUDE.md` → "Error messages"). Coming back to the tab reads again. A
- * contact can be added (#472) and opened (#473); the ways to add a document or device come with their
- * own screens, so no button here leads nowhere.
+ * contact can be added (#472) and opened (#473), a device added and changed (#474); the way to add a
+ * document comes with its own screens, so no button here leads nowhere.
  */
 import type { Contact, EntityId } from '@nordbrise/home-core';
 import type { ParseKeys } from 'i18next';
@@ -36,6 +36,8 @@ const HOME_ROUTE = '/';
 
 const CREATE_CONTACT_ROUTE = '/documents/contact/new';
 const CONTACT_ROUTE = '/documents/contact/[contactId]';
+const CREATE_DEVICE_ROUTE = '/documents/device/new';
+const EDIT_DEVICE_ROUTE = '/documents/device/edit';
 
 /** Android's minimum touch target, as in `ActionButton`. */
 const MIN_TOUCH_TARGET = 48;
@@ -105,7 +107,9 @@ export function DocumentsScreen() {
               onFilter={setFilter}
             />
           ) : null}
-          {load.kind === 'devices' ? <DeviceList devices={load.devices} /> : null}
+          {load.kind === 'devices' ? (
+            <DeviceList devices={load.devices} propertyId={load.propertyId} />
+          ) : null}
           {load.kind === 'contacts' ? (
             <ContactList contacts={load.contacts} propertyId={load.propertyId} />
           ) : null}
@@ -151,15 +155,37 @@ function SectionTabs({
   );
 }
 
-/** Every device with its room. */
-function DeviceList({ devices }: { readonly devices: readonly DeviceEntry[] }) {
+/**
+ * Every device with its room. A tap opens its form until it has a page of its own; "+ Gerät" stays
+ * above the list, as "+ Kontakt" does.
+ */
+function DeviceList({
+  devices,
+  propertyId,
+}: {
+  readonly devices: readonly DeviceEntry[];
+  readonly propertyId: EntityId;
+}) {
   const { t } = useTranslation();
   return (
-    <RecordList
-      rows={devices.map((entry) => deviceRow(entry, t))}
-      emptyTitle={t('documentsTab.devicesEmptyTitle')}
-      empty={t('documentsTab.devicesEmpty')}
-    />
+    <View style={styles.screen}>
+      <View style={styles.actions}>
+        <ActionButton
+          label={t('documentsTab.createDevice')}
+          accessibilityLabel={t('documentsTab.createDeviceLabel')}
+          onPress={() => router.push({ pathname: CREATE_DEVICE_ROUTE, params: { propertyId } })}
+        />
+      </View>
+      <RecordList
+        rows={devices.map((entry) => deviceRow(entry, t))}
+        emptyTitle={t('documentsTab.devicesEmptyTitle')}
+        empty={t('documentsTab.devicesEmpty')}
+        open={{
+          hint: t('documentsTab.deviceHint'),
+          onOpen: (deviceId) => router.push({ pathname: EDIT_DEVICE_ROUTE, params: { deviceId } }),
+        }}
+      />
+    </View>
   );
 }
 

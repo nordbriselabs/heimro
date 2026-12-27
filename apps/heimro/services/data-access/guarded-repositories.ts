@@ -340,6 +340,7 @@ function guardDevice(repository: DeviceRepository, guard: CallGuard): DeviceRepo
     listByContact: (contactId) => guard.read(() => repository.listByContact(contactId)),
     create: (id, input) => guard.write(() => repository.create(id, input)),
     update: (id, patch) => guard.write(() => repository.update(id, patch)),
+    change: (id, change) => guard.write(() => repository.change(id, change)),
     setRoom: (id, roomId) => guard.write(() => repository.setRoom(id, roomId)),
     setContact: (id, contactId) => guard.write(() => repository.setContact(id, contactId)),
     countCascade: (id) => guard.read(() => repository.countCascade(id)),

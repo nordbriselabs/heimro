@@ -111,6 +111,7 @@ const METHODS: readonly {
     args: [ID, { propertyId: OTHER_ID, name: 'Heizung' }],
   },
   { repository: 'device', method: 'update', access: 'write', args: [ID, { name: 'Therme' }] },
+  { repository: 'device', method: 'change', access: 'write', args: [ID, { roomId: OTHER_ID }] },
   { repository: 'device', method: 'setRoom', access: 'write', args: [ID, OTHER_ID] },
   { repository: 'device', method: 'setContact', access: 'write', args: [ID, OTHER_ID] },
   { repository: 'device', method: 'countCascade', access: 'read', args: [ID] },

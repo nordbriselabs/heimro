@@ -49,7 +49,7 @@ export function ContactDetailScreen({ contactId }: ContactDetailScreenProps) {
         title: 'routeEntity.contact.notFoundTitle',
         message: 'routeEntity.contact.notFound',
       }}
-      wayOut={{ label: 'routeEntity.toContacts', route: DOCUMENTS_ROUTE }}
+      wayOut={{ label: 'routeEntity.toDocuments', route: DOCUMENTS_ROUTE }}
     >
       {(detail, _access, reload) => <DetailView detail={detail} reload={reload} />}
     </RouteEntityScreen>

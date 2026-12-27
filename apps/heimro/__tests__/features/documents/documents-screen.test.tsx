@@ -165,7 +165,9 @@ describe('DocumentsScreen', () => {
     await openSection('Geräte');
     expect(screen.getByRole('header', { name: 'Noch keine Geräte' })).toBeOnTheScreen();
     expect(screen.getByText(/Heizung oder Waschmaschine/)).toBeOnTheScreen();
-    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.getByText(/Mit „\+ Gerät“ das erste anlegen/)).toBeOnTheScreen();
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    expect(screen.getByText('+ Gerät')).toBeOnTheScreen();
     await openSection('Kontakte');
     expect(screen.getByRole('header', { name: 'Noch keine Kontakte' })).toBeOnTheScreen();
     expect(screen.getByText(/Mit „\+ Kontakt“ den ersten anlegen/)).toBeOnTheScreen();
