@@ -18,9 +18,13 @@ jest.mock('expo-router', () => {
 });
 
 describe('DocumentsStackLayout', () => {
-  it('shows the stack header with the title, since the tabs draw none', async () => {
+  it('shows the stack header with a title per screen, since the tabs draw none', async () => {
     await render(<DocumentsStackLayout />);
 
-    expect(mockScreens).toEqual([{ name: 'index', options: { title: 'Dokumente' } }]);
+    expect(mockScreens).toEqual([
+      { name: 'index', options: { title: 'Dokumente' } },
+      { name: 'contact/new', options: { title: 'Kontakt anlegen' } },
+      { name: 'contact/edit', options: { title: 'Kontakt bearbeiten' } },
+    ]);
   });
 });

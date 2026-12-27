@@ -41,8 +41,13 @@ export type DocumentsTabLoad =
     }
   /** By name. */
   | { readonly kind: 'devices'; readonly devices: readonly DeviceEntry[] }
-  /** Those of the home and those for all, by name. */
-  | { readonly kind: 'contacts'; readonly contacts: readonly Contact[] }
+  | {
+      readonly kind: 'contacts';
+      /** Those of the home and those for all, by name. */
+      readonly contacts: readonly Contact[];
+      /** The home a new contact belongs to. */
+      readonly propertyId: EntityId;
+    }
   /** No active property yet: there is nothing to file documents under. */
   | { readonly kind: 'no-property' }
   /** The database did not start (safe mode): there are no repositories to ask. */
@@ -88,7 +93,11 @@ function readSection(
     }
     case 'contacts': {
       const contacts = [...repositories.contact.listByProperty(property.id)];
-      return { kind: 'contacts', contacts: contacts.sort((a, b) => compareNames(a.name, b.name)) };
+      return {
+        kind: 'contacts',
+        contacts: contacts.sort((a, b) => compareNames(a.name, b.name)),
+        propertyId: property.id,
+      };
     }
   }
 }

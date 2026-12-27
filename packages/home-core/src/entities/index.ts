@@ -30,6 +30,7 @@ export {
 } from './room';
 export { createWall, type Wall, type WallInput, type WallPatch } from './wall';
 export {
+  checkContactPatch,
   CONTACT_TRADES,
   type Contact,
   type ContactInput,

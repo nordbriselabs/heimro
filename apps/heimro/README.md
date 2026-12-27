@@ -204,7 +204,7 @@ Expo Router, the routes in `app/` (spec → "Screens and navigation", #305):
   `photo/markings` over `photo/[photoId]`. Its `unstable_settings.anchor` keeps the overview below a
   screen opened by a direct link, so back leads to Home. A route with an ID renders through
   `RouteEntityScreen` (`features/objects/`): an unknown, empty or repeated ID, safe mode or a
-  failed read shows an error with the way back to Home ("Zu Home"), and a retry where reading
+  failed read shows an error with the way back to Home ("Zu Home"; for a contact to its list), and a retry where reading
   again can help. The overview and every `RouteEntityScreen` read again when the user comes back
   to them (`useReloadOnReturn`), so a change saved on a screen above shows at once – except the
   forms `property/edit`, `room/new`, `room/rename`, `floor/new`, `floor/rename`, `photo/edit`,
@@ -213,7 +213,12 @@ Expo Router, the routes in `app/` (spec → "Screens and navigation", #305):
   lock after an uncertain or broken save.
 - `app/(tabs)/documents/`: the stack of the Documents tab – `index` with the sections Dokumente
   (filtered by kind and room), Geräte and Kontakte (`features/documents/`). Only the open section
-  is read, so an unreadable contact never hides the documents.
+  is read, so an unreadable contact never hides the documents. "+ Kontakt" opens
+  `contact/new?propertyId=…`, a tap on a contact `contact/edit?contactId=…` (`features/contacts/`,
+  one form for both, `reloadOnReturn={false}` as above). A phone number, e-mail address or website
+  the app cannot open later only gets a hint. `NewContactForm` hands the stored contact to its
+  caller, for "Neuer Kontakt" of a device or document. Leaving the form with unsaved input asks
+  first (`features/ui/use-discard-changes.ts`).
 - `features/ui/action-button.tsx`: the app's button (touch target of at least 48, AA contrast),
   used instead of React Native's `Button`, which is smaller and misses AA on Android.
 - `__tests__/app/navigation.test.tsx` renders the real routes with `expo-router/testing-library`.

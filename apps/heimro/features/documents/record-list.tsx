@@ -1,11 +1,11 @@
 /**
  * The list the three sections of the Documents tab share (#471): one row per entry with a title
- * and a few details, or a text for the empty list. The rows are no buttons: they get one with the
- * detail screens.
+ * and a few details, or a text for the empty list. The rows are buttons only where the section has
+ * a screen to open (`open`).
  */
 import type { EntityId } from '@nordbrise/home-core';
 import type { ReactElement } from 'react';
-import { FlatList, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 
 /** One row; every text is ready to show. */
 export interface RecordRow {
@@ -23,15 +23,24 @@ export interface RecordListProps {
   /** The translated title and text while there are no rows. */
   readonly emptyTitle: string;
   readonly empty: string;
+  /** What a tap on a row does; left out, the rows only show. */
+  readonly open?: OpenRow;
+}
+
+/** Makes the rows buttons. */
+interface OpenRow {
+  /** What a tap does, translated, for a screen reader. */
+  readonly hint: string;
+  readonly onOpen: (id: EntityId) => void;
 }
 
 /** The rows in the given order, or the empty text. */
-export function RecordList({ rows, header, emptyTitle, empty }: RecordListProps) {
+export function RecordList({ rows, header, emptyTitle, empty, open }: RecordListProps) {
   return (
     <FlatList
       data={rows}
       keyExtractor={(row) => row.id}
-      renderItem={({ item }) => <Row row={item} />}
+      renderItem={({ item }) => <Row row={item} open={open} />}
       ListHeaderComponent={header}
       ListEmptyComponent={
         <View style={styles.empty}>
@@ -47,13 +56,10 @@ export function RecordList({ rows, header, emptyTitle, empty }: RecordListProps)
 }
 
 /** One entry, read by a screen reader as one text. */
-function Row({ row }: { readonly row: RecordRow }) {
-  return (
-    <View
-      accessible
-      accessibilityLabel={[row.title, ...row.lines.flat()].join(', ')}
-      style={styles.row}
-    >
+function Row({ row, open }: { readonly row: RecordRow; readonly open: OpenRow | undefined }) {
+  const label = [row.title, ...row.lines.flat()].join(', ');
+  const content = (
+    <>
       <Text style={styles.rowTitle}>{row.title}</Text>
       {row.lines.map((parts, index) => (
         // The lines of a row have no identity of their own and never change their order.
@@ -61,7 +67,25 @@ function Row({ row }: { readonly row: RecordRow }) {
           {parts.join(' · ')}
         </Text>
       ))}
-    </View>
+    </>
+  );
+  if (open === undefined) {
+    return (
+      <View accessible accessibilityLabel={label} style={styles.row}>
+        {content}
+      </View>
+    );
+  }
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityHint={open.hint}
+      onPress={() => open.onOpen(row.id)}
+      style={({ pressed }) => [styles.row, pressed ? styles.rowPressed : null]}
+    >
+      {content}
+    </Pressable>
   );
 }
 
@@ -75,6 +99,7 @@ const styles = StyleSheet.create({
     borderColor: '#B0B7C3',
     backgroundColor: '#F4F6FA',
   },
+  rowPressed: { backgroundColor: '#EAF1FA' },
   rowTitle: { fontSize: 16, fontWeight: '500', color: '#1A1A1A' },
   // Above 6.8:1 on the row's background, as the rows of the trash.
   rowDetails: { fontSize: 14, color: '#555555' },

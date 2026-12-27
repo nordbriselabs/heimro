@@ -97,6 +97,7 @@ describe('public API (src/index.ts)', () => {
       'alignmentWarnings',
       'applyAlignmentTransform',
       'checkBackupManifestCaps',
+      'checkContactPatch',
       'checkPhotoPatch',
       'checkPropertyPatch',
       'checkRestoreHeader',
@@ -190,6 +191,24 @@ describe('public API (src/index.ts)', () => {
     expect(publicApi.checkPhotoPatch({ note: 'a'.repeat(5_001) }).ok).toBe(false);
     expect(publicApi.PHOTO_STAGES).toEqual(['shell', 'before_plaster', 'finished']);
     expect(Object.isFrozen(publicApi.PHOTO_STAGES)).toBe(true);
+  });
+
+  // The same for a Contact (heimro, "Kontakt anlegen" and "Kontakt bearbeiten", #472), which also
+  // checks the texts of a form whose trade is not chosen yet.
+  it('cleans a contact patch as the repository stores it, also without a trade', () => {
+    expect(publicApi.checkContactPatch({ name: ' Muster\n', phone: ' ' })).toStrictEqual({
+      ok: true,
+      value: {
+        name: 'Muster',
+        company: undefined,
+        trade: undefined,
+        phone: null,
+        email: undefined,
+        website: undefined,
+        note: undefined,
+      },
+    });
+    expect(publicApi.checkContactPatch({ name: ' ' }).ok).toBe(false);
   });
 
   // The references and the largest distance the photo editor offers and checks (heimro, #224).

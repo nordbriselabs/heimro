@@ -1035,7 +1035,13 @@ export const de = {
     devicesEmpty:
       'Hier stehen die Geräte im Zuhause mit ihrem Raum, zum Beispiel Heizung oder Waschmaschine.',
     contactsEmptyTitle: 'Noch keine Kontakte',
-    contactsEmpty: 'Hier stehen Handwerker und Firmen mit ihrem Gewerk.',
+    contactsEmpty:
+      'Hier stehen Handwerker und Firmen mit ihrem Gewerk. Mit „+ Kontakt“ den ersten anlegen.',
+    // The button above the contacts; screen readers hear `createContactLabel`.
+    createContact: '+ Kontakt',
+    createContactLabel: 'Kontakt anlegen',
+    // Read by screen readers after a contact's row.
+    contactHint: 'Öffnet den Kontakt zum Bearbeiten.',
     // A document without a date; it stands below the dated ones.
     undated: 'Ohne Datum',
     // A device that stands in no room.
@@ -1075,6 +1081,56 @@ export const de = {
     drywall_masonry: 'Trockenbau und Maurer',
     windows: 'Fenster',
     other: 'Sonstiges',
+  },
+  // Creating and changing a contact (F9, #472), reached from the contacts of the Documents tab.
+  contactForm: {
+    createTitle: 'Kontakt anlegen',
+    editTitle: 'Kontakt bearbeiten',
+    intro: 'Nötig sind nur Name und Gewerk, alles andere ist freiwillig.',
+    label: {
+      name: 'Name',
+      company: 'Firma',
+      trade: 'Gewerk',
+      phone: 'Telefon',
+      email: 'E-Mail',
+      website: 'Website',
+      note: 'Notiz',
+    },
+    save: 'Speichern',
+    // Next to a field: why it was not saved, and how to fix it.
+    issue: {
+      noName: 'Der Name fehlt. Einen Namen eingeben, zum Beispiel den der Firma.',
+      noTrade: 'Das Gewerk fehlt. Eines antippen; passt keines, „Sonstiges“ wählen.',
+      tooLong:
+        'Der Text ist {{actual}} Zeichen lang, erlaubt sind höchstens {{max}}. Den Text kürzen.',
+      invalidCharacters:
+        'Der Text enthält unsichtbare Steuerzeichen, die Heimro nicht speichern kann, zum Beispiel aus einem kopierten Text. Den Text neu eintippen.',
+      invalid: 'Heimro kann diese Angabe nicht speichern. Die Angabe ändern und erneut versuchen.',
+    },
+    // Next to a field whose value is saved as it is but that no app can open later (#473).
+    hint: {
+      phone:
+        'So kann Heimro die Nummer später nicht anrufen. Nur eine Nummer eingeben, zum Beispiel 030 23125000, und alles andere in die Notiz schreiben. Speichern geht trotzdem.',
+      email:
+        'So kann Heimro später keine E-Mail schreiben. Genau eine Adresse eingeben, zum Beispiel name@example.org. Speichern geht trotzdem.',
+      website:
+        'So kann Heimro die Website später nicht öffnen. Nur die Adresse eingeben, zum Beispiel www.example.org. Speichern geht trotzdem.',
+    },
+    // Above the save button, as the marked fields may be out of view; `fields` lists their labels.
+    refused: 'Nicht gespeichert. Diese Angaben prüfen: {{fields}}.',
+    // After "Neu laden" found that an uncertain save did not land; saving is open again.
+    notSaved:
+      'Nicht gespeichert. Heimro hat nachgesehen: Die Eingaben sind noch nicht übernommen. Erneut „Speichern“ tippen.',
+  },
+  // Asked before a form with unsaved input is left (#472).
+  discardChanges: {
+    title: 'Eingaben verwerfen?',
+    unsaved: 'Die Eingaben sind noch nicht gespeichert. Nach dem Verwerfen sind sie weg.',
+    // After a save whose outcome is open.
+    maybeSaved:
+      'Vielleicht sind die Eingaben schon gespeichert. Nach dem Verwerfen zuerst nachsehen, ob sie da sind. Nur wenn sie fehlen, sie erneut eingeben.',
+    keep: 'Weiter bearbeiten',
+    discard: 'Verwerfen',
   },
   // The backup screen (#284). Failures of a backup are under `backupFailure` and `dataOperation`,
   // the question before a backup in safe mode under `safeModeBackupConfirmation`.
@@ -1272,10 +1328,17 @@ export const de = {
       notFound:
         'Dieses Foto gibt es nicht mehr, zum Beispiel weil es gelöscht wurde. Zu „Home“ wechseln und das Foto über seine Wand öffnen.',
     },
+    contact: {
+      notFoundTitle: 'Kontakt nicht gefunden',
+      notFound:
+        'Diesen Kontakt gibt es nicht mehr, zum Beispiel weil er gelöscht wurde. Zurück zur Liste gehen und einen anderen auswählen.',
+    },
     dataUnavailableTitle: 'Daten nicht geladen',
     dataUnavailable:
       'Heimro konnte die Daten beim Start nicht öffnen und zeigt deshalb nichts an. Heimro hat die Daten nicht gelöscht. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen.',
     toHome: 'Zu Home',
+    // In place of `toHome` for a contact, whose list is on the Documents tab.
+    toContacts: 'Zurück zur Liste',
   },
   supportData: {
     // The file name of the support data ZIP, without `.zip`. It says that the file is no backup

@@ -7,7 +7,7 @@
  * above shows.
  */
 import type { ParseKeys } from 'i18next';
-import { router } from 'expo-router';
+import { router, type Href } from 'expo-router';
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { StyleSheet, Text, View } from 'react-native';
@@ -21,7 +21,7 @@ import { useReloadOnReturn } from '../navigation/use-reload-on-return';
 import { ActionButton } from '../ui/action-button';
 import { lookUpRouteEntity, type FindEntity, type RouteParam } from './route-entity';
 
-/** The route Home sits on; every error offers the way back to it. */
+/** The route Home sits on; an error offers the way back to it unless the screen names another. */
 const HOME_ROUTE = '/';
 
 /** Stands in for the reload on return where a screen switched it off; module level, so stable. */
@@ -39,6 +39,14 @@ export interface NotFoundKeys {
   readonly message: RouteEntityKey;
 }
 
+/** Where the button below every error leads. */
+export interface WayOut {
+  readonly label: RouteEntityKey;
+  readonly route: Href;
+}
+
+const TO_HOME: WayOut = { label: 'routeEntity.toHome', route: HOME_ROUTE };
+
 /** Props of `RouteEntityScreen`. */
 export interface RouteEntityScreenProps<Entity> {
   /** The ID parameter of the route, as `useLocalSearchParams` hands it over. */
@@ -46,6 +54,8 @@ export interface RouteEntityScreenProps<Entity> {
   /** Reads the entity; a stable function (module level), so the lookup runs once per ID. */
   readonly find: FindEntity<Entity>;
   readonly notFound: NotFoundKeys;
+  /** The way out of an error (default: Home), for an entity whose list is on another tab. */
+  readonly wayOut?: WayOut;
   /**
    * Whether to look the entity up again when the user comes back to the screen (default: yes).
    * A form switches it off: a failed read on return would replace the form with the error view,
@@ -70,6 +80,7 @@ export function RouteEntityScreen<Entity>({
   param,
   find,
   notFound,
+  wayOut = TO_HOME,
   reloadOnReturn = true,
   fill = false,
   children,
@@ -95,17 +106,18 @@ export function RouteEntityScreen<Entity>({
         </View>
       );
     case 'not-found':
-      return <RouteEntityError title={notFound.title} message={notFound.message} />;
+      return <RouteEntityError title={notFound.title} message={notFound.message} wayOut={wayOut} />;
     case 'data-unavailable':
       if (repairProblem !== null) return <RepairFailedNotice state={repairProblem} />;
       return (
         <RouteEntityError
           title="routeEntity.dataUnavailableTitle"
           message="routeEntity.dataUnavailable"
+          wayOut={wayOut}
         />
       );
     case 'failed':
-      return <ReadFailure error={lookup.error} onRetry={retry} />;
+      return <ReadFailure error={lookup.error} onRetry={retry} wayOut={wayOut} />;
   }
 }
 
@@ -113,28 +125,31 @@ export function RouteEntityScreen<Entity>({
 function ReadFailure({
   error,
   onRetry,
+  wayOut,
 }: {
   readonly error: unknown;
   readonly onRetry: () => void;
+  readonly wayOut: WayOut;
 }) {
   const { title, message, action } = repositoryErrorKeys(error);
   // A read never fails for lack of storage (only a write maps to `manage-storage`); should it
-  // anyhow, reading again is no fix, so the screen offers only the way back to Home.
+  // anyhow, reading again is no fix, so the screen offers only the way out.
   const retry =
     action !== null && action.kind !== 'manage-storage'
       ? { label: action.label, onPress: onRetry }
       : null;
-  return <RouteEntityError title={title} message={message} retry={retry} />;
+  return <RouteEntityError title={title} message={message} retry={retry} wayOut={wayOut} />;
 }
 
 interface RouteEntityErrorProps {
   readonly title: ErrorTextKey;
   readonly message: ErrorTextKey;
   readonly retry?: { readonly label: ErrorTextKey; readonly onPress: () => void } | null;
+  readonly wayOut: WayOut;
 }
 
-/** An error in the screen's body: title, message, an optional retry and the way back to Home. */
-function RouteEntityError({ title, message, retry = null }: RouteEntityErrorProps) {
+/** An error in the screen's body: title, message, an optional retry and the way out. */
+function RouteEntityError({ title, message, retry = null, wayOut }: RouteEntityErrorProps) {
   const { t } = useTranslation();
   return (
     <View style={styles.container}>
@@ -143,7 +158,7 @@ function RouteEntityError({ title, message, retry = null }: RouteEntityErrorProp
       </Text>
       <Text style={styles.message}>{t(message)}</Text>
       {retry === null ? null : <ActionButton label={t(retry.label)} onPress={retry.onPress} />}
-      <ActionButton label={t('routeEntity.toHome')} onPress={() => router.dismissTo(HOME_ROUTE)} />
+      <ActionButton label={t(wayOut.label)} onPress={() => router.dismissTo(wayOut.route)} />
     </View>
   );
 }
