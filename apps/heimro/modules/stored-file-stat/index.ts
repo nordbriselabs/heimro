@@ -1,10 +1,11 @@
 /**
  * Adapter: the `FileStat` port over the local Expo module `StoredFileStat` (ADR-0015).
  *
- * The native code (`ios/`, `android/`) calls `lstat(2)`, `realpath(3)`, `opendir`/`readdir` and
- * `unlink(2)` on iOS, and `java.nio.file` and `android.system.Os.unlink` on Android. `list`,
- * `unlink` and the `mtimeMs` of a file are the additions of ADR-0026 point 5. This wrapper adds the
- * parts that can be tested in Jest:
+ * The native code (`ios/`, `android/`) calls `lstat(2)`, `realpath(3)`, `opendir`/`readdir`,
+ * `unlink(2)` and `rmdir(2)` on iOS, and `java.nio.file`, `android.system.Os.unlink` and
+ * `android.system.Os.remove` on Android. `list`, `unlink`, `removeEmptyDirectory` (#572) and the
+ * `mtimeMs` of a file are the additions of ADR-0026 point 5. This wrapper adds the parts that can be
+ * tested in Jest:
  * - It refuses a path before any native call unless it is absolute, holds no NUL and has no
  *   trailing `/`, no empty, `.` or `..` segment (ADR-0015, section 1).
  * - It replaces every native error with its own error that has a fixed message, no `cause` and
@@ -71,6 +72,7 @@ interface NativeStoredFileStat {
   realpath(path: string): unknown;
   list(path: string): unknown;
   unlink(path: string): unknown;
+  removeEmptyDirectory(path: string): unknown;
 }
 
 /**
@@ -83,6 +85,7 @@ export type FileStatOperation =
   | 'realpath'
   | 'list'
   | 'unlink'
+  | 'removeEmptyDirectory'
   | 'createDirectory'
   | 'writeNewFile'
   | 'copyNewFile'
@@ -159,6 +162,10 @@ export function loadStoredFileStat(): FileTree {
     unlink: (path) => {
       // `unlink` reports nothing; only whether it threw counts.
       callNative('unlink', path, native);
+    },
+    removeEmptyDirectory: (path) => {
+      // Like `unlink`. On a build from before #572 the function is missing, and the call throws too.
+      callNative('removeEmptyDirectory', path, native);
     },
   };
 }

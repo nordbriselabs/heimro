@@ -126,7 +126,7 @@ describe('createExpoFolderWithLinksRemoval', () => {
     expect(container.changes.every((path) => path.startsWith(inDocuments(NAME)))).toBe(true);
   });
 
-  it('gives only empty folders to expo, whose delete follows links on Android', () => {
+  it('deletes a folder only once it is empty', () => {
     addLinks();
     const deletedFolders: string[] = [];
     container.beforeCall = (call) => {
@@ -170,10 +170,9 @@ describe('createExpoFolderWithLinksRemoval', () => {
     ]);
   });
 
-  // Expo puts the `file://` URI (Android) or the system's text (iOS) into its message; the messages of
-  // our native module can hold a path too, and its wrapper drops them.
+  // The messages of a native module can hold a path; the wrapper of ours drops them.
   it.each([
-    ['delete', { name: 'FolderDeleteFailedError', code: 'folderDeleteFailed' }],
+    ['delete', { name: 'FileStatFailedError', operation: 'removeEmptyDirectory' }],
     ['unlink', { name: 'FileStatFailedError', operation: 'unlink' }],
     ['list', { name: 'FileStatFailedError', operation: 'list' }],
     ['lstat', { name: 'FileStatFailedError', operation: 'lstat' }],

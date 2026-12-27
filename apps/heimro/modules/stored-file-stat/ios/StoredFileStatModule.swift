@@ -1,14 +1,14 @@
 // The native side of the `FileTree` port on iOS (ADR-0015, sections 2 and 3; ADR-0026 point 5):
 // `lstat(2)` without following links, `realpath(3)`, a folder listing over `readdir` with a
-// non-following `fstatat` per entry, and `unlink(2)`, as synchronous functions over plain absolute
-// paths; and the asynchronous `syncToStorage` of ADR-0035 §2 (`open`, `fstat`, `fsync`,
-// `fcntl(F_FULLFSYNC)`, `close`) and `copyNewFile` of ADR-0060 §3 (`open`, `fstat`, `read`, `write`,
-// `close`).
+// non-following `fstatat` per entry, `unlink(2)`, and `rmdir(2)` for an empty folder (#572), as
+// synchronous functions over plain absolute paths; and the asynchronous `syncToStorage` of
+// ADR-0035 §2 (`open`, `fstat`, `fsync`, `fcntl(F_FULLFSYNC)`, `close`) and `copyNewFile` of
+// ADR-0060 §3 (`open`, `fstat`, `read`, `write`, `close`).
 //
 // - No `FileManager` and no `fileSystemRepresentation`: the first turns errors into booleans, the
 //   second raises an Objective-C exception on a path it cannot represent, which Swift cannot catch.
 // - "No entry" is only `ENOENT`, and only `lstat` returns nil for it. Every other error, and every
-//   error of `realpath`, `list` and `unlink`, throws `ERR_FILE_STAT`.
+//   error of `realpath`, `list`, `unlink` and `removeEmptyDirectory`, throws `ERR_FILE_STAT`.
 // - No error holds the path: the only exception thrown is `FileStatException`, whose reason is
 //   fixed and carries the errno name as diagnostic, with no cause.
 
@@ -27,7 +27,7 @@ internal final class FileStatException: GenericException<String>, @unchecked Sen
   }
 }
 
-/// The local Expo module `StoredFileStat` (ADR-0015, extended by ADR-0026 point 5). Four
+/// The local Expo module `StoredFileStat` (ADR-0015, extended by ADR-0026 point 5). Five
 /// synchronous functions, plus `createDirectory` and the asynchronous `writeNewFile` of ADR-0040,
 /// the asynchronous `copyNewFile` of ADR-0060 §3 and `syncToStorage` of ADR-0035 §2; Debug builds
 /// add the functions of the device self-tests (ADR-0015 §7, #205; ADR-0040 §5).
@@ -55,6 +55,10 @@ public final class StoredFileStatModule: Module {
 
     Function("unlink") { (path: String) throws in
       try guarded { try unlinkEntry(path) }
+    }
+
+    Function("removeEmptyDirectory") { (path: String) throws in
+      try guarded { try removeEmptyDirectoryEntry(path) }
     }
 
     // ADR-0040: the writing functions of the live `StoredFileWrites` port.
@@ -273,6 +277,21 @@ private func unlinkEntry(_ path: String) throws {
   try refuseNul(path)
   let failure: Int32? = path.withCString { cPath in
     unlink(cPath) == 0 ? nil : errno
+  }
+  if let failure {
+    throw FileStatException(errnoName(failure))
+  }
+}
+
+/// Removes the empty folder at `path` with `rmdir(2)` (ADR-0026 point 5, #572). It never recurses: a
+/// folder with entries fails (`ENOTEMPTY`) and keeps them all. It removes only a folder and does not
+/// follow a link in the last component: a link or a file at `path` fails (`ENOTDIR`) and stays, and
+/// so does the link's target. Every error throws.
+private func removeEmptyDirectoryEntry(_ path: String) throws {
+  try refuseNul(path)
+  // errno is read inside the closure, right after the failing call, before anything can change it.
+  let failure: Int32? = path.withCString { cPath in
+    rmdir(cPath) == 0 ? nil : errno
   }
   if let failure {
     throw FileStatException(errnoName(failure))
@@ -619,6 +638,8 @@ internal func errnoName(_ value: Int32) -> String {
   case EBADF: return "EBADF"
   case EMFILE: return "EMFILE"
   case ENFILE: return "ENFILE"
+  // `rmdir` of a folder with entries (#572).
+  case ENOTEMPTY: return "ENOTEMPTY"
   // The values `mkdir`, `open` with `O_CREAT | O_EXCL`, `write` and `close` add (ADR-0040).
   case EEXIST: return "EEXIST"
   case ENOSPC: return "ENOSPC"

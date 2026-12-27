@@ -287,9 +287,10 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   only, each behind its own guard file against a native crash: lazily inside the start cleanup run,
   which nothing waits for (ADR-0025), and in the start repair of an interrupted restore, before the
   database is opened (ADR-0046). A start that needs no repair loads it only in the cleanup run.
-  ADR-0026 point 5 adds `mtimeMs` on `file` entries, `list` (never follows a link) and `unlink`
-  (never removes a folder); they sit in `FileTree`, which extends `FileStat`, so adapters that
-  only read file facts keep taking a `FileStat`.
+  ADR-0026 point 5 adds `mtimeMs` on `file` entries, `list` (never follows a link), `unlink`
+  (never removes a folder) and `removeEmptyDirectory` (the only way the app deletes a folder: never
+  recursive, never through a link, #572); they sit in `FileTree`, which extends `FileStat`, so
+  adapters that only read file facts keep taking a `FileStat`.
   Its asynchronous `syncToStorage` (`fsync` of a stored file and its folders up to `data/`) is
   injected as the separate `FileSync` interface (`apps/heimro/services/files/file-sync.ts`); the
   save path loads the module on its first save, and a load failure fails that save (ADR-0035).

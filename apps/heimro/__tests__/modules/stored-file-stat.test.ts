@@ -16,6 +16,7 @@ interface FakeNative {
   realpathResult: unknown;
   listResult: unknown;
   unlinkResult: unknown;
+  removeEmptyDirectoryResult: unknown;
   /** If set, every native function throws its `thrown`, which may be any value, null included. */
   callError: { readonly thrown: unknown } | null;
 }
@@ -30,6 +31,7 @@ jest.mock('expo', () => {
     realpathResult: '/',
     listResult: [],
     unlinkResult: undefined,
+    removeEmptyDirectoryResult: undefined,
     callError: null,
   };
   const native = {
@@ -52,6 +54,11 @@ jest.mock('expo', () => {
       fake.calls.push(`unlink ${path}`);
       if (fake.callError !== null) throw fake.callError.thrown;
       return fake.unlinkResult;
+    },
+    removeEmptyDirectory(path: string): unknown {
+      fake.calls.push(`removeEmptyDirectory ${path}`);
+      if (fake.callError !== null) throw fake.callError.thrown;
+      return fake.removeEmptyDirectoryResult;
     },
   };
   return {
@@ -104,6 +111,7 @@ beforeEach(() => {
   fake.realpathResult = '/';
   fake.listResult = [];
   fake.unlinkResult = undefined;
+  fake.removeEmptyDirectoryResult = undefined;
   fake.callError = null;
 });
 
@@ -380,7 +388,33 @@ describe('unlink', () => {
   });
 });
 
-const OPERATIONS = ['lstat', 'realpath', 'list', 'unlink'] as const;
+describe('removeEmptyDirectory', () => {
+  it.each([undefined, null])('passes the path unchanged and returns nothing for %s', (native) => {
+    fake.removeEmptyDirectoryResult = native;
+
+    const result: unknown = loadStoredFileStat().removeEmptyDirectory('/data/backup work');
+
+    expect(result).toBeUndefined();
+    expect(fake.calls).toEqual([
+      'require StoredFileStat',
+      'removeEmptyDirectory /data/backup work',
+    ]);
+  });
+
+  it('throws when the native code refuses a folder with entries, with the errno name only', () => {
+    fake.callError = {
+      thrown: nativeError(`rmdir ${SECRET_PATH} failed [diagnostic: ENOTEMPTY]`),
+    };
+
+    const error = thrownBy(() => loadStoredFileStat().removeEmptyDirectory('/data/backup-work'));
+
+    expect(error).toBeInstanceOf(FileStatFailedError);
+    expect(error).toMatchObject({ operation: 'removeEmptyDirectory', diagnostic: 'ENOTEMPTY' });
+    expectNothingNative(error);
+  });
+});
+
+const OPERATIONS = ['lstat', 'realpath', 'list', 'unlink', 'removeEmptyDirectory'] as const;
 
 describe.each(OPERATIONS)('%s refuses a path before any native call', (op) => {
   it.each([

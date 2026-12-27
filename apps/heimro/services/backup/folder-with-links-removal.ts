@@ -15,14 +15,15 @@
  * - An entry that is no file, folder or link stays, and so do the folders that hold it. Everything
  *   else goes, and the result says how many stayed.
  * - A folder goes only when it is empty, the chosen one last. So whatever stops the delete, the rest
- *   stays under the chosen name, and the same call finishes it later.
+ *   stays under the chosen name, and the same call finishes it later. Its delete is the native
+ *   `removeEmptyDirectory` (#572): it never recurses and never follows a link at the path, so a folder
+ *   filled or swapped for a link after the last check costs nothing in it or behind the link.
  *
  * **What it cannot rule out:** the checks and the delete are separate calls on paths. If something
- * swaps a folder on the way for a link, or fills an empty one, between the last check and the
- * delete, that delete acts on what is there then. Nothing of ours can: all calls are synchronous and
- * the caller holds the data lock. Closing the gap for a swapped folder on the way needs `openat` and
- * `unlinkat`. `android.system.Os` offers no `openat` (ADR-0040), so on Android that takes NDK code of
- * our own.
+ * swaps a folder on the way for a link between the last check and the delete, that delete acts on
+ * what is there then. Nothing of ours can: all calls are synchronous and the caller holds the data
+ * lock. Closing the gap needs `openat` and `unlinkat`. `android.system.Os` offers no `openat`
+ * (ADR-0040), so on Android that takes NDK code of our own.
  */
 import { DATA_FOLDER, joinPath } from '../database/paths';
 import type { FileTree } from '../files/file-stat';
@@ -41,8 +42,6 @@ export interface FolderWithLinksRemovalOptions {
   readonly tree: FileTree;
   /** The app's document directory, a plain absolute path without trailing `/`. */
   readonly documentDirectory: string;
-  /** Deletes the folder at `path`, which was just found empty. Throws if it fails. */
-  readonly removeEmptyDirectory: (path: string) => void;
 }
 
 /** How the delete ended, if no step failed. */
@@ -93,10 +92,10 @@ function removeTree(options: FolderWithLinksRemovalOptions, directory: string): 
   if (left > 0) return left;
   confirmDirectory(tree, directory);
   confirmRealPath(options, directory);
-  // Last, because expo's delete recurses and follows links on Android: this listing throws for a link
-  // at the path and shows an entry added since.
+  // This listing throws for a link at the path and shows an entry added since. The delete itself
+  // refuses both as well, but with no more than a native error.
   if (tree.list(directory).length > 0) throw new DirectoryNotEmptyError();
-  options.removeEmptyDirectory(directory);
+  tree.removeEmptyDirectory(directory);
   return 0;
 }
 

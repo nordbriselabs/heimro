@@ -324,6 +324,28 @@ Keeping one costs storage, deleting one may cost the only copy of a photo.
   an empty folder. Existing callers (the backup adapter of #152) keep working: the field and the
   functions are new, nothing is renamed or removed.
 
+- **Addendum (#572, additive): `removeEmptyDirectory(path)`.** expo-file-system's
+  `Directory.delete()` deletes recursively, and on Android it follows links (`deleteRecursively()`,
+  read in 58.0.18). A folder that was checked and found empty, but is filled or swapped for a link to
+  `data/` right before the delete, would lose that content. So the module gains a synchronous call
+  that removes one empty folder, under the path and error rules above:
+
+  | Function               | iOS (Swift) | Android (Kotlin)                                                                    |
+  | ---------------------- | ----------- | ----------------------------------------------------------------------------------- |
+  | `removeEmptyDirectory` | `rmdir(2)`  | a non-following `lstat` must report a folder, then `android.system.Os.remove(path)` |
+  - A folder with entries throws (`ENOTEMPTY`) and keeps them all.
+  - A link at the path is never followed, and its target is never touched. iOS throws (`ENOTDIR`) and
+    the link stays. Android throws the same from its `lstat`. That check is needed because `Os.remove`
+    also removes a file or a link (`android.system.Os` has no `rmdir`). If a link takes the folder's
+    place between the two calls, the link itself is removed and the call returns; a file that does
+    so is removed too. Only our own process can write there, all calls are synchronous, and the
+    data lock is held, so nothing of ours can do that.
+  - Every folder the app deletes goes through it: the user's delete of a folder with links (#495),
+    `removeDirectory` of the leftover cleanup, and the cache folders of `expo-support-data.ts`. The
+    checks before each delete stay. `Directory.delete()` is not used any more.
+  - Not covered: a parent folder swapped for a link between the last check and the delete. That needs
+    `openat`/`unlinkat`, on Android with NDK code of our own (ADR-0040).
+
 - Deletion follows point 4's file service rules. The cleanup deletes only through the listed
   relative path, never through a path built from a row.
 - **Kept orphans** (founder choice 3a, 2026-12-06): files the cleanup keeps by D1, D4 or D5 stay
