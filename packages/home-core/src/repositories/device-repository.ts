@@ -1,0 +1,247 @@
+import { asc, eq } from 'drizzle-orm';
+import {
+  checkDeviceInput,
+  checkDevicePatch,
+  type Device,
+  type DeviceInput,
+  type DevicePatch,
+} from '../entities/device';
+import type { Result, ValidationError } from '../entities/validation';
+import { device } from '../schema/records';
+import {
+  insertEntity,
+  readActiveRow,
+  refuseNonStringId,
+  updateEntity,
+} from '../store/entity-writes';
+import { writeTransaction } from '../store/transaction';
+import type { EntityId } from '../sync';
+import { requireActiveAssignment, requireActiveProperty } from './chain';
+import { requireLinkableContact } from './contact-link';
+import type { RepositoryContext } from './context';
+import { entityColumns, readRows, whereActive } from './reads';
+
+/** The order of every list: oldest first, equal times by ID. */
+const LIST_ORDER = [asc(device.createdAt), asc(device.id)];
+
+/** A column a list filters by. */
+type ListColumn = typeof device.propertyId | typeof device.roomId | typeof device.contactId;
+
+/**
+ * Stores and reads the Devices of a Property and its Rooms, e.g. a heating or a washing machine
+ * (spec F5, "Data model"). Every read sees active rows only; a Device in the trash counts as not
+ * there, and every read refuses an ID that is no string before any SQL (`invalidId`, a programmer
+ * error).
+ *
+ * A Device always belongs to one Property, which never changes, and optionally to one Room of it.
+ * `update` changes the form fields only. The Room changes through `setRoom` and the Contact who
+ * installed it through `setContact`, each with its full check in the same transaction.
+ *
+ * Not here yet: deleting and restoring.
+ */
+export interface DeviceRepository {
+  /**
+   * Checks `input` with the rules of #465 (`checkDeviceInput`) and stores the Device under `id`,
+   * with its `change_log` entry, in one transaction. Left-out optional fields are stored as
+   * `null`.
+   *
+   * The transaction checks first, from the Room up, that the Room, its Floor and the Property are
+   * there, not in the trash and belong together (`requireActiveAssignment`), then the Contact as
+   * `setContact` does: a Contact of another Property becomes a Contact for all, with an `update`
+   * entry of its own. If the create fails after that, the Contact stays as it was.
+   *
+   * `id` is a lowercase UUID v7 (ADR-0007) from the caller's `IdGenerator`, created before the
+   * first try; a retry after a failed write passes the same one. Any other `id` is a programmer
+   * error that `insertEntity` refuses inside the transaction (`invalidId`), after the checks
+   * above; the transaction rolls back and nothing is written.
+   *
+   * @returns The stored Device, or every invalid field; then nothing is read or written.
+   * @throws {DatabaseError} `entity-not-found` or `entity-deleted` naming the first row that is
+   *   missing or in the trash: the `room`, its `floor`, the `property`, then the `contact`.
+   *   `assignment-mismatch` (`device`, `property_id`) for a Room of another Property.
+   *   `entity-exists` if `id` is stored already, active or in the trash: after a retry, the first
+   *   try landed. Nothing is written after any of them. `write-failed` or `rollback-failed` from
+   *   the write transaction.
+   */
+  create(id: EntityId, input: DeviceInput): Result<Device, ValidationError<keyof DeviceInput>>;
+
+  /**
+   * The active Device `id`; null if there is none or it is in the trash.
+   *
+   * @throws {DatabaseError} `read-failed` if the driver throws.
+   * @throws {EntityWriteRejectedError} `invalidId` naming the compared column, before any SQL,
+   *   for an ID that is no string (a programmer error). Any string passes: older IDs stay readable.
+   */
+  findById(id: EntityId): Device | null;
+
+  /**
+   * Every active Device of the Property `propertyId`, with or without a Room. Oldest first: by
+   * `created_at`, then by `id`, so equal times keep one order. It does not follow the name: SQLite
+   * would compare names byte by byte, so a list by name is sorted by the app with the user's
+   * locale. Empty if there is none or the Property is missing; the Property itself is not checked.
+   *
+   * @throws as `findById`.
+   */
+  listByProperty(propertyId: EntityId): readonly Device[];
+
+  /** Every active Device that stands in the Room `roomId`. Order and errors as `listByProperty`. */
+  listByRoom(roomId: EntityId): readonly Device[];
+
+  /**
+   * Every active Device the Contact `contactId` installed, in every Property: a Contact for all
+   * can be linked from several. Order and errors as `listByProperty`; the Contact itself is not
+   * checked, so the Devices linked to a Contact in the trash are listed too.
+   */
+  listByContact(contactId: EntityId): readonly Device[];
+
+  /**
+   * Checks the given fields of `patch` with the rules of `create` and changes them in one
+   * transaction, with an `update` entry naming the changed columns. Only the fields of
+   * `DevicePatch` change; other keys are dropped, so the Device keeps its Property, its Room and
+   * its Contact. A patch that changes no value writes nothing, no row and no entry.
+   *
+   * Like every `update`, it checks only the row itself: not its Property or Room, and not its
+   * Contact. So a Device whose Contact is in the trash can still be changed, and it keeps the
+   * link.
+   *
+   * @returns The stored Device, or every invalid field; then nothing is read or written.
+   * @throws {DatabaseError} `entity-not-found` or `entity-deleted` if `id` is missing or in the
+   *   trash; nothing is written. `write-failed` or `rollback-failed` from the write transaction.
+   */
+  update(id: EntityId, patch: DevicePatch): Result<Device, ValidationError<keyof DevicePatch>>;
+
+  /**
+   * Moves the Device `id` to the Room `roomId`, or takes it out of its Room with `null`, in one
+   * transaction with an `update` entry naming `room_id`. The Property stays: only a Room of the
+   * Device's own Property is accepted. The Room it already has writes nothing.
+   *
+   * Checked in this order, with the full check of `create`, also for `null` and for the Room it
+   * already has: the Device is active; the Room and its Floor are active and lead to the Device's
+   * Property; that Property is active. Only `null` removes the Room: `undefined` from an untyped
+   * caller is refused as `invalidId` like any ID that is no string.
+   *
+   * Documents of the Device are not moved along yet; that comes with the Document repository.
+   *
+   * @returns The stored Device. No `Result`, since there is no input to validate.
+   * @throws {EntityWriteRejectedError} `invalidId` (`device` or `room`, `id`) for an ID that is no
+   *   string, before its SQL. Nothing is written.
+   * @throws {DatabaseError} `entity-not-found` or `entity-deleted` naming the `device` or the
+   *   first row of the chain that is missing or in the trash (`room`, `floor`, `property`).
+   *   `assignment-mismatch` (`device`, `property_id`) for a Room of another Property. Nothing is
+   *   written after either. `write-failed` or `rollback-failed` from the write transaction.
+   */
+  setRoom(id: EntityId, roomId: EntityId | null): Device;
+
+  /**
+   * Links the Contact `contactId` to the Device `id` as the one who installed it, replaces the
+   * linked one, or removes the link with `null`, in one transaction with an `update` entry naming
+   * `contact_id`. The Contact it already has writes no Device row.
+   *
+   * To link, the transaction checks in this order: the Device is active, its Property is active,
+   * the Contact is active. A Contact of another Property becomes a Contact for all: its
+   * `property_id` is set to NULL in the same transaction, with an `update` entry of its own
+   * (`requireLinkableContact`), and stays so when the link is removed later. If the transaction
+   * fails, the Contact stays as it was.
+   *
+   * Removing the link checks the Device only, so a link to a Contact in the trash can be removed.
+   * Only `null` removes it: `undefined` from an untyped caller is refused as `invalidId`.
+   *
+   * @returns The stored Device. No `Result`, since there is no input to validate.
+   * @throws {EntityWriteRejectedError} `invalidId` (`device` or `contact`, `id`) for an ID that is
+   *   no string, before its SQL. Nothing is written.
+   * @throws {DatabaseError} `entity-not-found` or `entity-deleted` naming the `device`, its
+   *   `property` or the `contact`; nothing is written. `write-failed` or `rollback-failed` from
+   *   the write transaction.
+   */
+  setContact(id: EntityId, contactId: EntityId | null): Device;
+}
+
+/**
+ * Facade: the Device repository over the write path of #47, the chain checks and the central
+ * reads. Its one write of another table is `contact.property_id` (`requireLinkableContact`).
+ */
+export function createDeviceRepository(context: RepositoryContext): DeviceRepository {
+  /** The active Devices whose `column` is `id`, in `LIST_ORDER`. */
+  const listWhere = (column: ListColumn, id: EntityId): readonly Device[] => {
+    refuseNonStringId('device', column.name, id);
+    return readRows('device', () =>
+      context.db
+        .select(entityColumns(device))
+        .from(device)
+        .where(whereActive(device, eq(column, id)))
+        .orderBy(...LIST_ORDER)
+        .all(),
+    );
+  };
+
+  return {
+    create(id, input) {
+      const checked = checkDeviceInput(input);
+      if (!checked.ok) return checked;
+      const fields = checked.value;
+      const stored = writeTransaction(context, (writer) => {
+        requireActiveAssignment(writer, 'device', { ...fields, wallId: null });
+        if (fields.contactId !== null) {
+          requireLinkableContact(writer, fields.contactId, fields.propertyId);
+        }
+        return insertEntity(writer, 'device', { id, ...fields });
+      });
+      return { ok: true, value: stored };
+    },
+
+    findById(id) {
+      refuseNonStringId('device', device.id.name, id);
+      const [row] = readRows('device', () =>
+        context.db
+          .select(entityColumns(device))
+          .from(device)
+          .where(whereActive(device, eq(device.id, id)))
+          .limit(1)
+          .all(),
+      );
+      return row ?? null;
+    },
+
+    listByProperty: (propertyId) => listWhere(device.propertyId, propertyId),
+
+    listByRoom: (roomId) => listWhere(device.roomId, roomId),
+
+    listByContact: (contactId) => listWhere(device.contactId, contactId),
+
+    update(id, patch) {
+      const checked = checkDevicePatch(patch);
+      if (!checked.ok) return checked;
+      const stored = writeTransaction(
+        context,
+        (writer) => updateEntity(writer, 'device', id, checked.value).row,
+      );
+      return { ok: true, value: stored };
+    },
+
+    setRoom(id, roomId) {
+      return writeTransaction(context, (writer) => {
+        const stored = readActiveRow(writer, 'device', id);
+        // Also for `null` and an unchanged Room: the full check, up to the Property. Strictly
+        // `null` removes the Room; `undefined` reaches `readActiveRow` and is refused.
+        requireActiveAssignment(writer, 'device', {
+          propertyId: stored.propertyId,
+          roomId,
+          wallId: null,
+        });
+        return updateEntity(writer, 'device', id, { roomId }).row;
+      });
+    },
+
+    setContact(id, contactId) {
+      return writeTransaction(context, (writer) => {
+        const stored = readActiveRow(writer, 'device', id);
+        // Strictly `null`: `undefined` reaches `readActiveRow` and is refused as `invalidId`.
+        if (contactId !== null) {
+          requireActiveProperty(writer, stored.propertyId);
+          requireLinkableContact(writer, contactId, stored.propertyId);
+        }
+        return updateEntity(writer, 'device', id, { contactId }).row;
+      });
+    },
+  };
+}

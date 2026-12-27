@@ -41,7 +41,10 @@ export type ContactTrade = (typeof CONTACT_TRADES)[number];
  * is a contact for all and shows up in every Property's list.
  */
 export interface Contact extends SyncFields {
-  /** Column `property_id`; `null` for a contact for all. Never changes after the create. */
+  /**
+   * Column `property_id`; `null` for a contact for all. No patch changes it. It only ever becomes
+   * `null`: when a row of another Property links the Contact (`requireLinkableContact`).
+   */
   propertyId: EntityId | null;
   /** The person or, without one, the company; a single line. */
   name: string;
@@ -127,9 +130,9 @@ export function checkContactInput(
 /**
  * What an update of a Contact may change: everything the form shows. A field left out or
  * `undefined` keeps its stored value; `null` (or a blank text) clears an optional one. There is no
- * `propertyId`: a Contact stays with its Property, or for all, as it was created. Moving one would
- * have to check every Device, Document and Event that names it (`contact_id` links stay within one
- * Property); "applies to all from now on" comes with those links.
+ * `propertyId`: no update moves a Contact. Moving one would have to check every Device, Document
+ * and Event that names it (`contact_id` links stay within one Property). A Contact of a Property
+ * becomes one for all only when a row of another Property links it (`requireLinkableContact`).
  */
 export interface ContactPatch {
   name?: string;

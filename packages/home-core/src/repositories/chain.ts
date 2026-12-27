@@ -10,10 +10,11 @@
  * rows, so the first row that fails decides the error. Every read goes through `readActiveRow`,
  * whose write lock keeps the answer until COMMIT; there is no second read logic.
  *
- * A row that copies parent IDs checks them with `requireActiveAssignment` (Photo; later Event and
- * Device): on top of the walk, each copied ID must equal the one the stored chain leads to
+ * A row that copies parent IDs checks them with `requireActiveAssignment` (Photo and Device; later
+ * Event): on top of the walk, each copied ID must equal the one the stored chain leads to
  * (`assignment-mismatch`). Document's `device_id` and Material's room and wall without a Property
- * need checks of their own. No `update` changes a copied parent ID.
+ * need checks of their own. No `update` changes a copied parent ID; a Device changes its Room
+ * only through `DeviceRepository.setRoom`, which runs the same check again.
  */
 import { DatabaseError } from '../database/errors';
 import type { Floor } from '../entities/floor';

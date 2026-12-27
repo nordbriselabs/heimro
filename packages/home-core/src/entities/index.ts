@@ -93,3 +93,4 @@ export {
   type PhotoPatch,
   type PhotoStage,
 } from './photo';
+export type { Device, DeviceInput, DevicePatch } from './device';
