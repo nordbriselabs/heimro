@@ -109,8 +109,26 @@ export function stripAndVerifyJpeg(bytes: Uint8Array, target: PixelSize): JpegCh
  * Exported for its own tests; the app calls `stripAndVerifyJpeg`.
  */
 export function verifyStrippedJpeg(bytes: Uint8Array, target: PixelSize): JpegCheckResult {
+  const frame = strippedFrame(bytes);
+  if (frame?.widthPx !== target.widthPx || frame.heightPx !== target.heightPx) {
+    return refused('verification-failed');
+  }
+  const jpeg = { bytes, widthPx: frame.widthPx, heightPx: frame.heightPx } as VerifiedJpeg;
+  return { ok: true, jpeg };
+}
+
+/**
+ * Whether `bytes` pass the checks of `verifyStrippedJpeg` at any size: for a stored photo whose size
+ * is not known, before a copy of it leaves the app (ADR-0060 §6). Gives no `VerifiedJpeg`.
+ */
+export function isStrippedJpeg(bytes: Uint8Array): boolean {
+  return strippedFrame(bytes) !== null;
+}
+
+/** The frame header of `bytes` if they pass every check of the verify pass but the size, else null. */
+function strippedFrame(bytes: Uint8Array): FrameHeader | null {
   const structure = readJpegSegments(bytes);
-  if (structure === null) return refused('verification-failed');
+  if (structure === null) return null;
   const { segments } = structure;
   const endsWithEoi = structure.endOfImage === bytes.length;
   const firstScan = segments.find((segment) => segment.marker === Marker.SOS);
@@ -120,12 +138,8 @@ export function verifyStrippedJpeg(bytes: Uint8Array, target: PixelSize): JpegCh
     frame !== null &&
     firstScan !== undefined &&
     segments.every((segment) => passesVerification(segment, frame)) &&
-    !containsAscii(bytesBefore(bytes, firstScan), EXIF_IDENTIFIER) &&
-    frame.widthPx === target.widthPx &&
-    frame.heightPx === target.heightPx;
-  if (!valid) return refused('verification-failed');
-  const jpeg = { bytes, widthPx: frame.widthPx, heightPx: frame.heightPx } as VerifiedJpeg;
-  return { ok: true, jpeg };
+    !containsAscii(bytesBefore(bytes, firstScan), EXIF_IDENTIFIER);
+  return valid ? frame : null;
 }
 
 /** What the strip pass does with one segment. */

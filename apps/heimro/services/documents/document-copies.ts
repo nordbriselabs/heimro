@@ -48,8 +48,14 @@ const BASE_NAMES: ReadonlyMap<string, DocumentCopyBaseName> = new Map(
   Object.entries(BASE_NAME_OF_KIND),
 );
 
+/** The folder of the copies, directly in the cache directory. */
+export const DOCUMENT_OUT_FOLDER = 'document-out';
+
 /** The copies in `<cache>/document-out/`: a PDF or a JPEG, finished or partial. */
-const DOCUMENT_COPIES = cacheCopyKind('document-out', DOCUMENT_COPY_BASE_NAMES, ['.pdf', '.jpg']);
+const DOCUMENT_COPIES = cacheCopyKind(DOCUMENT_OUT_FOLDER, DOCUMENT_COPY_BASE_NAMES, [
+  '.pdf',
+  '.jpg',
+]);
 
 /** What `removeDocumentCopies` needs. */
 export interface RemoveDocumentCopiesOptions {
@@ -83,6 +89,20 @@ export class DocumentOutFolderUnexpectedError extends Error {
 
   constructor(readonly reason: 'not-a-folder' | 'unknown-entry') {
     super(`the folder of the document copies is unexpected: ${reason}`);
+  }
+}
+
+/**
+ * What a caller of `removeDocumentCopies` reports if that threw (ADR-0060 §8). Holds no `cause`: a
+ * native message can name a path.
+ */
+export class DocumentCopiesCleanupFailedError extends Error {
+  override readonly name = 'DocumentCopiesCleanupFailedError';
+  readonly code = 'documentCopiesCleanupFailed';
+  readonly step = 'document-out';
+
+  constructor() {
+    super('deleting the document copies failed');
   }
 }
 
