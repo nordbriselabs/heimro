@@ -28,6 +28,10 @@ export function noteIssueText(issue: ValidationIssue, deps: PhotoEditIssueTextDe
     case 'required':
     case 'notInteger':
     case 'outOfRange':
+    case 'invalidDay':
+    case 'dayOutOfRange':
+    case 'beforeDay':
+    case 'unknownValue':
       return t('photoEdit.noteIssue.invalid');
   }
 }

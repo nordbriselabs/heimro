@@ -27,6 +27,10 @@ export function addressIssueText(issue: ValidationIssue, deps: AddressIssueTextD
     case 'required':
     case 'notInteger':
     case 'outOfRange':
+    case 'invalidDay':
+    case 'dayOutOfRange':
+    case 'beforeDay':
+    case 'unknownValue':
       return t('propertyEdit.addressIssue.invalid');
   }
 }

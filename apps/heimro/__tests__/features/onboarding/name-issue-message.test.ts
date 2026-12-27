@@ -41,6 +41,10 @@ describe('nameIssueText', () => {
   it.each<ValidationIssue>([
     { field: 'name', code: 'notInteger' },
     { field: 'name', code: 'outOfRange', min: 0, max: 1 },
+    { field: 'name', code: 'invalidDay' },
+    { field: 'name', code: 'dayOutOfRange', min: '1800-01-01', max: '2200-12-31' },
+    { field: 'name', code: 'beforeDay', otherField: 'other' },
+    { field: 'name', code: 'unknownValue', allowed: ['EUR'] },
   ])('gives the general text for $code, which no name gets', (issue) => {
     expect(nameIssueText(issue, deps)).toBe(
       'Heimro kann diesen Namen nicht speichern. Den Namen ändern und erneut versuchen.',

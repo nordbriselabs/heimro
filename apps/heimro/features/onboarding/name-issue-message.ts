@@ -14,7 +14,8 @@ export interface NameIssueTextDeps {
 
 /**
  * The text for `issue`. A name only gets `required`, `tooLong` or `invalidCharacters`; the codes
- * of number fields get a general text, so a code `home-core` adds fails the type check here.
+ * of number, day and enum fields get a general text, so a code `home-core` adds fails the type
+ * check here.
  */
 export function nameIssueText(issue: ValidationIssue, deps: NameIssueTextDeps): string {
   const { t, formatNumber } = deps;
@@ -30,6 +31,10 @@ export function nameIssueText(issue: ValidationIssue, deps: NameIssueTextDeps): 
       return t('onboarding.nameIssue.invalidCharacters');
     case 'notInteger':
     case 'outOfRange':
+    case 'invalidDay':
+    case 'dayOutOfRange':
+    case 'beforeDay':
+    case 'unknownValue':
       return t('onboarding.nameIssue.invalid');
   }
 }
