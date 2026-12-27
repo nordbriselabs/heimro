@@ -33,9 +33,9 @@ import { entityColumns, readRows, whereActive } from './reads';
  * a later save cannot overwrite its meaning. Every read refuses an ID that is no string before
  * any SQL (`invalidId`, a programmer error).
  *
- * A Device links a Contact through `DeviceRepository.setContact`; linking a Contact of another
- * Property makes it a Contact for all (`requireLinkableContact`). Not here yet: deleting and
- * restoring, and the links from Documents.
+ * A Device links a Contact through `DeviceRepository.setContact`, a Document through
+ * `DocumentRepository.setContact`; linking a Contact of another Property makes it a Contact for all
+ * (`requireLinkableContact`). Not here yet: deleting and restoring.
  */
 export interface ContactRepository {
   /**

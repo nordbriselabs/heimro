@@ -94,3 +94,11 @@ export {
   type PhotoStage,
 } from './photo';
 export type { Device, DeviceInput, DevicePatch } from './device';
+export {
+  DOCUMENT_KINDS,
+  type Document,
+  type DocumentFileType,
+  type DocumentInput,
+  type DocumentKind,
+  type DocumentPatch,
+} from './document';

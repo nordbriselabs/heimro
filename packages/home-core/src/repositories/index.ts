@@ -9,6 +9,12 @@ export { createCalibrationRepository, type CalibrationRepository } from './calib
 export { createContactRepository, type ContactRepository } from './contact-repository';
 export type { RepositoryContext } from './context';
 export { createDeviceRepository, type DeviceRepository } from './device-repository';
+export {
+  createDocumentRepository,
+  type DocumentAssignment,
+  type DocumentRepository,
+  type InvoiceSum,
+} from './document-repository';
 export { createFloorRepository, type FloorRepository } from './floor-repository';
 export {
   createHintRepository,

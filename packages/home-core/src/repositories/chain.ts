@@ -12,9 +12,10 @@
  *
  * A row that copies parent IDs checks them with `requireActiveAssignment` (Photo and Device; later
  * Event): on top of the walk, each copied ID must equal the one the stored chain leads to
- * (`assignment-mismatch`). Document's `device_id` and Material's room and wall without a Property
- * need checks of their own. No `update` changes a copied parent ID; a Device changes its Room
- * only through `DeviceRepository.setRoom`, which runs the same check again.
+ * (`assignment-mismatch`). Document adds its Device (`requireActiveDocumentAssignment`); Material's
+ * room and wall without a Property need a check of their own. No `update` changes a copied parent
+ * ID; a Device changes its Room only through `DeviceRepository.setRoom` and a Document its Room and
+ * Device only through `DocumentRepository.setAssignment`, which run the same check again.
  */
 import { DatabaseError } from '../database/errors';
 import type { Floor } from '../entities/floor';
@@ -109,6 +110,34 @@ export function requireActiveAssignment(
     if (floor.propertyId !== propertyId) throw assignmentMismatch(entity, PROPERTY_ID_COLUMN);
   }
   requireActiveProperty(writer, propertyId);
+}
+
+/** The parent IDs a Document copies: always its Property, optionally a Room and a Device. */
+export interface DocumentParents {
+  readonly propertyId: EntityId;
+  readonly roomId: EntityId | null;
+  readonly deviceId: EntityId | null;
+}
+
+/**
+ * `requireActiveAssignment` for a Document, with its Device on top: the Device is there and not in
+ * the trash, belongs to `propertyId`, and stands in exactly `roomId` (both `null` for a Device
+ * without a Room). Checked in that order, then the Room and every row above it. So a Document of a
+ * Device always carries that Device's Room, and the Room's list shows it.
+ *
+ * @throws {DatabaseError} `entity-not-found` or `entity-deleted` naming the first row that fails,
+ *   `device`, `room`, `floor` or `property`; `assignment-mismatch` naming `document` and the column
+ *   whose ID disagrees, `property_id` or `room_id`. The Writer stays usable after each.
+ *   `write-failed` for a driver error.
+ */
+export function requireActiveDocumentAssignment(writer: Writer, parents: DocumentParents): void {
+  const { propertyId, roomId, deviceId } = parents;
+  if (deviceId !== null) {
+    const device = readActiveRow(writer, 'device', deviceId);
+    if (device.propertyId !== propertyId) throw assignmentMismatch('document', PROPERTY_ID_COLUMN);
+    if (device.roomId !== roomId) throw assignmentMismatch('document', ROOM_ID_COLUMN);
+  }
+  requireActiveAssignment(writer, 'document', { propertyId, roomId, wallId: null });
 }
 
 /**

@@ -7,14 +7,14 @@ import {
   type DevicePatch,
 } from '../entities/device';
 import type { Result, ValidationError } from '../entities/validation';
-import { device } from '../schema/records';
+import { device, document } from '../schema/records';
 import {
   insertEntity,
   readActiveRow,
   refuseNonStringId,
   updateEntity,
 } from '../store/entity-writes';
-import { writeTransaction } from '../store/transaction';
+import { writeTransaction, type Writer } from '../store/transaction';
 import type { EntityId } from '../sync';
 import { requireActiveAssignment, requireActiveProperty } from './chain';
 import { requireLinkableContact } from './contact-link';
@@ -120,7 +120,11 @@ export interface DeviceRepository {
    * Property; that Property is active. Only `null` removes the Room: `undefined` from an untyped
    * caller is refused as `invalidId` like any ID that is no string.
    *
-   * Documents of the Device are not moved along yet; that comes with the Document repository.
+   * When the Room changes, the active Documents of the Device move along in the same transaction,
+   * each with an `update` entry of its own naming `room_id`. Documents in the trash stay as they
+   * are: restored later, they may name another Room than the Device's, and are assigned anew with
+   * `DocumentRepository.setAssignment`. Only `room_id` is written, so a Document's stored `kind` is
+   * not checked: one this version does not know does not stop the move, and is kept.
    *
    * @returns The stored Device. No `Result`, since there is no input to validate.
    * @throws {EntityWriteRejectedError} `invalidId` (`device` or `room`, `id`) for an ID that is no
@@ -158,7 +162,8 @@ export interface DeviceRepository {
 
 /**
  * Facade: the Device repository over the write path of #47, the chain checks and the central
- * reads. Its one write of another table is `contact.property_id` (`requireLinkableContact`).
+ * reads. Its writes of other tables are `contact.property_id` (`requireLinkableContact`) and
+ * `document.room_id` (`setRoom`).
  */
 export function createDeviceRepository(context: RepositoryContext): DeviceRepository {
   /** The active Devices whose `column` is `id`, in `LIST_ORDER`. */
@@ -228,7 +233,9 @@ export function createDeviceRepository(context: RepositoryContext): DeviceReposi
           roomId,
           wallId: null,
         });
-        return updateEntity(writer, 'device', id, { roomId }).row;
+        const { changed, row } = updateEntity(writer, 'device', id, { roomId });
+        if (changed) moveDocuments(writer, row);
+        return row;
       });
     },
 
@@ -244,4 +251,17 @@ export function createDeviceRepository(context: RepositoryContext): DeviceReposi
       });
     },
   };
+}
+
+/** Puts every active Document of the Device `moved` into that Device's Room, or into none. */
+function moveDocuments(writer: Writer, moved: Pick<Device, 'id' | 'roomId'>): void {
+  const rows = writer.run('document', (db) =>
+    db
+      .select({ id: document.id })
+      .from(document)
+      .where(whereActive(document, eq(document.deviceId, moved.id)))
+      .orderBy(asc(document.id))
+      .all(),
+  );
+  for (const { id } of rows) updateEntity(writer, 'document', id, { roomId: moved.roomId });
 }

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { changeLog } from '../schema/change-log';
 import { contact } from '../schema/records';
+import { readActiveRow } from '../store/entity-writes';
 import { writeTransaction } from '../store/transaction';
 import type { EntityId } from '../sync';
 import { openMigratedDatabase, type MigratedTestDatabase } from '../testing/migrated-database';
@@ -34,7 +35,10 @@ describe('requireLinkableContact', () => {
 
   /** Checks the contact `contactId` for a link from PROPERTY, in a transaction of its own. */
   const link = (contactId: EntityId): void =>
-    writeTransaction(context, (writer) => requireLinkableContact(writer, contactId, PROPERTY_ID));
+    writeTransaction(context, (writer) => {
+      const linked = requireLinkableContact(writer, contactId, PROPERTY_ID);
+      expect(linked).toEqual(readActiveRow(writer, 'contact', contactId));
+    });
 
   beforeEach(() => {
     opened = openMigratedDatabase();

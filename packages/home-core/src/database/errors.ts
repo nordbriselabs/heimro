@@ -396,6 +396,9 @@ export type DatabaseErrorDetail =
    * `column` the column whose given ID disagrees with the stored chain:
    * - `photo` / `room_id`: the wall belongs to another room, or a wall was given without its room;
    * - `photo` / `property_id`: the room lies in another property;
+   * - `device` / `property_id`: the same for a device;
+   * - `document` / `property_id`: the document's device or room lies in another property;
+   * - `document` / `room_id`: the document's device does not stand in the given room;
    * - `property` / `cover_photo_id`: the photo chosen as cover belongs to another property.
    *
    * Setting a cover photo also checks the photo's stored chain, so a photo whose stored row
