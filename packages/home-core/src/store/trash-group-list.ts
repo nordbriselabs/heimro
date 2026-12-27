@@ -13,17 +13,19 @@ import { DatabaseError } from '../database/errors';
 import type { MigratedDatabase } from '../database/types';
 import { PHOTO_STAGES, type PhotoStage } from '../entities/photo';
 import { readRows } from '../repositories/reads';
+import { contact, device, document } from '../schema/records';
 import { floor, photo, property, room, wall } from '../schema/tables';
 import type { Timestamp } from '../sync';
 import { readEnumValue } from './enum-value';
-import type { PurgeGroupRoot } from './purge-group';
+import { tableOf, type PurgeGroupRoot } from './purge-group';
 import { describeTrashGroup, type TrashGroupSummary } from './trash-group-summary';
 import { asTimestamp, listTrashGroups, type TrashGroup } from './trash-groups';
 
 /**
  * What the screen names a group by, from its root row:
- * - `name`: the name of a Property, Floor, Room or Wall; null if the stored value is no string
- *   (damaged or foreign data).
+ * - `name`: the name of a Property, Floor, Room, Wall, Device or Contact (its `name`, not its
+ *   company), or the title of a Document; null if the stored value is no string (damaged or
+ *   foreign data).
  * - `photo`: a Photo's stage and `taken_at` (null if that is no safe integer).
  * - `none`: any other table; the screen names the table only (`root.entity`).
  */
@@ -37,13 +39,21 @@ export interface TrashGroupListItem extends TrashGroupSummary {
   readonly label: TrashGroupLabel;
 }
 
-/** The tables whose root the screen names by its `name` column. */
-const NAMED_TABLES = { property, floor, room, wall } as const;
+/** The column the screen names a root by, for every table whose rows have a name or title. */
+const NAME_COLUMNS = {
+  property: property.name,
+  floor: floor.name,
+  room: room.name,
+  wall: wall.name,
+  device: device.name,
+  contact: contact.name,
+  document: document.title,
+} as const;
 
-type NamedEntity = keyof typeof NAMED_TABLES;
+type NamedEntity = keyof typeof NAME_COLUMNS;
 
 const isNamedEntity = (entity: string): entity is NamedEntity =>
-  Object.hasOwn(NAMED_TABLES, entity);
+  Object.hasOwn(NAME_COLUMNS, entity);
 
 /**
  * Every trash group of the database, newest first: by the root's `deleted_at` descending, groups
@@ -73,9 +83,9 @@ export function listTrashGroupsForScreen(db: MigratedDatabase): TrashGroupListIt
 export function readTrashGroupLabel(db: MigratedDatabase, root: PurgeGroupRoot): TrashGroupLabel {
   const { entity, id } = root;
   if (isNamedEntity(entity)) {
-    const table = NAMED_TABLES[entity];
+    const view = tableOf(entity);
     const [row] = readRows(entity, () =>
-      db.select({ name: table.name }).from(table).where(eq(table.id, id)).all(),
+      db.select({ name: NAME_COLUMNS[entity] }).from(view.table).where(eq(view.id, id)).all(),
     );
     if (row === undefined) throw notFound(root);
     const name: unknown = row.name;

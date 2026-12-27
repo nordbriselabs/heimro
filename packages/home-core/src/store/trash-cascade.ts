@@ -16,8 +16,9 @@
  * - Floor → Rooms → Walls, Photos, Materials, Devices, Documents, Events placed in them;
  * - Wall → its Photos, Materials and Events (`wall_id`) with everything below them (#162);
  * - Photo → annotations, measurements, calibration, alignments (as base **or** overlay), event
- *   links; the Event itself stays (#162). Document → reminders, event links; Event and Material
- *   → their event links.
+ *   links; the Event itself stays (#162). Document → reminders, event links; the Event, Device
+ *   and Contact stay (#470). Event and Material → their event links.
+ * - Contact and Device → nothing: every reference to them is a `link` (#470).
  * - Annotation → its Measurements (#216); the Photo and every other Annotation stay, a copy
  *   (`source_annotation_id`, a `link`) included.
  *
@@ -39,7 +40,7 @@ import { readActiveRow, refuseNonStringId, softDeleteEntity, updateEntity } from
 import { PURGE_REFERENCES, PURGE_TABLE_ORDER, tableOf } from './purge-group';
 import type { Writer } from './transaction';
 
-/** The tables whose rows may be the root of a cascade today (#1, #162, #216). */
+/** The tables whose rows may be the root of a cascade today (#1, #162, #216, #470). */
 export const CASCADE_ROOT_ENTITIES = Object.freeze([
   'property',
   'floor',
@@ -47,6 +48,9 @@ export const CASCADE_ROOT_ENTITIES = Object.freeze([
   'wall',
   'photo',
   'annotation',
+  'contact',
+  'device',
+  'document',
 ] as const satisfies readonly SyncedEntity[]);
 
 /** A table whose rows may be the root of a cascade. */
