@@ -23,6 +23,7 @@ describe('DocumentsStackLayout', () => {
 
     expect(mockScreens).toEqual([
       { name: 'index', options: { title: 'Dokumente' } },
+      { name: 'contact/[contactId]', options: { title: 'Kontakt' } },
       { name: 'contact/new', options: { title: 'Kontakt anlegen' } },
       { name: 'contact/edit', options: { title: 'Kontakt bearbeiten' } },
     ]);

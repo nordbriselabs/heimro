@@ -11,6 +11,7 @@ import { Alert, Linking } from 'react-native';
 import RootLayout from '../../app/_layout';
 import TabLayout from '../../app/(tabs)/_layout';
 import * as DocumentsStackLayout from '../../app/(tabs)/documents/_layout';
+import ContactDetailRoute from '../../app/(tabs)/documents/contact/[contactId]';
 import EditContactRoute from '../../app/(tabs)/documents/contact/edit';
 import CreateContactRoute from '../../app/(tabs)/documents/contact/new';
 import DocumentsTab from '../../app/(tabs)/documents/index';
@@ -244,6 +245,7 @@ const ROUTES = {
   '(tabs)/search': SearchTab,
   '(tabs)/documents/_layout': DocumentsStackLayout,
   '(tabs)/documents/index': DocumentsTab,
+  '(tabs)/documents/contact/[contactId]': ContactDetailRoute,
   '(tabs)/documents/contact/new': CreateContactRoute,
   '(tabs)/documents/contact/edit': EditContactRoute,
   '(tabs)/more/_layout': MoreStackLayout,

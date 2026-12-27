@@ -107,7 +107,9 @@ describe('loadDocumentsTab', () => {
     ['floor', ['documents', 'devices']],
     ['property', DOCUMENTS_SECTIONS],
   ])('fails only the sections that need it when reading %s throws', (repository, failing) => {
-    const access = fakeReadAccess({ properties, floors, rooms });
+    // Rooms are read only for devices that are there.
+    const devices = [syntheticDevice('g1', HOUSE_ID, 'Ofen', 'r1')];
+    const access = fakeReadAccess({ properties, floors, rooms, devices });
     if (access.kind !== 'ready') throw new Error('needs a ready access');
     const thrown = (): never => {
       throw readFailed;

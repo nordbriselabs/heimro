@@ -3,7 +3,7 @@
  * "Dokumente", "Geräte" and "Kontakte", one tap apart, opening on the documents. Without a home it
  * says so and leads to creating one on Home; a start or a read that failed explains itself with a
  * next step (`apps/heimro/CLAUDE.md` → "Error messages"). Coming back to the tab reads again. A
- * contact can be added and changed (#472); the ways to add a document or device come with their
+ * contact can be added (#472) and opened (#473); the ways to add a document or device come with their
  * own screens, so no button here leads nowhere.
  */
 import type { Contact, EntityId } from '@nordbrise/home-core';
@@ -29,13 +29,13 @@ import {
   type DocumentsSection,
 } from './documents-tab';
 import { RecordList } from './record-list';
-import { roomLabel } from './room-label';
+import { deviceRow } from './record-rows';
 
 /** The route of Home, whose form creates the first home. */
 const HOME_ROUTE = '/';
 
 const CREATE_CONTACT_ROUTE = '/documents/contact/new';
-const EDIT_CONTACT_ROUTE = '/documents/contact/edit';
+const CONTACT_ROUTE = '/documents/contact/[contactId]';
 
 /** Android's minimum touch target, as in `ActionButton`. */
 const MIN_TOUCH_TARGET = 48;
@@ -156,11 +156,7 @@ function DeviceList({ devices }: { readonly devices: readonly DeviceEntry[] }) {
   const { t } = useTranslation();
   return (
     <RecordList
-      rows={devices.map(({ device, room }) => ({
-        id: device.id,
-        title: device.name,
-        lines: [[room === null ? t('documentsTab.deviceWithoutRoom') : roomLabel(room, t)]],
-      }))}
+      rows={devices.map((entry) => deviceRow(entry, t))}
       emptyTitle={t('documentsTab.devicesEmptyTitle')}
       empty={t('documentsTab.devicesEmpty')}
     />
@@ -169,7 +165,7 @@ function DeviceList({ devices }: { readonly devices: readonly DeviceEntry[] }) {
 
 /**
  * Every contact with its trade, and its company where that is not the name already. A tap opens
- * the contact's form; "+ Kontakt" stays above the list, so no long list hides it.
+ * the contact's page (#473); "+ Kontakt" stays above the list, so no long list hides it.
  */
 function ContactList({
   contacts,
@@ -203,8 +199,7 @@ function ContactList({
         empty={t('documentsTab.contactsEmpty')}
         open={{
           hint: t('documentsTab.contactHint'),
-          onOpen: (contactId) =>
-            router.push({ pathname: EDIT_CONTACT_ROUTE, params: { contactId } }),
+          onOpen: (contactId) => router.push({ pathname: CONTACT_ROUTE, params: { contactId } }),
         }}
       />
     </View>

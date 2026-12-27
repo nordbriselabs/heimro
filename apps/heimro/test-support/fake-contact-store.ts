@@ -6,8 +6,8 @@
  * test sees the same issues and stored values the app does. A queued failure is thrown before
  * anything is stored, as a failed write transaction leaves nothing behind; `landThenFail` stores
  * first and then throws, like a `COMMIT` that reported an error but landed. A queued read failure
- * makes the next `contact.findById` throw. Every other method is missing, so a test that needs more
- * fails loudly. Outside `__tests__/`, because Jest runs every file there as a test file. Import it
+ * makes the next `contact.findById` throw. Documents, Devices, Floors and Rooms can only be read, for
+ * the contact's page. Every other method is missing, so a test that needs more fails loudly. Outside `__tests__/`, because Jest runs every file there as a test file. Import it
  * from tests only. Synthetic data only.
  */
 import {
@@ -15,8 +15,12 @@ import {
   DatabaseError,
   type Contact,
   type ContactPatch,
+  type Device,
+  type Document,
   type EntityId,
+  type Floor,
   type Property,
+  type Room,
 } from '@nordbrise/home-core';
 
 import type { ReadyDataAccess } from '../services/data-access/data-access';
@@ -28,6 +32,11 @@ import { syntheticContact } from './fake-read-access';
 export interface FakeContactStoreData {
   readonly properties: readonly Property[];
   readonly contacts?: readonly Contact[];
+  /** In the order `document.listByContact` returns them. */
+  readonly documents?: readonly Document[];
+  readonly devices?: readonly Device[];
+  readonly floors?: readonly Floor[];
+  readonly rooms?: readonly Room[];
 }
 
 /** The fake access with what the test inspects and steers. */
@@ -51,6 +60,8 @@ export interface FakeContactStore {
 export function fakeContactStore(data: FakeContactStoreData): FakeContactStore {
   let properties = [...data.properties];
   let contacts = [...(data.contacts ?? [])];
+  const documentsOf = (contactId: EntityId) =>
+    (data.documents ?? []).filter((document) => document.contactId === contactId);
   const failures: QueuedFailure[] = [];
   const readFailures: unknown[] = [];
   let writeCalls = 0;
@@ -97,6 +108,30 @@ export function fakeContactStore(data: FakeContactStoreData): FakeContactStore {
     property: {
       list: () => properties,
       findById: (id: EntityId) => properties.find((property) => property.id === id) ?? null,
+    },
+    document: {
+      listByContact: documentsOf,
+      sumInvoicesByContact: (contactId: EntityId) => {
+        const amounts = documentsOf(contactId)
+          .filter(({ kind }) => kind === 'invoice')
+          .map(({ amountCents }) => amountCents);
+        return {
+          totalCents: amounts.reduce<number>((total, amount) => total + (amount ?? 0), 0),
+          withoutAmount: amounts.filter((amount) => amount === null).length,
+        };
+      },
+    },
+    device: {
+      listByContact: (contactId: EntityId) =>
+        (data.devices ?? []).filter((device) => device.contactId === contactId),
+    },
+    floor: {
+      listByProperty: (propertyId: EntityId) =>
+        (data.floors ?? []).filter((floor) => floor.propertyId === propertyId),
+    },
+    room: {
+      listByFloor: (floorId: EntityId) =>
+        (data.rooms ?? []).filter((room) => room.floorId === floorId),
     },
     contact: {
       create,

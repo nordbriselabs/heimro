@@ -4,7 +4,6 @@
  * button switches it off. Without any document there is nothing to filter, so no filter shows.
  */
 import { DOCUMENT_KINDS, type Document } from '@nordbrise/home-core';
-import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
@@ -19,7 +18,8 @@ import {
   type DocumentFilter,
 } from './document-filter';
 import type { RoomName } from './documents-tab';
-import { RecordList, type RecordRow } from './record-list';
+import { RecordList } from './record-list';
+import { documentRow } from './record-rows';
 import { roomLabel } from './room-label';
 
 /** Android's minimum touch target, as in `ActionButton`. */
@@ -92,25 +92,6 @@ export function DocumentList({ documents, rooms, filter: chosen, onFilter }: Doc
       }
     />
   );
-}
-
-/** Kind and date; below, the amount and the vendor as far as they are known. */
-function documentRow(document: Document, t: TFunction): RecordRow {
-  const { id, title, kind, date, amountCents, vendor } = document;
-  const more = [amountCents === null ? null : format.money(amountCents), vendor].filter(
-    (part) => part !== null,
-  );
-  return {
-    id,
-    title,
-    lines: [
-      [
-        t(`documentKind.${kind}`),
-        date === null ? t('documentsTab.undated') : format.calendarDay(date),
-      ],
-      ...(more.length === 0 ? [] : [more]),
-    ],
-  };
 }
 
 interface FilterChoiceProps<Value> {

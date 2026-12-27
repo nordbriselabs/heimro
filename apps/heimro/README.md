@@ -214,11 +214,15 @@ Expo Router, the routes in `app/` (spec → "Screens and navigation", #305):
 - `app/(tabs)/documents/`: the stack of the Documents tab – `index` with the sections Dokumente
   (filtered by kind and room), Geräte and Kontakte (`features/documents/`). Only the open section
   is read, so an unreadable contact never hides the documents. "+ Kontakt" opens
-  `contact/new?propertyId=…`, a tap on a contact `contact/edit?contactId=…` (`features/contacts/`,
-  one form for both, `reloadOnReturn={false}` as above). A phone number, e-mail address or website
+  `contact/new?propertyId=…`, a tap on a contact its page `contact/[contactId]` with everything
+  linked to it, and "Bearbeiten" there `contact/edit?contactId=…` (`features/contacts/`, one form
+  for both, `reloadOnReturn={false}` as above). A phone number, e-mail address or website
   the app cannot open later only gets a hint. `NewContactForm` hands the stored contact to its
   caller, for "Neuer Kontakt" of a device or document. Leaving the form with unsaved input asks
-  first (`features/ui/use-discard-changes.ts`).
+  first (`features/ui/use-discard-changes.ts`). The page calls, writes and opens the website after
+  a tap only, and never opens a stored text: `contact-address.ts` builds the `tel:`, `mailto:` or
+  `https:` address from checked parts, or none, and then the text stays without a button. The form's
+  hint uses the same check.
 - `features/ui/action-button.tsx`: the app's button (touch target of at least 48, AA contrast),
   used instead of React Native's `Button`, which is smaller and misses AA on Android.
 - `__tests__/app/navigation.test.tsx` renders the real routes with `expo-router/testing-library`.
