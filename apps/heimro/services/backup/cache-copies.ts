@@ -1,8 +1,9 @@
 /**
- * The one rule for unencrypted full copies that lie in the cache only until the user leaves the
- * backup screen: support data in `<cache>/support/` (`support-data.ts`) and the one-time copy of a
- * safety backup in `<cache>/shared-backup/` (`safety-backup-copy.ts`, ADR-0044). Each copy is
- * `<cache>/<folder>/<random 128-bit name>/<known name>.zip`, so a path that was shared once is never
+ * The one rule for unencrypted copies that lie in the cache only until the user leaves the screen
+ * that made them: support data in `<cache>/support/` (`support-data.ts`), the one-time copy of a
+ * safety backup in `<cache>/shared-backup/` (`safety-backup-copy.ts`, ADR-0044) and the one-time copy
+ * of a document in `<cache>/document-out/` (`../documents/document-copies.ts`, ADR-0060). Each copy is
+ * `<cache>/<folder>/<random 128-bit name>/<known name>`, so a path that was shared once is never
  * written again, and every file ever written is found by its name.
  *
  * Deleting never goes through a link: `fileStat.lstat` decides, and the folder must resolve to
@@ -22,7 +23,7 @@ const RANDOM_FOLDER_NAME = /^[0-9a-f]{32}$/;
 export interface CacheCopyKind {
   /** The folder directly in the cache directory. */
   readonly folder: string;
-  /** Finished and partial ZIPs under every base name the app ever used. */
+  /** Finished and partial files under every base name the app ever used. */
   readonly fileNames: ReadonlySet<string>;
 }
 
@@ -47,10 +48,18 @@ export interface CacheCopyFiles {
  */
 export type CacheCopiesRemoval = 'removed' | 'not-a-folder' | 'unknown-entry';
 
-/** The copies in `<cache>/<folder>/` written under one of `baseNames`. */
-export function cacheCopyKind(folder: string, baseNames: readonly string[]): CacheCopyKind {
-  const zips = baseNames.map((baseName) => `${baseName}${ZIP_SUFFIX}`);
-  return { folder, fileNames: new Set(zips.flatMap((zip) => [zip, `${zip}${PARTIAL_SUFFIX}`])) };
+/**
+ * The copies in `<cache>/<folder>/` written under one of `baseNames`, each with every one of
+ * `suffixes` (ZIPs only, if left out), finished or partial.
+ */
+export function cacheCopyKind(
+  folder: string,
+  baseNames: readonly string[],
+  suffixes: readonly string[] = [ZIP_SUFFIX],
+): CacheCopyKind {
+  const finished = baseNames.flatMap((name) => suffixes.map((suffix) => `${name}${suffix}`));
+  const partial = finished.map((name) => `${name}${PARTIAL_SUFFIX}`);
+  return { folder, fileNames: new Set([...finished, ...partial]) };
 }
 
 /** A new random folder name, from 128 random bits. */
@@ -61,7 +70,7 @@ export function randomFolderName(randomValues: (array: Uint8Array) => void): str
 }
 
 /** Whether `path` names a finished copy of `kind`. By its name only: it reads nothing. */
-export function isCacheCopyZipPath(
+export function isCacheCopyPath(
   kind: CacheCopyKind,
   cacheDirectory: string,
   path: string,
@@ -71,7 +80,7 @@ export function isCacheCopyZipPath(
     parentOf(folder) === joinPath(cacheDirectory, kind.folder) &&
     RANDOM_FOLDER_NAME.test(nameOf(folder)) &&
     kind.fileNames.has(nameOf(path)) &&
-    path.endsWith(ZIP_SUFFIX)
+    !path.endsWith(PARTIAL_SUFFIX)
   );
 }
 

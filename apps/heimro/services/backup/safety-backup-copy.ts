@@ -37,7 +37,7 @@ import {
 import { nameOfError, type CancelSignal, type ReportBackup } from './backup-service';
 import {
   cacheCopyKind,
-  isCacheCopyZipPath,
+  isCacheCopyPath,
   randomFolderName,
   removeCacheCopies,
   type CacheCopyFiles,
@@ -154,7 +154,7 @@ const COPY_REPORT = Object.freeze({ code: 'copy-failed', step: 'safety-backup-co
 
 /** Whether `path` names a finished copy, `<cache>/shared-backup/<32 hex>/<known name>.zip`. */
 export function isSharedBackupZipPath(cacheDirectory: string, path: string): boolean {
-  return isCacheCopyZipPath(SHARED_BACKUPS, cacheDirectory, path);
+  return isCacheCopyPath(SHARED_BACKUPS, cacheDirectory, path);
 }
 
 /**

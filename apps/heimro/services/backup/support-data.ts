@@ -57,7 +57,7 @@ import {
 import { PARTIAL_SUFFIX, ZIP_SUFFIX } from './backup-layout';
 import {
   cacheCopyKind,
-  isCacheCopyZipPath,
+  isCacheCopyPath,
   randomFolderName,
   removeCacheCopies,
   type CacheCopyFiles,
@@ -109,7 +109,7 @@ const SUPPORT_COPIES = cacheCopyKind(SUPPORT_FOLDER, SUPPORT_FILE_BASE_NAMES);
  * its name only: it reads nothing.
  */
 export function isSupportDataZipPath(cacheDirectory: string, path: string): boolean {
-  return isCacheCopyZipPath(SUPPORT_COPIES, cacheDirectory, path);
+  return isCacheCopyPath(SUPPORT_COPIES, cacheDirectory, path);
 }
 
 /**
