@@ -109,6 +109,7 @@ describe('public API (src/index.ts)', () => {
       'createBackupSnapshot',
       'createCalibrationRepository',
       'createContactRepository',
+      'createDeviceRepository',
       'createEntity',
       'createFloor',
       'createFloorRepository',
