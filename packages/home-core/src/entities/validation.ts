@@ -16,8 +16,10 @@ export type Result<T, E> =
 
 /**
  * One problem with one input field. `F` is the field name, e.g. `'name'`. A field gets at most
- * one issue: `required` first, then `invalidCharacters` or `notInteger`, then `tooLong` or
- * `outOfRange`, so the issue always describes what the user has to fix next.
+ * one issue: `required` first, then `invalidCharacters`, `notInteger`, `invalidDay` or
+ * `unknownValue`, then `tooLong`, `outOfRange` or `dayOutOfRange`, and `beforeDay` last (it
+ * compares two fields that each passed), so the issue always describes what the user has to fix
+ * next.
  */
 export type ValidationIssue<F extends string = string> =
   | { readonly field: F; readonly code: 'required' }
@@ -39,7 +41,30 @@ export type ValidationIssue<F extends string = string> =
       readonly codePoints: readonly number[];
     }
   | { readonly field: F; readonly code: 'notInteger' }
-  | { readonly field: F; readonly code: 'outOfRange'; readonly min: number; readonly max: number };
+  | { readonly field: F; readonly code: 'outOfRange'; readonly min: number; readonly max: number }
+  /** Not a real calendar day written as `YYYY-MM-DD` (`./calendar-day.ts`). */
+  | { readonly field: F; readonly code: 'invalidDay' }
+  | {
+      readonly field: F;
+      readonly code: 'dayOutOfRange';
+      /** The first allowed day, as `YYYY-MM-DD`; the app formats it for the message. */
+      readonly min: string;
+      /** The last allowed day, as `YYYY-MM-DD`. */
+      readonly max: string;
+    }
+  | {
+      /** The field whose day is too early, e.g. `'warrantyUntil'`. */
+      readonly field: F;
+      readonly code: 'beforeDay';
+      /** The field whose day `field` must not lie before, e.g. `'date'`. */
+      readonly otherField: F;
+    }
+  | {
+      readonly field: F;
+      readonly code: 'unknownValue';
+      /** The values the field accepts: fixed codes from `home-core`, never user input. */
+      readonly allowed: readonly string[];
+    };
 
 /**
  * Why an entity could not be created: every invalid field at once, so a form can mark them all.
@@ -158,6 +183,28 @@ const NOTES_RULE: TextRule = { maxLength: 5_000, isForbidden: isForbiddenInMulti
 const ADDRESS_RULE: TextRule = { maxLength: 200, isForbidden: isForbiddenInMultilineText };
 
 /**
+ * `Contact.phone`. A number itself is short (E.164: at most 15 digits), but the field is stored as
+ * typed: with spaces, brackets, an extension or a remark such as "(ab 8 Uhr, nur WhatsApp)". 80
+ * code points hold that and still fit one line of a list.
+ */
+export const PHONE_MAX_LENGTH = 80;
+/**
+ * `Contact.email`. 254 is the longest address that can receive mail at all (RFC 5321: a path of
+ * 256 octets including its angle brackets), so no real address is ever refused.
+ */
+export const EMAIL_MAX_LENGTH = 254;
+/**
+ * `Contact.website`. Web addresses have no fixed limit; about 2,000 characters is what browsers
+ * and servers handle reliably, so a usual long address with a query string and tracking
+ * parameters still fits. At 4 bytes a code point that is 8 kB, far below `TEXT_VALUE_MAX_BYTES`.
+ */
+export const WEBSITE_MAX_LENGTH = 2_000;
+
+const PHONE_RULE: TextRule = { maxLength: PHONE_MAX_LENGTH, isForbidden: isForbiddenInName };
+const EMAIL_RULE: TextRule = { maxLength: EMAIL_MAX_LENGTH, isForbidden: isForbiddenInName };
+const WEBSITE_RULE: TextRule = { maxLength: WEBSITE_MAX_LENGTH, isForbidden: isForbiddenInName };
+
+/**
  * Turns each run of whitespace that contains a tab or line break into one space, so a pasted
  * "Haus\r\n am See" becomes "Haus am See". Runs of plain spaces stay as typed. The CRLF pair is
  * one run, so it becomes one space, not two.
@@ -258,7 +305,22 @@ function checkIntegerInRange<F extends string>(
 }
 
 /**
- * Rule for every `name` field, a single line. Cleaning comes first and its result is what gets
+ * Optional single-line text: cleaned like a name (line breaks and tabs become a space, NFC,
+ * trimmed); missing, blank or only line breaks becomes `null`. Then `rule`.
+ */
+function checkOptionalLine<F extends string>(
+  field: F,
+  value: string | null | undefined,
+  rule: TextRule,
+): FieldCheck<string | null, F> {
+  const text = cleanName(value ?? '');
+  if (text === '') return passed(null);
+  return checkTextContent(field, text, rule);
+}
+
+/**
+ * Rule for every required `name` and `title` field (Property, Floor, Room, Wall; Contact, Device
+ * and Document), a single line. Cleaning comes first and its result is what gets
  * measured and stored: each run of whitespace containing a tab or line break (LF, CR, CRLF, VT,
  * FF, NEL) becomes one space, then NFC and trim. Then, in this order: empty is `required`
  * (also a name of only line breaks, and missing values from JavaScript callers); other control
@@ -275,20 +337,60 @@ export function checkName<F extends string>(
 }
 
 /**
- * Rule for `Annotation.label`: an optional name. Cleaned like `checkName`; missing, blank or only
- * line breaks becomes `null`. Otherwise the name rule: no control characters, U+2028/2029, bidi
- * controls or lone surrogates (`invalidCharacters`), at most 120 code points (`tooLong`).
+ * Rule for `Annotation.label` and every optional short text of a Contact, Device or Document
+ * (company, manufacturer, model, serial number, vendor): an optional name. Cleaned like
+ * `checkName`; missing, blank or only line breaks becomes `null`. Otherwise the name rule: no
+ * control characters, U+2028/2029, bidi controls or lone surrogates (`invalidCharacters`), at most
+ * 120 code points (`tooLong`).
  */
 export function checkLabel<F extends string>(
   field: F,
   value: string | null | undefined,
 ): FieldCheck<string | null, F> {
-  const text = cleanName(value ?? '');
-  if (text === '') return passed(null);
-  return checkTextContent(field, text, NAME_RULE);
+  return checkOptionalLine(field, value, NAME_RULE);
 }
 
-/** Rule for `Room.notes` and `Photo.note`: optional, up to 5,000 code points, multi-line. */
+/**
+ * Rule for `Contact.phone`: an optional single line of at most `PHONE_MAX_LENGTH` code points,
+ * cleaned and limited in its characters like `checkLabel`. Whether it looks like a phone number is
+ * not checked: an unusual spelling or a remark next to the number is stored as typed.
+ */
+export function checkPhone<F extends string>(
+  field: F,
+  value: string | null | undefined,
+): FieldCheck<string | null, F> {
+  return checkOptionalLine(field, value, PHONE_RULE);
+}
+
+/**
+ * Rule for `Contact.email`: an optional single line of at most `EMAIL_MAX_LENGTH` code points,
+ * cleaned and limited in its characters like `checkLabel`. Whether it looks like an address is not
+ * checked (no `@` needed), and its case is kept.
+ */
+export function checkEmail<F extends string>(
+  field: F,
+  value: string | null | undefined,
+): FieldCheck<string | null, F> {
+  return checkOptionalLine(field, value, EMAIL_RULE);
+}
+
+/**
+ * Rule for `Contact.website`: an optional single line of at most `WEBSITE_MAX_LENGTH` code points,
+ * cleaned and limited in its characters like `checkLabel`. Whether it looks like a web address is
+ * not checked: no scheme is needed, added or judged. So the app must not open the stored value
+ * unseen; it decides what it opens when the user taps it.
+ */
+export function checkWebsite<F extends string>(
+  field: F,
+  value: string | null | undefined,
+): FieldCheck<string | null, F> {
+  return checkOptionalLine(field, value, WEBSITE_RULE);
+}
+
+/**
+ * Rule for `Room.notes`, `Photo.note` and the note of a Contact, Device or Document: optional, up
+ * to 5,000 code points, multi-line.
+ */
 export function checkNotes<F extends string>(
   field: F,
   value: string | null | undefined,

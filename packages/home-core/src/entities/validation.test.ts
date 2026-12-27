@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { TIMESTAMP_LIMIT } from '../schema/timestamp-columns';
+import { TEXT_VALUE_MAX_BYTES } from '../schema/text-value-limit';
 import {
   checkAddress,
+  checkEmail,
   checkIfGiven,
   checkLabel,
   checkMoment,
@@ -9,11 +11,16 @@ import {
   checkNotes,
   checkOptionalParentId,
   checkParentId,
+  checkPhone,
   checkPixelDimension,
   checkSortOrder,
   checkWallDimension,
+  checkWebsite,
+  EMAIL_MAX_LENGTH,
   measureText,
+  PHONE_MAX_LENGTH,
   validationFailure,
+  WEBSITE_MAX_LENGTH,
   type FieldCheck,
 } from './validation';
 
@@ -318,6 +325,130 @@ describe('checkLabel', () => {
       ok: false,
       error: { field: 'label', code: 'tooLong', max: 120, actual: 121 },
     });
+  });
+});
+
+describe('the rules new entries reuse', () => {
+  it('checkName is the rule of a required name or title', () => {
+    expectAccepted(checkName('title', ' Rechnung\r\nHeizung '), 'Rechnung Heizung');
+    expect(checkName('title', ' ')).toEqual({
+      ok: false,
+      error: { field: 'title', code: 'required' },
+    });
+    expect(checkName('title', 'a'.repeat(121))).toEqual({
+      ok: false,
+      error: { field: 'title', code: 'tooLong', max: 120, actual: 121 },
+    });
+  });
+
+  it('checkLabel is the rule of an optional short text: blank becomes null', () => {
+    expectAccepted(checkLabel('company', '  '), null);
+    expectAccepted(checkLabel('company', ' Muster GmbH '), 'Muster GmbH');
+    expect(checkLabel('serialNumber', 'a'.repeat(121))).toEqual({
+      ok: false,
+      error: { field: 'serialNumber', code: 'tooLong', max: 120, actual: 121 },
+    });
+  });
+
+  it('checkNotes is the rule of a note: 5,000 code points, lines kept', () => {
+    expectAccepted(checkNotes('note', ''), null);
+    expectAccepted(checkNotes('note', 'a\nb'), 'a\nb');
+    expectAccepted(checkNotes('note', 'a'.repeat(5_000)), 'a'.repeat(5_000));
+    expect(checkNotes('note', 'a'.repeat(5_001))).toEqual({
+      ok: false,
+      error: { field: 'note', code: 'tooLong', max: 5_000, actual: 5_001 },
+    });
+  });
+});
+
+describe.each([
+  { name: 'checkPhone', check: checkPhone, max: PHONE_MAX_LENGTH, expectedMax: 80 },
+  { name: 'checkEmail', check: checkEmail, max: EMAIL_MAX_LENGTH, expectedMax: 254 },
+  { name: 'checkWebsite', check: checkWebsite, max: WEBSITE_MAX_LENGTH, expectedMax: 2_000 },
+])('$name', ({ check, max, expectedMax }) => {
+  it(`allows up to ${expectedMax} code points`, () => {
+    expect(max).toBe(expectedMax);
+    expectAccepted(check('contact', 'a'.repeat(max)), 'a'.repeat(max));
+    expectAccepted(check('contact', HOUSE_EMOJI.repeat(max)), HOUSE_EMOJI.repeat(max));
+    expect(check('contact', 'a'.repeat(max + 1))).toEqual({
+      ok: false,
+      error: { field: 'contact', code: 'tooLong', max, actual: max + 1 },
+    });
+  });
+
+  it('turns a missing, blank or line-break-only value into null', () => {
+    for (const value of [undefined, null, '', '   ', '\r\n\t', NBSP]) {
+      expect(check('contact', value)).toEqual({ ok: true, value: null });
+    }
+  });
+
+  it('is a single line: line breaks become a space, NFC, trimmed', () => {
+    expectAccepted(check('contact', ` ${KUECHE_NFD}\r\n12 `), `${KUECHE_NFC} 12`);
+  });
+
+  it('refuses control characters, line separators, bidi controls and lone surrogates', () => {
+    for (const [text, codePoint] of [
+      ['a\u0007b', 0x07],
+      [`a${LINE_SEPARATOR}b`, 0x2028],
+      [`a${PARAGRAPH_SEPARATOR}b`, 0x2029],
+      [`a${RIGHT_TO_LEFT_OVERRIDE}b`, 0x202e],
+      [`a${CUT_EMOJI}`, 0xd83c],
+      ['a\u0000b', 0x00],
+    ] as const) {
+      expect(check('contact', text)).toEqual({
+        ok: false,
+        error: { field: 'contact', code: 'invalidCharacters', codePoints: [codePoint] },
+      });
+    }
+  });
+
+  it('throws a TypeError for a non-string from an untyped caller', () => {
+    expect(() => check('contact', 42 as unknown as string)).toThrow(TypeError);
+  });
+});
+
+describe('phone, e-mail and website are not judged by how they look', () => {
+  it.each([
+    '+49 30 1234567-89',
+    '030/1234567 (ab 8 Uhr)',
+    '0151 – 000 000 00, nur WhatsApp',
+    'Durchwahl 12',
+    'x',
+  ])('stores the phone %j as typed', (phone) => {
+    expectAccepted(checkPhone('phone', phone), phone);
+  });
+
+  it.each([
+    'handwerk@example.com',
+    'kein-at-zeichen',
+    'a@b',
+    'Erika Muster <erika@example.com>',
+    'b\u00fcro@m\u00fcller.example',
+    'eins@example.com; zwei@example.com',
+  ])('stores the e-mail %j as typed', (email) => {
+    expectAccepted(checkEmail('email', email), email);
+  });
+
+  it.each([
+    'https://example.com',
+    'example.com',
+    'www.example.com/kontakt?x=1&y=2#oben',
+    'siehe Visitenkarte',
+    'ftp://example.com',
+    'http://[2001:db8::1]:8080/',
+  ])('stores the website %j as typed', (website) => {
+    expectAccepted(checkWebsite('website', website), website);
+  });
+
+  it('has room for a usual long web address', () => {
+    const longAddress = `https://shop.example.com/produkte/heizung?${'utm_source=newsletter&'.repeat(60)}id=1`;
+    expect(longAddress.length).toBeGreaterThan(1_000);
+    expectAccepted(checkWebsite('website', longAddress), longAddress);
+  });
+
+  it('keeps every accepted value far below the 1 MiB of a stored text', () => {
+    const widest = '\u{1F3E0}'.repeat(WEBSITE_MAX_LENGTH);
+    expect(new TextEncoder().encode(widest).length).toBeLessThan(TEXT_VALUE_MAX_BYTES);
   });
 });
 

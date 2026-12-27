@@ -28,6 +28,10 @@ describe('noteIssueText', () => {
     { field: 'note', code: 'required' },
     { field: 'note', code: 'notInteger' },
     { field: 'note', code: 'outOfRange', min: 0, max: 1 },
+    { field: 'note', code: 'invalidDay' },
+    { field: 'note', code: 'dayOutOfRange', min: '1800-01-01', max: '2200-12-31' },
+    { field: 'note', code: 'beforeDay', otherField: 'other' },
+    { field: 'note', code: 'unknownValue', allowed: ['EUR'] },
   ])('gives a general text with a next step for $code', (issue) => {
     expect(noteIssueText(issue, deps)).toBe(
       'Heimro kann diese Notiz nicht speichern. Die Notiz ändern und erneut versuchen.',
