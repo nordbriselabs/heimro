@@ -4,6 +4,8 @@
 // URI and nothing else. Each rule is also run on a broken copy, so it is known to catch it.
 import { describe, expect, it, jest } from '@jest/globals';
 
+import { DOCUMENT_COPY_BASE_NAMES } from '../../services/documents/document-copies';
+
 /** The parts of Node's `fs` the test uses; the app's types leave Node out (`tsconfig.json`). */
 interface NodeFs {
   readdirSync(path: string, options: { recursive: true }): string[];
@@ -21,14 +23,11 @@ const { dirname, join } = jest.requireActual<NodePath>('node:path');
 
 const AUTHORITY = '${applicationId}.documentviewer';
 
-/** The fixed names of ADR-0060 §6 a PDF copy may have. */
-const PDF_NAMES = [
-  'Heimro-Angebot.pdf',
-  'Heimro-Vertrag.pdf',
-  'Heimro-Rechnung.pdf',
-  'Heimro-Anleitung.pdf',
-  'Heimro-Dokument.pdf',
-];
+/**
+ * The fixed names of ADR-0060 §6 a PDF copy may have, from the app's own list
+ * (`document-copies.test.ts` pins it), so a name added there and not in the native code fails.
+ */
+const PDF_NAMES = DOCUMENT_COPY_BASE_NAMES.map((name) => `${name}.pdf`);
 
 function moduleRoot(): string {
   const testPath = expect.getState().testPath;
