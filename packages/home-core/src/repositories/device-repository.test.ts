@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Device, DeviceInput, DevicePatch } from '../entities/device';
 import { changeLog } from '../schema/change-log';
-import { contact, device } from '../schema/records';
+import { contact, device, document } from '../schema/records';
 import type { EntityId } from '../sync';
 import { openMigratedDatabase, type MigratedTestDatabase } from '../testing/migrated-database';
 import {
@@ -16,7 +16,7 @@ import {
   valueOf,
   type SteppingClock,
 } from '../testing/repository-test-kit';
-import { contactRow, insertRow } from '../testing/trash-seed';
+import { contactRow, documentRow, insertRow, setColumn } from '../testing/trash-seed';
 import type { RepositoryContext } from './context';
 import { createDeviceRepository, type DeviceRepository } from './device-repository';
 import { createFloorRepository } from './floor-repository';
@@ -41,6 +41,10 @@ const DEVICE_B = '019a8f3c-5e2b-7d41-9c3a-0000000000d2';
 const DEVICE_C = '019a8f3c-5e2b-7d41-9c3a-0000000000d3';
 const DEVICE_D = '019a8f3c-5e2b-7d41-9c3a-0000000000d4';
 const DEVICE_E = '019a8f3c-5e2b-7d41-9c3a-0000000000d5';
+const DOCUMENT_A = '019a8f3c-5e2b-7d41-9c3a-0000000000e1';
+const DOCUMENT_B = '019a8f3c-5e2b-7d41-9c3a-0000000000e2';
+const DOCUMENT_C = '019a8f3c-5e2b-7d41-9c3a-0000000000e3';
+const DOCUMENT_D = '019a8f3c-5e2b-7d41-9c3a-0000000000e4';
 const MISSING_ID = '019a8f3c-5e2b-7d41-9c3a-0000000000ff';
 
 describe('DeviceRepository', () => {
@@ -49,9 +53,10 @@ describe('DeviceRepository', () => {
   let context: RepositoryContext;
   let devices: DeviceRepository;
 
-  /** The devices, the contacts and the log as stored; the seeded chain does not change. */
+  /** The devices, documents, contacts and the log as stored; the seeded chain does not change. */
   const contents = () => ({
     devices: opened.database.select().from(device).all(),
+    documents: opened.database.select().from(document).orderBy(document.id).all(),
     contacts: opened.database.select().from(contact).all(),
     changeLog: opened.database.select().from(changeLog).all(),
   });
@@ -700,6 +705,72 @@ describe('DeviceRepository', () => {
           column: 'id',
         });
       }
+    });
+
+    /** A document of `deviceId` (null for none) in ROOM, stored as it is. */
+    const seedDocument = (id: EntityId, deviceId: EntityId | null): void =>
+      insertRow(opened.database, 'document', {
+        ...documentRow(id, { propertyId: PROPERTY_ID, roomId: ROOM_ID }),
+        device_id: deviceId,
+      });
+
+    /** The stored rooms of the documents, by ID. */
+    const documentRooms = () => contents().documents.map(({ roomId }) => roomId);
+
+    it('moves its active documents along, each with an entry, and no other document', () => {
+      addDevice(DEVICE_A);
+      addDevice(DEVICE_B);
+      seedDocument(DOCUMENT_A, DEVICE_A);
+      seedDocument(DOCUMENT_B, DEVICE_A);
+      seedDocument(DOCUMENT_C, DEVICE_B);
+      seedDocument(DOCUMENT_D, null);
+      // One with a kind this version does not know moves along and keeps it.
+      setColumn(opened.database, 'document', DOCUMENT_B, 'kind', 'receipt');
+      const before = contents();
+
+      devices.setRoom(DEVICE_A, SECOND_ROOM_ID);
+
+      expect(documentRooms()).toEqual([SECOND_ROOM_ID, SECOND_ROOM_ID, ROOM_ID, ROOM_ID]);
+      expect(contents().documents[1]?.kind).toBe('receipt');
+      const entry = {
+        op: 'update',
+        changedFields: '["room_id"]',
+        changedAt: clock.readings.at(-1),
+      };
+      expect(entriesSince(before)).toEqual([
+        { ...entry, entity: 'device', entityId: DEVICE_A },
+        { ...entry, entity: 'document', entityId: DOCUMENT_A },
+        { ...entry, entity: 'document', entityId: DOCUMENT_B },
+      ]);
+
+      devices.setRoom(DEVICE_A, null);
+      expect(documentRooms()).toEqual([null, null, ROOM_ID, ROOM_ID]);
+    });
+
+    it('leaves its documents in the trash as they are', () => {
+      addDevice(DEVICE_A);
+      seedDocument(DOCUMENT_A, DEVICE_A);
+      trashRow(context, 'document', DOCUMENT_A);
+      const before = contents().documents;
+
+      devices.setRoom(DEVICE_A, SECOND_ROOM_ID);
+
+      expect(contents().documents).toEqual(before);
+    });
+
+    it('moves neither the device nor any document when one document fails', () => {
+      addDevice(DEVICE_A);
+      seedDocument(DOCUMENT_A, DEVICE_A);
+      seedDocument(DOCUMENT_B, DEVICE_A);
+      opened.client.exec(
+        `CREATE TEMP TRIGGER fail_second_document BEFORE UPDATE ON document
+         WHEN OLD.id = '${DOCUMENT_B}'
+         BEGIN SELECT RAISE(ABORT, 'synthetic document failure'); END`,
+      );
+
+      const error = expectNothingWritten(() => devices.setRoom(DEVICE_A, SECOND_ROOM_ID));
+
+      expect(error).toMatchObject({ detail: { code: 'write-failed', entity: 'document' } });
     });
 
     it('rolls the move back when its change_log entry fails', () => {
