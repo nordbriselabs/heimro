@@ -3,7 +3,8 @@
  * (`property.list`, `floor.findById`, `floor.listByProperty`, `room.listByFloor`, `room.findById`,
  * `wall.findById`, `photo.findById`, `photo.listByWall`, `annotation.listByPhoto`,
  * `measurement.listByAnnotation`, `calibration.getByPhoto`, `photoAlignment.getByPair`,
- * `hint.isSeen`) from fixed lists. The lists
+ * `document.listByProperty`, `device.listByProperty`, `contact.listByProperty`, `hint.isSeen`) from
+ * fixed lists. The lists
  * stand for what a repository returns: they come back in the order given, so a test passes them in
  * the stored order (`sortOrder`, for photos `takenAt`, for markings and distances `createdAt`) with
  * no row from the trash, as `home-core` reads them. No other repository or method exists, and
@@ -15,6 +16,9 @@ import type {
   Annotation,
   AnnotationListEntry,
   Calibration,
+  Contact,
+  Device,
+  Document,
   EntityId,
   Floor,
   HintKey,
@@ -128,6 +132,81 @@ export function syntheticPhoto(
   };
 }
 
+/** An active synthetic Document of `propertyId`: kind `other`, everything optional unknown. */
+export function syntheticDocument(
+  id: EntityId,
+  propertyId: EntityId,
+  fields: Partial<Omit<Document, 'id' | 'propertyId'>> = {},
+): Document {
+  return {
+    id,
+    propertyId,
+    roomId: null,
+    deviceId: null,
+    contactId: null,
+    title: 'Dokument',
+    kind: 'other',
+    vendor: null,
+    date: null,
+    amountCents: null,
+    currency: 'EUR',
+    warrantyUntil: null,
+    filePath: `document/${id}.pdf`,
+    fileType: 'pdf',
+    createdAt: SYNTHETIC_TIME,
+    updatedAt: SYNTHETIC_TIME,
+    deletedAt: null,
+    ...fields,
+  };
+}
+
+/** An active synthetic Device of `propertyId` in the Room `roomId` (`null` for none). */
+export function syntheticDevice(
+  id: EntityId,
+  propertyId: EntityId,
+  name: string,
+  roomId: EntityId | null,
+): Device {
+  return {
+    id,
+    propertyId,
+    roomId,
+    contactId: null,
+    name,
+    manufacturer: null,
+    model: null,
+    serialNumber: null,
+    installedAt: null,
+    note: null,
+    createdAt: SYNTHETIC_TIME,
+    updatedAt: SYNTHETIC_TIME,
+    deletedAt: null,
+  };
+}
+
+/** An active synthetic Contact for all Properties; `fields` overrides any of its values. */
+export function syntheticContact(
+  id: EntityId,
+  name: string,
+  fields: Partial<Omit<Contact, 'id' | 'name'>> = {},
+): Contact {
+  return {
+    id,
+    propertyId: null,
+    name,
+    company: null,
+    trade: 'other',
+    phone: null,
+    email: null,
+    website: null,
+    note: null,
+    createdAt: SYNTHETIC_TIME,
+    updatedAt: SYNTHETIC_TIME,
+    deletedAt: null,
+    ...fields,
+  };
+}
+
 /** What the fake repositories hold. */
 export interface FakeReadData {
   readonly properties?: readonly Property[];
@@ -144,6 +223,12 @@ export interface FakeReadData {
   readonly calibrations?: readonly Calibration[];
   /** The active alignments, at most one per ordered pair, as `getByPair` returns them. */
   readonly alignments?: readonly PhotoAlignment[];
+  /** In the stored order (newest `date` first, without a date last), as `listByProperty` returns. */
+  readonly documents?: readonly Document[];
+  /** In the stored order (`createdAt`, `id`), as `listByProperty` returns them. */
+  readonly devices?: readonly Device[];
+  /** In the stored order (`createdAt`, `id`), those for all Properties included. */
+  readonly contacts?: readonly Contact[];
   /** The hints already seen on the device; by default none, as on a fresh install. */
   readonly seenHints?: readonly HintKey[];
 }
@@ -228,6 +313,20 @@ export function fakeReadAccess(data: FakeReadData): DataAccess {
           (alignment) =>
             alignment.basePhotoId === basePhotoId && alignment.overlayPhotoId === overlayPhotoId,
         ) ?? null,
+    },
+    document: {
+      listByProperty: (propertyId: EntityId) =>
+        (data.documents ?? []).filter((document) => document.propertyId === propertyId),
+    },
+    device: {
+      listByProperty: (propertyId: EntityId) =>
+        (data.devices ?? []).filter((device) => device.propertyId === propertyId),
+    },
+    contact: {
+      listByProperty: (propertyId: EntityId) =>
+        (data.contacts ?? []).filter(
+          (contact) => contact.propertyId === null || contact.propertyId === propertyId,
+        ),
     },
     hint: { isSeen: (key: HintKey) => data.seenHints?.includes(key) ?? false },
   };

@@ -33,12 +33,32 @@ export interface Formatters {
   dateLong(value: Date | number): string;
   /** Short date, e.g. "22.11.2026" in `de-DE`. */
   date(value: Date | number): string;
+  /**
+   * A calendar day stored as `YYYY-MM-DD`, short like `date`: the same day in every time zone,
+   * since it is no point in time (`date` would shift it). A text that is no such day, which only a
+   * changed backup can hold, comes back as it is.
+   */
+  calendarDay(day: string): string;
   /** Time of day on the device, e.g. "14:05" in `de-DE`. */
   time(value: Date | number): string;
   /** Number with grouping, e.g. "1.234,5" in `de-DE`. */
   number(value: number): string;
   /** Money stored as integer cents, always EUR in v1.0 (spec → "Field types"), e.g. "1.234,56 €". */
   money(cents: number): string;
+}
+
+/** A calendar day as the data model stores it; a timestamp text never matches. */
+const CALENDAR_DAY = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/;
+
+/**
+ * Midnight UTC of `day`, to be formatted in UTC only; null if `day` names no day the calendar has.
+ * `Date.UTC` turns 30 February into 2 March, so the result must read as the same day again.
+ */
+function utcMidnightOf(day: string): number | null {
+  const match = CALENDAR_DAY.exec(day);
+  if (match === null) return null;
+  const time = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  return new Date(time).toISOString().startsWith(day) ? time : null;
 }
 
 /**
@@ -52,11 +72,9 @@ export function createFormatters(locale: string | undefined): Formatters {
     month: 'long',
     year: 'numeric',
   });
-  const date = new Intl.DateTimeFormat(locale, {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-  });
+  const shortDate = { day: '2-digit', month: '2-digit', year: 'numeric' } as const;
+  const date = new Intl.DateTimeFormat(locale, shortDate);
+  const calendarDay = new Intl.DateTimeFormat(locale, { ...shortDate, timeZone: 'UTC' });
   const time = new Intl.DateTimeFormat(locale, {
     hour: '2-digit',
     minute: '2-digit',
@@ -67,6 +85,10 @@ export function createFormatters(locale: string | undefined): Formatters {
   return {
     dateLong: (value) => dateLong.format(value),
     date: (value) => date.format(value),
+    calendarDay: (day) => {
+      const midnight = utcMidnightOf(day);
+      return midnight === null ? day : calendarDay.format(midnight);
+    },
     time: (value) => time.format(value),
     number: (value) => number.format(value),
     money: (cents) => money.format(cents / 100),

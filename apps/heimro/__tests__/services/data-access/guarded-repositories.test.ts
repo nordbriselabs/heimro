@@ -1,5 +1,12 @@
 import { describe, expect, it, jest } from '@jest/globals';
-import { DatabaseError, type DeviceId, type MigratedDatabase } from '@nordbrise/home-core';
+import {
+  createContactRepository,
+  createDeviceRepository,
+  createDocumentRepository,
+  DatabaseError,
+  type DeviceId,
+  type MigratedDatabase,
+} from '@nordbrise/home-core';
 
 import { createDataLock } from '../../../services/backup/data-lock';
 import {
@@ -81,6 +88,51 @@ const METHODS: readonly {
   { repository: 'photo', method: 'countCascade', access: 'read', args: [ID] },
   { repository: 'photo', method: 'moveToTrash', access: 'write', args: [ID] },
   { repository: 'photo', method: 'restore', access: 'write', args: [ID] },
+  { repository: 'contact', method: 'findById', access: 'read', args: [ID] },
+  { repository: 'contact', method: 'listByProperty', access: 'read', args: [ID] },
+  {
+    repository: 'contact',
+    method: 'create',
+    access: 'write',
+    args: [ID, { name: 'Muster GmbH', trade: 'heating' }],
+  },
+  { repository: 'contact', method: 'update', access: 'write', args: [ID, { note: 'Notdienst' }] },
+  { repository: 'device', method: 'findById', access: 'read', args: [ID] },
+  { repository: 'device', method: 'listByProperty', access: 'read', args: [ID] },
+  { repository: 'device', method: 'listByRoom', access: 'read', args: [ID] },
+  { repository: 'device', method: 'listByContact', access: 'read', args: [ID] },
+  {
+    repository: 'device',
+    method: 'create',
+    access: 'write',
+    args: [ID, { propertyId: OTHER_ID, name: 'Heizung' }],
+  },
+  { repository: 'device', method: 'update', access: 'write', args: [ID, { name: 'Therme' }] },
+  { repository: 'device', method: 'setRoom', access: 'write', args: [ID, OTHER_ID] },
+  { repository: 'device', method: 'setContact', access: 'write', args: [ID, OTHER_ID] },
+  { repository: 'document', method: 'findById', access: 'read', args: [ID] },
+  { repository: 'document', method: 'listByProperty', access: 'read', args: [ID] },
+  { repository: 'document', method: 'listByRoom', access: 'read', args: [ID] },
+  { repository: 'document', method: 'listByDevice', access: 'read', args: [ID] },
+  { repository: 'document', method: 'listByContact', access: 'read', args: [ID] },
+  { repository: 'document', method: 'sumInvoicesByContact', access: 'read', args: [ID] },
+  {
+    repository: 'document',
+    method: 'create',
+    access: 'write',
+    args: [
+      ID,
+      { propertyId: OTHER_ID, title: 'Rechnung', filePath: 'document/a.pdf', fileType: 'pdf' },
+    ],
+  },
+  { repository: 'document', method: 'update', access: 'write', args: [ID, { title: 'Angebot' }] },
+  {
+    repository: 'document',
+    method: 'setAssignment',
+    access: 'write',
+    args: [ID, { roomId: OTHER_ID, deviceId: null }],
+  },
+  { repository: 'document', method: 'setContact', access: 'write', args: [ID, OTHER_ID] },
   { repository: 'annotation', method: 'listByPhoto', access: 'read', args: [ID] },
   {
     repository: 'annotation',
@@ -574,6 +626,9 @@ describe('createGuardedRepositories', () => {
     expect(Object.keys(repositories).sort()).toEqual([
       'annotation',
       'calibration',
+      'contact',
+      'device',
+      'document',
       'floor',
       'hint',
       'measurement',
@@ -585,6 +640,22 @@ describe('createGuardedRepositories', () => {
       'wall',
     ]);
     expect(accessed).toEqual([]);
+  });
+
+  it('guards every method the real Contact, Device and Document repositories have (#471)', () => {
+    const { database } = recordingDatabase();
+    const inContext = context(database);
+    const guarded = createGuardedRepositories(inContext, guards(gate(false)));
+
+    // At run time too, not only by the type check: a method home-core adds, such as moving to the
+    // trash (#470), fails here until it is sorted into read or write.
+    for (const [wrapped, real] of [
+      [guarded.contact, createContactRepository(inContext)],
+      [guarded.device, createDeviceRepository(inContext)],
+      [guarded.document, createDocumentRepository(inContext)],
+    ] as const) {
+      expect(Object.keys(wrapped).sort()).toEqual(Object.keys(real).sort());
+    }
   });
 
   it('writes nothing while a restore holds the data lock (ADR-0012 R0)', async () => {
@@ -605,6 +676,9 @@ describe('createGuardedRepositories', () => {
     expect(() => repositories.room.reorder(OTHER_ID, [ID])).toThrow(WritesBlockedError);
     expect(() => repositories.photo.setCoverPhoto(OTHER_ID, null)).toThrow(WritesBlockedError);
     expect(() => repositories.hint.markSeen('hint_seen.first_drawing')).toThrow(WritesBlockedError);
+    expect(() => repositories.contact.update(ID, { note: null })).toThrow(WritesBlockedError);
+    expect(() => repositories.device.setRoom(ID, null)).toThrow(WritesBlockedError);
+    expect(() => repositories.document.setContact(ID, null)).toThrow(WritesBlockedError);
     // No transaction was opened, no statement prepared: the database was never reached.
     expect(accessed).toEqual([]);
 

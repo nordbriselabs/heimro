@@ -1007,11 +1007,7 @@ export const de = {
       title: 'Suche',
       comingLater: 'Die Suche ist noch in Arbeit und kommt mit einem der nächsten Updates.',
     },
-    documents: {
-      title: 'Dokumente',
-      comingLater:
-        'Dokumente, Geräte und Kontakte sind noch in Arbeit und kommen mit einem der nächsten Updates.',
-    },
+    documents: { title: 'Dokumente' },
     more: {
       title: 'Mehr',
       // The entries of the More tab (#189); `comingLater` stays below them.
@@ -1022,6 +1018,63 @@ export const de = {
       comingLater:
         'Weitere Funktionen wie Einstellungen und Export sind noch in Arbeit und kommen mit einem der nächsten Updates.',
     },
+  },
+  // The Documents tab (#471): its three sections, each a list with a text for the empty one.
+  // Dates, amounts and counts come formatted (`format`).
+  documentsTab: {
+    // What a screen reader says for the row of the three sections.
+    sections: 'Bereiche',
+    section: { documents: 'Dokumente', devices: 'Geräte', contacts: 'Kontakte' },
+    noPropertyTitle: 'Noch kein Zuhause',
+    noProperty:
+      'Dokumente, Geräte und Kontakte gehören zu einem Zuhause. Zuerst das Zuhause anlegen.',
+    createProperty: 'Zuhause anlegen',
+    documentsEmptyTitle: 'Noch keine Dokumente',
+    documentsEmpty: 'Hier stehen Angebote, Verträge, Rechnungen und Anleitungen, neueste zuerst.',
+    devicesEmptyTitle: 'Noch keine Geräte',
+    devicesEmpty:
+      'Hier stehen die Geräte im Zuhause mit ihrem Raum, zum Beispiel Heizung oder Waschmaschine.',
+    contactsEmptyTitle: 'Noch keine Kontakte',
+    contactsEmpty: 'Hier stehen Handwerker und Firmen mit ihrem Gewerk.',
+    // A document without a date; it stands below the dated ones.
+    undated: 'Ohne Datum',
+    // A device that stands in no room.
+    deviceWithoutRoom: 'Keinem Raum zugeordnet',
+    // A room whose name another room has as well, told apart by its floor.
+    roomOnFloor: '{{room}} ({{floor}})',
+    filterByKind: 'Nach Art filtern',
+    filterByRoom: 'Nach Raum filtern',
+    allKinds: 'Alle Arten',
+    allRooms: 'Alle Räume',
+    withoutRoom: 'Ohne Raum',
+    filtered: 'Gefiltert: {{shown}} von {{total}}',
+    resetFilter: 'Filter zurücksetzen',
+    noMatchTitle: 'Kein Dokument passt zum Filter',
+    noMatch: 'Eine andere Art oder einen anderen Raum wählen oder den Filter zurücksetzen.',
+  },
+  // The labels of a document's kind (F5, `document.kind`, ADR-0059); one per value of
+  // `DOCUMENT_KINDS`.
+  documentKind: {
+    quote: 'Angebot',
+    contract: 'Vertrag',
+    invoice: 'Rechnung',
+    manual: 'Anleitung',
+    other: 'Sonstiges',
+  },
+  // The labels of a contact's trade (F9, `contact.trade`); one per value of `CONTACT_TRADES`.
+  contactTrade: {
+    electrical: 'Elektro',
+    plumbing: 'Sanitär',
+    heating: 'Heizung',
+    painting: 'Maler',
+    tiling: 'Fliesen',
+    flooring: 'Bodenbelag',
+    carpentry: 'Tischler und Zimmerer',
+    roofing: 'Dach',
+    chimney_sweep: 'Schornsteinfeger',
+    drywall_masonry: 'Trockenbau und Maurer',
+    windows: 'Fenster',
+    other: 'Sonstiges',
   },
   // The backup screen (#284). Failures of a backup are under `backupFailure` and `dataOperation`,
   // the question before a backup in safe mode under `safeModeBackupConfirmation`.

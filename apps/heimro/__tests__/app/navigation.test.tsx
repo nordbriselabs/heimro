@@ -10,7 +10,8 @@ import { Linking } from 'react-native';
 
 import RootLayout from '../../app/_layout';
 import TabLayout from '../../app/(tabs)/_layout';
-import DocumentsTab from '../../app/(tabs)/documents';
+import * as DocumentsStackLayout from '../../app/(tabs)/documents/_layout';
+import DocumentsTab from '../../app/(tabs)/documents/index';
 import * as MoreStackLayout from '../../app/(tabs)/more/_layout';
 import BackupRoute from '../../app/(tabs)/more/backup';
 import MoreTab from '../../app/(tabs)/more/index';
@@ -35,6 +36,7 @@ import EditPhotoRoute from '../../app/(tabs)/(home)/photo/edit';
 import PhotoEditorRoute from '../../app/(tabs)/(home)/photo/markings';
 import { format } from '../../i18n/format';
 import * as dataAccessContext from '../../services/data-access/data-access-context';
+import { fakeReadAccess } from '../../test-support/fake-read-access';
 
 // The IDs of the synthetic room and wall in the start below.
 const KITCHEN_ID = '01900000-0000-7000-8000-000000000001';
@@ -95,6 +97,7 @@ jest.mock('../../services/data-access/live-data-access', () => {
     fakes.syntheticRoom('01900000-0000-7000-8000-000000000003', 'Gästezimmer', groundId),
   ];
   let held: unknown;
+  let documentReads = 0;
   return {
     // One per runtime, like the real one: every layout drawn here gets the same stores.
     liveDataAccess: jest.fn(() => {
@@ -131,6 +134,19 @@ jest.mock('../../services/data-access/live-data-access', () => {
           annotation: { listByPhoto: () => [] },
           // ... and its reference measure; it has none.
           calibration: { getByPhoto: () => null },
+          // The Documents tab: one more document with every read.
+          document: {
+            listByProperty: () => {
+              documentReads += 1;
+              return Array.from({ length: documentReads }, (_, index) =>
+                fakes.syntheticDocument(`d${index + 1}`, houseId, {
+                  title: `Rechnung ${index + 1}`,
+                  kind: 'invoice',
+                  date: '2026-11-22',
+                }),
+              );
+            },
+          },
         },
       };
       return held;
@@ -218,7 +234,8 @@ const ROUTES = {
   '(tabs)/(home)/photo/edit': EditPhotoRoute,
   '(tabs)/(home)/photo/markings': PhotoEditorRoute,
   '(tabs)/search': SearchTab,
-  '(tabs)/documents': DocumentsTab,
+  '(tabs)/documents/_layout': DocumentsStackLayout,
+  '(tabs)/documents/index': DocumentsTab,
   '(tabs)/more/_layout': MoreStackLayout,
   '(tabs)/more/index': MoreTab,
   '(tabs)/more/backup': BackupRoute,
@@ -240,19 +257,50 @@ describe('navigation', () => {
     expect(labels).toEqual(['Raum anlegen in Erdgeschoss', 'Home', 'Suche', 'Dokumente', 'Mehr']);
   });
 
-  it.each([
-    ['Suche', 'Die Suche ist noch in Arbeit und kommt mit einem der nächsten Updates.'],
-    [
-      'Dokumente',
-      'Dokumente, Geräte und Kontakte sind noch in Arbeit und kommen mit einem der nächsten Updates.',
-    ],
-  ])('shows the tab %s as a placeholder that says the area comes later', async (tab, text) => {
+  it('shows the tab Suche as a placeholder that says the area comes later', async () => {
     await renderRouter(ROUTES);
 
-    await fireEvent.press(screen.getByLabelText(tab));
+    await fireEvent.press(screen.getByLabelText('Suche'));
 
-    expect(screen.getByRole('header', { name: tab })).toBeOnTheScreen();
-    expect(screen.getByText(text)).toBeOnTheScreen();
+    expect(screen.getByRole('header', { name: 'Suche' })).toBeOnTheScreen();
+    expect(
+      screen.getByText('Die Suche ist noch in Arbeit und kommt mit einem der nächsten Updates.'),
+    ).toBeOnTheScreen();
+  });
+
+  it('opens the Documents tab on the documents and reads them again on every return (#471)', async () => {
+    const renderedRouter = await renderRouter(ROUTES);
+
+    await fireEvent.press(screen.getByLabelText('Dokumente'));
+
+    expect(renderedRouter.getPathname()).toBe('/documents');
+    expect(screen.getByRole('tab', { name: 'Dokumente', selected: true })).toBeOnTheScreen();
+    expect(screen.getByLabelText('Rechnung 1, Rechnung, 22.11.2026')).toBeOnTheScreen();
+    expect(screen.queryByText('Rechnung 2')).toBeNull();
+
+    // The fake adds a document with every read, as if another screen had saved it.
+    await fireEvent.press(screen.getByLabelText('Mehr'));
+    await fireEvent.press(screen.getAllByLabelText('Dokumente')[0]!);
+
+    expect(await screen.findByText('Rechnung 2')).toBeOnTheScreen();
+  });
+
+  it('leads from the Documents tab to creating a home, also while Home shows another screen', async () => {
+    const access = jest
+      .spyOn(dataAccessContext, 'useDataAccess')
+      .mockReturnValue(fakeReadAccess({}));
+    try {
+      const renderedRouter = await renderRouter(ROUTES, { initialUrl: `/room/${MISSING_ID}` });
+      await fireEvent.press(screen.getByLabelText('Dokumente'));
+      expect(screen.getByRole('header', { name: 'Noch kein Zuhause' })).toBeOnTheScreen();
+
+      await fireEvent.press(screen.getByRole('button', { name: 'Zuhause anlegen' }));
+
+      expect(renderedRouter.getPathname()).toBe('/');
+      expect(screen.getByRole('header', { name: 'Zuhause anlegen' })).toBeOnTheScreen();
+    } finally {
+      access.mockRestore();
+    }
   });
 
   it('shows the More tab with the entry "Papierkorb" and the note that more comes later', async () => {
