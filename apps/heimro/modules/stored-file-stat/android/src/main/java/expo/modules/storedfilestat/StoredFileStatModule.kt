@@ -1,15 +1,17 @@
 // The native side of the `FileTree` port on Android (ADR-0015, sections 2 and 3; ADR-0026 point 5):
 // `lstat` without following links, `realpath`, a folder listing with a non-following `lstat` per
-// entry, and `unlink`, as synchronous functions over plain absolute paths; and the asynchronous
-// `syncToStorage` of ADR-0035 §2 (`Os.open`, `Os.fstat`, `Os.fsync`, `Os.close`) and `copyNewFile` of
-// ADR-0060 §3 (`Os.open`, `Os.fstat`, `Os.read`, `Os.write`, `Os.close`).
+// entry, `unlink`, and the delete of an empty folder (#572), as synchronous functions over plain
+// absolute paths; and the asynchronous `syncToStorage` of ADR-0035 §2 (`Os.open`, `Os.fstat`,
+// `Os.fsync`, `Os.close`) and `copyNewFile` of ADR-0060 §3 (`Os.open`, `Os.fstat`, `Os.read`,
+// `Os.write`, `Os.close`).
 //
 // - java.nio.file (API 26+, `minSdkVersion` 26) and, for `unlink`, `android.system.Os.unlink`: no
 //   `java.io.File`, which turns errors into booleans, and no `Files.delete`, `Files.deleteIfExists`
-//   or `File.delete`, which also remove an empty folder.
+//   or `File.delete`, which also remove an empty folder. An empty folder goes only through
+//   `removeEmptyDirectory` (`android.system.Os.remove`).
 // - "No entry" is only `NoSuchFileException` (the JDK maps exactly ENOENT to it), and only `lstat`
-//   returns null for it. Every other exception, and every exception of `realpath`, `list` and
-//   `unlink`, throws `ERR_FILE_STAT`.
+//   returns null for it. Every other exception, and every exception of `realpath`, `list`, `unlink`
+//   and `removeEmptyDirectory`, throws `ERR_FILE_STAT`.
 // - No error holds the path: JDK exceptions carry it as their message, so the only exception
 //   thrown is `FileStatException`, with a fixed message, the exception's class name as diagnostic
 //   (for an `ErrnoException` of `Os.unlink` the errno name, such as `EISDIR`) and no cause.
@@ -32,7 +34,7 @@ import java.nio.file.attribute.BasicFileAttributes
 /** The code of every error this module throws; `index.ts` reads it. */
 private const val ERROR_CODE = "ERR_FILE_STAT"
 
-/** The diagnostic for a listed folder that `lstat` does not report as a folder, a link included. */
+/** The diagnostic for a folder to list or remove that `lstat` reports as no folder, a link included. */
 private const val NOT_A_DIRECTORY_DIAGNOSTIC = "ENOTDIR"
 
 /** The largest magnitude a JS number holds exactly (2^53). */
@@ -49,7 +51,7 @@ internal class FileStatException(diagnostic: String) :
   CodedException(ERROR_CODE, "file stat failed [diagnostic: $diagnostic]", null)
 
 /**
- * The local Expo module `StoredFileStat` (ADR-0015, extended by ADR-0026 point 5). Four synchronous
+ * The local Expo module `StoredFileStat` (ADR-0015, extended by ADR-0026 point 5). Five synchronous
  * functions, plus `createDirectory` and the asynchronous `writeNewFile` of ADR-0040, the
  * asynchronous `copyNewFile` of ADR-0060 §3 and `syncToStorage` of ADR-0035 §2; debug builds add
  * the functions of the device self-tests (ADR-0015 §7, #205; ADR-0040 §5).
@@ -78,6 +80,10 @@ class StoredFileStatModule : Module() {
 
     Function("unlink") { path: String ->
       guarded { unlinkEntry(path) }
+    }
+
+    Function("removeEmptyDirectory") { path: String ->
+      guarded { removeEmptyDirectoryEntry(path) }
     }
 
     // ADR-0040: the writing functions of the live `StoredFileWrites` port.
@@ -212,6 +218,24 @@ private fun listEntries(path: String): List<Map<String, String>> {
 private fun unlinkEntry(path: String) {
   refuseNul(path)
   Os.unlink(path)
+}
+
+/**
+ * Removes the empty folder at [path] (ADR-0026 point 5, #572) with `Os.remove`, as
+ * `android.system.Os` has no `rmdir`. `remove(3)` is `unlink(2)` and, for a folder, `rmdir(2)`: it
+ * never recurses, so a folder with entries fails (`ENOTEMPTY`) and keeps them all, and it never
+ * follows a link in the last component.
+ *
+ * It would remove a file or a link itself too, so a non-following `lstat` refuses anything but a
+ * folder first (`ENOTDIR`). What takes the folder's place between the two calls is removed itself if
+ * it is a file or a link, but never a link's target. Every error throws.
+ */
+private fun removeEmptyDirectoryEntry(path: String) {
+  refuseNul(path)
+  if (!lstatAttributes(Paths.get(path)).isDirectory) {
+    throw FileStatException(NOT_A_DIRECTORY_DIAGNOSTIC)
+  }
+  Os.remove(path)
 }
 
 /** The canonical absolute path of [path], every link resolved. Throws on every error. */

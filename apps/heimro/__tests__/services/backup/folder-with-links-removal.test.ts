@@ -22,21 +22,9 @@ const FOLDER = `${DOCUMENTS}/data.damaged-1`;
 const OTHER = `${DOCUMENTS}/backups`;
 
 let tree: FakeFileTree;
-let removedFolders: string[];
 
-/** Runs the delete. Like expo's on Android, the folder delete follows links and is recursive. */
 function remove(path: string = FOLDER): FolderWithLinksRemoval {
-  return removeFolderWithLinks(
-    {
-      tree,
-      documentDirectory: DOCUMENTS,
-      removeEmptyDirectory: (folder) => {
-        removedFolders.push(folder);
-        tree.stat.remove(tree.stat.realpath(folder));
-      },
-    },
-    path,
-  );
+  return removeFolderWithLinks({ tree, documentDirectory: DOCUMENTS }, path);
 }
 
 /** Every stored path below `path`, and `path` itself. */
@@ -50,7 +38,6 @@ function stored(path: string): string[] {
 describe('removeFolderWithLinks', () => {
   beforeEach(() => {
     tree = createFakeFileTree();
-    removedFolders = [];
     tree.stat.addFile(`${DATA}/home.db`, 1);
     tree.stat.addFile(`${DATA}/files/a/photo.jpg`, 2);
     tree.stat.addFile(`${OTHER}/manual/5/backup.zip`, 3);
@@ -62,7 +49,7 @@ describe('removeFolderWithLinks', () => {
     expect(remove()).toEqual({ status: 'removed' });
 
     expect(stored(FOLDER)).toEqual([]);
-    expect(removedFolders).toEqual([`${FOLDER}/files/a`, `${FOLDER}/files`, FOLDER]);
+    expect(tree.removedDirectories).toEqual([`${FOLDER}/files/a`, `${FOLDER}/files`, FOLDER]);
   });
 
   it('deletes an empty folder', () => {
@@ -194,7 +181,7 @@ describe('removeFolderWithLinks', () => {
 
       expect(tree.stat.snapshot()).toEqual(before);
       expect(tree.unlinked).toEqual([]);
-      expect(removedFolders).toEqual([]);
+      expect(tree.removedDirectories).toEqual([]);
     });
   });
 
@@ -282,7 +269,7 @@ describe('removeFolderWithLinks', () => {
       const data = stored(DATA);
 
       expect(() => remove()).toThrow('ENOTDIR');
-      expect(removedFolders).toEqual([]);
+      expect(tree.removedDirectories).toEqual([]);
       expect(stored(DATA)).toEqual(data);
     });
 
@@ -298,7 +285,7 @@ describe('removeFolderWithLinks', () => {
       const data = stored(DATA);
 
       expect(() => remove()).toThrow(EntryTypeRefusedError);
-      expect(removedFolders).toEqual([]);
+      expect(tree.removedDirectories).toEqual([]);
       expect(stored(DATA)).toEqual(data);
     });
 
@@ -312,7 +299,50 @@ describe('removeFolderWithLinks', () => {
 
       expect(() => remove()).toThrow(DirectoryNotEmptyError);
       expect(stored(FOLDER)).toContain(`${FOLDER}/files/a/new.jpg`);
-      expect(removedFolders).toEqual([]);
+      expect(tree.removedDirectories).toEqual([]);
+    });
+
+    it('keeps a folder with its entries when it is filled right before its delete (#572)', () => {
+      before(`removeEmptyDirectory ${FOLDER}/files/a`, () =>
+        tree.stat.addFile(`${FOLDER}/files/a/sub/new.jpg`, 1),
+      );
+
+      expect(() => remove()).toThrow('ENOTEMPTY');
+      expect(stored(FOLDER)).toContain(`${FOLDER}/files/a/sub/new.jpg`);
+      expect(tree.removedDirectories).toEqual([]);
+    });
+
+    it('stops at a folder that becomes a link to data/ right before its delete (#572)', () => {
+      const folder = `${FOLDER}/files/a`;
+      before(`removeEmptyDirectory ${folder}`, () => {
+        tree.stat.remove(folder);
+        tree.stat.addSymlink(folder, DATA);
+      });
+      const data = stored(DATA);
+
+      expect(() => remove()).toThrow('ENOTDIR');
+      expect(tree.stat.lstat(folder)).toEqual({ type: 'symlink' });
+      expect(stored(DATA)).toEqual(data);
+    });
+
+    it('loses at most the link itself where the system removes one, as Android may (#572)', () => {
+      // `Os.remove` after the native type check: a link swapped in between goes like by `unlink`.
+      const folder = `${FOLDER}/files/a`;
+      const fake = tree;
+      tree = {
+        ...fake,
+        removeEmptyDirectory: (path) => {
+          if (path !== folder) return fake.removeEmptyDirectory(path);
+          fake.stat.remove(path);
+          fake.stat.addSymlink(path, DATA);
+          fake.unlink(path);
+        },
+      };
+      const data = stored(DATA);
+
+      expect(remove()).toEqual({ status: 'removed' });
+      expect(stored(FOLDER)).toEqual([]);
+      expect(stored(DATA)).toEqual(data);
     });
   });
 

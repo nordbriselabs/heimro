@@ -4,9 +4,9 @@
  * get it injected, so their tests run against a fake and never load the native module. The
  * implementation is the local Expo module `modules/stored-file-stat`.
  *
- * ADR-0026 point 5 ("Module change") adds `mtimeMs` on `file` entries and the functions `list` and
- * `unlink`. They sit in `FileTree`, which extends `FileStat`, so adapters that only read file facts
- * keep depending on the two functions they use.
+ * ADR-0026 point 5 ("Module change") adds `mtimeMs` on `file` entries and the functions `list`,
+ * `unlink` and `removeEmptyDirectory`. They sit in `FileTree`, which extends `FileStat`, so adapters
+ * that only read file facts keep depending on the two functions they use.
  */
 
 /** The type of an entry as `lstat` reports it; a symbolic link is never followed. */
@@ -47,14 +47,16 @@ export interface ListedEntry {
 }
 
 /**
- * `FileStat` plus the listing that throws on every error, for adapters that delete by what a
- * listing says: expo-file-system reports an unreadable folder as empty on Android (#333).
+ * `FileStat` plus the listing that throws on every error and the delete of an empty folder, for
+ * adapters that delete by what a listing says: expo-file-system reports an unreadable folder as
+ * empty on Android (#333), and its `Directory.delete()` recurses and follows links there (#572).
  */
-export type ListingFileStat = FileStat & Pick<FileTree, 'list'>;
+export type ListingFileStat = FileStat & Pick<FileTree, 'list' | 'removeEmptyDirectory'>;
 
 /**
- * `FileStat` plus listing a folder and deleting a single file (ADR-0026 point 5), for the purge's
- * file step and the orphan cleanup. Every error throws, and no error holds the path.
+ * `FileStat` plus listing a folder and deleting a single file or an empty folder (ADR-0026 point 5),
+ * for the purge's file step, the orphan cleanup and the deletes of folders. Every error throws, and
+ * no error holds the path.
  */
 export interface FileTree extends FileStat {
   /**
@@ -68,4 +70,13 @@ export interface FileTree extends FileStat {
    * removes a folder (that throws) and never recurses. Throws on every error, ENOENT included.
    */
   unlink(path: string): void;
+  /**
+   * Removes the empty folder at `path` (#572, ADR-0026 point 5). Never recurses: a folder with
+   * entries throws and keeps them all. Never follows a link at `path`: that throws, and its target is
+   * never touched. Throws for every other entry and on every error, ENOENT included.
+   *
+   * On Android the type check and the delete are two system calls: a link or a file that takes the
+   * place of the folder between them is itself removed, still never what a link leads to.
+   */
+  removeEmptyDirectory(path: string): void;
 }

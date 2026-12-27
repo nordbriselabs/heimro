@@ -21,7 +21,11 @@ export class DataFolderProtectedError extends Error {
   }
 }
 
-/** The kind an operation expected was not at the path, and nothing was changed. */
+/**
+ * The kind an operation expected was not at the path; that entry was not touched.
+ * `removeFolderWithLinks` can throw it in the middle of a delete, so a caller must not conclude from
+ * the class that nothing was deleted.
+ */
 export class UnexpectedEntryKindError extends Error {
   override readonly name = 'UnexpectedEntryKindError';
   readonly code = 'unexpectedEntryKind';
@@ -57,7 +61,9 @@ export class EntryTypeRefusedError extends Error {
 
 /**
  * The real path of an entry is not the path it was named by: a link sits on the way below the
- * document directory, or the path is not below it. Nothing was changed.
+ * document directory, or the path is not below it. That entry was not touched.
+ * `removeFolderWithLinks` can throw it in the middle of a delete, so a caller must not conclude from
+ * the class that nothing was deleted.
  */
 export class PathRedirectedError extends Error {
   override readonly name = 'PathRedirectedError';

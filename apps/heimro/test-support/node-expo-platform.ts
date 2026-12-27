@@ -36,6 +36,7 @@ interface NodeFs {
   readdirSync(path: string): string[];
   realpathSync(path: string): string;
   renameSync(from: string, to: string): void;
+  rmdirSync(path: string): void;
   rmSync(path: string, options: { recursive: true; force?: boolean }): void;
   statSync(path: string): NodeStats;
   symlinkSync(target: string, path: string): void;
@@ -331,6 +332,12 @@ export function createNodeNativeModules(container: NodeContainer) {
       unlink: (path: string) => {
         container.beforeCall(`unlink ${nameOf(path)}`);
         fs.unlinkSync(path);
+        container.changes.push(path);
+      },
+      // `rmdir(2)`, as on iOS; Android refuses a link with a check of its own first.
+      removeEmptyDirectory: (path: string) => {
+        container.beforeCall(`delete ${nameOf(path)}`);
+        fs.rmdirSync(path);
         container.changes.push(path);
       },
       createDirectory: (path: string) => {

@@ -5,7 +5,7 @@
  * It never deletes or renames anything in `data/` (ADR-0012 section 5), not even through a link
  * (#175). expo-file-system's `Directory.delete()` follows links on Android
  * (`JavaFile.deleteRecursively`), so a link from `data.discard/` into `data/` would delete live
- * data. Three checks keep that out:
+ * data; it is never used here (#572). Three checks keep links out of the other calls too:
  * - The path itself is refused if it names `data/` or anything inside it.
  * - Every decision comes from `lstat`: a `symlink` or `other` entry at the path, or anywhere in a
  *   tree to delete, fails the call before anything is deleted (`EntryTypeRefusedError`). The link
@@ -16,13 +16,13 @@
  *   on iOS, are fine) and never `realpath(data/)` or inside it.
  *
  * A folder is deleted bottom-up: the whole tree is `lstat`ed first, then every file is deleted one
- * by one, and each folder only once it is empty, so `Directory.delete()` never has anything to
- * recurse into. Regular `*.zip` and `*.partial` files go before every other file (ADR-0034 §3,
- * §7, #117): a delete that fails midway through a manual-backup folder then never leaves an
- * intact ZIP without its `normal-mode.mark`, which would make the next judgement count the folder
- * as unmarked and could cost the backup of the safe mode its place. Right before each delete, the
- * entry is `lstat`ed and its `realpath` confirmed again, so an entry swapped for a link after the
- * plan fails the call instead of being followed.
+ * by one, and each folder only once it is empty, by the native `removeEmptyDirectory` (#572), which
+ * never recurses and never follows a link. Regular `*.zip` and `*.partial` files go before every
+ * other file (ADR-0034 §3, §7, #117): a delete that fails midway through a manual-backup folder then
+ * never leaves an intact ZIP without its `normal-mode.mark`, which would make the next judgement
+ * count the folder as unmarked and could cost the backup of the safe mode its place. Right before
+ * each delete, the entry is `lstat`ed and its `realpath` confirmed again, so an entry swapped for a
+ * link after the plan fails the call instead of being followed.
  *
  * `clearDirectory` (ADR-0034 §2) confirms the folder like `removeDirectory` does, then removes
  * only its regular `*.zip` and `*.partial` files, each through `removeFile`
@@ -135,7 +135,7 @@ export function createExpoLeftoverFiles(loadFileStat: () => ListingFileStat): Le
     removeFile,
     removeDirectory: (path) => {
       confirmEntry(path, 'directory');
-      removeTreeBottomUp(planRemoval(fileStat(), path), list, confirmEntry);
+      removeTreeBottomUp(fileStat(), planRemoval(fileStat(), path), confirmEntry);
     },
     clearDirectory: (path) => {
       confirmEntry(path, 'directory');
@@ -266,14 +266,15 @@ function backupFilesFirst(files: readonly string[]): string[] {
 /**
  * Deletes the files, then each folder once it is empty. Each entry is confirmed again right before
  * its delete, so one swapped for a link since the plan is never followed. A folder that gained an
- * entry since the plan is kept, so `Directory.delete()` never recurses into anything unchecked.
+ * entry since the plan is kept.
  *
  * @throws {DirectoryNotEmptyError} if a folder is not empty when its turn comes.
  * @throws whatever `confirmEntry` throws, before the entry concerned is deleted.
+ * @throws whatever `fileStat.removeEmptyDirectory` throws, also for a folder filled after that check.
  */
 function removeTreeBottomUp(
+  fileStat: ListingFileStat,
   plan: RemovalPlan,
-  list: LeftoverFiles['list'],
   confirmEntry: ConfirmEntry,
 ): void {
   for (const path of plan.files) {
@@ -281,10 +282,10 @@ function removeTreeBottomUp(
     new File(pathToFileUri(path)).delete();
   }
   for (const path of plan.directories) {
-    if (list(path).length > 0) throw new DirectoryNotEmptyError();
+    if (listNames(fileStat, path).length > 0) throw new DirectoryNotEmptyError();
     // After the listing, so the check sits as close to the delete as it can.
     confirmEntry(path, 'directory');
-    new Directory(pathToFileUri(path)).delete();
+    fileStat.removeEmptyDirectory(path);
   }
 }
 

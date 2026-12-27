@@ -66,6 +66,13 @@ jest.mock('expo', () => {
               type: entry === 'directory' ? 'directory' : 'file',
             }));
         },
+        removeEmptyDirectory: (path: string) => {
+          fake.calls.push(`native.delete ${path}`);
+          if ([...fake.tree.keys()].some((key) => key.startsWith(`${path}/`))) {
+            throw new Error('fake: ENOTEMPTY');
+          }
+          fake.tree.delete(path);
+        },
       };
     },
     __fake: fake,
@@ -144,12 +151,6 @@ jest.mock('expo-file-system', () => {
       fake.calls.push(`Directory.create ${this.path}`);
       if (fake.tree.has(this.path)) throw new Error('fake: exists');
       fake.tree.set(this.path, 'directory');
-    }
-    delete(): void {
-      fake.calls.push(`Directory.delete ${this.path}`);
-      for (const key of [...fake.tree.keys()]) {
-        if (key === this.path || key.startsWith(`${this.path}/`)) fake.tree.delete(key);
-      }
     }
   }
   const Paths = {
@@ -397,6 +398,7 @@ describe('createExpoSupportDataFiles', () => {
       lstat: () => null,
       realpath: (path: string) => path,
       list: () => [],
+      removeEmptyDirectory: () => undefined,
     }));
 
     const files = createExpoSupportDataFiles(load);

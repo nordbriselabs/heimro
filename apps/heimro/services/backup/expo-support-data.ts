@@ -35,7 +35,8 @@ import {
  * The file access of support data on the device. `rename` and the one-file delete are those of the
  * database start (`expo-database-files.ts`, with the limits documented there). `list` is the native
  * one, which throws on every error: expo-file-system reports an unreadable folder as empty on
- * Android (#333). `fileStat` and `list` load the native module on first use.
+ * Android (#333). The delete of an empty folder is native too (#572). `fileStat`, `list` and
+ * `removeEmptyDirectory` load the native module on first use.
  *
  * `listPossiblyIncomplete` is that listing of expo-file-system all the same, for a folder the native
  * `list` failed for (ADR-0050). It gives the names without looking at the entries, so a defective
@@ -74,10 +75,9 @@ export function createExpoSupportDataFiles(
       }),
     removeFile: (path) => databaseFiles.remove(path),
     removeEmptyDirectory: (path) => {
-      // Only an empty folder: `Directory.delete()` deletes recursively, and on Android it would
-      // follow a link inside (see `expo-leftover-files.ts`).
       if (list(path).length > 0) throw new DirectoryNotEmptyError();
-      new Directory(pathToFileUri(path)).delete();
+      // Native, because `Directory.delete()` recurses and on Android follows links (#572).
+      fileStat().removeEmptyDirectory(path);
     },
     createDirectory: (path) => databaseFiles.createDirectory(path),
     availableDiskSpace: () => Paths.availableDiskSpace,

@@ -387,6 +387,21 @@ development build, in a scratch folder under the cache directory, never in `data
    `unlink` of a link removes the link and leaves its target; `unlink` of a missing path throws.
 5. No error message or diagnostic holds a path.
 
+### Device checks of `removeEmptyDirectory` (ADR-0026 point 5, #572)
+
+By hand like the ones above, on iOS and Android, in a scratch folder under the cache directory:
+
+1. An empty folder is removed.
+2. A folder with a file, and one with only an empty subfolder, throws (`ENOTEMPTY`), and everything in
+   it is still there.
+3. A link to an empty folder, a link to a folder with files and a broken link each throw (`ENOTDIR`);
+   the link and its target are still there.
+4. A file throws (`ENOTDIR`) and is still there; a missing path throws (iOS `ENOENT`, Android
+   `NoSuchFileException`).
+5. No error message or diagnostic holds a path.
+6. In the app: share the support data and leave the screen; `<cache>/support/` is gone. Make a second
+   manual backup; the folder of the one it replaces is gone.
+
 ### Document viewer (ADR-0060 §5, #551)
 
 CI builds neither Swift nor Kotlin, so the local module `document-viewer` is proven only on a device.
