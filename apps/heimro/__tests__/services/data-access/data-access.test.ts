@@ -61,6 +61,9 @@ describe('dataAccessFor', () => {
     expect(Object.keys(access.repositories).sort()).toEqual([
       'annotation',
       'calibration',
+      'contact',
+      'device',
+      'document',
       'floor',
       'hint',
       'measurement',

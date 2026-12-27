@@ -1,0 +1,26 @@
+// Lives outside `app/` on purpose: Expo Router treats every file in `app/` as a route.
+// Expo Router's test navigator does not draw a stack's header, so this test reads the options the
+// Documents tab hands its stack (as more-layout.test.tsx).
+import { describe, expect, it, jest } from '@jest/globals';
+import { render } from '@testing-library/react-native';
+
+import DocumentsStackLayout from '../../app/(tabs)/documents/_layout';
+
+const mockScreens: unknown[] = [];
+
+jest.mock('expo-router', () => {
+  const Stack = ({ children }: { children: unknown }) => children;
+  Stack.Screen = (props: unknown) => {
+    mockScreens.push(props);
+    return null;
+  };
+  return { Stack };
+});
+
+describe('DocumentsStackLayout', () => {
+  it('shows the stack header with the title, since the tabs draw none', async () => {
+    await render(<DocumentsStackLayout />);
+
+    expect(mockScreens).toEqual([{ name: 'index', options: { title: 'Dokumente' } }]);
+  });
+});

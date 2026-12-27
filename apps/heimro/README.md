@@ -84,8 +84,8 @@ the text as `{{name}}` and into the call as `t('screen.part.key', { name })`.
 
 **Formatting rules**
 
-- Format only with `format` from `i18n/format.ts` (`dateLong`, `date`, `number`, `money`). Never
-  `toLocaleString()` or `Intl` with `undefined`: on iOS, Hermes' default locale follows the app's
+- Format only with `format` from `i18n/format.ts` (`dateLong`, `date`, `number`, `money`; a stored
+  calendar day `YYYY-MM-DD` with `calendarDay`, never as a timestamp). Never `toLocaleString()` or `Intl` with `undefined`: on iOS, Hermes' default locale follows the app's
   own localizations, not the device, and would likely show English month names.
 - Pass formatted values into texts as variables:
   `t('home.placeholder.today', { date: format.dateLong(now) })`. Do not use i18next's
@@ -96,6 +96,9 @@ the text as `{{name}}` and into the call as `t('screen.part.key', { name })`.
 - Hermes has no `Intl.PluralRules`; i18next then uses "one"/"other", which is right for German and
   English. `Intl.DateTimeFormat` and `Intl.NumberFormat` (also `style: 'currency'`) work; avoid
   `signDisplay`, compact notation and `formatToParts`.
+- Sort names the user reads with `compareNames` from `i18n/compare-names.ts` (`Intl.Collator`, German
+  order), never byte by byte. `Intl.Collator` and `timeZone: 'UTC'` (used by `calendarDay`) have not
+  been checked on a device yet, so both are created on first use, not at app start.
 
 **Revisit** when a second language comes (language setting, native `supportedLocales`, and a
 region rule per language for the format locale, ADR-0009), when a language needs more plural forms
@@ -138,7 +141,7 @@ leave a half-written copy under its final name (ADR-0012 §5).
 Screens get their data only through `useDataAccess()` (`services/data-access/`), which the root
 layout provides:
 
-- `ready`: the Property, Floor, Room, Wall and Photo repositories of home-core over the started
+- `ready`: the repositories of home-core (`Repositories` lists them) over the started
   database, plus `newId` for the ID of a new entity (create it before the first try, reuse it on
   a retry).
 - `unavailable`: the start failed (safe mode); there are no repositories, only the reason.
@@ -208,6 +211,9 @@ Expo Router, the routes in `app/` (spec → "Screens and navigation", #305):
   `wall/align` and `wall/fine-tune` (`reloadOnReturn={false}`): a failed read there would replace the form and lose its input.
   `floor/edit` switches it off too and reads its list again itself, so a failed read keeps the
   lock after an uncertain or broken save.
+- `app/(tabs)/documents/`: the stack of the Documents tab – `index` with the sections Dokumente
+  (filtered by kind and room), Geräte and Kontakte (`features/documents/`). Only the open section
+  is read, so an unreadable contact never hides the documents.
 - `features/ui/action-button.tsx`: the app's button (touch target of at least 48, AA contrast),
   used instead of React Native's `Button`, which is smaller and misses AA on Android.
 - `__tests__/app/navigation.test.tsx` renders the real routes with `expo-router/testing-library`.

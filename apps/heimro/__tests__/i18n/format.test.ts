@@ -1,4 +1,4 @@
-import { describe, expect, it } from '@jest/globals';
+import { describe, expect, it, jest } from '@jest/globals';
 
 import { createFormatters, format, resolveFormatLocale } from '../../i18n/format';
 
@@ -76,6 +76,75 @@ describe('createFormatters', () => {
     expect(de.dateLong(sunday.getTime())).toBe('Sonntag, 22. November 2026');
     expect(de.date(sunday)).toBe('22.11.2026');
     expect(de.date(sunday.getTime())).toBe('22.11.2026');
+  });
+
+  it('formats a stored calendar day', () => {
+    expect(de.calendarDay('2026-11-22')).toBe('22.11.2026');
+    expect(de.calendarDay('2028-02-29')).toBe('29.02.2028');
+    expect(de.calendarDay('1800-01-01')).toBe('01.01.1800');
+  });
+
+  it.each(['Pacific/Pago_Pago', 'America/New_York', 'Europe/Berlin', 'Pacific/Kiritimati'])(
+    'shows a calendar day as the same day on a device in %s',
+    (zone) => {
+      // Jest cannot change the zone of its process, so the device's zone is played as the default
+      // of every formatter that names none.
+      const RealFormat = Intl.DateTimeFormat;
+      const spy = jest
+        .spyOn(Intl, 'DateTimeFormat')
+        .mockImplementation(
+          (locale, options) => new RealFormat(locale, { timeZone: zone, ...options }),
+        );
+      try {
+        const onDevice = createFormatters('de-DE');
+        expect(onDevice.calendarDay('2026-11-22')).toBe('22.11.2026');
+        expect(onDevice.calendarDay('2027-01-01')).toBe('01.01.2027');
+        // The zone is in effect: read as a timestamp, a day would shift west of Greenwich.
+        const timestamp = onDevice.date(Date.UTC(2026, 10, 22));
+        const west = zone === 'Pacific/Pago_Pago' || zone === 'America/New_York';
+        expect(timestamp).toBe(west ? '21.11.2026' : '22.11.2026');
+      } finally {
+        spy.mockRestore();
+      }
+    },
+  );
+
+  it.each(['2027-02-30', '2027-13-01', '2027-2-3', '0050-01-01', 'gestern', ''])(
+    'gives back %j, which is no calendar day, instead of another day or a crash',
+    (text) => {
+      expect(de.calendarDay(text)).toBe(text);
+    },
+  );
+
+  it('builds the UTC formatter on the first calendar day only, and once', () => {
+    // An engine that refuses `timeZone: 'UTC'` must not break the other formatters, which the
+    // backup screens use, nor the import of this module at app start.
+    const RealFormat = Intl.DateTimeFormat;
+    let utcFails = true;
+    let utcBuilds = 0;
+    const spy = jest.spyOn(Intl, 'DateTimeFormat').mockImplementation((locale, options) => {
+      if (options?.timeZone === 'UTC') {
+        utcBuilds += 1;
+        if (utcFails) throw new RangeError('no such time zone');
+      }
+      return new RealFormat(locale, options);
+    });
+    try {
+      const formatters = createFormatters('de-DE');
+      expect(formatters.date(sunday)).toBe('22.11.2026');
+      expect(utcBuilds).toBe(0);
+
+      expect(() => formatters.calendarDay('2026-11-22')).toThrow(RangeError);
+      expect(formatters.date(sunday)).toBe('22.11.2026');
+
+      utcFails = false;
+      utcBuilds = 0;
+      expect(formatters.calendarDay('2026-11-22')).toBe('22.11.2026');
+      expect(formatters.calendarDay('2027-01-01')).toBe('01.01.2027');
+      expect(utcBuilds).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('formats the time of day with 24 hours', () => {

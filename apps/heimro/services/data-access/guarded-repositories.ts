@@ -9,6 +9,9 @@
 import {
   createAnnotationRepository,
   createCalibrationRepository,
+  createContactRepository,
+  createDeviceRepository,
+  createDocumentRepository,
   createFloorRepository,
   createHintRepository,
   createMeasurementRepository,
@@ -21,6 +24,9 @@ import {
   DatabaseError,
   type AnnotationRepository,
   type CalibrationRepository,
+  type ContactRepository,
+  type DeviceRepository,
+  type DocumentRepository,
   type FloorRepository,
   type HintRepository,
   type MeasurementRepository,
@@ -36,8 +42,8 @@ import {
 import type { DataLock } from '../backup/data-lock';
 
 /**
- * Every repository a screen may use: one per entity of F1, F2, F4 and F7, the trash, and the hints
- * seen on this device.
+ * Every repository a screen may use: one per entity of F1, F2, F4 and F7, the Contacts, Devices
+ * and Documents of F5 and F9, the trash, and the hints seen on this device.
  */
 export interface Repositories {
   readonly property: PropertyRepository;
@@ -45,6 +51,12 @@ export interface Repositories {
   readonly room: RoomRepository;
   readonly wall: WallRepository;
   readonly photo: PhotoRepository;
+  /** Contractors and companies (F9, #471). */
+  readonly contact: ContactRepository;
+  /** The devices of a home and its rooms (F5, #471). */
+  readonly device: DeviceRepository;
+  /** Quotes, contracts, invoices and manuals (F5, #471). */
+  readonly document: DocumentRepository;
   /** The markings of a photo (F4, #219). */
   readonly annotation: AnnotationRepository;
   /** The distances of a marking to floor, ceiling or a wall edge (F4, #224). */
@@ -145,6 +157,9 @@ export function createGuardedRepositories(
       room: createRoomRepository(context),
       wall: createWallRepository(context),
       photo: createPhotoRepository(context),
+      contact: createContactRepository(context),
+      device: createDeviceRepository(context),
+      document: createDocumentRepository(context),
       annotation: createAnnotationRepository(context),
       measurement: createMeasurementRepository(context),
       calibration: createCalibrationRepository(context),
@@ -174,6 +189,9 @@ export function guardRepositories(
     room: guardRoom(repositories.room, guard),
     wall: guardWall(repositories.wall, guard),
     photo: guardPhoto(repositories.photo, guard),
+    contact: guardContact(repositories.contact, guard),
+    device: guardDevice(repositories.device, guard),
+    document: guardDocument(repositories.document, guard),
     annotation: guardAnnotation(repositories.annotation, guard),
     measurement: guardMeasurement(repositories.measurement, guard),
     calibration: guardCalibration(repositories.calibration, guard),
@@ -296,6 +314,53 @@ function guardPhoto(repository: PhotoRepository, guard: CallGuard): PhotoReposit
     update: (id, patch) => guard.write(() => repository.update(id, patch)),
     setCoverPhoto: (propertyId, photoId) =>
       guard.write(() => repository.setCoverPhoto(propertyId, photoId)),
+    countCascade: (id) => guard.read(() => repository.countCascade(id)),
+    moveToTrash: (id) => guard.write(() => repository.moveToTrash(id)),
+    restore: (id) => guard.write(() => repository.restore(id)),
+  };
+}
+
+function guardContact(repository: ContactRepository, guard: CallGuard): ContactRepository {
+  return {
+    findById: (id) => guard.read(() => repository.findById(id)),
+    listByProperty: (propertyId) => guard.read(() => repository.listByProperty(propertyId)),
+    create: (id, input) => guard.write(() => repository.create(id, input)),
+    update: (id, patch) => guard.write(() => repository.update(id, patch)),
+    countCascade: (id) => guard.read(() => repository.countCascade(id)),
+    moveToTrash: (id) => guard.write(() => repository.moveToTrash(id)),
+    restore: (id) => guard.write(() => repository.restore(id)),
+  };
+}
+
+function guardDevice(repository: DeviceRepository, guard: CallGuard): DeviceRepository {
+  return {
+    findById: (id) => guard.read(() => repository.findById(id)),
+    listByProperty: (propertyId) => guard.read(() => repository.listByProperty(propertyId)),
+    listByRoom: (roomId) => guard.read(() => repository.listByRoom(roomId)),
+    listByContact: (contactId) => guard.read(() => repository.listByContact(contactId)),
+    create: (id, input) => guard.write(() => repository.create(id, input)),
+    update: (id, patch) => guard.write(() => repository.update(id, patch)),
+    setRoom: (id, roomId) => guard.write(() => repository.setRoom(id, roomId)),
+    setContact: (id, contactId) => guard.write(() => repository.setContact(id, contactId)),
+    countCascade: (id) => guard.read(() => repository.countCascade(id)),
+    moveToTrash: (id) => guard.write(() => repository.moveToTrash(id)),
+    restore: (id) => guard.write(() => repository.restore(id)),
+  };
+}
+
+function guardDocument(repository: DocumentRepository, guard: CallGuard): DocumentRepository {
+  return {
+    findById: (id) => guard.read(() => repository.findById(id)),
+    listByProperty: (propertyId) => guard.read(() => repository.listByProperty(propertyId)),
+    listByRoom: (roomId) => guard.read(() => repository.listByRoom(roomId)),
+    listByDevice: (deviceId) => guard.read(() => repository.listByDevice(deviceId)),
+    listByContact: (contactId) => guard.read(() => repository.listByContact(contactId)),
+    sumInvoicesByContact: (contactId) =>
+      guard.read(() => repository.sumInvoicesByContact(contactId)),
+    create: (id, input) => guard.write(() => repository.create(id, input)),
+    update: (id, patch) => guard.write(() => repository.update(id, patch)),
+    setAssignment: (id, assignment) => guard.write(() => repository.setAssignment(id, assignment)),
+    setContact: (id, contactId) => guard.write(() => repository.setContact(id, contactId)),
     countCascade: (id) => guard.read(() => repository.countCascade(id)),
     moveToTrash: (id) => guard.write(() => repository.moveToTrash(id)),
     restore: (id) => guard.write(() => repository.restore(id)),

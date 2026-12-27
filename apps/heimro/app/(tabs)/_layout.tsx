@@ -24,7 +24,8 @@ function tabOptions(title: string) {
  * The tab bar with the four tabs of the spec ("Screens and navigation"), in its order: Home,
  * Search, Documents, More. All of them from the start, the ones not built yet as placeholders
  * (founder decision Q1 (b) on #204). Home is the first tab, so the app opens on it. No header:
- * the stacks of Home and More draw their own, and the placeholders show their title as heading.
+ * the stacks of Home, Documents and More draw their own, and a placeholder shows its title as
+ * heading.
  */
 export default function TabLayout() {
   const { t } = useTranslation();
