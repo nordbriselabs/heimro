@@ -346,10 +346,55 @@ describe('safeModeMessageKeys', () => {
       expect(message).toContain('Heimro hat die Daten nicht gelöscht');
       expect(message).toContain(HOW_TO_RESTART);
       expect(message).toContain('Die App und ihre Daten nicht löschen');
-      // ADR-0046 §5: Android can keep the process.
-      expect(message.includes('das Telefon neu starten')).toBe(restartRequired);
+      // ADR-0046 §5: Android can keep the process. ADR-0056: it can also end a failed rename.
+      expect(message).toContain('das Telefon neu starten');
       // A restart is also needed for reasons other than a failed restore.
       expect(message.includes('Wiederherstellung')).toBe(!restartRequired);
+      // Only a restart helps then, so nothing else is suggested.
+      expect(message.includes('Speicher freigeben')).toBe(!restartRequired);
+    }
+  });
+
+  it('names every step the user can try after a failed repair, the support last (#442)', () => {
+    const message = de.safeMode.message.repairFailed;
+    const steps = [
+      'Erneut versuchen.',
+      HOW_TO_RESTART,
+      'das Telefon neu starten',
+      'Speicher freigeben',
+      'Heimro aktualisieren',
+      'vorhandene Backups teilen und den Support kontaktieren',
+      'die App nicht neu installieren',
+    ];
+
+    const places = steps.map((step) => message.indexOf(step));
+
+    expect(places).not.toContain(-1);
+    expect(places).toEqual([...places].sort((a, b) => a - b));
+  });
+
+  it('suggests to free storage without calling it the cause, and never deletes Heimro or a backup', () => {
+    const message = de.safeMode.message.repairFailed;
+
+    expect(message).toContain(
+      'Heimro selbst und die Daten von Heimro dabei nicht löschen, sonst gehen die Daten verloren.',
+    );
+    // A shared backup is a file as well, so "Dateien löschen" could be read to include it.
+    expect(message).toContain('Auch keine Backups löschen.');
+    expect(message).not.toMatch(/zu wenig|Speicher (ist )?voll|weil|MB/i);
+  });
+
+  it('never calls the data damaged or unchanged after a failed repair', () => {
+    const { repairFailed, repairFailedWaysOut, repairRestartRequired } = de.safeMode.message;
+    const { repairRestartRequiredWaysOut } = de.safeMode.message;
+    for (const text of [
+      repairFailed,
+      repairFailedWaysOut,
+      repairRestartRequired,
+      repairRestartRequiredWaysOut,
+      de.backup.mayLackNewest,
+    ]) {
+      expect(text).not.toMatch(/beschädigt|unverändert/i);
     }
   });
 

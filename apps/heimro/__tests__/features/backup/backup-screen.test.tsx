@@ -67,6 +67,7 @@ const STAYS =
 
 const HOLDS_DELETED =
   'Frühere Backups können Einträge enthalten, die inzwischen endgültig gelöscht sind.';
+const MAY_LACK_NEWEST = /^Den Backups auf dieser Seite können die neuesten Einträge fehlen/;
 const SHARE_NEW = 'Neues Backup teilen';
 const SHARE_SUPPORT_DATA = 'Daten für den Support teilen';
 const CREATE = 'Backup erstellen';
@@ -1157,6 +1158,72 @@ describe('when an interrupted restore could not be repaired (#305)', () => {
     await alert.press('Teilen');
     await settle();
     expect(writeSupportData).toHaveBeenCalledWith('restore-recovery-failed');
+  });
+
+  it('still warns what the support data holds before it is shared (#442)', async () => {
+    const alert = spyOnAlert();
+    await render(
+      <BackupScreen
+        service={fakeService({
+          noBackupReason: () => 'restore-recovery-failed',
+          repairProblem: () => ({ kind: 'failed', failure: 'delete-marker' }),
+        })}
+      />,
+    );
+
+    await press(SHARE_SUPPORT_DATA);
+
+    const { message } = alert.last();
+    for (const fact of [
+      'kein Backup und lässt sich nicht wiederherstellen',
+      'nicht verschlüsselt',
+      'Papierkorb und Verlauf',
+      'ältere Datenbestände',
+      'Reste endgültig gelöschter Einträge',
+      'Wer die Datei hat, kann alles lesen',
+    ]) {
+      expect(message).toContain(fact);
+    }
+  });
+
+  it.each<[string, Partial<BackupService>]>([
+    [
+      'a manual backup',
+      { finishedBackups: () => [{ takenAt: PREVIOUS_MS, shareablePath: PREVIOUS_ZIP }] },
+    ],
+    ['only a safety backup', { finishedSafetyBackups: () => ['pending'] }],
+  ])('says that %s can lack the newest entries, and points to Home', async (_case, backups) => {
+    for (const kind of ['failed', 'restart-required'] as const) {
+      const { unmount } = await render(
+        <BackupScreen
+          service={fakeService({
+            noBackupReason: () => 'restore-recovery-failed',
+            repairProblem: () => ({ kind, failure: 'delete-marker' }),
+            ...backups,
+          })}
+        />,
+      );
+
+      const text = screen.getByText(MAY_LACK_NEWEST).props.children;
+      expect(text).toContain('Daten für den Support können sie enthalten');
+      expect(text).toContain('auch dort kann etwas fehlen');
+      expect(text).toContain('kein Backup');
+      expect(screen.queryAllByText(/Unter „Home“ steht, was jetzt helfen kann/)).toHaveLength(
+        kind === 'failed' ? 1 : 0,
+      );
+      await unmount();
+    }
+  });
+
+  it('says nothing about the content of backups if there is none', async () => {
+    const service = fakeService({
+      noBackupReason: () => 'restore-recovery-failed',
+      repairProblem: () => ({ kind: 'failed', failure: 'delete-marker' }),
+    });
+    await render(<BackupScreen service={service} />);
+
+    expect(screen.getByText(/kein Backup gefunden, das sich teilen lässt/)).toBeOnTheScreen();
+    expect(screen.queryByText(MAY_LACK_NEWEST)).toBeNull();
   });
 
   it('claims no unfinished restore once only a restart helps, and offers the same ways out', async () => {
