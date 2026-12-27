@@ -2,7 +2,8 @@
  * A fake `FileTree` for Jest (ADR-0026 point 5), on top of the fake `FileStat`, so what `unlink`
  * removes is what `lstat` and `realpath` see. `unlink` behaves like `unlink(2)`: it follows links in
  * every component but the last, removes a file, a link itself (never its target) or another entry,
- * and throws for a folder (`EISDIR`) and for a missing entry (`ENOENT`). `list` is not modelled.
+ * and throws for a folder (`EISDIR`) and for a missing entry (`ENOENT`). `list` follows links the
+ * same way and throws for anything but a folder (`ENOTDIR`), a link to one included.
  *
  * Tests can run a hook before every call, for example to swap a folder for a link between the
  * service's check and its delete. Outside `__tests__/`, because Jest runs every file there as a
@@ -12,10 +13,10 @@ import { parentOf, nameOf } from '../services/database/paths';
 import type { FileTree, ListedEntry } from '../services/files/file-stat';
 import { createFakeFileStat, type FakeFileStat } from './fake-file-stat';
 
-/** The errno names `unlink` of the fake throws. */
-export type FakeUnlinkErrno = 'ENOENT' | 'EISDIR';
+/** The errno names `unlink` and `list` of the fake throw. */
+export type FakeUnlinkErrno = 'ENOENT' | 'EISDIR' | 'ENOTDIR';
 
-/** What the fake's `unlink` throws. Carries the errno name, like the native code; no path. */
+/** What the fake's `unlink` and `list` throw. Carries the errno name, like the native code; no path. */
 export class FakeUnlinkError extends Error {
   override readonly name = 'FakeUnlinkError';
   readonly errno: FakeUnlinkErrno;
@@ -27,7 +28,7 @@ export class FakeUnlinkError extends Error {
 }
 
 /** A `FileTree` call of the fake. */
-export type FakeFileTreeOperation = 'lstat' | 'realpath' | 'unlink';
+export type FakeFileTreeOperation = 'lstat' | 'realpath' | 'list' | 'unlink';
 
 /** A `FileTree` whose entries tests set up through `stat` and whose calls they steer and read. */
 export interface FakeFileTree extends FileTree {
@@ -74,8 +75,16 @@ export function createFakeFileTree(): FakeFileTree {
       record('realpath', path);
       return stat.realpath(path);
     },
-    list: (): readonly ListedEntry[] => {
-      throw new Error('fake file tree: list is not modelled');
+    list: (path): readonly ListedEntry[] => {
+      record('list', path);
+      const folder = stat.lstat(path);
+      if (folder === null) throw new FakeUnlinkError('ENOENT');
+      if (folder.type !== 'directory') throw new FakeUnlinkError('ENOTDIR');
+      const realPath = stat.realpath(path);
+      return stat
+        .snapshot()
+        .filter(([entry]) => entry !== '/' && parentOf(entry) === realPath)
+        .map(([entry, { type }]) => ({ name: nameOf(entry), type }));
     },
     unlink: (path) => {
       record('unlink', path);

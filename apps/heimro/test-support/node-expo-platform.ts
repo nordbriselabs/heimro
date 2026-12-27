@@ -70,6 +70,9 @@ interface NodeSqlite {
 
 const fs = jest.requireActual<NodeFs>('node:fs');
 const { tmpdir } = jest.requireActual<{ tmpdir(): string }>('node:os');
+const { execFileSync } = jest.requireActual<{
+  execFileSync(file: string, args: readonly string[]): unknown;
+}>('node:child_process');
 const { DatabaseSync } = jest.requireActual<NodeSqlite>('node:sqlite');
 
 const nameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
@@ -154,6 +157,12 @@ export function removeTree(path: string): void {
 /** Creates a symbolic link at `path` to `target`. */
 export function makeLink(path: string, target: string): void {
   fs.symlinkSync(target, path);
+}
+
+/** Creates a named pipe at `path`: an entry that is no file, folder or link. */
+export function makePipe(path: string): void {
+  // Node has no call for it.
+  execFileSync('mkfifo', [path]);
 }
 
 /** Creates the folder `path` in a folder that exists. */

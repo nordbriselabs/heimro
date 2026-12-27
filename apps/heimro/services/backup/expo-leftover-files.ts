@@ -55,43 +55,25 @@ import {
 } from '../database/paths';
 import type { FileStat, ListingFileStat } from '../files/file-stat';
 import { clearDirectoryEntries, isClearableName } from './clear-directory';
-import { EntryTypeRefusedError, PathRedirectedError } from './entry-errors';
+import {
+  DataFolderProtectedError,
+  DirectoryNotEmptyError,
+  EntryTypeRefusedError,
+  PathRedirectedError,
+  UnexpectedEntryKindError,
+} from './entry-errors';
 import type { FileEnd, FileStart, LeftoverFiles } from './leftover-cleanup';
 import { confirmBelowDocumentDirectory, namedRealPath } from './named-entry';
 
-// Callers have always imported the link-check errors from here; they now live in the Expo-free
-// `entry-errors.ts`, so `named-entry.ts` can throw them without loading expo-file-system.
-export { EntryTypeRefusedError, PathRedirectedError };
-
-/** An operation named `data/` or a path inside it, or one that leads there. `message` holds no path. */
-export class DataFolderProtectedError extends Error {
-  override readonly name = 'DataFolderProtectedError';
-  readonly code = 'dataFolderProtected';
-
-  constructor() {
-    super('the leftover cleanup never touches the data folder');
-  }
-}
-
-/** The kind an operation expected was not at the path, and nothing was changed. */
-export class UnexpectedEntryKindError extends Error {
-  override readonly name = 'UnexpectedEntryKindError';
-  readonly code = 'unexpectedEntryKind';
-
-  constructor(expected: Exclude<EntryKind, 'missing'>) {
-    super(`expected a ${expected}`);
-  }
-}
-
-/** A folder still held entries when it was about to be deleted, so it was kept. */
-export class DirectoryNotEmptyError extends Error {
-  override readonly name = 'DirectoryNotEmptyError';
-  readonly code = 'directoryNotEmpty';
-
-  constructor() {
-    super('the folder is not empty');
-  }
-}
+// Callers have always imported these errors from here; they now live in the Expo-free
+// `entry-errors.ts`, so pure modules can throw them without loading expo-file-system.
+export {
+  DataFolderProtectedError,
+  DirectoryNotEmptyError,
+  EntryTypeRefusedError,
+  PathRedirectedError,
+  UnexpectedEntryKindError,
+};
 
 /**
  * The end or the start of a file could not be read: its size was unknown, or it ended before that

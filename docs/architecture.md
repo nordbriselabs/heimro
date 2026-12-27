@@ -118,6 +118,10 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   was never the app's data becomes `data.damaged-<ms>-unused/`: the start (`data-folder.ts`) does not take
   it for earlier data next to an empty `home.db` (ADR-0053, addendum). So that a log always means use,
   `checkStagedBackup` writes to the staged copy without one, with its rollback journal in memory.
+- **The user's delete of a folder with links in it (#495):** `removeDirectory` refuses a folder that holds
+  a link. `folder-with-links-removal.ts` is a function of its own for a delete the user chose: it removes
+  the link itself with the native `unlink`, never its target, and leaves special entries where they are.
+  The cleanup and manual backups do not use it. No screen calls it yet.
 - **Live data is only ever in `data/` (ADR-0056).** If the data that wins cannot be renamed to `data/`, the
   app stays closed with `restore-recovery-failed` and tries the rename again at every start. It never opens
   or copies another data folder; the backup screen shares what is on the device.
