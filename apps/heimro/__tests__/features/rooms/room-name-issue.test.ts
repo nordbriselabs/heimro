@@ -32,4 +32,15 @@ describe('roomNameIssueText', () => {
   ])('says what is wrong and how to fix it for %j', (issue, text) => {
     expect(roomNameIssueText(issue, deps)).toBe(text);
   });
+
+  it.each<ValidationIssue>([
+    { field: 'name', code: 'invalidDay' },
+    { field: 'name', code: 'dayOutOfRange', min: '1800-01-01', max: '2200-12-31' },
+    { field: 'name', code: 'beforeDay', otherField: 'other' },
+    { field: 'name', code: 'unknownValue', allowed: ['EUR'] },
+  ])('gives the general text for $code, which no name gets', (issue) => {
+    expect(roomNameIssueText(issue, deps)).toBe(
+      'Heimro kann diesen Namen nicht speichern. Den Namen ändern und erneut versuchen.',
+    );
+  });
 });

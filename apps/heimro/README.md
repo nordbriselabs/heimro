@@ -62,6 +62,11 @@ with `format.number`.
   Steuerzeichen", "unvollständiges Emoji"). Never the code point numbers themselves.
 - `notInteger` – no variables.
 - `outOfRange` – `{{min}}`, `{{max}}`.
+- `invalidDay` – no variables.
+- `dayOutOfRange` – `{{min}}`, `{{max}}`: the issue's `YYYY-MM-DD` days, shown with `format`.
+- `beforeDay` – no variables: the text names both fields in words, picked by the issue's `field`
+  and `otherField` ("Das Garantieende liegt vor dem Kaufdatum").
+- `unknownValue` – no variables; `allowed` holds stored codes, not display texts.
 
 A field that needs its own wording overrides this with `errors.<code>.<field>.*`, e.g. the
 "Garantieende" example in `CLAUDE.md`.

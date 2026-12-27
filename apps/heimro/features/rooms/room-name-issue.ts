@@ -14,7 +14,8 @@ export interface RoomNameIssueTextDeps {
 
 /**
  * The text for `issue`. A name only gets `required`, `tooLong` or `invalidCharacters`; the codes
- * of number fields get a general text, so a code `home-core` adds fails the type check here.
+ * of number, day and enum fields get a general text, so a code `home-core` adds fails the type
+ * check here.
  */
 export function roomNameIssueText(issue: ValidationIssue, deps: RoomNameIssueTextDeps): string {
   const { t, formatNumber } = deps;
@@ -30,6 +31,10 @@ export function roomNameIssueText(issue: ValidationIssue, deps: RoomNameIssueTex
       return t('roomName.issue.invalidCharacters');
     case 'notInteger':
     case 'outOfRange':
+    case 'invalidDay':
+    case 'dayOutOfRange':
+    case 'beforeDay':
+    case 'unknownValue':
       return t('roomName.issue.invalid');
   }
 }
