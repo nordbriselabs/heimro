@@ -80,6 +80,7 @@ export * from './migrations';
 export {
   createAnnotationRepository,
   createCalibrationRepository,
+  createDeviceRepository,
   createFloorRepository,
   createHintRepository,
   createMeasurementRepository,
@@ -103,6 +104,7 @@ export {
   type TrashGroupRoot,
   type TrashGroupSummary,
   type TrashRepository,
+  type DeviceRepository,
   type FloorRepository,
   type HintKey,
   type HintRepository,

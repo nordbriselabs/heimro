@@ -7,6 +7,7 @@ export {
 } from './annotation-repository';
 export { createCalibrationRepository, type CalibrationRepository } from './calibration-repository';
 export type { RepositoryContext } from './context';
+export { createDeviceRepository, type DeviceRepository } from './device-repository';
 export { createFloorRepository, type FloorRepository } from './floor-repository';
 export {
   createHintRepository,
