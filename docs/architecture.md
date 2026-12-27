@@ -176,7 +176,8 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   shared themselves: `safety-backup-copy.ts` makes a verified copy at a new random
   path in `<cache>/shared-backup/` for each share, directly under the data lock, and it is deleted
   like the support data (start cleanup step 1b). `cache-copies.ts` holds the one
-  link-safe removal rule for both folders. If the start ended as `data-folder-unexpected`, Home leads
+  link-safe removal rule for these two folders and `<cache>/document-out/` (document copies, below).
+  If the start ended as `data-folder-unexpected`, Home leads
   to this screen (`start-failed-notice.tsx`), which offers the same ways out at once and no backup;
   support data then also packs the copies in `snapshots/` (ADR-0051).
 - **Manual-backup folders (ADR-0034):** every path that erases folders in `backups/manual/` judges
@@ -405,6 +406,13 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   the picked copy alone whether it is a PDF of up to 50 MiB; only it creates a `VerifiedPdf`. It
   does not parse the PDF, and nothing the file dialog reports about the file counts. Not wired to
   the file dialog yet (#477).
+- **Copies of documents (ADR-0060 §6, §8):** the stored file of a document never leaves the app.
+  `apps/heimro/services/documents/make-document-copy.ts` makes, under the data lock, a one-time copy
+  in `<cache>/document-out/<random name>/`, compares it with the stored file and checks its content
+  against the file type; only it creates a `DocumentCopy`. `document-copies.ts` holds the fixed file
+  names, which say only the kind of document, and empties the folder; each new copy does that first.
+  Not wired yet: sharing (#478), opening a PDF, and the emptying at the start, in a restore and in
+  the purge.
 
 ## Tooling
 

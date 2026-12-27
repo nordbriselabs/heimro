@@ -1,6 +1,7 @@
 import { describe, expect, it } from '@jest/globals';
 
 import {
+  isStrippedJpeg,
   stripAndVerifyJpeg,
   verifyStrippedJpeg,
   type JpegCheckResult,
@@ -311,5 +312,16 @@ describe('verifyStrippedJpeg – the independent second pass', () => {
 
   it.each(failing)('fails on %s', (_name, input) => {
     expect(failureKind(verifyStrippedJpeg(input, SIZE))).toBe('verification-failed');
+    expect(isStrippedJpeg(input)).toBe(false);
+  });
+
+  it.each([
+    ['width', { ...SIZE, widthPx: 2999 }],
+    ['height', { ...SIZE, heightPx: 2249 }],
+  ])('fails on another %s, which isStrippedJpeg does not look at', (_name, target) => {
+    const input = syntheticJpeg({ width: 3000, height: 2250, metadata: [jfif()] });
+
+    expect(failureKind(verifyStrippedJpeg(input, target))).toBe('verification-failed');
+    expect(isStrippedJpeg(input)).toBe(true);
   });
 });
