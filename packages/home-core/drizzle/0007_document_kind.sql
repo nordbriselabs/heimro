@@ -1,0 +1,1 @@
+ALTER TABLE `document` ADD `kind` text DEFAULT 'other' NOT NULL;

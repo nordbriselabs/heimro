@@ -20,6 +20,10 @@ import {
  * contractor. Permanent once written: values are only ever added, never renamed or removed, and a
  * new one comes with a migration (ADR-0011, point 10). Labels come via i18n. Frozen, so no caller
  * can change the list the enum checks rely on.
+ *
+ * `chimney_sweep` (Schornsteinfeger), `drywall_masonry` (Trockenbau und Maurer) and `windows`
+ * (Fenster) came with migration 0007 (#468) and are appended, so `other` is not the last entry: a
+ * list for the user orders the trades itself and never relies on this order.
  */
 export const CONTACT_TRADES = Object.freeze([
   'electrical',
@@ -31,6 +35,9 @@ export const CONTACT_TRADES = Object.freeze([
   'carpentry',
   'roofing',
   'other',
+  'chimney_sweep',
+  'drywall_masonry',
+  'windows',
 ] as const);
 
 /** One of `CONTACT_TRADES`. */

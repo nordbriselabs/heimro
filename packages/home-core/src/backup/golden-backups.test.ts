@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { DOCUMENT_KINDS } from '../entities/document';
 import { APP_SCHEMA_VERSION } from '../migrations/bundle-version';
 import { runMigrations } from '../migrations/runner';
 import { SYNCED_ENTITIES, type Clock } from '../sync';
@@ -67,6 +68,10 @@ const GOLDEN_BACKUPS: readonly GoldenBackup[] = Object.freeze([
     schemaVersion: 6,
     sha256: '270879f4a58af3eb49dd4481b0a9ba30e3efbe13893737af3699cf9668f673fe',
   },
+  {
+    schemaVersion: 7,
+    sha256: '57c2fd60d498d4bef5adf28a9e9d29f6963abdfd581d27b718f6cd9253086b8b',
+  },
 ]);
 
 const PACKAGE_ROOT = join(import.meta.dirname, '..', '..');
@@ -85,6 +90,9 @@ const DRAWING_FORMAT_SCHEMA_VERSION = 5;
 
 /** The schema version whose migration (0006) fixed the alignment JSON format (ADR-0043). */
 const ALIGNMENT_FORMAT_SCHEMA_VERSION = 6;
+
+/** The schema version whose migration (0007) added `document.kind` (ADR-0059). */
+const DOCUMENT_KIND_SCHEMA_VERSION = 7;
 
 /** R1's estimate for the whole restore; only `insufficient-storage` would report it. */
 const BYTES_NEEDED = 50_000_000;
@@ -460,6 +468,68 @@ describe.each(
     expect(restored).toEqual({ alignments: [], transferred: [] });
   });
 });
+
+/** `document.kind` of every restored document with its storage type, by ID. */
+function restoredDocumentKinds(): unknown[] {
+  return readDatabase(join(directory, 'target', 'restore-staging', 'home.db'), (client) =>
+    client
+      .prepare(
+        `SELECT id, kind, typeof(kind) AS kind_type, deleted_at IS NOT NULL AS trashed
+         FROM document ORDER BY id`,
+      )
+      .all(),
+  );
+}
+
+// ADR-0059 §7: the golden backup at version 7 holds a document of each kind, one through the
+// column default and one in the trash. R6 accepts them, and the restore keeps each value.
+describe('the documents of the golden backup at version 7', () => {
+  it.each(DRIVERS)('restores a document of every kind (%s)', async (driver) => {
+    const archive = readFileSync(
+      join(PACKAGE_ROOT, GOLDEN_BACKUP_FOLDER, goldenBackupFileName(DOCUMENT_KIND_SCHEMA_VERSION)),
+    );
+
+    const { backedUp } = await expectRestoredAsBackedUp(archive, driver);
+
+    expect(backedUp.rowCounts).toMatchObject({ document: 5, contact: 2, device: 1 });
+    expect(backedUp.columns['document']).toContain('kind');
+    const restored = restoredDocumentKinds();
+    expect(restored).toEqual([
+      { id: 'document-1', kind: 'invoice', kind_type: 'text', trashed: 0 },
+      { id: 'document-contract', kind: 'contract', kind_type: 'text', trashed: 0 },
+      { id: 'document-manual', kind: 'manual', kind_type: 'text', trashed: 1 },
+      { id: 'document-missing', kind: 'other', kind_type: 'text', trashed: 0 },
+      { id: 'document-quote', kind: 'quote', kind_type: 'text', trashed: 0 },
+    ]);
+    expect(restored.map((row) => (row as { kind: string }).kind).sort()).toEqual(
+      [...DOCUMENT_KINDS].sort(),
+    );
+  });
+});
+
+// ADR-0059 §2, §7: a backup from before `document.kind` has no such column. R5 adds it, and every
+// document in it, trashed ones included, reads `other` – never a kind guessed from its text.
+describe.each(
+  GOLDEN_BACKUPS.filter(({ schemaVersion }) => schemaVersion < DOCUMENT_KIND_SCHEMA_VERSION),
+)(
+  'the golden backup at schema version $schemaVersion, before the document kind',
+  ({ schemaVersion }) => {
+    it.each(DRIVERS)('restores with every document as other (%s)', async (driver) => {
+      const archive = readFileSync(
+        join(PACKAGE_ROOT, GOLDEN_BACKUP_FOLDER, goldenBackupFileName(schemaVersion)),
+      );
+
+      const { backedUp } = await expectRestoredAsBackedUp(archive, driver);
+
+      expect(backedUp.columns['document']).not.toContain('kind');
+      expect(backedUp.rowCounts).toMatchObject({ document: 2 });
+      expect(restoredDocumentKinds()).toEqual([
+        { id: 'document-1', kind: 'other', kind_type: 'text', trashed: 0 },
+        { id: 'document-missing', kind: 'other', kind_type: 'text', trashed: 0 },
+      ]);
+    });
+  },
+);
 
 describe('createGoldenBackup', () => {
   it.each(DRIVERS)(

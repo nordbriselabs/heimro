@@ -10,6 +10,7 @@
 import { sql } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { SyncDatabase } from '../database/types';
+import { DOCUMENT_KINDS } from '../entities/document';
 import { changeLog } from '../schema/change-log';
 import { contact, material, reminder } from '../schema/records';
 import { floor, photo, property } from '../schema/tables';
@@ -55,6 +56,7 @@ const NEW_FLOOR_ID = '019a8f3c-5e2b-7d41-9c3a-0000000000a2';
 const NEW_PHOTO_ID = '019a8f3c-5e2b-7d41-9c3a-0000000000a3';
 const NEW_MATERIAL_ID = '019a8f3c-5e2b-7d41-9c3a-0000000000a4';
 const NEW_REMINDER_ID = '019a8f3c-5e2b-7d41-9c3a-0000000000a5';
+const NEW_DOCUMENT_ID = '019a8f3c-5e2b-7d41-9c3a-0000000000a6';
 
 const propertyRow = (id: string): NewRow<'property'> => ({
   id,
@@ -121,6 +123,7 @@ const documentRow = (id: string): NewRow<'document'> => ({
   warrantyUntil: null,
   filePath: `documents/${id}.pdf`,
   fileType: 'pdf',
+  kind: 'other',
 });
 
 const reminderRow = (id: string, documentId: string): NewRow<'reminder'> => ({
@@ -190,6 +193,17 @@ const REAL_TARGET: ColumnTarget = {
   },
   update: (writer, value) => {
     updateEntity(writer, 'material', MATERIAL_ID, patchOf<'material'>('quantity', value));
+  },
+};
+
+const KIND_TARGET: ColumnTarget = {
+  entity: 'document',
+  column: 'kind',
+  insert: (writer, value) => {
+    insertEntity(writer, 'document', withValue(documentRow(NEW_DOCUMENT_ID), 'kind', value));
+  },
+  update: (writer, value) => {
+    updateEntity(writer, 'document', DOCUMENT_ID, patchOf<'document'>('kind', value));
   },
 };
 
@@ -479,6 +493,42 @@ describe('the storage rules of the write helpers (#98)', () => {
         ]);
       },
     );
+  });
+
+  // ADR-0059 §3: a kind outside `DOCUMENT_KINDS` is refused before any SQL, also a known one in
+  // another case; nothing is written.
+  describe('document.kind (ADR-0059)', () => {
+    const storedKinds = (): unknown[] =>
+      opened.client.prepare('SELECT id, kind FROM document ORDER BY id').all();
+
+    it.each(['receipt', 'Invoice', ''])(
+      'refuses the kind %j as unknownEnumValue on insert and update, with no row changed',
+      (kind) => {
+        const before = storedKinds();
+
+        const rejections = refuseOnInsertAndUpdate(context, KIND_TARGET, kind);
+
+        expectRejections(rejections, {
+          code: 'unknownEnumValue',
+          entity: 'document',
+          column: 'kind',
+        });
+        expect(storedKinds()).toEqual(before);
+      },
+    );
+
+    it.each(DOCUMENT_KINDS)('stores the kind %s on insert and update', (kind) => {
+      write((writer) => {
+        KIND_TARGET.insert(writer, kind);
+        KIND_TARGET.update(writer, kind);
+      });
+
+      expect(storedKinds()).toEqual([
+        { id: DOCUMENT_ID, kind },
+        { id: OTHER_DOCUMENT_ID, kind: 'other' },
+        { id: NEW_DOCUMENT_ID, kind },
+      ]);
+    });
   });
 
   describe('the order of the checks: cheapest first', () => {

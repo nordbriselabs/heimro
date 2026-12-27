@@ -45,5 +45,11 @@ export const bundledMigrations: readonly Migration[] = [
     "name": "photo_alignment_json_format",
     "sql": "-- Comment-only migration (ADR-0043 section 8, packages/home-core/CLAUDE.md rule (b)).\n-- It changes no table. It raises the schema version to 6 because from this version on\n-- photo_alignment.transform and photo_alignment.control_points hold JSON of format version 1.\n-- An older app then rejects a database or backup that may hold such rows as newer.\n",
     "checksum": "0917ccc5a13f6a449b0d6cd941d37de841b25fabc12d40ed2b3b1d6e73b50291"
+  },
+  {
+    "version": 7,
+    "name": "document_kind",
+    "sql": "ALTER TABLE `document` ADD `kind` text DEFAULT 'other' NOT NULL;",
+    "checksum": "d487b6d62058b851bccd84f74d6c6bd497f2c59ad86f60352fbb4f948e648fe1"
   }
 ];

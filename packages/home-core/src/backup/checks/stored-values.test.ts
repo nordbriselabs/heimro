@@ -3,6 +3,8 @@ import * as z from 'zod/mini';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { setUpConnection } from '../../database/connection';
 import type { SyncDatabase } from '../../database/types';
+import { CONTACT_TRADES } from '../../entities/contact';
+import { DOCUMENT_KINDS } from '../../entities/document';
 import { bundledMigrations } from '../../migrations/bundle.generated';
 import { runMigrations } from '../../migrations/runner';
 import { BOOLEAN_COLUMNS, ENUM_COLUMNS } from '../../schema/column-kinds';
@@ -335,10 +337,84 @@ describe.each(DRIVERS)('checkStoredValues on %s', (_driver, open) => {
       sql`UPDATE photo SET stage = 'shell' || char(0) || 'x' WHERE id = 'ph1'`,
       failure('enum', 'photo', 'stage', 1),
     ],
+    // ADR-0059 §6: a kind outside `DOCUMENT_KINDS` fails R6, also a known one in another case.
+    [
+      'document.kind',
+      sql`UPDATE document SET kind = 'receipt'`,
+      failure('enum', 'document', 'kind', 1),
+    ],
+    [
+      'document.kind in another case',
+      sql`UPDATE document SET kind = 'Invoice'`,
+      failure('enum', 'document', 'kind', 1),
+    ],
+    [
+      'document.kind as empty text',
+      sql`UPDATE document SET kind = ''`,
+      failure('enum', 'document', 'kind', 1),
+    ],
   ])('P3-4: reports an unknown value in %s', (_case, change, expected) => {
     copy.db.run(change);
 
     expect(checkStoredValues(copy.db, reference)).toEqual(expected);
+  });
+
+  /** A document of property `p1` with `kind`, in the trash if `deletedAt` is set. */
+  const documentOfKind = (kind: string, deletedAt: number | null = null): SQL =>
+    sql`INSERT INTO document (id, property_id, title, file_path, file_type, kind, created_at,
+        updated_at, deleted_at)
+      VALUES (${`d-${kind}`}, 'p1', 'Beleg', ${`document/${kind}.pdf`}, 'pdf', ${kind}, 1, 1,
+        ${deletedAt})`;
+
+  // ADR-0059 §7: a copy at the new schema version with a document of every kind passes R6. `d1`
+  // of the valid rows names no kind and holds the SQL default.
+  it('P3-4: passes a document of every kind, one of them in the trash', () => {
+    runAll(
+      copy.db,
+      DOCUMENT_KINDS.map((kind) => documentOfKind(kind, kind === 'manual' ? 2 : null)),
+    );
+
+    expect(
+      copy.db.all(sql`SELECT kind, count(*) AS "count" FROM document GROUP BY kind ORDER BY kind`),
+    ).toEqual([
+      { kind: 'contract', count: 1 },
+      { kind: 'invoice', count: 1 },
+      { kind: 'manual', count: 1 },
+      { kind: 'other', count: 2 },
+      { kind: 'quote', count: 1 },
+    ]);
+    expect(checkStoredValues(copy.db, reference)).toBeNull();
+    expect(copy.activeStatements()).toBe(0);
+  });
+
+  it('P3-4: counts every document with an unknown kind, those in the trash included', () => {
+    runAll(copy.db, [
+      documentOfKind('invoice'),
+      documentOfKind('receipt'),
+      documentOfKind('bill', 2),
+    ]);
+
+    expect(checkStoredValues(copy.db, reference)).toEqual(failure('enum', 'document', 'kind', 2));
+  });
+
+  // #468: the trades that came with migration 0007 are known values; any other text is not.
+  it('P3-4: passes a contact of every trade and reports an unknown one', () => {
+    runAll(
+      copy.db,
+      CONTACT_TRADES.map(
+        (trade) =>
+          sql`INSERT INTO contact (id, name, trade, created_at, updated_at)
+            VALUES (${`c-${trade}`}, 'Beispiel GmbH', ${trade}, 1, 1)`,
+      ),
+    );
+    expect(CONTACT_TRADES).toEqual(
+      expect.arrayContaining(['chimney_sweep', 'drywall_masonry', 'windows']),
+    );
+    expect(checkStoredValues(copy.db, reference)).toBeNull();
+
+    copy.db.run(sql`UPDATE contact SET trade = 'chimney-sweep' WHERE id = 'c-chimney_sweep'`);
+
+    expect(checkStoredValues(copy.db, reference)).toEqual(failure('enum', 'contact', 'trade', 1));
   });
 
   it('P3-5: reports every setting row as json while setting.value has no schema', () => {

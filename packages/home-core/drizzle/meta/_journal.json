@@ -50,6 +50,13 @@
       "when": 1797867217669,
       "tag": "0006_photo_alignment_json_format",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1798344809025,
+      "tag": "0007_document_kind",
+      "breakpoints": true
     }
   ]
 }

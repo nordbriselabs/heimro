@@ -11,8 +11,10 @@
  * Frozen once merged, like a migration: an upgrade test relies on exactly these rows. A seed builds
  * on the one before: `fillVersionOne` calls `fillVersionZero`, and `fillVersionThree` calls
  * `fillVersionTwo` and then inserts into the tables of version 3. Only `fillVersionTwo` fills
- * versions 0 and 1 itself: it was merged before the two older seeds and stays as it is. The next
- * migration adds `fillVersionFour` the same way. Synthetic data only.
+ * versions 0 and 1 itself: it was merged before the two older seeds and stays as it is.
+ * `fillVersionSix` calls `fillVersionThree` and adds rows that use `trash_group_id` (0004); the
+ * migrations 0004 to 0006 added no table. A later migration adds its seed the same way. Synthetic
+ * data only.
  *
  * Not golden-backup fixtures for #58: the seeds of versions 1 and 2 fill the JSON columns of the
  * drawing tables, which have no registered Zod schema yet, so the R6 check of a backup would
@@ -683,6 +685,84 @@ function fillSettings(client: Database.Database): void {
   });
 }
 
+/**
+ * Every table of schema version 6 (migrations 0000–0006), except `schema_migration`: the tables of
+ * version 3, since 0004 added a column and 0005 and 0006 hold only comments.
+ */
+export const VERSION_6_TABLES = VERSION_3_TABLES;
+
+/**
+ * Fills a database at schema version 6: everything of `fillVersionThree`, then what the upgrade
+ * test of migration 0007 (`document.kind`, ADR-0059) needs on top – a contact, a device and a
+ * document in the trash, in one trash group as a cascade from the device leaves them, with the
+ * document's trashed reminder; and an active document whose title names another kind than its
+ * vendor, so a migration that guessed a kind from the text would show. With `fillVersionTwo`'s
+ * two documents that makes four: a PDF and an image, full and minimal, active and trashed.
+ */
+export function fillVersionSix(client: Database.Database): void {
+  fillVersionThree(client);
+  insertRawRow(client, 'contact', {
+    ...syncFields('contact-trashed', true),
+    property_id: 'property-1',
+    name: 'Dachdeckerei Beispiel',
+    company: null,
+    trade: 'roofing',
+    phone: null,
+    email: null,
+    website: null,
+    note: null,
+    trash_group_id: 'contact-trashed',
+  });
+  insertRawRow(client, 'device', {
+    ...syncFields('device-trashed', true),
+    property_id: 'property-1',
+    room_id: null,
+    contact_id: 'contact-trashed',
+    name: 'Alter Boiler',
+    trash_group_id: 'device-trashed',
+  });
+  insertRawRow(client, 'document', {
+    ...syncFields('document-trashed', true),
+    property_id: 'property-1',
+    room_id: null,
+    device_id: 'device-trashed',
+    contact_id: 'contact-trashed',
+    title: 'Angebot Boiler – „Tausch“',
+    vendor: 'Rechnung & Söhne',
+    date: '2025-02-28',
+    amount_cents: 0,
+    currency: 'EUR',
+    warranty_until: null,
+    file_path: 'document/document-trashed.jpg',
+    file_type: 'image',
+    trash_group_id: 'device-trashed',
+  });
+  insertRawRow(client, 'reminder', {
+    ...syncFields('reminder-of-trashed-document', true),
+    document_id: 'document-trashed',
+    remind_at: '2026-02-28',
+    done: 0,
+    trash_group_id: 'device-trashed',
+  });
+  insertRawRow(client, 'document', {
+    ...syncFields('document-3'),
+    property_id: 'property-1',
+    contact_id: 'contact-2',
+    title: 'Wartungsvertrag\nGastherme',
+    vendor: 'Anleitung Rechnung Angebot',
+    date: '2026-12-01',
+    amount_cents: 12_900,
+    file_path: 'document/document-3.pdf',
+    file_type: 'pdf',
+  });
+  const changes: readonly SeedChange[] = [
+    { entity: 'document', entityId: 'document-3', op: 'insert', changedAt: CREATED_AT },
+    { entity: 'device', entityId: 'device-trashed', op: 'delete', changedAt: DELETED_AT },
+    { entity: 'document', entityId: 'document-trashed', op: 'delete', changedAt: DELETED_AT },
+  ];
+  for (const change of changes) insertRawRow(client, 'change_log', changeLogRow(change));
+}
+
 /** What `contentsOf` returns: everything an upgrade must leave as it was. */
 export interface StoredContents {
   /** Every row of each table, in rowid order. */
@@ -749,17 +829,25 @@ export type StoredData = Omit<StoredContents, 'schema'>;
 /**
  * `contents` without the column `column` in any row or storage type, and without the schema
  * objects: what a migration that only adds `column` must leave exactly as it was. Compare it with
- * the contents before the migration, and check the added column's values on their own.
+ * the contents before the migration, and check the added column's values on their own. With
+ * `onlyTable`, the column is dropped from that table alone: for a migration that adds to one table
+ * a column name other tables already have (`document.kind` next to `annotation.kind`).
  */
-export function withoutColumn(contents: StoredContents, column: string): StoredData {
+export function withoutColumn(
+  contents: StoredContents,
+  column: string,
+  onlyTable?: string,
+): StoredData {
   const strip = (tables: StoredContents['rows']): StoredContents['rows'] =>
     Object.fromEntries(
       Object.entries(tables).map(([table, rows]) => [
         table,
-        rows.map((row) => {
-          const { [column]: _removed, ...rest } = row as Readonly<Record<string, unknown>>;
-          return rest;
-        }),
+        onlyTable !== undefined && table !== onlyTable
+          ? rows
+          : rows.map((row) => {
+              const { [column]: _removed, ...rest } = row as Readonly<Record<string, unknown>>;
+              return rest;
+            }),
       ]),
     );
   return {

@@ -392,7 +392,7 @@ CREATE TABLE `document` (
 	`file_type` text NOT NULL,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
-	`deleted_at` integer, `trash_group_id` text,
+	`deleted_at` integer, `trash_group_id` text, `kind` text DEFAULT 'other' NOT NULL,
 	FOREIGN KEY (`property_id`) REFERENCES `property`(`id`) ON UPDATE no action ON DELETE no action,
 	FOREIGN KEY (`room_id`) REFERENCES `room`(`id`) ON UPDATE no action ON DELETE no action,
 	FOREIGN KEY (`device_id`) REFERENCES `device`(`id`) ON UPDATE no action ON DELETE no action,

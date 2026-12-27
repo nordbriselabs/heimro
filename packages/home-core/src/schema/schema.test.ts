@@ -5,7 +5,7 @@ import { isFilePathColumnName } from '../backup/path-rule';
 import type { Floor, Property, Room, Wall } from '../entities';
 import { ANNOTATION_KINDS, UTILITY_TYPES } from '../entities/annotation';
 import { CONTACT_TRADES } from '../entities/contact';
-import { DOCUMENT_FILE_TYPES } from '../entities/document';
+import { DOCUMENT_FILE_TYPES, DOCUMENT_KINDS } from '../entities/document';
 import { EVENT_KINDS } from '../entities/event';
 import { MATERIAL_CATEGORIES } from '../entities/material';
 import { MEASUREMENT_REFERENCES } from '../entities/measurement';
@@ -423,11 +423,19 @@ describe('stored enum values', () => {
       'carpentry',
       'roofing',
       'other',
+      // Added with migration 0007 (#468), after the values of 0002.
+      'chimney_sweep',
+      'drywall_masonry',
+      'windows',
     ]);
   });
 
   it('keeps the document file types', () => {
     expect(DOCUMENT_FILE_TYPES).toEqual(['image', 'pdf']);
+  });
+
+  it('keeps the document kinds', () => {
+    expect(DOCUMENT_KINDS).toEqual(['quote', 'contract', 'invoice', 'manual', 'other']);
   });
 
   it('keeps the currencies', () => {
@@ -478,6 +486,7 @@ describe('stored enum values', () => {
     ['MATERIAL_CATEGORIES', MATERIAL_CATEGORIES],
     ['CONTACT_TRADES', CONTACT_TRADES],
     ['DOCUMENT_FILE_TYPES', DOCUMENT_FILE_TYPES],
+    ['DOCUMENT_KINDS', DOCUMENT_KINDS],
     ['EVENT_KINDS', EVENT_KINDS],
     ['SYNCED_ENTITIES', SYNCED_ENTITIES],
   ] as const)('freezes %s, so no caller can change it', (_name, values) => {

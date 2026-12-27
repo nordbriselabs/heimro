@@ -19,6 +19,9 @@
  * hand: groups of one and a cascade as the write path leaves them, and markers only foreign or
  * damaged data holds – NULL on a trashed row, a stale one on an active row, the empty text and text
  * that is no ID. R6 checks the marker like any nullable TEXT, so every one of them must restore.
+ *
+ * The documents (schema version 7 on, ADR-0059) hold every value of `DOCUMENT_KINDS`, one of them
+ * through the column default and one in the trash.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -44,6 +47,9 @@ export const SOURCE_FILES: Readonly<Record<string, Uint8Array>> = {
   'document/invoice.pdf': syntheticBytes(4_000, 4),
   'photo/orphan.jpg': syntheticBytes(500, 5),
   'photo/shell.jpg': syntheticBytes(2_500, 6),
+  'document/quote.jpg': syntheticBytes(1_200, 7),
+  'document/contract.pdf': syntheticBytes(1_800, 8),
+  'document/manual.pdf': syntheticBytes(2_200, 9),
 };
 /** The stored file of `SOURCE_FILES` that no row references, so no backup holds it. */
 export const ORPHAN_FILE = 'photo/orphan.jpg';
@@ -311,7 +317,10 @@ function fillRecords(client: Database.Database): void {
     warranty_until: '2028-11-02',
     file_path: 'document/invoice.pdf',
     file_type: 'pdf',
+    kind: 'invoice',
   });
+  // `kind` is left out: its DDL default stores 'other' (ADR-0059 §1), as for a row from before
+  // migration 0007.
   insertRawRow(client, 'document', {
     ...syncFields('document-missing'),
     property_id: 'property-1',
@@ -320,6 +329,7 @@ function fillRecords(client: Database.Database): void {
     file_type: 'pdf',
     trash_group_id: 'Kein Schlüssel / ../ ✓',
   });
+  fillDocumentKinds(client);
   insertRawRow(client, 'reminder', {
     ...syncFields('reminder-trashed', true),
     document_id: 'document-1',
@@ -332,6 +342,47 @@ function fillRecords(client: Database.Database): void {
     document_id: 'document-1',
     remind_at: '2028-10-02',
     done: 0,
+  });
+}
+
+/**
+ * A document of each remaining kind (schema version 7 on, ADR-0059): a quote as an image, a
+ * contract, and a manual of the device in the trash. With the invoice `document-1` and
+ * `document-missing`, which holds the default `other`, every value of `DOCUMENT_KINDS` is stored.
+ */
+function fillDocumentKinds(client: Database.Database): void {
+  insertRawRow(client, 'document', {
+    ...syncFields('document-quote'),
+    property_id: 'property-1',
+    room_id: 'room-1',
+    contact_id: 'contact-1',
+    title: 'Angebot Küche streichen',
+    vendor: 'Malerbetrieb Beispiel',
+    date: '2026-02-10',
+    amount_cents: 48_000,
+    file_path: 'document/quote.jpg',
+    file_type: 'image',
+    kind: 'quote',
+  });
+  insertRawRow(client, 'document', {
+    ...syncFields('document-contract'),
+    property_id: 'property-1',
+    contact_id: 'contact-general',
+    title: 'Wartungsvertrag Gastherme',
+    date: '2026-01-15',
+    file_path: 'document/contract.pdf',
+    file_type: 'pdf',
+    kind: 'contract',
+  });
+  insertRawRow(client, 'document', {
+    ...syncFields('document-manual', true),
+    property_id: 'property-1',
+    device_id: 'device-1',
+    title: 'Bedienungsanleitung Gastherme',
+    file_path: 'document/manual.pdf',
+    file_type: 'pdf',
+    kind: 'manual',
+    trash_group_id: 'document-manual',
   });
 }
 
