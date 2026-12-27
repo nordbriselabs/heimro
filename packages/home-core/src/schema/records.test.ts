@@ -148,6 +148,7 @@ const FULL_ROWS = {
     amountCents: 129_900,
     currency: 'EUR' as const,
     warrantyUntil: '2028-11-02',
+    kind: 'invoice' as const,
   },
   reminder: { ...reminderRow('reminder-1'), done: true },
   material: {
@@ -512,6 +513,8 @@ describe('migration 0002: record tables', () => {
         amountCents: null,
         currency: 'EUR',
         warrantyUntil: null,
+        // The SQL default of migration 0007 (ADR-0059 §1).
+        kind: 'other',
       },
     ]);
     expect(db.select().from(reminder).all()).toEqual([

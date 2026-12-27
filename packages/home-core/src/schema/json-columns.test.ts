@@ -104,6 +104,7 @@ const PLAIN_TEXT_COLUMNS: Readonly<Record<string, readonly string[]>> = {
     'file_path',
     'file_type',
     'trash_group_id',
+    'kind',
   ],
   reminder: ['id', 'document_id', 'remind_at', 'trash_group_id'],
   event: [

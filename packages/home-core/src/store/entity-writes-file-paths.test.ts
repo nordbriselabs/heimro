@@ -115,6 +115,7 @@ const documentRow = (id: string): NewRow<'document'> => ({
   warrantyUntil: null,
   filePath: `documents/${id}.pdf`,
   fileType: 'pdf',
+  kind: 'other',
 });
 
 /** A file path column the tests write: by inserting a new row and by updating a seeded one. */

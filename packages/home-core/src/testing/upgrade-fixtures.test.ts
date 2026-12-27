@@ -6,6 +6,7 @@ import { openInMemoryDatabase, type InMemoryDatabase } from './in-memory-databas
 import {
   contentsOf,
   fillVersionOne,
+  fillVersionSix,
   fillVersionThree,
   fillVersionTwo,
   fillVersionZero,
@@ -16,6 +17,7 @@ import {
   VERSION_2_SEED_IDS,
   VERSION_2_TABLES,
   VERSION_3_TABLES,
+  VERSION_6_TABLES,
   withoutColumn,
 } from './upgrade-fixtures';
 
@@ -109,6 +111,13 @@ describe.each([
     version: 3,
     tables: VERSION_3_TABLES,
     fill: fillVersionThree,
+    operations: [...CHANGE_OPERATIONS].sort(),
+  },
+  {
+    seed: 'fillVersionSix',
+    version: 6,
+    tables: VERSION_6_TABLES,
+    fill: fillVersionSix,
     operations: [...CHANGE_OPERATIONS].sort(),
   },
 ])('$seed', ({ version, tables, fill, operations }) => {
@@ -215,6 +224,62 @@ describe('fillVersionThree', () => {
       ).toEqual([0, 1]);
     },
   );
+});
+
+describe('fillVersionSix', () => {
+  beforeEach(() => {
+    reopenAt(6);
+  });
+
+  it('builds on fillVersionThree: it holds its rows first in every table', () => {
+    fillVersionSix(db.$client);
+    const versionSixRows = contentsOf(db.$client, VERSION_3_TABLES, 6).rows;
+    reopenAt(6);
+    fillVersionThree(db.$client);
+    const versionThreeRows = contentsOf(db.$client, VERSION_3_TABLES, 6).rows;
+
+    for (const table of VERSION_3_TABLES) {
+      const earlier = versionThreeRows[table] ?? [];
+      expect(versionSixRows[table]?.slice(0, earlier.length), table).toEqual(earlier);
+    }
+  });
+
+  // The upgrade test of migration 0007 needs documents, devices and contacts, active and trashed.
+  it.each(['document', 'device', 'contact', 'reminder'])(
+    'seeds an active and a trashed row in %s',
+    (table) => {
+      fillVersionSix(db.$client);
+
+      expect(
+        db.$client
+          .prepare(`SELECT DISTINCT deleted_at IS NOT NULL FROM ${quoted(table)} ORDER BY 1`)
+          .pluck()
+          .all(),
+      ).toEqual([0, 1]);
+    },
+  );
+
+  it('seeds the traps the upgrade test of 0007 relies on', () => {
+    fillVersionSix(db.$client);
+
+    expect(
+      db.$client
+        .prepare(
+          `SELECT id, file_type, deleted_at IS NOT NULL AS trashed, trash_group_id
+           FROM document ORDER BY id`,
+        )
+        .all(),
+    ).toEqual([
+      { id: 'document-1', file_type: 'pdf', trashed: 0, trash_group_id: null },
+      { id: 'document-2', file_type: 'image', trashed: 0, trash_group_id: null },
+      { id: 'document-3', file_type: 'pdf', trashed: 0, trash_group_id: null },
+      { id: 'document-trashed', file_type: 'image', trashed: 1, trash_group_id: 'device-trashed' },
+    ]);
+    // Titles and vendors that name a kind: a migration that guessed from text would show.
+    expect(
+      db.$client.prepare('SELECT title, vendor FROM document WHERE id = ?').get('document-3'),
+    ).toEqual({ title: 'Wartungsvertrag\nGastherme', vendor: 'Anleitung Rechnung Angebot' });
+  });
 });
 
 describe('VERSION_2_TABLES', () => {
@@ -422,6 +487,18 @@ describe('withoutColumn', () => {
         expect(row, table).not.toHaveProperty('deleted_at');
       }
     }
+  });
+
+  it('with a table, drops the column from that table only', () => {
+    const contents = contentsOf(db.$client, VERSION_2_TABLES, 2);
+
+    const stripped = withoutColumn(contents, 'name', 'wall');
+
+    expect(stripped.rows['wall']?.[0]).not.toHaveProperty('name');
+    expect(stripped.types['wall']?.[0]).not.toHaveProperty('name');
+    expect(stripped.rows['room']).toEqual(contents.rows['room']);
+    expect(stripped.types['room']).toEqual(contents.types['room']);
+    expect(stripped.rows['room']?.[0]).toHaveProperty('name', 'Küche');
   });
 
   it('notices a changed value in another column', () => {

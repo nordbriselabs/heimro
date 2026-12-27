@@ -542,6 +542,7 @@ describe('T9: the write helpers on the timeline tables', () => {
         warrantyUntil: null,
         filePath: `document/${IDS.document}.pdf`,
         fileType: 'pdf',
+        kind: 'invoice',
       });
     });
   });

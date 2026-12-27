@@ -17,7 +17,7 @@
 import { isNull, sql } from 'drizzle-orm';
 import { index, integer, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 import { CONTACT_TRADES } from '../entities/contact';
-import { DOCUMENT_FILE_TYPES } from '../entities/document';
+import { DOCUMENT_FILE_TYPES, DOCUMENT_KINDS } from '../entities/document';
 import { MATERIAL_CATEGORIES } from '../entities/material';
 import { CURRENCIES } from '../entities/money';
 import { idColumn, syncTimestamps, trashGroupColumn } from './columns';
@@ -155,6 +155,13 @@ export const document = sqliteTable(
     /** Relative to `files/` in the data folder (ADR-0011), named by the ADR-0012 naming rule. */
     filePath: text('file_path').notNull(),
     fileType: text('file_type', { enum: DOCUMENT_FILE_TYPES }).notNull(),
+    /**
+     * What the document is (`DOCUMENT_KINDS`, ADR-0059), independent of `file_type`. Added by
+     * migration 0007, so in the stored table it is the last column. The SQL default `'other'` is
+     * what every row from before the migration reads; a repository still writes the kind in every
+     * create (ADR-0059 §3).
+     */
+    kind: text('kind', { enum: DOCUMENT_KINDS }).notNull().default('other'),
     ...syncTimestamps(),
     ...trashGroupColumn(),
   },
