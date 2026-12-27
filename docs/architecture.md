@@ -391,6 +391,10 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   dev launcher needs it (ADR-0045); the app uses only the camera's preview,
   permission and `takePictureAsync`, and Android 8–10, and Android Go 11–12, fall back to the
   system document picker (ADR-0037).
+- **PDFs (ADR-0060 §2):** `apps/heimro/services/documents/verified-pdf.ts` decides by the bytes of
+  the picked copy alone whether it is a PDF of up to 50 MiB; only it creates a `VerifiedPdf`. It
+  does not parse the PDF, and nothing the file dialog reports about the file counts. Not wired to
+  the file dialog yet (#477).
 
 ## Tooling
 
