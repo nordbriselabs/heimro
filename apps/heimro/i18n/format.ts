@@ -74,7 +74,13 @@ export function createFormatters(locale: string | undefined): Formatters {
   });
   const shortDate = { day: '2-digit', month: '2-digit', year: 'numeric' } as const;
   const date = new Intl.DateTimeFormat(locale, shortDate);
-  const calendarDay = new Intl.DateTimeFormat(locale, { ...shortDate, timeZone: 'UTC' });
+  // Built on the first calendar day: `format` is created at app start, and an engine that refuses
+  // `timeZone: 'UTC'` must fail only the lists that show such a day.
+  let utcDate: Intl.DateTimeFormat | undefined;
+  const calendarDay = (midnight: number): string => {
+    utcDate ??= new Intl.DateTimeFormat(locale, { ...shortDate, timeZone: 'UTC' });
+    return utcDate.format(midnight);
+  };
   const time = new Intl.DateTimeFormat(locale, {
     hour: '2-digit',
     minute: '2-digit',
@@ -87,7 +93,7 @@ export function createFormatters(locale: string | undefined): Formatters {
     date: (value) => date.format(value),
     calendarDay: (day) => {
       const midnight = utcMidnightOf(day);
-      return midnight === null ? day : calendarDay.format(midnight);
+      return midnight === null ? day : calendarDay(midnight);
     },
     time: (value) => time.format(value),
     number: (value) => number.format(value),

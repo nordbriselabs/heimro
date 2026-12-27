@@ -97,6 +97,9 @@ const METHODS: readonly {
     args: [ID, { name: 'Muster GmbH', trade: 'heating' }],
   },
   { repository: 'contact', method: 'update', access: 'write', args: [ID, { note: 'Notdienst' }] },
+  { repository: 'contact', method: 'countCascade', access: 'read', args: [ID] },
+  { repository: 'contact', method: 'moveToTrash', access: 'write', args: [ID] },
+  { repository: 'contact', method: 'restore', access: 'write', args: [ID] },
   { repository: 'device', method: 'findById', access: 'read', args: [ID] },
   { repository: 'device', method: 'listByProperty', access: 'read', args: [ID] },
   { repository: 'device', method: 'listByRoom', access: 'read', args: [ID] },
@@ -110,6 +113,9 @@ const METHODS: readonly {
   { repository: 'device', method: 'update', access: 'write', args: [ID, { name: 'Therme' }] },
   { repository: 'device', method: 'setRoom', access: 'write', args: [ID, OTHER_ID] },
   { repository: 'device', method: 'setContact', access: 'write', args: [ID, OTHER_ID] },
+  { repository: 'device', method: 'countCascade', access: 'read', args: [ID] },
+  { repository: 'device', method: 'moveToTrash', access: 'write', args: [ID] },
+  { repository: 'device', method: 'restore', access: 'write', args: [ID] },
   { repository: 'document', method: 'findById', access: 'read', args: [ID] },
   { repository: 'document', method: 'listByProperty', access: 'read', args: [ID] },
   { repository: 'document', method: 'listByRoom', access: 'read', args: [ID] },
@@ -133,6 +139,9 @@ const METHODS: readonly {
     args: [ID, { roomId: OTHER_ID, deviceId: null }],
   },
   { repository: 'document', method: 'setContact', access: 'write', args: [ID, OTHER_ID] },
+  { repository: 'document', method: 'countCascade', access: 'read', args: [ID] },
+  { repository: 'document', method: 'moveToTrash', access: 'write', args: [ID] },
+  { repository: 'document', method: 'restore', access: 'write', args: [ID] },
   { repository: 'annotation', method: 'listByPhoto', access: 'read', args: [ID] },
   {
     repository: 'annotation',
@@ -647,8 +656,8 @@ describe('createGuardedRepositories', () => {
     const inContext = context(database);
     const guarded = createGuardedRepositories(inContext, guards(gate(false)));
 
-    // At run time too, not only by the type check: a method home-core adds, such as moving to the
-    // trash (#470), fails here until it is sorted into read or write.
+    // At run time too, not only by the type check: a method home-core adds fails here until it is
+    // sorted into read or write.
     for (const [wrapped, real] of [
       [guarded.contact, createContactRepository(inContext)],
       [guarded.device, createDeviceRepository(inContext)],

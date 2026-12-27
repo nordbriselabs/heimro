@@ -116,6 +116,37 @@ describe('createFormatters', () => {
     },
   );
 
+  it('builds the UTC formatter on the first calendar day only, and once', () => {
+    // An engine that refuses `timeZone: 'UTC'` must not break the other formatters, which the
+    // backup screens use, nor the import of this module at app start.
+    const RealFormat = Intl.DateTimeFormat;
+    let utcFails = true;
+    let utcBuilds = 0;
+    const spy = jest.spyOn(Intl, 'DateTimeFormat').mockImplementation((locale, options) => {
+      if (options?.timeZone === 'UTC') {
+        utcBuilds += 1;
+        if (utcFails) throw new RangeError('no such time zone');
+      }
+      return new RealFormat(locale, options);
+    });
+    try {
+      const formatters = createFormatters('de-DE');
+      expect(formatters.date(sunday)).toBe('22.11.2026');
+      expect(utcBuilds).toBe(0);
+
+      expect(() => formatters.calendarDay('2026-11-22')).toThrow(RangeError);
+      expect(formatters.date(sunday)).toBe('22.11.2026');
+
+      utcFails = false;
+      utcBuilds = 0;
+      expect(formatters.calendarDay('2026-11-22')).toBe('22.11.2026');
+      expect(formatters.calendarDay('2027-01-01')).toBe('01.01.2027');
+      expect(utcBuilds).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('formats the time of day with 24 hours', () => {
     expect(de.time(new Date('2026-11-22T00:05:00'))).toBe('00:05');
     expect(de.time(new Date('2026-11-22T14:30:00').getTime())).toBe('14:30');

@@ -96,6 +96,9 @@ the text as `{{name}}` and into the call as `t('screen.part.key', { name })`.
 - Hermes has no `Intl.PluralRules`; i18next then uses "one"/"other", which is right for German and
   English. `Intl.DateTimeFormat` and `Intl.NumberFormat` (also `style: 'currency'`) work; avoid
   `signDisplay`, compact notation and `formatToParts`.
+- Sort names the user reads with `compareNames` from `i18n/compare-names.ts` (`Intl.Collator`, German
+  order), never byte by byte. `Intl.Collator` and `timeZone: 'UTC'` (used by `calendarDay`) have not
+  been checked on a device yet, so both are created on first use, not at app start.
 
 **Revisit** when a second language comes (language setting, native `supportedLocales`, and a
 region rule per language for the format locale, ADR-0009), when a language needs more plural forms
