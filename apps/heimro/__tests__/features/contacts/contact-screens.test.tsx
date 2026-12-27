@@ -6,6 +6,7 @@ import { router, Stack } from 'expo-router';
 import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-library';
 import { AccessibilityInfo, Platform } from 'react-native';
 
+import ContactDetailRoute from '../../../app/(tabs)/documents/contact/[contactId]';
 import EditContactRoute from '../../../app/(tabs)/documents/contact/edit';
 import CreateContactRoute from '../../../app/(tabs)/documents/contact/new';
 import DocumentsTab from '../../../app/(tabs)/documents/index';
@@ -58,6 +59,7 @@ async function open(store: FakeContactStore, route: string) {
       _layout: Layout,
       index: () => null,
       'documents/index': DocumentsTab,
+      'documents/contact/[contactId]': ContactDetailRoute,
       'documents/contact/new': CreateContactRoute,
       'documents/contact/edit': EditContactRoute,
     },
@@ -378,7 +380,7 @@ describe('Kontakt bearbeiten', () => {
 });
 
 describe('the contacts of the Documents tab', () => {
-  it('lead to the form of a new and of a stored contact, and show what was saved', async () => {
+  it('lead to the form of a new contact and the page of a stored one, and show what was saved', async () => {
     const store = newStore([PLUMBER]);
     const rendered = await open(store, '/documents');
     await fireEvent.press(screen.getByRole('tab', { name: 'Kontakte' }));
@@ -392,7 +394,7 @@ describe('the contacts of the Documents tab', () => {
     expect(await screen.findByLabelText('Ali Beispiel, Elektro')).toBeOnTheScreen();
 
     await press('Muster GmbH, Muster Holding, Sanitär');
-    expect(rendered.getPathname()).toBe('/documents/contact/edit');
+    expect(rendered.getPathname()).toBe(`/documents/contact/${CONTACT_ID}`);
     expect(rendered.getSearchParams()).toEqual({ contactId: CONTACT_ID });
   });
 });

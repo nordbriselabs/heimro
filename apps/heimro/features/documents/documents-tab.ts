@@ -78,19 +78,13 @@ function readSection(
       return {
         kind: 'documents',
         documents: repositories.document.listByProperty(property.id),
-        rooms: readRooms(repositories, property),
+        rooms: readRooms(repositories, property.id),
       };
-    case 'devices': {
-      const rooms = new Map(readRooms(repositories, property).map((room) => [room.id, room]));
-      const devices = repositories.device.listByProperty(property.id).map((device) => ({
-        device,
-        room: (device.roomId === null ? undefined : rooms.get(device.roomId)) ?? null,
-      }));
+    case 'devices':
       return {
         kind: 'devices',
-        devices: devices.sort((a, b) => compareNames(a.device.name, b.device.name)),
+        devices: readDeviceEntries(repositories, repositories.device.listByProperty(property.id)),
       };
-    }
     case 'contacts': {
       const contacts = [...repositories.contact.listByProperty(property.id)];
       return {
@@ -102,9 +96,25 @@ function readSection(
   }
 }
 
-function readRooms(repositories: Repositories, property: Property): readonly RoomName[] {
+/** Each of `devices` with its room, by name; they may stand in several homes. */
+export function readDeviceEntries(
+  repositories: Repositories,
+  devices: readonly Device[],
+): readonly DeviceEntry[] {
+  const homes = [...new Set(devices.map(({ propertyId }) => propertyId))];
+  const rooms = new Map(
+    homes.flatMap((home) => readRooms(repositories, home)).map((room) => [room.id, room]),
+  );
+  const entries = devices.map((device) => ({
+    device,
+    room: (device.roomId === null ? undefined : rooms.get(device.roomId)) ?? null,
+  }));
+  return entries.sort((a, b) => compareNames(a.device.name, b.device.name));
+}
+
+function readRooms(repositories: Repositories, propertyId: EntityId): readonly RoomName[] {
   const rooms = repositories.floor
-    .listByProperty(property.id)
+    .listByProperty(propertyId)
     .flatMap((floor) =>
       repositories.room
         .listByFloor(floor.id)

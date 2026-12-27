@@ -40,7 +40,7 @@ export function RecordList({ rows, header, emptyTitle, empty, open }: RecordList
     <FlatList
       data={rows}
       keyExtractor={(row) => row.id}
-      renderItem={({ item }) => <Row row={item} open={open} />}
+      renderItem={({ item }) => <RecordRowView row={item} open={open} />}
       ListHeaderComponent={header}
       ListEmptyComponent={
         <View style={styles.empty}>
@@ -55,8 +55,14 @@ export function RecordList({ rows, header, emptyTitle, empty, open }: RecordList
   );
 }
 
-/** One entry, read by a screen reader as one text. */
-function Row({ row, open }: { readonly row: RecordRow; readonly open: OpenRow | undefined }) {
+/** One entry, read by a screen reader as one text; also used on a contact's page (#473). */
+export function RecordRowView({
+  row,
+  open,
+}: {
+  readonly row: RecordRow;
+  readonly open?: OpenRow | undefined;
+}) {
   const label = [row.title, ...row.lines.flat()].join(', ');
   const content = (
     <>

@@ -1041,7 +1041,7 @@ export const de = {
     createContact: '+ Kontakt',
     createContactLabel: 'Kontakt anlegen',
     // Read by screen readers after a contact's row.
-    contactHint: 'Öffnet den Kontakt zum Bearbeiten.',
+    contactHint: 'Öffnet den Kontakt.',
     // A document without a date; it stands below the dated ones.
     undated: 'Ohne Datum',
     // A device that stands in no room.
@@ -1121,6 +1121,43 @@ export const de = {
     // After "Neu laden" found that an uncertain save did not land; saving is open again.
     notSaved:
       'Nicht gespeichert. Heimro hat nachgesehen: Die Eingaben sind noch nicht übernommen. Erneut „Speichern“ tippen.',
+  },
+  // The page of a contact (F9, #473); its fields are labelled as in `contactForm.label`.
+  contactDetail: {
+    title: 'Kontakt',
+    edit: 'Bearbeiten',
+    open: { phone: 'Anrufen', email: 'E-Mail schreiben', website: 'Website öffnen' },
+    // In place of the button, for a value the app does not open.
+    notOpenable: {
+      phone:
+        'Diese Nummer kann Heimro nicht sicher anrufen. Lange darauf tippen, um sie zu kopieren, oder unter „Bearbeiten“ nur eine Nummer eintragen.',
+      email:
+        'An diese Adresse kann Heimro nicht sicher schreiben. Lange darauf tippen, um sie zu kopieren, oder unter „Bearbeiten“ genau eine Adresse eintragen.',
+      website:
+        'Diese Website kann Heimro nicht sicher öffnen. Lange darauf tippen, um sie zu kopieren, oder unter „Bearbeiten“ nur die Adresse eintragen.',
+    },
+    // After a tap on a button when no app opened; `value` is the number or address as stored.
+    notOpened: {
+      phoneTitle: 'Anruf nicht gestartet',
+      phone:
+        'Es hat sich keine App zum Telefonieren geöffnet. Vielleicht gibt es auf diesem Gerät keine. Erneut versuchen oder die Nummer mit einem anderen Telefon anrufen: {{value}}',
+      emailTitle: 'E-Mail nicht geöffnet',
+      email:
+        'Es hat sich keine E-Mail-App geöffnet. Vielleicht ist auf diesem Gerät keine eingerichtet. Eine einrichten und erneut versuchen oder von einem anderen Gerät schreiben: {{value}}',
+      websiteTitle: 'Website nicht geöffnet',
+      website:
+        'Es hat sich kein Browser geöffnet. Vielleicht gibt es auf diesem Gerät keinen. Einen installieren und erneut versuchen oder die Website auf einem anderen Gerät öffnen: {{value}}',
+      retry: 'Erneut versuchen',
+      close: 'Schließen',
+    },
+    // What is linked to the contact. The total counts invoices only.
+    documents: 'Dokumente',
+    noDocuments: 'Mit diesem Kontakt ist kein Dokument verknüpft.',
+    devices: 'Geräte',
+    noDevices: 'Mit diesem Kontakt ist kein Gerät verknüpft.',
+    invoiceTotal: 'Summe der Rechnungen: {{amount}}',
+    invoicesWithoutAmount_one: '{{number}} Rechnung ohne Betrag',
+    invoicesWithoutAmount_other: '{{number}} Rechnungen ohne Betrag',
   },
   // Asked before a form with unsaved input is left (#472).
   discardChanges: {
