@@ -1,7 +1,8 @@
 // The native side of the `FileTree` port on Android (ADR-0015, sections 2 and 3; ADR-0026 point 5):
 // `lstat` without following links, `realpath`, a folder listing with a non-following `lstat` per
 // entry, and `unlink`, as synchronous functions over plain absolute paths; and the asynchronous
-// `syncToStorage` of ADR-0035 §2 (`Os.open`, `Os.fstat`, `Os.fsync`, `Os.close`).
+// `syncToStorage` of ADR-0035 §2 (`Os.open`, `Os.fstat`, `Os.fsync`, `Os.close`) and `copyNewFile` of
+// ADR-0060 §3 (`Os.open`, `Os.fstat`, `Os.read`, `Os.write`, `Os.close`).
 //
 // - java.nio.file (API 26+, `minSdkVersion` 26) and, for `unlink`, `android.system.Os.unlink`: no
 //   `java.io.File`, which turns errors into booleans, and no `Files.delete`, `Files.deleteIfExists`
@@ -49,9 +50,9 @@ internal class FileStatException(diagnostic: String) :
 
 /**
  * The local Expo module `StoredFileStat` (ADR-0015, extended by ADR-0026 point 5). Four synchronous
- * functions, plus `createDirectory` and the asynchronous `writeNewFile` of ADR-0040 and the
- * asynchronous `syncToStorage` of ADR-0035 §2; debug builds add the functions of the device
- * self-tests (ADR-0015 §7, #205; ADR-0040 §5).
+ * functions, plus `createDirectory` and the asynchronous `writeNewFile` of ADR-0040, the
+ * asynchronous `copyNewFile` of ADR-0060 §3 and `syncToStorage` of ADR-0035 §2; debug builds add
+ * the functions of the device self-tests (ADR-0015 §7, #205; ADR-0040 §5).
  */
 class StoredFileStatModule : Module() {
   // #351: counts this JavaScript runtime. Not in `OnCreate`: on Android, JavaScript may use the
@@ -88,6 +89,11 @@ class StoredFileStatModule : Module() {
     // memory, so a change of the JS array during the write cannot change what is written.
     AsyncFunction("writeNewFile") { path: String, bytes: ByteArray ->
       guarded { writeNewFileEntry(path, bytes) }
+    }
+
+    // ADR-0060 §3: only the two paths and the size cross the bridge, never the file's bytes.
+    AsyncFunction("copyNewFile") { sourcePath: String, destinationPath: String, expectedSize: Double ->
+      guarded { copyNewFileEntry(sourcePath, destinationPath, expectedSize) }
     }
 
     // ADR-0035 §2: asynchronous, so the flush to storage runs off the JavaScript thread. Expo
@@ -263,15 +269,15 @@ private fun writeNewFileEntry(path: String, bytes: ByteArray) {
 }
 
 /**
- * Writes every byte of [bytes] to [descriptor]: continues after a short write and retries on
- * `EINTR`; every other error throws. Zero bytes write nothing.
+ * Writes the first [count] bytes of [bytes], by default all, to [descriptor]: continues after a
+ * short write and retries on `EINTR`; every other error throws. Zero bytes write nothing.
  */
-private fun writeAll(descriptor: FileDescriptor, bytes: ByteArray) {
+private fun writeAll(descriptor: FileDescriptor, bytes: ByteArray, count: Int = bytes.size) {
   var offset = 0
-  while (offset < bytes.size) {
+  while (offset < count) {
     val written =
       try {
-        Os.write(descriptor, bytes, offset, bytes.size - offset)
+        Os.write(descriptor, bytes, offset, count - offset)
       } catch (error: ErrnoException) {
         if (error.errno == OsConstants.EINTR) continue
         throw error
@@ -285,9 +291,14 @@ private fun writeAll(descriptor: FileDescriptor, bytes: ByteArray) {
 
 /** `fstat(2)` of the written descriptor: a regular file of exactly [expectedSize] bytes, or throws. */
 private fun checkWrittenFile(descriptor: FileDescriptor, expectedSize: Int) {
+  checkRegularFile(descriptor, expectedSize.toLong())
+}
+
+/** `fstat(2)` of [descriptor]: a regular file of exactly [expectedSize] bytes, or throws. */
+private fun checkRegularFile(descriptor: FileDescriptor, expectedSize: Long) {
   val info = Os.fstat(descriptor)
   if (!OsConstants.S_ISREG(info.st_mode)) throw FileStatException("NotRegularFile")
-  if (info.st_size != expectedSize.toLong()) throw FileStatException("SizeMismatch")
+  if (info.st_size != expectedSize) throw FileStatException("SizeMismatch")
 }
 
 /** Closes [descriptor] after an earlier error, which is the one reported; its own error is not. */
@@ -299,17 +310,81 @@ private fun closeAfterFailure(descriptor: FileDescriptor) {
   }
 }
 
+// --- Copying into a stored file (ADR-0060 §3) ---
+//
+// The calls and limits of "Writing stored files" above, plus `Os.read` (API 21). No
+// `FileInputStream`.
+
+/**
+ * The one buffer of `copyNewFile`, 64 KiB: the memory a copy needs, whatever the size of the file.
+ */
+private const val COPY_BUFFER_SIZE = 64 * 1024
+
+/**
+ * Creates a new regular file at [destinationPath] and copies the regular file at [sourcePath],
+ * whose size must be [expectedSize], into it. Each descriptor is closed on every way out
+ * ([withDescriptor]); a failed close throws.
+ *
+ * 1. The source: `open` with `O_RDONLY | O_NOFOLLOW`, so a link at the path throws (`ELOOP`);
+ *    `fstat`: anything but a regular file of [expectedSize] bytes throws, before anything is
+ *    created.
+ * 2. The destination: `open` as [writeNewFileEntry] does, exclusive and following nothing.
+ * 3. The copy ([copyAll]), then `fstat` of the destination: a regular file of [expectedSize]
+ *    bytes. A source that ended early shows here.
+ *
+ * A link in a parent folder of either path is the file service's to rule out (ADR-0040 §2 step 1).
+ * No `fsync`: `syncToStorage` makes the file durable. On failure after the second `open` the
+ * partial file stays; this code never deletes anything.
+ */
+private fun copyNewFileEntry(sourcePath: String, destinationPath: String, expectedSize: Double) {
+  refuseNul(sourcePath)
+  refuseNul(destinationPath)
+  val size = checkedSize(expectedSize)
+  withDescriptor(sourcePath, READ_FLAGS) { source ->
+    checkRegularFile(source, size)
+    withDescriptor(destinationPath, NEW_FILE_FLAGS, NEW_FILE_MODE) { destination ->
+      copyAll(source, destination, size)
+      checkRegularFile(destination, size)
+    }
+  }
+}
+
+/**
+ * Copies [source] to its end into [destination] through one buffer: continues after a short read
+ * or write and retries on `EINTR`; every other error throws. Reads until `read` reports the end
+ * (0 bytes), so a source that grew after its `fstat` is noticed: more than [size] bytes throw, and
+ * none of the bytes beyond [size] are written.
+ */
+private fun copyAll(source: FileDescriptor, destination: FileDescriptor, size: Long) {
+  val buffer = ByteArray(COPY_BUFFER_SIZE)
+  var remaining = size
+  while (true) {
+    val count =
+      try {
+        Os.read(source, buffer, 0, buffer.size)
+      } catch (error: ErrnoException) {
+        if (error.errno == OsConstants.EINTR) continue
+        throw error
+      }
+    if (count <= 0) return
+    if (count > remaining) throw FileStatException("SourceTooLong")
+    writeAll(destination, buffer, count)
+    remaining -= count
+  }
+}
+
 // --- Syncing stored files (ADR-0035 §2) ---
 
 /** The largest size a JS number holds exactly (`Number.MAX_SAFE_INTEGER`). */
 private const val MAX_SAFE_SIZE = 9_007_199_254_740_991.0
 
 /**
- * The flags of every `open` of [syncFileToStorage]. Never `OsConstants.O_CLOEXEC`: it exists only
- * since API 27, and reading it on API 26 (`minSdkVersion`) throws `NoSuchFieldError` (ADR-0035 §2).
- * `OsConstants` has no `O_DIRECTORY`; the `fstat` check covers it.
+ * The flags of every `open` of [syncFileToStorage] and of the source of [copyNewFileEntry]. Never
+ * `OsConstants.O_CLOEXEC`: it exists only since API 27, and reading it on API 26 (`minSdkVersion`)
+ * throws `NoSuchFieldError` (ADR-0035 §2). `OsConstants` has no `O_DIRECTORY`; the `fstat` check
+ * covers it.
  */
-private val SYNC_OPEN_FLAGS = OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW
+private val READ_FLAGS = OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW
 
 /**
  * Flushes the regular file at [filePath], whose size must be [expectedSize], and every folder
@@ -374,12 +449,18 @@ private fun foldersUpTo(filePath: String, topDirectory: String): List<String> {
 }
 
 /**
- * Opens [path] with [SYNC_OPEN_FLAGS], runs [block] on the descriptor and closes it on every way
- * out. A failed close after [block] succeeded throws; after [block] threw, its error is kept and
- * the close is only attempted.
+ * Opens [path] with [flags], runs [block] on the descriptor and closes it on every way out. A
+ * failed close after [block] succeeded throws; after [block] threw, its error is kept and the close
+ * is only attempted. [mode] is the mode of a file created with `O_CREAT`; without that flag `open`
+ * ignores it.
  */
-private fun withDescriptor(path: String, block: (FileDescriptor) -> Unit) {
-  val descriptor = Os.open(path, SYNC_OPEN_FLAGS, 0)
+private fun withDescriptor(
+  path: String,
+  flags: Int = READ_FLAGS,
+  mode: Int = 0,
+  block: (FileDescriptor) -> Unit,
+) {
+  val descriptor = Os.open(path, flags, mode)
   var succeeded = false
   try {
     block(descriptor)

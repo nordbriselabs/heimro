@@ -5,6 +5,7 @@ import {
   storedFileWriteSelfTestItem,
   WRITE_SELF_TEST_MENU_ITEM,
 } from '../../modules/stored-file-stat/write-self-test-menu';
+import type { SelfTestReadHandle } from '../../modules/stored-file-stat/write-self-test';
 import {
   createFakeWriteSelfTestDevice,
   type FakeWriteSelfTestDevice,
@@ -17,6 +18,7 @@ interface Holder {
   os: string;
   cacheUri: string;
   readFile: (path: string) => Promise<Uint8Array>;
+  openForReading: (path: string) => SelfTestReadHandle;
   readonly read: string[];
 }
 
@@ -27,6 +29,9 @@ jest.mock('expo', () => {
     os: 'ios',
     cacheUri: 'file:///cache',
     readFile: () => Promise.resolve(new Uint8Array(0)),
+    openForReading: () => {
+      throw new Error('no device');
+    },
     read: [],
   };
   return {
@@ -51,9 +56,14 @@ jest.mock('expo-file-system', () => {
       mocked.read.push(this.uri);
       return mocked.readFile(decodeURIComponent(this.uri.slice('file://'.length)));
     }
+    open(mode: string): SelfTestReadHandle {
+      if (mode !== 'r') throw new Error('expected a read-only handle');
+      return mocked.openForReading(decodeURIComponent(this.uri.slice('file://'.length)));
+    }
   }
   return {
     File,
+    FileMode: { ReadOnly: 'r' },
     Paths: {
       get cache() {
         return { uri: mocked.cacheUri };
@@ -83,6 +93,7 @@ function useDevice(platform: 'ios' | 'android'): void {
   holder.os = platform;
   holder.cacheUri = `file://${device.cacheDirectory}`;
   holder.readFile = (path) => device.readFile(path);
+  holder.openForReading = (path) => device.openForReading(path);
 }
 
 beforeEach(() => {
@@ -132,7 +143,7 @@ describe('runWriteSelfTestAndLog', () => {
       expect(warn).not.toHaveBeenCalled();
       expect(info).toHaveBeenCalledTimes(1);
       const report = String(info.mock.calls[0]?.[0]);
-      expect(report).toContain(`stored-file-stat write self-test (${platform}): 12 of 12 passed`);
+      expect(report).toContain(`stored-file-stat write self-test (${platform}): 23 of 23 passed`);
       expect(report).not.toContain('/');
       // The bytes were read back through expo-file-system by file URI.
       expect(holder.read).toContain(`file://${device.fixture.newFile}`);
@@ -146,7 +157,7 @@ describe('runWriteSelfTestAndLog', () => {
 
     expect(info).not.toHaveBeenCalled();
     const report = String(warn.mock.calls[0]?.[0]);
-    expect(report).toContain('10 of 12 passed');
+    expect(report).toContain('19 of 23 passed');
     expect(report).toContain('FAIL write-new-file (bytes-differ)');
   });
 
@@ -161,6 +172,13 @@ describe('runWriteSelfTestAndLog', () => {
       'the module has no write self-test functions (a release build)',
       () => {
         const { createWriteSelfTestFixture: _create, ...rest } = device.native;
+        holder.native = rest;
+      },
+    ],
+    [
+      'the module has no copyNewFile (a build before ADR-0060)',
+      () => {
+        const { copyNewFile: _copy, ...rest } = device.native;
         holder.native = rest;
       },
     ],

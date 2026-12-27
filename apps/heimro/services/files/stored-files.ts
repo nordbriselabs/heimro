@@ -50,6 +50,12 @@ export interface StoredFileWrites {
    * every other error too; a partial file may then remain.
    */
   writeNewFile(path: string, bytes: Uint8Array): Promise<void>;
+  /**
+   * Creates a new regular file at `destinationPath` and copies the regular file at `sourcePath`,
+   * whose size must be `expectedSize` bytes, into it. Rejects if any entry, a link included, is at
+   * `destinationPath`, and never reads or writes through a link. A partial file may remain.
+   */
+  copyNewFile(sourcePath: string, destinationPath: string, expectedSize: number): Promise<void>;
 }
 
 /** What the file service needs from the platform. */

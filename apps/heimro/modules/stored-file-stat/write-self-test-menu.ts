@@ -1,6 +1,6 @@
 /**
  * The dev-menu item that runs the write self-test of `stored-file-stat` on a device (ADR-0040 §5,
- * #157). Development builds only: `app/_layout.tsx` requires this file inside `if (__DEV__)`, so
+ * #157; ADR-0060 §10, #550). Development builds only: `app/_layout.tsx` requires this file inside `if (__DEV__)`, so
  * release bundles do not contain it, and release binaries lack the native functions it needs.
  *
  * The item joins the `registerDevMenuItems` call of the ADR-0015 self-test, which replaces every
@@ -9,7 +9,7 @@
  */
 import { requireNativeModule } from 'expo';
 import type { ExpoDevMenuItem } from 'expo-dev-client';
-import { File, Paths } from 'expo-file-system';
+import { File, FileMode, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
 
 import { fileUriToPath, pathToFileUri } from '../../services/database/paths';
@@ -25,7 +25,7 @@ import {
 /** The dev-menu label. A developer tool, not app UI, so it is no i18n text. */
 export const WRITE_SELF_TEST_MENU_ITEM = 'Self-test: stored-file-stat writes';
 
-/** Logged when the build has no write self-test: Expo Go, a release, or a build before ADR-0040. */
+/** Logged when the build has no write self-test: Expo Go, a release, or a build before ADR-0060. */
 const NOT_IN_THIS_BUILD =
   'stored-file-stat write self-test: not in this build. It needs a development build (EAS profile `development`).';
 
@@ -64,6 +64,7 @@ function deviceDeps(): WriteSelfTestDeps | null {
     platform: platform satisfies SelfTestPlatform,
     cacheDirectory: fileUriToPath(Paths.cache.uri),
     readFile: (path) => new File(pathToFileUri(path)).bytes(),
+    openForReading: (path) => new File(pathToFileUri(path)).open(FileMode.ReadOnly),
     now: () => Date.now(),
   };
 }
@@ -88,6 +89,7 @@ function isWriteSelfTestNative(value: unknown): value is WriteSelfTestNative {
     'list',
     'createDirectory',
     'writeNewFile',
+    'copyNewFile',
     'createWriteSelfTestFixture',
     'removeWriteSelfTestFixture',
   ];

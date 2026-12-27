@@ -16,6 +16,7 @@ jest.mock('expo', () => ({
 
 const FOLDER = '/document/data/files/photo';
 const FILE = `${FOLDER}/0190a3c4-5d6e-7f80-9a1b-2c3d4e5f6a7b.jpg`;
+const SOURCE = '/cache/DocumentPicker/picked.pdf';
 
 /** A recording port, as `loadStoredFileWrites` returns it on a device. */
 function recordingPort(calls: string[]): StoredFileWrites {
@@ -25,6 +26,10 @@ function recordingPort(calls: string[]): StoredFileWrites {
     },
     writeNewFile: (path, bytes) => {
       calls.push(`writeNewFile ${path} ${bytes.length}`);
+      return Promise.resolve();
+    },
+    copyNewFile: (sourcePath, destinationPath, expectedSize) => {
+      calls.push(`copyNewFile ${sourcePath} ${destinationPath} ${expectedSize}`);
       return Promise.resolve();
     },
   };
@@ -62,12 +67,14 @@ describe('createDeviceStoredFileWrites', () => {
     writes.createDirectory(FOLDER);
     await writes.writeNewFile(FILE, new Uint8Array(3));
     writes.createDirectory(`${FOLDER}/b`);
+    await writes.copyNewFile(SOURCE, FILE, 5);
 
     expect(load).toHaveBeenCalledTimes(1);
     expect(calls).toEqual([
       `createDirectory ${FOLDER}`,
       `writeNewFile ${FILE} 3`,
       `createDirectory ${FOLDER}/b`,
+      `copyNewFile ${SOURCE} ${FILE} 5`,
     ]);
   });
 
@@ -79,6 +86,7 @@ describe('createDeviceStoredFileWrites', () => {
         received.push(bytes);
         return Promise.resolve();
       },
+      copyNewFile: () => Promise.resolve(),
     };
     const bytes = new Uint8Array([1, 2, 3]);
 
@@ -96,12 +104,15 @@ describe('createDeviceStoredFileWrites', () => {
     expectNoPlatformText(error);
   });
 
-  it('turns a load failure into the port load error: a rejection of writeNewFile', async () => {
+  it.each([
+    ['writeNewFile', (writes: StoredFileWrites) => writes.writeNewFile(FILE, new Uint8Array(1))],
+    ['copyNewFile', (writes: StoredFileWrites) => writes.copyNewFile(SOURCE, FILE, 1)],
+  ])('turns a load failure into the port load error: a rejection of %s', async (_name, call) => {
     const writes = createDeviceStoredFileWrites();
 
     let promise: Promise<void> | undefined;
     expect(() => {
-      promise = writes.writeNewFile(FILE, new Uint8Array(1));
+      promise = call(writes);
     }).not.toThrow();
 
     const error = await (promise as Promise<void>).catch((thrown: unknown) => thrown);
@@ -144,6 +155,7 @@ describe('createDeviceStoredFileWrites', () => {
         throw new FileStatFailedError('createDirectory', 'EEXIST');
       },
       writeNewFile: () => Promise.reject(failure),
+      copyNewFile: () => Promise.reject(failure),
     };
     const writes = createDeviceStoredFileWrites(() => port);
 
@@ -151,5 +163,6 @@ describe('createDeviceStoredFileWrites', () => {
     expect(thrown).toMatchObject({ operation: 'createDirectory', diagnostic: 'EEXIST' });
     expectNoPlatformText(thrown);
     await expect(writes.writeNewFile(FILE, new Uint8Array(1))).rejects.toBe(failure);
+    await expect(writes.copyNewFile(SOURCE, FILE, 1)).rejects.toBe(failure);
   });
 });

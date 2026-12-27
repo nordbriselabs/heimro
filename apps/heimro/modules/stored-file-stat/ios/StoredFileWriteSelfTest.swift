@@ -7,7 +7,8 @@
 //   cleanup. The JS self-test calls `removeWriteSelfTestFixture` in a `finally` block after every
 //   run, a failed one included.
 // - The cases are set up with `FileManager` on purpose: this is test setup, not the write path,
-//   which `writeNewFile` and `createDirectory` take without it (ADR-0040 §2).
+//   which `writeNewFile`, `copyNewFile` and `createDirectory` take without it (ADR-0040 §2,
+//   ADR-0060 §3).
 // - Errors are `FileStatException`s with an errno name or a fixed word as diagnostic, never a path;
 //   any other error becomes `UnexpectedError` in the module's `guarded`.
 
@@ -21,6 +22,10 @@ private let writeScratchFolder = "stored-file-write-self-test"
 /// What every regular file of the cases holds; its byte count is the size `lstat` must report.
 private let writeCaseContent = Data("stored-file-write self-test\n".utf8)
 
+/// The large source of `copyNewFile`: 50 chunks of 1 MiB, the largest PDF Heimro takes (ADR-0060 §3).
+private let largeCaseChunkSize = 1024 * 1024
+private let largeCaseChunkCount = 50
+
 /// The scratch folder of the write self-test in the app's cache directory, a plain absolute path.
 func writeSelfTestScratchRoot(_ appContext: AppContext?) throws -> String {
   guard let cacheDirectory = appContext?.config.cacheDirectory else {
@@ -30,7 +35,8 @@ func writeSelfTestScratchRoot(_ appContext: AppContext?) throws -> String {
 }
 
 /// Creates the cases below `root` and returns their paths for the JS self-test. The paths
-/// `newFile`, `newFolder` and `largeFile` are left free for the functions under test.
+/// `newFile`, `newFolder`, `largeFile`, `newCopy`, `refusedCopy` and `largeCopy` are left free for the
+/// functions under test.
 func createWriteSelfTestFixture(root: String) throws -> [String: Any] {
   try removeWriteSelfTestFixture(root: root)
   let manager = FileManager.default
@@ -55,6 +61,9 @@ func createWriteSelfTestFixture(root: String) throws -> [String: Any] {
   let danglingLink = joinWriteCase(root, "dangling")
   try manager.createSymbolicLink(atPath: danglingLink, withDestinationPath: danglingTarget)
 
+  let largeSource = joinWriteCase(root, "large-source.bin")
+  try writeLargeCaseFile(largeSource)
+
   return [
     "root": root,
     "file": file,
@@ -69,6 +78,11 @@ func createWriteSelfTestFixture(root: String) throws -> [String: Any] {
     "newFile": joinWriteCase(root, "new.bin"),
     "newFolder": joinWriteCase(root, "new-folder"),
     "largeFile": joinWriteCase(root, "large.bin"),
+    "newCopy": joinWriteCase(root, "copy.bin"),
+    "refusedCopy": joinWriteCase(root, "refused-copy.bin"),
+    "largeSource": largeSource,
+    "largeSourceSize": largeCaseChunkSize * largeCaseChunkCount,
+    "largeCopy": joinWriteCase(root, "large-copy.bin"),
   ]
 }
 
@@ -96,6 +110,22 @@ private func joinWriteCase(_ folder: String, _ name: String) -> String {
 private func writeCaseFile(_ path: String) throws {
   guard FileManager.default.createFile(atPath: path, contents: writeCaseContent) else {
     throw FileStatException("CreateFileFailed")
+  }
+}
+
+/// Writes the large source chunk by chunk, so setting it up needs little memory. The bytes are not
+/// all alike and each chunk starts with its number, so a chunk copied to the wrong place shows.
+private func writeLargeCaseFile(_ path: String) throws {
+  guard FileManager.default.createFile(atPath: path, contents: nil),
+    let handle = FileHandle(forWritingAtPath: path)
+  else {
+    throw FileStatException("CreateFileFailed")
+  }
+  defer { try? handle.close() }
+  var chunk = Data((0..<largeCaseChunkSize).map { UInt8($0 % 251) })
+  for index in 0..<largeCaseChunkCount {
+    chunk[0] = UInt8(index)
+    try handle.write(contentsOf: chunk)
   }
 }
 #endif

@@ -2,7 +2,8 @@
 // `lstat(2)` without following links, `realpath(3)`, a folder listing over `readdir` with a
 // non-following `fstatat` per entry, and `unlink(2)`, as synchronous functions over plain absolute
 // paths; and the asynchronous `syncToStorage` of ADR-0035 §2 (`open`, `fstat`, `fsync`,
-// `fcntl(F_FULLFSYNC)`, `close`).
+// `fcntl(F_FULLFSYNC)`, `close`) and `copyNewFile` of ADR-0060 §3 (`open`, `fstat`, `read`, `write`,
+// `close`).
 //
 // - No `FileManager` and no `fileSystemRepresentation`: the first turns errors into booleans, the
 //   second raises an Objective-C exception on a path it cannot represent, which Swift cannot catch.
@@ -27,9 +28,9 @@ internal final class FileStatException: GenericException<String>, @unchecked Sen
 }
 
 /// The local Expo module `StoredFileStat` (ADR-0015, extended by ADR-0026 point 5). Four
-/// synchronous functions, plus `createDirectory` and the asynchronous `writeNewFile` of ADR-0040
-/// and the asynchronous `syncToStorage` of ADR-0035 §2; Debug builds add the functions of the
-/// device self-tests (ADR-0015 §7, #205; ADR-0040 §5).
+/// synchronous functions, plus `createDirectory` and the asynchronous `writeNewFile` of ADR-0040,
+/// the asynchronous `copyNewFile` of ADR-0060 §3 and `syncToStorage` of ADR-0035 §2; Debug builds
+/// add the functions of the device self-tests (ADR-0015 §7, #205; ADR-0040 §5).
 public final class StoredFileStatModule: Module {
   public func definition() -> ModuleDefinition {
     Name("StoredFileStat")
@@ -65,6 +66,12 @@ public final class StoredFileStatModule: Module {
     // JS array during the write cannot change what is written (ADR-0040 §1).
     AsyncFunction("writeNewFile") { (path: String, bytes: Data) throws in
       try guarded { try writeNewFileEntry(path, bytes) }
+    }
+
+    // ADR-0060 §3: only the two paths and the size cross the bridge, never the file's bytes.
+    AsyncFunction("copyNewFile") {
+      (sourcePath: String, destinationPath: String, expectedSize: Double) throws in
+      try guarded { try copyNewFileEntry(sourcePath, destinationPath, expectedSize) }
     }
 
     // ADR-0035 §2: asynchronous, so the flush to storage runs off the JavaScript thread. A `Void`
@@ -352,30 +359,100 @@ private func writeNewFileEntry(_ path: String, _ bytes: Data) throws {
 /// `EINTR`; every other error throws. Zero bytes write nothing.
 private func writeAll(_ descriptor: Int32, _ bytes: Data) throws {
   try bytes.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) in
-    guard let base = buffer.baseAddress else {
-      return
+    try writeBuffer(descriptor, buffer)
+  }
+}
+
+/// The loop of `writeAll`, also over the filled part of the buffer of `copyNewFileEntry`.
+private func writeBuffer(_ descriptor: Int32, _ buffer: UnsafeRawBufferPointer) throws {
+  guard let base = buffer.baseAddress else {
+    return
+  }
+  var offset = 0
+  while offset < buffer.count {
+    let written = write(descriptor, base + offset, buffer.count - offset)
+    if written < 0 {
+      let failure = errno
+      if failure == EINTR {
+        continue
+      }
+      throw FileStatException(errnoName(failure))
     }
-    var offset = 0
-    while offset < buffer.count {
-      let written = write(descriptor, base + offset, buffer.count - offset)
-      if written < 0 {
-        let failure = errno
-        if failure == EINTR {
-          continue
-        }
-        throw FileStatException(errnoName(failure))
-      }
-      if written == 0 {
-        // `write` of more than zero bytes to a regular file never returns 0; looping on it would
-        // never end.
-        throw FileStatException("ShortWrite")
-      }
-      offset += written
+    if written == 0 {
+      // `write` of more than zero bytes to a regular file never returns 0; looping on it would
+      // never end.
+      throw FileStatException("ShortWrite")
+    }
+    offset += written
+  }
+}
+
+/// The one buffer of `copyNewFile`, 64 KiB (ADR-0060 §3): the memory a copy needs, whatever the
+/// size of the file.
+private let copyBufferSize = 64 * 1024
+
+/// Creates a new regular file at `destinationPath` and copies the regular file at `sourcePath`,
+/// whose size must be `expectedSize`, into it (ADR-0060 §3). Each descriptor is closed on every way
+/// out (`withDescriptor`); a failed `close` throws.
+///
+/// 1. The source: `open` with `O_RDONLY | O_NOFOLLOW | O_CLOEXEC`, so a link at the path throws
+///    (`ELOOP`); `fstat`: anything but a regular file of `expectedSize` bytes throws, before
+///    anything is created.
+/// 2. The destination: `open` as `writeNewFileEntry` does, exclusive and following nothing.
+/// 3. The copy (`copyAll`), then `fstat` of the destination: a regular file of `expectedSize`
+///    bytes. A source that ended early shows here.
+///
+/// A link in a parent folder of either path is the file service's to rule out (ADR-0040 §2 step 1).
+/// No `fsync`: `syncToStorage` makes the file durable. On failure after the second `open` the
+/// partial file stays; this code never deletes anything.
+private func copyNewFileEntry(
+  _ sourcePath: String, _ destinationPath: String, _ expectedSize: Double
+) throws {
+  try refuseNul(sourcePath)
+  try refuseNul(destinationPath)
+  let size = try Int(checkedSize(expectedSize))
+  try withDescriptor(sourcePath, O_RDONLY | O_NOFOLLOW | O_CLOEXEC) {
+    (source: Int32) throws -> Void in
+    try checkWrittenFile(source, expectedSize: size)
+    try withDescriptor(
+      destinationPath, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode: newFileMode
+    ) { (destination: Int32) throws -> Void in
+      try copyAll(from: source, to: destination, size: size)
+      try checkWrittenFile(destination, expectedSize: size)
     }
   }
 }
 
-/// `fstat(2)` of the written descriptor: a regular file of exactly `expectedSize` bytes, or throws.
+/// Copies `source` to its end into `destination` through one buffer: continues after a short read
+/// or write and retries on `EINTR`; every other error throws. Reads until `read` reports the end,
+/// so a source that grew after its `fstat` is noticed: more than `size` bytes throw, and none of
+/// the bytes beyond `size` are written.
+private func copyAll(from source: Int32, to destination: Int32, size: Int) throws {
+  let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: copyBufferSize, alignment: 1)
+  defer { buffer.deallocate() }
+  var remaining = size
+  while true {
+    let count = read(source, buffer.baseAddress, buffer.count)
+    if count < 0 {
+      let failure = errno
+      if failure == EINTR {
+        continue
+      }
+      throw FileStatException(errnoName(failure))
+    }
+    if count == 0 {
+      return
+    }
+    if count > remaining {
+      throw FileStatException("SourceTooLong")
+    }
+    try writeBuffer(destination, UnsafeRawBufferPointer(rebasing: buffer[..<count]))
+    remaining -= count
+  }
+}
+
+/// `fstat(2)` of the written descriptor, or of the source of a copy: a regular file of exactly
+/// `expectedSize` bytes, or throws.
 private func checkWrittenFile(_ descriptor: Int32, expectedSize: Int) throws {
   var info = stat()
   if fstat(descriptor, &info) != 0 {
@@ -471,13 +548,14 @@ private func foldersUpTo(_ filePath: String, _ topDirectory: String) throws -> [
 }
 
 /// Opens `path` with `flags`, runs `body` on the descriptor and closes it on every way out. A
-/// failed `close` after `body` succeeded throws; after `body` threw, its error is kept.
+/// failed `close` after `body` succeeded throws; after `body` threw, its error is kept. `mode` is
+/// the mode of a file created with `O_CREAT`; without that flag `open` ignores it.
 private func withDescriptor<Result>(
-  _ path: String, _ flags: Int32, _ body: (Int32) throws -> Result
+  _ path: String, _ flags: Int32, mode: mode_t = 0, _ body: (Int32) throws -> Result
 ) throws -> Result {
   // errno is read inside the closure, right after the failing call, before anything can change it.
   let (descriptor, openFailure): (Int32, Int32) = path.withCString { cPath in
-    let opened = open(cPath, flags)
+    let opened = open(cPath, flags, mode)
     return (opened, opened < 0 ? errno : 0)
   }
   if descriptor < 0 {

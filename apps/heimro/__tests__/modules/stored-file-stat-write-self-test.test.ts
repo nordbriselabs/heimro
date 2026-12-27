@@ -14,6 +14,7 @@ import {
 import {
   CASE_BYTES,
   createFakeWriteSelfTestDevice,
+  LARGE_SOURCE_BYTES,
   TICK_MS,
   type FakeWriteSelfTestDevice,
 } from '../../test-support/fake-write-self-test-device';
@@ -40,6 +41,17 @@ const CHECKS_IN_ORDER: readonly WriteSelfTestCheck[] = [
   'create-directory-refuses-existing',
   'native-error-without-path',
   'write-3mb-duration',
+  'copy-new-file',
+  'copy-refuses-file',
+  'copy-refuses-folder',
+  'copy-refuses-file-link',
+  'copy-refuses-folder-link',
+  'copy-refuses-dangling-link',
+  'copy-refuses-source-link',
+  'copy-refuses-source-folder',
+  'copy-refuses-wrong-size',
+  'copy-refuses-long-source',
+  'copy-50mb-duration',
   'cleanup',
 ];
 
@@ -59,6 +71,7 @@ function deps(): WriteSelfTestDeps {
     platform: device.platform,
     cacheDirectory: device.cacheDirectory,
     readFile: (path) => device.readFile(path),
+    openForReading: (path) => device.openForReading(path),
     now: () => device.now(),
   };
 }
@@ -91,6 +104,8 @@ describe('runStoredFileWriteSelfTest', () => {
     expect(failures(results)).toEqual({});
     // Two `now` calls around the write: one tick.
     expect(resultOf(results, 'write-3mb-duration')?.detail).toBe(`ms:${TICK_MS}`);
+    expect(resultOf(results, 'copy-50mb-duration')?.detail).toBe(`ms:${TICK_MS}`);
+    expect(device.openHandles).toBe(0);
     expect(JSON.stringify(results)).not.toContain('/');
     // The cases were created first and removed last; nothing of them is left.
     expect(device.calls[0]).toBe('create');
@@ -104,7 +119,7 @@ describe('runStoredFileWriteSelfTest', () => {
     const recording: WriteSelfTestDeps = {
       ...deps(),
       writes: {
-        createDirectory: (path) => port.createDirectory(path),
+        ...port,
         writeNewFile: (path, bytes) => {
           writes.push(`${path.slice(device.fixture.root.length)} ${bytes.length}`);
           return port.writeNewFile(path, bytes);
@@ -140,6 +155,12 @@ describe('runStoredFileWriteSelfTest', () => {
       // The fake replaced the linked folder with a file, which a later check finds.
       'create-directory-refuses-existing': 'threw:FileStatFailedError:list:ENOTDIR',
       'native-error-without-path': 'no-error',
+      // The copy checks run on the same entries and find what the writes left there.
+      'copy-new-file': 'threw:FileStatFailedError:copyNewFile:SizeMismatch',
+      'copy-refuses-file': 'got:file:1000',
+      'copy-refuses-file-link': 'got:file:1000',
+      'copy-refuses-folder-link': 'threw:FileStatFailedError:list:ENOTDIR',
+      'copy-refuses-dangling-link': 'got:file:1000',
     });
   });
 
@@ -155,7 +176,98 @@ describe('runStoredFileWriteSelfTest', () => {
       'write-refuses-folder-link': 'diagnostic:EISDIR',
       'write-refuses-dangling-link': 'diagnostic:EISDIR',
       'create-directory-refuses-existing': 'diagnostic:EISDIR',
+      'copy-refuses-file': 'diagnostic:EISDIR',
+      'copy-refuses-folder': 'diagnostic:EISDIR',
+      'copy-refuses-file-link': 'diagnostic:EISDIR',
+      'copy-refuses-folder-link': 'diagnostic:EISDIR',
+      'copy-refuses-dangling-link': 'diagnostic:EISDIR',
     });
+  });
+
+  it('fails every refusal of a copy that goes through an existing entry', async () => {
+    device.copyThroughExisting = true;
+
+    const results = await runStoredFileWriteSelfTest(deps());
+
+    expect(failures(results)).toMatchObject({
+      'native-error-without-path': 'no-error',
+      'copy-refuses-file': 'no-error',
+      'copy-refuses-file-link': 'no-error',
+      'copy-refuses-folder-link': 'no-error',
+      'copy-refuses-dangling-link': 'no-error',
+    });
+  });
+
+  it('fails when a refused copy still changed the entry or the target of its link', async () => {
+    const real = loadStoredFileWrites();
+    const leaky: WriteSelfTestDeps = {
+      ...deps(),
+      writes: {
+        ...real,
+        copyNewFile: async (source, destination, size) => {
+          if (destination === device.fixture.danglingLink) {
+            await real.copyNewFile(source, device.fixture.danglingTarget, size);
+          }
+          return real.copyNewFile(source, destination, size);
+        },
+      },
+    };
+
+    const results = await runStoredFileWriteSelfTest(leaky);
+
+    expect(failures(results)).toEqual({
+      'copy-refuses-dangling-link': `got:file:${LARGE_SOURCE_BYTES.length}`,
+    });
+  });
+
+  it('fails when a copy reads through a link at the source', async () => {
+    device.copyFromLink = true;
+
+    const results = await runStoredFileWriteSelfTest(deps());
+
+    expect(failures(results)).toMatchObject({ 'copy-refuses-source-link': 'no-error' });
+  });
+
+  it('fails when a copy takes a source of another size', async () => {
+    device.copyAnySize = true;
+
+    const results = await runStoredFileWriteSelfTest(deps());
+
+    expect(failures(results)).toMatchObject({ 'copy-refuses-wrong-size': 'no-error' });
+    expect(resultOf(results, 'copy-refuses-long-source')?.passed).toBe(false);
+  });
+
+  it('fails when a copy creates its destination before it refuses the source', async () => {
+    device.copyCreatesFirst = true;
+
+    const results = await runStoredFileWriteSelfTest(deps());
+
+    expect(failures(results)).toMatchObject({ 'copy-refuses-source-link': 'got:file:0' });
+  });
+
+  it('fails a copy with a changed byte beyond the first compared chunk', async () => {
+    const wrong: WriteSelfTestDeps = {
+      ...deps(),
+      openForReading: (path) => {
+        const handle = device.openForReading(path);
+        if (path !== device.fixture.largeCopy) return handle;
+        let read = 0;
+        return {
+          close: () => handle.close(),
+          readBytes: async (length) => {
+            const part = await handle.readBytes(length);
+            read += part.length;
+            if (read > 1024 * 1024 && part.length > 0) part[0] = (part[0] ?? 0) ^ 0xff;
+            return part;
+          },
+        };
+      },
+    };
+
+    const changed = await runStoredFileWriteSelfTest(wrong);
+
+    expect(failures(changed)).toEqual({ 'copy-50mb-duration': 'bytes-differ' });
+    expect(device.openHandles).toBe(0);
   });
 
   it('fails when createDirectory does not refuse an existing entry', async () => {
@@ -197,6 +309,8 @@ describe('runStoredFileWriteSelfTest', () => {
     expect(failures(results)).toEqual({
       'write-new-file': 'bytes-differ',
       'write-3mb-duration': 'bytes-differ',
+      'copy-new-file': 'bytes-differ',
+      'copy-50mb-duration': 'bytes-differ',
     });
   });
 
@@ -208,6 +322,8 @@ describe('runStoredFileWriteSelfTest', () => {
     expect(failures(results)).toEqual({
       'write-new-file': 'got:file:999',
       'write-3mb-duration': `got:file:${LARGE_SIZE - 1}`,
+      'copy-new-file': `got:file:${CASE_BYTES.length - 1}`,
+      'copy-50mb-duration': `got:file:${LARGE_SOURCE_BYTES.length - 1}`,
     });
   });
 
@@ -229,7 +345,7 @@ describe('runStoredFileWriteSelfTest', () => {
     const sneaky: WriteSelfTestDeps = {
       ...deps(),
       writes: {
-        createDirectory: (path) => real.createDirectory(path),
+        ...real,
         writeNewFile: async (path, bytes) => {
           if (path === device.fixture.fileLink) {
             // Change the target's bytes but not its size, then refuse: what a write through the
@@ -253,7 +369,7 @@ describe('runStoredFileWriteSelfTest', () => {
     const leaky: WriteSelfTestDeps = {
       ...deps(),
       writes: {
-        createDirectory: (path) => real.createDirectory(path),
+        ...real,
         writeNewFile: async (path, bytes) => {
           if (path === device.fixture.folderLink) {
             await real.writeNewFile(`${device.fixture.linkTargetFolder}/leak.bin`, bytes);
@@ -268,6 +384,7 @@ describe('runStoredFileWriteSelfTest', () => {
     expect(failures(results)).toEqual({
       'write-refuses-folder-link': 'entries:1',
       'create-directory-refuses-existing': 'entries:1',
+      'copy-refuses-folder-link': 'entries:1',
     });
   });
 
@@ -276,7 +393,7 @@ describe('runStoredFileWriteSelfTest', () => {
     const leaky: WriteSelfTestDeps = {
       ...deps(),
       writes: {
-        createDirectory: (path) => real.createDirectory(path),
+        ...real,
         writeNewFile: async (path, bytes) => {
           if (path === device.fixture.danglingLink) {
             await real.writeNewFile(device.fixture.danglingTarget, bytes);
@@ -295,7 +412,7 @@ describe('runStoredFileWriteSelfTest', () => {
     const real = loadStoredFileWrites();
     const idle: WriteSelfTestDeps = {
       ...deps(),
-      writes: { createDirectory: () => undefined, writeNewFile: real.writeNewFile },
+      writes: { ...real, createDirectory: () => undefined },
     };
 
     const results = await runStoredFileWriteSelfTest(idle);
