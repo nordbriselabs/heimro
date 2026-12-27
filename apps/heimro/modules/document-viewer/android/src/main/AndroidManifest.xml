@@ -1,0 +1,14 @@
+<!-- ADR-0060 §5. The rules for this file are checked in document-viewer-native.test.ts. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <provider
+      android:name=".DocumentViewerFileProvider"
+      android:authorities="${applicationId}.documentviewer"
+      android:exported="false"
+      android:grantUriPermissions="true">
+      <meta-data
+        android:name="android.support.FILE_PROVIDER_PATHS"
+        android:resource="@xml/document_viewer_paths" />
+    </provider>
+  </application>
+</manifest>

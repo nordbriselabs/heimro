@@ -370,6 +370,19 @@ development build, in a scratch folder under the cache directory, never in `data
    `unlink` of a link removes the link and leaves its target; `unlink` of a missing path throws.
 5. No error message or diagnostic holds a path.
 
+### Document viewer (ADR-0060 §5, #551)
+
+CI builds neither Swift nor Kotlin, so the local module `document-viewer` is proven only on a device.
+Two dev-menu items use a synthetic one-page PDF in `<cache>/document-out/`, never a real document:
+
+- **Document viewer: open test PDF** writes a new copy, opens it (Quick Look on iOS, a PDF app on
+  Android) and logs `handed over`, or the fixed code: `no-viewer`, `cannot-preview`, `refused-path`
+  or `failed`. `failed` is also logged by a build without the module.
+- **Document viewer: revoke grants** ends the read access of the PDF app on Android and does nothing
+  on iOS. The copy stays, so the PDF app must fail to open it again although it still exists.
+
+Read the result in the Metro terminal; no line holds a path. The checks to run are listed in #558.
+
 ## M0 – Creating the app (task for the agent team)
 
 1. ~~Create the Expo app in this directory (TypeScript template, Expo Router), package name `@nordbrise/wallory`.~~ Done in #13.

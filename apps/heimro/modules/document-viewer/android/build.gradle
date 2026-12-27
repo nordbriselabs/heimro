@@ -1,0 +1,23 @@
+// The local Expo module `DocumentViewer` (ADR-0060 §5). Autolinking finds it in
+// `apps/heimro/modules/`. `expo-module-gradle-plugin` adds Kotlin and expo-modules-core.
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'de.nordbriselabs.wallory'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.documentviewer"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+  }
+}
+
+dependencies {
+  // Only for `androidx.core.content.FileProvider`. The version expo-modules-core 58 itself declares
+  // (`core-ktx`), never a higher one than the app resolves without this module (ADR-0060 §5).
+  implementation 'androidx.core:core:1.17.0'
+}

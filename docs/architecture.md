@@ -360,6 +360,12 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   marker. R2 and R9 must share one `BackupExclusion` instance per restore
   (`createDeviceBackupExclusion` keeps the result of its first load); the start cleanup run's
   step 3 re-sets the folders and clears `data/` if it was ever excluded.
+- **Opening a PDF (ADR-0060 §5):** the local Expo module `apps/heimro/modules/document-viewer/`
+  hands a one-time copy in `<cache>/document-out/` to Quick Look (iOS) or to a PDF app through
+  `ACTION_VIEW` (Android); Heimro never reads or renders a PDF itself. Its native code accepts only
+  the path of such a copy. On Android it has its own `FileProvider`, limited to that folder, and
+  `revokeGrants()` ends every read access given so far. Only fixed codes leave the module. No screen
+  uses it yet (#478).
 - **Photos (ADR-0027):** camera (`expo-camera`) and gallery (`expo-image-picker`) images go
   through `expo-image-manipulator` (upright, long edge ≤ 3000 px, JPEG 0.85), then a pure
   TypeScript step in `apps/heimro/domain/photos/` keeps only the JFIF, ICC and Adobe segments,
