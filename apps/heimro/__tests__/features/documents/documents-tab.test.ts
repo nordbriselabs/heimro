@@ -86,6 +86,7 @@ describe('loadDocumentsTab', () => {
     expect(loadDocumentsTab(access, 'contacts')).toEqual({
       kind: 'contacts',
       contacts: [plumber, tiler],
+      propertyId: properties[0]?.id,
     });
   });
 

@@ -5,12 +5,14 @@
 import { describe, expect, it, jest } from '@jest/globals';
 import { TRASH_RETENTION_MS } from '@nordbrise/home-core';
 import { router } from 'expo-router';
-import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-library';
-import { Linking } from 'react-native';
+import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
+import { Alert, Linking } from 'react-native';
 
 import RootLayout from '../../app/_layout';
 import TabLayout from '../../app/(tabs)/_layout';
 import * as DocumentsStackLayout from '../../app/(tabs)/documents/_layout';
+import EditContactRoute from '../../app/(tabs)/documents/contact/edit';
+import CreateContactRoute from '../../app/(tabs)/documents/contact/new';
 import DocumentsTab from '../../app/(tabs)/documents/index';
 import * as MoreStackLayout from '../../app/(tabs)/more/_layout';
 import BackupRoute from '../../app/(tabs)/more/backup';
@@ -36,7 +38,13 @@ import EditPhotoRoute from '../../app/(tabs)/(home)/photo/edit';
 import PhotoEditorRoute from '../../app/(tabs)/(home)/photo/markings';
 import { format } from '../../i18n/format';
 import * as dataAccessContext from '../../services/data-access/data-access-context';
-import { fakeReadAccess } from '../../test-support/fake-read-access';
+import { spyOnAlert } from '../../test-support/alert-spy';
+import { fakeContactStore } from '../../test-support/fake-contact-store';
+import {
+  fakeReadAccess,
+  syntheticContact,
+  syntheticProperty,
+} from '../../test-support/fake-read-access';
 
 // The IDs of the synthetic room and wall in the start below.
 const KITCHEN_ID = '01900000-0000-7000-8000-000000000001';
@@ -236,6 +244,8 @@ const ROUTES = {
   '(tabs)/search': SearchTab,
   '(tabs)/documents/_layout': DocumentsStackLayout,
   '(tabs)/documents/index': DocumentsTab,
+  '(tabs)/documents/contact/new': CreateContactRoute,
+  '(tabs)/documents/contact/edit': EditContactRoute,
   '(tabs)/more/_layout': MoreStackLayout,
   '(tabs)/more/index': MoreTab,
   '(tabs)/more/backup': BackupRoute,
@@ -300,6 +310,39 @@ describe('navigation', () => {
       expect(screen.getByRole('header', { name: 'Zuhause anlegen' })).toBeOnTheScreen();
     } finally {
       access.mockRestore();
+    }
+  });
+
+  it('keeps a contact form over a tab switch, and asks when the tab leads to its list (#472)', async () => {
+    const contactId = '01900000-0000-7000-8000-0000000000d1';
+    const store = fakeContactStore({
+      properties: [syntheticProperty('01900000-0000-7000-8000-0000000000a1', 'Haus Muster')],
+      contacts: [syntheticContact(contactId, 'Muster GmbH')],
+    });
+    const access = jest.spyOn(dataAccessContext, 'useDataAccess').mockReturnValue(store.access);
+    const alert = spyOnAlert();
+    try {
+      const renderedRouter = await renderRouter(ROUTES, {
+        initialUrl: `/documents/contact/edit?contactId=${contactId}`,
+      });
+      await fireEvent.changeText(screen.getByLabelText('Firma'), 'Muster Holding');
+
+      await fireEvent.press(screen.getByLabelText('Mehr'));
+      await fireEvent.press(screen.getAllByLabelText('Dokumente')[0]!);
+      expect(alert.shown()).toEqual([]);
+      expect(screen.getByLabelText('Firma').props.value).toBe('Muster Holding');
+
+      await fireEvent.press(screen.getAllByLabelText('Dokumente')[0]!);
+      // The stack goes to its first screen one frame after the tap.
+      await waitFor(() => expect(alert.last().title).toBe('Eingaben verwerfen?'));
+      expect(renderedRouter.getPathname()).toBe('/documents/contact/edit');
+      await alert.press('Verwerfen');
+
+      expect(renderedRouter.getPathname()).toBe('/documents');
+      expect(store.writeCalls()).toBe(0);
+    } finally {
+      access.mockRestore();
+      jest.mocked(Alert.alert).mockRestore();
     }
   });
 

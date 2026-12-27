@@ -154,8 +154,8 @@ export interface ContactPatch {
 /**
  * Checks the given fields of `patch` with the rules of `checkContactInput` and returns them
  * cleaned, the left-out ones as `undefined`. `name: null` and `trade: null` are `required`. On
- * failure it reports every invalid field. Internal until a caller in the app needs it: the
- * repository reports the same issues.
+ * failure it reports every invalid field, as the repository does. The app compares what is stored
+ * with it after an uncertain save, and checks a form without a trade (#472).
  */
 export function checkContactPatch(
   patch: ContactPatch,

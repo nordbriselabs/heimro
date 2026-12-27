@@ -2,10 +2,11 @@
  * The content of the Documents tab (#471; spec → "Screens and navigation"): the sections
  * "Dokumente", "Geräte" and "Kontakte", one tap apart, opening on the documents. Without a home it
  * says so and leads to creating one on Home; a start or a read that failed explains itself with a
- * next step (`apps/heimro/CLAUDE.md` → "Error messages"). Coming back to the tab reads again. The
- * ways to add an entry come with their own screens, so no button here leads nowhere.
+ * next step (`apps/heimro/CLAUDE.md` → "Error messages"). Coming back to the tab reads again. A
+ * contact can be added and changed (#472); the ways to add a document or device come with their
+ * own screens, so no button here leads nowhere.
  */
-import type { Contact } from '@nordbrise/home-core';
+import type { Contact, EntityId } from '@nordbrise/home-core';
 import type { ParseKeys } from 'i18next';
 import { router } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
@@ -32,6 +33,9 @@ import { roomLabel } from './room-label';
 
 /** The route of Home, whose form creates the first home. */
 const HOME_ROUTE = '/';
+
+const CREATE_CONTACT_ROUTE = '/documents/contact/new';
+const EDIT_CONTACT_ROUTE = '/documents/contact/edit';
 
 /** Android's minimum touch target, as in `ActionButton`. */
 const MIN_TOUCH_TARGET = 48;
@@ -102,7 +106,9 @@ export function DocumentsScreen() {
             />
           ) : null}
           {load.kind === 'devices' ? <DeviceList devices={load.devices} /> : null}
-          {load.kind === 'contacts' ? <ContactList contacts={load.contacts} /> : null}
+          {load.kind === 'contacts' ? (
+            <ContactList contacts={load.contacts} propertyId={load.propertyId} />
+          ) : null}
           {/* The tabs stay above it: another section may still be readable. */}
           {load.kind === 'failed' ? <ReadFailure error={load.error} onRetry={reload} /> : null}
         </View>
@@ -161,21 +167,47 @@ function DeviceList({ devices }: { readonly devices: readonly DeviceEntry[] }) {
   );
 }
 
-/** Every contact with its trade, and its company where that is not the name already. */
-function ContactList({ contacts }: { readonly contacts: readonly Contact[] }) {
+/**
+ * Every contact with its trade, and its company where that is not the name already. A tap opens
+ * the contact's form; "+ Kontakt" stays above the list, so no long list hides it.
+ */
+function ContactList({
+  contacts,
+  propertyId,
+}: {
+  readonly contacts: readonly Contact[];
+  readonly propertyId: EntityId;
+}) {
   const { t } = useTranslation();
   return (
-    <RecordList
-      rows={contacts.map(({ id, name, company, trade }) => ({
-        id,
-        title: name,
-        lines: [
-          [...(company === null || company === name ? [] : [company]), t(`contactTrade.${trade}`)],
-        ],
-      }))}
-      emptyTitle={t('documentsTab.contactsEmptyTitle')}
-      empty={t('documentsTab.contactsEmpty')}
-    />
+    <View style={styles.screen}>
+      <View style={styles.actions}>
+        <ActionButton
+          label={t('documentsTab.createContact')}
+          accessibilityLabel={t('documentsTab.createContactLabel')}
+          onPress={() => router.push({ pathname: CREATE_CONTACT_ROUTE, params: { propertyId } })}
+        />
+      </View>
+      <RecordList
+        rows={contacts.map(({ id, name, company, trade }) => ({
+          id,
+          title: name,
+          lines: [
+            [
+              ...(company === null || company === name ? [] : [company]),
+              t(`contactTrade.${trade}`),
+            ],
+          ],
+        }))}
+        emptyTitle={t('documentsTab.contactsEmptyTitle')}
+        empty={t('documentsTab.contactsEmpty')}
+        open={{
+          hint: t('documentsTab.contactHint'),
+          onOpen: (contactId) =>
+            router.push({ pathname: EDIT_CONTACT_ROUTE, params: { contactId } }),
+        }}
+      />
+    </View>
   );
 }
 
@@ -219,6 +251,7 @@ function MessageView({ title, message, action = null }: MessageViewProps) {
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
+  actions: { paddingHorizontal: 16, paddingTop: 16 },
   tabs: { flexDirection: 'row', borderBottomWidth: 1, borderColor: '#B0B7C3' },
   tab: {
     flex: 1,
