@@ -82,13 +82,24 @@ export interface JpegStructure {
 }
 
 /**
+ * The most segments of a JPEG that is read, SOI and EOI included. A crafted file from a restored
+ * backup may consist of millions of empty 4-byte segments, and each one read costs memory (#576).
+ *
+ * Real photos stay far below: a usual progressive one has about 10 scans, each with a few tables.
+ * Even 500 scans with 4 Huffman tables each and the 255 segments an ICC profile can have are
+ * about 2,800.
+ */
+export const MAX_JPEG_SEGMENTS = 4096;
+
+/**
  * Reads the segments of `bytes` from SOI up to and including the first EOI. Everything after the
  * first EOI is ignored (ADR-0027 §3: secondary images of MPF and Ultra HDR). Fill bytes `FF`
  * before a marker are skipped (T.81 B.1.1.2) and are not part of any segment.
  *
  * Returns null for anything that is not such a structure: no SOI at the start, a byte between
  * segments that is no marker, a length field that is too small or reaches past the end, a lone
- * restart, SOI or `FF00` outside a scan, or no EOI before the end.
+ * restart, SOI or `FF00` outside a scan, or no EOI before the end. Also null for more than
+ * `MAX_JPEG_SEGMENTS` segments; it stops reading there.
  */
 export function readJpegSegments(bytes: Uint8Array): JpegStructure | null {
   if (
@@ -102,13 +113,14 @@ export function readJpegSegments(bytes: Uint8Array): JpegStructure | null {
     { marker: Marker.SOI, bytes: bytes.subarray(0, MARKER_BYTES), payload: new Uint8Array(0) },
   ];
   let position = MARKER_BYTES;
-  for (;;) {
+  while (segments.length < MAX_JPEG_SEGMENTS) {
     const segment = readSegmentAt(bytes, position);
     if (segment === null) return null;
     segments.push(segment.segment);
     if (segment.segment.marker === Marker.EOI) return { segments, endOfImage: segment.next };
     position = segment.next;
   }
+  return null;
 }
 
 /** A segment and the position right after it. */
@@ -187,9 +199,13 @@ export function isApplicationMarker(marker: number): boolean {
 
 /** Whether `payload` starts with the ASCII `identifier` (e.g. `JFIF\0`). */
 export function startsWithAscii(payload: Uint8Array, identifier: string): boolean {
-  if (payload.length < identifier.length) return false;
-  for (let index = 0; index < identifier.length; index += 1) {
-    if (byteAt(payload, index) !== identifier.charCodeAt(index)) return false;
+  return hasAsciiAt(payload, 0, identifier);
+}
+
+/** Whether the ASCII `text` stands in `bytes` from `start` on; false if it would reach past the end. */
+export function hasAsciiAt(bytes: Uint8Array, start: number, text: string): boolean {
+  for (let index = 0; index < text.length; index += 1) {
+    if (byteAt(bytes, start + index) !== text.charCodeAt(index)) return false;
   }
   return true;
 }

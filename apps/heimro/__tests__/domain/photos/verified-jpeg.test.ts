@@ -1,5 +1,6 @@
-import { describe, expect, it } from '@jest/globals';
+import { afterEach, describe, expect, it, jest } from '@jest/globals';
 
+import { MAX_JPEG_SEGMENTS } from '../../../domain/photos/jpeg-structure';
 import {
   isStrippedJpeg,
   stripAndVerifyJpeg,
@@ -279,6 +280,7 @@ describe('verifyStrippedJpeg – the independent second pass', () => {
       syntheticJpeg({ width: 3000, height: 2250, metadata: [segment(M.APP14, [1])] }),
     ],
     ['an Exif segment', syntheticJpeg({ width: 3000, height: 2250, metadata: [exif()] })],
+    ['an XMP segment', syntheticJpeg({ width: 3000, height: 2250, metadata: [xmp()] })],
     ['an APP0 that is not JFIF', syntheticJpeg({ width: 3000, height: 2250, metadata: [jfxx()] })],
     ['an APP2 that is not ICC', syntheticJpeg({ width: 3000, height: 2250, metadata: [mpf()] })],
     ['a comment', syntheticJpeg({ width: 3000, height: 2250, metadata: [comment()] })],
@@ -322,6 +324,77 @@ describe('verifyStrippedJpeg – the independent second pass', () => {
     const input = syntheticJpeg({ width: 3000, height: 2250, metadata: [jfif()] });
 
     expect(failureKind(verifyStrippedJpeg(input, target))).toBe('verification-failed');
+    expect(isStrippedJpeg(input)).toBe(true);
+  });
+});
+
+describe('isStrippedJpeg – crafted photos (#576)', () => {
+  const base = { width: 3000, height: 2250 };
+  /** An ICC segment, a kept one, whose payload is as long as a segment can hold, ending in `end`. */
+  const fullIcc = (end = ''): number[] => {
+    const payload = new Array<number>(0xffff - 2).fill(0x45); // 'E', the first byte of `Exif`
+    const identifier = ascii('ICC_PROFILE\0');
+    payload.splice(0, identifier.length, ...identifier);
+    payload.splice(payload.length - end.length, end.length, ...ascii(end));
+    return segment(M.APP2, payload);
+  };
+  /** SOI, a frame, 16 full ICC segments (1 MiB) whose last one ends in `end`, then the scan. */
+  const largeArea = (end = ''): Uint8Array =>
+    Uint8Array.from([
+      ...[0xff, M.SOI],
+      ...frame(base),
+      ...Array.from({ length: 15 }, () => fullIcc()).flat(),
+      ...fullIcc(end),
+      ...scan(),
+      ...[0xff, M.EOI],
+    ]);
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('searches a large metadata area without Exif without a view per byte', () => {
+    const input = largeArea();
+    const typedArray = Object.getPrototypeOf(Uint8Array.prototype) as Uint8Array;
+    const subarray = jest.spyOn(typedArray, 'subarray');
+
+    expect(isStrippedJpeg(input)).toBe(true);
+
+    expect(subarray).toHaveBeenCalled();
+    expect(subarray.mock.calls.length).toBeLessThan(100);
+  });
+
+  it('finds Exif in the last bytes before the first scan', () => {
+    expect(isStrippedJpeg(largeArea('Exif\0\0'))).toBe(false);
+  });
+
+  it('passes an area that ends in only a part of the identifier', () => {
+    expect(isStrippedJpeg(largeArea('Exif\0'))).toBe(true);
+  });
+
+  it('refuses more segments than the limit in both passes', () => {
+    const input = syntheticJpeg({
+      ...base,
+      metadata: new Array<number[]>(MAX_JPEG_SEGMENTS).fill(segment(M.DHT, [])),
+    });
+
+    expect(isStrippedJpeg(input)).toBe(false);
+    expect(failureKind(stripAndVerifyJpeg(input, SIZE))).toBe('refused-structure');
+  });
+
+  it('passes a progressive photo with 500 scans, each with 4 Huffman tables', () => {
+    const input = syntheticJpeg({
+      ...base,
+      frameSegment: frame({ ...base, marker: M.SOF2 }),
+      metadata: Array.from({ length: 500 }, () => [
+        ...dht(),
+        ...dht(),
+        ...dht(),
+        ...dht(),
+        ...scan(),
+      ]),
+    });
+
     expect(isStrippedJpeg(input)).toBe(true);
   });
 });

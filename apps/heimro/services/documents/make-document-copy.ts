@@ -131,8 +131,9 @@ const LOOKUP_FAILURES: ReadonlySet<StoredFileLocateFailure> = new Set([
 
 /**
  * Makes a checked copy of the file of `document` in a new random folder; the previous copy is
- * deleted. Never rejects. After a failure no file with a final name is left; if deleting the partial
- * file fails too, the next emptying of the folder deletes it.
+ * deleted. Never rejects. After a failure no new file with a final name is left; an earlier copy that
+ * could not be deleted can stay. That one, or a partial file whose deletion failed too, is deleted
+ * by the next emptying of the folder.
  */
 export function makeDocumentCopy(options: MakeDocumentCopyOptions): Promise<DocumentCopyResult> {
   return options.lock.runExclusive(async () => {

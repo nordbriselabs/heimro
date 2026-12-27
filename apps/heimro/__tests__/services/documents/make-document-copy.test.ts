@@ -4,6 +4,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { DOCUMENT_KINDS, STORAGE_RESERVE_BYTES } from '@nordbrise/home-core';
 
+import { MAX_JPEG_SEGMENTS } from '../../../domain/photos/jpeg-structure';
 import { createDataLock } from '../../../services/backup/data-lock';
 import { createNobleSha256 } from '../../../services/backup/sha256';
 import {
@@ -27,7 +28,15 @@ import {
   writeBytes,
   type NodeContainer,
 } from '../../../test-support/node-expo-platform';
-import { ascii, exif, icc, jfif, syntheticJpeg } from '../../../test-support/synthetic-jpeg';
+import {
+  ascii,
+  exif,
+  icc,
+  jfif,
+  M,
+  segment,
+  syntheticJpeg,
+} from '../../../test-support/synthetic-jpeg';
 
 type Platform = typeof import('../../../test-support/node-expo-platform');
 
@@ -366,6 +375,15 @@ describe('makeDocumentCopy: no copy', () => {
       'a JPEG with bytes after its end',
       IMAGE,
       syntheticJpeg({ width: 40, height: 30, trailing: [1, 2] }),
+    ],
+    [
+      'a JPEG with more segments than a photo has',
+      IMAGE,
+      syntheticJpeg({
+        width: 40,
+        height: 30,
+        metadata: new Array<number[]>(MAX_JPEG_SEGMENTS).fill(segment(M.DHT, [])),
+      }),
     ],
     // A type of a later version, from a database this version still opens.
     ['a file type it does not know', { ...PDF, fileType: 'video' as 'pdf' }, PDF_BYTES],
