@@ -302,7 +302,7 @@ nothing outside it is synced.
 Durability across a real power loss is not checked; it rests on the contracts of `fsync` and
 `F_FULLFSYNC` (ADR-0035 §4).
 
-### Write self-test of `createDirectory` and `writeNewFile` (ADR-0040 §5, #157)
+### Write self-test of `createDirectory`, `writeNewFile` and `copyNewFile` (ADR-0040 §5, ADR-0060 §10)
 
 The device checks of the writing functions run as a second dev-menu item, on iOS and on Android –
 there on an **API 26 emulator** and on a current Android release:
@@ -312,7 +312,10 @@ there on an **API 26 emulator** and on a current Android release:
 3. Read the report in the Metro terminal: `stored-file-stat write self-test (<platform>): N of N
 passed`, then `PASS` or `FAIL` per check. It holds no paths.
 4. Post the result as a comment on #157: device, OS version, build, the summary line and the
-   detail of `write-3mb-duration` (`ms:<n>`, the time of writing 3 MB).
+   detail of `write-3mb-duration` (`ms:<n>`, the time of writing 3 MB). Post the `copy-*` checks,
+   with the detail of `copy-50mb-duration` (the time of copying 50 MiB), as a comment on #558.
+5. For the peak memory of the copy (#558), watch the app's memory in Xcode's memory gauge or the
+   Android Studio profiler while the self-test runs. The self-test cannot measure it itself.
 
 What the checks prove:
 
@@ -324,7 +327,15 @@ What the checks prove:
   empty, nothing at the dangling link's target.
 - `create-directory`, `create-directory-refuses-existing`: `createDirectory` creates one empty
   folder, and throws `EEXIST` at each of the five entries above, leaving them as they were.
-- `native-error-without-path`: the raw native errors of both functions name no path.
+- `native-error-without-path`: the raw native errors of the three functions name no path.
+- `copy-new-file`, `copy-50mb-duration`: `copyNewFile` copies a small file and one of 50 MiB with
+  equal bytes. The run needs about 105 MB of free storage for its scratch folder.
+- `copy-refuses-file`, `-folder`, `-file-link`, `-folder-link`, `-dangling-link`: `copyNewFile`
+  rejects with `EEXIST` at each entry above as the destination and leaves it as it was.
+- `copy-refuses-source-link` (`ELOOP`), `-source-folder` (`NotRegularFile`), `-wrong-size` (a
+  source shorter than the size given) and `-long-source` (a longer one; both `SizeMismatch`):
+  `copyNewFile` rejects the source and creates nothing. A source that grows during the copy
+  (`SourceTooLong`) cannot be timed on a device and is covered only by reading the code.
 
 The Debug-only native code (`ios/StoredFileWriteSelfTest.swift` inside `#if DEBUG`,
 `android/src/debug/…/StoredFileWriteSelfTest.kt`) creates the cases in

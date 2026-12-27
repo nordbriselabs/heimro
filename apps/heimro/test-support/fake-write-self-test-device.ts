@@ -7,6 +7,8 @@
  *   link included, fails with `EEXIST`, and nothing is followed. Tests switch on faults that a
  *   broken native side would have (writing through links, a wrong diagnostic, a path in the
  *   message, corrupt or short writes).
+ * - `copyNewFile` behaves as ADR-0060 §3 decides: the source is checked first (`ELOOP` for a link,
+ *   `NotRegularFile`, `SizeMismatch`), then the destination is created exclusively.
  * - Native errors look as Expo hands them to JS: code `ERR_FILE_STAT` and the diagnostic marker.
  * - `now` advances by `TICK_MS` on each call, so a duration is known.
  *
@@ -15,6 +17,7 @@
  */
 import type { SelfTestPlatform } from '../modules/stored-file-stat/self-test';
 import type {
+  SelfTestReadHandle,
   WriteSelfTestFixture,
   WriteSelfTestNative,
 } from '../modules/stored-file-stat/write-self-test';
@@ -24,6 +27,15 @@ export const TICK_MS = 7;
 
 /** The bytes of every regular file of the cases. */
 export const CASE_BYTES = new Uint8Array([10, 20, 30, 40, 50, 60, 70]);
+
+/**
+ * The bytes of the large source, far fewer than the 50 MiB of a device so the tests stay fast, but
+ * more than one chunk of the comparison (1 MiB).
+ */
+export const LARGE_SOURCE_BYTES = new Uint8Array(1_100_000).map((_byte, index) => index % 251);
+
+/** The most `readBytes` of the fake returns at once, so a caller has to go on reading. */
+const MAX_READ = 300_000;
 
 type Entry =
   | { readonly kind: 'file'; bytes: Uint8Array }
@@ -44,8 +56,13 @@ export interface FakeWriteSelfTestDevice {
   readonly cacheDirectory: string;
   readonly fixture: WriteSelfTestFixture;
   readonly native: FakeWriteNative;
-  /** The case and write calls so far, as `create`, `remove`, `mkdir <path>`, `write <path>`. */
+  /**
+   * The case and write calls so far, as `create`, `remove`, `mkdir <path>`, `write <path>`,
+   * `copy <source> <destination>`.
+   */
   readonly calls: readonly string[];
+  /** How many handles of `openForReading` are open. */
+  openHandles: number;
   /** What `createWriteSelfTestFixture` returns instead of `fixture`, if set. */
   fixtureResult: { readonly value: unknown } | null;
   /** If set, `createWriteSelfTestFixture` throws it (after creating nothing). */
@@ -56,22 +73,32 @@ export interface FakeWriteSelfTestDevice {
   keepScratch: boolean;
   /** Fault: `writeNewFile` writes through a link and over a file instead of refusing. */
   writeThroughExisting: boolean;
+  /** Fault: `copyNewFile` copies through a link and over a file instead of refusing. */
+  copyThroughExisting: boolean;
+  /** Fault: `copyNewFile` follows a link at the source. */
+  copyFromLink: boolean;
+  /** Fault: `copyNewFile` ignores the expected size. */
+  copyAnySize: boolean;
+  /** Fault: `copyNewFile` creates the destination before it checks the source. */
+  copyCreatesFirst: boolean;
   /** Fault: `createDirectory` returns at an existing entry instead of throwing. */
   createOverExisting: boolean;
-  /** Fault: the diagnostic of a refusal, instead of `EEXIST`. */
+  /** Fault: the diagnostic of a refusal at an existing entry, instead of `EEXIST`. */
   refusalDiagnostic: string;
   /** Fault: native error messages name the path. */
   pathInErrors: boolean;
   /** Fault: native errors have another code than `ERR_FILE_STAT`. */
   foreignErrorCode: boolean;
-  /** Fault: `writeNewFile` stores the bytes with the first one changed. */
+  /** Fault: `writeNewFile` and `copyNewFile` store the bytes with the first one changed. */
   corruptWrites: boolean;
-  /** Fault: `writeNewFile` stores one byte less. */
+  /** Fault: `writeNewFile` and `copyNewFile` store one byte less. */
   shortWrites: boolean;
-  /** Fault: `readFile` rejects. */
+  /** Fault: `readFile` rejects and `openForReading` throws. */
   readFails: boolean;
   /** Reads every byte of the regular file at `path`, following links, as expo-file-system does. */
   readFile(path: string): Promise<Uint8Array>;
+  /** Opens the regular file at `path`, following links; a read returns at most `MAX_READ` bytes. */
+  openForReading(path: string): SelfTestReadHandle;
   now(): number;
   /** The entry type at `path` (no link followed), or null. */
   typeAt(path: string): string | null;
@@ -103,6 +130,11 @@ export function createFakeWriteSelfTestDevice(platform: SelfTestPlatform): FakeW
     newFile: `${root}/new.bin`,
     newFolder: `${root}/new-folder`,
     largeFile: `${root}/large.bin`,
+    newCopy: `${root}/copy.bin`,
+    refusedCopy: `${root}/refused-copy.bin`,
+    largeCopy: `${root}/large-copy.bin`,
+    largeSource: `${root}/large-source.bin`,
+    largeSourceSize: LARGE_SOURCE_BYTES.length,
   };
   const entries = new Map<string, Entry>();
   const calls: string[] = [];
@@ -192,6 +224,29 @@ export function createFakeWriteSelfTestDevice(platform: SelfTestPlatform): FakeW
       store(path, bytes);
       return Promise.resolve(null);
     },
+    // `async`, so every error is a rejection, as an `AsyncFunction` gives it.
+    async copyNewFile(sourcePath, destinationPath, expectedSize) {
+      calls.push(`copy ${sourcePath} ${destinationPath}`);
+      const existing = entries.get(destinationPath);
+      if (device.copyCreatesFirst && existing === undefined) {
+        store(destinationPath, new Uint8Array(0));
+      }
+      const source = entries.get(device.copyFromLink ? resolve(sourcePath) : sourcePath);
+      if (source === undefined) throw nativeError('ENOENT', sourcePath);
+      if (source.kind === 'symlink') throw nativeError('ELOOP', sourcePath);
+      if (source.kind !== 'file') throw nativeError('NotRegularFile', sourcePath);
+      if (source.bytes.length !== expectedSize && !device.copyAnySize) {
+        throw nativeError('SizeMismatch', sourcePath);
+      }
+      if (
+        existing !== undefined &&
+        (!device.copyThroughExisting || existing.kind === 'directory')
+      ) {
+        throw nativeError(device.refusalDiagnostic, destinationPath);
+      }
+      store(resolve(destinationPath), source.bytes);
+      return null;
+    },
     createWriteSelfTestFixture() {
       calls.push('create');
       if (device.createError !== null) throw device.createError.thrown;
@@ -203,6 +258,7 @@ export function createFakeWriteSelfTestDevice(platform: SelfTestPlatform): FakeW
       entries.set(fixture.linkTargetFolder, { kind: 'directory' });
       entries.set(fixture.folderLink, { kind: 'symlink', target: fixture.linkTargetFolder });
       entries.set(fixture.danglingLink, { kind: 'symlink', target: fixture.danglingTarget });
+      entries.set(fixture.largeSource, { kind: 'file', bytes: LARGE_SOURCE_BYTES });
       return device.fixtureResult === null ? { ...fixture } : device.fixtureResult.value;
     },
     removeWriteSelfTestFixture() {
@@ -226,7 +282,12 @@ export function createFakeWriteSelfTestDevice(platform: SelfTestPlatform): FakeW
     createError: null,
     removeError: null,
     keepScratch: false,
+    openHandles: 0,
     writeThroughExisting: false,
+    copyThroughExisting: false,
+    copyFromLink: false,
+    copyAnySize: false,
+    copyCreatesFirst: false,
     createOverExisting: false,
     refusalDiagnostic: 'EEXIST',
     pathInErrors: false,
@@ -239,6 +300,23 @@ export function createFakeWriteSelfTestDevice(platform: SelfTestPlatform): FakeW
       const entry = entries.get(resolve(path));
       if (entry?.kind !== 'file') return Promise.reject(new Error(`no file at ${path}`));
       return Promise.resolve(entry.bytes.slice());
+    },
+    openForReading(path) {
+      const entry = entries.get(resolve(path));
+      if (device.readFails || entry?.kind !== 'file') throw new Error(`cannot open ${path}`);
+      const { bytes } = entry;
+      let offset = 0;
+      device.openHandles += 1;
+      return {
+        readBytes: (length) => {
+          const part = bytes.slice(offset, offset + Math.min(length, MAX_READ));
+          offset += part.length;
+          return Promise.resolve(part);
+        },
+        close: () => {
+          device.openHandles -= 1;
+        },
+      };
     },
     now() {
       clock += TICK_MS;

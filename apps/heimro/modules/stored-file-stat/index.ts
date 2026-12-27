@@ -21,6 +21,7 @@
  *
  * ADR-0040 adds the writing functions `createDirectory` and `writeNewFile`, loaded on their own by
  * `loadStoredFileWrites` (at the end of this file) with the same path refusal and error rules.
+ * ADR-0060 §3 adds `copyNewFile` to them, which copies a file without holding it in memory.
  * ADR-0035 §2 adds the asynchronous `syncToStorage` (`open`, `fstat`, `fsync`, on iOS
  * `fcntl(F_FULLFSYNC)`), loaded on its own by `loadStoredFileSync` when a stored file is saved.
  * ADR-0046 §5 adds the restart latch, loaded on its own by `loadRestoreLatch`; it takes no path.
@@ -74,11 +75,18 @@ interface NativeStoredFileStat {
 
 /**
  * The operation that failed, for the error. Never the path. `createDirectory` and `writeNewFile`
- * are the writing functions of ADR-0040 (`loadStoredFileWrites`), `syncToStorage` is the addition of
- * ADR-0035 §2 (`loadStoredFileSync`).
+ * are the writing functions of ADR-0040, `copyNewFile` is the one of ADR-0060 §3
+ * (`loadStoredFileWrites`), `syncToStorage` is the addition of ADR-0035 §2 (`loadStoredFileSync`).
  */
 export type FileStatOperation =
-  'lstat' | 'realpath' | 'list' | 'unlink' | 'createDirectory' | 'writeNewFile' | 'syncToStorage';
+  | 'lstat'
+  | 'realpath'
+  | 'list'
+  | 'unlink'
+  | 'createDirectory'
+  | 'writeNewFile'
+  | 'copyNewFile'
+  | 'syncToStorage';
 
 /**
  * A path was refused before any native call (ADR-0015, section 1). A wiring error, not user
@@ -96,8 +104,9 @@ export class FileStatPathRefusedError extends Error {
 /**
  * A native call failed, or returned something that is no valid result. The backup ends with
  * `snapshot-failed` `error` on it; the file service maps a failed `createDirectory` or
- * `writeNewFile` to `write-failed` (ADR-0040 §3). `message` holds no path, and there is no
- * `cause`: native messages can hold the path.
+ * `writeNewFile` to `write-failed` (ADR-0040 §3). A failed `copyNewFile` follows the same contract
+ * (ADR-0060 §3). `message` holds no path, and there is no `cause`: native messages can hold the
+ * path.
  *
  * For `syncToStorage` (ADR-0035 §2) it is also the rejection for a request refused before any
  * native call – a path against ADR-0015 §1, a file outside the top folder, a size that is no
@@ -283,16 +292,17 @@ function toRealpath(result: unknown): string {
   return result;
 }
 
-// --- Writing stored files (ADR-0040) ---
+// --- Writing stored files (ADR-0040, ADR-0060 §3) ---
 
 /**
  * The writing functions of the native module (ADR-0040 §1): `createDirectory` is a synchronous
- * `Function`, `writeNewFile` an `AsyncFunction` that returns a promise. Results are `unknown`, as
- * above.
+ * `Function`, `writeNewFile` and `copyNewFile` (ADR-0060 §3) are `AsyncFunction`s that return a
+ * promise. Results are `unknown`, as above. A build from before ADR-0060 has no `copyNewFile`.
  */
 interface NativeStoredFileWrites {
   createDirectory(path: string): unknown;
   writeNewFile(path: string, bytes: Uint8Array): unknown;
+  copyNewFile?(sourcePath: string, destinationPath: string, expectedSize: number): unknown;
 }
 
 /**
@@ -309,12 +319,27 @@ export class FileStatBytesRefusedError extends Error {
 }
 
 /**
- * Loads the native module and returns the `StoredFileWrites` port over its writing functions
- * (ADR-0040): `createDirectory` (`mkdir`, mode `0700`, never recursive) and `writeNewFile` (an
- * exclusive `open` with `O_CREAT | O_EXCL | O_NOFOLLOW`, mode `0600`, all bytes written, no
- * `fsync`). Both refuse a path that breaks ADR-0015 §1 before any native call – `createDirectory`
- * with a throw, `writeNewFile` with a rejected promise – and turn every native error into
- * `FileStatFailedError`.
+ * `copyNewFile` was given a size that is no non-negative safe integer, before any native call
+ * (ADR-0060 §3). A wiring error, not user input.
+ */
+export class FileStatSizeRefusedError extends Error {
+  override readonly name = 'FileStatSizeRefusedError';
+  readonly code = 'fileStatSizeRefused';
+
+  constructor() {
+    super('copyNewFile takes only a non-negative safe integer as the size');
+  }
+}
+
+/**
+ * Loads the native module and returns the `StoredFileWrites` port over its writing functions:
+ * `createDirectory` (`mkdir`, mode `0700`, never recursive), `writeNewFile` (an exclusive `open`
+ * with `O_CREAT | O_EXCL | O_NOFOLLOW`, mode `0600`, all bytes written, no `fsync`; ADR-0040) and
+ * `copyNewFile` (the same `open`, filled from a source opened with `O_NOFOLLOW` through one 64 KiB
+ * buffer; ADR-0060 §3). Each refuses a path that breaks ADR-0015 §1 before any native call –
+ * `createDirectory` with a throw, the others with a rejected promise – and turns every native error
+ * into `FileStatFailedError`. On a build from before ADR-0060 only `copyNewFile` is missing: it
+ * rejects with `FileStatUnavailableError`, and the other two keep working.
  *
  * @throws {FileStatUnavailableError} if the native module cannot be loaded, or is a build from
  *   before ADR-0040 without the two functions.
@@ -344,6 +369,21 @@ export function loadStoredFileWrites(): StoredFileWrites {
       }
       if (!isNoResult(result)) throw new FileStatFailedError('writeNewFile', null);
     },
+    copyNewFile: async (sourcePath, destinationPath, expectedSize) => {
+      // `async` for the same reason: every refusal is a rejected promise.
+      if (!isAcceptedPath(sourcePath) || !isAcceptedPath(destinationPath)) {
+        throw new FileStatPathRefusedError();
+      }
+      if (!isAcceptedSize(expectedSize)) throw new FileStatSizeRefusedError();
+      if (typeof native.copyNewFile !== 'function') throw new FileStatUnavailableError();
+      let result: unknown;
+      try {
+        result = await native.copyNewFile(sourcePath, destinationPath, expectedSize);
+      } catch (error: unknown) {
+        throw new FileStatFailedError('copyNewFile', nativeDiagnostic(error));
+      }
+      if (!isNoResult(result)) throw new FileStatFailedError('copyNewFile', null);
+    },
   };
 }
 
@@ -359,7 +399,10 @@ function requireStoredFileWrites(): NativeStoredFileWrites {
   return native;
 }
 
-/** True if the module has both writing functions; a build from before ADR-0040 has neither. */
+/**
+ * True if the module has both writing functions of ADR-0040; a build from before it has neither.
+ * `copyNewFile` is looked for only when it is called.
+ */
 function hasWriteFunctions(native: unknown): native is NativeStoredFileWrites {
   if (typeof native !== 'object' || native === null) return false;
   const record = native as Readonly<Record<string, unknown>>;
@@ -424,9 +467,13 @@ function isAcceptedSyncRequest(
     isAcceptedPath(filePath) &&
     isAcceptedPath(topDirectory) &&
     filePath.startsWith(topDirectory + SEPARATOR) &&
-    Number.isSafeInteger(expectedSize) &&
-    expectedSize >= 0
+    isAcceptedSize(expectedSize)
   );
+}
+
+/** True for a non-negative safe integer: a file size a JS number holds exactly. */
+function isAcceptedSize(size: number): boolean {
+  return Number.isSafeInteger(size) && size >= 0;
 }
 
 function requireStoredFileSync(): NativeStoredFileSync {

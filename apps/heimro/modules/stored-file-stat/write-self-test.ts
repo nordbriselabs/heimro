@@ -1,18 +1,24 @@
 /**
- * The device self-test of the writing functions of `stored-file-stat` (ADR-0040 §5, #157): runs
- * the device checks of `createDirectory` and `writeNewFile` against cases the Debug-only native
- * code creates in a scratch folder, so the checks need neither a Mac nor a shell on the device.
+ * The device self-test of the writing functions of `stored-file-stat` (ADR-0040 §5, #157;
+ * ADR-0060 §10, #550): runs the device checks of `createDirectory`, `writeNewFile` and `copyNewFile`
+ * against cases the Debug-only native code creates in a scratch folder, so the checks need neither a
+ * Mac nor a shell on the device.
  *
  * - The native functions `createWriteSelfTestFixture` and `removeWriteSelfTestFixture` exist in
  *   Debug builds only (iOS `#if DEBUG`, Android `src/debug/`). They create a file, a folder, a link
- *   to a file, a link to a folder and a dangling link, and leave three paths free.
+ *   to a file, a link to a folder, a dangling link and a file of 50 MiB, and leave the paths of the
+ *   new entries free.
  * - The checks write through the same `StoredFileWrites` port the file service uses
  *   (`loadStoredFileWrites`), read through the `FileTree` port, and call the raw native module
  *   where the native error itself is the subject.
- * - A refused write or folder must fail with `EEXIST` and leave the entry, and for a link its
+ * - A refused write, copy or folder must fail with `EEXIST` and leave the entry, and for a link its
  *   target, as it was: same type, same bytes, an empty folder still empty, no file at the dangling
- *   link's target.
- * - The time of writing 3 MB is recorded as `ms:<n>` in the detail (ADR-0040 §5).
+ *   link's target. A copy whose source is refused must create nothing.
+ * - The time of writing 3 MB (ADR-0040 §5) and of copying 50 MiB (ADR-0060 §10) is recorded as
+ *   `ms:<n>` in the detail. The 50 MiB are compared in chunks, so the comparison does not hide the
+ *   copy's peak memory in the platform's profiler.
+ * - A source that grows between its `fstat` and the last `read` is not covered: no check can time
+ *   that. A source longer than the size it is given is.
  * - `removeWriteSelfTestFixture` runs in a `finally` block after every run, a failed one included.
  * - Every result is a check name, passed or not, and a detail built from fixed words, entry types,
  *   sizes, durations, error names and diagnostics – never a path.
@@ -26,7 +32,7 @@ import type { StoredFileWrites } from '../../services/files/stored-files';
 import { FileStatFailedError, nativeDiagnostic } from './index';
 import type { SelfTestPlatform } from './self-test';
 
-/** The paths and size of the cases, as the Debug-only `createWriteSelfTestFixture` returns them. */
+/** The paths and sizes of the cases, as the Debug-only `createWriteSelfTestFixture` returns them. */
 export interface WriteSelfTestFixture {
   /** The scratch folder that holds every case. */
   readonly root: string;
@@ -48,14 +54,29 @@ export interface WriteSelfTestFixture {
   readonly newFile: string;
   readonly newFolder: string;
   readonly largeFile: string;
+  readonly newCopy: string;
+  /** Free, and still free after every refused copy. */
+  readonly refusedCopy: string;
+  readonly largeCopy: string;
+  /** A regular file of `largeSourceSize` bytes, 50 MiB on a device (ADR-0060 §10). */
+  readonly largeSource: string;
+  readonly largeSourceSize: number;
 }
 
-/** The raw native module in a Debug build: the two writing functions and the two of the cases. */
+/** The raw native module in a Debug build: the writing functions and the two of the cases. */
 export interface WriteSelfTestNative {
   createDirectory(path: string): unknown;
   writeNewFile(path: string, bytes: Uint8Array): unknown;
+  copyNewFile(sourcePath: string, destinationPath: string, expectedSize: number): unknown;
   createWriteSelfTestFixture(): unknown;
   removeWriteSelfTestFixture(): unknown;
+}
+
+/** A file open for reading, as expo-file-system's `FileHandle` is. */
+export interface SelfTestReadHandle {
+  /** The next bytes, at most `length`; none at the end of the file. */
+  readBytes(length: number): Promise<Uint8Array>;
+  close(): void;
 }
 
 /** What the write self-test runs on. Platform things are injected, so Jest runs it with fakes. */
@@ -70,24 +91,35 @@ export interface WriteSelfTestDeps {
   readonly cacheDirectory: string;
   /** Reads every byte of the regular file at `path`; rejects if it cannot. */
   readFile(path: string): Promise<Uint8Array>;
-  /** The current time in milliseconds, for the duration of the 3 MB write. */
+  /** Opens the regular file at `path` for reading; throws if it cannot. */
+  openForReading(path: string): SelfTestReadHandle;
+  /** The current time in milliseconds, for the duration of the 3 MB write and the 50 MiB copy. */
   now(): number;
 }
 
-/** The checks, in the order they run. `setup` and `cleanup` frame the checks of ADR-0040 §5. */
+/** The entries of the cases at which no function may create anything. */
+type ExistingEntryName = 'file' | 'folder' | 'file-link' | 'folder-link' | 'dangling-link';
+
+/**
+ * The checks, in the order they run. `setup` and `cleanup` frame the checks of ADR-0040 §5 and,
+ * for `copyNewFile`, ADR-0060 §10.
+ */
 export type WriteSelfTestCheck =
   | 'setup'
   | 'scratch-in-cache'
   | 'write-new-file'
-  | 'write-refuses-file'
-  | 'write-refuses-folder'
-  | 'write-refuses-file-link'
-  | 'write-refuses-folder-link'
-  | 'write-refuses-dangling-link'
+  | `write-refuses-${ExistingEntryName}`
   | 'create-directory'
   | 'create-directory-refuses-existing'
   | 'native-error-without-path'
   | 'write-3mb-duration'
+  | 'copy-new-file'
+  | `copy-refuses-${ExistingEntryName}`
+  | 'copy-refuses-source-link'
+  | 'copy-refuses-source-folder'
+  | 'copy-refuses-wrong-size'
+  | 'copy-refuses-long-source'
+  | 'copy-50mb-duration'
   | 'cleanup';
 
 /** The outcome of one check. `detail` never holds a path. */
@@ -108,10 +140,16 @@ export class InvalidWriteSelfTestFixtureError extends Error {
 
 /** The errno name both platforms report for an entry already at the path (ADR-0040 §2). */
 const ENTRY_EXISTS = 'EEXIST';
+/** What the native code reports for a `copyNewFile` source it refuses (ADR-0060 §3). */
+const SOURCE_IS_LINK = 'ELOOP';
+const SOURCE_IS_NO_FILE = 'NotRegularFile';
+const SOURCE_HAS_OTHER_SIZE = 'SizeMismatch';
 
 /** The bytes of a small written file and of the large one (a photo's size, ADR-0040 §5). */
 const SMALL_SIZE = 1_000;
 export const LARGE_SIZE = 3 * 1024 * 1024;
+/** How much of each file is held at a time while a copy is compared with its source. */
+const COMPARE_CHUNK_SIZE = 1024 * 1024;
 
 const SEPARATOR = '/';
 const FIXTURE_PATH_KEYS = [
@@ -127,6 +165,10 @@ const FIXTURE_PATH_KEYS = [
   'newFile',
   'newFolder',
   'largeFile',
+  'newCopy',
+  'refusedCopy',
+  'largeCopy',
+  'largeSource',
 ] as const;
 
 /** An error name that can go into a detail: an identifier, so no part of a path comes through. */
@@ -147,56 +189,89 @@ interface CaseCheck {
   run(fixture: WriteSelfTestFixture, deps: WriteSelfTestDeps): Outcome | Promise<Outcome>;
 }
 
+/** What a refused call must leave as it was. */
+interface Unchanged {
+  /** Paths with the type each must have afterwards: `null`, a type, or `file:<size>`. */
+  readonly types: readonly (readonly [string, string])[];
+  /** A file whose bytes must be the ones read before the attempt. */
+  readonly unchangedFile?: string;
+  /** A folder that must still be empty: no file appeared in it. */
+  readonly emptyFolder?: string;
+}
+
+/** An entry of the cases at which nothing may be created. */
+interface ExistingEntry extends Unchanged {
+  readonly path: string;
+}
+
+const EXISTING_ENTRIES: readonly {
+  readonly name: ExistingEntryName;
+  entry(fixture: WriteSelfTestFixture): ExistingEntry;
+}[] = [
+  {
+    name: 'file',
+    entry: ({ file, fileSize }) => ({
+      path: file,
+      types: [[file, `file:${fileSize}`]],
+      unchangedFile: file,
+    }),
+  },
+  {
+    name: 'folder',
+    entry: ({ folder }) => ({
+      path: folder,
+      types: [[folder, 'directory']],
+      emptyFolder: folder,
+    }),
+  },
+  {
+    name: 'file-link',
+    entry: ({ fileLink, linkTargetFile, fileSize }) => ({
+      path: fileLink,
+      types: [
+        [fileLink, 'symlink'],
+        [linkTargetFile, `file:${fileSize}`],
+      ],
+      unchangedFile: linkTargetFile,
+    }),
+  },
+  {
+    name: 'folder-link',
+    entry: ({ folderLink, linkTargetFolder }) => ({
+      path: folderLink,
+      types: [
+        [folderLink, 'symlink'],
+        [linkTargetFolder, 'directory'],
+      ],
+      emptyFolder: linkTargetFolder,
+    }),
+  },
+  {
+    name: 'dangling-link',
+    entry: ({ danglingLink, danglingTarget }) => ({
+      path: danglingLink,
+      types: [
+        [danglingLink, 'symlink'],
+        [danglingTarget, 'null'],
+      ],
+    }),
+  },
+];
+
 const CASE_CHECKS: readonly CaseCheck[] = [
   { check: 'scratch-in-cache', run: checkScratch },
   {
     check: 'write-new-file',
     run: (fixture, deps) => checkWriteNew(fixture.newFile, SMALL_SIZE, deps),
   },
-  {
-    check: 'write-refuses-file',
-    run: ({ file, fileSize }, deps) =>
-      expectWriteRefused(file, deps, [[file, `file:${fileSize}`]], { unchangedFile: file }),
-  },
-  {
-    check: 'write-refuses-folder',
-    run: ({ folder }, deps) =>
-      expectWriteRefused(folder, deps, [[folder, 'directory']], { emptyFolder: folder }),
-  },
-  {
-    check: 'write-refuses-file-link',
-    run: ({ fileLink, linkTargetFile, fileSize }, deps) =>
-      expectWriteRefused(
-        fileLink,
-        deps,
-        [
-          [fileLink, 'symlink'],
-          [linkTargetFile, `file:${fileSize}`],
-        ],
-        { unchangedFile: linkTargetFile },
-      ),
-  },
-  {
-    check: 'write-refuses-folder-link',
-    run: ({ folderLink, linkTargetFolder }, deps) =>
-      expectWriteRefused(
-        folderLink,
-        deps,
-        [
-          [folderLink, 'symlink'],
-          [linkTargetFolder, 'directory'],
-        ],
-        { emptyFolder: linkTargetFolder },
-      ),
-  },
-  {
-    check: 'write-refuses-dangling-link',
-    run: ({ danglingLink, danglingTarget }, deps) =>
-      expectWriteRefused(danglingLink, deps, [
-        [danglingLink, 'symlink'],
-        [danglingTarget, 'null'],
-      ]),
-  },
+  ...EXISTING_ENTRIES.map(({ name, entry }): CaseCheck => ({
+    check: `write-refuses-${name}`,
+    run: (fixture, deps) => {
+      const existing = entry(fixture);
+      const write = () => deps.writes.writeNewFile(existing.path, patternBytes(SMALL_SIZE));
+      return expectRefused(write, ENTRY_EXISTS, existing, deps);
+    },
+  })),
   { check: 'create-directory', run: checkCreate },
   { check: 'create-directory-refuses-existing', run: checkCreateRefused },
   { check: 'native-error-without-path', run: checkNativeErrors },
@@ -204,11 +279,60 @@ const CASE_CHECKS: readonly CaseCheck[] = [
     check: 'write-3mb-duration',
     run: (fixture, deps) => checkWriteNew(fixture.largeFile, LARGE_SIZE, deps, { timed: true }),
   },
+  {
+    check: 'copy-new-file',
+    run: ({ file, newCopy, fileSize }, deps) => checkCopyNew(file, newCopy, fileSize, deps),
+  },
+  // The large file as the source: it differs in size from every entry of the cases, so a copy
+  // that went through shows, and a refused one never reads it.
+  ...EXISTING_ENTRIES.map(({ name, entry }): CaseCheck => ({
+    check: `copy-refuses-${name}`,
+    run: (fixture, deps) => {
+      const existing = entry(fixture);
+      const copy = () =>
+        deps.writes.copyNewFile(fixture.largeSource, existing.path, fixture.largeSourceSize);
+      return expectRefused(copy, ENTRY_EXISTS, existing, deps);
+    },
+  })),
+  {
+    check: 'copy-refuses-source-link',
+    run: async (fixture, deps) =>
+      allOf([
+        await expectSourceRefused(
+          fixture.fileLink,
+          fixture.fileSize,
+          SOURCE_IS_LINK,
+          fixture,
+          deps,
+        ),
+        await expectSourceRefused(fixture.danglingLink, 0, SOURCE_IS_LINK, fixture, deps),
+      ]),
+  },
+  {
+    check: 'copy-refuses-source-folder',
+    run: (fixture, deps) =>
+      expectSourceRefused(fixture.folder, 0, SOURCE_IS_NO_FILE, fixture, deps),
+  },
+  {
+    check: 'copy-refuses-wrong-size',
+    run: (fixture, deps) =>
+      expectSourceRefused(fixture.file, fixture.fileSize + 1, SOURCE_HAS_OTHER_SIZE, fixture, deps),
+  },
+  {
+    check: 'copy-refuses-long-source',
+    run: (fixture, deps) =>
+      expectSourceRefused(fixture.file, fixture.fileSize - 1, SOURCE_HAS_OTHER_SIZE, fixture, deps),
+  },
+  {
+    check: 'copy-50mb-duration',
+    run: ({ largeSource, largeCopy, largeSourceSize }, deps) =>
+      checkCopyNew(largeSource, largeCopy, largeSourceSize, deps, { timed: true }),
+  },
 ];
 
 /**
- * Runs the write self-test: creates the cases, runs every check of ADR-0040 §5 on them, one after
- * the other, and removes them again in a `finally` block, whatever happened before. Never rejects.
+ * Runs the write self-test: creates the cases, runs every check on them, one after the other, and
+ * removes them again in a `finally` block, whatever happened before. Never rejects.
  *
  * @returns one result per check, `setup` only if creating the cases failed, `cleanup` last.
  */
@@ -294,27 +418,64 @@ async function checkWriteNew(
   return options.timed === true ? { passed: true, detail: `ms:${duration}` } : PASSED;
 }
 
-/** What a refused write must leave as it was, besides the entry types. */
-interface Unchanged {
-  /** A file whose bytes must be the ones read before the attempt. */
-  readonly unchangedFile?: string;
-  /** A folder that must still be empty: no file appeared in it. */
-  readonly emptyFolder?: string;
+/**
+ * `copyNewFile` creates a regular file of `size` bytes at the free `destination` whose bytes equal
+ * those of `source`, and leaves `source` with its size. With `timed`, the detail is the duration of
+ * the copy.
+ */
+async function checkCopyNew(
+  source: string,
+  destination: string,
+  size: number,
+  deps: WriteSelfTestDeps,
+  options: { readonly timed?: boolean } = {},
+): Promise<Outcome> {
+  const started = deps.now();
+  await deps.writes.copyNewFile(source, destination, size);
+  const duration = Math.round(deps.now() - started);
+  const entries = allOf([
+    expectType(deps.fileTree, destination, `file:${size}`),
+    expectType(deps.fileTree, source, `file:${size}`),
+  ]);
+  if (!entries.passed) return entries;
+  if (!(await sameContent(source, destination, deps))) return failed('bytes-differ');
+  return options.timed === true ? { passed: true, detail: `ms:${duration}` } : PASSED;
 }
 
 /**
- * `writeNewFile` at `path`, where an entry is, rejects with `EEXIST`; afterwards each path of
- * `types` has its expected type (`null`, a type, or `file:<size>`), and `unchanged` holds.
+ * `copyNewFile` from `source` with `size` rejects with `diagnostic`, leaves the entry at `source`
+ * and creates nothing at the free destination.
  */
-async function expectWriteRefused(
-  path: string,
+function expectSourceRefused(
+  source: string,
+  size: number,
+  diagnostic: string,
+  fixture: WriteSelfTestFixture,
   deps: WriteSelfTestDeps,
-  types: readonly (readonly [string, string])[],
-  unchanged: Unchanged = {},
 ): Promise<Outcome> {
-  const { unchangedFile, emptyFolder } = unchanged;
+  const { refusedCopy } = fixture;
+  return expectRefused(
+    () => deps.writes.copyNewFile(source, refusedCopy, size),
+    diagnostic,
+    {
+      types: [
+        [refusedCopy, 'null'],
+        [source, typeOf(deps.fileTree, source)],
+      ],
+    },
+    deps,
+  );
+}
+
+/** `attempt` rejects with `diagnostic`, and afterwards everything `unchanged` names holds. */
+async function expectRefused(
+  attempt: () => Promise<void>,
+  diagnostic: string,
+  { types, unchangedFile, emptyFolder }: Unchanged,
+  deps: WriteSelfTestDeps,
+): Promise<Outcome> {
   const before = unchangedFile === undefined ? null : await deps.readFile(unchangedFile);
-  const refusal = await expectRejection(deps.writes.writeNewFile(path, patternBytes(SMALL_SIZE)));
+  const refusal = await expectRejection(attempt(), diagnostic);
   if (!refusal.passed) return refusal;
   const after = allOf([
     ...types.map(([typedPath, type]) => expectType(deps.fileTree, typedPath, type)),
@@ -357,8 +518,8 @@ function checkCreateRefused(fixture: WriteSelfTestFixture, deps: WriteSelfTestDe
 }
 
 /**
- * The raw native `writeNewFile` and `createDirectory` at an existing file give an `ERR_FILE_STAT`
- * error whose message names neither the scratch folder nor the case (ADR-0040 §3).
+ * The raw native `writeNewFile`, `createDirectory` and `copyNewFile` at an existing file give an
+ * `ERR_FILE_STAT` error whose message names neither the scratch folder nor the case (ADR-0040 §3).
  */
 async function checkNativeErrors(
   fixture: WriteSelfTestFixture,
@@ -379,7 +540,14 @@ async function checkNativeErrors(
   } catch (error: unknown) {
     created = pathFree(error, fragments);
   }
-  return allOf([written, created]);
+  let copied: Outcome;
+  try {
+    await deps.native.copyNewFile(fixture.linkTargetFile, fixture.file, fixture.fileSize);
+    copied = failed('no-error');
+  } catch (error: unknown) {
+    copied = pathFree(error, [...fragments, lastSegment(fixture.linkTargetFile)]);
+  }
+  return allOf([written, created, copied]);
 }
 
 /** A raw native error with the module's code whose message holds none of `fragments`. */
@@ -389,12 +557,12 @@ function pathFree(error: unknown, fragments: readonly string[]): Outcome {
   return fragments.some((fragment) => text.includes(fragment)) ? failed('path-in-error') : PASSED;
 }
 
-/** `promise` rejects with the port's `FileStatFailedError` with diagnostic `EEXIST`. */
-async function expectRejection(promise: Promise<void>): Promise<Outcome> {
+/** `promise` rejects with the port's `FileStatFailedError` with `diagnostic`. */
+async function expectRejection(promise: Promise<void>, diagnostic: string): Promise<Outcome> {
   try {
     await promise;
   } catch (error: unknown) {
-    return expectEntryExists(error);
+    return expectDiagnostic(error, diagnostic);
   }
   return failed('no-error');
 }
@@ -404,23 +572,29 @@ function expectThrow(call: () => void): Outcome {
   try {
     call();
   } catch (error: unknown) {
-    return expectEntryExists(error);
+    return expectDiagnostic(error, ENTRY_EXISTS);
   }
   return failed('no-error');
 }
 
-function expectEntryExists(error: unknown): Outcome {
+function expectDiagnostic(error: unknown, diagnostic: string): Outcome {
   if (!(error instanceof FileStatFailedError)) return failed(describeThrown(error));
-  return error.diagnostic === ENTRY_EXISTS
+  return error.diagnostic === diagnostic
     ? PASSED
     : failed(`diagnostic:${error.diagnostic ?? 'none'}`);
 }
 
 /** The entry at `path` is `expected`: `null`, a type, or `file:<size>`. */
 function expectType(fileTree: FileTree, path: string, expected: string): Outcome {
-  const entry = fileTree.lstat(path);
-  const found = entry === null ? 'null' : entry.type === 'file' ? `file:${entry.size}` : entry.type;
+  const found = typeOf(fileTree, path);
   return found === expected ? PASSED : failed(`got:${found}`);
+}
+
+/** The entry at `path`: `null`, its type, or `file:<size>`. */
+function typeOf(fileTree: FileTree, path: string): string {
+  const entry = fileTree.lstat(path);
+  if (entry === null) return 'null';
+  return entry.type === 'file' ? `file:${entry.size}` : entry.type;
 }
 
 /** The folder at `path` holds nothing: no file appeared in it. */
@@ -453,12 +627,50 @@ function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
   return true;
 }
 
-/** Checks what the native code returned; anything but absolute paths and a numeric size throws. */
+/** True if two files hold the same bytes; holds one chunk of each at a time. */
+async function sameContent(
+  leftPath: string,
+  rightPath: string,
+  deps: WriteSelfTestDeps,
+): Promise<boolean> {
+  const left = deps.openForReading(leftPath);
+  try {
+    const right = deps.openForReading(rightPath);
+    try {
+      for (;;) {
+        const chunk = await readChunk(left);
+        if (!sameBytes(chunk, await readChunk(right))) return false;
+        if (chunk.length === 0) return true;
+      }
+    } finally {
+      right.close();
+    }
+  } finally {
+    left.close();
+  }
+}
+
+/** The next `COMPARE_CHUNK_SIZE` bytes, fewer only at the end of the file. */
+async function readChunk(handle: SelfTestReadHandle): Promise<Uint8Array> {
+  const chunk = new Uint8Array(COMPARE_CHUNK_SIZE);
+  let filled = 0;
+  while (filled < chunk.length) {
+    const part = await handle.readBytes(chunk.length - filled);
+    if (part.length === 0) break;
+    chunk.set(part, filled);
+    filled += part.length;
+  }
+  return chunk.subarray(0, filled);
+}
+
+/** Checks what the native code returned; anything but absolute paths and numeric sizes throws. */
 function toFixture(value: unknown): WriteSelfTestFixture {
   if (typeof value !== 'object' || value === null) throw new InvalidWriteSelfTestFixtureError();
   const record = value as Readonly<Record<string, unknown>>;
   const pathsValid = FIXTURE_PATH_KEYS.every((key) => isAbsolutePath(record[key]));
-  if (!pathsValid || typeof record.fileSize !== 'number') {
+  const sizesValid =
+    typeof record.fileSize === 'number' && typeof record.largeSourceSize === 'number';
+  if (!pathsValid || !sizesValid) {
     throw new InvalidWriteSelfTestFixtureError();
   }
   return value as WriteSelfTestFixture;
