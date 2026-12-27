@@ -30,6 +30,13 @@ export {
 } from './room';
 export { createWall, type Wall, type WallInput, type WallPatch } from './wall';
 export {
+  CONTACT_TRADES,
+  type Contact,
+  type ContactInput,
+  type ContactPatch,
+  type ContactTrade,
+} from './contact';
+export {
   alignmentErrorPx,
   applyAlignmentTransform,
   computeAlignmentTransform,

@@ -80,6 +80,7 @@ export * from './migrations';
 export {
   createAnnotationRepository,
   createCalibrationRepository,
+  createContactRepository,
   createDeviceRepository,
   createFloorRepository,
   createHintRepository,
@@ -98,6 +99,7 @@ export {
   type CascadeRoot,
   type CascadeRootEntity,
   type ClearedAssignment,
+  type ContactRepository,
   type RestoreOutcome,
   type TrashGroupLabel,
   type TrashGroupListItem,
