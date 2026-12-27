@@ -284,6 +284,7 @@ function useMessage(input: MessageInput): Message | null {
           t(texts.message),
           ...finishedLines(finished, t),
           ...(noBackup ? [t('backup.noneFound')] : []),
+          ...(repairFailed && !noBackup ? [t('backup.mayLackNewest')] : []),
         ],
         buttons: [...finishedButtons(finished), supportButton(diagnosis)],
       };

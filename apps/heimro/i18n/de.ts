@@ -1087,6 +1087,10 @@ export const de = {
     },
     // Instead of the buttons above and below, after a start that failed (ADR-0051).
     noneFound: 'Heimro hat auf diesem Gerät kein Backup gefunden, das sich teilen lässt.',
+    // With the backups offered after a failed repair: entries made after a restore or its undo can be
+    // in no backup (ADR-0056). Never that the support data has everything.
+    mayLackNewest:
+      'Den Backups auf dieser Seite können die neuesten Einträge fehlen. Die Daten für den Support können sie enthalten, aber auch dort kann etwas fehlen. Die Daten für den Support sind kein Backup.',
     // The backups a restore makes of the data before it, shared only as a one-time copy (ADR-0044).
     safety: {
       // The copies' file names, without `.zip`; the second is for an interrupted restore, the third
@@ -1115,14 +1119,15 @@ export const de = {
       // Below a backup that failed for too little storage while the copy is still there.
       takesStorage:
         'Auch die Kopie des Sicherheits-Backups belegt noch Speicher. Heimro löscht sie, wenn diese Seite verlassen wird. Wurde sie geteilt, damit warten, bis sie am Ziel angekommen ist. Danach hierher zurückkehren und das Backup erneut erstellen.',
+      // Also shown after a failed repair, so never that the data is "unchanged" (#442).
       failed: {
         title: 'Sicherheits-Backup nicht geteilt',
         storageFull:
           'Auf dem Gerät ist zu wenig Speicher frei. Für die Kopie müssen mindestens {{megabytes}} MB frei sein. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut teilen. Heimro selbst und die Daten von Heimro dabei nicht löschen, sonst gehen die Daten verloren.',
         error:
-          'Heimro konnte das Sicherheits-Backup nicht lesen oder keine vollständige Kopie davon erstellen. Das Sicherheits-Backup und die Daten in Heimro sind unverändert. Erneut teilen. Klappt es wieder nicht, den Support kontaktieren.',
+          'Heimro konnte das Sicherheits-Backup nicht lesen oder keine vollständige Kopie davon erstellen. Heimro hat dabei weder das Sicherheits-Backup noch die Daten verändert. Erneut teilen. Klappt es wieder nicht, den Support kontaktieren.',
         notShared:
-          'Heimro konnte das Teilen nicht öffnen oder die Kopie nicht lesen. Das Sicherheits-Backup und die Daten in Heimro sind unverändert. Erneut teilen. Klappt es wieder nicht, den Support kontaktieren.',
+          'Heimro konnte das Teilen nicht öffnen oder die Kopie nicht lesen. Heimro hat dabei weder das Sicherheits-Backup noch die Daten verändert. Erneut teilen. Klappt es wieder nicht, den Support kontaktieren.',
       },
     },
     // Next to a finished backup: previous ones it could not check or protect (ADR-0054, addendum
@@ -1392,8 +1397,9 @@ export const de = {
         'Heimro hat Reste einer unterbrochenen Wiederherstellung gefunden, oder die Daten liegen nicht so, wie Heimro sie erwartet. Damit nichts verloren geht, hat Heimro die Daten weder geöffnet noch verändert. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Erscheint diese Meldung nach dem Neustart wieder, Heimro aktualisieren. Hilft auch das nicht, vorhandene Backups teilen und den Support kontaktieren. Die App und ihre Daten nicht löschen und die App nicht neu installieren: Auf diesem Gerät kann die letzte Kopie der Daten liegen.',
       // An interrupted restore could not be repaired (#305). Never "unchanged" or "not opened": the
       // repair may have renamed folders and opened the restored data already.
+      // Freeing storage can help, but the cause is not known, so the text never says it is full (ADR-0056).
       repairFailed:
-        'Eine Wiederherstellung wurde unterbrochen, und Heimro konnte sie nicht zu Ende bringen. Deshalb zeigt Heimro keine Daten an. Heimro hat die Daten nicht gelöscht, sie liegen weiter auf diesem Gerät. Erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Erscheint diese Meldung wieder, Heimro aktualisieren. Hilft auch das nicht, vorhandene Backups teilen und den Support kontaktieren. Die App und ihre Daten nicht löschen und die App nicht neu installieren: Auf diesem Gerät kann die letzte Kopie der Daten liegen.',
+        'Eine Wiederherstellung wurde unterbrochen, und Heimro konnte sie nicht zu Ende bringen. Deshalb zeigt Heimro keine Daten an. Heimro hat die Daten nicht gelöscht, sie liegen weiter auf diesem Gerät.\n\nErneut versuchen. Klappt es wieder nicht, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Erscheint diese Meldung wieder, das Telefon neu starten.\n\nAuch Speicher freigeben kann helfen: Nicht mehr benötigte Dateien oder Apps löschen und erneut versuchen. Heimro selbst und die Daten von Heimro dabei nicht löschen, sonst gehen die Daten verloren. Auch keine Backups löschen.\n\nErscheint diese Meldung immer noch, Heimro aktualisieren. Hilft auch das nicht, vorhandene Backups teilen und den Support kontaktieren. Die App und ihre Daten nicht löschen und die App nicht neu installieren: Auf diesem Gerät kann die letzte Kopie der Daten liegen.',
       // Also for other causes than a failed restore, so it names none (#305, ADR-0046 §5).
       repairRestartRequired:
         'Heimro kann gerade nicht sicher auf die Daten zugreifen. Heimro hat die Daten nicht gelöscht, sie liegen weiter auf diesem Gerät. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Erscheint diese Meldung wieder, das Telefon neu starten. Hilft auch das nicht, vorhandene Backups teilen und den Support kontaktieren. Die App und ihre Daten nicht löschen und die App nicht neu installieren: Auf diesem Gerät kann die letzte Kopie der Daten liegen.',

@@ -13,6 +13,9 @@ import { ActionButton } from '../ui/action-button';
 import { useAnnouncement } from '../ui/save-failure';
 import type { RepairProblemState } from './repair-problem-context';
 
+/** Finds the scrolling part in tests: the text and all buttons are in it. */
+export const REPAIR_FAILED_SCROLL_TEST_ID = 'repair-failed-scroll';
+
 /** Props of `RepairFailedNotice`. */
 export interface RepairFailedNoticeProps {
   readonly state: RepairProblemState;
@@ -32,7 +35,7 @@ export function RepairFailedNotice({ state }: RepairFailedNoticeProps) {
   return (
     <View accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.screen}>
       {/* Scrolls, so a large font size never pushes a button off the screen. */}
-      <ScrollView contentContainerStyle={styles.notice}>
+      <ScrollView testID={REPAIR_FAILED_SCROLL_TEST_ID} contentContainerStyle={styles.notice}>
         <Text accessibilityRole="header" style={styles.title}>
           {title}
         </Text>

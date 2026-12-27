@@ -347,6 +347,25 @@ describe('sharing one', () => {
   );
 });
 
+describe('a failed share after a failed repair (#442)', () => {
+  it.each<[string, Partial<BackupService>]>([
+    ['share', { shareSafetyBackupCopy: () => Promise.reject(new Error('test: no dialog')) }],
+    [
+      'copy',
+      {
+        copySafetyBackup: () => Promise.reject(new SafetyBackupCopyError({ code: 'copy-failed' })),
+      },
+    ],
+  ])('never calls the data unchanged or damaged after a failed %s', async (_case, service) => {
+    await renderFailed({ noBackupReason: () => 'restore-recovery-failed', ...service }, null);
+
+    await press(SHARE);
+
+    expect(screen.getByText(FAILED_TITLE)).toBeOnTheScreen();
+    expect(screen.queryByText(/unverändert|beschädigt/)).toBeNull();
+  });
+});
+
 describe('too little storage', () => {
   const full = () =>
     Promise.reject(
