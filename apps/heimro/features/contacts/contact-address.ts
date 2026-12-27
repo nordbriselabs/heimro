@@ -21,8 +21,11 @@ const PHONE_SEPARATORS = /[\s()./\-\u2010-\u2015]/g;
  */
 const PHONE_NUMBER = /^\+?[0-9]{3,17}$/;
 
-/** "(0)" right after a country code, as in "+49 (0)30": dialled only without that code. */
-const OPTIONAL_ZERO = /^([\s(]*(?:\+|00)\s*[1-9][0-9]{0,2}[\s)]*)\(\s*0\s*\)/;
+/**
+ * "(0)" after a country code, as in "+49 (0)30" or "+31-(0)20": dialled only without that code.
+ * Between the two may stand the separators of a number, except a slash.
+ */
+const OPTIONAL_ZERO = /^([\s(]*(?:\+|00)\s*[1-9][0-9]{0,2}[\s).\-\u2010-\u2015]*)\(\s*0\s*\)/;
 
 /** Germany, Austria and Switzerland never have a zero after the country code; Italy does. */
 const ZERO_AFTER_COUNTRY_CODE = /^(\+|00)(49|43|41)0/;
@@ -56,8 +59,11 @@ const HOST_PART = new RegExp(`^[${HOST_LETTER}](?:[${HOST_LETTER}-]*[${HOST_LETT
 const MAX_HOST_LENGTH = 253;
 const MAX_HOST_PART_LENGTH = 63;
 
-/** Characters of a path, query or fragment that stay as they are (RFC 3986); `%` is seen before. */
-const ENCODED_IN_REST = /[^a-z0-9\-._~:/?@!$&'()*+,;=%]/giu;
+/**
+ * All but the characters of a path, query or fragment that stay as they are (RFC 3986); `%` is seen
+ * before. Both cases written out: with the flags `iu`, U+017F counts as "s" and U+212A as "k".
+ */
+const ENCODED_IN_REST = /[^A-Za-z0-9\-._~:/?@!$&'()*+,;=%]/gu;
 
 /** A `%` that starts no escape such as `%20`. */
 const BARE_PERCENT = /%(?![0-9a-f]{2})/gi;

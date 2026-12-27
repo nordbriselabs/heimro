@@ -30,6 +30,9 @@ describe('phoneUrl', () => {
     ['+43 (0)1 23125000', 'tel:+43123125000'],
     ['+41 (0)44 2312500', 'tel:+41442312500'],
     ['+31 (0)20 2312500', 'tel:+31202312500'],
+    ['+31-(0)20-2312500', 'tel:+31202312500'],
+    ['+31 - (0)20 2312500', 'tel:+31202312500'],
+    ['+44.(0)20.23125000', 'tel:+442023125000'],
   ])('leaves out the zero of %s', (text, url) => expect(phoneUrl(text)).toBe(url));
 
   it.each([
@@ -138,6 +141,9 @@ describe('websiteUrl', () => {
     ['example.org/a\\b"<c>', 'https://example.org/a%5Cb%22%3Cc%3E'],
     ['example.org/\u{1F3E0}\u202E', 'https://example.org/%F0%9F%8F%A0%E2%80%AE'],
     ['example.org/#a#b', 'https://example.org/#a%23b'],
+    // Letters that a regex ignoring case takes for "s" and "k".
+    ['example.org/\u017F', 'https://example.org/%C5%BF'],
+    ['example.org/\u212A', 'https://example.org/%E2%84%AA'],
   ])('encodes the path of %s', (text, url) => expect(websiteUrl(text)).toBe(url));
 
   it.each([
