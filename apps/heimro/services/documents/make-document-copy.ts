@@ -5,7 +5,7 @@
  *
  * `makeDocumentCopy` runs under the data lock, so neither a purge nor a restore runs meanwhile:
  * 1. delete every earlier copy (`document-copies.ts`), so at most one exists;
- * 2. find the stored file; check the limit and the free storage;
+ * 2. find the stored file, only below `data/files/document/`; check the limit and the free storage;
  * 3. copy it in chunks to `<cache>/document-out/<random 128-bit name>/<base name>.<ext>.partial`,
  *    read the copy back, compare its size and SHA-256 with the source's, then check its content
  *    against the file type: a file from a restored backup may hold anything;
@@ -27,6 +27,7 @@ import type { CreateSha256 } from '../backup/sha256';
 import { checkedFreeStorage } from '../backup/snapshot-files';
 import type { SupportDataFiles } from '../backup/support-data';
 import { joinPath } from '../database/paths';
+import { isInDocumentFolder } from '../files/stored-file-path';
 import { locateStoredFile, type StoredFileLocateFailure } from '../files/stored-files';
 import { reportingThatNeverThrows, type ReportError } from '../report-safely';
 import {
@@ -97,7 +98,7 @@ export interface MakeDocumentCopyOptions {
 
 /**
  * Why there is no copy. A closed set that holds no path.
- * - `file-missing`: the stored file is gone, or no regular file inside `data/files/`.
+ * - `file-missing`: the stored file is gone, or no regular file inside `data/files/document/`.
  * - `content-mismatch`: its content does not fit the file type of the document.
  * - `copy-differs`: the copy is not the stored file, or that one changed while it was read.
  * - `io-failed`: something could not be read, written or deleted.
@@ -181,6 +182,8 @@ function report({ reportError }: MakeDocumentCopyOptions, error: Error): void {
 /** Step 2, then steps 3 and 4, after whose failure nothing of the copy stays. */
 async function copyStoredFile(options: MakeDocumentCopyOptions): Promise<DocumentCopyResult> {
   const { dataDirectory, document, files } = options;
+  // A row of a crafted backup could name a wall photo, which never leaves the app (ADR-0060 §6).
+  if (!isInDocumentFolder(document.filePath)) return refused({ code: 'file-missing' });
   const rule = CONTENT_RULES.get(document.fileType);
   const source = locateStoredFile(
     { dataDirectory, loadFileStat: () => files.fileStat },

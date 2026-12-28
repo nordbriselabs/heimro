@@ -210,6 +210,10 @@ jest.mock('../../services/backup/expo-start-cleanup', () => ({
   markFirstScreenShown: jest.fn(),
   onInterruptedRestoreNotice: jest.fn(() => () => undefined),
 }));
+// Leaving a document deletes its copy with a native module (tested in expo-make-document-copy.test.ts).
+jest.mock('../../services/documents/expo-document-copies', () => ({
+  discardLiveDocumentCopies: () => Promise.resolve(),
+}));
 // The backup opens native modules when it runs (tested in expo-manual-backup.test.ts).
 jest.mock('../../services/backup/expo-manual-backup', () => ({
   liveNoBackupReason: jest.fn(() => null),

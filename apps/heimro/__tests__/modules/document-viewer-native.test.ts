@@ -91,6 +91,9 @@ function isOnlyDocumentOut(xml: string): boolean {
   return (
     root?.name === 'paths' &&
     entry?.name === 'cache-path' &&
+    // `revokeGrants` builds the root URI from this name; under another one it would take back nothing,
+    // and nothing would say so.
+    entry.attributes.name === 'document-out' &&
     entry.attributes.path === 'document-out/' &&
     others.length === 0
   );
@@ -114,6 +117,34 @@ const FORBIDDEN_IN_KOTLIN: readonly RegExp[] = [
 
 const kotlinViolations = (source: string): string[] =>
   FORBIDDEN_IN_KOTLIN.filter((pattern) => pattern.test(source)).map(String);
+
+const SETS_THE_READ_FLAG = '.setFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)';
+
+/** Whether `source` sets the flags of an intent once, to the read access alone, and never again. */
+function setsOnlyTheReadFlag(source: string): boolean {
+  const changes = source.match(/addFlags|setFlags|\.flags\b|\bflags\s*=/g) ?? [];
+  return changes.length === 1 && source.includes(SETS_THE_READ_FLAG);
+}
+
+const KOTLIN_MODULE = [
+  'android/src/main/java/expo/modules/documentviewer/DocumentViewerModule.kt',
+] as const;
+const SWIFT_MODULE = ['ios/DocumentViewerModule.swift'] as const;
+
+/** Both checks right before the hand-over: that the app, and a settled screen of it, is in front. */
+const inFrontOnAndroid = (source: string): boolean =>
+  /if \(!isResumed\(activity\)\) throw DocumentViewerException\(FAILED\)\s+try \{\s+activity\.startActivity\(/.test(
+    source,
+  ) && source.includes('isAtLeast(Lifecycle.State.RESUMED)');
+const inFrontOnIos = (source: string): boolean => {
+  const guard =
+    /guard let presenter,([^{]*?)else \{\s+throw DocumentViewerException\(failed\)/.exec(
+      source,
+    )?.[1];
+  return ['!presenter.isBeingPresented', '!presenter.isBeingDismissed'].every((check) =>
+    guard?.includes(check),
+  );
+};
 
 describe('AndroidManifest.xml of document-viewer', () => {
   it('declares one own provider, not exported, under its own authority, and asks for nothing', () => {
@@ -172,6 +203,8 @@ describe('the paths XML of document-viewer', () => {
 
   it.each([
     ['the whole cache', 'path="document-out/"', 'path="."'],
+    ['another name', 'name="document-out"', 'name="copies"'],
+    ['no name', 'name="document-out"', ''],
     ['another folder type', '<cache-path', '<files-path'],
     ['a second entry', '</paths>', '<files-path name="files" path="."/></paths>'],
     ['no entry', '<cache-path', '<!-- <cache-path'],
@@ -213,22 +246,51 @@ describe('the Kotlin source of document-viewer', () => {
   });
 });
 
+describe('the flags of the intent', () => {
+  const kotlin = (): string => kotlinSources().join('\n');
+
+  it('are set once, to the read access alone', () => {
+    expect(setsOnlyTheReadFlag(kotlin())).toBe(true);
+  });
+
+  it.each([
+    'intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)',
+    'intent.setFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)',
+    'intent.flags = 3',
+    'intent.flags += 3',
+    'intent.apply { flags = 3 }',
+  ])('would fail on a further %s', (code) => {
+    expect(setsOnlyTheReadFlag(`${kotlin()}\n${code}`)).toBe(false);
+  });
+
+  it.each(['', '.setFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or 2)'])(
+    'would fail on "%s" in its place',
+    (code) => {
+      expect(setsOnlyTheReadFlag(kotlin().replace(SETS_THE_READ_FLAG, code))).toBe(false);
+    },
+  );
+});
+
+describe('opening only over a screen of the app that is in front', () => {
+  it('is checked on Android right before the other app is started', () => {
+    const source = read(...KOTLIN_MODULE);
+
+    expect(inFrontOnAndroid(source)).toBe(true);
+    expect(inFrontOnAndroid(source.replace('if (!isResumed(activity))', ''))).toBe(false);
+  });
+
+  it('is checked on iOS, where a screen that comes or goes drops the call', () => {
+    const source = read(...SWIFT_MODULE);
+
+    expect(inFrontOnIos(source)).toBe(true);
+    expect(inFrontOnIos(source.replace('!presenter.isBeingDismissed', 'true'))).toBe(false);
+  });
+});
+
 describe('the native path check of document-viewer', () => {
   it.each([
-    [
-      'Kotlin',
-      [
-        'android',
-        'src',
-        'main',
-        'java',
-        'expo',
-        'modules',
-        'documentviewer',
-        'DocumentViewerModule.kt',
-      ],
-    ],
-    ['Swift', ['ios', 'DocumentViewerModule.swift']],
+    ['Kotlin', KOTLIN_MODULE],
+    ['Swift', SWIFT_MODULE],
   ])('accepts exactly the PDF names of ADR-0060 §6 in %s', (_language, path) => {
     const names = [...read(...path).matchAll(/"([^"]*\.(?:pdf|jpg|partial)[^"]*)"/g)].map(
       ([, name]) => name,

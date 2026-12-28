@@ -10,6 +10,7 @@
 // - Nothing here reads the PDF's bytes, opens a connection or asks for a permission.
 package expo.modules.documentviewer
 
+import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -17,6 +18,8 @@ import android.net.Uri
 import android.system.Os
 import android.system.OsConstants
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -67,7 +70,7 @@ class DocumentViewerModule : Module() {
   private fun openPdf(path: String) {
     val context = requireContext()
     val copy = failingWith(REFUSED_PATH) { checkedCopy(context, path) }
-    // Without an activity on screen nothing is started: the user tapped "open" in one.
+    // Without an activity nothing is started: the user tapped "open" in one.
     val activity = appContext.currentActivity ?: throw DocumentViewerException(FAILED)
     val uri = FileProvider.getUriForFile(context, authorityOf(context), File(copy))
     val intent =
@@ -76,6 +79,8 @@ class DocumentViewerModule : Module() {
         .setFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     // The provider opens the file by its path, so its type is read once more right before.
     failingWith(REFUSED_PATH) { requireRegularFile(copy) }
+    // Last, so the time in which the app can still go to the background is short.
+    if (!isResumed(activity)) throw DocumentViewerException(FAILED)
     try {
       activity.startActivity(intent)
     } catch (error: ActivityNotFoundException) {
@@ -101,6 +106,13 @@ class DocumentViewerModule : Module() {
   private fun requireContext(): Context =
     appContext.reactContext ?: throw DocumentViewerException(FAILED)
 }
+
+/**
+ * Whether [activity] is in front. `currentActivity` alone does not say so: it stays set while the app
+ * is paused. An activity without a lifecycle counts as not in front.
+ */
+private fun isResumed(activity: Activity): Boolean =
+  (activity as? LifecycleOwner)?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true
 
 /** The module's own authority, as its manifest declares it. */
 private fun authorityOf(context: Context): String = "${context.packageName}.documentviewer"

@@ -359,6 +359,18 @@ describe('makeDocumentCopy: no copy', () => {
     expect(container().cacheEntries()).toEqual([]);
   });
 
+  // A row from a crafted backup: ADR-0060 §6 never lets a wall photo out.
+  it.each<[string, DocumentToCopy, Uint8Array]>([
+    ['a wall photo', { ...IMAGE, filePath: `photo/${ID}.jpg` }, JPEG_BYTES],
+    ['a PDF among the wall photos', { ...PDF, filePath: `photo/${ID}.pdf` }, PDF_BYTES],
+    ['a file in no folder', { ...PDF, filePath: 'document.pdf' }, PDF_BYTES],
+    ['a folder with a longer name', { ...PDF, filePath: `document2/${ID}.pdf` }, PDF_BYTES],
+  ])('refuses %s, which is no file of a document', async (_, document, bytes) => {
+    for (const folder of ['photo', 'document2']) makeFolder(inDocuments(`data/files/${folder}`));
+    store(document, bytes);
+    await expectNoCopy(makeCopy(document), { code: 'file-missing' }, document, bytes);
+  });
+
   it('refuses a stored file that cannot be looked at', async () => {
     store(PDF, PDF_BYTES);
     const { fileStat } = createExpoSupportDataFiles();

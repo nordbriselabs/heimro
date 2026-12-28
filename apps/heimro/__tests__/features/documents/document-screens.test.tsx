@@ -27,6 +27,11 @@ import {
   syntheticRoom,
 } from '../../../test-support/fake-read-access';
 
+// Leaving the page deletes the copy of its file on the device (`document-pdf.test.tsx`).
+jest.mock('../../../services/documents/expo-document-copies', () => ({
+  discardLiveDocumentCopies: () => Promise.resolve(),
+}));
+
 const HOUSE_ID = '01900000-0000-7000-8000-0000000000a1';
 const FLOOR_ID = '01900000-0000-7000-8000-0000000000b1';
 const CONTACT_ID = '01900000-0000-7000-8000-0000000000c1';
@@ -160,7 +165,8 @@ describe('the page of a document', () => {
     ]) {
       expect(screen.queryByText(label)).toBeNull();
     }
-    expect(screen.getAllByRole('button')).toHaveLength(1);
+    expect(screen.getAllByRole('button')).toHaveLength(2);
+    expect(button('PDF öffnen')).toBeOnTheScreen();
     expect(button('Bearbeiten')).toBeOnTheScreen();
   });
 
@@ -189,7 +195,10 @@ describe('the page of a document', () => {
     expect(screen.getByText('Muster GmbH')).toBeOnTheScreen();
     expect(screen.queryByText('Raum')).toBeNull();
     expect(screen.queryByText('Gerät')).toBeNull();
-    expect(screen.getAllByRole('button')).toHaveLength(1);
+    // To the PDF and to the form, none to what is in the trash.
+    expect(screen.getAllByRole('button')).toHaveLength(2);
+    expect(button('PDF öffnen')).toBeOnTheScreen();
+    expect(button('Bearbeiten')).toBeOnTheScreen();
   });
 
   it.each([

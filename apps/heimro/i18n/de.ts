@@ -1450,6 +1450,43 @@ export const de = {
     openDevice: 'Gerät öffnen',
     openContact: 'Kontakt öffnen',
   },
+  // Opening the PDF of a document from its page (#478, ADR-0060 §5). On Android another app shows it.
+  documentOpen: {
+    // iOS. The labels are what a screen reader says.
+    open: 'Öffnen',
+    openLabel: 'PDF öffnen',
+    // Android.
+    openInOtherApp: 'In anderer App öffnen',
+    openInOtherAppLabel: 'PDF in anderer App öffnen',
+    preparing: 'PDF wird vorbereitet …',
+    // Android, before every opening.
+    notice: {
+      title: 'PDF in anderer App öffnen?',
+      message:
+        'Die Datei verlässt Heimro dabei unverschlüsselt und unverändert. Die App, die sie öffnet, kann sie lesen. Ist eine App als Standard festgelegt oder nur eine passende installiert, bestimmt Android die App, ohne zu fragen.',
+      confirm: 'Öffnen',
+      cancel: 'Abbrechen',
+    },
+    // The button to open stays below each of these; nothing was deleted.
+    problem: {
+      title: 'PDF nicht geöffnet',
+      fileMissing:
+        'Die PDF-Datei dieses Dokuments fehlt auf dem Gerät. Die Angaben sind weiter gespeichert und lassen sich ändern. Gibt es das PDF noch an einem anderen Ort, es dort öffnen oder als neues Dokument hinzufügen.',
+      contentMismatch:
+        'Die gespeicherte Datei ist kein vollständiges PDF, deshalb öffnet Heimro sie nicht. Die Angaben sind weiter gespeichert und lassen sich ändern. Gibt es das PDF noch an einem anderen Ort, es dort öffnen oder als neues Dokument hinzufügen.',
+      tooLarge:
+        'Die gespeicherte Datei ist zu groß: Heimro öffnet PDF-Dateien bis {{megabytes}} MB. Die Angaben sind weiter gespeichert und lassen sich ändern. Eine kleinere Fassung des PDFs als neues Dokument hinzufügen.',
+      storageFull:
+        'Auf dem Gerät ist zu wenig Speicher frei. Zum Öffnen müssen mindestens {{megabytes}} MB frei sein. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und das PDF erneut öffnen. Heimro selbst und die Daten von Heimro dabei nicht löschen, sonst gehen die Daten verloren.',
+      noViewer:
+        'Keine App auf diesem Gerät kann PDF-Dateien anzeigen. Das Dokument ist weiter gespeichert. Eine App installieren oder aktivieren, die PDF-Dateien anzeigt, und das PDF erneut öffnen.',
+      cannotPreview:
+        'Das Gerät kann dieses PDF nicht anzeigen, vielleicht ist die Datei beschädigt. Das Dokument ist weiter gespeichert. Gibt es das PDF noch an einem anderen Ort, es dort öffnen oder als neues Dokument hinzufügen.',
+      failed:
+        'Beim Öffnen ist ein unerwarteter Fehler aufgetreten. Heimro hat an dem Dokument nichts verändert. Ist noch ein PDF geöffnet, es zuerst schließen, dann das PDF erneut öffnen. Klappt es wieder nicht, Heimro ganz schließen und wieder öffnen.',
+    },
+    manageStorage: 'Speicher verwalten',
+  },
   // Changing the details of a document (F5, #475). A text that is too long or has control characters
   // shares the texts of `contactForm.issue`; a day, a contact or a room those of `deviceForm.issue`.
   documentForm: {

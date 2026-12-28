@@ -19,6 +19,13 @@ export const STORED_FILE_KINDS = Object.freeze(['photo', 'document'] as const);
 /** A kind of stored file, the first segment of its path. */
 export type StoredFileKind = (typeof STORED_FILE_KINDS)[number];
 
+const DOCUMENT_FOLDER_PREFIX = `${'document' satisfies StoredFileKind}/`;
+
+/** Whether `filePath` starts like the stored path of a document's file; it checks nothing else. */
+export function isInDocumentFolder(filePath: string): boolean {
+  return filePath.startsWith(DOCUMENT_FOLDER_PREFIX);
+}
+
 /**
  * PERMANENT (#10 rule 1, #34 AC 2): the extension of a stored file, by the MIME type the app
  * determined itself – never taken from the source's file name, so `IMG_0001.HEIC` cannot break

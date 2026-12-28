@@ -26,8 +26,15 @@ const ADAPTER = 'services/documents/expo-document-viewer.ts';
 const MODULE_FOLDER = 'modules/document-viewer/';
 
 const SOURCE_FILE = /\.[cm]?[jt]sx?$/;
-/** Folders the scan skips: packages, the tests and generated output. */
-const SKIPPED: ReadonlySet<string> = new Set(['node_modules', '__tests__', '.expo', '.turbo']);
+/** The one file that shows the notice and asks for the confirmation. */
+const NOTICE = 'features/documents/use-open-pdf.ts';
+
+/** Folders directly in `apps/heimro` the scan skips: the tests and generated output. */
+const SKIPPED_TOP_LEVEL_FOLDERS: ReadonlySet<string> = new Set(['__tests__', '.expo', '.turbo']);
+
+/** Whether the scan skips the folder `name` in `parent`; packages are skipped at every depth. */
+const isSkipped = (parent: string, name: string): boolean =>
+  name === 'node_modules' || (parent === '' && SKIPPED_TOP_LEVEL_FOLDERS.has(name));
 
 /** A path to the module or a file in it, or the name its native part registers under. */
 const NAMES_MODULE = /(?:^|\/)document-viewer(?:\/|$)|^DocumentViewer$/;
@@ -63,7 +70,7 @@ function usesIn(text: string, pattern: RegExp): string[] {
 function sourceFiles(folder = ''): string[] {
   return readdirSync(`${APP_ROOT}/${folder}`, { withFileTypes: true }).flatMap((entry) => {
     const path = `${folder}${entry.name}`;
-    if (entry.isDirectory()) return SKIPPED.has(entry.name) ? [] : sourceFiles(`${path}/`);
+    if (entry.isDirectory()) return isSkipped(folder, entry.name) ? [] : sourceFiles(`${path}/`);
     return SOURCE_FILE.test(entry.name) ? [path] : [];
   });
 }
@@ -82,9 +89,15 @@ describe('the module document-viewer (ADR-0060, guard 6)', () => {
     expect(filesNaming(NAMES_MODULE)).toEqual([ADAPTER]);
   });
 
-  it('asks for a confirmation that no other file handles yet', () => {
-    // #478 adds the one file that shows the notice to this list.
-    expect(filesNaming(NAMES_CONFIRMATION)).toEqual([ADAPTER]);
+  it('asks for a confirmation that only the file with the notice handles besides it', () => {
+    expect(filesNaming(NAMES_CONFIRMATION).sort()).toEqual([NOTICE, ADAPTER]);
+  });
+
+  it('skips the tests and generated output at the top only, packages everywhere', () => {
+    expect(isSkipped('', '__tests__')).toBe(true);
+    expect(isSkipped('features/', '__tests__')).toBe(false);
+    expect(isSkipped('features/', '.expo')).toBe(false);
+    expect(isSkipped('features/', 'node_modules')).toBe(true);
   });
 
   it.each([
