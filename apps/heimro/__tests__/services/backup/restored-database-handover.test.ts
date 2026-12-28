@@ -97,6 +97,7 @@ async function restore(): Promise<StartAfterRestoreResult> {
     database: { ...database, writeNumber: () => undefined },
     marker: markerFor('zip'),
     source: 'other',
+    removeDocumentCopies: () => undefined,
     report: () => undefined,
   });
   if (outcome.status !== 'restored') throw new Error('test: the restore did not pass');

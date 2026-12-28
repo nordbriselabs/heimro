@@ -94,9 +94,17 @@ function treeWith(...paths: string[]): FakeFileTree {
 let tree: FakeFileTree;
 let loadFileTree: jest.Mock<() => FakeFileTree>;
 let dataFolder: jest.Mock<() => string>;
+let removeDocumentCopies: jest.Mock<PurgedFilesStepDeps['removeDocumentCopies']>;
+let reportCopiesError: jest.Mock<PurgedFilesStepDeps['reportError']>;
 
-function deps(overrides: Partial<PurgedFilesStepDeps> = {}): PurgedFilesStepDeps {
-  return { openScratchDatabase, dataFolder, loadFileTree, ...overrides };
+function deps(): PurgedFilesStepDeps {
+  return {
+    openScratchDatabase,
+    dataFolder,
+    loadFileTree,
+    removeDocumentCopies,
+    reportError: reportCopiesError,
+  };
 }
 
 beforeEach(() => {
@@ -106,6 +114,8 @@ beforeEach(() => {
   tree = treeWith(PURGED, SHARED, OTHER);
   loadFileTree = jest.fn(() => tree);
   dataFolder = jest.fn(() => DATA);
+  removeDocumentCopies = jest.fn();
+  reportCopiesError = jest.fn();
 });
 
 describe('createPurgedFilesStep', () => {
@@ -265,6 +275,90 @@ describe('createPurgedFilesStep', () => {
   });
 });
 
+describe('the emptying of document-out/ (ADR-0060 §8, guard 8)', () => {
+  const run = (...filePaths: string[]) =>
+    createPurgedFilesStep(deps())({ context, purge: { filePaths } });
+
+  it('happens once when the purged rows named documents, next to other files', () => {
+    selectMock.mockReturnValue(selection([PURGED, OTHER], 0));
+
+    run(PURGED, OTHER, 'document/019a0000-0000-7000-8000-000000000004.jpg');
+
+    expect(removeDocumentCopies).toHaveBeenCalledTimes(1);
+    expect(reportCopiesError).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['no path', []],
+    ['only photos', [PURGED, SHARED]],
+    ['a path that only looks like one', ['documents/a.pdf', 'photo/document/a.jpg', 'document']],
+  ])('does not happen for %s', (_label, filePaths) => {
+    selectMock.mockReturnValue(selection([], filePaths.length));
+
+    run(...filePaths);
+
+    expect(removeDocumentCopies).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, () => void]>([
+    ['is still named by a row', () => selectMock.mockReturnValue(selection([], 1))],
+    ['is held by D1', () => selectMock.mockReturnValue(selection([], 1, 'column-missing'))],
+    [
+      'cannot be unlinked',
+      () => {
+        selectMock.mockReturnValue(selection([OTHER], 0));
+        tree.failUnlink(`${FILES}/${OTHER}`, new Error('EACCES'));
+      },
+    ],
+  ])('happens too when the stored file %s', (_label, arrange) => {
+    arrange();
+
+    const counts = run(OTHER);
+
+    expect(counts.deleted).toBe(0);
+    expect(removeDocumentCopies).toHaveBeenCalledTimes(1);
+  });
+
+  it('happens too when the step then throws', () => {
+    selectMock.mockImplementation(() => {
+      throw new Error('synthetic read failure');
+    });
+
+    expect(() => run(OTHER)).toThrow('synthetic read failure');
+    expect(removeDocumentCopies).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<[string, () => void]>([
+    ['is reported', () => undefined],
+    [
+      'cannot be reported either',
+      () =>
+        reportCopiesError.mockImplementation(() => {
+          throw new Error('broken logger');
+        }),
+    ],
+  ])('stops nothing and keeps the counts when it fails and %s', (_label, arrange) => {
+    arrange();
+    selectMock.mockReturnValue(selection([PURGED, OTHER], 0));
+    removeDocumentCopies.mockImplementation(() => {
+      throw new Error('EIO at /cache/document-out/secret');
+    });
+
+    const counts = run(PURGED, OTHER);
+
+    expect(counts).toEqual({ deleted: 2, missing: 0, kept: 0, failed: 0, heldBy: null });
+    expect(tree.unlinked).toEqual([`${FILES}/${PURGED}`, `${FILES}/${OTHER}`]);
+    expect(reportCopiesError).toHaveBeenCalledTimes(1);
+    const [error] = reportCopiesError.mock.calls[0] ?? [];
+    expect(describeHousekeepingError(error)).toEqual({
+      name: 'DocumentCopiesCleanupFailedError',
+      code: 'documentCopiesCleanupFailed',
+      step: 'document-out',
+    });
+    expect(error).not.toHaveProperty('cause');
+  });
+});
+
 describe('the file step under the data lock', () => {
   const ready: DatabaseStatus = {
     kind: 'ready',
@@ -279,6 +373,9 @@ describe('the file step under the data lock', () => {
    */
   function watchLock(lock: DataLock): string[] {
     const events: string[] = [];
+    removeDocumentCopies.mockImplementation(() => {
+      events.push(`empty document-out busy=${String(lock.isBusy())}`);
+    });
     selectMock.mockImplementation(() => {
       events.push(`select busy=${String(lock.isBusy())}`);
       void lock.runExclusive(
@@ -332,6 +429,7 @@ describe('the file step under the data lock', () => {
     expect(outcome).toEqual({ kind: 'purged', purgedRows: 1, filesStep: 'done', keptFiles: 0 });
     expect(events).toEqual([
       'purge',
+      'empty document-out busy=true',
       'select busy=true',
       'unlink busy=true',
       'unlink busy=true',
@@ -366,6 +464,7 @@ describe('the file step under the data lock', () => {
     expect(reportError).not.toHaveBeenCalled();
     expect(events).toEqual([
       'purge',
+      'empty document-out busy=true',
       'select busy=true',
       'unlink busy=true',
       'unlink busy=true',

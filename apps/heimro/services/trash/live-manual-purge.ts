@@ -5,8 +5,8 @@
  * step of #188 (`createLivePurgedFilesStep`), which deletes only files no row references any more.
  * "Papierkorb leeren" (#166, `emptyTrashUnderLock`) gets the same wiring.
  *
- * Importing this file loads no native module: the file step loads its `FileTree` only when a purge
- * freed a file. Errors are logged in development builds only, as fixed identifiers (no path, no
+ * Importing this file loads no native module: the file step does so only when a purge freed a
+ * file or named a document. Errors are logged in development builds only, as fixed identifiers (no path, no
  * ID, no message, no `cause`).
  */
 import {
@@ -25,6 +25,7 @@ import {
   startLiveDatabase,
 } from '../database/live-database';
 import { heldDatabase } from '../database/live-database-slot';
+import { isDocumentCopiesError } from '../documents/document-copies';
 import { createLivePurgedFilesStep } from '../housekeeping/expo-purged-files-step';
 import { sessionKeptPurgedFiles } from '../housekeeping/kept-purged-files';
 import { sessionWalCheckpointMisses } from '../housekeeping/wal-checkpoint-misses';
@@ -51,7 +52,7 @@ export function purgeTrashGroupLive(
     clock: liveSyncDeps.clock,
     documentNames: listDocumentNames,
     toleratedMarkers: () => heldDatabase()?.toleratedMarkers ?? [],
-    deletePurgedFiles: createLivePurgedFilesStep(),
+    deletePurgedFiles: createLivePurgedFilesStep(reportInDevelopment),
     checkpointMisses: sessionWalCheckpointMisses,
     keptFiles: sessionKeptPurgedFiles,
     onRollbackFailed: closeLiveDatabaseAfterRollbackFailed,
@@ -77,7 +78,7 @@ export function emptyTrashLive(
     clock: liveSyncDeps.clock,
     documentNames: listDocumentNames,
     toleratedMarkers: () => heldDatabase()?.toleratedMarkers ?? [],
-    deletePurgedFiles: createLivePurgedFilesStep(),
+    deletePurgedFiles: createLivePurgedFilesStep(reportInDevelopment),
     checkpointMisses: sessionWalCheckpointMisses,
     keptFiles: sessionKeptPurgedFiles,
     onRollbackFailed: closeLiveDatabaseAfterRollbackFailed,
@@ -86,13 +87,19 @@ export function emptyTrashLive(
   });
 }
 
-/** Fixed identifiers of an error of the manual purge: its step and codes, nothing else. */
+/**
+ * Fixed identifiers of an error of the manual purge, or of the emptying of `document-out/` in its file
+ * step: its step and codes, nothing else.
+ */
 export function describeManualPurgeError(error: unknown): Readonly<Record<string, string>> {
   if (error instanceof ManualPurgeStepFailedError) {
     const description = { name: error.name, code: error.code, step: error.step };
     const { cause } = error;
     if (!(cause instanceof DatabaseError)) return description;
     return { ...description, causeCode: cause.detail.code };
+  }
+  if (isDocumentCopiesError(error)) {
+    return { name: error.name, code: error.code, step: error.step };
   }
   if (error instanceof Error) return { name: 'Error' };
   return { name: typeof error };

@@ -13,7 +13,7 @@ import {
   removeCacheCopies,
   type CacheCopyFiles,
 } from '../backup/cache-copies';
-import { reportingThatNeverThrows, type ReportError } from '../report-safely';
+import { reportingThatNeverThrows } from '../report-safely';
 
 /**
  * Every base name a copy was ever written under. A fixed name that says only what kind of document
@@ -66,8 +66,15 @@ export interface RemoveDocumentCopiesOptions {
    */
   readonly revokeGrants: () => void;
   /** Receives a `DocumentGrantsRevokeFailedError` if `revokeGrants` threw. */
-  readonly reportError: ReportError;
+  readonly reportError: ReportDocumentCopiesError;
 }
+
+/** What the emptying of `document-out/` reports: fixed `name`, `code` and `step`, no path. */
+export type DocumentCopiesError =
+  DocumentCopiesCleanupFailedError | DocumentGrantsRevokeFailedError;
+
+/** Receives what went wrong while `document-out/` was emptied. */
+export type ReportDocumentCopiesError = (error: DocumentCopiesError) => void;
 
 /**
  * Taking back the read access to the copies failed. Holds no `cause`: a native message can name a
@@ -108,6 +115,14 @@ export class DocumentCopiesCleanupFailedError extends Error {
   }
 }
 
+/** Whether `error` is one of the emptying, whose `name`, `code` and `step` may be logged. */
+export function isDocumentCopiesError(error: unknown): error is DocumentCopiesError {
+  return (
+    error instanceof DocumentCopiesCleanupFailedError ||
+    error instanceof DocumentGrantsRevokeFailedError
+  );
+}
+
 /** The base name of a copy of a document of `kind`; an unknown kind is `Heimro-Dokument`. */
 export function documentCopyBaseName(kind: string): DocumentCopyBaseName {
   return BASE_NAMES.get(kind) ?? 'Heimro-Dokument';
@@ -141,4 +156,22 @@ export function removeDocumentCopies(options: RemoveDocumentCopiesOptions): void
   }
   const removal = removeCacheCopies(options.files, DOCUMENT_COPIES);
   if (removal !== 'removed') throw new DocumentOutFolderUnexpectedError(removal);
+}
+
+/**
+ * Runs `remove` (`removeDocumentCopies` on the device) inside a flow that must go on whatever happens
+ * here: the purge and the restore (ADR-0060 §8). Never throws. A failure is reported as a
+ * `DocumentCopiesCleanupFailedError` without its `cause`; step 1b of the next start empties the folder
+ * then. Call it under the data lock.
+ */
+export function removeDocumentCopiesSafely(
+  remove: (reportError: ReportDocumentCopiesError) => void,
+  reportError: ReportDocumentCopiesError,
+): void {
+  const report = reportingThatNeverThrows(reportError);
+  try {
+    remove(report);
+  } catch {
+    report(new DocumentCopiesCleanupFailedError());
+  }
 }

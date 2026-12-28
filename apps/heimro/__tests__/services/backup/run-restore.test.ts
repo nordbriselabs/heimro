@@ -263,6 +263,7 @@ function options(): Options {
     swap: {
       files,
       source: 'other',
+      removeDocumentCopies: () => undefined,
       createDatabase,
       asOpenedDatabase: ({ id, database }) => ({
         database,

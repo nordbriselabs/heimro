@@ -24,7 +24,7 @@ import { heldDatabase } from '../database/live-database-slot';
 import { fileUriToPath } from '../database/paths';
 import { namesStrayConnection } from '../database/start-after-restore';
 import type { StartedDatabase } from '../database/start-database';
-import { removeDocumentCopies } from '../documents/document-copies';
+import { removeLiveDocumentCopies } from '../documents/expo-document-copies';
 import {
   applyDeviceBackupExclusionAtStart,
   type ReportDeviceBackup,
@@ -91,14 +91,7 @@ export function requestStartCleanup(): Promise<StartCleanupOutcome> {
       emptyCamera: () => emptyCameraFolder(createExpoSupportDataFiles()),
       emptyImageManipulator: () => emptyImageManipulatorFolder(createExpoSupportDataFiles()),
       removeSharedBackups: discardSafetyBackupCopyAtStart,
-      removeDocumentCopies: (reportError) =>
-        removeDocumentCopies({
-          files: createExpoSupportDataFiles(),
-          // Empty until the one adapter file of `document-viewer` exists (ADR-0060 §5), which brings
-          // the module's `revokeGrants()`. No screen opens a copy in another app before that.
-          revokeGrants: () => undefined,
-          reportError,
-        }),
+      removeDocumentCopies: removeLiveDocumentCopies,
       endRestoreBlockedNote: () => endLiveDatabaseNote(heldDatabase()),
       runLeftoverCleanup: (reportError) => {
         const held = heldDatabase();

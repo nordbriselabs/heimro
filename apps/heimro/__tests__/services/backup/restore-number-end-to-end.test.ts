@@ -139,6 +139,7 @@ function runSwap(
     },
     marker: { createdAt: CREATED_AT, safety: 'folder', files: [], missingFiles: [] },
     source: 'other',
+    removeDocumentCopies: () => undefined,
     report: (report) => void reports.push(report),
   });
 }

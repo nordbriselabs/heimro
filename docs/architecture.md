@@ -230,7 +230,8 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   (#51, only after a purge that ran; which candidates may go decides home-core's
   `selectPurgedFilesToDelete` under D1's conditions, #184; `createPurgedFilesStep` in
   `services/housekeeping/purged-files-step.ts` deletes each freed path with `deleteStoredFile`,
-  #185, and returns counts only; the same step serves "Endgültig löschen", #188), checkpoint
+  #185, and returns counts only; if a purged row named a document, it first empties
+  `<cache>/document-out/`, ADR-0060 §8; the same step serves "Endgültig löschen", #188), checkpoint
   retry (#114), orphan cleanup (#50). New steps
   fill these slots instead of adding their own lock or checks. A failing step stops no other; a
   `rollback-failed` closes the connection and skips every later step. The checkpoint retry
@@ -413,8 +414,11 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   against the file type (a photo with more than `MAX_JPEG_SEGMENTS` segments counts as crafted and is
   refused); only it creates a `DocumentCopy`. `document-copies.ts` holds the fixed file names, which
   say only the kind of document, and empties the folder; each new copy does that first.
-  Step 1b of the start cleanup empties the folder at every start, with or without a restore marker.
-  Not wired yet: sharing (#478), opening a PDF, and the emptying in a restore and in the purge.
+  Three more places empty it, all through `expo-document-copies.ts` and under the data lock: step 1b of
+  the start cleanup at every start, with or without a restore marker; the purge's file step if a purged
+  row named a document; and the swap of a restore after its last step. A failure is only reported
+  (`documentCopiesCleanupFailed`) and stops neither the purge nor the restore.
+  Not wired yet: sharing (#478), opening a PDF, and the emptying when the user leaves the document page.
 
 ## Tooling
 
