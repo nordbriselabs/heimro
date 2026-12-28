@@ -10,8 +10,8 @@
  * The files the file step left are counted in `sessionKeptPurgedFiles` (its pending count), which
  * the trash and the More tab take for the calm note (#167).
  *
- * Importing this file loads no native module: the file step loads its `FileTree` only when a purge
- * freed a file. Errors are logged in development builds only, through
+ * Importing this file loads no native module: the file step does so only when a purge freed a
+ * file or named a document. Errors are logged in development builds only, through
  * `describeHousekeepingError`: fixed identifiers, never a path, message or `cause`.
  */
 import {
@@ -71,7 +71,7 @@ export function requestStartHousekeeping(): Promise<StartHousekeepingOutcome> {
           checkpointMisses: sessionWalCheckpointMisses,
           keptFiles: sessionKeptPurgedFiles,
           slots: {
-            deletePurgedFiles: createLivePurgedFilesStep(),
+            deletePurgedFiles: createLivePurgedFilesStep(reportInDevelopment),
             retryCheckpoint: createCheckpointRetry(sessionWalCheckpointMisses),
             cleanUpOrphans: PLACEHOLDER_SLOTS.cleanUpOrphans,
           },

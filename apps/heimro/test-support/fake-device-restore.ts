@@ -297,6 +297,7 @@ export async function runDeviceRestore(
     swap: {
       files,
       source,
+      removeDocumentCopies: () => undefined,
       createDatabase,
       asOpenedDatabase: ({ database }) => {
         runtime.handOver();

@@ -75,6 +75,7 @@ import {
   type RestoredDatabase,
   type RestoreSource,
   type RestoreSwapStep,
+  type SwapRestoredDataOptions,
 } from './restore-swap';
 import {
   runRestoreToMarker,
@@ -90,6 +91,8 @@ export interface RestoreSwapOptions<Connection> {
   readonly files: RestoreSwapFiles;
   /** What the user restores from, see `SwapRestoredDataOptions.source`. */
   readonly source: RestoreSource;
+  /** See `SwapRestoredDataOptions.removeDocumentCopies`. */
+  readonly removeDocumentCopies: SwapRestoredDataOptions<Connection>['removeDocumentCopies'];
   /**
    * R12's database over `setUp`, which belongs to this run: the hand-over knows only connections that
    * went through it (`createExpoRestoredDatabase`). Opens nothing. Called before R0.
@@ -298,8 +301,15 @@ async function swapAndHandOver<Connection>(
     return stopped(written, { cause: 'live-connection', restored: false, repairCanGoOn: false });
   }
 
-  const { files, source } = swap;
-  const swapped = await swapRestoredData({ files, database, marker, source, report });
+  const { files, source, removeDocumentCopies } = swap;
+  const swapped = await swapRestoredData({
+    files,
+    database,
+    marker,
+    source,
+    removeDocumentCopies,
+    report,
+  });
   if (
     swapped.status === 'restored' ||
     (swapped.status === 'restart-required' && swapped.restored)

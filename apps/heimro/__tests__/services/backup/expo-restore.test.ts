@@ -20,6 +20,7 @@ import { sessionWalCheckpointMisses } from '../../../services/housekeeping/wal-c
 import { craftBackup, inWalMode } from '../../../test-support/crafted-backup';
 import {
   makeFolder,
+  makeLink,
   readBytesOf,
   removeTree,
   writeBytes,
@@ -317,6 +318,59 @@ describe('a restore on the device', () => {
     expect(atSwap).toEqual([]);
     // R8 asked for the module too, with an instance of its own.
     expect(mockCurrent.loaded.filter((name) => name === 'BackupExclusion')).toHaveLength(2);
+  });
+
+  describe('the document copies in <cache>/document-out/ (ADR-0060 §8, guard 8)', () => {
+    const COPIES = 'document-out';
+    const COPY = `${'1'.repeat(32)}/Heimro-Rechnung.pdf`;
+
+    /** Puts one copy into the folder `at`. */
+    function putCopy(at: string): void {
+      makeFolder(at);
+      makeFolder(`${at}/${'1'.repeat(32)}`);
+      writeBytes(`${at}/${COPY}`, bytesOf('copy of a document of the replaced data'));
+    }
+
+    it('are deleted while the restore holds the data lock', async () => {
+      putCopy(`${container().caches}/${COPIES}`);
+      const locked: (boolean | undefined)[] = [];
+      container().beforeCall = () => {
+        const isThere = container().cacheEntries().includes(`${COPIES}/${COPY}`);
+        if (!isThere) locked.push(globalThis.__nordbriseWalloryDataLock?.writesBlocked());
+      };
+
+      const { outcome } = await runLiveRestore(request());
+
+      expect(outcome.status).toBe('restored');
+      expect(container().cacheEntries()).not.toContain(COPIES);
+      expect(locked[0]).toBe(true);
+      expect(logged).toEqual([]);
+    });
+
+    it('are never deleted through a link, which fails no restore', async () => {
+      const elsewhere = `${container().root}/elsewhere`;
+      putCopy(elsewhere);
+      makeLink(`${container().caches}/${COPIES}`, elsewhere);
+
+      const { outcome } = await runLiveRestore(request());
+
+      expect(outcome.status).toBe('restored');
+      expect(shownNames()).toEqual([BACKUP_NAME]);
+      expect(readBytesOf(`${elsewhere}/${COPY}`)).toEqual(
+        bytesOf('copy of a document of the replaced data'),
+      );
+      expect(logged).toEqual([
+        [
+          'Restore step reported',
+          {
+            name: 'DocumentCopiesCleanupFailedError',
+            code: 'documentCopiesCleanupFailed',
+            step: 'document-out',
+          },
+        ],
+      ]);
+      removeTree(elsewhere);
+    });
   });
 
   it('starts the old data again after an undo, with the normal start of the app', async () => {

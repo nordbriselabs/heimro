@@ -11,8 +11,10 @@ import { InvalidFileUriError } from '../../../services/database/paths';
 import {
   DOCUMENT_COPY_BASE_NAMES,
   documentCopyBaseName,
+  DocumentCopiesCleanupFailedError,
   isDocumentCopyPath,
   removeDocumentCopies,
+  removeDocumentCopiesSafely,
 } from '../../../services/documents/document-copies';
 import {
   makeFolder,
@@ -52,6 +54,9 @@ jest.mock('expo-sqlite', () =>
 const { createExpoSupportDataFiles } = jest.requireActual<
   typeof import('../../../services/backup/expo-support-data')
 >('../../../services/backup/expo-support-data');
+const { removeLiveDocumentCopies } = jest.requireActual<
+  typeof import('../../../services/documents/expo-document-copies')
+>('../../../services/documents/expo-document-copies');
 
 const BYTES = Uint8Array.from([1, 2, 3]);
 const COPY_SUFFIXES = ['.pdf', '.pdf.partial', '.jpg', '.jpg.partial'];
@@ -293,6 +298,26 @@ describe('revokeGrants', () => {
     empty();
 
     expect(container().cacheEntries()).toEqual([]);
+  });
+});
+
+describe('removeLiveDocumentCopies, the wiring for the device', () => {
+  it('empties the folder of the app, also inside a flow that must go on', () => {
+    putCopies('document-out', EVERY_COPY_NAME);
+
+    removeDocumentCopiesSafely(removeLiveDocumentCopies, reportError);
+
+    expect(container().cacheEntries()).toEqual([]);
+    expect(reportError).not.toHaveBeenCalled();
+  });
+
+  it('lets such a flow go on when it fails, without the native text', () => {
+    putCopies('document-out', ['Dachrechnung.pdf']);
+
+    removeDocumentCopiesSafely(removeLiveDocumentCopies, reportError);
+
+    expect(reportError.mock.calls).toEqual([[new DocumentCopiesCleanupFailedError()]]);
+    expect(reportError.mock.calls[0]?.[0]).not.toHaveProperty('cause');
   });
 });
 

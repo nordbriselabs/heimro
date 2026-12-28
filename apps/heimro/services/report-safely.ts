@@ -8,7 +8,9 @@ export type ReportError = (error: unknown) => void;
  * they settled what they hold (a connection, a slot, a guard file), and let their outcome tell
  * the screen what happened.
  */
-export function reportingThatNeverThrows(reportError: ReportError): ReportError {
+export function reportingThatNeverThrows<E = unknown>(
+  reportError: (error: E) => void,
+): (error: E) => void {
   return (error) => {
     try {
       reportError(error);

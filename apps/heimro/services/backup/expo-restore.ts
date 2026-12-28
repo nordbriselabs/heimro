@@ -23,6 +23,7 @@ import { renewLiveDataAccess } from '../data-access/live-data-access';
 import { createHomeDatabaseStart } from '../database/live-database';
 import { heldDatabase } from '../database/live-database-slot';
 import type { StartedDatabase } from '../database/start-database';
+import { removeLiveDocumentCopies } from '../documents/expo-document-copies';
 import {
   createDeviceBackupExclusion,
   isBackupExclusionUnavailable,
@@ -212,6 +213,7 @@ function liveOptions(request: LiveRestoreRequest): RunRestoreOptions<RestoredCon
     swap: {
       files: createExpoRestoreSwapFiles(fileStat, leftoverFiles),
       source: request.source,
+      removeDocumentCopies: removeLiveDocumentCopies,
       createDatabase: (setUp) => createExpoRestoredDatabase({ fileStat, setUp, onStuck }),
       asOpenedDatabase,
       startDeps: homeStart.deps,

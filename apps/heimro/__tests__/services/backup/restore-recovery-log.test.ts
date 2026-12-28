@@ -47,7 +47,10 @@ import {
   RestoredDatabaseNotSetUpError,
   SnapshotsFolderUnexpectedError,
 } from '../../../services/database/start-after-restore';
-import { DocumentCopiesCleanupFailedError } from '../../../services/documents/document-copies';
+import {
+  DocumentCopiesCleanupFailedError,
+  DocumentGrantsRevokeFailedError,
+} from '../../../services/documents/document-copies';
 
 const report = (name: string) => ({ name, code: 'restoreSwapStepFailed', step: 'P1' });
 
@@ -85,6 +88,7 @@ describe('loggableRecoveryReport', () => {
     new BackupExclusionUnavailableError(),
     // Emptying `<cache>/document-out/` (ADR-0060 §8).
     new DocumentCopiesCleanupFailedError(),
+    new DocumentGrantsRevokeFailedError(),
   ])('keeps the name of $name', ({ name }) => {
     expect(loggableRecoveryReport(report(name))).toEqual(report(name));
   });
