@@ -1,0 +1,408 @@
+// The camera button of the overview (#297) with the real overview, camera step and save step, over
+// home-core's real repositories on SQLite in a temp folder and in the app's real tabs and Home
+// stack. Only the camera, the pipeline and the photo's file are fakes. What every capture shares is
+// tested on the wall page (`photo-capture.test.tsx`, `camera-step.test.tsx`). Synthetic data only.
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  jest,
+} from '@jest/globals';
+import { STORAGE_RESERVE_BYTES, type EntityId } from '@nordbrise/home-core';
+import { router, useLocalSearchParams } from 'expo-router';
+import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
+import { AccessibilityInfo, Text } from 'react-native';
+
+import { stripAndVerifyJpeg } from '../../../domain/photos/verified-jpeg';
+import type { PhotoCaptureService } from '../../../features/photos/use-photo-capture';
+import type { ReadyDataAccess } from '../../../services/data-access/data-access';
+import { createFileSaveGuard } from '../../../services/files/file-save-guard';
+import { createCaptureLock } from '../../../services/photos/capture-lock';
+import type { CameraPermission } from '../../../services/photos/device-camera';
+import { openPhotoSave } from '../../../services/photos/save-photo';
+import { spyOnAlert, type AlertSpy } from '../../../test-support/alert-spy';
+import { cameraGetsReady, camerasOn, takePicture } from '../../../test-support/fake-camera-view';
+import { createFakeFileStat } from '../../../test-support/fake-file-stat';
+import { createFakeFileSync } from '../../../test-support/fake-file-sync';
+import { createFakeStoredFileWrites } from '../../../test-support/fake-stored-file-writes';
+import type { NodeContainer } from '../../../test-support/node-expo-platform';
+import { syntheticJpeg } from '../../../test-support/synthetic-jpeg';
+
+type Platform = typeof import('../../../test-support/node-expo-platform');
+
+const mockCurrent: { container: NodeContainer | null } = { container: null };
+const mockRandom = { next: 0 };
+
+jest.mock('expo', () => {
+  const actual = jest.requireActual<typeof import('expo')>('expo');
+  return {
+    ...actual,
+    requireNativeModule: (name: string) => {
+      if (name !== 'StoredFileStat' && name !== 'BackupExclusion') {
+        return actual.requireNativeModule(name);
+      }
+      const platform = jest.requireActual<Platform>('../../../test-support/node-expo-platform');
+      if (mockCurrent.container === null) throw new Error('test: no container');
+      return platform.createNodeNativeModules(mockCurrent.container)(name);
+    },
+  };
+});
+jest.mock('expo-file-system', () => {
+  const platform = jest.requireActual<Platform>('../../../test-support/node-expo-platform');
+  mockCurrent.container ??= platform.createNodeContainer();
+  return platform.createNodeFileSystem(mockCurrent.container);
+});
+jest.mock('expo-sqlite', () => {
+  const platform = jest.requireActual<Platform>('../../../test-support/node-expo-platform');
+  mockCurrent.container ??= platform.createNodeContainer();
+  return platform.createNodeSqlite(mockCurrent.container);
+});
+// Not all the same: IDs of one millisecond differ only in these bytes.
+jest.mock('expo-crypto', () => ({
+  getRandomValues: (array: Uint8Array) => array.fill((mockRandom.next += 1)),
+}));
+jest.mock('expo-camera', () => ({
+  CameraView: jest.requireActual<typeof import('../../../test-support/fake-camera-view')>(
+    '../../../test-support/fake-camera-view',
+  ).FakeCameraView,
+}));
+
+const { liveDataAccess } = jest.requireActual<
+  typeof import('../../../services/data-access/live-data-access')
+>('../../../services/data-access/live-data-access');
+const { DataAccessProvider } = jest.requireActual<
+  typeof import('../../../services/data-access/data-access-context')
+>('../../../services/data-access/data-access-context');
+const { default: TabLayout } = jest.requireActual<typeof import('../../../app/(tabs)/_layout')>(
+  '../../../app/(tabs)/_layout',
+);
+const HomeStackLayout = jest.requireActual<typeof import('../../../app/(tabs)/(home)/_layout')>(
+  '../../../app/(tabs)/(home)/_layout',
+);
+const { default: HomeRoute } = jest.requireActual<
+  typeof import('../../../app/(tabs)/(home)/index')
+>('../../../app/(tabs)/(home)/index');
+const { NewPhotoScreen } = jest.requireActual<
+  typeof import('../../../features/photos/new-photo-screen')
+>('../../../features/photos/new-photo-screen');
+const { WallDetailScreen } = jest.requireActual<
+  typeof import('../../../features/walls/wall-detail-screen')
+>('../../../features/walls/wall-detail-screen');
+
+const TAKEN_AT = 1_763_812_800_000;
+const SIZE = { widthPx: 12, heightPx: 9 };
+const CHECKED = stripAndVerifyJpeg(syntheticJpeg({ width: 12, height: 9 }), SIZE);
+if (!CHECKED.ok) throw new Error('synthetic JPEG did not verify');
+const PHOTO = { jpeg: CHECKED.jpeg, takenAt: TAKEN_AT };
+const BUTTON = 'Foto aufnehmen';
+
+let access: ReadyDataAccess;
+let alert: AlertSpy;
+
+function valueOf<Value>(result: { readonly ok: boolean; readonly value?: Value }): Value {
+  if (result.value === undefined) throw new Error('test: the fixture was refused');
+  return result.value;
+}
+
+/** A home with the walls "Nordwand" and "Südwand"; the last photo is one of "Nordwand". */
+function homeWithLastUsedWall() {
+  const { property, floor, room, wall, photo } = access.repositories;
+  const { newId } = access;
+  const home = valueOf(property.create(newId(), { name: 'Testhaus' }));
+  const ground = valueOf(floor.create(newId(), { propertyId: home.id, name: 'Erdgeschoss' }));
+  const kitchen = valueOf(room.create(newId(), { floorId: ground.id, name: 'Küche' }));
+  const north = valueOf(wall.create(newId(), { roomId: kitchen.id, name: 'Nordwand' }));
+  const south = valueOf(wall.create(newId(), { roomId: kitchen.id, name: 'Südwand' }));
+  const id = newId();
+  valueOf(
+    photo.create(id, {
+      ...SIZE,
+      propertyId: home.id,
+      roomId: kitchen.id,
+      wallId: north.id,
+      filePath: `photo/${id}.jpg`,
+      stage: 'shell',
+      takenAt: TAKEN_AT,
+      note: null,
+    }),
+  );
+  return { north, south };
+}
+
+const photosOf = (wallId: EntityId) => access.repositories.photo.listByWall(wallId);
+
+function createDevice(permission: CameraPermission = 'granted') {
+  const tree = createFakeFileStat();
+  tree.addDirectory('/doc/data/files');
+  const writes = createFakeStoredFileWrites(tree);
+  const sync = createFakeFileSync();
+  const guard = createFileSaveGuard();
+  const lock = createCaptureLock();
+  const pick = jest.fn<PhotoCaptureService['pick']>().mockResolvedValue({
+    kind: 'picked',
+    image: { source: 'gallery', uri: 'file:///synthetic.jpg' },
+  });
+  const readPermission = jest
+    .fn<PhotoCaptureService['camera']['readPermission']>()
+    .mockResolvedValue(permission);
+  const service: PhotoCaptureService = {
+    pick,
+    camera: {
+      readPermission,
+      requestPermission: () => Promise.resolve(permission),
+      openAppSettings: () => Promise.resolve(true),
+      freeStorage: () => STORAGE_RESERVE_BYTES,
+      mayShoot: () => Promise.resolve(),
+    },
+    process: () => Promise.resolve({ ok: true, photo: PHOTO }),
+    discard: () => Promise.resolve(),
+    contactSupport: () => Promise.resolve(),
+    openSave: (request, from) =>
+      openPhotoSave(request, {
+        guard,
+        lock,
+        files: {
+          dataDirectory: '/doc/data',
+          loadFileStat: () => tree,
+          loadFileSync: () => sync,
+          writes,
+        },
+        availableDiskSpace: () => STORAGE_RESERVE_BYTES,
+        photos: from.repositories.photo,
+        newId: from.newId,
+      }),
+    openStorageSettings: null,
+    seenAppErrors: new Set(),
+  };
+  return { service, sync, pick, readPermission };
+}
+
+/** Opens the app at `initialUrl`; "Mehr" is another tab. */
+async function openApp(device = createDevice(), initialUrl = '/') {
+  function WallRoute() {
+    const { wallId } = useLocalSearchParams<{ wallId: string }>();
+    return (
+      <WallDetailScreen wallId={wallId} resolveUri={() => null} photoCapture={device.service} />
+    );
+  }
+  return renderRouter(
+    {
+      _layout: () => (
+        <DataAccessProvider value={access}>
+          <TabLayout />
+        </DataAccessProvider>
+      ),
+      '(home)/_layout': HomeStackLayout,
+      '(home)/index': HomeRoute,
+      '(home)/photo/new': () => <NewPhotoScreen service={device.service} />,
+      '(home)/wall/[wallId]': WallRoute,
+      search: () => <Text>Suche-Seite</Text>,
+      documents: () => <Text>Dokumente-Seite</Text>,
+      more: () => <Text>Mehr-Seite</Text>,
+    },
+    { initialUrl },
+  );
+}
+
+const button = (name: string) => screen.getByRole('button', { name });
+const press = async (name: string) => {
+  await fireEvent.press(button(name));
+};
+
+async function cameraIsOn(): Promise<void> {
+  await waitFor(() => expect(camerasOn()).toBe(1));
+  await cameraGetsReady();
+}
+
+/** From the overview to the save step, which starts with the last used wall. */
+async function takePhoto(tap = press): Promise<void> {
+  await tap(BUTTON);
+  await cameraIsOn();
+  await tap('Auslösen');
+  expect(await screen.findByText('Wand: Nordwand')).toBeOnTheScreen();
+}
+
+beforeAll(() => {
+  const live = liveDataAccess();
+  if (live.kind !== 'ready') throw new Error('test: the database did not start');
+  access = live;
+});
+
+beforeEach(() => {
+  alert = spyOnAlert();
+  jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => undefined);
+  takePicture.mockReset();
+  takePicture.mockResolvedValue({
+    uri: 'file:///cache/Camera/synthetic.jpg',
+    width: 12,
+    height: 9,
+    format: 'jpg',
+  });
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
+  for (const { id } of access.repositories.property.list()) {
+    access.repositories.trash.moveToTrash({ entity: 'property', id });
+  }
+});
+
+afterAll(() => {
+  const { container } = mockCurrent;
+  for (const close of [...(container?.connections ?? [])]) close();
+  container?.remove();
+});
+
+describe('the camera button of the overview', () => {
+  it('takes at most 4 taps from the start to the photo at the last used wall (A-F2-1)', async () => {
+    const { north } = homeWithLastUsedWall();
+    const view = await openApp();
+    let taps = 0;
+    const tap = async (name: string) => {
+      taps += 1;
+      await press(name);
+    };
+
+    await takePhoto(tap);
+    await tap('Speichern');
+    await waitFor(() => expect(photosOf(north.id)).toHaveLength(2));
+
+    expect(taps).toBeLessThanOrEqual(4);
+    // The user sees where the photo is, and back leads to the overview, not to the camera.
+    await waitFor(() => expect(view.getPathname()).toBe(`/wall/${north.id}`));
+    expect(screen.getByRole('header', { name: 'Vor dem Verputzen, 1 Foto' })).toBeOnTheScreen();
+    await act(async () => router.back());
+    expect(view.getPathname()).toBe('/');
+    expect(screen.getByRole('header', { name: 'Erdgeschoss' })).toBeOnTheScreen();
+    expect(alert.shown()).toEqual([]);
+  });
+
+  it('shows the photo at the wall the user chose instead', async () => {
+    const { south } = homeWithLastUsedWall();
+    const view = await openApp();
+    await takePhoto();
+
+    await press('Andere Wand wählen');
+    await fireEvent.press(screen.getByRole('radio', { name: 'Südwand' }));
+    await press('Speichern');
+
+    await waitFor(() => expect(view.getPathname()).toBe(`/wall/${south.id}`));
+    expect(photosOf(south.id)).toHaveLength(1);
+  });
+
+  it('offers the gallery without the camera permission', async () => {
+    const { north } = homeWithLastUsedWall();
+    const device = createDevice('denied');
+    const view = await openApp(device);
+
+    await press(BUTTON);
+    await fireEvent.press(await screen.findByRole('button', { name: 'Foto aus der Galerie' }));
+    expect(await screen.findByText('Wand: Nordwand')).toBeOnTheScreen();
+    await press('Speichern');
+
+    await waitFor(() => expect(view.getPathname()).toBe(`/wall/${north.id}`));
+    expect(device.pick).toHaveBeenCalledTimes(1);
+    expect(photosOf(north.id)).toHaveLength(2);
+  });
+
+  it('waits for the gallery, and goes back to the overview without a photo', async () => {
+    homeWithLastUsedWall();
+    const device = createDevice('denied');
+    let cancel: () => void = () => undefined;
+    device.pick.mockReturnValue(
+      new Promise((resolve) => {
+        cancel = () => resolve({ kind: 'canceled' });
+      }),
+    );
+    const view = await openApp(device);
+    await press(BUTTON);
+    await fireEvent.press(await screen.findByRole('button', { name: 'Foto aus der Galerie' }));
+    expect(screen.getByText('Warten auf das Foto …')).toBeOnTheScreen();
+
+    await act(async () => cancel());
+
+    await waitFor(() => expect(view.getPathname()).toBe('/'));
+  });
+
+  it('goes back to the overview with "Abbrechen", and opens the camera again', async () => {
+    homeWithLastUsedWall();
+    const view = await openApp();
+    await press(BUTTON);
+    await cameraIsOn();
+
+    await press('Abbrechen');
+
+    await waitFor(() => expect(view.getPathname()).toBe('/'));
+    expect(camerasOn()).toBe(0);
+    expect(alert.shown()).toEqual([]);
+    await press(BUTTON);
+    await cameraIsOn();
+  });
+
+  it('asks before back drops the photo', async () => {
+    const { north } = homeWithLastUsedWall();
+    const view = await openApp();
+    await takePhoto();
+
+    await act(async () => router.back());
+    expect(alert.last().title).toBe('Foto verwerfen?');
+    await alert.press('Behalten');
+    expect(screen.getByText('Wand: Nordwand')).toBeOnTheScreen();
+    await act(async () => router.back());
+    await alert.press('Verwerfen');
+
+    await waitFor(() => expect(view.getPathname()).toBe('/'));
+    expect(photosOf(north.id)).toHaveLength(1);
+  });
+
+  it('leaves another tab in front when the save ends there', async () => {
+    const { north } = homeWithLastUsedWall();
+    const device = createDevice();
+    const view = await openApp(device);
+    await takePhoto();
+    const held = device.sync.holdNext();
+    await press('Speichern');
+    await act(() => held.called);
+    await press('Mehr');
+
+    await act(async () => held.resolve());
+    await waitFor(() => expect(photosOf(north.id)).toHaveLength(2));
+    expect(view.getPathname()).toBe('/more');
+    await press('Home');
+
+    await waitFor(() => expect(view.getPathname()).toBe(`/wall/${north.id}`));
+  });
+
+  it('opens one camera for a double tap', async () => {
+    homeWithLastUsedWall();
+    const view = await openApp();
+    const tap = button(BUTTON).props.onClick as (event: object) => void;
+
+    await act(async () => {
+      tap({});
+      tap({});
+      await Promise.resolve();
+    });
+
+    await cameraIsOn();
+    await press('Abbrechen');
+    await waitFor(() => expect(view.getPathname()).toBe('/'));
+    expect(camerasOn()).toBe(0);
+  });
+});
+
+describe('a link to the route', () => {
+  it('leads to the overview and never opens the camera', async () => {
+    homeWithLastUsedWall();
+    const device = createDevice();
+    const view = await openApp(device, '/photo/new');
+
+    await waitFor(() => expect(view.getPathname()).toBe('/'));
+    expect(button(BUTTON)).toBeOnTheScreen();
+    expect(device.readPermission).not.toHaveBeenCalled();
+  });
+});

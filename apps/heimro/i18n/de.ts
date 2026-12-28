@@ -18,6 +18,8 @@ export const de = {
     // The button under each floor's rooms; screen readers hear `createRoomOn`, naming the floor.
     createRoom: '+ Raum',
     createRoomOn: 'Raum anlegen in {{floor}}',
+    // Always above the tab bar: opens the camera; the wall is chosen after the shot.
+    takePhoto: 'Foto aufnehmen',
   },
   // Creating a room on a floor (screen "Edit floor/room", F1 point 3; "Core flows" →
   // Onboarding, step 3). A suggestion is stored as the room's name.
@@ -501,6 +503,8 @@ export const de = {
       report: 'Problem melden',
     },
   },
+  // The page with the camera from the overview (#297), until the photo is saved.
+  newPhoto: { title: 'Neues Foto' },
   // The save step of a new photo (#294, #296): the wall it goes to, its stage, date and note. The
   // names are the user's; they go in as values, never as keys. The date comes formatted.
   photoSaveStep: {

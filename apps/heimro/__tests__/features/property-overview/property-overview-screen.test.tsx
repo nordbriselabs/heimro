@@ -1,9 +1,12 @@
 import { describe, expect, it, jest } from '@jest/globals';
 import { DatabaseError, type Room } from '@nordbrise/home-core';
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { fireEvent, render, screen, within } from '@testing-library/react-native';
 import { router } from 'expo-router';
 
-import { PropertyOverviewScreen } from '../../../features/property-overview/property-overview-screen';
+import {
+  OVERVIEW_SCROLL_TEST_ID,
+  PropertyOverviewScreen,
+} from '../../../features/property-overview/property-overview-screen';
 import type { DataAccess } from '../../../services/data-access/data-access';
 import { DataAccessProvider } from '../../../services/data-access/data-access-context';
 import type { Repositories } from '../../../services/data-access/guarded-repositories';
@@ -99,12 +102,41 @@ describe('PropertyOverviewScreen', () => {
       .getAllByText(/^(Küche|Flur|Schlafzimmer)$/)
       .map((text) => text.props.children);
     expect(tileNames).toEqual(['Küche', 'Flur', 'Schlafzimmer']);
-    // The three tiles, one "+ Raum" per floor, "Zuhause bearbeiten", "Geschoss anlegen" and
-    // "Geschosse bearbeiten".
-    expect(screen.getAllByRole('button')).toHaveLength(9);
+    // The three tiles, one "+ Raum" per floor, "Zuhause bearbeiten", "Geschoss anlegen",
+    // "Geschosse bearbeiten" and "Foto aufnehmen".
+    expect(screen.getAllByRole('button')).toHaveLength(10);
     for (const name of tileNames) {
       expect(screen.getByRole('button', { name })).toBeOnTheScreen();
     }
+  });
+
+  it('keeps the camera button outside the scrolling list, so it covers nothing (#297)', async () => {
+    await renderScreen(fakeReadAccess({ properties: [house], floors, rooms }));
+
+    const camera = screen.getByRole('button', { name: 'Foto aufnehmen' });
+    expect(camera).toHaveStyle({ minHeight: 48, minWidth: 48 });
+    const list = within(screen.getByTestId(OVERVIEW_SCROLL_TEST_ID));
+    expect(list.getByRole('button', { name: 'Geschosse bearbeiten' })).toBeOnTheScreen();
+    expect(list.queryByRole('button', { name: 'Foto aufnehmen' })).toBeNull();
+
+    await fireEvent.press(camera);
+    expect(router.push).toHaveBeenCalledWith('/photo/new');
+  });
+
+  it('offers the camera also while the home has no floor yet', async () => {
+    await renderScreen(fakeReadAccess({ properties: [house] }));
+
+    expect(screen.getByRole('button', { name: 'Foto aufnehmen' })).toBeOnTheScreen();
+  });
+
+  it.each<[string, DataAccess]>([
+    ['there is no home', fakeReadAccess({})],
+    ['the data did not load', { kind: 'unavailable', reason: 'unexpected' }],
+    ['the read failed', failingAccess(new Error('synthetic')).access],
+  ])('offers no camera while %s', async (_state, access) => {
+    await renderScreen(access);
+
+    expect(screen.queryByRole('button', { name: 'Foto aufnehmen' })).toBeNull();
   });
 
   it('offers "+ Raum" on every floor, also on one with rooms, named for screen readers', async () => {

@@ -3,9 +3,11 @@
  * property's name and address with the way to edit them, then each floor as a section with its
  * rooms as tiles. A tile opens the room detail; each section offers to create a room on its floor,
  * also when it has rooms already. Below the floors are the ways to create another floor and to
- * sort and rename them. Without a property it shows the onboarding's form to create one. Every
- * state that shows no rooms explains why and offers the next step where there is one
- * (`apps/heimro/CLAUDE.md` → "Error messages"). Coming back to the tab reads the overview again.
+ * sort and rename them. The camera button (#297) stands below the scrolling part, right above the
+ * tab bar, so it is always in reach and never covers a room or a button. Without a property the
+ * screen shows the onboarding's form to create one. Every state that shows no rooms explains why
+ * and offers the next step where there is one (`apps/heimro/CLAUDE.md` → "Error messages"). Coming
+ * back to the tab reads the overview again.
  */
 import type { EntityId, Property, Room } from '@nordbrise/home-core';
 import type { ParseKeys } from 'i18next';
@@ -26,7 +28,9 @@ import {
 } from '../onboarding/create-property-form';
 import { useOpenOnce } from '../navigation/use-open-once';
 import { useReloadOnReturn } from '../navigation/use-reload-on-return';
+import { useRequestNewPhoto } from '../photos/new-photo-request';
 import { ActionButton } from '../ui/action-button';
+import { colors, spacing } from '../ui/theme';
 import { loadPropertyOverview, type FloorSection } from './property-overview';
 
 /** The route of "Zuhause bearbeiten"; `propertyId` is filled in. */
@@ -43,6 +47,9 @@ const ROOM_ROUTE = '/room/[roomId]';
 
 /** The route of "Raum anlegen"; `floorId` is filled in per section. */
 const CREATE_ROOM_ROUTE = '/room/new';
+
+/** Test ID of the part that scrolls. */
+export const OVERVIEW_SCROLL_TEST_ID = 'property-overview-scroll';
 
 /** Android's minimum touch target, as in `ActionButton`. */
 const MIN_TOUCH_TARGET = 48;
@@ -86,7 +93,12 @@ export function PropertyOverviewScreen() {
 
   switch (overview.kind) {
     case 'ready':
-      return <Overview property={overview.property} sections={overview.sections} />;
+      return (
+        <View style={styles.page}>
+          <Overview property={overview.property} sections={overview.sections} />
+          <CameraButton />
+        </View>
+      );
     case 'no-property':
       // The onboarding: once the property is saved, reading again shows it here.
       return (
@@ -109,6 +121,17 @@ export function PropertyOverviewScreen() {
     case 'failed':
       return <ReadFailure error={overview.error} onRetry={retry} />;
   }
+}
+
+/** Opens the camera without a given wall; the photo gets its wall after the shot. */
+function CameraButton() {
+  const { t } = useTranslation();
+  const requestNewPhoto = useRequestNewPhoto();
+  return (
+    <View style={styles.camera}>
+      <ActionButton label={t('propertyOverview.takePhoto')} onPress={requestNewPhoto} />
+    </View>
+  );
 }
 
 /** The property's name and its floors; with no floor yet, the way to create the first one. */
@@ -143,7 +166,11 @@ function Overview({
     );
   }
   return (
-    <ScrollView contentContainerStyle={styles.overview}>
+    <ScrollView
+      testID={OVERVIEW_SCROLL_TEST_ID}
+      style={styles.scroll}
+      contentContainerStyle={styles.overview}
+    >
       <PropertyHeader property={property} />
       {sections.map((section) => (
         <View key={section.floor.id} style={styles.section}>
@@ -251,6 +278,15 @@ function MessageView({ title, message, action = null }: MessageViewProps) {
 }
 
 const styles = StyleSheet.create({
+  page: { flex: 1 },
+  camera: {
+    paddingHorizontal: spacing.pageEdge,
+    paddingVertical: spacing.related,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.surfacePressed,
+    backgroundColor: colors.background,
+  },
+  scroll: { flex: 1 },
   overview: { padding: 16, gap: 24 },
   noFloors: { flex: 1, padding: 16 },
   header: { gap: 12 },

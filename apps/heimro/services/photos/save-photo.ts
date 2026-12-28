@@ -25,7 +25,8 @@ import type { ProcessedPhoto } from './photo-pipeline';
 /**
  * What the user confirmed. Fixed for the whole save: a create that failed without a clear answer may
  * have stored exactly this. For another wall, stage or note after an attempt that certainly stored
- * nothing, the caller ends this save and opens a new one.
+ * nothing, the caller first opens a new save and then ends this one, so no restore starts in between
+ * (ADR-0035).
  */
 export interface PhotoSaveRequest {
   readonly photo: ProcessedPhoto;
