@@ -3,11 +3,11 @@
  * lock, the held database start, expo-file-system, expo-constants, the link-safe support data
  * removal (#250), the link-safe emptying of `<cache>/photo-pipeline/`, `<cache>/ImagePicker/`,
  * `<cache>/Camera/` and `<cache>/ImageManipulator/` (ADR-0027 §8), the link-safe removal of shared
- * backup copies (ADR-0044), the link-safe leftover adapter (#175) and the iOS device backup
- * exclusion (ADR-0039). The app start
- * (`services/app-start/`) calls `requestStartCleanup` directly after the database start, or after
- * the start repair unless its crash guard stopped it; the root layout calls `markFirstScreenShown`
- * once the screens are mounted, not for the notice about the repair.
+ * backup copies (ADR-0044) and document copies (ADR-0060 §8), the link-safe leftover adapter (#175)
+ * and the iOS device backup exclusion (ADR-0039). The app start (`services/app-start/`) calls
+ * `requestStartCleanup` directly after the database start, or after the start repair unless its crash
+ * guard stopped it; the root layout calls `markFirstScreenShown` once the screens are mounted, not for
+ * the notice about the repair.
  *
  * The native `FileStat` module is loaded only by the first `FileStat` call inside the run, through
  * the lazy loaders of `createExpoSupportDataFiles` and `createExpoLeftoverFiles` and step 3's own;
@@ -24,6 +24,7 @@ import { heldDatabase } from '../database/live-database-slot';
 import { fileUriToPath } from '../database/paths';
 import { namesStrayConnection } from '../database/start-after-restore';
 import type { StartedDatabase } from '../database/start-database';
+import { removeDocumentCopies } from '../documents/document-copies';
 import {
   applyDeviceBackupExclusionAtStart,
   type ReportDeviceBackup,
@@ -90,6 +91,14 @@ export function requestStartCleanup(): Promise<StartCleanupOutcome> {
       emptyCamera: () => emptyCameraFolder(createExpoSupportDataFiles()),
       emptyImageManipulator: () => emptyImageManipulatorFolder(createExpoSupportDataFiles()),
       removeSharedBackups: discardSafetyBackupCopyAtStart,
+      removeDocumentCopies: (reportError) =>
+        removeDocumentCopies({
+          files: createExpoSupportDataFiles(),
+          // Empty until the one adapter file of `document-viewer` exists (ADR-0060 §5), which brings
+          // the module's `revokeGrants()`. No screen opens a copy in another app before that.
+          revokeGrants: () => undefined,
+          reportError,
+        }),
       endRestoreBlockedNote: () => endLiveDatabaseNote(heldDatabase()),
       runLeftoverCleanup: (reportError) => {
         const held = heldDatabase();

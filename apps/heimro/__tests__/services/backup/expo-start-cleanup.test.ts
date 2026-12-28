@@ -246,8 +246,8 @@ describe('requestStartCleanup', () => {
     markFirstScreenShown();
 
     await expect(run).resolves.toBe('done');
-    // Once by each of steps 1, 1b, 2 and 3 and by the four folders of step 1a, on first use.
-    expect(mockedLoad).toHaveBeenCalledTimes(8);
+    // Once by each of steps 1, 2 and 3, the four folders of step 1a and the two of step 1b.
+    expect(mockedLoad).toHaveBeenCalledTimes(9);
     expect(entriesBelow(`${DOCUMENTS}/restore-staging`)).toEqual([]);
     expect(fake.tree.has(GUARD_URI)).toBe(false);
     expect(entriesBelow(DATA)).toEqual([`${DOCS}/data`, `${DOCS}/data/home.db`]);
@@ -261,7 +261,7 @@ describe('requestStartCleanup', () => {
 
     expect(requestStartCleanup()).toBe(first);
     await first;
-    expect(mockedLoad).toHaveBeenCalledTimes(8);
+    expect(mockedLoad).toHaveBeenCalledTimes(9);
   });
 
   it.each([
@@ -288,6 +288,68 @@ describe('requestStartCleanup', () => {
       expect(consoleError).not.toHaveBeenCalled();
     },
   );
+
+  describe('the document copies in <cache>/document-out/ (ADR-0060 §8, step 1b)', () => {
+    const COPIES = `${CACHES}/document-out`;
+    const COPY = `${COPIES}/${'a'.repeat(32)}/Heimro-Rechnung.pdf`;
+
+    it.each([
+      ['without a restore marker', 'ready', 'done'],
+      ['with a restore marker', 'unexpected', 'not-a-normal-start'],
+    ] as const)('are deleted at a start %s', async (_case, state, end) => {
+      holdStart(state);
+      addFile(COPY);
+      addFile(`${COPIES}/${'b'.repeat(32)}/Heimro-Vertrag.jpg.partial`);
+      if (state !== 'ready') addFile(`${DOCUMENTS}/restore.json`);
+      markFirstScreenShown();
+
+      await expect(requestStartCleanup()).resolves.toBe(end);
+
+      expect(entriesBelow(COPIES)).toEqual([]);
+      expect(entriesBelow(DATA)).toEqual([`${DOCS}/data`, `${DOCS}/data/home.db`]);
+      expect(consoleError).not.toHaveBeenCalled();
+    });
+
+    it('are never deleted through a link, and the log names no path', async () => {
+      holdStart('ready');
+      const elsewhere = `${DATA}/files/document`;
+      const target = `${elsewhere}/${'a'.repeat(32)}/Heimro-Rechnung.pdf`;
+      addFile(target);
+      addSymlink(COPIES, elsewhere);
+      setInExpo(COPY, 'bytes');
+      markFirstScreenShown();
+
+      await expect(requestStartCleanup()).resolves.toBe('done');
+
+      expect(fake.tree.has(pathToFileUri(target))).toBe(true);
+      expect(leftoverDeletes()).toEqual([]);
+      expect(consoleError.mock.calls).toEqual([
+        [
+          'Start cleanup reported an error',
+          {
+            name: 'DocumentCopiesCleanupFailedError',
+            code: 'documentCopiesCleanupFailed',
+            step: 'document-out',
+          },
+        ],
+      ]);
+    });
+
+    it('are kept when FileStat cannot be loaded', async () => {
+      holdStart('ready');
+      addFile(COPY);
+      mockedLoad.mockImplementation(() => {
+        throw new Error(`${COPY}: module missing`);
+      });
+      markFirstScreenShown();
+
+      await requestStartCleanup();
+
+      expect(fake.tree.has(pathToFileUri(COPY))).toBe(true);
+      expect(JSON.stringify(consoleError.mock.calls)).toContain('documentCopiesCleanupFailed');
+      expect(JSON.stringify(consoleError.mock.calls)).not.toMatch(/\/var|Rechnung|missing/);
+    });
+  });
 
   describe('the iOS device backup (ADR-0039 §3, step 3)', () => {
     const BACKUPS = `${DOCUMENTS}/backups`;
@@ -676,7 +738,7 @@ describe('requestStartCleanup', () => {
 
     await expect(requestStartCleanup()).resolves.toBe('done');
 
-    expect(mockedLoad).toHaveBeenCalledTimes(8);
+    expect(mockedLoad).toHaveBeenCalledTimes(9);
     expect(fake.tree.has(GUARD_URI)).toBe(false);
   });
 

@@ -18,6 +18,7 @@ import type { LeftoverCleanupFailedError, LeftoverCleanupStep } from '../backup/
 import type { RestoreRecoveryRunFailure } from '../backup/run-restore-recovery';
 import type { SupportDataState } from '../backup/support-data';
 import { askWithAlert, type AskDialog, type Dialog } from '../dialog';
+import type { DocumentCopiesCleanupFailedError } from '../documents/document-copies';
 import type { PipelineStep } from '../photos/photo-pipeline';
 
 /**
@@ -31,13 +32,14 @@ const MAIL_LINE_BREAK = '\r\n';
 
 /**
  * The error codes the draft can name: the backup and restore codes of home-core, the dead ends of
- * ADR-0012 §9 (as listed by ADR-0019 §2), the failed leftover cleanup and the photo kinds that are
- * an app error (ADR-0027 §5).
+ * ADR-0012 §9 (as listed by ADR-0019 §2), the failed leftover cleanup, the failed deletion of the
+ * document copies (ADR-0060 §8) and the photo kinds that are an app error (ADR-0027 §5).
  */
 export type SupportDiagnosisCode =
   | BackupErrorDetail['code']
   | SupportDataState
   | LeftoverCleanupFailedError['code']
+  | DocumentCopiesCleanupFailedError['code']
   | JpegCheckFailureKind;
 
 /** The backup snapshot's failure (ADR-0013 §1): a step of B2–B4 or the copy before migrating. */

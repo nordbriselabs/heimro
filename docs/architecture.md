@@ -412,8 +412,8 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   in `<cache>/document-out/<random name>/`, compares it with the stored file and checks its content
   against the file type; only it creates a `DocumentCopy`. `document-copies.ts` holds the fixed file
   names, which say only the kind of document, and empties the folder; each new copy does that first.
-  Not wired yet: sharing (#478), opening a PDF, and the emptying at the start, in a restore and in
-  the purge.
+  Step 1b of the start cleanup empties the folder at every start, with or without a restore marker.
+  Not wired yet: sharing (#478), opening a PDF, and the emptying in a restore and in the purge.
 
 ## Tooling
 
