@@ -99,6 +99,7 @@ describe('public API (src/index.ts)', () => {
       'checkBackupManifestCaps',
       'checkContactPatch',
       'checkDevicePatch',
+      'checkDocumentPatch',
       'checkPhotoPatch',
       'checkPropertyPatch',
       'checkRestoreHeader',
@@ -220,6 +221,18 @@ describe('public API (src/index.ts)', () => {
       value: { name: 'Therme', model: null, installedAt: undefined },
     });
     expect(publicApi.checkDevicePatch({ installedAt: '2027-02-30' }).ok).toBe(false);
+  });
+
+  // The same for a Document (heimro, "Dokument bearbeiten", #475), whose form also checks a typed
+  // day or amount before saving.
+  it('cleans a document patch as the repository stores it', () => {
+    expect(publicApi.checkDocumentPatch({ title: ' Rechnung\n', vendor: ' ' })).toMatchObject({
+      ok: true,
+      value: { title: 'Rechnung', vendor: null, date: undefined },
+    });
+    expect(
+      publicApi.checkDocumentPatch({ date: '2027-02-03', warrantyUntil: '2027-02-02' }).ok,
+    ).toBe(false);
   });
 
   // The references and the largest distance the photo editor offers and checks (heimro, #224).

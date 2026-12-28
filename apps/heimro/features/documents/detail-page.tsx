@@ -1,6 +1,6 @@
 /**
- * What the pages of a contact (#473) and a device (#474) are made of: the frame with the name as
- * heading, details that can be selected for copying, and sections with linked rows. A part that
+ * What the pages of a contact (#473), a device (#474) and a document (#475) are made of: the frame
+ * with the name as heading, details that can be selected for copying, and sections with linked rows. A part that
  * could not be read explains itself in its place, so the rest of the page stays within reach.
  */
 import type { ReactNode } from 'react';
@@ -75,6 +75,41 @@ export function LinkedPart<Value>({
         children(part.value)
       )}
     </View>
+  );
+}
+
+/**
+ * What is linked, such as a room, as a detail: nothing for none, or why it could not be read. With
+ * `open`, a button below leads to its page.
+ */
+export function LinkedField<Value>({
+  label,
+  part,
+  textOf,
+  reload,
+  open,
+}: {
+  readonly label: string;
+  readonly part: PartRead<Value | null>;
+  readonly textOf: (value: Value) => string;
+  readonly reload: () => void;
+  readonly open?: { readonly label: string; readonly onOpen: (value: Value) => void };
+}) {
+  if (part.kind === 'failed') {
+    return (
+      <LinkedPart title={label} part={part} reload={reload}>
+        {() => null}
+      </LinkedPart>
+    );
+  }
+  const { value } = part;
+  if (value === null) return null;
+  return (
+    <DetailField label={label} value={textOf(value)}>
+      {open === undefined ? null : (
+        <ActionButton label={open.label} onPress={() => open.onOpen(value)} />
+      )}
+    </DetailField>
   );
 }
 

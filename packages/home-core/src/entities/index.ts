@@ -102,6 +102,7 @@ export {
   type DevicePatch,
 } from './device';
 export {
+  checkDocumentPatch,
   DOCUMENT_KINDS,
   type Document,
   type DocumentFileType,

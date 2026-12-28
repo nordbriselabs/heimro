@@ -118,6 +118,15 @@ export function readDeviceEntries(
   return entries.sort((a, b) => compareNames(a.device.name, b.device.name));
 }
 
+/** The active room `roomId` of the home `propertyId`; null if there is none, as in the trash. */
+export function readRoom(
+  repositories: Repositories,
+  propertyId: EntityId,
+  roomId: EntityId,
+): RoomName | null {
+  return readRooms(repositories, propertyId).find(({ id }) => id === roomId) ?? null;
+}
+
 /** Every room of the home `propertyId`, by floor, in the stored order. */
 export function readRooms(repositories: Repositories, propertyId: EntityId): readonly RoomName[] {
   const rooms = repositories.floor

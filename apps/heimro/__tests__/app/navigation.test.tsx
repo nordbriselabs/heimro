@@ -17,6 +17,8 @@ import CreateContactRoute from '../../app/(tabs)/documents/contact/new';
 import DeviceDetailRoute from '../../app/(tabs)/documents/device/[deviceId]';
 import EditDeviceRoute from '../../app/(tabs)/documents/device/edit';
 import CreateDeviceRoute from '../../app/(tabs)/documents/device/new';
+import DocumentDetailRoute from '../../app/(tabs)/documents/document/[documentId]';
+import EditDocumentRoute from '../../app/(tabs)/documents/document/edit';
 import DocumentsTab from '../../app/(tabs)/documents/index';
 import * as MoreStackLayout from '../../app/(tabs)/more/_layout';
 import BackupRoute from '../../app/(tabs)/more/backup';
@@ -45,10 +47,14 @@ import * as dataAccessContext from '../../services/data-access/data-access-conte
 import { spyOnAlert } from '../../test-support/alert-spy';
 import { fakeContactStore } from '../../test-support/fake-contact-store';
 import { fakeDeviceStore } from '../../test-support/fake-device-store';
+import { fakeDocumentStore } from '../../test-support/fake-document-store';
 import {
   fakeReadAccess,
   syntheticContact,
+  syntheticDocument,
+  syntheticFloor,
   syntheticProperty,
+  syntheticRoom,
 } from '../../test-support/fake-read-access';
 
 // The IDs of the synthetic room and wall in the start below.
@@ -249,6 +255,8 @@ const ROUTES = {
   '(tabs)/search': SearchTab,
   '(tabs)/documents/_layout': DocumentsStackLayout,
   '(tabs)/documents/index': DocumentsTab,
+  '(tabs)/documents/document/[documentId]': DocumentDetailRoute,
+  '(tabs)/documents/document/edit': EditDocumentRoute,
   '(tabs)/documents/contact/[contactId]': ContactDetailRoute,
   '(tabs)/documents/contact/new': CreateContactRoute,
   '(tabs)/documents/contact/edit': EditContactRoute,
@@ -302,6 +310,32 @@ describe('navigation', () => {
     await fireEvent.press(screen.getAllByLabelText('Dokumente')[0]!);
 
     expect(await screen.findByText('Rechnung 2')).toBeOnTheScreen();
+  });
+
+  it('leads from a document to its room on the Home tab, with the overview below (#475)', async () => {
+    const houseId = '01900000-0000-7000-8000-0000000000a1';
+    const documentId = '01900000-0000-7000-8000-0000000000f1';
+    const documents = [syntheticDocument(documentId, houseId, { roomId: KITCHEN_ID })];
+    const store = fakeDocumentStore({
+      properties: [syntheticProperty(houseId, 'Haus Muster')],
+      floors: [syntheticFloor(GROUND_FLOOR_ID, houseId, 'Erdgeschoss', 0)],
+      rooms: [syntheticRoom(KITCHEN_ID, 'Küche', GROUND_FLOOR_ID)],
+      documents,
+    });
+    const access = jest.spyOn(dataAccessContext, 'useDataAccess').mockReturnValue(store.access);
+    try {
+      const renderedRouter = await renderRouter(ROUTES, {
+        initialUrl: `/documents/document/${documentId}`,
+      });
+
+      await fireEvent.press(screen.getByRole('button', { name: 'Raum öffnen' }));
+      expect(renderedRouter.getPathname()).toBe(`/room/${KITCHEN_ID}`);
+      await act(() => router.back());
+
+      expect(renderedRouter.getPathname()).toBe('/');
+    } finally {
+      access.mockRestore();
+    }
   });
 
   it('leads from the Documents tab to creating a home, also while Home shows another screen', async () => {

@@ -1047,6 +1047,8 @@ export const de = {
     createContactLabel: 'Kontakt anlegen',
     // Read by screen readers after a contact's row.
     contactHint: 'Öffnet den Kontakt.',
+    // Read by screen readers after a document's row.
+    documentHint: 'Öffnet das Dokument.',
     // A document without a date; it stands below the dated ones.
     undated: 'Ohne Datum',
     // A device that stands in no room.
@@ -1222,6 +1224,59 @@ export const de = {
       property:
         'Nicht gespeichert. Das Zuhause wurde inzwischen gelöscht. Die Eingaben bleiben hier stehen. Liegt das Zuhause noch im Papierkorb, es unter „Mehr“ wiederherstellen, dann hier erneut „Speichern“ tippen.',
     },
+    // After "Neu laden" found that an uncertain save did not land; saving is open again.
+    notSaved:
+      'Nicht gespeichert. Heimro hat nachgesehen: Die Eingaben sind noch nicht übernommen. Erneut „Speichern“ tippen.',
+  },
+  // The page of a document (F5, #475). The labels of its other details are those of
+  // `documentForm.label`.
+  documentDetail: {
+    title: 'Dokument',
+    edit: 'Bearbeiten',
+    // The amount comes with its currency sign.
+    amount: 'Betrag',
+    room: 'Raum',
+    device: 'Gerät',
+    // Above the reason why the linked contact could not be read.
+    contact: 'Kontakt',
+    openRoom: 'Raum öffnen',
+    openDevice: 'Gerät öffnen',
+    openContact: 'Kontakt öffnen',
+  },
+  // Changing the details of a document (F5, #475). A text that is too long or has control characters
+  // shares the texts of `contactForm.issue`, a day those of `deviceForm.issue`.
+  documentForm: {
+    editTitle: 'Dokument bearbeiten',
+    intro: 'Nötig ist nur der Titel, alles andere ist freiwillig.',
+    label: {
+      title: 'Titel',
+      kind: 'Art',
+      vendor: 'Händler oder Handwerker',
+      date: 'Datum',
+      amountCents: 'Betrag in Euro',
+      warrantyUntil: 'Garantie bis',
+    },
+    save: 'Speichern',
+    // Below a field while nothing is wrong with it.
+    amountHint: 'Cent mit Komma, zum Beispiel 1.234,56. Bei einer Gutschrift ein Minus davor.',
+    // Below the vendor's name, which stands as a text while a contact is linked.
+    vendorFromContact:
+      'Der Name kommt vom verknüpften Kontakt und lässt sich hier nicht ändern. Die Verknüpfung bleibt beim Speichern erhalten.',
+    // Next to a field: why it was not saved, and how to fix it.
+    issue: {
+      noTitle: 'Der Titel fehlt. Einen Titel eingeben, zum Beispiel Rechnung Heizung.',
+      warrantyBeforeDate:
+        'Das Garantieende liegt vor dem Datum des Dokuments. Eines der beiden ändern.',
+      amountAmbiguous:
+        'Dieser Betrag lässt sich verschieden lesen. Cent immer mit Komma abtrennen, zum Beispiel 12,50 oder 1.234,00.',
+      amountUnreadable:
+        'Heimro kann diesen Betrag nicht lesen. Nur Ziffern eingeben, nach dem Komma höchstens zwei, zum Beispiel 12,50 oder 1.234,56.',
+      amountOutOfRange: 'Der Betrag liegt nicht zwischen {{min}} und {{max}}. Den Betrag prüfen.',
+    },
+    // Above the save button, as the marked fields may be out of view; `fields` lists their labels.
+    refused: 'Nicht gespeichert. Diese Angaben prüfen: {{fields}}.',
+    // Above the save button: the document was deleted while the form was open.
+    gone: 'Nicht gespeichert. Dieses Dokument wurde inzwischen gelöscht. Die Eingaben bleiben hier stehen. Liegt das Dokument noch im Papierkorb, es unter „Mehr“ wiederherstellen, dann hier erneut „Speichern“ tippen.',
     // After "Neu laden" found that an uncertain save did not land; saving is open again.
     notSaved:
       'Nicht gespeichert. Heimro hat nachgesehen: Die Eingaben sind noch nicht übernommen. Erneut „Speichern“ tippen.',
@@ -1457,11 +1512,16 @@ export const de = {
       notFound:
         'Dieses Gerät gibt es nicht mehr, zum Beispiel weil es gelöscht wurde. Zurück zur Liste gehen und ein anderes auswählen.',
     },
+    document: {
+      notFoundTitle: 'Dokument nicht gefunden',
+      notFound:
+        'Dieses Dokument gibt es nicht mehr, zum Beispiel weil es gelöscht wurde. Zurück zur Liste gehen und ein anderes auswählen.',
+    },
     dataUnavailableTitle: 'Daten nicht geladen',
     dataUnavailable:
       'Heimro konnte die Daten beim Start nicht öffnen und zeigt deshalb nichts an. Heimro hat die Daten nicht gelöscht. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen.',
     toHome: 'Zu Home',
-    // In place of `toHome` for a contact or device, whose list is on the Documents tab.
+    // In place of `toHome` for a contact, device or document, whose list is on the Documents tab.
     toDocuments: 'Zurück zur Liste',
   },
   supportData: {
