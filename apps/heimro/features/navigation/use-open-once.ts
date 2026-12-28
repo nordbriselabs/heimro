@@ -1,6 +1,7 @@
 /**
  * Makes a button that opens a form open it only once, also on a double tap: `router.push` puts a
- * second form on top of the first, and after saving, the one below would show the old values.
+ * second form on top of the first, and after saving, the one below would show the old values, or be
+ * empty and invite the user to create the same thing twice.
  */
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useRef } from 'react';

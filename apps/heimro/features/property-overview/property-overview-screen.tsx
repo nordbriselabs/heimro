@@ -7,7 +7,7 @@
  * state that shows no rooms explains why and offers the next step where there is one
  * (`apps/heimro/CLAUDE.md` → "Error messages"). Coming back to the tab reads the overview again.
  */
-import type { Property, Room } from '@nordbrise/home-core';
+import type { EntityId, Property, Room } from '@nordbrise/home-core';
 import type { ParseKeys } from 'i18next';
 import { router } from 'expo-router';
 import { useCallback, useMemo, useRef, useState } from 'react';
@@ -121,7 +121,11 @@ function Overview({
 }) {
   const { t } = useTranslation();
   const params = { propertyId: property.id };
-  const createFloor = () => router.push({ pathname: CREATE_FLOOR_ROUTE, params });
+  const createFloor = useOpenOnce(() => router.push({ pathname: CREATE_FLOOR_ROUTE, params }));
+  // One lock for every section, so quick taps on two of them open one form, too.
+  const createRoom = useOpenOnce((floorId: EntityId) =>
+    router.push({ pathname: CREATE_ROOM_ROUTE, params: { floorId } }),
+  );
   const editFloors = useOpenOnce(() => router.push({ pathname: EDIT_FLOORS_ROUTE, params }));
   if (sections.length === 0) {
     return (
@@ -159,9 +163,7 @@ function Overview({
             label={t('propertyOverview.createRoom')}
             // Every section has this button: the label for screen readers names the floor.
             accessibilityLabel={t('propertyOverview.createRoomOn', { floor: section.floor.name })}
-            onPress={() =>
-              router.push({ pathname: CREATE_ROOM_ROUTE, params: { floorId: section.floor.id } })
-            }
+            onPress={() => createRoom(section.floor.id)}
           />
         </View>
       ))}

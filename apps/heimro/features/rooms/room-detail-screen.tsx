@@ -91,6 +91,7 @@ function RoomDetail({
   const { t } = useTranslation();
   const params = { roomId: room.id };
   const rename = useOpenOnce(() => router.push({ pathname: RENAME_ROOM_ROUTE, params }));
+  const createWall = useOpenOnce(() => router.push({ pathname: CREATE_WALL_ROUTE, params }));
   // One flow for the Room and its Walls, so the screen never shows two delete dialogs. The Room's
   // delete leads back to Home; a Wall's keeps the Room and reads its Walls and summaries again.
   const startDelete = useCascadeDelete({
@@ -138,10 +139,7 @@ function RoomDetail({
             />
           </View>
         ))}
-        <ActionButton
-          label={t('roomDetail.createWall')}
-          onPress={() => router.push({ pathname: CREATE_WALL_ROUTE, params })}
-        />
+        <ActionButton label={t('roomDetail.createWall')} onPress={createWall} />
       </View>
     </ScrollView>
   );

@@ -97,6 +97,9 @@ function FloorList({
   const [list, setList] = useState<FloorListRead>(() => readFloors(repositories, propertyId));
   const [failedSave, setFailedSave] = useState<FailedSave | null>(null);
   const [moved, setMoved] = useState<Moved | null>(null);
+  const createFloor = useOpenOnce(() =>
+    router.push({ pathname: CREATE_FLOOR_ROUTE, params: { propertyId } }),
+  );
   // Set with `failedSave`, at once, so no second tap writes before the next render hides the
   // buttons; read by the stable `reload` too.
   const lock = useRef<SaveLock>('none');
@@ -195,12 +198,7 @@ function FloorList({
           onDelete={() => deleteFloor(floor)}
         />
       ))}
-      {writesHidden ? null : (
-        <ActionButton
-          label={t('floorEdit.create')}
-          onPress={() => router.push({ pathname: CREATE_FLOOR_ROUTE, params: { propertyId } })}
-        />
-      )}
+      {writesHidden ? null : <ActionButton label={t('floorEdit.create')} onPress={createFloor} />}
     </ScrollView>
   );
 }
