@@ -184,6 +184,26 @@ describe('the page of a contact', () => {
     expect(screen.getByText('Neue Firma')).toBeOnTheScreen();
   });
 
+  it('opens one form for a double tap on "Bearbeiten", and another one later', async () => {
+    const rendered = await open(newStore());
+    const edit = screen.getByRole('button', { name: 'Bearbeiten' });
+    // Both taps before the next render.
+    await act(() => {
+      edit.props.onClick({ stopPropagation: () => undefined });
+      edit.props.onClick({ stopPropagation: () => undefined });
+    });
+    expect(rendered.getPathname()).toBe('/documents/contact/edit');
+    await fireEvent.changeText(screen.getByLabelText('Firma'), 'Neue Firma');
+    await press('Speichern');
+
+    // No second form with the old values below the first one.
+    expect(rendered.getPathname()).toBe(DETAIL_ROUTE);
+    expect(screen.getByText('Neue Firma')).toBeOnTheScreen();
+
+    await press('Bearbeiten');
+    expect(rendered.getPathname()).toBe('/documents/contact/edit');
+  });
+
   it('leads back to the list when the contact is gone', async () => {
     const rendered = await open(newStore({}, { contacts: [] }));
 
