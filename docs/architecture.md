@@ -125,10 +125,12 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
 - **Live data is only ever in `data/` (ADR-0056).** If the data that wins cannot be renamed to `data/`, the
   app stays closed with `restore-recovery-failed` and tries the rename again at every start. It never opens
   or copies another data folder; the backup screen shares what is on the device.
-- **Restore without existing data (ADR-0057; the running restore is not built yet: #371):** with
-  `snapshots/` but no `data/`, the backup is checked and gets its number while it is still in
-  `restore-staging/`. Then one rename makes it `data/`. There is no marker, no safety backup, no leftover
-  cleanup and no copy in `snapshots/`. The start repair knows that state (`restore-recovery.ts`): a staging
+- **Restore without existing data (ADR-0057):** with `snapshots/` but no `data/`, the backup is checked
+  and gets its number while it is still in `restore-staging/`. Then one rename makes it `data/`. There is
+  no marker, no safety backup, no leftover cleanup and no copy in `snapshots/`. `run-restore-without-data.ts`
+  runs it, over a start of its own (`beginRestoreWithoutData`) that accepts only this state
+  (`missing-data-look.ts`); `expo-restore-without-data.ts` wires the device. No screen calls it yet
+  (#518). The start repair knows that state (`restore-recovery.ts`): a staging
   with a number becomes `data/`, and the user is told "restored" without a marker. One without a number
   goes aside as `data.damaged-<ms>-unused/` or `data.damaged-<ms>/`, so the state is the one from before,
   and the user is told so with a text of its own, over `data-folder-unexpected`. From right

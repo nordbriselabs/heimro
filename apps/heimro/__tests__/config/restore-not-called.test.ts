@@ -17,7 +17,8 @@ declare const __dirname: string;
 const APP_ROOT = `${__dirname}/../..`;
 
 /** The end of an import path that leads to the restore, with its closing quote. */
-const RESTORE_IMPORT = /\/(?:expo-restore|run-restore|restore-to-marker|restore-start)['"`]/;
+const RESTORE_IMPORT =
+  /\/(?:(?:expo|run)-restore(?:-without-data)?|restore-to-marker|restore-start)['"`]/;
 
 /** Every file below `folder`, a path from the app's root. */
 function filesBelow(folder: string): string[] {
@@ -42,6 +43,11 @@ describe('the restore in the running app', () => {
   });
 
   it('would be found', () => {
-    expect(callers(filesBelow('services/backup'))).toContain('services/backup/expo-restore.ts');
+    expect(callers(filesBelow('services/backup'))).toEqual(
+      expect.arrayContaining([
+        'services/backup/expo-restore.ts',
+        'services/backup/expo-restore-without-data.ts',
+      ]),
+    );
   });
 });

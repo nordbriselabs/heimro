@@ -25,7 +25,8 @@ import {
   SAFETY_BACKUPS_FOLDER,
   SAFETY_ZIP,
 } from './backup-layout';
-import type { RestoreNumberFiles } from './restore-number';
+import type { RestoreMarkerFile } from './restore-marker';
+import { readRestoreNumber, type RestoreNumberFiles } from './restore-number';
 import { STORED_FILES_FOLDER } from './snapshot-files';
 
 /**
@@ -86,7 +87,6 @@ export interface RestorePaths {
   readonly rollbackMarker: string;
   readonly checkStarted: string;
   readonly database: string;
-  readonly databaseLog: string;
   readonly storedFiles: string;
   readonly pendingZip: string;
   readonly safetyZip: string;
@@ -108,7 +108,6 @@ export function restorePaths(documentDirectory: string): RestorePaths {
     rollbackMarker: inDocuments(RESTORE_ROLLBACK_MARKER_FILE),
     checkStarted: inDocuments(RESTORE_CHECK_STARTED),
     database: joinPath(data, DATABASE_FILE),
-    databaseLog: databaseLogIn(data),
     storedFiles: joinPath(data, STORED_FILES_FOLDER),
     pendingZip: joinPath(safety, PENDING_ZIP),
     safetyZip: joinPath(safety, SAFETY_ZIP),
@@ -190,6 +189,41 @@ export function confirmingEntries(files: RestoreSwapFiles): ConfirmingEntries {
       return nameFor(free);
     },
   };
+}
+
+/**
+ * Throws unless `file` is a regular file of its size at its own path in `folder`, the `files/` of a
+ * data folder.
+ */
+export function confirmStoredFile(
+  entries: ConfirmingEntries,
+  folder: string,
+  file: RestoreMarkerFile,
+): void {
+  const size = entries.confirm(joinPath(folder, file.path), 'file');
+  if (size !== file.size) throw new RestoreSwapPathRefusedError('unexpected-entry');
+}
+
+/** Whether the `home.db-wal` in `folder` is missing or empty. Throws for another entry there. */
+export function isDatabaseLogEmpty(entries: ConfirmingEntries, folder: string): boolean {
+  const log = databaseLogIn(folder);
+  return entries.isFree(log) || entries.confirm(log, 'file') === 0;
+}
+
+/**
+ * True if `folder` surely holds no number of a restore: none in the header of `home.db`, and no log that
+ * could still hold one. Ask only after the connection was closed.
+ *
+ * @throws whatever keeps it from being read; nothing is known then.
+ */
+export async function surelyHasNoNumber(
+  files: RestoreNumberFiles,
+  entries: ConfirmingEntries,
+  folder: string,
+): Promise<boolean> {
+  const reading = await readRestoreNumber(files, folder);
+  if (reading.status === 'failed') throw reading.error;
+  return reading.status === 'none' && isDatabaseLogEmpty(entries, folder);
 }
 
 /** An error's `name`, or its type for anything that is no `Error`. */

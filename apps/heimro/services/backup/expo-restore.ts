@@ -24,11 +24,13 @@ import { createHomeDatabaseStart } from '../database/live-database';
 import { heldDatabase } from '../database/live-database-slot';
 import type { StartedDatabase } from '../database/start-database';
 import { removeLiveDocumentCopies } from '../documents/expo-document-copies';
+import type { BackupExclusion } from '../files/backup-exclusion';
 import {
   createDeviceBackupExclusion,
   isBackupExclusionUnavailable,
 } from '../files/expo-backup-exclusion';
 import { appFileSaveGuard } from '../files/file-save-guard';
+import type { FileStat } from '../files/file-stat';
 import { lazyFileStat } from '../files/lazy-file-stat';
 import { resetCountersOfReplacedData } from '../housekeeping/replaced-data-counters';
 import { appDataLock } from './data-lock';
@@ -51,6 +53,7 @@ import {
 import { createExpoStagingFiles } from './expo-staging-files';
 import { installedBuild } from './expo-start-cleanup';
 import { createExpoSupportDataFiles } from './expo-support-data';
+import type { LeftoverFiles } from './leftover-cleanup';
 import { keepNoticeTrueAfterRestore } from './restore-notice';
 import { prepareRestore } from './restore-preparation';
 import { databaseStartReport, reportRestoreInDevelopment } from './restore-recovery-log';
@@ -106,13 +109,21 @@ export interface LiveRestoreResult {
  *   `runRestore` throws for a wiring error, before anything was changed. Its text may hold a path: show
  *   and log only a fixed one.
  */
-export async function runLiveRestore(request: LiveRestoreRequest): Promise<LiveRestoreResult> {
+export function runLiveRestore(request: LiveRestoreRequest): Promise<LiveRestoreResult> {
+  return unlessStuck(request, () => runRestore(liveOptions(request)));
+}
+
+/**
+ * Runs `restore` unless an earlier backup or restore hangs; `onStuck` is told if one hangs now. Shared
+ * with the restore without existing data (`expo-restore-without-data.ts`).
+ */
+export async function unlessStuck(
+  { onStuck }: Pick<LiveRestoreRequest, 'onStuck'>,
+  restore: () => Promise<RestoreOutcome>,
+): Promise<LiveRestoreResult> {
   const outcome = checkIsStuck()
     ? ({ status: 'refused', reason: 'check-stuck' } as const)
-    : await toldIfStuck(
-        () => request.onStuck(),
-        () => runRestore(liveOptions(request)),
-      );
+    : await toldIfStuck(() => onStuck(), restore);
   return { outcome, database: heldDatabase() };
 }
 
@@ -127,11 +138,18 @@ export async function runLiveRestore(request: LiveRestoreRequest): Promise<LiveR
 export function startLiveRestore(
   request: Omit<LiveRestoreRequest, keyof RestoreProgress>,
 ): Promise<LiveRestoreResult | null> | null {
+  return showLiveRestore((progress) => runLiveRestore({ ...request, ...progress }));
+}
+
+/** Shows `run` as `startLiveRestore` says. */
+export function showLiveRestore(
+  run: (progress: RestoreProgress) => Promise<LiveRestoreResult>,
+): Promise<LiveRestoreResult | null> | null {
   if (appStartPhase().kind === 'repairing') return null;
   return runShownRestore(
     (progress) => {
       noteRestoreStarted();
-      return runLiveRestore({ ...request, ...progress });
+      return run(progress);
     },
     () =>
       reportRestoreInDevelopment({
@@ -146,20 +164,62 @@ export function startLiveRestore(
  * Drops what speaks of the replaced data: an untold result of the start repair, a waiting notice about
  * an interrupted restore, and the counters. Entries set aside are still told.
  */
-function forgetReplacedData(): void {
+export function forgetReplacedData(): void {
   keepNoticeTrueAfterRestore();
   forgetRepairResult();
   resetCountersOfReplacedData();
 }
 
+/** The adapters that every step of one restore shares. */
+export interface LiveRestoreAdapters {
+  readonly fileStat: FileStat;
+  readonly leftoverFiles: LeftoverFiles;
+  /**
+   * One instance for R2 and R9: it remembers whether the native module could be loaded, so a staging
+   * that R2 excluded from the device backup can never become `data/` unnoticed (ADR-0039 §3).
+   */
+  readonly backupExclusion: BackupExclusion;
+}
+
+/** The adapters of one restore. Loads no native module itself. */
+export function createLiveRestoreAdapters(): LiveRestoreAdapters {
+  return {
+    fileStat: lazyFileStat(loadStoredFileStat),
+    leftoverFiles: createExpoLeftoverFiles(loadStoredFileStat),
+    backupExclusion: createDeviceBackupExclusion(),
+  };
+}
+
+/** R1–R7 on the device. */
+export function livePreparation(
+  { picked, onProgress }: Pick<LiveRestoreRequest, 'picked' | 'onProgress'>,
+  { fileStat, leftoverFiles, backupExclusion }: LiveRestoreAdapters,
+): RestoreToMarkerOptions<never>['prepare'] {
+  return (step) =>
+    prepareRestore({
+      ...step,
+      picked,
+      stagingFiles: createExpoStagingFiles(fileStat),
+      cleanupFiles: leftoverFiles,
+      dataFiles: createExpoSupportDataFiles(),
+      createSha256: createNobleSha256,
+      availableDiskSpace: () => Paths.availableDiskSpace,
+      onProgress,
+      backupExclusion,
+      liveDatabase: () => heldDatabase()?.connection?.database ?? null,
+      readStagedHeader: readDatabaseHeader,
+      createOpenCheckCopy: createExpoOpenCheckCopy,
+      openScratchDatabase: openExpoScratchDatabase,
+      clock: systemClock,
+      report: reportRestoreInDevelopment,
+    });
+}
+
 /** The dependencies of one restore. Loads, opens and changes nothing itself. */
 function liveOptions(request: LiveRestoreRequest): RunRestoreOptions<RestoredConnection> {
   const report = reportRestoreInDevelopment;
-  const fileStat = lazyFileStat(loadStoredFileStat);
-  const leftoverFiles = createExpoLeftoverFiles(loadStoredFileStat);
-  // One instance for R2 and R9: it remembers whether the native module could be loaded, so a staging
-  // that R2 excluded from the device backup can never become `data/` unnoticed (ADR-0039 §3).
-  const backupExclusion = createDeviceBackupExclusion();
+  const adapters = createLiveRestoreAdapters();
+  const { fileStat, leftoverFiles, backupExclusion } = adapters;
   const onStuck = (): void => markCheckStuck();
   const homeStart = createHomeDatabaseStart((error) => report(databaseStartReport(error)));
   return {
@@ -177,24 +237,7 @@ function liveOptions(request: LiveRestoreRequest): RunRestoreOptions<RestoredCon
       loadLatch: loadRestoreLatch,
       onWaitingForSave: request.onWaitingForSave,
     },
-    prepare: (step) =>
-      prepareRestore({
-        ...step,
-        picked: request.picked,
-        stagingFiles: createExpoStagingFiles(fileStat),
-        cleanupFiles: leftoverFiles,
-        dataFiles: createExpoSupportDataFiles(),
-        createSha256: createNobleSha256,
-        availableDiskSpace: () => Paths.availableDiskSpace,
-        onProgress: request.onProgress,
-        backupExclusion,
-        liveDatabase: () => heldDatabase()?.connection?.database ?? null,
-        readStagedHeader: readDatabaseHeader,
-        createOpenCheckCopy: createExpoOpenCheckCopy,
-        openScratchDatabase: openExpoScratchDatabase,
-        clock: systemClock,
-        report,
-      }),
+    prepare: livePreparation(request, adapters),
     safetyBackup: runLiveRestoreSafetyBackup,
     questions: request.questions,
     blockedNote: createLiveBlockedNote(installedBuild()),

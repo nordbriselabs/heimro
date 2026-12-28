@@ -29,6 +29,10 @@ const KNOWN_NAMES: ReadonlySet<string> = new Set([
   // Reports of the running restore after its marker (`run-restore.ts`).
   'RestoreStepUnexpectedError',
   'RestoreStartRefused',
+  // The same without existing data (`run-restore-without-data.ts`).
+  'StagedSchemaNotLatestError',
+  'DataNotMissingError',
+  'NumberNotInFileError',
   // Reports of the running restore up to its marker, R8 included, without an error behind them.
   'SafetyBackupEstimateIncomplete',
   'RestoreStagingFailure',

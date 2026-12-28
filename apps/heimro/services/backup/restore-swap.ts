@@ -86,21 +86,21 @@
  * or a file name (ADR-0012 §11, ADR-0025 §6).
  */
 import { RestoredConnectionNotClosedError } from '../database/close-confirmed';
-import { joinPath } from '../database/paths';
 import {
   removeDocumentCopiesSafely,
   type ReportDocumentCopiesError,
 } from '../documents/document-copies';
 import { ZIP_SUFFIX } from './backup-layout';
 import type { ReportBackup } from './backup-service';
-import type { RestoreMarker, RestoreMarkerFile } from './restore-marker';
-import { readRestoreNumber } from './restore-number';
+import type { RestoreMarker } from './restore-marker';
 import {
   confirmingEntries,
+  confirmStoredFile,
   nameOf,
   restorePaths,
   RestoreSwapPathRefusedError,
   STEP_FAILED_CODE,
+  surelyHasNoNumber,
   type ConfirmingEntries,
   type RestorePaths,
   type RestoreSwapFiles,
@@ -510,21 +510,12 @@ async function checkRestoredData<Connection>(
     if (!(await database.quickCheck(connection))) return { passed: false, reason, error: null };
 
     reason = 'files';
-    for (const file of marker.files) checkStoredFile(run, file);
+    for (const file of marker.files) confirmStoredFile(entries, paths.storedFiles, file);
     return { passed: true, connection };
   } catch (error) {
     if (error instanceof RestoredConnectionNotClosedError) run.notClosed = { error };
     return { passed: false, reason, error };
   }
-}
-
-/** Throws unless `file` is a regular file of its size at `data/files/<path>`. */
-function checkStoredFile<Connection>(
-  { paths, entries }: SwapRun<Connection>,
-  file: RestoreMarkerFile,
-): void {
-  const size = entries.confirm(joinPath(paths.storedFiles, file.path), 'file');
-  if (size !== file.size) throw new RestoreSwapPathRefusedError('unexpected-entry');
 }
 
 /**
@@ -547,17 +538,10 @@ async function writeNumber<Connection>(
   }
 }
 
-/**
- * True only if `data/` surely holds no number: none in the header of `home.db`, and no log that could
- * still hold one. False in doubt; a failed look is reported.
- */
+/** True only if `data/` surely holds no number. False in doubt; a failed look is reported. */
 async function showsNoNumber<Connection>(run: SwapRun<Connection>): Promise<boolean> {
-  const { paths, entries } = run;
   try {
-    const reading = await readRestoreNumber(run.options.files, paths.data);
-    if (reading.status === 'failed') throw reading.error;
-    if (reading.status === 'number') return false;
-    return entries.isFree(paths.databaseLog) || entries.confirm(paths.databaseLog, 'file') === 0;
+    return await surelyHasNoNumber(run.options.files, run.entries, run.paths.data);
   } catch (error) {
     run.options.report({ name: nameOf(error), code: STEP_FAILED_CODE, step: READ_NUMBER_STEP });
     return false;

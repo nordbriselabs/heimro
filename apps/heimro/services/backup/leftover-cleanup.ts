@@ -560,8 +560,10 @@ function isEmptyFolder(files: LeftoverFiles, path: string): boolean {
  * before it creates `files/`, so only then R2 had just begun. Everything else may have been used, also
  * a `home.db` that is missing or cut short.
  *
- * A restore itself never leaves a log with content here, wherever it ends: `checkStagedBackup` writes
- * without one (ADR-0053, addendum of #421).
+ * Up to the end of R7 a restore leaves no log with content here, wherever it ends: `checkStagedBackup`
+ * writes without one (ADR-0053, addendum of #421). Only a restore without existing data writes on: the
+ * connection of its check uses WAL, so if the app ends while the number is written, the number can be in the
+ * log only (ADR-0057 §2). The folder then counts as possibly used, although it was not: the safe direction.
  *
  * The start repair has the same rule over its own adapters (`stagingWasNeverUsed` in
  * `restore-recovery.ts`). `restore-recovery-without-data.test.ts` runs both against the same cases.

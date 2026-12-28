@@ -17,20 +17,24 @@
  * the runtime count, that an earlier runtime existed; the latch, a connection that a repair left
  * open and the slot does not name.
  *
- * Pure over injected dependencies. `restore-to-marker.ts` runs it as its R0.
+ * Pure over injected dependencies. `restore-to-marker.ts` runs it as its R0. A restore without existing
+ * data has its own start here, `beginRestoreWithoutData`.
  */
 import { dataFolderIsInPlace } from '../database/data-folder';
 import { heldDatabase, type SlotScope } from '../database/live-database-slot';
 import { databaseLayout } from '../database/paths';
-import { restoreRecoveryNeed } from '../database/restore-recovery-need';
+import { namesNeedRecovery, restoreRecoveryNeed } from '../database/restore-recovery-need';
 import type { StartedDatabase } from '../database/start-database';
 import type { FileSaveGuard } from '../files/file-save-guard';
+import { reportingThatNeverThrows, type ReportError } from '../report-safely';
 import { CANCELLED } from './backup-service';
 import type { DataLock } from './data-lock';
 import { runDataOperation, type DataOperationOutcome } from './data-operation';
 import { earlierRuntime, type RuntimeCount } from './earlier-runtime';
 import { LeftoverCleanupFailedError, type LeftoverCleanupOptions } from './leftover-cleanup';
+import { isDataMissing } from './missing-data-look';
 import type { RestoreLatch } from './restore-latch';
+import type { RestoreRecoveryFiles } from './restore-recovery';
 import { forgetUntoldNews, type RestoreRecoveryScope } from './restore-recovery-slot';
 
 /** What `beginRestore` needs. */
@@ -73,8 +77,13 @@ export type RestoreStartRefusalReason =
   /** The data folder is in a state that only the start-up recovery may touch. */
   | 'data-folder-unexpected'
   /**
-   * The start could not check the data folder, and remains of an earlier restore are there now, a
-   * marker included: after a full restart the start-up recovery takes care of them.
+   * Only `beginRestoreWithoutData`: the slot holds another start than `data-folder-unexpected`, so there
+   * is data that only a normal restore may replace.
+   */
+  | 'data-not-missing'
+  /**
+   * Remains of an earlier restore are there, a marker included, that the start could not check or that
+   * came after it: after a full restart the start-up recovery takes care of them.
    */
   | 'restore-recovery-needed'
   /** Neither the start nor this look could read the data folder, so nobody knows its state. */
@@ -129,6 +138,75 @@ export async function beginRestore<T>(
   options: BeginRestoreOptions,
   restore: (started: StartedDatabase) => Promise<T>,
 ): Promise<BeginRestoreOutcome<T>> {
+  return withoutOpenSaves(options, () => runUnderLock(options, restore));
+}
+
+/** What `beginRestoreWithoutData` needs: no cleanup, but the files for its look. */
+export interface BeginRestoreWithoutDataOptions extends Omit<BeginRestoreOptions, 'cleanup'> {
+  readonly files: RestoreRecoveryFiles;
+  /** Receives what kept the look from reading the state, for logs in development builds only. */
+  readonly reportError: ReportError;
+}
+
+/**
+ * `beginRestore` for a restore without existing data (ADR-0057 §1 and §2, R0): `restore` runs only if
+ * the start ended as `data-folder-unexpected` and the device shows exactly that state now
+ * (`isDataMissing`).
+ *
+ * **No leftover cleanup:** it would delete older backups and rename `pending.zip`. So nothing is changed
+ * before `restore` runs. Everything else is as for `beginRestore`: open saves, the data lock with writes
+ * blocked, an earlier runtime, and the look at the latch.
+ */
+export async function beginRestoreWithoutData<T>(
+  options: BeginRestoreWithoutDataOptions,
+  restore: (started: StartedDatabase) => Promise<T>,
+): Promise<BeginRestoreOutcome<T>> {
+  const { lock, signal } = options;
+  const scope = options.scope ?? globalThis;
+  let hasTurn = false;
+  const underLock = async (): Promise<BeginRestoreOutcome<T>> => {
+    // A start cancelled while it waited still gets its turn; its mark is long released.
+    if (signal.aborted) return CANCELLED;
+    hasTurn = true;
+    const held = heldDatabase(scope);
+    if (held === undefined) return refused('database-not-started');
+    const reason = whyNotWithoutData(options, held);
+    if (reason !== null) return refused(reason);
+    forgetUntoldNews(scope);
+    return { status: 'done', value: await restore(held) };
+  };
+  return withoutOpenSaves(options, () =>
+    orCancelled(lock.runExclusive(underLock, { blocksWrites: true }), signal, () => !hasTurn),
+  );
+}
+
+/** The checks of `beginRestoreWithoutData` under the data lock; they change nothing. */
+function whyNotWithoutData(
+  options: BeginRestoreWithoutDataOptions,
+  { status, connection }: StartedDatabase,
+): RestoreStartRefusalReason | null {
+  if (status.kind !== 'failed') return 'data-not-missing';
+  if (status.restartRequired) return 'restart-required';
+  if (status.reason === 'restore-recovery-failed') return status.reason;
+  if (status.reason !== 'data-folder-unexpected' || connection !== null) return 'data-not-missing';
+  const { files, reportError } = options;
+  try {
+    if (!isDataMissing(files, 'none')) {
+      const needsRepair = namesNeedRecovery(files.list(files.documentDirectory));
+      return needsRepair ? 'restore-recovery-needed' : 'data-folder-unexpected';
+    }
+  } catch (error) {
+    reportingThatNeverThrows(reportError)(error);
+    return 'data-folder-unknown';
+  }
+  return whyProcessRefuses(options);
+}
+
+/** Runs `run` once no save of a file is open, and lets none open until it settles. */
+async function withoutOpenSaves<T>(
+  options: Pick<BeginRestoreOptions, 'guard' | 'signal' | 'onWaitingForSave'>,
+  run: () => Promise<BeginRestoreOutcome<T>>,
+): Promise<BeginRestoreOutcome<T>> {
   const { guard, signal } = options;
   let toldWaiting = false;
   for (;;) {
@@ -143,7 +221,7 @@ export async function beginRestore<T>(
   }
   // No `await` since `startRestore`, so nothing can throw before the `finally` covers the mark.
   try {
-    return await runUnderLock(options, restore);
+    return await run();
   } finally {
     guard.finishRestore();
   }
@@ -240,7 +318,7 @@ function whyDataFolderRefuses({
 function whyProcessRefuses({
   loadRuntimeCount,
   loadLatch,
-}: BeginRestoreOptions): RestoreStartRefusalReason | null {
+}: Pick<BeginRestoreOptions, 'loadRuntimeCount' | 'loadLatch'>): RestoreStartRefusalReason | null {
   try {
     // Asked here first, since `earlierRuntime` answers a failure with `possible` as well.
     const count = loadRuntimeCount();
