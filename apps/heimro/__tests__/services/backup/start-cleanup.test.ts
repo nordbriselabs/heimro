@@ -16,6 +16,7 @@ import {
   ImageManipulatorCleanupFailedError,
   ImagePickerCleanupFailedError,
   PhotoPipelineCleanupFailedError,
+  PickedCopiesAtStartError,
   runStartCleanup,
   SharedBackupAtStartError,
   STAGING_LOOK_CAP_MS,
@@ -101,6 +102,7 @@ describe('runStartCleanup', () => {
   let emptyImageManipulator: jest.Mock<() => void>;
   let removeSharedBackups: jest.Mock<() => void>;
   let removeDocumentCopies: jest.Mock<(report: (error: unknown) => void) => void>;
+  let emptyPickedCopies: jest.Mock<() => void>;
   let endRestoreBlockedNote: jest.Mock<() => void>;
   let excludeFromDeviceBackup: jest.Mock<(report: ReportDeviceBackup) => void>;
 
@@ -125,6 +127,7 @@ describe('runStartCleanup', () => {
       emptyImageManipulator,
       removeSharedBackups,
       removeDocumentCopies,
+      emptyPickedCopies,
       endRestoreBlockedNote,
       runLeftoverCleanup,
       excludeFromDeviceBackup,
@@ -183,6 +186,11 @@ describe('runStartCleanup', () => {
     });
     removeDocumentCopies = jest.fn<(report: (error: unknown) => void) => void>(() => {
       // Step 1b runs behind the guard and under the data lock (ADR-0060 §8).
+      expect(guardFile.text).toBe(JSON.stringify({ build: BUILD, attempts: 1 }));
+      expect(lock.isBusy()).toBe(true);
+    });
+    emptyPickedCopies = jest.fn<() => void>(() => {
+      // Step 1b runs behind the guard and under the data lock (ADR-0044).
       expect(guardFile.text).toBe(JSON.stringify({ build: BUILD, attempts: 1 }));
       expect(lock.isBusy()).toBe(true);
     });
@@ -611,6 +619,56 @@ describe('runStartCleanup', () => {
       expect(revokeGrants).not.toHaveBeenCalled();
       expect(files.has(PDF_COPY)).toBe(true);
       expect(files.calls).toEqual([]);
+    });
+  });
+
+  describe('emptying <cache>/DocumentPicker/ (ADR-0044 guard 7, step 1b)', () => {
+    it.each([true, false])('runs after document-out/, on a normal start: %s', async (normal) => {
+      normalStart = normal;
+      markShown();
+
+      await runStartCleanup(options());
+
+      expect(emptyPickedCopies).toHaveBeenCalledTimes(1);
+      const [step = 0] = emptyPickedCopies.mock.invocationCallOrder;
+      expect(removeDocumentCopies.mock.invocationCallOrder[0]).toBeLessThan(step);
+      expect(step).toBeLessThan(endRestoreBlockedNote.mock.invocationCallOrder[0] ?? 0);
+      expect(runLeftoverCleanup).toHaveBeenCalledTimes(normal ? 1 : 0);
+      expect(reportError).not.toHaveBeenCalled();
+    });
+
+    it('runs after failed earlier steps, and its own failure skips no other step', async () => {
+      const fail = (): void => {
+        throw new Error(`${SECRET}: EIO`);
+      };
+      removeSharedBackups.mockImplementation(fail);
+      removeDocumentCopies.mockImplementation(fail);
+      emptyPickedCopies.mockImplementation(fail);
+      markShown();
+
+      await expect(runStartCleanup(options())).resolves.toBe('done');
+
+      expect(emptyPickedCopies).toHaveBeenCalledTimes(1);
+      expect(endRestoreBlockedNote).toHaveBeenCalledTimes(1);
+      expect(runLeftoverCleanup).toHaveBeenCalledTimes(1);
+      expect(excludeFromDeviceBackup).toHaveBeenCalledTimes(1);
+      expect(guardFile.text).toBeNull();
+      const reported = reportError.mock.calls.at(-1)?.[0];
+      expect(reported).toBeInstanceOf(PickedCopiesAtStartError);
+      expect(describeStartCleanupError(reported)).toEqual({
+        name: 'PickedCopiesAtStartError',
+        code: 'pickedCopiesAtStartFailed',
+        step: 'picked-copies',
+      });
+    });
+
+    it('is not done when the guard skips the run', async () => {
+      guardFile.text = JSON.stringify({ build: BUILD, attempts: 2 });
+      markShown();
+
+      await expect(runStartCleanup(options())).resolves.toBe('skipped-by-guard');
+
+      expect(emptyPickedCopies).not.toHaveBeenCalled();
     });
   });
 

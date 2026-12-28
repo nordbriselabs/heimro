@@ -383,8 +383,13 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   lasting read permission is stored, and only fixed codes leave the module. Android refuses a URI of
   Heimro's own providers and stops a copy that would leave less than 200 MB free. On iOS the module
   moves the copy the system made; one can still stay behind in `tmp/` (limits: ADR-0044, "Limits we
-  state openly"). Several copies can be in progress, but only one dialog can be open. One adapter may
-  import it, for backups and PDFs; it does not exist yet (#510, #477).
+  state openly"). Several copies can be in progress, but only one dialog can be open. One adapter,
+  `services/files/expo-document-picker.ts`, imports it, for backups and later PDFs (#477). It opens
+  the dialog only once the start cleanup has ended. `services/files/picked-copies.ts` keeps the copies
+  in use as a set in memory; each sweep of the folder spares them, runs before and after every pick
+  and at every start (step 1b), and so also takes a copy that was cut off when the system ended the
+  app. `services/backup/backup-file-choice.ts` keeps the copy of a chosen backup until its restore has
+  ended, or longer if the failure offers "Erneut versuchen". No screen uses it yet (#289).
 - **Photos (ADR-0027):** camera (`expo-camera`) and gallery (`expo-image-picker`) images go
   through `expo-image-manipulator` (upright, long edge ≤ 3000 px, JPEG 0.85), then a pure
   TypeScript step in `apps/heimro/domain/photos/` keeps only the JFIF, ICC and Adobe segments,

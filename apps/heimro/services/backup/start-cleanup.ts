@@ -3,15 +3,16 @@
  * crash guard of §5, it empties `<cache>/support/` on every start (step 1, #250), empties
  * `<cache>/photo-pipeline/`, `<cache>/ImagePicker/`, `<cache>/Camera/` and
  * `<cache>/ImageManipulator/` under the capture lock on every start (step 1a, ADR-0027 §8), empties
- * `<cache>/shared-backup/` and `<cache>/document-out/` on every start (step 1b, ADR-0044, ADR-0060
- * §8), ends the note that `home.db` cannot be read if this start opened it (step 1c, ADR-0052,
- * addendum point 4), runs the leftover cleanup of ADR-0012 §5 on a normal start (step 2) and keeps
- * the backup folders out of the iOS device backup on every start (step 3, ADR-0039 §3). Pure over
- * injected dependencies; `expo-start-cleanup.ts` wires the real ones.
+ * `<cache>/shared-backup/`, `<cache>/document-out/` and `<cache>/DocumentPicker/` on every start
+ * (step 1b, ADR-0044, ADR-0060 §8), ends the note that `home.db` cannot be read if this start opened
+ * it (step 1c, ADR-0052, addendum point 4), runs the leftover cleanup of ADR-0012 §5 on a normal start
+ * (step 2) and keeps the backup folders out of the iOS device backup on every start (step 3, ADR-0039
+ * §3). Pure over injected dependencies; `expo-start-cleanup.ts` wires the real ones.
  *
  * The run never blocks the start and never fails it: `startLiveDatabase()` and the first screen
  * never wait for it or read its outcome, and every error ends in its outcome and in `reportError`.
- * Only the photo picker and the camera's shutter wait for its end (`startCleanupEnded`).
+ * Only the photo picker, the camera's shutter and the file dialog wait for its end
+ * (`startCleanupEnded`).
  */
 import {
   DocumentCopiesCleanupFailedError,
@@ -141,6 +142,11 @@ export interface StartCleanupOptions {
    */
   readonly removeDocumentCopies: (reportError: ReportError) => void;
   /**
+   * Empties `<cache>/DocumentPicker/` with the link-safe removal (`PickedCopies.empty`), which loads
+   * `FileStat` on its first use. May throw; the run reports the error and goes on.
+   */
+  readonly emptyPickedCopies: () => void;
+  /**
    * Deletes the note `<cache>/restore-blocked.json` that `data/home.db` cannot be read, if this start
    * opened it and set the connection up (`endLiveDatabaseNote`). Never throws.
    */
@@ -177,9 +183,9 @@ export interface StartCleanupOptions {
  *    `<cache>/ImageManipulator/` in the same way (ADR-0027 §8 and its addenda on #536 and #542, step
  *    1a). A failure of one is reported and skips neither the others nor the steps after it.
  * 6. On every start, a restore marker or not, empties `<cache>/shared-backup/`, then
- *    `<cache>/document-out/` (ADR-0044, ADR-0060 §8, step 1b). A failure of one is reported and skips
- *    neither the other nor the steps after it. Then ends the note that `home.db` cannot be read, if
- *    this start opened it (ADR-0052, addendum point 4, step 1c).
+ *    `<cache>/document-out/` and `<cache>/DocumentPicker/` (ADR-0044, ADR-0060 §8, step 1b). A failure
+ *    of one is reported and skips neither the others nor the steps after it. Then ends the note that
+ *    `home.db` cannot be read, if this start opened it (ADR-0052, addendum point 4, step 1c).
  * 7. On a normal start only, runs the leftover cleanup (ADR-0025 §1, step 2).
  * 8. On every start, keeps the backup folders out of the iOS device backup (ADR-0039 §3, step 3),
  *    also when an earlier step failed. A failure is reported and changes no outcome.
@@ -226,6 +232,7 @@ async function cleanUpBehindGuard(options: StartCleanupOptions): Promise<StartCl
     await emptyImageManipulatorSafely(options);
     removeSharedBackupsSafely(options);
     removeDocumentCopiesSafely(options);
+    emptyPickedCopiesSafely(options);
     options.endRestoreBlockedNote();
     try {
       if (!options.normalStart()) return 'not-a-normal-start';
@@ -498,6 +505,35 @@ function removeDocumentCopiesSafely(options: StartCleanupOptions): void {
   }
 }
 
+/**
+ * The third folder of step 1b: empties `<cache>/DocumentPicker/` on every start, whatever the data
+ * folder's state (ADR-0044), also when a folder before it failed. That includes a copy that was cut
+ * off when the system ended the app. Never throws: an error is reported as a
+ * `PickedCopiesAtStartError`, so the steps after it still run, and the copies stay until the next pick
+ * or a later run.
+ */
+function emptyPickedCopiesSafely(options: StartCleanupOptions): void {
+  try {
+    options.emptyPickedCopies();
+  } catch (error) {
+    options.reportError(new PickedCopiesAtStartError(error));
+  }
+}
+
+/**
+ * Step 1b of the run, emptying `<cache>/DocumentPicker/`, failed. `message` is fixed and holds no
+ * path; the original error is the `cause`, which is never logged (ADR-0025 §6).
+ */
+export class PickedCopiesAtStartError extends Error {
+  override readonly name = 'PickedCopiesAtStartError';
+  readonly code = 'pickedCopiesAtStartFailed';
+  readonly step = 'picked-copies';
+
+  constructor(cause: unknown) {
+    super('emptying the folder of picked files at start failed', { cause });
+  }
+}
+
 function runLeftoverCleanupSafely(options: StartCleanupOptions): LeftoverCleanupResult {
   try {
     return options.runLeftoverCleanup(options.reportError);
@@ -635,6 +671,7 @@ export function describeStartCleanupError(error: unknown): Readonly<Record<strin
     error instanceof SharedBackupAtStartError ||
     error instanceof DocumentCopiesCleanupFailedError ||
     error instanceof DocumentGrantsRevokeFailedError ||
+    error instanceof PickedCopiesAtStartError ||
     error instanceof DeviceBackupExclusionAtStartError
   ) {
     return { name: error.name, code: error.code, step: error.step };

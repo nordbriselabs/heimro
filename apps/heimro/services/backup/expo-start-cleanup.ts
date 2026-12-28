@@ -3,11 +3,11 @@
  * lock, the held database start, expo-file-system, expo-constants, the link-safe support data
  * removal (#250), the link-safe emptying of `<cache>/photo-pipeline/`, `<cache>/ImagePicker/`,
  * `<cache>/Camera/` and `<cache>/ImageManipulator/` (ADR-0027 §8), the link-safe removal of shared
- * backup copies (ADR-0044) and document copies (ADR-0060 §8), the link-safe leftover adapter (#175)
- * and the iOS device backup exclusion (ADR-0039). The app start (`services/app-start/`) calls
- * `requestStartCleanup` directly after the database start, or after the start repair unless its crash
- * guard stopped it; the root layout calls `markFirstScreenShown` once the screens are mounted, not for
- * the notice about the repair.
+ * backup copies and picked files (ADR-0044) and document copies (ADR-0060 §8), the link-safe leftover
+ * adapter (#175) and the iOS device backup exclusion (ADR-0039). The app start
+ * (`services/app-start/`) calls `requestStartCleanup` directly after the database start, or after the
+ * start repair unless its crash guard stopped it; the root layout calls `markFirstScreenShown` once the
+ * screens are mounted, not for the notice about the repair.
  *
  * The native `FileStat` module is loaded only by the first `FileStat` call inside the run, through
  * the lazy loaders of `createExpoSupportDataFiles` and `createExpoLeftoverFiles` and step 3's own;
@@ -30,6 +30,7 @@ import {
   type ReportDeviceBackup,
 } from '../files/backup-exclusion';
 import { createDeviceBackupExclusion } from '../files/expo-backup-exclusion';
+import { livePickedCopies } from '../files/expo-picked-copies';
 import { lazyFileStat } from '../files/lazy-file-stat';
 import { appCaptureLock } from '../photos/capture-lock';
 import {
@@ -66,7 +67,8 @@ import { stagingMayHoldEntries } from './staging-entries';
 /**
  * Requests the start cleanup run once per runtime; a Fast Refresh re-run of the root layout gets
  * the same run. Never throws, and the returned promise never rejects; nothing at start needs to
- * wait for it, only the photo picker and the camera's shutter do (`startCleanupEnded`).
+ * wait for it, only the photo picker, the camera's shutter and the file dialog do
+ * (`startCleanupEnded`).
  */
 export function requestStartCleanup(): Promise<StartCleanupOutcome> {
   return startCleanupOnce((firstScreen) =>
@@ -92,6 +94,7 @@ export function requestStartCleanup(): Promise<StartCleanupOutcome> {
       emptyImageManipulator: () => emptyImageManipulatorFolder(createExpoSupportDataFiles()),
       removeSharedBackups: discardSafetyBackupCopyAtStart,
       removeDocumentCopies: removeLiveDocumentCopies,
+      emptyPickedCopies: () => livePickedCopies().empty(),
       endRestoreBlockedNote: () => endLiveDatabaseNote(heldDatabase()),
       runLeftoverCleanup: (reportError) => {
         const held = heldDatabase();
