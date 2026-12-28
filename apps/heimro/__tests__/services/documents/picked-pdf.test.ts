@@ -100,6 +100,22 @@ describe('pickPdf', () => {
     expect(files.has(PDF)).toBe(false);
   });
 
+  it.each<[string, PickPdfDeps['check']]>([
+    [
+      'throws',
+      () => {
+        throw new Error(`EIO: open '${PDF}'`);
+      },
+    ],
+    ['rejects', () => Promise.reject(new Error(`EIO: open '${PDF}'`))],
+  ])('reports a file as unreadable and deletes its copy when the check %s', async (_how, check) => {
+    await expect(pick({ check })).resolves.toEqual({
+      kind: 'refused',
+      failure: { kind: 'read-failed' },
+    });
+    expect(files.has(PDF)).toBe(false);
+  });
+
   it('deletes the copy unread if the user left as it arrived', async () => {
     const check = jest.fn<PickPdfDeps['check']>();
     const leaving = async (): Promise<FilePick> => {

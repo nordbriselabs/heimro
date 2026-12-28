@@ -247,8 +247,9 @@ Expo Router, the routes in `app/` (spec → "Screens and navigation", #305):
   share `features/documents/detail-page.tsx`; a part that cannot be read never hides the rest.
   Changing a device is one call, `device.change`, so fields, room, contact and the documents that
   move along are stored together or not at all. "+ Dokument" opens `document/new?propertyId=…`
-  (#476): a photo from camera or gallery with the steps of the wall page (`features/photos/`), then
-  the form with the photo above it, all in one route, so the photo is never in a parameter. It shares
+  (#476): a photo from camera or gallery with the steps of the wall page (`features/photos/`), or a
+  PDF from the system's file dialog (#477, `use-picked-pdf.ts`), then the form with the photo or a
+  line about the PDF above it, all in one route, so the file is never in a parameter. It shares
   its fields with `document/edit` (`document-fields.tsx`); file and row are stored together or not at
   all, and leaving asks "Dokument verwerfen?". The room, the contact and the day come from parts the
   document's form uses too: `features/documents/link-fields.tsx`, `features/ui/choice-field.tsx`

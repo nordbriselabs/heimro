@@ -59,6 +59,19 @@ jest.mock('../../../modules/document-picker', () => ({
     return { kind: 'picked', path };
   },
 }));
+/** Makes the file access of the PDF check fail to build, with an error that names a path. */
+const mockPdfFiles = { fails: false };
+jest.mock('../../../services/documents/expo-pdf-files', () => {
+  const actual = jest.requireActual<typeof import('../../../services/documents/expo-pdf-files')>(
+    '../../../services/documents/expo-pdf-files',
+  );
+  return {
+    devicePdfFiles: () => {
+      if (mockPdfFiles.fails) throw new Error('test: /secret/path');
+      return actual.devicePdfFiles();
+    },
+  };
+});
 jest.mock('../../../services/backup/start-cleanup', () => ({
   startCleanupEnded: () => Promise.resolve(),
 }));
@@ -232,6 +245,20 @@ describe('openNewDocumentSaveOnDevice', () => {
       kind: 'refused',
       failure: { kind: 'not-a-pdf' },
     });
+    expect(pickedCopies()).toEqual([]);
+  });
+
+  it('says that a picked file cannot be read when the check cannot start, and deletes its copy', async () => {
+    mockPicker.next = Uint8Array.of(80, 75, 3, 4);
+    mockPdfFiles.fails = true;
+    try {
+      await expect(pickPdfOnDevice(() => true)).resolves.toEqual({
+        kind: 'refused',
+        failure: { kind: 'read-failed' },
+      });
+    } finally {
+      mockPdfFiles.fails = false;
+    }
     expect(pickedCopies()).toEqual([]);
   });
 

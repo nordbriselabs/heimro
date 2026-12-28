@@ -78,6 +78,13 @@ export interface NewDocumentSave {
    */
   readonly areDetailsFixed: boolean;
   /**
+   * Stores `picked` instead of the PDF so far, after `source-gone` or `content-mismatch`. The save
+   * stays open and still knows whether an earlier attempt may have stored the document. False, and
+   * nothing changes, for a photo, while an attempt runs, while a stored file waits for its row, and
+   * once the save is over. Releases neither copy.
+   */
+  replacePdf(picked: PickedPdf): boolean;
+  /**
    * Ends the save: the confirmed discard or the lost screen (ADR-0035 "When an open save ends").
    * Drops the photo. Idempotent, and without effect once the document is saved.
    */
@@ -103,9 +110,13 @@ export function openNewDocumentSave(
         filePath,
         fileType,
       });
-  const save =
+  const pdfSave =
     'picked' in request
       ? openStoredFileSave(pdfSubject(request.picked, deps, createRow('pdf')), deps)
+      : null;
+  const save =
+    'picked' in request
+      ? pdfSave
       : openStoredFileSave(
           {
             content: request.photo,
@@ -130,6 +141,7 @@ export function openNewDocumentSave(
       get areDetailsFixed() {
         return save.isRowFixed;
       },
+      replacePdf: (picked) => pdfSave?.replaceContent(picked) ?? false,
       end: save.end,
     },
   };
@@ -144,7 +156,10 @@ function pdfSubject(
   return {
     createRow,
     content: picked,
-    source: { size: picked.pdf.size, check: () => checkPdfSource(files, pdfFiles, picked.pdf) },
+    source: {
+      sizeOf: ({ pdf }) => pdf.size,
+      check: ({ pdf }) => checkPdfSource(files, pdfFiles, pdf),
+    },
     writeFile: async (open, storedFiles, id, { pdf, whileKept }) => {
       const written = whileKept(() => writeStoredDocumentPdf(open, storedFiles, pdfFiles, id, pdf));
       return (await written) ?? { ok: false, failure: 'source-gone' };

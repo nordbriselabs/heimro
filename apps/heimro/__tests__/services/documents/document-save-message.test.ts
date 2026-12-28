@@ -14,6 +14,7 @@ const messageOf = (failure: StoredFileSaveFailure, maybeSaved?: boolean) =>
 const EXPECTED: Readonly<Record<StoredFileSaveFailure, string>> = {
   'restore-running': 'danach erneut hinzufügen',
   'source-gone': 'Die Datei erneut wählen',
+  'content-mismatch': 'nicht dieselbe wie die gewählte',
   'low-storage': 'weniger als 200 MB frei',
   'storage-unavailable': 'Ordner für die Dokumente',
   'file-not-written': 'Datei nicht vollständig',
@@ -36,8 +37,21 @@ describe('documentSaveFailureMessage', () => {
     );
     expect(message).toContain(EXPECTED[failure]);
     expect(message).not.toMatch(/Wand|(dieses|das) Foto |[/{}]|documentSave/i);
-    expect(actions).toEqual(photoSaveFailureMessage({ failure }, DEPS).actions);
+    expect(actions.map(({ action }) => action)).toEqual(
+      photoSaveFailureMessage({ failure }, DEPS).actions.map(({ action }) => action),
+    );
   });
+
+  it.each(['source-gone', 'content-mismatch'] as const)(
+    'offers for %s to pick the file again, and no retry that could only fail',
+    (failure) => {
+      for (const maybeSaved of [false, true]) {
+        expect(messageOf(failure, maybeSaved).actions).toEqual([
+          { action: 'pick-again', label: 'Datei erneut wählen' },
+        ]);
+      }
+    },
+  );
 
   it.each(KINDS.filter((kind) => kind !== 'restore-running'))(
     'never says for %s that a document is not saved while it may be',
@@ -60,11 +74,14 @@ describe('documentSaveFailureMessage', () => {
     expect(documentSaveFailureMessage(problem, DEPS).message).toContain('weniger als 253 MB frei');
   });
 
-  it('asks to pick a lost file again only after looking for the document', () => {
-    const { message } = messageOf('source-gone', true);
-    expect(message.indexOf('„Dokumente“ nachsehen')).toBeGreaterThan(0);
-    expect(message.indexOf('erneut wählen')).toBeGreaterThan(message.indexOf('nachsehen'));
-  });
+  it.each(['source-gone', 'content-mismatch'] as const)(
+    'asks for %s to pick the file again only after looking for the document',
+    (failure) => {
+      const { message } = messageOf(failure, true);
+      expect(message.indexOf('„Dokumente“ nachsehen')).toBeGreaterThan(0);
+      expect(message.indexOf('erneut wählen')).toBeGreaterThan(message.indexOf('nachsehen'));
+    },
+  );
 
   it('asks for no other choice while the details cannot be changed', () => {
     expect(messageOf('target-missing', true).message).not.toContain('Auswahl');

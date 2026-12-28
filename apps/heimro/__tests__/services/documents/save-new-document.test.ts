@@ -580,7 +580,7 @@ describe('the save of a PDF', () => {
 
     await expect(save.save(DETAILS)).resolves.toEqual({
       kind: 'failed',
-      failure: 'file-not-written',
+      failure: 'content-mismatch',
       maybeSaved: false,
     });
     expect(test.log).toEqual(['write']);
@@ -613,6 +613,74 @@ describe('the save of a PDF', () => {
 
     expect(outcome).toEqual(sourceGone(true));
     expect(messageOf(outcome)).not.toContain('nicht gespeichert');
+  });
+
+  describe('with a file that was picked again', () => {
+    const NEXT_PATH = PICKED_PDF_PATH.replace('961', '962');
+    /** The PDF picked next, larger than the first. */
+    const pickAgain = async (test: Test) => {
+      const text = PDF_TEXT.replace('synthetic', 'picked again');
+      return { text, picked: keptPdf(await addVerifiedPdf(test.tree, NEXT_PATH, text)) };
+    };
+
+    it('stores that file under the same save, and asks for its own size', async () => {
+      const test = setUp('pdf');
+      test.tree.remove(PICKED_PDF_PATH);
+      const save = test.open();
+      await save.save(DETAILS);
+      const { text, picked } = await pickAgain(test);
+
+      expect(save.replacePdf(picked)).toBe(true);
+
+      // The whole time, no restore could start.
+      expect(test.guard.startRestore()).toEqual({ started: false, reason: 'save-open' });
+      await expect(save.save(DETAILS)).resolves.toMatchObject({
+        failure: 'low-storage',
+        neededBytes: STORAGE_RESERVE_BYTES + text.length,
+      });
+      test.device.free = STORAGE_RESERVE_BYTES + text.length;
+      await expect(save.save(DETAILS)).resolves.toMatchObject({ kind: 'saved' });
+      expect(test.tree.textAt(filePathOf(FIRST_ID, 'pdf'))).toBe(text);
+      expect(save.replacePdf(picked)).toBe(false);
+    });
+
+    it('still knows that an earlier try may have stored the document', async () => {
+      const test = setUp('pdf');
+      test.failCreate(writeFailed('commit'), true);
+      const save = test.open();
+      await save.save(DETAILS);
+      test.tree.addFile(filePathOf(FIRST_ID, 'pdf'), 3);
+      test.tree.remove(PICKED_PDF_PATH);
+      await save.save(DETAILS);
+      const { picked } = await pickAgain(test);
+      expect(save.replacePdf(picked)).toBe(true);
+
+      test.device.free = 0;
+      const outcome = await save.save(DETAILS);
+
+      expect(outcome).toMatchObject({ failure: 'low-storage', maybeSaved: true });
+      expect(messageOf(outcome)).not.toContain('nicht gespeichert');
+    });
+
+    it('is refused while a stored file waits for its row, during a try and after the end', async () => {
+      const test = setUp('pdf');
+      const { picked } = await pickAgain(test);
+      test.failCreate(writeFailed('commit'));
+      const save = test.open();
+      const attempt = save.save(DETAILS);
+      expect(save.replacePdf(picked)).toBe(false);
+      await attempt;
+      expect(save.replacePdf(picked)).toBe(false);
+
+      save.end();
+      expect(save.replacePdf(picked)).toBe(false);
+    });
+
+    it('never takes the place of a photo', async () => {
+      const test = setUp();
+      const { picked } = await pickAgain(test);
+      expect(test.open().replacePdf(picked)).toBe(false);
+    });
   });
 });
 
