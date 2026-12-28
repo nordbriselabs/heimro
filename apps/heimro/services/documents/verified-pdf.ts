@@ -1,6 +1,6 @@
 /**
  * Recognises a picked file as a PDF by its bytes alone (ADR-0060 §2): the only way to get a
- * `VerifiedPdf`, the type the PDF write of the file service will accept.
+ * `VerifiedPdf`, the type the PDF write of the file service accepts.
  *
  * The copy the file dialog made is treated as a crafted file and only read. What the dialog reports
  * about it (name, type, size, date) and the extension of the copy come from another app: they decide
@@ -11,9 +11,8 @@ import { readingFile, type ReadableFile } from '../backup/backup-archive';
 import { FileTruncatedError, readFileChunks } from '../backup/file-digest';
 import { createFileHandleByteSource } from '../backup/file-handle-byte-source';
 import type { CreateSha256 } from '../backup/sha256';
-import { joinPath } from '../database/paths';
 import type { FileStat } from '../files/file-stat';
-import { isPickedCopyName, PICKED_COPIES_FOLDER } from '../files/picked-copies';
+import { isPickedCopyPath } from '../files/picked-copies';
 import {
   checkPdfHeadAndEnd,
   PDF_END_BYTES,
@@ -91,7 +90,8 @@ export async function verifyPickedPdf(
   try {
     const entry = deps.fileStat.lstat(path);
     if (entry === null) return refused('read-failed');
-    if (entry.type !== 'file' || !isPickerCopy(deps, path)) return refused('not-a-pdf');
+    if (entry.type !== 'file') return refused('not-a-pdf');
+    if (!isPickedCopyPath(deps.fileStat, deps.cacheDirectory, path)) return refused('not-a-pdf');
     const { size } = entry;
     if (size === 0) return refused('empty');
     if (size > MAX_PDF_BYTES) {
@@ -101,15 +101,6 @@ export async function verifyPickedPdf(
   } catch {
     return refused('read-failed');
   }
-}
-
-/** Whether the real path of `path` is `realpath(<cache>)/DocumentPicker/<uuid>…`, no deeper. */
-function isPickerCopy({ fileStat, cacheDirectory }: PdfCheckDeps, path: string): boolean {
-  const folder = `${joinPath(fileStat.realpath(cacheDirectory), PICKED_COPIES_FOLDER)}/`;
-  const realPath = fileStat.realpath(path);
-  if (!realPath.startsWith(folder)) return false;
-  const name = realPath.slice(folder.length);
-  return !name.includes('/') && isPickedCopyName(name);
 }
 
 /** Points 3 to 5 on the opened file, whose size must stay the one `lstat` reported. */

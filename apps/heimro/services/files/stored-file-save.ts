@@ -65,6 +65,13 @@ export interface StoredFileSaveSubject<Content, Row> {
     id: EntityId,
     content: Content,
   ) => Promise<StoredFileWriteResult>;
+  /** Set if `writeFile` copies a file that something else can delete, not bytes in memory. */
+  readonly source?: {
+    /** Its size, which has to be free besides the reserve (ADR-0060 §3). */
+    readonly size: number;
+    /** Why it cannot be copied now, or null. Asked before each new file. */
+    readonly check: () => StoredFileWriteFailure | null;
+  };
   /** The repository's `create`; its errors reach the save unchanged. */
   readonly createRow: (id: EntityId, filePath: string, row: Row) => { readonly ok: boolean };
 }
@@ -76,7 +83,12 @@ export interface StoredFileSaveSubject<Content, Row> {
 export type StoredFileSaveFailure =
   /** A restore runs: nothing was written, and this content cannot be saved any more. */
   | 'restore-running'
-  /** Less than `STORAGE_RESERVE_BYTES` are free: nothing was written. */
+  /**
+   * The file to copy is gone, so no attempt can write it any more: it has to be picked again. Never
+   * for content in memory, such as a photo.
+   */
+  | 'source-gone'
+  /** Less than `STORAGE_RESERVE_BYTES`, plus the size of a file to copy, are free: nothing written. */
   | 'low-storage'
   /** The folder of the stored files cannot be used, or the native module cannot be loaded. */
   | 'storage-unavailable'
@@ -108,6 +120,8 @@ export type StoredFileSaveNotDone =
        * then not be told that nothing is saved.
        */
       readonly maybeSaved: boolean;
+      /** With `low-storage` for a file to copy: what has to be free, its size plus the reserve. */
+      readonly neededBytes?: number;
     }
   /** `end()` was called before the row was created. */
   | { readonly kind: 'ended' };
@@ -164,12 +178,13 @@ const ENDED: StoredFileSaveOutcome = Object.freeze({ kind: 'ended' });
  * Opens a save, or returns null while a restore runs. Writes nothing yet: the first `save()` does.
  */
 export function openStoredFileSave<Content extends object, Row>(
-  { content, writeFile, createRow }: StoredFileSaveSubject<Content, Row>,
+  { content, writeFile, source, createRow }: StoredFileSaveSubject<Content, Row>,
   deps: StoredFileSaveDeps,
 ): StoredFileSave<Row> | null {
   const open = deps.guard.openSave();
   if (open === null) return null;
 
+  const neededBytes = STORAGE_RESERVE_BYTES + (source?.size ?? 0);
   let held: Content | null = content;
   /** The file of the last create, which failed. */
   let synced: SyncedFile | null = null;
@@ -190,6 +205,7 @@ export function openStoredFileSave<Content extends object, Row>(
     kind: 'failed',
     failure,
     maybeSaved: mayHaveRow.size > 0,
+    ...(failure === 'low-storage' && source !== undefined ? { neededBytes } : {}),
   });
 
   /** One save phase of ADR-0027 §8, under the capture lock. Never throws. */
@@ -218,8 +234,11 @@ export function openStoredFileSave<Content extends object, Row>(
 
   /** Steps 1–3 of ADR-0035 §1 with a new ID, so also to a new path; or why they failed. */
   const writeNewFile = async (bytes: Content): Promise<SyncedFile | StoredFileSaveFailure> => {
+    // Before the storage: the system deletes such a file just when storage is low.
+    const sourceFailure = source?.check() ?? null;
+    if (sourceFailure !== null) return fileFailure(sourceFailure);
     const free = freeStorageOrNull(deps.availableDiskSpace);
-    if (free !== null && free < STORAGE_RESERVE_BYTES) return 'low-storage';
+    if (free !== null && free < neededBytes) return 'low-storage';
     try {
       const id = deps.newId();
       const result = await writeFile(open, deps.files, id, bytes);
@@ -311,6 +330,7 @@ function lookAtFile(
 
 /** `save-ended` never reaches the user: the attempt then ends as `ended`. */
 function fileFailure(failure: StoredFileWriteFailure): StoredFileSaveFailure {
+  if (failure === 'source-gone') return failure;
   return failure === 'module-unavailable' || failure === 'files-folder-unsafe'
     ? 'storage-unavailable'
     : 'file-not-written';

@@ -384,7 +384,7 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   Heimro's own providers and stops a copy that would leave less than 200 MB free. On iOS the module
   moves the copy the system made; one can still stay behind in `tmp/` (limits: ADR-0044, "Limits we
   state openly"). Several copies can be in progress, but only one dialog can be open. One adapter,
-  `services/files/expo-document-picker.ts`, imports it, for backups and later PDFs (#477). It opens
+  `services/files/expo-document-picker.ts`, imports it, for backups and PDFs. It opens
   the dialog only once the start cleanup has ended. `services/files/picked-copies.ts` keeps the copies
   in use as a set in memory; each sweep of the folder spares them, runs before and after every pick
   and at every start (step 1b), and so also takes a copy that was cut off when the system ended the
@@ -439,8 +439,13 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   open from the moment the form shows, so no restore replaces the data under photo and input.
 - **PDFs (ADR-0060 §2):** `apps/heimro/services/documents/verified-pdf.ts` decides by the bytes of
   the picked copy alone whether it is a PDF of up to 50 MiB; only it creates a `VerifiedPdf`. It
-  does not parse the PDF, and nothing the file dialog reports about the file counts. Not wired to
-  the file dialog yet (#477).
+  does not parse the PDF, and nothing the file dialog reports about the file counts.
+  `picked-pdf.ts` joins the file dialog and this check, and keeps the copy in the cache until its owner
+  releases it; the copy is never deleted while it is read and never read once released.
+  `save-new-document.ts` stores such a PDF as `document/<id>.pdf` (ADR-0060 §3): the picked copy is
+  looked at again, its size plus 200 MB must be free, native code copies it (`copyNewFile`), and the
+  SHA-256 of the stored file must be that of the check before the sync and the row. No screen offers
+  it yet (second part of #477).
 - **Copies of documents (ADR-0060 §6, §8):** the stored file of a document never leaves the app.
   `apps/heimro/services/documents/make-document-copy.ts` makes, under the data lock, a one-time copy
   in `<cache>/document-out/<random name>/`, compares it with the stored file and checks its content

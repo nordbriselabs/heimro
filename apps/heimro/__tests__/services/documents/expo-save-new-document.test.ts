@@ -45,6 +45,27 @@ jest.mock('expo-crypto', () => ({
   getRandomValues: (array: Uint8Array) => array.fill((mockRandom.next += 1)),
 }));
 
+/** What the file dialog copies next, under a new name. */
+const mockPicker: { next: Uint8Array; copies: number } = { next: new Uint8Array(0), copies: 0 };
+jest.mock('../../../modules/document-picker', () => ({
+  pickDocument: async () => {
+    const platform = jest.requireActual<Platform>('../../../test-support/node-expo-platform');
+    if (mockCurrent.container === null) throw new Error('test: no container');
+    const folder = `${mockCurrent.container.caches}/DocumentPicker`;
+    if (mockPicker.copies === 0) platform.makeFolder(folder);
+    mockPicker.copies += 1;
+    const path = `${folder}/3b241101-e2bb-4255-8caf-4136c566a96${mockPicker.copies}.bin`;
+    platform.writeBytes(path, mockPicker.next);
+    return { kind: 'picked', path };
+  },
+}));
+jest.mock('../../../services/backup/start-cleanup', () => ({
+  startCleanupEnded: () => Promise.resolve(),
+}));
+
+const { pickPdfOnDevice } = jest.requireActual<
+  typeof import('../../../services/documents/expo-picked-pdf')
+>('../../../services/documents/expo-picked-pdf');
 const { liveDataAccess } = jest.requireActual<
   typeof import('../../../services/data-access/live-data-access')
 >('../../../services/data-access/live-data-access');
@@ -64,6 +85,10 @@ function container(): NodeContainer {
 }
 
 const storedDocuments = () => access.repositories.document.listByProperty(propertyId);
+const pickedCopies = () =>
+  container()
+    .cacheEntries()
+    .filter((path) => path.startsWith('DocumentPicker/'));
 const documentFiles = () =>
   container()
     .documentEntries()
@@ -172,6 +197,60 @@ describe('openNewDocumentSaveOnDevice', () => {
     });
 
     expect(storedDocuments()).toHaveLength(rowsBefore + 1);
+  });
+
+  it('stores a picked PDF byte for byte, and its copy in the cache goes on release', async () => {
+    const bytes = Uint8Array.from('%PDF-1.7\nsynthetic\n%%EOF\n', (char) => char.charCodeAt(0));
+    mockPicker.next = bytes;
+    const pick = await pickPdfOnDevice(() => true);
+    if (pick.kind !== 'picked') throw new Error(`expected a PDF, got ${pick.kind}`);
+    const { picked } = pick;
+    const start = openNewDocumentSaveOnDevice({ picked, propertyId }, access);
+    if (start.kind !== 'open') throw new Error('expected an open save');
+
+    const saved = await start.save.save({ title: 'Angebot Dach' });
+
+    if (saved.kind !== 'saved') throw new Error(`expected a document, got ${saved.kind}`);
+    const document = access.repositories.document.findById(saved.documentId);
+    expect(document).toMatchObject({
+      title: 'Angebot Dach',
+      filePath: `document/${saved.documentId}.pdf`,
+      fileType: 'pdf',
+    });
+    const stored = readBytesOf(`${container().documents}/data/files/${document?.filePath}`);
+    expect(Array.from(stored)).toEqual(Array.from(bytes));
+    expect(pickedCopies()).toHaveLength(1);
+
+    picked.release();
+    expect(pickedCopies()).toEqual([]);
+  });
+
+  it('refuses a picked file that is no PDF and deletes its copy', async () => {
+    mockPicker.next = Uint8Array.of(80, 75, 3, 4);
+
+    await expect(pickPdfOnDevice(() => true)).resolves.toEqual({
+      kind: 'refused',
+      failure: { kind: 'not-a-pdf' },
+    });
+    expect(pickedCopies()).toEqual([]);
+  });
+
+  it('says that a picked file cannot be read when lstat fails, and logs no path', async () => {
+    const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    mockPicker.next = Uint8Array.of(80, 75, 3, 4);
+    container().beforeCall = (call) => {
+      if (call.startsWith('lstat ')) throw new Error('test: /secret/path');
+    };
+
+    await expect(pickPdfOnDevice(() => true)).resolves.toEqual({
+      kind: 'refused',
+      failure: { kind: 'read-failed' },
+    });
+    // The copy could not be deleted either; the next sweep takes it.
+    expect(new Set(log.mock.calls.flat())).toEqual(
+      new Set(['A picked file could not be deleted from the cache']),
+    );
+    log.mockRestore();
   });
 
   it('holds the open-save guard of the app, which photos and the restore use', () => {

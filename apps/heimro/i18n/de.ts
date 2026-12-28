@@ -609,6 +609,7 @@ export const de = {
     maybeSavedTitle: 'Speichern nicht bestätigt',
     restoreRunning:
       'Gerade läuft eine Wiederherstellung. Das Foto wurde nicht gespeichert. Es danach erneut hinzufügen.',
+    sourceGone: 'Die gewählte Bilddatei ist auf dem Gerät nicht mehr da. Das Foto erneut wählen.',
     lowStorage:
       'Auf dem Gerät sind weniger als {{megabytes}} MB frei. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut versuchen. Heimro dabei nicht schließen, sonst geht dieses Foto verloren. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
     storageUnavailable:
@@ -630,6 +631,8 @@ export const de = {
     dataReplaced:
       'Heimro hat die Daten inzwischen neu geladen, zum Beispiel aus einem Backup. Das Foto gehörte zum Stand davor und wurde nicht gespeichert. Es erneut hinzufügen.',
     unconfirmed: {
+      sourceGone:
+        'Das Foto ist vielleicht schon gespeichert. Für einen neuen Versuch fehlt aber die gewählte Bilddatei. Zuerst bei den Fotos der Wand nachsehen. Nur wenn das Foto dort fehlt, es erneut wählen.',
       lowStorage:
         'Das Foto ist vielleicht schon gespeichert, Heimro konnte es aber nicht bestätigen. Für einen neuen Versuch sind auf dem Gerät weniger als {{megabytes}} MB frei. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut versuchen. Heimro dabei nicht schließen. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
       storageUnavailable:
@@ -664,6 +667,9 @@ export const de = {
     maybeSavedTitle: 'Speichern nicht bestätigt',
     restoreRunning:
       'Gerade läuft eine Wiederherstellung. Das Dokument wurde nicht gespeichert. Es danach erneut hinzufügen.',
+    // Only for a PDF: the system may delete the copy the file dialog made (ADR-0060 §3).
+    sourceGone:
+      'Heimro kann die gewählte Datei nicht mehr lesen. Das Gerät hat die Kopie, mit der Heimro arbeitet, inzwischen gelöscht oder verändert, zum Beispiel weil wenig Speicher frei ist. Die Datei erneut wählen.',
     lowStorage:
       'Auf dem Gerät sind weniger als {{megabytes}} MB frei. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut versuchen. Heimro dabei nicht schließen, sonst geht dieses Dokument verloren. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
     storageUnavailable:
@@ -685,6 +691,8 @@ export const de = {
     dataReplaced:
       'Heimro hat die Daten inzwischen neu geladen, zum Beispiel aus einem Backup. Das Dokument gehörte zum Stand davor und wurde nicht gespeichert. Es erneut hinzufügen.',
     unconfirmed: {
+      sourceGone:
+        'Das Dokument ist vielleicht schon gespeichert. Für einen neuen Versuch kann Heimro die gewählte Datei nicht mehr lesen. Zuerst unter „Dokumente“ nachsehen. Nur wenn das Dokument dort fehlt, die Datei erneut wählen.',
       lowStorage:
         'Das Dokument ist vielleicht schon gespeichert, Heimro konnte es aber nicht bestätigen. Für einen neuen Versuch sind auf dem Gerät weniger als {{megabytes}} MB frei. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut versuchen. Heimro dabei nicht schließen. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
       storageUnavailable:

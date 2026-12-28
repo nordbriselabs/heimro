@@ -14,6 +14,8 @@
  * - No folder below `data/files/` and no file may be a symbolic link, and the file's real path
  *   must start with `realpath(data/files) + '/'` (rule 4). Only a regular file counts (rule 5):
  *   the valid path `photos` naming a folder is never read as a file.
+ * - A PDF is copied only from the copy the file dialog made and then read back: its SHA-256 must be
+ *   the one of the checked file (ADR-0060 §3).
  * - A write creates its file exclusively and never deletes a file, not even after a failure; an
  *   orphan is the orphan cleanup's (rule 9, ADR-0026).
  * - No result, error or log of the service holds a path or a platform error text (rule 7).
@@ -30,11 +32,15 @@
 import { isStoredFilePath } from '@nordbrise/home-core';
 
 import type { VerifiedJpeg } from '../../domain/photos/verified-jpeg';
+import { readingFile } from '../backup/backup-archive';
+import { readFileChunks } from '../backup/file-digest';
 import { STORED_FILES_FOLDER } from '../backup/snapshot-files';
 import { joinPath } from '../database/paths';
+import type { PdfCheckDeps, VerifiedPdf } from '../documents/verified-pdf';
 import type { OpenFileSave } from './file-save-guard';
 import type { FileStat } from './file-stat';
 import type { FileSync } from './file-sync';
+import { isPickedCopyPath } from './picked-copies';
 import { storedFilePathFor } from './stored-file-path';
 
 /** The writing file operations of the platform, over plain absolute paths. */
@@ -72,6 +78,9 @@ export interface StoredFilesDeps {
   readonly writes: StoredFileWrites;
 }
 
+/** What a PDF needs besides: where the picked copies lie, and reading a file in pieces. */
+export type StoredPdfDeps = Omit<PdfCheckDeps, 'fileStat'>;
+
 /**
  * Why a write failed. Only the kind – never a path, a name or a platform message (#10 rule 7).
  * - `save-ended`: the save ended before or during the write; no later step ran, and the result
@@ -80,21 +89,26 @@ export interface StoredFilesDeps {
  * - `files-folder-unsafe`: `data/files/` or a folder below it is no folder (a link, a file), or
  *   the file lies outside `realpath(data/files)`.
  * - `file-exists`: an entry is already at the new path; nothing was written.
+ * - `source-gone`: the picked copy of a PDF is not there any more, or is not the checked file;
+ *   nothing was written, and only another pick helps.
  * - `write-failed`: creating a folder, writing or checking the file failed.
  * - `size-mismatch`: the written file is no regular file of the written size (ADR-0035 §1 step 2).
+ * - `content-mismatch`: the stored PDF is not the checked one (ADR-0060 §3 step 5).
  * - `sync-failed`: `syncToStorage` rejected (ADR-0035 §1 step 3).
  *
- * Every kind but `save-ended` and `file-exists` may leave a file behind, which the service never
- * deletes. A retry writes to a new path with a new ID (ADR-0035 "A failed path is never used
- * again").
+ * Every kind but `save-ended`, `file-exists` and `source-gone` may leave a file behind, which the
+ * service never deletes. A retry writes to a new path with a new ID (ADR-0035 "A failed path is
+ * never used again").
  */
 export type StoredFileWriteFailure =
   | 'save-ended'
   | 'module-unavailable'
   | 'files-folder-unsafe'
   | 'file-exists'
+  | 'source-gone'
   | 'write-failed'
   | 'size-mismatch'
+  | 'content-mismatch'
   | 'sync-failed';
 
 /** The outcome of a write. It never throws for a failed step. */
@@ -128,7 +142,7 @@ export async function writeStoredPhoto(
   jpeg: VerifiedJpeg,
 ): Promise<StoredFileWriteResult> {
   const filePath = storedFilePathFor('photo', id, 'image/jpeg');
-  return writeStoredFile(save, deps, filePath, jpeg.bytes);
+  return writeStoredFile(save, deps, filePath, contentInMemory(deps, jpeg.bytes));
 }
 
 /**
@@ -144,7 +158,76 @@ export async function writeStoredDocumentPhoto(
   jpeg: VerifiedJpeg,
 ): Promise<StoredFileWriteResult> {
   const filePath = storedFilePathFor('document', id, 'image/jpeg');
-  return writeStoredFile(save, deps, filePath, jpeg.bytes);
+  return writeStoredFile(save, deps, filePath, contentInMemory(deps, jpeg.bytes));
+}
+
+/**
+ * Copies the checked PDF `pdf` to the stored file `document/<id>.pdf`, byte for byte, in the order of
+ * ADR-0060 §3: the picked copy is still the checked file, exclusive copy in native code, `lstat` and
+ * size check, the SHA-256 of what is stored, `syncToStorage`. The file is never whole in memory. `id`
+ * is the ID of the new document row. Only a `VerifiedPdf` is accepted.
+ *
+ * The caller keeps the picked copy from being deleted until this has settled (`PickedPdf`).
+ * Everything else is as for `writeStoredPhoto`.
+ *
+ * @throws {InvalidStoredFileNameError} as `writeStoredPhoto`.
+ */
+export async function writeStoredDocumentPdf(
+  save: OpenFileSave,
+  deps: StoredFilesDeps,
+  pdfDeps: StoredPdfDeps,
+  id: string,
+  pdf: VerifiedPdf,
+): Promise<StoredFileWriteResult> {
+  const filePath = storedFilePathFor('document', id, 'application/pdf');
+  return writeStoredFile(save, deps, filePath, {
+    size: pdf.size,
+    checkSource: () => checkPdfSource(deps, pdfDeps, pdf),
+    write: (path) => deps.writes.copyNewFile(pdf.path, path, pdf.size),
+    isStoredAt: async (path) => {
+      const hash = pdfDeps.createSha256();
+      const read = await readingFile(pdfDeps, path, (handle) =>
+        readFileChunks(handle, (chunk) => hash.update(chunk)),
+      );
+      return read === pdf.size && hash.digestHex() === pdf.sha256;
+    },
+  });
+}
+
+/**
+ * Whether the picked copy of `pdf` can still be copied (ADR-0060 §3 step 1): a regular file of the
+ * checked size, really in the folder of the file dialog. Null if so, else why not. Opens nothing, so
+ * no link or pipe that took its place is ever opened. Never throws.
+ */
+export function checkPdfSource(
+  { loadFileStat }: Pick<StoredFilesDeps, 'loadFileStat'>,
+  { cacheDirectory }: Pick<StoredPdfDeps, 'cacheDirectory'>,
+  { path, size }: VerifiedPdf,
+): 'module-unavailable' | 'source-gone' | 'write-failed' | null {
+  const fileStat = attempt(loadFileStat);
+  if (fileStat === FAILED) return 'module-unavailable';
+  const isThere = attempt(() => {
+    const entry = fileStat.lstat(path);
+    if (entry?.type !== 'file' || entry.size !== size) return false;
+    return isPickedCopyPath(fileStat, cacheDirectory, path);
+  });
+  if (isThere === FAILED) return 'write-failed';
+  return isThere ? null : 'source-gone';
+}
+
+/** The content of a new stored file, and how it gets to its path. */
+interface NewContent {
+  readonly size: number;
+  /** Asked right before `write`; a failure ends the write, and no file is created. */
+  readonly checkSource?: () => StoredFileWriteFailure | null;
+  /** Creates the file exclusively; a rejection may leave a partial one. */
+  readonly write: (absolutePath: string) => Promise<void>;
+  /** Reads the written file back: whether it holds this content. */
+  readonly isStoredAt?: (absolutePath: string) => Promise<boolean>;
+}
+
+function contentInMemory({ writes }: StoredFilesDeps, bytes: Uint8Array): NewContent {
+  return { size: bytes.length, write: (path) => writes.writeNewFile(path, bytes) };
 }
 
 /**
@@ -155,10 +238,10 @@ async function writeStoredFile(
   save: OpenFileSave,
   deps: StoredFilesDeps,
   filePath: string,
-  bytes: Uint8Array,
+  content: NewContent,
 ): Promise<StoredFileWriteResult> {
   if (!save.isOpen) return failed('save-ended');
-  return save.runStep(() => writeSteps(save, deps, filePath, bytes));
+  return save.runStep(() => writeSteps(save, deps, filePath, content));
 }
 
 /** The steps of ADR-0035 §1; every failure is mapped to its kind, never thrown. */
@@ -166,7 +249,7 @@ async function writeSteps(
   save: OpenFileSave,
   deps: StoredFilesDeps,
   filePath: string,
-  bytes: Uint8Array,
+  content: NewContent,
 ): Promise<StoredFileWriteResult> {
   const ports = loadPorts(deps);
   if (ports === null) return failed('module-unavailable');
@@ -182,8 +265,10 @@ async function writeSteps(
   const existing = attempt(() => fileStat.lstat(absolutePath));
   if (existing === FAILED) return failed('write-failed');
   if (existing !== null) return failed('file-exists');
+  const sourceFailure = content.checkSource?.() ?? null;
+  if (sourceFailure !== null) return failed(sourceFailure);
   try {
-    await deps.writes.writeNewFile(absolutePath, bytes);
+    await content.write(absolutePath);
   } catch {
     // The platform's message may hold the path (#10 rule 7); the kind is all that is kept.
     return failed('write-failed');
@@ -193,21 +278,30 @@ async function writeSteps(
   // Step 2: a regular file of the written size, inside `realpath(data/files)` (rule 4).
   const written = attempt(() => fileStat.lstat(absolutePath));
   if (written === FAILED) return failed('write-failed');
-  if (written?.type !== 'file' || written.size !== bytes.length) return failed('size-mismatch');
+  if (written?.type !== 'file' || written.size !== content.size) return failed('size-mismatch');
   const realPath = attempt(() => fileStat.realpath(absolutePath));
   if (realPath === FAILED) return failed('write-failed');
   if (!isInsideFolder(realPath, prepared.canonicalRoot)) return failed('files-folder-unsafe');
   if (!save.isOpen) return failed('save-ended');
+  // The copy can have gone wrong, or its source changed: only the checked bytes are kept.
+  if (content.isStoredAt !== undefined) {
+    try {
+      if (!(await content.isStoredAt(absolutePath))) return failed('content-mismatch');
+    } catch {
+      return failed('write-failed');
+    }
+    if (!save.isOpen) return failed('save-ended');
+  }
 
   // Step 3: flush file and folders up to `data/` to storage (ADR-0035 §2).
   try {
-    await fileSync.syncToStorage(absolutePath, deps.dataDirectory, bytes.length);
+    await fileSync.syncToStorage(absolutePath, deps.dataDirectory, content.size);
   } catch {
     return failed('sync-failed');
   }
   // A save that ended while the sync ran discards the result: no row may name the file.
   if (!save.isOpen) return failed('save-ended');
-  return { ok: true, filePath, size: bytes.length };
+  return { ok: true, filePath, size: content.size };
 }
 
 /** The ports a write needs, or null if the module cannot be loaded. */

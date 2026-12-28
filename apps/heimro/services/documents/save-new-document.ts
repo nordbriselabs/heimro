@@ -1,12 +1,16 @@
 /**
  * The save of a new document with its file (#476; ADR-0060 §1): stored whole or not at all, first
- * the file `document/<id>.jpg`, then its row with `DocumentRepository.create`. The order, the retry
- * table of ADR-0058, the locks and the end of a save are those of `stored-file-save.ts`; here is
- * only what a document is. The live wiring is `expo-save-new-document.ts`, the texts are
- * `document-save-message.ts`.
+ * the file `document/<id>.jpg` or `document/<id>.pdf`, then its row with `DocumentRepository.create`.
+ * The order, the retry table of ADR-0058, the locks and the end of a save are those of
+ * `stored-file-save.ts`; here is only what a document is. The live wiring is
+ * `expo-save-new-document.ts`, the texts are `document-save-message.ts`.
  *
  * Unlike a photo's, the details are given to each attempt: the user may have to change one, such as
  * a contact that was deleted meanwhile, and a retry must not cost the photo.
+ *
+ * A PDF (#477, ADR-0060 §3) is copied from the copy the file dialog made, not from memory. The save
+ * reads that copy only while it is kept and never releases it: that is up to whoever picked it, once
+ * the save is over (`picked-pdf.ts`).
  */
 import {
   checkDocumentPatch,
@@ -22,15 +26,24 @@ import {
   openStoredFileSave,
   type StoredFileSaveDeps,
   type StoredFileSaveNotDone,
+  type StoredFileSaveSubject,
 } from '../files/stored-file-save';
-import { writeStoredDocumentPhoto } from '../files/stored-files';
+import {
+  checkPdfSource,
+  writeStoredDocumentPdf,
+  writeStoredDocumentPhoto,
+  type StoredPdfDeps,
+} from '../files/stored-files';
+import type { PickedPdf } from './picked-pdf';
 
-/** What is fixed for the whole save. */
-export interface NewDocumentRequest {
-  /** The processed photo (ADR-0027 §2–§3): it holds no EXIF and no GPS. */
-  readonly photo: VerifiedJpeg;
-  readonly propertyId: EntityId;
-}
+/** What is fixed for the whole save: the home, and the one file of the document. */
+export type NewDocumentRequest = { readonly propertyId: EntityId } & (
+  | {
+      /** The processed photo (ADR-0027 §2–§3): it holds no EXIF and no GPS. */
+      readonly photo: VerifiedJpeg;
+    }
+  | { readonly picked: PickedPdf }
+);
 
 /** What the user entered (#475); `home-core` checks and cleans it. */
 export type NewDocumentDetails = Readonly<
@@ -40,6 +53,7 @@ export type NewDocumentDetails = Readonly<
 /** What a save needs. */
 export interface NewDocumentSaveDeps extends StoredFileSaveDeps {
   readonly documents: Pick<DocumentRepository, 'create'>;
+  readonly pdfFiles: StoredPdfDeps;
 }
 
 /** The outcome of one attempt. */
@@ -75,20 +89,31 @@ export type NewDocumentSaveStart =
   | { readonly kind: 'open'; readonly save: NewDocumentSave }
   | { readonly kind: 'refused'; readonly failure: 'restore-running' };
 
-/** Opens a save for the photo of `request`, or refuses. Writes nothing yet: `save()` does. */
+/** Opens a save for the file of `request`, or refuses. Writes nothing yet: `save()` does. */
 export function openNewDocumentSave(
-  { photo, propertyId }: NewDocumentRequest,
+  request: NewDocumentRequest,
   deps: NewDocumentSaveDeps,
 ): NewDocumentSaveStart {
-  const save = openStoredFileSave(
-    {
-      content: photo,
-      writeFile: writeStoredDocumentPhoto,
-      createRow: (id, filePath, details: NewDocumentDetails) =>
-        deps.documents.create(id, { ...details, propertyId, filePath, fileType: 'image' }),
-    },
-    deps,
-  );
+  const createRow =
+    (fileType: DocumentInput['fileType']) =>
+    (id: EntityId, filePath: string, details: NewDocumentDetails) =>
+      deps.documents.create(id, {
+        ...details,
+        propertyId: request.propertyId,
+        filePath,
+        fileType,
+      });
+  const save =
+    'picked' in request
+      ? openStoredFileSave(pdfSubject(request.picked, deps, createRow('pdf')), deps)
+      : openStoredFileSave(
+          {
+            content: request.photo,
+            writeFile: writeStoredDocumentPhoto,
+            createRow: createRow('image'),
+          },
+          deps,
+        );
   if (save === null) return { kind: 'refused', failure: 'restore-running' };
   return {
     kind: 'open',
@@ -106,6 +131,23 @@ export function openNewDocumentSave(
         return save.isRowFixed;
       },
       end: save.end,
+    },
+  };
+}
+
+/** How `picked` is stored: copied while its copy is kept, and never once it was released. */
+function pdfSubject(
+  picked: PickedPdf,
+  { files, pdfFiles }: NewDocumentSaveDeps,
+  createRow: StoredFileSaveSubject<PickedPdf, NewDocumentDetails>['createRow'],
+): StoredFileSaveSubject<PickedPdf, NewDocumentDetails> {
+  return {
+    createRow,
+    content: picked,
+    source: { size: picked.pdf.size, check: () => checkPdfSource(files, pdfFiles, picked.pdf) },
+    writeFile: async (open, storedFiles, id, { pdf, whileKept }) => {
+      const written = whileKept(() => writeStoredDocumentPdf(open, storedFiles, pdfFiles, id, pdf));
+      return (await written) ?? { ok: false, failure: 'source-gone' };
     },
   };
 }

@@ -36,6 +36,7 @@ import { cameraGetsReady, takePicture } from '../../../test-support/fake-camera-
 import { fakeDocumentStore } from '../../../test-support/fake-document-store';
 import { createFakeFileStat } from '../../../test-support/fake-file-stat';
 import { createFakeFileSync } from '../../../test-support/fake-file-sync';
+import { fakePdfFiles } from '../../../test-support/fake-picked-pdf';
 import {
   syntheticContact,
   syntheticDevice,
@@ -166,6 +167,7 @@ function setUp(over: Partial<NewDocumentService> = {}) {
         },
         availableDiskSpace: () => space.free,
         documents: from.repositories.document,
+        pdfFiles: fakePdfFiles(tree),
         newId: from.newId,
       }),
     openStorageSettings: null,
