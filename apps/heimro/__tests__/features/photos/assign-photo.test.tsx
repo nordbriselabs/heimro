@@ -417,7 +417,9 @@ describe('a photo without a wall', () => {
     await press('Raum anlegen in Erdgeschoss');
     await press('Bad');
 
-    expect(button('Raum: Bad, Erdgeschoss')).toBeOnTheScreen();
+    // The new room is chosen, and the list is closed.
+    expect(button('Raum: Bad, Erdgeschoss')).toBeCollapsed();
+    expect(screen.queryByRole('radio', { name: 'Küche, Erdgeschoss' })).toBeNull();
     expect(access.repositories.room.listByFloor(floor.id)).toHaveLength(2);
   });
 
@@ -555,8 +557,8 @@ describe('a new wall that is not created cleanly', () => {
     expect(button('Raum: Bad, Erdgeschoss')).toBeOnTheScreen();
     expect(failureTitle()).toBeNull();
     expect(screen.queryByRole('button', { name: 'Erneut versuchen' })).toBeNull();
-    // Back in its room, the old message stays away. The list is still open after "Raum anlegen".
-    if (way === 'chosen') await press('Raum: Bad, Erdgeschoss');
+    // Back in its room, the old message stays away.
+    await press('Raum: Bad, Erdgeschoss');
     await pressRadio('Küche, Erdgeschoss');
     expect(failureTitle()).toBeNull();
     expect(wallNames(room.id)).toEqual([]);

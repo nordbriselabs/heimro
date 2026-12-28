@@ -104,10 +104,14 @@ function WallPicker({ control }: { readonly control: WallChoiceControl }) {
       </>
     );
   }
-  const create = (
+  const createPlaces = (closeList?: () => void) => (
     <CreatePlaces
       floors={floors}
-      onCreateRoom={(floorId) => open({ pathname: CREATE_ROOM_ROUTE, params: { floorId } })}
+      onCreateRoom={(floorId) => {
+        // The new room is chosen on the return, so its Walls come next, not the list of rooms.
+        closeList?.();
+        open({ pathname: CREATE_ROOM_ROUTE, params: { floorId } });
+      }}
       onCreateFloor={() => open({ pathname: CREATE_FLOOR_ROUTE, params: { propertyId } })}
     />
   );
@@ -115,7 +119,7 @@ function WallPicker({ control }: { readonly control: WallChoiceControl }) {
     return (
       <>
         <Text>{t(floors.length === 0 ? 'photoSaveStep.noFloor' : 'photoSaveStep.noRoom')}</Text>
-        {create}
+        {createPlaces()}
       </>
     );
   }
@@ -135,7 +139,7 @@ function WallPicker({ control }: { readonly control: WallChoiceControl }) {
         }}
         issue={null}
       >
-        {() => create}
+        {createPlaces}
       </ChoiceField>
       {room === null ? null : (
         <WallsOfRoom

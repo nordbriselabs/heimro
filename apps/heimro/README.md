@@ -174,7 +174,10 @@ Expo Router, the routes in `app/` (spec → "Screens and navigation", #305):
   (`features/rooms/`), `room/[roomId]` and `wall/[wallId]` (also adds a photo from the
   camera or the gallery: taken or picked, processed and saved on this route, never without
   "Speichern", and dropped only after "Foto verwerfen?", `features/photos/`; before "Speichern" the
-  photo can go to another or a new wall, whose page then opens), `photo/[photoId]`
+  photo can go to another or a new wall, whose page then opens), `photo/new` (#297: the camera
+  without a given wall, from the button "Foto aufnehmen" above the tab bar on the overview; the save
+  step starts with the last used wall, and the page of the photo's wall then replaces this route, so
+  back leads to the overview; a link opens the overview, never the camera), `photo/[photoId]`
   (full view) and
   `photo/edit?photoId=…` (note and stage, `features/photos/`), `photo/markings?photoId=…` (the
   photo editor with the stored markings, where a line or polyline of one of the eight utilities is
@@ -201,8 +204,8 @@ Expo Router, the routes in `app/` (spec → "Screens and navigation", #305):
   transaction, `features/overlay/`) and `wall/fine-tune` with the same parameters (moving, zooming
   and turning the overlay photo by hand; saving updates the transform and its error in one
   transaction). The static `room/new` and `room/rename` win over `room/[roomId]`, `wall/overlay`,
-  `wall/align` and `wall/fine-tune` over `wall/[wallId]`, `photo/edit` and
-  `photo/markings` over `photo/[photoId]`. Its `unstable_settings.anchor` keeps the overview below a
+  `wall/align` and `wall/fine-tune` over `wall/[wallId]`, `photo/new`,
+  `photo/edit` and `photo/markings` over `photo/[photoId]`. Its `unstable_settings.anchor` keeps the overview below a
   screen opened by a direct link, so back leads to Home. A route with an ID renders through
   `RouteEntityScreen` (`features/objects/`): an unknown, empty or repeated ID, safe mode or a
   failed read shows an error with the way back to Home ("Zu Home"; for a contact, device or document to its list), and a retry where reading

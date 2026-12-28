@@ -402,7 +402,9 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   each attempt writes the file, then creates the row, and never deletes a file. On the wall page,
   "Foto aus der Galerie" (#294) and "Foto aufnehmen" (#295) pick or take the photo
   (`features/photos/use-photo-capture.ts`), process it and then show the save step in the same
-  route, so the photo stays in that screen's memory. In the save step
+  route, so the photo stays in that screen's memory. The overview's camera button (#297) opens the
+  same steps without a wall in a route of its own (`features/photos/new-photo-screen.tsx`). In the
+  save step
   (`features/photos/save-photo-step.tsx`, #296) the user chooses the wall, the stage and a note; it
   starts with the wall of the page, or without one with the last used wall
   (`WallRepository.findLastUsed`). A new wall is stored at once with one tap, whatever becomes of the

@@ -42,6 +42,7 @@ import FineTuneRoute from '../../app/(tabs)/(home)/wall/fine-tune';
 import OverlayRoute from '../../app/(tabs)/(home)/wall/overlay';
 import PhotoViewerRoute from '../../app/(tabs)/(home)/photo/[photoId]';
 import EditPhotoRoute from '../../app/(tabs)/(home)/photo/edit';
+import NewPhotoRoute from '../../app/(tabs)/(home)/photo/new';
 import PhotoEditorRoute from '../../app/(tabs)/(home)/photo/markings';
 import { format } from '../../i18n/format';
 import * as dataAccessContext from '../../services/data-access/data-access-context';
@@ -254,6 +255,7 @@ const ROUTES = {
   '(tabs)/(home)/wall/fine-tune': FineTuneRoute,
   '(tabs)/(home)/photo/[photoId]': PhotoViewerRoute,
   '(tabs)/(home)/photo/edit': EditPhotoRoute,
+  '(tabs)/(home)/photo/new': NewPhotoRoute,
   '(tabs)/(home)/photo/markings': PhotoEditorRoute,
   '(tabs)/search': SearchTab,
   '(tabs)/documents/_layout': DocumentsStackLayout,
@@ -286,6 +288,13 @@ describe('navigation', () => {
       .map((button) => button.props.accessibilityLabel)
       .filter((label) => label !== undefined);
     expect(labels).toEqual(['Raum anlegen in Erdgeschoss', 'Home', 'Suche', 'Dokumente', 'Mehr']);
+  });
+
+  it('leads a link to the camera to the overview, not to the photo viewer (#297)', async () => {
+    const renderedRouter = await renderRouter(ROUTES, { initialUrl: '/photo/new' });
+
+    await waitFor(() => expect(renderedRouter.getPathname()).toBe('/'));
+    expect(screen.getByRole('button', { name: 'Foto aufnehmen' })).toBeOnTheScreen();
   });
 
   it('shows the tab Suche as a placeholder that says the area comes later', async () => {
