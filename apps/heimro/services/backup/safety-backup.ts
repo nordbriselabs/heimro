@@ -20,9 +20,9 @@
  *    (`rerunningOnDamage`). A rerun that passes goes on with B5–B9 as usual.
  * 3. **Damage on both copies** ends as `failed` with `snapshot-damaged`. ADR-0013 ("Work") allows
  *    the folder fallback after damage only once #127 is fixed and a device test on iOS and Android
- *    showed that B2 and B3 pass on intact data (#115, open). Until then a restore never sets data
- *    aside after damage; it stops with the ways out. Issue #57 is where the fallback after damage
- *    gets turned on.
+ *    showed that B2 and B3 pass on intact data (nordbriselabs/heimro#59, open). Until then a restore
+ *    never sets data aside after damage; it stops with the ways out. Issue #57 is where the fallback
+ *    after damage gets turned on.
  * 4. Every other failure, of the first copy or the rerun, ends as `failed`: the restore stops
  *    with a retry. Lack of space and a B3 timeout among them, so neither ever leads to the folder
  *    fallback, also not lack of space while `reopen` opens the database (point 0).

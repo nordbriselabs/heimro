@@ -335,6 +335,6 @@ For #371 (running restore):
 - The number fails, with the commit landed and not. The rename fails after it: restart, and the next start finishes it.
 - After an undone restore the user can start another one, at once and after a restart.
 - After success: the older manual backups survive the next backup, and `pending.zip` survives the next cleanup under its kept name.
-- On a device (#115 or its successor): the whole flow, and the end of the app right before the rename.
+- On a device (#59): the whole flow, and the end of the app right before the rename.
 
 **Revisit** when files and folders can be synced (#156), or if support sees copies of lost data that a user missed later.

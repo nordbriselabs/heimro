@@ -58,8 +58,8 @@ export type DecoderOrientationTable = Readonly<
  * pixels upright; on Android the image loader decodes through Glide's `asBitmap()`, which applies
  * the EXIF orientation while decoding. Camera shots (`skipProcessing: false`) and gallery images
  * go through the same decoder. So the pipeline adds no transform of its own. The device check
- * (ADR-0027 §8, #115) proves this per platform and source; a cell that turns out wrong is flipped
- * here, and the pipeline then rotates by itself.
+ * (ADR-0027 §8, nordbriselabs/heimro#59) proves this per platform and source; a cell that turns
+ * out wrong is flipped here, and the pipeline then rotates by itself.
  */
 export const DECODER_APPLIES_ORIENTATION: DecoderOrientationTable = {
   ios: { camera: true, gallery: true },

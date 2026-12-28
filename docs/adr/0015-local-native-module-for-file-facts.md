@@ -5,8 +5,8 @@
 - **Scope:** wallory
 - **Decided by:** architect (agent), 2026-11-27, after review by pr-reviewer, security-reviewer
 - **Related:** #152 (adapter `BackupSnapshotFiles`, founder decision of 2026-11-27 in its
-  comments); #58 (round 5); security review of PR #142; #115 (device checks); #158 (leftover
-  cleanup); ADR-0002; ADR-0011; ADR-0012 B1–B9; ADR-0013 §2
+  comments); #58 (round 5); security review of PR #142; nordbriselabs/heimro#59 (device
+  checks); #158 (leftover cleanup); ADR-0002; ADR-0011; ADR-0012 B1–B9; ADR-0013 §2
 
 ## Context
 
@@ -209,7 +209,7 @@ export interface FileStat {
   passed through: what `index.ts` rethrows has no `cause` and copies neither the native `message`
   nor its `stack`. The 80 % coverage rule applies to these TypeScript files.
 - **Swift and Kotlin** are not run in CI (no Mac, no emulator). They are checked on a device in
-  #115, on iOS and Android:
+  nordbriselabs/heimro#59, on iOS and Android:
   - `lstat` of a regular file, folder, link, dangling link and missing path;
   - `lstat` and `realpath` of an entry in a folder without search (`x`) permission throw
     (`EACCES`, `AccessDeniedException`);
@@ -220,15 +220,15 @@ export interface FileStat {
     its canonical path on Android;
   - a native error message carries no path.
 - **The backup feature is not released to users before these device checks have passed in
-  #115.** This rule becomes an acceptance criterion in #115 and in the issue that releases the
-  backup to users, so it is not missed at release.
+  nordbriselabs/heimro#59.** This rule becomes an acceptance criterion there and in the issue that
+  releases the backup to users, so it is not missed at release.
 
 ### 7. Follow-up work
 
 1. **Module issue and PR** (`apps/wallory/modules/stored-file-stat/` with `index.ts` and its
    tests, `services/files/file-stat.ts`, the privacy manifest and its `app.json` entry), after
-   this ADR is merged. Adds the device checks of section 6 to #115. Recommendation for how to run
-   them without a Mac (both reviewers): a self-check in the development build. The code that
+   this ADR is merged. Adds the device checks of section 6 to nordbriselabs/heimro#59.
+   Recommendation for how to run them without a Mac (both reviewers): a self-check in the development build. The code that
    creates the cases (links, permissions) is compiled into debug builds only (`#if DEBUG`, Android
    `src/debug/`) and never ships in a release; it is started from an `expo-dev-client` dev-menu
    item, not a screen, so it needs no UI texts. It creates its cases only in a scratch folder

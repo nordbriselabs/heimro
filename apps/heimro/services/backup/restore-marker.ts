@@ -32,10 +32,10 @@
  * create: link-safe like the staging (ADR-0015, #175), every decision comes from `lstat`, and the
  * partial file must sit exactly at `realpath(<document>)/restore.json.partial` by `realpath` before
  * a byte is written and before the rename, which catches an entry redirected in between. Nothing is
- * written or renamed through a link; the check on a device is #115. A failure removes the partial
- * file again where it provably is this run's; otherwise it stays (`partialLeft`). The leftover
- * cleanup deletes a regular `*.partial` file in the document directory (ADR-0012 §5); a link or
- * folder at the name is never removed – a link makes that cleanup step fail.
+ * written or renamed through a link; the check on a device is in nordbriselabs/heimro#59. A failure
+ * removes the partial file again where it provably is this run's; otherwise it stays
+ * (`partialLeft`). The leftover cleanup deletes a regular `*.partial` file in the document directory
+ * (ADR-0012 §5); a link or folder at the name is never removed – a link makes that cleanup step fail.
  *
  * **Reading** (§5): an existing marker is `valid`, `unreadable` (empty, truncated, not JSON, wrong
  * types, too large – no `fsync`, so a power loss can cut it short) or of an `unknown-version`. Bad

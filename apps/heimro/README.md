@@ -308,7 +308,7 @@ debug-only manifests add `CHANGE_WIFI_MULTICAST_STATE`, `ACCESS_NETWORK_STATE` a
 
 ## Device self-test of `stored-file-stat`
 
-The device checks of ADR-0015 §6 (#115) run as a self-test in the development build (#205), on
+The device checks of ADR-0015 §6 (listed in #59) run as a self-test in the development build (#205), on
 iOS and on Android:
 
 1. Install a development build (`--profile development`) and connect it to Metro as above.

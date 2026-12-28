@@ -654,8 +654,9 @@ describe('runSafetyBackup after snapshot-damaged (ADR-0013 §6)', () => {
   });
 
   it('stops with snapshot-damaged when the damage comes back on the fresh copy', async () => {
-    // ADR-0013 "Work": no folder fallback after damage until #115 showed B2 and B3 pass on
-    // intact data on iOS and Android; the restore stops with the ways out instead.
+    // ADR-0013 "Work": no folder fallback after damage until the device check in
+    // nordbriselabs/heimro#59 showed B2 and B3 pass on intact data on iOS and Android; the restore
+    // stops with the ways out instead.
     const files = safetyFiles();
     withEarlierBackups(files);
     const again = { ...DAMAGED, check: 'foreign-key', table: 'room', count: 2 } as const;

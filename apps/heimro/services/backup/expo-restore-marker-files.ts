@@ -20,7 +20,8 @@ import type { RestoreMarkerFiles } from './restore-marker';
  * not an atomic exclusive create: `File.create()` throws for an existing file or folder, but on
  * iOS it first removes a dangling link at the name (see `createExpoGuardFile` in
  * `expo-start-cleanup.ts`). The marker module confirms the new file by `lstat` and `realpath`
- * right after the create, which catches a redirect; the check on a device is #115.
+ * right after the create, which catches a redirect; the check on a device is in
+ * nordbriselabs/heimro#59.
  *
  * @param fileStat the file facts the marker module decides with.
  * @param leftoverFiles renames and deletes, which confirm `lstat` and `realpath` once more and

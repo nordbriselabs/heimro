@@ -324,7 +324,7 @@ Not verified, because it needs a device:
 - which of these errors iOS and Android report for failing storage, and whether a second open reads the
   storage again instead of repeating a cached failure;
 - that a folder can be renamed although an entry in it cannot be read;
-- that the start of the app after a full restart counts one runtime (#59, #115).
+- that the start of the app after a full restart counts one runtime (#59).
 
 ### Tests for the implementation
 

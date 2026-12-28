@@ -15,8 +15,8 @@
  *   When expo-modules-core 58.1.0 wraps the exception, the wrapper's text comes first and the
  *   prefix follows its first `\n→ Caused by: ` (`ios/Core/Exceptions/Exception.swift`,
  *   `android/.../exception/CodedException.kt`). `exec` throws SQLite's text without the prefix;
- *   home-core runs no SQL through it. The device checks of #115 and #58 are still to confirm this
- *   shape on iOS and Android.
+ *   home-core runs no SQL through it. The device checks in nordbriselabs/heimro#9 are still
+ *   to confirm this shape on iOS and Android.
  *
  * Nothing else is read, so no SQL, parameter or stored value can pass for a code: a Drizzle
  * wrapper is skipped whole, and a message only for expo's code and only where expo writes the
