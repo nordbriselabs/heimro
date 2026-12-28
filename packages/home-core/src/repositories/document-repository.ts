@@ -5,7 +5,9 @@ import {
   checkPatchedDays,
   DOCUMENT_FILE_TYPES,
   DOCUMENT_KINDS,
+  vendorOfContact,
   type Document,
+  type DocumentChange,
   type DocumentInput,
   type DocumentPatch,
 } from '../entities/document';
@@ -70,7 +72,8 @@ export interface InvoiceSum {
  *
  * The Property, the file and its type never change. `update` changes the form fields only; the
  * Room and the Device change through `setAssignment` and the Contact through `setContact`, each
- * with its full check in the same transaction. When a Device changes its Room,
+ * with its full check in the same transaction; `change` does all of it at once. When a Device
+ * changes its Room,
  * `DeviceRepository.setRoom` moves its Documents along.
  *
  * Every Document returned has its stored `kind`, `file_type` and `currency` checked (ADR-0011,
@@ -178,6 +181,27 @@ export interface DocumentRepository {
   update(
     id: EntityId,
     patch: DocumentPatch,
+  ): Result<Document, ValidationError<keyof DocumentPatch>>;
+
+  /**
+   * Changes the fields, the Room, the Device and the Contact of the Document `id` in one
+   * transaction, all or nothing, for a form that saves them together (#475). The fields follow the
+   * rules of `update`. One `update` entry names every changed column of the Document; a change
+   * without a new value writes nothing.
+   *
+   * If the Room or the Device changes, both get the full check of `setAssignment` together, the one
+   * left out as stored. A new Contact gets the full check of `setContact`, and its company or name
+   * replaces `vendor`, also one given here. Removing the Contact keeps the stored `vendor` unless
+   * another one is given. Links that stay are not checked again: a Document keeps those into the
+   * trash while its other values change.
+   *
+   * @returns The stored Document, or every invalid field; then nothing is written.
+   * @throws as `update`, `setAssignment` and `setContact`. The `document` is checked first, then
+   *   the new Device and Room, then the new Contact.
+   */
+  change(
+    id: EntityId,
+    change: DocumentChange,
   ): Result<Document, ValidationError<keyof DocumentPatch>>;
 
   /**
@@ -344,6 +368,35 @@ export function createDocumentRepository(context: RepositoryContext): DocumentRe
       );
     },
 
+    change(id, change) {
+      const checked = checkDocumentPatch(change);
+      if (!checked.ok) return checked;
+      return writeTransaction<Result<Document, ValidationError<keyof DocumentPatch>>>(
+        context,
+        (writer) => {
+          const stored = readActiveDocument(writer, id);
+          const days = checkPatchedDays(stored, checked.value);
+          // Returned, not thrown: nothing was written, so there is nothing to roll back.
+          if (!days.ok) return validationFailure([days]);
+          const { propertyId } = stored;
+          const {
+            roomId = stored.roomId,
+            deviceId = stored.deviceId,
+            contactId = stored.contactId,
+          } = change;
+          if (roomId !== stored.roomId || deviceId !== stored.deviceId) {
+            requireActiveDocumentAssignment(writer, { propertyId, roomId, deviceId });
+          }
+          const values = { ...checked.value, roomId, deviceId, contactId };
+          if (contactId !== null && contactId !== stored.contactId) {
+            requireActiveProperty(writer, propertyId);
+            values.vendor = linkedVendor(writer, contactId, propertyId);
+          }
+          return { ok: true, value: toDocument(updateEntity(writer, 'document', id, values).row) };
+        },
+      );
+    },
+
     setAssignment(id, { roomId, deviceId }) {
       return writeTransaction(context, (writer) => {
         const { propertyId } = readActiveDocument(writer, id);
@@ -384,8 +437,7 @@ function readActiveDocument(writer: Writer, id: EntityId): Document {
  * company, or its name without one.
  */
 function linkedVendor(writer: Writer, contactId: EntityId, propertyId: EntityId): string {
-  const { company, name } = requireLinkableContact(writer, contactId, propertyId);
-  return company ?? name;
+  return vendorOfContact(requireLinkableContact(writer, contactId, propertyId));
 }
 
 /**

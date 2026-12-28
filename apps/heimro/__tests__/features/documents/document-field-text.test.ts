@@ -32,6 +32,10 @@ describe('documentIssueText', () => {
       { field: 'warrantyUntil', code: 'beforeDay', otherField: 'date' },
       /^Das Garantieende liegt vor dem Datum des Dokuments\./,
     ],
+    ['contactId', { code: 'gone' }, /^Diesen Kontakt gibt es nicht mehr/],
+    ['roomId', { code: 'gone' }, /^Diesen Raum gibt es nicht mehr/],
+    ['deviceId', { code: 'gone' }, /^Dieses Gerät gibt es nicht mehr.*„Kein Gerät“\.$/],
+    ['roomId', { code: 'otherRoom' }, /^Das Gerät steht in einem anderen Raum/],
     // No input of the form leads to these two.
     ['amountCents', { field: 'amountCents', code: 'notInteger' }, /^Heimro kann diese Angabe/],
     ['kind', { field: 'kind', code: 'unknownValue', allowed: [] }, /^Heimro kann diese Angabe/],

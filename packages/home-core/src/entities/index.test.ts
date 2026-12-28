@@ -162,6 +162,7 @@ describe('public API (src/index.ts)', () => {
       'storedZipLocalHeader',
       'systemClock',
       'touch',
+      'vendorOfContact',
       'writeRestoreNumber',
     ]);
   });
@@ -233,6 +234,14 @@ describe('public API (src/index.ts)', () => {
     expect(
       publicApi.checkDocumentPatch({ date: '2027-02-03', warrantyUntil: '2027-02-02' }).ok,
     ).toBe(false);
+  });
+
+  // The form shows, before saving, the text that linking the contact will store.
+  it('names the vendor a linked contact brings: its company, or its name without one', () => {
+    expect(publicApi.vendorOfContact({ name: 'Erika', company: 'Muster GmbH' })).toBe(
+      'Muster GmbH',
+    );
+    expect(publicApi.vendorOfContact({ name: 'Erika', company: null })).toBe('Erika');
   });
 
   // The references and the largest distance the photo editor offers and checks (heimro, #224).

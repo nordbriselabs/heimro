@@ -648,6 +648,158 @@ describe('DocumentRepository', () => {
     });
   });
 
+  describe('change', () => {
+    it('changes fields, assignment and contact with one document entry', () => {
+      const created = addDocument(DOC_A, { vendor: 'Getippt' });
+      const before = contents();
+
+      const stored = valueOf(
+        documents.change(DOC_A, {
+          title: ' Neu ',
+          // Replaced: a new link brings the name of the contact.
+          vendor: 'Anders',
+          roomId: ROOM,
+          deviceId: BOILER,
+          contactId: FOREIGN_CONTACT,
+        }),
+      );
+
+      const changedAt = clock.readings.at(-1);
+      expect(stored).toEqual({
+        ...created,
+        title: 'Neu',
+        vendor: 'Synthetic contact',
+        roomId: ROOM,
+        deviceId: BOILER,
+        contactId: FOREIGN_CONTACT,
+        updatedAt: changedAt,
+      });
+      expect(contents().documents).toEqual([asStoredRow(stored)]);
+      const entry = { op: 'update', changedAt };
+      expect(entriesSince(before)).toEqual([
+        {
+          ...entry,
+          entity: 'contact',
+          entityId: FOREIGN_CONTACT,
+          changedFields: '["property_id"]',
+        },
+        {
+          ...entry,
+          entity: 'document',
+          entityId: DOC_A,
+          changedFields: '["contact_id","device_id","room_id","title","vendor"]',
+        },
+      ]);
+    });
+
+    it('removes the contact and stores the text that takes its place, or keeps the name', () => {
+      addDocument(DOC_A, { contactId: COMPANY });
+      addDocument(DOC_B, { contactId: COMPANY });
+      trashRow(context, 'contact', COMPANY);
+
+      expect(valueOf(documents.change(DOC_A, { contactId: null }))).toMatchObject({
+        contactId: null,
+        vendor: 'Beispiel GmbH',
+      });
+      expect(
+        valueOf(documents.change(DOC_B, { contactId: null, vendor: 'Beispiel & Co.' })),
+      ).toMatchObject({ contactId: null, vendor: 'Beispiel & Co.' });
+    });
+
+    it('keeps links into the trash, given again or left out, while other fields change', () => {
+      const links = { roomId: ROOM, deviceId: BOILER, contactId: COMPANY };
+      addDocument(DOC_A, links);
+      setColumn(opened.database, 'contact', COMPANY, 'company', 'Neue Firma');
+      trashRow(context, 'contact', COMPANY);
+      trashRow(context, 'device', BOILER);
+      trashRow(context, 'room', ROOM);
+
+      const kept = { ...links, vendor: 'Beispiel GmbH' };
+      expect(valueOf(documents.change(DOC_A, { title: 'Eins' }))).toMatchObject({
+        ...kept,
+        title: 'Eins',
+      });
+      expect(valueOf(documents.change(DOC_A, { title: 'Zwei', ...links }))).toMatchObject({
+        ...kept,
+        title: 'Zwei',
+      });
+    });
+
+    it('writes nothing for a change without a new value', () => {
+      const links = { roomId: ROOM, deviceId: BOILER, contactId: COMPANY };
+      const created = addDocument(DOC_A, links);
+      const before = contents();
+
+      expect(valueOf(documents.change(DOC_A, { title: ' Rechnung ', ...links }))).toEqual(created);
+
+      expect(contents()).toEqual(before);
+    });
+
+    it.each([
+      [
+        "another room than the device's",
+        { roomId: SECOND_ROOM },
+        { ...MISMATCH, column: 'room_id' },
+      ],
+      ['another device alone', { deviceId: WASHER }, { ...MISMATCH, column: 'room_id' }],
+      [
+        'a room of another property',
+        { roomId: FOREIGN_ROOM, deviceId: null },
+        { ...MISMATCH, column: 'property_id' },
+      ],
+      ['a missing device', { deviceId: MISSING }, { code: 'entity-not-found', entity: 'device' }],
+      [
+        'a missing contact',
+        { contactId: MISSING },
+        { code: 'entity-not-found', entity: 'contact' },
+      ],
+    ] as const)('changes no field for %s', (_case, change, detail) => {
+      addDocument(DOC_A, { roomId: ROOM, deviceId: BOILER });
+
+      expect(
+        expectNothingWritten(() => documents.change(DOC_A, { title: 'Neu', ...change })),
+      ).toMatchObject({ detail });
+    });
+
+    it('leaves the contact of another property as it was when the document fails', () => {
+      addDocument(DOC_A);
+      failDocumentWrites();
+
+      expectNothingWritten(() =>
+        documents.change(DOC_A, { title: 'Neu', contactId: FOREIGN_CONTACT }),
+      );
+
+      expect(contactPropertyOf(FOREIGN_CONTACT)).toBe(OTHER_PROPERTY);
+    });
+
+    it('reports refused fields, also against the stored day, and changes no link', () => {
+      addDocument(DOC_A, { date: '2024-03-01' });
+      const before = contents();
+
+      expect(documents.change(DOC_A, { title: '', contactId: COMPANY })).toMatchObject({
+        ok: false,
+        error: { issues: [{ field: 'title', code: 'required' }] },
+      });
+      expect(
+        documents.change(DOC_A, { warrantyUntil: '2024-02-29', contactId: COMPANY }),
+      ).toMatchObject({
+        ok: false,
+        error: { issues: [{ field: 'warrantyUntil', code: 'beforeDay' }] },
+      });
+
+      expect(contents()).toEqual(before);
+    });
+
+    it('refuses a document in the trash', () => {
+      addDocument(DOC_A);
+      trashRow(context, 'document', DOC_A);
+
+      expect(expectNothingWritten(() => documents.change(DOC_A, { title: 'Neu' }))).toMatchObject({
+        detail: { code: 'entity-deleted', entity: 'document', id: DOC_A },
+      });
+    });
+  });
+
   describe('setAssignment', () => {
     it('moves a document between room, device and property, naming the changed columns', () => {
       const created = addDocument(DOC_A, { contactId: COMPANY });

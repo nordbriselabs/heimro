@@ -162,7 +162,7 @@ export function fakeDeviceStore(data: FakeDeviceStoreData): FakeDeviceStore {
       findById: (id: EntityId) =>
         read('device', () => devices.find((device) => device.id === id) ?? null),
       listByProperty: (propertyId: EntityId) =>
-        devices.filter((device) => device.propertyId === propertyId),
+        read('device', () => devices.filter((device) => device.propertyId === propertyId)),
       listByContact: (contactId: EntityId) =>
         devices.filter((device) => device.contactId === contactId),
     },

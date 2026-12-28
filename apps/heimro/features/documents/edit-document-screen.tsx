@@ -39,7 +39,8 @@ export function EditDocumentScreen({ documentId }: EditDocumentScreenProps) {
       {(document, { repositories }) => (
         <DocumentForm
           initial={documentFormInput(document)}
-          vendorFromContact={document.contactId !== null}
+          propertyId={document.propertyId}
+          repositories={repositories}
           save={(input) => saveDocument(repositories, document.id, input)}
           recheck={(input) => recheckDocument(repositories, document.id, input)}
           onSaved={() => router.back()}

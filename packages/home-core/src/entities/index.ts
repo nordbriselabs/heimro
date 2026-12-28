@@ -104,7 +104,9 @@ export {
 export {
   checkDocumentPatch,
   DOCUMENT_KINDS,
+  vendorOfContact,
   type Document,
+  type DocumentChange,
   type DocumentFileType,
   type DocumentInput,
   type DocumentKind,

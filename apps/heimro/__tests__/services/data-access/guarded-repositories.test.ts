@@ -133,6 +133,7 @@ const METHODS: readonly {
     ],
   },
   { repository: 'document', method: 'update', access: 'write', args: [ID, { title: 'Angebot' }] },
+  { repository: 'document', method: 'change', access: 'write', args: [ID, { roomId: OTHER_ID }] },
   {
     repository: 'document',
     method: 'setAssignment',

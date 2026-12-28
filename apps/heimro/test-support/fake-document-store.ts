@@ -1,19 +1,22 @@
 /**
  * A `ready` data access for Jest whose Document repository can change Documents, over the Device
  * store (`fake-device-store.ts`), so a document's page leads to its device, contact and room.
- * `document.update` changes only the given fields, checked with `home-core`'s own rules, one day
- * alone against the stored other one, like the real transaction. A queued failure is thrown before
- * anything is stored; `landThenFail` stores first and then throws, like a `COMMIT` that reported an
- * error but landed. Every other method is missing, so a test that needs more fails loudly. Outside
- * `__tests__/`, because Jest runs every file there as a test file. Import it from tests only.
- * Synthetic data only.
+ * `document.change` changes only the given fields and links, all or nothing like the real
+ * transaction: checked with `home-core`'s own rules, one day alone against the stored other one, a
+ * new Room, Device or Contact must be there and a Room be the one of the Device; a link that did
+ * not change is not checked. A queued failure is thrown before anything is stored; `landThenFail`
+ * stores first and then throws, like a `COMMIT` that reported an error but landed. Every other
+ * method is missing, so a test that needs more fails loudly. Outside `__tests__/`, because Jest
+ * runs every file there as a test file. Import it from tests only. Synthetic data only.
  */
 import {
   checkDocumentPatch,
   DatabaseError,
+  vendorOfContact,
   type Document,
-  type DocumentPatch,
+  type DocumentChange,
   type EntityId,
+  type SyncedEntity,
 } from '@nordbrise/home-core';
 
 import type { ReadyDataAccess } from '../services/data-access/data-access';
@@ -32,9 +35,9 @@ export interface FakeDocumentStore {
   readonly linked: FakeDeviceStore;
   /** The active Documents as stored now. */
   readonly documents: () => readonly Document[];
-  /** The patch of every call of `update`, in order. */
-  readonly patches: () => readonly DocumentPatch[];
-  /** Makes the next calls of `update` fail, one entry per call. */
+  /** What every call of `change` was given, in order. */
+  readonly patches: () => readonly DocumentChange[];
+  /** Makes the next calls of `change` fail, one entry per call. */
   queueFailure(failure: QueuedFailure): void;
   /** Makes every `findById` throw `error` until it is called with null. */
   failReads(error: unknown): void;
@@ -48,26 +51,76 @@ export interface FakeDocumentStore {
 export function fakeDocumentStore(data: FakeDeviceStoreData): FakeDocumentStore {
   const linked = fakeDeviceStore(data);
   let documents = [...(data.documents ?? [])];
-  const patches: DocumentPatch[] = [];
+  const patches: DocumentChange[] = [];
   const failures: QueuedFailure[] = [];
   let readError: unknown = null;
 
-  const update: Repositories['document']['update'] = (id, patch) => {
-    patches.push(patch);
-    const checked = checkDocumentPatch(patch);
+  const found = <T>(entity: SyncedEntity, id: EntityId, row: T | undefined): T => {
+    if (row === undefined) throw new DatabaseError({ code: 'entity-deleted', entity, id });
+    return row;
+  };
+
+  /** The links after `change`, the new ones checked; a new Contact brings the vendor. */
+  const linksOf = (current: Document, change: DocumentChange): Partial<Document> => {
+    const {
+      roomId = current.roomId,
+      deviceId = current.deviceId,
+      contactId = current.contactId,
+    } = change;
+    if (roomId !== current.roomId || deviceId !== current.deviceId) {
+      if (deviceId !== null) {
+        const device = found(
+          'device',
+          deviceId,
+          linked.devices().find(({ id }) => id === deviceId),
+        );
+        if (device.roomId !== roomId) {
+          throw new DatabaseError({
+            code: 'assignment-mismatch',
+            entity: 'document',
+            column: 'room_id',
+          });
+        }
+      }
+      if (roomId !== null) {
+        const { floor, room } = linked.access.repositories;
+        const rooms = floor
+          .listByProperty(current.propertyId)
+          .flatMap(({ id }) => room.listByFloor(id));
+        found(
+          'room',
+          roomId,
+          rooms.find(({ id }) => id === roomId),
+        );
+      }
+    }
+    const links = { roomId, deviceId, contactId };
+    if (contactId === null || contactId === current.contactId) return links;
+    const contact = found(
+      'contact',
+      contactId,
+      linked.contacts().find(({ id }) => id === contactId),
+    );
+    return { ...links, vendor: vendorOfContact(contact) };
+  };
+
+  const change: Repositories['document']['change'] = (id, given) => {
+    patches.push(given);
+    const checked = checkDocumentPatch(given);
     if (!checked.ok) return checked;
     const failure = failures.shift();
     if (failure?.kind === 'throw') throw failure.error;
-    const current = documents.find((document) => document.id === id);
-    if (current === undefined) {
-      throw new DatabaseError({ code: 'entity-deleted', entity: 'document', id });
-    }
+    const current = found(
+      'document',
+      id,
+      documents.find((document) => document.id === id),
+    );
     // A left-out field is `undefined` in the cleaned patch and keeps its stored value.
-    const given = Object.fromEntries(
+    const fields = Object.fromEntries(
       Object.entries(checked.value).filter(([, value]) => value !== undefined),
     );
-    const next: Document = { ...current, ...given };
-    if ('date' in given || 'warrantyUntil' in given) {
+    const next: Document = { ...current, ...fields, ...linksOf(current, given) };
+    if ('date' in fields || 'warrantyUntil' in fields) {
       const days = checkDocumentPatch({ date: next.date, warrantyUntil: next.warrantyUntil });
       if (!days.ok) return days;
     }
@@ -85,7 +138,7 @@ export function fakeDocumentStore(data: FakeDeviceStoreData): FakeDocumentStore 
     ...linked.access.repositories,
     document: {
       ...linked.access.repositories.document,
-      update,
+      change,
       findById: (id: EntityId) => {
         if (readError !== null) throw readError;
         return documents.find((document) => document.id === id) ?? null;

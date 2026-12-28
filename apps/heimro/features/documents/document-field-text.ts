@@ -26,6 +26,13 @@ export function documentIssueText(
     case 'required':
       // Only the title is required; the kind always has a value.
       return t('documentForm.issue.noTitle');
+    case 'gone':
+      if (field === 'roomId') return t('deviceForm.issue.roomGone');
+      return t(
+        field === 'contactId' ? 'deviceForm.issue.contactGone' : 'documentForm.issue.deviceGone',
+      );
+    case 'otherRoom':
+      return t('documentForm.issue.otherRoom');
     case 'ambiguous':
       return t('documentForm.issue.amountAmbiguous');
     case 'unreadable':

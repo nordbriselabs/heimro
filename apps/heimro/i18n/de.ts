@@ -1244,7 +1244,7 @@ export const de = {
     openContact: 'Kontakt öffnen',
   },
   // Changing the details of a document (F5, #475). A text that is too long or has control characters
-  // shares the texts of `contactForm.issue`, a day those of `deviceForm.issue`.
+  // shares the texts of `contactForm.issue`; a day, a contact or a room those of `deviceForm.issue`.
   documentForm: {
     editTitle: 'Dokument bearbeiten',
     intro: 'Nötig ist nur der Titel, alles andere ist freiwillig.',
@@ -1255,13 +1255,29 @@ export const de = {
       date: 'Datum',
       amountCents: 'Betrag in Euro',
       warrantyUntil: 'Garantie bis',
+      contactId: 'Kontakt',
+      roomId: 'Raum',
+      deviceId: 'Gerät',
     },
     save: 'Speichern',
     // Below a field while nothing is wrong with it.
     amountHint: 'Cent mit Komma, zum Beispiel 1.234,56. Bei einer Gutschrift ein Minus davor.',
     // Below the vendor's name, which stands as a text while a contact is linked.
     vendorFromContact:
-      'Der Name kommt vom verknüpften Kontakt und lässt sich hier nicht ändern. Die Verknüpfung bleibt beim Speichern erhalten.',
+      'Der Name kommt vom verknüpften Kontakt. Mit „Kein Kontakt“ bleibt er als Text stehen und lässt sich ändern.',
+    // Below the room while a device is chosen: it is always the room of the device.
+    roomFromDevice: 'Vom Gerät übernommen: Ein Dokument gehört in den Raum seines Geräts.',
+    // Below the contact, room or device while the linked one is in the trash.
+    linkInTrash:
+      'Der bisherige Eintrag ist gelöscht. Die Verknüpfung bleibt, bis hier etwas anderes gewählt wird.',
+    // Choices that fill in the end of the warranty, counted from the date of the document.
+    warrantyYears: {
+      label: 'Garantie ab dem Datum des Dokuments',
+      option: '{{number}} Jahre',
+      noDate: 'Das Datum des Dokuments fehlt. Es oben eingeben und die Dauer dann erneut wählen.',
+      unusableDate:
+        'Das Datum des Dokuments stimmt noch nicht. Es oben prüfen und die Dauer dann erneut wählen.',
+    },
     // Next to a field: why it was not saved, and how to fix it.
     issue: {
       noTitle: 'Der Titel fehlt. Einen Titel eingeben, zum Beispiel Rechnung Heizung.',
@@ -1272,6 +1288,11 @@ export const de = {
       amountUnreadable:
         'Heimro kann diesen Betrag nicht lesen. Nur Ziffern eingeben, nach dem Komma höchstens zwei, zum Beispiel 12,50 oder 1.234,56.',
       amountOutOfRange: 'Der Betrag liegt nicht zwischen {{min}} und {{max}}. Den Betrag prüfen.',
+      deviceGone:
+        'Dieses Gerät gibt es nicht mehr, zum Beispiel weil es gelöscht wurde. Ein anderes Gerät wählen oder „Kein Gerät“.',
+      // Below the room.
+      otherRoom:
+        'Das Gerät steht in einem anderen Raum. Unten das Gerät noch einmal wählen, dann übernimmt Heimro dessen Raum, oder „Kein Gerät“ wählen.',
     },
     // Above the save button, as the marked fields may be out of view; `fields` lists their labels.
     refused: 'Nicht gespeichert. Diese Angaben prüfen: {{fields}}.',
@@ -1288,8 +1309,11 @@ export const de = {
     // In place of the name of a choice that is not in the list, such as one deleted meanwhile.
     unavailable: 'Nicht verfügbar',
   },
-  // Choosing the room and the contact of a device, later also of a document (#474).
+  // Choosing the room and the contact of a device (#474) or a document, and its device (#475).
   linkField: {
+    noDevice: 'Kein Gerät',
+    newDevice: 'Neues Gerät',
+    devicesEmpty: 'Noch keine Geräte. Mit „Neues Gerät“ das erste anlegen.',
     noRoom: 'Kein Raum',
     roomsEmpty: 'Noch keine Räume. Unter „Home“ lassen sich Räume anlegen.',
     noContact: 'Kein Kontakt',

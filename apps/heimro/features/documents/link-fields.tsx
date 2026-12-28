@@ -1,7 +1,7 @@
 /**
- * The fields that link a device, and later a document, to a room and a contact (#474). An empty
- * list says where its entries come from; one that could not be read says why, and the choice made
- * before stays.
+ * The fields that link a device (#474) or a document (#475) to a room and a contact, and a document
+ * to a device. An empty list says where its entries come from; one that could not be read says why,
+ * and the choice made before stays.
  */
 import type { Contact, EntityId } from '@nordbrise/home-core';
 import type { TFunction } from 'i18next';
@@ -10,10 +10,12 @@ import { Text } from 'react-native';
 
 import { repositoryErrorKeys } from '../../services/data-access/repository-error-message';
 import { ActionButton } from '../ui/action-button';
-import { ChoiceField } from '../ui/choice-field';
+import { ChoiceField, type Choice, type ChoiceFieldProps } from '../ui/choice-field';
+import type { DeviceEntry } from './documents-tab';
 import type { ChoicesRead, FloorRooms } from './link-choices';
+import { roomLabel } from './room-label';
 
-/** What both fields take. */
+/** What every field takes. */
 interface LinkFieldProps<Entry> {
   readonly label: string;
   readonly read: ChoicesRead<Entry>;
@@ -41,38 +43,78 @@ export function RoomField({ read, onReload, ...field }: LinkFieldProps<FloorRoom
   );
 }
 
-/** Props of `ContactField`. */
-export interface ContactFieldProps extends LinkFieldProps<Contact> {
-  /** "Neuer Kontakt": opens the form of a contact; the caller chooses the new one. */
+/** What a field takes whose list has a button for a new entry. */
+interface CreatingFieldProps<Entry> extends LinkFieldProps<Entry> {
+  /** Opens the form of a new entry; the caller chooses the new one. */
   readonly onCreate: () => void;
 }
 
-/** Choosing a contact, a new one, or none. */
-export function ContactField({ read, onReload, onCreate, ...field }: ContactFieldProps) {
+/** Choosing a contact, a new one ("Neuer Kontakt"), or none. */
+export function ContactField(props: CreatingFieldProps<Contact>) {
   const { t } = useTranslation();
-  const choices = entriesOf(read).map((contact) => ({
-    id: contact.id,
-    name: contactName(contact, t),
-  }));
   return (
-    <ChoiceField {...field} none={t('linkField.noContact')} groups={[{ title: null, choices }]}>
+    <CreatingField
+      {...props}
+      none={t('linkField.noContact')}
+      create={t('linkField.newContact')}
+      empty={t('linkField.contactsEmpty')}
+      choiceOf={(contact) => ({ id: contact.id, name: contactName(contact, t) })}
+    />
+  );
+}
+
+/** Choosing a device, a new one ("Neues Gerät"), or none. The room tells two of a name apart. */
+export function DeviceField(props: CreatingFieldProps<DeviceEntry>) {
+  const { t } = useTranslation();
+  return (
+    <CreatingField
+      {...props}
+      none={t('linkField.noDevice')}
+      create={t('linkField.newDevice')}
+      empty={t('linkField.devicesEmpty')}
+      choiceOf={({ device, room }) => ({
+        id: device.id,
+        name: room === null ? device.name : `${device.name}, ${roomLabel(room, t)}`,
+      })}
+    />
+  );
+}
+
+/** A field with one list, and above it the button for a new entry. */
+function CreatingField<Entry>({
+  read,
+  onReload,
+  onCreate,
+  create,
+  empty,
+  choiceOf,
+  ...field
+}: CreatingFieldProps<Entry> &
+  Pick<ChoiceFieldProps, 'none'> & {
+    readonly create: string;
+    readonly empty: string;
+    readonly choiceOf: (entry: Entry) => Choice;
+  }) {
+  return (
+    <ChoiceField {...field} groups={[{ title: null, choices: entriesOf(read).map(choiceOf) }]}>
       {(close) => (
         <>
           <ActionButton
-            label={t('linkField.newContact')}
+            label={create}
             onPress={() => {
               close();
               onCreate();
             }}
           />
-          <ListNote read={read} empty={t('linkField.contactsEmpty')} onReload={onReload} />
+          <ListNote read={read} empty={empty} onReload={onReload} />
         </>
       )}
     </ChoiceField>
   );
 }
 
-function entriesOf<Entry>(read: ChoicesRead<Entry>): readonly Entry[] {
+/** The entries of `read`; none while they could not be read. */
+export function entriesOf<Entry>(read: ChoicesRead<Entry>): readonly Entry[] {
   return read.kind === 'read' ? read.entries : [];
 }
 
