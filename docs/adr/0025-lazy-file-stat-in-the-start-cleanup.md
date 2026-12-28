@@ -18,8 +18,8 @@
 - **Related:** #241 (question of 2026-12-03, option (a), recorded on #241 on 2026-12-05 under the
   founder's delegation in the live session of that day); #250 (support data at start); #175 and
   PR #249 (link-safe leftover adapter); #158 and PR #172 (leftover cleanup, security finding N1);
-  #162 and PR #214 (support data); #59 (start-up recovery); #115 and #205 (device checks of the
-  module); [ADR-0023](0023-rename-app-to-heimro.md) (paths under `apps/heimro/`)
+  #162 and PR #214 (support data); #59 (start-up recovery); nordbriselabs/heimro#59
+  and #205 (device checks of the module); [ADR-0023](0023-rename-app-to-heimro.md) (paths under `apps/heimro/`)
 
 ## Context
 
@@ -276,8 +276,8 @@ fails, or the run is skipped (section 5) – that notice would repeat on every s
   removal at start link-safe. Finding N1 is then closed on every path.
 - The app start now touches the native module, after the first screen, in a run that nothing waits
   for. A thrown error is caught; a native crash costs at most two starts per build (section 5). The
-  device checks of ADR-0015 §6 in #115 matter more: a regression in the module now shows at
-  start, not only in a backup.
+  device checks of ADR-0015 §6 in nordbriselabs/heimro#59 matter more: a regression in the module now
+  shows at start, not only in a backup.
 - **Residual privacy risk:** support data, an unencrypted copy of everything in the app, can stay
   in `<cache>/support/` past its run when the module cannot be used, or while the guard skips the
   run (until a new build, a successful backup or restore, or the next support data write). It stays

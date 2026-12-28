@@ -13,7 +13,7 @@
   [ADR-0039](0039-exclude-backup-folders-from-the-ios-device-backup.md) §3 – see section 8. None of
   them is edited; marking them "amended by ADR-0046" is a founder edit.
 - **Related:** #302, #282, PR #301 (`restore-recovery.ts`), #303 to #305 (implementation), #287
-  (restore while the app runs), #115 (device checks);
+  (restore while the app runs), #59 (device checks);
   [ADR-0029](0029-keep-old-data-when-the-safety-backup-is-missing.md)
 
 ## Context
@@ -288,7 +288,7 @@ With the fake file system and a fake latch that outlives a simulated reload but 
   still there, the notice comes at the next start; after such an undo with the folder already cleaned
   up, after a rollback and after `restored`, no notice comes, the start is normal and the data is
   complete.
-- **On a device (#115), iOS and Android:** the latch is held after a reload and free after the
+- **On a device (#59), iOS and Android:** the latch is held after a reload and free after the
   process has ended; whether swiping the app away ends the process on Android.
 
 ## Alternatives
@@ -343,7 +343,7 @@ With the fake file system and a fake latch that outlives a simulated reload but 
   out of the iOS device backup, and one on `data/` is not cleared. An attribute already set stays.
   This lasts until a later start whose repair is not stopped; if the module always crashes, until an
   update. ADR-0025 accepts the same while its own guard skips the run.
-- The module gets more native code that CI does not run; the device checks go to #115.
+- The module gets more native code that CI does not run; the device checks go to #59.
 - Re-examine if expo-file-system gets a non-following `lstat`, if expo-sqlite reports failed closes
   on teardown, or if expo-constants gives the Android `versionCode`.
 
@@ -373,5 +373,5 @@ Closes the gap that section 5 and the residual risk "an old connection after a r
 - **Residual risk – a normal start that counts more than one runtime:** every restore would be
   refused with `earlier-runtime`, also after each restart. The app cannot tell this from a reload
   without storing something across processes, which could lock the user out itself. No data is at
-  risk. The device check (#115) has to show the count 1 after a normal start on iOS and Android
+  risk. The device check (#59) has to show the count 1 after a normal start on iOS and Android
   before the restore ships, and the message (#289) has to name a way out besides the restart.

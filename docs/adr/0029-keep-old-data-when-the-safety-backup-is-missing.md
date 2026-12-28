@@ -251,7 +251,7 @@ In the start-up recovery PR of #59 and the pass in `restore-swap.ts`, with the f
   every completed restore anyway. Changing (a) would change a decided step. Not now.
 - **`fsync` through the local native module** (ADR-0015) after B8 and R9. Fixes the cause for
   every file, including the residual risk below, but widens the module's native surface (a new ADR
-  that amends ADR-0015) and needs the device tests of #115. The rule here
+  that amends ADR-0015) and needs the device tests of nordbriselabs/heimro#83. The rule here
   stays useful as a second line. A candidate follow-up, not part of this decision.
 - **Leave it as accepted residual risk** (ADR-0012 §5). The fix is one rename, and the loss would
   be the user's only copy of their old data. Rejected.

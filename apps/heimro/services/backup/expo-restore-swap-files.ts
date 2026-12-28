@@ -21,7 +21,7 @@
  * - `createEmptyFile` uses `File.create()` without `overwrite`, after `lstat` found nothing at the
  *   path. On iOS `create` first removes a dangling link at the name (see `createExpoGuardFile` in
  *   `expo-start-cleanup.ts`); the swap confirms the new file by `lstat` and `realpath` right after,
- *   which catches a redirect. The check on a device is #115.
+ *   which catches a redirect. The check on a device is in nordbriselabs/heimro#59.
  * - `readHeader` only reads, so it leaves confirming the file to `readRestoreNumber`.
  */
 import { Directory, File, Paths } from 'expo-file-system';

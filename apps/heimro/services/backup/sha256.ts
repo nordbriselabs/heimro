@@ -1,8 +1,8 @@
 /**
  * The SHA-256 port of the backup (ADR-0012, section 8): the backup and the restore hash each entry
  * through it, chunk by chunk, so memory stays flat however large a file is. The implementation is
- * @noble/hashes; if it is too slow on a device (#115 measures), only the adapter changes, never
- * the digests the manifest stores.
+ * @noble/hashes; if it is too slow on a device (nordbriselabs/heimro#59 measures), only the
+ * adapter changes, never the digests the manifest stores.
  */
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';

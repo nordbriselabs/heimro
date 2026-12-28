@@ -398,7 +398,7 @@ too. An earlier version of this ADR let it delete by a check, and its model foun
 - A restore from `safety.zip` itself: the old `safety.zip` is still there as a kept ZIP.
 - An unreadable `data.damaged-*` folder stops no backup and no restore.
 - B3 on a database with a number in normal and in safe mode: the backup passes R1 to R6 and has no number.
-- On a device: the header after a restore (#115 or its successor).
+- On a device: the header after a restore (#133).
 
 **Revisit** when the module can sync folders (#156), or if support sees `data.damaged-*` folders or kept ZIPs after a power
 loss.

@@ -240,7 +240,7 @@ nothing was changed, and what to do: free storage if that is the reason, else re
 - **Compatibility:** no stored name, schema or format changes. The staged file is in WAL mode when it is handed over, as
   before.
 - Tested on real SQLite: the files on disk before every statement of R4 to R7, and the cleanup, the next restore and
-  the next start after each of the three ends. Not verified on a device, such as the switch on expo-sqlite (#115).
+  the next start after each of the three ends. Not verified on a device, such as the switch on expo-sqlite (#59).
 
 ## Addendum 2026-12-26: the check of the header has a name of its own (#501)
 

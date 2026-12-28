@@ -19,7 +19,7 @@
   "Non-functional requirements"; ADR-0005 (German UI texts); ADR-0007 (moments in ms UTC);
   ADR-0011 §8 (capture order, path is data, never overwrite); ADR-0012 §1 (path rule); ADR-0015
   (local native module); ADR-0025 (start cleanup run, `FileStat`); ADR-0026 D3 (capture lock);
-  ADR-0031 (founder gate, offline check); #250 (`removeSupportData`); #129 (rules 1, 7 and 8); #115 (device checks); #302 (durable write of a
+  ADR-0031 (founder gate, offline check); #250 (`removeSupportData`); #129 (rules 1, 7 and 8); nordbriselabs/heimro#59 (device checks); #302 (durable write of a
   photo file, its own ADR); #309 (file service); #310 (photo processing); #311 (saving a photo);
   #321 (adding `expo-camera` and `expo-image-picker`, permission texts); #322 (camera and gallery
   UI with error messages); #323 (assignment after capture); #294 (orphaned photos)
@@ -407,8 +407,8 @@ proposes the wording that matches question 1 to the founder.
   failure kind; cancelling on the assignment screen writes no file and no row; a failure between
   the file write and `PhotoRepository.create` leaves no row, releases the lock and keeps the
   `VerifiedJpeg` for a second save attempt, which writes a new file and one row.
-- **Device check (#115, iPhone 12 and Pixel 6, recorded in the PR):** a generated 4032 × 3024 HEIC
-  with a GPS IFD (synthetic, never a real photo), generated JPEGs with orientation 1–8, and camera
+- **Device check (nordbriselabs/heimro#59, iPhone 12 and Pixel 6, recorded in the PR):** a generated
+  4032 × 3024 HEIC with a GPS IFD (synthetic, never a real photo), generated JPEGs with orientation 1–8, and camera
   shots in all four device positions (portrait, upside down, landscape left and right), through the
   real pipeline: stored file is JPEG, long edge 3000, upright, the verification passes, no
   `photo-pipeline/` file remains. Plus one HEIC on an Android 8 emulator: `unsupported-format`,
