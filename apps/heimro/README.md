@@ -204,7 +204,7 @@ Expo Router, the routes in `app/` (spec → "Screens and navigation", #305):
   `photo/markings` over `photo/[photoId]`. Its `unstable_settings.anchor` keeps the overview below a
   screen opened by a direct link, so back leads to Home. A route with an ID renders through
   `RouteEntityScreen` (`features/objects/`): an unknown, empty or repeated ID, safe mode or a
-  failed read shows an error with the way back to Home ("Zu Home"; for a contact to its list), and a retry where reading
+  failed read shows an error with the way back to Home ("Zu Home"; for a contact or device to its list), and a retry where reading
   again can help. The overview and every `RouteEntityScreen` read again when the user comes back
   to them (`useReloadOnReturn`), so a change saved on a screen above shows at once – except the
   forms `property/edit`, `room/new`, `room/rename`, `floor/new`, `floor/rename`, `photo/edit`,
@@ -217,12 +217,18 @@ Expo Router, the routes in `app/` (spec → "Screens and navigation", #305):
   `contact/new?propertyId=…`, a tap on a contact its page `contact/[contactId]` with everything
   linked to it, and "Bearbeiten" there `contact/edit?contactId=…` (`features/contacts/`, one form
   for both, `reloadOnReturn={false}` as above). A phone number, e-mail address or website
-  the app cannot open later only gets a hint. `NewContactForm` hands the stored contact to its
-  caller, for "Neuer Kontakt" of a device or document. Leaving the form with unsaved input asks
-  first (`features/ui/use-discard-changes.ts`). The page calls, writes and opens the website after
-  a tap only, and never opens a stored text: `contact-address.ts` builds the `tel:`, `mailto:` or
-  `https:` address from checked parts, or none, and then the text stays without a button. The form's
-  hint uses the same check.
+  the app cannot open later only gets a hint. With a `requestId` in the route, `contact/new` hands
+  the stored contact to the form below that opened it with "Neuer Kontakt"
+  (`new-contact-request.ts`). Leaving the form with unsaved input asks first
+  (`features/ui/use-discard-changes.ts`). The page calls, writes and opens the website after a tap
+  only, and never opens a stored text: `contact-address.ts` builds the `tel:`, `mailto:` or `https:`
+  address from checked parts, or none, and then the text stays without a button. The form's
+  hint uses the same check. "+ Gerät" opens `device/new?propertyId=…`, a tap on a device
+  `device/edit?deviceId=…` (`features/devices/`, one form for both, until a device has a page of its
+  own). Changing it is one call, `device.change`, so fields, room, contact and the documents that
+  move along are stored together or not at all. The room, the contact and the day come from parts a
+  document's form can use too: `features/documents/link-fields.tsx`, `features/ui/choice-field.tsx`
+  and `features/ui/day-text.ts` (reads "3.2.2027" as a day; never the output of `format`).
 - `features/ui/action-button.tsx`: the app's button (touch target of at least 48, AA contrast),
   used instead of React Native's `Button`, which is smaller and misses AA on Android.
 - `__tests__/app/navigation.test.tsx` renders the real routes with `expo-router/testing-library`.

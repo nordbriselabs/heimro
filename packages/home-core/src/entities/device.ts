@@ -122,8 +122,8 @@ export function checkDeviceInput(
  * What an update of a Device may change: the fields the form shows. A field left out or
  * `undefined` keeps its stored value; `null` (or a blank text) clears an optional one. There is no
  * `propertyId`, `roomId` or `contactId`: a Device never changes its Property, and its Room and its
- * Contact change only through `DeviceRepository.setRoom` and `setContact`, which check them in
- * full.
+ * Contact change only through `DeviceRepository.change`, `setRoom` and `setContact`, which check
+ * them in full.
  */
 export interface DevicePatch {
   name?: string;
@@ -135,10 +135,21 @@ export interface DevicePatch {
 }
 
 /**
+ * What `DeviceRepository.change` takes: the fields together with the Room and the Contact. One
+ * left out or `undefined` stays as it is; `null` takes the Device out of its Room or removes the
+ * link to the Contact.
+ */
+export interface DeviceChange extends DevicePatch {
+  roomId?: EntityId | null;
+  contactId?: EntityId | null;
+}
+
+/**
  * Checks the given fields of `patch` with the rules of `checkDeviceInput` and returns them
  * cleaned, the left-out ones as `undefined`. `name: null` is `required`. On failure it reports
- * every invalid field. Internal until a caller in the app needs it: the repository reports the
- * same issues.
+ * every invalid field. The repository reports the same issues; the app calls it to compare a
+ * stored Device with its form after an uncertain save, and to check the other fields while one
+ * cannot be read as a value (#474).
  */
 export function checkDevicePatch(
   patch: DevicePatch,

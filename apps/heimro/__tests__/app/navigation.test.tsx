@@ -14,6 +14,8 @@ import * as DocumentsStackLayout from '../../app/(tabs)/documents/_layout';
 import ContactDetailRoute from '../../app/(tabs)/documents/contact/[contactId]';
 import EditContactRoute from '../../app/(tabs)/documents/contact/edit';
 import CreateContactRoute from '../../app/(tabs)/documents/contact/new';
+import EditDeviceRoute from '../../app/(tabs)/documents/device/edit';
+import CreateDeviceRoute from '../../app/(tabs)/documents/device/new';
 import DocumentsTab from '../../app/(tabs)/documents/index';
 import * as MoreStackLayout from '../../app/(tabs)/more/_layout';
 import BackupRoute from '../../app/(tabs)/more/backup';
@@ -41,6 +43,7 @@ import { format } from '../../i18n/format';
 import * as dataAccessContext from '../../services/data-access/data-access-context';
 import { spyOnAlert } from '../../test-support/alert-spy';
 import { fakeContactStore } from '../../test-support/fake-contact-store';
+import { fakeDeviceStore } from '../../test-support/fake-device-store';
 import {
   fakeReadAccess,
   syntheticContact,
@@ -248,6 +251,8 @@ const ROUTES = {
   '(tabs)/documents/contact/[contactId]': ContactDetailRoute,
   '(tabs)/documents/contact/new': CreateContactRoute,
   '(tabs)/documents/contact/edit': EditContactRoute,
+  '(tabs)/documents/device/new': CreateDeviceRoute,
+  '(tabs)/documents/device/edit': EditDeviceRoute,
   '(tabs)/more/_layout': MoreStackLayout,
   '(tabs)/more/index': MoreTab,
   '(tabs)/more/backup': BackupRoute,
@@ -345,6 +350,35 @@ describe('navigation', () => {
     } finally {
       access.mockRestore();
       jest.mocked(Alert.alert).mockRestore();
+    }
+  });
+
+  it('hands a new contact to the device form below it and keeps that form over a tab switch (#474)', async () => {
+    const store = fakeDeviceStore({
+      properties: [syntheticProperty('01900000-0000-7000-8000-0000000000a1', 'Haus Muster')],
+    });
+    const access = jest.spyOn(dataAccessContext, 'useDataAccess').mockReturnValue(store.access);
+    try {
+      const renderedRouter = await renderRouter(ROUTES, {
+        initialUrl: '/documents/device/new?propertyId=01900000-0000-7000-8000-0000000000a1',
+      });
+      await fireEvent.changeText(screen.getByLabelText('Name'), 'Heizung');
+      await fireEvent.press(screen.getByRole('button', { name: 'Eingebaut von: Kein Kontakt' }));
+      await fireEvent.press(screen.getByRole('button', { name: 'Neuer Kontakt' }));
+      expect(renderedRouter.getPathname()).toBe('/documents/contact/new');
+      await fireEvent.press(screen.getByLabelText('Mehr'));
+      await fireEvent.press(screen.getAllByLabelText('Dokumente')[0]!);
+      await fireEvent.changeText(screen.getByLabelText('Name'), 'Muster GmbH');
+      await fireEvent.press(screen.getByRole('radio', { name: 'Heizung' }));
+      await fireEvent.press(screen.getByRole('button', { name: 'Speichern' }));
+
+      expect(renderedRouter.getPathname()).toBe('/documents/device/new');
+      expect(screen.getByLabelText('Name').props.value).toBe('Heizung');
+      expect(
+        await screen.findByRole('button', { name: 'Eingebaut von: Muster GmbH, Heizung' }),
+      ).toBeOnTheScreen();
+    } finally {
+      access.mockRestore();
     }
   });
 

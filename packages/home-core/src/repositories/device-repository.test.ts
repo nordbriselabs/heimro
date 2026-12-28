@@ -585,6 +585,175 @@ describe('DeviceRepository', () => {
     });
   });
 
+  describe('change', () => {
+    /** A document of DEVICE_A in ROOM. */
+    const seedDocument = (): void =>
+      insertRow(opened.database, 'document', {
+        ...documentRow(DOCUMENT_A, { propertyId: PROPERTY_ID, roomId: ROOM_ID }),
+        device_id: DEVICE_A,
+      });
+
+    it('changes fields, room and contact with one device entry and moves the documents', () => {
+      const created = addDevice(DEVICE_A);
+      seedDocument();
+      const before = contents();
+
+      const stored = valueOf(
+        devices.change(DEVICE_A, {
+          name: ' Therme ',
+          roomId: SECOND_ROOM_ID,
+          contactId: FOREIGN_CONTACT_ID,
+        }),
+      );
+
+      const changedAt = clock.readings.at(-1);
+      expect(stored).toEqual({
+        ...created,
+        name: 'Therme',
+        roomId: SECOND_ROOM_ID,
+        contactId: FOREIGN_CONTACT_ID,
+        updatedAt: changedAt,
+      });
+      expect(contents().devices).toEqual([asStoredRow(stored)]);
+      expect(contents().documents[0]?.roomId).toBe(SECOND_ROOM_ID);
+      expect(contactPropertyOf(FOREIGN_CONTACT_ID)).toBeNull();
+      const entry = { op: 'update', changedAt };
+      expect(entriesSince(before)).toEqual([
+        {
+          ...entry,
+          entity: 'contact',
+          entityId: FOREIGN_CONTACT_ID,
+          changedFields: '["property_id"]',
+        },
+        {
+          ...entry,
+          entity: 'device',
+          entityId: DEVICE_A,
+          changedFields: '["contact_id","name","room_id"]',
+        },
+        { ...entry, entity: 'document', entityId: DOCUMENT_A, changedFields: '["room_id"]' },
+      ]);
+    });
+
+    it('keeps room and contact when they are left out, and clears both with null', () => {
+      addDevice(DEVICE_A, { contactId: OWN_CONTACT_ID });
+
+      expect(valueOf(devices.change(DEVICE_A, { note: 'Neu' }))).toMatchObject({
+        roomId: ROOM_ID,
+        contactId: OWN_CONTACT_ID,
+        note: 'Neu',
+      });
+      expect(valueOf(devices.change(DEVICE_A, { roomId: null, contactId: null }))).toMatchObject({
+        roomId: null,
+        contactId: null,
+        name: 'Heizung',
+      });
+    });
+
+    it('keeps the link to a contact in the trash when it is given again', () => {
+      addDevice(DEVICE_A, { contactId: OWN_CONTACT_ID });
+      trashRow(context, 'contact', OWN_CONTACT_ID);
+
+      const stored = valueOf(
+        devices.change(DEVICE_A, {
+          name: 'Therme',
+          roomId: SECOND_ROOM_ID,
+          contactId: OWN_CONTACT_ID,
+        }),
+      );
+
+      expect(stored).toMatchObject({
+        name: 'Therme',
+        roomId: SECOND_ROOM_ID,
+        contactId: OWN_CONTACT_ID,
+      });
+    });
+
+    it('writes nothing when no value is new, also to a document in another room', () => {
+      const created = addDevice(DEVICE_A, { contactId: OWN_CONTACT_ID });
+      seedDocument();
+      // As a restore can leave it.
+      setColumn(opened.database, 'document', DOCUMENT_A, 'room_id', SECOND_ROOM_ID);
+      const before = contents();
+
+      const stored = valueOf(
+        devices.change(DEVICE_A, { name: 'Heizung', roomId: ROOM_ID, contactId: OWN_CONTACT_ID }),
+      );
+
+      expect(stored).toEqual(created);
+      expect(contents()).toEqual(before);
+    });
+
+    it('names every invalid field before it reads anything', () => {
+      const before = contents();
+      const readingsBefore = clock.readings.length;
+
+      const result = devices.change(MISSING_ID, {
+        name: '',
+        installedAt: '2022-02-30',
+        roomId: MISSING_ID,
+      });
+
+      expect(result).toEqual({
+        ok: false,
+        error: {
+          kind: 'validation',
+          issues: [
+            { field: 'name', code: 'required' },
+            { field: 'installedAt', code: 'invalidDay' },
+          ],
+        },
+      });
+      expect(contents()).toEqual(before);
+      expect(clock.readings).toHaveLength(readingsBefore);
+    });
+
+    it.each([
+      ['room', SECOND_ROOM_ID, { roomId: SECOND_ROOM_ID }],
+      ['contact', OWN_CONTACT_ID, { contactId: OWN_CONTACT_ID }],
+      ['device', DEVICE_A, {}],
+      ['property', PROPERTY_ID, { contactId: OWN_CONTACT_ID }],
+    ] as const)('changes no field when the %s is in the trash', (entity, id, links) => {
+      addDevice(DEVICE_A);
+      trashRow(context, entity, id);
+
+      const error = expectNothingWritten(() =>
+        devices.change(DEVICE_A, { name: 'Therme', ...links }),
+      );
+
+      expect(error).toMatchObject({ detail: { code: 'entity-deleted', entity, id } });
+    });
+
+    it('refuses a room of another property', () => {
+      addDevice(DEVICE_A);
+
+      const error = expectNothingWritten(() =>
+        devices.change(DEVICE_A, { roomId: FOREIGN_ROOM_ID }),
+      );
+
+      expect(error).toMatchObject({ detail: { code: 'assignment-mismatch', entity: 'device' } });
+    });
+
+    it('takes everything back when the last write fails', () => {
+      addDevice(DEVICE_A);
+      seedDocument();
+      opened.client.exec(
+        `CREATE TEMP TRIGGER fail_document BEFORE UPDATE ON document
+         BEGIN SELECT RAISE(ABORT, 'synthetic document failure'); END`,
+      );
+
+      const error = expectNothingWritten(() =>
+        devices.change(DEVICE_A, {
+          name: 'Therme',
+          roomId: SECOND_ROOM_ID,
+          contactId: FOREIGN_CONTACT_ID,
+        }),
+      );
+
+      expect(error).toMatchObject({ detail: { code: 'write-failed', entity: 'document' } });
+    });
+  });
+
   describe('setRoom', () => {
     it('moves the device to another room of its property, with one entry naming room_id', () => {
       const created = addDevice(DEVICE_A, { contactId: OWN_CONTACT_ID });

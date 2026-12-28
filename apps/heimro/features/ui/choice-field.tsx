@@ -1,0 +1,162 @@
+/**
+ * Choosing one entry from a list that can be long, such as a room or a contact (#474), for the
+ * forms of a device and a document. The field shows the choice; a tap opens the list below it, and
+ * a tap on an entry closes it again. The rest of the form stays in place, so no input is lost.
+ */
+import type { EntityId } from '@nordbrise/home-core';
+import { useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+
+import { FieldNote, formStyles } from './form-text-field';
+
+/** Android's minimum touch target, as in `ActionButton`. */
+const MIN_TOUCH_TARGET = 48;
+
+/** One entry. */
+export interface Choice {
+  readonly id: EntityId;
+  readonly name: string;
+}
+
+/** Entries below a heading of their own, such as the rooms of a floor; null for none. */
+export interface ChoiceGroup {
+  readonly title: string | null;
+  readonly choices: readonly Choice[];
+}
+
+/** Props of `ChoiceField`; every text is translated. */
+export interface ChoiceFieldProps {
+  readonly label: string;
+  /** The entry that chooses nothing, such as "Kein Raum". */
+  readonly none: string;
+  readonly groups: readonly ChoiceGroup[];
+  readonly chosen: EntityId | null;
+  readonly onChoose: (id: EntityId | null) => void;
+  /** Why the choice was refused, or null. */
+  readonly issue: string | null;
+  /** What to know about the choice, or null; an issue comes first. */
+  readonly hint?: string | null;
+  /** Stands above the entries of the open list: a button for a new one, or why there are none. */
+  readonly children?: ReactNode;
+}
+
+/** The label with the choice, the list while it is open, and the issue or hint. */
+export function ChoiceField({
+  label,
+  none,
+  groups,
+  chosen,
+  onChoose,
+  issue,
+  hint = null,
+  children,
+}: ChoiceFieldProps) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const known = groups
+    .flatMap(({ title, choices }) =>
+      choices.map(({ id, name }) => ({ id, name: fullName(name, title) })),
+    )
+    .find(({ id }) => id === chosen);
+  // Not among the entries: in the trash meanwhile, or the entries could not be read.
+  const chosenName = chosen === null ? none : (known?.name ?? t('choiceField.unavailable'));
+  const choose = (id: EntityId | null) => {
+    setOpen(false);
+    onChoose(id);
+  };
+  const entry = (id: EntityId | null, name: string, group: string | null) => (
+    <Entry
+      key={id}
+      name={name}
+      spoken={fullName(name, group)}
+      selected={id === chosen}
+      onPress={() => choose(id)}
+    />
+  );
+  return (
+    <View style={formStyles.field}>
+      <Text style={formStyles.label}>{label}</Text>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${label}: ${chosenName}`}
+        accessibilityState={{ expanded: open }}
+        accessibilityHint={issue ?? hint ?? undefined}
+        onPress={() => setOpen(!open)}
+        style={[styles.box, styles.chosen, issue === null ? null : styles.invalid]}
+      >
+        <Text style={styles.name}>{chosenName}</Text>
+        <Text style={styles.change}>{t(open ? 'choiceField.close' : 'choiceField.change')}</Text>
+      </Pressable>
+      {open ? (
+        <View style={styles.list}>
+          {children}
+          <View accessibilityRole="radiogroup" accessibilityLabel={label} style={styles.list}>
+            {entry(null, none, null)}
+            {groups.map(({ title, choices }, index) => (
+              // The groups have no identity of their own and hold no state.
+              <View key={index} style={styles.list}>
+                {title === null ? null : (
+                  <Text accessibilityRole="header" style={styles.group}>
+                    {title}
+                  </Text>
+                )}
+                {choices.map(({ id, name }) => entry(id, name, title))}
+              </View>
+            ))}
+          </View>
+        </View>
+      ) : null}
+      <FieldNote text={issue} kind="issue" />
+      <FieldNote text={issue === null ? hint : null} kind="hint" />
+    </View>
+  );
+}
+
+/** With its heading where that is out of sight: it tells two rooms "Bad" apart. */
+function fullName(name: string, group: string | null): string {
+  return group === null ? name : `${name}, ${group}`;
+}
+
+interface EntryProps {
+  readonly name: string;
+  readonly spoken: string;
+  readonly selected: boolean;
+  readonly onPress: () => void;
+}
+
+function Entry({ name, spoken, selected, onPress }: EntryProps) {
+  return (
+    <Pressable
+      accessibilityRole="radio"
+      accessibilityLabel={spoken}
+      accessibilityState={{ checked: selected }}
+      onPress={onPress}
+      style={[styles.box, selected ? styles.selected : null]}
+    >
+      <Text style={[styles.name, selected ? styles.nameSelected : null]}>{name}</Text>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  box: {
+    minHeight: MIN_TOUCH_TARGET,
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#6B7280',
+  },
+  chosen: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  invalid: { borderColor: '#B3261E', borderWidth: 2 },
+  selected: { borderColor: '#0B5CAD', borderWidth: 2, backgroundColor: '#EAF1FA' },
+  // Shrinks, so a long name wraps instead of pushing "Ändern" out of the field.
+  name: { flexShrink: 1, fontSize: 16, color: '#1A1A1A' },
+  // Bold as well, so the colour is never the only difference.
+  nameSelected: { fontWeight: '600' },
+  change: { fontSize: 16, fontWeight: '600', color: '#0B5CAD' },
+  list: { gap: 8 },
+  group: { marginTop: 8, fontSize: 14, fontWeight: '600', color: '#555555' },
+});

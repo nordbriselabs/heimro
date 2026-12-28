@@ -39,8 +39,13 @@ export type DocumentsTabLoad =
       /** Every room of the home, by floor, in the stored order. */
       readonly rooms: readonly RoomName[];
     }
-  /** By name. */
-  | { readonly kind: 'devices'; readonly devices: readonly DeviceEntry[] }
+  | {
+      readonly kind: 'devices';
+      /** By name. */
+      readonly devices: readonly DeviceEntry[];
+      /** The home a new device belongs to. */
+      readonly propertyId: EntityId;
+    }
   | {
       readonly kind: 'contacts';
       /** Those of the home and those for all, by name. */
@@ -84,6 +89,7 @@ function readSection(
       return {
         kind: 'devices',
         devices: readDeviceEntries(repositories, repositories.device.listByProperty(property.id)),
+        propertyId: property.id,
       };
     case 'contacts': {
       const contacts = [...repositories.contact.listByProperty(property.id)];

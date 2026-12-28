@@ -74,6 +74,7 @@ describe('loadDocumentsTab', () => {
         { device: lost, room: null },
         { device: washer, room: { id: 'r3', name: 'Bad', floor: 'Obergeschoss' } },
       ],
+      propertyId: HOUSE_ID,
     });
   });
 

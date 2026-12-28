@@ -1033,7 +1033,12 @@ export const de = {
     documentsEmpty: 'Hier stehen Angebote, Verträge, Rechnungen und Anleitungen, neueste zuerst.',
     devicesEmptyTitle: 'Noch keine Geräte',
     devicesEmpty:
-      'Hier stehen die Geräte im Zuhause mit ihrem Raum, zum Beispiel Heizung oder Waschmaschine.',
+      'Hier stehen die Geräte im Zuhause mit ihrem Raum, zum Beispiel Heizung oder Waschmaschine. Mit „+ Gerät“ das erste anlegen.',
+    // The button above the devices; screen readers hear `createDeviceLabel`.
+    createDevice: '+ Gerät',
+    createDeviceLabel: 'Gerät anlegen',
+    // Read by screen readers after a device's row.
+    deviceHint: 'Öffnet das Gerät zum Bearbeiten.',
     contactsEmptyTitle: 'Noch keine Kontakte',
     contactsEmpty:
       'Hier stehen Handwerker und Firmen mit ihrem Gewerk. Mit „+ Kontakt“ den ersten anlegen.',
@@ -1158,6 +1163,76 @@ export const de = {
     invoiceTotal: 'Summe der Rechnungen: {{amount}}',
     invoicesWithoutAmount_one: '{{number}} Rechnung ohne Betrag',
     invoicesWithoutAmount_other: '{{number}} Rechnungen ohne Betrag',
+  },
+  // Creating and changing a device (F5, #474), reached from the devices of the Documents tab. A text
+  // that is too long or has control characters shares the texts of `contactForm.issue`.
+  deviceForm: {
+    createTitle: 'Gerät anlegen',
+    editTitle: 'Gerät bearbeiten',
+    intro: 'Nötig ist nur der Name, alles andere ist freiwillig.',
+    label: {
+      name: 'Name',
+      manufacturer: 'Hersteller',
+      model: 'Modell',
+      serialNumber: 'Seriennummer',
+      installedAt: 'Einbaudatum',
+      roomId: 'Raum',
+      contactId: 'Eingebaut von',
+      note: 'Notiz',
+    },
+    save: 'Speichern',
+    // Below the day of installation while nothing is wrong with it.
+    dayHint: 'Als Tag.Monat.Jahr, zum Beispiel 03.02.2027.',
+    // Next to a field: why it was not saved, and how to fix it.
+    issue: {
+      noName: 'Der Name fehlt. Einen Namen eingeben, zum Beispiel Waschmaschine.',
+      dayUnreadable:
+        'Heimro kann dieses Datum nicht lesen. Tag, Monat und Jahr mit Punkten eingeben, zum Beispiel 03.02.2027.',
+      dayShortYear: 'Das Jahr hat nur zwei Ziffern. Alle vier eingeben, zum Beispiel 03.02.2027.',
+      dayInvalid: 'Diesen Tag gibt es im Kalender nicht. Tag und Monat prüfen.',
+      dayOutOfRange: 'Das Datum liegt nicht zwischen {{min}} und {{max}}. Das Jahr prüfen.',
+      roomGone:
+        'Diesen Raum gibt es nicht mehr, zum Beispiel weil er gelöscht wurde. Einen anderen Raum wählen oder „Kein Raum“.',
+      contactGone:
+        'Diesen Kontakt gibt es nicht mehr, zum Beispiel weil er gelöscht wurde. Einen anderen Kontakt wählen oder „Kein Kontakt“.',
+    },
+    // Below the room once another one is chosen, before saving; the count comes formatted.
+    movesDocuments: {
+      known_one: 'Beim Speichern wechselt {{number}} Dokument dieses Geräts mit.',
+      known_other: 'Beim Speichern wechseln {{number}} Dokumente dieses Geräts mit.',
+      // The documents could not be counted.
+      unknown: 'Hat dieses Gerät Dokumente, wechseln sie beim Speichern mit.',
+    },
+    // Below the contact while the linked one is in the trash.
+    contactInTrash:
+      'Der bisherige Kontakt ist gelöscht. Die Verknüpfung bleibt, bis hier etwas anderes gewählt wird.',
+    // Above the save button, as the marked fields may be out of view; `fields` lists their labels.
+    refused: 'Nicht gespeichert. Diese Angaben prüfen: {{fields}}.',
+    // Above the save button: what the input belongs to was deleted while the form was open.
+    gone: {
+      device:
+        'Nicht gespeichert. Dieses Gerät wurde inzwischen gelöscht. Die Eingaben bleiben hier stehen. Liegt das Gerät noch im Papierkorb, es unter „Mehr“ wiederherstellen, dann hier erneut „Speichern“ tippen.',
+      property:
+        'Nicht gespeichert. Das Zuhause wurde inzwischen gelöscht. Die Eingaben bleiben hier stehen. Liegt das Zuhause noch im Papierkorb, es unter „Mehr“ wiederherstellen, dann hier erneut „Speichern“ tippen.',
+    },
+    // After "Neu laden" found that an uncertain save did not land; saving is open again.
+    notSaved:
+      'Nicht gespeichert. Heimro hat nachgesehen: Die Eingaben sind noch nicht übernommen. Erneut „Speichern“ tippen.',
+  },
+  // A field that opens a list to choose from (#474).
+  choiceField: {
+    change: 'Ändern',
+    close: 'Schließen',
+    // In place of the name of a choice that is not in the list, such as one deleted meanwhile.
+    unavailable: 'Nicht verfügbar',
+  },
+  // Choosing the room and the contact of a device, later also of a document (#474).
+  linkField: {
+    noRoom: 'Kein Raum',
+    roomsEmpty: 'Noch keine Räume. Unter „Home“ lassen sich Räume anlegen.',
+    noContact: 'Kein Kontakt',
+    newContact: 'Neuer Kontakt',
+    contactsEmpty: 'Noch keine Kontakte. Mit „Neuer Kontakt“ den ersten anlegen.',
   },
   // Asked before a form with unsaved input is left (#472).
   discardChanges: {
@@ -1370,12 +1445,17 @@ export const de = {
       notFound:
         'Diesen Kontakt gibt es nicht mehr, zum Beispiel weil er gelöscht wurde. Zurück zur Liste gehen und einen anderen auswählen.',
     },
+    device: {
+      notFoundTitle: 'Gerät nicht gefunden',
+      notFound:
+        'Dieses Gerät gibt es nicht mehr, zum Beispiel weil es gelöscht wurde. Zurück zur Liste gehen und ein anderes auswählen.',
+    },
     dataUnavailableTitle: 'Daten nicht geladen',
     dataUnavailable:
       'Heimro konnte die Daten beim Start nicht öffnen und zeigt deshalb nichts an. Heimro hat die Daten nicht gelöscht. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen.',
     toHome: 'Zu Home',
-    // In place of `toHome` for a contact, whose list is on the Documents tab.
-    toContacts: 'Zurück zur Liste',
+    // In place of `toHome` for a contact or device, whose list is on the Documents tab.
+    toDocuments: 'Zurück zur Liste',
   },
   supportData: {
     // The file name of the support data ZIP, without `.zip`. It says that the file is no backup

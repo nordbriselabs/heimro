@@ -149,6 +149,32 @@ describe('DeviceRepository on the expo-sqlite stand-in', () => {
     expect(storedRow(opened.db, 'device', DEVICE_A)).toMatchObject({ room_id: null });
   });
 
+  it('changes fields, room and contact in one committed transaction', () => {
+    valueOf(devices.create(DEVICE_A, { propertyId: PROPERTY, roomId: ROOM, name: 'Heizung' }));
+
+    valueOf(
+      devices.change(DEVICE_A, {
+        name: 'Therme',
+        roomId: SECOND_ROOM,
+        contactId: FOREIGN_CONTACT,
+      }),
+    );
+
+    expect(opened.activeStatements()).toBe(0);
+    expect(storedRow(opened.db, 'device', DEVICE_A)).toMatchObject({
+      name: 'Therme',
+      room_id: SECOND_ROOM,
+      contact_id: FOREIGN_CONTACT,
+    });
+
+    const refused = databaseErrorOf(() =>
+      devices.change(DEVICE_A, { name: 'Anders', contactId: TRASHED_CONTACT }),
+    );
+    expect(refused.detail).toMatchObject({ code: 'entity-deleted', entity: 'contact' });
+    expect(opened.activeStatements()).toBe(0);
+    expect(storedRow(opened.db, 'device', DEVICE_A)).toMatchObject({ name: 'Therme' });
+  });
+
   it('links a contact of another property and makes it a contact for all, in one commit', () => {
     const entriesBefore = loggedChanges(opened.db).length;
 

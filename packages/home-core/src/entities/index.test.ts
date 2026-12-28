@@ -98,6 +98,7 @@ describe('public API (src/index.ts)', () => {
       'applyAlignmentTransform',
       'checkBackupManifestCaps',
       'checkContactPatch',
+      'checkDevicePatch',
       'checkPhotoPatch',
       'checkPropertyPatch',
       'checkRestoreHeader',
@@ -209,6 +210,16 @@ describe('public API (src/index.ts)', () => {
       },
     });
     expect(publicApi.checkContactPatch({ name: ' ' }).ok).toBe(false);
+  });
+
+  // The same for a Device (heimro, "Gerät anlegen" and "Gerät bearbeiten", #474), whose form also
+  // checks the other fields while the typed day is unreadable.
+  it('cleans a device patch as the repository stores it', () => {
+    expect(publicApi.checkDevicePatch({ name: ' Therme\n', model: ' ' })).toMatchObject({
+      ok: true,
+      value: { name: 'Therme', model: null, installedAt: undefined },
+    });
+    expect(publicApi.checkDevicePatch({ installedAt: '2027-02-30' }).ok).toBe(false);
   });
 
   // The references and the largest distance the photo editor offers and checks (heimro, #224).

@@ -3,6 +3,7 @@ import {
   checkDeviceInput,
   checkDevicePatch,
   type Device,
+  type DeviceChange,
   type DeviceInput,
   type DevicePatch,
 } from '../entities/device';
@@ -38,7 +39,8 @@ type ListColumn = typeof device.propertyId | typeof device.roomId | typeof devic
  *
  * A Device always belongs to one Property, which never changes, and optionally to one Room of it.
  * `update` changes the form fields only. The Room changes through `setRoom` and the Contact who
- * installed it through `setContact`, each with its full check in the same transaction.
+ * installed it through `setContact`, each with its full check in the same transaction; `change`
+ * does all of it at once.
  *
  * Deleting and restoring go through the soft-delete cascade of #1 with the Device as root (#470).
  */
@@ -112,6 +114,23 @@ export interface DeviceRepository {
    *   trash; nothing is written. `write-failed` or `rollback-failed` from the write transaction.
    */
   update(id: EntityId, patch: DevicePatch): Result<Device, ValidationError<keyof DevicePatch>>;
+
+  /**
+   * Changes the fields, the Room and the Contact of the Device `id` in one transaction, all or
+   * nothing, for a form that saves them together (#474). The fields follow the rules of `update`.
+   * One `update` entry names every changed column of the Device; a change without a new value
+   * writes nothing.
+   *
+   * A new Room or Contact gets the full check of `setRoom` or `setContact`, and the active
+   * Documents of the Device move along to a new Room as in `setRoom`. The Room or Contact it
+   * already has is not checked again: a Device keeps its link to a Contact in the trash while its
+   * other values change.
+   *
+   * @returns The stored Device, or every invalid field; then nothing is read or written.
+   * @throws as `update`, `setRoom` and `setContact`. The `device` is checked first, then the new
+   *   Room, then the new Contact.
+   */
+  change(id: EntityId, change: DeviceChange): Result<Device, ValidationError<keyof DevicePatch>>;
 
   /**
    * Moves the Device `id` to the Room `roomId`, or takes it out of its Room with `null`, in one
@@ -267,16 +286,26 @@ export function createDeviceRepository(context: RepositoryContext): DeviceReposi
       return { ok: true, value: stored };
     },
 
+    change(id, change) {
+      const checked = checkDevicePatch(change);
+      if (!checked.ok) return checked;
+      const stored = writeTransaction(context, (writer) => {
+        const current = readActiveRow(writer, 'device', id);
+        const { roomId = current.roomId, contactId = current.contactId } = change;
+        const moves = roomId !== current.roomId;
+        if (moves) requireRoom(writer, current, roomId);
+        if (contactId !== current.contactId) requireContact(writer, current, contactId);
+        const { row } = updateEntity(writer, 'device', id, { ...checked.value, roomId, contactId });
+        if (moves) moveDocuments(writer, row);
+        return row;
+      });
+      return { ok: true, value: stored };
+    },
+
     setRoom(id, roomId) {
       return writeTransaction(context, (writer) => {
-        const stored = readActiveRow(writer, 'device', id);
-        // Also for `null` and an unchanged Room: the full check, up to the Property. Strictly
-        // `null` removes the Room; `undefined` reaches `readActiveRow` and is refused.
-        requireActiveAssignment(writer, 'device', {
-          propertyId: stored.propertyId,
-          roomId,
-          wallId: null,
-        });
+        // Also for `null` and an unchanged Room: the full check, up to the Property.
+        requireRoom(writer, readActiveRow(writer, 'device', id), roomId);
         const { changed, row } = updateEntity(writer, 'device', id, { roomId });
         if (changed) moveDocuments(writer, row);
         return row;
@@ -285,18 +314,38 @@ export function createDeviceRepository(context: RepositoryContext): DeviceReposi
 
     setContact(id, contactId) {
       return writeTransaction(context, (writer) => {
-        const stored = readActiveRow(writer, 'device', id);
-        // Strictly `null`: `undefined` reaches `readActiveRow` and is refused as `invalidId`.
-        if (contactId !== null) {
-          requireActiveProperty(writer, stored.propertyId);
-          requireLinkableContact(writer, contactId, stored.propertyId);
-        }
+        requireContact(writer, readActiveRow(writer, 'device', id), contactId);
         return updateEntity(writer, 'device', id, { contactId }).row;
       });
     },
 
     ...trashEntryPoints(context, 'device'),
   };
+}
+
+/** What a check of a new Room or Contact needs of the stored Device. */
+type OfProperty = Pick<Device, 'propertyId'>;
+
+/**
+ * The Device may stand in the Room `roomId`: the full check up to the Property. Strictly `null` is
+ * no Room; `undefined` reaches `readActiveRow` and is refused as `invalidId`.
+ */
+function requireRoom(writer: Writer, stored: OfProperty, roomId: EntityId | null): void {
+  requireActiveAssignment(writer, 'device', {
+    propertyId: stored.propertyId,
+    roomId,
+    wallId: null,
+  });
+}
+
+/**
+ * The Device may link the Contact `contactId`, which becomes one for all where needed. Strictly
+ * `null` is no Contact and checks nothing; `undefined` is refused as in `requireRoom`.
+ */
+function requireContact(writer: Writer, stored: OfProperty, contactId: EntityId | null): void {
+  if (contactId === null) return;
+  requireActiveProperty(writer, stored.propertyId);
+  requireLinkableContact(writer, contactId, stored.propertyId);
 }
 
 /** Puts every active Document of the Device `moved` into that Device's Room, or into none. */
