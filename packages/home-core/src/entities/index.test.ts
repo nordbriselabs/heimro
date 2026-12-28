@@ -137,6 +137,7 @@ describe('public API (src/index.ts)', () => {
       'estimateLengthCm',
       'hasIntactEndRecord',
       'invertAlignmentTransform',
+      'isAtLatestSchema',
       'isDeleted',
       'isStoredFilePath',
       'isUnusedStagingHeader',

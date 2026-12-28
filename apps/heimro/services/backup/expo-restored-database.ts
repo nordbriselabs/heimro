@@ -16,7 +16,8 @@
  * - `close` closes with `closeSync()` and confirms it as R10 does (`closeConfirmed`).
  *
  * R8 opens the old `data/home.db` through it too, if no connection exists, with a `setUp` that does
- * not migrate (`expo-restore-safety-backup.ts`).
+ * not migrate (`expo-restore-safety-backup.ts`). A restore without existing data opens
+ * `restore-staging/home.db` through it (`folder`).
  *
  * Errors hold no path and no driver text of their own.
  */
@@ -27,10 +28,11 @@ import { openDatabaseAsync, type SQLiteDatabase } from 'expo-sqlite';
 
 import { closeConfirmed, RestoredConnectionNotClosedError } from '../database/close-confirmed';
 import {
+  DATA_FOLDER,
   DATABASE_FILE,
-  databaseLayout,
   fileUriToPath,
   holdsCharacterExpoSqliteMisreads,
+  joinPath,
 } from '../database/paths';
 import {
   UnsupportedDocumentPathError,
@@ -38,6 +40,7 @@ import {
   type SyncDatabase,
 } from '../database/start-database';
 import type { FileStat } from '../files/file-stat';
+import type { RESTORE_STAGING_FOLDER } from './backup-layout';
 import { UnexpectedEntryKindError } from './expo-leftover-files';
 import { confirmNamedEntry, type NamedEntryCheck } from './named-entry';
 import type { RestoredDatabase } from './restore-swap';
@@ -69,6 +72,12 @@ export interface RestoredConnection {
 export interface ExpoRestoredDatabaseOptions {
   /** The file facts the restore loaded (`loadStoredFileStat`, ADR-0015 §4). */
   readonly fileStat: FileStat;
+  /**
+   * The folder of the document directory whose `home.db` is opened; `data/` if missing. A restore
+   * without existing data checks its `restore-staging/` (ADR-0057 §2), with a `setUp` that does not
+   * migrate (`setUpStagedDatabase`).
+   */
+  readonly folder?: typeof DATA_FOLDER | typeof RESTORE_STAGING_FOLDER;
   /**
    * ADR-0011 points 5 and 4 on the new connection, the same as at a normal start:
    * `setUpConnection`, then `runMigrations` with its normal `copyBeforeMigrating` (`VACUUM INTO`
@@ -121,7 +130,8 @@ export class RestoredDatabaseEmptyError extends Error {
 export function createExpoRestoredDatabase(
   options: ExpoRestoredDatabaseOptions,
 ): RestoredDatabase<RestoredConnection> {
-  const layout = databaseLayout(fileUriToPath(Paths.document.uri));
+  const documentDirectory = fileUriToPath(Paths.document.uri);
+  const directory = joinPath(documentDirectory, options.folder ?? DATA_FOLDER);
   const telling = (step: OpenStep, call: () => void): void => {
     try {
       call();
@@ -132,21 +142,21 @@ export function createExpoRestoredDatabase(
   };
   return {
     open: async () => {
-      if (holdsCharacterExpoSqliteMisreads(layout.dataDirectory)) {
+      if (holdsCharacterExpoSqliteMisreads(directory)) {
         throw new UnsupportedDocumentPathError();
       }
       const databaseFile: NamedEntryCheck = {
         fileStat: options.fileStat,
-        documentDirectory: layout.documentDirectory,
-        path: layout.databasePath,
+        documentDirectory,
+        path: joinPath(directory, DATABASE_FILE),
       };
       telling('look-up', () => confirmNonEmptyFile(databaseFile));
       let client: SQLiteDatabase;
       try {
-        client = await orStuck(
-          () => openDatabaseAsync(DATABASE_FILE, NEW_CONNECTION, layout.dataDirectory),
-          { onStuck: options.onStuck, onLate: closeConfirmed },
-        );
+        client = await orStuck(() => openDatabaseAsync(DATABASE_FILE, NEW_CONNECTION, directory), {
+          onStuck: options.onStuck,
+          onLate: closeConfirmed,
+        });
       } catch (error) {
         options.onOpenFailure?.('open', error);
         throw error;

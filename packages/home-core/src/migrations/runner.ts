@@ -147,6 +147,18 @@ export function applyMigrations(
   throw migrationFailed(failure, discardSnapshot(snapshot, failure));
 }
 
+/**
+ * Whether `db` has every bundled migration and nothing else, so `runMigrations` would do nothing. Only
+ * reads: for a restore that checks data which must not be migrated any more (ADR-0057 §2).
+ *
+ * @throws {DatabaseError} `database-newer-than-app`, `migration-history-mismatch` or, if the history
+ *   cannot be read, `migration-failed`, as `runMigrations` does.
+ */
+export function isAtLatestSchema(db: SyncDatabase): boolean {
+  const targetVersion = resolveTargetVersion(bundledMigrations, undefined);
+  return planMigrations(readState(db), bundledMigrations, targetVersion).pending.length === 0;
+}
+
 /** Step 1, with a read error reported as `migration-failed` at `read-history`. */
 function readState(db: SyncDatabase): DatabaseState {
   try {
