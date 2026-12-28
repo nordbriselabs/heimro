@@ -24,8 +24,8 @@
  *
  * Platform access is injected (`StoredFilesDeps`), so the tests run on fakes. The live
  * adapters are `loadStoredFileSync` of the `stored-file-stat` module (#156, ADR-0035 §2) and
- * `createDeviceStoredFileWrites` (`expo-stored-file-writes.ts`, ADR-0040); the photo save (#35)
- * wires them.
+ * `createDeviceStoredFileWrites` (`expo-stored-file-writes.ts`, ADR-0040);
+ * `expo-stored-file-save.ts` wires them for the saves.
  */
 import { isStoredFilePath } from '@nordbrise/home-core';
 
@@ -128,6 +128,22 @@ export async function writeStoredPhoto(
   jpeg: VerifiedJpeg,
 ): Promise<StoredFileWriteResult> {
   const filePath = storedFilePathFor('photo', id, 'image/jpeg');
+  return writeStoredFile(save, deps, filePath, jpeg.bytes);
+}
+
+/**
+ * Writes the photo `jpeg` of a document as the stored file `document/<id>.jpg` (ADR-0060 §1). `id`
+ * is the ID of the new document row. Everything else is as for `writeStoredPhoto`.
+ *
+ * @throws {InvalidStoredFileNameError} as `writeStoredPhoto`.
+ */
+export async function writeStoredDocumentPhoto(
+  save: OpenFileSave,
+  deps: StoredFilesDeps,
+  id: string,
+  jpeg: VerifiedJpeg,
+): Promise<StoredFileWriteResult> {
+  const filePath = storedFilePathFor('document', id, 'image/jpeg');
   return writeStoredFile(save, deps, filePath, jpeg.bytes);
 }
 

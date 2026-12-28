@@ -389,7 +389,8 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   `Camera/` and `ImageManipulator/`; so the picker opens and the camera shoots only once that run
   has ended. A camera shot that could not be moved into `photo-pipeline/` stays in `Camera/` for
   "Erneut versuchen" while the user stays in the capture, and is deleted when the capture goes on
-  without it (ADR-0027, addendum on #542). The save (`services/photos/save-photo.ts`, #293) is
+  without it (ADR-0027, addendum on #542). The save (`services/photos/save-photo.ts`, #293, over
+  `services/files/stored-file-save.ts`, which a new document shares) is
   open with the open-save guard from before its first step until its row exists or it is given up;
   each attempt writes the file, then creates the row, and never deletes a file. On the wall page,
   "Foto aus der Galerie" (#294) and "Foto aufnehmen" (#295) pick or take the photo
@@ -407,6 +408,10 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   dev launcher needs it (ADR-0045); the app uses only the camera's preview,
   permission and `takePictureAsync`, and Android 8–10, and Android Go 11–12, fall back to the
   system document picker (ADR-0037).
+- **New documents (ADR-0060 §1):** `apps/heimro/services/documents/save-new-document.ts` stores a
+  processed photo as `document/<id>.jpg` and then its row, by the same steps, guard, lock and retry
+  table (ADR-0058) as a wall photo. Its details may change between attempts, except while an unclear
+  attempt may have stored them. No screen adds a document yet (#476).
 - **PDFs (ADR-0060 §2):** `apps/heimro/services/documents/verified-pdf.ts` decides by the bytes of
   the picked copy alone whether it is a PDF of up to 50 MiB; only it creates a `VerifiedPdf`. It
   does not parse the PDF, and nothing the file dialog reports about the file counts. Not wired to
