@@ -49,9 +49,7 @@ import {
 } from '../documents/document-copies';
 import type { FileTree } from '../files/file-stat';
 import { deleteStoredFile } from '../files/stored-file-delete';
-
-/** The start of the stored path of every file of a document, below `data/files/`. */
-const DOCUMENT_FOLDER_PREFIX = 'document/';
+import { isInDocumentFolder } from '../files/stored-file-path';
 
 /** What the step needs; the live values come from `createLivePurgedFilesStep`. */
 export interface PurgedFilesStepDeps {
@@ -108,7 +106,7 @@ export function createPurgedFilesStep(
   deps: PurgedFilesStepDeps,
 ): (input: PurgedFilesStepArgs) => PurgedFilesCounts {
   return ({ context, purge }) => {
-    if (purge.filePaths.some((path) => path.startsWith(DOCUMENT_FOLDER_PREFIX))) {
+    if (purge.filePaths.some(isInDocumentFolder)) {
       removeDocumentCopiesSafely(deps.removeDocumentCopies, deps.reportError);
     }
     const selection = selectPurgedFilesToDelete(context.db, purge.filePaths, {

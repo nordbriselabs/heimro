@@ -74,6 +74,7 @@ private func showPdf(
   // this one would replace, and not while another screen is coming or going, when UIKit would drop
   // the call without an error.
   guard let presenter, !(presenter is QLPreviewController),
+    !presenter.isBeingPresented, !presenter.isBeingDismissed,
     presenter.presentedViewController == nil, presenter.viewIfLoaded?.window != nil
   else {
     throw DocumentViewerException(failed)

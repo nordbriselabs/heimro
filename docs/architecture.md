@@ -377,7 +377,9 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   adapter, `apps/heimro/services/documents/expo-document-viewer.ts`, uses it and hands over only a
   `DocumentCopy` of a PDF; on Android also only with a confirmation that
   `document-open-confirmation.ts` creates when the user confirms the notice, good for one call and
-  one document. No screen opens a PDF yet (#478).
+  one document. The page of a document opens its PDF through `features/documents/use-open-pdf.ts`
+  (#478): the notice on Android before every opening, the copy, then the viewer. Nothing opens once
+  the user has left the page, and the native code opens nothing while the app is not in front.
 - **Picking a file (ADR-0044 "Fallback"):** the local Expo module
   `apps/heimro/modules/document-picker/` opens the file dialog of the system (`ACTION_OPEN_DOCUMENT`,
   `UIDocumentPickerViewController`) for one file of any type and gives back a copy at
@@ -453,22 +455,22 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   given up, with the lost screen, when another file takes its place, and at once when nothing can
   store it any more, such as while a restore runs. If the copy is gone or its bytes changed, the user
   picks the file again in the form. The same save goes on with it, so the input stays, no restore
-  starts in between, and an earlier attempt that may have stored the document is not forgotten. No
-  page opens a stored PDF yet (#478).
+  starts in between, and an earlier attempt that may have stored the document is not forgotten.
 - **Copies of documents (ADR-0060 §6, §8):** the stored file of a document never leaves the app.
   `apps/heimro/services/documents/make-document-copy.ts` makes, under the data lock, a one-time copy
   in `<cache>/document-out/<random name>/`, compares it with the stored file and checks its content
   against the file type (a photo with more than `MAX_JPEG_SEGMENTS` segments counts as crafted and is
   refused); only it creates a `DocumentCopy`. `document-copies.ts` holds the fixed file names, which
   say only the kind of document, and empties the folder; each new copy does that first.
-  Three more places empty it, all through `expo-document-copies.ts` and under the data lock: step 1b of
-  the start cleanup at every start, with or without a restore marker; the purge's file step if a purged
-  row named a document; and the swap of a restore after its last step. On Android each of them first
+  Only a file under `document/` is copied, so a crafted row cannot let a wall photo out.
+  Four more places empty the folder, all through `expo-document-copies.ts` and under the data lock:
+  leaving the page of a document, also for a page on top of it or another tab; step 1b of the start
+  cleanup at every start, with or without a restore marker; the purge's file step if a purged row
+  named a document; and the swap of a restore after its last step. On Android each of them first
   takes back the read access of other apps (`revokeGrants()`); if that fails
   (`documentGrantsRevokeFailed`), the folder is emptied all the same. A failure is only reported
   (`documentCopiesCleanupFailed`) and stops neither the purge nor the restore.
-  Not wired yet: sharing and opening a PDF from a page (#478), and the emptying when the user leaves
-  the document page.
+  Not wired yet: showing the photo of a document and sharing a document (#478).
 
 ## Tooling
 

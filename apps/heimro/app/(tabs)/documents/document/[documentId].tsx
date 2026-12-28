@@ -1,6 +1,21 @@
 import { useLocalSearchParams } from 'expo-router';
 
-import { DocumentDetailScreen } from '../../../../features/documents/document-detail-screen';
+import {
+  DocumentDetailScreen,
+  type DocumentDetailDevice,
+} from '../../../../features/documents/document-detail-screen';
+import { discardLiveDocumentCopies } from '../../../../services/documents/expo-document-copies';
+import { openPdfCopy } from '../../../../services/documents/expo-document-viewer';
+import { makeLiveDocumentCopy } from '../../../../services/documents/expo-make-document-copy';
+import { storageSettingsOpener } from '../../../../services/storage-settings';
+
+/** The page on the device; stable, as its hooks need. */
+const liveDevice: DocumentDetailDevice = {
+  makeCopy: makeLiveDocumentCopy,
+  openCopy: openPdfCopy,
+  discardCopies: discardLiveDocumentCopies,
+  openStorageSettings: storageSettingsOpener(),
+};
 
 /**
  * The page of a document (`/documents/document/<documentId>`, #475), from the list of documents or
@@ -8,5 +23,5 @@ import { DocumentDetailScreen } from '../../../../features/documents/document-de
  */
 export default function DocumentDetailRoute() {
   const { documentId } = useLocalSearchParams<{ documentId: string }>();
-  return <DocumentDetailScreen documentId={documentId} />;
+  return <DocumentDetailScreen documentId={documentId} device={liveDevice} />;
 }
