@@ -11,7 +11,7 @@ import { useTranslation } from 'react-i18next';
 
 import { format } from '../../i18n/format';
 import type { ReadyDataAccess } from '../../services/data-access/data-access';
-import { missingFloorNames } from '../floors/floor-name-suggestions';
+import { unusedNameSuggestions } from '../floors/floor-name-suggestions';
 import type { FindEntity, RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
 import { RoomNameForm } from '../rooms/room-name-form';
@@ -60,7 +60,7 @@ function CreateWallForm({
   const target = { wallId, roomId: room.id };
   // Walls are compared by name as Floors are. A failed read only costs the filter: a Wall may
   // share its name with another.
-  const names = missingFloorNames(
+  const names = unusedNameSuggestions(
     WALL_NAME_SUGGESTIONS.map((key) => t(key)),
     existingWalls.kind === 'read' ? existingWalls.walls : [],
   );

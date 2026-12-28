@@ -9,7 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { repositoryErrorKeys } from '../../services/data-access/repository-error-message';
-import { missingFloorNames } from '../floors/floor-name-suggestions';
+import { unusedNameSuggestions } from '../floors/floor-name-suggestions';
 import { TRASH_ROUTE } from '../more/more-screen';
 import { useOpenOnce } from '../navigation/use-open-once';
 import { ActionButton } from '../ui/action-button';
@@ -187,7 +187,7 @@ function WallsOfRoom({
   const { choice, addFailure } = control;
   const failure = addFailure === null ? null : repositoryErrorKeys(addFailure.error);
   useAnnouncement(addFailure?.error, failureAnnouncement(failure, t));
-  const suggestions = missingFloorNames(
+  const suggestions = unusedNameSuggestions(
     WALL_NAME_SUGGESTIONS.map((key) => t(key)),
     room.walls,
   );

@@ -12,6 +12,7 @@ import {
   addWall,
   chooseRoom,
   chooseWall,
+  isPickerOpen,
   newWallKey,
   readPlaces,
   startWallChoice,
@@ -43,6 +44,18 @@ export interface WallChoiceControl {
   readonly refresh: () => void;
 }
 
+/** A new Wall that was not created, and why. */
+interface FailedWall {
+  readonly error: unknown;
+  readonly wall: NewWall;
+}
+
+/** The choice with the failed Wall of its open Room, so one never changes without the other. */
+interface WallChoiceState {
+  readonly choice: WallChoice;
+  readonly failed: FailedWall | null;
+}
+
 /**
  * @param wall The Wall the photo was taken for; null chooses the last used one.
  * @param mayChange Whether the choice may change now; stable.
@@ -53,25 +66,27 @@ export function useWallChoice(
   mayChange: () => boolean,
 ): WallChoiceControl {
   const [{ choice: first, propertyId }] = useState(() => startWallChoice(repositories, wall));
-  const [choice, setChoice] = useState(first);
-  const [failed, setFailed] = useState<{
-    readonly error: unknown;
-    readonly wall: NewWall;
-  } | null>(null);
+  const [{ choice, failed }, setState] = useState<WallChoiceState>({ choice: first, failed: null });
+  const setFailed = (next: FailedWall | null): void =>
+    setState((previous) => ({ ...previous, failed: next }));
   const ids = useRef<NewWallIds>(new Map());
 
   const refresh = useCallback(() => {
     const read = readPlaces(repositories, propertyId);
     // While the save holds its Wall, only the names may change.
     const isFree = mayChange();
-    setChoice((previous) => (isFree ? withPlaces(previous, read) : { ...previous, read }));
+    setState((previous) => {
+      const next = isFree ? withPlaces(previous.choice, read) : { ...previous.choice, read };
+      // The read can open another Room or choose a Wall: the failed Wall was not meant for that.
+      const isStillAsked = isPickerOpen(next) && next.roomId === previous.choice.roomId;
+      return { choice: next, failed: isStillAsked ? previous.failed : null };
+    });
   }, [repositories, propertyId, mayChange]);
   useReloadOnReturn(refresh);
 
   const update = (next: WallChoice): void => {
     if (!mayChange()) return;
-    setChoice(next);
-    setFailed(null);
+    setState({ choice: next, failed: null });
   };
 
   const showAdded = (wallId: EntityId, added: NewWall): void =>
