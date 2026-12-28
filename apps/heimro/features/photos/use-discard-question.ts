@@ -1,7 +1,8 @@
 /**
  * "Foto verwerfen?" before a photo that is not saved is dropped (ADR-0035 "When an open save
- * ends"): by "Abbrechen", and by everything that would remove the screen, such as the back button,
- * the back gesture or a tap on the Home tab. Switching to another tab removes nothing.
+ * ends"), or "Dokument verwerfen?" once it has its form (#476): by "Abbrechen", and by everything
+ * that would remove the screen, such as the back button, the back gesture or a tap on the tab it is
+ * in. Switching to another tab removes nothing.
  */
 import { usePreventRemove } from 'expo-router';
 import { useRef } from 'react';
@@ -19,16 +20,22 @@ export interface DiscardQuestion {
   readonly about: 'unsaved' | 'saving' | 'maybe-saved' | 'none';
   /** Drops the photo and shows the page the photo began on. */
   readonly discard: () => void;
+  /** Whose texts: the part of `de.ts` that asks; both have the same keys. */
+  readonly texts?: 'photoDiscard' | 'documentDiscard';
 }
 
 const MESSAGES = {
-  unsaved: 'photoDiscard.unsaved',
-  saving: 'photoDiscard.saving',
-  'maybe-saved': 'photoDiscard.maybeSaved',
+  unsaved: 'unsaved',
+  saving: 'saving',
+  'maybe-saved': 'maybeSaved',
 } as const;
 
 /** Keeps the screen while it is mounted; returns what "Abbrechen" calls. */
-export function useDiscardQuestion({ about, discard }: DiscardQuestion): () => void {
+export function useDiscardQuestion({
+  about,
+  discard,
+  texts = 'photoDiscard',
+}: DiscardQuestion): () => void {
   const { t } = useTranslation();
   const isAsking = useRef(false);
 
@@ -37,11 +44,11 @@ export function useDiscardQuestion({ about, discard }: DiscardQuestion): () => v
     if (isAsking.current) return;
     isAsking.current = true;
     const choice = await askWithAlert({
-      title: t('photoDiscard.title'),
-      message: t(MESSAGES[about]),
+      title: t(`${texts}.title`),
+      message: t(`${texts}.${MESSAGES[about]}`),
       buttons: [
-        { choice: 'keep', label: t('photoDiscard.keep'), style: 'cancel' },
-        { choice: 'discard', label: t('photoDiscard.discard'), style: 'destructive' },
+        { choice: 'keep', label: t(`${texts}.keep`), style: 'cancel' },
+        { choice: 'discard', label: t(`${texts}.discard`), style: 'destructive' },
       ],
       dismissChoice: 'keep',
     });
