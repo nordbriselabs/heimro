@@ -12,7 +12,7 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import { format } from '../../i18n/format';
 import { DetailField, DetailPage, LinkedPart, LinkedRows } from '../documents/detail-page';
-import { openDocument } from '../documents/open-document';
+import { useOpenDocument } from '../documents/open-document';
 import { deviceRow, documentRow } from '../documents/record-rows';
 import { useOpenOnce } from '../navigation/use-open-once';
 import type { RouteParam } from '../objects/route-entity';
@@ -64,6 +64,7 @@ function DetailView({
   const edit = useOpenOnce(() =>
     router.push({ pathname: EDIT_CONTACT_ROUTE, params: { contactId: contact.id } }),
   );
+  const openDocument = useOpenDocument();
   return (
     <DetailPage name={contact.name}>
       <ContactFields contact={contact} />
@@ -75,7 +76,7 @@ function DetailView({
             <LinkedRows
               rows={linked.map((document) => documentRow(document, t))}
               empty={t('contactDetail.noDocuments')}
-              open={openDocument(t)}
+              open={openDocument}
             />
           </>
         )}

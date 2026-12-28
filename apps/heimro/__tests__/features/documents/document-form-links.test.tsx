@@ -35,6 +35,12 @@ const KITCHEN_ID = '01900000-0000-7000-8000-0000000000e2';
 const DOCUMENT_ID = '01900000-0000-7000-8000-0000000000f1';
 const EDIT = '/documents/document/edit';
 const READ_FAILED = new DatabaseError({ code: 'read-failed', entity: 'device' });
+const COMMIT_FAILED = new DatabaseError({
+  code: 'write-failed',
+  step: 'commit',
+  reason: 'error',
+  entity: null,
+});
 
 const PLAIN = syntheticDocument(DOCUMENT_ID, HOUSE_ID, {
   title: 'Rechnung Therme',
@@ -227,7 +233,123 @@ describe('the contact of a document', () => {
   });
 });
 
+// Which company name is stored for the contact chosen again depends on whether the save landed:
+// `home-core` keeps the name of a link that stays and takes today's for a new one.
+describe('the company name after an uncertain save (#594)', () => {
+  const TILER_NAME = 'Ali Fliesen, Fliesen';
+  const NOT_SAVED = /^Nicht gespeichert\. Heimro hat nachgesehen/;
+  const chooseContact = async (from: string, to: string) => {
+    await press(`Kontakt: ${from}`);
+    await choose(to);
+  };
+
+  it.each([TILER_NAME, 'Kein Kontakt'])(
+    'is the one of today for the first contact, once "%s" was stored',
+    async (other) => {
+      const store = newStore(LINKED);
+      store.queueFailure({ kind: 'landThenFail', error: COMMIT_FAILED });
+      await open(store);
+      await chooseContact(HEATING_NAME, other);
+      await press('Speichern');
+
+      await chooseContact(other, HEATING_NAME);
+      expect(screen.getByText('Muster GmbH')).toBeOnTheScreen();
+      expect(screen.queryByText('Alte Firma')).toBeNull();
+      await press('Neu laden');
+      expect(screen.getByText(NOT_SAVED)).toBeOnTheScreen();
+      expect(screen.getByText('Muster GmbH')).toBeOnTheScreen();
+      await press('Speichern');
+
+      expect(store.documents()).toEqual([{ ...LINKED, vendor: 'Muster GmbH' }]);
+    },
+  );
+
+  it('is the stored one for the first contact, if the save did not land', async () => {
+    const store = newStore(LINKED);
+    store.queueFailure({ kind: 'throw', error: COMMIT_FAILED });
+    await open(store);
+    await type('Titel', 'Neu');
+    await chooseContact(HEATING_NAME, TILER_NAME);
+    await press('Speichern');
+
+    await chooseContact(TILER_NAME, HEATING_NAME);
+    expect(screen.getByText('Alte Firma')).toBeOnTheScreen();
+    await press('Neu laden');
+    expect(screen.getByText('Alte Firma')).toBeOnTheScreen();
+    await press('Speichern');
+
+    expect(store.documents()).toEqual([{ ...LINKED, title: 'Neu' }]);
+  });
+
+  it('is put right by "Neu laden", if nothing could be read when it was chosen', async () => {
+    const store = newStore(LINKED);
+    store.queueFailure({ kind: 'landThenFail', error: COMMIT_FAILED });
+    await open(store);
+    await chooseContact(HEATING_NAME, TILER_NAME);
+    // The save itself reads the document first, so the reads fail from its end on.
+    const { change } = store.access.repositories.document;
+    jest.spyOn(store.access.repositories.document, 'change').mockImplementation((id, given) => {
+      store.failReads(READ_FAILED);
+      return change(id, given);
+    });
+    await press('Speichern');
+    await chooseContact(TILER_NAME, HEATING_NAME);
+    await press('Neu laden');
+    expect(screen.getByRole('header', { name: 'Daten nicht geladen' })).toBeOnTheScreen();
+    jest.restoreAllMocks();
+    store.failReads(null);
+
+    await press('Erneut versuchen');
+
+    expect(screen.getByText(NOT_SAVED)).toBeOnTheScreen();
+    expect(screen.getByText('Muster GmbH')).toBeOnTheScreen();
+    await press('Speichern');
+    expect(store.documents()).toEqual([{ ...LINKED, vendor: 'Muster GmbH' }]);
+  });
+
+  it('stays as typed without a contact', async () => {
+    const store = newStore(LINKED);
+    store.queueFailure({ kind: 'throw', error: COMMIT_FAILED });
+    await open(store);
+    await chooseContact(HEATING_NAME, 'Kein Kontakt');
+    await type(VENDOR, 'Getippt');
+    await press('Speichern');
+    await press('Neu laden');
+
+    expect(valueOf(VENDOR)).toBe('Getippt');
+    await press('Speichern');
+    expect(store.documents()).toEqual([{ ...LINKED, contactId: null, vendor: 'Getippt' }]);
+  });
+});
+
 describe('the room and the device of a document', () => {
+  it('refuses "Kein Gerät" alone while the room is in the trash, and says the way out', async () => {
+    const store = newStore(LINKED);
+    // As the cascade does: the device goes to the trash with its room.
+    store.linked.remove('room', BOILER_ROOM_ID);
+    store.linked.remove('device', BOILER_ID);
+    const rendered = await open(store);
+    await type('Titel', 'Neu');
+    await press('Gerät: Nicht verfügbar');
+    await choose('Kein Gerät');
+
+    await press('Speichern');
+
+    // Next to the field, with what to choose instead.
+    expect(screen.getByText(/^Diesen Raum gibt es nicht mehr.*„Kein Raum“/)).toBeOnTheScreen();
+    expect(screen.getByText('Nicht gespeichert. Diese Angaben prüfen: Raum.')).toBeOnTheScreen();
+    expect(store.documents()).toEqual([LINKED]);
+    expect(rendered.getPathname()).toBe(EDIT);
+    expect(valueOf('Titel')).toBe('Neu');
+    expect(button('Gerät: Kein Gerät')).toBeOnTheScreen();
+    expect(button('Raum: Nicht verfügbar')).toBeOnTheScreen();
+
+    await press('Raum: Nicht verfügbar');
+    await choose('Kein Raum');
+    await press('Speichern');
+    expect(store.documents()).toEqual([{ ...LINKED, title: 'Neu', roomId: null, deviceId: null }]);
+  });
+
   it('stores a room alone', async () => {
     const store = newStore();
     await open(store);
