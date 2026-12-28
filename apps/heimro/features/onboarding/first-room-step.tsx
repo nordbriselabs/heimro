@@ -45,25 +45,23 @@ export function FirstRoomStep({ access, property, floors, onCreated, onSkip }: F
   const startFloor = groundFloor ?? lowestFloor;
   return (
     <View style={styles.page}>
-      <View style={styles.content}>
-        <Text accessibilityRole="header" style={styles.title}>
-          {t('firstRoom.title')}
-        </Text>
-        {startFloor === undefined ? (
-          <NoFloor propertyId={property.id} />
-        ) : (
-          <FirstRoomForm
-            access={access}
-            floors={floors}
-            startFloor={startFloor}
-            onCreated={onCreated}
-            onGone={onSkip}
-          />
-        )}
-      </View>
       <View style={styles.skip}>
         <ActionButton kind="secondary" label={t('firstRoom.skip')} onPress={onSkip} />
       </View>
+      <Text accessibilityRole="header" style={styles.title}>
+        {t('firstRoom.title')}
+      </Text>
+      {startFloor === undefined ? (
+        <NoFloor propertyId={property.id} />
+      ) : (
+        <FirstRoomForm
+          access={access}
+          floors={floors}
+          startFloor={startFloor}
+          onCreated={onCreated}
+          onGone={onSkip}
+        />
+      )}
     </View>
   );
 }
@@ -85,7 +83,7 @@ function NoFloor({ propertyId }: { readonly propertyId: EntityId }) {
 interface FirstRoomFormProps {
   readonly access: ReadyDataAccess;
   readonly floors: readonly Floor[];
-  /** The Floor that is chosen at first. */
+  /** The Floor that is chosen at first, and again when the chosen one is gone. */
   readonly startFloor: Floor;
   readonly onCreated: (roomId: EntityId) => void;
   /** The chosen Floor is gone, and the Room is not stored. */
@@ -97,7 +95,9 @@ function FirstRoomForm({ access, floors, startFloor, onCreated, onGone }: FirstR
   // Created once and kept for every retry, so a try that landed although it reported an error
   // cannot create a second Room (`save-room.ts`).
   const [roomId] = useState(() => access.newId());
-  const [floor, setFloor] = useState(startFloor);
+  const [floorId, setFloorId] = useState(startFloor.id);
+  // The overview reads the Floors again on return from another tab, so the chosen one can be gone.
+  const floor = floors.find(({ id }) => id === floorId) ?? startFloor;
   const isStored = useRef(false);
   const target = { roomId, floorId: floor.id };
   return (
@@ -111,7 +111,7 @@ function FirstRoomForm({ access, floors, startFloor, onCreated, onGone }: FirstR
               label={t('firstRoom.floorLabel')}
               options={floors.map(({ id, name }) => ({ value: id, name }))}
               chosen={floor.id}
-              onChoose={(id) => setFloor(floors.find((option) => option.id === id) ?? floor)}
+              onChoose={setFloorId}
               disabled={isLocked}
             />
           </View>
@@ -142,22 +142,17 @@ function FirstRoomForm({ access, floors, startFloor, onCreated, onGone }: FirstR
 }
 
 const styles = StyleSheet.create({
-  page: { flex: 1 },
-  content: {
+  // One frame for all parts: the form measures its distance to the keyboard within it.
+  page: {
     flex: 1,
     gap: spacing.section,
     paddingHorizontal: spacing.pageEdge,
-    paddingTop: spacing.section,
+    paddingTop: spacing.related,
   },
   title: { fontSize: fontSize.title, fontWeight: 'bold', color: colors.text },
   scroll: { flex: 1 },
   noFloor: { gap: spacing.section },
-  // As the camera button of the overview: always in reach, right above the tab bar.
-  skip: {
-    paddingHorizontal: spacing.pageEdge,
-    paddingVertical: spacing.related,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.surfacePressed,
-    backgroundColor: colors.background,
-  },
+  // Always in reach, and where the overview shows the property's name: a double tap must not hit a
+  // button there, above all not the camera button at the bottom.
+  skip: { alignItems: 'flex-end' },
 });

@@ -3,11 +3,12 @@
 // tested in __tests__/features/photos/new-photo-screen.test.tsx.
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { DatabaseError, type Floor } from '@nordbrise/home-core';
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { fireEvent, render, screen, within } from '@testing-library/react-native';
 import { router } from 'expo-router';
 import { AccessibilityInfo } from 'react-native';
 
 import { FirstRoomStep } from '../../../features/onboarding/first-room-step';
+import { FORM_SCROLL_TEST_ID } from '../../../features/ui/keyboard-aware-scroll';
 import { syntheticFloor, syntheticProperty } from '../../../test-support/fake-read-access';
 import { fakeRoomStore } from '../../../test-support/fake-room-store';
 
@@ -106,6 +107,24 @@ describe('FirstRoomStep', () => {
     expect(screen.getByText(/^Der Name fehlt/)).toBeOnTheScreen();
     expect(store.rooms).toEqual([]);
     expect(onCreated).not.toHaveBeenCalled();
+  });
+
+  it('keeps the name field clear of the keyboard', async () => {
+    await renderStep();
+
+    const form = screen.getByTestId(FORM_SCROLL_TEST_ID);
+    expect(form.props.automaticallyAdjustKeyboardInsets).toBe(true);
+    expect(within(form).getByLabelText('Eigener Name')).toBeOnTheScreen();
+  });
+
+  // At the bottom, a double tap would hit the camera button of the overview that follows.
+  it.each([
+    { name: 'with floors', floors: [basement, ground] },
+    { name: 'without floors', floors: [] },
+  ])('offers to skip at the top, away from the camera button, $name', async ({ floors }) => {
+    await renderStep(floors);
+
+    expect(screen.getAllByRole('button')[0]).toHaveTextContent('Überspringen');
   });
 
   it('leads to "Geschoss anlegen" without a floor, once per double tap', async () => {

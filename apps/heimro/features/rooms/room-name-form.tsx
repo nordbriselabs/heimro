@@ -10,9 +10,10 @@ import type { ValidationIssue } from '@nordbrise/home-core';
 import type { ParseKeys } from 'i18next';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { ActionButton } from '../ui/action-button';
+import { KeyboardAwareScroll } from '../ui/keyboard-aware-scroll';
 import {
   failureAnnouncement,
   NotSavedNotice,
@@ -143,11 +144,7 @@ export function RoomNameForm({
   useAnnouncement(outcome, nameIssue ?? failureAnnouncement(failure, t) ?? notSavedText);
 
   return (
-    <ScrollView
-      style={styles.scroll}
-      contentContainerStyle={styles.form}
-      keyboardShouldPersistTaps="handled"
-    >
+    <KeyboardAwareScroll>
       <Text>{intro}</Text>
 
       {choice?.(writesHidden)}
@@ -193,14 +190,11 @@ export function RoomNameForm({
       <NotSavedNotice text={notSavedText} />
 
       {writesHidden ? null : <ActionButton label={t(saveLabel)} onPress={() => submit(name)} />}
-    </ScrollView>
+    </KeyboardAwareScroll>
   );
 }
 
 const styles = StyleSheet.create({
-  // The frame of `RouteEntityScreen` centres its content; the form takes the full width.
-  scroll: { alignSelf: 'stretch', flex: 1 },
-  form: { gap: 20 },
   field: { gap: 8 },
   label: { fontSize: 16, fontWeight: '600' },
   input: {

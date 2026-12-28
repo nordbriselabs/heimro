@@ -523,6 +523,62 @@ describe('the onboarding (#298)', () => {
     expect(screen.getByLabelText('Eigener Name').props.value).toBe('Werkstatt');
     list.mockRestore();
   });
+
+  it('gives way to an older home that was restored while the step was open', async () => {
+    const { property, floor, trash } = access.repositories;
+    const older = valueOf(property.create(access.newId(), { name: 'Altes Haus' }));
+    valueOf(floor.create(access.newId(), { propertyId: older.id, name: 'Dachboden' }));
+    const root = { entity: 'property', id: older.id } as const;
+    trash.moveToTrash(root);
+    await openApp();
+    await createHome(/^Wohnung/);
+    await fireEvent.changeText(screen.getByLabelText('Eigener Name'), 'Werkstatt');
+
+    await press('Mehr');
+    trash.restore(root);
+    await press('Home');
+
+    // A room made now would belong to a home the overview does not show.
+    expect(screen.queryByRole('header', { name: 'Erster Raum' })).toBeNull();
+    expect(screen.getByRole('header', { name: 'Altes Haus' })).toBeOnTheScreen();
+    expect(screen.getByRole('header', { name: 'Dachboden' })).toBeOnTheScreen();
+  });
+
+  it('starts again with the form for the home when the new one is gone', async () => {
+    await openApp();
+    await createHome(/^Wohnung/);
+
+    await press('Mehr');
+    for (const { id } of homes()) {
+      access.repositories.trash.moveToTrash({ entity: 'property', id });
+    }
+    await press('Home');
+
+    expect(screen.queryByRole('header', { name: 'Erster Raum' })).toBeNull();
+    expect(button('Zuhause anlegen')).toBeOnTheScreen();
+  });
+
+  it('keeps the typed name, but not a chosen floor that is gone', async () => {
+    await openApp();
+    await createHome(/^Einfamilienhaus/);
+    const home = homes()[0]!;
+    const cellar = access.repositories.floor.listByProperty(home.id)[0]!;
+    await fireEvent.press(screen.getByRole('radio', { name: cellar.name }));
+    await fireEvent.changeText(screen.getByLabelText('Eigener Name'), 'Werkstatt');
+
+    await press('Mehr');
+    access.repositories.trash.moveToTrash({ entity: 'floor', id: cellar.id });
+    await press('Home');
+
+    expect(screen.queryByRole('radio', { name: cellar.name })).toBeNull();
+    expect(screen.getByRole('radio', { name: 'Erdgeschoss', checked: true })).toBeOnTheScreen();
+    expect(screen.getByLabelText('Eigener Name').props.value).toBe('Werkstatt');
+    await press('Raum anlegen');
+    await cameraIsOn();
+    expect(floorsOf(home.id).find(({ name }) => name === 'Erdgeschoss')?.rooms).toMatchObject([
+      { name: 'Werkstatt' },
+    ]);
+  });
 });
 
 describe('a link to the route', () => {
