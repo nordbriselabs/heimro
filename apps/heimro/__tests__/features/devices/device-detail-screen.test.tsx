@@ -190,6 +190,26 @@ describe('the page of a device', () => {
     expect(screen.queryByText('B 200')).toBeNull();
   });
 
+  it('opens one form for a double tap on "Bearbeiten", and another one later', async () => {
+    const rendered = await open(newStore());
+    const edit = screen.getByRole('button', { name: 'Bearbeiten' });
+    // Both taps before the next render.
+    await act(() => {
+      edit.props.onClick({ stopPropagation: () => undefined });
+      edit.props.onClick({ stopPropagation: () => undefined });
+    });
+    expect(rendered.getPathname()).toBe('/documents/device/edit');
+    await fireEvent.changeText(screen.getByLabelText('Modell'), 'B 300');
+    await press('Speichern');
+
+    // No second form with the old values below the first one.
+    expect(rendered.getPathname()).toBe(DETAIL_ROUTE);
+    expect(screen.getByText('B 300')).toBeOnTheScreen();
+
+    await press('Bearbeiten');
+    expect(rendered.getPathname()).toBe('/documents/device/edit');
+  });
+
   it.each([
     ['contact', 'Eingebaut von', 'Muster GmbH, Muster Holding, Heizung'],
     ['floor', 'Raum', 'Küche'],

@@ -13,6 +13,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { format } from '../../i18n/format';
 import { DetailField, DetailPage, LinkedPart, LinkedRows } from '../documents/detail-page';
 import { deviceRow, documentRow } from '../documents/record-rows';
+import { useOpenOnce } from '../navigation/use-open-once';
 import type { RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
 import { ActionButton } from '../ui/action-button';
@@ -59,15 +60,13 @@ function DetailView({
   readonly reload: () => void;
 }) {
   const { t } = useTranslation();
+  const edit = useOpenOnce(() =>
+    router.push({ pathname: EDIT_CONTACT_ROUTE, params: { contactId: contact.id } }),
+  );
   return (
     <DetailPage name={contact.name}>
       <ContactFields contact={contact} />
-      <ActionButton
-        label={t('contactDetail.edit')}
-        onPress={() =>
-          router.push({ pathname: EDIT_CONTACT_ROUTE, params: { contactId: contact.id } })
-        }
-      />
+      <ActionButton label={t('contactDetail.edit')} onPress={edit} />
       <LinkedPart title={t('contactDetail.documents')} part={documents} reload={reload}>
         {({ documents: linked, invoices }) => (
           <>

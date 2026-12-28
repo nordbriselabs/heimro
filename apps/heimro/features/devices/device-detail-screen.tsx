@@ -11,6 +11,7 @@ import { DetailField, DetailPage, LinkedPart, LinkedRows } from '../documents/de
 import { contactName } from '../documents/link-fields';
 import { documentRow } from '../documents/record-rows';
 import { roomLabel } from '../documents/room-label';
+import { useOpenOnce } from '../navigation/use-open-once';
 import type { PartRead } from '../objects/part-read';
 import type { RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
@@ -52,6 +53,9 @@ function DetailView({
   readonly reload: () => void;
 }) {
   const { t } = useTranslation();
+  const edit = useOpenOnce(() =>
+    router.push({ pathname: EDIT_DEVICE_ROUTE, params: { deviceId: device.id } }),
+  );
   const { installedAt } = device;
   return (
     <DetailPage name={device.name}>
@@ -75,12 +79,7 @@ function DetailView({
         reload={reload}
       />
       <DetailField label={t('deviceForm.label.note')} value={device.note} />
-      <ActionButton
-        label={t('deviceDetail.edit')}
-        onPress={() =>
-          router.push({ pathname: EDIT_DEVICE_ROUTE, params: { deviceId: device.id } })
-        }
-      />
+      <ActionButton label={t('deviceDetail.edit')} onPress={edit} />
       <LinkedPart title={t('deviceDetail.documents')} part={documents} reload={reload}>
         {(linked) => (
           <LinkedRows

@@ -5,9 +5,9 @@
  * gone as well, and an unknown ID, such as from a link, delivers to nobody.
  */
 import type { Contact, EntityId } from '@nordbrise/home-core';
-import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useRef } from 'react';
+import { router } from 'expo-router';
 
+import { useOpenOnce } from '../navigation/use-open-once';
 import type { RouteParam } from '../objects/route-entity';
 
 /** Only one form can be waiting: "Kontakt anlegen" lies on top of it. */
@@ -24,23 +24,14 @@ export function useNewContactRequest(
   propertyId: EntityId,
   onCreated: (contact: Contact) => void,
 ): () => void {
-  // A ref, not state: the second tap can come before the next render.
-  const opened = useRef(false);
-  useFocusEffect(
-    useCallback(() => {
-      opened.current = false;
-    }, []),
-  );
-  return () => {
-    if (opened.current) return;
+  return useOpenOnce(() => {
     issued += 1;
     waiting = { id: String(issued), onCreated };
     router.push({
       pathname: '/documents/contact/new',
       params: { propertyId, requestId: waiting.id },
     });
-    opened.current = true;
-  };
+  });
 }
 
 /** Hands `contact` to the form that made the request `requestId`, at most once. */
