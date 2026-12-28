@@ -8,7 +8,7 @@ import { router } from 'expo-router';
 import type { FindEntity, RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
 import { ContactForm } from './contact-form';
-import { recheckContact, saveContact, type ContactTarget } from './save-contact';
+import { readStoredInput, recheckContact, saveContact, type ContactTarget } from './save-contact';
 
 /** The route of the Documents tab, which holds the list of contacts. */
 const DOCUMENTS_ROUTE = '/documents';
@@ -43,6 +43,7 @@ export function EditContactScreen({ contactId }: EditContactScreenProps) {
             contact={contact}
             save={(input) => saveContact(repositories, target, input)}
             recheck={(input) => recheckContact(repositories, target, input)}
+            readStored={() => readStoredInput(repositories, target)}
             onSaved={() => router.back()}
             onGone={() => router.dismissTo(DOCUMENTS_ROUTE)}
           />

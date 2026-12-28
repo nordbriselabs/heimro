@@ -34,6 +34,7 @@ const COMMIT_FAILED = new DatabaseError({
   reason: 'error',
   entity: null,
 });
+const ROLLBACK_FAILED = new DatabaseError({ code: 'rollback-failed' });
 const PLUMBER = syntheticContact(CONTACT_ID, 'Muster GmbH', {
   company: 'Muster Holding',
   trade: 'plumbing',
@@ -376,6 +377,97 @@ describe('Kontakt bearbeiten', () => {
 
     expect(rendered.getPathname()).toBe('/documents');
     expect(alert.shown()).toEqual([]);
+  });
+});
+
+// What counts is what is stored, not what the form started with.
+describe('leaving after an uncertain save, with every value back at the start (#600)', () => {
+  const EDIT = '/documents/contact/edit';
+  const NOT_SAVED = /^Nicht gespeichert\. Heimro hat nachgesehen/;
+  const MAYBE_SAVED = /^Vielleicht sind die Eingaben schon gespeichert/;
+  /** Saves another name, which fails with `error`, and types the first one again. */
+  const saveAndTakeBack = async (
+    store: FakeContactStore,
+    kind: 'landThenFail' | 'throw',
+    error = COMMIT_FAILED,
+  ) => {
+    store.queueFailure({ kind, error });
+    const rendered = await open(store, EDIT_ROUTE);
+    await type('Name', 'Neu');
+    await press('Speichern');
+    await type('Name', PLUMBER.name);
+    return rendered;
+  };
+
+  it.each([
+    ['a landed commit', 'landThenFail', COMMIT_FAILED],
+    ['a lost commit', 'throw', COMMIT_FAILED],
+    // It can follow a commit that lands later; the form has no "Neu laden" then.
+    ['a failed rollback', 'throw', ROLLBACK_FAILED],
+  ] as const)('asks while the outcome is open (%s)', async (_name, kind, error) => {
+    const alert = spyOnAlert();
+    const rendered = await saveAndTakeBack(newStore([PLUMBER]), kind, error);
+
+    await goBack();
+
+    expect(alert.last().title).toBe('Eingaben verwerfen?');
+    expect(alert.last().message).toMatch(MAYBE_SAVED);
+    expect(rendered.getPathname()).toBe(EDIT);
+    await alert.press('Verwerfen');
+    expect(rendered.getPathname()).toBe('/documents');
+  });
+
+  it('asks once "Neu laden" found the other name stored, and not for that name', async () => {
+    const alert = spyOnAlert();
+    const store = newStore([PLUMBER]);
+    const rendered = await saveAndTakeBack(store, 'landThenFail');
+    await press('Neu laden');
+    expect(screen.getByText(NOT_SAVED)).toBeOnTheScreen();
+
+    await goBack();
+    expect(alert.last().message).toMatch(/^Die Eingaben sind noch nicht gespeichert/);
+    await alert.press('Weiter bearbeiten');
+    expect(rendered.getPathname()).toBe(EDIT);
+
+    await type('Name', 'Neu');
+    await goBack();
+    expect(alert.shown()).toHaveLength(1);
+    expect(rendered.getPathname()).toBe('/documents');
+    expect(store.contacts()).toEqual([{ ...PLUMBER, name: 'Neu' }]);
+  });
+
+  it('asks if what is stored could not be read after "Neu laden"', async () => {
+    const alert = spyOnAlert();
+    const store = newStore([PLUMBER]);
+    const rendered = await saveAndTakeBack(store, 'landThenFail');
+    // "Neu laden" itself still reads; the read right after it fails.
+    const { contact } = store.access.repositories;
+    const { findById } = contact;
+    jest.spyOn(contact, 'findById').mockImplementationOnce((id) => {
+      const found = findById(id);
+      store.queueReadFailure(new DatabaseError({ code: 'read-failed', entity: 'contact' }));
+      return found;
+    });
+    await press('Neu laden');
+    expect(screen.getByText(NOT_SAVED)).toBeOnTheScreen();
+
+    await goBack();
+
+    expect(alert.last().title).toBe('Eingaben verwerfen?');
+    expect(rendered.getPathname()).toBe(EDIT);
+  });
+
+  it('asks nothing once "Neu laden" found that the save did not land', async () => {
+    const alert = spyOnAlert();
+    const store = newStore([PLUMBER]);
+    const rendered = await saveAndTakeBack(store, 'throw');
+
+    // The first name is what is stored, so there is nothing left to save.
+    await press('Neu laden');
+
+    expect(alert.shown()).toEqual([]);
+    expect(rendered.getPathname()).toBe('/documents');
+    expect(store.contacts()).toEqual([PLUMBER]);
   });
 });
 

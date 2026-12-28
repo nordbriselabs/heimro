@@ -17,7 +17,7 @@ import {
 } from '@nordbrise/home-core';
 
 import type { Repositories } from '../../services/data-access/guarded-repositories';
-import { parseDayText } from '../ui/day-text';
+import { parseDayText, textOfDay } from '../ui/day-text';
 
 /** The fields of the form, in its order. */
 export const DEVICE_FIELDS = Object.freeze([
@@ -130,6 +130,50 @@ export function recheckDevice(
   } catch (error: unknown) {
     return { kind: 'failed', error };
   }
+}
+
+/**
+ * The Device of `target` as the form would show it now: the start of a new one while it is not
+ * stored, or null if a stored one is gone or the read failed. Never throws: the save and "Neu laden"
+ * are what explains such an error.
+ */
+export function readStoredInput(
+  repositories: Pick<Repositories, 'device'>,
+  target: DeviceTarget,
+): DeviceFormInput | null {
+  try {
+    const stored = repositories.device.findById(target.id);
+    return stored === null && target.kind === 'stored' ? null : deviceFormInput(stored);
+  } catch {
+    return null;
+  }
+}
+
+/** What a new Device starts with. */
+const EMPTY_DEVICE: DeviceFormInput = Object.freeze({
+  name: '',
+  manufacturer: '',
+  model: '',
+  serialNumber: '',
+  installedAt: '',
+  roomId: null,
+  contactId: null,
+  note: '',
+});
+
+/** The fields as the form shows them: an empty one for a value not given, all for a new Device. */
+export function deviceFormInput(device: Device | null): DeviceFormInput {
+  if (device === null) return EMPTY_DEVICE;
+  return {
+    name: device.name,
+    manufacturer: device.manufacturer ?? '',
+    model: device.model ?? '',
+    serialNumber: device.serialNumber ?? '',
+    installedAt: textOfDay(device.installedAt),
+    roomId: device.roomId,
+    contactId: device.contactId,
+    note: device.note ?? '',
+  };
 }
 
 /** What is wrong with the typed day of installation, or null; for the check next to the field. */

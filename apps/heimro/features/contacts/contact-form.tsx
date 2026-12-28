@@ -25,6 +25,7 @@ import { useDiscardChanges } from '../ui/use-discard-changes';
 import { contactIssueText, openHintText } from './contact-field-text';
 import {
   CONTACT_FIELDS,
+  contactFormInput,
   type ContactField,
   type ContactFormInput,
   type ContactIssues,
@@ -32,17 +33,6 @@ import {
   type ContactSaveOutcome,
 } from './save-contact';
 import { TradeChoice } from './trade-choice';
-
-/** What a new contact starts with. */
-const EMPTY_CONTACT: ContactFormInput = Object.freeze({
-  name: '',
-  company: '',
-  trade: null,
-  phone: '',
-  email: '',
-  website: '',
-  note: '',
-});
 
 /** Props of `ContactForm`. */
 export interface ContactFormProps {
@@ -52,6 +42,8 @@ export interface ContactFormProps {
   readonly save: (input: ContactFormInput) => ContactSaveOutcome;
   /** "Neu laden": checks whether the contact holds the input after an uncertain save. */
   readonly recheck: (input: ContactFormInput) => ContactRecheck;
+  /** What is stored now, or null if nobody can say; read after a save that did not succeed. */
+  readonly readStored: () => ContactFormInput | null;
   /** Gets the stored contact, once; the caller leaves the form. */
   readonly onSaved: (contact: Contact) => void;
   /** Called once if "Neu laden" finds the contact, or the home of a new one, gone. */
@@ -59,10 +51,18 @@ export interface ContactFormProps {
 }
 
 /** The form; it keeps the input across tries, so a retry never loses any. */
-export function ContactForm({ contact, save, recheck, onSaved, onGone }: ContactFormProps) {
+export function ContactForm({
+  contact,
+  save,
+  recheck,
+  readStored,
+  onSaved,
+  onGone,
+}: ContactFormProps) {
   const { t } = useTranslation();
-  const [initial] = useState(() => formInputOf(contact));
-  const [input, setInput] = useState(initial);
+  const [input, setInput] = useState(() => contactFormInput(contact));
+  // What was last read as stored, as an uncertain save may have landed; null if nobody can say.
+  const [stored, setStored] = useState<ContactFormInput | null>(input);
   // The hints wait until the user is done with a field: every address looks wrong at first.
   const [hintsDue, setHintsDue] = useState<ReadonlySet<ContactField>>(
     new Set(contact === null ? [] : CONTACT_FIELDS),
@@ -77,8 +77,13 @@ export function ContactForm({ contact, save, recheck, onSaved, onGone }: Contact
   });
   const { outcome, failure } = lock;
   const allowLeaving = useDiscardChanges({
-    changed: CONTACT_FIELDS.some((field) => input[field] !== initial[field]),
-    maybeSaved: lock.recheckPending,
+    // Against what is stored, as in `document-form.tsx`: after an uncertain save that landed, the
+    // input can be back at the start and still differ. While nobody knows, always ask.
+    changed:
+      lock.maybeSaved ||
+      stored === null ||
+      CONTACT_FIELDS.some((field) => input[field] !== stored[field]),
+    maybeSaved: lock.maybeSaved,
   });
 
   const submit = () => {
@@ -86,7 +91,10 @@ export function ContactForm({ contact, save, recheck, onSaved, onGone }: Contact
     setHintsDue(new Set(CONTACT_FIELDS));
     const result = save(input);
     lock.show(result);
-    if (result.kind !== 'saved') return;
+    if (result.kind !== 'saved') {
+      setStored(readStored());
+      return;
+    }
     savedContact.current = result.contact;
     lock.leaveOnce();
   };
@@ -95,6 +103,7 @@ export function ContactForm({ contact, save, recheck, onSaved, onGone }: Contact
     lock.recheck(() => {
       const checked = recheck(input);
       if (checked.kind === 'saved') savedContact.current = checked.contact;
+      if (checked.kind === 'not-saved') setStored(readStored());
       return checked;
     });
 
@@ -173,18 +182,4 @@ export function ContactForm({ contact, save, recheck, onSaved, onGone }: Contact
       {lock.writesHidden ? null : <ActionButton label={t('contactForm.save')} onPress={submit} />}
     </KeyboardAwareScroll>
   );
-}
-
-/** The fields as the form shows them: an empty one for a value not given. */
-function formInputOf(contact: Contact | null): ContactFormInput {
-  if (contact === null) return EMPTY_CONTACT;
-  return {
-    name: contact.name,
-    company: contact.company ?? '',
-    trade: contact.trade,
-    phone: contact.phone ?? '',
-    email: contact.email ?? '',
-    website: contact.website ?? '',
-    note: contact.note ?? '',
-  };
 }

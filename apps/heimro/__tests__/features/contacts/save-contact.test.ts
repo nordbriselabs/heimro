@@ -2,6 +2,7 @@ import { describe, expect, it } from '@jest/globals';
 import { DatabaseError } from '@nordbrise/home-core';
 
 import {
+  readStoredInput,
   recheckContact,
   saveContact,
   type ContactFormInput,
@@ -79,6 +80,29 @@ describe('saveContact', () => {
       kind: 'failed',
       error: COMMIT_FAILED,
     });
+  });
+});
+
+describe('readStoredInput', () => {
+  it('gives what is stored as the form shows it, and an empty form for a new contact', () => {
+    const store = emptyStore();
+    const { repositories } = store.access;
+    const empty = { name: '', company: '', trade: null, phone: '', email: '', website: '' };
+    expect(readStoredInput(repositories, NEW)).toEqual({ ...empty, note: '' });
+
+    saveContact(repositories, NEW, INPUT);
+
+    const shown = { ...INPUT, name: 'Muster GmbH', website: '' };
+    expect(readStoredInput(repositories, NEW)).toEqual(shown);
+    expect(readStoredInput(repositories, STORED)).toEqual(shown);
+  });
+
+  it('gives null if a stored contact is gone or the read fails', () => {
+    const store = emptyStore();
+    expect(readStoredInput(store.access.repositories, STORED)).toBeNull();
+
+    store.queueReadFailure(COMMIT_FAILED);
+    expect(readStoredInput(store.access.repositories, NEW)).toBeNull();
   });
 });
 

@@ -117,6 +117,48 @@ export function recheckContact(
 }
 
 /**
+ * The Contact of `target` as the form would show it now: the start of a new one while it is not
+ * stored, or null if a stored one is gone or the read failed. Never throws: the save and "Neu laden"
+ * are what explains such an error.
+ */
+export function readStoredInput(
+  repositories: Pick<Repositories, 'contact'>,
+  target: ContactTarget,
+): ContactFormInput | null {
+  try {
+    const stored = repositories.contact.findById(target.id);
+    return stored === null && target.kind === 'stored' ? null : contactFormInput(stored);
+  } catch {
+    return null;
+  }
+}
+
+/** What a new Contact starts with. */
+const EMPTY_CONTACT: ContactFormInput = Object.freeze({
+  name: '',
+  company: '',
+  trade: null,
+  phone: '',
+  email: '',
+  website: '',
+  note: '',
+});
+
+/** The fields as the form shows them: an empty one for a value not given, all for a new Contact. */
+export function contactFormInput(contact: Contact | null): ContactFormInput {
+  if (contact === null) return EMPTY_CONTACT;
+  return {
+    name: contact.name,
+    company: contact.company ?? '',
+    trade: contact.trade,
+    phone: contact.phone ?? '',
+    email: contact.email ?? '',
+    website: contact.website ?? '',
+    note: contact.note ?? '',
+  };
+}
+
+/**
  * Creates the Contact. If its ID is stored already, an earlier try of this form landed although it
  * reported an error; the input may have changed since, so it goes into that Contact.
  */

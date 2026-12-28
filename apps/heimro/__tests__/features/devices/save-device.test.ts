@@ -2,6 +2,7 @@ import { describe, expect, it } from '@jest/globals';
 import { DatabaseError, type DatabaseErrorDetail } from '@nordbrise/home-core';
 
 import {
+  readStoredInput,
   recheckDevice,
   saveDevice,
   type DeviceFormInput,
@@ -153,6 +154,36 @@ describe('saveDevice', () => {
     store.queueFailure({ kind: 'throw', error });
 
     expect(saveDevice(store.access.repositories, STORED, INPUT)).toEqual({ kind: 'failed', error });
+  });
+});
+
+describe('readStoredInput', () => {
+  it('gives what is stored as the form shows it, and an empty form for a new device', () => {
+    const { repositories } = newStore([]).access;
+    expect(readStoredInput(repositories, NEW)).toEqual({
+      name: '',
+      manufacturer: '',
+      model: '',
+      serialNumber: '',
+      installedAt: '',
+      roomId: null,
+      contactId: null,
+      note: '',
+    });
+
+    saveDevice(repositories, NEW, INPUT);
+
+    const shown = { ...INPUT, name: 'Heizung', serialNumber: '', installedAt: '03.02.2020' };
+    expect(readStoredInput(repositories, NEW)).toEqual(shown);
+    expect(readStoredInput(repositories, STORED)).toEqual(shown);
+  });
+
+  it('gives null if a stored device is gone or the read fails', () => {
+    const store = newStore([]);
+    expect(readStoredInput(store.access.repositories, STORED)).toBeNull();
+
+    store.failReads('device', COMMIT_FAILED);
+    expect(readStoredInput(store.access.repositories, NEW)).toBeNull();
   });
 });
 
