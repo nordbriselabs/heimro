@@ -198,6 +198,10 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
     database slot is empty or holds `restore-recovery-failed`, next to a rest of a restore that the
     start does not tolerate, or if the start could not check the data folder and a repair may be due
     (ADR-0012, addendum on #494). `expo-shown-backup-deletion.ts` wires the delete; no screen calls it yet.
+  - **What the screen shows (#496):** `kept-manual-backups.ts` only reads and gives every kept backup and
+    every further copy with date, size, the reasons why a protected one stays, and the lists the delete
+    needs. It works without an open database. Unreadable folders are a state of their own, never an empty
+    list. No screen uses it yet (#509).
   - **Origin (ADR-0054, addendum point 1):** each backup has an empty file that names the data it was made
     from: `origin-<device_id>-synced.mark` for data that was never restored, else
     `origin-<device_id>-<number>-synced.mark` with the number of the last passed restore (ADR-0055) in

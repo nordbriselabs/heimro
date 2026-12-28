@@ -140,11 +140,7 @@ export async function planProtection(options: ProtectionOptions): Promise<Protec
     },
   }).filter((folder) => folder.path !== newFolder);
 
-  const { missingFiles } = options;
-  const missingEntries =
-    missingFiles === 'unknown'
-      ? missingFiles
-      : new Set(missingFiles.map((path) => `${FILES_PREFIX}${path}`));
+  const missingEntries = missingEntriesOf(options.missingFiles);
   const alreadyProtected: string[] = [];
   const toProtect: string[] = [];
   const fromOtherData: string[] = [];
@@ -265,6 +261,32 @@ function keepMarkIn(
   }
 }
 
+/** What reading the manifest of an earlier backup needs. */
+interface ManifestReadOptions {
+  readonly files: Pick<BackupStepFiles, 'openForReading'>;
+  readonly reportError: (error: unknown) => void;
+}
+
+/**
+ * Whether `folder` holds one of `missingFiles`, by the same table as the plan (ADR-0048 §1). For the
+ * backup screen, which says why a protected backup stays (`kept-manual-backups.ts`). It only reads.
+ */
+export function mayHoldMissingFile(
+  folder: ManualBackupFolder,
+  missingFiles: ProtectionOptions['missingFiles'],
+  options: ManifestReadOptions,
+): Promise<boolean> {
+  return mayHoldOneOf(folder, missingEntriesOf(missingFiles), options);
+}
+
+/** The names of `missingFiles` inside a backup. */
+function missingEntriesOf(
+  missingFiles: ProtectionOptions['missingFiles'],
+): ReadonlySet<string> | 'unknown' {
+  if (missingFiles === 'unknown') return missingFiles;
+  return new Set(missingFiles.map((path) => `${FILES_PREFIX}${path}`));
+}
+
 /**
  * Whether `folder` holds one of `missingEntries`, or a backup nobody can rule that out for: any backup
  * if the missing files are unknown.
@@ -272,7 +294,7 @@ function keepMarkIn(
 async function mayHoldOneOf(
   folder: ManualBackupFolder,
   missingEntries: ReadonlySet<string> | 'unknown',
-  options: ProtectionOptions,
+  options: ManifestReadOptions,
 ): Promise<boolean> {
   if (missingEntries === 'unknown') return mayHoldBackup(folder);
   if (missingEntries.size === 0) return false;
@@ -295,7 +317,7 @@ async function mayHoldOneOf(
 /** The manifest of the ZIP at `zipPath`, or null if it cannot be read; a throw is reported. */
 async function manifestOf(
   zipPath: string,
-  { files, reportError }: ProtectionOptions,
+  { files, reportError }: ManifestReadOptions,
 ): Promise<BackupManifest | null> {
   try {
     const file = files.openForReading(zipPath);
