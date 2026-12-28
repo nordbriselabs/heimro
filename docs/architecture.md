@@ -376,6 +376,13 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   `DocumentCopy` of a PDF; on Android also only with a confirmation that
   `document-open-confirmation.ts` creates when the user confirms the notice, good for one call and
   one document. No screen opens a PDF yet (#478).
+- **Picking a file (ADR-0044 "Fallback"):** the local Expo module
+  `apps/heimro/modules/document-picker/` opens the file dialog of the system (`ACTION_OPEN_DOCUMENT`,
+  `UIDocumentPickerViewController`) for one file of any type and gives back a copy at
+  `<cache>/DocumentPicker/<uuid>.bin`. The name, type and size other apps report are not read, no
+  lasting read permission is stored, and only fixed codes leave the module. On iOS it moves the copy
+  the system made, so none stays behind. Several copies can be in progress, but only one dialog can be
+  open. One adapter may import it, for backups and PDFs; it does not exist yet (#510, #477).
 - **Photos (ADR-0027):** camera (`expo-camera`) and gallery (`expo-image-picker`) images go
   through `expo-image-manipulator` (upright, long edge ≤ 3000 px, JPEG 0.85), then a pure
   TypeScript step in `apps/heimro/domain/photos/` keeps only the JFIF, ICC and Adobe segments,

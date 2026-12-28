@@ -1,0 +1,18 @@
+// The local Expo module `DocumentPicker` (ADR-0044, "Fallback"). Autolinking finds it in
+// `apps/heimro/modules/`. `expo-module-gradle-plugin` adds Kotlin and the only dependency,
+// expo-modules-core, which brings the coroutines the module uses (`api` in its build.gradle).
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'de.nordbriselabs.wallory'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.documentpicker"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+  }
+}

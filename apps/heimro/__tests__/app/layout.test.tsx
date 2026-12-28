@@ -6,6 +6,7 @@ import { Alert } from 'react-native';
 
 import RootLayout from '../../app/_layout';
 import { backupExclusionCheckItem } from '../../modules/backup-exclusion/check-menu';
+import { documentPickerCheckItem } from '../../modules/document-picker/check-menu';
 import { documentViewerCheckItems } from '../../modules/document-viewer/check-menu';
 import { restoreLatchItems } from '../../modules/stored-file-stat/restore-latch-menu';
 import { runtimeCountItem } from '../../modules/stored-file-stat/runtime-count-menu';
@@ -171,13 +172,14 @@ describe('RootLayout', () => {
     expect(registerStoredFileStatSelfTest).toHaveBeenCalledTimes(1);
   });
 
-  it('registers the write self-test, the backup-exclusion check, the restart latch, the earlier runtime and the document viewer in the same call (ADR-0040 §5, ADR-0039 §4, ADR-0046 §5, #351, ADR-0060 §10)', () => {
+  it('registers the write self-test, the backup-exclusion check, the restart latch, the earlier runtime, the document viewer and the document picker in the same call (ADR-0040 §5, ADR-0039 §4, ADR-0046 §5, #351, ADR-0060 §10, ADR-0044)', () => {
     expect(registerStoredFileStatSelfTest).toHaveBeenCalledWith([
       storedFileWriteSelfTestItem,
       backupExclusionCheckItem,
       ...restoreLatchItems,
       runtimeCountItem,
       ...documentViewerCheckItems,
+      documentPickerCheckItem,
     ]);
   });
 

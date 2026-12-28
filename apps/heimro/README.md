@@ -447,6 +447,21 @@ Two dev-menu items use a synthetic one-page PDF in `<cache>/document-out/`, neve
 
 Read the result in the Metro terminal; no line holds a path. The checks to run are listed in #558.
 
+### Document picker (ADR-0044, #502)
+
+The local module `document-picker` is proven only on a device, too. The dev-menu item **Document
+picker: pick a test file** opens the file dialog; pick synthetic files only. It deletes its copy again
+and logs:
+
+- `picked and copied after … ms`, `cancelled after … ms`, or the fixed code: `no-picker`, `busy`,
+  `unreadable`, `storage-full` or `failed`. `failed` is also logged by a build without the module.
+- the number of files left in `<cache>/DocumentPicker/`, which must be 0;
+- on iOS the number of files in the app's `tmp/` before and after. If it grows, the system's own copy
+  may have stayed behind.
+
+Read the result in the Metro terminal; no line holds a path, file name or size. The checks to run are
+listed in #59.
+
 ## M0 – Creating the app (task for the agent team)
 
 1. ~~Create the Expo app in this directory (TypeScript template, Expo Router), package name `@nordbrise/wallory`.~~ Done in #13.
