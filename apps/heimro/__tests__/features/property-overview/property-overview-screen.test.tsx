@@ -2,11 +2,13 @@ import { describe, expect, it, jest } from '@jest/globals';
 import { DatabaseError, type Room } from '@nordbrise/home-core';
 import { fireEvent, render, screen, within } from '@testing-library/react-native';
 import { router } from 'expo-router';
+import { StyleSheet } from 'react-native';
 
 import {
   OVERVIEW_SCROLL_TEST_ID,
   PropertyOverviewScreen,
 } from '../../../features/property-overview/property-overview-screen';
+import { colors } from '../../../features/ui/theme';
 import type { DataAccess } from '../../../services/data-access/data-access';
 import { DataAccessProvider } from '../../../services/data-access/data-access-context';
 import type { Repositories } from '../../../services/data-access/guarded-repositories';
@@ -266,12 +268,71 @@ describe('PropertyOverviewScreen', () => {
     await renderScreen(fakeReadAccess({ properties: [house], floors, rooms }));
 
     await fireEvent.press(screen.getByRole('button', { name: 'Geschoss anlegen' }));
+    await refocus();
     await fireEvent.press(screen.getByRole('button', { name: 'Geschosse bearbeiten' }));
 
     expect(jest.mocked(router.push).mock.calls).toEqual([
       [{ pathname: '/floor/new', params: { propertyId: HOUSE_ID } }],
       [{ pathname: '/floor/edit', params: { propertyId: HOUSE_ID } }],
     ]);
+  });
+
+  const OPENING_BUTTONS = [
+    'Zuhause bearbeiten',
+    'Küche',
+    'Flur',
+    'Raum anlegen in Erdgeschoss',
+    'Geschoss anlegen',
+    'Geschosse bearbeiten',
+    'Foto aufnehmen',
+  ];
+
+  it.each(OPENING_BUTTONS)(
+    'opens only one page on quick taps on "%s" and then the others, until the user is back (#640)',
+    async (first) => {
+      await renderScreen(fakeReadAccess({ properties: [house], floors, rooms }));
+      const press = (name: string) => fireEvent.press(screen.getByRole('button', { name }));
+
+      await press(first);
+      for (const other of OPENING_BUTTONS) await press(other);
+      expect(router.push).toHaveBeenCalledTimes(1);
+
+      await refocus();
+      await press('Küche');
+      expect(router.push).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('opens only one page on quick taps while the home has no floor yet (#640)', async () => {
+    await renderScreen(fakeReadAccess({ properties: [house] }));
+
+    for (const name of ['Geschoss anlegen', 'Zuhause bearbeiten', 'Foto aufnehmen']) {
+      await fireEvent.press(screen.getByRole('button', { name }));
+    }
+
+    expect(router.push).toHaveBeenCalledTimes(1);
+  });
+
+  it('scrolls the view without a floor, above the camera button (#640)', async () => {
+    await renderScreen(fakeReadAccess({ properties: [house] }));
+
+    const list = within(screen.getByTestId(OVERVIEW_SCROLL_TEST_ID));
+    expect(list.getByRole('button', { name: 'Zuhause bearbeiten' })).toBeOnTheScreen();
+    expect(list.getByRole('button', { name: 'Geschoss anlegen' })).toBeOnTheScreen();
+    expect(list.queryByRole('button', { name: 'Foto aufnehmen' })).toBeNull();
+  });
+
+  it.each([
+    { state: 'with floors', data: { properties: [house], floors, rooms } },
+    { state: 'without floors', data: { properties: [house] } },
+  ])('makes only the camera button a main action, $state (#640)', async ({ data }) => {
+    await renderScreen(fakeReadAccess(data));
+
+    const mainActions = screen
+      .getAllByRole('button')
+      .filter(({ props }) => StyleSheet.flatten(props.style)?.backgroundColor === colors.primary);
+    expect(mainActions).toHaveLength(1);
+    expect(mainActions[0]).toHaveTextContent('Foto aufnehmen');
   });
 
   it('offers the onboarding to create a home while no property exists', async () => {

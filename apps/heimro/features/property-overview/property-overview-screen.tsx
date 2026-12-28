@@ -12,7 +12,7 @@
  */
 import type { EntityId, Property, Room } from '@nordbrise/home-core';
 import type { ParseKeys } from 'i18next';
-import { router } from 'expo-router';
+import { router, type Href } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -30,8 +30,8 @@ import {
 import { FirstRoomStep } from '../onboarding/first-room-step';
 import { useOpenOnce } from '../navigation/use-open-once';
 import { useReloadOnReturn } from '../navigation/use-reload-on-return';
-import { useRequestNewPhoto } from '../photos/new-photo-request';
-import { ActionButton } from '../ui/action-button';
+import { requestNewPhoto } from '../photos/new-photo-request';
+import { ActionButton, type ActionButtonKind } from '../ui/action-button';
 import { colors, spacing } from '../ui/theme';
 import {
   loadPropertyOverview,
@@ -90,16 +90,25 @@ function isFirstRoomNext({ overview, onboardedId }: Shown): boolean {
   return overview.kind === 'ready' && overview.property.id === onboardedId;
 }
 
+/** Whether the step for the first room shows its form, which needs a floor. */
+function isFirstRoomFormOpen(shown: Shown): boolean {
+  const { overview } = shown;
+  return isFirstRoomNext(shown) && overview.kind === 'ready' && overview.sections.length > 0;
+}
+
 /**
- * What to show on return to the screen, after reading `read`. A failed read leaves the step for the
- * first room as it is: the message would take its input away. The step ends when its property is no
- * longer the one shown, such as after restoring an older one from the trash: the new room would go
- * to a property the overview does not show.
+ * What to show on return to the screen, after reading `read`. A failed read leaves the open form for
+ * the first room as it is: the message would take its input away. Without a floor the step has no
+ * input, and it would go on saying so although one may be stored by now (#644): there the message
+ * shows, and the step goes on after the retry. The step ends when its property is no longer the one
+ * shown, such as after restoring an older one from the trash: the new room would go to a property
+ * the overview does not show.
  */
 function shownAfterReturn(previous: Shown, read: PropertyOverviewLoad): Shown {
   const next = { ...previous, overview: read };
+  if (read.kind === 'failed') return isFirstRoomFormOpen(previous) ? previous : next;
   if (!isFirstRoomNext(previous) || isFirstRoomNext(next)) return next;
-  return read.kind === 'failed' ? previous : { ...next, onboardedId: null };
+  return { ...next, onboardedId: null };
 }
 
 /** Shows the overview of the property, or why it cannot, with a next step. */
@@ -123,7 +132,8 @@ export function PropertyOverviewScreen() {
     setShown((previous) => shownAfterReturn(previous, read));
   }, [access]);
   useReloadOnReturn(reloadOnReturn);
-  const requestNewPhoto = useRequestNewPhoto();
+  // One lock for all buttons and tiles, so quick taps on two of them open one page (#640).
+  const openOnce = useOpenOnce((open: () => void) => open());
   // The onboarding's inputs and IDs: kept here, as a failed read in between unmounts the form.
   const createPropertyDraft = useRef<CreatePropertyDraft>(EMPTY_CREATE_PROPERTY_DRAFT);
 
@@ -140,7 +150,7 @@ export function PropertyOverviewScreen() {
             floors={overview.sections.map(({ floor }) => floor)}
             onCreated={(roomId) => {
               readWith(null);
-              requestNewPhoto({ roomId });
+              openOnce(() => requestNewPhoto({ roomId }));
             }}
             onSkip={() => readWith(null)}
           />
@@ -148,8 +158,12 @@ export function PropertyOverviewScreen() {
       }
       return (
         <View style={styles.page}>
-          <Overview property={overview.property} sections={overview.sections} />
-          <CameraButton onPress={() => requestNewPhoto({ roomId: null })} />
+          <Overview
+            property={overview.property}
+            sections={overview.sections}
+            openPage={(href) => openOnce(() => router.push(href))}
+          />
+          <CameraButton onPress={() => openOnce(() => requestNewPhoto({ roomId: null }))} />
         </View>
       );
     case 'no-property':
@@ -186,44 +200,63 @@ function CameraButton({ onPress }: { readonly onPress: () => void }) {
   );
 }
 
-/** The property's name and its floors; with no floor yet, the way to create the first one. */
+/** Opens a page on top of the overview, unless a quick tap before opened one already. */
+type OpenPage = (href: Href) => void;
+
+/**
+ * The property's name and its floors; with no floor yet, the way to create the first one. All of it
+ * scrolls, so a large font never pushes a button below the camera button. The buttons are grey:
+ * the camera button is the main action here.
+ */
 function Overview({
   property,
   sections,
+  openPage,
 }: {
   readonly property: Property;
   readonly sections: readonly FloorSection[];
+  readonly openPage: OpenPage;
 }) {
-  const { t } = useTranslation();
-  const params = { propertyId: property.id };
-  const createFloor = useOpenOnce(() => router.push({ pathname: CREATE_FLOOR_ROUTE, params }));
-  // One lock for every section, so quick taps on two of them open one form, too.
-  const createRoom = useOpenOnce((floorId: EntityId) =>
-    router.push({ pathname: CREATE_ROOM_ROUTE, params: { floorId } }),
-  );
-  const editFloors = useOpenOnce(() => router.push({ pathname: EDIT_FLOORS_ROUTE, params }));
-  if (sections.length === 0) {
-    return (
-      <View style={styles.noFloors}>
-        <PropertyHeader property={property} />
-        <MessageView
-          title="propertyOverview.noFloorsTitle"
-          message="propertyOverview.noFloors"
-          action={{
-            label: 'propertyOverview.createFloor',
-            onPress: createFloor,
-          }}
-        />
-      </View>
-    );
-  }
   return (
     <ScrollView
       testID={OVERVIEW_SCROLL_TEST_ID}
       style={styles.scroll}
       contentContainerStyle={styles.overview}
     >
-      <PropertyHeader property={property} />
+      <PropertyHeader property={property} openPage={openPage} />
+      <Floors propertyId={property.id} sections={sections} openPage={openPage} />
+    </ScrollView>
+  );
+}
+
+/** Each floor with its rooms and the ways to change the floors, or that there is no floor yet. */
+function Floors({
+  propertyId,
+  sections,
+  openPage,
+}: {
+  readonly propertyId: EntityId;
+  readonly sections: readonly FloorSection[];
+  readonly openPage: OpenPage;
+}) {
+  const { t } = useTranslation();
+  const params = { propertyId };
+  const createFloor = () => openPage({ pathname: CREATE_FLOOR_ROUTE, params });
+  if (sections.length === 0) {
+    return (
+      <MessageView
+        title="propertyOverview.noFloorsTitle"
+        message="propertyOverview.noFloors"
+        action={{
+          label: 'propertyOverview.createFloor',
+          kind: 'secondary',
+          onPress: createFloor,
+        }}
+      />
+    );
+  }
+  return (
+    <>
       {sections.map((section) => (
         <View key={section.floor.id} style={styles.section}>
           <Text accessibilityRole="header" style={styles.floorName}>
@@ -234,23 +267,38 @@ function Overview({
           ) : (
             <View style={styles.tiles}>
               {section.rooms.map((room) => (
-                <RoomTile key={room.id} room={room} />
+                <RoomTile
+                  key={room.id}
+                  room={room}
+                  onPress={() => openPage({ pathname: ROOM_ROUTE, params: { roomId: room.id } })}
+                />
               ))}
             </View>
           )}
           <ActionButton
+            kind="secondary"
             label={t('propertyOverview.createRoom')}
             // Every section has this button: the label for screen readers names the floor.
             accessibilityLabel={t('propertyOverview.createRoomOn', { floor: section.floor.name })}
-            onPress={() => createRoom(section.floor.id)}
+            onPress={() =>
+              openPage({ pathname: CREATE_ROOM_ROUTE, params: { floorId: section.floor.id } })
+            }
           />
         </View>
       ))}
       <View style={styles.floorActions}>
-        <ActionButton label={t('propertyOverview.createFloor')} onPress={createFloor} />
-        <ActionButton label={t('propertyOverview.editFloors')} onPress={editFloors} />
+        <ActionButton
+          kind="secondary"
+          label={t('propertyOverview.createFloor')}
+          onPress={createFloor}
+        />
+        <ActionButton
+          kind="secondary"
+          label={t('propertyOverview.editFloors')}
+          onPress={() => openPage({ pathname: EDIT_FLOORS_ROUTE, params })}
+        />
       </View>
-    </ScrollView>
+    </>
   );
 }
 
@@ -258,14 +306,17 @@ function Overview({
  * The property's name, its address below when there is one, and the way to change both – so a
  * saved address shows up here, too.
  */
-function PropertyHeader({ property }: { readonly property: Property }) {
+function PropertyHeader({
+  property,
+  openPage,
+}: {
+  readonly property: Property;
+  readonly openPage: OpenPage;
+}) {
   const { t } = useTranslation();
-  const edit = useOpenOnce(() =>
-    router.push({ pathname: EDIT_PROPERTY_ROUTE, params: { propertyId: property.id } }),
-  );
   return (
     <View style={styles.header}>
-      <View>
+      <View style={styles.headerText}>
         <Text accessibilityRole="header" style={styles.propertyName}>
           {property.name}
         </Text>
@@ -273,17 +324,23 @@ function PropertyHeader({ property }: { readonly property: Property }) {
           <Text style={styles.propertyAddress}>{property.address}</Text>
         )}
       </View>
-      <ActionButton label={t('propertyOverview.editProperty')} onPress={edit} />
+      <ActionButton
+        kind="secondary"
+        label={t('propertyOverview.editProperty')}
+        onPress={() =>
+          openPage({ pathname: EDIT_PROPERTY_ROUTE, params: { propertyId: property.id } })
+        }
+      />
     </View>
   );
 }
 
 /** A room as a tile; tapping it opens the room detail. */
-function RoomTile({ room }: { readonly room: Room }) {
+function RoomTile({ room, onPress }: { readonly room: Room; readonly onPress: () => void }) {
   return (
     <Pressable
       accessibilityRole="button"
-      onPress={() => router.push({ pathname: ROOM_ROUTE, params: { roomId: room.id } })}
+      onPress={onPress}
       style={({ pressed }) => [styles.tile, pressed ? styles.tilePressed : null]}
     >
       <Text style={styles.tileName}>{room.name}</Text>
@@ -312,7 +369,12 @@ function ReadFailure({
 interface MessageViewProps {
   readonly title: MessageKey;
   readonly message: MessageKey;
-  readonly action?: { readonly label: MessageKey; readonly onPress: () => void } | null;
+  readonly action?: {
+    readonly label: MessageKey;
+    /** `primary` when left out, as in `ActionButton`. */
+    readonly kind?: ActionButtonKind;
+    readonly onPress: () => void;
+  } | null;
 }
 
 /** A state without rooms: title, message and an optional button with the next step. */
@@ -324,7 +386,9 @@ function MessageView({ title, message, action = null }: MessageViewProps) {
         {t(title)}
       </Text>
       <Text style={styles.messageText}>{t(message)}</Text>
-      {action === null ? null : <ActionButton label={t(action.label)} onPress={action.onPress} />}
+      {action === null ? null : (
+        <ActionButton kind={action.kind} label={t(action.label)} onPress={action.onPress} />
+      )}
     </View>
   );
 }
@@ -339,9 +403,14 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
   },
   scroll: { flex: 1 },
-  overview: { padding: 16, gap: 24 },
-  noFloors: { flex: 1, padding: 16 },
+  // At least as high as the screen, so the message without floors stands in the middle of the rest.
+  overview: { flexGrow: 1, padding: 16, gap: 24 },
   header: { gap: 12 },
+  // "Zuhause bearbeiten" starts 60 below the top (16 + 32 + 12) also when a small font makes the
+  // name lower. "Überspringen" of the first room, shown in the same place just before, ends at 56
+  // (`first-room-step.tsx`), so a double tap on it does not hit the button. In a larger font the
+  // name grows faster than that label.
+  headerText: { minHeight: 32 },
   propertyName: { fontSize: 24, fontWeight: 'bold' },
   // Quieter than the name; 7.4:1 on white, as the other secondary texts here.
   propertyAddress: { fontSize: 16, color: '#555555' },
@@ -363,7 +432,8 @@ const styles = StyleSheet.create({
   },
   tilePressed: { backgroundColor: '#DDE3EE' },
   tileName: { fontSize: 16, fontWeight: '500', color: '#1A1A1A' },
-  message: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24 },
+  // Grows, but never shrinks below its content, which the overview scrolls.
+  message: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24 },
   messageTitle: { fontSize: 20, fontWeight: 'bold', textAlign: 'center' },
   messageText: { textAlign: 'center' },
 });

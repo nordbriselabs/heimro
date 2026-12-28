@@ -524,6 +524,28 @@ describe('the onboarding (#298)', () => {
     list.mockRestore();
   });
 
+  it('says that the read failed after "Geschoss anlegen", and goes on after a retry (#644)', async () => {
+    const view = await openApp();
+    await createHome(/^Leer/);
+    await press('Geschoss anlegen');
+    const list = jest.spyOn(access.repositories.property, 'list').mockImplementation(() => {
+      throw new Error('synthetic');
+    });
+    await press('Erdgeschoss');
+    expect(view.getPathname()).toBe('/');
+
+    // Not the step as it was: it would say that there is no floor.
+    expect(screen.queryByRole('header', { name: 'Erster Raum' })).toBeNull();
+    expect(button('Erneut versuchen')).toBeOnTheScreen();
+    list.mockRestore();
+    await press('Erneut versuchen');
+
+    expect(screen.getByRole('header', { name: 'Erster Raum' })).toBeOnTheScreen();
+    await press('Bad');
+    await cameraIsOn();
+    expect(onlyRoom().name).toBe('Bad');
+  });
+
   it('gives way to an older home that was restored while the step was open', async () => {
     const { property, floor, trash } = access.repositories;
     const older = valueOf(property.create(access.newId(), { name: 'Altes Haus' }));

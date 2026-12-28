@@ -6,8 +6,6 @@
 import type { EntityId } from '@nordbrise/home-core';
 import { router } from 'expo-router';
 
-import { useOpenOnce } from '../navigation/use-open-once';
-
 /** The route of the camera without a given Wall. */
 const NEW_PHOTO_ROUTE = '/photo/new';
 
@@ -19,12 +17,13 @@ export interface NewPhotoRequest {
 
 let requested: NewPhotoRequest | null = null;
 
-/** Returns what opens the camera; a double tap opens one. */
-export function useRequestNewPhoto(): (request: NewPhotoRequest) => void {
-  return useOpenOnce((request: NewPhotoRequest) => {
-    requested = request;
-    router.push(NEW_PHOTO_ROUTE);
-  });
+/**
+ * Opens the camera. Call it through the lock of the screen (`useOpenOnce`), which its other buttons
+ * share: a double tap, or a tap on another button right after, must not open a second screen.
+ */
+export function requestNewPhoto(request: NewPhotoRequest): void {
+  requested = request;
+  router.push(NEW_PHOTO_ROUTE);
 }
 
 /** The request this screen was opened with, at most once per request; null for a link. */
