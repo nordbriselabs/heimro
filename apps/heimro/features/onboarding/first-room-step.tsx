@@ -153,6 +153,8 @@ const styles = StyleSheet.create({
   scroll: { flex: 1 },
   noFloor: { gap: spacing.section },
   // Always in reach, and where the overview shows the property's name: a double tap must not hit a
-  // button there, above all not the camera button at the bottom.
+  // button there, above all not the camera button at the bottom. It ends above "Zuhause bearbeiten"
+  // in every font size, as long as its label fits on one line: the overview's style `headerText`
+  // keeps that distance.
   skip: { alignItems: 'flex-end' },
 });
