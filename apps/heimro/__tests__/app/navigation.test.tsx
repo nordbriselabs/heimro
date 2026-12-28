@@ -56,6 +56,7 @@ import {
   syntheticProperty,
   syntheticRoom,
 } from '../../test-support/fake-read-access';
+import { fakeRoomStore } from '../../test-support/fake-room-store';
 
 // The IDs of the synthetic room and wall in the start below.
 const KITCHEN_ID = '01900000-0000-7000-8000-000000000001';
@@ -669,6 +670,90 @@ describe('navigation', () => {
       expect(renderedRouter.getPathname()).toBe(form);
     },
   );
+
+  describe('a double tap on a button that creates something (#591)', () => {
+    const ON_GROUND = 'Raum anlegen in Erdgeschoss';
+    const ON_UPPER = 'Raum anlegen in Obergeschoss';
+    const properties = [syntheticProperty(HOUSE_ID, 'Haus Muster')];
+    const empty = fakeReadAccess({ properties });
+    const twoFloors = fakeRoomStore({
+      properties,
+      floors: [
+        syntheticFloor(GROUND_FLOOR_ID, HOUSE_ID, 'Erdgeschoss', 0),
+        syntheticFloor('01900000-0000-7000-8000-0000000000b2', HOUSE_ID, 'Obergeschoss', 1),
+      ],
+    }).access;
+    const editFloors = `/floor/edit?propertyId=${HOUSE_ID}`;
+
+    // Without data of its own (null), a case uses the start of this file.
+    it.each([
+      ['the first floor', empty, '/', null, 'Geschoss anlegen', null, '/floor/new'],
+      ['a further floor', null, '/', null, 'Geschoss anlegen', null, '/floor/new'],
+      ['a room', null, '/', null, ON_GROUND, null, '/room/new'],
+      ['rooms on two floors', twoFloors, '/', null, ON_GROUND, ON_UPPER, '/room/new'],
+      ['a floor in the list', null, editFloors, null, 'Geschoss anlegen', null, '/floor/new'],
+      ['a wall', null, `/room/${KITCHEN_ID}`, null, 'Wand anlegen', null, '/wall/new'],
+      ['a device', empty, '/documents', 'Geräte', 'Gerät anlegen', null, '/documents/device/new'],
+      [
+        'a contact',
+        empty,
+        '/documents',
+        'Kontakte',
+        'Kontakt anlegen',
+        null,
+        '/documents/contact/new',
+      ],
+    ])(
+      'opens one form for %s, and another one later',
+      async (_what, data, initialUrl, section, first, second, form) => {
+        const access = jest.spyOn(dataAccessContext, 'useDataAccess');
+        if (data !== null) access.mockReturnValue(data);
+        try {
+          const renderedRouter = await renderRouter(ROUTES, { initialUrl });
+          const start = renderedRouter.getPathname();
+          if (section !== null) await fireEvent.press(screen.getByRole('tab', { name: section }));
+          const firstButton = screen.getByRole('button', { name: first });
+          const secondButton = screen.getByRole('button', { name: second ?? first });
+          // Both taps before the next render.
+          await act(() => {
+            firstButton.props.onClick({ stopPropagation: () => undefined });
+            secondButton.props.onClick({ stopPropagation: () => undefined });
+          });
+          expect(renderedRouter.getPathname()).toBe(form);
+
+          // One step back: no second form below the first one.
+          await act(() => router.back());
+          expect(renderedRouter.getPathname()).toBe(start);
+
+          await fireEvent.press(screen.getByRole('button', { name: first }));
+          expect(renderedRouter.getPathname()).toBe(form);
+        } finally {
+          access.mockRestore();
+        }
+      },
+    );
+
+    it('opens the one form of Home for "Zuhause anlegen" in the Documents tab', async () => {
+      const access = jest
+        .spyOn(dataAccessContext, 'useDataAccess')
+        .mockReturnValue(fakeReadAccess({}));
+      try {
+        const renderedRouter = await renderRouter(ROUTES, { initialUrl: '/documents' });
+        const button = screen.getByRole('button', { name: 'Zuhause anlegen' });
+        await act(() => {
+          button.props.onClick({ stopPropagation: () => undefined });
+          button.props.onClick({ stopPropagation: () => undefined });
+        });
+        expect(renderedRouter.getPathname()).toBe('/');
+
+        expect(screen.getByRole('header', { name: 'Zuhause anlegen' })).toBeOnTheScreen();
+        // No lock needed: the form is Home's first screen, and nothing lies below it.
+        expect(router.canGoBack()).toBe(false);
+      } finally {
+        access.mockRestore();
+      }
+    });
+  });
 
   it('opens "Raum anlegen" for a floor ID, not the room detail of an ID "new"', async () => {
     const renderedRouter = await renderRouter(ROUTES, {

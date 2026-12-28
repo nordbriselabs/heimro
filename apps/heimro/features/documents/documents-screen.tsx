@@ -18,6 +18,7 @@ import { repositoryErrorKeys } from '../../services/data-access/repository-error
 import { RepairFailedNotice } from '../backup/repair-failed-notice';
 import { useRepairProblem } from '../backup/repair-problem-context';
 import { StartFailedNotice } from '../backup/start-failed-notice';
+import { useOpenOnce } from '../navigation/use-open-once';
 import { useReloadOnReturn } from '../navigation/use-reload-on-return';
 import { ActionButton } from '../ui/action-button';
 import { NO_FILTER } from './document-filter';
@@ -167,13 +168,16 @@ function DeviceList({
   readonly propertyId: EntityId;
 }) {
   const { t } = useTranslation();
+  const createDevice = useOpenOnce(() =>
+    router.push({ pathname: CREATE_DEVICE_ROUTE, params: { propertyId } }),
+  );
   return (
     <View style={styles.screen}>
       <View style={styles.actions}>
         <ActionButton
           label={t('documentsTab.createDevice')}
           accessibilityLabel={t('documentsTab.createDeviceLabel')}
-          onPress={() => router.push({ pathname: CREATE_DEVICE_ROUTE, params: { propertyId } })}
+          onPress={createDevice}
         />
       </View>
       <RecordList
@@ -201,13 +205,16 @@ function ContactList({
   readonly propertyId: EntityId;
 }) {
   const { t } = useTranslation();
+  const createContact = useOpenOnce(() =>
+    router.push({ pathname: CREATE_CONTACT_ROUTE, params: { propertyId } }),
+  );
   return (
     <View style={styles.screen}>
       <View style={styles.actions}>
         <ActionButton
           label={t('documentsTab.createContact')}
           accessibilityLabel={t('documentsTab.createContactLabel')}
-          onPress={() => router.push({ pathname: CREATE_CONTACT_ROUTE, params: { propertyId } })}
+          onPress={createContact}
         />
       </View>
       <RecordList
