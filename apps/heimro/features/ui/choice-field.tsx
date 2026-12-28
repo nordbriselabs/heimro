@@ -37,8 +37,11 @@ export interface ChoiceFieldProps {
   readonly issue: string | null;
   /** What to know about the choice, or null; an issue comes first. */
   readonly hint?: string | null;
-  /** Stands above the entries of the open list: a button for a new one, or why there are none. */
-  readonly children?: ReactNode;
+  /**
+   * Stands above the entries of the open list: a button for a new one, or why there are none.
+   * `close` closes the list, for a button that leaves the form.
+   */
+  readonly children?: (close: () => void) => ReactNode;
 }
 
 /** The label with the choice, the list while it is open, and the issue or hint. */
@@ -90,7 +93,7 @@ export function ChoiceField({
       </Pressable>
       {open ? (
         <View style={styles.list}>
-          {children}
+          {children?.(() => setOpen(false))}
           <View accessibilityRole="radiogroup" accessibilityLabel={label} style={styles.list}>
             {entry(null, none, null)}
             {groups.map(({ title, choices }, index) => (

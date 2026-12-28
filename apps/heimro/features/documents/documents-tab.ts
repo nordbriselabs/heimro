@@ -118,7 +118,8 @@ export function readDeviceEntries(
   return entries.sort((a, b) => compareNames(a.device.name, b.device.name));
 }
 
-function readRooms(repositories: Repositories, propertyId: EntityId): readonly RoomName[] {
+/** Every room of the home `propertyId`, by floor, in the stored order. */
+export function readRooms(repositories: Repositories, propertyId: EntityId): readonly RoomName[] {
   const rooms = repositories.floor
     .listByProperty(propertyId)
     .flatMap((floor) =>

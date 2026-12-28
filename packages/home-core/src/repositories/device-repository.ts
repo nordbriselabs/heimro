@@ -226,7 +226,7 @@ export interface DeviceRepository {
 /**
  * Facade: the Device repository over the write path of #47, the chain checks and the central
  * reads. Its writes of other tables are `contact.property_id` (`requireLinkableContact`) and
- * `document.room_id` (`setRoom`).
+ * `document.room_id` (`setRoom` and `change`).
  */
 export function createDeviceRepository(context: RepositoryContext): DeviceRepository {
   /** The active Devices whose `column` is `id`, in `LIST_ORDER`. */

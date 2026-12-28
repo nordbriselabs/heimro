@@ -1,4 +1,4 @@
-/** The rows of documents and devices, the same in the Documents tab and on a contact's page. */
+/** The rows of documents and devices, the same in the Documents tab and on detail pages. */
 import type { Document } from '@nordbrise/home-core';
 import type { TFunction } from 'i18next';
 

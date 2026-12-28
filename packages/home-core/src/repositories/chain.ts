@@ -14,8 +14,9 @@
  * Event): on top of the walk, each copied ID must equal the one the stored chain leads to
  * (`assignment-mismatch`). Document adds its Device (`requireActiveDocumentAssignment`); Material's
  * room and wall without a Property need a check of their own. No `update` changes a copied parent
- * ID; a Device changes its Room only through `DeviceRepository.setRoom` and a Document its Room and
- * Device only through `DocumentRepository.setAssignment`, which run the same check again.
+ * ID; a Device changes its Room only through `DeviceRepository.setRoom` and `change`, and a Document
+ * its Room and Device only through `DocumentRepository.setAssignment`. They run the same check again
+ * (`change` for a new Room only).
  */
 import { DatabaseError } from '../database/errors';
 import type { Floor } from '../entities/floor';
