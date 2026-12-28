@@ -1,12 +1,14 @@
 /**
  * Wiring: the emptying of `<cache>/document-out/` on the device (ADR-0060 §8), for the places that
  * empty the folder without making a new copy: step 1b of the start cleanup, the purge's file step and
- * the swap of a restore.
+ * the swap of a restore. On Android each of them first takes back the read access of other apps.
  *
- * Importing this file loads no native module: `FileStat` is loaded by the first call that needs it.
+ * Importing this file loads no native module: `FileStat` and the viewer's module are loaded by the
+ * first call that needs them.
  */
 import { createExpoSupportDataFiles } from '../backup/expo-support-data';
 import { removeDocumentCopies, type ReportDocumentCopiesError } from './document-copies';
+import { revokeGrants } from './expo-document-viewer';
 
 /**
  * `removeDocumentCopies` over the app's cache directory. Call it under the data lock.
@@ -17,9 +19,7 @@ export function removeLiveDocumentCopies(reportError: ReportDocumentCopiesError)
   removeDocumentCopies({
     // The support data adapter has exactly the cache access that the link-safe removal needs.
     files: createExpoSupportDataFiles(),
-    // Empty until the one adapter file of `document-viewer` exists (ADR-0060 §5), which brings the
-    // module's `revokeGrants()`. No screen opens a copy in another app before that.
-    revokeGrants: () => undefined,
+    revokeGrants,
     reportError,
   });
 }

@@ -55,6 +55,17 @@ export interface DocumentCopy {
   readonly [documentCopyBrand]: true;
 }
 
+/** Every copy `makeDocumentCopy` created, so the brand can be checked at runtime too. */
+const madeCopies = new WeakSet<object>();
+
+/**
+ * Whether `value` is a copy that `makeDocumentCopy` created itself, not a path or a look-alike. It
+ * says nothing about whether the file is still there.
+ */
+export function isDocumentCopy(value: unknown): value is DocumentCopy {
+  return typeof value === 'object' && value !== null && madeCopies.has(value);
+}
+
 /** What the copy needs of the row of a document. The file path is checked again on every call. */
 export type DocumentToCopy = Pick<Document, 'id' | 'kind' | 'filePath' | 'fileType'>;
 
@@ -222,9 +233,14 @@ async function writeCheckedCopy(
   if (!content.fits()) return refused({ code: 'content-mismatch' });
 
   files.rename(partialPath, finalPath);
-  // The only place that creates a `DocumentCopy`.
-  const copy = { path: finalPath, fileType: document.fileType, documentId: document.id };
-  return { ok: true, copy: copy as DocumentCopy };
+  // The only place that creates a `DocumentCopy`. Frozen, so its path stays the checked one.
+  const copy = Object.freeze({
+    path: finalPath,
+    fileType: document.fileType,
+    documentId: document.id,
+  }) as DocumentCopy;
+  madeCopies.add(copy);
+  return { ok: true, copy };
 }
 
 /** Creates `<cache>/document-out/<random 128-bit name>/`; throws if that folder exists. */
