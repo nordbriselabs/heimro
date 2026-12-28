@@ -299,6 +299,15 @@ If the condition is not met when #289 starts, #289 adds a local Expo module `doc
 `UIDocumentPickerViewController` on iOS, a copy into the same cache folder with the same clean-up. It
 needs no third-party library and no waiting. The rules under "Allowed use" apply to it unchanged.
 
+**Addition of 2026-12-28 (#502): the fallback is built**, as the open condition is still not met.
+`expo-document-picker` is not added. Two details differ from the package:
+
+- The copy is always `<uuid>.bin`. The module does not even ask for the name of the picked file, so
+  the extension no longer comes from another app.
+- On iOS the module moves the system's copy into the cache folder instead of copying it, and deletes
+  it after an error. If the app is killed between the end of the system's copy and the move, that copy
+  stays in the app's `tmp/`. Whether one stays behind otherwise is still a device check.
+
 ## Limits we state openly
 
 - **Cloud providers in the file dialog.** The system dialog can show Google Drive, iCloud Drive and

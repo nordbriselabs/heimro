@@ -27,7 +27,7 @@ import {
  */
 export const MAX_PDF_BYTES = 52_428_800;
 
-/** The folder in the cache directory where `expo-document-picker` puts its copies. */
+/** The folder in the cache directory where the module `document-picker` puts its copies. */
 const PICKER_FOLDER = 'DocumentPicker';
 
 /** The UUID the picker puts in front of a copy's name. What follows it is not checked. */
