@@ -63,7 +63,11 @@ function AlignEditor({
           <Text accessibilityRole="header" style={styles.title}>
             {t('overlay.align.title')}
           </Text>
-          <ActionButton label={t('overlay.align.close')} onPress={lock.leaveOnce} />
+          <ActionButton
+            kind="secondary"
+            label={t('overlay.align.close')}
+            onPress={lock.leaveOnce}
+          />
         </View>
         <View style={styles.stage}>
           {/* Each photo starts with its own zoom and load state. */}
@@ -118,7 +122,11 @@ function PhotoWithPoints({
         <Text style={styles.text}>{t('overlay.align.fileUnreadable')}</Text>
         {/* Without a valid path there is no file to load again. */}
         {uri === null ? null : (
-          <ActionButton label={t('overlay.retry')} onPress={() => setFailed(false)} />
+          <ActionButton
+            kind="secondary"
+            label={t('overlay.retry')}
+            onPress={() => setFailed(false)}
+          />
         )}
       </View>
     );
@@ -179,9 +187,13 @@ function AlignTools({ editing }: { readonly editing: AlignmentPoints }) {
       )}
       {editable ? (
         <View style={styles.row}>
-          <ActionButton label={t('overlay.align.save')} onPress={editing.save} />
+          <ActionButton kind="secondary" label={t('overlay.align.save')} onPress={editing.save} />
           {points[role].length === 0 ? null : (
-            <ActionButton label={t('overlay.align.clear')} onPress={editing.clearPoints} />
+            <ActionButton
+              kind="secondary"
+              label={t('overlay.align.clear')}
+              onPress={editing.clearPoints}
+            />
           )}
         </View>
       ) : null}
@@ -214,7 +226,7 @@ function StoredNotice({ editing }: { readonly editing: AlignmentPoints }) {
         {text}
       </Text>
       {canRetry && lock.failure === null ? (
-        <ActionButton label={t('overlay.retry')} onPress={retryStored} />
+        <ActionButton kind="secondary" label={t('overlay.retry')} onPress={retryStored} />
       ) : null}
     </>
   );

@@ -1,8 +1,7 @@
 /** Suggested names, each saved with one tap (spec F1): of a floor, a room or a wall. */
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-/** Android's minimum touch target, as in `ActionButton`. */
-const MIN_TOUCH_TARGET = 48;
+import { colors, fontSize, MIN_TOUCH_TARGET, radius, spacing } from './theme';
 
 /** Props of `SuggestionChips`; every text is translated. */
 export interface SuggestionChipsProps {
@@ -32,17 +31,17 @@ export function SuggestionChips({ names, hint, onPick }: SuggestionChipsProps) {
 }
 
 const styles = StyleSheet.create({
-  suggestions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  suggestions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.related },
   suggestion: {
     minHeight: MIN_TOUCH_TARGET,
     justifyContent: 'center',
-    paddingHorizontal: 16,
-    borderRadius: 24,
+    paddingHorizontal: spacing.inset,
+    paddingVertical: spacing.related,
+    borderRadius: radius.control,
     borderWidth: 1,
-    // 4.8:1 on white, as the text input: a control's border needs 3:1 (WCAG 1.4.11).
-    borderColor: '#6B7280',
-    backgroundColor: '#F4F6FA',
+    borderColor: colors.controlBorder,
+    backgroundColor: colors.surface,
   },
-  pressed: { backgroundColor: '#DDE3EE' },
-  suggestionText: { fontSize: 16, color: '#1A1A1A' },
+  pressed: { backgroundColor: colors.surfacePressed },
+  suggestionText: { fontSize: fontSize.entry, color: colors.text },
 });

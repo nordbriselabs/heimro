@@ -79,10 +79,12 @@ export function SelectionTools({
         {names === null || !free || !distances.free ? null : (
           <>
             <ActionButton
+              kind="secondary"
               label={t('photoEditor.select.delete')}
               onPress={() => selection.deleteSelected(t('photoEditor.select.deleteName', names))}
             />
             <ActionButton
+              kind="secondary"
               label={t('photoEditor.select.deselect')}
               onPress={() => selection.select(null)}
             />
@@ -90,6 +92,7 @@ export function SelectionTools({
         )}
         {!canDiscard ? null : (
           <ActionButton
+            kind="secondary"
             label={t('photoEditor.select.discardMove')}
             onPress={selection.discardMove}
           />

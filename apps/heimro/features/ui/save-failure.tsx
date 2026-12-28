@@ -12,6 +12,7 @@ import type {
   RepositoryErrorKeys,
 } from '../../services/data-access/repository-error-message';
 import { ActionButton } from './action-button';
+import { colors, fontSize, radius, spacing } from './theme';
 
 /** The title and message of a failure, already translated. */
 export interface SaveFailureTexts {
@@ -49,7 +50,7 @@ export function SaveFailure({ keys, texts, onRetry, onReload }: SaveFailureProps
       <Text accessibilityRole="header" style={styles.failureTitle}>
         {texts?.title ?? t(title)}
       </Text>
-      <Text>{texts?.message ?? t(message)}</Text>
+      <Text style={styles.failureMessage}>{texts?.message ?? t(message)}</Text>
       {action === null || onPress === null ? null : (
         <ActionButton label={t(action.label)} onPress={onPress} />
       )}
@@ -88,14 +89,15 @@ export function useAnnouncement(outcome: unknown, announcement: string | null) {
 }
 
 const styles = StyleSheet.create({
-  notice: { fontWeight: '600' },
+  notice: { fontSize: fontSize.detail, fontWeight: '600', color: colors.text },
   failure: {
-    gap: 8,
-    padding: 12,
-    borderRadius: 8,
+    gap: spacing.related,
+    padding: spacing.inset,
+    borderRadius: radius.box,
     borderWidth: 1,
-    borderColor: '#B3261E',
-    backgroundColor: '#FDECEA',
+    borderColor: colors.controlBorderInvalid,
+    backgroundColor: colors.surfaceDanger,
   },
-  failureTitle: { fontSize: 18, fontWeight: 'bold' },
+  failureTitle: { fontSize: fontSize.entry, fontWeight: 'bold', color: colors.text },
+  failureMessage: { fontSize: fontSize.detail, color: colors.text },
 });

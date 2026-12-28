@@ -9,9 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { FieldNote, formStyles } from './form-text-field';
-
-/** Android's minimum touch target, as in `ActionButton`. */
-const MIN_TOUCH_TARGET = 48;
+import { colors, fontSize, MIN_TOUCH_TARGET, radius, spacing } from './theme';
 
 /** One entry. */
 export interface Choice {
@@ -161,20 +159,35 @@ const styles = StyleSheet.create({
   box: {
     minHeight: MIN_TOUCH_TARGET,
     justifyContent: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 8,
+    paddingHorizontal: spacing.inset,
+    paddingVertical: spacing.related,
+    borderRadius: radius.control,
     borderWidth: 1,
-    borderColor: '#6B7280',
+    borderColor: colors.controlBorder,
+    backgroundColor: colors.background,
   },
-  chosen: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
-  invalid: { borderColor: '#B3261E', borderWidth: 2 },
-  selected: { borderColor: '#0B5CAD', borderWidth: 2, backgroundColor: '#EAF1FA' },
+  chosen: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.related,
+  },
+  invalid: { borderColor: colors.controlBorderInvalid, borderWidth: 2 },
+  selected: {
+    borderColor: colors.controlBorderSelected,
+    borderWidth: 2,
+    backgroundColor: colors.surface,
+  },
   // Shrinks, so a long name wraps instead of pushing "Ändern" out of the field.
-  name: { flexShrink: 1, fontSize: 16, color: '#1A1A1A' },
+  name: { flexShrink: 1, fontSize: fontSize.entry, color: colors.text },
   // Bold as well, so the colour is never the only difference.
   nameSelected: { fontWeight: '600' },
-  change: { fontSize: 16, fontWeight: '600', color: '#0B5CAD' },
-  list: { gap: 8 },
-  group: { marginTop: 8, fontSize: 14, fontWeight: '600', color: '#555555' },
+  change: { fontSize: fontSize.detail, fontWeight: '600', color: colors.text },
+  list: { gap: spacing.related },
+  group: {
+    marginTop: spacing.related,
+    fontSize: fontSize.detail,
+    fontWeight: '600',
+    color: colors.textSecondary,
+  },
 });

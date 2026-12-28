@@ -5,9 +5,7 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { formStyles } from './form-text-field';
-
-/** Android's minimum touch target, as in `ActionButton`. */
-const MIN_TOUCH_TARGET = 48;
+import { colors, fontSize, MIN_TOUCH_TARGET, radius, spacing } from './theme';
 
 /** Props of `OptionChoice`; every text is translated. */
 export interface OptionChoiceProps<Value extends string> {
@@ -62,20 +60,26 @@ export function OptionChoice<Value extends string>({
 }
 
 const styles = StyleSheet.create({
-  options: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  options: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.related },
   option: {
     minHeight: MIN_TOUCH_TARGET,
     minWidth: MIN_TOUCH_TARGET,
     justifyContent: 'center',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    borderRadius: 24,
+    paddingHorizontal: spacing.inset,
+    paddingVertical: spacing.related,
+    borderRadius: radius.control,
     borderWidth: 1,
-    borderColor: '#6B7280',
+    borderColor: colors.controlBorder,
+    backgroundColor: colors.background,
   },
-  optionInvalid: { borderColor: '#B3261E' },
-  optionSelected: { borderColor: '#0B5CAD', borderWidth: 2, backgroundColor: '#EAF1FA' },
-  optionText: { fontSize: 16, color: '#1A1A1A' },
+  optionInvalid: { borderColor: colors.controlBorderInvalid },
+  optionSelected: {
+    borderColor: colors.controlBorderSelected,
+    borderWidth: 2,
+    backgroundColor: colors.surface,
+  },
+  optionText: { fontSize: fontSize.entry, color: colors.text },
   // Bold as well, so the colour is never the only difference.
   optionTextSelected: { fontWeight: '600' },
 });
