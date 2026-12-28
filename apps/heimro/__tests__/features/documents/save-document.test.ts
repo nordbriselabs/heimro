@@ -137,6 +137,83 @@ describe('saveDocument', () => {
     expect(stored).toEqual(INVOICE);
   });
 
+  it.each<[string, Partial<DocumentFormInput>]>([
+    ['a missing title', { title: '' }],
+    ['an unreadable amount', { amountCents: 'viel' }],
+  ])('names a warranty before the stored date together with %s', (_case, other) => {
+    const refused = { kind: 'invalid', issues: { warrantyUntil: { code: 'beforeDay' } } };
+
+    expect(save({ warrantyUntil: '30.4.2026', ...other }).outcome).toMatchObject(refused);
+    expect(save({ date: '2.5.2028', ...other }).outcome).toMatchObject(refused);
+    // Stored like this and not touched, it is no reason to refuse.
+    const odd = { ...INVOICE, warrantyUntil: '2020-01-01' };
+    expect(save(other, odd).outcome).not.toMatchObject(refused);
+  });
+
+  it('removes the contact and keeps its name as a text, or stores what was typed instead', () => {
+    const removed = save({ contactId: null }, LINKED);
+    expect(removed.patches).toEqual([{ contactId: null }]);
+    expect(removed.stored).toEqual({ ...LINKED, contactId: null });
+
+    const typed = save({ contactId: null, vendor: 'Muster & Co.' }, LINKED);
+    expect(typed.stored).toEqual({ ...LINKED, contactId: null, vendor: 'Muster & Co.' });
+  });
+
+  it('hands over a new contact without a vendor, which comes from the contact', () => {
+    const store = newStore();
+    store.queueFailure({ kind: 'throw', error: COMMIT_FAILED });
+
+    saveDocument(store.access.repositories, DOCUMENT_ID, {
+      ...documentFormInput(INVOICE),
+      contactId: 'contact',
+      vendor: 'Neue Firma',
+    });
+
+    expect(store.patches()).toEqual([{ contactId: 'contact' }]);
+  });
+
+  it.each<[DatabaseError['detail'], object]>([
+    [
+      { code: 'assignment-mismatch', entity: 'document', column: 'room_id' },
+      { kind: 'invalid', issues: { roomId: { code: 'otherRoom' } } },
+    ],
+    [
+      { code: 'entity-deleted', entity: 'room', id: 'r' },
+      { kind: 'invalid', issues: { roomId: { code: 'gone' } } },
+    ],
+    [
+      { code: 'entity-deleted', entity: 'floor', id: 'f' },
+      { kind: 'invalid', issues: { roomId: { code: 'gone' } } },
+    ],
+    [
+      { code: 'entity-not-found', entity: 'device', id: 'd' },
+      { kind: 'invalid', issues: { deviceId: { code: 'gone' } } },
+    ],
+    [
+      { code: 'entity-deleted', entity: 'contact', id: 'c' },
+      { kind: 'invalid', issues: { contactId: { code: 'gone' } } },
+    ],
+    [{ code: 'entity-deleted', entity: 'document', id: 'x' }, { kind: 'gone' }],
+    [{ code: 'entity-deleted', entity: 'property', id: 'p' }, { kind: 'gone' }],
+    [{ code: 'entity-deleted', entity: 'wall', id: 'w' }, { kind: 'failed' }],
+    // A room or device of another home is never offered.
+    [
+      { code: 'assignment-mismatch', entity: 'document', column: 'property_id' },
+      { kind: 'failed' },
+    ],
+  ])('maps %j', (detail, outcome) => {
+    const store = newStore();
+    store.queueFailure({ kind: 'throw', error: new DatabaseError(detail) });
+
+    expect(
+      saveDocument(store.access.repositories, DOCUMENT_ID, {
+        ...documentFormInput(INVOICE),
+        title: 'Neu',
+      }),
+    ).toMatchObject(outcome);
+    expect(store.documents()).toEqual([INVOICE]);
+  });
+
   it('says that the document is gone', () => {
     const store = newStore();
     store.remove(DOCUMENT_ID);
@@ -179,6 +256,8 @@ describe('recheckDocument', () => {
     // Changed to something refused after the try: never stored.
     expect(recheck({ title: '' })).toBe('not-saved');
     expect(recheck({ amountCents: '1.234' })).toBe('not-saved');
+    expect(recheck({ roomId: 'room' })).toBe('not-saved');
+    expect(recheck({ contactId: 'contact' })).toBe('not-saved');
   });
 
   it('counts a document that is gone as not saved, and hands over a failed read', () => {

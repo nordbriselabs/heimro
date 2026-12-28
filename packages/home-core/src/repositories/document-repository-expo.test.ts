@@ -119,6 +119,32 @@ describe('DocumentRepository on the expo-sqlite stand-in', () => {
     });
   });
 
+  it('changes fields, assignment and contact in one committed transaction', () => {
+    valueOf(documents.create(DOC_A, INVOICE));
+
+    settled(() =>
+      valueOf(
+        documents.change(DOC_A, {
+          title: 'Quittung',
+          roomId: SECOND_ROOM,
+          deviceId: null,
+          contactId: FOREIGN_CONTACT,
+        }),
+      ),
+    );
+    expect(
+      settled(() => databaseErrorOf(() => documents.change(DOC_A, { deviceId: DEVICE }))).detail,
+    ).toMatchObject({ code: 'assignment-mismatch', column: 'room_id' });
+
+    expect(storedRow(opened.db, 'document', DOC_A)).toMatchObject({
+      title: 'Quittung',
+      vendor: 'Synthetic contact',
+      contact_id: FOREIGN_CONTACT,
+      room_id: SECOND_ROOM,
+      device_id: null,
+    });
+  });
+
   it('moves the documents of a device along with its room, in one commit', () => {
     valueOf(documents.create(DOC_A, INVOICE));
     valueOf(documents.create(DOC_B, INVOICE));

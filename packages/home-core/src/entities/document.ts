@@ -1,6 +1,7 @@
 // No import from `../schema/records`: that module imports the value lists from here.
 import type { EntityId, SyncFields } from '../sync';
 import { checkDayOrder, checkOptionalCalendarDay } from './calendar-day';
+import type { Contact } from './contact';
 import { checkCurrency, checkOptionalAmountCents, type Currency } from './money';
 import {
   checkIfGiven,
@@ -196,8 +197,8 @@ export function checkDocumentInput(
  * What an update of a Document may change: the fields the form shows. A field left out or
  * `undefined` keeps its stored value; `null` (or a blank text) clears an optional one. There is no
  * `propertyId`, `filePath` or `fileType`: they never change. The Room and the Device change only
- * through `DocumentRepository.setAssignment` and the Contact only through `setContact`, which
- * check them in full.
+ * through `DocumentRepository.setAssignment` and the Contact only through `setContact`, or all of
+ * them through `change`; each checks a new one in full.
  */
 export interface DocumentPatch {
   title?: string;
@@ -207,6 +208,24 @@ export interface DocumentPatch {
   amountCents?: number | null;
   currency?: Currency;
   warrantyUntil?: string | null;
+}
+
+/**
+ * What `DocumentRepository.change` takes: the fields together with the Room, the Device and the
+ * Contact. One left out or `undefined` stays as it is; `null` removes the link.
+ */
+export interface DocumentChange extends DocumentPatch {
+  roomId?: EntityId | null;
+  deviceId?: EntityId | null;
+  contactId?: EntityId | null;
+}
+
+/**
+ * What linking `contact` puts into `vendor`: its company, or its name without one. The app calls it
+ * to show, before saving, the text that stays when the link is removed (#475).
+ */
+export function vendorOfContact({ company, name }: Pick<Contact, 'company' | 'name'>): string {
+  return company ?? name;
 }
 
 /**

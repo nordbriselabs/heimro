@@ -227,14 +227,19 @@ Expo Router, the routes in `app/` (spec → "Screens and navigation", #305):
   on a contact's page, its page `device/[deviceId]` with its room, contact and documents, and
   "Bearbeiten" there `device/edit?deviceId=…` (`features/devices/`, one form for both). A tap on a
   document, also on a contact's or device's page, opens `document/[documentId]` with buttons to its
-  contact, room and device, and "Bearbeiten" there `document/edit?documentId=…`. That form changes
-  title, kind, vendor, date, amount and warranty; `save-document.ts` hands over only what differs
-  from what is stored, so the links stay. `amount-text.ts` reads "1.234,56" as cents and refuses
-  "1.234" or "12.50" instead of guessing. The three pages
+  contact, room and device, and "Bearbeiten" there `document/edit?documentId=…` (`reloadOnReturn={false}` as
+  above). `save-document.ts` hands only what differs from what is stored to one call,
+  `document.change`, so fields, contact, room and device are stored together or not at all, and a
+  link into the trash stays while other values change. A chosen contact brings its name, which stays
+  as a text once the link is removed; a chosen device brings its room, and another room next to it is
+  refused. `device/new` hands a new device back like `contact/new` ("Neues Gerät",
+  `new-device-request.ts`; both over `features/navigation/new-entity-request.ts`). `amount-text.ts`
+  reads "1.234,56" as cents and refuses "1.234" or "12.50" instead of guessing; `warranty-end.ts`
+  counts 2, 3 or 5 years from the date. The three pages
   share `features/documents/detail-page.tsx`; a part that cannot be read never hides the rest.
   Changing a device is one call, `device.change`, so fields, room, contact and the documents that
-  move along are stored together or not at all. The room, the contact and the day come from parts a
-  document's form can use too: `features/documents/link-fields.tsx`, `features/ui/choice-field.tsx`
+  move along are stored together or not at all. The room, the contact and the day come from parts the
+  document's form uses too: `features/documents/link-fields.tsx`, `features/ui/choice-field.tsx`
   and `features/ui/day-text.ts` (reads "3.2.2027" as a day; never the output of `format`).
 - `features/ui/action-button.tsx`: the app's button (touch target of at least 48, AA contrast),
   used instead of React Native's `Button`, which is smaller and misses AA on Android.

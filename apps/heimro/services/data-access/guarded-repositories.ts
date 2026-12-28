@@ -360,6 +360,7 @@ function guardDocument(repository: DocumentRepository, guard: CallGuard): Docume
       guard.read(() => repository.sumInvoicesByContact(contactId)),
     create: (id, input) => guard.write(() => repository.create(id, input)),
     update: (id, patch) => guard.write(() => repository.update(id, patch)),
+    change: (id, change) => guard.write(() => repository.change(id, change)),
     setAssignment: (id, assignment) => guard.write(() => repository.setAssignment(id, assignment)),
     setContact: (id, contactId) => guard.write(() => repository.setContact(id, contactId)),
     countCascade: (id) => guard.read(() => repository.countCascade(id)),

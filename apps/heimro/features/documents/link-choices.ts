@@ -1,8 +1,9 @@
 /**
  * What a form of the Documents tab offers for its links (#474): the rooms and the contacts of a
- * home, for a device and later for a document. Each is read on its own, so a contact this version
- * cannot read never stops the user from choosing a room or typing on. Read again when the user
- * comes back to the form, such as from "Neuer Kontakt"; only the lists change, never the input.
+ * home, for a device and a document, and for a document the devices as well (#475). Each
+ * is read on its own, so a contact this version cannot read never stops the user from choosing a
+ * room or typing on. Read again when the user comes back to the form, such as from "Neuer Kontakt";
+ * only the lists change, never the input.
  */
 import type { Contact, EntityId, Room } from '@nordbrise/home-core';
 import { useCallback, useMemo, useState } from 'react';
@@ -10,6 +11,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { compareNames } from '../../i18n/compare-names';
 import type { Repositories } from '../../services/data-access/guarded-repositories';
 import { useReloadOnReturn } from '../navigation/use-reload-on-return';
+import { readDeviceEntries, type DeviceEntry } from './documents-tab';
 
 /** One list, or the error its field explains in place of the entries. */
 export type ChoicesRead<Entry> =
@@ -49,6 +51,16 @@ export function readLinkChoices(
       ),
     ),
   };
+}
+
+/** Reads the devices of the Property `propertyId` with their rooms, by name. Never throws. */
+export function readDeviceChoices(
+  repositories: Repositories,
+  propertyId: EntityId,
+): ChoicesRead<DeviceEntry> {
+  return readEntries(() =>
+    readDeviceEntries(repositories, repositories.device.listByProperty(propertyId)),
+  );
 }
 
 /** The lists for a form, read again on every return to it and by `reload`. */
