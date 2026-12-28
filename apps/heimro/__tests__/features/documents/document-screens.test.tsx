@@ -612,6 +612,21 @@ describe('leaving after an uncertain save, with every value back at the start (#
     },
   );
 
+  it('asks after a failed rollback, which can follow a commit that lands later (#600)', async () => {
+    const alert = spyOnAlert();
+    const store = newStore();
+    store.queueFailure({ kind: 'throw', error: new DatabaseError({ code: 'rollback-failed' }) });
+    const rendered = await open(store, EDIT_ROUTE);
+    await type('Titel', 'Neu');
+    await press('Speichern');
+    await type('Titel', LINKED.title);
+
+    await goBack();
+
+    expect(alert.last().message).toMatch(/^Vielleicht sind die Eingaben schon gespeichert/);
+    expect(rendered.getPathname()).toBe(EDIT);
+  });
+
   it('asks once "Neu laden" found the other title stored, and not for that title', async () => {
     const alert = spyOnAlert();
     const store = newStore();

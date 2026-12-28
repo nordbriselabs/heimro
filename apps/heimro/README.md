@@ -232,8 +232,8 @@ Expo Router, the routes in `app/` (spec → "Screens and navigation", #305):
   `document.change`, so fields, contact, room and device are stored together or not at all, and a
   link into the trash stays while other values change. A chosen contact brings its name, which stays
   as a text once the link is removed; a chosen device brings its room, and another room next to it is
-  refused. Leaving this form asks when the input differs from what was last read as stored, and always
-  while the outcome of a save is open. `device/new` hands a new device back like `contact/new` ("Neues Gerät",
+  refused. Leaving a contact's, device's or document's form asks when the input differs from what was
+  last read as stored, and always while the outcome of a save is open. `device/new` hands a new device back like `contact/new` ("Neues Gerät",
   `new-device-request.ts`; both over `features/navigation/new-entity-request.ts`). `amount-text.ts`
   reads "1.234,56" as cents and refuses "1.234" or "12.50" instead of guessing; `warranty-end.ts`
   counts 2, 3 or 5 years from the date. The three pages

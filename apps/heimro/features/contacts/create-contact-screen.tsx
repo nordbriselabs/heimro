@@ -12,7 +12,7 @@ import type { FindEntity, RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
 import { ContactForm } from './contact-form';
 import { deliverNewContact } from './new-contact-request';
-import { recheckContact, saveContact, type ContactTarget } from './save-contact';
+import { readStoredInput, recheckContact, saveContact, type ContactTarget } from './save-contact';
 
 /** Module level, so the screen's lookup runs once per ID, not on every render. */
 const findProperty: FindEntity<Property> = (repositories, id) => repositories.property.findById(id);
@@ -73,6 +73,7 @@ export function NewContactForm({ propertyId, access, onSaved, onGone }: NewConta
       contact={null}
       save={(input) => saveContact(access.repositories, target, input)}
       recheck={(input) => recheckContact(access.repositories, target, input)}
+      readStored={() => readStoredInput(access.repositories, target)}
       onSaved={onSaved}
       onGone={onGone}
     />

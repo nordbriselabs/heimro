@@ -109,6 +109,28 @@ describe('useSaveLock', () => {
     expect(result.current.mayWrite()).toBe(false);
   });
 
+  it('says whether the save may have landed (#600)', async () => {
+    const { result } = await renderLock();
+    const maybeSavedAfter = async (shown: Outcome | null) => {
+      await act(() => result.current.show(shown));
+      return result.current.maybeSaved;
+    };
+
+    expect(result.current.maybeSaved).toBe(false);
+    expect(await maybeSavedAfter({ kind: 'invalid' })).toBe(false);
+    expect(await maybeSavedAfter(writeFailed)).toBe(false);
+    // Refused before anything was written.
+    expect(await maybeSavedAfter({ kind: 'failed', error: new RestartRequiredError() })).toBe(
+      false,
+    );
+    expect(await maybeSavedAfter(rollbackFailed)).toBe(true);
+    expect(await maybeSavedAfter(uncertainCommit)).toBe(true);
+    await act(() => result.current.recheck(() => readFailed));
+    expect(result.current.maybeSaved).toBe(true);
+    await act(() => result.current.recheck(() => ({ kind: 'not-saved' })));
+    expect(result.current.maybeSaved).toBe(false);
+  });
+
   it('locks after an uncertain commit until "Neu laden" reads, and keeps the lock on a failed read', async () => {
     const { result } = await renderLock();
 

@@ -79,10 +79,10 @@ export function DocumentForm({
     // Against what is stored, not `initial`: an uncertain save may have landed, so the input can be
     // back at the start and still differ. While nobody knows what is stored, always ask.
     changed:
-      lock.recheckPending ||
+      lock.maybeSaved ||
       !storedKnown ||
       DOCUMENT_FIELDS.some((field) => input[field] !== stored[field]),
-    maybeSaved: lock.recheckPending,
+    maybeSaved: lock.maybeSaved,
   });
 
   const submit = () => {

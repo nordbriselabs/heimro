@@ -10,7 +10,9 @@ import { useCallback, useRef } from 'react';
 /**
  * Returns a function that calls `open`, which pushes a screen on top of this one. Until this screen
  * has the focus again, further calls do nothing. Buttons and rows that are on one screen and open
- * different screens share one returned function and pass what to open.
+ * different screens share one returned function and pass what to open. Rows of documents have a lock
+ * of their own (`useOpenDocument`), so next to other rows, as on a contact's page, quick taps on one
+ * of each still open two screens.
  */
 export function useOpenOnce<Args extends readonly unknown[]>(
   open: (...args: Args) => void,

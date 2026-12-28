@@ -47,6 +47,7 @@ const COMMIT_FAILED = new DatabaseError({
   reason: 'error',
   entity: null,
 });
+const ROLLBACK_FAILED = new DatabaseError({ code: 'rollback-failed' });
 const READ_FAILED = new DatabaseError({ code: 'read-failed', entity: 'device' });
 const HEATING = {
   ...syntheticDevice(DEVICE_ID, HOUSE_ID, 'Heizung', KITCHEN_ID),
@@ -543,6 +544,123 @@ describe('Gerät bearbeiten', () => {
     await press('Zurück zur Liste');
 
     expect(rendered.getPathname()).toBe('/documents');
+  });
+});
+
+// What counts is what is stored, not what the form started with.
+describe('leaving after an uncertain save, with every value back at the start (#600)', () => {
+  const EDIT = '/documents/device/edit';
+  const NOT_SAVED = /^Nicht gespeichert\. Heimro hat nachgesehen/;
+  const MAYBE_SAVED = /^Vielleicht sind die Eingaben schon gespeichert/;
+  /** Saves another name, which fails with `error`, and types the first one again. */
+  const saveAndTakeBack = async (
+    store: FakeDeviceStore,
+    kind: 'landThenFail' | 'throw',
+    error = COMMIT_FAILED,
+  ) => {
+    store.queueFailure({ kind, error });
+    const rendered = await open(store, EDIT_ROUTE);
+    await type('Name', 'Neu');
+    await press('Speichern');
+    await type('Name', HEATING.name);
+    return rendered;
+  };
+
+  it.each([
+    ['a landed commit', 'landThenFail', COMMIT_FAILED],
+    ['a lost commit', 'throw', COMMIT_FAILED],
+    // It can follow a commit that lands later; the form has no "Neu laden" then.
+    ['a failed rollback', 'throw', ROLLBACK_FAILED],
+  ] as const)('asks while the outcome is open (%s)', async (_name, kind, error) => {
+    const alert = spyOnAlert();
+    const rendered = await saveAndTakeBack(newStore({ devices: [HEATING] }), kind, error);
+
+    await goBack();
+
+    expect(alert.last().title).toBe('Eingaben verwerfen?');
+    expect(alert.last().message).toMatch(MAYBE_SAVED);
+    expect(rendered.getPathname()).toBe(EDIT);
+    await alert.press('Verwerfen');
+    expect(rendered.getPathname()).toBe('/documents');
+  });
+
+  it('asks once "Neu laden" found the other name stored, and not for that name', async () => {
+    const alert = spyOnAlert();
+    const store = newStore({ devices: [HEATING] });
+    const rendered = await saveAndTakeBack(store, 'landThenFail');
+    await press('Neu laden');
+    expect(screen.getByText(NOT_SAVED)).toBeOnTheScreen();
+
+    await goBack();
+    expect(alert.last().message).toMatch(/^Die Eingaben sind noch nicht gespeichert/);
+    await alert.press('Weiter bearbeiten');
+    expect(rendered.getPathname()).toBe(EDIT);
+
+    await type('Name', 'Neu');
+    await goBack();
+    expect(alert.shown()).toHaveLength(1);
+    expect(rendered.getPathname()).toBe('/documents');
+    expect(store.devices()).toEqual([{ ...HEATING, name: 'Neu' }]);
+  });
+
+  it('asks for an emptied form whose new device landed, and not if it did not', async () => {
+    const alert = spyOnAlert();
+    const store = newStore();
+    const rendered = await open(store, NEW_ROUTE);
+    const saveAndEmpty = async (kind: 'landThenFail' | 'throw') => {
+      store.queueFailure({ kind, error: COMMIT_FAILED });
+      await type('Name', 'Heizung');
+      await press('Speichern');
+      await type('Name', '');
+      await press('Neu laden');
+      expect(screen.getByText(NOT_SAVED)).toBeOnTheScreen();
+      await goBack();
+    };
+
+    await saveAndEmpty('landThenFail');
+    expect(store.devices()).toHaveLength(1);
+    expect(alert.shown()).toHaveLength(1);
+    await alert.press('Verwerfen');
+    expect(rendered.getPathname()).toBe('/documents');
+
+    await act(() => router.push(NEW_ROUTE as '/documents'));
+    await saveAndEmpty('throw');
+    expect(alert.shown()).toHaveLength(1);
+    expect(rendered.getPathname()).toBe('/documents');
+  });
+
+  it('asks if what is stored could not be read after "Neu laden"', async () => {
+    const alert = spyOnAlert();
+    const store = newStore({ devices: [HEATING] });
+    const rendered = await saveAndTakeBack(store, 'landThenFail');
+    // "Neu laden" itself still reads; the read right after it fails.
+    const { device } = store.access.repositories;
+    const { findById } = device;
+    jest.spyOn(device, 'findById').mockImplementationOnce((id) => {
+      const found = findById(id);
+      store.failReads('device', READ_FAILED);
+      return found;
+    });
+    await press('Neu laden');
+    expect(screen.getByText(NOT_SAVED)).toBeOnTheScreen();
+
+    await goBack();
+
+    expect(alert.last().title).toBe('Eingaben verwerfen?');
+    expect(rendered.getPathname()).toBe(EDIT);
+  });
+
+  it('asks nothing once "Neu laden" found that the save did not land', async () => {
+    const alert = spyOnAlert();
+    const store = newStore({ devices: [HEATING] });
+    const rendered = await saveAndTakeBack(store, 'throw');
+
+    // The first name is what is stored, so there is nothing left to save.
+    await press('Neu laden');
+
+    expect(alert.shown()).toEqual([]);
+    expect(rendered.getPathname()).toBe('/documents');
+    expect(store.devices()).toEqual([HEATING]);
   });
 });
 

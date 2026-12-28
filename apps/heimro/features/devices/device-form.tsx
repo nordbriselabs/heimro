@@ -16,7 +16,6 @@ import { useNewContactRequest } from '../contacts/new-contact-request';
 import { useLinkChoices, type LinkChoices } from '../documents/link-choices';
 import { ContactField, RoomField } from '../documents/link-fields';
 import { ActionButton } from '../ui/action-button';
-import { textOfDay } from '../ui/day-text';
 import { FieldNote, FormTextField, VERBATIM } from '../ui/form-text-field';
 import { KeyboardAwareScroll } from '../ui/keyboard-aware-scroll';
 import {
@@ -30,7 +29,9 @@ import { useDiscardChanges } from '../ui/use-discard-changes';
 import { deviceIssueText } from './device-field-text';
 import {
   DEVICE_FIELDS,
+  deviceFormInput,
   installedAtIssue,
+  readStoredInput,
   recheckDevice,
   saveDevice,
   type DeviceField,
@@ -40,18 +41,6 @@ import {
   type DeviceTarget,
   type DeviceTextField,
 } from './save-device';
-
-/** What a new device starts with. */
-const EMPTY_DEVICE: DeviceFormInput = Object.freeze({
-  name: '',
-  manufacturer: '',
-  model: '',
-  serialNumber: '',
-  installedAt: '',
-  roomId: null,
-  contactId: null,
-  note: '',
-});
 
 /** Props of `DeviceForm`. */
 export interface DeviceFormProps {
@@ -69,8 +58,9 @@ export interface DeviceFormProps {
 /** The form; it keeps the input across tries, so a retry never loses any. */
 export function DeviceForm({ device, propertyId, target, repositories, onSaved }: DeviceFormProps) {
   const { t } = useTranslation();
-  const [initial] = useState(() => formInputOf(device));
-  const [input, setInput] = useState(initial);
+  const [input, setInput] = useState(() => deviceFormInput(device));
+  // What was last read as stored, as an uncertain save may have landed; null if nobody can say.
+  const [stored, setStored] = useState<DeviceFormInput | null>(input);
   // The day is checked once the user is done with it: every day is unreadable at first.
   const [dayDue, setDayDue] = useState(false);
   const { choices, reload: reloadChoices } = useLinkChoices(repositories, propertyId);
@@ -83,8 +73,13 @@ export function DeviceForm({ device, propertyId, target, repositories, onSaved }
   });
   const { outcome, failure } = lock;
   const allowLeaving = useDiscardChanges({
-    changed: DEVICE_FIELDS.some((field) => input[field] !== initial[field]),
-    maybeSaved: lock.recheckPending,
+    // Against what is stored, as in `document-form.tsx`: after an uncertain save that landed, the
+    // input can be back at the start and still differ. While nobody knows, always ask.
+    changed:
+      lock.maybeSaved ||
+      stored === null ||
+      DEVICE_FIELDS.some((field) => input[field] !== stored[field]),
+    maybeSaved: lock.maybeSaved,
   });
 
   const submit = () => {
@@ -96,6 +91,7 @@ export function DeviceForm({ device, propertyId, target, repositories, onSaved }
       lock.leaveOnce();
       return;
     }
+    setStored(readStoredInput(repositories, target));
     // A room or contact may be gone: offer only what is there.
     reloadChoices();
   };
@@ -104,6 +100,7 @@ export function DeviceForm({ device, propertyId, target, repositories, onSaved }
     lock.recheck(() => {
       const checked = recheckDevice(repositories, target, input);
       if (checked.kind === 'saved') savedDevice.current = checked.device;
+      if (checked.kind === 'not-saved') setStored(readStoredInput(repositories, target));
       return checked;
     });
 
@@ -213,21 +210,6 @@ export function DeviceForm({ device, propertyId, target, repositories, onSaved }
       {lock.writesHidden ? null : <ActionButton label={t('deviceForm.save')} onPress={submit} />}
     </KeyboardAwareScroll>
   );
-}
-
-/** The fields as the form shows them: an empty one for a value not given. */
-function formInputOf(device: Device | null): DeviceFormInput {
-  if (device === null) return EMPTY_DEVICE;
-  return {
-    name: device.name,
-    manufacturer: device.manufacturer ?? '',
-    model: device.model ?? '',
-    serialNumber: device.serialNumber ?? '',
-    installedAt: textOfDay(device.installedAt),
-    roomId: device.roomId,
-    contactId: device.contactId,
-    note: device.note ?? '',
-  };
 }
 
 /** How many documents move with the device, or null if they could not be read. */
