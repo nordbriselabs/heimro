@@ -238,7 +238,11 @@ Expo Router, the routes in `app/` (spec → "Screens and navigation", #305):
   counts 2, 3 or 5 years from the date. The three pages
   share `features/documents/detail-page.tsx`; a part that cannot be read never hides the rest.
   Changing a device is one call, `device.change`, so fields, room, contact and the documents that
-  move along are stored together or not at all. The room, the contact and the day come from parts the
+  move along are stored together or not at all. "+ Dokument" opens `document/new?propertyId=…`
+  (#476): a photo from camera or gallery with the steps of the wall page (`features/photos/`), then
+  the form with the photo above it, all in one route, so the photo is never in a parameter. It shares
+  its fields with `document/edit` (`document-fields.tsx`); file and row are stored together or not at
+  all, and leaving asks "Dokument verwerfen?". The room, the contact and the day come from parts the
   document's form uses too: `features/documents/link-fields.tsx`, `features/ui/choice-field.tsx`
   and `features/ui/day-text.ts` (reads "3.2.2027" as a day; never the output of `format`).
 - `features/ui/action-button.tsx`: the app's button (touch target of at least 48, AA contrast),

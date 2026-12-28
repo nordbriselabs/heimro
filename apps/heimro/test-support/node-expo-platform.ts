@@ -226,6 +226,17 @@ export function createNodeFileSystem(container: NodeContainer) {
       fs.unlinkSync(this.path);
       container.changes.push(this.path);
     }
+    /** Like expo-file-system's without `overwrite`: refuses an existing target. */
+    async move(target: File): Promise<void> {
+      container.beforeCall(`move ${this.name}`);
+      if (fs.existsSync(target.path)) throw new Error('fake: target exists');
+      fs.renameSync(this.path, target.path);
+      container.changes.push(target.path);
+      this.path = target.path;
+    }
+    async bytes(): Promise<Uint8Array> {
+      return readBytesOf(this.path);
+    }
     /** Writes `text`, plain ASCII, into the empty file. */
     writeSync(text: string): void {
       container.beforeCall(`write ${this.name}`);
@@ -276,8 +287,9 @@ export function createNodeFileSystem(container: NodeContainer) {
     list(): Entry[] {
       return fs.readdirSync(this.path).map((name) => new Entry(`file://${this.path}/${name}`));
     }
-    create(): void {
+    create({ idempotent = false }: { readonly idempotent?: boolean } = {}): void {
       container.beforeCall(`create ${this.name}`);
+      if (idempotent && fs.existsSync(this.path)) return;
       fs.mkdirSync(this.path);
       container.changes.push(this.path);
     }

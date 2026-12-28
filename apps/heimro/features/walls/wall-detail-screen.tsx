@@ -38,7 +38,12 @@ import { editPhotoHref } from '../photos/edit-photo-screen';
 import { isCaptureShown, PhotoCaptureView } from '../photos/photo-capture-view';
 import { PhotoProgress } from '../photos/photo-progress';
 import { photoViewerHref } from '../photos/photo-viewer';
-import { usePhotoCapture, type PhotoCaptureService } from '../photos/use-photo-capture';
+import { SavePhotoStep } from '../photos/save-photo-step';
+import {
+  usePhotoCapture,
+  type PhotoCaptureService,
+  type WallPhotoTarget,
+} from '../photos/use-photo-capture';
 import { useCascadeDelete } from '../trash/use-cascade-delete';
 import { ActionButton } from '../ui/action-button';
 import {
@@ -73,9 +78,26 @@ export interface WallDetailScreenProps {
 export function WallDetailScreen({ wallId, resolveUri, photoCapture }: WallDetailScreenProps) {
   // Above the frame, which reads the Wall again on every return: a failed read then replaces what
   // is below it, and must not take an unsaved photo with it.
-  const capture = usePhotoCapture(photoCapture);
+  const capture = usePhotoCapture<WallPhotoTarget>(photoCapture);
   if (isCaptureShown(capture.state)) {
-    return <PhotoCaptureView state={capture.state} capture={capture} service={photoCapture} />;
+    return (
+      <PhotoCaptureView
+        subject="wall"
+        state={capture.state}
+        capture={capture}
+        service={photoCapture}
+      >
+        {({ photo, target }) => (
+          <SavePhotoStep
+            photo={photo}
+            wall={target.wall}
+            access={target.access}
+            service={photoCapture}
+            onClose={capture.close}
+          />
+        )}
+      </PhotoCaptureView>
+    );
   }
   return (
     <RouteEntityScreen

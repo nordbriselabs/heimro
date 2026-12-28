@@ -19,6 +19,7 @@ import EditDeviceRoute from '../../app/(tabs)/documents/device/edit';
 import CreateDeviceRoute from '../../app/(tabs)/documents/device/new';
 import DocumentDetailRoute from '../../app/(tabs)/documents/document/[documentId]';
 import EditDocumentRoute from '../../app/(tabs)/documents/document/edit';
+import NewDocumentRoute from '../../app/(tabs)/documents/document/new';
 import DocumentsTab from '../../app/(tabs)/documents/index';
 import * as MoreStackLayout from '../../app/(tabs)/more/_layout';
 import BackupRoute from '../../app/(tabs)/more/backup';
@@ -258,6 +259,7 @@ const ROUTES = {
   '(tabs)/documents/_layout': DocumentsStackLayout,
   '(tabs)/documents/index': DocumentsTab,
   '(tabs)/documents/document/[documentId]': DocumentDetailRoute,
+  '(tabs)/documents/document/new': NewDocumentRoute,
   '(tabs)/documents/document/edit': EditDocumentRoute,
   '(tabs)/documents/contact/[contactId]': ContactDetailRoute,
   '(tabs)/documents/contact/new': CreateContactRoute,
@@ -693,6 +695,15 @@ describe('navigation', () => {
       ['rooms on two floors', twoFloors, '/', null, ON_GROUND, ON_UPPER, '/room/new'],
       ['a floor in the list', null, editFloors, null, 'Geschoss anlegen', null, '/floor/new'],
       ['a wall', null, `/room/${KITCHEN_ID}`, null, 'Wand anlegen', null, '/wall/new'],
+      [
+        'a document',
+        empty,
+        '/documents',
+        null,
+        'Dokument hinzufügen',
+        null,
+        '/documents/document/new',
+      ],
       ['a device', empty, '/documents', 'Geräte', 'Gerät anlegen', null, '/documents/device/new'],
       [
         'a contact',

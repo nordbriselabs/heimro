@@ -161,6 +161,9 @@ describe('DocumentsScreen', () => {
 
     expect(screen.getByRole('header', { name: 'Noch keine Dokumente' })).toBeOnTheScreen();
     expect(screen.getByText(/Angebote, Verträge, Rechnungen/)).toBeOnTheScreen();
+    expect(screen.getByText(/Mit „\+ Dokument“ das erste hinzufügen/)).toBeOnTheScreen();
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    expect(screen.getByText('+ Dokument')).toBeOnTheScreen();
     expect(screen.queryByRole('radio')).toBeNull();
     await openSection('Geräte');
     expect(screen.getByRole('header', { name: 'Noch keine Geräte' })).toBeOnTheScreen();

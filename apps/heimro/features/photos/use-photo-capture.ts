@@ -5,6 +5,9 @@
  * Nothing is written here; the save step does that (`use-photo-save.ts`). A camera shot that could
  * not be moved into the pipeline stays in the cache for "Erneut versuchen" while the user stays in
  * the capture, and is deleted when the capture goes on without it or ends (#542).
+ *
+ * A photo of a wall and one of a document (#476) take the same way; `Target` is what the page needs
+ * to know in its save step. It lives in this hook's state as well.
  */
 import type { Wall } from '@nordbrise/home-core';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -24,8 +27,8 @@ import type { SupportDiagnosis } from '../../services/support/contact-support';
 import { appErrorKindOf, type PhotoCaptureFailure } from './photo-capture-message';
 import type { CameraService } from './use-camera-access';
 
-/** What a capture needs from the device; must be stable. */
-export interface PhotoCaptureService {
+/** What a capture needs from the device, whatever the photo is for; must be stable. */
+export interface PhotoCaptureDevice {
   /**
    * Opens the system's picker; never rejects. If it has to wait first, it asks `isCurrent` right
    * before it opens, and answers `canceled` without opening once the run does not count any more (#540).
@@ -39,7 +42,6 @@ export interface PhotoCaptureService {
    * there, and that the capture does not want any more (`discardCameraPhotoOnDevice`). Never rejects.
    */
   readonly discard: (image: CapturedImage) => Promise<void>;
-  readonly openSave: (request: PhotoSaveRequest, access: ReadyDataAccess) => PhotoSaveStart;
   readonly contactSupport: (diagnosis: SupportDiagnosis) => Promise<unknown>;
   /** Null where the app cannot open the storage settings (iOS). */
   readonly openStorageSettings: (() => Promise<boolean>) | null;
@@ -47,19 +49,24 @@ export interface PhotoCaptureService {
   readonly seenAppErrors: Set<JpegCheckFailureKind>;
 }
 
-/** Where the photo goes: the Wall, and the data access it was read from. */
-export interface PhotoCaptureTarget {
+/** What a new wall photo needs from the device; must be stable. */
+export interface PhotoCaptureService extends PhotoCaptureDevice {
+  readonly openSave: (request: PhotoSaveRequest, access: ReadyDataAccess) => PhotoSaveStart;
+}
+
+/** Where a wall photo goes: the Wall, and the data access it was read from. */
+export interface WallPhotoTarget {
   readonly wall: Wall;
   readonly access: ReadyDataAccess;
 }
 
 /** Where the capture stands. While `idle` or `picking` the user sees the page it began on. */
-export type PhotoCaptureState =
+export type PhotoCaptureState<Target> =
   | { readonly kind: 'idle' }
   | { readonly kind: 'picking' }
   | {
       readonly kind: 'camera';
-      readonly target: PhotoCaptureTarget;
+      readonly target: Target;
       /** `interrupted`: the camera went away during the last shot, and no photo has come yet. */
       readonly shot: 'none' | 'running' | 'interrupted';
     }
@@ -69,24 +76,24 @@ export type PhotoCaptureState =
       readonly source: PhotoSource;
       readonly failure: PhotoCaptureFailure;
       readonly repeated: boolean;
-      readonly target: PhotoCaptureTarget;
+      readonly target: Target;
     }
   | {
       readonly kind: 'ready';
       readonly photo: ProcessedPhoto;
-      readonly target: PhotoCaptureTarget;
+      readonly target: Target;
     };
 
 /** A capture as the screen uses it. All functions are stable. */
-export interface PhotoCapture {
-  readonly state: PhotoCaptureState;
+export interface PhotoCapture<Target> {
+  readonly state: PhotoCaptureState<Target>;
   /**
    * Opens the picker, also instead of the camera; does nothing while a picker is open or a photo is
    * being processed.
    */
-  readonly start: (target: PhotoCaptureTarget) => void;
+  readonly start: (target: Target) => void;
   /** Opens the camera; does nothing while a picker is open or a photo is being processed. */
-  readonly openCamera: (target: PhotoCaptureTarget) => void;
+  readonly openCamera: (target: Target) => void;
   /** Runs one shot of the open camera; does nothing while another one runs. */
   readonly shoot: (takePhoto: () => Promise<TakenPhoto>) => void;
   /**
@@ -107,15 +114,15 @@ export interface PhotoCapture {
 }
 
 /** A camera shot that is kept for another try, and where its photo goes. */
-interface KeptShot {
+interface KeptShot<Target> {
   /** As the camera returned it, with the `takenAt` of the failed try. */
   readonly image: CapturedImage;
-  readonly target: PhotoCaptureTarget;
+  readonly target: Target;
 }
 
 /** One way to a photo. */
-interface Run {
-  readonly target: PhotoCaptureTarget;
+interface Run<Target> {
+  readonly target: Target;
   /** Null from the moment the run has its photo, and always for the picker. */
   camera: {
     /** The shot started last, the only one whose photo counts; an interruption does not clear it. */
@@ -125,16 +132,16 @@ interface Run {
   } | null;
 }
 
-const IDLE: PhotoCaptureState = { kind: 'idle' };
+const IDLE = { kind: 'idle' } as const;
 
-/** Call it above everything that reads the Wall again: a failed read must not drop the photo. */
-export function usePhotoCapture(service: PhotoCaptureService): PhotoCapture {
-  const [state, setState] = useState<PhotoCaptureState>(IDLE);
+/** Call it above everything that reads its page again: a failed read must not drop the photo. */
+export function usePhotoCapture<Target>(service: PhotoCaptureDevice): PhotoCapture<Target> {
+  const [state, setState] = useState<PhotoCaptureState<Target>>(IDLE);
   /** The run whose result counts; null while none runs, so a second tap starts no second picker. */
-  const current = useRef<Run | null>(null);
+  const current = useRef<Run<Target> | null>(null);
 
   /** The camera shot a failed move left in the cache, for "Erneut versuchen" (#542); at most one. */
-  const kept = useRef<KeptShot | null>(null);
+  const kept = useRef<KeptShot<Target> | null>(null);
 
   /** Deletes the kept shot: nothing offers it again once the capture goes on without it. */
   const dropKept = useCallback(() => {
@@ -158,7 +165,7 @@ export function usePhotoCapture(service: PhotoCaptureService): PhotoCapture {
   );
 
   const fail = useCallback(
-    (target: PhotoCaptureTarget, source: PhotoSource, failure: PhotoCaptureFailure): void => {
+    (target: Target, source: PhotoSource, failure: PhotoCaptureFailure): void => {
       const appError = appErrorKindOf(failure);
       const repeated = appError !== null && service.seenAppErrors.has(appError);
       if (appError !== null) service.seenAppErrors.add(appError);
@@ -175,7 +182,7 @@ export function usePhotoCapture(service: PhotoCaptureService): PhotoCapture {
    * another try only while it is wanted, and deleted at once otherwise (#542).
    */
   const process = useCallback(
-    async (run: Run, image: CapturedImage, isWanted: boolean): Promise<void> => {
+    async (run: Run<Target>, image: CapturedImage, isWanted: boolean): Promise<void> => {
       const isCurrent = (): boolean => isWanted && current.current === run;
       const { target } = run;
       if (isCurrent()) setState({ kind: 'processing' });
@@ -211,17 +218,17 @@ export function usePhotoCapture(service: PhotoCaptureService): PhotoCapture {
     if (shot === null || current.current !== null) return;
     // From here on the run owns the file: it ends processed, kept again or deleted.
     kept.current = null;
-    const run: Run = { target: shot.target, camera: null };
+    const run: Run<Target> = { target: shot.target, camera: null };
     current.current = run;
     void process(run, shot.image, true);
   }, [process]);
 
   const start = useCallback(
-    (target: PhotoCaptureTarget) => {
+    (target: Target) => {
       // An open camera without a photo gives way: its page offers the gallery.
       if (current.current !== null && current.current.camera === null) return;
       dropKept();
-      const run: Run = { target, camera: null };
+      const run: Run<Target> = { target, camera: null };
       current.current = run;
       const pick = async (): Promise<void> => {
         const picked = await service.pick(() => current.current === run);
@@ -236,7 +243,7 @@ export function usePhotoCapture(service: PhotoCaptureService): PhotoCapture {
   );
 
   const openCamera = useCallback(
-    (target: PhotoCaptureTarget) => {
+    (target: Target) => {
       if (current.current !== null) return;
       dropKept();
       current.current = { target, camera: { lastShot: null, isShooting: false } };

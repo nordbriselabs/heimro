@@ -57,7 +57,10 @@ export interface BeginRestoreOptions {
 
 /** Why a restore may not start, each a fixed identifier. */
 export type RestoreStartRefusalReason =
-  /** A save of a file is open: finish or cancel it (ADR-0035 §1). */
+  /**
+   * A new photo or document is not saved yet: finish or cancel it (ADR-0035 §1). The guard does not
+   * say which, so the message must fit both, and name both places where the user finds it (#476).
+   */
   | 'photo-save-open'
   /** Another restore runs or is about to start. */
   | 'restore-running'

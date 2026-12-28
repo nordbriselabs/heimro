@@ -240,8 +240,26 @@ function changedFields(stored: Document, input: DocumentFormInput): readonly Doc
   );
 }
 
+/**
+ * The `issues` that still hold after `changes`: one about a value that changed is checked again on
+ * the next save.
+ */
+export function issuesAfterChange(
+  issues: DocumentIssues,
+  changes: Partial<DocumentFormInput>,
+): DocumentIssues {
+  return Object.fromEntries(
+    Object.entries(issues).filter(
+      ([field, { code }]) =>
+        !(field in changes) &&
+        !('date' in changes && code === 'beforeDay') &&
+        !('deviceId' in changes && code === 'otherRoom'),
+    ),
+  );
+}
+
 /** `fields` as `home-core` takes them, and an issue for each that cannot be read as its value. */
-function readFields(
+export function readFields(
   input: DocumentFormInput,
   fields: readonly DocumentField[],
 ): { readonly change: DocumentChange; readonly issues: DocumentIssues } {
@@ -280,7 +298,7 @@ function readFields(
 }
 
 /** By field; `home-core` names only fields of the patch, all of them fields of the form. */
-function issuesByField(issues: readonly ValidationIssue[]): DocumentIssues {
+export function issuesByField(issues: readonly ValidationIssue[]): DocumentIssues {
   return Object.fromEntries(issues.map((issue) => [issue.field, issue]));
 }
 

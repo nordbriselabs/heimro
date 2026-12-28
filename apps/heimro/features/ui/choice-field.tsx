@@ -37,6 +37,8 @@ export interface ChoiceFieldProps {
   readonly issue: string | null;
   /** What to know about the choice, or null; an issue comes first. */
   readonly hint?: string | null;
+  /** Shown but not to be changed now, with its list closed, and a screen reader says so. */
+  readonly disabled?: boolean;
   /**
    * Stands above the entries of the open list: a button for a new one, or why there are none.
    * `close` closes the list, for a button that leaves the form.
@@ -53,10 +55,12 @@ export function ChoiceField({
   onChoose,
   issue,
   hint = null,
+  disabled = false,
   children,
 }: ChoiceFieldProps) {
   const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
+  const [wasOpened, setOpen] = useState(false);
+  const open = wasOpened && !disabled;
   const known = groups
     .flatMap(({ title, choices }) =>
       choices.map(({ id, name }) => ({ id, name: fullName(name, title) })),
@@ -83,13 +87,21 @@ export function ChoiceField({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`${label}: ${chosenName}`}
-        accessibilityState={{ expanded: open }}
+        accessibilityState={{ expanded: open, disabled }}
         accessibilityHint={issue ?? hint ?? undefined}
+        disabled={disabled}
         onPress={() => setOpen(!open)}
-        style={[styles.box, styles.chosen, issue === null ? null : styles.invalid]}
+        style={[
+          styles.box,
+          styles.chosen,
+          issue === null ? null : styles.invalid,
+          disabled ? formStyles.disabled : null,
+        ]}
       >
         <Text style={styles.name}>{chosenName}</Text>
-        <Text style={styles.change}>{t(open ? 'choiceField.close' : 'choiceField.change')}</Text>
+        {disabled ? null : (
+          <Text style={styles.change}>{t(open ? 'choiceField.close' : 'choiceField.change')}</Text>
+        )}
       </Pressable>
       {open ? (
         <View style={styles.list}>

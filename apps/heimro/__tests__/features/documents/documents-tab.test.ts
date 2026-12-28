@@ -58,6 +58,7 @@ describe('loadDocumentsTab', () => {
         { id: 'r2', name: 'Bad', floor: 'Erdgeschoss' },
         { id: 'r3', name: 'Bad', floor: 'Obergeschoss' },
       ],
+      propertyId: HOUSE_ID,
     });
   });
 

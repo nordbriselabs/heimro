@@ -1,0 +1,200 @@
+/**
+ * The form of a new document (#476): the photo, the fields of `document-fields.tsx`, and the save of
+ * file and row together (`use-new-document-save.ts`). An error keeps the photo and the input and says
+ * what now. While an attempt runs, and while one may have stored the document with these details
+ * (`areDetailsFixed`, ADR-0058), they cannot be changed. Leaving always asks first: the photo is
+ * nowhere else.
+ */
+import { vendorOfContact, type EntityId } from '@nordbrise/home-core';
+import { useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Image, StyleSheet, Text, View } from 'react-native';
+
+import type { VerifiedJpeg } from '../../domain/photos/verified-jpeg';
+import { format } from '../../i18n/format';
+import type { ReadyDataAccess } from '../../services/data-access/data-access';
+import { askWithAlert } from '../../services/dialog';
+import { documentSaveFailureMessage } from '../../services/documents/document-save-message';
+import { announcementOf, MessageBox } from '../backup/message-box';
+import { PhotoProgress } from '../photos/photo-progress';
+import { canRetrySave, saveFailureBox } from '../photos/save-failure-box';
+import { useDiscardQuestion, type DiscardQuestion } from '../photos/use-discard-question';
+import type { PhotoCaptureDevice } from '../photos/use-photo-capture';
+import { ActionButton } from '../ui/action-button';
+import { FieldNote } from '../ui/form-text-field';
+import { KeyboardAwareScroll } from '../ui/keyboard-aware-scroll';
+import { useAnnouncement } from '../ui/save-failure';
+import { useManageStorage } from '../ui/use-manage-storage';
+import { DocumentFields, refusedFieldNames } from './document-fields';
+import { jpegDataUri } from './jpeg-data-uri';
+import { useDocumentLinkChoices } from './link-choices';
+import { EMPTY_DOCUMENT_INPUT, linkIssues, readNewDocument } from './new-document';
+import {
+  issuesAfterChange,
+  issuesByField,
+  type DocumentFormInput,
+  type DocumentIssues,
+} from './save-document';
+import { useNewDocumentSave, type OpenNewDocumentSave } from './use-new-document-save';
+
+/** Props of `NewDocumentForm`. */
+export interface NewDocumentFormProps {
+  readonly photo: VerifiedJpeg;
+  readonly propertyId: EntityId;
+  /** The data access the home was read from. */
+  readonly access: ReadyDataAccess;
+  readonly openSave: OpenNewDocumentSave;
+  readonly openStorageSettings: PhotoCaptureDevice['openStorageSettings'];
+  /** Called once: the document is stored. */
+  readonly onSaved: () => void;
+  /** The user gave the document up, or it cannot be saved any more. */
+  readonly onClose: () => void;
+}
+
+const NO_ISSUES: DocumentIssues = Object.freeze({});
+
+export function NewDocumentForm({
+  photo,
+  propertyId,
+  access,
+  openSave,
+  openStorageSettings,
+  onSaved,
+  onClose,
+}: NewDocumentFormProps) {
+  const { t } = useTranslation();
+  const [input, setInput] = useState(EMPTY_DOCUMENT_INPUT);
+  /** The fields the last try refused before anything was written. */
+  const [refused, setRefused] = useState(NO_ISSUES);
+  const links = useDocumentLinkChoices(access.repositories, propertyId);
+  const { view, save, mayEdit, end } = useNewDocumentSave({
+    photo,
+    propertyId,
+    access,
+    openSave,
+    onSaved,
+    onInvalid: (issues) => setRefused(issuesByField(issues)),
+  });
+  // A contact, room or device may be gone: offer only what is there.
+  const { reload } = links;
+  useEffect(() => {
+    if (view.kind === 'failed') reload();
+  }, [view, reload]);
+  const manageStorage = useManageStorage(openStorageSettings, askWithAlert);
+
+  const problem = view.kind === 'failed' ? view.problem : null;
+  const maybeSaved = view.kind === 'saving' ? view.maybeSaved : problem?.maybeSaved === true;
+  const text =
+    problem === null
+      ? null
+      : documentSaveFailureMessage(problem, { t, formatNumber: format.number });
+  const isOver = text !== null && !canRetrySave(text);
+  const areDetailsFixed = view.kind === 'failed' && view.areDetailsFixed;
+  const isLocked = view.kind === 'saving' || areDetailsFixed || isOver;
+
+  const change = (changes: Partial<DocumentFormInput>) => {
+    // Also for a contact or device that "Neuer Kontakt" or "Neues Gerät" hands back late.
+    if (!mayEdit()) return;
+    setInput((previous) => ({ ...previous, ...changes }));
+    setRefused((previous) => {
+      const others = issuesAfterChange(previous, changes);
+      // The same object if none went, so nothing is announced again.
+      return Object.keys(others).length === Object.keys(previous).length ? previous : others;
+    });
+  };
+  const submit = () => {
+    const read = readNewDocument(input);
+    // Fixed details are those of an earlier try: checked then, and used whatever is given now.
+    const issues: DocumentIssues = areDetailsFixed
+      ? NO_ISSUES
+      : { ...linkIssues(input, links), ...(read.ok ? {} : read.issues) };
+    setRefused(issues);
+    if (read.ok && Object.keys(issues).length === 0) save(read.details);
+  };
+
+  const about = maybeSaved ? 'maybe-saved' : view.kind === 'saving' ? 'saving' : 'unsaved';
+  const leave = useDiscardQuestion({
+    about: isOver ? 'none' : (about satisfies DiscardQuestion['about']),
+    discard: () => {
+      end();
+      onClose();
+    },
+    texts: 'documentDiscard',
+  });
+
+  const message =
+    text === null ? null : saveFailureBox(text, { retry: submit, 'manage-storage': manageStorage });
+  useAnnouncement(view, announcementOf(message));
+
+  // The save says only that one of them is missing; the lists say which.
+  const missing =
+    problem?.failure === 'target-missing' && !isLocked ? linkIssues(input, links) : NO_ISSUES;
+  const refusedFields = refusedFieldNames(refused, t);
+  // Next to the button too: the marked fields may have scrolled out of view.
+  const refusedText =
+    refusedFields === null
+      ? null
+      : t(maybeSaved ? 'newDocument.refusedUnconfirmed' : 'documentForm.refused', {
+          fields: refusedFields,
+        });
+  useAnnouncement(refused, refusedText);
+
+  return (
+    <View style={styles.frame}>
+      <KeyboardAwareScroll>
+        <PhotoPreview photo={photo} />
+        <DocumentFields
+          input={input}
+          initial={EMPTY_DOCUMENT_INPUT}
+          issues={{ ...missing, ...refused }}
+          propertyId={propertyId}
+          links={links}
+          vendorOf={vendorOfContact}
+          onChange={change}
+          disabled={isLocked}
+        />
+        {areDetailsFixed && !isOver ? (
+          <FieldNote text={t('newDocument.detailsFixed')} kind="hint" />
+        ) : null}
+        {view.kind === 'saving' ? <PhotoProgress text={t('newDocument.saving')} /> : null}
+        {message === null ? null : <MessageBox message={message} />}
+        <FieldNote text={refusedText} kind="issue" />
+        {view.kind === 'editing' ? (
+          <ActionButton label={t('documentForm.save')} onPress={submit} />
+        ) : null}
+        <ActionButton
+          label={isOver ? t('newDocument.close') : t('newDocument.cancel')}
+          onPress={leave}
+        />
+      </KeyboardAwareScroll>
+    </View>
+  );
+}
+
+/** The photo as it will be stored, from memory: it is in no file yet. */
+function PhotoPreview({ photo }: { readonly photo: VerifiedJpeg }) {
+  const { t } = useTranslation();
+  const uri = useMemo(() => jpegDataUri(photo), [photo]);
+  const [failed, setFailed] = useState(false);
+  if (failed) return <Text>{t('newDocument.previewFailed')}</Text>;
+  return (
+    <Image
+      source={{ uri }}
+      style={styles.preview}
+      resizeMode="contain"
+      // Android: decodes only as many pixels as the preview needs.
+      resizeMethod="resize"
+      accessible
+      accessibilityRole="image"
+      accessibilityLabel={t('newDocument.preview')}
+      accessibilityIgnoresInvertColors
+      // The event can hold the URI, and with it the photo, so it goes nowhere.
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
+const styles = StyleSheet.create({
+  frame: { flex: 1, padding: 24 },
+  preview: { alignSelf: 'stretch', height: 240, borderRadius: 8, backgroundColor: '#ECEEF1' },
+});

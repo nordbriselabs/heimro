@@ -2,9 +2,9 @@
  * The section "Dokumente" (#471): every document of the home, newest first, with the filters by
  * kind and room above. While a filter is on, a line says how many documents it lets through and a
  * button switches it off. Without any document there is nothing to filter, so no filter shows. A tap
- * on a document opens its page (#475).
+ * on a document opens its page (#475), "+ Dokument" the way to a new one (#476).
  */
-import { DOCUMENT_KINDS, type Document } from '@nordbrise/home-core';
+import { DOCUMENT_KINDS, type Document, type EntityId } from '@nordbrise/home-core';
 import { useTranslation } from 'react-i18next';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
@@ -19,8 +19,8 @@ import {
   type DocumentFilter,
 } from './document-filter';
 import type { RoomName } from './documents-tab';
-import { useOpenDocument } from './open-document';
-import { RecordList } from './record-list';
+import { useOpenDocumentOrCreate } from './open-document';
+import { RecordList, type OpenRow } from './record-list';
 import { documentRow } from './record-rows';
 import { roomLabel } from './room-label';
 
@@ -31,15 +31,40 @@ const MIN_TOUCH_TARGET = 48;
 export interface DocumentListProps {
   readonly documents: readonly Document[];
   readonly rooms: readonly RoomName[];
+  /** The home a new document belongs to. */
+  readonly propertyId: EntityId;
   /** Kept by the screen, so it stays while the user looks at another section. */
   readonly filter: DocumentFilter;
   readonly onFilter: (filter: DocumentFilter) => void;
 }
 
-/** The documents the filter lets through, with the filter above them. */
-export function DocumentList({ documents, rooms, filter: chosen, onFilter }: DocumentListProps) {
+/** "+ Dokument", which stays above the list as "+ Gerät" does, and the documents. */
+export function DocumentList({ propertyId, ...list }: DocumentListProps) {
   const { t } = useTranslation();
-  const openDocument = useOpenDocument();
+  const { openDocument, createDocument } = useOpenDocumentOrCreate();
+  return (
+    <View style={styles.screen}>
+      <View style={styles.actions}>
+        <ActionButton
+          label={t('documentsTab.createDocument')}
+          accessibilityLabel={t('documentsTab.createDocumentLabel')}
+          onPress={() => createDocument(propertyId)}
+        />
+      </View>
+      <FilteredDocuments {...list} openDocument={openDocument} />
+    </View>
+  );
+}
+
+/** The documents the filter lets through, with the filter above them. */
+function FilteredDocuments({
+  documents,
+  rooms,
+  filter: chosen,
+  onFilter,
+  openDocument,
+}: Omit<DocumentListProps, 'propertyId'> & { readonly openDocument: OpenRow }) {
+  const { t } = useTranslation();
   if (documents.length === 0) {
     return (
       <RecordList
@@ -133,6 +158,8 @@ function FilterChoice<Value>({ label, chosen, options, onChoose }: FilterChoiceP
 }
 
 const styles = StyleSheet.create({
+  screen: { flex: 1 },
+  actions: { paddingHorizontal: 16, paddingTop: 16 },
   filters: { gap: 8 },
   options: { flexDirection: 'row', gap: 8 },
   option: {

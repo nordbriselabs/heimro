@@ -23,16 +23,28 @@ import { useManageStorage } from '../ui/use-manage-storage';
 import { PhotoProgress } from './photo-progress';
 import { useCameraAccess, useCameraMayShoot } from './use-camera-access';
 import { useDiscardQuestion } from './use-discard-question';
-import type { PhotoCapture, PhotoCaptureService, PhotoCaptureState } from './use-photo-capture';
+import type { PhotoSubject } from './photo-capture-message';
+import type { PhotoCapture, PhotoCaptureDevice, PhotoCaptureState } from './use-photo-capture';
 
 /** Props of `CameraStep`. */
-export interface CameraStepProps {
-  readonly state: Extract<PhotoCaptureState, { readonly kind: 'camera' }>;
-  readonly capture: Omit<PhotoCapture, 'state'>;
-  readonly service: Pick<PhotoCaptureService, 'camera' | 'openStorageSettings'>;
+export interface CameraStepProps<Target> {
+  readonly state: Extract<PhotoCaptureState<Target>, { readonly kind: 'camera' }>;
+  /** What the photo is of; the warning about the storage names it. */
+  readonly subject: PhotoSubject;
+  readonly capture: Omit<PhotoCapture<Target>, 'state'>;
+  readonly service: Pick<PhotoCaptureDevice, 'camera' | 'openStorageSettings'>;
 }
 
-export function CameraStep({ state, capture, service }: CameraStepProps) {
+/** The warnings of `useLowStorageWarning`, with and without a button to the settings. */
+const LOW_STORAGE_TEXTS = {
+  wall: { settings: 'photoCamera.lowStorage', noSettings: 'photoCamera.lowStorageNoSettings' },
+  document: {
+    settings: 'photoCamera.lowStorageDocument',
+    noSettings: 'photoCamera.lowStorageDocumentNoSettings',
+  },
+} as const satisfies Record<PhotoSubject, object>;
+
+export function CameraStep<Target>({ state, subject, capture, service }: CameraStepProps<Target>) {
   const { t } = useTranslation();
   const access = useCameraAccess(service.camera);
   // Only a running shot can be lost; without one, back only leads to the page.
@@ -42,7 +54,8 @@ export function CameraStep({ state, capture, service }: CameraStepProps) {
   });
 
   if (access === 'granted') {
-    return <Viewfinder state={state} capture={capture} service={service} onCancel={leave} />;
+    const step = { state, subject, capture, service };
+    return <Viewfinder {...step} onCancel={leave} />;
   }
   return (
     <ScrollView style={styles.fill} contentContainerStyle={styles.content}>
@@ -89,12 +102,13 @@ function CameraDenied({
   return <MessageBox message={message} />;
 }
 
-function Viewfinder({
+function Viewfinder<Target>({
   state,
+  subject,
   capture,
   service,
   onCancel,
-}: CameraStepProps & { readonly onCancel: () => void }) {
+}: CameraStepProps<Target> & { readonly onCancel: () => void }) {
   const { t } = useTranslation();
   const { shoot, interruptShot, cameraFailed } = capture;
   const { width, height } = useWindowDimensions();
@@ -103,7 +117,7 @@ function Viewfinder({
   const [isReady, setIsReady] = useState(false);
   // Until the start cleanup has ended, it could delete the shot before the pipeline moves it (#542).
   const mayShoot = useCameraMayShoot(service.camera);
-  const lowStorage = useLowStorageWarning(service);
+  const lowStorage = useLowStorageWarning(service, subject);
   // Another tab keeps this screen mounted, so the camera has to be given back here.
   const isFocused = useIsFocused();
   const isInBackground = useAppIsInBackground();
@@ -166,12 +180,12 @@ function Viewfinder({
 
 /**
  * The warning while less than the reserve is free, below which the save refuses a new photo
- * (`save-photo.ts`); null with enough or unknown storage. Looks again when the app comes back.
+ * (`stored-file-save.ts`); null with enough or unknown storage. Looks again when the app comes back.
  */
-function useLowStorageWarning({
-  camera,
-  openStorageSettings,
-}: CameraStepProps['service']): Message | null {
+function useLowStorageWarning(
+  { camera, openStorageSettings }: CameraStepProps<unknown>['service'],
+  subject: PhotoSubject,
+): Message | null {
   const { t } = useTranslation();
   const manageStorage = useManageStorage(openStorageSettings, askWithAlert);
   const [free, setFree] = useState(() => camera.freeStorage());
@@ -185,10 +199,9 @@ function useLowStorageWarning({
         title: t('photoCamera.lowStorageTitle'),
         lines: [
           // Without a button, the text names where the storage settings are (iOS).
-          t(
-            manageStorage === null ? 'photoCamera.lowStorageNoSettings' : 'photoCamera.lowStorage',
-            { megabytes },
-          ),
+          t(LOW_STORAGE_TEXTS[subject][manageStorage === null ? 'noSettings' : 'settings'], {
+            megabytes,
+          }),
         ],
         buttons:
           manageStorage === null

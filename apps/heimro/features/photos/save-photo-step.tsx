@@ -15,15 +15,13 @@ import { format } from '../../i18n/format';
 import type { ReadyDataAccess } from '../../services/data-access/data-access';
 import { askWithAlert } from '../../services/dialog';
 import type { ProcessedPhoto } from '../../services/photos/photo-pipeline';
-import {
-  photoSaveFailureMessage,
-  type PhotoSaveAction,
-} from '../../services/photos/photo-save-message';
-import { announcementOf, MessageBox, type Message } from '../backup/message-box';
+import { photoSaveFailureMessage } from '../../services/photos/photo-save-message';
+import { announcementOf, MessageBox } from '../backup/message-box';
 import { ActionButton } from '../ui/action-button';
 import { useAnnouncement } from '../ui/save-failure';
 import { useManageStorage } from '../ui/use-manage-storage';
 import { PhotoProgress } from './photo-progress';
+import { canRetrySave, saveFailureBox } from './save-failure-box';
 import { StageChoice } from './stage-choice';
 import { useDiscardQuestion, type DiscardQuestion } from './use-discard-question';
 import type { PhotoCaptureService } from './use-photo-capture';
@@ -70,8 +68,7 @@ export function SavePhotoStep({ photo, wall, access, service, onClose }: SavePho
   const problem = view.kind === 'failed' ? view.problem : null;
   const text =
     problem === null ? null : photoSaveFailureMessage(problem, { t, formatNumber: format.number });
-  // Without a retry the photo cannot be saved any more, and the message has said so.
-  const isOver = text !== null && !text.actions.some(({ action }) => action === 'retry');
+  const isOver = text !== null && !canRetrySave(text);
   const isStageFixed = view.kind === 'saving' || (view.kind === 'failed' && view.isStageFixed);
   const leave = useDiscardQuestion({
     about: isOver ? 'none' : lossOf(view),
@@ -81,22 +78,10 @@ export function SavePhotoStep({ photo, wall, access, service, onClose }: SavePho
     },
   });
 
-  const handlers: Readonly<Record<PhotoSaveAction, (() => void) | null>> = {
-    retry: () => save(stage),
-    'manage-storage': manageStorage,
-  };
-  const message: Message | null =
+  const message =
     text === null
       ? null
-      : {
-          tone: 'error',
-          title: text.title,
-          lines: [text.message],
-          buttons: text.actions.flatMap(({ action, label }) => {
-            const onPress = handlers[action];
-            return onPress === null ? [] : [{ key: action, label, onPress }];
-          }),
-        };
+      : saveFailureBox(text, { retry: () => save(stage), 'manage-storage': manageStorage });
   useAnnouncement(view, announcementOf(message));
 
   return (

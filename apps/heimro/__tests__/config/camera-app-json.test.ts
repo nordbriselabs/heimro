@@ -37,7 +37,7 @@ const { dirname, resolve } = jest.requireActual<{
 }>('node:path');
 
 const CAMERA_TEXT =
-  'Heimro nimmt mit der Kamera Fotos von deinen Wänden auf. Die Fotos bleiben auf deinem Gerät.';
+  'Heimro nimmt mit der Kamera Fotos von deinen Wänden und Dokumenten auf. Die Fotos bleiben auf deinem Gerät.';
 
 /** `apps/heimro`: two folders above this test file. */
 function appRoot(): string {

@@ -37,9 +37,13 @@ export interface PhotoCaptureMessage {
   readonly actions: readonly PhotoCaptureButton[];
 }
 
+/** What the user takes the photo of; the texts that name it differ. */
+export type PhotoSubject = 'wall' | 'document';
+
 /** What the message depends on besides the failure. */
 export interface PhotoCaptureMessageDeps {
   readonly t: TFunction;
+  readonly subject: PhotoSubject;
   /** Where the photo came from: a retry goes there again. */
   readonly source: PhotoSource;
   /** Whether this kind has occurred before in this run of the app. */
@@ -62,6 +66,21 @@ const CACHE_IO_TEXT = {
   },
 } as const satisfies Record<PhotoSource, Record<'settings' | 'noSettings', PhotoCaptureKey>>;
 
+/** The texts that say what to take with the camera instead. */
+const SUBJECT_TEXTS = {
+  wall: {
+    unsupportedFormat: 'photoCapture.unsupportedFormat',
+    decodeFailed: 'photoCapture.decodeFailed',
+  },
+  document: {
+    unsupportedFormat: 'photoCapture.unsupportedFormatDocument',
+    decodeFailed: 'photoCapture.decodeFailedDocument',
+  },
+} as const satisfies Record<
+  PhotoSubject,
+  Record<'unsupportedFormat' | 'decodeFailed', PhotoCaptureKey>
+>;
+
 /** Whether `failure` is a fault of the app or the platform, not of the photo; then its kind. */
 export function appErrorKindOf(failure: PhotoCaptureFailure): JpegCheckFailureKind | null {
   switch (failure.kind) {
@@ -77,7 +96,7 @@ export function appErrorKindOf(failure: PhotoCaptureFailure): JpegCheckFailureKi
 /** Maps a failure to its message and buttons. */
 export function photoCaptureFailureMessage(
   failure: PhotoCaptureFailure,
-  { t, source, repeated, canManageStorage }: PhotoCaptureMessageDeps,
+  { t, subject, source, repeated, canManageStorage }: PhotoCaptureMessageDeps,
 ): PhotoCaptureMessage {
   const button = (action: PhotoCaptureAction, label: PhotoCaptureKey): PhotoCaptureButton => ({
     action,
@@ -122,7 +141,7 @@ export function photoCaptureFailureMessage(
     case 'unsupported-format':
       return {
         title: t('photoCapture.notOpenedTitle'),
-        message: t('photoCapture.unsupportedFormat'),
+        message: t(SUBJECT_TEXTS[subject].unsupportedFormat),
         actions: [useCamera, chooseAnother],
       };
     case 'decode-failed':
@@ -134,7 +153,7 @@ export function photoCaptureFailureMessage(
           }
         : {
             title: t('photoCapture.notOpenedTitle'),
-            message: t('photoCapture.decodeFailed'),
+            message: t(SUBJECT_TEXTS[subject].decodeFailed),
             actions: [chooseAnother, useCamera],
           };
     case 'cache-io':

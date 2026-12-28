@@ -1,8 +1,10 @@
 /**
  * What takes the place of the page a new photo began on, from the open camera (#295) or the picked
  * photo (#294) on: the camera, the progress of processing, why there is no photo with the ways out
- * of ADR-0027 §5, or the save step. Same route, so the photo needs no navigation parameter.
+ * of ADR-0027 §5, or the save step, which the page brings along. Same route, so the photo needs no
+ * navigation parameter.
  */
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ScrollView, StyleSheet } from 'react-native';
 
@@ -17,45 +19,50 @@ import {
   appErrorKindOf,
   photoCaptureFailureMessage,
   type PhotoCaptureAction,
+  type PhotoSubject,
 } from './photo-capture-message';
 import { PhotoProgress } from './photo-progress';
-import { SavePhotoStep } from './save-photo-step';
 import { useDiscardQuestion } from './use-discard-question';
-import type { PhotoCapture, PhotoCaptureService, PhotoCaptureState } from './use-photo-capture';
+import type { PhotoCapture, PhotoCaptureDevice, PhotoCaptureState } from './use-photo-capture';
 
 /** The states in which the page gives way to this view. */
-type ShownState = Exclude<PhotoCaptureState, { readonly kind: 'idle' | 'picking' }>;
+type ShownState<Target> = Exclude<PhotoCaptureState<Target>, { readonly kind: 'idle' | 'picking' }>;
 
 /** Whether `state` takes the place of the page. */
-export function isCaptureShown(state: PhotoCaptureState): state is ShownState {
+export function isCaptureShown<Target>(
+  state: PhotoCaptureState<Target>,
+): state is ShownState<Target> {
   return state.kind !== 'idle' && state.kind !== 'picking';
 }
 
-/** Props of `PhotoCaptureView`. */
-export interface PhotoCaptureViewProps {
-  readonly state: ShownState;
-  readonly capture: Omit<PhotoCapture, 'state'>;
-  readonly service: PhotoCaptureService;
+/** What every step before the save step gets. */
+interface CaptureStepProps<Target> {
+  readonly subject: PhotoSubject;
+  readonly capture: Omit<PhotoCapture<Target>, 'state'>;
+  readonly service: PhotoCaptureDevice;
 }
 
-export function PhotoCaptureView({ state, capture, service }: PhotoCaptureViewProps) {
+/** Props of `PhotoCaptureView`. */
+export interface PhotoCaptureViewProps<Target> extends CaptureStepProps<Target> {
+  readonly state: ShownState<Target>;
+  /** The save step for the processed photo. */
+  readonly children: (ready: Extract<ShownState<Target>, { readonly kind: 'ready' }>) => ReactNode;
+}
+
+export function PhotoCaptureView<Target>({
+  state,
+  children,
+  ...step
+}: PhotoCaptureViewProps<Target>) {
   switch (state.kind) {
     case 'camera':
-      return <CameraStep state={state} capture={capture} service={service} />;
+      return <CameraStep state={state} {...step} />;
     case 'processing':
-      return <Processing onClose={capture.close} />;
+      return <Processing onClose={step.capture.close} />;
     case 'failed':
-      return <CaptureFailed state={state} capture={capture} service={service} />;
+      return <CaptureFailed state={state} {...step} />;
     case 'ready':
-      return (
-        <SavePhotoStep
-          photo={state.photo}
-          wall={state.target.wall}
-          access={state.target.access}
-          service={service}
-          onClose={capture.close}
-        />
-      );
+      return children(state);
   }
 }
 
@@ -70,11 +77,14 @@ function Processing({ onClose }: { readonly onClose: () => void }) {
   );
 }
 
-function CaptureFailed({
+function CaptureFailed<Target>({
   state,
+  subject,
   capture,
   service,
-}: PhotoCaptureViewProps & { readonly state: Extract<ShownState, { readonly kind: 'failed' }> }) {
+}: CaptureStepProps<Target> & {
+  readonly state: Extract<ShownState<Target>, { readonly kind: 'failed' }>;
+}) {
   const { t } = useTranslation();
   const { source, failure, repeated, target } = state;
   // Only a camera shot that is kept for another try can be lost; else back only leads to the page.
@@ -85,6 +95,7 @@ function CaptureFailed({
   const manageStorage = useManageStorage(service.openStorageSettings, askWithAlert);
   const text = photoCaptureFailureMessage(failure, {
     t,
+    subject,
     source,
     repeated,
     canManageStorage: manageStorage !== null,

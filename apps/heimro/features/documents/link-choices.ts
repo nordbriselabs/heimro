@@ -63,6 +63,13 @@ export function readDeviceChoices(
   );
 }
 
+/** What the form of a document offers: the lists, the devices, and reading all of them again. */
+export interface DocumentLinkChoices {
+  readonly choices: LinkChoices;
+  readonly devices: ChoicesRead<DeviceEntry>;
+  readonly reload: () => void;
+}
+
 /** The lists for a form, read again on every return to it and by `reload`. */
 export function useLinkChoices(
   repositories: Repositories,
@@ -77,6 +84,20 @@ export function useLinkChoices(
   const reload = useCallback(() => setAttempt((previous) => previous + 1), []);
   useReloadOnReturn(reload);
   return { choices, reload };
+}
+
+/** `useLinkChoices` for the form of a document, with the devices. */
+export function useDocumentLinkChoices(
+  repositories: Repositories,
+  propertyId: EntityId,
+): DocumentLinkChoices {
+  const { choices, reload } = useLinkChoices(repositories, propertyId);
+  const devices = useMemo(
+    () => readDeviceChoices(repositories, propertyId),
+    // Read again together with the choices, when the user comes back to the form.
+    [repositories, propertyId, choices],
+  );
+  return { choices, devices, reload };
 }
 
 function readEntries<Entry>(read: () => readonly Entry[]): ChoicesRead<Entry> {
