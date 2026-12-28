@@ -24,6 +24,7 @@ import {
   EMPTY_CREATE_PROPERTY_DRAFT,
   type CreatePropertyDraft,
 } from '../onboarding/create-property-form';
+import { useOpenOnce } from '../navigation/use-open-once';
 import { useReloadOnReturn } from '../navigation/use-reload-on-return';
 import { ActionButton } from '../ui/action-button';
 import { loadPropertyOverview, type FloorSection } from './property-overview';
@@ -121,6 +122,7 @@ function Overview({
   const { t } = useTranslation();
   const params = { propertyId: property.id };
   const createFloor = () => router.push({ pathname: CREATE_FLOOR_ROUTE, params });
+  const editFloors = useOpenOnce(() => router.push({ pathname: EDIT_FLOORS_ROUTE, params }));
   if (sections.length === 0) {
     return (
       <View style={styles.noFloors}>
@@ -165,10 +167,7 @@ function Overview({
       ))}
       <View style={styles.floorActions}>
         <ActionButton label={t('propertyOverview.createFloor')} onPress={createFloor} />
-        <ActionButton
-          label={t('propertyOverview.editFloors')}
-          onPress={() => router.push({ pathname: EDIT_FLOORS_ROUTE, params })}
-        />
+        <ActionButton label={t('propertyOverview.editFloors')} onPress={editFloors} />
       </View>
     </ScrollView>
   );
@@ -180,6 +179,9 @@ function Overview({
  */
 function PropertyHeader({ property }: { readonly property: Property }) {
   const { t } = useTranslation();
+  const edit = useOpenOnce(() =>
+    router.push({ pathname: EDIT_PROPERTY_ROUTE, params: { propertyId: property.id } }),
+  );
   return (
     <View style={styles.header}>
       <View>
@@ -190,12 +192,7 @@ function PropertyHeader({ property }: { readonly property: Property }) {
           <Text style={styles.propertyAddress}>{property.address}</Text>
         )}
       </View>
-      <ActionButton
-        label={t('propertyOverview.editProperty')}
-        onPress={() =>
-          router.push({ pathname: EDIT_PROPERTY_ROUTE, params: { propertyId: property.id } })
-        }
-      />
+      <ActionButton label={t('propertyOverview.editProperty')} onPress={edit} />
     </View>
   );
 }

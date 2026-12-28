@@ -18,6 +18,7 @@ import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-nati
 
 import { format } from '../../i18n/format';
 import type { ResolveStoredFileUri } from '../../services/files/stored-file-uri';
+import { useOpenOnce } from '../navigation/use-open-once';
 import type { RouteParam } from '../objects/route-entity';
 import type { Repositories } from '../../services/data-access/guarded-repositories';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
@@ -89,6 +90,7 @@ function RoomDetail({
 }) {
   const { t } = useTranslation();
   const params = { roomId: room.id };
+  const rename = useOpenOnce(() => router.push({ pathname: RENAME_ROOM_ROUTE, params }));
   // One flow for the Room and its Walls, so the screen never shows two delete dialogs. The Room's
   // delete leads back to Home; a Wall's keeps the Room and reads its Walls and summaries again.
   const startDelete = useCascadeDelete({
@@ -118,10 +120,7 @@ function RoomDetail({
         <Text accessibilityRole="header" style={styles.name}>
           {room.name}
         </Text>
-        <ActionButton
-          label={t('routeEntity.room.rename')}
-          onPress={() => router.push({ pathname: RENAME_ROOM_ROUTE, params })}
-        />
+        <ActionButton label={t('routeEntity.room.rename')} onPress={rename} />
         <ActionButton label={t('cascadeDelete.deleteRoom')} onPress={deleteRoom} />
       </View>
       <View style={styles.section}>

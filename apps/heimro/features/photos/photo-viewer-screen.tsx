@@ -10,7 +10,7 @@
  * (#219). An unknown ID, or a photo that belongs to no wall, gets the "not found" message of
  * `RouteEntityScreen` with the way back to Home.
  */
-import type { Photo } from '@nordbrise/home-core';
+import type { EntityId, Photo } from '@nordbrise/home-core';
 import { router } from 'expo-router';
 import type { TFunction } from 'i18next';
 import { useCallback, useState } from 'react';
@@ -24,6 +24,7 @@ import type { ResolveStoredFileUri } from '../../services/files/stored-file-uri'
 import type { Repositories } from '../../services/data-access/guarded-repositories';
 import { repositoryErrorKeys } from '../../services/data-access/repository-error-message';
 import { askWithAlert, type AskDialog, type DialogButton } from '../../services/dialog';
+import { useOpenOnce } from '../navigation/use-open-once';
 import type { FindEntity, RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
 import { photoEditorHref } from '../photo-editor/photo-editor-screen';
@@ -152,6 +153,7 @@ function PhotoViewer({
     });
   }, [shownId, photoRepository, afterDelete, reload, t]);
   const startDelete = useCascadeDelete({ onDeleted: afterDelete, onReload: reloadAfterFailure });
+  const openMarkings = useOpenOnce((id: EntityId) => router.push(photoEditorHref(id)));
 
   if (photo === undefined) return null;
 
@@ -194,7 +196,7 @@ function PhotoViewer({
             <ViewerButton
               label={t('photoViewer.markings')}
               accessibilityLabel={t('photoViewer.markingsLabel', { position, total })}
-              onPress={() => router.push(photoEditorHref(photo.id))}
+              onPress={() => openMarkings(photo.id)}
             />
             <ViewerButton
               label={t('photoViewer.delete')}

@@ -29,6 +29,7 @@ import { format } from '../../i18n/format';
 import type { Repositories } from '../../services/data-access/guarded-repositories';
 import { repositoryErrorKeys } from '../../services/data-access/repository-error-message';
 import type { ResolveStoredFileUri } from '../../services/files/stored-file-uri';
+import { useOpenOnce } from '../navigation/use-open-once';
 import type { RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
 import { canOpenOverlay, overlayHref } from '../overlay/overlay-selection';
@@ -263,6 +264,8 @@ function PhotoRow({
   readonly onDelete: DeletePhoto;
 }) {
   const { t } = useTranslation();
+  const edit = useOpenOnce(() => router.push(editPhotoHref(photo.id)));
+  const openMarkings = useOpenOnce(() => router.push(photoEditorHref(photo.id)));
   const date = format.date(photo.takenAt);
   const label =
     photo.note === null
@@ -287,12 +290,12 @@ function PhotoRow({
         <ActionButton
           label={t('wallDetail.edit')}
           accessibilityLabel={t('wallDetail.editLabel', { date, stage })}
-          onPress={() => router.push(editPhotoHref(photo.id))}
+          onPress={edit}
         />
         <ActionButton
           label={t('wallDetail.markings')}
           accessibilityLabel={t('wallDetail.markingsLabel', { date, stage })}
-          onPress={() => router.push(photoEditorHref(photo.id))}
+          onPress={openMarkings}
         />
         <ActionButton
           label={t('wallDetail.delete')}

@@ -33,6 +33,7 @@ import { format } from '../../i18n/format';
 import type { ReadyDataAccess } from '../../services/data-access/data-access';
 import { repositoryErrorKeys } from '../../services/data-access/repository-error-message';
 import type { ResolveStoredFileUri } from '../../services/files/stored-file-uri';
+import { useOpenOnce } from '../navigation/use-open-once';
 import type { RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
 import { ActionButton } from '../ui/action-button';
@@ -109,6 +110,11 @@ function OverlaySelection({
   // What the user chose; null until the first choice, then `resolvePair` starts with the default.
   const [chosen, setChosen] = useState<OverlayPair | null>(null);
   const pair = photos.kind === 'read' ? resolvePair(photos.photos, chosen) : null;
+  // One lock for both buttons: they change the same alignment, so the lower of two screens would
+  // hold the old one.
+  const changeAlignment = useOpenOnce(
+    (href: ReturnType<typeof alignHref> | ReturnType<typeof fineTuneHref>) => router.push(href),
+  );
   return (
     <GestureHandlerRootView style={styles.scroll}>
       <ScrollView contentContainerStyle={styles.content}>
@@ -133,8 +139,8 @@ function OverlaySelection({
               access={access}
               reload={reload}
               resolveUri={resolveUri}
-              onAlign={() => router.push(alignHref(wall.id, pair))}
-              onFineTune={() => router.push(fineTuneHref(wall.id, pair))}
+              onAlign={() => changeAlignment(alignHref(wall.id, pair))}
+              onFineTune={() => changeAlignment(fineTuneHref(wall.id, pair))}
             />
             <PairChooser
               photos={photos.photos}

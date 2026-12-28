@@ -20,6 +20,7 @@ import {
   repositoryErrorKeys,
   type RepositoryErrorAction,
 } from '../../services/data-access/repository-error-message';
+import { useOpenOnce } from '../navigation/use-open-once';
 import { useReloadOnReturn } from '../navigation/use-reload-on-return';
 import type { FindEntity, RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
@@ -224,6 +225,9 @@ function FloorRow({
   readonly onDelete: () => void;
 }) {
   const { t } = useTranslation();
+  const rename = useOpenOnce(() =>
+    router.push({ pathname: RENAME_FLOOR_ROUTE, params: { floorId: floor.id } }),
+  );
   return (
     <View style={styles.row}>
       <Text accessibilityRole="header" style={styles.floorName}>
@@ -246,9 +250,7 @@ function FloorRow({
           <ActionButton
             label={t('floorEdit.rename')}
             accessibilityLabel={t('floorEdit.renameOf', { floor: floor.name })}
-            onPress={() =>
-              router.push({ pathname: RENAME_FLOOR_ROUTE, params: { floorId: floor.id } })
-            }
+            onPress={rename}
           />
           <ActionButton
             label={t('cascadeDelete.deleteFloor')}
