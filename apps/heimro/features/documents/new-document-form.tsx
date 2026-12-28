@@ -1,9 +1,9 @@
 /**
- * The form of a new document (#476): the photo, the fields of `document-fields.tsx`, and the save of
- * file and row together (`use-new-document-save.ts`). An error keeps the photo and the input and says
- * what now. While an attempt runs, and while one may have stored the document with these details
- * (`areDetailsFixed`, ADR-0058), they cannot be changed. Leaving always asks first: the photo is
- * nowhere else.
+ * The form of a new document (#476, #477): the photo or the PDF, the fields of `document-fields.tsx`,
+ * and the save of file and row together (`use-new-document-save.ts`). An error keeps the file and the
+ * input and says what now; a PDF whose copy cannot be stored any more is picked again in place. While
+ * an attempt runs, and while one may have stored the document with these details (`areDetailsFixed`,
+ * ADR-0058), they cannot be changed. Leaving always asks first: the photo is nowhere else.
  */
 import { vendorOfContact, type EntityId } from '@nordbrise/home-core';
 import { useEffect, useMemo, useState } from 'react';
@@ -15,31 +15,45 @@ import { format } from '../../i18n/format';
 import type { ReadyDataAccess } from '../../services/data-access/data-access';
 import { askWithAlert } from '../../services/dialog';
 import { documentSaveFailureMessage } from '../../services/documents/document-save-message';
+import type { PickedPdf } from '../../services/documents/picked-pdf';
+import { megabytesRoundedUp } from '../../services/storage-megabytes';
 import { announcementOf, MessageBox } from '../backup/message-box';
 import { PhotoProgress } from '../photos/photo-progress';
-import { canRetrySave, saveFailureBox } from '../photos/save-failure-box';
+import { canPickAgain, canRetrySave, saveFailureBox } from '../photos/save-failure-box';
 import { useDiscardQuestion, type DiscardQuestion } from '../photos/use-discard-question';
 import type { PhotoCaptureDevice } from '../photos/use-photo-capture';
 import { ActionButton } from '../ui/action-button';
 import { FieldNote } from '../ui/form-text-field';
 import { KeyboardAwareScroll } from '../ui/keyboard-aware-scroll';
 import { useAnnouncement } from '../ui/save-failure';
+import { colors, fontSize } from '../ui/theme';
 import { useManageStorage } from '../ui/use-manage-storage';
 import { DocumentFields, refusedFieldNames } from './document-fields';
 import { jpegDataUri } from './jpeg-data-uri';
 import { useDocumentLinkChoices } from './link-choices';
 import { EMPTY_DOCUMENT_INPUT, linkIssues, readNewDocument } from './new-document';
+import { PdfPickFailure } from './pdf-pick-failure';
 import {
   issuesAfterChange,
   issuesByField,
   type DocumentFormInput,
   type DocumentIssues,
 } from './save-document';
-import { useNewDocumentSave, type OpenNewDocumentSave } from './use-new-document-save';
+import {
+  isMaybeSaved,
+  useNewDocumentSave,
+  type OpenNewDocumentSave,
+} from './use-new-document-save';
+import type { PickedPdfControl } from './use-picked-pdf';
+
+/** A PDF as the form needs it: the file now, and the way to another one. */
+export interface PickedPdfFile extends Pick<PickedPdfControl<unknown>, 'step' | 'pickAgain'> {
+  readonly picked: PickedPdf;
+}
 
 /** Props of `NewDocumentForm`. */
 export interface NewDocumentFormProps {
-  readonly photo: VerifiedJpeg;
+  readonly file: { readonly photo: VerifiedJpeg } | PickedPdfFile;
   readonly propertyId: EntityId;
   /** The data access the home was read from. */
   readonly access: ReadyDataAccess;
@@ -54,7 +68,7 @@ export interface NewDocumentFormProps {
 const NO_ISSUES: DocumentIssues = Object.freeze({});
 
 export function NewDocumentForm({
-  photo,
+  file,
   propertyId,
   access,
   openSave,
@@ -67,8 +81,9 @@ export function NewDocumentForm({
   /** The fields the last try refused before anything was written. */
   const [refused, setRefused] = useState(NO_ISSUES);
   const links = useDocumentLinkChoices(access.repositories, propertyId);
-  const { view, save, mayEdit, end } = useNewDocumentSave({
-    photo,
+  const pdf = 'picked' in file ? file : null;
+  const { view, save, mayEdit, replacePdf, end } = useNewDocumentSave({
+    file: 'picked' in file ? { picked: file.picked } : file,
     propertyId,
     access,
     openSave,
@@ -83,12 +98,18 @@ export function NewDocumentForm({
   const manageStorage = useManageStorage(openStorageSettings, askWithAlert);
 
   const problem = view.kind === 'failed' ? view.problem : null;
-  const maybeSaved = view.kind === 'saving' ? view.maybeSaved : problem?.maybeSaved === true;
+  const maybeSaved = isMaybeSaved(view);
   const text =
     problem === null
       ? null
       : documentSaveFailureMessage(problem, { t, formatNumber: format.number });
-  const isOver = text !== null && !canRetrySave(text);
+  const isOver = text !== null && !canRetrySave(text) && !canPickAgain(text);
+  const picked = pdf?.picked ?? null;
+  // Nothing can store the PDF any more, such as while a restore runs, so its copy need not wait in
+  // the cache for "Schließen".
+  useEffect(() => {
+    if (isOver) picked?.release();
+  }, [isOver, picked]);
   const areDetailsFixed = view.kind === 'failed' && view.areDetailsFixed;
   const isLocked = view.kind === 'saving' || areDetailsFixed || isOver;
 
@@ -122,8 +143,15 @@ export function NewDocumentForm({
     texts: 'documentDiscard',
   });
 
+  const isPicking = pdf?.step.kind === 'picking';
   const message =
-    text === null ? null : saveFailureBox(text, { retry: submit, 'manage-storage': manageStorage });
+    text === null
+      ? null
+      : saveFailureBox(text, {
+          retry: submit,
+          'manage-storage': manageStorage,
+          'pick-again': pdf === null || isPicking ? null : () => pdf.pickAgain(replacePdf),
+        });
   useAnnouncement(view, announcementOf(message));
 
   // The save says only that one of them is missing; the lists say which.
@@ -142,7 +170,15 @@ export function NewDocumentForm({
   return (
     <View style={styles.frame}>
       <KeyboardAwareScroll>
-        <PhotoPreview photo={photo} />
+        {'picked' in file ? (
+          <Text accessibilityLiveRegion="polite" style={styles.pdf}>
+            {t('newDocument.pdf', {
+              megabytes: format.number(megabytesRoundedUp(file.picked.pdf.size)),
+            })}
+          </Text>
+        ) : (
+          <PhotoPreview photo={file.photo} />
+        )}
         <DocumentFields
           input={input}
           initial={EMPTY_DOCUMENT_INPUT}
@@ -158,6 +194,15 @@ export function NewDocumentForm({
         ) : null}
         {view.kind === 'saving' ? <PhotoProgress text={t('newDocument.saving')} /> : null}
         {message === null ? null : <MessageBox message={message} />}
+        {isPicking ? <PhotoProgress text={t('newDocument.pickingPdf')} /> : null}
+        {pdf?.step.kind === 'failed' || pdf?.step.kind === 'refused' ? (
+          // Below the message of the save, which stays and has the button to pick again.
+          <PdfPickFailure
+            problem={pdf.step}
+            pickAgain={null}
+            openStorageSettings={openStorageSettings}
+          />
+        ) : null}
         <FieldNote text={refusedText} kind="issue" />
         {view.kind === 'editing' ? (
           <ActionButton label={t('documentForm.save')} onPress={submit} />
@@ -196,5 +241,6 @@ function PhotoPreview({ photo }: { readonly photo: VerifiedJpeg }) {
 
 const styles = StyleSheet.create({
   frame: { flex: 1, padding: 24 },
+  pdf: { fontSize: fontSize.entry, color: colors.text },
   preview: { alignSelf: 'stretch', height: 240, borderRadius: 8, backgroundColor: '#ECEEF1' },
 });

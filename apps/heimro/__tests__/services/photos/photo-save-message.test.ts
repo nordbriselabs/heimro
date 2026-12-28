@@ -11,7 +11,8 @@ const messageOf = (failure: PhotoSaveFailure) => photoSaveFailureMessage({ failu
 /** The buttons and the next step of every kind; a kind without an entry fails the type check. */
 const EXPECTED: Readonly<Record<PhotoSaveFailure, readonly [string[], string]>> = {
   'restore-running': [[], 'danach erneut hinzufügen'],
-  'source-gone': [[], 'Das Foto erneut wählen'],
+  'source-gone': [['Foto erneut wählen'], 'Das Foto erneut wählen'],
+  'content-mismatch': [['Foto erneut wählen'], 'nicht dieselbe wie die gewählte'],
   'low-storage': [['Speicher verwalten', 'Erneut versuchen'], 'weniger als 200 MB frei'],
   'storage-unavailable': [['Erneut versuchen'], 'Ordner für die Fotos'],
   'file-not-written': [['Erneut versuchen'], 'Bilddatei nicht vollständig'],

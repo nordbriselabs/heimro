@@ -68,9 +68,9 @@ export interface StoredFileSaveSubject<Content, Row> {
   /** Set if `writeFile` copies a file that something else can delete, not bytes in memory. */
   readonly source?: {
     /** Its size, which has to be free besides the reserve (ADR-0060 §3). */
-    readonly size: number;
+    readonly sizeOf: (content: Content) => number;
     /** Why it cannot be copied now, or null. Asked before each new file. */
-    readonly check: () => StoredFileWriteFailure | null;
+    readonly check: (content: Content) => StoredFileWriteFailure | null;
   };
   /** The repository's `create`; its errors reach the save unchanged. */
   readonly createRow: (id: EntityId, filePath: string, row: Row) => { readonly ok: boolean };
@@ -88,6 +88,11 @@ export type StoredFileSaveFailure =
    * for content in memory, such as a photo.
    */
   | 'source-gone'
+  /**
+   * The copied file is not the checked one. If the file to copy has changed, every further try would
+   * fail and leave another file behind, so it has to be picked again, as for `source-gone`.
+   */
+  | 'content-mismatch'
   /** Less than `STORAGE_RESERVE_BYTES`, plus the size of a file to copy, are free: nothing written. */
   | 'low-storage'
   /** The folder of the stored files cannot be used, or the native module cannot be loaded. */
@@ -132,7 +137,7 @@ export type StoredFileSaveOutcome =
   { readonly kind: 'saved'; readonly id: EntityId } | StoredFileSaveNotDone;
 
 /** One open save. Whoever holds it must call `end()` when its screen goes away. */
-export interface StoredFileSave<Row> {
+export interface StoredFileSave<Content, Row> {
   /**
    * Runs one attempt, the first or a retry. Never rejects. While an attempt runs, a second call gets
    * the same one; after `saved` every call gets that outcome again.
@@ -159,6 +164,13 @@ export interface StoredFileSave<Row> {
    */
   confirmStored(hasRow: (id: EntityId) => boolean): boolean;
   /**
+   * Takes `content` for every further attempt, for content that cannot be written any more
+   * (`source-gone`, `content-mismatch`). The save stays open, so no restore starts in between, and it
+   * still knows whether an earlier attempt may have stored the row. False, and nothing changes, while
+   * an attempt runs, while a written file waits for its row, and once the save is over.
+   */
+  replaceContent(content: Content): boolean;
+  /**
    * Ends the save: the confirmed discard or the lost screen (ADR-0035 "When an open save ends").
    * Drops the content. Idempotent, and without effect once the row is stored.
    */
@@ -180,11 +192,10 @@ const ENDED: StoredFileSaveOutcome = Object.freeze({ kind: 'ended' });
 export function openStoredFileSave<Content extends object, Row>(
   { content, writeFile, source, createRow }: StoredFileSaveSubject<Content, Row>,
   deps: StoredFileSaveDeps,
-): StoredFileSave<Row> | null {
+): StoredFileSave<Content, Row> | null {
   const open = deps.guard.openSave();
   if (open === null) return null;
 
-  const neededBytes = STORAGE_RESERVE_BYTES + (source?.size ?? 0);
   let held: Content | null = content;
   /** The file of the last create, which failed. */
   let synced: SyncedFile | null = null;
@@ -201,11 +212,16 @@ export function openStoredFileSave<Content extends object, Row>(
     open.end();
   };
 
+  const neededBytes = (bytes: Content): number =>
+    STORAGE_RESERVE_BYTES + (source?.sizeOf(bytes) ?? 0);
+
   const failed = (failure: StoredFileSaveFailure): StoredFileSaveOutcome => ({
     kind: 'failed',
     failure,
     maybeSaved: mayHaveRow.size > 0,
-    ...(failure === 'low-storage' && source !== undefined ? { neededBytes } : {}),
+    ...(failure === 'low-storage' && source !== undefined && held !== null
+      ? { neededBytes: neededBytes(held) }
+      : {}),
   });
 
   /** One save phase of ADR-0027 §8, under the capture lock. Never throws. */
@@ -235,10 +251,10 @@ export function openStoredFileSave<Content extends object, Row>(
   /** Steps 1–3 of ADR-0035 §1 with a new ID, so also to a new path; or why they failed. */
   const writeNewFile = async (bytes: Content): Promise<SyncedFile | StoredFileSaveFailure> => {
     // Before the storage: the system deletes such a file just when storage is low.
-    const sourceFailure = source?.check() ?? null;
+    const sourceFailure = source?.check(bytes) ?? null;
     if (sourceFailure !== null) return fileFailure(sourceFailure);
     const free = freeStorageOrNull(deps.availableDiskSpace);
-    if (free !== null && free < neededBytes) return 'low-storage';
+    if (free !== null && free < neededBytes(bytes)) return 'low-storage';
     try {
       const id = deps.newId();
       const result = await writeFile(open, deps.files, id, bytes);
@@ -290,9 +306,17 @@ export function openStoredFileSave<Content extends object, Row>(
     return true;
   };
 
+  const replaceContent = (next: Content): boolean => {
+    // A synced file holds the old content, and the next attempt would only create its row.
+    if (!open.isOpen || running !== null || synced !== null) return false;
+    held = next;
+    return true;
+  };
+
   return {
     save,
     confirmStored,
+    replaceContent,
     get isRowFixed() {
       return isRowFixed();
     },
@@ -330,7 +354,7 @@ function lookAtFile(
 
 /** `save-ended` never reaches the user: the attempt then ends as `ended`. */
 function fileFailure(failure: StoredFileWriteFailure): StoredFileSaveFailure {
-  if (failure === 'source-gone') return failure;
+  if (failure === 'source-gone' || failure === 'content-mismatch') return failure;
   return failure === 'module-unavailable' || failure === 'files-folder-unsafe'
     ? 'storage-unavailable'
     : 'file-not-written';

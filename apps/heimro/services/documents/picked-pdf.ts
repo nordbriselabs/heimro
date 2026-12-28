@@ -38,7 +38,7 @@ export type PdfPick =
 export interface PickPdfDeps {
   /** The file dialog, `pickFile`. Never rejects. */
   readonly pickFile: (isWanted: () => boolean) => Promise<FilePick>;
-  /** `verifyPickedPdf`. Never rejects. */
+  /** `verifyPickedPdf`. If it throws or rejects all the same, the file counts as `read-failed`. */
   readonly check: (copy: Pick<PickedCopy, 'path'>) => Promise<PdfCheckResult>;
 }
 
@@ -60,7 +60,13 @@ export async function pickPdf(
     copy.release();
     return { kind: 'cancelled' };
   }
-  const result = await copy.whileReading(() => check(copy));
+  let result: PdfCheckResult;
+  try {
+    result = await copy.whileReading(async () => check(copy));
+  } catch {
+    // Also setting the check up can fail, and what it throws can hold a path.
+    result = { ok: false, failure: { kind: 'read-failed' } };
+  }
   if (result.ok && isWanted()) return { kind: 'picked', picked: keep(copy, result.pdf) };
   copy.release();
   return result.ok || !isWanted()

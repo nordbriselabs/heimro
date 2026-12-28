@@ -12,10 +12,11 @@ import type { StoredFileSaveFailure } from './stored-file-save';
 
 /**
  * A button of the message. `manage-storage` opens the device's storage settings; the screen leaves
- * it out where `storageSettingsOpener()` is null (iOS). Without `retry` nothing can be saved any
- * more, and the screen only offers to close.
+ * it out where `storageSettingsOpener()` is null (iOS). `pick-again` lets the user pick the file
+ * anew, which no retry can replace. Without `retry` and `pick-again` nothing can be saved any more,
+ * and the screen only offers to close.
  */
-export type StoredFileSaveAction = 'retry' | 'manage-storage';
+export type StoredFileSaveAction = 'retry' | 'manage-storage' | 'pick-again';
 
 /** What the texts are built with: `t` of `useTranslation()` and `format.number`. */
 export interface StoredFileSaveTextDeps {
@@ -68,11 +69,16 @@ const TEXTS: Readonly<Record<StoredFileSaveFailure, FailureTexts>> = Object.free
     unconfirmed: 'restoreRunning',
     actions: [],
   },
-  // The save itself cannot go on: the file has to be picked again.
+  // A retry of these two could only fail again: the file has to be picked again.
   'source-gone': {
     message: 'sourceGone',
     unconfirmed: 'unconfirmed.sourceGone',
-    actions: [],
+    actions: ['pick-again'],
+  },
+  'content-mismatch': {
+    message: 'contentMismatch',
+    unconfirmed: 'unconfirmed.contentMismatch',
+    actions: ['pick-again'],
   },
   'low-storage': {
     message: 'lowStorage',
@@ -130,6 +136,7 @@ const TEXTS: Readonly<Record<StoredFileSaveFailure, FailureTexts>> = Object.free
 const ACTION_LABELS = {
   retry: 'action.retry',
   'manage-storage': 'action.manageStorage',
+  'pick-again': 'action.pickAgain',
 } as const satisfies Record<StoredFileSaveAction, TextKey>;
 
 /**

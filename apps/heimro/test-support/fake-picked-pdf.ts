@@ -40,12 +40,13 @@ export function fakePdfFiles(tree: FakeFileStat): StoredPdfDeps {
   };
 }
 
-/** Puts a copy at `path` and checks it. */
+/** Puts a copy of `text` at `path` and checks it. */
 export async function addVerifiedPdf(
   tree: FakeFileStat,
   path: string = PICKED_PDF_PATH,
+  text: string = PDF_TEXT,
 ): Promise<VerifiedPdf> {
-  tree.addTextFile(path, PDF_TEXT);
+  tree.addTextFile(path, text);
   const result = await verifyPickedPdf({ ...fakePdfFiles(tree), fileStat: tree }, { path });
   if (!result.ok) throw new Error('synthetic PDF did not verify');
   return result.pdf;

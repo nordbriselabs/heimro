@@ -561,14 +561,21 @@ export const de = {
     keep: 'Behalten',
     discard: 'Verwerfen',
   },
-  // Adding a document with a photo (#476): the page with the ways to it, and the parts of its form
-  // that "Dokument bearbeiten" does not have.
+  // Adding a document with a photo (#476) or a PDF (#477): the page with the ways to it, and the parts
+  // of its form that "Dokument bearbeiten" does not have.
   newDocument: {
     title: 'Dokument hinzufügen',
     intro:
-      'Eine Rechnung, ein Angebot, einen Vertrag oder eine Anleitung fotografieren oder ein Foto davon wählen. Danach folgen die Angaben zum Dokument.',
+      'Eine Rechnung, ein Angebot, einen Vertrag oder eine Anleitung fotografieren, ein Foto davon wählen oder eine PDF-Datei übernehmen. Danach folgen die Angaben zum Dokument.',
     takePhoto: 'Foto aufnehmen',
     fromGallery: 'Foto aus der Galerie',
+    pickPdf: 'PDF auswählen',
+    pdfHint:
+      'Eine PDF-Datei darf bis {{megabytes}} MB groß sein. Liegt sie in einer Mail, sie dort zuerst auf dem Gerät speichern.',
+    // From the tap until the file is loaded and checked; the file dialog covers it while it is open.
+    pickingPdf: 'PDF wird geladen und geprüft …',
+    // In place of the photo above the form. It never names the file.
+    pdf: 'PDF-Datei ausgewählt, Größe aufgerundet {{megabytes}} MB. Heimro speichert sie unverändert.',
     notInGallery: 'Was hier aufgenommen wird, bleibt in Heimro und erscheint nicht in der Galerie.',
     // Read by screen readers for the photo above the form.
     preview: 'Foto des Dokuments',
@@ -585,11 +592,11 @@ export const de = {
     close: 'Schließen',
   },
   // Asked before a document that is not saved is dropped (#476): the texts of `photoDiscard` for a
-  // photo with its details.
+  // photo or a PDF with its details.
   documentDiscard: {
     title: 'Dokument verwerfen?',
     unsaved:
-      'Das Dokument ist noch nicht gespeichert. Nach dem Verwerfen sind das Foto und die Angaben weg.',
+      'Das Dokument ist noch nicht in Heimro gespeichert. Nach dem Verwerfen muss es mit allen Angaben erneut hinzugefügt werden.',
     // True whichever way the running save ends, as in `photoDiscard`.
     saving:
       'Das Speichern hat schon begonnen. Vielleicht bleibt das Dokument trotz „Verwerfen“ gespeichert. Danach zuerst unter „Dokumente“ nachsehen. Nur wenn es dort fehlt, es erneut hinzufügen.',
@@ -610,6 +617,8 @@ export const de = {
     restoreRunning:
       'Gerade läuft eine Wiederherstellung. Das Foto wurde nicht gespeichert. Es danach erneut hinzufügen.',
     sourceGone: 'Die gewählte Bilddatei ist auf dem Gerät nicht mehr da. Das Foto erneut wählen.',
+    contentMismatch:
+      'Beim Kontrollieren war die gespeicherte Bilddatei nicht dieselbe wie die gewählte. Heimro hat sie deshalb nicht übernommen. Das Foto erneut wählen.',
     lowStorage:
       'Auf dem Gerät sind weniger als {{megabytes}} MB frei. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut versuchen. Heimro dabei nicht schließen, sonst geht dieses Foto verloren. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
     storageUnavailable:
@@ -633,6 +642,8 @@ export const de = {
     unconfirmed: {
       sourceGone:
         'Das Foto ist vielleicht schon gespeichert. Für einen neuen Versuch fehlt aber die gewählte Bilddatei. Zuerst bei den Fotos der Wand nachsehen. Nur wenn das Foto dort fehlt, es erneut wählen.',
+      contentMismatch:
+        'Das Foto ist vielleicht schon gespeichert. Beim neuen Versuch war die gespeicherte Bilddatei aber nicht dieselbe wie die gewählte. Zuerst bei den Fotos der Wand nachsehen. Nur wenn das Foto dort fehlt, es erneut wählen.',
       lowStorage:
         'Das Foto ist vielleicht schon gespeichert, Heimro konnte es aber nicht bestätigen. Für einen neuen Versuch sind auf dem Gerät weniger als {{megabytes}} MB frei. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut versuchen. Heimro dabei nicht schließen. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
       storageUnavailable:
@@ -655,6 +666,7 @@ export const de = {
     action: {
       retry: 'Erneut versuchen',
       manageStorage: 'Speicher verwalten',
+      pickAgain: 'Foto erneut wählen',
     },
   },
   // A new document that could not be saved (#476, ADR-0060 §1): the texts of `photoSave` for a
@@ -670,6 +682,8 @@ export const de = {
     // Only for a PDF: the system may delete the copy the file dialog made (ADR-0060 §3).
     sourceGone:
       'Heimro kann die gewählte Datei nicht mehr lesen. Das Gerät hat die Kopie, mit der Heimro arbeitet, inzwischen gelöscht oder verändert, zum Beispiel weil wenig Speicher frei ist. Die Datei erneut wählen.',
+    contentMismatch:
+      'Beim Kontrollieren war die gespeicherte Datei nicht dieselbe wie die gewählte. Heimro hat sie deshalb nicht übernommen. Die Datei erneut wählen.',
     lowStorage:
       'Auf dem Gerät sind weniger als {{megabytes}} MB frei. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut versuchen. Heimro dabei nicht schließen, sonst geht dieses Dokument verloren. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
     storageUnavailable:
@@ -693,6 +707,8 @@ export const de = {
     unconfirmed: {
       sourceGone:
         'Das Dokument ist vielleicht schon gespeichert. Für einen neuen Versuch kann Heimro die gewählte Datei nicht mehr lesen. Zuerst unter „Dokumente“ nachsehen. Nur wenn das Dokument dort fehlt, die Datei erneut wählen.',
+      contentMismatch:
+        'Das Dokument ist vielleicht schon gespeichert. Beim neuen Versuch war die gespeicherte Datei aber nicht dieselbe wie die gewählte. Zuerst unter „Dokumente“ nachsehen. Nur wenn das Dokument dort fehlt, die Datei erneut wählen.',
       lowStorage:
         'Das Dokument ist vielleicht schon gespeichert, Heimro konnte es aber nicht bestätigen. Für einen neuen Versuch sind auf dem Gerät weniger als {{megabytes}} MB frei. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut versuchen. Heimro dabei nicht schließen. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
       storageUnavailable:
@@ -714,6 +730,37 @@ export const de = {
     },
     action: {
       retry: 'Erneut versuchen',
+      manageStorage: 'Speicher verwalten',
+      pickAgain: 'Datei erneut wählen',
+    },
+  },
+  // A PDF for a new document that could not be fetched with the system's file dialog, or that Heimro
+  // does not take in (#477, ADR-0060 §2). It also shows in the form, below a save that failed, so no
+  // text says whether the document is saved.
+  pdfPick: {
+    notLoadedTitle: 'Datei nicht geladen',
+    noPicker:
+      'Heimro konnte die Dateiauswahl nicht öffnen, weil auf diesem Gerät keine App dafür aktiv ist. In den Einstellungen des Geräts nachsehen, ob die App „Dateien“ deaktiviert ist, und sie aktivieren. Dann die Datei erneut wählen.',
+    busy: 'Die Dateiauswahl ist noch offen oder schließt sich gerade. Einen Moment warten, dann die Datei erneut wählen.',
+    unreadable:
+      'Heimro konnte die gewählte Datei nicht laden. Vielleicht liegt sie nur in einem Online-Speicher, zum Beispiel iCloud oder Google Drive, und das Gerät ist gerade offline. Das Gerät mit dem Internet verbinden oder die Datei zuerst auf dem Gerät speichern, dann erneut wählen.',
+    storageFull:
+      'Auf dem Gerät ist zu wenig Speicher frei, um die gewählte Datei zu laden. Fotos in der Galerie oder nicht mehr benötigte Apps löschen, dann die Datei erneut wählen. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
+    failed:
+      'Beim Laden der Datei ist ein unerwarteter Fehler aufgetreten. Die Datei erneut wählen. Klappt es wieder nicht, Heimro ganz schließen und wieder öffnen.',
+    refusedTitle: 'Datei nicht übernommen',
+    notAPdf:
+      'Die gewählte Datei ist kein PDF, oder ihr Anfang ist beschädigt. Heimro nimmt PDF-Dateien bis {{megabytes}} MB und Fotos. Eine PDF-Datei wählen oder das Dokument fotografieren.',
+    incomplete:
+      'Das Ende der PDF-Datei fehlt, sie ist vermutlich nicht vollständig geladen. Die Datei noch einmal herunterladen oder exportieren und dann erneut wählen. Oder das Dokument fotografieren.',
+    tooLarge:
+      'Die PDF-Datei ist zu groß: Heimro nimmt Dateien bis {{megabytes}} MB. Eine kleinere Fassung wählen, zum Beispiel mit geringerer Auflösung gescannt oder in Teilen gespeichert. Oder die wichtigsten Seiten fotografieren.',
+    empty:
+      'Die gewählte Datei ist leer. Die Datei noch einmal herunterladen oder exportieren und dann erneut wählen. Oder das Dokument fotografieren.',
+    readFailed:
+      'Heimro konnte die gewählte Datei nicht prüfen, weil sie sich gerade nicht lesen lässt. Die Datei erneut wählen. Klappt es wieder nicht, eine andere Kopie der Datei wählen oder das Dokument fotografieren.',
+    action: {
+      pickAgain: 'Datei erneut wählen',
       manageStorage: 'Speicher verwalten',
     },
   },

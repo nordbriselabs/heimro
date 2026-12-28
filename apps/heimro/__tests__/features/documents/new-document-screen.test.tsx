@@ -26,17 +26,26 @@ import {
   RestartRequiredError,
   WritesBlockedError,
 } from '../../../services/data-access/guarded-repositories';
+import { pickPdf as pickPdfWith } from '../../../services/documents/picked-pdf';
 import { openNewDocumentSave } from '../../../services/documents/save-new-document';
+import { verifyPickedPdf } from '../../../services/documents/verified-pdf';
+import type { FilePick } from '../../../services/files/expo-document-picker';
 import { createFileSaveGuard } from '../../../services/files/file-save-guard';
+import { createPickedCopies } from '../../../services/files/picked-copies';
 import { createCaptureLock } from '../../../services/photos/capture-lock';
 import type { PhotoProcessingResult } from '../../../services/photos/photo-pipeline';
 import type { PickedPhoto } from '../../../services/photos/pick-photo';
 import { spyOnAlert, type AlertSpy } from '../../../test-support/alert-spy';
 import { cameraGetsReady, takePicture } from '../../../test-support/fake-camera-view';
 import { fakeDocumentStore } from '../../../test-support/fake-document-store';
-import { createFakeFileStat } from '../../../test-support/fake-file-stat';
+import { createFakeFileStat, type FakeFileStat } from '../../../test-support/fake-file-stat';
 import { createFakeFileSync } from '../../../test-support/fake-file-sync';
-import { fakePdfFiles } from '../../../test-support/fake-picked-pdf';
+import {
+  CACHE,
+  fakePdfFiles,
+  PDF_TEXT,
+  PICKED_PDF_PATH,
+} from '../../../test-support/fake-picked-pdf';
 import {
   syntheticContact,
   syntheticDevice,
@@ -116,9 +125,52 @@ function held<T>() {
   return { promise, resolve };
 }
 
+/** The pick of a PDF with the real check and the real set of copies, over the files of `tree`. */
+function fakePdfPicks(tree: FakeFileStat) {
+  const folder = `${CACHE}/DocumentPicker/`;
+  const names = (): string[] =>
+    tree
+      .snapshot()
+      .filter(([path]) => path.startsWith(folder))
+      .map(([path]) => path.slice(folder.length));
+  const copies = createPickedCopies({
+    files: () => ({
+      cacheDirectory: CACHE,
+      fileStat: tree,
+      list: names,
+      removeFile: (path) => tree.remove(path),
+    }),
+    reportError: (error) => {
+      throw error;
+    },
+  });
+  /** What the dialog answers next: the text of the picked file, or the end of a pick without one. */
+  const dialog: { next: string | FilePick; opened: number } = { next: PDF_TEXT, opened: 0 };
+  /** Where the copy that was picked last lies. */
+  const lastPath = (): string => PICKED_PDF_PATH.replace('961', `96${dialog.opened}`);
+  const pickFile = async (): Promise<FilePick> => {
+    dialog.opened += 1;
+    const { next } = dialog;
+    if (typeof next !== 'string') return next;
+    const copy = await copies.pick(async () => {
+      tree.addTextFile(lastPath(), next);
+      return lastPath();
+    });
+    return copy === null ? { kind: 'cancelled' } : { kind: 'picked', copy };
+  };
+  const pickPdf = jest.fn<NewDocumentService['pickPdf']>((isWanted) =>
+    pickPdfWith(isWanted, {
+      pickFile,
+      check: (copy) => verifyPickedPdf({ ...fakePdfFiles(tree), fileStat: tree }, copy),
+    }),
+  );
+  return { dialog, lastPath, copies: names, pickPdf };
+}
+
 function setUp(over: Partial<NewDocumentService> = {}) {
   const tree = createFakeFileStat();
   tree.addDirectory(`${DATA}/files`);
+  const pdf = fakePdfPicks(tree);
   const writes = createFakeStoredFileWrites(tree);
   const sync = createFakeFileSync();
   const guard = createFileSaveGuard();
@@ -170,11 +222,13 @@ function setUp(over: Partial<NewDocumentService> = {}) {
         pdfFiles: fakePdfFiles(tree),
         newId: from.newId,
       }),
+    pickPdf: pdf.pickPdf,
     openStorageSettings: null,
     seenAppErrors: new Set(),
     ...over,
   };
   return {
+    pdf,
     access,
     store,
     service,
@@ -525,6 +579,7 @@ describe('saving a new document', () => {
                   })
                 : save.save(details),
             areDetailsFixed: false,
+            replacePdf: save.replacePdf,
             end: save.end,
           },
         };
@@ -753,7 +808,7 @@ describe('leaving a document that is not saved', () => {
 
     expect(alert.shown()).toHaveLength(1);
     expect(alert.last().title).toBe('Dokument verwerfen?');
-    expect(alert.last().message).toContain('sind das Foto und die Angaben weg');
+    expect(alert.last().message).toContain('mit allen Angaben erneut hinzugefügt werden');
     expect(alert.last().buttons.map(({ text }) => text)).toEqual(['Behalten', 'Verwerfen']);
     await alert.press('Behalten');
     expect(valueOf('Titel')).toBe('Rechnung Therme');
@@ -859,6 +914,389 @@ describe('a restore and the form of a new document', () => {
     await view.unmount();
 
     expect(restoreMayStart(setup)).toBe(true);
+  });
+});
+
+describe('a PDF', () => {
+  const PDF_SHOWN = /^PDF-Datei ausgewählt/;
+  /** Same size, other bytes, as when another app wrote into the copy. */
+  const EXCHANGED = PDF_TEXT.replace('synthetic', 'exchanged');
+
+  /** Picks a PDF and waits for the form. */
+  async function openPdfForm(setup: Setup) {
+    const view = await openPage(setup);
+    await press('PDF auswählen');
+    expect(await screen.findByText(PDF_SHOWN)).toBeOnTheScreen();
+    await type('Titel', 'Rechnung Therme');
+    return view;
+  }
+
+  /** A form whose copy the system deleted before "Speichern". */
+  async function loseTheCopy(setup: Setup) {
+    const view = await openPdfForm(setup);
+    setup.tree.remove(setup.pdf.lastPath());
+    await press('Speichern');
+    await saveFailed('Dokument nicht gespeichert');
+    return view;
+  }
+
+  /** Nothing that names the file or where it lies is on the screen or in the route. */
+  const expectNothingOfTheFile = (view: Awaited<ReturnType<typeof openPage>>) => {
+    expect(shownText()).not.toMatch(/DocumentPicker|3b241101|synthetic|app.Caches/);
+    expect(view.getSearchParams()).toEqual({ propertyId: HOUSE_ID });
+  };
+
+  it('is saved whole with its details, and its copy in the cache goes', async () => {
+    const setup = setUp();
+    setup.space.free += PDF_TEXT.length;
+    const view = await openPdfForm(setup);
+    expect(screen.getByText(/aufgerundet 1 MB/)).toBeOnTheScreen();
+    expect(screen.queryByRole('image', { name: PREVIEW })).toBeNull();
+    expect(setup.pdf.copies()).toHaveLength(1);
+    expect(setup.guard.startRestore()).toEqual(saveOpen);
+    expectNothingOfTheFile(view);
+
+    await press('Speichern');
+
+    await findInList();
+    const [document] = setup.store.documents();
+    expect(setup.store.documents()).toMatchObject([
+      { title: 'Rechnung Therme', filePath: `document/${document?.id}.pdf`, fileType: 'pdf' },
+    ]);
+    expect(setup.tree.textAt(`${DATA}/files/${document?.filePath}`)).toBe(PDF_TEXT);
+    expect(setup.pdf.copies()).toEqual([]);
+    expect(alert.shown()).toEqual([]);
+    expect(restoreMayStart(setup)).toBe(true);
+  });
+
+  it('is asked for once by a double tap, and cancelling changes nothing', async () => {
+    const setup = setUp();
+    setup.pdf.dialog.next = { kind: 'cancelled' };
+    const view = await openPage(setup);
+    const before = shownText();
+
+    await doubleTap('PDF auswählen');
+
+    expect(setup.pdf.pickPdf).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(button('PDF auswählen')).toBeEnabled());
+    expect(shownText()).toBe(before);
+    expect(screen.queryByRole('alert')).toBeNull();
+    await pressBack();
+    expect(view.getPathname()).toBe('/documents');
+  });
+
+  it('shows that it is loaded and checked, and offers no other way meanwhile', async () => {
+    const pick = held<Awaited<ReturnType<NewDocumentService['pickPdf']>>>();
+    const setup = setUp({ pickPdf: () => pick.promise });
+    await openPage(setup);
+
+    await press('PDF auswählen');
+
+    expect(screen.getByText('PDF wird geladen und geprüft …')).toBeOnTheScreen();
+    for (const name of ['Foto aufnehmen', 'Foto aus der Galerie', 'PDF auswählen']) {
+      expect(button(name)).toBeDisabled();
+    }
+    await act(async () => pick.resolve({ kind: 'cancelled' }));
+    expect(button('Foto aufnehmen')).toBeEnabled();
+  });
+
+  it.each<[string | FilePick, string, RegExp]>([
+    ['PK synthetic', 'Datei nicht übernommen', /kein PDF.* bis 50 MB und Fotos/],
+    ['%PDF-1.7 synthetic', 'Datei nicht übernommen', /Das Ende der PDF-Datei fehlt/],
+    [{ kind: 'failed', failure: 'unreadable' }, 'Datei nicht geladen', /gerade offline/],
+  ])('says why %j is not taken in, and takes the next file', async (next, title, text) => {
+    const setup = setUp();
+    setup.pdf.dialog.next = next;
+    const view = await openPage(setup);
+    await press('PDF auswählen');
+
+    expect(await screen.findByRole('header', { name: title })).toBeOnTheScreen();
+    expect(screen.getByText(text)).toBeOnTheScreen();
+    expect(setup.pdf.copies()).toEqual([]);
+    expectNothingOfTheFile(view);
+    expect(button('Foto aufnehmen')).toBeEnabled();
+
+    setup.pdf.dialog.next = PDF_TEXT;
+    await press('Datei erneut wählen');
+    expect(await screen.findByText(PDF_SHOWN)).toBeOnTheScreen();
+    expect(screen.queryByRole('header', { name: title })).toBeNull();
+  });
+
+  it('leads to the storage settings where the app can open them', async () => {
+    const openStorageSettings = jest.fn(() => Promise.resolve(true));
+    const setup = setUp({ openStorageSettings });
+    setup.pdf.dialog.next = { kind: 'failed', failure: 'storage-full' };
+    await openPage(setup);
+    await press('PDF auswählen');
+
+    await fireEvent.press(await screen.findByRole('button', { name: 'Speicher verwalten' }));
+
+    expect(openStorageSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives way to the camera when both were tapped at once, and its copy goes', async () => {
+    const setup = setUp();
+    await openPage(setup);
+    const [pdf, camera] = ['PDF auswählen', 'Foto aufnehmen'].map(
+      (name) => button(name).props.onClick as (event: object) => void,
+    );
+
+    await act(async () => {
+      pdf?.({});
+      camera?.({});
+      await jest.advanceTimersByTimeAsync(0);
+    });
+
+    expect(await screen.findByRole('image', { name: 'Kamerabild' })).toBeOnTheScreen();
+    expect(screen.queryByText(PDF_SHOWN)).toBeNull();
+    expect(setup.pdf.copies()).toEqual([]);
+  });
+
+  describe('its copy in the cache', () => {
+    it.each([
+      ['"Abbrechen"', () => press('Abbrechen')],
+      ['the back button', pressBack],
+      ['a tap on the Documents tab', tapDocumentsTab],
+    ])('stays until %s was confirmed, then goes', async (_way, leave) => {
+      const setup = setUp();
+      await openPdfForm(setup);
+      await leave();
+      await alert.press('Behalten');
+      expect(setup.pdf.copies()).toHaveLength(1);
+
+      await leave();
+      await alert.press('Verwerfen');
+
+      expect(setup.pdf.copies()).toEqual([]);
+      expect(button('PDF auswählen')).toBeEnabled();
+      expect(setup.store.documents()).toEqual([]);
+      expect(restoreMayStart(setup)).toBe(true);
+    });
+
+    it('goes with a lost screen', async () => {
+      const setup = setUp();
+      const view = await openPdfForm(setup);
+
+      await view.unmount();
+
+      expect(setup.pdf.copies()).toEqual([]);
+      expect(restoreMayStart(setup)).toBe(true);
+    });
+
+    it('goes at once when a restore runs, which refuses the save', async () => {
+      const setup = setUp();
+      setup.guard.startRestore();
+      await openPage(setup);
+      await press('PDF auswählen');
+
+      expect(await screen.findByText(/Gerade läuft eine Wiederherstellung/)).toBeOnTheScreen();
+      expect(setup.pdf.copies()).toEqual([]);
+      expect(noButton('Speichern')).toBe(true);
+      expect(noButton('Datei erneut wählen')).toBe(true);
+      await press('Schließen');
+      expect(alert.shown()).toEqual([]);
+      expect(button('PDF auswählen')).toBeEnabled();
+    });
+
+    it('goes at once when only a restart helps', async () => {
+      const setup = setUp();
+      setup.space.free += PDF_TEXT.length;
+      setup.store.queueFailure({ kind: 'throw', error: new RestartRequiredError() });
+      await openPdfForm(setup);
+      expect(setup.pdf.copies()).toHaveLength(1);
+
+      await press('Speichern');
+      await saveFailed('Dokument nicht gespeichert');
+
+      expect(button('Schließen')).toBeOnTheScreen();
+      expect(setup.pdf.copies()).toEqual([]);
+    });
+
+    it('goes when it arrives after the user left', async () => {
+      const setup = setUp();
+      const arrived = held<void>();
+      const service: NewDocumentService = {
+        ...setup.service,
+        // The PDF is there, and the user leaves before the screen hears of it.
+        pickPdf: async () => {
+          const result = await setup.pdf.pickPdf(() => true);
+          await arrived.promise;
+          return result;
+        },
+      };
+      const view = await openPage({ ...setup, service });
+      await press('PDF auswählen');
+      await waitFor(() => expect(setup.pdf.copies()).toHaveLength(1));
+
+      await pressBack();
+      expect(view.getPathname()).toBe('/documents');
+      await act(async () => arrived.resolve());
+
+      expect(setup.pdf.copies()).toEqual([]);
+    });
+
+    it('stays for a retry, and a discard during the save waits for its reader', async () => {
+      const setup = setUp();
+      setup.space.free += PDF_TEXT.length;
+      setup.sync.rejectNext(new Error(setup.pdf.lastPath()));
+      await openPdfForm(setup);
+      await press('Speichern');
+      await saveFailed('Dokument nicht gespeichert');
+      expect(setup.pdf.copies()).toHaveLength(1);
+
+      const sync = setup.sync.holdNext();
+      await press('Erneut versuchen');
+      await act(() => sync.called);
+      await press('Abbrechen');
+      await alert.press('Verwerfen');
+      expect(setup.pdf.copies()).toHaveLength(1);
+      await act(async () => {
+        sync.resolve();
+        await setup.guard.whenEndedStepsSettled();
+      });
+
+      expect(setup.pdf.copies()).toEqual([]);
+      expect(setup.store.documents()).toEqual([]);
+    });
+  });
+
+  it('says what has to be free, its size included, and saves the same file then', async () => {
+    const setup = setUp();
+    await openPdfForm(setup);
+
+    await press('Speichern');
+
+    expect(await screen.findByText(/weniger als 201 MB frei/)).toBeOnTheScreen();
+    setup.space.free += PDF_TEXT.length;
+    await press('Erneut versuchen');
+    await findInList();
+    expect(setup.pdf.pickPdf).toHaveBeenCalledTimes(1);
+    expect(setup.store.documents()).toHaveLength(1);
+  });
+
+  describe('that has to be picked again', () => {
+    it.each<[string, (setup: Setup) => void, RegExp]>([
+      ['is gone', ({ tree, pdf }) => tree.remove(pdf.lastPath()), /nicht mehr lesen/],
+      [
+        'has other bytes',
+        ({ tree, pdf }) => tree.addTextFile(pdf.lastPath(), EXCHANGED),
+        /nicht dieselbe wie die gewählte/,
+      ],
+    ])('whose copy %s keeps the input, and is saved once', async (_case, change, text) => {
+      const setup = setUp();
+      setup.space.free += PDF_TEXT.length;
+      const view = await openPdfForm(setup);
+      await type('Datum', '2.3.2026');
+      change(setup);
+      await press('Speichern');
+
+      expect(await screen.findByText(text)).toBeOnTheScreen();
+      // It could only fail again, and might leave another file behind.
+      expect(noButton('Erneut versuchen')).toBe(true);
+      expect(setup.store.documents()).toEqual([]);
+      expect(setup.guard.startRestore()).toEqual(saveOpen);
+      await type('Titel', 'Neuer Titel');
+      const written = setup.writes.calls.length;
+
+      await press('Datei erneut wählen');
+      await waitFor(() => expect(button('Speichern')).toBeOnTheScreen());
+
+      expect(valueOf('Titel')).toBe('Neuer Titel');
+      expect(valueOf('Datum')).toBe('2.3.2026');
+      expect(screen.queryByText(text)).toBeNull();
+      // Only the new copy is left, and nothing is written before the user saves.
+      expect(setup.pdf.copies().map((name) => `${CACHE}/DocumentPicker/${name}`)).toEqual([
+        setup.pdf.lastPath(),
+      ]);
+      expect(setup.writes.calls).toHaveLength(written);
+      expect(setup.guard.startRestore()).toEqual(saveOpen);
+      expectNothingOfTheFile(view);
+
+      await press('Speichern');
+      await findInList(/^Neuer Titel, /);
+      expect(setup.store.documents()).toMatchObject([{ date: '2026-03-02', fileType: 'pdf' }]);
+      expect(setup.pdf.copies()).toEqual([]);
+    });
+
+    it.each<[string, string | FilePick, string | null]>([
+      ['is cancelled', { kind: 'cancelled' }, null],
+      ['fails', { kind: 'failed', failure: 'busy' }, 'Datei nicht geladen'],
+      ['brings no PDF', 'PK synthetic', 'Datei nicht übernommen'],
+    ])('stays as it is when the pick %s', async (_case, next, title) => {
+      const setup = setUp();
+      await loseTheCopy(setup);
+      setup.pdf.dialog.next = next;
+
+      await press('Datei erneut wählen');
+
+      // One button, not one per message.
+      await waitFor(() => expect(button('Datei erneut wählen')).toBeOnTheScreen());
+      if (title !== null) {
+        expect(await screen.findByRole('header', { name: title })).toBeOnTheScreen();
+      }
+      expect(screen.getByRole('header', { name: 'Dokument nicht gespeichert' })).toBeOnTheScreen();
+      expect(valueOf('Titel')).toBe('Rechnung Therme');
+      expect(setup.pdf.copies()).toEqual([]);
+
+      setup.space.free += PDF_TEXT.length;
+      setup.pdf.dialog.next = PDF_TEXT;
+      await press('Datei erneut wählen');
+      await waitFor(() => expect(button('Speichern')).toBeOnTheScreen());
+      await press('Speichern');
+      await findInList();
+    });
+
+    it('is dropped when the user gives the document up while the dialog is open', async () => {
+      const setup = setUp();
+      const arrived = held<void>();
+      const service: NewDocumentService = {
+        ...setup.service,
+        pickPdf: async (isWanted) => {
+          if (setup.pdf.dialog.opened > 0) await arrived.promise;
+          return setup.pdf.pickPdf(isWanted);
+        },
+      };
+      await loseTheCopy({ ...setup, service });
+      await press('Datei erneut wählen');
+      expect(screen.getByText('PDF wird geladen und geprüft …')).toBeOnTheScreen();
+      expect(noButton('Datei erneut wählen')).toBe(true);
+
+      await press('Abbrechen');
+      await alert.press('Verwerfen');
+      await act(async () => arrived.resolve());
+
+      expect(button('PDF auswählen')).toBeEnabled();
+      expect(screen.queryByText(PDF_SHOWN)).toBeNull();
+      expect(setup.pdf.copies()).toEqual([]);
+    });
+
+    it('never counts as "not saved" while an earlier try may have landed', async () => {
+      const setup = setUp();
+      setup.space.free += PDF_TEXT.length;
+      setup.store.queueFailure({ kind: 'landThenFail', error: COMMIT_FAILED });
+      await openPdfForm(setup);
+      await press('Speichern');
+      await saveFailed('Speichern nicht bestätigt');
+      const [document] = setup.store.documents();
+      // The stored file is damaged, so its ID is given up, and the copy is gone (ADR-0058).
+      setup.tree.addFile(`${DATA}/files/${document?.filePath}`, 3);
+      setup.tree.remove(setup.pdf.lastPath());
+      await press('Erneut versuchen');
+
+      expect(
+        await screen.findByText(/nachsehen\. Nur wenn das Dokument dort fehlt, die Datei erneut/),
+      ).toBeOnTheScreen();
+      expect(shownText()).not.toMatch(/nicht gespeichert/i);
+
+      await press('Datei erneut wählen');
+      await waitFor(() => expect(button('Speichern')).toBeOnTheScreen());
+      await type('Titel', '');
+      await press('Speichern');
+      expect(screen.getByText('Vor dem neuen Versuch diese Angaben prüfen: Titel.')).toBeVisible();
+      expect(shownText()).not.toMatch(/nicht gespeichert/i);
+      await press('Abbrechen');
+      expect(alert.last().message).toContain('vielleicht schon gespeichert');
+    });
   });
 });
 

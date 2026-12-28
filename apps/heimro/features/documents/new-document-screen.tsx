@@ -1,8 +1,9 @@
 /**
  * "Dokument hinzufügen" for the home the route names (#476), reached with "+ Dokument": the ways to a
- * photo, then in the same place the camera or the progress (`PhotoCaptureView`), and the form with
- * the photo. The photo stays in this screen's memory, so the route holds only the home's ID. Opening
- * the route starts neither the camera nor the gallery. After saving, the screen goes back to the list.
+ * photo or a PDF (#477), then in the same place the camera or the progress (`PhotoCaptureView`), and
+ * the form with the file. The file stays in this screen's memory, so the route holds only the home's
+ * ID. Opening the route starts neither the camera nor the gallery nor the file dialog. After saving,
+ * the screen goes back to the list.
  */
 import type { EntityId, Property } from '@nordbrise/home-core';
 import { router, useIsFocused } from 'expo-router';
@@ -10,15 +11,19 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ScrollView, StyleSheet, Text } from 'react-native';
 
+import { format } from '../../i18n/format';
 import type { ReadyDataAccess } from '../../services/data-access/data-access';
+import { maxPdfMegabytes } from '../../services/documents/pdf-pick-message';
 import type { FindEntity, RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
 import { isCaptureShown, PhotoCaptureView } from '../photos/photo-capture-view';
 import { PhotoProgress } from '../photos/photo-progress';
 import { usePhotoCapture, type PhotoCaptureDevice } from '../photos/use-photo-capture';
 import { ActionButton } from '../ui/action-button';
-import { NewDocumentForm } from './new-document-form';
+import { NewDocumentForm, type NewDocumentFormProps } from './new-document-form';
+import { PdfPickFailure } from './pdf-pick-failure';
 import type { OpenNewDocumentSave } from './use-new-document-save';
+import { usePickedPdf, type PdfPickStep, type PickPdf } from './use-picked-pdf';
 
 /** The route of the Documents tab, which holds the list of documents. */
 const DOCUMENTS_ROUTE = '/documents';
@@ -29,6 +34,8 @@ const findProperty: FindEntity<Property> = (repositories, id) => repositories.pr
 /** What a new document needs from the device; must be stable. */
 export interface NewDocumentService extends PhotoCaptureDevice {
   readonly openSave: OpenNewDocumentSave;
+  /** The file dialog and the check of the file. */
+  readonly pickPdf: PickPdf;
 }
 
 /** Where the document goes: the home, and the data access it was read from. */
@@ -47,6 +54,7 @@ export interface NewDocumentScreenProps {
 export function NewDocumentScreen({ propertyId, service }: NewDocumentScreenProps) {
   // Above the frame, which reads the home again on every return, as on the wall page.
   const capture = usePhotoCapture<NewDocumentTarget>(service);
+  const pdf = usePickedPdf<NewDocumentTarget>(service.pickPdf);
   const [isSaved, setIsSaved] = useState(false);
   // The save can end while another tab is open: going back then would leave that tab's screen.
   const isFocused = useIsFocused();
@@ -54,7 +62,31 @@ export function NewDocumentScreen({ propertyId, service }: NewDocumentScreenProp
     if (isSaved && isFocused) router.back();
   }, [isSaved, isFocused]);
 
+  /** The form of `file`; `close` drops the file. */
+  const formOf = (
+    file: NewDocumentFormProps['file'],
+    { propertyId, access }: NewDocumentTarget,
+    close: () => void,
+  ) => (
+    <NewDocumentForm
+      file={file}
+      propertyId={propertyId}
+      access={access}
+      openSave={service.openSave}
+      openStorageSettings={service.openStorageSettings}
+      onSaved={() => {
+        close();
+        setIsSaved(true);
+      }}
+      onClose={close}
+    />
+  );
+
   if (isSaved) return null;
+  if (pdf.file !== null) {
+    const { picked, target } = pdf.file;
+    return formOf({ picked, step: pdf.step, pickAgain: pdf.pickAgain }, target, pdf.close);
+  }
   if (isCaptureShown(capture.state)) {
     return (
       <PhotoCaptureView
@@ -63,21 +95,10 @@ export function NewDocumentScreen({ propertyId, service }: NewDocumentScreenProp
         capture={capture}
         service={service}
       >
-        {({ photo, target }) => (
-          <NewDocumentForm
-            // The date of the shot is not used: a document's date is what the user enters.
-            photo={photo.jpeg}
-            propertyId={target.propertyId}
-            access={target.access}
-            openSave={service.openSave}
-            openStorageSettings={service.openStorageSettings}
-            onSaved={() => {
-              capture.close();
-              setIsSaved(true);
-            }}
-            onClose={capture.close}
-          />
-        )}
+        {({ photo, target }) =>
+          // The date of the shot is not used: a document's date is what the user enters.
+          formOf({ photo: photo.jpeg }, target, capture.close)
+        }
       </PhotoCaptureView>
     );
   }
@@ -92,35 +113,69 @@ export function NewDocumentScreen({ propertyId, service }: NewDocumentScreenProp
       wayOut={{ label: 'routeEntity.toDocuments', route: DOCUMENTS_ROUTE }}
     >
       {({ id }, access) => (
-        <PhotoWays
-          takePhoto={() => capture.openCamera({ propertyId: id, access })}
-          pickPhoto={() => capture.start({ propertyId: id, access })}
-          isPicking={capture.state.kind === 'picking'}
+        // Two quick taps can reach two buttons before they are disabled: the last way counts, and
+        // what another one still brings is dropped.
+        <FileWays
+          takePhoto={() => {
+            pdf.close();
+            capture.openCamera({ propertyId: id, access });
+          }}
+          pickPhoto={() => {
+            pdf.close();
+            capture.start({ propertyId: id, access });
+          }}
+          pickPdf={() => {
+            capture.close();
+            pdf.start({ propertyId: id, access });
+          }}
+          isPickingPhoto={capture.state.kind === 'picking'}
+          pdfStep={pdf.step}
+          openStorageSettings={service.openStorageSettings}
         />
       )}
     </RouteEntityScreen>
   );
 }
 
-/** The ways to a photo of the document. */
-function PhotoWays({
+/** The ways to the file of the document. */
+function FileWays({
   takePhoto,
   pickPhoto,
-  isPicking,
+  pickPdf,
+  isPickingPhoto,
+  pdfStep,
+  openStorageSettings,
 }: {
   readonly takePhoto: () => void;
   readonly pickPhoto: () => void;
+  readonly pickPdf: () => void;
   /** The picker is open, or the system still loads the picked photo, for example from iCloud. */
-  readonly isPicking: boolean;
+  readonly isPickingPhoto: boolean;
+  readonly pdfStep: PdfPickStep;
+  readonly openStorageSettings: NewDocumentService['openStorageSettings'];
 }) {
   const { t } = useTranslation();
+  const isPickingPdf = pdfStep.kind === 'picking';
+  const isPicking = isPickingPhoto || isPickingPdf;
   return (
     <ScrollView style={styles.scroll} contentContainerStyle={styles.ways}>
       <Text style={styles.text}>{t('newDocument.intro')}</Text>
+      {pdfStep.kind === 'failed' || pdfStep.kind === 'refused' ? (
+        <PdfPickFailure
+          problem={pdfStep}
+          pickAgain={pickPdf}
+          openStorageSettings={openStorageSettings}
+        />
+      ) : null}
       <ActionButton label={t('newDocument.takePhoto')} onPress={takePhoto} disabled={isPicking} />
       <ActionButton label={t('newDocument.fromGallery')} onPress={pickPhoto} disabled={isPicking} />
-      {isPicking ? <PhotoProgress text={t('photoCapture.picking')} /> : null}
+      <ActionButton label={t('newDocument.pickPdf')} onPress={pickPdf} disabled={isPicking} />
+      {isPickingPhoto ? <PhotoProgress text={t('photoCapture.picking')} /> : null}
+      {isPickingPdf ? <PhotoProgress text={t('newDocument.pickingPdf')} /> : null}
       <Text style={styles.note}>{t('newDocument.notInGallery')}</Text>
+      <Text style={styles.note}>
+        {t('newDocument.pdfHint', { megabytes: format.number(maxPdfMegabytes()) })}
+      </Text>
     </ScrollView>
   );
 }

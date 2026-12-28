@@ -445,8 +445,14 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   releases it; the copy is never deleted while it is read and never read once released.
   `save-new-document.ts` stores such a PDF as `document/<id>.pdf` (ADR-0060 §3): the picked copy is
   looked at again, its size plus 200 MB must be free, native code copies it (`copyNewFile`), and the
-  SHA-256 of the stored file must be that of the check before the sync and the row. No screen offers
-  it yet (second part of #477).
+  SHA-256 of the stored file must be that of the check before the sync and the row. "PDF auswählen"
+  on the page of "+ Dokument" picks one, and the form is the one of a photo.
+  `features/documents/use-picked-pdf.ts` owns the copy there: it goes when the document is stored or
+  given up, with the lost screen, when another file takes its place, and at once when nothing can
+  store it any more, such as while a restore runs. If the copy is gone or its bytes changed, the user
+  picks the file again in the form. The same save goes on with it, so the input stays, no restore
+  starts in between, and an earlier attempt that may have stored the document is not forgotten. No
+  page opens a stored PDF yet (#478).
 - **Copies of documents (ADR-0060 §6, §8):** the stored file of a document never leaves the app.
   `apps/heimro/services/documents/make-document-copy.ts` makes, under the data lock, a one-time copy
   in `<cache>/document-out/<random name>/`, compares it with the stored file and checks its content
