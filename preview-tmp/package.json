@@ -1,0 +1,6 @@
+{
+  "name": "heimro-mockups-tmp",
+  "private": true,
+  "scripts": { "shoot": "node shoot.cjs" },
+  "dependencies": { "@fontsource-variable/inter": "^5" }
+}

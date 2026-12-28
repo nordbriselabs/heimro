@@ -1,0 +1,95 @@
+<!doctype html><html lang="de"><meta charset="utf-8"><title>Heimro</title>
+<link rel="stylesheet" href="node_modules/@fontsource-variable/inter/index.css"><style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--ink:#0f1112;--mute:#686e72;--fill:#f1f2f3;--power:#ff3b30;--cold:#0a84ff;--hot:#ff2d78}
+body{background:#e4e6e8;font-family:'Inter Variable';color:var(--ink);-webkit-font-smoothing:antialiased;letter-spacing:-.011em}
+#b{display:grid;grid-template-columns:390px 390px;gap:48px;padding:48px;width:924px}
+.phone{width:390px;height:844px;border-radius:50px;overflow:hidden;position:relative;background:#fff;box-shadow:0 30px 60px -20px #10182033,0 0 0 1px #0000000f}
+.status{position:absolute;z-index:9;top:0;left:0;right:0;height:54px;display:flex;justify-content:space-between;align-items:center;padding:8px 30px 0 42px;font-size:16px;font-weight:600}
+.status svg{width:26px;height:13px}
+.w{color:#fff}
+.ic{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.800;stroke-linecap:round;stroke-linejoin:round;flex:none;display:block}
+h1{font-size:34px;font-weight:700;letter-spacing:-.032em;line-height:1.1}
+h2{font-size:20px;font-weight:650;letter-spacing:-.022em}
+.mute{color:var(--mute)}
+img{display:block;width:100%;height:100%;object-fit:cover}
+/* floating glass bar */
+.dock{position:absolute;z-index:8;left:20px;right:20px;bottom:24px;display:flex;gap:10px}
+.glass{background:#ffffffb8;backdrop-filter:blur(26px) saturate(1.800);box-shadow:0 10px 34px #0c14201f,inset 0 0 0 .500px #ffffffd0,0 0 0 .500px #0000001a}
+.bar{flex:1;height:62px;border-radius:31px;display:flex;padding:5px}
+.bar span{flex:1;border-radius:26px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:10.500px;font-weight:550;letter-spacing:0;color:#33383b}
+.bar .on{background:#0f111212;color:var(--ink);font-weight:650}
+.bar .on .ic{stroke-width:2.200}
+.shut{width:62px;height:62px;border-radius:50%;background:var(--ink);color:#fff;display:grid;place-items:center;box-shadow:0 10px 26px #0c142040}
+/* home */
+.scroll{padding:66px 20px 0}
+.row{display:flex;justify-content:space-between;align-items:center}
+.sec{margin:26px 0 12px;display:flex;justify-content:space-between;align-items:baseline}
+.tile .im{border-radius:22px;overflow:hidden;background:var(--fill)}
+.tile b{display:block;font-size:16px;font-weight:600;margin-top:9px;letter-spacing:-.015em}
+.tile small{font-size:14px;color:var(--mute)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:16px}
+.round{width:44px;height:44px;border-radius:50%;display:grid;place-items:center}
+/* room */
+.topbar{position:absolute;z-index:7;top:58px;left:16px;right:16px;display:flex;justify-content:space-between;align-items:center}
+.sheet{position:absolute;left:0;right:0;top:372px;bottom:0;background:#fff;border-radius:34px 34px 0 0;padding:26px 20px 0}
+.item{display:flex;align-items:center;gap:14px;padding:9px 0}
+.item .th{width:64px;height:64px;border-radius:16px;overflow:hidden;background:var(--fill);display:grid;place-items:center;color:var(--mute);flex:none}
+.item .tx{flex:1;min-width:0}.item b{display:block;font-size:17px;font-weight:600;letter-spacing:-.018em}.item small{font-size:14.500px;color:var(--mute);display:block;margin-top:2px}
+.pill{height:38px;border-radius:19px;padding:0 15px;display:inline-flex;align-items:center;gap:7px;font-size:15px;font-weight:600;background:var(--fill)}
+/* wall */
+.dark{background:#0b0c0d;color:#fff}
+.shot{position:absolute;inset:0 0 auto;height:590px}
+.shot img{position:absolute;inset:0}
+.lens{position:absolute;inset:0;clip-path:circle(124px at 236px 352px)}
+.lens svg{position:absolute;inset:0;width:390px;height:590px}
+.ring{position:absolute;left:112px;top:228px;width:248px;height:248px;border-radius:50%;box-shadow:inset 0 0 0 3px #fff,inset 0 2px 22px #0006,0 14px 44px #0007}
+.tag{position:absolute;background:#fff;color:var(--ink);font-size:13.500px;font-weight:650;padding:5px 10px;border-radius:14px;box-shadow:0 3px 12px #0005}
+.gd{background:#15181a80;backdrop-filter:blur(24px) saturate(1.600);box-shadow:inset 0 0 0 .500px #ffffff40;color:#fff}
+.panel{position:absolute;left:0;right:0;top:562px;bottom:0;background:#0b0c0d;border-radius:34px 34px 0 0;padding:20px 20px 0}
+.seg{display:flex;background:#ffffff17;border-radius:22px;padding:4px;height:44px}
+.seg span{flex:1;display:grid;place-items:center;font-size:14.500px;font-weight:550;border-radius:18px;color:#d3d7d9}.seg .mid{flex:1.550}.seg .on{background:#fff;color:var(--ink);font-weight:650}
+.leg{margin-top:9px}.leg div{display:flex;align-items:center;height:41px;font-size:16px;font-weight:550}.leg i{width:10px;height:10px;border-radius:50%;background:var(--c);margin-right:12px}.leg span{margin-left:auto;color:#a6adb1;font-weight:450;font-size:15px}
+/* documents */
+.find{height:46px;border-radius:23px;background:var(--fill);display:flex;align-items:center;gap:10px;padding:0 15px;color:var(--mute);font-size:16.500px;margin-top:16px}
+.chips{display:flex;gap:8px;margin:14px -20px 0 0;overflow:hidden}.chips .on{background:var(--ink);color:#fff}
+.paper{width:48px;height:62px;border-radius:7px;background:#fff;box-shadow:0 0 0 .500px #0003,0 4px 10px #0c14201c;padding:9px 7px;flex:none}
+.paper i{display:block;height:2px;border-radius:1px;background:#c9ced1;margin-bottom:4px}.paper i:first-child{width:55%;height:4px;background:#7d868b}.paper i:last-child{width:40%;margin:9px 0 0 auto;height:3px;background:#7d868b}
+.doc{display:flex;gap:16px;align-items:center;padding:12px 0}.doc b{font-size:16.500px;font-weight:600;letter-spacing:-.018em;display:block}.doc small{font-size:14.500px;color:var(--mute);display:block;margin-top:3px}.doc em{margin-left:auto;font-style:normal;font-size:16px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+</style><body><div id="b"></div><script>
+const P={home:'<path d="M4 11.500L12 5l8 6.500V19a1 1 0 0 1-1 1h-4.500v-5h-5v5H5a1 1 0 0 1-1-1z"/>',search:'<circle cx="11" cy="11" r="6.300"/><path d="M15.700 15.700L20 20"/>',doc:'<path d="M7 3.500h7l4 4V19a1.500 1.500 0 0 1-1.500 1.500h-9.500A1.500 1.500 0 0 1 5.500 19V5A1.500 1.500 0 0 1 7 3.500zM9 12h6M9 15.500h4"/>',more:'<circle cx="6" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="18" cy="12" r="1"/>',back:'<path d="M14.500 5.500L8 12l6.500 6.500"/>',go:'<path d="M9.500 6l6 6-6 6"/>',plus:'<path d="M12 5.500v13M5.500 12h13"/>',cam:'<path d="M4.500 8h3l1.600-2.500h5.800L16.500 8h3A1.500 1.500 0 0 1 21 9.500v8a1.500 1.500 0 0 1-1.500 1.500h-15A1.500 1.500 0 0 1 3 17.500v-8A1.500 1.500 0 0 1 4.500 8z"/><circle cx="12" cy="13.200" r="3.400"/>',pen:'<path d="M5 19l.8-3.800L15.500 5.500l3 3-9.700 9.700z"/>'};
+const ic=n=>`<svg class="ic" viewBox="0 0 24 24">${P[n]}</svg>`;
+const im=n=>`<img src="photos/${n}.jpg" alt="">`;
+const status=(w='')=>`<div class="status ${w}"><span>9:41</span><svg viewBox="0 0 26 13"><rect x=".5" y=".5" width="22" height="12" rx="3.500" fill="none" stroke="currentColor" opacity=".45"/><rect x="2" y="2" width="16" height="9" rx="2" fill="currentColor"/><path d="M24 4.500v4c1-.3 1.500-1 1.500-2s-.5-1.700-1.500-2z" fill="currentColor" opacity=".5"/></svg></div>`;
+const dock=(on)=>`<div class="dock"><div class="bar glass">${[['home','Home'],['search','Suche'],['doc','Dokumente'],['more','Mehr']].map(([i,t],n)=>`<span class="${n===on?'on':''}">${ic(i)}${t}</span>`).join('')}</div><div class="shut">${ic('cam')}</div></div>`;
+const tile=(n,t,s,h,pos='50% 60%')=>`<div class="tile"><div class="im" style="height:${h}px">${im(n).replace('alt=""',`alt="" style="object-position:${pos}"`)}</div><b>${t}</b><small>${s}</small></div>`;
+const paper='<div class="paper"><i></i><i></i><i></i><i></i><i></i></div>';
+const doc=(t,s,a='')=>`<div class="doc">${paper}<div><b>${t}</b><small>${s}</small></div><em>${a}</em></div>`;
+b.innerHTML=`
+<section class="phone">${status()}<div class="scroll"><div class="row"><h1>Haus am See</h1><div class="round" style="background:var(--fill)">${ic('plus')}</div></div>
+<div class="sec" style="margin-top:20px"><h2>Erdgeschoss</h2></div>${tile('kueche','Küche','2 Wände, 3 Fotos',244,'50% 62%')}
+<div class="two">${tile('wohnen','Wohnzimmer','9 Fotos',150,'46% 62%')}<div class="tile"><div class="im" style="height:150px;display:grid;place-items:center;color:var(--mute)">${ic('cam')}</div><b>Flur</b><small>Noch keine Fotos</small></div></div>
+<div class="sec"><h2>Obergeschoss</h2></div><div class="two" style="margin-top:0">${tile('bad','Bad','6 Fotos',150,'50% 52%')}${tile('schlafen','Schlafzimmer','2 Fotos',150,'50% 70%')}</div></div>${dock(0)}</section>
+
+<section class="phone">${status()}<div style="position:absolute;inset:0 0 auto;height:420px">${im('kueche').replace('alt=""','alt="" style="object-position:50% 70%"')}</div>
+<div class="topbar"><div class="round glass">${ic('back')}</div><div class="round glass">${ic('more')}</div></div>
+<div class="sheet"><h1>Küche</h1><p class="mute" style="font-size:16px;margin-top:4px">Erdgeschoss</p>
+<div class="sec" style="margin:20px 0 4px;align-items:center"><h2>Wände</h2><span style="margin:-10px 0">${ic('plus')}</span></div>
+<div class="item"><div class="th">${im('fertig')}</div><div class="tx"><b>Nordwand</b><small>Rohbau, vor dem Verputzen, fertig</small></div><span class="mute">${ic('go')}</span></div>
+<div class="item"><div class="th">${ic('cam')}</div><div class="tx"><b>Fensterwand</b><small>Erstes Foto aufnehmen</small></div><span class="mute">${ic('go')}</span></div>
+<div class="sec" style="margin:16px 0 4px"><h2>Dokumente</h2></div>
+<div class="item"><div class="th">${ic('doc')}</div><div class="tx"><b>Angebot Küche streichen</b><small>Malerbetrieb Muster</small></div><span style="font-weight:600;font-size:16px">480 €</span></div></div>${dock(0)}</section>
+
+<section class="phone dark">${status()}<div class="shot">${im('fertig')}<div class="lens">${im('putz')}<svg viewBox="0 0 390 590" fill="none" stroke-linecap="round"><g stroke="#fff" stroke-width="11"><path d="M175 106V324M280 541V421M309 541V421"/></g><path d="M175 106V324" stroke="#ff3b30" stroke-width="6.500"/><path d="M280 541V421" stroke="#0a84ff" stroke-width="6.500"/><path d="M309 541V421" stroke="#ff2d78" stroke-width="6.500"/><circle cx="175" cy="324" r="10" fill="#ff3b30" stroke="#fff" stroke-width="3"/></svg></div><div class="ring"></div><span class="tag" style="left:192px;top:310px">110 cm</span></div>
+<div class="topbar"><div class="round gd">${ic('back')}</div><div class="gd" style="height:44px;border-radius:22px;padding:0 20px;line-height:44px;font-weight:650;font-size:16.500px">Nordwand</div><div class="round gd">${ic('more')}</div></div>
+<div class="panel"><div class="seg"><span>Rohbau</span><span class="mid on">Vor dem Verputzen</span><span>Fertig</span></div>
+<div class="leg"><div style="--c:var(--power)"><i></i>Steckdose<span>110 cm über dem Boden</span></div><div style="--c:var(--cold)"><i></i>Kaltwasser<span>Kein Maß</span></div><div style="--c:var(--hot)"><i></i>Warmwasser<span>Kein Maß</span></div></div>
+<div style="display:flex;gap:10px;margin-top:9px"><div style="flex:1;height:52px;border-radius:26px;background:#fff;color:var(--ink);display:flex;align-items:center;justify-content:center;gap:9px;font-size:16.500px;font-weight:650">${ic('cam')}Foto aufnehmen</div><div class="round" style="width:52px;height:52px;background:#ffffff1f">${ic('pen')}</div></div></div></section>
+
+<section class="phone">${status()}<div class="scroll"><div class="row"><h1>Dokumente</h1><div class="round" style="background:var(--fill)">${ic('plus')}</div></div>
+<div class="find">${ic('search')}Titel, Firma oder Raum</div>
+<div class="chips"><span class="pill on">Alle</span><span class="pill">Rechnungen</span><span class="pill">Verträge</span><span class="pill">Angebote</span></div>
+<div class="sec" style="margin:24px 0 4px"><h2>Juli 2026</h2></div>${doc('Wartungsvertrag','Beispiel Heizungsbau')}${doc('Angebot Küche streichen','Malerbetrieb Muster','480 €')}
+<div class="sec" style="margin:20px 0 4px"><h2>Juni 2026</h2></div>${doc('Rechnung Wärmepumpe','Garantie bis 20.06.2031','12.480 €')}${doc('Anleitung Wärmepumpe','Beispielwerk WP 8')}
+<div class="sec" style="margin:20px 0 4px"><h2>Mai 2026</h2></div>${doc('Rechnung Elektrik Küche','Elektro Mustermann','2.150 €')}</div>${dock(2)}</section>`;
+</script></body></html>
