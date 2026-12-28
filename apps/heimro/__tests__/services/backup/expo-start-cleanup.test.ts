@@ -230,6 +230,7 @@ describe('requestStartCleanup', () => {
   });
 
   afterEach(() => {
+    delete globalThis.__nordbriseHeimroPickedCopies;
     delete globalThis.__nordbriseHeimroStartCleanup;
     delete globalThis.__nordbriseHeimroRestoreNotice;
     delete globalThis.__nordbriseWalloryDataLock;
@@ -249,8 +250,8 @@ describe('requestStartCleanup', () => {
     markFirstScreenShown();
 
     await expect(run).resolves.toBe('done');
-    // Once by each of steps 1, 2 and 3, the four folders of step 1a and the two of step 1b.
-    expect(mockedLoad).toHaveBeenCalledTimes(9);
+    // Once by each of steps 1, 2 and 3, the four folders of step 1a and the three of step 1b.
+    expect(mockedLoad).toHaveBeenCalledTimes(10);
     expect(entriesBelow(`${DOCUMENTS}/restore-staging`)).toEqual([]);
     expect(fake.tree.has(GUARD_URI)).toBe(false);
     expect(entriesBelow(DATA)).toEqual([`${DOCS}/data`, `${DOCS}/data/home.db`]);
@@ -264,7 +265,7 @@ describe('requestStartCleanup', () => {
 
     expect(requestStartCleanup()).toBe(first);
     await first;
-    expect(mockedLoad).toHaveBeenCalledTimes(9);
+    expect(mockedLoad).toHaveBeenCalledTimes(10);
   });
 
   it.each([
@@ -291,6 +292,54 @@ describe('requestStartCleanup', () => {
       expect(consoleError).not.toHaveBeenCalled();
     },
   );
+
+  describe('the picked files in <cache>/DocumentPicker/ (ADR-0044, step 1b)', () => {
+    const NAME = '3b241101-e2bb-4255-8caf-4136c566a962.bin';
+    const PICKED = `${CACHES}/DocumentPicker/${NAME}`;
+
+    it.each([
+      ['without a restore marker', 'ready', 'done'],
+      ['with a restore marker', 'unexpected', 'not-a-normal-start'],
+    ] as const)(
+      'are deleted at a start %s, also one the process was killed in',
+      async (_case, state, end) => {
+        holdStart(state);
+        // The native module gives a copy its final name from the first byte.
+        addFile(PICKED);
+        if (state !== 'ready') addFile(`${DOCUMENTS}/restore.json`);
+        markFirstScreenShown();
+
+        await expect(requestStartCleanup()).resolves.toBe(end);
+
+        expect(fake.tree.has(pathToFileUri(PICKED))).toBe(false);
+        expect(consoleError).not.toHaveBeenCalled();
+      },
+    );
+
+    it('are never deleted through a link, and the log names no path', async () => {
+      holdStart('ready');
+      const target = `${DATA}/files/${NAME}`;
+      addFile(target);
+      addSymlink(`${CACHES}/DocumentPicker`, `${DATA}/files`);
+      setInExpo(PICKED, 'bytes');
+      markFirstScreenShown();
+
+      await expect(requestStartCleanup()).resolves.toBe('done');
+
+      expect(fake.tree.has(pathToFileUri(target))).toBe(true);
+      expect(leftoverDeletes()).toEqual([]);
+      expect(consoleError.mock.calls).toEqual([
+        [
+          'Start cleanup reported an error',
+          {
+            name: 'PickedCopiesAtStartError',
+            code: 'pickedCopiesAtStartFailed',
+            step: 'picked-copies',
+          },
+        ],
+      ]);
+    });
+  });
 
   describe('the document copies in <cache>/document-out/ (ADR-0060 §8, step 1b)', () => {
     const COPIES = `${CACHES}/document-out`;
@@ -780,7 +829,7 @@ describe('requestStartCleanup', () => {
 
     await expect(requestStartCleanup()).resolves.toBe('done');
 
-    expect(mockedLoad).toHaveBeenCalledTimes(9);
+    expect(mockedLoad).toHaveBeenCalledTimes(10);
     expect(fake.tree.has(GUARD_URI)).toBe(false);
   });
 

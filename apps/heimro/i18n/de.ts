@@ -2050,6 +2050,23 @@ export const de = {
       emptyTrash: 'Papierkorb leeren',
     },
   },
+  // A backup file for a restore could not be fetched with the system's file dialog (#510).
+  backupFilePick: {
+    title: 'Datei nicht geladen',
+    noPicker:
+      'Heimro konnte die Dateiauswahl nicht öffnen, weil auf diesem Gerät keine App dafür aktiv ist. In den Einstellungen des Geräts nachsehen, ob die App „Dateien“ deaktiviert ist, und sie aktivieren. Dann die Datei erneut wählen.',
+    busy: 'Die Dateiauswahl ist noch offen oder schließt sich gerade. Einen Moment warten, dann die Datei erneut wählen.',
+    unreadable:
+      'Heimro konnte die gewählte Datei nicht laden. Vielleicht liegt sie nur in einem Online-Speicher, zum Beispiel iCloud oder Google Drive, und das Gerät ist gerade offline. Das Gerät mit dem Internet verbinden oder die Datei zuerst auf dem Gerät speichern, dann erneut wählen. Oder eine andere Kopie des Backups wählen.',
+    storageFull:
+      'Auf dem Gerät ist zu wenig Speicher frei, um die gewählte Datei zu laden. Fotos in der Galerie oder nicht mehr benötigte Apps löschen, dann die Datei erneut wählen. Heimro selbst, die Daten von Heimro und die Backups dabei nicht löschen, sonst können die Daten verloren gehen.',
+    failed:
+      'Beim Laden der Datei ist ein unerwarteter Fehler aufgetreten. Die Daten in Heimro sind unverändert. Die Datei erneut wählen. Klappt es wieder nicht, Heimro ganz schließen und wieder öffnen.',
+    action: {
+      pickAgain: 'Datei erneut wählen',
+      manageStorage: 'Speicher verwalten',
+    },
+  },
   // The trash screen (#189): one row per trash group, named by its root, with what went along
   // (`cascadeDelete.count`). `named` takes the item's name as typed by the user.
   trash: {

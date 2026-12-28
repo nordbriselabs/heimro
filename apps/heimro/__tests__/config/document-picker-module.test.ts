@@ -1,5 +1,5 @@
 // Guard of ADR-0044 for its fallback: at most one file, the adapter, reaches the local module
-// `document-picker` (#510 adds it, #477 shares it), and nothing uses the npm package
+// `document-picker` (#510, shared by #477), and nothing uses the npm package
 // `expo-document-picker`, whose open condition is not met. The dev-menu check in the module's own
 // folder may be loaded only inside `if (__DEV__)`, which Metro drops from release bundles.
 //
@@ -22,7 +22,7 @@ const { readdirSync, readFileSync } = jest.requireActual<NodeFs>('node:fs');
 declare const __dirname: string;
 const APP_ROOT = `${__dirname}/../..`;
 
-/** The one file that may import the module. It does not exist before #510. */
+/** The one file that may import the module. */
 const ADAPTER = 'services/files/expo-document-picker.ts';
 const MODULE_FOLDER = 'modules/document-picker/';
 
@@ -37,7 +37,7 @@ const NAMES_CHECK_MENU = /\/document-picker\/check-menu$/;
 const NAMES_PACKAGE = /^expo-document-picker(?:\/|$)/;
 
 /** The folder in the cache has the name of the native module; this file only names the folder. */
-const NAMES_THE_FOLDER_ONLY = 'services/documents/verified-pdf.ts';
+const NAMES_THE_FOLDER_ONLY = 'services/files/picked-copies.ts';
 
 /** Whether `node` is in the part of an `if (__DEV__)` that runs in development builds only. */
 function isInDevBlock(node: ts.Node): boolean {
@@ -88,6 +88,7 @@ describe('the module document-picker (ADR-0044)', () => {
       .filter((file) => usesIn(read(file)).length > 0);
 
     expect(using).toEqual([NAMES_THE_FOLDER_ONLY]);
+    expect(usesIn(read(ADAPTER))).toEqual(['../../modules/document-picker']);
     expect(usesIn(read(NAMES_THE_FOLDER_ONLY))).toEqual(['DocumentPicker']);
   });
 

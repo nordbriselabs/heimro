@@ -13,6 +13,7 @@ import { createFileHandleByteSource } from '../backup/file-handle-byte-source';
 import type { CreateSha256 } from '../backup/sha256';
 import { joinPath } from '../database/paths';
 import type { FileStat } from '../files/file-stat';
+import { isPickedCopyName, PICKED_COPIES_FOLDER } from '../files/picked-copies';
 import {
   checkPdfHeadAndEnd,
   PDF_END_BYTES,
@@ -26,12 +27,6 @@ import {
  * document an earlier version stored. Raising it needs no migration.
  */
 export const MAX_PDF_BYTES = 52_428_800;
-
-/** The folder in the cache directory where the module `document-picker` puts its copies. */
-const PICKER_FOLDER = 'DocumentPicker';
-
-/** The UUID the picker puts in front of a copy's name. What follows it is not checked. */
-const STARTS_WITH_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
 declare const verifiedPdfBrand: unique symbol;
 
@@ -110,11 +105,11 @@ export async function verifyPickedPdf(
 
 /** Whether the real path of `path` is `realpath(<cache>)/DocumentPicker/<uuid>…`, no deeper. */
 function isPickerCopy({ fileStat, cacheDirectory }: PdfCheckDeps, path: string): boolean {
-  const folder = `${joinPath(fileStat.realpath(cacheDirectory), PICKER_FOLDER)}/`;
+  const folder = `${joinPath(fileStat.realpath(cacheDirectory), PICKED_COPIES_FOLDER)}/`;
   const realPath = fileStat.realpath(path);
   if (!realPath.startsWith(folder)) return false;
   const name = realPath.slice(folder.length);
-  return !name.includes('/') && STARTS_WITH_UUID.test(name);
+  return !name.includes('/') && isPickedCopyName(name);
 }
 
 /** Points 3 to 5 on the opened file, whose size must stay the one `lstat` reported. */
