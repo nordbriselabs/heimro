@@ -9,6 +9,7 @@ import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
 import { format } from '../../i18n/format';
+import { useOpenOnce } from '../navigation/use-open-once';
 import type { PartRead } from '../objects/part-read';
 import type { RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
@@ -56,6 +57,9 @@ function DetailView({
   readonly reload: () => void;
 }) {
   const { t } = useTranslation();
+  const edit = useOpenOnce(() =>
+    router.push({ pathname: EDIT_DOCUMENT_ROUTE, params: { documentId: document.id } }),
+  );
   const { kind, date, amountCents, warrantyUntil } = document;
   return (
     <DetailPage name={document.title}>
@@ -95,12 +99,7 @@ function DetailView({
           onOpen: ({ id }) => router.push({ pathname: DEVICE_ROUTE, params: { deviceId: id } }),
         }}
       />
-      <ActionButton
-        label={t('documentDetail.edit')}
-        onPress={() =>
-          router.push({ pathname: EDIT_DOCUMENT_ROUTE, params: { documentId: document.id } })
-        }
-      />
+      <ActionButton label={t('documentDetail.edit')} onPress={edit} />
     </DetailPage>
   );
 }

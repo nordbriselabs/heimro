@@ -217,6 +217,26 @@ describe('the page of a document', () => {
     expect(rendered.getPathname()).toBe(PAGE);
     expect(screen.getByRole('header', { name: 'Rechnung Heizung' })).toBeOnTheScreen();
   });
+
+  it('opens one form for a double tap on "Bearbeiten", and another one later', async () => {
+    const rendered = await open(newStore(), PAGE);
+    const edit = screen.getByRole('button', { name: 'Bearbeiten' });
+    // Both taps before the next render.
+    await act(() => {
+      edit.props.onClick({ stopPropagation: () => undefined });
+      edit.props.onClick({ stopPropagation: () => undefined });
+    });
+    expect(rendered.getPathname()).toBe(EDIT);
+    await type('Titel', 'Rechnung Heizung');
+    await press('Speichern');
+
+    // No second form with the old values below the first one.
+    expect(rendered.getPathname()).toBe(PAGE);
+    expect(screen.getByRole('header', { name: 'Rechnung Heizung' })).toBeOnTheScreen();
+
+    await press('Bearbeiten');
+    expect(rendered.getPathname()).toBe(EDIT);
+  });
 });
 
 describe('the ways to the page of a document', () => {
