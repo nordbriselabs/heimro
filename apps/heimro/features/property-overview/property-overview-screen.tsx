@@ -5,14 +5,15 @@
  * also when it has rooms already. Below the floors are the ways to create another floor and to
  * sort and rename them. The camera button (#297) stands below the scrolling part, right above the
  * tab bar, so it is always in reach and never covers a room or a button. Without a property the
- * screen shows the onboarding's form to create one. Every state that shows no rooms explains why
- * and offers the next step where there is one (`apps/heimro/CLAUDE.md` → "Error messages"). Coming
- * back to the tab reads the overview again.
+ * screen shows the onboarding's form to create one, and right after it the step for the first room,
+ * which leads into the camera (#298). Every state that shows no rooms explains why and offers the
+ * next step where there is one (`apps/heimro/CLAUDE.md` → "Error messages"). Coming back to the tab
+ * reads the overview again.
  */
 import type { EntityId, Property, Room } from '@nordbrise/home-core';
 import type { ParseKeys } from 'i18next';
 import { router } from 'expo-router';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
@@ -26,12 +27,17 @@ import {
   EMPTY_CREATE_PROPERTY_DRAFT,
   type CreatePropertyDraft,
 } from '../onboarding/create-property-form';
+import { FirstRoomStep } from '../onboarding/first-room-step';
 import { useOpenOnce } from '../navigation/use-open-once';
 import { useReloadOnReturn } from '../navigation/use-reload-on-return';
 import { useRequestNewPhoto } from '../photos/new-photo-request';
 import { ActionButton } from '../ui/action-button';
 import { colors, spacing } from '../ui/theme';
-import { loadPropertyOverview, type FloorSection } from './property-overview';
+import {
+  loadPropertyOverview,
+  type FloorSection,
+  type PropertyOverviewLoad,
+} from './property-overview';
 
 /** The route of "Zuhause bearbeiten"; `propertyId` is filled in. */
 const EDIT_PROPERTY_ROUTE = '/property/edit';
@@ -69,22 +75,55 @@ type MessageKey = Exclude<
   'propertyOverview.createRoomOn'
 >;
 
+/** What the screen shows: what it read last, and whether the onboarding goes on. */
+interface Shown {
+  readonly overview: PropertyOverviewLoad;
+  /**
+   * The property the onboarding's form creates: its first room is the next step. In memory only, so
+   * the next start shows the overview.
+   */
+  readonly onboardedId: EntityId | null;
+}
+
+/** Whether the first room is the next step: the property shown is the onboarded one. */
+function isFirstRoomNext({ overview, onboardedId }: Shown): boolean {
+  return overview.kind === 'ready' && overview.property.id === onboardedId;
+}
+
+/**
+ * What to show on return to the screen, after reading `read`. A failed read leaves the step for the
+ * first room as it is: the message would take its input away. The step ends when its property is no
+ * longer the one shown, such as after restoring an older one from the trash: the new room would go
+ * to a property the overview does not show.
+ */
+function shownAfterReturn(previous: Shown, read: PropertyOverviewLoad): Shown {
+  const next = { ...previous, overview: read };
+  if (!isFirstRoomNext(previous) || isFirstRoomNext(next)) return next;
+  return read.kind === 'failed' ? previous : { ...next, onboardedId: null };
+}
+
 /** Shows the overview of the property, or why it cannot, with a next step. */
 export function PropertyOverviewScreen() {
   const access = useDataAccess();
   const repairProblem = useRepairProblem();
-  // A retry, a saved property or a return to the tab bumps `attempt`; being a dependency, it makes
-  // the memo read the overview again.
-  const [attempt, setAttempt] = useState(0);
-  const overview = useMemo(
-    () => loadPropertyOverview(access),
-    // `attempt` is not read inside on purpose: it is only the retry trigger.
-    [access, attempt],
-  );
-  const retry = useCallback(() => setAttempt((previous) => previous + 1), []);
+  // `access` never changes here: its provider mounts the screens anew for another one.
+  const [shown, setShown] = useState<Shown>(() => ({
+    overview: loadPropertyOverview(access),
+    onboardedId: null,
+  }));
+  const { overview } = shown;
+  /** Reads again, with the first room of `onboardedId` as the next step; null for no such step. */
+  const readWith = (onboardedId: EntityId | null) =>
+    setShown({ overview: loadPropertyOverview(access), onboardedId });
+  const retry = () => readWith(shown.onboardedId);
   // Back from editing the property or creating a room, or from another tab: show what was saved
   // there.
-  useReloadOnReturn(retry);
+  const reloadOnReturn = useCallback(() => {
+    const read = loadPropertyOverview(access);
+    setShown((previous) => shownAfterReturn(previous, read));
+  }, [access]);
+  useReloadOnReturn(reloadOnReturn);
+  const requestNewPhoto = useRequestNewPhoto();
   // The onboarding's inputs and IDs: kept here, as a failed read in between unmounts the form.
   const createPropertyDraft = useRef<CreatePropertyDraft>(EMPTY_CREATE_PROPERTY_DRAFT);
 
@@ -93,19 +132,33 @@ export function PropertyOverviewScreen() {
 
   switch (overview.kind) {
     case 'ready':
+      if (isFirstRoomNext(shown) && access.kind === 'ready') {
+        return (
+          <FirstRoomStep
+            access={access}
+            property={overview.property}
+            floors={overview.sections.map(({ floor }) => floor)}
+            onCreated={(roomId) => {
+              readWith(null);
+              requestNewPhoto({ roomId });
+            }}
+            onSkip={() => readWith(null)}
+          />
+        );
+      }
       return (
         <View style={styles.page}>
           <Overview property={overview.property} sections={overview.sections} />
-          <CameraButton />
+          <CameraButton onPress={() => requestNewPhoto({ roomId: null })} />
         </View>
       );
     case 'no-property':
-      // The onboarding: once the property is saved, reading again shows it here.
+      // The onboarding: once the property is saved, reading again goes on with its first room.
       return (
         <CreatePropertyForm
           access={overview.access}
           draft={createPropertyDraft}
-          reloadOverview={retry}
+          reloadOverview={readWith}
         />
       );
     case 'data-unavailable':
@@ -124,12 +177,11 @@ export function PropertyOverviewScreen() {
 }
 
 /** Opens the camera without a given wall; the photo gets its wall after the shot. */
-function CameraButton() {
+function CameraButton({ onPress }: { readonly onPress: () => void }) {
   const { t } = useTranslation();
-  const requestNewPhoto = useRequestNewPhoto();
   return (
     <View style={styles.camera}>
-      <ActionButton label={t('propertyOverview.takePhoto')} onPress={requestNewPhoto} />
+      <ActionButton label={t('propertyOverview.takePhoto')} onPress={onPress} />
     </View>
   );
 }

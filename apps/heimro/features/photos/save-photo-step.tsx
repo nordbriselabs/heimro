@@ -41,6 +41,8 @@ export interface SavePhotoStepProps {
   readonly photo: ProcessedPhoto;
   /** The Wall the photo was taken for; null for the last used one. The user can choose another. */
   readonly wall: Wall | null;
+  /** Without a `wall`: the Room whose Walls are offered in place of the last used Wall. */
+  readonly inRoomId?: EntityId | null;
   /** The data access the Wall was read from. */
   readonly access: ReadyDataAccess;
   readonly service: Pick<PhotoCaptureService, 'openSave' | 'openStorageSettings'>;
@@ -65,6 +67,7 @@ function lossOf(view: PhotoSaveView): DiscardQuestion['about'] {
 export function SavePhotoStep({
   photo,
   wall,
+  inRoomId = null,
   access,
   service,
   onSaved,
@@ -83,7 +86,7 @@ export function SavePhotoStep({
     onSaved,
     onNoteRefused: setRefusedNote,
   });
-  const walls = useWallChoice(access, wall, mayEdit);
+  const walls = useWallChoice(access, wall, inRoomId, mayEdit);
   const wallId = walls.choice.chosen?.id ?? null;
   // The Wall may be gone: show that, and offer only what is there.
   const { refresh } = walls;

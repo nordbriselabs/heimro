@@ -981,6 +981,18 @@ export const de = {
       invalid: 'Heimro kann diesen Namen nicht speichern. Den Namen ändern und erneut versuchen.',
     },
   },
+  // The step after "Zuhause anlegen" (#298): the first room, then the camera. The suggestions, the
+  // name field and its button are those of `roomCreate`.
+  firstRoom: {
+    title: 'Erster Raum',
+    intro:
+      'Neuer Raum in {{floor}}. Einen Vorschlag antippen, um den Raum gleich anzulegen, oder einen eigenen Namen eingeben. Danach öffnet sich die Kamera für das erste Foto.',
+    floorLabel: 'Geschoss',
+    noFloor:
+      'Räume werden nach Geschossen geordnet. Zuerst ein Geschoss anlegen, zum Beispiel „Erdgeschoss“. Danach geht es hier mit dem ersten Raum weiter.',
+    createFloor: 'Geschoss anlegen',
+    skip: 'Überspringen',
+  },
   // Changing name and address of the property (F1 point 1, #317), reached from the overview.
   // The name is a property's name as in the onboarding, so its issues use `onboarding.nameIssue`.
   propertyEdit: {

@@ -71,6 +71,12 @@ async function save() {
   await fireEvent.press(screen.getByRole('button', { name: SAVE }));
 }
 
+/** From the step after the form (`first-room-step.test.tsx`) on to the overview. */
+async function skipFirstRoom() {
+  expect(screen.getByRole('header', { name: 'Erster Raum' })).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole('button', { name: 'Überspringen' }));
+}
+
 function headers() {
   return screen.getAllByRole('header').map((header) => header.props.children);
 }
@@ -136,6 +142,7 @@ describe('CreatePropertyForm', () => {
       'Obergeschoss',
       'Dachgeschoss',
     ]);
+    await skipFirstRoom();
     expect(headers()).toEqual([
       'Haus Muster',
       'Keller',
@@ -159,6 +166,7 @@ describe('CreatePropertyForm', () => {
 
     await save();
 
+    await skipFirstRoom();
     expect(headers()).toEqual(['Wohnung Muster', 'Wohnung']);
   });
 
@@ -172,6 +180,7 @@ describe('CreatePropertyForm', () => {
 
     expect(store.properties.map((property) => property.name)).toEqual(['Ferienhaus']);
     expect(store.floors).toEqual([]);
+    await skipFirstRoom();
     expect(screen.getByRole('header', { name: 'Noch keine Geschosse' })).toBeOnTheScreen();
   });
 
@@ -236,6 +245,7 @@ describe('CreatePropertyForm', () => {
 
     expect(store.calls.map((call) => call.id)).toEqual([store.calls[0]?.id, store.calls[0]?.id]);
     expect(store.calls[1]?.input).toEqual(store.calls[0]?.input);
+    await skipFirstRoom();
     expect(headers()).toEqual(['Haus Muster', 'Wohnung']);
   });
 
@@ -269,6 +279,8 @@ describe('CreatePropertyForm', () => {
 
     await fireEvent.press(screen.getByRole('button', { name: 'Neu laden' }));
 
+    // The property is the one of this form, so the onboarding goes on.
+    await skipFirstRoom();
     expect(headers()).toEqual([
       'Haus Muster',
       'Keller',
@@ -301,6 +313,7 @@ describe('CreatePropertyForm', () => {
     await save();
 
     expect(store.calls.map((call) => call.id)).toEqual([store.calls[0]?.id, store.calls[0]?.id]);
+    await skipFirstRoom();
     expect(screen.getByRole('header', { name: 'Haus Muster' })).toBeOnTheScreen();
   });
 
@@ -316,6 +329,7 @@ describe('CreatePropertyForm', () => {
 
     await fireEvent.press(screen.getByRole('button', { name: 'Erneut versuchen' }));
 
+    await skipFirstRoom();
     expect(screen.getByRole('header', { name: 'Haus Muster' })).toBeOnTheScreen();
   });
 
@@ -340,6 +354,7 @@ describe('CreatePropertyForm', () => {
 
     await save();
 
+    await skipFirstRoom();
     expect(screen.getByRole('header', { name: 'Haus Muster' })).toBeOnTheScreen();
   });
 
@@ -422,6 +437,7 @@ describe('CreatePropertyForm', () => {
     expect(store.calls).toHaveLength(2);
     expect(store.calls[1]?.id).toBe(store.calls[0]?.id);
     expect(store.calls[1]?.input).toEqual(store.calls[0]?.input);
+    await skipFirstRoom();
     expect(headers()).toEqual(['Haus Muster', 'Wohnung']);
   });
 

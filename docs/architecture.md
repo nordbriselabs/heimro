@@ -414,7 +414,8 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   save step
   (`features/photos/save-photo-step.tsx`, #296) the user chooses the wall, the stage and a note; it
   starts with the wall of the page, or without one with the last used wall
-  (`WallRepository.findLastUsed`). A new wall is stored at once with one tap, whatever becomes of the
+  (`WallRepository.findLastUsed`); after the first room of the onboarding (#298) it offers the walls
+  of that room instead. A new wall is stored at once with one tap, whatever becomes of the
   photo. Input changed after an attempt that certainly stored nothing goes to a new save; after an
   unclear one it is locked (ADR-0058). The camera is on only while its screen
   (`features/photos/camera-step.tsx`) is the one the user sees. The camera is the only permission,

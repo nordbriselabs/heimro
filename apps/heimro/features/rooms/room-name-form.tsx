@@ -8,11 +8,12 @@
  */
 import type { ValidationIssue } from '@nordbrise/home-core';
 import type { ParseKeys } from 'i18next';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { ActionButton } from '../ui/action-button';
+import { KeyboardAwareScroll } from '../ui/keyboard-aware-scroll';
 import {
   failureAnnouncement,
   NotSavedNotice,
@@ -61,6 +62,11 @@ export interface NameSuggestions {
 export interface RoomNameFormProps {
   /** The text above the form, already translated. */
   readonly intro: string;
+  /**
+   * What else to choose for the new entity, such as its Floor; stands below the intro. `isLocked`
+   * while nothing may be saved: what is stored is open then, so the choice must not change.
+   */
+  readonly choice?: (isLocked: boolean) => ReactNode;
   /** The name the field starts with: empty when creating, the stored name when renaming. */
   readonly initialName: string;
   readonly nameLabel: NameLabelKey;
@@ -92,6 +98,7 @@ export interface RoomNameFormProps {
 /** The form; it keeps the typed name across tries, so a retry never loses input. */
 export function RoomNameForm({
   intro,
+  choice,
   initialName,
   nameLabel,
   saveLabel,
@@ -137,12 +144,10 @@ export function RoomNameForm({
   useAnnouncement(outcome, nameIssue ?? failureAnnouncement(failure, t) ?? notSavedText);
 
   return (
-    <ScrollView
-      style={styles.scroll}
-      contentContainerStyle={styles.form}
-      keyboardShouldPersistTaps="handled"
-    >
+    <KeyboardAwareScroll>
       <Text>{intro}</Text>
+
+      {choice?.(writesHidden)}
 
       {suggestions === null || suggestions.names.length === 0 || writesHidden ? null : (
         <View style={styles.field}>
@@ -185,14 +190,11 @@ export function RoomNameForm({
       <NotSavedNotice text={notSavedText} />
 
       {writesHidden ? null : <ActionButton label={t(saveLabel)} onPress={() => submit(name)} />}
-    </ScrollView>
+    </KeyboardAwareScroll>
   );
 }
 
 const styles = StyleSheet.create({
-  // The frame of `RouteEntityScreen` centres its content; the form takes the full width.
-  scroll: { alignSelf: 'stretch', flex: 1 },
-  form: { gap: 20 },
   field: { gap: 8 },
   label: { fontSize: 16, fontWeight: '600' },
   input: {
