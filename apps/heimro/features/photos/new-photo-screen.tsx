@@ -1,6 +1,7 @@
 /**
  * A new photo without a given Wall (#297), from the camera button of the overview: the camera, then
- * the save step with the last used Wall (`PhotoCaptureView`, `SavePhotoStep`). The photo stays in
+ * the save step with the last used Wall (`PhotoCaptureView`, `SavePhotoStep`). After the first room
+ * of the onboarding (#298), the save step offers a new Wall in that room instead. The photo stays in
  * this screen's memory, never in the route. Saved, the page of its Wall takes the place of this
  * screen, so the user sees the photo there and back leads to the overview. Given up, or opened by a
  * link instead of the button, the screen goes to the overview.
@@ -14,7 +15,7 @@ import { StyleSheet, View } from 'react-native';
 import type { ReadyDataAccess } from '../../services/data-access/data-access';
 import { useDataAccess } from '../../services/data-access/data-access-context';
 import { spacing } from '../ui/theme';
-import { takeNewPhotoRequest } from './new-photo-request';
+import { takeNewPhotoRequest, type NewPhotoRequest } from './new-photo-request';
 import { isCaptureShown, PhotoCaptureView } from './photo-capture-view';
 import { PhotoProgress } from './photo-progress';
 import { SavePhotoStep } from './save-photo-step';
@@ -26,8 +27,8 @@ const HOME_ROUTE = '/';
 /** The route of the Wall the photo was saved to. */
 const WALL_ROUTE = '/wall/[wallId]';
 
-/** What the save step needs to know: the data access from when the camera opened. */
-interface NewPhotoTarget {
+/** What the save step needs to know: the request, and the data access from when the camera opened. */
+interface NewPhotoTarget extends NewPhotoRequest {
   readonly access: ReadyDataAccess;
 }
 
@@ -47,7 +48,8 @@ export function NewPhotoScreen({ service }: NewPhotoScreenProps) {
 
   useEffect(() => {
     // The overview explains why there is no data, so nothing is said here.
-    if (takeNewPhotoRequest() && access.kind === 'ready') openCamera({ access });
+    const request = takeNewPhotoRequest();
+    if (request !== null && access.kind === 'ready') openCamera({ ...request, access });
     setHasStarted(true);
   }, [access, openCamera]);
 
@@ -67,6 +69,7 @@ export function NewPhotoScreen({ service }: NewPhotoScreenProps) {
           <SavePhotoStep
             photo={photo}
             wall={null}
+            inRoomId={target.roomId}
             access={target.access}
             service={service}
             onSaved={(wallId) => {

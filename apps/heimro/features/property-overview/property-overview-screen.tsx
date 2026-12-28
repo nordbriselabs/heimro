@@ -5,9 +5,10 @@
  * also when it has rooms already. Below the floors are the ways to create another floor and to
  * sort and rename them. The camera button (#297) stands below the scrolling part, right above the
  * tab bar, so it is always in reach and never covers a room or a button. Without a property the
- * screen shows the onboarding's form to create one. Every state that shows no rooms explains why
- * and offers the next step where there is one (`apps/heimro/CLAUDE.md` → "Error messages"). Coming
- * back to the tab reads the overview again.
+ * screen shows the onboarding's form to create one, and right after it the step for the first room,
+ * which leads into the camera (#298). Every state that shows no rooms explains why and offers the
+ * next step where there is one (`apps/heimro/CLAUDE.md` → "Error messages"). Coming back to the tab
+ * reads the overview again.
  */
 import type { EntityId, Property, Room } from '@nordbrise/home-core';
 import type { ParseKeys } from 'i18next';
@@ -26,6 +27,7 @@ import {
   EMPTY_CREATE_PROPERTY_DRAFT,
   type CreatePropertyDraft,
 } from '../onboarding/create-property-form';
+import { FirstRoomStep } from '../onboarding/first-room-step';
 import { useOpenOnce } from '../navigation/use-open-once';
 import { useReloadOnReturn } from '../navigation/use-reload-on-return';
 import { useRequestNewPhoto } from '../photos/new-photo-request';
@@ -82,9 +84,22 @@ export function PropertyOverviewScreen() {
     [access, attempt],
   );
   const retry = useCallback(() => setAttempt((previous) => previous + 1), []);
+  // The property the onboarding's form creates: its first room is the next step. In memory only, so
+  // the next start shows the overview.
+  const [onboardedId, setOnboardedId] = useState<EntityId | null>(null);
+  const isFirstRoomNext = overview.kind === 'ready' && overview.property.id === onboardedId;
+  const isRoomFormShown = isFirstRoomNext && overview.sections.length > 0;
   // Back from editing the property or creating a room, or from another tab: show what was saved
-  // there.
-  useReloadOnReturn(retry);
+  // there. Not below the form for the first room: a failed read would take its input away.
+  const reloadOnReturn = useCallback(() => {
+    if (!isRoomFormShown) retry();
+  }, [isRoomFormShown, retry]);
+  useReloadOnReturn(reloadOnReturn);
+  const requestNewPhoto = useRequestNewPhoto();
+  const endFirstRoom = () => {
+    setOnboardedId(null);
+    retry();
+  };
   // The onboarding's inputs and IDs: kept here, as a failed read in between unmounts the form.
   const createPropertyDraft = useRef<CreatePropertyDraft>(EMPTY_CREATE_PROPERTY_DRAFT);
 
@@ -93,19 +108,36 @@ export function PropertyOverviewScreen() {
 
   switch (overview.kind) {
     case 'ready':
+      if (isFirstRoomNext && access.kind === 'ready') {
+        return (
+          <FirstRoomStep
+            access={access}
+            property={overview.property}
+            floors={overview.sections.map(({ floor }) => floor)}
+            onCreated={(roomId) => {
+              endFirstRoom();
+              requestNewPhoto({ roomId });
+            }}
+            onSkip={endFirstRoom}
+          />
+        );
+      }
       return (
         <View style={styles.page}>
           <Overview property={overview.property} sections={overview.sections} />
-          <CameraButton />
+          <CameraButton onPress={() => requestNewPhoto({ roomId: null })} />
         </View>
       );
     case 'no-property':
-      // The onboarding: once the property is saved, reading again shows it here.
+      // The onboarding: once the property is saved, reading again goes on with its first room.
       return (
         <CreatePropertyForm
           access={overview.access}
           draft={createPropertyDraft}
-          reloadOverview={retry}
+          reloadOverview={(propertyId) => {
+            setOnboardedId(propertyId);
+            retry();
+          }}
         />
       );
     case 'data-unavailable':
@@ -124,12 +156,11 @@ export function PropertyOverviewScreen() {
 }
 
 /** Opens the camera without a given wall; the photo gets its wall after the shot. */
-function CameraButton() {
+function CameraButton({ onPress }: { readonly onPress: () => void }) {
   const { t } = useTranslation();
-  const requestNewPhoto = useRequestNewPhoto();
   return (
     <View style={styles.camera}>
-      <ActionButton label={t('propertyOverview.takePhoto')} onPress={requestNewPhoto} />
+      <ActionButton label={t('propertyOverview.takePhoto')} onPress={onPress} />
     </View>
   );
 }

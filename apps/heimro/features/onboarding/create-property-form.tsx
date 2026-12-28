@@ -1,10 +1,10 @@
 /**
  * The onboarding's form "Zuhause anlegen" (spec "Core flows" → Onboarding, steps 2 and 5): a name
  * and a template, no account and no permission prompt. Shown by the property overview while no
- * property exists; after saving, the overview reads again and shows the new property. An error
- * keeps every input (`apps/heimro/CLAUDE.md` → "Error messages").
+ * property exists; after saving, the overview reads again and goes on with the first room
+ * (`first-room-step.tsx`). An error keeps every input (`apps/heimro/CLAUDE.md` → "Error messages").
  */
-import { DatabaseError } from '@nordbrise/home-core';
+import { DatabaseError, type EntityId } from '@nordbrise/home-core';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -66,8 +66,10 @@ export interface CreatePropertyFormProps {
   /**
    * Makes the overview read again: once the Property is saved, and on "Neu laden" after an
    * uncertain or repeated save. While it still finds no Property, the form stays with its inputs.
+   * `propertyId` is the Property this form creates, whether or not it is stored; null before the
+   * first try.
    */
-  readonly reloadOverview: () => void;
+  readonly reloadOverview: (propertyId: EntityId | null) => void;
 }
 
 /** The form; it keeps name, template and IDs across tries, so a retry never loses input. */
@@ -75,9 +77,10 @@ export function CreatePropertyForm({ access, draft, reloadOverview }: CreateProp
   const { t } = useTranslation();
   const [name, setName] = useState(draft.current.name);
   const [template, setTemplate] = useState<PropertyTemplate>(draft.current.template);
-  // Leaving is the overview reading again: once the Property is saved, it shows it instead.
+  const readOverviewAgain = () => reloadOverview(draft.current.ids?.propertyId ?? null);
+  // Leaving is the overview reading again: once the Property is saved, it goes on without the form.
   const lock = useSaveLock<CreatePropertyOutcome>({
-    leave: reloadOverview,
+    leave: readOverviewAgain,
     opensRecheck: isAlreadySaved,
   });
   const { outcome, failure } = lock;
@@ -95,9 +98,9 @@ export function CreatePropertyForm({ access, draft, reloadOverview }: CreateProp
     const result = createPropertyWithTemplate(access.repositories, plan);
     lock.show(result);
     if (result.kind !== 'created') return;
+    lock.leaveOnce();
     // Saved: a form shown again later is a new one and must not reuse these IDs.
     draft.current = EMPTY_CREATE_PROPERTY_DRAFT;
-    lock.leaveOnce();
   };
 
   const changeName = (typed: string) => {
@@ -116,7 +119,7 @@ export function CreatePropertyForm({ access, draft, reloadOverview }: CreateProp
     // If the Property was not saved after all, the form stays: without the old message. A failed
     // read swaps the form for the overview's read error, so it never reaches the form.
     lock.show(null);
-    reloadOverview();
+    readOverviewAgain();
   };
 
   const nameIssue =

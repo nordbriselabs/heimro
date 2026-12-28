@@ -8,7 +8,7 @@
  */
 import type { ValidationIssue } from '@nordbrise/home-core';
 import type { ParseKeys } from 'i18next';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
@@ -61,6 +61,11 @@ export interface NameSuggestions {
 export interface RoomNameFormProps {
   /** The text above the form, already translated. */
   readonly intro: string;
+  /**
+   * What else to choose for the new entity, such as its Floor; stands below the intro. `isLocked`
+   * while nothing may be saved: what is stored is open then, so the choice must not change.
+   */
+  readonly choice?: (isLocked: boolean) => ReactNode;
   /** The name the field starts with: empty when creating, the stored name when renaming. */
   readonly initialName: string;
   readonly nameLabel: NameLabelKey;
@@ -92,6 +97,7 @@ export interface RoomNameFormProps {
 /** The form; it keeps the typed name across tries, so a retry never loses input. */
 export function RoomNameForm({
   intro,
+  choice,
   initialName,
   nameLabel,
   saveLabel,
@@ -143,6 +149,8 @@ export function RoomNameForm({
       keyboardShouldPersistTaps="handled"
     >
       <Text>{intro}</Text>
+
+      {choice?.(writesHidden)}
 
       {suggestions === null || suggestions.names.length === 0 || writesHidden ? null : (
         <View style={styles.field}>

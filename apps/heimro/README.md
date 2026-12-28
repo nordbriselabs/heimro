@@ -167,7 +167,10 @@ Expo Router, the routes in `app/` (spec → "Screens and navigation", #305):
   Mehr. Home is the first tab, so the app opens on it. Tabs whose area is not built yet show a
   placeholder that says it comes later (`features/navigation/`; founder decision Q1 (b) on
   #204). No icons yet.
-- `app/(tabs)/(home)/`: the stack of the Home tab – `index` (property overview),
+- `app/(tabs)/(home)/`: the stack of the Home tab – `index` (property overview; without a home the
+  onboarding in its place: the form for the home, then the first room on a chosen floor, then
+  `photo/new` with that room; every step can be skipped once the home is saved, and nothing but the
+  home, its floors and rooms is stored, so the next start shows the overview, `features/onboarding/`),
   `property/edit?propertyId=…` (`features/property-edit/`), `floor/new?propertyId=…`,
   `floor/edit?propertyId=…` (sorting with up and down buttons, so a screen reader can do it) and
   `floor/rename?floorId=…` (`features/floors/`), `room/new?floorId=…` and `room/rename?roomId=…`

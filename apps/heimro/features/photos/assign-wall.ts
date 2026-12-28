@@ -80,16 +80,19 @@ export function readPlaces(
 }
 
 /**
- * The first choice: `wall`, or without one the last used Wall. `propertyId` is the home of that
- * Wall, for later reads. Never throws; without a readable last used Wall the user chooses one.
+ * The first choice: `wall`; without one but with a room `inRoomId`, no Wall yet, and the Walls of
+ * that Room are offered; without both, the last used Wall. `propertyId` is the home of that Wall or
+ * Room, for later reads. Never throws; without a readable last used Wall the user chooses one.
  */
 export function startWallChoice(
   repositories: PlaceRepositories,
   wall: Wall | null,
+  inRoomId: EntityId | null = null,
 ): { readonly choice: WallChoice; readonly propertyId: EntityId | null } {
-  const first = wall ?? orNull(() => repositories.wall.findLastUsed());
+  const first = wall ?? (inRoomId === null ? orNull(() => repositories.wall.findLastUsed()) : null);
+  const roomId = first?.roomId ?? inRoomId;
   const propertyId = orNull(() => {
-    const room = first === null ? null : repositories.room.findById(first.roomId);
+    const room = roomId === null ? null : repositories.room.findById(roomId);
     return room === null ? null : (repositories.floor.findById(room.floorId)?.propertyId ?? null);
   });
   const read = readPlaces(repositories, propertyId);
@@ -103,7 +106,7 @@ export function startWallChoice(
           place: null,
         });
   return {
-    choice: { read, chosen, roomId: chosen?.roomId ?? null, isChanging: false },
+    choice: { read, chosen, roomId, isChanging: false },
     propertyId,
   };
 }

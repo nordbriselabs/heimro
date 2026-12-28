@@ -86,6 +86,9 @@ const HomeStackLayout = jest.requireActual<typeof import('../../../app/(tabs)/(h
 const { default: HomeRoute } = jest.requireActual<
   typeof import('../../../app/(tabs)/(home)/index')
 >('../../../app/(tabs)/(home)/index');
+const { default: CreateFloorRoute } = jest.requireActual<
+  typeof import('../../../app/(tabs)/(home)/floor/new')
+>('../../../app/(tabs)/(home)/floor/new');
 const { NewPhotoScreen } = jest.requireActual<
   typeof import('../../../features/photos/new-photo-screen')
 >('../../../features/photos/new-photo-screen');
@@ -198,6 +201,7 @@ async function openApp(device = createDevice(), initialUrl = '/') {
       ),
       '(home)/_layout': HomeStackLayout,
       '(home)/index': HomeRoute,
+      '(home)/floor/new': CreateFloorRoute,
       '(home)/photo/new': () => <NewPhotoScreen service={device.service} />,
       '(home)/wall/[wallId]': WallRoute,
       search: () => <Text>Suche-Seite</Text>,
@@ -392,6 +396,132 @@ describe('the camera button of the overview', () => {
     await press('Abbrechen');
     await waitFor(() => expect(view.getPathname()).toBe('/'));
     expect(camerasOn()).toBe(0);
+  });
+});
+
+describe('the onboarding (#298)', () => {
+  /** Creates the home "Testhaus" with a template of the onboarding's form. */
+  async function createHome(template: RegExp): Promise<void> {
+    await fireEvent.changeText(screen.getByLabelText('Name'), 'Testhaus');
+    await fireEvent.press(screen.getByRole('radio', { name: template }));
+    await press('Zuhause anlegen');
+    expect(screen.getByRole('header', { name: 'Erster Raum' })).toBeOnTheScreen();
+  }
+
+  const homes = () => access.repositories.property.list();
+  const floorsOf = (propertyId: EntityId) =>
+    access.repositories.floor.listByProperty(propertyId).map(({ id, name }) => ({
+      name,
+      rooms: access.repositories.room.listByFloor(id),
+    }));
+  /** The one room of the one home. */
+  function onlyRoom() {
+    const rooms = homes()
+      .flatMap(({ id }) => floorsOf(id))
+      .flatMap((floor) => floor.rooms);
+    expect(rooms).toHaveLength(1);
+    return rooms[0]!;
+  }
+
+  it('leads from the home over the first room into the camera, and to a wall in that room', async () => {
+    const device = createDevice();
+    const view = await openApp(device);
+    await createHome(/^Einfamilienhaus/);
+    // The permission is not asked for before the camera opens.
+    expect(device.readPermission).not.toHaveBeenCalled();
+
+    await press('Küche');
+    await cameraIsOn();
+    expect(view.getPathname()).toBe('/photo/new');
+    const kitchen = onlyRoom();
+    await press('Auslösen');
+    // One tap on a suggestion makes the wall in the new room and chooses it.
+    await fireEvent.press(await screen.findByRole('button', { name: 'Ostwand' }));
+    expect(screen.getByText('Wand: Ostwand')).toBeOnTheScreen();
+    await press('Speichern');
+
+    const [wall] = access.repositories.wall.listByRoom(kitchen.id);
+    await waitFor(() => expect(view.getPathname()).toBe(`/wall/${wall?.id}`));
+    expect(photosOf(wall!.id)).toHaveLength(1);
+    await act(async () => router.back());
+    expect(button('Küche')).toBeOnTheScreen();
+    expect(button(BUTTON)).toBeOnTheScreen();
+  });
+
+  it('creates a floor first in a home without floors, and comes back to the step', async () => {
+    const view = await openApp();
+    await createHome(/^Leer/);
+
+    await press('Geschoss anlegen');
+    expect(view.getPathname()).toBe('/floor/new');
+    await press('Erdgeschoss');
+    expect(view.getPathname()).toBe('/');
+    await press('Bad');
+
+    await cameraIsOn();
+    expect(onlyRoom().name).toBe('Bad');
+  });
+
+  it('shows the overview after skipping the room, also of a home without floors', async () => {
+    await openApp();
+    await createHome(/^Leer/);
+
+    await press('Überspringen');
+
+    expect(screen.getByRole('header', { name: 'Testhaus' })).toBeOnTheScreen();
+    expect(screen.getByRole('header', { name: 'Noch keine Geschosse' })).toBeOnTheScreen();
+  });
+
+  it('keeps the room when the camera is given up, and does not ask for it again', async () => {
+    const view = await openApp();
+    await createHome(/^Wohnung/);
+    await press('Küche');
+    await cameraIsOn();
+
+    await press('Abbrechen');
+
+    await waitFor(() => expect(view.getPathname()).toBe('/'));
+    expect(screen.queryByRole('header', { name: 'Erster Raum' })).toBeNull();
+    expect(button('Küche')).toBeOnTheScreen();
+    expect(onlyRoom().name).toBe('Küche');
+  });
+
+  it('goes on with the gallery without the camera permission, in the new room', async () => {
+    await openApp(createDevice('denied'));
+    await createHome(/^Wohnung/);
+    await press('Küche');
+
+    await fireEvent.press(await screen.findByRole('button', { name: 'Foto aus der Galerie' }));
+
+    expect(await screen.findByRole('button', { name: 'Nordwand' })).toBeOnTheScreen();
+    expect(button('Raum: Küche, Wohnung')).toBeOnTheScreen();
+  });
+
+  it('shows the overview on the next start, with what was saved', async () => {
+    const view = await openApp();
+    await createHome(/^Einfamilienhaus/);
+
+    await view.unmount();
+    await openApp();
+
+    expect(screen.queryByRole('header', { name: 'Erster Raum' })).toBeNull();
+    expect(screen.getByRole('header', { name: 'Testhaus' })).toBeOnTheScreen();
+    expect(homes()).toHaveLength(1);
+  });
+
+  it('keeps a typed name while another tab is open, even if the home cannot be read', async () => {
+    await openApp();
+    await createHome(/^Wohnung/);
+    await fireEvent.changeText(screen.getByLabelText('Eigener Name'), 'Werkstatt');
+
+    await press('Mehr');
+    const list = jest.spyOn(access.repositories.property, 'list').mockImplementation(() => {
+      throw new Error('synthetic');
+    });
+    await press('Home');
+
+    expect(screen.getByLabelText('Eigener Name').props.value).toBe('Werkstatt');
+    list.mockRestore();
   });
 });
 

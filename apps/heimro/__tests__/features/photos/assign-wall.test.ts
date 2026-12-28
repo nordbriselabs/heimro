@@ -72,6 +72,18 @@ describe('the first choice', () => {
     });
   });
 
+  it('offers the walls of a given room instead of the last used wall, and chooses none (#298)', () => {
+    const { choice, propertyId } = startWallChoice(
+      repositories({ findLastUsed: () => NORTH }),
+      null,
+      SECOND_ROOM,
+    );
+
+    expect(propertyId).toBe(SECOND_HOME);
+    expect(choice).toMatchObject({ chosen: null, roomId: SECOND_ROOM });
+    expect(isPickerOpen(choice)).toBe(true);
+  });
+
   it('lets the user choose when the last used wall cannot be read', () => {
     const { choice } = startWallChoice(repositories({ findLastUsed: throwing }), null);
 

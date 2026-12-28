@@ -58,14 +58,18 @@ interface WallChoiceState {
 
 /**
  * @param wall The Wall the photo was taken for; null chooses the last used one.
+ * @param inRoomId Without a `wall`: the Room whose Walls are offered instead, or null.
  * @param mayChange Whether the choice may change now; stable.
  */
 export function useWallChoice(
   { repositories, newId }: ReadyDataAccess,
   wall: Wall | null,
+  inRoomId: EntityId | null,
   mayChange: () => boolean,
 ): WallChoiceControl {
-  const [{ choice: first, propertyId }] = useState(() => startWallChoice(repositories, wall));
+  const [{ choice: first, propertyId }] = useState(() =>
+    startWallChoice(repositories, wall, inRoomId),
+  );
   const [{ choice, failed }, setState] = useState<WallChoiceState>({ choice: first, failed: null });
   const setFailed = (next: FailedWall | null): void =>
     setState((previous) => ({ ...previous, failed: next }));
