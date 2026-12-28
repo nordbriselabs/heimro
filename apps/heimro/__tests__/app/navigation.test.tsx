@@ -61,6 +61,7 @@ import {
 const KITCHEN_ID = '01900000-0000-7000-8000-000000000001';
 const NORTH_WALL_ID = '01900000-0000-7000-8000-000000000002';
 const GUEST_ROOM_ID = '01900000-0000-7000-8000-000000000003';
+const HOUSE_ID = '01900000-0000-7000-8000-0000000000a1';
 const GROUND_FLOOR_ID = '01900000-0000-7000-8000-0000000000b1';
 const MISSING_ID = '01900000-0000-7000-8000-0000000000ff';
 const NORTH_WALL_PHOTO_ID = '01900000-0000-7000-8000-0000000000c1';
@@ -618,6 +619,57 @@ describe('navigation', () => {
     expect(router.getPathname()).toBe('/');
     expect(screen.getByRole('header', { name: 'Haus Muster' })).toBeOnTheScreen();
   });
+
+  it.each([
+    ['"Zuhause bearbeiten"', '/', 'Zuhause bearbeiten', '/property/edit'],
+    ['"Geschosse bearbeiten"', '/', 'Geschosse bearbeiten', '/floor/edit'],
+    [
+      '"Umbenennen" of a floor',
+      `/floor/edit?propertyId=${HOUSE_ID}`,
+      'Erdgeschoss umbenennen',
+      '/floor/rename',
+    ],
+    ['"Umbenennen" of a room', `/room/${KITCHEN_ID}`, 'Umbenennen', '/room/rename'],
+    [
+      '"Bearbeiten" of a wall photo',
+      `/wall/${NORTH_WALL_ID}`,
+      /^Foto vom .*, Rohbau, bearbeiten$/,
+      '/photo/edit',
+    ],
+    [
+      '"Markierungen" in the wall detail',
+      `/wall/${NORTH_WALL_ID}`,
+      /^Markierungen auf Foto vom .*, Rohbau, ansehen$/,
+      '/photo/markings',
+    ],
+    [
+      '"Markierungen" in the full view',
+      `/photo/${NORTH_WALL_PHOTO_ID}`,
+      'Markierungen auf Foto 1 von 1 ansehen',
+      '/photo/markings',
+    ],
+  ])(
+    'opens one form for a double tap on %s, and another one later (#587)',
+    async (_button, initialUrl, name, form) => {
+      const renderedRouter = await renderRouter(ROUTES, { initialUrl });
+      const start = renderedRouter.getPathname();
+      const button = screen.getByRole('button', { name });
+      // Both taps before the next render.
+      await act(() => {
+        button.props.onClick({ stopPropagation: () => undefined });
+        button.props.onClick({ stopPropagation: () => undefined });
+      });
+      expect(renderedRouter.getPathname()).toBe(form);
+
+      // One step back: no second form below the first one.
+      await act(() => router.back());
+      expect(renderedRouter.getPathname()).toBe(start);
+
+      await fireEvent.press(screen.getByRole('button', { name }));
+      expect(renderedRouter.getPathname()).toBe(form);
+    },
+  );
+
   it('opens "Raum anlegen" for a floor ID, not the room detail of an ID "new"', async () => {
     const renderedRouter = await renderRouter(ROUTES, {
       initialUrl: `/room/new?floorId=${GROUND_FLOOR_ID}`,

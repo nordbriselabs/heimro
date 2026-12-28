@@ -7,9 +7,12 @@ import { useCallback, useRef } from 'react';
 
 /**
  * Returns a function that calls `open`, which pushes a screen on top of this one. Until this screen
- * has the focus again, further calls do nothing.
+ * has the focus again, further calls do nothing. Buttons that open different forms for the same data
+ * share one returned function and pass what to open.
  */
-export function useOpenOnce(open: () => void): () => void {
+export function useOpenOnce<Args extends readonly unknown[]>(
+  open: (...args: Args) => void,
+): (...args: Args) => void {
   // A ref, not state: the second tap can come before the next render.
   const opened = useRef(false);
   useFocusEffect(
@@ -17,9 +20,9 @@ export function useOpenOnce(open: () => void): () => void {
       opened.current = false;
     }, []),
   );
-  return () => {
+  return (...args) => {
     if (opened.current) return;
-    open();
+    open(...args);
     opened.current = true;
   };
 }
