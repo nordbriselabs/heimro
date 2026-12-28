@@ -52,7 +52,7 @@ What matters for the decision:
 
 **The app stays closed in all these cases. It opens data only in `data/`, copies no data set, and stores no note
 about another folder.** The start repair keeps trying the rename at every start and at "Erneut versuchen". The
-ways out stay those of ADR-0012 §9, with two gaps to close (below).
+ways out stay those of ADR-0012 §9, with two gaps that are closed since (below).
 
 **In case 3d the code did not do this when this ADR was written.** It could end closed once and open the old data at the
 next start. #441 has changed that (addendum of ADR-0055). Below, "today" for case 3d means the code before #441.
@@ -135,9 +135,9 @@ without a sync.
 1. **"Erneut versuchen"**, closing the app completely, restarting the phone, freeing storage. If the fault is gone,
    the start opens the data that wins.
 2. **Updating the app.** All data is kept, so a later version can open it.
-3. **Sharing a backup.** The backup screen offers the finished manual backups, `safety.zip` and `pending.zip`. Once
-   #289 is there, a new installation, for example on another phone, can restore such a file. Backups are not encrypted
-   (ADR-0012 §11).
+3. **Sharing a backup.** The backup screen offers the finished manual backups, `safety.zip`, `pending.zip` and
+   `kept-<ms>.zip`. Once #289 is there, a new installation, for example on another phone, can restore such a file.
+   Backups are not encrypted (ADR-0012 §11).
 4. **Sharing support data.** It packs `data/`, `data.previous/`, `data.failed/`, `data.discard/`,
    `data.damaged-*/` and `restore-staging/`: each database, its log and the files. Photos and documents can be opened
    with any unzip tool. The app cannot restore it.
@@ -181,12 +181,12 @@ The decision holds for the second case, too. It needs an unreadable file, a rest
 backup, and then a rename that fails for good. That is rarer than every other way into the closed state, while opening
 another folder puts the data of all users at risk. The folder stays complete as it was, and a later version can open it.
 
-**Two gaps today** (#442, #443):
+**Two gaps when this ADR was written, both closed since:**
 
-- **The text** for a failed repair on Home does not name freeing storage or restarting the phone, although both can end
-  the fault.
-- **`kept-<ms>.zip`** is not offered (`SafetyBackupKind` knows only `pending` and `safety`), although ADR-0055 §4 asks
-  for it. An earlier cleanup can have given the last backup of the old data that name.
+- **The text** for a failed repair on Home names freeing storage and restarting the phone, since both can end the
+  fault (#442).
+- **`kept-<ms>.zip`** is offered like `safety.zip`, as ADR-0055 §4 asks (#443). An earlier cleanup can have given the
+  last backup of the old data that name.
 
 **iOS device backup:** `data.previous/`, `data.discard/` and `restore-staging/` after R9 are not excluded, so the closed
 data is in it. **Android:** `allowBackup` is `false`, so there is no system backup. From Android 12 on, the phones of some
@@ -290,7 +290,7 @@ Missing, for #441 (3d):
   may be in it, also if the app ended in between;
 - a power loss takes back any selection of the renames: no folder is lost, and the limit above is held as it is.
 
-Missing, for #444:
+Added by #444, in `restore-recovery-closed.test.ts` (for cases 2 and 3a too) and `backup-screen.test.tsx`:
 
 - cases 1, 3b and 3c over several starts with "Erneut versuchen", from every end of a restore that leads there;
 - in each of them: nothing opens, `toleratedMarkers` is empty, and after the first start no folder, marker or ZIP

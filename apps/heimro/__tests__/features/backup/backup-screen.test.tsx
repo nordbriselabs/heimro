@@ -24,6 +24,7 @@ import {
   type CreateBackupRequest,
   type CreatedBackup,
 } from '../../../services/backup/manual-backup';
+import { findSafetyBackups } from '../../../services/backup/safety-backup-copy';
 import { ShareableZip } from '../../../services/backup/shareable-zip';
 import { SupportDataError } from '../../../services/backup/support-data';
 import type { AskDialog } from '../../../services/dialog';
@@ -39,6 +40,9 @@ import {
   FAKE_DOCUMENT_DIRECTORY,
   type FakeLeftoverFiles,
 } from '../../../test-support/fake-leftover-files';
+import { endProcess, filesOf, startApp } from '../../../test-support/fake-restore-device';
+import { leftoverFilesOf } from '../../../test-support/fake-restore-swap';
+import { endsAfter, swapFrom } from '../../../test-support/restore-ends';
 import { storedZip } from '../../../test-support/stored-zip';
 
 jest.mock('expo-router', () => ({
@@ -1158,6 +1162,36 @@ describe('when an interrupted restore could not be repaired (#305)', () => {
     await alert.press('Teilen');
     await settle();
     expect(writeSupportData).toHaveBeenCalledWith('restore-recovery-failed');
+  });
+
+  // ADR-0056: no safety backup of the old data exists then, only what was there before.
+  it("offers the earlier backups and support data after safety: 'folder' (#444)", async () => {
+    const unchecked = await swapFrom({ safety: 'folder' }, { endsAt: endsAfter('quick check') });
+    const { automatic, started, after } = await startApp(endProcess(unchecked.after), {
+      fails: ({ name }) => name.startsWith('rename data '),
+    });
+    if (automatic?.status !== 'failed' || started?.status.kind !== 'failed') {
+      throw new Error('the app is not closed');
+    }
+    const { failure } = automatic;
+    const { reason } = started.status;
+    expect([failure, reason]).toEqual(['data-aside', 'restore-recovery-failed']);
+    const service = fakeService({
+      noBackupReason: () => 'restore-recovery-failed',
+      repairProblem: () => ({ kind: 'failed', failure }),
+      finishedBackups: () => [{ takenAt: PREVIOUS_MS, shareablePath: PREVIOUS_ZIP }],
+      finishedSafetyBackups: () =>
+        findSafetyBackups(leftoverFilesOf(filesOf(after)), () => undefined),
+    });
+
+    await render(<BackupScreen service={service} />);
+
+    expect(noButton(CREATE)).toBeNull();
+    expect(button(SHARE_PREVIOUS)).toBeOnTheScreen();
+    expect(button('Sicherheits-Backup teilen')).toBeOnTheScreen();
+    expect(noButton('Sicherheits-Backup der unterbrochenen Wiederherstellung teilen')).toBeNull();
+    expect(button(SHARE_SUPPORT_DATA)).toBeOnTheScreen();
+    expect(button(SUPPORT)).toBeOnTheScreen();
   });
 
   it('still warns what the support data holds before it is shared (#442)', async () => {

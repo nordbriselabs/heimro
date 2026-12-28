@@ -10,7 +10,7 @@ import { describe, expect, it } from '@jest/globals';
 
 import { classifyRestoreMarker } from '../../../services/backup/restore-marker';
 import { MAX_UNFINISHED_RECOVERIES } from '../../../services/backup/restore-recovery-guard';
-import { stagingMayHoldEntries } from '../../../services/backup/staging-entries';
+import { findSafetyBackups } from '../../../services/backup/safety-backup-copy';
 import { prepareDataFolder, type DatabaseFiles } from '../../../services/database/data-folder';
 import { databaseLayout } from '../../../services/database/paths';
 import { guardRecord } from '../../../test-support/fake-guard-file';
@@ -39,7 +39,6 @@ import {
   type AppStartOutcome,
   type DeviceState,
   type DeviceStep,
-  type EndsAt,
   type FileChange,
   type SwapRunOutcome,
   type SwapStart,
@@ -54,6 +53,7 @@ import {
   DOCUMENT,
   ENTRY_IDS,
   FAILED,
+  leftoverFilesOf,
   MARKER,
   markerFor,
   PENDING,
@@ -70,30 +70,30 @@ import {
   startUpRow,
   type Setup,
 } from '../../../test-support/fake-restore-swap';
+import {
+  BACKUPS,
+  beforeSwap,
+  copiesOf,
+  endsAfter,
+  endsAtIndex,
+  endsWhen,
+  everyEndOf,
+  expectKept,
+  expectOpens,
+  isUnmarkedStaging,
+  mayHoldEntries,
+  nextStart,
+  selectionsOf,
+  swapFrom,
+  swaps,
+  zipsIn,
+} from '../../../test-support/restore-ends';
 
 const { old: OLD, restored: RESTORED } = ENTRY_IDS;
 
 const VALID = markerText(markerFor('zip'));
 const PARTIAL = `${MARKER}.partial`;
 const PENDING_PARTIAL = `${PENDING}.partial`;
-
-/** The device after R9, right before the swap: old data, staged data and the marker. */
-const beforeSwap = (setup: Setup = {}): DeviceState =>
-  createDeviceState(
-    (files) => void setUpRestore(files, setup),
-    markerText(markerFor(setup.safety ?? 'zip')),
-  );
-
-const swapFrom = (setup: Setup, start?: SwapStart): Promise<SwapRunOutcome> =>
-  runSwap(beforeSwap(setup), markerFor(setup.safety ?? 'zip'), start);
-
-const endsWhen =
-  (matches: (step: DeviceStep) => boolean, when: 'before' | 'after' = 'before'): EndsAt =>
-  (step) =>
-    matches(step) ? when : null;
-const endsAtIndex = (index: number, when: 'before' | 'after'): EndsAt =>
-  endsWhen((step) => step.index === index, when);
-const endsAfter = (name: string): EndsAt => endsWhen((step) => step.name === name, 'after');
 
 /** The app ended between R11's renames: no number yet, so the next start undoes the restore. */
 async function betweenRenames(): Promise<DeviceState> {
@@ -112,50 +112,12 @@ const sizeAt = (state: DeviceState, path: string) => sizeOf(filesOf(state).fileS
 const namesOf = (steps: readonly DeviceStep[]): string[] => steps.map(({ name }) => name);
 const isGuardStep = ({ name }: DeviceStep): boolean => name.startsWith('guard ');
 
-const BACKUPS = doc('backups');
-
-/** The ZIPs in `backups/safety/` with name, size and entry. */
-const zipsIn = (state: DeviceState) =>
-  state.files.filter(([path]) => path.startsWith(real(`${BACKUPS}/safety/`)));
-
-/** How many folders hold `entry`, whatever the folder is called now. */
-function copiesOf(state: DeviceState, entry = ADDED_ENTRY): number {
-  const inFolder = entry.slice(DATA.length);
-  return state.files.filter(([path]) => path.endsWith(inFolder)).length;
-}
-
-/** Every selection of `items` but the empty one: lost changes, singly and together. */
-function selectionsOf<T>(items: readonly T[]): T[][] {
-  return items
-    .reduce<T[][]>((sets, item) => [...sets, ...sets.map((set) => [...set, item])], [[]])
-    .slice(1);
-}
-
-/**
- * Case E of ADR-0055: nothing says that a restore was interrupted, so the start is a normal one.
- * `data/` stays what it is, and the cleanup sets `restore-staging/` aside.
- */
-const isUnmarkedStaging = (state: DeviceState): boolean =>
-  has(state, STAGING) && startUpRow(filesOf(state).fileStat) === 'normal';
-
 /** The data folder that holds `entry`, by its entry, whatever its name is now. */
 function holderOf(state: DeviceState, entry: string): string | undefined {
   const inFolder = entry.slice(DATA.length);
   const path = state.files.find(([name]) => name.endsWith(inFolder))?.[0];
   if (path === undefined) return undefined;
   return filesOf(state).fileStat.tagAt(path.slice(0, -inFolder.length)).id;
-}
-
-/** What the start asks for the text of its notice about `restore-staging/`. */
-function mayHoldEntries(state: DeviceState): Promise<boolean> {
-  const { fileStat, readHeader } = filesOf(state);
-  return stagingMayHoldEntries({
-    documentDirectory: DOCUMENT,
-    list: () => [],
-    exists: (path) => fileStat.lstat(path) !== null,
-    size: (path) => sizeOf(fileStat, path) ?? 0,
-    readHeader,
-  });
 }
 
 /**
@@ -189,44 +151,6 @@ function mayOpen(state: DeviceState, toleratedMarkers?: readonly string[]): bool
   return prepareDataFolder(files, databaseLayout(DOCUMENT), toleratedMarkers) === 'ready';
 }
 
-/** A start kept every data folder and every ZIP, and did nothing that is forbidden. */
-function expectKept(before: DeviceState, outcome: AppStartOutcome): void {
-  expect(outcome.violations).toEqual([]);
-  expect(foldersIn(outcome.after).sort()).toEqual(foldersIn(before).sort());
-  expect(zipsIn(outcome.after)).toEqual(zipsIn(before));
-}
-
-/**
- * One more start with "Erneut versuchen", and the cleanup, which only an open app runs. Every data
- * folder is still there afterwards, whatever its name (ADR-0055 §4).
- */
-async function nextStart(state: DeviceState): Promise<AppStartOutcome & { cleaned: DeviceState }> {
-  const outcome = await startApp(state, { retries: true });
-  expectKept(state, outcome);
-  const { started, after } = outcome;
-  const cleaned =
-    started?.status.kind === 'ready' ? runSession(after, { adds: null }).after : after;
-  expect(foldersIn(cleaned).sort()).toEqual(foldersIn(state).sort());
-  return { ...outcome, cleaned };
-}
-
-/** The app is usable, `data` is open, and nothing of a restore is left to repair. */
-async function expectOpens(state: DeviceState, data: string): Promise<void> {
-  const outcome = await nextStart(endProcess(state));
-  expect(outcome.started?.status.kind).toBe('ready');
-  expect(outcome.after).toMatchObject({ latchHeld: false, openConnections: 1 });
-  if (outcome.automatic !== null) expect(outcome.after.guard).toBeNull();
-  expect(openedIn(outcome.after)).toBe(data);
-  for (const path of [MARKER, ROLLBACK, PREVIOUS, FAILED]) {
-    expect([path, has(outcome.after, path)]).toEqual([path, false]);
-  }
-  const news = outcome.retry ?? outcome.automatic;
-  if (news?.status === 'restored') expect(data).toBe(RESTORED);
-  if (news?.status === 'undone') expect(data).toBe(OLD);
-  expect(openedIn(outcome.cleaned)).toBe(data);
-  expect(foldersIn(outcome.cleaned)).toContain(OLD);
-}
-
 /** A start that touches nothing but its guard file, which it leaves as it was. */
 function expectNothingTouched(outcome: AppStartOutcome, before: DeviceState): void {
   const others = outcome.steps.filter((step) => !isGuardStep(step)).map(({ name }) => name);
@@ -236,41 +160,6 @@ function expectNothingTouched(outcome: AppStartOutcome, before: DeviceState): vo
     kind: 'failed',
     reason: 'restore-recovery-failed',
   });
-}
-
-/** The ways a running restore can go, besides its end: each is one the app can meet. */
-const swaps: readonly (readonly [string, Setup, SwapStart])[] = [
-  ['a ZIP as safety backup', {}, {}],
-  ['restored from safety.zip', {}, { source: 'safety-zip' }],
-  ['the folder fallback', { safety: 'folder' }, {}],
-  ['pending.zip is gone', { pending: false }, {}],
-  ['the check fails', {}, { checkPasses: false }],
-  ['the number cannot be written', {}, { fails: ({ name }) => name === 'commit number' }],
-  ['data/ cannot be renamed', {}, { fails: ({ name }) => name === 'rename data data.previous' }],
-  [
-    'restore-staging/ cannot be renamed',
-    {},
-    { fails: ({ name }) => name === 'rename restore-staging data' },
-  ],
-];
-
-/** Every state a running restore can leave: whole, ended or failed at each step that changes something. */
-async function everyEndOf(setup: Setup, start: SwapStart): Promise<SwapRunOutcome[]> {
-  const whole = await swapFrom(setup, start);
-  expect(whole.violations).toEqual([]);
-  const ends = [whole];
-  for (const { index, changes, waits, name } of whole.steps) {
-    if (!changes && !waits) continue;
-    const isThis = (step: DeviceStep): boolean => step.index === index;
-    ends.push(await swapFrom(setup, { ...start, endsAt: endsWhen(isThis, 'before') }));
-    ends.push(await swapFrom(setup, { ...start, endsAt: endsWhen(isThis, 'after') }));
-    // An open that throws has closed its connection again: the contract of `RestoredDatabase`.
-    for (const failure of name === 'open' ? [true] : [true, 'landed' as const]) {
-      const fails = (step: DeviceStep) => (isThis(step) ? failure : (start.fails?.(step) ?? false));
-      ends.push(await swapFrom(setup, { ...start, fails }));
-    }
-  }
-  return ends;
 }
 
 describe('the app ends at any step of a restore and of the starts, any number of times', () => {
@@ -1310,6 +1199,22 @@ describe('the ZIPs of a restore', () => {
     const ids = zipsIn(cleaned).map(([, entry]) => ('tag' in entry ? entry.tag?.id : undefined));
     expect(ids).toEqual(expect.arrayContaining([ENTRY_IDS.safety, ENTRY_IDS.pending]));
     expect(openedIn(cleaned)).toBe(RESTORED);
+  });
+
+  // P2 and the cleanup build the name `kept-<ms>.zip` on their own, so nothing else ties them to it.
+  it('are found by the backup screen under the names P2 and the cleanup give them (#443)', async () => {
+    const step = 'rename backups/safety/pending.zip backups/safety/safety.zip';
+    const failed = await swapFrom({}, { ...failsAt(step), source: 'safety-zip' });
+    const { cleaned } = await nextStart(endProcess(failed.after));
+
+    const errors: unknown[] = [];
+    const found = findSafetyBackups(leftoverFilesOf(filesOf(cleaned)), (entry) => {
+      errors.push(entry);
+    });
+
+    expect(found).toEqual([{ keptAt: DEVICE_NOW }, { keptAt: CREATED_AT }]);
+    expect(found).toHaveLength(zipsIn(cleaned).length);
+    expect(errors).toEqual([]);
   });
 
   // Security review of #416: with the folder fallback, `pending.zip` is of an earlier restore.
