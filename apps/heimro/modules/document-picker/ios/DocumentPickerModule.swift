@@ -3,8 +3,11 @@
 //
 // - One file, no type filter. The dialog runs in import mode (`asCopy: true`): the system makes a
 //   temporary copy inside the app's own `tmp/` and hands over only that. This module moves it to
-//   `<cache>/DocumentPicker/<uuid>.bin`, so no second copy stays behind, and deletes it after every
-//   error. It never moves or deletes anything outside `tmp/`, so never the user's own file.
+//   `<cache>/DocumentPicker/<uuid>.bin`, so normally no second copy stays behind, and deletes it after
+//   every error. It never moves or deletes anything outside `tmp/`, so never the user's own file.
+// - The system's copy stays in `tmp/` if the app ends before the move or if deleting it fails.
+//   Nothing cleans that up yet: which folder in `tmp/` the system uses is not proven, and nothing
+//   there is deleted on a guess (ADR-0044, "Addition of 2026-12-28 (#635)"; device check in #59).
 // - The name of the picked file is never used: the new name is a random UUID with a fixed ending.
 // - No lasting access to the user's file is asked for or stored.
 // - The dialog runs on the main queue, the move on a queue of its own.
@@ -148,8 +151,8 @@ private final class DialogHandler: NSObject, UIDocumentPickerDelegate,
   }
 }
 
-/// Moves the system's copy into `<cache>/DocumentPicker/` and returns the new path. Whatever
-/// happens, no system copy of `urls` is left when it returns or throws.
+/// Moves the system's copy into `<cache>/DocumentPicker/` and returns the new path. When it returns
+/// or throws, it has tried to delete every system copy of `urls` that is left.
 private func takeOver(_ urls: [URL], cacheDirectory: URL) throws -> String {
   defer { removeSystemCopies(urls) }
   // Anything but a regular file, such as a package folder or a link, is no document.

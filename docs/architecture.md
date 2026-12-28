@@ -380,9 +380,11 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   `apps/heimro/modules/document-picker/` opens the file dialog of the system (`ACTION_OPEN_DOCUMENT`,
   `UIDocumentPickerViewController`) for one file of any type and gives back a copy at
   `<cache>/DocumentPicker/<uuid>.bin`. The name, type and size other apps report are not read, no
-  lasting read permission is stored, and only fixed codes leave the module. On iOS it moves the copy
-  the system made, so none stays behind. Several copies can be in progress, but only one dialog can be
-  open. One adapter may import it, for backups and PDFs; it does not exist yet (#510, #477).
+  lasting read permission is stored, and only fixed codes leave the module. Android refuses a URI of
+  Heimro's own providers and stops a copy that would leave less than 200 MB free. On iOS the module
+  moves the copy the system made; one can still stay behind in `tmp/` (limits: ADR-0044, "Limits we
+  state openly"). Several copies can be in progress, but only one dialog can be open. One adapter may
+  import it, for backups and PDFs; it does not exist yet (#510, #477).
 - **Photos (ADR-0027):** camera (`expo-camera`) and gallery (`expo-image-picker`) images go
   through `expo-image-manipulator` (upright, long edge ≤ 3000 px, JPEG 0.85), then a pure
   TypeScript step in `apps/heimro/domain/photos/` keeps only the JFIF, ICC and Adobe segments,

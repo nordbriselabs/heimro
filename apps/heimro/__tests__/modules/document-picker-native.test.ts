@@ -3,6 +3,7 @@
 // compile nor how they behave; the device checks in #59 do. Each rule is also run on a broken line,
 // so it is known to catch it.
 import { describe, expect, it, jest } from '@jest/globals';
+import { STORAGE_RESERVE_BYTES } from '@nordbrise/home-core';
 
 /** The parts of Node's `fs` the test uses; the app's types leave Node out (`tsconfig.json`). */
 interface NodeFs {
@@ -41,6 +42,41 @@ const FORBIDDEN: readonly RegExp[] = [
 
 const violations = (source: string): string[] =>
   FORBIDDEN.filter((pattern) => pattern.test(source)).map(String);
+
+// The lines of the Kotlin file that #635 rests on.
+const OPEN_DOCUMENT = 'val input = openDocument(context, uri)';
+const OWN_PROVIDER_CHECK =
+  'if (isOwnAuthority(context.packageName, authority)) throw DocumentPickerException(UNREADABLE)';
+const RESERVE_CHECK = 'requireFreeSpace(output, count)';
+const WRITE = 'writeAll(output, buffer, count)';
+
+/** Whether `source` holds every one of `parts`, the first occurrences in this order. */
+function holdsInOrder(source: string, parts: readonly string[]): boolean {
+  const positions = parts.map((part) => source.indexOf(part));
+  return positions.every(
+    (position, index) => position >= 0 && position > (positions[index - 1] ?? -1),
+  );
+}
+
+/** Whether a URI of Heimro's own providers, also one with a user id, is refused before the open. */
+const refusesOwnProviders = (source: string): boolean =>
+  holdsInOrder(source, [OWN_PROVIDER_CHECK, OPEN_DOCUMENT]) &&
+  holdsInOrder(source, [
+    "val provider = authority.substringAfterLast('@')",
+    'return provider == packageName || provider.startsWith("$packageName.")',
+  ]);
+
+/** Whether every write is preceded by the check of the free space, with the reserve of the app. */
+const keepsReserve = (source: string): boolean =>
+  holdsInOrder(source, [
+    RESERVE_CHECK,
+    WRITE,
+    'val space = Os.fstatvfs(output)',
+    'val freeBytes = space.f_bavail * space.f_frsize',
+    'if (freeBytes - count < STORAGE_RESERVE_BYTES) throw DocumentPickerException(STORAGE_FULL)',
+  ]) &&
+  Number(/STORAGE_RESERVE_BYTES = ([\d_]+)L/.exec(source)?.[1]?.replaceAll('_', '')) ===
+    STORAGE_RESERVE_BYTES;
 
 describe('the native files of document-picker', () => {
   it('are one Kotlin and one Swift file, without a manifest that could ask for anything', () => {
@@ -96,6 +132,39 @@ describe('the native files of document-picker', () => {
       expect(/(?:COPIES_FOLDER|copiesFolder) = "([^"]*)"/.exec(source)?.[1]).toBe('DocumentPicker');
       expect(/(?:COPY_ENDING|copyEnding) = "([^"]*)"/.exec(source)?.[1]).toBe('.bin');
     }
+  });
+
+  it('refuse the own providers of the app before the document is opened (Android)', () => {
+    expect(refusesOwnProviders(read(KOTLIN_FILE))).toBe(true);
+  });
+
+  it.each([
+    ['is missing', OWN_PROVIDER_CHECK, ''],
+    ['comes after the open', OWN_PROVIDER_CHECK, `${OPEN_DOCUMENT}\n${OWN_PROVIDER_CHECK}`],
+    ['keeps the user id', "authority.substringAfterLast('@')", 'authority'],
+    ['also matches a longer package name', '"$packageName."', 'packageName'],
+  ])('would fail if the check of the own providers %s', (_case, code, broken) => {
+    const source = read(KOTLIN_FILE);
+    expect(source).toContain(code);
+
+    // A function, because `$` has a meaning in a replacement string.
+    expect(refusesOwnProviders(source.replace(code, () => broken))).toBe(false);
+  });
+
+  it('keep the reserve of ADR-0012 §7 free before every write (Android)', () => {
+    expect(keepsReserve(read(KOTLIN_FILE))).toBe(true);
+  });
+
+  it.each([
+    ['is missing', RESERVE_CHECK, ''],
+    ['comes after the write', `${RESERVE_CHECK}\n      ${WRITE}`, `${WRITE}\n${RESERVE_CHECK}`],
+    ['is smaller', '200_000_000L', '200_000L'],
+    ['ignores the bytes to write', 'freeBytes - count <', 'freeBytes <'],
+  ])('would fail if the reserve %s', (_case, code, broken) => {
+    const source = read(KOTLIN_FILE);
+    expect(source).toContain(code);
+
+    expect(keepsReserve(source.replace(code, () => broken))).toBe(false);
   });
 
   it('throw only codes that index.ts knows', () => {
