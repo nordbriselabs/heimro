@@ -13,6 +13,7 @@ import {
   isDocumentCopyPath,
 } from '../../../services/documents/document-copies';
 import {
+  isDocumentCopy,
   makeDocumentCopy,
   type DocumentCopyFiles,
   type DocumentCopyResult,
@@ -228,6 +229,18 @@ describe('makeDocumentCopy: a copy', () => {
     const document = { ...PDF, filePath: `document/${ID}.jpg` };
     store(document, PDF_BYTES);
     expect(copyOf(await makeCopy(document)).path.endsWith('.pdf')).toBe(true);
+  });
+
+  it('is known by its identity, unlike a look-alike, and cannot be changed', async () => {
+    store(PDF, PDF_BYTES);
+
+    const copy = copyOf(await makeCopy(PDF));
+
+    expect(isDocumentCopy(copy)).toBe(true);
+    expect(Object.isFrozen(copy)).toBe(true);
+    for (const other of [{ ...copy }, copy.path, null, undefined]) {
+      expect(isDocumentCopy(other)).toBe(false);
+    }
   });
 
   it('gives a file its final name only after the check', async () => {

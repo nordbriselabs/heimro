@@ -3,6 +3,7 @@
 // (`test-support/node-expo-platform.ts`). Only the platform modules are replaced. Synthetic data.
 import { afterAll, afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { DOCUMENT_KINDS } from '@nordbrise/home-core';
+import { Platform as ReactNativePlatform } from 'react-native';
 
 import type { CacheCopyFiles } from '../../../services/backup/cache-copies';
 import { removeSharedBackups } from '../../../services/backup/safety-backup-copy';
@@ -12,6 +13,7 @@ import {
   DOCUMENT_COPY_BASE_NAMES,
   documentCopyBaseName,
   DocumentCopiesCleanupFailedError,
+  DocumentGrantsRevokeFailedError,
   isDocumentCopyPath,
   removeDocumentCopies,
   removeDocumentCopiesSafely,
@@ -29,12 +31,15 @@ type Platform = typeof import('../../../test-support/node-expo-platform');
 
 /** The container of the tests; the module mocks below read it on every call. */
 const mockCurrent: { container: NodeContainer | null } = { container: null };
+/** Loads the native `DocumentViewer`; set by the tests of the wiring for the device. */
+const mockLoadViewer = jest.fn<() => { revokeGrants(): void }>();
 
 jest.mock('expo', () => {
   const actual = jest.requireActual<typeof import('expo')>('expo');
   return {
     ...actual,
     requireNativeModule: (name: string) => {
+      if (name === 'DocumentViewer') return mockLoadViewer();
       if (name !== 'StoredFileStat') return actual.requireNativeModule(name);
       const platform = jest.requireActual<Platform>('../../../test-support/node-expo-platform');
       if (mockCurrent.container === null) throw new Error('test: no container');
@@ -318,6 +323,61 @@ describe('removeLiveDocumentCopies, the wiring for the device', () => {
 
     expect(reportError.mock.calls).toEqual([[new DocumentCopiesCleanupFailedError()]]);
     expect(reportError.mock.calls[0]?.[0]).not.toHaveProperty('cause');
+  });
+
+  describe('taking back the read access (ADR-0060 §5)', () => {
+    const revokeNative = jest.fn<() => void>();
+
+    beforeEach(() => {
+      revokeNative.mockReset();
+      mockLoadViewer.mockReset().mockReturnValue({ revokeGrants: revokeNative });
+      putCopies('document-out', ['Heimro-Vertrag.pdf']);
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it('calls the module on Android before anything is deleted', () => {
+      jest.replaceProperty(ReactNativePlatform, 'OS', 'android');
+      const before = container().cacheEntries();
+      let atRevoke: string[] = [];
+      revokeNative.mockImplementation(() => {
+        atRevoke = container().cacheEntries();
+      });
+
+      removeLiveDocumentCopies(reportError);
+
+      expect(revokeNative).toHaveBeenCalledTimes(1);
+      expect(atRevoke).toEqual(before);
+      expect(container().cacheEntries()).toEqual([]);
+      expect(reportError).not.toHaveBeenCalled();
+    });
+
+    it('does not even load the module on iOS', () => {
+      jest.replaceProperty(ReactNativePlatform, 'OS', 'ios');
+
+      removeLiveDocumentCopies(reportError);
+
+      expect(mockLoadViewer).not.toHaveBeenCalled();
+      expect(container().cacheEntries()).toEqual([]);
+    });
+
+    it.each([
+      ['the native call fails', revokeNative],
+      ['the module cannot be loaded', mockLoadViewer],
+    ])('empties the folder all the same and reports a fixed code when %s', (_case, failing) => {
+      jest.replaceProperty(ReactNativePlatform, 'OS', 'android');
+      failing.mockImplementation(() => {
+        throw new Error('test: content://secret/path');
+      });
+
+      removeLiveDocumentCopies(reportError);
+
+      expect(container().cacheEntries()).toEqual([]);
+      expect(reportError.mock.calls).toEqual([[new DocumentGrantsRevokeFailedError()]]);
+      expect(reportError.mock.calls[0]?.[0]).not.toHaveProperty('cause');
+    });
   });
 });
 

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals
 import Constants from 'expo-constants';
 
 import { loadBackupExclusion } from '../../../modules/backup-exclusion';
+import { revokeGrants } from '../../../modules/document-viewer';
 import { loadStoredFileStat } from '../../../modules/stored-file-stat';
 import { RESTORE_RECOVERY_GUARD_FILE } from '../../../services/backup/backup-layout';
 import {
@@ -128,6 +129,8 @@ jest.mock('../../../modules/backup-exclusion', () => ({
   loadBackupExclusion: jest.fn(),
   BackupExclusionUnavailableError: class BackupExclusionUnavailableError extends Error {},
 }));
+// Taking back the read access to document copies; the module is tested in `document-viewer.test.ts`.
+jest.mock('../../../modules/document-viewer', () => ({ revokeGrants: jest.fn() }));
 
 const fake = jest.requireMock<{ __fake: FakeFileSystem }>('expo-file-system').__fake;
 // The start cleanup uses the module only as a `ListingFileStat`; the fake implements that much.
@@ -308,6 +311,45 @@ describe('requestStartCleanup', () => {
       expect(entriesBelow(COPIES)).toEqual([]);
       expect(entriesBelow(DATA)).toEqual([`${DOCS}/data`, `${DOCS}/data/home.db`]);
       expect(consoleError).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['without a restore marker', 'ready', 'done'],
+      ['with a restore marker', 'unexpected', 'not-a-normal-start'],
+    ] as const)(
+      'lose the read access of other apps at a start %s, also when none is left',
+      async (_case, state, end) => {
+        holdStart(state);
+        markFirstScreenShown();
+
+        await expect(requestStartCleanup()).resolves.toBe(end);
+
+        expect(revokeGrants).toHaveBeenCalledTimes(1);
+        expect(consoleError).not.toHaveBeenCalled();
+      },
+    );
+
+    it('are deleted when taking back the access fails, and the log names no path', async () => {
+      holdStart('ready');
+      addFile(COPY);
+      jest.mocked(revokeGrants).mockImplementationOnce(() => {
+        throw new Error(`content://app.documentviewer${COPY}`);
+      });
+      markFirstScreenShown();
+
+      await expect(requestStartCleanup()).resolves.toBe('done');
+
+      expect(entriesBelow(COPIES)).toEqual([]);
+      expect(consoleError.mock.calls).toEqual([
+        [
+          'Start cleanup reported an error',
+          {
+            name: 'DocumentGrantsRevokeFailedError',
+            code: 'documentGrantsRevokeFailed',
+            step: 'document-out-grants',
+          },
+        ],
+      ]);
     });
 
     it('are never deleted through a link, and the log names no path', async () => {

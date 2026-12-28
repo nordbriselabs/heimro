@@ -371,8 +371,11 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   hands a one-time copy in `<cache>/document-out/` to Quick Look (iOS) or to a PDF app through
   `ACTION_VIEW` (Android); Heimro never reads or renders a PDF itself. Its native code accepts only
   the path of such a copy. On Android it has its own `FileProvider`, limited to that folder, and
-  `revokeGrants()` ends every read access given so far. Only fixed codes leave the module. No screen
-  uses it yet (#478).
+  `revokeGrants()` ends every read access given so far. Only fixed codes leave the module. One
+  adapter, `apps/heimro/services/documents/expo-document-viewer.ts`, uses it and hands over only a
+  `DocumentCopy` of a PDF; on Android also only with a confirmation that
+  `document-open-confirmation.ts` creates when the user confirms the notice, good for one call and
+  one document. No screen opens a PDF yet (#478).
 - **Photos (ADR-0027):** camera (`expo-camera`) and gallery (`expo-image-picker`) images go
   through `expo-image-manipulator` (upright, long edge ≤ 3000 px, JPEG 0.85), then a pure
   TypeScript step in `apps/heimro/domain/photos/` keeps only the JFIF, ICC and Adobe segments,
@@ -416,9 +419,12 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   say only the kind of document, and empties the folder; each new copy does that first.
   Three more places empty it, all through `expo-document-copies.ts` and under the data lock: step 1b of
   the start cleanup at every start, with or without a restore marker; the purge's file step if a purged
-  row named a document; and the swap of a restore after its last step. A failure is only reported
+  row named a document; and the swap of a restore after its last step. On Android each of them first
+  takes back the read access of other apps (`revokeGrants()`); if that fails
+  (`documentGrantsRevokeFailed`), the folder is emptied all the same. A failure is only reported
   (`documentCopiesCleanupFailed`) and stops neither the purge nor the restore.
-  Not wired yet: sharing (#478), opening a PDF, and the emptying when the user leaves the document page.
+  Not wired yet: sharing and opening a PDF from a page (#478), and the emptying when the user leaves
+  the document page.
 
 ## Tooling
 
