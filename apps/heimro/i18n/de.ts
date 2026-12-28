@@ -518,7 +518,8 @@ export const de = {
     keep: 'Behalten',
     discard: 'Verwerfen',
   },
-  // A new photo that could not be saved (#293, ADR-0035); one text per kind in `save-photo.ts`. The
+  // A new photo that could not be saved (#293, ADR-0035); one text per kind in
+  // `stored-file-save.ts`, and the same keys as `documentSave` below. The
   // photo exists only in memory until then, so each text without a retry says to add it again,
   // which fits the gallery and the camera. The texts under `unconfirmed` stand in while an attempt
   // may have saved it all the same (ADR-0058): they never say that it is not saved, and ask to look
@@ -567,6 +568,59 @@ export const de = {
         'Ein Speichervorgang konnte nicht sauber abgebrochen werden. Das Foto ist vielleicht trotzdem gespeichert. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und zuerst bei den Fotos der Wand nachsehen. Nur wenn das Foto dort fehlt, es erneut hinzufügen.',
       dataReplaced:
         'Heimro hat die Daten inzwischen neu geladen, zum Beispiel aus einem Backup. Das Foto ist vielleicht trotzdem gespeichert. Zuerst bei den Fotos der Wand nachsehen. Nur wenn das Foto dort fehlt, es erneut hinzufügen.',
+    },
+    action: {
+      retry: 'Erneut versuchen',
+      manageStorage: 'Speicher verwalten',
+    },
+  },
+  // A new document that could not be saved (#476, ADR-0060 §1): the texts of `photoSave` for a
+  // document, whose photo and details exist only in memory until then. While an attempt may have
+  // saved it (`unconfirmed`), its details cannot be changed, so no such text asks for it.
+  documentSave: {
+    notSavedTitle: 'Dokument nicht gespeichert',
+    maybeSavedTitle: 'Speichern nicht bestätigt',
+    restoreRunning:
+      'Gerade läuft eine Wiederherstellung. Das Dokument wurde nicht gespeichert. Es danach erneut hinzufügen.',
+    lowStorage:
+      'Auf dem Gerät sind weniger als {{megabytes}} MB frei. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut versuchen. Heimro dabei nicht schließen, sonst geht dieses Dokument verloren. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
+    storageUnavailable:
+      'Heimro kann gerade nicht auf den Ordner für die Dokumente zugreifen. Erneut versuchen. Klappt es wieder nicht, abbrechen, Heimro ganz schließen und wieder öffnen. Das Dokument dann erneut hinzufügen.',
+    fileNotWritten:
+      'Das Gerät konnte die Datei nicht vollständig speichern. Erneut versuchen. Klappt es wieder nicht, prüfen, ob auf dem Gerät genug Speicher frei ist.',
+    writesBlocked:
+      'Gerade stellt Heimro Daten aus einem Backup wieder her oder schreibt die Daten für den Support. Solange das läuft, speichert Heimro nichts. Warten, bis der Vorgang abgeschlossen ist, dann erneut versuchen.',
+    targetMissing:
+      'Der gewählte Kontakt, der Raum, das Gerät oder das Zuhause ist nicht mehr da oder liegt im Papierkorb, oder Raum und Gerät gehören nicht zusammen. Die Auswahl ändern oder entfernen und erneut versuchen. Oder unter „Mehr“ im Papierkorb nachsehen, den Eintrag wiederherstellen und erneut versuchen.',
+    storageFull:
+      'Auf dem Gerät ist kein Speicher mehr frei. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut versuchen. Heimro dabei nicht schließen, sonst geht dieses Dokument verloren. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
+    rowNotCreated:
+      'Beim Speichern hat das Gerät einen Fehler gemeldet. Erneut versuchen. Klappt es wieder nicht, abbrechen, Heimro ganz schließen und wieder öffnen. Das Dokument dann erneut hinzufügen.',
+    maybeSaved:
+      'Beim Abschließen des Speicherns hat das Gerät einen Fehler gemeldet. Das Dokument ist vielleicht trotzdem gespeichert. Erneut versuchen: Heimro prüft dabei zuerst, ob das Dokument schon gespeichert ist.',
+    restartRequired:
+      'Ein Speichervorgang konnte nicht sauber abgebrochen werden. Bisher Gespeichertes bleibt erhalten, dieses Dokument geht beim Neustart verloren. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und das Dokument erneut hinzufügen.',
+    dataReplaced:
+      'Heimro hat die Daten inzwischen neu geladen, zum Beispiel aus einem Backup. Das Dokument gehörte zum Stand davor und wurde nicht gespeichert. Es erneut hinzufügen.',
+    unconfirmed: {
+      lowStorage:
+        'Das Dokument ist vielleicht schon gespeichert, Heimro konnte es aber nicht bestätigen. Für einen neuen Versuch sind auf dem Gerät weniger als {{megabytes}} MB frei. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut versuchen. Heimro dabei nicht schließen. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
+      storageUnavailable:
+        'Das Dokument ist vielleicht schon gespeichert. Heimro kann das gerade nicht prüfen, weil es nicht auf den Ordner für die Dokumente zugreifen kann. Erneut versuchen. Klappt es wieder nicht, abbrechen, Heimro ganz schließen und wieder öffnen. Dann zuerst unter „Dokumente“ nachsehen. Nur wenn das Dokument dort fehlt, es erneut hinzufügen.',
+      fileNotWritten:
+        'Das Dokument ist vielleicht schon gespeichert, Heimro konnte es aber nicht bestätigen. Beim neuen Versuch konnte das Gerät die Datei nicht vollständig speichern. Erneut versuchen. Klappt es wieder nicht, abbrechen und zuerst unter „Dokumente“ nachsehen. Nur wenn das Dokument dort fehlt, es erneut hinzufügen.',
+      writesBlocked:
+        'Das Dokument ist vielleicht schon gespeichert. Heimro kann das gerade nicht prüfen, weil es Daten aus einem Backup wiederherstellt oder die Daten für den Support schreibt. Warten, bis der Vorgang abgeschlossen ist, dann erneut versuchen.',
+      targetMissing:
+        'Das Dokument ist vielleicht schon gespeichert. Der gewählte Kontakt, der Raum, das Gerät oder das Zuhause ist aber nicht mehr da oder liegt im Papierkorb, oder Raum und Gerät gehören nicht zusammen. Unter „Mehr“ im Papierkorb nachsehen. Liegt der Eintrag dort, ihn wiederherstellen und erneut versuchen: Heimro prüft dabei zuerst, ob das Dokument schon gespeichert ist. Sonst abbrechen und zuerst unter „Dokumente“ nachsehen. Nur wenn das Dokument dort fehlt, es erneut hinzufügen.',
+      storageFull:
+        'Das Dokument ist vielleicht schon gespeichert. Heimro konnte das nicht prüfen, weil auf dem Gerät kein Speicher mehr frei ist. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut versuchen. Heimro dabei nicht schließen. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
+      rowNotCreated:
+        'Das Dokument ist vielleicht schon gespeichert. Beim neuen Versuch hat das Gerät einen Fehler gemeldet. Erneut versuchen. Klappt es wieder nicht, abbrechen, Heimro ganz schließen und wieder öffnen. Dann zuerst unter „Dokumente“ nachsehen. Nur wenn das Dokument dort fehlt, es erneut hinzufügen.',
+      restartRequired:
+        'Ein Speichervorgang konnte nicht sauber abgebrochen werden. Das Dokument ist vielleicht trotzdem gespeichert. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und zuerst unter „Dokumente“ nachsehen. Nur wenn das Dokument dort fehlt, es erneut hinzufügen.',
+      dataReplaced:
+        'Heimro hat die Daten inzwischen neu geladen, zum Beispiel aus einem Backup. Das Dokument ist vielleicht trotzdem gespeichert. Zuerst unter „Dokumente“ nachsehen. Nur wenn das Dokument dort fehlt, es erneut hinzufügen.',
     },
     action: {
       retry: 'Erneut versuchen',
@@ -1802,7 +1856,7 @@ export const de = {
     },
     step: {
       starting: 'Die Wiederherstellung wird vorbereitet …',
-      'waiting-for-save': 'Heimro speichert noch ein Foto. Danach geht es weiter …',
+      'waiting-for-save': 'Heimro speichert noch ein Foto oder Dokument. Danach geht es weiter …',
       copying: 'Das Backup wird kopiert: {{percent}} %',
       checking: 'Das Backup wird geprüft, und die bisherigen Daten werden gesichert …',
       swapping: 'Die Daten werden ausgetauscht …',

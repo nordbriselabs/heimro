@@ -98,7 +98,8 @@ export interface DocumentRepository {
    * first try. The file is written and synced before the row (ADR-0035). What a retry after a
    * failed create does is the app's decision (ADR-0058, ADR-0060 §1), by what this method throws:
    *
-   * - **Certainly nothing stored:** a failed `Result`; `entity-not-found`, `entity-deleted` or
+   * - **Certainly nothing stored** by this call; an earlier try with this `id` may still have stored
+   *   it (ADR-0058): a failed `Result`; `entity-not-found`, `entity-deleted` or
    *   `assignment-mismatch`; `write-failed` at step `begin` or `statement`.
    * - **The row may be stored:** `write-failed` at step `commit`; `rollback-failed`.
    * - **A row with this `id` is stored**, active or in the trash: `entity-exists`. After a retry,

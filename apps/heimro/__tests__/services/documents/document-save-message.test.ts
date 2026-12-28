@@ -1,0 +1,64 @@
+import { describe, expect, it } from '@jest/globals';
+
+import { i18n } from '../../../i18n';
+import { createFormatters } from '../../../i18n/format';
+import { documentSaveFailureMessage } from '../../../services/documents/document-save-message';
+import type { StoredFileSaveFailure } from '../../../services/files/stored-file-save';
+import { photoSaveFailureMessage } from '../../../services/photos/photo-save-message';
+
+const DEPS = { t: i18n.t, formatNumber: createFormatters('de-DE').number };
+const messageOf = (failure: StoredFileSaveFailure, maybeSaved?: boolean) =>
+  documentSaveFailureMessage({ failure, maybeSaved }, DEPS);
+
+/** The next step of every kind; a kind without an entry fails the type check. */
+const EXPECTED: Readonly<Record<StoredFileSaveFailure, string>> = {
+  'restore-running': 'danach erneut hinzufügen',
+  'low-storage': 'weniger als 200 MB frei',
+  'storage-unavailable': 'Ordner für die Dokumente',
+  'file-not-written': 'Datei nicht vollständig',
+  'writes-blocked': 'Warten, bis der Vorgang abgeschlossen ist',
+  'target-missing': 'Die Auswahl ändern oder entfernen und erneut versuchen',
+  'storage-full': 'kein Speicher mehr frei',
+  'row-not-created': 'Fehler gemeldet. Erneut versuchen',
+  'maybe-saved': 'Heimro prüft dabei zuerst, ob das Dokument schon gespeichert ist',
+  'restart-required': 'Heimro ganz schließen',
+  'data-replaced': 'Es erneut hinzufügen',
+};
+const KINDS = Object.keys(EXPECTED) as StoredFileSaveFailure[];
+
+describe('documentSaveFailureMessage', () => {
+  it.each(KINDS)('says for %s what happened and what now, of a document', (failure) => {
+    const { title, message, actions } = messageOf(failure);
+
+    expect(title).toBe(
+      failure === 'maybe-saved' ? 'Speichern nicht bestätigt' : 'Dokument nicht gespeichert',
+    );
+    expect(message).toContain(EXPECTED[failure]);
+    expect(message).not.toMatch(/Wand|(dieses|das) Foto |[/{}]|documentSave/i);
+    expect(actions).toEqual(photoSaveFailureMessage({ failure }, DEPS).actions);
+  });
+
+  it.each(KINDS.filter((kind) => kind !== 'restore-running'))(
+    'never says for %s that a document is not saved while it may be',
+    (failure) => {
+      const { title, message } = messageOf(failure, true);
+
+      expect(title).toBe('Speichern nicht bestätigt');
+      expect(message).toMatch(/Dokument ist vielleicht (schon|trotzdem) gespeichert/);
+      expect(message).not.toMatch(/nicht gespeichert|Dokument verloren|Wand|[/{}]|documentSave/);
+      // Adding it again comes only after looking for it.
+      const [beforeAdding = ''] = message.split('erneut hinzufügen');
+      expect(beforeAdding === message || beforeAdding.includes('„Dokumente“ nachsehen. ')).toBe(
+        true,
+      );
+    },
+  );
+
+  it('asks for no other choice while the details cannot be changed', () => {
+    expect(messageOf('target-missing', true).message).not.toContain('Auswahl');
+  });
+
+  it('never promises that a retry cannot store the document twice (ADR-0058)', () => {
+    expect(KINDS.map((kind) => messageOf(kind).message).join(' ')).not.toContain('doppelt');
+  });
+});

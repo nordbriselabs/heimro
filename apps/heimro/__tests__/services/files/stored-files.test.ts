@@ -9,6 +9,7 @@ import {
 import { InvalidStoredFileNameError } from '../../../services/files/stored-file-path';
 import {
   locateStoredFile,
+  writeStoredDocumentPhoto,
   writeStoredPhoto,
   type StoredFilesDeps,
 } from '../../../services/files/stored-files';
@@ -351,6 +352,33 @@ describe('writeStoredPhoto', () => {
 
     expect(tree.calls.some((call) => call.endsWith(`${DATA}/home.db`))).toBe(false);
     expect(tree.lstat(`${DATA}/home.db`)).toEqual({ type: 'file', size: 4096 });
+  });
+});
+
+describe('writeStoredDocumentPhoto', () => {
+  it('writes, checks and syncs document/<id>.jpg, as a photo (ADR-0060 §1)', async () => {
+    const { tree, writes, sync, deps, save, log } = setUp();
+    const jpeg = verifiedJpeg();
+    const path = `${FILES}/document/${ID}.jpg`;
+
+    const result = await writeStoredDocumentPhoto(save, deps, ID, jpeg);
+
+    expect(result).toEqual({ ok: true, filePath: `document/${ID}.jpg`, size: jpeg.bytes.length });
+    expect(log).toEqual(['write', 'syncToStorage']);
+    expect(Array.from(writes.written.get(path) ?? [])).toEqual(Array.from(jpeg.bytes));
+    expect(sync.calls).toEqual([
+      { filePath: path, topDirectory: DATA, expectedSize: jpeg.bytes.length },
+    ]);
+    expect(tree.lstat(`${FILES}/photo`)).toBeNull();
+  });
+
+  it('refuses an ID that is no lowercase UUID v7 before any file access', async () => {
+    const { writes, deps, save } = setUp();
+
+    await expect(
+      writeStoredDocumentPhoto(save, deps, '../home', verifiedJpeg()),
+    ).rejects.toBeInstanceOf(InvalidStoredFileNameError);
+    expect(writes.calls).toEqual([]);
   });
 });
 
