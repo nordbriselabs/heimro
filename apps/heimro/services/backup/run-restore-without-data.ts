@@ -30,8 +30,13 @@
  * | the latch was held by an earlier run         | deleted            | locked, needs restart | held     |
  * | the number may have landed, or the rename    | stays, or `data/`  | locked                | released |
  * | failed                                       |                    |                       |          |
- * | a connection may be open, or an error that   | stays              | locked, needs restart | held     |
- * | no contract names                            |                    |                       |          |
+ * | R4–R7 could not close their connection       | stays              | locked, needs restart | released |
+ * | (`check-connection`): step 3 never ran       |                    |                       |          |
+ * | the connection of step 4 may be open         | stays              | locked, needs restart | held     |
+ * | an error that no contract names              | stays, or `data/`  | locked, needs restart | held if  |
+ * |                                              |                    |                       | taken    |
+ * | another start took the slot after the rename | is `data/`         | locked, needs restart | held     |
+ * | (`start-refused`)                            |                    |                       |          |
  *
  * "Locked" is `restore-recovery-failed`. Whatever stays, the start repair finishes it by the number
  * alone (ADR-0057 §3), also in this process if no connection can be open.
@@ -43,9 +48,13 @@
  * which asks for the latch (ADR-0046 §1). Strictly, that holds from step 3 on: the check of R4 to R7 has a
  * connection to `restore-staging/home.db` open as well, before the latch is taken. A repair after a reload in
  * that time may rename the folder under it. That costs no data of the user: the folder has no number and
- * no entry of theirs, and the picked backup is only read. Only after a database start whose connection
- * could not be closed is no such name left, so then `restore-check.started` is created
- * (`leaveNameForReload`, ADR-0046 §5).
+ * no entry of theirs, and the picked backup is only read. It is the same after `check-connection`.
+ *
+ * If this run keeps the latch and that name is not there, it creates `restore-check.started`
+ * (`leaveNameForReload`, ADR-0046 §5; ADR-0057, addendum):
+ * - after a database start whose connection could not be closed, and after `start-refused`;
+ * - if a connection may be open, or after an error no contract names, and `restore-staging/` is gone or
+ *   something sits at `data/`, or neither can be looked up.
  *
  * **Logs:** only fixed names through `report`, as `run-restore.ts`. Pure over injected dependencies;
  * `expo-restore-without-data.ts` wires the device. No screen calls it yet (#518).
@@ -523,7 +532,20 @@ function restartRequired<Connection>(
   if (isFinal) rememberFinishedRestore(scope);
   const repairCanGoOn = !requiresRestart(locked);
   if (repairCanGoOn) releaseLatch(run);
+  else if (run.latch !== null && !hasNameForReload(run)) {
+    leaveNameForReload(run.options.files, run.report);
+  }
   return stopped(cause, isFinal, repairCanGoOn);
+}
+
+/** Whether `restore-staging/` without `data/` leads the next runtime to the latch. False in doubt. */
+function hasNameForReload<Connection>({ entries, paths }: Run<Connection>): boolean {
+  try {
+    return !entries.isFree(paths.staging) && entries.isFree(paths.data);
+  } catch {
+    // One name more only costs one more look of the repair.
+    return false;
+  }
 }
 
 const stopped = (

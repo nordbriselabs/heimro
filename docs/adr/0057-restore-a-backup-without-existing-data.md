@@ -338,3 +338,18 @@ For #371 (running restore):
 - On a device (#115 or its successor): the whole flow, and the end of the app right before the rename.
 
 **Revisit** when files and folders can be synced (#156), or if support sees copies of lost data that a user missed later.
+
+## Addendum 2026-12-28: when `restore-check.started` is created after all (#371)
+
+The tests ask for "no `restore-check.started`, in every outcome". The check never creates it (section 2, R12). But a latch
+that stays held works after a JavaScript reload only if a name on the device leads to it (ADR-0046 §5), and section 2 names
+only `restore-staging/` without `data/`. If the running restore keeps its latch and that name is not there, the next runtime
+would open `data/home.db` next to a connection that may still be open. So the restore then creates `restore-check.started`,
+as the normal restore does:
+
+- The database start after the rename left a connection that could not be closed, or the slot was taken by another start.
+- A connection may be open, or an error came that no contract names, and `restore-staging/` is gone, something sits at `data/`,
+  or that cannot be looked up.
+
+In every other outcome the file is not created. It is empty and says nothing about the data: after a real restart the latch
+is free, the start goes by the number as in section 3, and the file is deleted.

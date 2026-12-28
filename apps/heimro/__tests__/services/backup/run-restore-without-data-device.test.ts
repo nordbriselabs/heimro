@@ -144,7 +144,7 @@ const { liveDataAccess } = jest.requireActual<
 const { loadStoredFileStat } = jest.requireActual<
   typeof import('../../../modules/stored-file-stat')
 >('../../../modules/stored-file-stat');
-const { File, FileMode, Paths } =
+const { Directory, File, FileMode, Paths } =
   jest.requireMock<ReturnType<Platform['createNodeFileSystem']>>('expo-file-system');
 const { openDatabaseSync } =
   jest.requireMock<ReturnType<Platform['createNodeSqlite']>>('expo-sqlite');
@@ -764,6 +764,33 @@ describe('an end that is not a success', () => {
     expect(heldDatabase()?.status.kind).toBe('ready');
   });
 
+  it.each([
+    ['restart', null],
+    ['retry', 'restored'],
+  ] as const)(
+    'finishes if the rename landed although it reported an error: %s',
+    async (how, told) => {
+      once(RENAME, () => {
+        new Directory(inDocuments(STAGING)).rename('data');
+        failWithPath();
+      });
+
+      expect((await restore()).outcome).toMatchObject({
+        status: 'restart-required',
+        cause: 'R11-staging',
+        restored: true,
+        repairCanGoOn: true,
+      });
+      expect(topEntries()).not.toContain(STAGING);
+      expect(expectNoUnfinishedData(documents())).toBe(true);
+      expect(container().latchHeld).toBe(false);
+
+      // After a restart it is a normal start, with nothing to tell.
+      expect(await goOn(how)).toBe(told);
+      expect(heldDatabase()?.status.kind).toBe('ready');
+    },
+  );
+
   it.each(['restart', 'retry'] as const)(
     'finishes if the number landed although the write failed: %s',
     async (how) => {
@@ -955,6 +982,76 @@ describe('an end that is not a success', () => {
     });
     expect(topEntries()).toContain(STAGING);
     expect(container().latchHeld).toBe(true);
+    // The staging without data/ is the name that leads to the latch.
+    expect(topEntries()).not.toContain('restore-check.started');
+  });
+
+  /** A JavaScript reload: the next runtime must ask for the latch, and open nothing. */
+  async function expectReloadAsksForLatch(): Promise<void> {
+    expect(container().latchHeld).toBe(true);
+    expect(topEntries()).toContain('restore-check.started');
+    globalThis.__nordbriseWalloryLiveDatabase = undefined;
+    globalThis.__nordbriseWalloryDataLock = undefined;
+    const left = documents();
+    expect(liveRestoreRecoveryNeed()).toBe('needed');
+    expect(await runLiveRestoreRecovery(Promise.resolve())).toMatchObject({
+      status: 'failed',
+      failure: 'latch-held',
+    });
+    expect(documents()).toEqual(left);
+  }
+
+  it('leaves a name if an error no contract names finds data/ in place', async () => {
+    const onCommitting = (): void => {
+      new Directory(inDocuments(STAGING)).rename('data');
+      jest.spyOn(Date, 'now').mockImplementationOnce(() => {
+        throw new Error('test: no clock');
+      });
+    };
+
+    expect((await restore({ onCommitting })).outcome).toMatchObject({ cause: 'unexpected' });
+
+    expect(topEntries()).not.toContain(STAGING);
+    await expectReloadAsksForLatch();
+  });
+
+  it.each<[string, () => void]>([
+    ['data/ is there too', () => makeFolder(inDocuments('data'))],
+    ['the state cannot be read', () => undefined],
+  ])('leaves a name if the connection may be open and %s', async (label, change) => {
+    let isChecked = false;
+    let isClosing = false;
+    mockCurrent.beforeCall = (call) => {
+      isChecked ||= call === `sql ${STAGING} PRAGMA quick_check`;
+      if (isClosing && label.startsWith('the state') && call === `lstat ${STAGING}`) failWithPath();
+      if (!isChecked || call !== 'close home.db') return;
+      isClosing = true;
+      change();
+      failWithPath();
+    };
+
+    expect((await restore()).outcome).toMatchObject({ cause: 'rollback-close', restored: true });
+
+    mockCurrent.beforeCall = () => undefined;
+    expect(topEntries()).toContain(STAGING);
+    await expectReloadAsksForLatch();
+  });
+
+  it('never takes the latch if R4 to R7 cannot close their connection', async () => {
+    let isInCheck = false;
+    mockCurrent.beforeCall = (call) => {
+      isInCheck ||= call === `sql ${STAGING} PRAGMA integrity_check`;
+      if (isInCheck && call === 'close home.db') failWithPath();
+    };
+
+    expect((await restore()).outcome).toMatchObject({
+      status: 'restart-required',
+      cause: 'check-connection',
+      repairCanGoOn: false,
+    });
+    expect(container().latchHeld).toBe(false);
+    expect(topEntries()).toContain(STAGING);
+    expect(topEntries()).not.toContain('restore-check.started');
   });
 
   it('keeps the latch and leaves a name if the new start cannot close its connection', async () => {
@@ -1002,6 +1099,7 @@ describe('an end that is not a success', () => {
       repairCanGoOn: false,
     });
     expect(container().latchHeld).toBe(true);
+    expect(topEntries()).toContain('restore-check.started');
   });
 
   it('tells the user and keeps the lock if the check hangs', async () => {
