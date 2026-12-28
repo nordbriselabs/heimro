@@ -160,6 +160,12 @@ describe('supportMailUrl with a diagnosis', () => {
     ]);
   });
 
+  it('carries the code of document copies that could not be deleted (ADR-0060 §8)', () => {
+    expect(diagnosisLines({ code: 'documentCopiesCleanupFailed' })).toEqual([
+      'code: documentCopiesCleanupFailed',
+    ]);
+  });
+
   it('carries the step and reason of a backup snapshot that found its target taken (B2)', () => {
     const lines = diagnosisLines({
       code: 'snapshot-failed',

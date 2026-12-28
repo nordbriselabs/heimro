@@ -76,6 +76,7 @@ export interface RemoveDocumentCopiesOptions {
 export class DocumentGrantsRevokeFailedError extends Error {
   override readonly name = 'DocumentGrantsRevokeFailedError';
   readonly code = 'documentGrantsRevokeFailed';
+  readonly step = 'document-out-grants';
 
   constructor() {
     super('taking back the read access to the document copies failed');
@@ -93,16 +94,17 @@ export class DocumentOutFolderUnexpectedError extends Error {
 }
 
 /**
- * What a caller of `removeDocumentCopies` reports if that threw (ADR-0060 §8). Holds no `cause`: a
- * native message can name a path.
+ * What a caller of `removeDocumentCopies` reports if that threw (ADR-0060 §8). `message` is fixed and
+ * holds no path. A `cause` is optional and never logged (ADR-0025 §6), since a native message can name
+ * a path: give one only to a reporter that logs nothing but fixed identifiers.
  */
 export class DocumentCopiesCleanupFailedError extends Error {
   override readonly name = 'DocumentCopiesCleanupFailedError';
   readonly code = 'documentCopiesCleanupFailed';
   readonly step = 'document-out';
 
-  constructor() {
-    super('deleting the document copies failed');
+  constructor(options?: { readonly cause: unknown }) {
+    super('deleting the document copies failed', options);
   }
 }
 

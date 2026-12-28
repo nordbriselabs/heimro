@@ -47,6 +47,8 @@ const KNOWN_NAMES: ReadonlySet<string> = new Set([
   'EntryNotAFileError',
   'KeepMarkNotConfirmedError',
   'BlockedNoteNotReadBackError',
+  // Emptying `<cache>/document-out/` (ADR-0060 §8).
+  'DocumentCopiesCleanupFailedError',
   // Guard, swap, marker and latch.
   'RestoreRecoveryGuardError',
   'RestoreSwapPathRefusedError',

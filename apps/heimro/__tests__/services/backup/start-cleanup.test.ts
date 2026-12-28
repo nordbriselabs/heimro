@@ -31,6 +31,12 @@ import {
   StartCleanupGuardError,
   type GuardFile,
 } from '../../../services/backup/start-cleanup-guard';
+import {
+  DocumentCopiesCleanupFailedError,
+  DocumentGrantsRevokeFailedError,
+  DocumentOutFolderUnexpectedError,
+  removeDocumentCopies as emptyDocumentOut,
+} from '../../../services/documents/document-copies';
 import type { ReportDeviceBackup } from '../../../services/files/backup-exclusion';
 import { createCaptureLock, type CaptureLock } from '../../../services/photos/capture-lock';
 import { processCapturedPhoto } from '../../../services/photos/photo-pipeline';
@@ -94,6 +100,7 @@ describe('runStartCleanup', () => {
   let emptyCamera: jest.Mock<() => void>;
   let emptyImageManipulator: jest.Mock<() => void>;
   let removeSharedBackups: jest.Mock<() => void>;
+  let removeDocumentCopies: jest.Mock<(report: (error: unknown) => void) => void>;
   let endRestoreBlockedNote: jest.Mock<() => void>;
   let excludeFromDeviceBackup: jest.Mock<(report: ReportDeviceBackup) => void>;
 
@@ -117,6 +124,7 @@ describe('runStartCleanup', () => {
       emptyCamera,
       emptyImageManipulator,
       removeSharedBackups,
+      removeDocumentCopies,
       endRestoreBlockedNote,
       runLeftoverCleanup,
       excludeFromDeviceBackup,
@@ -170,6 +178,11 @@ describe('runStartCleanup', () => {
     });
     removeSharedBackups = jest.fn<() => void>(() => {
       // Step 1b runs behind the guard and under the data lock (ADR-0044).
+      expect(guardFile.text).toBe(JSON.stringify({ build: BUILD, attempts: 1 }));
+      expect(lock.isBusy()).toBe(true);
+    });
+    removeDocumentCopies = jest.fn<(report: (error: unknown) => void) => void>(() => {
+      // Step 1b runs behind the guard and under the data lock (ADR-0060 §8).
       expect(guardFile.text).toBe(JSON.stringify({ build: BUILD, attempts: 1 }));
       expect(lock.isBusy()).toBe(true);
     });
@@ -440,6 +453,164 @@ describe('runStartCleanup', () => {
       await expect(runStartCleanup(options())).resolves.toBe('skipped-by-guard');
 
       expect(removeSharedBackups).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('emptying <cache>/document-out/ (ADR-0060 §8, §9 guard 8, step 1b)', () => {
+    const CACHE = '/app/Caches';
+    const COPIES = `${CACHE}/document-out`;
+    const PDF_COPY = `${COPIES}/${'a'.repeat(32)}/Heimro-Rechnung.pdf`;
+    const PARTIAL_COPY = `${COPIES}/${'b'.repeat(32)}/Heimro-Vertrag.jpg.partial`;
+    const STORED_DOCUMENT =
+      '/app/Documents/data/files/document/0194f3a2-7c1e-7abc-8def-0123456789ab.pdf';
+    let files: FakePipelineFolderFiles;
+    let revokeGrants: jest.Mock<() => void>;
+
+    /** The step over the fake cache with the real link-safe removal. */
+    function realStep(): Partial<StartCleanupOptions> {
+      return {
+        removeDocumentCopies: (report) =>
+          emptyDocumentOut({ files, revokeGrants, reportError: report }),
+      };
+    }
+
+    const fail = (): never => {
+      throw new Error(`${SECRET}: EIO`);
+    };
+
+    beforeEach(() => {
+      files = createFakePipelineFolderFiles(CACHE);
+      files.addFile(STORED_DOCUMENT);
+      files.addFile(PDF_COPY);
+      files.addFile(PARTIAL_COPY);
+      revokeGrants = jest.fn<() => void>(() => {
+        // The access is taken back while the copies are still there (ADR-0060 §5).
+        expect(files.has(PDF_COPY)).toBe(true);
+      });
+    });
+
+    it.each([true, false])('leaves no copy, on a normal start: %s', async (normal) => {
+      normalStart = normal;
+      markShown();
+
+      await runStartCleanup(options(realStep()));
+
+      expect(files.has(COPIES)).toBe(false);
+      expect(files.has(STORED_DOCUMENT)).toBe(true);
+      expect(revokeGrants).toHaveBeenCalledTimes(1);
+      expect(reportError).not.toHaveBeenCalled();
+    });
+
+    it('runs after shared-backup/ and before steps 1c and 2', async () => {
+      markShown();
+
+      await expect(runStartCleanup(options())).resolves.toBe('done');
+
+      const [step = 0] = removeDocumentCopies.mock.invocationCallOrder;
+      expect(removeSharedBackups.mock.invocationCallOrder[0]).toBeLessThan(step);
+      expect(step).toBeLessThan(endRestoreBlockedNote.mock.invocationCallOrder[0] ?? 0);
+      expect(step).toBeLessThan(runLeftoverCleanup.mock.invocationCallOrder[0] ?? 0);
+      // The checks inside the default step (guard entered, data lock held) passed.
+      expect(reportError).not.toHaveBeenCalled();
+    });
+
+    it('runs although shared-backup/ and every step before it failed', async () => {
+      for (const step of [
+        removeSupportData,
+        emptyPhotoPipeline,
+        emptyImagePicker,
+        emptyCamera,
+        emptyImageManipulator,
+        removeSharedBackups,
+      ]) {
+        step.mockImplementation(fail);
+      }
+      markShown();
+
+      await expect(runStartCleanup(options(realStep()))).resolves.toBe('done');
+
+      expect(files.has(COPIES)).toBe(false);
+      expect(reportError).toHaveBeenCalledTimes(6);
+    });
+
+    it('reports its failure with fixed identifiers and skips no other step', async () => {
+      files.addFile(`${COPIES}/Dachrechnung.pdf`);
+      markShown();
+
+      await expect(runStartCleanup(options(realStep()))).resolves.toBe('done');
+
+      expect(files.has(`${COPIES}/Dachrechnung.pdf`)).toBe(true);
+      expect(files.has(PDF_COPY)).toBe(false);
+      for (const step of [
+        removeSupportData,
+        emptyPhotoPipeline,
+        emptyImagePicker,
+        emptyCamera,
+        emptyImageManipulator,
+        removeSharedBackups,
+        endRestoreBlockedNote,
+        runLeftoverCleanup,
+        excludeFromDeviceBackup,
+      ]) {
+        expect(step).toHaveBeenCalledTimes(1);
+      }
+      expect(guardFile.text).toBeNull();
+      expect(reportError).toHaveBeenCalledTimes(1);
+      const reported = reportError.mock.calls[0]?.[0] as DocumentCopiesCleanupFailedError;
+      expect(reported).toBeInstanceOf(DocumentCopiesCleanupFailedError);
+      expect(reported.cause).toBeInstanceOf(DocumentOutFolderUnexpectedError);
+      expect(reported.message).toBe('deleting the document copies failed');
+      expect(describeStartCleanupError(reported)).toEqual({
+        name: 'DocumentCopiesCleanupFailedError',
+        code: 'documentCopiesCleanupFailed',
+        step: 'document-out',
+      });
+    });
+
+    it('deletes nothing without FileStat, and the later steps still run', async () => {
+      files.stat.failOn('lstat', COPIES, new Error(`${SECRET}: FileStat unavailable`));
+      markShown();
+
+      await expect(runStartCleanup(options(realStep()))).resolves.toBe('done');
+
+      expect(files.has(PDF_COPY)).toBe(true);
+      expect(files.has(PARTIAL_COPY)).toBe(true);
+      expect(files.calls).toEqual([]);
+      expect(runLeftoverCleanup).toHaveBeenCalledTimes(1);
+      const described = reportError.mock.calls.map(([error]) => describeStartCleanupError(error));
+      expect(described).toEqual([
+        {
+          name: 'DocumentCopiesCleanupFailedError',
+          code: 'documentCopiesCleanupFailed',
+          step: 'document-out',
+        },
+      ]);
+    });
+
+    it('deletes the copies although the read access could not be taken back', async () => {
+      revokeGrants.mockImplementation(fail);
+      markShown();
+
+      await expect(runStartCleanup(options(realStep()))).resolves.toBe('done');
+
+      expect(files.has(COPIES)).toBe(false);
+      expect(reportError.mock.calls).toEqual([[expect.any(DocumentGrantsRevokeFailedError)]]);
+      expect(describeStartCleanupError(reportError.mock.calls[0]?.[0])).toEqual({
+        name: 'DocumentGrantsRevokeFailedError',
+        code: 'documentGrantsRevokeFailed',
+        step: 'document-out-grants',
+      });
+    });
+
+    it('is not done when the guard skips the run', async () => {
+      guardFile.text = JSON.stringify({ build: BUILD, attempts: 2 });
+      markShown();
+
+      await expect(runStartCleanup(options(realStep()))).resolves.toBe('skipped-by-guard');
+
+      expect(revokeGrants).not.toHaveBeenCalled();
+      expect(files.has(PDF_COPY)).toBe(true);
+      expect(files.calls).toEqual([]);
     });
   });
 
