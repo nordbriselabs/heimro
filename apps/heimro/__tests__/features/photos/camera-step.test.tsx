@@ -31,6 +31,7 @@ import {
 import {
   fakeReadAccess,
   syntheticFloor,
+  syntheticProperty,
   syntheticRoom,
   syntheticWall,
 } from '../../../test-support/fake-read-access';
@@ -143,6 +144,7 @@ type Setup = ReturnType<typeof setUp>;
 
 async function openWall({ service }: Setup) {
   const access = fakeReadAccess({
+    properties: [syntheticProperty(PROPERTY_ID, 'Testhaus')],
     floors: [syntheticFloor(FLOOR_ID, PROPERTY_ID, 'Erdgeschoss', 0)],
     rooms: [syntheticRoom(ROOM_ID, 'Küche', FLOOR_ID)],
     walls: [syntheticWall(WALL_ID, ROOM_ID, 'Nordwand')],

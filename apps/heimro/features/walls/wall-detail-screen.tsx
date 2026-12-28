@@ -17,11 +17,13 @@
  *
  * "Foto aufnehmen" (#295) opens the camera, "Foto aus der Galerie" (#294) the system's picker. The
  * camera, the photo's progress and the save step (`PhotoCaptureView`) take the place of the Wall
- * until the photo is saved or given up; the Wall is then read anew. Nothing else is written here.
+ * until the photo is saved or given up; the Wall is then read anew. In the save step the user can
+ * choose another Wall (#296); its page then opens above this one, so the user sees the photo there.
+ * Nothing else is written here.
  */
-import type { Photo, Wall } from '@nordbrise/home-core';
-import { router } from 'expo-router';
-import { useCallback, useState } from 'react';
+import type { EntityId, Photo, Wall } from '@nordbrise/home-core';
+import { router, useIsFocused } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
@@ -57,6 +59,9 @@ import {
 /** Android's minimum touch target, as in `ActionButton`. */
 const MIN_TOUCH_TARGET = 48;
 
+/** The route of this screen, for another Wall. */
+const WALL_ROUTE = '/wall/[wallId]';
+
 /** The edge of a photo's square preview. */
 const PREVIEW_SIZE = 72;
 
@@ -79,6 +84,15 @@ export function WallDetailScreen({ wallId, resolveUri, photoCapture }: WallDetai
   // Above the frame, which reads the Wall again on every return: a failed read then replaces what
   // is below it, and must not take an unsaved photo with it.
   const capture = usePhotoCapture<WallPhotoTarget>(photoCapture);
+  /** The other Wall a photo of this page was saved to, until its page is open. */
+  const [savedTo, setSavedTo] = useState<EntityId | null>(null);
+  // The save can end while another tab is open, which must stay in front.
+  const isFocused = useIsFocused();
+  useEffect(() => {
+    if (savedTo === null || !isFocused) return;
+    setSavedTo(null);
+    router.push({ pathname: WALL_ROUTE, params: { wallId: savedTo } });
+  }, [savedTo, isFocused]);
   if (isCaptureShown(capture.state)) {
     return (
       <PhotoCaptureView
@@ -93,6 +107,10 @@ export function WallDetailScreen({ wallId, resolveUri, photoCapture }: WallDetai
             wall={target.wall}
             access={target.access}
             service={photoCapture}
+            onSaved={(wallOfPhoto) => {
+              capture.close();
+              if (wallOfPhoto !== target.wall.id) setSavedTo(wallOfPhoto);
+            }}
             onClose={capture.close}
           />
         )}

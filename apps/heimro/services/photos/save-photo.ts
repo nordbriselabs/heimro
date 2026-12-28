@@ -24,7 +24,8 @@ import type { ProcessedPhoto } from './photo-pipeline';
 
 /**
  * What the user confirmed. Fixed for the whole save: a create that failed without a clear answer may
- * have stored exactly this.
+ * have stored exactly this. For another wall, stage or note after an attempt that certainly stored
+ * nothing, the caller ends this save and opens a new one.
  */
 export interface PhotoSaveRequest {
   readonly photo: ProcessedPhoto;
@@ -39,7 +40,7 @@ export interface PhotoSaveRequest {
 
 /** What a save needs. */
 export interface PhotoSaveDeps extends StoredFileSaveDeps {
-  readonly photos: Pick<PhotoRepository, 'create'>;
+  readonly photos: Pick<PhotoRepository, 'create' | 'findById'>;
 }
 
 /** Why an attempt failed, or the save did not start; `photoSaveFailureMessage` has the texts. */
@@ -57,6 +58,11 @@ export interface PhotoSave {
    * the same one; after `saved` every call gets that outcome again.
    */
   save(): Promise<PhotoSaveOutcome>;
+  /**
+   * Whether an attempt with an unclear outcome stored the photo after all; true ends the save as
+   * saved. Asked before the user gives the photo up. Never throws: a failed read answers false.
+   */
+  confirmStored(): boolean;
   /**
    * Ends the save: the confirmed discard or the lost screen (ADR-0035 "When an open save ends").
    * Drops the photo. Idempotent, and without effect once the photo is saved.
@@ -108,6 +114,13 @@ export function openPhotoSave(request: PhotoSaveRequest, deps: PhotoSaveDeps): P
         if (outcome.kind !== 'saved') return outcome;
         saved ??= { kind: 'saved', photoId: outcome.id };
         return saved;
+      },
+      confirmStored: () => {
+        try {
+          return save.confirmStored((id) => deps.photos.findById(id) !== null);
+        } catch {
+          return false;
+        }
       },
       end: save.end,
     },

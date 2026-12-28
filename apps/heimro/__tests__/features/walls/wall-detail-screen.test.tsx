@@ -41,6 +41,7 @@ jest.mock('expo-router', () => ({
   useFocusEffect: jest.requireActual<typeof import('../../../test-support/fake-focus')>(
     '../../../test-support/fake-focus',
   ).fakeUseFocusEffect,
+  useIsFocused: () => true,
 }));
 
 const ROOM_ID = '01900000-0000-7000-8000-000000000001';

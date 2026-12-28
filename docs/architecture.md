@@ -395,7 +395,12 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   each attempt writes the file, then creates the row, and never deletes a file. On the wall page,
   "Foto aus der Galerie" (#294) and "Foto aufnehmen" (#295) pick or take the photo
   (`features/photos/use-photo-capture.ts`), process it and then show the save step in the same
-  route, so the photo stays in that screen's memory. The camera is on only while its screen
+  route, so the photo stays in that screen's memory. In the save step
+  (`features/photos/save-photo-step.tsx`, #296) the user chooses the wall, the stage and a note; it
+  starts with the wall of the page, or without one with the last used wall
+  (`WallRepository.findLastUsed`). A new wall is stored at once with one tap, whatever becomes of the
+  photo. Input changed after an attempt that certainly stored nothing goes to a new save; after an
+  unclear one it is locked (ADR-0058). The camera is on only while its screen
   (`features/photos/camera-step.tsx`) is the one the user sees. The camera is the only permission,
   asked for when that screen first opens, with the same German purpose text in both config plugins;
   microphone and photo library stay off on

@@ -88,6 +88,7 @@ function setUp(over: Partial<PhotoSaveDeps> = {}) {
   /** What the next creates do besides storing: throw, before or after the row is stored. */
   const plans: { readonly error: unknown; readonly applied: boolean }[] = [];
   let duringCreate: () => void = () => undefined;
+  let readError: Error | null = null;
   const photos: PhotoSaveDeps['photos'] = {
     create: (id, input) => {
       log.push(`create ${id}`);
@@ -99,6 +100,11 @@ function setUp(over: Partial<PhotoSaveDeps> = {}) {
       rows.set(id, input);
       if (plan !== undefined) throw plan.error;
       return { ok: true, value: { id, ...input } as unknown as Photo };
+    },
+    findById: (id) => {
+      if (readError !== null) throw readError;
+      const input = rows.get(id);
+      return input === undefined ? null : ({ id, ...input } as unknown as Photo);
     },
   };
   const ids = [FIRST_ID, SECOND_ID, THIRD_ID];
@@ -153,6 +159,9 @@ function setUp(over: Partial<PhotoSaveDeps> = {}) {
       return start.save;
     },
     failCreate: (error: unknown, applied = false) => plans.push({ error, applied }),
+    failReads: (error: Error | null) => {
+      readError = error;
+    },
     onCreate: (hook: () => void) => {
       duringCreate = hook;
     },
@@ -641,10 +650,73 @@ describe('a failed create', () => {
 
   it('counts a refusal by home-core as not created', async () => {
     const test = setUp({
-      photos: { create: () => ({ ok: false, error: { code: 'validation', issues: [] } as never }) },
+      photos: {
+        create: () => ({ ok: false, error: { code: 'validation', issues: [] } as never }),
+        findById: () => null,
+      },
     });
 
     await expect(test.open().save()).resolves.toEqual(failedWith('row-not-created'));
+  });
+});
+
+describe('asking whether an unclear save worked after all', () => {
+  /** A save whose create ended at its COMMIT; `applied`: the row is stored all the same. */
+  async function unclear(applied: boolean) {
+    const test = setUp();
+    test.failCreate(COMMIT_FAILED, applied);
+    const save = test.open();
+    await expect(save.save()).resolves.toEqual(failedWith('maybe-saved'));
+    return { test, save };
+  }
+
+  it('finds the stored photo and ends the save as saved', async () => {
+    const { test, save } = await unclear(true);
+
+    expect(save.confirmStored()).toBe(true);
+
+    expect(test.guard.startRestore()).toEqual({ started: true });
+    save.end();
+    expect(save.confirmStored()).toBe(true);
+    await expect(save.save()).resolves.toEqual({ kind: 'saved', photoId: FIRST_ID });
+    expect(test.rows.size).toBe(1);
+  });
+
+  it.each<[string, boolean, (test: ReturnType<typeof setUp>) => void]>([
+    ['has no row', false, () => undefined],
+    ['cannot be read', true, (test) => test.failReads(platformError())],
+    ['has a damaged file', true, (test) => test.tree.addFile(pathOf(FIRST_ID), 3)],
+  ])('stays open when the photo %s', async (_case, applied, prepare) => {
+    const { test, save } = await unclear(applied);
+    prepare(test);
+
+    expect(save.confirmStored()).toBe(false);
+
+    expect(test.guard.startRestore()).toEqual({ started: false, reason: 'save-open' });
+    await expect(save.save()).resolves.toMatchObject({ kind: 'saved' });
+  });
+
+  it('answers no before the first attempt, while a retry runs and after the end', async () => {
+    const fresh = setUp().open();
+    expect(fresh.confirmStored()).toBe(false);
+
+    const { save } = await unclear(true);
+    const retry = save.save();
+    expect(save.confirmStored()).toBe(false);
+    await retry;
+
+    const { save: ended } = await unclear(true);
+    ended.end();
+    expect(ended.confirmStored()).toBe(false);
+  });
+
+  it('answers no after an attempt that certainly stored nothing', async () => {
+    const test = setUp();
+    test.sync.rejectNext(platformError());
+    const save = test.open();
+    await save.save();
+
+    expect(save.confirmStored()).toBe(false);
   });
 });
 
@@ -741,6 +813,7 @@ describe('the end of a save', () => {
           end();
           return result();
         },
+        findById: () => null,
       },
     });
     const save = test.open();

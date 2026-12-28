@@ -39,6 +39,7 @@ import {
   fakeReadAccess,
   syntheticFloor,
   syntheticPhoto,
+  syntheticProperty,
   syntheticRoom,
   syntheticWall,
 } from '../../../test-support/fake-read-access';
@@ -116,6 +117,7 @@ function setUp(over: Partial<PhotoCaptureService> = {}) {
   /** What the next creates throw, before or after the row is stored. */
   const createPlans: { readonly error: unknown; readonly applied: boolean }[] = [];
   const reads = fakeReadAccess({
+    properties: [syntheticProperty(PROPERTY_ID, 'Testhaus')],
     floors: [syntheticFloor(FLOOR_ID, PROPERTY_ID, 'Erdgeschoss', 0)],
     rooms: [syntheticRoom(ROOM_ID, 'Küche', FLOOR_ID)],
     walls: [syntheticWall(WALL_ID, ROOM_ID, 'Nordwand')],
@@ -125,17 +127,18 @@ function setUp(over: Partial<PhotoCaptureService> = {}) {
   let ids = 0;
   const repositories = {
     ...reads.repositories,
-    floor: {
-      findById: (id: EntityId) =>
-        id === FLOOR_ID ? syntheticFloor(FLOOR_ID, PROPERTY_ID, 'Erdgeschoss', 0) : null,
-    },
     wall: {
+      listByRoom: (roomId: EntityId) => {
+        if (wallReads.error !== null) throw wallReads.error;
+        return wallReads.gone ? [] : reads.repositories.wall.listByRoom(roomId);
+      },
       findById: (id: EntityId) => {
         if (wallReads.error !== null) throw wallReads.error;
         return wallReads.gone ? null : reads.repositories.wall.findById(id);
       },
     },
     photo: {
+      findById: (id: EntityId) => rows.find((row) => row.id === id) ?? null,
       listByWall: (wallId: EntityId) => rows.filter((row) => row.wallId === wallId),
       create: (id: EntityId, input: PhotoInput) => {
         const plan = createPlans.shift();
@@ -721,7 +724,8 @@ describe('saving the photo', () => {
     await press('Speichern');
     expect(await screen.findByRole('header', { name: 'Foto nicht gespeichert' })).toBeOnTheScreen();
     expect(screen.getByRole('radio', { name: 'Fertig' })).toBeChecked();
-    expect(screen.getByRole('radio', { name: 'Rohbau' })).toBeDisabled();
+    // Surely nothing is stored, so the input can still be changed.
+    expect(screen.getByRole('radio', { name: 'Rohbau' })).toBeEnabled();
     expect(shownText()).not.toContain('IMG_0815');
     expect(setup.rows).toEqual([]);
 
@@ -759,9 +763,25 @@ describe('saving the photo', () => {
     expect(setup.rows).toHaveLength(1);
   });
 
-  it('giving up an unclear save asks to look, and the wall shows the photo if it is stored', async () => {
+  it('giving up an unclear save shows the photo as saved if it is stored', async () => {
     const setup = setUp();
     setup.failCreate(COMMIT_FAILED, true);
+    await openSaveStep(setup);
+    await press('Speichern');
+    await screen.findByRole('header', { name: 'Speichern nicht bestätigt' });
+
+    await press('Abbrechen');
+
+    expect(alert.shown().map(({ title }) => title)).toEqual(['Foto ist gespeichert']);
+    expect(screen.getByRole('header', { name: 'Vor dem Verputzen, 1 Foto' })).toBeOnTheScreen();
+    expect(restoreMayStart(setup)).toBe(true);
+    await alert.press('OK');
+    expect(setup.rows).toHaveLength(1);
+  });
+
+  it('giving up an unclear save asks to look if Heimro does not find the photo', async () => {
+    const setup = setUp();
+    setup.failCreate(COMMIT_FAILED);
     await openSaveStep(setup);
     await press('Speichern');
     await screen.findByRole('header', { name: 'Speichern nicht bestätigt' });
@@ -771,7 +791,40 @@ describe('saving the photo', () => {
     expect(alert.last().message).toContain('vielleicht schon gespeichert');
     await alert.press('Verwerfen');
 
-    expect(screen.getByRole('header', { name: 'Vor dem Verputzen, 1 Foto' })).toBeOnTheScreen();
+    expect(screen.getByText('An dieser Wand gibt es noch keine Fotos.')).toBeOnTheScreen();
+  });
+
+  it('while an unclear save may have stored it, nothing of the input can be changed', async () => {
+    const setup = setUp();
+    setup.failCreate(COMMIT_FAILED);
+    await openSaveStep(setup);
+
+    await press('Speichern');
+    await screen.findByRole('header', { name: 'Speichern nicht bestätigt' });
+
+    expect(screen.getByRole('radio', { name: 'Rohbau' })).toBeDisabled();
+    expect(screen.getByLabelText('Notiz (freiwillig)')).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Andere Wand wählen' })).toBeNull();
+    expect(screen.getByText('Wand: Nordwand')).toBeOnTheScreen();
+    expect(screen.getByText('lassen sich gerade nicht ändern', { exact: false })).toBeVisible();
+  });
+
+  it('a change after a failed save is what the next attempt stores, once', async () => {
+    const setup = setUp();
+    setup.failCreate(new WritesBlockedError());
+    await openSaveStep(setup);
+    await press('Speichern');
+    await screen.findByRole('header', { name: 'Foto nicht gespeichert' });
+
+    await fireEvent.press(screen.getByRole('radio', { name: 'Rohbau' }));
+    await fireEvent.changeText(screen.getByLabelText('Notiz (freiwillig)'), 'Leitung links');
+    await press('Erneut versuchen');
+
+    await screen.findByRole('header', { name: 'Rohbau, 1 Foto' });
+    expect(setup.rows).toEqual([
+      expect.objectContaining({ stage: 'shell', note: 'Leitung links' }),
+    ]);
+    expect(restoreMayStart(setup)).toBe(true);
   });
 
   it('keeps the photo while the wall is in the trash, and saves it once it is back', async () => {
@@ -780,7 +833,7 @@ describe('saving the photo', () => {
     setup.wallReads.gone = true;
 
     await press('Speichern');
-    expect(await screen.findByText('Unter „Mehr“ im Papierkorb', { exact: false })).toBeVisible();
+    expect(await screen.findByText('unter „Mehr“ im Papierkorb', { exact: false })).toBeVisible();
     expect(setup.writes.calls).toEqual([]);
 
     // Nothing was tried with the first stage, so it can still be changed.
@@ -904,7 +957,7 @@ describe('leaving a photo that is not saved (ADR-0035)', () => {
     const { title, message } = alert.last();
     expect(title).toBe('Foto verwerfen?');
     expect(message).toMatch(/vielleicht/i);
-    expect(message).toContain('zuerst bei den Fotos der Wand nachsehen');
+    expect(message).toContain('zuerst bei den Fotos der gewählten Wand nachsehen');
     expect(message).not.toMatch(/nicht (in Heimro )?gespeichert|gerade/);
   };
 
@@ -940,7 +993,9 @@ describe('leaving a photo that is not saved (ADR-0035)', () => {
     await screen.findByRole('header', { name: 'Speichern nicht bestätigt' });
     await alert.press('Verwerfen');
 
-    expect(alert.shown()).toHaveLength(1);
+    // It was stored after all, and the user is told.
+    expect(alert.shown()).toHaveLength(2);
+    expect(alert.last().title).toBe('Foto ist gespeichert');
     expect(screen.getByRole('header', { name: 'Vor dem Verputzen, 1 Foto' })).toBeOnTheScreen();
   });
 

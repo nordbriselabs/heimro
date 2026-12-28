@@ -10,7 +10,7 @@ import type { ValidationIssue } from '@nordbrise/home-core';
 import type { ParseKeys } from 'i18next';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { ActionButton } from '../ui/action-button';
 import {
@@ -20,6 +20,7 @@ import {
   useAnnouncement,
 } from '../ui/save-failure';
 import { useSaveLock } from '../ui/save-lock';
+import { SuggestionChips } from '../ui/suggestion-chips';
 import type { RoomRecheck, RoomSaveOutcome } from './save-room';
 
 /** Android's minimum touch target, as in `ActionButton`. */
@@ -146,19 +147,11 @@ export function RoomNameForm({
       {suggestions === null || suggestions.names.length === 0 || writesHidden ? null : (
         <View style={styles.field}>
           <Text style={styles.label}>{t('roomCreate.suggestionsLabel')}</Text>
-          <View style={styles.suggestions}>
-            {suggestions.names.map((suggestion) => (
-              <Pressable
-                key={suggestion}
-                accessibilityRole="button"
-                accessibilityHint={suggestions.hint}
-                onPress={() => pickSuggestion(suggestion)}
-                style={({ pressed }) => [styles.suggestion, pressed ? styles.pressed : null]}
-              >
-                <Text style={styles.suggestionText}>{suggestion}</Text>
-              </Pressable>
-            ))}
-          </View>
+          <SuggestionChips
+            names={suggestions.names}
+            hint={suggestions.hint}
+            onPick={pickSuggestion}
+          />
         </View>
       )}
 
@@ -202,19 +195,6 @@ const styles = StyleSheet.create({
   form: { gap: 20 },
   field: { gap: 8 },
   label: { fontSize: 16, fontWeight: '600' },
-  suggestions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  suggestion: {
-    minHeight: MIN_TOUCH_TARGET,
-    justifyContent: 'center',
-    paddingHorizontal: 16,
-    borderRadius: 24,
-    borderWidth: 1,
-    // 4.8:1 on white, as the text input: a control's border needs 3:1 (WCAG 1.4.11).
-    borderColor: '#6B7280',
-    backgroundColor: '#F4F6FA',
-  },
-  pressed: { backgroundColor: '#DDE3EE' },
-  suggestionText: { fontSize: 16, color: '#1A1A1A' },
   input: {
     minHeight: MIN_TOUCH_TARGET,
     paddingHorizontal: 12,

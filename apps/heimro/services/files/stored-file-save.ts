@@ -139,6 +139,12 @@ export interface StoredFileSave<Row> {
    */
   readonly usesNextRow: boolean;
   /**
+   * For a user who gives up after an unclear create: whether the row is stored after all, with its
+   * whole file (ADR-0035 §5 point 3). True ends the save as saved. False says nothing new, also while
+   * an attempt runs. Writes nothing; an error of `hasRow` reaches the caller.
+   */
+  confirmStored(hasRow: (id: EntityId) => boolean): boolean;
+  /**
    * Ends the save: the confirmed discard or the lost screen (ADR-0035 "When an open save ends").
    * Drops the content. Idempotent, and without effect once the row is stored.
    */
@@ -255,8 +261,19 @@ export function openStoredFileSave<Content extends object, Row>(
 
   const isRowFixed = (): boolean => synced !== null && mayHaveRow.has(synced.id);
 
+  const confirmStored = (hasRow: (id: EntityId) => boolean): boolean => {
+    if (saved !== null) return true;
+    if (!open.isOpen || running !== null || synced === null || !isRowFixed()) return false;
+    // Needs no capture lock: the orphan cleanup deletes no file that a row names.
+    if (!hasRow(synced.id) || lookAtFile(deps.files, synced) !== 'whole') return false;
+    saved = { kind: 'saved', id: synced.id };
+    end();
+    return true;
+  };
+
   return {
     save,
+    confirmStored,
     get isRowFixed() {
       return isRowFixed();
     },

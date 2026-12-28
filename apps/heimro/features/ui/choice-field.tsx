@@ -30,6 +30,8 @@ export interface ChoiceFieldProps {
   readonly label: string;
   /** The entry that chooses nothing, such as "Kein Raum". */
   readonly none: string;
+  /** One has to be chosen: `none` only says that none is yet, and is no entry. */
+  readonly isRequired?: boolean;
   readonly groups: readonly ChoiceGroup[];
   readonly chosen: EntityId | null;
   readonly onChoose: (id: EntityId | null) => void;
@@ -50,6 +52,7 @@ export interface ChoiceFieldProps {
 export function ChoiceField({
   label,
   none,
+  isRequired = false,
   groups,
   chosen,
   onChoose,
@@ -107,7 +110,7 @@ export function ChoiceField({
         <View style={styles.list}>
           {children?.(() => setOpen(false))}
           <View accessibilityRole="radiogroup" accessibilityLabel={label} style={styles.list}>
-            {entry(null, none, null)}
+            {isRequired ? null : entry(null, none, null)}
             {groups.map(({ title, choices }, index) => (
               // The groups have no identity of their own and hold no state.
               <View key={index} style={styles.list}>
