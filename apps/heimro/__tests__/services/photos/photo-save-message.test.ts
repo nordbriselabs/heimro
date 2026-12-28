@@ -58,13 +58,17 @@ describe('photoSaveFailureMessage', () => {
     },
   );
 
-  it.each([false, true])(
+  it.each([
+    [false, 'Oben eine andere Wand wählen und speichern.'],
+    // The wall cannot be changed then: the photo may be stored at it.
+    [true, 'an einer anderen Wand erneut hinzufügen'],
+  ])(
     'leads to the trash and to another wall when the wall is gone (maybe saved: %s)',
-    (maybeSaved) => {
+    (maybeSaved, otherWall) => {
       const { message } = photoSaveFailureMessage({ failure: 'target-missing', maybeSaved }, DEPS);
 
-      expect(message).toContain('Unter „Mehr“ im Papierkorb nachsehen.');
-      expect(message).toContain('an einer anderen Wand erneut hinzufügen');
+      expect(message).toMatch(/unter „Mehr“ im Papierkorb nachsehen\./i);
+      expect(message).toContain(otherWall);
       // There is no screen with the photos of the whole home.
       expect(message).not.toContain('Fotos des Zuhauses');
     },

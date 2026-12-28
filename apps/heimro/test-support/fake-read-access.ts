@@ -1,7 +1,7 @@
 /**
  * A `ready` data access for Jest whose repositories answer only the reads the screens use
  * (`property.list`, `floor.findById`, `floor.listByProperty`, `room.listByFloor`, `room.findById`,
- * `wall.findById`, `photo.findById`, `photo.listByWall`, `annotation.listByPhoto`,
+ * `wall.findById`, `wall.listByRoom`, `photo.findById`, `photo.listByWall`, `annotation.listByPhoto`,
  * `measurement.listByAnnotation`, `calibration.getByPhoto`, `photoAlignment.getByPair`,
  * `document.listByProperty`, `device.listByProperty`, `contact.listByProperty`, `hint.isSeen`) from
  * fixed lists. The lists
@@ -289,7 +289,10 @@ export function fakeReadAccess(data: FakeReadData): DataAccess {
       listByFloor: (floorId: EntityId) =>
         (data.rooms ?? []).filter((room) => room.floorId === floorId),
     },
-    wall: { findById: (id: EntityId) => data.walls?.find((wall) => wall.id === id) ?? null },
+    wall: {
+      findById: (id: EntityId) => data.walls?.find((wall) => wall.id === id) ?? null,
+      listByRoom: (roomId: EntityId) => (data.walls ?? []).filter((wall) => wall.roomId === roomId),
+    },
     photo: {
       findById: (id: EntityId) => data.photos?.find((photo) => photo.id === id) ?? null,
       listByWall: (wallId: EntityId) =>

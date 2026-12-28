@@ -20,6 +20,11 @@ export interface DiscardQuestion {
   readonly about: 'unsaved' | 'saving' | 'maybe-saved' | 'none';
   /** Drops the photo and shows the page the photo began on. */
   readonly discard: () => void;
+  /**
+   * Asked first while `maybe-saved`: whether it turned out to be saved. True leaves without the
+   * question; what the user sees then is the caller's.
+   */
+  readonly settle?: () => boolean;
   /** Whose texts: the part of `de.ts` that asks; both have the same keys. */
   readonly texts?: 'photoDiscard' | 'documentDiscard';
 }
@@ -34,6 +39,7 @@ const MESSAGES = {
 export function useDiscardQuestion({
   about,
   discard,
+  settle,
   texts = 'photoDiscard',
 }: DiscardQuestion): () => void {
   const { t } = useTranslation();
@@ -42,6 +48,7 @@ export function useDiscardQuestion({
   const leave = async (): Promise<void> => {
     if (about === 'none') return discard();
     if (isAsking.current) return;
+    if (about === 'maybe-saved' && settle?.() === true) return;
     isAsking.current = true;
     const choice = await askWithAlert({
       title: t(`${texts}.title`),

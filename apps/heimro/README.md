@@ -173,7 +173,8 @@ Expo Router, the routes in `app/` (spec → "Screens and navigation", #305):
   `floor/rename?floorId=…` (`features/floors/`), `room/new?floorId=…` and `room/rename?roomId=…`
   (`features/rooms/`), `room/[roomId]` and `wall/[wallId]` (also adds a photo from the
   camera or the gallery: taken or picked, processed and saved on this route, never without
-  "Speichern", and dropped only after "Foto verwerfen?", `features/photos/`), `photo/[photoId]`
+  "Speichern", and dropped only after "Foto verwerfen?", `features/photos/`; before "Speichern" the
+  photo can go to another or a new wall, whose page then opens), `photo/[photoId]`
   (full view) and
   `photo/edit?photoId=…` (note and stage, `features/photos/`), `photo/markings?photoId=…` (the
   photo editor with the stored markings, where a line or polyline of one of the eight utilities is

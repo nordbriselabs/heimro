@@ -501,13 +501,42 @@ export const de = {
       report: 'Problem melden',
     },
   },
-  // The save step of a new photo (#294): the wall it goes to and its stage. The wall's name is the
-  // user's; it goes in as a value, never as a key.
+  // The save step of a new photo (#294, #296): the wall it goes to, its stage, date and note. The
+  // names are the user's; they go in as values, never as keys. The date comes formatted.
   photoSaveStep: {
     title: 'Foto speichern',
     wall: 'Wand: {{name}}',
+    room: 'Raum: {{room}}, {{floor}}',
+    changeWall: 'Andere Wand wählen',
+    wallLabel: 'Wand',
+    wallGone:
+      'Die Wand „{{name}}“ gibt es nicht mehr, oder sie liegt im Papierkorb. Eine andere Wand wählen. Oder unter „Mehr“ im Papierkorb nachsehen und sie dort wiederherstellen. Das Foto bleibt so lange hier.',
+    wallMissing: 'Die Wand für das Foto fehlt. Oben einen Raum und eine Wand wählen.',
+    roomLabel: 'Raum',
+    noRoomChosen: 'Noch kein Raum gewählt',
+    // The buttons of `toTrash`, `createRoom` and "Geschoss anlegen" open a screen above the step.
+    noHome:
+      'In Heimro gibt es gerade kein Zuhause. Liegt es im Papierkorb, es dort wiederherstellen und mit „Home“ hierher zurückkehren. Das Foto bleibt so lange hier. Sonst abbrechen, unter „Home“ ein Zuhause anlegen und das Foto erneut hinzufügen.',
+    toTrash: 'Zum Papierkorb',
+    noFloor:
+      'Noch kein Geschoss angelegt. Zuerst ein Geschoss anlegen, dann einen Raum. Das Foto bleibt so lange hier.',
+    noRoom: 'Noch kein Raum angelegt. Zuerst einen Raum anlegen. Das Foto bleibt so lange hier.',
+    createRoom: 'Raum anlegen in {{floor}}',
+    noWalls: 'In diesem Raum gibt es noch keine Wand. Einen Vorschlag antippen legt sie an.',
+    newWall: 'Neue Wand',
+    newWallHint: 'Legt die Wand mit diesem Namen an und wählt sie für das Foto.',
+    otherWall: 'Wand mit eigenem Namen anlegen',
     stageLabel: 'Stufe',
-    stageHint: 'Die Stufe lässt sich nach dem Speichern über „Bearbeiten“ ändern.',
+    takenAt: 'Aufgenommen am {{date}}',
+    editHint: 'Stufe und Notiz lassen sich nach dem Speichern über „Bearbeiten“ ändern.',
+    // While a save whose outcome is open may have stored the photo with this input.
+    inputFixed:
+      'Wand, Stufe und Notiz lassen sich gerade nicht ändern, weil das Foto vielleicht schon damit gespeichert ist. Stufe und Notiz lassen sich nach dem Speichern über „Bearbeiten“ ändern.',
+    // In place of "Foto verwerfen?" where Heimro finds that an unconfirmed save worked.
+    storedTitle: 'Foto ist gespeichert',
+    stored:
+      'Das Speichern hat doch geklappt. Das Foto liegt an der gewählten Wand. Soll es nicht bleiben, es dort löschen.',
+    storedOk: 'OK',
     save: 'Speichern',
     saving: 'Foto wird gespeichert …',
     cancel: 'Abbrechen',
@@ -522,9 +551,9 @@ export const de = {
     // Asked while the save runs. The save can end while the question is open, and the text stays, so
     // it must be true whichever way the save ends.
     saving:
-      'Das Speichern hat schon begonnen. Vielleicht bleibt das Foto trotz „Verwerfen“ gespeichert. Danach zuerst bei den Fotos der Wand nachsehen. Nur wenn es dort fehlt, es erneut hinzufügen.',
+      'Das Speichern hat schon begonnen. Vielleicht bleibt das Foto trotz „Verwerfen“ gespeichert. Danach zuerst bei den Fotos der gewählten Wand nachsehen. Nur wenn es dort fehlt, es erneut hinzufügen.',
     maybeSaved:
-      'Das Foto ist vielleicht schon gespeichert. Nach dem Verwerfen zuerst bei den Fotos der Wand nachsehen. Nur wenn es dort fehlt, es erneut hinzufügen.',
+      'Das Foto ist vielleicht schon gespeichert. Nach dem Verwerfen zuerst bei den Fotos der gewählten Wand nachsehen. Nur wenn es dort fehlt, es erneut hinzufügen.',
     keep: 'Behalten',
     discard: 'Verwerfen',
   },
@@ -585,7 +614,7 @@ export const de = {
     writesBlocked:
       'Gerade stellt Heimro Daten aus einem Backup wieder her oder schreibt die Daten für den Support. Solange das läuft, speichert Heimro nichts. Warten, bis der Vorgang abgeschlossen ist, dann erneut versuchen.',
     targetMissing:
-      'Die Wand für das Foto gibt es nicht mehr, oder sie liegt im Papierkorb. Unter „Mehr“ im Papierkorb nachsehen. Liegt sie dort, einzeln oder mit ihrem Raum oder Geschoss, sie wiederherstellen und erneut versuchen. Sonst abbrechen und das Foto an einer anderen Wand erneut hinzufügen.',
+      'Die Wand für das Foto gibt es nicht mehr, oder sie liegt im Papierkorb. Oben eine andere Wand wählen und speichern. Oder unter „Mehr“ im Papierkorb nachsehen. Liegt sie dort, einzeln oder mit ihrem Raum oder Geschoss, sie wiederherstellen und erneut versuchen. Das Foto bleibt so lange hier.',
     storageFull:
       'Auf dem Gerät ist kein Speicher mehr frei. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut versuchen. Heimro dabei nicht schließen, sonst geht dieses Foto verloren. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
     rowNotCreated:
