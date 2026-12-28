@@ -143,11 +143,12 @@ export function fakeDeviceStore(data: FakeDeviceStoreData): FakeDeviceStore {
       };
     });
 
-  const { property, contact } = base.access.repositories;
+  const { property, contact, document } = base.access.repositories;
   const repositories = {
     property,
     contact: {
       ...contact,
+      findById: (id: EntityId) => read('contact', () => contact.findById(id)),
       listByProperty: (id: EntityId) => read('contact', () => contact.listByProperty(id)),
     },
     floor: {
@@ -162,8 +163,11 @@ export function fakeDeviceStore(data: FakeDeviceStoreData): FakeDeviceStore {
         read('device', () => devices.find((device) => device.id === id) ?? null),
       listByProperty: (propertyId: EntityId) =>
         devices.filter((device) => device.propertyId === propertyId),
+      listByContact: (contactId: EntityId) =>
+        devices.filter((device) => device.contactId === contactId),
     },
     document: {
+      ...document,
       listByProperty: () => data.documents ?? [],
       listByDevice: (deviceId: EntityId) =>
         read('document', () => (data.documents ?? []).filter((one) => one.deviceId === deviceId)),

@@ -12,7 +12,7 @@ import { Text } from 'react-native';
 
 import { format } from '../../i18n/format';
 import type { Repositories } from '../../services/data-access/guarded-repositories';
-import { requestNewContact } from '../contacts/new-contact-request';
+import { useNewContactRequest } from '../contacts/new-contact-request';
 import { useLinkChoices, type LinkChoices } from '../documents/link-choices';
 import { ContactField, RoomField } from '../documents/link-fields';
 import { ActionButton } from '../ui/action-button';
@@ -116,6 +116,7 @@ export function DeviceForm({ device, propertyId, target, repositories, onSaved }
       lock.show(Object.keys(rest).length === 0 ? null : { kind: 'invalid', issues: rest });
     }
   };
+  const createContact = useNewContactRequest(propertyId, ({ id }) => change('contactId', id));
 
   const issues: DeviceIssues = outcome?.kind === 'invalid' ? outcome.issues : {};
   const issueText = (field: DeviceField): string | null => {
@@ -194,7 +195,7 @@ export function DeviceForm({ device, propertyId, target, repositories, onSaved }
         {...linkField('contactId')}
         read={choices.contacts}
         hint={keepsGoneContact ? t('deviceForm.contactInTrash') : null}
-        onCreate={() => requestNewContact(propertyId, (contact) => change('contactId', contact.id))}
+        onCreate={createContact}
       />
       {/* Multi-line (spec "Field types and conventions"): the return key adds a line. */}
       <FormTextField {...textField('note')} multiline />

@@ -14,6 +14,7 @@ import * as DocumentsStackLayout from '../../app/(tabs)/documents/_layout';
 import ContactDetailRoute from '../../app/(tabs)/documents/contact/[contactId]';
 import EditContactRoute from '../../app/(tabs)/documents/contact/edit';
 import CreateContactRoute from '../../app/(tabs)/documents/contact/new';
+import DeviceDetailRoute from '../../app/(tabs)/documents/device/[deviceId]';
 import EditDeviceRoute from '../../app/(tabs)/documents/device/edit';
 import CreateDeviceRoute from '../../app/(tabs)/documents/device/new';
 import DocumentsTab from '../../app/(tabs)/documents/index';
@@ -251,6 +252,7 @@ const ROUTES = {
   '(tabs)/documents/contact/[contactId]': ContactDetailRoute,
   '(tabs)/documents/contact/new': CreateContactRoute,
   '(tabs)/documents/contact/edit': EditContactRoute,
+  '(tabs)/documents/device/[deviceId]': DeviceDetailRoute,
   '(tabs)/documents/device/new': CreateDeviceRoute,
   '(tabs)/documents/device/edit': EditDeviceRoute,
   '(tabs)/more/_layout': MoreStackLayout,

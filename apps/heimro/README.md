@@ -223,9 +223,11 @@ Expo Router, the routes in `app/` (spec → "Screens and navigation", #305):
   (`features/ui/use-discard-changes.ts`). The page calls, writes and opens the website after a tap
   only, and never opens a stored text: `contact-address.ts` builds the `tel:`, `mailto:` or `https:`
   address from checked parts, or none, and then the text stays without a button. The form's
-  hint uses the same check. "+ Gerät" opens `device/new?propertyId=…`, a tap on a device
-  `device/edit?deviceId=…` (`features/devices/`, one form for both, until a device has a page of its
-  own). Changing it is one call, `device.change`, so fields, room, contact and the documents that
+  hint uses the same check. "+ Gerät" opens `device/new?propertyId=…`, a tap on a device, also
+  on a contact's page, its page `device/[deviceId]` with its room, contact and documents, and
+  "Bearbeiten" there `device/edit?deviceId=…` (`features/devices/`, one form for both). Both pages
+  share `features/documents/detail-page.tsx`; a part that cannot be read never hides the rest.
+  Changing a device is one call, `device.change`, so fields, room, contact and the documents that
   move along are stored together or not at all. The room, the contact and the day come from parts a
   document's form can use too: `features/documents/link-fields.tsx`, `features/ui/choice-field.tsx`
   and `features/ui/day-text.ts` (reads "3.2.2027" as a day; never the output of `format`).

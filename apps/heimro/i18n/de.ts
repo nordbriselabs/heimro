@@ -1038,7 +1038,7 @@ export const de = {
     createDevice: '+ Gerät',
     createDeviceLabel: 'Gerät anlegen',
     // Read by screen readers after a device's row.
-    deviceHint: 'Öffnet das Gerät zum Bearbeiten.',
+    deviceHint: 'Öffnet das Gerät.',
     contactsEmptyTitle: 'Noch keine Kontakte',
     contactsEmpty:
       'Hier stehen Handwerker und Firmen mit ihrem Gewerk. Mit „+ Kontakt“ den ersten anlegen.',
@@ -1163,6 +1163,13 @@ export const de = {
     invoiceTotal: 'Summe der Rechnungen: {{amount}}',
     invoicesWithoutAmount_one: '{{number}} Rechnung ohne Betrag',
     invoicesWithoutAmount_other: '{{number}} Rechnungen ohne Betrag',
+  },
+  // The page of a device (F5, #474). The labels of its details are those of `deviceForm.label`.
+  deviceDetail: {
+    title: 'Gerät',
+    edit: 'Bearbeiten',
+    documents: 'Dokumente',
+    noDocuments: 'Mit diesem Gerät ist kein Dokument verknüpft.',
   },
   // Creating and changing a device (F5, #474), reached from the devices of the Documents tab. A text
   // that is too long or has control characters shares the texts of `contactForm.issue`.

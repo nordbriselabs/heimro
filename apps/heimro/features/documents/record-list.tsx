@@ -28,7 +28,7 @@ export interface RecordListProps {
 }
 
 /** Makes the rows buttons. */
-interface OpenRow {
+export interface OpenRow {
   /** What a tap does, translated, for a screen reader. */
   readonly hint: string;
   readonly onOpen: (id: EntityId) => void;
@@ -55,7 +55,7 @@ export function RecordList({ rows, header, emptyTitle, empty, open }: RecordList
   );
 }
 
-/** One entry, read by a screen reader as one text; also used on a contact's page (#473). */
+/** One entry, read by a screen reader as one text; also used by `detail-page.tsx`. */
 export function RecordRowView({
   row,
   open,

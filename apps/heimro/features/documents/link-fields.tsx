@@ -36,7 +36,7 @@ export function RoomField({ read, onReload, ...field }: LinkFieldProps<FloorRoom
       none={t('linkField.noRoom')}
       groups={entriesOf(read).map(({ floor, rooms }) => ({ title: floor, choices: rooms }))}
     >
-      <ListNote read={read} empty={t('linkField.roomsEmpty')} onReload={onReload} />
+      {() => <ListNote read={read} empty={t('linkField.roomsEmpty')} onReload={onReload} />}
     </ChoiceField>
   );
 }
@@ -56,8 +56,18 @@ export function ContactField({ read, onReload, onCreate, ...field }: ContactFiel
   }));
   return (
     <ChoiceField {...field} none={t('linkField.noContact')} groups={[{ title: null, choices }]}>
-      <ActionButton label={t('linkField.newContact')} onPress={onCreate} />
-      <ListNote read={read} empty={t('linkField.contactsEmpty')} onReload={onReload} />
+      {(close) => (
+        <>
+          <ActionButton
+            label={t('linkField.newContact')}
+            onPress={() => {
+              close();
+              onCreate();
+            }}
+          />
+          <ListNote read={read} empty={t('linkField.contactsEmpty')} onReload={onReload} />
+        </>
+      )}
     </ChoiceField>
   );
 }
@@ -67,7 +77,7 @@ function entriesOf<Entry>(read: ChoicesRead<Entry>): readonly Entry[] {
 }
 
 /** Name, company where it says more, and trade: two contacts may share a name. */
-function contactName({ name, company, trade }: Contact, t: TFunction): string {
+export function contactName({ name, company, trade }: Contact, t: TFunction): string {
   const parts = [name, company === name ? null : company, t(`contactTrade.${trade}`)];
   return parts.filter((part) => part !== null).join(', ');
 }

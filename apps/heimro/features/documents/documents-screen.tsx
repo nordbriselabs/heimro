@@ -3,8 +3,8 @@
  * "Dokumente", "Geräte" and "Kontakte", one tap apart, opening on the documents. Without a home it
  * says so and leads to creating one on Home; a start or a read that failed explains itself with a
  * next step (`apps/heimro/CLAUDE.md` → "Error messages"). Coming back to the tab reads again. A
- * contact can be added (#472) and opened (#473), a device added and changed (#474); the way to add a
- * document comes with its own screens, so no button here leads nowhere.
+ * contact can be added (#472) and opened (#473), a device as well (#474); the way to add a document
+ * comes with its own screens, so no button here leads nowhere.
  */
 import type { Contact, EntityId } from '@nordbrise/home-core';
 import type { ParseKeys } from 'i18next';
@@ -37,7 +37,7 @@ const HOME_ROUTE = '/';
 const CREATE_CONTACT_ROUTE = '/documents/contact/new';
 const CONTACT_ROUTE = '/documents/contact/[contactId]';
 const CREATE_DEVICE_ROUTE = '/documents/device/new';
-const EDIT_DEVICE_ROUTE = '/documents/device/edit';
+const DEVICE_ROUTE = '/documents/device/[deviceId]';
 
 /** Android's minimum touch target, as in `ActionButton`. */
 const MIN_TOUCH_TARGET = 48;
@@ -156,8 +156,8 @@ function SectionTabs({
 }
 
 /**
- * Every device with its room. A tap opens its form until it has a page of its own; "+ Gerät" stays
- * above the list, as "+ Kontakt" does.
+ * Every device with its room. A tap opens the device's page; "+ Gerät" stays above the list, as
+ * "+ Kontakt" does.
  */
 function DeviceList({
   devices,
@@ -182,7 +182,7 @@ function DeviceList({
         empty={t('documentsTab.devicesEmpty')}
         open={{
           hint: t('documentsTab.deviceHint'),
-          onOpen: (deviceId) => router.push({ pathname: EDIT_DEVICE_ROUTE, params: { deviceId } }),
+          onOpen: (deviceId) => router.push({ pathname: DEVICE_ROUTE, params: { deviceId } }),
         }}
       />
     </View>

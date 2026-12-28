@@ -7,12 +7,8 @@ import type { Contact, Document, InvoiceSum } from '@nordbrise/home-core';
 
 import type { Repositories } from '../../services/data-access/guarded-repositories';
 import { readDeviceEntries, type DeviceEntry } from '../documents/documents-tab';
+import { readPart, type PartRead } from '../objects/part-read';
 import type { FindEntity } from '../objects/route-entity';
-
-/** One part of the page: what was read, or the error, which the screen explains in its place. */
-export type PartRead<Value> =
-  | { readonly kind: 'read'; readonly value: Value }
-  | { readonly kind: 'failed'; readonly error: unknown };
 
 /** The linked Documents with the sum over the invoices among them. */
 export interface LinkedDocuments {
@@ -52,14 +48,6 @@ export const findContactDetail: FindEntity<ContactDetail> = (repositories, id) =
     ),
   };
 };
-
-function readPart<Value>(read: () => Value): PartRead<Value> {
-  try {
-    return { kind: 'read', value: read() };
-  } catch (error: unknown) {
-    return { kind: 'failed', error };
-  }
-}
 
 function readLinkedDocuments(repositories: Repositories, contact: Contact): LinkedDocuments {
   const documents = repositories.document.listByContact(contact.id);

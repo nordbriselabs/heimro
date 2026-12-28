@@ -7,6 +7,7 @@ import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-librar
 import { AccessibilityInfo } from 'react-native';
 
 import CreateContactRoute from '../../../app/(tabs)/documents/contact/new';
+import DeviceDetailRoute from '../../../app/(tabs)/documents/device/[deviceId]';
 import EditDeviceRoute from '../../../app/(tabs)/documents/device/edit';
 import CreateDeviceRoute from '../../../app/(tabs)/documents/device/new';
 import DocumentsTab from '../../../app/(tabs)/documents/index';
@@ -91,6 +92,7 @@ async function open(store: FakeDeviceStore, route: string) {
       index: () => null,
       'documents/index': DocumentsTab,
       'documents/contact/new': CreateContactRoute,
+      'documents/device/[deviceId]': DeviceDetailRoute,
       'documents/device/new': CreateDeviceRoute,
       'documents/device/edit': EditDeviceRoute,
     },
@@ -234,6 +236,27 @@ describe('Gerät anlegen', () => {
     // A request that is not the open one reaches nobody.
     await act(() => deliverNewContact('unknown', syntheticContact('k9', 'Fremd')));
     expect(button('Eingebaut von: Kein Kontakt')).toBeOnTheScreen();
+  });
+
+  it('opens one contact form for a double tap, closes the list, and opens another later', async () => {
+    const rendered = await open(newStore(), NEW_ROUTE);
+    await press('Eingebaut von: Kein Kontakt');
+    const create = screen.getByRole('button', { name: 'Neuer Kontakt' });
+    // Both taps before the next render.
+    await act(() => {
+      create.props.onClick({ stopPropagation: () => undefined });
+      create.props.onClick({ stopPropagation: () => undefined });
+    });
+    expect(rendered.getPathname()).toBe('/documents/contact/new');
+
+    await goBack();
+    expect(rendered.getPathname()).toBe('/documents/device/new');
+    expect(screen.queryByRole('radio')).toBeNull();
+    expect(button('Neuer Kontakt')).toBeNull();
+
+    await press('Eingebaut von: Kein Kontakt');
+    await press('Neuer Kontakt');
+    expect(rendered.getPathname()).toBe('/documents/contact/new');
   });
 
   it('explains an invalid day at the field once the user is done with it', async () => {
@@ -524,7 +547,7 @@ describe('Gerät bearbeiten', () => {
 });
 
 describe('the devices of the Documents tab', () => {
-  it('lead to the form of a new and of a stored device, and show what was saved', async () => {
+  it('lead to the form of a new device, show what was saved, and open a page', async () => {
     const store = newStore({ devices: [HEATING] });
     const rendered = await open(store, '/documents');
     await fireEvent.press(screen.getByRole('tab', { name: 'Geräte' }));
@@ -537,7 +560,6 @@ describe('the devices of the Documents tab', () => {
     expect(await screen.findByLabelText('Waschmaschine, Keinem Raum zugeordnet')).toBeOnTheScreen();
 
     await press('Heizung, Küche');
-    expect(rendered.getPathname()).toBe('/documents/device/edit');
-    expect(rendered.getSearchParams()).toEqual({ deviceId: DEVICE_ID });
+    expect(rendered.getPathname()).toBe(`/documents/device/${DEVICE_ID}`);
   });
 });

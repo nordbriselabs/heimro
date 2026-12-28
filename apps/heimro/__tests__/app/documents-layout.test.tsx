@@ -26,6 +26,7 @@ describe('DocumentsStackLayout', () => {
       { name: 'contact/[contactId]', options: { title: 'Kontakt' } },
       { name: 'contact/new', options: { title: 'Kontakt anlegen' } },
       { name: 'contact/edit', options: { title: 'Kontakt bearbeiten' } },
+      { name: 'device/[deviceId]', options: { title: 'Gerät' } },
       { name: 'device/new', options: { title: 'Gerät anlegen' } },
       { name: 'device/edit', options: { title: 'Gerät bearbeiten' } },
     ]);
