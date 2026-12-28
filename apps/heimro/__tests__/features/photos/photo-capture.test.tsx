@@ -827,6 +827,61 @@ describe('saving the photo', () => {
     expect(restoreMayStart(setup)).toBe(true);
   });
 
+  describe('a change after a failed save that cannot be saved either', () => {
+    const typeNote = (note: string) =>
+      fireEvent.changeText(screen.getByLabelText('Notiz (freiwillig)'), note);
+
+    /** A failed save whose next attempt is refused for its note. */
+    async function openRefusedNote() {
+      const setup = setUp();
+      setup.failCreate(new WritesBlockedError());
+      await openSaveStep(setup);
+      await press('Speichern');
+      await screen.findByRole('header', { name: 'Foto nicht gespeichert' });
+      await typeNote('x'.repeat(100_000));
+      await press('Erneut versuchen');
+      expect(screen.getByText(/^Die Notiz ist 100/)).toBeOnTheScreen();
+      return setup;
+    }
+
+    it.each(['', 'kurz'])('keeps a restore away until the photo is stored (%j)', async (note) => {
+      const setup = await openRefusedNote();
+      expect(setup.guard.startRestore()).toEqual({ started: false, reason: 'save-open' });
+
+      await typeNote(note);
+      await press('Speichern');
+
+      await screen.findByRole('header', { name: 'Vor dem Verputzen, 1 Foto' });
+      expect(setup.rows).toEqual([expect.objectContaining({ note: note === '' ? null : note })]);
+      expect(restoreMayStart(setup)).toBe(true);
+    });
+
+    it('lets a restore start once the photo is discarded', async () => {
+      const setup = await openRefusedNote();
+
+      await press('Abbrechen');
+      await alert.press('Verwerfen');
+
+      expect(setup.rows).toEqual([]);
+      expect(restoreMayStart(setup)).toBe(true);
+    });
+
+    it('keeps a restore away while the wall is gone', async () => {
+      const setup = setUp();
+      setup.failCreate(new WritesBlockedError());
+      await openSaveStep(setup);
+      await press('Speichern');
+      await screen.findByRole('header', { name: 'Foto nicht gespeichert' });
+      await fireEvent.press(screen.getByRole('radio', { name: 'Fertig' }));
+      setup.wallReads.gone = true;
+
+      await press('Erneut versuchen');
+
+      expect(await screen.findByText('unter „Mehr“ im Papierkorb', { exact: false })).toBeVisible();
+      expect(setup.guard.startRestore()).toEqual({ started: false, reason: 'save-open' });
+    });
+  });
+
   it('keeps the photo while the wall is in the trash, and saves it once it is back', async () => {
     const setup = setUp();
     await openSaveStep(setup);
@@ -866,9 +921,12 @@ describe('saving the photo', () => {
     const setup = setUp();
     await openSaveStep(setup);
     prepare(setup);
+    const editHint = 'Stufe und Notiz lassen sich nach dem Speichern über „Bearbeiten“ ändern.';
+    expect(screen.getByText(editHint)).toBeOnTheScreen();
 
     await press('Speichern');
     await screen.findByRole('header', { name: 'Foto nicht gespeichert' });
+    expect(screen.queryByText(editHint, { exact: false })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Erneut versuchen' })).toBeNull();
     expect(screen.getByRole('radio', { name: 'Fertig' })).toBeDisabled();
     setup.wallReads.error = null;

@@ -90,25 +90,27 @@ export function usePhotoSave(options: PhotoSaveOptions): PhotoSaveControl {
     return end;
   }, [end]);
 
-  /** The save for `input`: the open one, or a new one; null if none could be opened. */
+  /**
+   * The save for `input`: the open one, or a new one; null if none could be opened. The last one
+   * ends only once the new one is open, so no restore starts while the photo waits here (ADR-0035).
+   */
   const saveFor = (input: PhotoSaveInput): OpenPhotoSave | null => {
     const last = open.current;
     if (last !== null && (isInputFixed.current || isSameInput(last.input, input))) return last;
-    last?.save.end();
-    open.current = null;
     const opened = openFor({ photo, access, openSave, input });
     switch (opened.kind) {
       case 'open':
+        last?.save.end();
         open.current = { input, save: opened.save };
-        break;
+        return open.current;
       case 'note-refused':
         setView({ kind: 'choosing' });
         onNoteRefused(opened.issue);
-        break;
+        return null;
       case 'failed':
         setView({ kind: 'failed', problem: { failure: opened.failure } });
+        return null;
     }
-    return open.current;
   };
 
   const save = (input: PhotoSaveInput): void => {

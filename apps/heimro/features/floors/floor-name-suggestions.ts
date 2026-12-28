@@ -3,7 +3,6 @@
  * their order from bottom to top. A tap on one creates the Floor at once. The keys are the
  * onboarding's floor names, so a suggestion and a Floor a template created read the same.
  */
-import type { Floor } from '@nordbrise/home-core';
 import type { ParseKeys } from 'i18next';
 
 /** A key of `de.ts` under `onboarding.floorName`: the stored name of a suggested Floor. */
@@ -18,15 +17,16 @@ export const FLOOR_NAME_SUGGESTIONS: readonly FloorNameSuggestionKey[] = Object.
 ] as const);
 
 /**
- * The `suggestions` the Property does not have yet, in their order. Stored names are already
- * cleaned by `home-core` (NFC, trimmed); both sides are compared in that form and without case, so
- * a Floor "erdgeschoss" hides the suggestion "Erdgeschoss".
+ * The `suggestions` that none of `existing` has as its name yet, in their order: Floors of a
+ * Property or Walls of a Room. Stored names are already cleaned by `home-core` (NFC, trimmed); both
+ * sides are compared in that form and without case, so a Floor "erdgeschoss" hides the suggestion
+ * "Erdgeschoss".
  */
-export function missingFloorNames(
+export function unusedNameSuggestions(
   suggestions: readonly string[],
-  floors: readonly Pick<Floor, 'name'>[],
+  existing: readonly { readonly name: string }[],
 ): readonly string[] {
-  const taken = new Set(floors.map((floor) => comparable(floor.name)));
+  const taken = new Set(existing.map(({ name }) => comparable(name)));
   return suggestions.filter((suggestion) => !taken.has(comparable(suggestion)));
 }
 

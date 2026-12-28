@@ -514,6 +514,54 @@ describe('a new wall that is not created cleanly', () => {
     expect(wallNames(room.id)).toEqual(['Nordwand']);
   });
 
+  const failureTitle = () => screen.queryByRole('header', { name: 'Nicht gespeichert' });
+
+  it('keeps its message while its room is open, also after a look at another tab', async () => {
+    const { room } = await openRoom(
+      withWallCreate({ error: writeFailed('statement'), applied: false }),
+    );
+    await press('Nordwand');
+
+    await press('Mehr');
+    await press('Home');
+
+    expect(failureTitle()).toBeOnTheScreen();
+    await press('Erneut versuchen');
+    expect(wallNames(room.id)).toEqual(['Nordwand']);
+  });
+
+  it.each(['chosen', 'created'])('loses its message when another room is %s', async (way) => {
+    const { room } = await openRoom(
+      withWallCreate({ error: writeFailed('statement'), applied: false }),
+    );
+    if (way === 'chosen') {
+      addRoom(room.floorId, 'Bad');
+      addRoom(room.floorId, 'Flur');
+      // Two new rooms at once: none of them is chosen on the return.
+      await press('Mehr');
+      await press('Home');
+    }
+    await press('Nordwand');
+    expect(failureTitle()).toBeOnTheScreen();
+
+    if (way === 'chosen') {
+      await chooseRoom('Bad, Erdgeschoss', 'Küche, Erdgeschoss');
+    } else {
+      await press('Raum: Küche, Erdgeschoss');
+      await press('Raum anlegen in Erdgeschoss');
+      await press('Bad');
+    }
+
+    expect(button('Raum: Bad, Erdgeschoss')).toBeOnTheScreen();
+    expect(failureTitle()).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Erneut versuchen' })).toBeNull();
+    // Back in its room, the old message stays away. The list is still open after "Raum anlegen".
+    if (way === 'chosen') await press('Raum: Bad, Erdgeschoss');
+    await pressRadio('Küche, Erdgeschoss');
+    expect(failureTitle()).toBeNull();
+    expect(wallNames(room.id)).toEqual([]);
+  });
+
   it('goes on with the other rooms when its room is gone', async () => {
     const { room } = await openRoom(access);
     access.repositories.trash.moveToTrash({ entity: 'room', id: room.id });
@@ -595,6 +643,25 @@ describe('choosing another wall', () => {
     await pressRadio('Westwand');
 
     await saveAt(other.id);
+  });
+
+  it('asks for the wall again only after a new tap on "Speichern"', async () => {
+    const { floor } = homeWithWall();
+    addRoom(floor.id, 'Bad');
+    const missing = () => screen.queryByText('Die Wand für das Foto fehlt.', { exact: false });
+    await open('/capture');
+    await press('Speichern');
+    expect(missing()).toBeOnTheScreen();
+    await chooseRoom('Küche, Erdgeschoss');
+    expect(missing()).toBeOnTheScreen();
+    await pressRadio('Nordwand');
+
+    await press('Andere Wand wählen');
+    await chooseRoom('Bad, Erdgeschoss', 'Küche, Erdgeschoss');
+
+    expect(missing()).toBeNull();
+    await press('Speichern');
+    expect(missing()).toBeOnTheScreen();
   });
 
   it('creates no wall for a tap that comes right after "Speichern"', async () => {

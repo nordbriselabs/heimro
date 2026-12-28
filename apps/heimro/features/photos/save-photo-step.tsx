@@ -74,7 +74,7 @@ export function SavePhotoStep({
   const [stage, setStage] = useState(DEFAULT_STAGE);
   const [note, setNote] = useState('');
   const [refusedNote, setRefusedNote] = useState<ValidationIssue<'note'> | null>(null);
-  /** "Speichern" was tapped without a Wall. */
+  /** "Speichern" was tapped without a Wall, and none was chosen since. */
   const [isWallAsked, setIsWallAsked] = useState(false);
   const { view, save, mayEdit, wallChanged, confirmStored, end } = usePhotoSave({
     photo,
@@ -90,7 +90,10 @@ export function SavePhotoStep({
   useEffect(() => {
     if (view.kind === 'failed') refresh();
   }, [view, refresh]);
-  useEffect(() => wallChanged(), [wallId, wallChanged]);
+  useEffect(() => {
+    wallChanged();
+    if (wallId !== null) setIsWallAsked(false);
+  }, [wallId, wallChanged]);
   const manageStorage = useManageStorage(service.openStorageSettings, askWithAlert);
 
   const problem = view.kind === 'failed' ? view.problem : null;
@@ -170,10 +173,12 @@ export function SavePhotoStep({
           multiline
           disabled={isLocked}
         />
-        <FieldNote
-          text={t(isInputFixed && !isOver ? 'photoSaveStep.inputFixed' : 'photoSaveStep.editHint')}
-          kind="hint"
-        />
+        {isOver ? null : (
+          <FieldNote
+            text={t(isInputFixed ? 'photoSaveStep.inputFixed' : 'photoSaveStep.editHint')}
+            kind="hint"
+          />
+        )}
         {view.kind === 'saving' ? <PhotoProgress text={t('photoSaveStep.saving')} /> : null}
         {message === null ? null : <MessageBox message={message} />}
         <FieldNote text={missingWall} kind="issue" />

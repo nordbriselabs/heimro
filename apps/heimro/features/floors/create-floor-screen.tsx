@@ -15,7 +15,7 @@ import type { FindEntity, RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
 import { RoomNameForm } from '../rooms/room-name-form';
 import { floorNameIssueText } from './floor-name-issue';
-import { FLOOR_NAME_SUGGESTIONS, missingFloorNames } from './floor-name-suggestions';
+import { FLOOR_NAME_SUGGESTIONS, unusedNameSuggestions } from './floor-name-suggestions';
 import { readFloors } from './floor-order';
 import { createFloorOfProperty, recheckCreatedFloor } from './save-floor';
 
@@ -61,7 +61,7 @@ function CreateFloorForm({
   const [existingFloors] = useState(() => readFloors(access.repositories, property.id));
   const target = { floorId, propertyId: property.id };
   // A failed read only costs the filter: a Floor may share its name with another.
-  const names = missingFloorNames(
+  const names = unusedNameSuggestions(
     FLOOR_NAME_SUGGESTIONS.map((key) => t(key)),
     existingFloors.kind === 'read' ? existingFloors.floors : [],
   );
