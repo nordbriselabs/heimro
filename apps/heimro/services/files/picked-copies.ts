@@ -28,6 +28,22 @@ export function isPickedCopyName(name: string): boolean {
   return STARTS_WITH_UUID.test(name);
 }
 
+/**
+ * Whether the real path of `path` is `realpath(<cache>)/DocumentPicker/<uuid>…`, no deeper. Throws
+ * whatever `fileStat` throws.
+ */
+export function isPickedCopyPath(
+  fileStat: Pick<FileStat, 'realpath'>,
+  cacheDirectory: string,
+  path: string,
+): boolean {
+  const folder = `${joinPath(fileStat.realpath(cacheDirectory), PICKED_COPIES_FOLDER)}/`;
+  const realPath = fileStat.realpath(path);
+  if (!realPath.startsWith(folder)) return false;
+  const name = realPath.slice(folder.length);
+  return !name.includes('/') && isPickedCopyName(name);
+}
+
 /** The file access of the clean-up. Paths are plain absolute paths; each call throws if it fails. */
 export interface PickedCopyFiles {
   /** The app's cache directory, a plain absolute path without trailing `/`. */

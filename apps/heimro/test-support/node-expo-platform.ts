@@ -362,6 +362,15 @@ export function createNodeNativeModules(container: NodeContainer) {
         writeBytes(path, bytes);
         container.changes.push(path);
       },
+      copyNewFile: async (from: string, to: string, expectedSize: number) => {
+        container.beforeCall(`copy ${nameOf(from)} ${nameOf(to)}`);
+        const source = lstat(from);
+        if (source?.type !== 'file' || source.size !== expectedSize) {
+          throw new Error('fake: refused');
+        }
+        writeBytes(to, readBytesOf(from));
+        container.changes.push(to);
+      },
       // Checks what the native code checks; Node's `fsync` would prove nothing here.
       syncToStorage: async (path: string, _topDirectory: string, expectedSize: number) => {
         container.beforeCall(`sync ${nameOf(path)}`);

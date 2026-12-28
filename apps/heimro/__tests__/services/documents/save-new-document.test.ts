@@ -1,7 +1,7 @@
 // The save of a new document on fakes (#476): file first, then its row, and a retry by the table of
-// ADR-0058 (ADR-0060 §9, guard 3, for a photo). What every save shares is also tested through the
-// photo save (`save-photo.test.ts`). Synthetic data only.
-import { describe, expect, it } from '@jest/globals';
+// ADR-0058 (ADR-0060 §9, guard 3, for a photo and for a PDF). What every save shares is also tested
+// through the photo save (`save-photo.test.ts`). Synthetic data only.
+import { beforeAll, describe, expect, it } from '@jest/globals';
 import {
   DatabaseError,
   STORAGE_RESERVE_BYTES,
@@ -23,11 +23,19 @@ import {
   type NewDocumentSave,
   type NewDocumentSaveDeps,
 } from '../../../services/documents/save-new-document';
+import type { VerifiedPdf } from '../../../services/documents/verified-pdf';
 import { createFileSaveGuard } from '../../../services/files/file-save-guard';
 import type { FileStat } from '../../../services/files/file-stat';
 import { createCaptureLock } from '../../../services/photos/capture-lock';
 import { createFakeFileStat } from '../../../test-support/fake-file-stat';
 import { createFakeFileSync } from '../../../test-support/fake-file-sync';
+import {
+  addVerifiedPdf,
+  fakePdfFiles,
+  keptPdf,
+  PDF_TEXT,
+  PICKED_PDF_PATH,
+} from '../../../test-support/fake-picked-pdf';
 import { createFakeStoredFileWrites } from '../../../test-support/fake-stored-file-writes';
 import { syntheticJpeg } from '../../../test-support/synthetic-jpeg';
 
@@ -41,7 +49,13 @@ const IDS = [
 ] as const;
 const [FIRST_ID, SECOND_ID, THIRD_ID] = IDS;
 
-const pathOf = (id: EntityId): string => `${DATA}/files/document/${id}.jpg`;
+/** What the document is made of. */
+type FileKind = 'photo' | 'pdf';
+const EXTENSIONS = { photo: 'jpg', pdf: 'pdf' } as const;
+
+const filePathOf = (id: EntityId, kind: FileKind): string =>
+  `${DATA}/files/document/${id}.${EXTENSIONS[kind]}`;
+const pathOf = (id: EntityId): string => filePathOf(id, 'photo');
 
 function verifiedJpeg(): VerifiedJpeg {
   const size = { widthPx: 12, heightPx: 9 };
@@ -66,22 +80,38 @@ const writeFailed = (step: 'begin' | 'statement' | 'commit'): DatabaseError =>
   databaseError({ code: 'write-failed', step, reason: 'error', entity: null });
 const CONTACT_DELETED = databaseError({ code: 'entity-deleted', entity: 'contact', id: CONTACT });
 
+let verifiedPdf: VerifiedPdf;
+
+beforeAll(async () => {
+  verifiedPdf = await addVerifiedPdf(createFakeFileStat());
+});
+
+/** What has to be free for one save. */
+const neededFor = (kind: FileKind): number =>
+  STORAGE_RESERVE_BYTES + (kind === 'pdf' ? PDF_TEXT.length : 0);
+
 /** What the device says about the files; `null` passes the call on. */
 type Unreadable = 'module' | 'lstat' | 'folder' | null;
 
-function setUp() {
+function setUp(kind: FileKind = 'photo') {
   const tree = createFakeFileStat();
   tree.addDirectory(`${DATA}/files`);
+  tree.addTextFile(PICKED_PDF_PATH, PDF_TEXT);
   const writes = createFakeStoredFileWrites(tree);
   const sync = createFakeFileSync();
   const guard = createFileSaveGuard();
   const lock = createCaptureLock();
   const log: string[] = [];
-  writes.onWrite(() => log.push('write'));
+  const filesWritten: string[] = [];
+  const picked = keptPdf(verifiedPdf);
+  writes.onWrite((path) => {
+    log.push('write');
+    filesWritten.push(path);
+  });
   sync.onCall(() => log.push('sync'));
   const device: { unreadable: Unreadable; free: number } = {
     unreadable: null,
-    free: STORAGE_RESERVE_BYTES,
+    free: neededFor(kind),
   };
 
   /** The stored rows; like the table, never two with one ID. */
@@ -94,7 +124,7 @@ function setUp() {
       const plan = plans.shift();
       if (plan !== undefined && !plan.lands) throw plan.error;
       if (rows.has(id)) throw databaseError({ code: 'entity-exists', entity: 'document', id });
-      if (tree.lstat(pathOf(id)) === null) throw new Error('test: a row without its file');
+      if (tree.lstat(filePathOf(id, kind)) === null) throw new Error('test: row without file');
       rows.set(id, input);
       if (plan !== undefined) throw plan.error;
       return { ok: true, value: { id, ...input } as unknown as Document };
@@ -102,7 +132,9 @@ function setUp() {
   };
   const fileStat: FileStat = {
     lstat: (path) => {
-      if (device.unreadable === 'lstat' && path === pathOf(FIRST_ID)) throw platformError();
+      if (device.unreadable === 'lstat' && path === filePathOf(FIRST_ID, kind)) {
+        throw platformError();
+      }
       if (device.unreadable === 'folder' && path === `${DATA}/files`) return { type: 'symlink' };
       return tree.lstat(path);
     },
@@ -123,6 +155,7 @@ function setUp() {
     },
     availableDiskSpace: () => device.free,
     documents,
+    pdfFiles: fakePdfFiles(tree),
     newId: () => {
       const id = ids.shift();
       if (id === undefined) throw new Error('test: no ID left');
@@ -139,13 +172,16 @@ function setUp() {
     rows,
     device,
     deps,
+    picked,
     open: (): NewDocumentSave => {
-      const start = openNewDocumentSave({ photo: JPEG, propertyId: PROPERTY }, deps);
+      const file = kind === 'pdf' ? { picked } : { photo: JPEG };
+      const start = openNewDocumentSave({ ...file, propertyId: PROPERTY }, deps);
       if (start.kind !== 'open') throw new Error(`expected an open save, got ${start.kind}`);
       return start.save;
     },
     failCreate: (error: unknown, lands = false) => plans.push({ error, lands }),
-    filesWritten: () => [...writes.written.keys()],
+    /** Every new file that was started. */
+    filesWritten: () => filesWritten,
   };
 }
 
@@ -298,7 +334,8 @@ describe('a restore and the save of a document', () => {
 });
 
 // One case per cell of the table in ADR-0058, for `DocumentRepository.create`.
-describe('a retry after a failed create', () => {
+describe.each(['photo', 'pdf'] as const)('a retry after a failed create of a %s', (kindOfFile) => {
+  const pathOf = (id: EntityId): string => filePathOf(id, kindOfFile);
   const noRow: [string, unknown][] = [
     ['blocked writes', new WritesBlockedError()],
     ['a contact in the trash', CONTACT_DELETED],
@@ -329,7 +366,7 @@ describe('a retry after a failed create', () => {
 
   /** A save whose first create failed with `error`. */
   const failedOnce = async (error: unknown, lands: boolean) => {
-    const test = setUp();
+    const test = setUp(kindOfFile);
     test.failCreate(error, lands);
     const save = test.open();
     const outcome = await save.save(DETAILS);
@@ -367,12 +404,12 @@ describe('a retry after a failed create', () => {
     test.tree.remove(pathOf(FIRST_ID));
     test.device.free = 0;
 
-    await expect(save.save(DETAILS)).resolves.toEqual({
+    await expect(save.save(DETAILS)).resolves.toMatchObject({
       kind: 'failed',
       failure: 'low-storage',
       maybeSaved: false,
     });
-    test.device.free = STORAGE_RESERVE_BYTES;
+    test.device.free = neededFor(kindOfFile);
     await expect(save.save(DETAILS)).resolves.toEqual({ kind: 'saved', documentId: SECOND_ID });
     expect([...test.rows.keys()]).toEqual([SECOND_ID]);
   });
@@ -413,13 +450,15 @@ describe('a retry after a failed create', () => {
       // Only the first file is unreadable, so the new one is saved at once.
       expect(attempt).toEqual({ kind: 'saved', documentId: SECOND_ID });
     } else {
-      // Nothing can be written either; the second ID goes with that attempt.
+      // Nothing can be written either; the second ID goes with that attempt, unless the picked PDF
+      // could not be looked at before one was made.
+      const nextId = kindOfFile === 'pdf' && kind === 'module' ? SECOND_ID : THIRD_ID;
       expect(attempt).toEqual({
         kind: 'failed',
         failure: 'storage-unavailable',
         maybeSaved: false,
       });
-      await expect(save.save(DETAILS)).resolves.toEqual({ kind: 'saved', documentId: THIRD_ID });
+      await expect(save.save(DETAILS)).resolves.toEqual({ kind: 'saved', documentId: nextId });
     }
     expect(test.rows.has(FIRST_ID)).toBe(false);
     expect(test.rows.size).toBe(1);
@@ -466,6 +505,115 @@ describe('a retry after a failed create', () => {
       expect(test.filesWritten()).toEqual([pathOf(FIRST_ID)]);
     },
   );
+});
+
+// Guard 3 of ADR-0060 §9; the steps of the write itself are in `stored-document-pdf.test.ts`.
+describe('the save of a PDF', () => {
+  const sourceGone = (maybeSaved: boolean) => ({
+    kind: 'failed',
+    failure: 'source-gone',
+    maybeSaved,
+  });
+
+  it('writes and syncs document/<id>.pdf before it creates the row of a PDF', async () => {
+    const test = setUp('pdf');
+
+    await expect(test.open().save(DETAILS)).resolves.toEqual({
+      kind: 'saved',
+      documentId: FIRST_ID,
+    });
+
+    expect(test.log).toEqual(['write', 'sync', 'create']);
+    expect(test.rows.get(FIRST_ID)).toEqual({
+      ...DETAILS,
+      propertyId: PROPERTY,
+      filePath: `document/${FIRST_ID}.pdf`,
+      fileType: 'pdf',
+    });
+    expect(test.tree.textAt(filePathOf(FIRST_ID, 'pdf'))).toBe(PDF_TEXT);
+  });
+
+  it('writes nothing below its size plus 200 MB, says so, and retries the same file', async () => {
+    const test = setUp('pdf');
+    test.device.free = neededFor('pdf') - 1;
+    const save = test.open();
+
+    const outcome = await save.save(DETAILS);
+
+    expect(outcome).toEqual({
+      kind: 'failed',
+      failure: 'low-storage',
+      maybeSaved: false,
+      neededBytes: neededFor('pdf'),
+    });
+    expect(messageOf(outcome)).toContain('weniger als 201 MB frei');
+    expect(test.log).toEqual([]);
+    test.device.free += 1;
+    await expect(save.save(DETAILS)).resolves.toMatchObject({ kind: 'saved' });
+  });
+
+  it('says that the copy is gone even if storage is low, and creates no row', async () => {
+    const test = setUp('pdf');
+    test.tree.remove(PICKED_PDF_PATH);
+    test.device.free = 0;
+
+    const outcome = await test.open().save(DETAILS);
+
+    expect(outcome).toEqual(sourceGone(false));
+    expect(messageOf(outcome)).toContain('Die Datei erneut wählen');
+    expect(test.log).toEqual([]);
+  });
+
+  it('never reads a copy that was released', async () => {
+    const test = setUp('pdf');
+    const save = test.open();
+    test.picked.release();
+
+    await expect(save.save(DETAILS)).resolves.toEqual(sourceGone(false));
+    expect(test.log).toEqual([]);
+  });
+
+  it('stores no document whose bytes are not the checked ones, and takes a new ID then', async () => {
+    const test = setUp('pdf');
+    test.tree.addTextFile(PICKED_PDF_PATH, PDF_TEXT.replace('synthetic', 'exchanged'));
+    const save = test.open();
+
+    await expect(save.save(DETAILS)).resolves.toEqual({
+      kind: 'failed',
+      failure: 'file-not-written',
+      maybeSaved: false,
+    });
+    expect(test.log).toEqual(['write']);
+
+    test.tree.addTextFile(PICKED_PDF_PATH, PDF_TEXT);
+    await expect(save.save(DETAILS)).resolves.toEqual({ kind: 'saved', documentId: SECOND_ID });
+    expect([...test.rows.keys()]).toEqual([SECOND_ID]);
+  });
+
+  it('needs the copy no more once the file is stored: a retry only creates the row', async () => {
+    const test = setUp('pdf');
+    test.failCreate(new WritesBlockedError());
+    const save = test.open();
+    await save.save(DETAILS);
+    test.tree.remove(PICKED_PDF_PATH);
+
+    await expect(save.save(DETAILS)).resolves.toEqual({ kind: 'saved', documentId: FIRST_ID });
+    expect(test.filesWritten()).toEqual([filePathOf(FIRST_ID, 'pdf')]);
+  });
+
+  it('never says "not saved" for a lost copy while an earlier try may have landed', async () => {
+    const test = setUp('pdf');
+    test.failCreate(writeFailed('commit'), true);
+    const save = test.open();
+    await save.save(DETAILS);
+    test.tree.addFile(filePathOf(FIRST_ID, 'pdf'), 3);
+    test.tree.remove(PICKED_PDF_PATH);
+
+    const outcome = await save.save(DETAILS);
+
+    expect(outcome).toEqual(sourceGone(true));
+    expect(messageOf(outcome)).not.toContain('nicht gespeichert');
+  });
 });
 
 describe('the details of a retry', () => {

@@ -13,6 +13,7 @@ const messageOf = (failure: StoredFileSaveFailure, maybeSaved?: boolean) =>
 /** The next step of every kind; a kind without an entry fails the type check. */
 const EXPECTED: Readonly<Record<StoredFileSaveFailure, string>> = {
   'restore-running': 'danach erneut hinzufügen',
+  'source-gone': 'Die Datei erneut wählen',
   'low-storage': 'weniger als 200 MB frei',
   'storage-unavailable': 'Ordner für die Dokumente',
   'file-not-written': 'Datei nicht vollständig',
@@ -53,6 +54,17 @@ describe('documentSaveFailureMessage', () => {
       );
     },
   );
+
+  it.each([false, true])('names what a PDF needs, its size included (maybe: %s)', (maybeSaved) => {
+    const problem = { failure: 'low-storage', maybeSaved, neededBytes: 252_428_800 } as const;
+    expect(documentSaveFailureMessage(problem, DEPS).message).toContain('weniger als 253 MB frei');
+  });
+
+  it('asks to pick a lost file again only after looking for the document', () => {
+    const { message } = messageOf('source-gone', true);
+    expect(message.indexOf('„Dokumente“ nachsehen')).toBeGreaterThan(0);
+    expect(message.indexOf('erneut wählen')).toBeGreaterThan(message.indexOf('nachsehen'));
+  });
 
   it('asks for no other choice while the details cannot be changed', () => {
     expect(messageOf('target-missing', true).message).not.toContain('Auswahl');

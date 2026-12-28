@@ -261,7 +261,8 @@ export function usePhotoCapture<Target>(service: PhotoCaptureDevice): PhotoCaptu
       run.camera = { lastShot: shot, isShooting: true };
       setState({ kind: 'camera', target, shot: 'running' });
       void takePhoto().then((taken) => {
-        // The save step shows no picture, so an older photo must never take the place of a new shot.
+        // An older photo must never take the place of a new shot; the save step of a wall photo shows
+        // no picture, so nobody would notice there.
         const counts = current.current === run && run.camera?.lastShot === shot;
         if (taken.kind === 'taken') {
           if (counts) run.camera = null;

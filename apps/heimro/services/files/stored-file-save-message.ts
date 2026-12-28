@@ -28,6 +28,8 @@ export interface StoredFileSaveProblem {
   readonly failure: StoredFileSaveFailure;
   /** Whether an attempt may have stored it all the same; left out for a refused start. */
   readonly maybeSaved?: boolean;
+  /** With `low-storage`: what has to be free, if that is more than the reserve. */
+  readonly neededBytes?: number;
 }
 
 /** The message of one failure, ready to show. */
@@ -64,6 +66,12 @@ const TEXTS: Readonly<Record<StoredFileSaveFailure, FailureTexts>> = Object.free
   'restore-running': {
     message: 'restoreRunning',
     unconfirmed: 'restoreRunning',
+    actions: [],
+  },
+  // The save itself cannot go on: the file has to be picked again.
+  'source-gone': {
+    message: 'sourceGone',
+    unconfirmed: 'unconfirmed.sourceGone',
     actions: [],
   },
   'low-storage': {
@@ -130,12 +138,12 @@ const ACTION_LABELS = {
  */
 export function storedFileSaveMessage(
   texts: StoredFileSaveTexts,
-  { failure, maybeSaved = false }: StoredFileSaveProblem,
+  { failure, maybeSaved = false, neededBytes = STORAGE_RESERVE_BYTES }: StoredFileSaveProblem,
   { t, formatNumber }: StoredFileSaveTextDeps,
 ): StoredFileSaveMessage {
   const { message, unconfirmed, actions } = TEXTS[failure];
   const isUnconfirmed = maybeSaved || failure === 'maybe-saved';
-  const megabytes = formatNumber(megabytesRoundedUp(STORAGE_RESERVE_BYTES));
+  const megabytes = formatNumber(megabytesRoundedUp(neededBytes));
   return {
     title: isUnconfirmed ? t(`${texts}.maybeSavedTitle`) : t(`${texts}.notSavedTitle`),
     message: t(`${texts}.${isUnconfirmed ? unconfirmed : message}`, { megabytes }),
