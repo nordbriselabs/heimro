@@ -6,6 +6,7 @@
 import { EXIF_IDENTIFIER, readExifOrientation } from './exif-orientation';
 import {
   ADOBE_IDENTIFIER,
+  hasAsciiAt,
   isApplicationMarker,
   Marker,
   readAdobeTransform,
@@ -230,10 +231,13 @@ function bytesBefore(bytes: Uint8Array, firstScan: JpegSegment): Uint8Array {
   return bytes.subarray(0, firstScan.bytes.byteOffset - bytes.byteOffset);
 }
 
-/** Whether the ASCII `text` occurs anywhere in `bytes`. */
+/**
+ * Whether the ASCII `text` occurs anywhere in `bytes`. It compares in place: `bytes` can be almost a
+ * whole crafted photo, so a view per position would be millions of objects (#576).
+ */
 function containsAscii(bytes: Uint8Array, text: string): boolean {
   for (let start = 0; start + text.length <= bytes.length; start += 1) {
-    if (startsWithAscii(bytes.subarray(start), text)) return true;
+    if (hasAsciiAt(bytes, start, text)) return true;
   }
   return false;
 }

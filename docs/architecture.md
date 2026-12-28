@@ -410,8 +410,9 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
 - **Copies of documents (ADR-0060 §6, §8):** the stored file of a document never leaves the app.
   `apps/heimro/services/documents/make-document-copy.ts` makes, under the data lock, a one-time copy
   in `<cache>/document-out/<random name>/`, compares it with the stored file and checks its content
-  against the file type; only it creates a `DocumentCopy`. `document-copies.ts` holds the fixed file
-  names, which say only the kind of document, and empties the folder; each new copy does that first.
+  against the file type (a photo with more than `MAX_JPEG_SEGMENTS` segments counts as crafted and is
+  refused); only it creates a `DocumentCopy`. `document-copies.ts` holds the fixed file names, which
+  say only the kind of document, and empties the folder; each new copy does that first.
   Step 1b of the start cleanup empties the folder at every start, with or without a restore marker.
   Not wired yet: sharing (#478), opening a PDF, and the emptying in a restore and in the purge.
 
