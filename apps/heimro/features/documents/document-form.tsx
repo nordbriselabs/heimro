@@ -1,26 +1,17 @@
 /**
- * The form of a document's details (spec F5, #475). Only the title is required. An error keeps the
- * input and says what now (`apps/heimro/CLAUDE.md` → "Error messages"), also when a linked contact,
- * room or device was deleted meanwhile. The form knows neither the file nor where the values go: it
- * hands them to `save`, so taking a photo or choosing a PDF can use it before the first save.
- *
- * A chosen contact brings its name, which stays as a text once the link is removed. A chosen device
- * brings its room; another room next to it is explained at once and refused by `home-core`.
+ * The form of a stored document's details (spec F5, #475). Only the title is required. An error
+ * keeps the input and says what now (`apps/heimro/CLAUDE.md` → "Error messages"), also when a linked
+ * contact, room or device was deleted meanwhile. The fields are `document-fields.tsx`; a document
+ * that is not stored yet has a form of its own around them (`new-document-form.tsx`, #476).
  */
-import { DOCUMENT_KINDS, vendorOfContact, type Contact, type EntityId } from '@nordbrise/home-core';
-import { useMemo, useState } from 'react';
+import { vendorOfContact, type Contact, type EntityId } from '@nordbrise/home-core';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { StyleSheet, Text, View } from 'react-native';
 
-import { format } from '../../i18n/format';
 import type { Repositories } from '../../services/data-access/guarded-repositories';
-import { useNewContactRequest } from '../contacts/new-contact-request';
-import { useNewDeviceRequest } from '../devices/new-device-request';
 import { ActionButton } from '../ui/action-button';
-import { textOfDay } from '../ui/day-text';
-import { FieldNote, formStyles, FormTextField, VERBATIM } from '../ui/form-text-field';
+import { FieldNote } from '../ui/form-text-field';
 import { KeyboardAwareScroll } from '../ui/keyboard-aware-scroll';
-import { OptionChoice } from '../ui/option-choice';
 import {
   failureAnnouncement,
   NotSavedNotice,
@@ -29,23 +20,17 @@ import {
 } from '../ui/save-failure';
 import { useSaveLock } from '../ui/save-lock';
 import { useDiscardChanges } from '../ui/use-discard-changes';
-import { documentIssueText } from './document-field-text';
-import { readDeviceChoices, useLinkChoices } from './link-choices';
-import { ContactField, DeviceField, entriesOf, RoomField } from './link-fields';
+import { DocumentFields, refusedFieldNames } from './document-fields';
+import { useDocumentLinkChoices } from './link-choices';
+import { entriesOf } from './link-fields';
 import {
   DOCUMENT_FIELDS,
-  typedValueIssue,
-  type DocumentField,
+  issuesAfterChange,
   type DocumentFormInput,
-  type DocumentIssue,
   type DocumentIssues,
-  type DocumentLinkField,
   type DocumentRecheck,
   type DocumentSaveOutcome,
-  type DocumentTextField,
-  type TypedValueField,
 } from './save-document';
-import { chosenWarrantyYears, WARRANTY_YEARS, warrantyEnd } from './warranty-end';
 
 /** Props of `DocumentForm`. */
 export interface DocumentFormProps {
@@ -81,16 +66,8 @@ export function DocumentForm({
   // Whether the last read of what is stored gave a document; if not, `stored` may be outdated.
   const [storedKnown, setStoredKnown] = useState(true);
   const [input, setInput] = useState(initial);
-  // A day or amount is checked once the user is done with it: each is unreadable at first.
-  const [due, setDue] = useState<ReadonlySet<DocumentField>>(new Set());
-  // A warranty was chosen in years while there was no date to count from.
-  const [yearsNeedDate, setYearsNeedDate] = useState(false);
-  const { choices, reload: reloadChoices } = useLinkChoices(repositories, propertyId);
-  const devices = useMemo(
-    () => readDeviceChoices(repositories, propertyId),
-    // Read again together with the choices, when the user comes back to the form.
-    [repositories, propertyId, choices],
-  );
+  const links = useDocumentLinkChoices(repositories, propertyId);
+  const { choices, reload: reloadChoices } = links;
   const lock = useSaveLock<DocumentSaveOutcome>({
     leave: () => {
       allowLeaving();
@@ -142,126 +119,17 @@ export function DocumentForm({
 
   const change = (changes: Partial<DocumentFormInput>) => {
     setInput((previous) => ({ ...previous, ...changes }));
-    setDue((previous) => new Set([...previous].filter((field) => !(field in changes))));
-    if ('date' in changes) setYearsNeedDate(false);
     // An issue was about the old value; it is checked again on the next save.
     if (outcome?.kind !== 'invalid') return;
-    const others = Object.entries(outcome.issues).filter(
-      ([field, { code }]) =>
-        !(field in changes) &&
-        !('date' in changes && code === 'beforeDay') &&
-        !('deviceId' in changes && code === 'otherRoom'),
-    );
-    lock.show(others.length === 0 ? null : { kind: 'invalid', issues: Object.fromEntries(others) });
+    const others = issuesAfterChange(outcome.issues, changes);
+    lock.show(Object.keys(others).length === 0 ? null : { kind: 'invalid', issues: others });
   };
-
-  const linkContact = (contact: Contact) =>
-    change({ contactId: contact.id, vendor: vendorToStore(contact, stored) });
-  const chooseContact = (id: EntityId | null) => {
-    // The name stays as a text.
-    if (id === null) change({ contactId: null });
-    const contact = entriesOf(choices.contacts).find((one) => one.id === id);
-    if (contact !== undefined) linkContact(contact);
-  };
-  const chooseDevice = (id: EntityId | null) => {
-    // The room stays: the document can be there without the device.
-    if (id === null) change({ deviceId: null });
-    const entry = entriesOf(devices).find(({ device }) => device.id === id);
-    if (entry !== undefined) change({ deviceId: id, roomId: entry.device.roomId });
-  };
-  const createContact = useNewContactRequest(propertyId, linkContact);
-  const createDevice = useNewDeviceRequest(propertyId, ({ id, roomId }) =>
-    change({ deviceId: id, roomId }),
-  );
 
   const issues: DocumentIssues = outcome?.kind === 'invalid' ? outcome.issues : {};
-  const textOf = (field: DocumentField, issue: DocumentIssue | null | undefined): string | null =>
-    issue === null || issue === undefined ? null : documentIssueText(field, issue, { t, format });
-  /** What every text field gets. */
-  const textField = (field: DocumentTextField) => ({
-    label: t(`documentForm.label.${field}`),
-    value: input[field],
-    onChange: (typed: string) => change({ [field]: typed } as Partial<DocumentFormInput>),
-    issue: textOf(field, issues[field]),
-  });
-  /** What a day or the amount gets. */
-  const valueField = (field: TypedValueField) => ({
-    ...textField(field),
-    ...VERBATIM,
-    // iOS only; Android's keyboards for numbers miss a second point or the minus, so it shows the
-    // usual one.
-    keyboardType: 'numbers-and-punctuation' as const,
-    issue: textOf(field, issues[field] ?? (due.has(field) ? typedValueIssue(field, input) : null)),
-    hint: t(field === 'amountCents' ? 'documentForm.amountHint' : 'deviceForm.dayHint'),
-    // A new date can come after the end of the warranty, whose field says so.
-    onBlur: () =>
-      setDue(
-        (previous) =>
-          new Set([...previous, field, ...(field === 'date' ? ['warrantyUntil' as const] : [])]),
-      ),
-  });
-
-  /** What the contact, the room and the device get; `offered` is null while nobody knows. */
-  const linkField = (field: DocumentLinkField, offered: readonly EntityId[] | null) => {
-    const chosen = input[field];
-    const inTrash =
-      chosen !== null && chosen === initial[field] && offered !== null && !offered.includes(chosen);
-    return {
-      label: t(`documentForm.label.${field}`),
-      chosen,
-      onReload: reloadChoices,
-      issue: textOf(field, issues[field]),
-      hint: inTrash ? t('documentForm.linkInTrash') : null,
-    };
-  };
-  const contactField = linkField(
-    'contactId',
-    choices.contacts.kind === 'read' ? choices.contacts.entries.map(({ id }) => id) : null,
-  );
-  const roomField = linkField(
-    'roomId',
-    choices.rooms.kind === 'read'
-      ? choices.rooms.entries.flatMap(({ rooms }) => rooms.map(({ id }) => id))
-      : null,
-  );
-  const deviceField = linkField(
-    'deviceId',
-    devices.kind === 'read' ? devices.entries.map(({ device }) => device.id) : null,
-  );
-  const chosenDevice = entriesOf(devices).find(({ device }) => device.id === input.deviceId);
-  const otherRoom = chosenDevice !== undefined && chosenDevice.device.roomId !== input.roomId;
-  const otherRoomText = otherRoom ? textOf('roomId', { code: 'otherRoom' }) : null;
-  // Stored like this (the device moved meanwhile), it stops no other change, so it is only a hint.
-  const assignmentChanged = input.roomId !== initial.roomId || input.deviceId !== initial.deviceId;
-  const roomIssue = roomField.issue ?? (assignmentChanged ? otherRoomText : null);
-  const roomHint =
-    otherRoomText ??
-    roomField.hint ??
-    (chosenDevice === undefined ? null : t('documentForm.roomFromDevice'));
-
-  const chooseYears = (years: string) => {
-    const end = warrantyEnd(input.date, Number(years));
-    if (end !== null) change({ warrantyUntil: textOfDay(end) });
-    setYearsNeedDate(end === null);
-  };
-  const chosenYears = chosenWarrantyYears(input.date, input.warrantyUntil);
-  const yearsIssue = yearsNeedDate
-    ? t(
-        input.date.trim() === ''
-          ? 'documentForm.warrantyYears.noDate'
-          : 'documentForm.warrantyYears.unusableDate',
-      )
-    : null;
-  useAnnouncement(yearsNeedDate, yearsIssue);
-
   // Next to the button too: the marked fields may have scrolled out of view.
-  const refusedFields = DOCUMENT_FIELDS.filter((field) => issues[field] !== undefined);
+  const refusedFields = refusedFieldNames(issues, t);
   const refusedText =
-    refusedFields.length === 0
-      ? null
-      : t('documentForm.refused', {
-          fields: refusedFields.map((field) => t(`documentForm.label.${field}`)).join(', '),
-        });
+    refusedFields === null ? null : t('documentForm.refused', { fields: refusedFields });
   const goneText = outcome?.kind === 'gone' ? t('documentForm.gone') : null;
   const notSavedText = outcome?.kind === 'not-saved' ? t('documentForm.notSaved') : null;
   useAnnouncement(
@@ -271,61 +139,14 @@ export function DocumentForm({
 
   return (
     <KeyboardAwareScroll>
-      <Text>{t('documentForm.intro')}</Text>
-      <FormTextField {...textField('title')} autoCapitalize="sentences" />
-      <View style={formStyles.field}>
-        <Text style={formStyles.label}>{t('documentForm.label.kind')}</Text>
-        <OptionChoice
-          label={t('documentForm.label.kind')}
-          options={DOCUMENT_KINDS.map((kind) => ({ value: kind, name: t(`documentKind.${kind}`) }))}
-          chosen={input.kind}
-          onChoose={(kind) => change({ kind })}
-        />
-      </View>
-      <ContactField
-        {...contactField}
-        read={choices.contacts}
-        onChoose={chooseContact}
-        onCreate={createContact}
-      />
-      {input.contactId === null ? (
-        <FormTextField {...textField('vendor')} autoCapitalize="words" />
-      ) : (
-        <View style={formStyles.field}>
-          <Text style={formStyles.label}>{t('documentForm.label.vendor')}</Text>
-          <Text style={styles.vendor}>{input.vendor}</Text>
-          <FieldNote text={t('documentForm.vendorFromContact')} kind="hint" />
-        </View>
-      )}
-      <FormTextField {...valueField('date')} />
-      <FormTextField {...valueField('amountCents')} />
-      <FormTextField {...valueField('warrantyUntil')} />
-      <View style={formStyles.field}>
-        <Text style={formStyles.label}>{t('documentForm.warrantyYears.label')}</Text>
-        <OptionChoice
-          label={t('documentForm.warrantyYears.label')}
-          options={WARRANTY_YEARS.map((years) => ({
-            value: String(years),
-            name: t('documentForm.warrantyYears.option', { number: format.number(years) }),
-          }))}
-          chosen={chosenYears === null ? null : String(chosenYears)}
-          onChoose={chooseYears}
-          issue={yearsIssue}
-        />
-        <FieldNote text={yearsIssue} kind="issue" />
-      </View>
-      <RoomField
-        {...roomField}
-        read={choices.rooms}
-        onChoose={(roomId) => change({ roomId })}
-        issue={roomIssue}
-        hint={roomHint}
-      />
-      <DeviceField
-        {...deviceField}
-        read={devices}
-        onChoose={chooseDevice}
-        onCreate={createDevice}
+      <DocumentFields
+        input={input}
+        initial={initial}
+        issues={issues}
+        propertyId={propertyId}
+        links={links}
+        vendorOf={(contact) => vendorToStore(contact, stored)}
+        onChange={change}
       />
 
       {failure === null ? null : (
@@ -350,7 +171,3 @@ export function DocumentForm({
 function vendorToStore(contact: Contact, stored: DocumentFormInput): string {
   return contact.id === stored.contactId ? stored.vendor : vendorOfContact(contact);
 }
-
-const styles = StyleSheet.create({
-  vendor: { fontSize: 16, color: '#1A1A1A' },
-});

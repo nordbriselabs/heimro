@@ -411,7 +411,11 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
 - **New documents (ADR-0060 §1):** `apps/heimro/services/documents/save-new-document.ts` stores a
   processed photo as `document/<id>.jpg` and then its row, by the same steps, guard, lock and retry
   table (ADR-0058) as a wall photo. Its details may change between attempts, except while an unclear
-  attempt may have stored them. No screen adds a document yet (#476).
+  attempt may have stored them. "+ Dokument" opens `features/documents/new-document-screen.tsx` with
+  the home's ID alone in its route. Camera, gallery and processing are those of the wall page
+  (`features/photos/device-photo-capture.ts`, `photo-capture-view.tsx`); the form then shows the
+  processed photo from memory, as a `data:` URI, so it is in no file before "Speichern". The save is
+  open from the moment the form shows, so no restore replaces the data under photo and input.
 - **PDFs (ADR-0060 §2):** `apps/heimro/services/documents/verified-pdf.ts` decides by the bytes of
   the picked copy alone whether it is a PDF of up to 50 MiB; only it creates a `VerifiedPdf`. It
   does not parse the PDF, and nothing the file dialog reports about the file counts. Not wired to

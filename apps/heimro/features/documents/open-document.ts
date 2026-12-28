@@ -7,12 +7,30 @@ import { useOpenOnce } from '../navigation/use-open-once';
 import type { OpenRow } from './record-list';
 
 const DOCUMENT_ROUTE = '/documents/document/[documentId]';
+const CREATE_DOCUMENT_ROUTE = '/documents/document/new';
 
 /** Opens the document's page, once for quick taps on one row or on several (#594). */
 export function useOpenDocument(): OpenRow {
+  return useOpenDocumentOrCreate().openDocument;
+}
+
+/**
+ * `useOpenDocument` for a list with "+ Dokument" above it. Both share one lock, so quick taps on the
+ * button and a row open the first alone.
+ */
+export function useOpenDocumentOrCreate(): {
+  readonly openDocument: OpenRow;
+  /** Opens "Dokument hinzufügen" for the home `propertyId`. */
+  readonly createDocument: (propertyId: EntityId) => void;
+} {
   const { t } = useTranslation();
-  const onOpen = useOpenOnce((documentId: EntityId) =>
-    router.push({ pathname: DOCUMENT_ROUTE, params: { documentId } }),
-  );
-  return { hint: t('documentsTab.documentHint'), onOpen };
+  const open = useOpenOnce(router.push);
+  return {
+    openDocument: {
+      hint: t('documentsTab.documentHint'),
+      onOpen: (documentId) => open({ pathname: DOCUMENT_ROUTE, params: { documentId } }),
+    },
+    createDocument: (propertyId) =>
+      open({ pathname: CREATE_DOCUMENT_ROUTE, params: { propertyId } }),
+  };
 }

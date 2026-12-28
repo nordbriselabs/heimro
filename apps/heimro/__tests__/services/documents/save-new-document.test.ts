@@ -501,6 +501,47 @@ describe('the details of a retry', () => {
     expect(test.rows.get(FIRST_ID)).toMatchObject(DETAILS);
   });
 
+  it.each([
+    ['is missing', ({ tree }: Test) => tree.remove(pathOf(FIRST_ID))],
+    ['has another size', ({ tree }: Test) => tree.addFile(pathOf(FIRST_ID), 3)],
+  ])('stay the same when the file %s and is written anew', async (_name, change) => {
+    const test = setUp();
+    test.failCreate(writeFailed('commit'));
+    const save = test.open();
+    await save.save(DETAILS);
+    change(test);
+    expect(save.areDetailsFixed).toBe(true);
+
+    // Unchecked, the empty title would leave a file whose row is refused.
+    await expect(save.save({ ...WITHOUT_CONTACT, title: '' })).resolves.toEqual({
+      kind: 'saved',
+      documentId: SECOND_ID,
+    });
+
+    expect(test.rows.get(SECOND_ID)).toMatchObject(DETAILS);
+  });
+
+  it('are not checked while an attempt runs, nor once the document is saved', async () => {
+    const test = setUp();
+    const save = test.open();
+    const refused = { ...DETAILS, title: '' };
+
+    const outcomes = [
+      ...(await Promise.all([save.save(DETAILS), save.save(refused)])),
+      await save.save(refused),
+    ];
+
+    expect(outcomes).toEqual(outcomes.map(() => ({ kind: 'saved', documentId: FIRST_ID })));
+    expect(test.rows.get(FIRST_ID)).toMatchObject(DETAILS);
+  });
+
+  it('are not checked once the save has ended', async () => {
+    const save = setUp().open();
+    save.end();
+
+    await expect(save.save({ ...DETAILS, title: '' })).resolves.toEqual({ kind: 'ended' });
+  });
+
   it('are free again for a new ID, once the unclear one was given up', async () => {
     const test = setUp();
     test.failCreate(writeFailed('commit'), true);

@@ -55,7 +55,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Heimro nimmt mit der Kamera Fotos von deinen Wänden auf. Die Fotos bleiben auf deinem Gerät.",
+          "cameraPermission": "Heimro nimmt mit der Kamera Fotos von deinen Wänden und Dokumenten auf. Die Fotos bleiben auf deinem Gerät.",
           "microphonePermission": false,
           "recordAudioAndroid": false,
           "barcodeScannerEnabled": false
@@ -65,7 +65,7 @@
         "expo-image-picker",
         {
           "photosPermission": false,
-          "cameraPermission": "Heimro nimmt mit der Kamera Fotos von deinen Wänden auf. Die Fotos bleiben auf deinem Gerät.",
+          "cameraPermission": "Heimro nimmt mit der Kamera Fotos von deinen Wänden und Dokumenten auf. Die Fotos bleiben auf deinem Gerät.",
           "microphonePermission": false
         }
       ],

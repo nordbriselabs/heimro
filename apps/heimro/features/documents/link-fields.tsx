@@ -27,6 +27,8 @@ interface LinkFieldProps<Entry> {
   readonly issue: string | null;
   /** What to know about the choice, or null. */
   readonly hint: string | null;
+  /** Shown but not to be changed now. */
+  readonly disabled?: boolean;
 }
 
 /** Choosing a room of the home, by floor, or none. */

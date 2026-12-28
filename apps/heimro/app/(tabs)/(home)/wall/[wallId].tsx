@@ -1,24 +1,11 @@
 import { Paths } from 'expo-file-system';
 import { useLocalSearchParams } from 'expo-router';
 
+import { devicePhotoCapture } from '../../../../features/photos/device-photo-capture';
 import type { PhotoCaptureService } from '../../../../features/photos/use-photo-capture';
 import { WallDetailScreen } from '../../../../features/walls/wall-detail-screen';
-import { freeStorageOrNull } from '../../../../services/backup/snapshot-files';
 import { storedFileUri } from '../../../../services/files/stored-file-uri';
-import {
-  cameraMayShoot,
-  openAppSettings,
-  readCameraPermission,
-  requestCameraPermission,
-} from '../../../../services/photos/device-camera';
-import {
-  discardCameraPhotoOnDevice,
-  processCapturedPhotoOnDevice,
-} from '../../../../services/photos/expo-photo-pipeline';
 import { openPhotoSaveOnDevice } from '../../../../services/photos/expo-save-photo';
-import { pickPhotoFromGallery } from '../../../../services/photos/pick-photo';
-import { storageSettingsOpener } from '../../../../services/storage-settings';
-import { contactSupport } from '../../../../services/support/contact-support';
 
 /** The URI of a stored photo file below the app's document directory, read on the device. */
 function resolveOnDevice(filePath: string): string | null {
@@ -27,20 +14,8 @@ function resolveOnDevice(filePath: string): string | null {
 
 /** A new photo on the device; stable, as its hook needs, and one for the whole run of the app. */
 const livePhotoCapture: PhotoCaptureService = {
-  pick: pickPhotoFromGallery,
-  camera: {
-    readPermission: readCameraPermission,
-    requestPermission: requestCameraPermission,
-    openAppSettings,
-    freeStorage: () => freeStorageOrNull(() => Paths.availableDiskSpace),
-    mayShoot: cameraMayShoot,
-  },
-  process: processCapturedPhotoOnDevice,
-  discard: discardCameraPhotoOnDevice,
+  ...devicePhotoCapture,
   openSave: openPhotoSaveOnDevice,
-  contactSupport: (diagnosis) => contactSupport({ diagnosis }),
-  openStorageSettings: storageSettingsOpener(),
-  seenAppErrors: new Set(),
 };
 
 /**

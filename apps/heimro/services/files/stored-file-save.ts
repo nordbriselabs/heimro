@@ -129,10 +129,15 @@ export interface StoredFileSave<Row> {
   save(row: Row): Promise<StoredFileSaveOutcome>;
   /**
    * Whether a create that ended without a clear answer may have stored the row under the ID the next
-   * attempt starts from. That attempt can only confirm or create exactly that row, so the user must
-   * not be able to change it.
+   * attempt starts from. That attempt confirms or creates exactly that row, also when it has to write
+   * the file anew under a new ID, so the user must not be able to change it.
    */
   readonly isRowFixed: boolean;
+  /**
+   * Whether the next `save()` starts an attempt that uses the row it is given. Not while one runs,
+   * not once the save is over, and not while `isRowFixed`; the row then need not be checked.
+   */
+  readonly usesNextRow: boolean;
   /**
    * Ends the save: the confirmed discard or the lost screen (ADR-0035 "When an open save ends").
    * Drops the content. Idempotent, and without effect once the row is stored.
@@ -182,10 +187,14 @@ export function openStoredFileSave<Content extends object, Row>(
   });
 
   /** One save phase of ADR-0027 §8, under the capture lock. Never throws. */
-  const runPhase = async (row: Row): Promise<StoredFileSaveOutcome> => {
+  const runPhase = async (given: Row): Promise<StoredFileSaveOutcome> => {
     // The save can have ended while this attempt waited for the lock.
     if (held === null) return ENDED;
+    let row = given;
     if (synced !== null) {
+      // `entity-exists` must confirm the row that is stored, never another one the user meant since.
+      // A new file for it gets the same row: `isRowFixed` promised that `given` is not used.
+      row = mayHaveRow.get(synced.id) ?? given;
       const state = lookAtFile(deps.files, synced);
       if (state === 'whole') return create(synced, row);
       // Its row may exist, so a new ID could make a second one; the next attempt looks again.
@@ -217,9 +226,7 @@ export function openStoredFileSave<Content extends object, Row>(
   };
 
   /** Creates the row of `file`. The caller saw the save open with no `await` since. */
-  const create = async (file: SyncedFile, given: Row): Promise<StoredFileSaveOutcome> => {
-    // `entity-exists` must confirm the row that is stored, never another one the user meant since.
-    const row = mayHaveRow.get(file.id) ?? given;
+  const create = async (file: SyncedFile, row: Row): Promise<StoredFileSaveOutcome> => {
     try {
       const created = await open.runStep(async () => createRow(file.id, file.filePath, row));
       if (!created.ok) return open.isOpen ? failed('row-not-created') : ENDED;
@@ -246,10 +253,15 @@ export function openStoredFileSave<Content extends object, Row>(
     return running;
   };
 
+  const isRowFixed = (): boolean => synced !== null && mayHaveRow.has(synced.id);
+
   return {
     save,
     get isRowFixed() {
-      return synced !== null && mayHaveRow.has(synced.id);
+      return isRowFixed();
+    },
+    get usesNextRow() {
+      return open.isOpen && running === null && !isRowFixed();
     },
     end,
   };

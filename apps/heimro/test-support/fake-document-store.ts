@@ -1,13 +1,14 @@
 /**
- * A `ready` data access for Jest whose Document repository can change Documents, over the Device
- * store (`fake-device-store.ts`), so a document's page leads to its device, contact and room.
+ * A `ready` data access for Jest whose Document repository can create and change Documents, over the
+ * Device store (`fake-device-store.ts`), so a document's page leads to its device, contact and room.
  * `document.change` changes only the given fields and links, all or nothing like the real
  * transaction: checked with `home-core`'s own rules, one day alone against the stored other one, a
  * new Room, Device or Contact must be there and a Room be the one of the Device; a link that did
- * not change is not checked. A queued failure is thrown before anything is stored; `landThenFail`
- * stores first and then throws, like a `COMMIT` that reported an error but landed. Every other
- * method is missing, so a test that needs more fails loudly. Outside `__tests__/`, because Jest
- * runs every file there as a test file. Import it from tests only. Synthetic data only.
+ * not change is not checked. `document.create` checks the same way, and never stores an ID twice. A
+ * queued failure is thrown before anything is stored; `landThenFail` stores first and then throws,
+ * like a `COMMIT` that reported an error but landed. Every other method is missing, so a test that
+ * needs more fails loudly. Outside `__tests__/`, because Jest runs every file there as a test file.
+ * Import it from tests only. Synthetic data only.
  */
 import {
   checkDocumentPatch,
@@ -27,6 +28,7 @@ import {
   type FakeDeviceStoreData,
 } from './fake-device-store';
 import type { QueuedFailure } from './fake-property-store';
+import { syntheticDocument } from './fake-read-access';
 
 /** The fake access with what the test inspects and steers. */
 export interface FakeDocumentStore {
@@ -37,7 +39,7 @@ export interface FakeDocumentStore {
   readonly documents: () => readonly Document[];
   /** What every call of `change` was given, in order. */
   readonly patches: () => readonly DocumentChange[];
-  /** Makes the next calls of `change` fail, one entry per call. */
+  /** Makes the next calls of `create` or `change` fail, one entry per call. */
   queueFailure(failure: QueuedFailure): void;
   /** Makes every `findById` throw `error` until it is called with null. */
   failReads(error: unknown): void;
@@ -129,6 +131,27 @@ export function fakeDocumentStore(data: FakeDeviceStoreData): FakeDocumentStore 
     return { ok: true, value: next };
   };
 
+  const create: Repositories['document']['create'] = (id, given) => {
+    const { propertyId, filePath, fileType, roomId, deviceId, contactId, ...fields } = given;
+    const checked = checkDocumentPatch(fields);
+    if (!checked.ok) return checked;
+    const failure = failures.shift();
+    if (failure?.kind === 'throw') throw failure.error;
+    const empty = syntheticDocument(id, propertyId, { filePath, fileType });
+    const links = linksOf(empty, { roomId, deviceId, contactId });
+    if (documents.some((document) => document.id === id)) {
+      throw new DatabaseError({ code: 'entity-exists', entity: 'document', id });
+    }
+    // A left-out field is `undefined` in the cleaned one and keeps its default.
+    const cleaned = Object.fromEntries(
+      Object.entries(checked.value).filter(([, value]) => value !== undefined),
+    );
+    const created: Document = { ...empty, ...cleaned, ...links };
+    documents = [...documents, created];
+    if (failure?.kind === 'landThenFail') throw failure.error;
+    return { ok: true, value: created };
+  };
+
   const listBy =
     (column: 'propertyId' | 'deviceId' | 'contactId') =>
     (id: EntityId): readonly Document[] =>
@@ -138,6 +161,7 @@ export function fakeDocumentStore(data: FakeDeviceStoreData): FakeDocumentStore 
     ...linked.access.repositories,
     document: {
       ...linked.access.repositories.document,
+      create,
       change,
       findById: (id: EntityId) => {
         if (readError !== null) throw readError;

@@ -3,8 +3,7 @@
  * "Dokumente", "Geräte" and "Kontakte", one tap apart, opening on the documents. Without a home it
  * says so and leads to creating one on Home; a start or a read that failed explains itself with a
  * next step (`apps/heimro/CLAUDE.md` → "Error messages"). Coming back to the tab reads again. A
- * contact can be added (#472) and opened (#473), a device as well (#474), a document opened (#475);
- * the way to add a document comes with its own screens, so no button here leads nowhere.
+ * contact can be added (#472) and opened (#473), a device (#474) and a document (#475, #476) as well.
  */
 import type { Contact, EntityId } from '@nordbrise/home-core';
 import type { ParseKeys } from 'i18next';
@@ -104,6 +103,7 @@ export function DocumentsScreen() {
             <DocumentList
               documents={load.documents}
               rooms={load.rooms}
+              propertyId={load.propertyId}
               filter={filter}
               onFilter={setFilter}
             />

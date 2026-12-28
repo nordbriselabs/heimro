@@ -38,6 +38,8 @@ export type DocumentsTabLoad =
       readonly documents: readonly Document[];
       /** Every room of the home, by floor, in the stored order. */
       readonly rooms: readonly RoomName[];
+      /** The home a new document belongs to. */
+      readonly propertyId: EntityId;
     }
   | {
       readonly kind: 'devices';
@@ -84,6 +86,7 @@ function readSection(
         kind: 'documents',
         documents: repositories.document.listByProperty(property.id),
         rooms: readRooms(repositories, property.id),
+        propertyId: property.id,
       };
     case 'devices':
       return {

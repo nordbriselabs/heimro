@@ -54,7 +54,8 @@ export type NewDocumentOutcome =
 export interface NewDocumentSave {
   /**
    * Runs one attempt with `details`, the first or a retry. Never rejects. While an attempt runs, a
-   * second call gets that one's outcome; once saved, every call gets `saved` again.
+   * second call gets that one's outcome; once saved, every call gets `saved` again. Neither looks at
+   * the `details` it is given.
    */
   save(details: NewDocumentDetails): Promise<NewDocumentOutcome>;
   /**
@@ -93,9 +94,9 @@ export function openNewDocumentSave(
     kind: 'open',
     save: {
       save: async (details) => {
-        // Before anything is written, so a detail that is refused costs no file. Fixed details were
-        // checked already.
-        const checked = save.isRowFixed ? null : checkDocumentPatch(details);
+        // Before anything is written, so a detail that is refused costs no file. Details that this
+        // call does not use must not hide what it answers instead.
+        const checked = save.usesNextRow ? checkDocumentPatch(details) : null;
         if (checked?.ok === false) return { kind: 'invalid', issues: checked.error.issues };
         // A copy: what an unclear attempt may have stored is kept, and must not change afterwards.
         const outcome = await save.save({ ...details });

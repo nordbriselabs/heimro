@@ -427,6 +427,11 @@ export const de = {
     // iOS has no link to its storage settings, so the text names the place.
     lowStorageNoSettings:
       'Auf dem Gerät sind weniger als {{megabytes}} MB frei. Heimro kann ein neues Foto dann nicht speichern. Vor der Aufnahme unter Einstellungen → Allgemein → iPhone-Speicher nachsehen und andere Fotos oder nicht mehr benötigte Apps löschen. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
+    // The same two for the photo of a document (#476).
+    lowStorageDocument:
+      'Auf dem Gerät sind weniger als {{megabytes}} MB frei. Heimro kann ein neues Dokument dann nicht speichern. Vor der Aufnahme andere Fotos in der Galerie oder nicht mehr benötigte Apps löschen. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
+    lowStorageDocumentNoSettings:
+      'Auf dem Gerät sind weniger als {{megabytes}} MB frei. Heimro kann ein neues Dokument dann nicht speichern. Vor der Aufnahme unter Einstellungen → Allgemein → iPhone-Speicher nachsehen und andere Fotos oder nicht mehr benötigte Apps löschen. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
     manageStorage: 'Speicher verwalten',
   },
   // A new photo from the picker (#294) or the camera (#295) until it is processed (ADR-0027 §5,
@@ -453,6 +458,11 @@ export const de = {
       'Das Foto ist im HEIC-Format gespeichert (Fotoformat von iPhones), das dieses Gerät nicht öffnen kann. Die Wand mit der Kamera aufnehmen oder ein anderes Foto wählen. Oder sich dieses Foto als JPEG schicken lassen, zum Beispiel über „Teilen“ auf dem iPhone, und dann das JPEG wählen. Für künftige Fotos auf dem iPhone unter Einstellungen → Kamera → Formate „Maximale Kompatibilität“ einstellen.',
     decodeFailed:
       'Heimro konnte das gewählte Foto nicht öffnen. Vielleicht ist die Datei beschädigt oder hat ein Format, das dieses Gerät nicht kennt. Ein anderes Foto wählen oder die Wand mit der Kamera aufnehmen.',
+    // The same two for the photo of a document (#476).
+    unsupportedFormatDocument:
+      'Das Foto ist im HEIC-Format gespeichert (Fotoformat von iPhones), das dieses Gerät nicht öffnen kann. Das Dokument mit der Kamera aufnehmen oder ein anderes Foto wählen. Oder sich dieses Foto als JPEG schicken lassen, zum Beispiel über „Teilen“ auf dem iPhone, und dann das JPEG wählen. Für künftige Fotos auf dem iPhone unter Einstellungen → Kamera → Formate „Maximale Kompatibilität“ einstellen.',
+    decodeFailedDocument:
+      'Heimro konnte das gewählte Foto nicht öffnen. Vielleicht ist die Datei beschädigt oder hat ein Format, das dieses Gerät nicht kennt. Ein anderes Foto wählen oder das Dokument mit der Kamera aufnehmen.',
     decodeFailedCamera:
       'Heimro konnte das aufgenommene Foto nicht öffnen, wahrscheinlich ist die Datei beschädigt. Es ist nicht gespeichert. Das Foto erneut aufnehmen.',
     notProcessedTitle: 'Foto nicht aufbereitet',
@@ -518,6 +528,43 @@ export const de = {
     keep: 'Behalten',
     discard: 'Verwerfen',
   },
+  // Adding a document with a photo (#476): the page with the ways to it, and the parts of its form
+  // that "Dokument bearbeiten" does not have.
+  newDocument: {
+    title: 'Dokument hinzufügen',
+    intro:
+      'Eine Rechnung, ein Angebot, einen Vertrag oder eine Anleitung fotografieren oder ein Foto davon wählen. Danach folgen die Angaben zum Dokument.',
+    takePhoto: 'Foto aufnehmen',
+    fromGallery: 'Foto aus der Galerie',
+    notInGallery: 'Was hier aufgenommen wird, bleibt in Heimro und erscheint nicht in der Galerie.',
+    // Read by screen readers for the photo above the form.
+    preview: 'Foto des Dokuments',
+    previewFailed:
+      'Heimro kann das Foto hier nicht anzeigen. Es ist trotzdem da und wird mit dem Dokument gespeichert.',
+    saving: 'Dokument wird gespeichert …',
+    // While a save whose outcome is open may have stored the document with these details.
+    detailsFixed:
+      'Die Angaben lassen sich gerade nicht ändern, weil das Dokument vielleicht schon damit gespeichert ist. Nach dem Speichern geht das über „Bearbeiten“.',
+    // Like `documentForm.refused`, while an earlier try may have stored the document.
+    refusedUnconfirmed: 'Vor dem neuen Versuch diese Angaben prüfen: {{fields}}.',
+    cancel: 'Abbrechen',
+    // In place of "Abbrechen" where the document cannot be saved any more.
+    close: 'Schließen',
+  },
+  // Asked before a document that is not saved is dropped (#476): the texts of `photoDiscard` for a
+  // photo with its details.
+  documentDiscard: {
+    title: 'Dokument verwerfen?',
+    unsaved:
+      'Das Dokument ist noch nicht gespeichert. Nach dem Verwerfen sind das Foto und die Angaben weg.',
+    // True whichever way the running save ends, as in `photoDiscard`.
+    saving:
+      'Das Speichern hat schon begonnen. Vielleicht bleibt das Dokument trotz „Verwerfen“ gespeichert. Danach zuerst unter „Dokumente“ nachsehen. Nur wenn es dort fehlt, es erneut hinzufügen.',
+    maybeSaved:
+      'Das Dokument ist vielleicht schon gespeichert. Nach dem Verwerfen zuerst unter „Dokumente“ nachsehen. Nur wenn es dort fehlt, es erneut hinzufügen.',
+    keep: 'Behalten',
+    discard: 'Verwerfen',
+  },
   // A new photo that could not be saved (#293, ADR-0035); one text per kind in
   // `stored-file-save.ts`, and the same keys as `documentSave` below. The
   // photo exists only in memory until then, so each text without a retry says to add it again,
@@ -575,8 +622,10 @@ export const de = {
     },
   },
   // A new document that could not be saved (#476, ADR-0060 §1): the texts of `photoSave` for a
-  // document, whose photo and details exist only in memory until then. While an attempt may have
-  // saved it (`unconfirmed`), its details cannot be changed, so no such text asks for it.
+  // document, whose photo and details exist only in memory until then. The texts under `unconfirmed`
+  // never ask to change the details: they are locked while the next try starts from an ID whose row
+  // may exist. Once that ID is given up because its file changed, they can be changed again,
+  // although these texts still show.
   documentSave: {
     notSavedTitle: 'Dokument nicht gespeichert',
     maybeSavedTitle: 'Speichern nicht bestätigt',
@@ -1084,7 +1133,11 @@ export const de = {
       'Dokumente, Geräte und Kontakte gehören zu einem Zuhause. Zuerst das Zuhause anlegen.',
     createProperty: 'Zuhause anlegen',
     documentsEmptyTitle: 'Noch keine Dokumente',
-    documentsEmpty: 'Hier stehen Angebote, Verträge, Rechnungen und Anleitungen, neueste zuerst.',
+    documentsEmpty:
+      'Hier stehen Angebote, Verträge, Rechnungen und Anleitungen, neueste zuerst. Mit „+ Dokument“ das erste hinzufügen.',
+    // The button above the documents; screen readers hear `createDocumentLabel`.
+    createDocument: '+ Dokument',
+    createDocumentLabel: 'Dokument hinzufügen',
     devicesEmptyTitle: 'Noch keine Geräte',
     devicesEmpty:
       'Hier stehen die Geräte im Zuhause mit ihrem Raum, zum Beispiel Heizung oder Waschmaschine. Mit „+ Gerät“ das erste anlegen.',

@@ -30,6 +30,8 @@ export interface FormTextFieldProps extends Pick<
   readonly issue: string | null;
   /** What to know about the value, which is fine to save, or null; an issue comes first. */
   readonly hint?: string | null;
+  /** Shown but not to be changed now, and a screen reader says so. */
+  readonly disabled?: boolean;
 }
 
 /** A label, its field, and the issue or hint below. */
@@ -39,6 +41,7 @@ export function FormTextField({
   onChange,
   issue,
   hint = null,
+  disabled = false,
   multiline = false,
   ...keyboard
 }: FormTextFieldProps) {
@@ -50,6 +53,8 @@ export function FormTextField({
         accessibilityLabel={label}
         value={value}
         onChangeText={onChange}
+        editable={!disabled}
+        accessibilityState={{ disabled }}
         multiline={multiline}
         textAlignVertical={multiline ? 'top' : undefined}
         // The user's data, which stays on the device (ADR-0003): Android Autofill services are
@@ -62,6 +67,7 @@ export function FormTextField({
           styles.input,
           multiline ? styles.noteInput : null,
           issue === null ? null : styles.inputInvalid,
+          disabled ? formStyles.disabled : null,
         ]}
       />
       <FieldNote text={issue} kind="issue" />
@@ -86,10 +92,12 @@ export function FieldNote({
   );
 }
 
-/** The frame and the label every field of a form shares. */
+/** The frame, the label and the look while locked that every field of a form shares. */
 export const formStyles = StyleSheet.create({
   field: { gap: 8 },
   label: { fontSize: 16, fontWeight: '600' },
+  // The text keeps its colour, so it stays readable.
+  disabled: { backgroundColor: '#ECEEF1' },
 });
 
 const styles = StyleSheet.create({
