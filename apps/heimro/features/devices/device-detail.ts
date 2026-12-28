@@ -4,7 +4,7 @@
  */
 import type { Contact, Device, Document } from '@nordbrise/home-core';
 
-import { readRooms, type RoomName } from '../documents/documents-tab';
+import { readRoom, type RoomName } from '../documents/documents-tab';
 import { readPart, type PartRead } from '../objects/part-read';
 import type { FindEntity } from '../objects/route-entity';
 
@@ -29,11 +29,7 @@ export const findDeviceDetail: FindEntity<DeviceDetail> = (repositories, id) => 
   const { propertyId, roomId, contactId } = device;
   return {
     device,
-    room: readPart(() =>
-      roomId === null
-        ? null
-        : (readRooms(repositories, propertyId).find((room) => room.id === roomId) ?? null),
-    ),
+    room: readPart(() => (roomId === null ? null : readRoom(repositories, propertyId, roomId))),
     contact: readPart(() => (contactId === null ? null : repositories.contact.findById(contactId))),
     documents: readPart(() => repositories.document.listByDevice(device.id)),
   };

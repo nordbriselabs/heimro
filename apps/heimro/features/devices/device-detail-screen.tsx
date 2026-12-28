@@ -1,17 +1,23 @@
 /**
  * The page of a device (spec F5, #474): its details, its room, who installed it and its documents.
  * What is not filled in does not show, nor does a room or contact in the trash. "Bearbeiten" opens
- * the form; back from it, the page is read again.
+ * the form; back from it, the page is read again. A tap on a document opens its page (#475).
  */
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
 import { format } from '../../i18n/format';
-import { DetailField, DetailPage, LinkedPart, LinkedRows } from '../documents/detail-page';
+import {
+  DetailField,
+  DetailPage,
+  LinkedField,
+  LinkedPart,
+  LinkedRows,
+} from '../documents/detail-page';
 import { contactName } from '../documents/link-fields';
+import { openDocument } from '../documents/open-document';
 import { documentRow } from '../documents/record-rows';
 import { roomLabel } from '../documents/room-label';
-import type { PartRead } from '../objects/part-read';
 import type { RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
 import { ActionButton } from '../ui/action-button';
@@ -86,31 +92,10 @@ function DetailView({
           <LinkedRows
             rows={linked.map((document) => documentRow(document, t))}
             empty={t('deviceDetail.noDocuments')}
+            open={openDocument(t)}
           />
         )}
       </LinkedPart>
     </DetailPage>
-  );
-}
-
-/** The room or contact as a detail, nothing for none, or why it could not be read. */
-function LinkedField<Value>({
-  label,
-  part,
-  textOf,
-  reload,
-}: {
-  readonly label: string;
-  readonly part: PartRead<Value | null>;
-  readonly textOf: (value: Value) => string;
-  readonly reload: () => void;
-}) {
-  if (part.kind === 'read') {
-    return <DetailField label={label} value={part.value === null ? null : textOf(part.value)} />;
-  }
-  return (
-    <LinkedPart title={label} part={part} reload={reload}>
-      {() => null}
-    </LinkedPart>
   );
 }

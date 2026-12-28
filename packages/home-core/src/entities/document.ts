@@ -213,8 +213,9 @@ export interface DocumentPatch {
  * Checks the given fields of `patch` with the rules of `checkDocumentInput` and returns them
  * cleaned, the left-out ones as `undefined`. `null` for `title`, `kind` or `currency` is
  * `required`. The two days are compared if both are given; one given alone needs the stored other
- * one (`checkPatchedDays`). On failure it reports every invalid field. Internal until a caller in
- * the app needs it: the repository reports the same issues.
+ * one (`checkPatchedDays`). On failure it reports every invalid field. The repository reports the
+ * same issues; the app calls it to check a typed day or amount next to its field, and to compare a
+ * stored Document with its form after an uncertain save (#475).
  */
 export function checkDocumentPatch(
   patch: DocumentPatch,

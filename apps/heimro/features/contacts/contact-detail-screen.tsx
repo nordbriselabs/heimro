@@ -3,7 +3,7 @@
  * what its invoices come to, and the documents and devices linked to it. A number or address the
  * app cannot open safely stays a text to copy, with a hint and without a button. Nothing opens
  * without a tap. "Bearbeiten" opens the form (#472); back from it, the page is read again. A tap on
- * a device opens its page (#474).
+ * a device (#474) or a document (#475) opens its page.
  */
 import type { Contact } from '@nordbrise/home-core';
 import { router } from 'expo-router';
@@ -12,6 +12,7 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import { format } from '../../i18n/format';
 import { DetailField, DetailPage, LinkedPart, LinkedRows } from '../documents/detail-page';
+import { openDocument } from '../documents/open-document';
 import { deviceRow, documentRow } from '../documents/record-rows';
 import type { RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
@@ -75,6 +76,7 @@ function DetailView({
             <LinkedRows
               rows={linked.map((document) => documentRow(document, t))}
               empty={t('contactDetail.noDocuments')}
+              open={openDocument(t)}
             />
           </>
         )}

@@ -1,0 +1,144 @@
+/**
+ * The page of a document (spec F5, #475): its details, with buttons to the contact, room and device
+ * it is linked to. What is not filled in does not show, nor does a room or device in the trash. For
+ * a contact in the trash the stored company name stands alone. "Bearbeiten" opens the form; back
+ * from it, the page is read again.
+ */
+import type { Contact, Document } from '@nordbrise/home-core';
+import { router } from 'expo-router';
+import { useTranslation } from 'react-i18next';
+
+import { format } from '../../i18n/format';
+import type { PartRead } from '../objects/part-read';
+import type { RouteParam } from '../objects/route-entity';
+import { RouteEntityScreen } from '../objects/route-entity-screen';
+import { ActionButton } from '../ui/action-button';
+import { DetailField, DetailPage, LinkedField, LinkedPart } from './detail-page';
+import { findDocumentDetail, type DocumentDetail } from './document-detail';
+import { contactName } from './link-fields';
+import { roomLabel } from './room-label';
+
+const DOCUMENTS_ROUTE = '/documents';
+const EDIT_DOCUMENT_ROUTE = '/documents/document/edit';
+const CONTACT_ROUTE = '/documents/contact/[contactId]';
+const DEVICE_ROUTE = '/documents/device/[deviceId]';
+const ROOM_ROUTE = '/room/[roomId]';
+
+/** Props of `DocumentDetailScreen`. */
+export interface DocumentDetailScreenProps {
+  /** The route's `documentId`, as `useLocalSearchParams` hands it over. */
+  readonly documentId: RouteParam;
+}
+
+/** The document with what it is linked to, or why it cannot be shown. */
+export function DocumentDetailScreen({ documentId }: DocumentDetailScreenProps) {
+  return (
+    <RouteEntityScreen
+      param={documentId}
+      find={findDocumentDetail}
+      notFound={{
+        title: 'routeEntity.document.notFoundTitle',
+        message: 'routeEntity.document.notFound',
+      }}
+      wayOut={{ label: 'routeEntity.toDocuments', route: DOCUMENTS_ROUTE }}
+    >
+      {(detail, _access, reload) => <DetailView detail={detail} reload={reload} />}
+    </RouteEntityScreen>
+  );
+}
+
+/** Every detail that is filled in, in the order of the form. */
+function DetailView({
+  detail: { document, room, device, contact },
+  reload,
+}: {
+  readonly detail: DocumentDetail;
+  readonly reload: () => void;
+}) {
+  const { t } = useTranslation();
+  const { kind, date, amountCents, warrantyUntil } = document;
+  return (
+    <DetailPage name={document.title}>
+      <DetailField label={t('documentForm.label.kind')} value={t(`documentKind.${kind}`)} />
+      <Vendor document={document} contact={contact} reload={reload} />
+      <DetailField
+        label={t('documentForm.label.date')}
+        value={date === null ? null : format.calendarDay(date)}
+      />
+      <DetailField
+        label={t('documentDetail.amount')}
+        value={amountCents === null ? null : format.money(amountCents)}
+      />
+      <DetailField
+        label={t('documentForm.label.warrantyUntil')}
+        value={warrantyUntil === null ? null : format.calendarDay(warrantyUntil)}
+      />
+      <LinkedField
+        label={t('documentDetail.room')}
+        part={room}
+        textOf={(found) => roomLabel(found, t)}
+        reload={reload}
+        open={{
+          label: t('documentDetail.openRoom'),
+          // On the Home tab: with its overview below, so back leads there.
+          onOpen: ({ id }) =>
+            router.push({ pathname: ROOM_ROUTE, params: { roomId: id } }, { withAnchor: true }),
+        }}
+      />
+      <LinkedField
+        label={t('documentDetail.device')}
+        part={device}
+        textOf={({ name }) => name}
+        reload={reload}
+        open={{
+          label: t('documentDetail.openDevice'),
+          onOpen: ({ id }) => router.push({ pathname: DEVICE_ROUTE, params: { deviceId: id } }),
+        }}
+      />
+      <ActionButton
+        label={t('documentDetail.edit')}
+        onPress={() =>
+          router.push({ pathname: EDIT_DOCUMENT_ROUTE, params: { documentId: document.id } })
+        }
+      />
+    </DetailPage>
+  );
+}
+
+/**
+ * Who the document comes from: the linked contact with the way to its page, else the stored name,
+ * which stays when the contact is in the trash or cannot be read.
+ */
+function Vendor({
+  document: { vendor },
+  contact,
+  reload,
+}: {
+  readonly document: Document;
+  readonly contact: PartRead<Contact | null>;
+  readonly reload: () => void;
+}) {
+  const { t } = useTranslation();
+  const label = t('documentForm.label.vendor');
+  if (contact.kind === 'read' && contact.value !== null) {
+    const { id } = contact.value;
+    return (
+      <DetailField label={label} value={contactName(contact.value, t)}>
+        <ActionButton
+          label={t('documentDetail.openContact')}
+          onPress={() => router.push({ pathname: CONTACT_ROUTE, params: { contactId: id } })}
+        />
+      </DetailField>
+    );
+  }
+  return (
+    <>
+      <DetailField label={label} value={vendor} />
+      {contact.kind === 'failed' ? (
+        <LinkedPart title={t('documentDetail.contact')} part={contact} reload={reload}>
+          {() => null}
+        </LinkedPart>
+      ) : null}
+    </>
+  );
+}

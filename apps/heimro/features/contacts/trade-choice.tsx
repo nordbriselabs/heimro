@@ -1,10 +1,8 @@
 /** Choosing a contact's trade (spec F9, `contact.trade`, #472). */
 import type { ContactTrade } from '@nordbrise/home-core';
 import { useTranslation } from 'react-i18next';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-/** Android's minimum touch target, as in `ActionButton`. */
-const MIN_TOUCH_TARGET = 48;
+import { OptionChoice } from '../ui/option-choice';
 
 /**
  * Every trade in the order of its German label, "Sonstiges" last. The stored order of
@@ -40,47 +38,15 @@ export interface TradeChoiceProps {
 export function TradeChoice({ label, issue, trade, onChoose }: TradeChoiceProps) {
   const { t } = useTranslation();
   return (
-    <View accessibilityRole="radiogroup" accessibilityLabel={label} style={styles.trades}>
-      {TRADE_CHOICES.map((option) => {
-        const selected = option === trade;
-        return (
-          <Pressable
-            key={option}
-            accessibilityRole="radio"
-            accessibilityState={{ checked: selected }}
-            accessibilityHint={issue ?? undefined}
-            onPress={() => onChoose(option)}
-            style={[
-              styles.trade,
-              issue === null ? null : styles.tradeInvalid,
-              selected ? styles.tradeSelected : null,
-            ]}
-          >
-            <Text style={[styles.tradeText, selected ? styles.tradeTextSelected : null]}>
-              {t(`contactTrade.${option}`)}
-            </Text>
-          </Pressable>
-        );
-      })}
-    </View>
+    <OptionChoice
+      label={label}
+      options={TRADE_CHOICES.map((option) => ({
+        value: option,
+        name: t(`contactTrade.${option}`),
+      }))}
+      chosen={trade}
+      onChoose={onChoose}
+      issue={issue}
+    />
   );
 }
-
-const styles = StyleSheet.create({
-  trades: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  trade: {
-    minHeight: MIN_TOUCH_TARGET,
-    minWidth: MIN_TOUCH_TARGET,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    borderRadius: 24,
-    borderWidth: 1,
-    borderColor: '#6B7280',
-  },
-  tradeInvalid: { borderColor: '#B3261E' },
-  tradeSelected: { borderColor: '#0B5CAD', borderWidth: 2, backgroundColor: '#EAF1FA' },
-  tradeText: { fontSize: 16, color: '#1A1A1A' },
-  // Bold as well, so the colour is never the only difference.
-  tradeTextSelected: { fontWeight: '600' },
-});

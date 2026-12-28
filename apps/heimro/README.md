@@ -204,7 +204,7 @@ Expo Router, the routes in `app/` (spec → "Screens and navigation", #305):
   `photo/markings` over `photo/[photoId]`. Its `unstable_settings.anchor` keeps the overview below a
   screen opened by a direct link, so back leads to Home. A route with an ID renders through
   `RouteEntityScreen` (`features/objects/`): an unknown, empty or repeated ID, safe mode or a
-  failed read shows an error with the way back to Home ("Zu Home"; for a contact or device to its list), and a retry where reading
+  failed read shows an error with the way back to Home ("Zu Home"; for a contact, device or document to its list), and a retry where reading
   again can help. The overview and every `RouteEntityScreen` read again when the user comes back
   to them (`useReloadOnReturn`), so a change saved on a screen above shows at once – except the
   forms `property/edit`, `room/new`, `room/rename`, `floor/new`, `floor/rename`, `photo/edit`,
@@ -225,7 +225,12 @@ Expo Router, the routes in `app/` (spec → "Screens and navigation", #305):
   address from checked parts, or none, and then the text stays without a button. The form's
   hint uses the same check. "+ Gerät" opens `device/new?propertyId=…`, a tap on a device, also
   on a contact's page, its page `device/[deviceId]` with its room, contact and documents, and
-  "Bearbeiten" there `device/edit?deviceId=…` (`features/devices/`, one form for both). Both pages
+  "Bearbeiten" there `device/edit?deviceId=…` (`features/devices/`, one form for both). A tap on a
+  document, also on a contact's or device's page, opens `document/[documentId]` with buttons to its
+  contact, room and device, and "Bearbeiten" there `document/edit?documentId=…`. That form changes
+  title, kind, vendor, date, amount and warranty; `save-document.ts` hands over only what differs
+  from what is stored, so the links stay. `amount-text.ts` reads "1.234,56" as cents and refuses
+  "1.234" or "12.50" instead of guessing. The three pages
   share `features/documents/detail-page.tsx`; a part that cannot be read never hides the rest.
   Changing a device is one call, `device.change`, so fields, room, contact and the documents that
   move along are stored together or not at all. The room, the contact and the day come from parts a

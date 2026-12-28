@@ -1,7 +1,8 @@
 /**
  * The section "Dokumente" (#471): every document of the home, newest first, with the filters by
  * kind and room above. While a filter is on, a line says how many documents it lets through and a
- * button switches it off. Without any document there is nothing to filter, so no filter shows.
+ * button switches it off. Without any document there is nothing to filter, so no filter shows. A tap
+ * on a document opens its page (#475).
  */
 import { DOCUMENT_KINDS, type Document } from '@nordbrise/home-core';
 import { useTranslation } from 'react-i18next';
@@ -18,6 +19,7 @@ import {
   type DocumentFilter,
 } from './document-filter';
 import type { RoomName } from './documents-tab';
+import { openDocument } from './open-document';
 import { RecordList } from './record-list';
 import { documentRow } from './record-rows';
 import { roomLabel } from './room-label';
@@ -53,6 +55,7 @@ export function DocumentList({ documents, rooms, filter: chosen, onFilter }: Doc
       rows={shown.map((document) => documentRow(document, t))}
       emptyTitle={t('documentsTab.noMatchTitle')}
       empty={t('documentsTab.noMatch')}
+      open={openDocument(t)}
       header={
         <View style={styles.filters}>
           <FilterChoice
