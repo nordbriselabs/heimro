@@ -61,14 +61,16 @@ function DetailView({
   readonly reload: () => void;
 }) {
   const { t } = useTranslation();
-  const edit = useOpenOnce(() =>
-    router.push({ pathname: EDIT_CONTACT_ROUTE, params: { contactId: contact.id } }),
-  );
+  // One lock for the button and the devices, so quick taps on two of them open one, too.
+  const open = useOpenOnce(router.push);
   const openDocument = useOpenDocument();
   return (
     <DetailPage name={contact.name}>
       <ContactFields contact={contact} />
-      <ActionButton label={t('contactDetail.edit')} onPress={edit} />
+      <ActionButton
+        label={t('contactDetail.edit')}
+        onPress={() => open({ pathname: EDIT_CONTACT_ROUTE, params: { contactId: contact.id } })}
+      />
       <LinkedPart title={t('contactDetail.documents')} part={documents} reload={reload}>
         {({ documents: linked, invoices }) => (
           <>
@@ -88,7 +90,7 @@ function DetailView({
             empty={t('contactDetail.noDevices')}
             open={{
               hint: t('documentsTab.deviceHint'),
-              onOpen: (deviceId) => router.push({ pathname: DEVICE_ROUTE, params: { deviceId } }),
+              onOpen: (deviceId) => open({ pathname: DEVICE_ROUTE, params: { deviceId } }),
             }}
           />
         )}

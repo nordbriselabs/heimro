@@ -63,6 +63,8 @@ export function DocumentForm({
   const [initial] = useState(start);
   // The last known stored state: an uncertain save may have landed.
   const [stored, setStored] = useState(initial);
+  // Whether the last read of what is stored gave a document; if not, `stored` may be outdated.
+  const [storedKnown, setStoredKnown] = useState(true);
   const [input, setInput] = useState(initial);
   const links = useDocumentLinkChoices(repositories, propertyId);
   const { choices, reload: reloadChoices } = links;
@@ -74,7 +76,12 @@ export function DocumentForm({
   });
   const { outcome, failure } = lock;
   const allowLeaving = useDiscardChanges({
-    changed: DOCUMENT_FIELDS.some((field) => input[field] !== initial[field]),
+    // Against what is stored, not `initial`: an uncertain save may have landed, so the input can be
+    // back at the start and still differ. While nobody knows what is stored, always ask.
+    changed:
+      lock.recheckPending ||
+      !storedKnown ||
+      DOCUMENT_FIELDS.some((field) => input[field] !== stored[field]),
     maybeSaved: lock.recheckPending,
   });
 
@@ -100,8 +107,10 @@ export function DocumentForm({
    * chosen by what was known then.
    */
   const showStoredVendor = () => {
-    const now = readStored() ?? stored;
+    const found = readStored();
+    const now = found ?? stored;
     setStored(now);
+    setStoredKnown(found !== null);
     const contact = entriesOf(choices.contacts).find(({ id }) => id === input.contactId);
     if (contact !== undefined) {
       setInput((previous) => ({ ...previous, vendor: vendorToStore(contact, now) }));

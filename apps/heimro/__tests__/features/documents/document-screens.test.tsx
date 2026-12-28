@@ -34,6 +34,8 @@ const DEVICE_ID = '01900000-0000-7000-8000-0000000000d1';
 const ROOM_ID = '01900000-0000-7000-8000-0000000000e1';
 const DOCUMENT_ID = '01900000-0000-7000-8000-0000000000f1';
 const PAGE = `/documents/document/${DOCUMENT_ID}`;
+const CONTACT_PAGE = `/documents/contact/${CONTACT_ID}`;
+const DEVICE_PAGE = `/documents/device/${DEVICE_ID}`;
 const EDIT = '/documents/document/edit';
 const EDIT_ROUTE = `${EDIT}?documentId=${DOCUMENT_ID}`;
 const NBSP = '\u00A0';
@@ -69,7 +71,9 @@ function newStore(document: Document | null = LINKED): FakeDocumentStore {
     contacts: [
       syntheticContact(CONTACT_ID, 'Erika Beispiel', { company: 'Muster GmbH', trade: 'heating' }),
     ],
-    devices: [syntheticDevice(DEVICE_ID, HOUSE_ID, 'Therme', ROOM_ID)],
+    devices: [
+      { ...syntheticDevice(DEVICE_ID, HOUSE_ID, 'Therme', ROOM_ID), contactId: CONTACT_ID },
+    ],
     documents: document === null ? [] : [document],
   });
 }
@@ -305,6 +309,34 @@ describe('the ways to the page of a document', () => {
 
     expect(rendered.getPathname()).toBe(route);
   });
+
+  it.each([
+    ['a device in the list', '/documents', 'Geräte', /^Therme, /, /^Therme, /, DEVICE_PAGE],
+    ['a contact in the list', '/documents', 'Kontakte', /^Erika /, /^Erika /, CONTACT_PAGE],
+    ['a device of a contact', CONTACT_PAGE, null, /^Therme, /, /^Therme, /, DEVICE_PAGE],
+    // Quick taps on two ways open the first one alone.
+    ['a device and "+ Gerät"', '/documents', 'Geräte', /^Therme, /, 'Gerät anlegen', DEVICE_PAGE],
+    ['a contact and "+"', '/documents', 'Kontakte', /^Erika /, 'Kontakt anlegen', CONTACT_PAGE],
+    ['a device and the form', CONTACT_PAGE, null, /^Therme, /, 'Bearbeiten', DEVICE_PAGE],
+  ])(
+    'open one page for quick taps on %s, and another one later (#597)',
+    async (_name, route, tab, first, second, path) => {
+      const rendered = await open(newStore(), route);
+      if (tab !== null) await fireEvent.press(screen.getByRole('tab', { name: tab }));
+
+      await tapBoth(
+        screen.getByRole('button', { name: first }),
+        screen.getByRole('button', { name: second }),
+      );
+      expect(rendered.getPathname()).toBe(path);
+      // One step back: no second page below the first one.
+      await goBack();
+      expect(rendered.getPathname()).toBe(route);
+
+      await press(first);
+      expect(rendered.getPathname()).toBe(path);
+    },
+  );
 
   it.each([PAGE, EDIT_ROUTE])(
     'say that there is no such document and lead back to the list (%s)',
@@ -548,5 +580,88 @@ describe('Dokument bearbeiten', () => {
     expect(alert.shown()).toHaveLength(1);
     expect(rendered.getPathname()).toBe('/documents');
     expect(store.patches()).toEqual([]);
+  });
+});
+
+// What counts is what is stored, not what the form started with.
+describe('leaving after an uncertain save, with every value back at the start (#597)', () => {
+  const NOT_SAVED = /^Nicht gespeichert\. Heimro hat nachgesehen/;
+  /** Saves another title, whose outcome stays open, and types the first one again. */
+  const saveAndTakeBack = async (store: FakeDocumentStore, kind: 'landThenFail' | 'throw') => {
+    store.queueFailure({ kind, error: COMMIT_FAILED });
+    const rendered = await open(store, EDIT_ROUTE);
+    await type('Titel', 'Neu');
+    await press('Speichern');
+    await type('Titel', LINKED.title);
+    return rendered;
+  };
+
+  it.each(['landThenFail', 'throw'] as const)(
+    'asks while the outcome is open (%s)',
+    async (kind) => {
+      const alert = spyOnAlert();
+      const rendered = await saveAndTakeBack(newStore(), kind);
+
+      await goBack();
+
+      expect(alert.last().title).toBe('Eingaben verwerfen?');
+      expect(alert.last().message).toMatch(/^Vielleicht sind die Eingaben schon gespeichert/);
+      expect(rendered.getPathname()).toBe(EDIT);
+      await alert.press('Verwerfen');
+      expect(rendered.getPathname()).toBe('/documents');
+    },
+  );
+
+  it('asks once "Neu laden" found the other title stored, and not for that title', async () => {
+    const alert = spyOnAlert();
+    const store = newStore();
+    const rendered = await saveAndTakeBack(store, 'landThenFail');
+    await press('Neu laden');
+    expect(screen.getByText(NOT_SAVED)).toBeOnTheScreen();
+
+    await goBack();
+    expect(alert.last().message).toMatch(/^Die Eingaben sind noch nicht gespeichert/);
+    await alert.press('Weiter bearbeiten');
+    expect(rendered.getPathname()).toBe(EDIT);
+
+    await type('Titel', 'Neu');
+    await goBack();
+    expect(alert.shown()).toHaveLength(1);
+    expect(rendered.getPathname()).toBe('/documents');
+    expect(store.documents()).toEqual([{ ...LINKED, title: 'Neu' }]);
+  });
+
+  it('asks if what is stored could not be read after "Neu laden"', async () => {
+    const alert = spyOnAlert();
+    const store = newStore();
+    const rendered = await saveAndTakeBack(store, 'landThenFail');
+    // "Neu laden" itself still reads; the read right after it fails.
+    const { document } = store.access.repositories;
+    const { findById } = document;
+    jest.spyOn(document, 'findById').mockImplementationOnce((id) => {
+      const found = findById(id);
+      store.failReads(READ_FAILED);
+      return found;
+    });
+    await press('Neu laden');
+    expect(screen.getByText(NOT_SAVED)).toBeOnTheScreen();
+
+    await goBack();
+
+    expect(alert.last().title).toBe('Eingaben verwerfen?');
+    expect(rendered.getPathname()).toBe(EDIT);
+  });
+
+  it('asks nothing once "Neu laden" found that the save did not land', async () => {
+    const alert = spyOnAlert();
+    const store = newStore();
+    const rendered = await saveAndTakeBack(store, 'throw');
+
+    // The first title is what is stored, so there is nothing left to save.
+    await press('Neu laden');
+
+    expect(alert.shown()).toEqual([]);
+    expect(rendered.getPathname()).toBe('/documents');
+    expect(store.documents()).toEqual([LINKED]);
   });
 });

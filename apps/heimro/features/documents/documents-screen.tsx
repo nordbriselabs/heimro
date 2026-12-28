@@ -168,16 +168,15 @@ function DeviceList({
   readonly propertyId: EntityId;
 }) {
   const { t } = useTranslation();
-  const createDevice = useOpenOnce(() =>
-    router.push({ pathname: CREATE_DEVICE_ROUTE, params: { propertyId } }),
-  );
+  // One lock for the button and the rows, so quick taps on two of them open one, too.
+  const open = useOpenOnce(router.push);
   return (
     <View style={styles.screen}>
       <View style={styles.actions}>
         <ActionButton
           label={t('documentsTab.createDevice')}
           accessibilityLabel={t('documentsTab.createDeviceLabel')}
-          onPress={createDevice}
+          onPress={() => open({ pathname: CREATE_DEVICE_ROUTE, params: { propertyId } })}
         />
       </View>
       <RecordList
@@ -186,7 +185,7 @@ function DeviceList({
         empty={t('documentsTab.devicesEmpty')}
         open={{
           hint: t('documentsTab.deviceHint'),
-          onOpen: (deviceId) => router.push({ pathname: DEVICE_ROUTE, params: { deviceId } }),
+          onOpen: (deviceId) => open({ pathname: DEVICE_ROUTE, params: { deviceId } }),
         }}
       />
     </View>
@@ -205,16 +204,15 @@ function ContactList({
   readonly propertyId: EntityId;
 }) {
   const { t } = useTranslation();
-  const createContact = useOpenOnce(() =>
-    router.push({ pathname: CREATE_CONTACT_ROUTE, params: { propertyId } }),
-  );
+  // One lock for the button and the rows, as in `DeviceList`.
+  const open = useOpenOnce(router.push);
   return (
     <View style={styles.screen}>
       <View style={styles.actions}>
         <ActionButton
           label={t('documentsTab.createContact')}
           accessibilityLabel={t('documentsTab.createContactLabel')}
-          onPress={createContact}
+          onPress={() => open({ pathname: CREATE_CONTACT_ROUTE, params: { propertyId } })}
         />
       </View>
       <RecordList
@@ -232,7 +230,7 @@ function ContactList({
         empty={t('documentsTab.contactsEmpty')}
         open={{
           hint: t('documentsTab.contactHint'),
-          onOpen: (contactId) => router.push({ pathname: CONTACT_ROUTE, params: { contactId } }),
+          onOpen: (contactId) => open({ pathname: CONTACT_ROUTE, params: { contactId } }),
         }}
       />
     </View>
