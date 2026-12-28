@@ -106,6 +106,13 @@ const blur = (label: string) => fireEvent(screen.getByLabelText(label), 'blur');
 const valueOf = (label: string): unknown => screen.getByLabelText(label).props.value;
 const choose = (name: string) => fireEvent.press(screen.getByRole('radio', { name }));
 const goBack = () => act(() => router.back());
+type Button = ReturnType<typeof screen.getByRole>;
+/** Taps both, which may be the same one, before the next render. */
+const tapBoth = (first: Button, second: Button) =>
+  act(() => {
+    first.props.onClick({ stopPropagation: () => undefined });
+    second.props.onClick({ stopPropagation: () => undefined });
+  });
 
 afterEach(() => {
   jest.restoreAllMocks();
@@ -237,9 +244,52 @@ describe('the page of a document', () => {
     await press('Bearbeiten');
     expect(rendered.getPathname()).toBe(EDIT);
   });
+
+  it.each([
+    ['Kontakt öffnen', 'Kontakt öffnen', `/documents/contact/${CONTACT_ID}`],
+    ['Raum öffnen', 'Raum öffnen', `/room/${ROOM_ID}`],
+    ['Gerät öffnen', 'Gerät öffnen', `/documents/device/${DEVICE_ID}`],
+    // Quick taps on two ways open the first one alone.
+    ['Kontakt öffnen', 'Gerät öffnen', `/documents/contact/${CONTACT_ID}`],
+    ['Raum öffnen', 'Bearbeiten', `/room/${ROOM_ID}`],
+  ])(
+    'opens one page for quick taps on "%s" and "%s", and another one later (#594)',
+    async (first, second, path) => {
+      const rendered = await open(newStore(), PAGE);
+
+      await tapBoth(
+        screen.getByRole('button', { name: first }),
+        screen.getByRole('button', { name: second }),
+      );
+      expect(rendered.getPathname()).toBe(path);
+      // One step back: no second page below the first one.
+      await goBack();
+      expect(rendered.getPathname()).toBe(PAGE);
+
+      await press(first);
+      expect(rendered.getPathname()).toBe(path);
+    },
+  );
 });
 
 describe('the ways to the page of a document', () => {
+  it.each([
+    ['the list', '/documents'],
+    ['the page of its contact', `/documents/contact/${CONTACT_ID}`],
+    ['the page of its device', `/documents/device/${DEVICE_ID}`],
+  ])('open it once for a double tap in %s, and again later (#594)', async (_name, route) => {
+    const rendered = await open(newStore(), route);
+    const row = () => screen.getByRole('button', { name: /^Rechnung Therme, Rechnung/ });
+
+    await tapBoth(row(), row());
+    expect(rendered.getPathname()).toBe(PAGE);
+    await goBack();
+    expect(rendered.getPathname()).toBe(route);
+
+    await fireEvent.press(row());
+    expect(rendered.getPathname()).toBe(PAGE);
+  });
+
   it.each([
     ['the list', '/documents'],
     ['the page of its contact', `/documents/contact/${CONTACT_ID}`],

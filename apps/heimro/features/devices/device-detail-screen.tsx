@@ -15,7 +15,7 @@ import {
   LinkedRows,
 } from '../documents/detail-page';
 import { contactName } from '../documents/link-fields';
-import { openDocument } from '../documents/open-document';
+import { useOpenDocument } from '../documents/open-document';
 import { documentRow } from '../documents/record-rows';
 import { roomLabel } from '../documents/room-label';
 import { useOpenOnce } from '../navigation/use-open-once';
@@ -62,6 +62,7 @@ function DetailView({
   const edit = useOpenOnce(() =>
     router.push({ pathname: EDIT_DEVICE_ROUTE, params: { deviceId: device.id } }),
   );
+  const openDocument = useOpenDocument();
   const { installedAt } = device;
   return (
     <DetailPage name={device.name}>
@@ -91,7 +92,7 @@ function DetailView({
           <LinkedRows
             rows={linked.map((document) => documentRow(document, t))}
             empty={t('deviceDetail.noDocuments')}
-            open={openDocument(t)}
+            open={openDocument}
           />
         )}
       </LinkedPart>

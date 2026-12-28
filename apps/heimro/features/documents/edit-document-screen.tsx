@@ -8,7 +8,7 @@ import { router } from 'expo-router';
 import type { FindEntity, RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
 import { DocumentForm } from './document-form';
-import { documentFormInput, recheckDocument, saveDocument } from './save-document';
+import { documentFormInput, readStoredInput, recheckDocument, saveDocument } from './save-document';
 
 /** The route of the Documents tab, which holds the list of documents. */
 const DOCUMENTS_ROUTE = '/documents';
@@ -43,6 +43,7 @@ export function EditDocumentScreen({ documentId }: EditDocumentScreenProps) {
           repositories={repositories}
           save={(input) => saveDocument(repositories, document.id, input)}
           recheck={(input) => recheckDocument(repositories, document.id, input)}
+          readStored={() => readStoredInput(repositories, document.id)}
           onSaved={() => router.back()}
         />
       )}

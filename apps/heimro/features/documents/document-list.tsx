@@ -19,7 +19,7 @@ import {
   type DocumentFilter,
 } from './document-filter';
 import type { RoomName } from './documents-tab';
-import { openDocument } from './open-document';
+import { useOpenDocument } from './open-document';
 import { RecordList } from './record-list';
 import { documentRow } from './record-rows';
 import { roomLabel } from './room-label';
@@ -39,6 +39,7 @@ export interface DocumentListProps {
 /** The documents the filter lets through, with the filter above them. */
 export function DocumentList({ documents, rooms, filter: chosen, onFilter }: DocumentListProps) {
   const { t } = useTranslation();
+  const openDocument = useOpenDocument();
   if (documents.length === 0) {
     return (
       <RecordList
@@ -55,7 +56,7 @@ export function DocumentList({ documents, rooms, filter: chosen, onFilter }: Doc
       rows={shown.map((document) => documentRow(document, t))}
       emptyTitle={t('documentsTab.noMatchTitle')}
       empty={t('documentsTab.noMatch')}
-      open={openDocument(t)}
+      open={openDocument}
       header={
         <View style={styles.filters}>
           <FilterChoice

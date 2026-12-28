@@ -58,6 +58,8 @@ export interface DocumentFormProps {
   readonly save: (input: DocumentFormInput) => DocumentSaveOutcome;
   /** "Neu laden" after an uncertain save: whether the input is stored. */
   readonly recheck: (input: DocumentFormInput) => DocumentRecheck;
+  /** What is stored now, or null if nobody can say; read after a save that did not succeed. */
+  readonly readStored: () => DocumentFormInput | null;
   /** Called once after saving; the caller leaves the form. */
   readonly onSaved: () => void;
 }
@@ -69,10 +71,13 @@ export function DocumentForm({
   repositories,
   save,
   recheck,
+  readStored,
   onSaved,
 }: DocumentFormProps) {
   const { t } = useTranslation();
   const [initial] = useState(start);
+  // The last known stored state: an uncertain save may have landed.
+  const [stored, setStored] = useState(initial);
   const [input, setInput] = useState(initial);
   // A day or amount is checked once the user is done with it: each is unreadable at first.
   const [due, setDue] = useState<ReadonlySet<DocumentField>>(new Set());
@@ -101,10 +106,30 @@ export function DocumentForm({
     const result = save(input);
     lock.show(result);
     if (result.kind === 'saved') lock.leaveOnce();
-    // A contact, room or device may be gone: offer only what is there.
-    else reloadChoices();
+    else {
+      showStoredVendor();
+      // A contact, room or device may be gone: offer only what is there.
+      reloadChoices();
+    }
   };
-  const reload = () => lock.recheck(() => recheck(input));
+  const reload = () =>
+    lock.recheck(() => {
+      const found = recheck(input);
+      if (found.kind === 'not-saved') showStoredVendor();
+      return found;
+    });
+  /**
+   * Reads what is stored and shows the name the next save stores for the linked contact: it was
+   * chosen by what was known then.
+   */
+  const showStoredVendor = () => {
+    const now = readStored() ?? stored;
+    setStored(now);
+    const contact = entriesOf(choices.contacts).find(({ id }) => id === input.contactId);
+    if (contact !== undefined) {
+      setInput((previous) => ({ ...previous, vendor: vendorToStore(contact, now) }));
+    }
+  };
 
   const change = (changes: Partial<DocumentFormInput>) => {
     setInput((previous) => ({ ...previous, ...changes }));
@@ -122,11 +147,7 @@ export function DocumentForm({
   };
 
   const linkContact = (contact: Contact) =>
-    change({
-      contactId: contact.id,
-      // The stored link is not made anew, so the stored name stays even if the contact changed.
-      vendor: contact.id === initial.contactId ? initial.vendor : vendorOfContact(contact),
-    });
+    change({ contactId: contact.id, vendor: vendorToStore(contact, stored) });
   const chooseContact = (id: EntityId | null) => {
     // The name stays as a text.
     if (id === null) change({ contactId: null });
@@ -311,6 +332,14 @@ export function DocumentForm({
       {lock.writesHidden ? null : <ActionButton label={t('documentForm.save')} onPress={submit} />}
     </KeyboardAwareScroll>
   );
+}
+
+/**
+ * The name that saving `contact` stores next to it. A link that is `stored` already is not made
+ * anew, so its name stays even if the contact changed; a new link takes the contact's name of today.
+ */
+function vendorToStore(contact: Contact, stored: DocumentFormInput): string {
+  return contact.id === stored.contactId ? stored.vendor : vendorOfContact(contact);
 }
 
 const styles = StyleSheet.create({

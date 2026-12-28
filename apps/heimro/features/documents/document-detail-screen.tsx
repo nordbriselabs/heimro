@@ -4,7 +4,7 @@
  * a contact in the trash the stored company name stands alone. "Bearbeiten" opens the form; back
  * from it, the page is read again.
  */
-import type { Contact, Document } from '@nordbrise/home-core';
+import type { Contact, Document, EntityId } from '@nordbrise/home-core';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
@@ -57,14 +57,18 @@ function DetailView({
   readonly reload: () => void;
 }) {
   const { t } = useTranslation();
-  const edit = useOpenOnce(() =>
-    router.push({ pathname: EDIT_DOCUMENT_ROUTE, params: { documentId: document.id } }),
-  );
+  // One lock for every way off this page, so quick taps on two of them open one, too.
+  const open = useOpenOnce(router.push);
   const { kind, date, amountCents, warrantyUntil } = document;
   return (
     <DetailPage name={document.title}>
       <DetailField label={t('documentForm.label.kind')} value={t(`documentKind.${kind}`)} />
-      <Vendor document={document} contact={contact} reload={reload} />
+      <Vendor
+        document={document}
+        contact={contact}
+        reload={reload}
+        onOpen={(contactId) => open({ pathname: CONTACT_ROUTE, params: { contactId } })}
+      />
       <DetailField
         label={t('documentForm.label.date')}
         value={date === null ? null : format.calendarDay(date)}
@@ -86,7 +90,7 @@ function DetailView({
           label: t('documentDetail.openRoom'),
           // On the Home tab: with its overview below, so back leads there.
           onOpen: ({ id }) =>
-            router.push({ pathname: ROOM_ROUTE, params: { roomId: id } }, { withAnchor: true }),
+            open({ pathname: ROOM_ROUTE, params: { roomId: id } }, { withAnchor: true }),
         }}
       />
       <LinkedField
@@ -96,10 +100,13 @@ function DetailView({
         reload={reload}
         open={{
           label: t('documentDetail.openDevice'),
-          onOpen: ({ id }) => router.push({ pathname: DEVICE_ROUTE, params: { deviceId: id } }),
+          onOpen: ({ id }) => open({ pathname: DEVICE_ROUTE, params: { deviceId: id } }),
         }}
       />
-      <ActionButton label={t('documentDetail.edit')} onPress={edit} />
+      <ActionButton
+        label={t('documentDetail.edit')}
+        onPress={() => open({ pathname: EDIT_DOCUMENT_ROUTE, params: { documentId: document.id } })}
+      />
     </DetailPage>
   );
 }
@@ -112,10 +119,13 @@ function Vendor({
   document: { vendor },
   contact,
   reload,
+  onOpen,
 }: {
   readonly document: Document;
   readonly contact: PartRead<Contact | null>;
   readonly reload: () => void;
+  /** Opens the contact's page. */
+  readonly onOpen: (contactId: EntityId) => void;
 }) {
   const { t } = useTranslation();
   const label = t('documentForm.label.vendor');
@@ -123,10 +133,7 @@ function Vendor({
     const { id } = contact.value;
     return (
       <DetailField label={label} value={contactName(contact.value, t)}>
-        <ActionButton
-          label={t('documentDetail.openContact')}
-          onPress={() => router.push({ pathname: CONTACT_ROUTE, params: { contactId: id } })}
-        />
+        <ActionButton label={t('documentDetail.openContact')} onPress={() => onOpen(id)} />
       </DetailField>
     );
   }

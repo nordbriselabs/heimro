@@ -183,6 +183,22 @@ export function recheckDocument(
 }
 
 /**
+ * The Document `id` as the form would show it now, or null if it is gone or cannot be read. Never
+ * throws: the save and "Neu laden" are what explains such an error.
+ */
+export function readStoredInput(
+  repositories: Pick<Repositories, 'document'>,
+  id: EntityId,
+): DocumentFormInput | null {
+  try {
+    const stored = repositories.document.findById(id);
+    return stored === null ? null : documentFormInput(stored);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * What is wrong with a typed day or amount, or null; for the check next to the field. The end of
  * the warranty is compared with the date as well, once both are days.
  */
