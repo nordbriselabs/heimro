@@ -11,7 +11,7 @@ import { askWithAlert } from '../../services/dialog';
 
 /** What the form would lose now. */
 export interface UnsavedInput {
-  /** Whether the input differs from what the form started with. */
+  /** Whether leaving loses input: it differs from what is stored, as far as the form knows. */
   readonly changed: boolean;
   /** Whether a save may have landed although it reported an error; the question then says so. */
   readonly maybeSaved: boolean;

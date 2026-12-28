@@ -1,15 +1,16 @@
 /**
- * Makes a button that opens a form open it only once, also on a double tap: `router.push` puts a
- * second form on top of the first, and after saving, the one below would show the old values, or be
- * empty and invite the user to create the same thing twice.
+ * Makes a button or a row of a list open its screen only once, also on a double tap: `router.push`
+ * puts a second screen on top of the first. Below a form that was saved, the second one would show
+ * the old values, or be empty and invite the user to create the same thing twice. Below a detail
+ * page, the second one would make "back" lead to the same page again.
  */
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useRef } from 'react';
 
 /**
  * Returns a function that calls `open`, which pushes a screen on top of this one. Until this screen
- * has the focus again, further calls do nothing. Buttons that open different forms for the same data
- * share one returned function and pass what to open.
+ * has the focus again, further calls do nothing. Buttons and rows that are on one screen and open
+ * different screens share one returned function and pass what to open.
  */
 export function useOpenOnce<Args extends readonly unknown[]>(
   open: (...args: Args) => void,
