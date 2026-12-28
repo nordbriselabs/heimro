@@ -77,13 +77,25 @@ export function CalibrationTools({ editing, stored }: CalibrationToolsProps) {
       ) : null}
       <View style={styles.actions}>
         {editing.waiting || editing.locked ? null : (
-          <ActionButton label={t('photoEditor.calibrate.save')} onPress={editing.save} />
+          <ActionButton
+            kind="secondary"
+            label={t('photoEditor.calibrate.save')}
+            onPress={editing.save}
+          />
         )}
         {saveAgain ? (
-          <ActionButton label={t('photoEditor.calibrate.saveAgain')} onPress={editing.retry} />
+          <ActionButton
+            kind="secondary"
+            label={t('photoEditor.calibrate.saveAgain')}
+            onPress={editing.retry}
+          />
         ) : null}
         {editing.canDiscard ? (
-          <ActionButton label={t('photoEditor.calibrate.discard')} onPress={editing.discard} />
+          <ActionButton
+            kind="secondary"
+            label={t('photoEditor.calibrate.discard')}
+            onPress={editing.discard}
+          />
         ) : null}
       </View>
     </View>

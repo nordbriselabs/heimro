@@ -109,7 +109,11 @@ export function DistanceTools({ distances, stored, enabled }: DistanceToolsProps
       )}
       {!open ? null : (
         <View style={styles.actions}>
-          <ActionButton label={t('photoEditor.distance.save')} onPress={distances.save} />
+          <ActionButton
+            kind="secondary"
+            label={t('photoEditor.distance.save')}
+            onPress={distances.save}
+          />
         </View>
       )}
     </View>

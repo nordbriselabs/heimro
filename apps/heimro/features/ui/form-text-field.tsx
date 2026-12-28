@@ -5,8 +5,7 @@
  */
 import { StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
 
-/** Android's minimum touch target, as in `ActionButton`. */
-const MIN_TOUCH_TARGET = 48;
+import { colors, fontSize, MIN_TOUCH_TARGET, radius, spacing } from './theme';
 
 /** Room for about four lines of note before the field scrolls. */
 const NOTE_MIN_HEIGHT = 4 * 24;
@@ -94,26 +93,26 @@ export function FieldNote({
 
 /** The frame, the label and the look while locked that every field of a form shares. */
 export const formStyles = StyleSheet.create({
-  field: { gap: 8 },
-  label: { fontSize: 16, fontWeight: '600' },
+  field: { gap: spacing.related },
+  label: { fontSize: fontSize.detail, fontWeight: '600', color: colors.text },
   // The text keeps its colour, so it stays readable.
-  disabled: { backgroundColor: '#ECEEF1' },
+  disabled: { backgroundColor: colors.surface },
 });
 
 const styles = StyleSheet.create({
   input: {
     minHeight: MIN_TOUCH_TARGET,
-    paddingHorizontal: 12,
-    borderRadius: 8,
+    paddingHorizontal: spacing.inset,
+    borderRadius: radius.control,
     borderWidth: 1,
-    // 4.8:1 on white: a control's border needs 3:1 (WCAG 1.4.11).
-    borderColor: '#6B7280',
-    fontSize: 16,
-    color: '#1A1A1A',
+    borderColor: colors.controlBorder,
+    backgroundColor: colors.background,
+    fontSize: fontSize.entry,
+    color: colors.text,
   },
-  noteInput: { minHeight: NOTE_MIN_HEIGHT, paddingVertical: 12 },
-  inputInvalid: { borderColor: '#B3261E', borderWidth: 2 },
-  issue: { color: '#B3261E' },
+  noteInput: { minHeight: NOTE_MIN_HEIGHT, paddingVertical: spacing.inset },
+  inputInvalid: { borderColor: colors.controlBorderInvalid, borderWidth: 2 },
+  issue: { fontSize: fontSize.detail, color: colors.textDanger },
   // Not red: the value is fine to save.
-  hint: { color: '#555555' },
+  hint: { fontSize: fontSize.detail, color: colors.textSecondary },
 });

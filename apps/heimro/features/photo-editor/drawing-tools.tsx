@@ -93,16 +93,25 @@ export function DrawingTools({ drawing }: { readonly drawing: StrokeDrawing }) {
       <View style={styles.actions}>
         {drawing.kind === 'polyline' && !drawing.waiting && !drawing.locked ? (
           <ActionButton
+            kind="secondary"
             label={t('photoEditor.draw.finish')}
             onPress={drawing.finish}
             disabled={!drawing.canFinish}
           />
         ) : null}
         {saveAgain ? (
-          <ActionButton label={t('photoEditor.draw.saveAgain')} onPress={drawing.retry} />
+          <ActionButton
+            kind="secondary"
+            label={t('photoEditor.draw.saveAgain')}
+            onPress={drawing.retry}
+          />
         ) : null}
         {drawing.canDiscard ? (
-          <ActionButton label={t('photoEditor.draw.discard')} onPress={drawing.discard} />
+          <ActionButton
+            kind="secondary"
+            label={t('photoEditor.draw.discard')}
+            onPress={drawing.discard}
+          />
         ) : null}
       </View>
     </View>

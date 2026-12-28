@@ -18,7 +18,7 @@ import {
 } from '@nordbrise/home-core';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { router } from 'expo-router';
-import { AccessibilityInfo } from 'react-native';
+import { AccessibilityInfo, StyleSheet } from 'react-native';
 import { State } from 'react-native-gesture-handler';
 import { fireGestureHandler, getByGestureTestId } from 'react-native-gesture-handler/jest-utils';
 
@@ -35,6 +35,7 @@ import {
   RestartRequiredError,
   type Repositories,
 } from '../../../services/data-access/guarded-repositories';
+import { AA_CONTROL, contrast } from '../../../test-support/contrast';
 import { refocus } from '../../../test-support/fake-focus';
 import { syntheticPhoto, syntheticWall } from '../../../test-support/fake-read-access';
 
@@ -363,6 +364,18 @@ describe('setting the points', () => {
     expect(screen.getByRole('radio', { name: /^Überlagerungsfoto: 0 von 2/ })).toBeOnTheScreen();
     expect(screen.getByRole('radio', { name: /^Basisfoto: 2 von 2/ })).toBeOnTheScreen();
     expect(screen.queryByRole('button', { name: 'Punkte dieses Fotos entfernen' })).toBeNull();
+  });
+
+  it('shows every button on the black screen, also the retry of a failed read (#634)', async () => {
+    await renderAlign({ prepare: () => store.failNextRead(READ_FAILED) });
+    await setAllPoints();
+
+    const buttons = screen.getAllByRole('button');
+    expect(buttons).toHaveLength(4);
+    for (const button of buttons) {
+      const { backgroundColor } = StyleSheet.flatten(button.props.style);
+      expect(contrast(backgroundColor, '#000000')).toBeGreaterThanOrEqual(AA_CONTROL);
+    }
   });
 
   it('starts with the points of a stored alignment and replaces it', async () => {
