@@ -9,6 +9,11 @@ import {
 
 import { loadStoredFileStat } from '../../../modules/stored-file-stat';
 import { openExpoScratchDatabase } from '../../../services/backup/expo-check-copy';
+import {
+  DocumentCopiesCleanupFailedError,
+  type ReportDocumentCopiesError,
+} from '../../../services/documents/document-copies';
+import { removeLiveDocumentCopies } from '../../../services/documents/expo-document-copies';
 import type { FileTree } from '../../../services/files/file-stat';
 import { createLivePurgedFilesStep } from '../../../services/housekeeping/expo-purged-files-step';
 import { createFakeFileTree } from '../../../test-support/fake-file-tree';
@@ -25,6 +30,13 @@ jest.mock('../../../modules/stored-file-stat', () => ({ loadStoredFileStat: jest
 jest.mock('../../../services/backup/expo-check-copy', () => ({
   openExpoScratchDatabase: jest.fn(),
 }));
+// Its real deletes are tested in `document-copies.test.ts`.
+jest.mock('../../../services/documents/expo-document-copies', () => ({
+  removeLiveDocumentCopies: jest.fn(),
+}));
+
+const removeCopiesMock = jest.mocked(removeLiveDocumentCopies);
+const reportError = jest.fn<ReportDocumentCopiesError>();
 
 const selectMock = jest.mocked(selectPurgedFilesToDelete);
 const loadMock = jest.mocked<() => FileTree>(loadStoredFileStat);
@@ -40,6 +52,8 @@ const context = {
 beforeEach(() => {
   selectMock.mockReset();
   loadMock.mockReset();
+  removeCopiesMock.mockReset();
+  reportError.mockReset();
 });
 
 describe('createLivePurgedFilesStep', () => {
@@ -49,7 +63,10 @@ describe('createLivePurgedFilesStep', () => {
     loadMock.mockReturnValue(tree);
     selectMock.mockReturnValue({ deletable: [PURGED], kept: 0, heldBy: null });
 
-    const counts = createLivePurgedFilesStep()({ context, purge: { filePaths: [PURGED] } });
+    const counts = createLivePurgedFilesStep(reportError)({
+      context,
+      purge: { filePaths: [PURGED] },
+    });
 
     expect(counts).toEqual({ deleted: 1, missing: 0, kept: 0, failed: 0, heldBy: null });
     expect(tree.unlinked).toEqual([STORED]);
@@ -61,8 +78,21 @@ describe('createLivePurgedFilesStep', () => {
   it('loads no native module while nothing is freed', () => {
     selectMock.mockReturnValue({ deletable: [], kept: 1, heldBy: 'column-missing' });
 
-    createLivePurgedFilesStep()({ context, purge: { filePaths: [PURGED] } });
+    createLivePurgedFilesStep(reportError)({ context, purge: { filePaths: [PURGED] } });
 
     expect(loadMock).not.toHaveBeenCalled();
+    expect(removeCopiesMock).not.toHaveBeenCalled();
+  });
+
+  it('empties <cache>/document-out/ for a document and hands on its errors (ADR-0060 §8)', () => {
+    selectMock.mockReturnValue({ deletable: [], kept: 1, heldBy: 'column-missing' });
+    removeCopiesMock.mockImplementation(() => {
+      throw new Error('synthetic');
+    });
+
+    createLivePurgedFilesStep(reportError)({ context, purge: { filePaths: ['document/a.pdf'] } });
+
+    expect(removeCopiesMock).toHaveBeenCalledTimes(1);
+    expect(reportError.mock.calls).toEqual([[new DocumentCopiesCleanupFailedError()]]);
   });
 });

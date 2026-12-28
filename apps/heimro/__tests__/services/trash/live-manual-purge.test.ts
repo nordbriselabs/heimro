@@ -19,6 +19,10 @@ import {
   startLiveDatabase,
 } from '../../../services/database/live-database';
 import { DirectoryListingFailedError } from '../../../services/database/expo-database-files';
+import {
+  DocumentCopiesCleanupFailedError,
+  DocumentGrantsRevokeFailedError,
+} from '../../../services/documents/document-copies';
 import { createLivePurgedFilesStep } from '../../../services/housekeeping/expo-purged-files-step';
 import { sessionKeptPurgedFiles } from '../../../services/housekeeping/kept-purged-files';
 import { sessionWalCheckpointMisses } from '../../../services/housekeeping/wal-checkpoint-misses';
@@ -140,7 +144,8 @@ describe('purgeTrashGroupLive', () => {
     expect(options.clock).toBe(liveSyncDeps.clock);
     expect(options.documentNames()).toEqual(['data', 'restore.json']);
     expect(options.deletePurgedFiles).toBe(mockFilesStep);
-    expect(createLivePurgedFilesStep).toHaveBeenCalled();
+    // The step reports to the same log as the purge.
+    expect(createLivePurgedFilesStep).toHaveBeenCalledWith(options.reportError);
     expect(options.checkpointMisses).toBe(sessionWalCheckpointMisses);
     expect(options.keptFiles).toBe(sessionKeptPurgedFiles);
     expect(options.onRollbackFailed).toBe(closeLiveDatabaseAfterRollbackFailed);
@@ -261,6 +266,14 @@ describe('describeManualPurgeError', () => {
       causeCode: 'write-failed',
     });
   });
+
+  it.each([new DocumentCopiesCleanupFailedError(), new DocumentGrantsRevokeFailedError()])(
+    'keeps the fixed identifiers of $name (ADR-0060 §8)',
+    (error) => {
+      const { name, code, step } = error;
+      expect(describeManualPurgeError(error)).toEqual({ name, code, step });
+    },
+  );
 
   it('names any other error only by its kind', () => {
     expect(describeManualPurgeError(new TypeError('/secret'))).toEqual({ name: 'Error' });

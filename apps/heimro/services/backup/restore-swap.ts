@@ -77,11 +77,20 @@
  * old data's. So if R12's connection could not be shown closed, also after a failed open, the
  * rollback stops before its first folder rename, and only a restart of the process goes on.
  *
+ * **The copies of documents** in `<cache>/document-out/` come from the data that is replaced, so the
+ * swap empties that folder too (ADR-0060 §8): once, after its last step and whatever its outcome. So no
+ * rename waits for it, and a failure is only reported and never changes the outcome. Step 1b of the
+ * next start empties the folder then.
+ *
  * **Logs.** Only `name`, `code` and `step` through `report`; never a `cause`, a `message`, a path
  * or a file name (ADR-0012 §11, ADR-0025 §6).
  */
 import { RestoredConnectionNotClosedError } from '../database/close-confirmed';
 import { joinPath } from '../database/paths';
+import {
+  removeDocumentCopiesSafely,
+  type ReportDocumentCopiesError,
+} from '../documents/document-copies';
 import { ZIP_SUFFIX } from './backup-layout';
 import type { ReportBackup } from './backup-service';
 import type { RestoreMarker, RestoreMarkerFile } from './restore-marker';
@@ -142,6 +151,11 @@ export interface SwapRestoredDataOptions<Connection> {
    * (ADR-0055 §4). Nothing stores it, so only the running restore asks for it, never a start.
    */
   readonly source: RestoreSource;
+  /**
+   * Empties `<cache>/document-out/` (`removeLiveDocumentCopies`), called once at the end. May throw:
+   * that is reported and changes nothing of the outcome.
+   */
+  readonly removeDocumentCopies: (reportError: ReportDocumentCopiesError) => void;
   readonly report: ReportBackup;
 }
 
@@ -245,10 +259,21 @@ const READ_NUMBER_STEP = 'R12-read-number';
  *
  * The caller holds the data lock, has written the marker (R9) and closed the live connection
  * (R10). It hands the outcome to the UI: "restored", "undone" (with "Erneut wiederherstellen"),
- * or the request to close the app completely. Nothing is touched unless the marker is in place and
+ * or the request to close the app completely. No data is touched unless the marker is in place and
  * P1's and P2's targets are free.
  */
 export async function swapRestoredData<Connection>(
+  options: SwapRestoredDataOptions<Connection>,
+): Promise<SwapRestoredDataOutcome<Connection>> {
+  const outcome = await swapAndCheck(options);
+  removeDocumentCopiesSafely(options.removeDocumentCopies, ({ name, code, step }) =>
+    options.report({ name, code, step }),
+  );
+  return outcome;
+}
+
+/** R11 → R12 → pass or rollback. */
+async function swapAndCheck<Connection>(
   options: SwapRestoredDataOptions<Connection>,
 ): Promise<SwapRestoredDataOutcome<Connection>> {
   const run: SwapRun<Connection> = {

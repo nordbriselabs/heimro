@@ -6,6 +6,7 @@ import {
   type RestoreCheckFailure,
   type RestoreSwapStep,
 } from '../../../services/backup/restore-swap';
+import { DocumentGrantsRevokeFailedError } from '../../../services/documents/document-copies';
 import {
   CHECK_STARTED,
   cleanUpAfterStart,
@@ -111,6 +112,78 @@ describe('swapRestoredData – pass', () => {
     await run();
 
     expect(files.fileStat.calls.some((call) => call.includes(LOST_PHOTO))).toBe(false);
+  });
+});
+
+describe('swapRestoredData – emptying document-out/ (ADR-0060 §8, guard 8)', () => {
+  const failWithPath = (): never => {
+    throw Object.assign(new Error('EIO at /cache/document-out/secret'), { name: '/secret' });
+  };
+  /** Every kind of end: how the swap is set up, and how it ends. */
+  const ENDS: [string, Setup, FakeDatabaseBehaviour, string][] = [
+    ['restored', {}, {}, 'restored'],
+    ['undone after a failed check', {}, { quickCheck: false }, 'undone'],
+    [
+      'a connection that stays open',
+      {},
+      { quickCheck: false, closeError: new RestoredConnectionNotClosedError() },
+      'restart-required',
+    ],
+  ];
+
+  it.each(ENDS)('empties it once, after the last step: %s', async (_label, setup, how, status) => {
+    let logAtEmptying: readonly string[] | null = null;
+    const { files, run } = fixture(
+      {
+        ...setup,
+        removeDocumentCopies: () => {
+          expect(logAtEmptying).toBeNull();
+          logAtEmptying = [...files.log];
+        },
+      },
+      how,
+    );
+
+    expect((await run()).status).toBe(status);
+
+    expect(logAtEmptying).toEqual(files.log);
+  });
+
+  it.each(ENDS)(
+    'keeps outcome, steps and files when it fails, and reports the fixed code: %s',
+    async (_label, setup, how) => {
+      const plain = fixture(setup, how);
+      const failing = fixture({ ...setup, removeDocumentCopies: failWithPath }, how);
+
+      expect(await failing.run()).toEqual(await plain.run());
+
+      expect(failing.files.log).toEqual(plain.files.log);
+      expect(failing.files.fileStat.snapshot()).toEqual(plain.files.fileStat.snapshot());
+      expect(failing.reports).toEqual([
+        ...plain.reports,
+        {
+          name: 'DocumentCopiesCleanupFailedError',
+          code: 'documentCopiesCleanupFailed',
+          step: 'document-out',
+        },
+      ]);
+    },
+  );
+
+  it('reports read access that could not be taken back, too', async () => {
+    const { run, reports } = fixture({
+      removeDocumentCopies: (reportError) => reportError(new DocumentGrantsRevokeFailedError()),
+    });
+
+    expect((await run()).status).toBe('restored');
+
+    expect(reports).toEqual([
+      {
+        name: 'DocumentGrantsRevokeFailedError',
+        code: 'documentGrantsRevokeFailed',
+        step: 'document-out-grants',
+      },
+    ]);
   });
 });
 

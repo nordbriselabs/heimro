@@ -42,6 +42,7 @@ import {
 import type { DataLock } from '../backup/data-lock';
 import { isStoppedByRestoreMarker } from '../database/data-folder';
 import type { DatabaseStatus } from '../database/start-database';
+import { isDocumentCopiesError } from '../documents/document-copies';
 import { reportingThatNeverThrows, type ReportError } from '../report-safely';
 import {
   keptFileCount,
@@ -477,8 +478,9 @@ const OTHER_ERROR_NAME = 'Error';
 /**
  * The loggable kind of an error of the round: for its own step errors their fixed `name`, `code`
  * and `step`, plus the `DatabaseError` code of the cause if it is one (a fixed identifier); for
- * any other error the fixed name `'Error'`; for a thrown non-error its `typeof`. Never a path,
- * `message`, `cause`, `stack` or native text.
+ * an error of the emptying of `document-out/` in the file step (ADR-0060 §8) the same three; for any
+ * other error the fixed name `'Error'`; for a thrown non-error its `typeof`. Never a path, `message`,
+ * `cause`, `stack` or native text.
  */
 export function describeHousekeepingError(error: unknown): Readonly<Record<string, string>> {
   if (error instanceof HousekeepingStepFailedError) {
@@ -486,6 +488,9 @@ export function describeHousekeepingError(error: unknown): Readonly<Record<strin
     const { cause } = error;
     if (!(cause instanceof DatabaseError)) return description;
     return { ...description, causeCode: cause.detail.code };
+  }
+  if (isDocumentCopiesError(error)) {
+    return { name: error.name, code: error.code, step: error.step };
   }
   if (error instanceof Error) return { name: OTHER_ERROR_NAME };
   return { name: typeof error };

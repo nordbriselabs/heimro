@@ -49,6 +49,7 @@ const KNOWN_NAMES: ReadonlySet<string> = new Set([
   'BlockedNoteNotReadBackError',
   // Emptying `<cache>/document-out/` (ADR-0060 §8).
   'DocumentCopiesCleanupFailedError',
+  'DocumentGrantsRevokeFailedError',
   // Guard, swap, marker and latch.
   'RestoreRecoveryGuardError',
   'RestoreSwapPathRefusedError',

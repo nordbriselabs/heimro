@@ -20,7 +20,9 @@ import { appDataLock } from '../../../services/backup/data-lock';
 import { liveSyncDeps } from '../../../services/database/live-database';
 import { holdDatabase } from '../../../services/database/live-database-slot';
 import type { DatabaseStatus } from '../../../services/database/start-database';
+import { createLivePurgedFilesStep } from '../../../services/housekeeping/expo-purged-files-step';
 import {
+  reportInDevelopment,
   requestStartHousekeeping,
   sessionPurgeSkips,
 } from '../../../services/housekeeping/expo-start-housekeeping';
@@ -217,6 +219,8 @@ describe('requestStartHousekeeping', () => {
 
     await requestStartHousekeeping();
 
+    // The step reports to the same log as the round (ADR-0060 §8).
+    expect(createLivePurgedFilesStep).toHaveBeenLastCalledWith(reportInDevelopment);
     expect(mockFilesStep).toHaveBeenCalledWith(expect.objectContaining({ purge }));
     expect(sessionKeptPurgedFiles.takePending()).toBe(2);
     // The purge ran its own checkpoint, so the retry does not run.

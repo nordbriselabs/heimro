@@ -515,6 +515,7 @@ export async function runSwap(
     database: runtime.restoredDatabase(checkPasses),
     marker,
     source,
+    removeDocumentCopies: () => undefined,
     report: (entry) => runtime.reports.push(entry),
   });
   const ended = runtime.hasEnded();

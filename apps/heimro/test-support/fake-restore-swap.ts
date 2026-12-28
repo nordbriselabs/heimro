@@ -15,6 +15,7 @@ import {
   type RestoredDatabase,
   type RestoreSource,
   type RestoreSwapFiles,
+  type SwapRestoredDataOptions,
   type SwapRestoredDataOutcome,
 } from '../services/backup/restore-swap';
 import { craftDatabase, HEADER_OFFSETS } from './crafted-backup';
@@ -236,6 +237,8 @@ interface Setup {
   row?: 'R11' | 'R11-second';
   /** What the user picked; default `other`. */
   source?: RestoreSource;
+  /** Empties `document-out/`; by default it does nothing. */
+  removeDocumentCopies?: SwapRestoredDataOptions<unknown>['removeDocumentCopies'];
 }
 
 function setUpRestore(files: FakeSwapFiles, setup: Setup = {}): RestoreMarker {
@@ -285,7 +288,14 @@ function fixture(setup: Setup = {}, behaviour: FakeDatabaseBehaviour = {}): Fixt
     reports,
     marker,
     run: () =>
-      swapRestoredData({ files, database, marker, source, report: (entry) => reports.push(entry) }),
+      swapRestoredData({
+        files,
+        database,
+        marker,
+        source,
+        removeDocumentCopies: setup.removeDocumentCopies ?? (() => undefined),
+        report: (entry) => reports.push(entry),
+      }),
   };
 }
 
