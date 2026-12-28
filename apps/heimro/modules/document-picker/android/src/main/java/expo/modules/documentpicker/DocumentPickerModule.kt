@@ -3,6 +3,8 @@
 //
 // - One file, no type filter. The copy is `<cache>/DocumentPicker/<uuid>.bin`: the name of the
 //   picked file is never asked for, so it cannot choose the path.
+// - Another app may answer the dialog. A URI of Heimro's own providers is refused, and a copy stops
+//   before the free storage falls below a reserve, so an endless stream cannot fill the device.
 // - The read access ends with the activity that got the result; it is not made to last.
 // - The dialog belongs to the main thread, the copy runs on a background thread of its own. It is
 //   not run on Expo's module queue, where it would block every other module.
@@ -49,6 +51,9 @@ private const val PICK_REQUEST_CODE = 0x4844
 
 /** The one buffer of a copy: the memory it needs, whatever the size of the file. */
 private const val COPY_BUFFER_SIZE = 64 * 1024
+
+/** The free storage a copy leaves at least: `STORAGE_RESERVE_BYTES` of home-core (ADR-0012 §7). */
+private const val STORAGE_RESERVE_BYTES = 200_000_000L
 
 /** The only error this module throws. */
 internal class DocumentPickerException(code: String) :
@@ -141,6 +146,9 @@ class DocumentPickerModule : Module() {
 private fun copyToCache(context: Context, uri: Uri, isWanted: () -> Boolean): String {
   // A `file://` URI would be opened with the rights of this app, not with those of the sender.
   if (uri.scheme != ContentResolver.SCHEME_CONTENT) throw DocumentPickerException(UNREADABLE)
+  // So would a file of our own providers, although other apps cannot open it.
+  val authority = uri.authority ?: throw DocumentPickerException(UNREADABLE)
+  if (isOwnAuthority(context.packageName, authority)) throw DocumentPickerException(UNREADABLE)
   val input = openDocument(context, uri)
   try {
     val folder = "${context.cacheDir.path}/$COPIES_FOLDER"
@@ -180,6 +188,16 @@ private fun copyToCache(context: Context, uri: Uri, isWanted: () -> Boolean): St
   }
 }
 
+/**
+ * Whether [authority] belongs to a provider of this app. Each of them, also those of the Expo
+ * packages, has the package name as its authority, or begins with it and a dot. Android drops a user
+ * id in front (`<userId>@`, up to the last `@`) before it looks up the provider; so does this check.
+ */
+private fun isOwnAuthority(packageName: String, authority: String): Boolean {
+  val provider = authority.substringAfterLast('@')
+  return provider == packageName || provider.startsWith("$packageName.")
+}
+
 /** Opens the document. Throws `UNREADABLE` on every error, for example a cloud file offline. */
 private fun openDocument(context: Context, uri: Uri): InputStream =
   try {
@@ -210,8 +228,22 @@ private fun copyAll(input: InputStream, output: FileDescriptor, isWanted: () -> 
         throw DocumentPickerException(UNREADABLE)
       }
     if (count < 0) return
-    writing { writeAll(output, buffer, count) }
+    writing {
+      requireFreeSpace(output, count)
+      writeAll(output, buffer, count)
+    }
   }
+}
+
+/**
+ * Throws `STORAGE_FULL` if writing [count] more bytes to [output] would leave less than the reserve.
+ * Asked before every write, because the size a provider reports proves nothing and its stream may
+ * never end.
+ */
+private fun requireFreeSpace(output: FileDescriptor, count: Int) {
+  val space = Os.fstatvfs(output)
+  val freeBytes = space.f_bavail * space.f_frsize
+  if (freeBytes - count < STORAGE_RESERVE_BYTES) throw DocumentPickerException(STORAGE_FULL)
 }
 
 /** Writes the first [count] bytes of [bytes]: continues after a short write, retries on `EINTR`. */

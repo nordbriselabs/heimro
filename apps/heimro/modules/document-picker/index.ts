@@ -27,8 +27,9 @@ const COPY_PATH =
  * - `no-picker`: this Android device has no file dialog.
  * - `busy`: a dialog is already open, or on iOS still closing. A copy still being made is no reason.
  * - `unreadable`: the file could not be fetched, for example from a cloud provider without a
- *   network, or it is no regular file.
- * - `storage-full`: there is not enough space for the copy.
+ *   network, it is no regular file, or on Android it came from a provider of Heimro itself.
+ * - `storage-full`: there is not enough space for the copy. On Android it has to leave 200 MB free
+ *   (`STORAGE_RESERVE_BYTES`); a file whose stream never ends ends here, too.
  * - `failed`: anything else, a build without the module included.
  */
 export type DocumentPickerFailure = 'no-picker' | 'busy' | 'unreadable' | 'storage-full' | 'failed';

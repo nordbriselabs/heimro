@@ -308,6 +308,21 @@ needs no third-party library and no waiting. The rules under "Allowed use" apply
   it after an error. If the app is killed between the end of the system's copy and the move, that copy
   stays in the app's `tmp/`. Whether one stays behind otherwise is still a device check.
 
+**Addition of 2026-12-28 (#635): limits for what other apps hand over.**
+
+- **Android, own providers:** the module refuses a `content://` URI with `unreadable` before opening
+  it if its authority, without a leading `<userId>@`, is Heimro's package name or begins with it and a
+  dot. The module would open such a URI with Heimro's own rights, so another app that answers the
+  dialog could otherwise make Heimro import a file of its own.
+- **Android, endless files:** before every write the module reads the free storage. If the write would
+  leave less than the reserve of ADR-0012 §7 (200 MB), it stops with `storage-full` and deletes the
+  unfinished copy. The size the provider reports is still not read.
+- **iOS, the system's copy in `tmp/`:** it also stays if deleting it fails. **There is no clean-up at
+  start yet.** Which folder in `tmp/` the system uses is not proven; the module only checks that the
+  copy it was given lies somewhere in `tmp/`. Other parts of the system and of the app use `tmp/` too,
+  so nothing there is deleted on a guess. The device check in #59 finds the place; #635 stays open for
+  the clean-up. Until then a copy stays until the system empties `tmp/`, at a time it chooses.
+
 ## Limits we state openly
 
 - **Cloud providers in the file dialog.** The system dialog can show Google Drive, iCloud Drive and
@@ -326,11 +341,14 @@ needs no third-party library and no waiting. The rules under "Allowed use" apply
   module does not delete it. Where it lies and how long is not checked. It would be an unencrypted
   backup outside our clean-up. **If the device check finds that it stays behind, #289 must delete it
   reliably or use the local module of "Fallback" on iOS**, which works on the system's copy and deletes
-  it itself. No build with the picker goes to testers before this is settled.
+  it itself. No build with the picker goes to testers before this is settled. This describes the
+  package; for the local module, which is what Heimro uses, see the additions of 2026-12-28 under
+  "Fallback".
 - **Sharing a safety backup needs its size in free space** once more, for the one-time copy. With full
   storage the user has to free space first, also in the dead ends of ADR-0012 §9.
 - **Large backups.** Picking copies the whole file before R1's space check can run. Storage can fill
-  up, and on Android the app may stop responding during the copy. The live data is not touched.
+  up, and on Android the app may stop responding during the copy. The live data is not touched. On
+  Android the local module copies in the background and keeps a reserve free ("Fallback", #635).
 
 **Device checks** (added to the acceptance of #284 and #289): sharing a backup from a release build on
 both platforms; picking a backup of several hundred MB; picking a cloud file offline; both cache
