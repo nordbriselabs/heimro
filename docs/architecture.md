@@ -173,10 +173,11 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   is `services/backup/manual-backup.ts`, its device wiring `expo-manual-backup.ts`; the steps B2–B8
   on the device are `expo-backup-steps.ts`, which the safety backup of a restore reuses. Only
   `expo-share-zip.ts` imports `expo-sharing`, and it takes only a `ShareableZip`, which nothing but
-  the end-record check in `shareable-zip.ts` can create. After a failure with ways out (ADR-0012 §9)
-  the screen also shares every finished manual backup and support data (`use-support-data.ts`,
-  `expo-share-support-data.ts`). Support data leaves out what it cannot read and counts it for the
-  manifest (`missing`) and the screen (`support-data-gaps.ts`, ADR-0050). It is deleted when the
+  the end-record check in `shareable-zip.ts` can create, or the `DocumentCopy` of one document
+  (ADR-0060 §6). After a failure with ways out (ADR-0012 §9) the screen also shares every finished
+  manual backup and support data (`use-support-data.ts`, `expo-share-support-data.ts`).
+  Support data leaves out what it cannot read and counts it for the manifest (`missing`) and the
+  screen (`support-data-gaps.ts`, ADR-0050). It is deleted when the
   screen loses the focus, also for another tab, and at every start. The files in
   `backups/safety/` (`safety.zip`, `pending.zip` and every `kept-<ms>.zip`, ADR-0055 §4) are never
   shared themselves: `safety-backup-copy.ts` makes a verified copy at a new random
@@ -480,7 +481,11 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   takes back the read access of other apps (`revokeGrants()`); if that fails
   (`documentGrantsRevokeFailed`), the folder is emptied all the same. A failure is only reported
   (`documentCopiesCleanupFailed`) and stops neither the purge nor the restore.
-  Not wired yet: showing the photo of a document and sharing a document (#478).
+  The page shares a photo or a PDF through `features/documents/use-share-document.ts`: the notice
+  before every share, the copy, then the system's dialog; "Teilen" is also the way out when nothing on
+  the device shows a PDF. Opening and sharing run one at a time (`use-file-handover.ts`). While
+  another operation holds the data lock the page says so, and leaving it calls the waiting copy off.
+  Not wired yet: showing the photo of a document (#478).
 
 ## Tooling
 

@@ -17,7 +17,10 @@ android {
 }
 
 dependencies {
-  // Only for `androidx.core.content.FileProvider`. The version expo-modules-core 58 itself declares
-  // (`core-ktx`), never a higher one than the app resolves without this module (ADR-0060 §5).
+  // For `androidx.core.content.FileProvider`. The check that the app is in front (`RESUMED`) also uses
+  // `androidx.lifecycle`, which we expect to come transitively through this library, so it is not
+  // declared here (to be proven by a build, #558).
+  // The version expo-modules-core 58 itself declares (`core-ktx`), never a higher one than the app
+  // resolves without this module (ADR-0060 §5).
   implementation 'androidx.core:core:1.17.0'
 }

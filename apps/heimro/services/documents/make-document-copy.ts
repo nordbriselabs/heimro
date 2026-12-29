@@ -19,7 +19,7 @@ import { STORAGE_RESERVE_BYTES, type Document, type DocumentFileType } from '@no
 import { isStrippedJpeg } from '../../domain/photos/verified-jpeg';
 import { readingFile } from '../backup/backup-archive';
 import { PARTIAL_SUFFIX } from '../backup/backup-layout';
-import { nameOfError } from '../backup/backup-service';
+import { nameOfError, type CancelSignal } from '../backup/backup-service';
 import { randomFolderName, type CacheCopyFiles } from '../backup/cache-copies';
 import type { DataLock } from '../backup/data-lock';
 import { readFileChunks } from '../backup/file-digest';
@@ -79,8 +79,21 @@ export interface DocumentCopyFiles
       'createDirectory' | 'availableDiskSpace' | 'openForReading' | 'createNew' | 'rename'
     > {}
 
+/** Whether the copy waits for another data operation, such as a backup, or is being made. */
+export type DocumentCopyPhase = 'waiting' | 'working';
+
+/** What the page passes with a tap. */
+export interface DocumentCopyRequest {
+  /**
+   * Aborted when the user leaves the page. Read once the copy has the data lock: nothing is copied
+   * then, so attempts given up while they waited cost nothing.
+   */
+  readonly signal: CancelSignal;
+  readonly onPhase: (phase: DocumentCopyPhase) => void;
+}
+
 /** What `makeDocumentCopy` needs. */
-export interface MakeDocumentCopyOptions {
+export interface MakeDocumentCopyOptions extends Partial<DocumentCopyRequest> {
   readonly document: DocumentToCopy;
   /** `<document>/data`, a plain absolute path without trailing `/`. */
   readonly dataDirectory: string;
@@ -104,8 +117,10 @@ export interface MakeDocumentCopyOptions {
  * - `io-failed`: something could not be read, written or deleted.
  * - `too-large`: more than `maxBytes`, the limit; only a file the app never stored itself.
  * - `insufficient-storage`: the page offers "Speicher verwalten".
+ * - `cancelled`: `signal` was aborted before the copy began; there is nothing to say about it.
  */
 export type DocumentCopyFailure =
+  | { readonly code: 'cancelled' }
   | { readonly code: 'file-missing' | 'content-mismatch' | 'copy-differs' | 'io-failed' }
   | { readonly code: 'too-large'; readonly maxBytes: number }
   | {
@@ -148,7 +163,11 @@ const LOOKUP_FAILURES: ReadonlySet<StoredFileLocateFailure> = new Set([
  * by the next emptying of the folder.
  */
 export function makeDocumentCopy(options: MakeDocumentCopyOptions): Promise<DocumentCopyResult> {
-  return options.lock.runExclusive(async () => {
+  const { lock, onPhase, signal } = options;
+  if (lock.isBusy()) onPhase?.('waiting');
+  return lock.runExclusive(async () => {
+    if (signal?.aborted === true) return refused({ code: 'cancelled' });
+    onPhase?.('working');
     if (!removeEarlierCopies(options)) return refused({ code: 'io-failed' });
     try {
       return await copyStoredFile(options);

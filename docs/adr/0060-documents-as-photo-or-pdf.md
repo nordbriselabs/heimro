@@ -298,7 +298,10 @@ of "A missing or wrong file" below. The content check of §6 guards only what le
     Native, but that is not checked. So `androidx.core:core` becomes a **direct Gradle dependency
     of the module**, recorded here: license Apache-2.0, free, from Google's Maven repository the
     build already uses; the classes the module uses (`FileProvider`, and nothing else from the
-    library) hold no network code. **Duty of the module PR:** it states the version of
+    library) hold no network code. The check that Heimro is in front (`RESUMED`) before an app is
+    started also uses `Lifecycle` and `LifecycleOwner` of `androidx.lifecycle`, which only tell the
+    state of the activity. We expect them transitively through `androidx.core:core`, so they are no
+    direct dependency; a build has yet to prove it (#558; added with #478). **Duty of the module PR:** it states the version of
     `androidx.core:core` the app resolves before and after the change, read from Gradle's
     dependency report of a development build. The module declares no version higher than the one
     already resolved; if the two values differ, or the library is not in the app before, the PR

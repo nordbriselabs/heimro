@@ -4,6 +4,7 @@ import {
   DocumentDetailScreen,
   type DocumentDetailDevice,
 } from '../../../../features/documents/document-detail-screen';
+import { shareDocumentCopy } from '../../../../services/backup/expo-share-zip';
 import { discardLiveDocumentCopies } from '../../../../services/documents/expo-document-copies';
 import { openPdfCopy } from '../../../../services/documents/expo-document-viewer';
 import { makeLiveDocumentCopy } from '../../../../services/documents/expo-make-document-copy';
@@ -13,6 +14,7 @@ import { storageSettingsOpener } from '../../../../services/storage-settings';
 const liveDevice: DocumentDetailDevice = {
   makeCopy: makeLiveDocumentCopy,
   openCopy: openPdfCopy,
+  shareCopy: shareDocumentCopy,
   discardCopies: discardLiveDocumentCopies,
   openStorageSettings: storageSettingsOpener(),
 };

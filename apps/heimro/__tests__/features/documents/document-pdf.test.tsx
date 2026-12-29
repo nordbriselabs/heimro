@@ -39,6 +39,7 @@ const LABEL = { android: 'PDF in anderer App öffnen', ios: 'PDF öffnen' } as c
 
 const makeCopy = jest.fn<DocumentDetailDevice['makeCopy']>();
 const discardCopies = jest.fn<DocumentDetailDevice['discardCopies']>();
+const shareCopy = jest.fn<DocumentDetailDevice['shareCopy']>();
 const openStorageSettings = jest.fn<() => Promise<boolean>>();
 /** The document each opening was confirmed for, or null; as the adapter reads it. */
 const opened: (string | null)[] = [];
@@ -52,6 +53,7 @@ const DEVICE: DocumentDetailDevice = {
     opened.push(takeOpenConfirmation(confirmation));
     return Promise.resolve(result);
   },
+  shareCopy,
   discardCopies,
   openStorageSettings,
 };
@@ -85,6 +87,7 @@ function slowCopy(): (made: DocumentCopyResult) => Promise<void> {
 beforeEach(() => {
   makeCopy.mockReset().mockResolvedValue(MADE);
   discardCopies.mockReset().mockResolvedValue(undefined);
+  shareCopy.mockReset().mockResolvedValue(undefined);
   openStorageSettings.mockReset().mockResolvedValue(true);
   opened.length = 0;
   result = { ok: true };
@@ -118,7 +121,7 @@ describe('on Android', () => {
       expect(opened).toHaveLength(time - 1);
 
       await alerts.press('Öffnen');
-      expect(makeCopy).toHaveBeenLastCalledWith(PDF);
+      expect(makeCopy).toHaveBeenLastCalledWith(PDF, expect.anything());
       expect(opened).toHaveLength(time);
     }
 
@@ -187,6 +190,40 @@ describe('on Android', () => {
     expect(button('Bearbeiten')).toBeEnabled();
     expect(button(LABEL.android)).toBeEnabled();
   });
+
+  it('closes that message on request', async () => {
+    result = { ok: false, code: 'no-viewer' };
+    await show();
+    await press(LABEL.android);
+    await alerts.press('Öffnen');
+    await press('Schließen');
+
+    expect(screen.queryByText('PDF nicht geöffnet')).toBeNull();
+    expect(button(LABEL.android)).toBeEnabled();
+  });
+});
+
+describe.each([
+  ['android', 'no-viewer'],
+  ['ios', 'cannot-preview'],
+] as const)('the way out on %s after %s', (os, code) => {
+  it('is sharing, which asks first and makes a copy of its own', async () => {
+    jest.replaceProperty(Platform, 'OS', os);
+    result = { ok: false, code };
+    await show();
+    await press(LABEL[os]);
+    if (os === 'android') await alerts.press('Öffnen');
+    // The button in the message; the one of the page reads "Dokument teilen".
+    await press('Teilen');
+
+    expect(alerts.last().title).toBe('Dokument teilen?');
+    expect(shareCopy).not.toHaveBeenCalled();
+    await alerts.press('Teilen');
+
+    expect(makeCopy).toHaveBeenCalledTimes(2);
+    expect(shareCopy).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('PDF nicht geöffnet')).toBeNull();
+  });
 });
 
 describe('on iOS', () => {
@@ -215,6 +252,21 @@ describe('on iOS', () => {
 
     expect(screen.queryByText('PDF wird vorbereitet …')).toBeNull();
     expect(button(LABEL.ios)).toBeEnabled();
+    expect(opened).toEqual([null]);
+  });
+
+  it('says that it waits while another operation holds the data, then that it prepares', async () => {
+    const finish = slowCopy();
+    await show();
+    await press(LABEL.ios);
+    const { onPhase } = makeCopy.mock.calls[0]![1];
+    await act(() => onPhase('waiting'));
+
+    expect(screen.getByText(/beendet noch einen anderen Vorgang. Das PDF/)).toBeOnTheScreen();
+    expect(button(LABEL.ios)).toBeDisabled();
+    await act(() => onPhase('working'));
+    expect(screen.getByText('PDF wird vorbereitet …')).toBeOnTheScreen();
+    await finish(MADE);
     expect(opened).toEqual([null]);
   });
 
@@ -301,6 +353,22 @@ describe('leaving the page', () => {
     expect(screen.queryByText('PDF nicht geöffnet')).toBeNull();
     await press(LABEL.ios);
     expect(opened).toEqual([null]);
+  });
+
+  it('calls the waiting copy off, which then says nothing any more', async () => {
+    const finish = slowCopy();
+    await show();
+    await press(LABEL.ios);
+    const { signal, onPhase } = makeCopy.mock.calls[0]![1];
+    expect(signal.aborted).toBe(false);
+    await blur();
+
+    expect(signal.aborted).toBe(true);
+    await refocus();
+    await act(() => onPhase('waiting'));
+    expect(button(LABEL.ios)).toBeEnabled();
+    await finish({ ok: false, failure: { code: 'cancelled' } });
+    expect(screen.queryByText('PDF nicht geöffnet')).toBeNull();
   });
 });
 
