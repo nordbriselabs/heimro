@@ -12,6 +12,7 @@ import RootLayout from '../../app/_layout';
 import TabLayout from '../../app/(tabs)/_layout';
 import * as DocumentsStackLayout from '../../app/(tabs)/(documents)/_layout';
 import DocumentsTab from '../../app/(tabs)/(documents)/documents/index';
+import WarrantiesRoute from '../../app/(tabs)/(documents)/documents/warranties';
 import ContactDetailRoute from '../../app/(tabs)/(home,documents)/documents/contact/[contactId]';
 import EditContactRoute from '../../app/(tabs)/(home,documents)/documents/contact/edit';
 import CreateContactRoute from '../../app/(tabs)/(home,documents)/documents/contact/new';
@@ -283,6 +284,7 @@ const ROUTES = {
   '(tabs)/search': SearchTab,
   '(tabs)/(documents)/_layout': DocumentsStackLayout,
   '(tabs)/(documents)/documents/index': DocumentsTab,
+  '(tabs)/(documents)/documents/warranties': WarrantiesRoute,
   '(tabs)/(home,documents)/documents/document/[documentId]': DocumentDetailRoute,
   '(tabs)/(home,documents)/documents/document/new': NewDocumentRoute,
   '(tabs)/(home,documents)/documents/document/edit': EditDocumentRoute,
@@ -347,6 +349,35 @@ describe('navigation', () => {
     await fireEvent.press(screen.getAllByLabelText('Dokumente')[0]!);
 
     expect(await screen.findByText('Rechnung 2')).toBeOnTheScreen();
+  });
+
+  it('leads from the documents over the warranties to a document and back (#480)', async () => {
+    const documentId = '01900000-0000-7000-8000-0000000000f1';
+    const store = fakeDocumentStore({
+      properties: [syntheticProperty(HOUSE_ID, 'Haus Muster')],
+      // Long over, so the test does not depend on the day it runs.
+      documents: [
+        syntheticDocument(documentId, HOUSE_ID, { title: 'Herd', warrantyUntil: '2020-01-31' }),
+      ],
+    });
+    const access = jest.spyOn(dataAccessContext, 'useDataAccess').mockReturnValue(store.access);
+    try {
+      const renderedRouter = await renderRouter(ROUTES, { initialUrl: '/documents' });
+
+      await fireEvent.press(screen.getByRole('button', { name: 'Garantien anzeigen' }));
+      expect(renderedRouter.getPathname()).toBe('/documents/warranties');
+      expect(screen.getByRole('header', { name: 'Abgelaufen' })).toBeOnTheScreen();
+      await fireEvent.press(screen.getByRole('button', { name: 'Herd, Endete am 31.01.2020' }));
+      expect(renderedRouter.getPathname()).toBe(`/documents/document/${documentId}`);
+      expect(renderedRouter.getSegments()).toContain('(documents)');
+
+      await act(() => router.back());
+      expect(renderedRouter.getPathname()).toBe('/documents/warranties');
+      await act(() => router.back());
+      expect(renderedRouter.getPathname()).toBe('/documents');
+    } finally {
+      access.mockRestore();
+    }
   });
 
   it('leads from a document to its room on the Home tab, with the overview below (#475)', async () => {
@@ -908,6 +939,15 @@ describe('navigation', () => {
         'Dokument hinzufügen',
         null,
         '/documents/document/new',
+      ],
+      [
+        'the warranties, not for a new document as well',
+        empty,
+        '/documents',
+        null,
+        'Garantien anzeigen',
+        'Dokument hinzufügen',
+        '/documents/warranties',
       ],
       ['a device', empty, '/documents', 'Geräte', 'Gerät anlegen', null, '/documents/device/new'],
       [

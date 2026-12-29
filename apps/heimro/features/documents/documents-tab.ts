@@ -55,6 +55,10 @@ export type DocumentsTabLoad =
       /** The home a new contact belongs to. */
       readonly propertyId: EntityId;
     }
+  | HomeProblem;
+
+/** Why nothing of the home could be read, discriminated by `kind`. */
+export type HomeProblem =
   /** No active property yet: there is nothing to file documents under. */
   | { readonly kind: 'no-property' }
   /** The database did not start (safe mode): there are no repositories to ask. */
@@ -62,14 +66,22 @@ export type DocumentsTabLoad =
   /** A repository threw; the screen maps the error with `repositoryErrorKeys`. */
   | { readonly kind: 'failed'; readonly error: unknown };
 
-/** Reads `section` of the property the app shows: the oldest one, as Home does. */
+/** Reads `section` of the property the app shows. */
 export function loadDocumentsTab(access: DataAccess, section: DocumentsSection): DocumentsTabLoad {
+  return readHome(access, (repositories, property) => readSection(repositories, property, section));
+}
+
+/** Runs `read` for the property the app shows: the oldest one, as Home does. */
+export function readHome<Load>(
+  access: DataAccess,
+  read: (repositories: Repositories, property: Property) => Load,
+): Load | HomeProblem {
   if (access.kind === 'unavailable') return { kind: 'data-unavailable' };
   const { repositories } = access;
   try {
     const [property] = repositories.property.list();
     if (property === undefined) return { kind: 'no-property' };
-    return readSection(repositories, property, section);
+    return read(repositories, property);
   } catch (error: unknown) {
     return { kind: 'failed', error };
   }

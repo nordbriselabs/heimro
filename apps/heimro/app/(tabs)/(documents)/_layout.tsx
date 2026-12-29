@@ -16,6 +16,7 @@ export default function DocumentsStackLayout() {
   return (
     <Stack>
       <Stack.Screen name="documents/index" options={{ title: t('tabs.documents.title') }} />
+      <Stack.Screen name="documents/warranties" options={{ title: t('warranties.title') }} />
       {recordScreens(t)}
     </Stack>
   );

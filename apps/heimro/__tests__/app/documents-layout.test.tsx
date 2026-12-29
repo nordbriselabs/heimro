@@ -49,6 +49,7 @@ describe('DocumentsStackLayout', () => {
 
     expect(mockScreens).toEqual([
       { name: 'documents/index', options: { title: 'Dokumente' } },
+      { name: 'documents/warranties', options: { title: 'Garantien' } },
       ...RECORD_SCREENS,
     ]);
   });

@@ -8,6 +8,7 @@ import type { OpenRow } from './record-list';
 
 const DOCUMENT_ROUTE = '/documents/document/[documentId]';
 const CREATE_DOCUMENT_ROUTE = '/documents/document/new';
+const WARRANTIES_ROUTE = '/documents/warranties';
 
 /** Opens the document's page, once for quick taps on one row or on several (#594). */
 export function useOpenDocument(): OpenRow {
@@ -15,13 +16,15 @@ export function useOpenDocument(): OpenRow {
 }
 
 /**
- * `useOpenDocument` for a list with "+ Dokument" above it. Both share one lock, so quick taps on the
- * button and a row open the first alone.
+ * `useOpenDocument` for a list with "+ Dokument" and the way to the warranties above it. All share
+ * one lock, so quick taps on a button and a row open the first alone.
  */
 export function useOpenDocumentOrCreate(): {
   readonly openDocument: OpenRow;
   /** Opens "Dokument hinzufügen" for the home `propertyId`. */
   readonly createDocument: (propertyId: EntityId) => void;
+  /** Opens the list of the warranties (#480). */
+  readonly openWarranties: () => void;
 } {
   const { t } = useTranslation();
   const open = useOpenOnce(router.push);
@@ -32,5 +35,6 @@ export function useOpenDocumentOrCreate(): {
     },
     createDocument: (propertyId) =>
       open({ pathname: CREATE_DOCUMENT_ROUTE, params: { propertyId } }),
+    openWarranties: () => open(WARRANTIES_ROUTE),
   };
 }

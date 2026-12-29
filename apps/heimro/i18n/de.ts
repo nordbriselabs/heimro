@@ -1284,6 +1284,31 @@ export const de = {
     noMatchTitle: 'Kein Dokument passt zum Filter',
     noMatch: 'Eine andere Art oder einen anderen Raum wählen oder den Filter zurücksetzen.',
   },
+  // The warranties by their end (#480), and the button above the documents that leads there. Days
+  // and numbers come formatted (`format`). Says nothing about what the law grants.
+  warranties: {
+    title: 'Garantien',
+    // The button while no warranty ends soon, else `endingSoon`; screen readers hear the `…Label`.
+    open: 'Garantien',
+    openLabel: 'Garantien anzeigen',
+    endingSoon_one: '{{number}} Garantie endet in den nächsten {{days}} Tagen',
+    endingSoon_other: '{{number}} Garantien enden in den nächsten {{days}} Tagen',
+    endingSoonLabel_one:
+      '{{number}} Garantie endet in den nächsten {{days}} Tagen. Garantien anzeigen',
+    endingSoonLabel_other:
+      '{{number}} Garantien enden in den nächsten {{days}} Tagen. Garantien anzeigen',
+    group: {
+      soon: 'Endet in den nächsten {{days}} Tagen',
+      running: 'Läuft noch',
+      expired: 'Abgelaufen',
+    },
+    // In a row; the day is the last one of the warranty.
+    ends: 'Endet am {{day}}',
+    ended: 'Endete am {{day}}',
+    emptyTitle: 'Noch keine Garantien',
+    empty:
+      'Hier steht jedes Dokument mit einem Garantieende, zum Beispiel eine Rechnung. Dafür beim Hinzufügen oder Bearbeiten eines Dokuments „Garantie bis“ ausfüllen.',
+  },
   // The labels of a document's kind (F5, `document.kind`, ADR-0059); one per value of
   // `DOCUMENT_KINDS`.
   documentKind: {
