@@ -245,7 +245,8 @@ Expo Router, the routes in `app/` (spec → "Screens and navigation", #305):
   "Bearbeiten" there `device/edit?deviceId=…` (`features/devices/`, one form for both). A tap on a
   document, also on a contact's or device's page, opens `document/[documentId]` with buttons to its
   contact, room and device, and "Bearbeiten" there `document/edit?documentId=…` (`reloadOnReturn={false}` as
-  above). `save-document.ts` hands only what differs from what is stored to one call,
+  above). A document's photo shows there as a preview, and a tap opens it with zoom in
+  `document/photo?documentId=…`, full screen as `photo/[photoId]`. `save-document.ts` hands only what differs from what is stored to one call,
   `document.change`, so fields, contact, room and device are stored together or not at all, and a
   link into the trash stays while other values change. A chosen contact brings its name, which stays
   as a text once the link is removed; a chosen device brings its room, and another room next to it is

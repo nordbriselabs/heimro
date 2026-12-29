@@ -8,6 +8,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-
 import { isAvailableAsync, shareAsync } from 'expo-sharing';
 import { Platform } from 'react-native';
 
+import { DOCUMENT_PHOTO_TEST_ID } from '../../../features/documents/document-photo';
 import { appDataLock } from '../../../services/backup/data-lock';
 import { DataAccessProvider } from '../../../services/data-access/data-access-context';
 import { spyOnAlert, type AlertSpy } from '../../../test-support/alert-spy';
@@ -230,13 +231,33 @@ describe('sharing a document', () => {
     expect(cachedFiles()).toHaveLength(1);
   });
 
-  it('is for a photo the only button besides "Bearbeiten"', async () => {
+  it('is for a photo the only button besides its preview and "Bearbeiten"', async () => {
     await show(IMAGE, syntheticJpeg(JPEG));
 
     expect(screen.getAllByRole('button').map((node) => node.props.accessibilityLabel)).toEqual([
+      'Foto des Dokuments Rechnung Therme',
       SHARE,
       undefined,
     ]);
+  });
+});
+
+describe('the photo on the page', () => {
+  it('is the stored file itself, without a copy and without a content check', async () => {
+    // With EXIF, so sharing would refuse it.
+    await show(IMAGE, syntheticJpeg({ ...JPEG, metadata: [jfif(), exif()] }));
+
+    expect(screen.getByTestId(DOCUMENT_PHOTO_TEST_ID).props.source).toEqual({
+      uri: `file://${storedPath(IMAGE)}`,
+    });
+    expect(cachedFiles()).toEqual([]);
+  });
+
+  it('is never a wall photo, which only a crafted row names', async () => {
+    await show({ ...IMAGE, filePath: `photo/${DOCUMENT_ID}.jpg` }, syntheticJpeg(JPEG));
+
+    expect(screen.queryByTestId(DOCUMENT_PHOTO_TEST_ID)).toBeNull();
+    expect(screen.getByText('Foto kann nicht angezeigt werden')).toBeOnTheScreen();
   });
 });
 
@@ -251,7 +272,7 @@ describe('sharing nothing', () => {
       'a wall photo a crafted row names',
       { ...IMAGE, filePath: `photo/${DOCUMENT_ID}.jpg` },
       syntheticJpeg(JPEG),
-      /fehlt auf dem Gerät/,
+      /^Die Datei dieses Dokuments fehlt auf dem Gerät/,
     ],
   ])('explains %s and keeps the page', async (_case, document, bytes, text) => {
     await show(document, bytes);
@@ -265,7 +286,8 @@ describe('sharing nothing', () => {
     if (bytes !== null) expect(readBytesOf(storedPath(document))).toEqual(bytes);
   });
 
-  it('explains too little storage and offers the settings', async () => {
+  // The button to the storage settings: document-pdf.test.tsx.
+  it('explains too little storage', async () => {
     container().freeBytes = 5;
     await show(PDF, PDF_BYTES);
     await share();

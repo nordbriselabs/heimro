@@ -488,7 +488,11 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   before every share, the copy, then the system's dialog; "Teilen" is also the way out when nothing on
   the device shows a PDF. Opening and sharing run one at a time (`use-file-handover.ts`). While
   another operation holds the data lock the page says so, and leaving it calls the waiting copy off.
-  Not wired yet: showing the photo of a document (#478).
+- **The photo of a document (ADR-0060 §5):** its page shows the stored file itself, only read, as a
+  preview (`features/documents/document-photo.tsx`) and a tap opens it with the zoom of a wall photo
+  (`document-photo-screen.tsx`). No copy is made and the content is not checked first. Only a path
+  under `document/` is shown (`expo-document-photo-uri.ts`). If the file is missing or cannot be
+  decoded, a message takes its place; the details stay and nothing is deleted.
 
 ## Tooling
 
