@@ -29,6 +29,14 @@ const RECORD_SCREENS = [
   { name: 'documents/device/[deviceId]', options: { title: 'Gerät' } },
   { name: 'documents/device/new', options: { title: 'Gerät anlegen' } },
   { name: 'documents/device/edit', options: { title: 'Gerät bearbeiten' } },
+  {
+    name: 'documents/document/photo',
+    options: {
+      title: 'Foto des Dokuments',
+      headerShown: false,
+      presentation: 'fullScreenModal',
+    },
+  },
 ];
 
 beforeEach(() => {

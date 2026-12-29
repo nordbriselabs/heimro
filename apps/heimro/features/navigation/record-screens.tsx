@@ -21,7 +21,19 @@ export function recordScreens(t: TFunction) {
     'documents/device/new': t('deviceForm.createTitle'),
     'documents/device/edit': t('deviceForm.editTitle'),
   };
-  return Object.entries(titles).map(([name, title]) => (
-    <Stack.Screen key={name} name={name} options={{ title }} />
-  ));
+  return [
+    ...Object.entries(titles).map(([name, title]) => (
+      <Stack.Screen key={name} name={name} options={{ title }} />
+    )),
+    // Full screen with its own close button, as the full view of a wall photo.
+    <Stack.Screen
+      key="documents/document/photo"
+      name="documents/document/photo"
+      options={{
+        title: t('documentPhoto.title'),
+        headerShown: false,
+        presentation: 'fullScreenModal',
+      }}
+    />,
+  ];
 }

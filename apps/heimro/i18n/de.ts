@@ -1462,6 +1462,19 @@ export const de = {
     openDevice: 'Gerät öffnen',
     openContact: 'Kontakt öffnen',
   },
+  // The photo of a document as preview on its page and in full view (#478, ADR-0060 §5).
+  documentPhoto: {
+    title: 'Foto des Dokuments',
+    // What a screen reader says.
+    imageLabel: 'Foto des Dokuments {{title}}',
+    openHint: 'Öffnet das Foto groß, mit Zoom.',
+    zoomHint: 'Mit zwei Fingern oder doppeltem Tippen vergrößern.',
+    close: 'Schließen',
+    unreadableTitle: 'Foto kann nicht angezeigt werden',
+    unreadable:
+      'Die Bilddatei dieses Dokuments fehlt auf dem Gerät oder lässt sich nicht lesen. Die Angaben sind weiter gespeichert und lassen sich ändern, Heimro hat nichts gelöscht. Gibt es das Foto noch an einem anderen Ort, es als neues Dokument hinzufügen.',
+    retry: 'Erneut versuchen',
+  },
   // Opening the PDF of a document from its page (#478, ADR-0060 §5). On Android another app shows it.
   documentOpen: {
     // iOS. The labels are what a screen reader says.

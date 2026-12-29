@@ -21,6 +21,7 @@ import CreateDeviceRoute from '../../app/(tabs)/(home,documents)/documents/devic
 import DocumentDetailRoute from '../../app/(tabs)/(home,documents)/documents/document/[documentId]';
 import EditDocumentRoute from '../../app/(tabs)/(home,documents)/documents/document/edit';
 import NewDocumentRoute from '../../app/(tabs)/(home,documents)/documents/document/new';
+import DocumentPhotoRoute from '../../app/(tabs)/(home,documents)/documents/document/photo';
 import * as MoreStackLayout from '../../app/(tabs)/more/_layout';
 import BackupRoute from '../../app/(tabs)/more/backup';
 import MoreTab from '../../app/(tabs)/more/index';
@@ -47,7 +48,10 @@ import PhotoEditorRoute from '../../app/(tabs)/(home)/photo/markings';
 import { format } from '../../i18n/format';
 import * as dataAccessContext from '../../services/data-access/data-access-context';
 import { liveDataAccess } from '../../services/data-access/live-data-access';
+import { shareDocumentCopy } from '../../services/backup/expo-share-zip';
 import { discardLiveDocumentCopies } from '../../services/documents/expo-document-copies';
+import { makeLiveDocumentCopy } from '../../services/documents/expo-make-document-copy';
+import type { DocumentCopy } from '../../services/documents/make-document-copy';
 import { spyOnAlert } from '../../test-support/alert-spy';
 import { fakeContactStore } from '../../test-support/fake-contact-store';
 import { fakeDeviceStore } from '../../test-support/fake-device-store';
@@ -219,6 +223,16 @@ jest.mock('../../services/backup/expo-start-cleanup', () => ({
 jest.mock('../../services/documents/expo-document-copies', () => ({
   discardLiveDocumentCopies: jest.fn(() => Promise.resolve()),
 }));
+// Likewise making that copy and handing it to the system's share dialog.
+jest.mock('../../services/documents/expo-make-document-copy', () => ({
+  makeLiveDocumentCopy: jest.fn(),
+}));
+jest.mock('../../services/backup/expo-share-zip', () => ({
+  ...jest.requireActual<typeof import('../../services/backup/expo-share-zip')>(
+    '../../services/backup/expo-share-zip',
+  ),
+  shareDocumentCopy: jest.fn(),
+}));
 // The backup opens native modules when it runs (tested in expo-manual-backup.test.ts).
 jest.mock('../../services/backup/expo-manual-backup', () => ({
   liveNoBackupReason: jest.fn(() => null),
@@ -272,6 +286,7 @@ const ROUTES = {
   '(tabs)/(home,documents)/documents/document/[documentId]': DocumentDetailRoute,
   '(tabs)/(home,documents)/documents/document/new': NewDocumentRoute,
   '(tabs)/(home,documents)/documents/document/edit': EditDocumentRoute,
+  '(tabs)/(home,documents)/documents/document/photo': DocumentPhotoRoute,
   '(tabs)/(home,documents)/documents/contact/[contactId]': ContactDetailRoute,
   '(tabs)/(home,documents)/documents/contact/new': CreateContactRoute,
   '(tabs)/(home,documents)/documents/contact/edit': EditContactRoute,
@@ -420,6 +435,112 @@ describe('navigation', () => {
 
         expect(renderedRouter.getPathname()).toBe(target);
         expect(discard).toHaveBeenCalledTimes(1);
+      } finally {
+        access.mockRestore();
+      }
+    },
+  );
+
+  // Page A on the Home tab and page B on the Documents tab stay open under each other's tab (#478).
+  it('deletes the copies once per leave with a document open in both tabs, never while one shares', async () => {
+    const start = liveDataAccess();
+    if (start.kind !== 'ready') throw new Error('test: the start is not ready');
+    const idA = '01900000-0000-7000-8000-0000000000f1';
+    const idB = '01900000-0000-7000-8000-0000000000f2';
+    const a = syntheticDocument(idA, HOUSE_ID, { title: 'Rechnung Herd', roomId: KITCHEN_ID });
+    const b = syntheticDocument(idB, HOUSE_ID, { title: 'Rechnung Therme' });
+    const repositories = {
+      ...start.repositories,
+      document: {
+        listByRoom: () => [a],
+        listByProperty: () => [b],
+        findById: (id: string) => (id === idA ? a : b),
+      },
+    } as unknown as typeof start.repositories;
+    jest.spyOn(dataAccessContext, 'useDataAccess').mockReturnValue({ ...start, repositories });
+    const alert = spyOnAlert();
+    const discard = jest.mocked(discardLiveDocumentCopies).mockClear();
+    const copy = { path: '/cache/copy' } as unknown as DocumentCopy;
+    const make = jest.mocked(makeLiveDocumentCopy).mockResolvedValue({ ok: true, copy });
+    let closeDialog = (): void => undefined;
+    const share = jest
+      .mocked(shareDocumentCopy)
+      .mockImplementation(() => new Promise((resolve) => (closeDialog = resolve)));
+    const pageA = `/documents/document/${idA}`;
+    const pageB = `/documents/document/${idB}`;
+    try {
+      const renderedRouter = await renderRouter(ROUTES, { initialUrl: `/room/${KITCHEN_ID}` });
+      await fireEvent.press(screen.getByRole('button', { name: /^Rechnung Herd/ }));
+      expect(renderedRouter.getPathname()).toBe(pageA);
+      expect(discard).not.toHaveBeenCalled();
+
+      await fireEvent.press(screen.getByLabelText('Dokumente'));
+      expect(discard).toHaveBeenCalledTimes(1);
+      await fireEvent.press(screen.getByRole('button', { name: /^Rechnung Therme/ }));
+      expect(renderedRouter.getPathname()).toBe(pageB);
+
+      // B hands its copy over; page A, still mounted, must not delete it meanwhile.
+      await fireEvent.press(screen.getByRole('button', { name: 'Dokument teilen' }));
+      await alert.press('Teilen');
+      expect(make).toHaveBeenCalledWith(b, expect.anything());
+      expect(share).toHaveBeenCalledTimes(1);
+      expect(discard).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        closeDialog();
+        await Promise.resolve();
+      });
+      expect(discard).toHaveBeenCalledTimes(1);
+
+      await fireEvent.press(screen.getByLabelText('Home'));
+      expect(renderedRouter.getPathname()).toBe(pageA);
+      expect(discard).toHaveBeenCalledTimes(2);
+      await fireEvent.press(screen.getByLabelText('Dokumente'));
+      expect(renderedRouter.getPathname()).toBe(pageB);
+      expect(discard).toHaveBeenCalledTimes(3);
+    } finally {
+      make.mockReset();
+      share.mockReset();
+      // The data access and the dialog.
+      jest.restoreAllMocks();
+    }
+  });
+
+  it.each([
+    ['Home', `/room/${KITCHEN_ID}`],
+    ['Documents', '/documents'],
+  ])(
+    'opens the photo of a document in full view on the %s tab, and closing leads back (#478)',
+    async (_tab, from) => {
+      const start = liveDataAccess();
+      if (start.kind !== 'ready') throw new Error('test: the start is not ready');
+      const documentId = '01900000-0000-7000-8000-0000000000f1';
+      const document = syntheticDocument(documentId, HOUSE_ID, {
+        title: 'Rechnung Herd',
+        roomId: KITCHEN_ID,
+        filePath: `document/${documentId}.jpg`,
+        fileType: 'image',
+      });
+      const list = () => [document];
+      const repositories = {
+        ...start.repositories,
+        document: { listByRoom: list, listByProperty: list, findById: () => document },
+      } as unknown as typeof start.repositories;
+      const access = jest
+        .spyOn(dataAccessContext, 'useDataAccess')
+        .mockReturnValue({ ...start, repositories });
+      try {
+        const renderedRouter = await renderRouter(ROUTES, { initialUrl: from });
+        await fireEvent.press(screen.getByRole('button', { name: /^Rechnung Herd/ }));
+        await fireEvent.press(
+          screen.getByRole('button', { name: 'Foto des Dokuments Rechnung Herd' }),
+        );
+
+        // The static route, not a document with the ID "photo".
+        expect(renderedRouter.getPathname()).toBe('/documents/document/photo');
+        expect(renderedRouter.getSearchParams()).toMatchObject({ documentId });
+        await fireEvent.press(screen.getByRole('button', { name: 'Schließen' }));
+
+        expect(renderedRouter.getPathname()).toBe(`/documents/document/${documentId}`);
       } finally {
         access.mockRestore();
       }

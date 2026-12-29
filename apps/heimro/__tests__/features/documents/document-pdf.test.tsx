@@ -47,6 +47,8 @@ let result: OpenPdfResult;
 let alerts: AlertSpy;
 
 const DEVICE: DocumentDetailDevice = {
+  // The photo is tested in document-photo.test.tsx.
+  resolvePhotoUri: () => null,
   makeCopy,
   openCopy: (copy, confirmation) => {
     expect(copy).toBe(COPY);
@@ -175,6 +177,21 @@ describe('on Android', () => {
 
     expect(opened).toEqual([]);
     expect(screen.getByText(/mindestens 201 MB/)).toBeOnTheScreen();
+    await press('Speicher verwalten');
+    expect(openStorageSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers the storage settings when there is too little storage to share, too', async () => {
+    makeCopy.mockResolvedValue({
+      ok: false,
+      failure: { code: 'insufficient-storage', bytesNeeded: 201_000_000, bytesAvailable: 5 },
+    });
+    await show();
+    await press('Dokument teilen');
+    await alerts.press('Teilen');
+
+    expect(shareCopy).not.toHaveBeenCalled();
+    expect(screen.getByText(/Zum Teilen müssen mindestens 201 MB/)).toBeOnTheScreen();
     await press('Speicher verwalten');
     expect(openStorageSettings).toHaveBeenCalledTimes(1);
   });

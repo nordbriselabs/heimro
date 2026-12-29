@@ -49,8 +49,11 @@ export interface ZoomablePhotoProps {
   readonly uri: string;
   readonly accessibilityLabel: string;
   readonly accessibilityHint: string;
-  /** A swipe on the unzoomed photo asked for another photo. */
-  readonly onSwipe: (direction: SwipeDirection) => void;
+  /**
+   * A swipe on the unzoomed photo asked for another photo. Left out for a photo without neighbours,
+   * which then stays in place under a swipe.
+   */
+  readonly onSwipe?: (direction: SwipeDirection) => void;
   /** The file could not be loaded (missing, unreadable, no image). */
   readonly onError: () => void;
 }
@@ -114,13 +117,13 @@ export function ZoomablePhoto({
       const start = atStart.current;
       if (start.scale > MIN_SCALE) {
         show(clamped(start.scale, start.x + event.translationX, start.y + event.translationY));
-      } else {
+      } else if (onSwipe !== undefined) {
         // Unzoomed, the photo follows the finger sideways as a hint that it pages.
         show({ scale: MIN_SCALE, x: event.translationX, y: 0 });
       }
     },
     onDeactivate: (event) => {
-      if (atStart.current.scale > MIN_SCALE) return;
+      if (onSwipe === undefined || atStart.current.scale > MIN_SCALE) return;
       show(UNZOOMED);
       const direction = swipeDirection({
         translationX: event.translationX,

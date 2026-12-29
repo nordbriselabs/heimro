@@ -2,8 +2,8 @@
  * The page of a document (spec F5, #475): its details, with buttons to the contact, room and device
  * it is linked to. What is not filled in does not show, nor does a room or device in the trash. For
  * a contact in the trash the stored company name stands alone. "Bearbeiten" opens the form; back
- * from it, the page is read again. A PDF opens in the system's viewer, and either
- * type of file can be shared (`document-file.tsx`, #478).
+ * from it, the page is read again. A photo shows as a preview (`document-photo.tsx`), a PDF opens in the
+ * system's viewer, and either type of file can be shared (`document-file.tsx`, #478).
  */
 import type { Contact, Document, EntityId } from '@nordbrise/home-core';
 import { router, useFocusEffect } from 'expo-router';
@@ -11,6 +11,7 @@ import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { format } from '../../i18n/format';
+import type { ResolveStoredFileUri } from '../../services/files/stored-file-uri';
 import { useOpenOnce } from '../navigation/use-open-once';
 import type { PartRead } from '../objects/part-read';
 import type { RouteParam } from '../objects/route-entity';
@@ -19,10 +20,12 @@ import { ActionButton } from '../ui/action-button';
 import { DetailField, DetailPage, LinkedField, LinkedPart } from './detail-page';
 import { findDocumentDetail, type DocumentDetail } from './document-detail';
 import { DocumentFile, type DocumentFileDevice } from './document-file';
+import { DocumentPhoto } from './document-photo';
 import { contactName } from './link-fields';
 import { roomLabel } from './room-label';
 
 const EDIT_DOCUMENT_ROUTE = '/documents/document/edit';
+const PHOTO_ROUTE = '/documents/document/photo';
 const CONTACT_ROUTE = '/documents/contact/[contactId]';
 const DEVICE_ROUTE = '/documents/device/[deviceId]';
 const ROOM_ROUTE = '/room/[roomId]';
@@ -36,6 +39,8 @@ export interface DocumentDetailScreenProps {
 
 /** What the page needs from the device; a stable object. */
 export interface DocumentDetailDevice extends DocumentFileDevice {
+  /** Where the stored photo of the document lies, or null (`liveDocumentPhotoUri`). */
+  readonly resolvePhotoUri: ResolveStoredFileUri;
   /** Deletes the copy made to open or share the file (`discardLiveDocumentCopies`); never rejects. */
   readonly discardCopies: () => Promise<void>;
 }
@@ -70,7 +75,7 @@ function DetailView({
   reload,
 }: {
   readonly detail: DocumentDetail;
-  readonly device: DocumentFileDevice;
+  readonly device: DocumentDetailDevice;
   readonly reload: () => void;
 }) {
   const { t } = useTranslation();
@@ -79,6 +84,14 @@ function DetailView({
   const { kind, date, amountCents, warrantyUntil } = document;
   return (
     <DetailPage name={document.title}>
+      {document.fileType === 'image' ? (
+        <DocumentPhoto
+          key={document.id}
+          document={document}
+          resolveUri={device.resolvePhotoUri}
+          onOpen={() => open({ pathname: PHOTO_ROUTE, params: { documentId: document.id } })}
+        />
+      ) : null}
       <DetailField label={t('documentForm.label.kind')} value={t(`documentKind.${kind}`)} />
       <Vendor
         document={document}

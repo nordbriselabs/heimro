@@ -9,7 +9,7 @@ import { DatabaseError, type Photo } from '@nordbrise/home-core';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { StyleSheet } from 'react-native';
+import { Animated, StyleSheet } from 'react-native';
 import { fireGestureHandler, getByGestureTestId } from 'react-native-gesture-handler/jest-utils';
 import { State } from 'react-native-gesture-handler';
 
@@ -223,6 +223,25 @@ describe('PhotoViewerScreen', () => {
 
     await swipe(200);
     expect(screen.getByText('Foto 1 von 3')).toBeOnTheScreen();
+    expect(shownTransform()).toEqual({ scale: 1, x: 0, y: 0 });
+  });
+
+  it('lets the unzoomed photo follow the finger sideways and go back', async () => {
+    await renderViewer(SHELL_FIRST.id);
+    await layOut();
+    const setValue = jest.spyOn(Animated.Value.prototype, 'setValue');
+
+    await act(() => {
+      fireGestureHandler(getByGestureTestId(PHOTO_GESTURE_IDS.pan), [
+        { state: State.BEGAN, translationX: 0, velocityX: 0 },
+        { state: State.ACTIVE, translationX: -5, velocityX: 0 },
+        { state: State.ACTIVE, translationX: -20, velocityX: 0 },
+        { state: State.END, translationX: -20, velocityX: 0 },
+      ]);
+    });
+
+    expect(setValue).toHaveBeenCalledWith(-20);
+    setValue.mockRestore();
     expect(shownTransform()).toEqual({ scale: 1, x: 0, y: 0 });
   });
 
