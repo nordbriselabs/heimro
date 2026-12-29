@@ -221,7 +221,7 @@ const reloadsOf = ({ after }: DeviceRestoreRun): DeviceState[] => [
 
 /**
  * A reload after `run`. If the start needs a repair and the latch is held, it changes nothing; returns
- * whether that was so. Else it opens the database once and moves no `data/` under an open connection.
+ * whether that was so. Else it opens the right data once and moves no `data/` under an open connection.
  */
 async function expectReload(state: DeviceState, run: DeviceRestoreRun): Promise<boolean> {
   const next = await startApp(state, { retries: true });
@@ -229,9 +229,13 @@ async function expectReload(state: DeviceState, run: DeviceRestoreRun): Promise<
   if (isLocked) {
     expect(next.after).toEqual(state);
     expect(next.started?.status).toMatchObject({ kind: 'failed', restartRequired: true });
+    expect(next.started?.connection).toBeNull();
     expect([next.changes, next.violations]).toEqual([[], []]);
     return true;
   }
+  expect(next.started?.status.kind).toBe('ready');
+  expect(next.after.openConnections).toBe(state.openConnections + 1);
+  expect(openedIn(next.after)).toBe(expectedData(run));
   // The gap of ADR-0046: nothing knows about the app's own connection. At most one more is opened.
   const isOpen = state.openConnections > 0;
   expect(next.violations).toEqual(isOpen ? [SECOND_CONNECTION] : []);
@@ -258,7 +262,7 @@ describe('the app ends at any step from R0 to the open database', () => {
     await forEachState(ends, restartsOf, async (state, end) => {
       await expectNextStart(state, expectedData(end));
       if (present(state, [...REPAIR_NAMES, DISCARD]).length > 0) return;
-      if (expectedData(end) === RESTORED || has(state, FAILED)) return;
+      if (expectedData(end) === RESTORED) return;
       // Before the marker or after the undo: the user's data and the older safety backup as they were.
       expect(below(state, DATA)).toEqual(below(running, DATA));
       expect(below(state, SAFETY)).toEqual(below(running, SAFETY));
@@ -470,6 +474,49 @@ describe('a step fails, then the runtime is reloaded or the process ends', () =>
         expect(next.automatic?.status).toBe(status);
         await expectNextStart(endProcess(state), data);
       }
+    },
+  );
+
+  // Accepted in ADR-0046 (addendum on #485): before the marker no name leads to the latch.
+  it.each([
+    ['R8 fails', 'write backups/safety/pending.zip.partial 2/2'],
+    ['R9 fails', 'create restore.json.partial'],
+  ])(
+    'the connection of R8 is not shown closed after %s: a reload opens the old data once more and renames nothing',
+    async (_label, failing) => {
+      const process = createFakeRuntimeCountProcess();
+      const running = (await openApp()).after;
+      const run = await restore({
+        live: 'reopened',
+        fails: ({ name }) => name === 'close' || name === failing,
+        loadRuntimeCount: process.load,
+      });
+      expect(run.outcome).toMatchObject({
+        status: 'restart-required',
+        cause: 'safety-backup-connection',
+      });
+      expect(run.after).toMatchObject({ latchHeld: false, openConnections: 1 });
+      expect(present(run.after, REPAIR_NAMES)).toEqual([]);
+      expect(below(run.after, DATA)).toEqual(below(running, DATA));
+
+      process.reload();
+      const next = await startApp(run.after, { retries: true });
+
+      expect([next.automatic, next.started?.status.kind]).toEqual([null, 'ready']);
+      expect(next.steps.map(({ name }) => name)).toEqual(['open normally']);
+      expect(next.violations).toEqual([SECOND_CONNECTION]);
+      expect(next.after.openConnections).toBe(2);
+      expect(next.changes).toEqual([]);
+      expect(openedIn(next.after)).toBe(OLD);
+      expect(below(next.after, DATA)).toEqual(below(running, DATA));
+
+      const refused = await runDeviceRestore(next.after, markerFor('zip'), {
+        loadRuntimeCount: process.load,
+      });
+      expect(refused.outcome).toEqual({ status: 'refused', reason: 'earlier-runtime' });
+      expect([refused.steps, refused.after]).toEqual([[], next.after]);
+
+      await expectNextStart(endProcess(next.after), OLD);
     },
   );
 });

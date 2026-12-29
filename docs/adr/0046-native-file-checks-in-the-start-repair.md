@@ -149,8 +149,10 @@ releaseRestoreLatch(): void;
 - **After a real restart** the memory is gone and the latch is free. No file records it, so none
   can lock the user out.
 
-This works after a reload because every state with a possibly open connection leaves one of the
-names of section 1, which leads to a run that asks the latch first:
+This works after a reload because every state of a repair, and of a restore from R10 on, in which a
+connection may be open leaves one of the names of section 1, which leads to a run that asks the latch
+first. Two cases leave no name and are accepted: a connection left open without a repair (below), and
+the one of R8 before the marker (addendum on #485).
 
 | Where the connection may stay open                             | Name left on the device                |
 | -------------------------------------------------------------- | -------------------------------------- |
@@ -177,7 +179,9 @@ latch is free: at a start without a repair, in the retry of safe mode, or after 
 running app. If closing it fails as well and the runtime is reloaded, the start opens `data/home.db` a
 second time. This stays as it is:
 
-- It needs a failed ROLLBACK, a failed close and a reload, and the app itself never triggers a reload.
+- It needs a failed close and a reload, and the app itself never triggers a reload. At a start and in the
+  running app a failed ROLLBACK has to come first; in the retry of safe mode it does not (corrected with
+  #485).
 - The worst expected result is a locked database until the app is closed completely. What the first
   connection had not committed was never saved. This was concluded from the code, not reproduced.
 - Nothing renames `data/` under that connection: after a reload no restore starts (addendum below).
@@ -375,3 +379,41 @@ Closes the gap that section 5 and the residual risk "an old connection after a r
   without storing something across processes, which could lock the user out itself. No data is at
   risk. The device check (#59) has to show the count 1 after a normal start on iOS and Android
   before the restore ships, and the message (#289) has to name a way out besides the restart.
+
+## Addendum 2026-12-29: the connection of R8 after a reload (#485)
+
+Adds a case to section 5 and corrects two sentences there.
+
+**The case.** R8 of a running restore reads `data/home.db`, on a connection of its own or on that of a
+start that failed in the connection setup. If the restore ends before the marker and that connection
+cannot be shown closed, the run ends as `restart-required`, cause `safety-backup-connection`. The
+database slot is locked, so nothing in this runtime opens the file again. But no name of section 1 is on
+the device, and usually the latch is free: R9 has not taken it, or has released it. After a JavaScript
+reload the start needs no repair, asks nothing and opens `data/home.db` a second time.
+
+It is the same if the run ends before a marker exists with another cause (`earlier-restore`,
+`marker-may-exist`, `unexpected`) and the close fails too, or if the reload falls into R8 and expo-sqlite
+does not close the connection on teardown. The latch may be held then, but without a name no start asks it.
+
+**What follows.**
+
+- The start opens the old data. No marker was written, so `data/` was only read.
+- Nothing renames `data/` under the old connection. That start runs no repair, and every new restore in
+  this process is refused as `earlier-runtime` (addendum on #351) before it changes anything.
+- The worst expected result is a locked database until the app is closed completely. R8 writes no row and
+  opens no transaction of its own, so no entry can be lost with that connection.
+- After a real restart nothing is left of it: the start is normal.
+
+**Accepted, no change to the app.** It takes a failed close and a reload, and the app itself never
+triggers a reload. Leaving `restore-check.started` would not help where the latch is free: the repair
+would take it and open the database. Closing the gap would mean to take the latch before R8 and to leave
+a name, so a mere backup of the old data could send the next start into the repair, with its own ways to
+fail, although there is nothing to repair.
+
+**The two sentences of section 5.** "Every state with a possibly open connection leaves one of the names"
+holds only for the repair and for the restore from R10 on. "It needs a failed ROLLBACK" does not hold here,
+nor in the retry of safe mode: a failed close and a reload are enough. Both are corrected in place.
+
+**What is shown.** `run-restore-crashes.test.ts` checks on the fake device: exactly one second open, no
+rename, the old data open, a new restore refused, and a normal start after a restart. How SQLite behaves
+with both connections was concluded from the code, not reproduced on a device.
