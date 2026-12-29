@@ -159,6 +159,24 @@ export function isUnreadStagingFolder(name: string): boolean {
   return UNREAD_STAGING_NAME.test(name);
 }
 
+const DATA_DAMAGED_NAME = /^data\.damaged-(0|[1-9][0-9]{0,15})(?:-unused|-unread)?$/;
+
+/** Whether `name` is `data.damaged-<ms>`, `data.damaged-<ms>-unused` or `data.damaged-<ms>-unread`. */
+export function isDataDamagedFolder(name: string): boolean {
+  return DATA_DAMAGED_NAME.test(name);
+}
+
+/**
+ * The `<ms>` of a `data.damaged-*` name: when the folder was set aside, or when the restore that did so
+ * began. It says nothing about the age of the data. Null for any other name, and for a number no `Date`
+ * can hold.
+ */
+export function dataDamagedTime(name: string): number | null {
+  const digits = DATA_DAMAGED_NAME.exec(name)?.[1];
+  const setAsideAt = digits === undefined ? null : Number(digits);
+  return setAsideAt === null || setAsideAt > LATEST_TIME ? null : setAsideAt;
+}
+
 /**
  * The commit point of a restore (R9): written once as `restore.json.partial`, then renamed; never
  * rewritten (`restore-marker.ts`).

@@ -24,13 +24,7 @@ import {
   SNAPSHOTS_FOLDER,
 } from '../database/paths';
 import type { EntryStat, FileStat } from '../files/file-stat';
-import {
-  DATA_DAMAGED_PREFIX,
-  DATA_DISCARD_FOLDER,
-  isUnreadStagingFolder,
-  isUnusedStagingFolder,
-  RESTORE_STAGING_FOLDER,
-} from './backup-layout';
+import { DATA_DISCARD_FOLDER, isDataDamagedFolder, RESTORE_STAGING_FOLDER } from './backup-layout';
 import { namedRealPath } from './named-entry';
 import { STORED_FILES_FOLDER } from './snapshot-files';
 import {
@@ -66,13 +60,6 @@ const FIXED_DATA_FOLDERS: ReadonlySet<string> = new Set([
   DATA_DISCARD_FOLDER,
   RESTORE_STAGING_FOLDER,
 ]);
-
-/**
- * What follows `data.damaged-` in `data.damaged-<ms>`: the `<ms>` a decimal number without sign or
- * leading zeros. `data.damaged-<ms>-unused` is told by `isUnusedStagingFolder`, and
- * `data.damaged-<ms>-unread` by `isUnreadStagingFolder`.
- */
-const DAMAGED_FOLDER_SUFFIX = /^(0|[1-9][0-9]{0,15})$/;
 
 /** One file support data packs. */
 export interface SupportDataSource {
@@ -195,12 +182,7 @@ function sortedNames(names: readonly string[]): string[] {
 
 /** Whether `name` is one of the data folders ADR-0012 §6 names. */
 function isDataFolderName(name: string): boolean {
-  if (FIXED_DATA_FOLDERS.has(name)) return true;
-  if (isUnusedStagingFolder(name) || isUnreadStagingFolder(name)) return true;
-  return (
-    name.startsWith(DATA_DAMAGED_PREFIX) &&
-    DAMAGED_FOLDER_SUFFIX.test(name.slice(DATA_DAMAGED_PREFIX.length))
-  );
+  return FIXED_DATA_FOLDERS.has(name) || isDataDamagedFolder(name);
 }
 
 /**
