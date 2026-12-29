@@ -1,13 +1,22 @@
 // A whole round trip as the app is wired for the device (#369): the manual backup and the restore, over
 // real files and real SQLite in a temp folder (`test-support/node-expo-platform.ts`). Every row and
 // every file is compared. The data are the golden backups of home-core, which hold every entity, the
-// trash included. Only the platform modules are replaced. Synthetic data.
+// trash included, and for the documents, devices and contacts (#482) what the app stores itself through
+// its repositories and file saves. Only the platform modules and the wait for the start cleanup are
+// replaced. Synthetic data.
 import { afterAll, afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { DOCUMENT_KINDS, type EntityId, type TrashGroupRoot } from '@nordbrise/home-core';
 import { sql } from 'drizzle-orm';
 
+import { stripAndVerifyJpeg, type VerifiedJpeg } from '../../../domain/photos/verified-jpeg';
 import type { LiveRestoreRequest } from '../../../services/backup/expo-restore';
 import type { RestoreSource } from '../../../services/backup/restore-swap';
+import type { ReadyDataAccess } from '../../../services/data-access/data-access';
 import { heldDatabase } from '../../../services/database/live-database-slot';
+import type {
+  NewDocumentDetails,
+  NewDocumentRequest,
+} from '../../../services/documents/save-new-document';
 import { craftBackup } from '../../../test-support/crafted-backup';
 import {
   makeFolder,
@@ -17,11 +26,15 @@ import {
   type NodeContainer,
 } from '../../../test-support/node-expo-platform';
 import { storedZipWithManifest } from '../../../test-support/stored-zip';
+import { syntheticJpeg } from '../../../test-support/synthetic-jpeg';
 
 type Platform = typeof import('../../../test-support/node-expo-platform');
 
 /** The container of the tests; the module mocks below read it on every call. */
 const mockCurrent: { container: NodeContainer | null } = { container: null };
+const mockRandom = { next: 0 };
+/** What the file dialog copies next into the cache. */
+const mockPicker: { next: Uint8Array; copies: number } = { next: new Uint8Array(0), copies: 0 };
 
 jest.mock('expo', () => {
   const actual = jest.requireActual<typeof import('expo')>('expo');
@@ -48,8 +61,29 @@ jest.mock('expo-sqlite', () => {
   mockCurrent.container ??= platform.createNodeContainer();
   return platform.createNodeSqlite(mockCurrent.container);
 });
+// Not all the same: IDs of one millisecond differ only in these bytes.
 jest.mock('expo-crypto', () => ({
-  getRandomValues: (array: Uint8Array) => array.fill(0x5a),
+  getRandomValues: (array: Uint8Array) => array.fill((mockRandom.next += 1)),
+}));
+jest.mock('../../../modules/document-picker', () => ({
+  pickDocument: async () => {
+    const platform = jest.requireActual<Platform>('../../../test-support/node-expo-platform');
+    if (mockCurrent.container === null) throw new Error('test: no container');
+    const { caches, cacheEntries } = mockCurrent.container;
+    if (!cacheEntries().includes('DocumentPicker')) {
+      platform.makeFolder(`${caches}/DocumentPicker`);
+    }
+    mockPicker.copies += 1;
+    const name = `3b241101-e2bb-4255-8caf-${String(mockPicker.copies).padStart(12, '0')}.bin`;
+    const path = `${caches}/DocumentPicker/${name}`;
+    platform.writeBytes(path, mockPicker.next);
+    return { kind: 'picked', path };
+  },
+}));
+// No app start runs here, so there is no start cleanup the file dialog could wait for.
+jest.mock('../../../services/backup/start-cleanup', () => ({
+  ...jest.requireActual<object>('../../../services/backup/start-cleanup'),
+  startCleanupEnded: () => Promise.resolve(),
 }));
 jest.mock('expo-constants', () => ({
   __esModule: true,
@@ -68,6 +102,21 @@ const { copyLiveSafetyBackup } = jest.requireActual<
 const { startLiveDatabase } = jest.requireActual<
   typeof import('../../../services/database/live-database')
 >('../../../services/database/live-database');
+const { liveDataAccess } = jest.requireActual<
+  typeof import('../../../services/data-access/live-data-access')
+>('../../../services/data-access/live-data-access');
+const { pickPdfOnDevice } = jest.requireActual<
+  typeof import('../../../services/documents/expo-picked-pdf')
+>('../../../services/documents/expo-picked-pdf');
+const { openNewDocumentSaveOnDevice } = jest.requireActual<
+  typeof import('../../../services/documents/expo-save-new-document')
+>('../../../services/documents/expo-save-new-document');
+const { openPhotoSaveOnDevice } = jest.requireActual<
+  typeof import('../../../services/photos/expo-save-photo')
+>('../../../services/photos/expo-save-photo');
+const { purgeTrashGroupLive } = jest.requireActual<
+  typeof import('../../../services/trash/live-manual-purge')
+>('../../../services/trash/live-manual-purge');
 const { File, FileMode } =
   jest.requireMock<ReturnType<Platform['createNodeFileSystem']>>('expo-file-system');
 const { openDatabaseSync } =
@@ -452,6 +501,333 @@ describe('a backup and its restore', () => {
       expect((await readDatabaseIn(safetyZip())).rows).toEqual(before.rows);
     },
   );
+});
+
+/** The last schema version without the column `document.kind` (ADR-0059). */
+const BEFORE_DOCUMENT_KIND = 6;
+
+describe('a backup with documents, devices and contacts of the app', () => {
+  /** The repositories and the ID generator over the database the app holds now. */
+  function app(): ReadyDataAccess {
+    const access = liveDataAccess();
+    if (access.kind !== 'ready') throw new Error('test: the database did not start');
+    return access;
+  }
+
+  /** The ID of a row that was created. */
+  function idOf(
+    result:
+      { readonly ok: true; readonly value: { readonly id: EntityId } } | { readonly ok: false },
+  ): EntityId {
+    if (!result.ok) throw new Error('test: the fixture was refused');
+    return result.value.id;
+  }
+
+  /** Counts the files made, so no two have the same bytes. */
+  let made = 0;
+
+  /** A photo as the camera or the gallery hands it over. */
+  function newJpeg(): VerifiedJpeg {
+    made += 1;
+    const [widthPx, heightPx] = [12 + made, 9];
+    const jpeg = syntheticJpeg({ width: widthPx, height: heightPx });
+    const checked = stripAndVerifyJpeg(jpeg, { widthPx, heightPx });
+    if (!checked.ok) throw new Error('test: the synthetic JPEG did not verify');
+    return checked.jpeg;
+  }
+
+  async function saveDocument(
+    request: NewDocumentRequest,
+    details: NewDocumentDetails,
+  ): Promise<EntityId> {
+    const opened = openNewDocumentSaveOnDevice(request, app());
+    if (opened.kind !== 'open') throw new Error(`test: ${opened.failure}`);
+    const saved = await opened.save.save(details);
+    if (saved.kind !== 'saved') throw new Error(`test: ended ${JSON.stringify(saved)}`);
+    return saved.documentId;
+  }
+
+  const savePhotoDocument = (propertyId: EntityId, details: NewDocumentDetails) =>
+    saveDocument({ propertyId, photo: newJpeg() }, details);
+
+  /** Picks a PDF in the file dialog and stores it. */
+  async function savePdfDocument(
+    propertyId: EntityId,
+    details: NewDocumentDetails,
+  ): Promise<EntityId> {
+    made += 1;
+    mockPicker.next = bytesOf(`%PDF-1.7\nsynthetic ${made}\n%%EOF\n`);
+    const pick = await pickPdfOnDevice(() => true);
+    if (pick.kind !== 'picked') throw new Error(`test: no PDF, ${pick.kind}`);
+    try {
+      return await saveDocument({ propertyId, picked: pick.picked }, details);
+    } finally {
+      pick.picked.release();
+    }
+  }
+
+  async function savePhoto(propertyId: EntityId, roomId: EntityId): Promise<EntityId> {
+    const photo = { jpeg: newJpeg(), takenAt: 1_795_107_600_000 };
+    const opened = openPhotoSaveOnDevice(
+      { photo, propertyId, roomId, wallId: null, stage: 'shell', note: null },
+      app(),
+    );
+    if (opened.kind !== 'open') throw new Error(`test: ${opened.kind}`);
+    const saved = await opened.save.save();
+    if (saved.kind !== 'saved') throw new Error(`test: ended ${JSON.stringify(saved)}`);
+    return saved.photoId;
+  }
+
+  /** Two homes with a document of every kind as photo and as PDF, and with rows in the trash. */
+  async function fillHomes() {
+    const { newId, repositories } = app();
+    const { property, floor, room, contact, device, document } = repositories;
+    const home = idOf(property.create(newId(), { name: 'Testhaus' }));
+    const otherHome = idOf(property.create(newId(), { name: 'Testwohnung' }));
+    const ground = idOf(floor.create(newId(), { propertyId: home, name: 'Erdgeschoss' }));
+    const kitchen = idOf(room.create(newId(), { floorId: ground, name: 'Testküche' }));
+
+    const addContact = (name: string, propertyId: EntityId | null) =>
+      idOf(
+        contact.create(newId(), { propertyId, name, company: `${name} GmbH`, trade: 'heating' }),
+      );
+    addContact('Kontakt Haus ohne Bezug', home);
+    addContact('Kontakt Alle ohne Bezug', null);
+    const contacts = {
+      ofHome: addContact('Kontakt Haus', home),
+      forAll: addContact('Kontakt Alle', null),
+      trashed: addContact('Kontakt Papierkorb', home),
+    };
+    const addDevice = (name: string, roomId: EntityId | null, contactId: EntityId | null) =>
+      idOf(
+        device.create(newId(), {
+          propertyId: home,
+          roomId,
+          contactId,
+          name,
+          serialNumber: `TEST ${name}`,
+          installedAt: '2026-11-02',
+        }),
+      );
+    const devices = {
+      inRoom: addDevice('Gerät im Raum', kitchen, contacts.ofHome),
+      withoutRoom: addDevice('Gerät ohne Raum', null, null),
+      trashed: addDevice('Gerät Papierkorb', kitchen, contacts.trashed),
+    };
+
+    const links = [
+      { deviceId: devices.inRoom, roomId: kitchen, contactId: contacts.ofHome },
+      { deviceId: devices.withoutRoom, contactId: contacts.forAll },
+      { roomId: kitchen },
+      {},
+    ];
+    const documents: { readonly photo: EntityId; readonly pdf: EntityId }[] = [];
+    for (const [index, kind] of DOCUMENT_KINDS.entries()) {
+      const details = {
+        ...links[index % links.length],
+        kind,
+        date: '2026-11-03',
+        amountCents: 1_999 + index,
+        warrantyUntil: '2028-11-03',
+      };
+      documents.push({
+        photo: await savePhotoDocument(home, { ...details, title: `Foto ${kind}` }),
+        pdf: await savePdfDocument(home, { ...details, title: `PDF ${kind}` }),
+      });
+    }
+    const [first, second] = documents;
+    if (first === undefined || second === undefined) throw new Error('test: no document');
+
+    const ofTrashed = {
+      contact: await savePdfDocument(home, {
+        title: 'Zum Kontakt im Papierkorb',
+        contactId: contacts.trashed,
+      }),
+      device: await savePhotoDocument(home, {
+        title: 'Zum Gerät im Papierkorb',
+        deviceId: devices.trashed,
+        roomId: kitchen,
+      }),
+    };
+    const trashed = {
+      photo: await savePhotoDocument(home, { title: 'Foto im Papierkorb' }),
+      pdf: await savePdfDocument(otherHome, { title: 'PDF im Papierkorb', kind: 'quote' }),
+    };
+    const photo = await savePhoto(home, kitchen);
+    contact.moveToTrash(contacts.trashed);
+    device.moveToTrash(devices.trashed);
+    document.moveToTrash(trashed.photo);
+    document.moveToTrash(trashed.pdf);
+    return { home, kitchen, contacts, devices, first, second, ofTrashed, trashed, photo };
+  }
+  type Homes = Awaited<ReturnType<typeof fillHomes>>;
+
+  /** "Endgültig löschen" on the trash screen, files included. */
+  async function deleteForGood(root: TrashGroupRoot): Promise<void> {
+    const access = app();
+    const confirmed = access.repositories.trash.describeGroup(root);
+    expect(await purgeTrashGroupLive(confirmed, access)).toMatchObject({
+      kind: 'purged',
+      filesStep: 'done',
+      keptFiles: 0,
+    });
+  }
+
+  /** The user edits, adds, trashes, brings back and deletes for good. */
+  async function useAppFurther(homes: Homes): Promise<void> {
+    const { newId, repositories } = app();
+    const { contact, device, document } = repositories;
+    const { contacts, devices, first, second, trashed } = homes;
+    expect(document.update(first.photo, { title: 'Geändert', kind: 'other' }).ok).toBe(true);
+    document.setContact(first.pdf, null);
+    expect(contact.update(contacts.ofHome, { name: 'Geändert' }).ok).toBe(true);
+    device.setRoom(devices.inRoom, null);
+    contact.moveToTrash(contacts.forAll);
+    device.moveToTrash(devices.withoutRoom);
+    document.restore(trashed.photo);
+
+    idOf(contact.create(newId(), { name: 'Neu', trade: 'other' }));
+    await savePdfDocument(homes.home, { title: 'Neu', kind: 'invoice' });
+
+    document.moveToTrash(second.photo);
+    await deleteForGood({ entity: 'document', id: second.photo });
+    await deleteForGood({ entity: 'document', id: trashed.pdf });
+    await deleteForGood({ entity: 'contact', id: contacts.trashed });
+    await deleteForGood({ entity: 'device', id: devices.trashed });
+  }
+
+  it('starts from every kind as photo and PDF, and from links to rows in the trash', async () => {
+    start();
+    await fillHomes();
+
+    const { rows, files } = await readDevice();
+
+    const documents = rows.document ?? [];
+    const active = documents.filter((row) => row.deleted_at === 'NULL');
+    for (const kind of DOCUMENT_KINDS) {
+      const types = active.filter((row) => row.kind === `'${kind}'`).map((row) => row.file_type);
+      expect(types).toEqual(expect.arrayContaining(["'image'", "'pdf'"]));
+    }
+    expect(documents.length - active.length).toBe(2);
+    for (const table of ['contact', 'device'] as const) {
+      const trashed = rows[table]?.filter((row) => row.deleted_at !== 'NULL') ?? [];
+      expect(trashed).toHaveLength(1);
+      const linked = active.filter((row) => row[`${table}_id`] === trashed[0]?.id);
+      expect(linked).toHaveLength(1);
+    }
+    // One file for each document and for the photo, and no two alike.
+    expect(files.size).toBe(documents.length + 1);
+    expect(new Set([...files.values()].map(String)).size).toBe(files.size);
+  });
+
+  it('comes back row by row and file by file, and its trash can be brought back', async () => {
+    start();
+    const homes = await fillHomes();
+    const { contacts, devices, ofTrashed } = homes;
+    const atBackup = await readDevice();
+    const zip = await backUp();
+    await useAppFurther(homes);
+    const changed = await readDevice();
+    // The purge took the rows, the links to them and the files.
+    expect(changed.rows.contact?.map((row) => row.id)).not.toContain(`'${contacts.trashed}'`);
+    expect(changed.rows.device?.map((row) => row.id)).not.toContain(`'${devices.trashed}'`);
+    expect(app().repositories.document.findById(ofTrashed.contact)?.contactId).toBeNull();
+    expect(app().repositories.document.findById(ofTrashed.device)?.deviceId).toBeNull();
+    expect([...atBackup.files.keys()].filter((path) => !changed.files.has(path))).toHaveLength(2);
+
+    expect(await restore(zip)).toMatchObject({ status: 'restored', missingFiles: 0 });
+
+    const expected = {
+      // ADR-0012 §4, R7: `device_local` stays the one of the device.
+      rows: { ...atBackup.rows, device_local: changed.rows.device_local },
+      files: atBackup.files,
+    };
+    expect(await readDevice()).toEqual(expected);
+
+    endApp();
+    start();
+    expect(await readDevice()).toEqual(expected);
+
+    const { contact, device, document } = app().repositories;
+    expect(contact.findById(contacts.trashed)).toBeNull();
+    expect(device.findById(devices.trashed)).toBeNull();
+    for (const outcome of [contact.restore(contacts.trashed), device.restore(devices.trashed)]) {
+      expect(outcome).toEqual({ restoredRows: 1, movedLinkRows: 0, clearedAssignments: [] });
+    }
+    expect(contact.findById(contacts.trashed)).toMatchObject({ propertyId: homes.home });
+    expect(device.findById(devices.trashed)).toMatchObject({
+      roomId: homes.kitchen,
+      contactId: contacts.trashed,
+    });
+    const idsOf = (rows: readonly { readonly id: EntityId }[]) => rows.map((row) => row.id);
+    expect(idsOf(document.listByContact(contacts.trashed))).toEqual([ofTrashed.contact]);
+    expect(idsOf(device.listByContact(contacts.trashed))).toEqual([devices.trashed]);
+    expect(idsOf(document.listByDevice(devices.trashed))).toEqual([ofTrashed.device]);
+    expect(logged).toEqual([]);
+  });
+
+  it('keeps the documents of a backup from before the column for the kind, as `other`', async () => {
+    const zip = golden(BEFORE_DOCUMENT_KIND);
+    const backup = await readDatabaseIn(zip);
+    expect(backup.columns.document).not.toContain('kind');
+    const documents = backup.rows.document ?? [];
+    expect(documents).not.toEqual([]);
+    start();
+
+    expect((await restore(zip)).status).toBe('restored');
+
+    // ADR-0059 §2.
+    const restored = (await readLive()).rows.document;
+    expect(restored).toEqual(documents.map((row) => ({ ...row, kind: "'other'" })));
+    const invoice = app().repositories.document.findById('document-1');
+    expect(invoice).toMatchObject({ kind: 'other', filePath: 'document/invoice.pdf' });
+    expect(filesBelow('data/files')).toEqual(filesIn(zip));
+    expect(filesIn(zip).has('document/invoice.pdf')).toBe(true);
+  });
+
+  describe.each(['document', 'photo'] as const)('without the file of a %s', (table) => {
+    /** The stored path of the file that is missing. */
+    const pathOf = (homes: Homes): string =>
+      table === 'document' ? `document/${homes.first.pdf}.pdf` : `photo/${homes.photo}.jpg`;
+
+    it('brings back every row and every other file, and counts the missing one', async () => {
+      start();
+      const homes = await fillHomes();
+      removeTree(inDocuments(`data/files/${pathOf(homes)}`));
+      const atBackup = await readDevice();
+      const zip = await backUp();
+      await useAppFurther(homes);
+
+      expect(await restore(zip)).toMatchObject({ status: 'restored', missingFiles: 1 });
+
+      const restored = await readDevice();
+      expect(without(restored.rows, 'device_local')).toEqual(
+        without(atBackup.rows, 'device_local'),
+      );
+      expect(restored.files).toEqual(atBackup.files);
+      expect(logged).toEqual([]);
+    });
+
+    it('is refused as damaged if it does not name the missing file, and changes nothing', async () => {
+      start();
+      const homes = await fillHomes();
+      const entries = [...entriesOf(await backUp())]
+        .filter(([name]) => name !== 'manifest.json')
+        .map(([name, data]) => ({ name, data }));
+      const others = entries.filter(({ name }) => name !== `files/${pathOf(homes)}`);
+      expect(others).toHaveLength(entries.length - 1);
+      const before = await readDevice();
+
+      const outcome = await restore(craftBackup(others, { schemaVersion: LATEST }));
+
+      expect(outcome).toMatchObject({
+        status: 'failed',
+        step: 'R1-R7',
+        failure: { code: 'backup-corrupted' },
+      });
+      expect(await readDevice()).toEqual(before);
+    });
+  });
 });
 
 describe('a backup that cannot be restored', () => {
