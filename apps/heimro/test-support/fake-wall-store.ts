@@ -7,8 +7,8 @@
  * with the same name. A queued failure is thrown before anything is stored, as a failed write
  * transaction leaves nothing behind; `landThenFail` stores first and then throws, like a `COMMIT`
  * that reported an error but landed. A queued read failure makes the next Wall read
- * (`wall.findById` or `wall.listByRoom`) throw. Every other method is missing, so a test that
- * needs more fails loudly. Outside `__tests__/`, because Jest runs every file there as a test
+ * (`wall.findById` or `wall.listByRoom`) throw. For the room detail, every Floor is there and no Room
+ * has documents or devices. Every other method is missing, so a test that needs more fails loudly. Outside `__tests__/`, because Jest runs every file there as a test
  * file. Import it from tests only. Synthetic data only.
  */
 import {
@@ -25,7 +25,7 @@ import {
 import type { ReadyDataAccess } from '../services/data-access/data-access';
 import type { Repositories } from '../services/data-access/guarded-repositories';
 import type { QueuedFailure } from './fake-property-store';
-import { syntheticWall } from './fake-read-access';
+import { syntheticFloor, syntheticWall } from './fake-read-access';
 
 /** One call of `wall.create`, as the fake received it. */
 export interface WallCreateCall {
@@ -170,6 +170,12 @@ export function fakeWallStore(data: FakeWallStoreData): FakeWallStore {
         return wallSummaries(photos, roomId);
       },
     },
+    floor: {
+      findById: (id: EntityId) =>
+        syntheticFloor(id, '01900000-0000-7000-8000-0000000000a1', 'Erdgeschoss', 0),
+    },
+    document: { listByRoom: () => [] },
+    device: { listByRoom: () => [] },
   };
   return {
     // Only the listed methods exist; the cast is the point of a partial fake.

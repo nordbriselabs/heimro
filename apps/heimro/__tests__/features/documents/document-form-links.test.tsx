@@ -6,9 +6,9 @@ import { router, Stack } from 'expo-router';
 import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-library';
 import { AccessibilityInfo } from 'react-native';
 
-import CreateContactRoute from '../../../app/(tabs)/documents/contact/new';
-import CreateDeviceRoute from '../../../app/(tabs)/documents/device/new';
-import EditDocumentRoute from '../../../app/(tabs)/documents/document/edit';
+import CreateContactRoute from '../../../app/(tabs)/(home,documents)/documents/contact/new';
+import CreateDeviceRoute from '../../../app/(tabs)/(home,documents)/documents/device/new';
+import EditDocumentRoute from '../../../app/(tabs)/(home,documents)/documents/document/edit';
 import { DataAccessProvider } from '../../../services/data-access/data-access-context';
 import { spyOnAlert } from '../../../test-support/alert-spy';
 import {

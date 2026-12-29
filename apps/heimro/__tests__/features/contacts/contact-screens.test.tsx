@@ -6,10 +6,10 @@ import { router, Stack } from 'expo-router';
 import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-library';
 import { AccessibilityInfo, Platform } from 'react-native';
 
-import ContactDetailRoute from '../../../app/(tabs)/documents/contact/[contactId]';
-import EditContactRoute from '../../../app/(tabs)/documents/contact/edit';
-import CreateContactRoute from '../../../app/(tabs)/documents/contact/new';
-import DocumentsTab from '../../../app/(tabs)/documents/index';
+import DocumentsTab from '../../../app/(tabs)/(documents)/documents/index';
+import ContactDetailRoute from '../../../app/(tabs)/(home,documents)/documents/contact/[contactId]';
+import EditContactRoute from '../../../app/(tabs)/(home,documents)/documents/contact/edit';
+import CreateContactRoute from '../../../app/(tabs)/(home,documents)/documents/contact/new';
 import { NewContactForm } from '../../../features/contacts/create-contact-screen';
 import { TRADE_CHOICES } from '../../../features/contacts/trade-choice';
 import {

@@ -10,17 +10,17 @@ import { Alert, Linking } from 'react-native';
 
 import RootLayout from '../../app/_layout';
 import TabLayout from '../../app/(tabs)/_layout';
-import * as DocumentsStackLayout from '../../app/(tabs)/documents/_layout';
-import ContactDetailRoute from '../../app/(tabs)/documents/contact/[contactId]';
-import EditContactRoute from '../../app/(tabs)/documents/contact/edit';
-import CreateContactRoute from '../../app/(tabs)/documents/contact/new';
-import DeviceDetailRoute from '../../app/(tabs)/documents/device/[deviceId]';
-import EditDeviceRoute from '../../app/(tabs)/documents/device/edit';
-import CreateDeviceRoute from '../../app/(tabs)/documents/device/new';
-import DocumentDetailRoute from '../../app/(tabs)/documents/document/[documentId]';
-import EditDocumentRoute from '../../app/(tabs)/documents/document/edit';
-import NewDocumentRoute from '../../app/(tabs)/documents/document/new';
-import DocumentsTab from '../../app/(tabs)/documents/index';
+import * as DocumentsStackLayout from '../../app/(tabs)/(documents)/_layout';
+import DocumentsTab from '../../app/(tabs)/(documents)/documents/index';
+import ContactDetailRoute from '../../app/(tabs)/(home,documents)/documents/contact/[contactId]';
+import EditContactRoute from '../../app/(tabs)/(home,documents)/documents/contact/edit';
+import CreateContactRoute from '../../app/(tabs)/(home,documents)/documents/contact/new';
+import DeviceDetailRoute from '../../app/(tabs)/(home,documents)/documents/device/[deviceId]';
+import EditDeviceRoute from '../../app/(tabs)/(home,documents)/documents/device/edit';
+import CreateDeviceRoute from '../../app/(tabs)/(home,documents)/documents/device/new';
+import DocumentDetailRoute from '../../app/(tabs)/(home,documents)/documents/document/[documentId]';
+import EditDocumentRoute from '../../app/(tabs)/(home,documents)/documents/document/edit';
+import NewDocumentRoute from '../../app/(tabs)/(home,documents)/documents/document/new';
 import * as MoreStackLayout from '../../app/(tabs)/more/_layout';
 import BackupRoute from '../../app/(tabs)/more/backup';
 import MoreTab from '../../app/(tabs)/more/index';
@@ -169,7 +169,10 @@ jest.mock('../../services/data-access/live-data-access', () => {
                 }),
               );
             },
+            // The room detail; tested with entries in room-records.test.tsx.
+            listByRoom: () => [],
           },
+          device: { listByRoom: () => [] },
         },
       };
       return held;
@@ -262,17 +265,17 @@ const ROUTES = {
   '(tabs)/(home)/photo/new': NewPhotoRoute,
   '(tabs)/(home)/photo/markings': PhotoEditorRoute,
   '(tabs)/search': SearchTab,
-  '(tabs)/documents/_layout': DocumentsStackLayout,
-  '(tabs)/documents/index': DocumentsTab,
-  '(tabs)/documents/document/[documentId]': DocumentDetailRoute,
-  '(tabs)/documents/document/new': NewDocumentRoute,
-  '(tabs)/documents/document/edit': EditDocumentRoute,
-  '(tabs)/documents/contact/[contactId]': ContactDetailRoute,
-  '(tabs)/documents/contact/new': CreateContactRoute,
-  '(tabs)/documents/contact/edit': EditContactRoute,
-  '(tabs)/documents/device/[deviceId]': DeviceDetailRoute,
-  '(tabs)/documents/device/new': CreateDeviceRoute,
-  '(tabs)/documents/device/edit': EditDeviceRoute,
+  '(tabs)/(documents)/_layout': DocumentsStackLayout,
+  '(tabs)/(documents)/documents/index': DocumentsTab,
+  '(tabs)/(home,documents)/documents/document/[documentId]': DocumentDetailRoute,
+  '(tabs)/(home,documents)/documents/document/new': NewDocumentRoute,
+  '(tabs)/(home,documents)/documents/document/edit': EditDocumentRoute,
+  '(tabs)/(home,documents)/documents/contact/[contactId]': ContactDetailRoute,
+  '(tabs)/(home,documents)/documents/contact/new': CreateContactRoute,
+  '(tabs)/(home,documents)/documents/contact/edit': EditContactRoute,
+  '(tabs)/(home,documents)/documents/device/[deviceId]': DeviceDetailRoute,
+  '(tabs)/(home,documents)/documents/device/new': CreateDeviceRoute,
+  '(tabs)/(home,documents)/documents/device/edit': EditDeviceRoute,
   '(tabs)/more/_layout': MoreStackLayout,
   '(tabs)/more/index': MoreTab,
   '(tabs)/more/backup': BackupRoute,

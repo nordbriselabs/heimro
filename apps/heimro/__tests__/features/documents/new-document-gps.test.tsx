@@ -112,11 +112,11 @@ const { DataAccessProvider } = jest.requireActual<
   typeof import('../../../services/data-access/data-access-context')
 >('../../../services/data-access/data-access-context');
 const { default: NewDocumentRoute } = jest.requireActual<
-  typeof import('../../../app/(tabs)/documents/document/new')
->('../../../app/(tabs)/documents/document/new');
+  typeof import('../../../app/(tabs)/(home,documents)/documents/document/new')
+>('../../../app/(tabs)/(home,documents)/documents/document/new');
 const { default: DocumentsTab } = jest.requireActual<
-  typeof import('../../../app/(tabs)/documents/index')
->('../../../app/(tabs)/documents/index');
+  typeof import('../../../app/(tabs)/(documents)/documents/index')
+>('../../../app/(tabs)/(documents)/documents/index');
 
 const NAME = 'IMG_0815';
 const LEVELS = ['log', 'info', 'warn', 'error', 'debug'] as const;

@@ -9,13 +9,14 @@ import {
   type DocumentRepository,
   type EntityId,
 } from '@nordbrise/home-core';
-import { Stack, useLocalSearchParams } from 'expo-router';
+import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
 import { AccessibilityInfo, Text } from 'react-native';
 
 import TabLayout from '../../../app/(tabs)/_layout';
-import CreateContactRoute from '../../../app/(tabs)/documents/contact/new';
-import DocumentsTab from '../../../app/(tabs)/documents/index';
+import DocumentsTab from '../../../app/(tabs)/(documents)/documents/index';
+import CreateContactRoute from '../../../app/(tabs)/(home,documents)/documents/contact/new';
+import CreateDeviceRoute from '../../../app/(tabs)/(home,documents)/documents/device/new';
 import { stripAndVerifyJpeg } from '../../../domain/photos/verified-jpeg';
 import {
   NewDocumentScreen,
@@ -246,8 +247,11 @@ function setUp(over: Partial<NewDocumentService> = {}) {
 
 type Setup = ReturnType<typeof setUp>;
 
-/** The page on top of the list of documents, as "+ Dokument" opens it; "Mehr" is another tab. */
-async function openPage({ access, service }: Setup) {
+/**
+ * The page on top of the list of documents, as "+ Dokument" opens it; "Mehr" is another tab. With
+ * `roomId` as "+ Dokument" of a room opens it.
+ */
+async function openPage({ access, service }: Setup, roomId?: string) {
   function Layout() {
     return (
       <DataAccessProvider value={access}>
@@ -256,26 +260,31 @@ async function openPage({ access, service }: Setup) {
     );
   }
   function NewDocumentRoute() {
-    const { propertyId } = useLocalSearchParams<{ propertyId: string }>();
-    return <NewDocumentScreen propertyId={propertyId} service={service} />;
+    const params = useLocalSearchParams<{ propertyId: string; roomId?: string }>();
+    return <NewDocumentScreen {...params} service={service} />;
   }
   const view = await renderRouter(
     {
       _layout: Layout,
       '(home)/index': () => <Text>Übersicht</Text>,
       search: () => <Text>Suche</Text>,
-      'documents/_layout': {
-        unstable_settings: { anchor: 'index' },
+      '(documents)/_layout': {
+        unstable_settings: { anchor: 'documents/index' },
         default: () => <Stack />,
       },
-      'documents/index': DocumentsTab,
-      'documents/document/new': NewDocumentRoute,
-      'documents/contact/new': CreateContactRoute,
+      '(documents)/documents/index': DocumentsTab,
+      '(documents)/documents/document/new': NewDocumentRoute,
+      '(documents)/documents/contact/new': CreateContactRoute,
+      '(documents)/documents/device/new': CreateDeviceRoute,
       more: () => <Text>Mehr-Seite</Text>,
     },
     { initialUrl: '/documents' },
   );
-  await press('Dokument hinzufügen');
+  if (roomId === undefined) await press('Dokument hinzufügen');
+  else {
+    const params = { propertyId: HOUSE_ID, roomId };
+    await act(() => router.push({ pathname: PAGE, params }));
+  }
   return view;
 }
 
@@ -354,6 +363,66 @@ beforeEach(() => {
 
 afterEach(() => {
   jest.restoreAllMocks();
+});
+
+describe('"+ Dokument" of a room (#479)', () => {
+  it.each([
+    ['a photo', 'Foto aus der Galerie'],
+    ['a PDF', 'PDF auswählen'],
+  ])('stores %s in the room, which the form starts with', async (_what, way) => {
+    const setup = setUp();
+    // Room for the PDF as well.
+    setup.space.free *= 2;
+    await openPage(setup, ROOM_ID);
+    await press(way);
+    await screen.findByLabelText('Titel');
+    await type('Titel', 'Rechnung Therme');
+
+    expect(button('Raum: Heizraum, Keller')).toBeOnTheScreen();
+    await press('Speichern');
+
+    await findInList();
+    expect(setup.store.documents()).toMatchObject([{ propertyId: HOUSE_ID, roomId: ROOM_ID }]);
+  });
+
+  it('lets the user choose another room', async () => {
+    const setup = setUp();
+    await openPage(setup, ROOM_ID);
+    await press('Foto aus der Galerie');
+    await screen.findByLabelText('Titel');
+    await type('Titel', 'Rechnung Therme');
+
+    await choose('Raum: Heizraum, Keller', /^Flur/);
+    await press('Speichern');
+
+    await findInList();
+    expect(setup.store.documents()).toMatchObject([{ roomId: OTHER_ROOM_ID }]);
+  });
+
+  it('starts "Neues Gerät" with the room, so the document stays in it', async () => {
+    const setup = setUp();
+    await openPage(setup, ROOM_ID);
+    await press('Foto aus der Galerie');
+    await screen.findByLabelText('Titel');
+    await press('Gerät: Kein Gerät');
+    await press('Neues Gerät');
+
+    expect(button('Raum: Heizraum, Keller')).toBeOnTheScreen();
+    await type('Name', 'Pumpe');
+    await press('Speichern');
+
+    expect(await screen.findByRole('button', { name: /^Gerät: Pumpe/ })).toBeOnTheScreen();
+    expect(button('Raum: Heizraum, Keller')).toBeOnTheScreen();
+  });
+
+  it('starts without a room when the one of the route is gone', async () => {
+    const setup = setUp();
+    setup.store.linked.remove('room', ROOM_ID);
+    await openPage(setup, ROOM_ID);
+    await press('Foto aus der Galerie');
+
+    expect(await screen.findByRole('button', { name: 'Raum: Kein Raum' })).toBeOnTheScreen();
+  });
 });
 
 describe('"+ Dokument"', () => {

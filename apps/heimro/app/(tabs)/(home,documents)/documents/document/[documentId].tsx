@@ -3,11 +3,11 @@ import { useLocalSearchParams } from 'expo-router';
 import {
   DocumentDetailScreen,
   type DocumentDetailDevice,
-} from '../../../../features/documents/document-detail-screen';
-import { discardLiveDocumentCopies } from '../../../../services/documents/expo-document-copies';
-import { openPdfCopy } from '../../../../services/documents/expo-document-viewer';
-import { makeLiveDocumentCopy } from '../../../../services/documents/expo-make-document-copy';
-import { storageSettingsOpener } from '../../../../services/storage-settings';
+} from '../../../../../features/documents/document-detail-screen';
+import { discardLiveDocumentCopies } from '../../../../../services/documents/expo-document-copies';
+import { openPdfCopy } from '../../../../../services/documents/expo-document-viewer';
+import { makeLiveDocumentCopy } from '../../../../../services/documents/expo-make-document-copy';
+import { storageSettingsOpener } from '../../../../../services/storage-settings';
 
 /** The page on the device; stable, as its hooks need. */
 const liveDevice: DocumentDetailDevice = {

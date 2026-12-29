@@ -6,11 +6,11 @@ import { router, Stack } from 'expo-router';
 import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-library';
 import { AccessibilityInfo } from 'react-native';
 
-import CreateContactRoute from '../../../app/(tabs)/documents/contact/new';
-import DeviceDetailRoute from '../../../app/(tabs)/documents/device/[deviceId]';
-import EditDeviceRoute from '../../../app/(tabs)/documents/device/edit';
-import CreateDeviceRoute from '../../../app/(tabs)/documents/device/new';
-import DocumentsTab from '../../../app/(tabs)/documents/index';
+import DocumentsTab from '../../../app/(tabs)/(documents)/documents/index';
+import CreateContactRoute from '../../../app/(tabs)/(home,documents)/documents/contact/new';
+import DeviceDetailRoute from '../../../app/(tabs)/(home,documents)/documents/device/[deviceId]';
+import EditDeviceRoute from '../../../app/(tabs)/(home,documents)/documents/device/edit';
+import CreateDeviceRoute from '../../../app/(tabs)/(home,documents)/documents/device/new';
 import { deliverNewContact } from '../../../features/contacts/new-contact-request';
 import { DataAccessProvider } from '../../../services/data-access/data-access-context';
 import { WritesBlockedError } from '../../../services/data-access/guarded-repositories';
