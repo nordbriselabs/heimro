@@ -103,8 +103,9 @@ export interface ProtectionPlan {
   readonly replaceable: readonly ReplaceableFolder[];
   /**
    * The `<ms>` of each folder the plan could not judge or check for a `keep.mark`: a `<ms>` entry whose
-   * kind or list cannot be read, or a `keep.mark` that cannot be checked. None is in `alreadyProtected`,
-   * `toProtect` or `replaceable`.
+   * kind or list cannot be read, a `keep.mark` that cannot be checked, or, in a folder without a
+   * `*.zip`, an origin marker that cannot be read. None is in `alreadyProtected`, `toProtect` or
+   * `replaceable`.
    */
   readonly notProtected: readonly number[];
 }
@@ -146,7 +147,8 @@ export async function planProtection(options: ProtectionOptions): Promise<Protec
   const fromOtherData: string[] = [];
   const confirmed = new Set<string>();
   for (const folder of folders) {
-    const isCurrent = needsConfirmation(folder) && hasCurrentOrigin(folder, options);
+    const origin = needsConfirmation(folder) ? originOf(folder, options) : 'other';
+    const isCurrent = origin === 'current';
     // Without an `origin` nothing is protected for this reason (`ProtectionOptions`).
     const isFromOtherData = options.origin !== undefined && mayHoldBackup(folder) && !isCurrent;
     if (isFromOtherData) fromOtherData.push(folder.path);
@@ -155,11 +157,11 @@ export async function planProtection(options: ProtectionOptions): Promise<Protec
     else if (folder.keepMark === 'unchecked') notProtected.push(folder.takenAt);
     else if (isFromOtherData || (await mayHoldOneOf(folder, missingEntries, options))) {
       toProtect.push(folder.path);
-    } else if (isCurrent) {
+    } else if (origin !== 'other') {
       const keepMark = keepMarkIn(folder, options);
-      if (keepMark === 'missing') confirmed.add(folder.path);
-      // Only this check keeps it, so it is named like a folder whose judgement found the same.
-      else if (keepMark === 'unchecked') notProtected.push(folder.takenAt);
+      if (keepMark === 'missing' && isCurrent) confirmed.add(folder.path);
+      // Only a failed check keeps it, so it is named like a folder whose judgement found the same.
+      else if (keepMark !== 'present') notProtected.push(folder.takenAt);
     }
   }
   const replaceable = replaceableFolders(folders, { toProtect, confirmed }, options);
@@ -222,22 +224,23 @@ export function writeKeepMarks(
 }
 
 /**
- * Whether the origin marker of `folder` shows that it was made from the current database (ADR-0054
- * §2) and that this database was fully synced then (addendum of #438). False if it lacks that marker,
- * as every backup of an older app version does, if the marker cannot be checked (reported), or if the
- * origin of the current database is unknown. A backup from before a restore has the marker of another
- * number, or of none (addendum, point 1); one whose sync failed has the marker without `-synced`.
+ * What the origin marker of `folder` shows. `current`: it was made from the current database (ADR-0054
+ * §2) and that database was fully synced then (addendum of #438). `other`: it lacks that marker, as
+ * every backup of an older app version does, a link or special entry the app never wrote is in its
+ * place (reported), or the origin of the current database is unknown. A backup from before a restore
+ * has the marker of another number, or of none (addendum, point 1); one whose sync failed has the
+ * marker without `-synced`. `unchecked`: the marker could not be read (reported).
  */
-function hasCurrentOrigin(
+function originOf(
   folder: ManualBackupFolder,
   { files, origin, reportError }: ProtectionOptions,
-): boolean {
-  if (origin === undefined || origin.markerFile === null) return false;
+): 'current' | 'other' | 'unchecked' {
+  if (origin === undefined || origin.markerFile === null) return 'other';
   try {
-    return files.kind(joinPath(folder.path, origin.markerFile)) === 'file';
+    return files.kind(joinPath(folder.path, origin.markerFile)) === 'file' ? 'current' : 'other';
   } catch (error) {
     reportError(error);
-    return false;
+    return error instanceof EntryTypeRefusedError ? 'other' : 'unchecked';
   }
 }
 

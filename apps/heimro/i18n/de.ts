@@ -1658,6 +1658,15 @@ export const de = {
         'Das Backup vom {{moment}} bleibt auf diesem Gerät, weil es vielleicht fehlende Fotos oder Dokumente enthält. Heimro löscht es nicht von selbst.',
       protected_other:
         '{{count}} frühere Backups bleiben auf diesem Gerät, weil sie vielleicht fehlende Fotos oder Dokumente enthalten. Heimro löscht sie nicht von selbst. Das neueste davon ist vom {{moment}}.',
+      // Previous backups nothing shows to be made from the current data (ADR-0054 §2). Never that
+      // Heimro keeps them for good: one it could not mark may go once it can be checked.
+      otherData_one:
+        'Das Backup vom {{moment}} bleibt auf diesem Gerät, weil es vielleicht aus anderen Daten stammt als denen, die jetzt in Heimro sind. Es belegt weiter Speicher.',
+      otherData_other:
+        '{{count}} frühere Backups bleiben auf diesem Gerät, weil sie vielleicht aus anderen Daten stammen als denen, die jetzt in Heimro sind. Sie belegen weiter Speicher. Das neueste davon ist vom {{moment}}.',
+      // So the numbers of two of these messages are not added up.
+      severalReasons:
+        'Ein früheres Backup kann aus mehreren Gründen bleiben und ist dann hier mehrfach genannt.',
       share: 'Teilen',
       shareNew: 'Neues Backup teilen',
     },
@@ -1731,6 +1740,12 @@ export const de = {
       notSynced:
         'Heimro konnte nicht sicherstellen, dass die neuesten Einträge dauerhaft auf diesem Gerät gespeichert sind. Das neue Backup enthält sie. Es hat vorsichtshalber aber kein früheres ersetzt, und auch spätere Backups ersetzen es nicht. Es belegt deshalb weiter Speicher. Liegen auf diesem Gerät frühere Backups, belegen auch sie weiter Speicher.',
       next: 'Das nächste Backup prüft die früheren erneut. Kommt dieser Hinweis dann wieder, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und noch ein Backup erstellen. Hilft auch das nicht, den Support kontaktieren.',
+      // Above `nextAll`, since the restart leaves the page that shares the new backup.
+      newIsComplete:
+        'Das gerade erstellte Backup ist vollständig. Es jetzt teilen und an einem anderen Ort ablegen, bevor Heimro geschlossen wird.',
+      // The same if photos or documents are missing (`created.missingFiles`).
+      newLacksMissingFiles:
+        'Das gerade erstellte Backup enthält alles außer den fehlenden Fotos oder Dokumenten. Es jetzt teilen und an einem anderen Ort ablegen, bevor Heimro geschlossen wird.',
       // Instead of `next` below `all` and `notSynced`: while that lasts, each backup adds a full copy.
       nextAll:
         'Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und höchstens ein weiteres Backup erstellen. Kommt dieser Hinweis dann wieder, den Support kontaktieren und bis dahin kein Backup mehr erstellen: Jedes weitere belegt zusätzlich Speicher.',
@@ -2036,24 +2051,24 @@ export const de = {
     title: 'Vorheriges Backup ersetzen?',
     message: {
       shareable:
-        'Auf diesem Gerät liegt ein Backup vom {{date}}. Ein neues Backup löscht es, außer es enthält vielleicht Fotos oder Dokumente, die auf dem Gerät fehlen. Diese Version von Heimro kann das neue Backup vielleicht nicht wiederherstellen, das vorherige vielleicht schon. Das vorherige deshalb zuerst teilen und sicher ablegen, zum Beispiel auf einem Computer.',
+        'Auf diesem Gerät liegt ein Backup vom {{date}}. Ein neues Backup löscht es, außer es enthält vielleicht Fotos oder Dokumente, die auf dem Gerät fehlen, oder stammt vielleicht aus anderen Daten. Diese Version von Heimro kann das neue Backup vielleicht nicht wiederherstellen, das vorherige vielleicht schon. Das vorherige deshalb zuerst teilen und sicher ablegen, zum Beispiel auf einem Computer.',
       notShareable:
-        'Auf diesem Gerät liegt ein Backup vom {{date}}. Ein neues Backup löscht es, außer es enthält vielleicht Fotos oder Dokumente, die auf dem Gerät fehlen. Diese Version von Heimro kann das neue Backup vielleicht nicht wiederherstellen, das vorherige vielleicht schon. Heimro kann das vorherige gerade nicht lesen und deshalb nicht zum Teilen anbieten. Um es zu behalten, abbrechen und Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und das Backup erneut starten.',
+        'Auf diesem Gerät liegt ein Backup vom {{date}}. Ein neues Backup löscht es, außer es enthält vielleicht Fotos oder Dokumente, die auf dem Gerät fehlen, oder stammt vielleicht aus anderen Daten. Diese Version von Heimro kann das neue Backup vielleicht nicht wiederherstellen, das vorherige vielleicht schon. Heimro kann das vorherige gerade nicht lesen und deshalb nicht zum Teilen anbieten. Um es zu behalten, abbrechen und Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und das Backup erneut starten.',
       // The newest backup that goes cannot be read, an older one that goes too can (#124).
       olderShareable:
-        'Auf diesem Gerät liegen ein Backup vom {{date}} und ein älteres vom {{olderDate}}. Ein neues Backup löscht die vorherigen Backups, außer sie enthalten vielleicht Fotos oder Dokumente, die auf dem Gerät fehlen. Diese Version von Heimro kann das neue Backup vielleicht nicht wiederherstellen, die vorherigen vielleicht schon. Heimro kann das Backup vom {{date}} gerade nicht lesen und deshalb nicht zum Teilen anbieten. Das ältere vom {{olderDate}} deshalb zuerst teilen und sicher ablegen, zum Beispiel auf einem Computer. Um auch das vom {{date}} zu behalten, abbrechen und Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und das Backup erneut starten.',
+        'Auf diesem Gerät liegen ein Backup vom {{date}} und ein älteres vom {{olderDate}}. Ein neues Backup löscht die vorherigen Backups, außer sie enthalten vielleicht Fotos oder Dokumente, die auf dem Gerät fehlen, oder stammen vielleicht aus anderen Daten. Diese Version von Heimro kann das neue Backup vielleicht nicht wiederherstellen, die vorherigen vielleicht schon. Heimro kann das Backup vom {{date}} gerade nicht lesen und deshalb nicht zum Teilen anbieten. Das ältere vom {{olderDate}} deshalb zuerst teilen und sicher ablegen, zum Beispiel auf einem Computer. Um auch das vom {{date}} zu behalten, abbrechen und Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und das Backup erneut starten.',
       unknown:
-        'Heimro konnte nicht prüfen, ob auf diesem Gerät schon ein Backup liegt. Ein neues Backup löscht ein vorheriges, außer es enthält vielleicht Fotos oder Dokumente, die auf dem Gerät fehlen. Diese Version von Heimro kann das neue Backup vielleicht nicht wiederherstellen. Um ein vorheriges Backup zu behalten, abbrechen und Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und das Backup erneut starten.',
+        'Heimro konnte nicht prüfen, ob auf diesem Gerät schon ein Backup liegt. Ein neues Backup löscht ein vorheriges, außer es enthält vielleicht Fotos oder Dokumente, die auf dem Gerät fehlen, oder stammt vielleicht aus anderen Daten. Diese Version von Heimro kann das neue Backup vielleicht nicht wiederherstellen. Um ein vorheriges Backup zu behalten, abbrechen und Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und das Backup erneut starten.',
     },
     // After sharing returned: on Android that also happens when the chooser was closed without
     // an app, so the text asks instead of confirming.
     afterShare: {
       title: 'Vorheriges Backup sicher abgelegt?',
       message:
-        'Ist das Backup vom {{date}} sicher abgelegt, zum Beispiel auf einem Computer? Erst dann das neue Backup erstellen. Es löscht das vorherige auf diesem Gerät, außer es enthält vielleicht Fotos oder Dokumente, die auf dem Gerät fehlen.',
+        'Ist das Backup vom {{date}} sicher abgelegt, zum Beispiel auf einem Computer? Erst dann das neue Backup erstellen. Es löscht das vorherige auf diesem Gerät, außer es enthält vielleicht Fotos oder Dokumente, die auf dem Gerät fehlen, oder stammt vielleicht aus anderen Daten.',
       // After sharing the older backup of `message.olderShareable` (#124).
       messageOlder:
-        'Ist das Backup vom {{date}} sicher abgelegt, zum Beispiel auf einem Computer? Erst dann das neue Backup erstellen. Es löscht die vorherigen Backups auf diesem Gerät, außer sie enthalten vielleicht Fotos oder Dokumente, die auf dem Gerät fehlen.',
+        'Ist das Backup vom {{date}} sicher abgelegt, zum Beispiel auf einem Computer? Erst dann das neue Backup erstellen. Es löscht die vorherigen Backups auf diesem Gerät, außer sie enthalten vielleicht Fotos oder Dokumente, die auf dem Gerät fehlen, oder stammen vielleicht aus anderen Daten.',
     },
     action: {
       sharePrevious: 'Vorheriges teilen',
@@ -2261,17 +2276,17 @@ export const de = {
     confirmTitle: 'Endgültig löschen?',
     // Always names the photos and documents, also when there are none (ADR-0026 §3).
     confirmMessage:
-      'Der Eintrag wird mit {{photos}} und {{documents}} endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten ihn noch.',
+      'Der Eintrag wird mit {{photos}} und {{documents}} endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten ihn noch. Auch ältere Datenbestände auf diesem Gerät können ihn noch enthalten.',
     // A Photo or Document root names itself and only other photos or documents that are not
     // zero (#178).
     confirmPhoto:
-      'Dieses Foto wird endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch.',
+      'Dieses Foto wird endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch. Auch ältere Datenbestände auf diesem Gerät können es noch enthalten.',
     confirmPhotoWith:
-      'Dieses Foto wird mit {{items}} endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch.',
+      'Dieses Foto wird mit {{items}} endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch. Auch ältere Datenbestände auf diesem Gerät können es noch enthalten.',
     confirmDocument:
-      'Dieses Dokument wird endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch.',
+      'Dieses Dokument wird endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch. Auch ältere Datenbestände auf diesem Gerät können es noch enthalten.',
     confirmDocumentWith:
-      'Dieses Dokument wird mit {{items}} endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch.',
+      'Dieses Dokument wird mit {{items}} endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch. Auch ältere Datenbestände auf diesem Gerät können es noch enthalten.',
     joinTwo: '{{first}} und {{second}}',
     count: {
       photo_one: '{{number}} Foto',
@@ -2426,7 +2441,7 @@ export const de = {
     confirmTitle: 'Papierkorb leeren?',
     // Always names the photos and documents of the whole trash, also when there are none.
     confirmMessage:
-      'Alles im Papierkorb wird mit {{photos}} und {{documents}} endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch.',
+      'Alles im Papierkorb wird mit {{photos}} und {{documents}} endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch. Auch ältere Datenbestände auf diesem Gerät können es noch enthalten.',
     // Shown while the run is going; `pass` counts from 1.
     progress:
       'Papierkorb wird geleert. Durchgang {{pass}}: {{tried}} von {{total}} Einträgen geprüft, {{purged}} endgültig gelöscht.',
