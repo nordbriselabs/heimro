@@ -46,6 +46,7 @@ import NewPhotoRoute from '../../app/(tabs)/(home)/photo/new';
 import PhotoEditorRoute from '../../app/(tabs)/(home)/photo/markings';
 import { format } from '../../i18n/format';
 import * as dataAccessContext from '../../services/data-access/data-access-context';
+import { discardLiveDocumentCopies } from '../../services/documents/expo-document-copies';
 import { spyOnAlert } from '../../test-support/alert-spy';
 import { fakeContactStore } from '../../test-support/fake-contact-store';
 import { fakeDeviceStore } from '../../test-support/fake-device-store';
@@ -215,7 +216,7 @@ jest.mock('../../services/backup/expo-start-cleanup', () => ({
 }));
 // Leaving a document deletes its copy with a native module (tested in expo-make-document-copy.test.ts).
 jest.mock('../../services/documents/expo-document-copies', () => ({
-  discardLiveDocumentCopies: () => Promise.resolve(),
+  discardLiveDocumentCopies: jest.fn(() => Promise.resolve()),
 }));
 // The backup opens native modules when it runs (tested in expo-manual-backup.test.ts).
 jest.mock('../../services/backup/expo-manual-backup', () => ({
@@ -353,6 +354,34 @@ describe('navigation', () => {
       await act(() => router.back());
 
       expect(renderedRouter.getPathname()).toBe('/');
+    } finally {
+      access.mockRestore();
+    }
+  });
+
+  // Through the route's own `liveDevice`: without that wiring the unencrypted copy would stay (#478).
+  it.each([
+    ['a page on top of it', () => screen.getByRole('button', { name: 'Bearbeiten' })],
+    ['another tab', () => screen.getByLabelText('Mehr')],
+  ])('deletes the copy of a document when the user leaves its page for %s', async (_name, way) => {
+    const houseId = '01900000-0000-7000-8000-0000000000a1';
+    const documentId = '01900000-0000-7000-8000-0000000000f1';
+    const store = fakeDocumentStore({
+      properties: [syntheticProperty(houseId, 'Haus Muster')],
+      documents: [syntheticDocument(documentId, houseId)],
+    });
+    const access = jest.spyOn(dataAccessContext, 'useDataAccess').mockReturnValue(store.access);
+    const discard = jest.mocked(discardLiveDocumentCopies).mockClear();
+    try {
+      const renderedRouter = await renderRouter(ROUTES, {
+        initialUrl: `/documents/document/${documentId}`,
+      });
+      expect(discard).not.toHaveBeenCalled();
+
+      await fireEvent.press(way());
+
+      expect(renderedRouter.getPathname()).not.toBe(`/documents/document/${documentId}`);
+      expect(discard).toHaveBeenCalledTimes(1);
     } finally {
       access.mockRestore();
     }

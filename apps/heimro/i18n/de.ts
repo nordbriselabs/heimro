@@ -1470,6 +1470,9 @@ export const de = {
     // Android.
     openInOtherApp: 'In anderer App öffnen',
     openInOtherAppLabel: 'PDF in anderer App öffnen',
+    // While a backup, say, holds the data.
+    waiting:
+      'Heimro beendet noch einen anderen Vorgang. Das PDF öffnet sich gleich danach. Diese Seite geöffnet lassen: Wer sie verlässt, bricht das Öffnen ab.',
     preparing: 'PDF wird vorbereitet …',
     // Android, before every opening.
     notice: {
@@ -1491,13 +1494,48 @@ export const de = {
       storageFull:
         'Auf dem Gerät ist zu wenig Speicher frei. Zum Öffnen müssen mindestens {{megabytes}} MB frei sein. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und das PDF erneut öffnen. Heimro selbst und die Daten von Heimro dabei nicht löschen, sonst gehen die Daten verloren.',
       noViewer:
-        'Keine App auf diesem Gerät kann PDF-Dateien anzeigen. Das Dokument ist weiter gespeichert. Eine App installieren oder aktivieren, die PDF-Dateien anzeigt, und das PDF erneut öffnen.',
+        'Keine App auf diesem Gerät kann PDF-Dateien anzeigen. Das Dokument ist weiter gespeichert. Eine App installieren oder aktivieren, die PDF-Dateien anzeigt, und das PDF erneut öffnen. Oder das Dokument teilen, zum Beispiel um es auf einem anderen Gerät anzusehen.',
       cannotPreview:
-        'Das Gerät kann dieses PDF nicht anzeigen, vielleicht ist die Datei beschädigt. Das Dokument ist weiter gespeichert. Gibt es das PDF noch an einem anderen Ort, es dort öffnen oder als neues Dokument hinzufügen.',
+        'Das Gerät kann dieses PDF nicht anzeigen, vielleicht ist die Datei beschädigt. Das Dokument ist weiter gespeichert. Das Dokument teilen, um es in einer anderen App zu öffnen. Gibt es das PDF noch an einem anderen Ort, es dort öffnen oder als neues Dokument hinzufügen.',
       failed:
         'Beim Öffnen ist ein unerwarteter Fehler aufgetreten. Heimro hat an dem Dokument nichts verändert. Ist noch ein PDF geöffnet, es zuerst schließen, dann das PDF erneut öffnen. Klappt es wieder nicht, Heimro ganz schließen und wieder öffnen.',
     },
     manageStorage: 'Speicher verwalten',
+    // Below `noViewer` and `cannotPreview`, next to "Teilen".
+    closeMessage: 'Schließen',
+  },
+  // Sharing the file of a document, a photo or a PDF, from its page (#478, ADR-0060 §6).
+  documentShare: {
+    share: 'Teilen',
+    // What a screen reader says for the button of the page.
+    shareLabel: 'Dokument teilen',
+    waiting:
+      'Heimro beendet noch einen anderen Vorgang. Das Teilen beginnt gleich danach. Diese Seite geöffnet lassen: Wer sie verlässt, bricht das Teilen ab.',
+    preparing: 'Dokument wird vorbereitet …',
+    // Before every share.
+    notice: {
+      title: 'Dokument teilen?',
+      message:
+        'Die Datei verlässt Heimro dabei unverschlüsselt und unverändert. Die App, die im nächsten Schritt gewählt wird, kann sie lesen.',
+      confirm: 'Teilen',
+      cancel: 'Abbrechen',
+    },
+    // The title of the system's dialog.
+    dialogTitle: 'Dokument teilen',
+    // The button to share stays below each of these; nothing was deleted.
+    problem: {
+      title: 'Dokument nicht geteilt',
+      fileMissing:
+        'Die Datei dieses Dokuments fehlt auf dem Gerät. Die Angaben sind weiter gespeichert und lassen sich ändern. Gibt es die Datei noch an einem anderen Ort, sie von dort teilen oder als neues Dokument hinzufügen.',
+      contentMismatch:
+        'Die gespeicherte Datei ist unvollständig oder enthält etwas anderes als erwartet, deshalb teilt Heimro sie nicht. Die Angaben sind weiter gespeichert und lassen sich ändern. Gibt es die Datei noch an einem anderen Ort, sie von dort teilen oder als neues Dokument hinzufügen.',
+      tooLarge:
+        'Die gespeicherte Datei ist zu groß: Heimro teilt Dateien bis {{megabytes}} MB. Die Angaben sind weiter gespeichert und lassen sich ändern. Eine kleinere Fassung der Datei als neues Dokument hinzufügen.',
+      storageFull:
+        'Auf dem Gerät ist zu wenig Speicher frei. Zum Teilen müssen mindestens {{megabytes}} MB frei sein. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und das Dokument erneut teilen. Heimro selbst und die Daten von Heimro dabei nicht löschen, sonst gehen die Daten verloren.',
+      failed:
+        'Heimro konnte das Teilen nicht öffnen oder die Datei nicht lesen. Heimro hat an dem Dokument nichts verändert. Das Dokument erneut teilen. Klappt es wieder nicht, Heimro ganz schließen und wieder öffnen.',
+    },
   },
   // Changing the details of a document (F5, #475). A text that is too long or has control characters
   // shares the texts of `contactForm.issue`; a day, a contact or a room those of `deviceForm.issue`.

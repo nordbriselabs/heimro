@@ -2,7 +2,8 @@
  * The page of a document (spec F5, #475): its details, with buttons to the contact, room and device
  * it is linked to. What is not filled in does not show, nor does a room or device in the trash. For
  * a contact in the trash the stored company name stands alone. "Bearbeiten" opens the form; back
- * from it, the page is read again. A PDF opens in the system's viewer (`document-pdf.tsx`, #478).
+ * from it, the page is read again. A PDF opens in the system's viewer, and either
+ * type of file can be shared (`document-file.tsx`, #478).
  */
 import type { Contact, Document, EntityId } from '@nordbrise/home-core';
 import { router, useFocusEffect } from 'expo-router';
@@ -17,7 +18,7 @@ import { RouteEntityScreen } from '../objects/route-entity-screen';
 import { ActionButton } from '../ui/action-button';
 import { DetailField, DetailPage, LinkedField, LinkedPart } from './detail-page';
 import { findDocumentDetail, type DocumentDetail } from './document-detail';
-import { DocumentPdf, type DocumentPdfDevice } from './document-pdf';
+import { DocumentFile, type DocumentFileDevice } from './document-file';
 import { contactName } from './link-fields';
 import { roomLabel } from './room-label';
 
@@ -35,15 +36,15 @@ export interface DocumentDetailScreenProps {
 }
 
 /** What the page needs from the device; a stable object. */
-export interface DocumentDetailDevice extends DocumentPdfDevice {
-  /** Deletes the copy made to open the file (`discardLiveDocumentCopies`); never rejects. */
+export interface DocumentDetailDevice extends DocumentFileDevice {
+  /** Deletes the copy made to open or share the file (`discardLiveDocumentCopies`); never rejects. */
   readonly discardCopies: () => Promise<void>;
 }
 
 /**
  * The document with what it is linked to, or why it cannot be shown. Leaving the page, also for one on
  * top of it or another tab, deletes the unencrypted copy of the file (ADR-0060 §8). Going to the app
- * that shows a PDF does not leave the page.
+ * that shows a PDF, or that the file is shared with, does not leave the page.
  */
 export function DocumentDetailScreen({ documentId, device }: DocumentDetailScreenProps) {
   const { discardCopies } = device;
@@ -70,13 +71,13 @@ function DetailView({
   reload,
 }: {
   readonly detail: DocumentDetail;
-  readonly device: DocumentPdfDevice;
+  readonly device: DocumentFileDevice;
   readonly reload: () => void;
 }) {
   const { t } = useTranslation();
   // One lock for every way off this page, so quick taps on two of them open one, too.
   const open = useOpenOnce(router.push);
-  const { kind, date, amountCents, warrantyUntil, fileType } = document;
+  const { kind, date, amountCents, warrantyUntil } = document;
   return (
     <DetailPage name={document.title}>
       <DetailField label={t('documentForm.label.kind')} value={t(`documentKind.${kind}`)} />
@@ -120,7 +121,7 @@ function DetailView({
           onOpen: ({ id }) => open({ pathname: DEVICE_ROUTE, params: { deviceId: id } }),
         }}
       />
-      {fileType === 'pdf' ? <DocumentPdf document={document} device={device} /> : null}
+      <DocumentFile document={document} device={device} />
       <ActionButton
         label={t('documentDetail.edit')}
         onPress={() => open({ pathname: EDIT_DOCUMENT_ROUTE, params: { documentId: document.id } })}
