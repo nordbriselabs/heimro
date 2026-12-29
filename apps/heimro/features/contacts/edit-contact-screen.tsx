@@ -5,13 +5,11 @@
 import type { Contact } from '@nordbrise/home-core';
 import { router } from 'expo-router';
 
+import { leaveToDocuments } from '../navigation/leave-to-documents';
 import type { FindEntity, RouteParam } from '../objects/route-entity';
-import { RouteEntityScreen } from '../objects/route-entity-screen';
+import { RouteEntityScreen, TO_DOCUMENTS } from '../objects/route-entity-screen';
 import { ContactForm } from './contact-form';
 import { readStoredInput, recheckContact, saveContact, type ContactTarget } from './save-contact';
-
-/** The route of the Documents tab, which holds the list of contacts. */
-const DOCUMENTS_ROUTE = '/documents';
 
 /** Module level, so the screen's lookup runs once per ID, not on every render. */
 const findContact: FindEntity<Contact> = (repositories, id) => repositories.contact.findById(id);
@@ -32,7 +30,7 @@ export function EditContactScreen({ contactId }: EditContactScreenProps) {
         title: 'routeEntity.contact.notFoundTitle',
         message: 'routeEntity.contact.notFound',
       }}
-      wayOut={{ label: 'routeEntity.toDocuments', route: DOCUMENTS_ROUTE }}
+      wayOut={TO_DOCUMENTS}
       // A form keeps its input and its outcome: no read on return may replace it.
       reloadOnReturn={false}
     >
@@ -45,7 +43,7 @@ export function EditContactScreen({ contactId }: EditContactScreenProps) {
             recheck={(input) => recheckContact(repositories, target, input)}
             readStored={() => readStoredInput(repositories, target)}
             onSaved={() => router.back()}
-            onGone={() => router.dismissTo(DOCUMENTS_ROUTE)}
+            onGone={leaveToDocuments}
           />
         );
       }}

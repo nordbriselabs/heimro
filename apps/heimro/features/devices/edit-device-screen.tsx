@@ -6,11 +6,8 @@ import type { Device } from '@nordbrise/home-core';
 import { router } from 'expo-router';
 
 import type { FindEntity, RouteParam } from '../objects/route-entity';
-import { RouteEntityScreen } from '../objects/route-entity-screen';
+import { RouteEntityScreen, TO_DOCUMENTS } from '../objects/route-entity-screen';
 import { DeviceForm } from './device-form';
-
-/** The route of the Documents tab, which holds the list of devices. */
-const DOCUMENTS_ROUTE = '/documents';
 
 /** Module level, so the screen's lookup runs once per ID, not on every render. */
 const findDevice: FindEntity<Device> = (repositories, id) => repositories.device.findById(id);
@@ -31,7 +28,7 @@ export function EditDeviceScreen({ deviceId }: EditDeviceScreenProps) {
         title: 'routeEntity.device.notFoundTitle',
         message: 'routeEntity.device.notFound',
       }}
-      wayOut={{ label: 'routeEntity.toDocuments', route: DOCUMENTS_ROUTE }}
+      wayOut={TO_DOCUMENTS}
       // A form keeps its input and its outcome: no read on return may replace it.
       reloadOnReturn={false}
     >

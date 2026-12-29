@@ -20,11 +20,10 @@ import { documentRow } from '../documents/record-rows';
 import { roomLabel } from '../documents/room-label';
 import { useOpenOnce } from '../navigation/use-open-once';
 import type { RouteParam } from '../objects/route-entity';
-import { RouteEntityScreen } from '../objects/route-entity-screen';
+import { RouteEntityScreen, TO_DOCUMENTS } from '../objects/route-entity-screen';
 import { ActionButton } from '../ui/action-button';
 import { findDeviceDetail, type DeviceDetail } from './device-detail';
 
-const DOCUMENTS_ROUTE = '/documents';
 const EDIT_DEVICE_ROUTE = '/documents/device/edit';
 
 /** Props of `DeviceDetailScreen`. */
@@ -43,7 +42,7 @@ export function DeviceDetailScreen({ deviceId }: DeviceDetailScreenProps) {
         title: 'routeEntity.device.notFoundTitle',
         message: 'routeEntity.device.notFound',
       }}
-      wayOut={{ label: 'routeEntity.toDocuments', route: DOCUMENTS_ROUTE }}
+      wayOut={TO_DOCUMENTS}
     >
       {(detail, _access, reload) => <DetailView detail={detail} reload={reload} />}
     </RouteEntityScreen>

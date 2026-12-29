@@ -8,8 +8,9 @@
  * transaction leaves nothing behind; `landThenFail` stores first and then throws, like a `COMMIT`
  * that reported an error but landed. A queued read failure makes the next Wall read
  * (`wall.findById` or `wall.listByRoom`) throw. For the room detail, every Floor is there and no Room
- * has documents or devices. Every other method is missing, so a test that needs more fails loudly. Outside `__tests__/`, because Jest runs every file there as a test
- * file. Import it from tests only. Synthetic data only.
+ * has documents or devices. Every other method is missing, so a test that needs more fails loudly.
+ * Outside `__tests__/`, because Jest runs every file there as a test file. Import it from tests only.
+ * Synthetic data only.
  */
 import {
   createWall,

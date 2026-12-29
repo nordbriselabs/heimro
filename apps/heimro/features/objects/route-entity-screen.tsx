@@ -7,7 +7,7 @@
  * above shows.
  */
 import type { ParseKeys } from 'i18next';
-import { router, type Href } from 'expo-router';
+import { router } from 'expo-router';
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { StyleSheet, Text, View } from 'react-native';
@@ -17,6 +17,7 @@ import { useDataAccess } from '../../services/data-access/data-access-context';
 import { repositoryErrorKeys } from '../../services/data-access/repository-error-message';
 import { RepairFailedNotice } from '../backup/repair-failed-notice';
 import { useRepairProblem } from '../backup/repair-problem-context';
+import { leaveToDocuments } from '../navigation/leave-to-documents';
 import { useReloadOnReturn } from '../navigation/use-reload-on-return';
 import { ActionButton } from '../ui/action-button';
 import { lookUpRouteEntity, type FindEntity, type RouteParam } from './route-entity';
@@ -39,13 +40,19 @@ export interface NotFoundKeys {
   readonly message: RouteEntityKey;
 }
 
-/** Where the button below every error leads. */
+/** The button below every error: its label, and how it leaves the screen. */
 export interface WayOut {
   readonly label: RouteEntityKey;
-  readonly route: Href;
+  readonly leave: () => void;
 }
 
-const TO_HOME: WayOut = { label: 'routeEntity.toHome', route: HOME_ROUTE };
+const TO_HOME: WayOut = {
+  label: 'routeEntity.toHome',
+  leave: () => router.dismissTo(HOME_ROUTE),
+};
+
+/** For a document, contact or device, whose lists are on the Documents tab. */
+export const TO_DOCUMENTS: WayOut = { label: 'routeEntity.toDocuments', leave: leaveToDocuments };
 
 /** Props of `RouteEntityScreen`. */
 export interface RouteEntityScreenProps<Entity> {
@@ -159,7 +166,7 @@ function RouteEntityError({ title, message, retry = null, wayOut }: RouteEntityE
       </Text>
       <Text style={styles.message}>{t(message)}</Text>
       {retry === null ? null : <ActionButton label={t(retry.label)} onPress={retry.onPress} />}
-      <ActionButton label={t(wayOut.label)} onPress={() => router.dismissTo(wayOut.route)} />
+      <ActionButton label={t(wayOut.label)} onPress={wayOut.leave} />
     </View>
   );
 }

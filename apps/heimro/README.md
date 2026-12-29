@@ -225,9 +225,11 @@ Expo Router, the routes in `app/` (spec → "Screens and navigation", #305):
   pages and forms of documents, contacts and devices lie in `app/(tabs)/(home,documents)/documents/`:
   a shared route of Expo Router, so the same `/documents/…` path exists in the stacks of both tabs. A
   push of it stays in the tab the user is in, and back from a document opened from its room leads to
-  the room; a link from outside opens the Documents tab. Both layouts take the screens and their titles
-  from `features/navigation/record-screens.tsx`. `documents/index` has the sections Dokumente
-  (filtered by kind and room), Geräte and Kontakte (`features/documents/`). Only the open section
+  the room. A link from outside that starts the app opens the Documents tab; while the app runs, it
+  opens in the Home tab if that is the open one. "Zurück zur Liste" on an error closes the page and
+  then opens the Documents tab, from either stack (`features/navigation/leave-to-documents.ts`). Both
+  layouts take the screens and their titles from `features/navigation/record-screens.tsx`.
+  `documents/index` has the sections Dokumente (filtered by kind and room), Geräte and Kontakte (`features/documents/`). Only the open section
   is read, so an unreadable contact never hides the documents. "+ Kontakt" opens
   `contact/new?propertyId=…`, a tap on a contact its page `contact/[contactId]` with everything
   linked to it, and "Bearbeiten" there `contact/edit?contactId=…` (`features/contacts/`, one form

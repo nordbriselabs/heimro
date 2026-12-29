@@ -16,13 +16,12 @@ import { useOpenDocument } from '../documents/open-document';
 import { deviceRow, documentRow } from '../documents/record-rows';
 import { useOpenOnce } from '../navigation/use-open-once';
 import type { RouteParam } from '../objects/route-entity';
-import { RouteEntityScreen } from '../objects/route-entity-screen';
+import { RouteEntityScreen, TO_DOCUMENTS } from '../objects/route-entity-screen';
 import { ActionButton } from '../ui/action-button';
 import { mailUrl, phoneUrl, websiteUrl, type ContactUrl } from './contact-address';
 import { findContactDetail, type ContactDetail, type LinkedInvoices } from './contact-detail';
 import { openContactAddress, type ContactChannel } from './open-contact-address';
 
-const DOCUMENTS_ROUTE = '/documents';
 const EDIT_CONTACT_ROUTE = '/documents/contact/edit';
 const DEVICE_ROUTE = '/documents/device/[deviceId]';
 
@@ -46,7 +45,7 @@ export function ContactDetailScreen({ contactId }: ContactDetailScreenProps) {
         title: 'routeEntity.contact.notFoundTitle',
         message: 'routeEntity.contact.notFound',
       }}
-      wayOut={{ label: 'routeEntity.toDocuments', route: DOCUMENTS_ROUTE }}
+      wayOut={TO_DOCUMENTS}
     >
       {(detail, _access, reload) => <DetailView detail={detail} reload={reload} />}
     </RouteEntityScreen>

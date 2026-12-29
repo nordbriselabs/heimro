@@ -15,7 +15,7 @@ import { format } from '../../i18n/format';
 import type { ReadyDataAccess } from '../../services/data-access/data-access';
 import { maxPdfMegabytes } from '../../services/documents/pdf-pick-message';
 import type { FindEntity, RouteParam } from '../objects/route-entity';
-import { RouteEntityScreen } from '../objects/route-entity-screen';
+import { RouteEntityScreen, TO_DOCUMENTS } from '../objects/route-entity-screen';
 import { isCaptureShown, PhotoCaptureView } from '../photos/photo-capture-view';
 import { PhotoProgress } from '../photos/photo-progress';
 import { usePhotoCapture, type PhotoCaptureDevice } from '../photos/use-photo-capture';
@@ -25,9 +25,6 @@ import { NewDocumentForm, type NewDocumentFormProps } from './new-document-form'
 import { PdfPickFailure } from './pdf-pick-failure';
 import type { OpenNewDocumentSave } from './use-new-document-save';
 import { usePickedPdf, type PdfPickStep, type PickPdf } from './use-picked-pdf';
-
-/** The route of the Documents tab, which holds the list of documents. */
-const DOCUMENTS_ROUTE = '/documents';
 
 /** Module level, so the screen's lookup runs once per ID, not on every render. */
 const findProperty: FindEntity<Property> = (repositories, id) => repositories.property.findById(id);
@@ -121,7 +118,7 @@ export function NewDocumentScreen({ propertyId, roomId, service }: NewDocumentSc
         title: 'routeEntity.property.notFoundTitle',
         message: 'routeEntity.property.notFound',
       }}
-      wayOut={{ label: 'routeEntity.toDocuments', route: DOCUMENTS_ROUTE }}
+      wayOut={TO_DOCUMENTS}
     >
       {({ id }, access) => (
         // Two quick taps can reach two buttons before they are disabled: the last way counts, and

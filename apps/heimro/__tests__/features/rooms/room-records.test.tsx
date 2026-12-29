@@ -104,6 +104,25 @@ const { default: DeviceDetailRoute } = jest.requireActual<
 const { default: CreateDeviceRoute } = jest.requireActual<
   typeof import('../../../app/(tabs)/(home,documents)/documents/device/new')
 >('../../../app/(tabs)/(home,documents)/documents/device/new');
+const { default: ContactDetailRoute } = jest.requireActual<
+  typeof import('../../../app/(tabs)/(home,documents)/documents/contact/[contactId]')
+>('../../../app/(tabs)/(home,documents)/documents/contact/[contactId]');
+const { default: EditContactRoute } = jest.requireActual<
+  typeof import('../../../app/(tabs)/(home,documents)/documents/contact/edit')
+>('../../../app/(tabs)/(home,documents)/documents/contact/edit');
+
+/** Hands the running app a link, as the system does; Expo Router's test setup drops every link. */
+const links: { open: (event: { url: string }) => void } = {
+  open: () => {
+    throw new Error('test: nobody listens for links');
+  },
+};
+Object.assign(jest.requireMock<object>('expo-linking'), {
+  addEventListener: (_type: 'url', listener: typeof links.open) => {
+    links.open = listener;
+    return { remove: () => undefined };
+  },
+});
 
 let access: ReadyDataAccess;
 let propertyId: EntityId;
@@ -152,8 +171,8 @@ afterAll(() => {
   mockCurrent.container.remove();
 });
 
-/** The page of the room `roomId` in the tabs; `first` is where the app was before. */
-async function openRoom(roomId: EntityId, first = '/') {
+/** The page of the room `roomId` in the tabs, if any; `first` is where the app was before. */
+async function openRoom(roomId: EntityId | null, first = '/') {
   const view = await renderRouter(
     {
       _layout: () => (
@@ -172,11 +191,13 @@ async function openRoom(roomId: EntityId, first = '/') {
       '(home,documents)/documents/document/new': () => <Text>Weg zur Datei</Text>,
       '(home,documents)/documents/device/[deviceId]': DeviceDetailRoute,
       '(home,documents)/documents/device/new': CreateDeviceRoute,
+      '(home,documents)/documents/contact/[contactId]': ContactDetailRoute,
+      '(home,documents)/documents/contact/edit': EditContactRoute,
       more: () => null,
     },
     { initialUrl: first },
   );
-  await act(() => router.push(`/room/${roomId}`));
+  if (roomId !== null) await act(() => router.push(`/room/${roomId}`));
   return view;
 }
 
@@ -423,6 +444,82 @@ describe('the ways from a room and back', () => {
     expect(view.getSearchParams()).toEqual({ propertyId, roomId });
     await goBack();
     expect(view.getPathname()).toBe(`/room/${roomId}`);
+  });
+});
+
+describe('the way out of an entry that is gone, from the Home tab', () => {
+  const openTab = (title: string) => fireEvent.press(screen.getByLabelText(title));
+
+  it.each([
+    ['document', 'Quittung, Sonstiges, Ohne Datum', 'Dokument nicht gefunden'],
+    ['device', 'Bohrer', 'Gerät nicht gefunden'],
+  ] as const)('closes the page of the %s and leads to the lists', async (entity, row, notFound) => {
+    const roomId = create.room('Hobbyraum');
+    const id = {
+      document: create.document('Quittung', { roomId }),
+      device: create.device('Bohrer', { roomId }),
+    }[entity];
+    const view = await openRoom(roomId);
+    access.repositories.trash.moveToTrash({ entity, id });
+    await press(row);
+    expect(screen.getByRole('header', { name: notFound })).toBeOnTheScreen();
+
+    await press('Zurück zur Liste');
+    expect(view.getPathname()).toBe('/documents');
+
+    await openTab('Home');
+    expect(view.getPathname()).toBe(`/room/${roomId}`);
+  });
+
+  it('closes the form of a contact after "Neu laden"', async () => {
+    const contactId = valueOf(
+      access.repositories.contact.create(access.newId(), {
+        propertyId,
+        name: 'Muster GmbH',
+        trade: 'plumbing',
+      }),
+    ).id;
+    const view = await openRoom(create.room('Speicher'));
+    await act(() =>
+      router.push({ pathname: '/documents/contact/[contactId]', params: { contactId } }),
+    );
+    await press('Bearbeiten');
+    expect(view.getSegments()).toContain('(home)');
+    access.repositories.trash.moveToTrash({ entity: 'contact', id: contactId });
+    await fireEvent.changeText(screen.getByLabelText('Name'), 'Anders');
+    await press('Speichern');
+
+    await press('Neu laden');
+    expect(view.getPathname()).toBe('/documents');
+
+    // The contact's page below it is still there, and says that the contact is gone.
+    await openTab('Home');
+    expect(view.getPathname()).toBe(`/documents/contact/${contactId}`);
+    expect(screen.getByRole('header', { name: 'Kontakt nicht gefunden' })).toBeOnTheScreen();
+  });
+});
+
+describe('a link from outside', () => {
+  it('opens the Documents tab when it starts the app', async () => {
+    const documentId = create.document('Police');
+    const view = await openRoom(null, `/documents/document/${documentId}`);
+
+    expect(view.getPathname()).toBe(`/documents/document/${documentId}`);
+    expect(view.getSegments()).toContain('(documents)');
+  });
+
+  it.each([
+    ['Home', '(home)'],
+    ['Dokumente', '(documents)'],
+  ])('stays in the tab %s while the app runs', async (tab, group) => {
+    const documentId = create.document('Police');
+    const view = await openRoom(null);
+    await fireEvent.press(screen.getAllByLabelText(tab)[0]!);
+
+    await act(async () => links.open({ url: `heimro://documents/document/${documentId}` }));
+
+    expect(view.getPathname()).toBe(`/documents/document/${documentId}`);
+    expect(view.getSegments()).toContain(group);
   });
 });
 

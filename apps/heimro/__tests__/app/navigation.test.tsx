@@ -46,6 +46,7 @@ import NewPhotoRoute from '../../app/(tabs)/(home)/photo/new';
 import PhotoEditorRoute from '../../app/(tabs)/(home)/photo/markings';
 import { format } from '../../i18n/format';
 import * as dataAccessContext from '../../services/data-access/data-access-context';
+import { liveDataAccess } from '../../services/data-access/live-data-access';
 import { discardLiveDocumentCopies } from '../../services/documents/expo-document-copies';
 import { spyOnAlert } from '../../test-support/alert-spy';
 import { fakeContactStore } from '../../test-support/fake-contact-store';
@@ -386,6 +387,44 @@ describe('navigation', () => {
       access.mockRestore();
     }
   });
+
+  it.each([
+    ['back to the room', () => act(() => router.back()), `/room/${KITCHEN_ID}`],
+    ['another tab', () => fireEvent.press(screen.getByLabelText('Mehr')), '/more'],
+  ])(
+    'deletes the copy of a document opened from its room when the user leaves for %s (#479)',
+    async (_name, leave, target) => {
+      const start = liveDataAccess();
+      if (start.kind !== 'ready') throw new Error('test: the start is not ready');
+      const documentId = '01900000-0000-7000-8000-0000000000f1';
+      const document = syntheticDocument(documentId, HOUSE_ID, {
+        title: 'Rechnung Herd',
+        roomId: KITCHEN_ID,
+      });
+      const repositories = {
+        ...start.repositories,
+        document: { listByRoom: () => [document], findById: () => document },
+      } as unknown as typeof start.repositories;
+      const access = jest
+        .spyOn(dataAccessContext, 'useDataAccess')
+        .mockReturnValue({ ...start, repositories });
+      const discard = jest.mocked(discardLiveDocumentCopies).mockClear();
+      try {
+        const renderedRouter = await renderRouter(ROUTES, { initialUrl: `/room/${KITCHEN_ID}` });
+        await fireEvent.press(screen.getByRole('button', { name: /^Rechnung Herd/ }));
+        expect(renderedRouter.getPathname()).toBe(`/documents/document/${documentId}`);
+        expect(renderedRouter.getSegments()).toContain('(home)');
+        expect(discard).not.toHaveBeenCalled();
+
+        await leave();
+
+        expect(renderedRouter.getPathname()).toBe(target);
+        expect(discard).toHaveBeenCalledTimes(1);
+      } finally {
+        access.mockRestore();
+      }
+    },
+  );
 
   it('leads from the Documents tab to creating a home, also while Home shows another screen', async () => {
     const access = jest
