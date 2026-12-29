@@ -72,8 +72,8 @@ jest.mock('expo-crypto', () => {
 
 // Loaded here and not above, since the mocks read `mockCurrent`.
 const { default: DocumentDetailRoute } = jest.requireActual<
-  typeof import('../../../app/(tabs)/documents/document/[documentId]')
->('../../../app/(tabs)/documents/document/[documentId]');
+  typeof import('../../../app/(tabs)/(home,documents)/documents/document/[documentId]')
+>('../../../app/(tabs)/(home,documents)/documents/document/[documentId]');
 
 const PDF = syntheticDocument(DOCUMENT_ID, HOUSE_ID, {
   title: 'Rechnung Therme',

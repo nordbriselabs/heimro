@@ -1,6 +1,6 @@
 import { useLocalSearchParams } from 'expo-router';
 
-import { CreateContactScreen } from '../../../../features/contacts/create-contact-screen';
+import { CreateContactScreen } from '../../../../../features/contacts/create-contact-screen';
 
 /**
  * "Kontakt anlegen" (`/documents/contact/new?propertyId=…`, #472), from the list of contacts, or

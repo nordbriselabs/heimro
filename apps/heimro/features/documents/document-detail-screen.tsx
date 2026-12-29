@@ -14,7 +14,7 @@ import { format } from '../../i18n/format';
 import { useOpenOnce } from '../navigation/use-open-once';
 import type { PartRead } from '../objects/part-read';
 import type { RouteParam } from '../objects/route-entity';
-import { RouteEntityScreen } from '../objects/route-entity-screen';
+import { RouteEntityScreen, TO_DOCUMENTS } from '../objects/route-entity-screen';
 import { ActionButton } from '../ui/action-button';
 import { DetailField, DetailPage, LinkedField, LinkedPart } from './detail-page';
 import { findDocumentDetail, type DocumentDetail } from './document-detail';
@@ -22,7 +22,6 @@ import { DocumentFile, type DocumentFileDevice } from './document-file';
 import { contactName } from './link-fields';
 import { roomLabel } from './room-label';
 
-const DOCUMENTS_ROUTE = '/documents';
 const EDIT_DOCUMENT_ROUTE = '/documents/document/edit';
 const CONTACT_ROUTE = '/documents/contact/[contactId]';
 const DEVICE_ROUTE = '/documents/device/[deviceId]';
@@ -57,7 +56,7 @@ export function DocumentDetailScreen({ documentId, device }: DocumentDetailScree
         title: 'routeEntity.document.notFoundTitle',
         message: 'routeEntity.document.notFound',
       }}
-      wayOut={{ label: 'routeEntity.toDocuments', route: DOCUMENTS_ROUTE }}
+      wayOut={TO_DOCUMENTS}
     >
       {(detail, _access, reload) => <DetailView detail={detail} device={device} reload={reload} />}
     </RouteEntityScreen>

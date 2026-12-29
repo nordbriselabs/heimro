@@ -2,8 +2,8 @@
  * "Dokument hinzufügen" for the home the route names (#476), reached with "+ Dokument": the ways to a
  * photo or a PDF (#477), then in the same place the camera or the progress (`PhotoCaptureView`), and
  * the form with the file. The file stays in this screen's memory, so the route holds only the home's
- * ID. Opening the route starts neither the camera nor the gallery nor the file dialog. After saving,
- * the screen goes back to the list.
+ * ID, and that of the room the user came from (#479). Opening the route starts neither the camera nor
+ * the gallery nor the file dialog. After saving, the screen goes back to the list or the room.
  */
 import type { EntityId, Property } from '@nordbrise/home-core';
 import { router, useIsFocused } from 'expo-router';
@@ -15,18 +15,16 @@ import { format } from '../../i18n/format';
 import type { ReadyDataAccess } from '../../services/data-access/data-access';
 import { maxPdfMegabytes } from '../../services/documents/pdf-pick-message';
 import type { FindEntity, RouteParam } from '../objects/route-entity';
-import { RouteEntityScreen } from '../objects/route-entity-screen';
+import { RouteEntityScreen, TO_DOCUMENTS } from '../objects/route-entity-screen';
 import { isCaptureShown, PhotoCaptureView } from '../photos/photo-capture-view';
 import { PhotoProgress } from '../photos/photo-progress';
 import { usePhotoCapture, type PhotoCaptureDevice } from '../photos/use-photo-capture';
+import { startRoomOf } from '../rooms/start-room';
 import { ActionButton } from '../ui/action-button';
 import { NewDocumentForm, type NewDocumentFormProps } from './new-document-form';
 import { PdfPickFailure } from './pdf-pick-failure';
 import type { OpenNewDocumentSave } from './use-new-document-save';
 import { usePickedPdf, type PdfPickStep, type PickPdf } from './use-picked-pdf';
-
-/** The route of the Documents tab, which holds the list of documents. */
-const DOCUMENTS_ROUTE = '/documents';
 
 /** Module level, so the screen's lookup runs once per ID, not on every render. */
 const findProperty: FindEntity<Property> = (repositories, id) => repositories.property.findById(id);
@@ -38,9 +36,10 @@ export interface NewDocumentService extends PhotoCaptureDevice {
   readonly pickPdf: PickPdf;
 }
 
-/** Where the document goes: the home, and the data access it was read from. */
+/** Where the document goes: the home, the room to start with, and the data access of both. */
 interface NewDocumentTarget {
   readonly propertyId: EntityId;
+  readonly startRoomId: EntityId | null;
   readonly access: ReadyDataAccess;
 }
 
@@ -48,10 +47,12 @@ interface NewDocumentTarget {
 export interface NewDocumentScreenProps {
   /** The route's `propertyId`, as `useLocalSearchParams` hands it over. */
   readonly propertyId: RouteParam;
+  /** The route's `roomId`: the room the form starts with, if any (#479). */
+  readonly roomId?: RouteParam;
   readonly service: NewDocumentService;
 }
 
-export function NewDocumentScreen({ propertyId, service }: NewDocumentScreenProps) {
+export function NewDocumentScreen({ propertyId, roomId, service }: NewDocumentScreenProps) {
   // Above the frame, which reads the home again on every return, as on the wall page.
   const capture = usePhotoCapture<NewDocumentTarget>(service);
   const pdf = usePickedPdf<NewDocumentTarget>(service.pickPdf);
@@ -65,12 +66,13 @@ export function NewDocumentScreen({ propertyId, service }: NewDocumentScreenProp
   /** The form of `file`; `close` drops the file. */
   const formOf = (
     file: NewDocumentFormProps['file'],
-    { propertyId, access }: NewDocumentTarget,
+    { propertyId, startRoomId, access }: NewDocumentTarget,
     close: () => void,
   ) => (
     <NewDocumentForm
       file={file}
       propertyId={propertyId}
+      startRoomId={startRoomId}
       access={access}
       openSave={service.openSave}
       openStorageSettings={service.openStorageSettings}
@@ -81,6 +83,12 @@ export function NewDocumentScreen({ propertyId, service }: NewDocumentScreenProp
       onClose={close}
     />
   );
+
+  const targetIn = (propertyId: EntityId, access: ReadyDataAccess): NewDocumentTarget => ({
+    propertyId,
+    startRoomId: startRoomOf(access.repositories, propertyId, roomId),
+    access,
+  });
 
   if (isSaved) return null;
   if (pdf.file !== null) {
@@ -110,7 +118,7 @@ export function NewDocumentScreen({ propertyId, service }: NewDocumentScreenProp
         title: 'routeEntity.property.notFoundTitle',
         message: 'routeEntity.property.notFound',
       }}
-      wayOut={{ label: 'routeEntity.toDocuments', route: DOCUMENTS_ROUTE }}
+      wayOut={TO_DOCUMENTS}
     >
       {({ id }, access) => (
         // Two quick taps can reach two buttons before they are disabled: the last way counts, and
@@ -118,15 +126,15 @@ export function NewDocumentScreen({ propertyId, service }: NewDocumentScreenProp
         <FileWays
           takePhoto={() => {
             pdf.close();
-            capture.openCamera({ propertyId: id, access });
+            capture.openCamera(targetIn(id, access));
           }}
           pickPhoto={() => {
             pdf.close();
-            capture.start({ propertyId: id, access });
+            capture.start(targetIn(id, access));
           }}
           pickPdf={() => {
             capture.close();
-            pdf.start({ propertyId: id, access });
+            pdf.start(targetIn(id, access));
           }}
           isPickingPhoto={capture.state.kind === 'picking'}
           pdfStep={pdf.step}

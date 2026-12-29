@@ -1,10 +1,11 @@
 // Lives outside `app/` on purpose: Expo Router treats every file in `app/` as a route.
 // Expo Router's test navigator does not draw a stack's header, so this test reads the options the
-// Documents tab hands its stack (as more-layout.test.tsx).
-import { describe, expect, it, jest } from '@jest/globals';
+// Documents tab and the Home tab hand their stacks (as more-layout.test.tsx).
+import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { render } from '@testing-library/react-native';
 
-import DocumentsStackLayout from '../../app/(tabs)/documents/_layout';
+import DocumentsStackLayout from '../../app/(tabs)/(documents)/_layout';
+import HomeStackLayout from '../../app/(tabs)/(home)/_layout';
 
 const mockScreens: unknown[] = [];
 
@@ -17,21 +18,38 @@ jest.mock('expo-router', () => {
   return { Stack };
 });
 
+/** The pages and forms both tabs have. */
+const RECORD_SCREENS = [
+  { name: 'documents/document/[documentId]', options: { title: 'Dokument' } },
+  { name: 'documents/document/new', options: { title: 'Dokument hinzufügen' } },
+  { name: 'documents/document/edit', options: { title: 'Dokument bearbeiten' } },
+  { name: 'documents/contact/[contactId]', options: { title: 'Kontakt' } },
+  { name: 'documents/contact/new', options: { title: 'Kontakt anlegen' } },
+  { name: 'documents/contact/edit', options: { title: 'Kontakt bearbeiten' } },
+  { name: 'documents/device/[deviceId]', options: { title: 'Gerät' } },
+  { name: 'documents/device/new', options: { title: 'Gerät anlegen' } },
+  { name: 'documents/device/edit', options: { title: 'Gerät bearbeiten' } },
+];
+
+beforeEach(() => {
+  mockScreens.length = 0;
+});
+
 describe('DocumentsStackLayout', () => {
   it('shows the stack header with a title per screen, since the tabs draw none', async () => {
     await render(<DocumentsStackLayout />);
 
     expect(mockScreens).toEqual([
-      { name: 'index', options: { title: 'Dokumente' } },
-      { name: 'document/[documentId]', options: { title: 'Dokument' } },
-      { name: 'document/new', options: { title: 'Dokument hinzufügen' } },
-      { name: 'document/edit', options: { title: 'Dokument bearbeiten' } },
-      { name: 'contact/[contactId]', options: { title: 'Kontakt' } },
-      { name: 'contact/new', options: { title: 'Kontakt anlegen' } },
-      { name: 'contact/edit', options: { title: 'Kontakt bearbeiten' } },
-      { name: 'device/[deviceId]', options: { title: 'Gerät' } },
-      { name: 'device/new', options: { title: 'Gerät anlegen' } },
-      { name: 'device/edit', options: { title: 'Gerät bearbeiten' } },
+      { name: 'documents/index', options: { title: 'Dokumente' } },
+      ...RECORD_SCREENS,
     ]);
+  });
+});
+
+describe('HomeStackLayout', () => {
+  it('has a title for every page and form it shares with the Documents tab (#479)', async () => {
+    await render(<HomeStackLayout />);
+
+    expect(mockScreens).toEqual(expect.arrayContaining(RECORD_SCREENS));
   });
 });

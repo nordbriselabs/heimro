@@ -5,10 +5,10 @@ import { DatabaseError, type Device } from '@nordbrise/home-core';
 import { router, Stack } from 'expo-router';
 import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-library';
 
-import ContactDetailRoute from '../../../app/(tabs)/documents/contact/[contactId]';
-import DeviceDetailRoute from '../../../app/(tabs)/documents/device/[deviceId]';
-import EditDeviceRoute from '../../../app/(tabs)/documents/device/edit';
-import DocumentsTab from '../../../app/(tabs)/documents/index';
+import DocumentsTab from '../../../app/(tabs)/(documents)/documents/index';
+import ContactDetailRoute from '../../../app/(tabs)/(home,documents)/documents/contact/[contactId]';
+import DeviceDetailRoute from '../../../app/(tabs)/(home,documents)/documents/device/[deviceId]';
+import EditDeviceRoute from '../../../app/(tabs)/(home,documents)/documents/device/edit';
 import { DataAccessProvider } from '../../../services/data-access/data-access-context';
 import {
   fakeDeviceStore,

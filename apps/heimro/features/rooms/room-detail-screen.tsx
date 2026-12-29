@@ -2,10 +2,11 @@
  * Room detail (spec "Screens and navigation", F1 point 4): the Room's name with "Umbenennen", its
  * Walls oldest first, each opening the wall detail, and "Wand anlegen". Each Wall shows how many
  * Photos it has and its newest as a small preview, or a placeholder with a hint (#141); a preview
- * whose file is missing or unreadable shows a placeholder too. Materials, devices, documents and
- * the room timeline come with their issues. An unknown ID shows an error with the way back to
- * Home. Back from renaming or from creating a Wall, the frame reads the Room, its Walls and their
- * photo summaries again (`RouteEntityScreen`), so the change shows without a restart. The screen's
+ * whose file is missing or unreadable shows a placeholder too. Below stand the documents and devices
+ * of the Room (`room-records.tsx`, #479). Materials and the room timeline come with their issues. An
+ * unknown ID shows an error with the way back to Home. Back from any screen opened from here, the
+ * frame reads the Room with everything on the page again (`RouteEntityScreen`), so a change shows
+ * without a restart. The screen's
  * writes are "Raum löschen" (#37) and "Wand löschen" per Wall (#163): a dialog names how many
  * Walls, Photos, … go along to the trash (`features/trash/cascade-delete.ts`). After the Room's
  * delete the screen leads back to Home; after a Wall's it reads the Room again.
@@ -24,7 +25,8 @@ import type { Repositories } from '../../services/data-access/guarded-repositori
 import { RouteEntityScreen } from '../objects/route-entity-screen';
 import { useCascadeDelete } from '../trash/use-cascade-delete';
 import { ActionButton } from '../ui/action-button';
-import { findRoomWithWalls, type RoomWithWalls } from '../walls/wall-list';
+import { findRoomDetail, type RoomDetail as RoomDetailRead } from './room-detail';
+import { RoomRecords } from './room-records';
 
 /** Android's minimum touch target, as in `ActionButton`. */
 const MIN_TOUCH_TARGET = 48;
@@ -52,12 +54,12 @@ export interface RoomDetailScreenProps {
   readonly resolveUri: ResolveStoredFileUri;
 }
 
-/** The Room with its Walls, or why it cannot be shown. */
+/** The Room with everything in it, or why it cannot be shown. */
 export function RoomDetailScreen({ roomId, resolveUri }: RoomDetailScreenProps) {
   return (
     <RouteEntityScreen
       param={roomId}
-      find={findRoomWithWalls}
+      find={findRoomDetail}
       notFound={{ title: 'routeEntity.room.notFoundTitle', message: 'routeEntity.room.notFound' }}
     >
       {(found, { repositories }, reload) => (
@@ -78,17 +80,18 @@ function leaveToHome() {
 }
 
 function RoomDetail({
-  found: { room, walls, wallPhotos },
+  found,
   resolveUri,
   trash,
   reload,
 }: {
-  readonly found: RoomWithWalls;
+  readonly found: RoomDetailRead;
   readonly resolveUri: ResolveStoredFileUri;
   readonly trash: Repositories['trash'];
   readonly reload: () => void;
 }) {
   const { t } = useTranslation();
+  const { room, walls, wallPhotos } = found;
   const params = { roomId: room.id };
   const rename = useOpenOnce(() => router.push({ pathname: RENAME_ROOM_ROUTE, params }));
   const createWall = useOpenOnce(() => router.push({ pathname: CREATE_WALL_ROUTE, params }));
@@ -141,6 +144,7 @@ function RoomDetail({
         ))}
         <ActionButton label={t('roomDetail.createWall')} onPress={createWall} />
       </View>
+      <RoomRecords found={found} reload={reload} />
     </ScrollView>
   );
 }

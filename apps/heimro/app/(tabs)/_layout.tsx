@@ -33,7 +33,7 @@ export default function TabLayout() {
     <Tabs screenOptions={{ headerShown: false, ...LABEL_ONLY }}>
       <Tabs.Screen name="(home)" options={tabOptions(t('tabs.home.title'))} />
       <Tabs.Screen name="search" options={tabOptions(t('tabs.search.title'))} />
-      <Tabs.Screen name="documents" options={tabOptions(t('tabs.documents.title'))} />
+      <Tabs.Screen name="(documents)" options={tabOptions(t('tabs.documents.title'))} />
       <Tabs.Screen name="more" options={tabOptions(t('tabs.more.title'))} />
     </Tabs>
   );

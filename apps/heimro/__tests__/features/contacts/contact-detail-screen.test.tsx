@@ -6,9 +6,9 @@ import { router, Stack } from 'expo-router';
 import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-library';
 import { Linking, StyleSheet } from 'react-native';
 
-import ContactDetailRoute from '../../../app/(tabs)/documents/contact/[contactId]';
-import EditContactRoute from '../../../app/(tabs)/documents/contact/edit';
-import DocumentsTab from '../../../app/(tabs)/documents/index';
+import DocumentsTab from '../../../app/(tabs)/(documents)/documents/index';
+import ContactDetailRoute from '../../../app/(tabs)/(home,documents)/documents/contact/[contactId]';
+import EditContactRoute from '../../../app/(tabs)/(home,documents)/documents/contact/edit';
 import { DataAccessProvider } from '../../../services/data-access/data-access-context';
 import { spyOnAlert } from '../../../test-support/alert-spy';
 import {

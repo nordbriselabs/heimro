@@ -91,8 +91,11 @@ export function DocumentFields({
     if (entry !== undefined) change({ deviceId: id, roomId: entry.device.roomId });
   };
   const createContact = useNewContactRequest(propertyId, linkContact);
-  const createDevice = useNewDeviceRequest(propertyId, ({ id, roomId }) =>
-    change({ deviceId: id, roomId }),
+  // It starts with the room of the document, which so stays unless the user chooses another (#479).
+  const createDevice = useNewDeviceRequest(
+    propertyId,
+    ({ id, roomId }) => change({ deviceId: id, roomId }),
+    input.roomId,
   );
 
   const textOf = (field: DocumentField, issue: DocumentIssue | null | undefined): string | null =>

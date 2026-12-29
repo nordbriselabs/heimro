@@ -6,11 +6,11 @@ import { router, Stack } from 'expo-router';
 import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-library';
 import { AccessibilityInfo } from 'react-native';
 
-import ContactDetailRoute from '../../../app/(tabs)/documents/contact/[contactId]';
-import DeviceDetailRoute from '../../../app/(tabs)/documents/device/[deviceId]';
-import DocumentDetailRoute from '../../../app/(tabs)/documents/document/[documentId]';
-import EditDocumentRoute from '../../../app/(tabs)/documents/document/edit';
-import DocumentsTab from '../../../app/(tabs)/documents/index';
+import DocumentsTab from '../../../app/(tabs)/(documents)/documents/index';
+import ContactDetailRoute from '../../../app/(tabs)/(home,documents)/documents/contact/[contactId]';
+import DeviceDetailRoute from '../../../app/(tabs)/(home,documents)/documents/device/[deviceId]';
+import DocumentDetailRoute from '../../../app/(tabs)/(home,documents)/documents/document/[documentId]';
+import EditDocumentRoute from '../../../app/(tabs)/(home,documents)/documents/document/edit';
 import { DataAccessProvider } from '../../../services/data-access/data-access-context';
 import { WritesBlockedError } from '../../../services/data-access/guarded-repositories';
 import { spyOnAlert } from '../../../test-support/alert-spy';

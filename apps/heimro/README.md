@@ -218,8 +218,18 @@ Expo Router, the routes in `app/` (spec → "Screens and navigation", #305):
   `wall/align` and `wall/fine-tune` (`reloadOnReturn={false}`): a failed read there would replace the form and lose its input.
   `floor/edit` switches it off too and reads its list again itself, so a failed read keeps the
   lock after an uncertain or broken save.
-- `app/(tabs)/documents/`: the stack of the Documents tab – `index` with the sections Dokumente
-  (filtered by kind and room), Geräte and Kontakte (`features/documents/`). Only the open section
+  The room detail also lists the documents and devices of the room (#479): `features/rooms/room-records.tsx`
+  shows the first five of each and all after a tap; "+ Dokument" and "+ Gerät" there open the forms
+  below with `roomId` as well, so they start with the room.
+- `app/(tabs)/(documents)/`: the stack of the Documents tab with its lists, `documents/index`. The
+  pages and forms of documents, contacts and devices lie in `app/(tabs)/(home,documents)/documents/`:
+  a shared route of Expo Router, so the same `/documents/…` path exists in the stacks of both tabs. A
+  push of it stays in the tab the user is in, and back from a document opened from its room leads to
+  the room. A link from outside that starts the app opens the Documents tab; while the app runs, it
+  opens in the Home tab if that is the open one. "Zurück zur Liste" on an error closes the page and
+  then opens the Documents tab, from either stack (`features/navigation/leave-to-documents.ts`). Both
+  layouts take the screens and their titles from `features/navigation/record-screens.tsx`.
+  `documents/index` has the sections Dokumente (filtered by kind and room), Geräte and Kontakte (`features/documents/`). Only the open section
   is read, so an unreadable contact never hides the documents. "+ Kontakt" opens
   `contact/new?propertyId=…`, a tap on a contact its page `contact/[contactId]` with everything
   linked to it, and "Bearbeiten" there `contact/edit?contactId=…` (`features/contacts/`, one form

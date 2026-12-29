@@ -1,6 +1,8 @@
 import { Stack } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
+import { recordScreens } from '../../../features/navigation/record-screens';
+
 /**
  * Keeps the overview below every screen of the stack. A direct link (`heimro://room/<id>`, the
  * camera button's jump into a wall) would otherwise open a stack with only that screen: no back
@@ -20,7 +22,9 @@ export const unstable_settings = { anchor: 'index' };
  * in the wall detail opens the before/after overlay of the wall (#252), and from there aligning its
  * two photos (#254) and adjusting a stored alignment by hand (#255), full screen as the photo
  * editor. The overview's camera button opens `photo/new` (#297); once the photo is saved, the page of
- * its wall takes that place. Every title goes through i18n, so no header shows a route name.
+ * its wall takes that place. The room detail opens the pages and forms of its documents and devices,
+ * shared with the Documents tab (#479). Every title goes through i18n, so no header shows a route
+ * name.
  */
 export default function HomeStackLayout() {
   const { t } = useTranslation();
@@ -71,6 +75,7 @@ export default function HomeStackLayout() {
           presentation: 'fullScreenModal',
         }}
       />
+      {recordScreens(t)}
     </Stack>
   );
 }

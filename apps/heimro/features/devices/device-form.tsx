@@ -51,14 +51,25 @@ export interface DeviceFormProps {
   /** Which device every try saves (`save-device.ts`). */
   readonly target: DeviceTarget;
   readonly repositories: Repositories;
+  /** The room a new device starts with, if any. */
+  readonly startRoomId?: EntityId | null;
   /** Gets the stored device, once; the caller leaves the form. */
   readonly onSaved: (device: Device) => void;
 }
 
 /** The form; it keeps the input across tries, so a retry never loses any. */
-export function DeviceForm({ device, propertyId, target, repositories, onSaved }: DeviceFormProps) {
+export function DeviceForm({
+  device,
+  propertyId,
+  target,
+  repositories,
+  startRoomId = null,
+  onSaved,
+}: DeviceFormProps) {
   const { t } = useTranslation();
-  const [input, setInput] = useState(() => deviceFormInput(device));
+  const [input, setInput] = useState(() =>
+    device === null ? { ...deviceFormInput(null), roomId: startRoomId } : deviceFormInput(device),
+  );
   // What was last read as stored, as an uncertain save may have landed; null if nobody can say.
   const [stored, setStored] = useState<DeviceFormInput | null>(input);
   // The day is checked once the user is done with it: every day is unreadable at first.

@@ -55,6 +55,8 @@ export interface PickedPdfFile extends Pick<PickedPdfControl<unknown>, 'step' | 
 export interface NewDocumentFormProps {
   readonly file: { readonly photo: VerifiedJpeg } | PickedPdfFile;
   readonly propertyId: EntityId;
+  /** The room the form starts with, or null. */
+  readonly startRoomId: EntityId | null;
   /** The data access the home was read from. */
   readonly access: ReadyDataAccess;
   readonly openSave: OpenNewDocumentSave;
@@ -70,6 +72,7 @@ const NO_ISSUES: DocumentIssues = Object.freeze({});
 export function NewDocumentForm({
   file,
   propertyId,
+  startRoomId,
   access,
   openSave,
   openStorageSettings,
@@ -77,7 +80,10 @@ export function NewDocumentForm({
   onClose,
 }: NewDocumentFormProps) {
   const { t } = useTranslation();
-  const [input, setInput] = useState(EMPTY_DOCUMENT_INPUT);
+  const [input, setInput] = useState<DocumentFormInput>(() => ({
+    ...EMPTY_DOCUMENT_INPUT,
+    roomId: startRoomId,
+  }));
   /** The fields the last try refused before anything was written. */
   const [refused, setRefused] = useState(NO_ISSUES);
   const links = useDocumentLinkChoices(access.repositories, propertyId);

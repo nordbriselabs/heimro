@@ -10,17 +10,17 @@ import { Alert, Linking } from 'react-native';
 
 import RootLayout from '../../app/_layout';
 import TabLayout from '../../app/(tabs)/_layout';
-import * as DocumentsStackLayout from '../../app/(tabs)/documents/_layout';
-import ContactDetailRoute from '../../app/(tabs)/documents/contact/[contactId]';
-import EditContactRoute from '../../app/(tabs)/documents/contact/edit';
-import CreateContactRoute from '../../app/(tabs)/documents/contact/new';
-import DeviceDetailRoute from '../../app/(tabs)/documents/device/[deviceId]';
-import EditDeviceRoute from '../../app/(tabs)/documents/device/edit';
-import CreateDeviceRoute from '../../app/(tabs)/documents/device/new';
-import DocumentDetailRoute from '../../app/(tabs)/documents/document/[documentId]';
-import EditDocumentRoute from '../../app/(tabs)/documents/document/edit';
-import NewDocumentRoute from '../../app/(tabs)/documents/document/new';
-import DocumentsTab from '../../app/(tabs)/documents/index';
+import * as DocumentsStackLayout from '../../app/(tabs)/(documents)/_layout';
+import DocumentsTab from '../../app/(tabs)/(documents)/documents/index';
+import ContactDetailRoute from '../../app/(tabs)/(home,documents)/documents/contact/[contactId]';
+import EditContactRoute from '../../app/(tabs)/(home,documents)/documents/contact/edit';
+import CreateContactRoute from '../../app/(tabs)/(home,documents)/documents/contact/new';
+import DeviceDetailRoute from '../../app/(tabs)/(home,documents)/documents/device/[deviceId]';
+import EditDeviceRoute from '../../app/(tabs)/(home,documents)/documents/device/edit';
+import CreateDeviceRoute from '../../app/(tabs)/(home,documents)/documents/device/new';
+import DocumentDetailRoute from '../../app/(tabs)/(home,documents)/documents/document/[documentId]';
+import EditDocumentRoute from '../../app/(tabs)/(home,documents)/documents/document/edit';
+import NewDocumentRoute from '../../app/(tabs)/(home,documents)/documents/document/new';
 import * as MoreStackLayout from '../../app/(tabs)/more/_layout';
 import BackupRoute from '../../app/(tabs)/more/backup';
 import MoreTab from '../../app/(tabs)/more/index';
@@ -46,6 +46,7 @@ import NewPhotoRoute from '../../app/(tabs)/(home)/photo/new';
 import PhotoEditorRoute from '../../app/(tabs)/(home)/photo/markings';
 import { format } from '../../i18n/format';
 import * as dataAccessContext from '../../services/data-access/data-access-context';
+import { liveDataAccess } from '../../services/data-access/live-data-access';
 import { discardLiveDocumentCopies } from '../../services/documents/expo-document-copies';
 import { spyOnAlert } from '../../test-support/alert-spy';
 import { fakeContactStore } from '../../test-support/fake-contact-store';
@@ -170,7 +171,10 @@ jest.mock('../../services/data-access/live-data-access', () => {
                 }),
               );
             },
+            // The room detail; tested with entries in room-records.test.tsx.
+            listByRoom: () => [],
           },
+          device: { listByRoom: () => [] },
         },
       };
       return held;
@@ -263,17 +267,17 @@ const ROUTES = {
   '(tabs)/(home)/photo/new': NewPhotoRoute,
   '(tabs)/(home)/photo/markings': PhotoEditorRoute,
   '(tabs)/search': SearchTab,
-  '(tabs)/documents/_layout': DocumentsStackLayout,
-  '(tabs)/documents/index': DocumentsTab,
-  '(tabs)/documents/document/[documentId]': DocumentDetailRoute,
-  '(tabs)/documents/document/new': NewDocumentRoute,
-  '(tabs)/documents/document/edit': EditDocumentRoute,
-  '(tabs)/documents/contact/[contactId]': ContactDetailRoute,
-  '(tabs)/documents/contact/new': CreateContactRoute,
-  '(tabs)/documents/contact/edit': EditContactRoute,
-  '(tabs)/documents/device/[deviceId]': DeviceDetailRoute,
-  '(tabs)/documents/device/new': CreateDeviceRoute,
-  '(tabs)/documents/device/edit': EditDeviceRoute,
+  '(tabs)/(documents)/_layout': DocumentsStackLayout,
+  '(tabs)/(documents)/documents/index': DocumentsTab,
+  '(tabs)/(home,documents)/documents/document/[documentId]': DocumentDetailRoute,
+  '(tabs)/(home,documents)/documents/document/new': NewDocumentRoute,
+  '(tabs)/(home,documents)/documents/document/edit': EditDocumentRoute,
+  '(tabs)/(home,documents)/documents/contact/[contactId]': ContactDetailRoute,
+  '(tabs)/(home,documents)/documents/contact/new': CreateContactRoute,
+  '(tabs)/(home,documents)/documents/contact/edit': EditContactRoute,
+  '(tabs)/(home,documents)/documents/device/[deviceId]': DeviceDetailRoute,
+  '(tabs)/(home,documents)/documents/device/new': CreateDeviceRoute,
+  '(tabs)/(home,documents)/documents/device/edit': EditDeviceRoute,
   '(tabs)/more/_layout': MoreStackLayout,
   '(tabs)/more/index': MoreTab,
   '(tabs)/more/backup': BackupRoute,
@@ -383,6 +387,44 @@ describe('navigation', () => {
       access.mockRestore();
     }
   });
+
+  it.each([
+    ['back to the room', () => act(() => router.back()), `/room/${KITCHEN_ID}`],
+    ['another tab', () => fireEvent.press(screen.getByLabelText('Mehr')), '/more'],
+  ])(
+    'deletes the copy of a document opened from its room when the user leaves for %s (#479)',
+    async (_name, leave, target) => {
+      const start = liveDataAccess();
+      if (start.kind !== 'ready') throw new Error('test: the start is not ready');
+      const documentId = '01900000-0000-7000-8000-0000000000f1';
+      const document = syntheticDocument(documentId, HOUSE_ID, {
+        title: 'Rechnung Herd',
+        roomId: KITCHEN_ID,
+      });
+      const repositories = {
+        ...start.repositories,
+        document: { listByRoom: () => [document], findById: () => document },
+      } as unknown as typeof start.repositories;
+      const access = jest
+        .spyOn(dataAccessContext, 'useDataAccess')
+        .mockReturnValue({ ...start, repositories });
+      const discard = jest.mocked(discardLiveDocumentCopies).mockClear();
+      try {
+        const renderedRouter = await renderRouter(ROUTES, { initialUrl: `/room/${KITCHEN_ID}` });
+        await fireEvent.press(screen.getByRole('button', { name: /^Rechnung Herd/ }));
+        expect(renderedRouter.getPathname()).toBe(`/documents/document/${documentId}`);
+        expect(renderedRouter.getSegments()).toContain('(home)');
+        expect(discard).not.toHaveBeenCalled();
+
+        await leave();
+
+        expect(renderedRouter.getPathname()).toBe(target);
+        expect(discard).toHaveBeenCalledTimes(1);
+      } finally {
+        access.mockRestore();
+      }
+    },
+  );
 
   it('leads from the Documents tab to creating a home, also while Home shows another screen', async () => {
     const access = jest

@@ -71,7 +71,8 @@ export const de = {
     notCreated:
       'Nicht gespeichert. Heimro hat nachgesehen: Der Raum ist noch nicht angelegt. Erneut „{{save}}“ tippen.',
   },
-  // The walls of the room detail (screen "Room detail", F1 point 4); each wall opens its detail.
+  // The room detail (screen "Room detail", F1 point 4): its walls, each opens its detail, and below
+  // its documents and devices.
   roomDetail: {
     wallsTitle: 'Wände',
     noWalls: 'In diesem Raum gibt es noch keine Wände. Mit „Wand anlegen“ die erste anlegen.',
@@ -87,6 +88,17 @@ export const de = {
     wallLabel_one: '{{wall}}, {{number}} Foto',
     wallLabel_other: '{{wall}}, {{number}} Fotos',
     wallLabelNoPhotos: '{{wall}}, noch keine Fotos',
+    // The documents and devices in the room (#479). A long section shows its first entries, and a
+    // button for all of them; `number` is their count formatted with `format.number`.
+    documentsTitle: 'Dokumente',
+    noDocuments:
+      'In diesem Raum gibt es noch keine Dokumente. Mit „+ Dokument“ das erste hinzufügen.',
+    allDocuments: 'Alle {{number}} Dokumente anzeigen',
+    fewerDocuments: 'Weniger Dokumente anzeigen',
+    devicesTitle: 'Geräte',
+    noDevices: 'In diesem Raum gibt es noch keine Geräte. Mit „+ Gerät“ das erste anlegen.',
+    allDevices: 'Alle {{number}} Geräte anzeigen',
+    fewerDevices: 'Weniger Geräte anzeigen',
   },
   // Creating a wall in a room with a free name (F1 point 4), reached from the room detail. A
   // suggestion is stored as the wall's name; the suggestions are the ones the room does not have
