@@ -264,6 +264,11 @@ Expo Router, the routes in `app/` (spec → "Screens and navigation", #305):
   all, and leaving asks "Dokument verwerfen?". The room, the contact and the day come from parts the
   document's form uses too: `features/documents/link-fields.tsx`, `features/ui/choice-field.tsx`
   and `features/ui/day-text.ts` (reads "3.2.2027" as a day; never the output of `format`).
+- `documents/warranties` in the same stack (#480): every document with an end of its warranty, in the
+  groups "ends in the next 30 days", "still runs" and "expired". The button above the documents leads
+  there and says how many end soon. `features/documents/warranty-groups.ts` compares calendar days as
+  text, with today passed in; `use-today.ts` reads the device's day again on every return to the
+  screen or the app, so the groups are right after midnight. No notifications.
 - `features/ui/theme.ts`: colours, font sizes, spacing and corners in one place, named after their
   task (#634). Its test checks the contrast of every text on every surface it may stand on; a new
   colour has to be added there. Screens still move over to it (#623).

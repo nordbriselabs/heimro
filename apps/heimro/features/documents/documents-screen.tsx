@@ -6,17 +6,14 @@
  * contact can be added (#472) and opened (#473), a device (#474) and a document (#475, #476) as well.
  */
 import type { Contact, EntityId } from '@nordbrise/home-core';
-import type { ParseKeys } from 'i18next';
 import { router } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { useDataAccess } from '../../services/data-access/data-access-context';
-import { repositoryErrorKeys } from '../../services/data-access/repository-error-message';
 import { RepairFailedNotice } from '../backup/repair-failed-notice';
 import { useRepairProblem } from '../backup/repair-problem-context';
-import { StartFailedNotice } from '../backup/start-failed-notice';
 import { useOpenOnce } from '../navigation/use-open-once';
 import { useReloadOnReturn } from '../navigation/use-reload-on-return';
 import { ActionButton } from '../ui/action-button';
@@ -28,11 +25,9 @@ import {
   type DeviceEntry,
   type DocumentsSection,
 } from './documents-tab';
+import { HomeProblemView } from './home-problem';
 import { RecordList } from './record-list';
 import { deviceRow } from './record-rows';
-
-/** The route of Home, whose form creates the first home. */
-const HOME_ROUTE = '/';
 
 const CREATE_CONTACT_ROUTE = '/documents/contact/new';
 const CONTACT_ROUTE = '/documents/contact/[contactId]';
@@ -41,17 +36,6 @@ const DEVICE_ROUTE = '/documents/device/[deviceId]';
 
 /** Android's minimum touch target, as in `ActionButton`. */
 const MIN_TOUCH_TARGET = 48;
-
-/** A key the message view shows; none of them takes a value. */
-type MessageKey = Extract<
-  ParseKeys,
-  | 'documentsTab.noPropertyTitle'
-  | 'documentsTab.noProperty'
-  | 'documentsTab.createProperty'
-  | `dataAccess.error.${string}`
-  | 'routeEntity.dataUnavailableTitle'
-  | 'routeEntity.dataUnavailable'
->;
 
 /** Shows the open section, or why it cannot, with a next step. */
 export function DocumentsScreen() {
@@ -75,26 +59,8 @@ export function DocumentsScreen() {
 
   switch (load.kind) {
     case 'data-unavailable':
-      if (access.kind === 'unavailable' && access.reason === 'data-folder-unexpected') {
-        return <StartFailedNotice />;
-      }
-      return (
-        <MessageView
-          title="routeEntity.dataUnavailableTitle"
-          message="routeEntity.dataUnavailable"
-        />
-      );
     case 'no-property':
-      return (
-        <MessageView
-          title="documentsTab.noPropertyTitle"
-          message="documentsTab.noProperty"
-          action={{
-            label: 'documentsTab.createProperty',
-            onPress: () => router.dismissTo(HOME_ROUTE),
-          }}
-        />
-      );
+      return <HomeProblemView problem={load} onRetry={reload} />;
     default:
       return (
         <View style={styles.screen}>
@@ -115,7 +81,7 @@ export function DocumentsScreen() {
             <ContactList contacts={load.contacts} propertyId={load.propertyId} />
           ) : null}
           {/* The tabs stay above it: another section may still be readable. */}
-          {load.kind === 'failed' ? <ReadFailure error={load.error} onRetry={reload} /> : null}
+          {load.kind === 'failed' ? <HomeProblemView problem={load} onRetry={reload} /> : null}
         </View>
       );
   }
@@ -237,44 +203,6 @@ function ContactList({
   );
 }
 
-/** The message for an error the repository threw, with a retry where reading again can help. */
-function ReadFailure({
-  error,
-  onRetry,
-}: {
-  readonly error: unknown;
-  readonly onRetry: () => void;
-}) {
-  const { title, message, action } = repositoryErrorKeys(error);
-  // A read never fails for lack of storage (only a write maps to `manage-storage`); should it
-  // anyhow, reading again is no fix, so the screen offers no button.
-  const retry =
-    action !== null && action.kind !== 'manage-storage'
-      ? { label: action.label, onPress: onRetry }
-      : null;
-  return <MessageView title={title} message={message} action={retry} />;
-}
-
-interface MessageViewProps {
-  readonly title: MessageKey;
-  readonly message: MessageKey;
-  readonly action?: { readonly label: MessageKey; readonly onPress: () => void } | null;
-}
-
-/** A state without a list: title, message and an optional button with the next step. */
-function MessageView({ title, message, action = null }: MessageViewProps) {
-  const { t } = useTranslation();
-  return (
-    <View style={styles.message}>
-      <Text accessibilityRole="header" style={styles.messageTitle}>
-        {t(title)}
-      </Text>
-      <Text style={styles.messageText}>{t(message)}</Text>
-      {action === null ? null : <ActionButton label={t(action.label)} onPress={action.onPress} />}
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   actions: { paddingHorizontal: 16, paddingTop: 16 },
@@ -292,7 +220,4 @@ const styles = StyleSheet.create({
   tabText: { fontSize: 16, color: '#555555', textAlign: 'center' },
   // Bold as well, so the colour is never the only difference.
   tabTextSelected: { color: '#1A1A1A', fontWeight: '600' },
-  message: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24 },
-  messageTitle: { fontSize: 20, fontWeight: 'bold', textAlign: 'center' },
-  messageText: { textAlign: 'center' },
 });

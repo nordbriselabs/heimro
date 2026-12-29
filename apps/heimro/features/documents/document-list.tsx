@@ -23,6 +23,8 @@ import { useOpenDocumentOrCreate } from './open-document';
 import { RecordList, type OpenRow } from './record-list';
 import { documentRow } from './record-rows';
 import { roomLabel } from './room-label';
+import { useToday } from './use-today';
+import { countEndingSoon, SOON_DAYS } from './warranty-groups';
 
 /** Android's minimum touch target, as in `ActionButton`. */
 const MIN_TOUCH_TARGET = 48;
@@ -38,10 +40,23 @@ export interface DocumentListProps {
   readonly onFilter: (filter: DocumentFilter) => void;
 }
 
-/** "+ Dokument", which stays above the list as "+ Gerät" does, and the documents. */
+/**
+ * "+ Dokument" and the way to the warranties (#480), which stay above the list as "+ Gerät" does, and
+ * the documents. The way there says how many warranties end soon, whatever the filter hides.
+ */
 export function DocumentList({ propertyId, ...list }: DocumentListProps) {
   const { t } = useTranslation();
-  const { openDocument, createDocument } = useOpenDocumentOrCreate();
+  const { openDocument, createDocument, openWarranties } = useOpenDocumentOrCreate();
+  const today = useToday();
+  const soon = countEndingSoon(
+    list.documents.map(({ warrantyUntil }) => warrantyUntil),
+    today,
+  );
+  const count = {
+    count: soon,
+    number: format.number(soon),
+    days: format.number(SOON_DAYS),
+  };
   return (
     <View style={styles.screen}>
       <View style={styles.actions}>
@@ -50,6 +65,21 @@ export function DocumentList({ propertyId, ...list }: DocumentListProps) {
           accessibilityLabel={t('documentsTab.createDocumentLabel')}
           onPress={() => createDocument(propertyId)}
         />
+        {soon === 0 ? (
+          <ActionButton
+            kind="secondary"
+            label={t('warranties.open')}
+            accessibilityLabel={t('warranties.openLabel')}
+            onPress={openWarranties}
+          />
+        ) : (
+          <ActionButton
+            kind="secondary"
+            label={t('warranties.endingSoon', count)}
+            accessibilityLabel={t('warranties.endingSoonLabel', count)}
+            onPress={openWarranties}
+          />
+        )}
       </View>
       <FilteredDocuments {...list} openDocument={openDocument} />
     </View>
@@ -159,7 +189,7 @@ function FilterChoice<Value>({ label, chosen, options, onChoose }: FilterChoiceP
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  actions: { paddingHorizontal: 16, paddingTop: 16 },
+  actions: { gap: 8, paddingHorizontal: 16, paddingTop: 16 },
   filters: { gap: 8 },
   options: { flexDirection: 'row', gap: 8 },
   option: {
