@@ -334,10 +334,10 @@ async function manifestOf(
 
 /**
  * The manifest in `source`, or null if it is invalid or in an unknown format. One with a schema
- * newer than the app (safe mode) is read again at its own schema version: the list of files does not
- * depend on it.
+ * newer than the app (safe mode) is read again at its own schema version: neither the list of files nor
+ * the time depends on it.
  */
-async function readManifest(source: ZipByteSource): Promise<BackupManifest | null> {
+export async function readManifest(source: ZipByteSource): Promise<BackupManifest | null> {
   const bytes = await readBackupManifestBytes(source);
   if (!bytes.ok) return null;
   const fileSize = source.size;

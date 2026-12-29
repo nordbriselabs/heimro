@@ -21,6 +21,8 @@ export interface StoredZipContent {
   readonly missingFiles?: readonly string[];
   /** The schema version of its database; 1 unless given. */
   readonly schemaVersion?: number;
+  /** The time in its manifest, ms UTC; 1 unless given. */
+  readonly createdAt?: number;
 }
 
 /** The synthetic content of every entry. No digest in the manifest fits it: no test here checks. */
@@ -31,11 +33,12 @@ export function storedZip({
   files = [],
   missingFiles = [],
   schemaVersion = 1,
+  createdAt = 1,
 }: StoredZipContent = {}): Uint8Array {
   const paths = ['database.sqlite', ...files.map((path) => `files/${path}`)];
   const manifest = encodeBackupManifest({
     schemaVersion,
-    createdAt: 1,
+    createdAt,
     app: { id: 'test.synthetic', version: '1.0.0' },
     entries: paths.map((path) => ({
       path,

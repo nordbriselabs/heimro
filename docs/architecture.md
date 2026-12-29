@@ -179,6 +179,8 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   path in `<cache>/shared-backup/` for each share, directly under the data lock, and it is deleted
   like the support data (start cleanup step 1b). `cache-copies.ts` holds the one
   link-safe removal rule for these two folders and `<cache>/document-out/` (document copies, below).
+  `safety-backup-list.ts` (#497) only reads and lists `safety.zip` and every `kept-<ms>.zip` with date,
+  size and the fingerprint by which a delete recognises the shown ZIP; no screen uses it yet (#514).
   If the start ended as `data-folder-unexpected`, Home leads
   to this screen (`start-failed-notice.tsx`), which offers the same ways out at once and no backup;
   support data then also packs the copies in `snapshots/` (ADR-0051).
