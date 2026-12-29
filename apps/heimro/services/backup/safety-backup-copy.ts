@@ -249,12 +249,12 @@ export function removeSharedBackups(files: CacheCopyFiles): void {
 }
 
 /** `<document>/backups/safety/`. */
-function safetyFolder(documentDirectory: string): string {
+export function safetyFolder(documentDirectory: string): string {
   return joinPath(joinPath(documentDirectory, BACKUPS_FOLDER), SAFETY_BACKUPS_FOLDER);
 }
 
 /** The path of `backup` in `backups/safety/`: `pending.zip`, `safety.zip` or `kept-<ms>.zip`. */
-function safetyZipPath(documentDirectory: string, backup: SafetyBackup): string {
+export function safetyZipPath(documentDirectory: string, backup: SafetyBackup): string {
   return joinPath(safetyFolder(documentDirectory), zipNameOf(backup));
 }
 
