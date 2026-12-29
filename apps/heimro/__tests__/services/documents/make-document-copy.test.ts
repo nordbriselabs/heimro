@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, jest } from '@je
 import { DOCUMENT_KINDS, STORAGE_RESERVE_BYTES } from '@nordbrise/home-core';
 
 import { MAX_JPEG_SEGMENTS } from '../../../domain/photos/jpeg-structure';
-import { createDataLock } from '../../../services/backup/data-lock';
+import { createDataLock, type DataLock } from '../../../services/backup/data-lock';
 import { createNobleSha256 } from '../../../services/backup/sha256';
 import {
   DOCUMENT_COPY_BASE_NAMES,
@@ -317,6 +317,49 @@ describe('makeDocumentCopy: the data lock', () => {
     copyOf(await copying);
 
     expect(seen).toEqual([true, false]);
+    expect(lock.isBusy()).toBe(false);
+  });
+
+  /** An operation that holds `lock` until the returned function is called. */
+  function occupy(lock: DataLock): () => void {
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    void lock.runExclusive(() => held, { blocksWrites: false });
+    return release;
+  }
+
+  it('says that it waits only while another operation holds the lock', async () => {
+    store(PDF, PDF_BYTES);
+    const phases: string[] = [];
+    const onPhase = (phase: string): void => void phases.push(phase);
+    const lock = createDataLock();
+
+    copyOf(await makeCopy(PDF, {}, { lock, onPhase }));
+    expect(phases).toEqual(['working']);
+
+    phases.length = 0;
+    const release = occupy(lock);
+    const copying = makeCopy(PDF, {}, { lock, onPhase });
+    expect(phases).toEqual(['waiting']);
+    release();
+    copyOf(await copying);
+    expect(phases).toEqual(['waiting', 'working']);
+  });
+
+  it('touches nothing if the user left while it waited', async () => {
+    store(PDF, PDF_BYTES);
+    const lock = createDataLock();
+    const release = occupy(lock);
+    const signal = { aborted: false };
+    const onPhase = jest.fn();
+    const copying = makeCopy(PDF, {}, { lock, signal, onPhase });
+    signal.aborted = true;
+    release();
+
+    expect(await copying).toEqual({ ok: false, failure: { code: 'cancelled' } });
+    expect(onPhase.mock.calls).toEqual([['waiting']]);
+    expect(revokeGrants).not.toHaveBeenCalled();
+    expect(container().cacheEntries()).toEqual([]);
     expect(lock.isBusy()).toBe(false);
   });
 });

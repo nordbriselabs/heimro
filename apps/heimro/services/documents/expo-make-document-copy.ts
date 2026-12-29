@@ -14,13 +14,18 @@ import { reportCopiesInDevelopment } from './expo-document-copies';
 import { revokeGrants } from './expo-document-viewer';
 import {
   makeDocumentCopy,
+  type DocumentCopyRequest,
   type DocumentCopyResult,
   type DocumentToCopy,
 } from './make-document-copy';
 
 /** `makeDocumentCopy` on the device. Rejects only if the app's own folders have no usable path. */
-export async function makeLiveDocumentCopy(document: DocumentToCopy): Promise<DocumentCopyResult> {
+export async function makeLiveDocumentCopy(
+  document: DocumentToCopy,
+  request?: DocumentCopyRequest,
+): Promise<DocumentCopyResult> {
   return makeDocumentCopy({
+    ...request,
     document,
     dataDirectory: joinPath(fileUriToPath(Paths.document.uri), DATA_FOLDER),
     files: createExpoSupportDataFiles(),
