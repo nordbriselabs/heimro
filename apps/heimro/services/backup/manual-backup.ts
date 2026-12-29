@@ -89,7 +89,8 @@ export interface CreatedBackup {
   /**
    * The previous backups that stay because nothing shows that they were made from the current
    * database while that was fully synced (ADR-0054 §2, addendum of #438), or null if there is none.
-   * They may be the last copy of some data. The screen does not show them yet (ADR-0054 §3).
+   * They may be the last copy of some data. One can be in `protectedBackups` or `unprotectedBackups`
+   * too.
    */
   readonly otherDataBackups: ProtectedBackups | null;
   /**

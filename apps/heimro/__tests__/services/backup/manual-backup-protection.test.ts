@@ -421,6 +421,69 @@ describe('the replaceable folders of the plan', () => {
     },
   );
 
+  // It stays because of a failed read, not because it is known to be foreign (#499).
+  describe('and an origin marker that cannot be read', () => {
+    async function planWithUnreadableOrigin(arrange: (files: FakeFiles) => void) {
+      const files = backupFiles();
+      arrange(files);
+      files.addFile(originOf(1000));
+      files.failOn('kind', originOf(1000));
+
+      return planProtection({
+        files,
+        manualFolder: MANUAL,
+        newFolder: folderOf(9000),
+        missingFiles: [],
+        origin: { markerFile: SYNCED_ORIGIN, mode: 'normal' },
+        reportError: () => undefined,
+      });
+    }
+    const NONE: ProtectionPlan = {
+      alreadyProtected: [],
+      toProtect: [],
+      fromOtherData: [],
+      replaceable: [],
+      notProtected: [],
+    };
+    const addUnjudged = (files: FakeFiles): void => files.addLink(normalMarkOf(1000));
+
+    it('name a folder without a ZIP as not protected and let it stay', async () => {
+      const plan = await planWithUnreadableOrigin(addUnjudged);
+
+      expect(plan).toEqual({ ...NONE, notProtected: [1000] });
+    });
+
+    it('name it once if its keep.mark cannot be checked either', async () => {
+      const plan = await planWithUnreadableOrigin((files) => {
+        addUnjudged(files);
+        files.failOn('kind', keepMarkOf(1000));
+      });
+
+      expect(plan).toEqual({ ...NONE, notProtected: [1000] });
+    });
+
+    it('do not name a folder without a ZIP that has a keep.mark', async () => {
+      const plan = await planWithUnreadableOrigin((files) => {
+        addUnjudged(files);
+        files.addFile(keepMarkOf(1000));
+      });
+
+      expect(plan).toEqual(NONE);
+    });
+
+    it('protect a folder with a ZIP as made from other data', async () => {
+      const plan = await planWithUnreadableOrigin((files) =>
+        files.addFile(zipOf(1000), storedZip()),
+      );
+
+      expect(plan).toEqual({
+        ...NONE,
+        toProtect: [folderOf(1000)],
+        fromOtherData: [folderOf(1000)],
+      });
+    });
+  });
+
   describe('and a folder that cannot be judged', () => {
     const addZip = (files: FakeFiles): void => files.addFile(zipOf(1000), storedZip());
     const addOrigin = (files: FakeFiles): void => files.addFile(originOf(1000));
@@ -652,6 +715,23 @@ describe.each(['normal', 'safe'] as const)('manual backups in %s mode', (mode) =
     await backUp(files, 3000, { ...BOTH, mode });
 
     expect(backupsIn(files)).toEqual(['1000+keep', '3000']);
+  });
+
+  it('names and keeps a folder without a ZIP whose origin marker it cannot read', async () => {
+    const files = backupFiles();
+    files.addLink(`${folderOf(1000)}/normal-mode.mark`);
+    files.addFile(originOf(1000));
+    files.failOn('kind', originOf(1000));
+
+    const { outcome } = await backUp(files, 2000, { ...BOTH, mode });
+
+    expect(outcome).toMatchObject({
+      status: 'done',
+      fromOtherData: [],
+      warnings: [notProtected(1000)],
+    });
+    expect(backupsIn(files)).toEqual(['1000', '2000']);
+    expect(files.entries()).toContain(`backups/manual/1000/${SYNCED_ORIGIN}`);
   });
 
   it('leaves no folder behind when a backup without the sync fails later', async () => {

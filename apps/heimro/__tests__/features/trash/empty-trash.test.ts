@@ -156,7 +156,7 @@ describe('confirmAndEmptyTrash', () => {
     expect(shown[0]).toMatchObject({
       title: 'Papierkorb leeren?',
       message:
-        'Alles im Papierkorb wird mit 4 Fotos und 1 Dokument endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch.',
+        'Alles im Papierkorb wird mit 4 Fotos und 1 Dokument endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch. Auch ältere Datenbestände auf diesem Gerät können es noch enthalten.',
       dismissChoice: 'cancel',
     });
     expect(shown[0]?.buttons.map((button) => button.style)).toEqual(['cancel', 'destructive']);

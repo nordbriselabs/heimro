@@ -145,7 +145,7 @@ describe('confirmAndPurge', () => {
     expect(shown[0]).toEqual({
       title: 'Endgültig löschen?',
       message:
-        'Der Eintrag wird mit 3 Fotos und 1 Dokument endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten ihn noch.',
+        'Der Eintrag wird mit 3 Fotos und 1 Dokument endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten ihn noch. Auch ältere Datenbestände auf diesem Gerät können ihn noch enthalten.',
       buttons: [
         { choice: 'cancel', label: 'Abbrechen', style: 'cancel' },
         { choice: 'purge', label: 'Endgültig löschen', style: 'destructive' },
@@ -169,43 +169,43 @@ describe('confirmAndPurge', () => {
       'a photo alone',
       'photo',
       { photo: 1 },
-      'Dieses Foto wird endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch.',
+      'Dieses Foto wird endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch. Auch ältere Datenbestände auf diesem Gerät können es noch enthalten.',
     ],
     [
       'a photo with documents',
       'photo',
       { photo: 1, document: 2, annotation: 3 },
-      'Dieses Foto wird mit 2 Dokumenten endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch.',
+      'Dieses Foto wird mit 2 Dokumenten endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch. Auch ältere Datenbestände auf diesem Gerät können es noch enthalten.',
     ],
     [
       'a photo with another photo and a document',
       'photo',
       { photo: 2, document: 1 },
-      'Dieses Foto wird mit 1 weiteren Foto und 1 Dokument endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch.',
+      'Dieses Foto wird mit 1 weiteren Foto und 1 Dokument endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch. Auch ältere Datenbestände auf diesem Gerät können es noch enthalten.',
     ],
     [
       'a document alone',
       'document',
       { document: 1 },
-      'Dieses Dokument wird endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch.',
+      'Dieses Dokument wird endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch. Auch ältere Datenbestände auf diesem Gerät können es noch enthalten.',
     ],
     [
       'a document with photos and other documents',
       'document',
       { document: 3, photo: 1 },
-      'Dieses Dokument wird mit 1 Foto und 2 weiteren Dokumenten endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch.',
+      'Dieses Dokument wird mit 1 Foto und 2 weiteren Dokumenten endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch. Auch ältere Datenbestände auf diesem Gerät können es noch enthalten.',
     ],
     [
       'a document with one other document',
       'document',
       { document: 2 },
-      'Dieses Dokument wird mit 1 weiteren Dokument endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch.',
+      'Dieses Dokument wird mit 1 weiteren Dokument endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch. Auch ältere Datenbestände auf diesem Gerät können es noch enthalten.',
     ],
     [
       'a photo whose counts miss itself',
       'photo',
       {},
-      'Dieses Foto wird endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch.',
+      'Dieses Foto wird endgültig gelöscht. Das lässt sich nicht rückgängig machen. Backups, die vorher erstellt wurden, enthalten es noch. Auch ältere Datenbestände auf diesem Gerät können es noch enthalten.',
     ],
   ] as const)(
     'names %s as the item itself and only other counts that are not zero',

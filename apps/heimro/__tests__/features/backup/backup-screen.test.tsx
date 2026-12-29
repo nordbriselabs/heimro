@@ -683,6 +683,51 @@ describe('protected backups after a backup with missing files', () => {
   });
 });
 
+// ADR-0054 §3 (#499). Sharing and deleting them is not part of this message.
+describe('earlier backups that stay because they may come from other data', () => {
+  const OTHER_DATA = { count: 1, takenAt: PREVIOUS_MS, shareablePath: PREVIOUS_ZIP };
+  const ONE = `Das Backup vom ${PREVIOUS_MOMENT} bleibt auf diesem Gerät, weil es vielleicht aus anderen Daten stammt als denen, die jetzt in Heimro sind. Es belegt weiter Speicher.`;
+  const SEVERAL_REASONS = /^Ein früheres Backup kann aus mehreren Gründen bleiben/;
+
+  it('names one by its date, and says which backup to share', async () => {
+    await endWith(createdWith({ otherDataBackups: OTHER_DATA }));
+
+    expect(screen.getByText(ONE)).toBeOnTheScreen();
+    expect(screen.queryByText(SEVERAL_REASONS)).toBeNull();
+    expect(screen.getByText(/^Das neue Backup jetzt teilen/)).toBeOnTheScreen();
+    expect(button(SHARE_NEW)).toBeOnTheScreen();
+    expect(noButton('Teilen')).toBeNull();
+    expect(noButton(SHARE_PREVIOUS)).toBeNull();
+    expect(noButton(SUPPORT)).toBeNull();
+  });
+
+  it('counts several and names the newest', async () => {
+    await endWith(createdWith({ otherDataBackups: { ...OTHER_DATA, count: 3 } }));
+
+    expect(
+      screen.getByText(
+        `3 frühere Backups bleiben auf diesem Gerät, weil sie vielleicht aus anderen Daten stammen als denen, die jetzt in Heimro sind. Sie belegen weiter Speicher. Das neueste davon ist vom ${PREVIOUS_MOMENT}.`,
+      ),
+    ).toBeOnTheScreen();
+  });
+
+  it.each([
+    ['protected for missing files', { missingFiles: 1, protectedBackups: OTHER_DATA }],
+    ['not protected', { unprotectedBackups: OTHER_DATA }],
+  ])('says that one can be named twice next to one %s', async (_case, others) => {
+    await endWith(createdWith({ otherDataBackups: OTHER_DATA, ...others }));
+
+    expect(screen.getByText(ONE)).toBeOnTheScreen();
+    expect(screen.getByText(SEVERAL_REASONS)).toBeOnTheScreen();
+  });
+
+  it('says nothing when there is none', async () => {
+    await endWith(CREATED);
+
+    expect(screen.queryByText(/aus anderen Daten/)).toBeNull();
+  });
+});
+
 describe('a failed share of the new backup next to a protected one', () => {
   it('says that it was the new backup', async () => {
     const protectedBackups = { count: 1, takenAt: PREVIOUS_MS, shareablePath: PREVIOUS_ZIP };
@@ -760,6 +805,32 @@ describe('a previous backup that could not be protected', () => {
     expect(screen.queryByRole('button', { name: /^Backup vom .* teilen/ })).toBeNull();
     expect(button(SHARE_NEW)).toBeOnTheScreen();
     expect(button(SUPPORT)).toBeOnTheScreen();
+  });
+
+  // Closing Heimro leaves this page, and the new backup can be shared only here (#499).
+  it.each(['all', 'not-synced'] as const)(
+    'says before the restart that the new backup is complete and to be shared now, for %s',
+    async (unprotectedBackups) => {
+      await endWith(unprotected(unprotectedBackups));
+
+      expect(
+        screen.getByText(
+          'Das gerade erstellte Backup ist vollständig. Es jetzt teilen und an einem anderen Ort ablegen, bevor Heimro geschlossen wird.',
+        ),
+      ).toBeOnTheScreen();
+      expect(screen.getByText(NEXT_ALL)).toBeOnTheScreen();
+    },
+  );
+
+  it('never calls the new backup complete if files are missing', async () => {
+    await endWith(createdWith({ missingFiles: 1, unprotectedBackups: 'all' }));
+
+    expect(screen.queryByText(/ist vollständig/)).toBeNull();
+    expect(
+      screen.getByText(
+        /^Das gerade erstellte Backup enthält alles außer den fehlenden Fotos oder Dokumenten[.] Es jetzt teilen/,
+      ),
+    ).toBeOnTheScreen();
   });
 
   // Later backups do not replace the new one then, so none can delete the file being read (#447).

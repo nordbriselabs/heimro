@@ -611,5 +611,14 @@ Risks 3 to 5 of the addendum of #425 stay, and:
 - **Not checked:** anything on a device, a real power loss, and the time of a flush. No test shows that a sync reaches the
   drive.
 
+## Addendum 2026-12-29: the screen names these backups (#499)
+
+- **Section 3:** after a backup, the screen now shows `otherDataBackups`: how many stay and the date of the newest. It offers
+  no share or delete there; that belongs to the list of kept backups. Such a backup can be named for another reason as well,
+  so a sentence says that one backup can be named more than once.
+- **Point 4 of the addendum of #402** also covers an unjudged folder without a `*.zip` whose origin marker cannot be read:
+  the result names it, unless it has a `keep.mark`. Until now it stayed without a word. A link in place of the marker still
+  counts as another origin. What B8 may delete does not change.
+
 [apple-fcntl]: https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/fcntl.2.html
 [linux-fsync]: https://man7.org/linux/man-pages/man2/fsync.2.html
