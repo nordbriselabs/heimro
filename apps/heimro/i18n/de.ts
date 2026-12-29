@@ -1682,6 +1682,13 @@ export const de = {
       share: 'Teilen',
       shareNew: 'Neues Backup teilen',
     },
+    // Instead of `created.title` and its claims, if the end of the new file did not read back intact
+    // (#665). Never "geprüft" or "vollständig" here, and no share: the check before it refuses the file.
+    damagedEnd: {
+      title: 'Neues Backup vielleicht beschädigt',
+      message:
+        'Heimro konnte die Datei des neuen Backups nach dem Speichern nicht fehlerfrei lesen. Vielleicht lässt es sich nicht wiederherstellen, deshalb bietet Heimro das Teilen dafür nicht an. Die Daten in Heimro sind unverändert, und das neue Backup hat kein früheres ersetzt. Dieses Backup nicht als einzige Kopie nutzen und ein neues erstellen. Kommt dieser Hinweis dann wieder, den Support kontaktieren.',
+    },
     // With the time, so two backups of the same day are not mixed up.
     moment: '{{date}}, {{time}} Uhr',
     sharePrevious: 'Backup vom {{moment}} teilen',
@@ -1751,6 +1758,9 @@ export const de = {
       // The full sync before a backup ends was not possible (ADR-0054, addenda of #425 and #438).
       notSynced:
         'Heimro konnte nicht sicherstellen, dass die neuesten Einträge dauerhaft auf diesem Gerät gespeichert sind. Das neue Backup enthält sie. Es hat vorsichtshalber aber kein früheres ersetzt, und auch spätere Backups ersetzen es nicht. Es belegt deshalb weiter Speicher. Liegen auf diesem Gerät frühere Backups, belegen auch sie weiter Speicher.',
+      // The same below `damagedEnd.message`: nothing about what the new backup contains.
+      notSyncedDamagedEnd:
+        'Heimro konnte auch nicht sicherstellen, dass die neuesten Einträge dauerhaft auf diesem Gerät gespeichert sind.',
       next: 'Das nächste Backup prüft die früheren erneut. Kommt dieser Hinweis dann wieder, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und noch ein Backup erstellen. Hilft auch das nicht, den Support kontaktieren.',
       // Above `nextAll`, since the restart leaves the page that shares the new backup.
       newIsComplete:

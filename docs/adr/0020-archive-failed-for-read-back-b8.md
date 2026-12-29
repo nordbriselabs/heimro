@@ -222,3 +222,20 @@ The founder marks ADR-0012, ADR-0013 and ADR-0017 "amended by ADR-0020".
   founder marks them amended.
 - Re-examine when support needs to tell read-back mismatches from read errors (then a reason of its
   own, variant A′, needs a new ADR), or when expo-file-system offers `fsync` and B8 adds it.
+
+## Addendum 2026-12-29: a new backup whose end is not intact is named (#665)
+
+Section 3 says that a warning gets no text and that the backup shows as done. One warning is different: it
+is about the new ZIP itself. Before B8 deletes a previous backup, it reads the end record of the new ZIP
+under its final name. If that end is not intact, the file may be unusable, and "Backup erstellt und geprüft"
+would be wrong.
+
+- **Warning codes of the step `previous-backup`:** `end-record-not-intact` as before, and
+  `end-record-unreadable` if the end could not be read. A failed read was the code `error` until now, like a
+  previous backup that could not be deleted, which says nothing against the new one.
+- **The screen:** for both codes it calls the new backup possibly damaged, never checked or complete. It asks
+  the user not to rely on it as the only copy and to create a new one. It does not offer to share the new
+  file: the check before sharing refuses a ZIP without an intact end anyway (ADR-0012 §6).
+- **Unchanged:** the outcome is still `done`, and no previous backup is replaced. The new file stays until the
+  cleanup or a later backup judges it. The steps after the rename still run, so `last_backup_at` is set as
+  well. All other warnings of section 3 get no text. Nothing stored changes.

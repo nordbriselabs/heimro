@@ -231,6 +231,9 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
     cleanup nor the backup. It is not on that list, so it stays, and the new backup ends `done` with a
     warning. The screen names the newest protected backup and the newest one that could not be protected,
     and offers to share each (`findShareableManualBackups`).
+  - **New backup in doubt (ADR-0020, addendum of #665):** if the end of the new ZIP does not read back intact
+    after the rename, nothing is replaced, and `CreatedBackup.endIntact` is false. The screen then never
+    calls it checked or complete, asks for a new one and does not offer to share it.
   - `manual-backup-power-loss.test.ts` runs restores, starts and backups on one fake device and takes back
     every subset of the steps around B8 and of a restore.
 - **Housekeeping round (ADR-0026 points 3–5, ADR-0028 §2):** `runHousekeeping`

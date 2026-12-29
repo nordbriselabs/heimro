@@ -43,7 +43,7 @@ import {
 import { endProcess, filesOf, startApp } from '../../../test-support/fake-restore-device';
 import { leftoverFilesOf } from '../../../test-support/fake-restore-swap';
 import { endsAfter, swapFrom } from '../../../test-support/restore-ends';
-import { storedZip } from '../../../test-support/stored-zip';
+import { cutShortZip, storedZip } from '../../../test-support/stored-zip';
 
 jest.mock('expo-router', () => ({
   router: { push: jest.fn() },
@@ -82,6 +82,13 @@ const UNENCRYPTED = /nicht verschlüsselt und enthält alles/;
 const NOT_SYNCED =
   /^Heimro konnte nicht sicherstellen, dass .* dauerhaft auf diesem Gerät gespeichert sind[.] Das neue Backup enthält sie[.] .* kein früheres ersetzt, und auch spätere Backups ersetzen es nicht[.] Es belegt deshalb weiter Speicher[.] Liegen auf diesem Gerät frühere Backups, belegen auch sie weiter Speicher[.]$/;
 const NEXT_ALL = /^Heimro ganz schließen: .* höchstens ein weiteres Backup .* Support/;
+
+const DAMAGED_TITLE = 'Neues Backup vielleicht beschädigt';
+const DAMAGED_END =
+  /^Heimro konnte die Datei des neuen Backups nach dem Speichern nicht fehlerfrei lesen[.].* hat kein früheres ersetzt[.] .* nicht als einzige Kopie nutzen und ein neues erstellen[.] .* Support kontaktieren[.]$/;
+/** What no text may say about a backup whose end is not intact (#665), in any form of the words. */
+const CLAIMS_CHECKED =
+  /geprüft|vollständig|enthält alles außer|Alles andere ist enthalten|enthält sie/;
 
 const button = (name: string) => screen.getByRole('button', { name });
 const noButton = (name: string) => screen.queryByRole('button', { name });
@@ -284,6 +291,54 @@ describe('from the tap to the shared file', () => {
     expect(files.bytesOf(PREVIOUS_ZIP)).toBeDefined();
   });
 
+  /** `files` where the new ZIP loses its end right after B8's rename, as without `fsync` it could. */
+  const losingTheNewEnd = (files: FakeLeftoverFiles): FakeLeftoverFiles => ({
+    ...files,
+    rename: (from, to) => {
+      files.rename(from, to);
+      files.addFile(to, cutShortZip());
+    },
+  });
+  const failingToReadTheNewEnd = (files: FakeLeftoverFiles): FakeLeftoverFiles => {
+    files.failOn('readEnd', ZIP);
+    return files;
+  };
+
+  // #665. The previous backup is one that an intact new backup replaces.
+  it.each([
+    ['is missing after the rename', 'normal', losingTheNewEnd],
+    ['cannot be read after the rename', 'normal', failingToReadTheNewEnd],
+    ['is missing after the rename in safe mode', 'safe', losingTheNewEnd],
+  ] as const)(
+    'never calls the new backup checked if its end %s, and replaces nothing',
+    async (_case, mode, broken) => {
+      const files = createFakeLeftoverFiles();
+      files.addFile(PREVIOUS_ZIP, storedZip());
+      files.addFile(`${DOCUMENTS}/backups/manual/${PREVIOUS_MS}/origin-${DEVICE_ID}-synced.mark`);
+      const source: BackupSource =
+        mode === 'safe'
+          ? { kind: 'safe' }
+          : { kind: 'normal', recordLastBackupAt: () => undefined };
+      const service = realService(broken(files), source, undefined, {
+        ...SNAPSHOT,
+        missingFiles: [],
+      });
+      const confirm = (dialog: Parameters<AskDialog>[0]) =>
+        Promise.resolve(dialog.buttons.at(-1)?.choice ?? dialog.dismissChoice);
+      await render(<BackupScreen service={service} ask={confirm as AskDialog} />);
+
+      await press(CREATE);
+
+      expect(screen.getByText(DAMAGED_TITLE)).toBeOnTheScreen();
+      expect(screen.getByText(DAMAGED_END)).toBeOnTheScreen();
+      expect(screen.queryByText(CLAIMS_CHECKED)).toBeNull();
+      expect(noButton('Teilen')).toBeNull();
+      expect(noButton(SHARE_NEW)).toBeNull();
+      expect(button(CREATE)).toBeOnTheScreen();
+      expect(files.bytesOf(PREVIOUS_ZIP)).toEqual(storedZip());
+    },
+  );
+
   it('claims no earlier backup when the first one was made without a full sync', async () => {
     const files = createFakeLeftoverFiles();
     const source: BackupSource = { kind: 'normal', recordLastBackupAt: () => undefined };
@@ -384,6 +439,7 @@ const createdWith = (overrides: Partial<CreatedBackup> = {}): CreateBackupOutcom
     zipPath: ZIP,
     takenAt: NOW,
     size: 12_300_000,
+    endIntact: true,
     missingFiles: 0,
     protectedBackups: null,
     otherDataBackups: null,
@@ -873,6 +929,71 @@ describe('a previous backup that could not be protected', () => {
     await settle();
     expect(screen.getByText(/oder das Backup vom Donnerstag, 1[.] Januar 1970/)).toBeOnTheScreen();
     expect(screen.getByText(NOT_REPLACED)).toBeOnTheScreen();
+  });
+});
+
+// #665: the new file may be unusable, so nothing on the screen vouches for it or shares it.
+describe('a new backup whose end is not intact', () => {
+  const EARLIER = { count: 1, takenAt: PREVIOUS_MS, shareablePath: PREVIOUS_ZIP };
+  const damaged = (overrides: Partial<CreatedBackup> = {}): CreateBackupOutcome =>
+    createdWith({ endIntact: false, ...overrides });
+
+  it('names the backup, what to do next and the support, but no size and no share', async () => {
+    const contactSupport = jest.fn<BackupService['contactSupport']>().mockResolvedValue();
+    await endWith(damaged({ missingFiles: 2 }), { contactSupport });
+
+    expect(screen.getByText(DAMAGED_TITLE)).toBeOnTheScreen();
+    expect(screen.getByText('Backup vom Freitag, 1. Januar 2027')).toBeOnTheScreen();
+    expect(screen.getByText(DAMAGED_END)).toBeOnTheScreen();
+    expect(screen.queryByText(CLAIMS_CHECKED)).toBeNull();
+    expect(screen.queryByText(/^Größe/)).toBeNull();
+    expect(screen.queryByText(/jetzt teilen/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /[Tt]eilen/ })).toBeNull();
+
+    await press(SUPPORT);
+    expect(contactSupport).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['all', /^Heimro konnte nicht prüfen, welche früheren/],
+    [
+      'not-synced',
+      'Heimro konnte auch nicht sicherstellen, dass die neuesten Einträge dauerhaft auf diesem Gerät gespeichert sind.',
+    ],
+  ] as const)(
+    'keeps the hint about the earlier backups without a claim about the new one, for %s',
+    async (unprotectedBackups, hint) => {
+      await endWith(damaged({ missingFiles: 1, unprotectedBackups }));
+
+      expect(screen.getByText(DAMAGED_TITLE)).toBeOnTheScreen();
+      expect(screen.getByText(hint)).toBeOnTheScreen();
+      expect(screen.getByText(NEXT_ALL)).toBeOnTheScreen();
+      expect(screen.queryByText(CLAIMS_CHECKED)).toBeNull();
+      expect(screen.queryByText(/jetzt teilen/)).toBeNull();
+    },
+  );
+
+  it.each([
+    ['protected', { missingFiles: 1, protectedBackups: EARLIER }],
+    ['not protected', { unprotectedBackups: EARLIER }],
+  ])('still shares an earlier one that is %s', async (_case, earlier) => {
+    const share = jest
+      .fn<BackupService['share']>()
+      .mockRejectedValueOnce(new Error('test: no dialog'))
+      .mockResolvedValue(undefined);
+    await endWith(damaged(earlier), { share });
+    expect(screen.getByText(HOLDS_DELETED)).toBeOnTheScreen();
+    expect(noButton(SHARE_NEW)).toBeNull();
+
+    await press(SHARE_PREVIOUS);
+    // The failed share hides nothing about the new backup.
+    expect(screen.getByText('Backup nicht geteilt')).toBeOnTheScreen();
+    expect(screen.getByText(DAMAGED_END)).toBeOnTheScreen();
+    await press(SHARE_PREVIOUS);
+
+    expect(share.mock.calls).toEqual([[PREVIOUS_ZIP], [PREVIOUS_ZIP]]);
+    expect(screen.getByText(DAMAGED_TITLE)).toBeOnTheScreen();
+    expect(screen.queryByText(CLAIMS_CHECKED)).toBeNull();
   });
 });
 
