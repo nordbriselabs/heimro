@@ -122,6 +122,10 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   a link. `folder-with-links-removal.ts` is a function of its own for a delete the user chose: it removes
   the link itself with the native `unlink`, never its target, and leaves special entries where they are.
   The cleanup and manual backups do not use it. No screen calls it yet.
+- **List of the folders set aside (#498):** `data-folders-aside.ts` only reads and gives every
+  `data.damaged-*` with date, size and whether newer entries may be in it, in every state of the app. A
+  folder of a restore still under its first name is listed too, but never as deletable. An unreadable
+  document directory is a state of its own, never an empty list. No screen uses it yet (#515).
 - **Live data is only ever in `data/` (ADR-0056).** If the data that wins cannot be renamed to `data/`, the
   app stays closed with `restore-recovery-failed` and tries the rename again at every start. It never opens
   or copies another data folder; the backup screen shares what is on the device.
