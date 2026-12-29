@@ -75,9 +75,15 @@ export interface CreateBackupRequest {
   readonly ask: AskDialog;
 }
 
-/** A finished, verified backup, as the screen shows it. */
+/** A backup that passed the read-back and has its final name, as the screen shows it. */
 export interface CreatedBackup {
   readonly zipPath: string;
+  /**
+   * Whether the end of the ZIP also read back intact under its final name. If not, the file may be
+   * unusable (#665): the screen never calls it checked or complete and does not share it, and no
+   * previous backup was replaced.
+   */
+  readonly endIntact: boolean;
   /** Its `<ms>` folder name (ADR-0012 §6), never `last_backup_at`. */
   readonly takenAt: number;
   /** The size of the ZIP in bytes, or null if it could not be read. */
@@ -244,6 +250,8 @@ function outcomeOf(
     status: 'created',
     backup: {
       zipPath,
+      // Every other warning has the code `error` and is not about the new ZIP.
+      endIntact: warnings.every(({ code }) => code === 'error'),
       takenAt: takenAtOf(parentOf(zipPath)),
       size: sizeOf(zipPath, deps),
       missingFiles,

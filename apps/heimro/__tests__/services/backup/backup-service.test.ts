@@ -354,6 +354,30 @@ describe('runManualBackup', () => {
     ]);
   });
 
+  // Told apart from a previous backup it could not delete: only here the new one is unconfirmed (#665).
+  it('keeps the previous backup when the new end record cannot be read, and warns', async () => {
+    const files = backupFiles();
+    withPreviousBackup(files);
+    files.failOn('readEnd', ZIP);
+    const { options, reports } = manualOptions(files);
+
+    const outcome = await runManualBackup(options);
+
+    expect(outcome).toMatchObject({
+      status: 'done',
+      value: {
+        status: 'done',
+        warnings: [{ step: 'previous-backup', code: 'end-record-unreadable' }],
+      },
+    });
+    expect(files.kind(PREVIOUS_ZIP)).toBe('file');
+    expect(files.kind(ZIP)).toBe('file');
+    expect(reports).toEqual([
+      { name: 'Error', code: 'error', step: 'previous-backup' },
+      { name: 'BackupWarning', code: 'end-record-unreadable', step: 'previous-backup' },
+    ]);
+  });
+
   describe('in safe mode', () => {
     it('never writes the live database: it stays byte-equal and last_backup_at is not set', async () => {
       const files = backupFiles();

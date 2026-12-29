@@ -371,21 +371,21 @@ interface CreatedActions {
  * The finished backup with its date, size and missing files, the previous backups kept because of
  * them (ADR-0048 §5) and those it could not check or protect (ADR-0054, addendum point 4) or did not
  * replace because the data was not fully synced (addendum of #425), also after sharing one failed.
- * Those that may come from other data are named only (ADR-0054 §3).
+ * Those that may come from other data are named only (ADR-0054 §3). If the end of the new file did not
+ * read back intact, it says so instead, claims nothing about what is in it and does not offer to
+ * share it (ADR-0020, addendum of #665).
  */
 function createdMessage(
   { backup, share: progress }: Extract<BackupView, { readonly kind: 'created' }>,
   { share, supportButton }: CreatedActions,
   t: TFunction,
 ): Message {
-  const { zipPath, takenAt, size, missingFiles } = backup;
+  const { zipPath, endIntact, takenAt } = backup;
   const { protectedBackups, otherDataBackups, unprotectedBackups } = backup;
-  const lines: string[] = [t('backup.created.takenAt', { date: format.dateLong(takenAt) })];
-  if (size !== null) {
-    const megabytes = format.number(megabytesRoundedUp(size));
-    lines.push(t('backup.created.size', { megabytes }));
-  }
-  if (missingFiles > 0) lines.push(t('backup.created.missingFiles', { count: missingFiles }));
+  const lines: string[] = [
+    t('backup.created.takenAt', { date: format.dateLong(takenAt) }),
+    ...(endIntact ? contentLines(backup, t) : [t('backup.damagedEnd.message')]),
+  ];
   if (protectedBackups !== null) {
     const { count } = protectedBackups;
     const moment = momentOf(protectedBackups.takenAt, t);
@@ -397,7 +397,7 @@ function createdMessage(
     lines.push(t('backup.created.otherData', { count, moment }));
   }
   if (unprotectedBackups !== null) {
-    lines.push(...unprotectedLines(unprotectedBackups, missingFiles, t));
+    lines.push(...unprotectedLines(unprotectedBackups, backup, t));
   }
   const alone =
     protectedBackups === null && otherDataBackups === null && unprotectedBackups === null;
@@ -414,9 +414,11 @@ function createdMessage(
       : [{ zipPath: group.shareablePath, moment: momentOf(group.takenAt, t) }],
   );
   if (previous.length > 0) lines.push(t('backup.previous.holdsDeleted'));
-  lines.push(
-    alone ? t('backup.created.shareBeforeLeaving') : t('backup.created.shareNewBeforeLeaving'),
-  );
+  if (endIntact) {
+    lines.push(
+      alone ? t('backup.created.shareBeforeLeaving') : t('backup.created.shareNewBeforeLeaving'),
+    );
+  }
   // Never for a protected backup, nor for the new one if the data was not fully synced (ADR-0054,
   // addendum of #438): the next one does not delete it.
   if (unprotectedPath !== null && progress.shared.includes(unprotectedPath)) {
@@ -427,19 +429,22 @@ function createdMessage(
 
   const newFailed = progress.state === 'failed' && progress.zipPath === zipPath;
   const aloneLabel = newFailed ? t('backup.shareFailed.retry') : t('backup.created.share');
+  const shareNew: MessageButton = {
+    key: 'share',
+    label: alone ? aloneLabel : t('backup.created.shareNew'),
+    onPress: () => share(zipPath),
+  };
   const buttons = [
-    {
-      key: 'share',
-      label: alone ? aloneLabel : t('backup.created.shareNew'),
-      onPress: () => share(zipPath),
-    },
+    ...(endIntact ? [shareNew] : []),
     ...previous.map((earlier) =>
       sharePreviousButton(earlier.zipPath, earlier.moment, { t, share }),
     ),
-    ...(unprotectedBackups === null ? [] : [supportButton()]),
+    ...(endIntact && unprotectedBackups === null ? [] : [supportButton()]),
   ];
   if (progress.state !== 'failed') {
-    return { tone: 'plain', title: t('backup.created.title'), lines, buttons };
+    return endIntact
+      ? { tone: 'plain', title: t('backup.created.title'), lines, buttons }
+      : { tone: 'error', title: t('backup.damagedEnd.title'), lines, buttons };
   }
   const reason = (): string => {
     const failed = previous.find((earlier) => earlier.zipPath === progress.zipPath);
@@ -454,12 +459,31 @@ function createdMessage(
   };
 }
 
+/** The size of the new backup and what is missing in it. */
+function contentLines({ size, missingFiles }: CreatedBackup, t: TFunction): readonly string[] {
+  const lines: string[] = [];
+  if (size !== null) {
+    const megabytes = format.number(megabytesRoundedUp(size));
+    lines.push(t('backup.created.size', { megabytes }));
+  }
+  if (missingFiles > 0) lines.push(t('backup.created.missingFiles', { count: missingFiles }));
+  return lines;
+}
+
 /** The previous backups that could not be checked or protected: which ones, and what to do. */
 function unprotectedLines(
   unprotected: NonNullable<CreatedBackup['unprotectedBackups']>,
-  missingFiles: number,
+  { endIntact, missingFiles }: CreatedBackup,
   t: TFunction,
 ): readonly string[] {
+  if (typeof unprotected === 'string' && !endIntact) {
+    return [
+      unprotected === 'all'
+        ? t('backup.unprotected.all')
+        : t('backup.unprotected.notSyncedDamagedEnd'),
+      t('backup.unprotected.nextAll'),
+    ];
+  }
   if (typeof unprotected === 'string') {
     return [
       unprotected === 'all' ? t('backup.unprotected.all') : t('backup.unprotected.notSynced'),

@@ -398,6 +398,7 @@ describe('a new backup while the shared file is still there', () => {
       zipPath: PREVIOUS_ZIP,
       takenAt: 1000,
       size: 1,
+      endIntact: true,
       missingFiles: 0,
       protectedBackups: null,
       otherDataBackups: null,

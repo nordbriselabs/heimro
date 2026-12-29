@@ -140,16 +140,19 @@ export type AfterRenameStep =
   | 'B9';
 
 /**
+ * Why nothing shows that the new ZIP is whole under its final name: its end record did not read back
+ * intact, or could not be read. The previous manual backups were kept then.
+ */
+export type UnconfirmedEnd = 'end-record-not-intact' | 'end-record-unreadable';
+
+/**
  * A step after the rename that did not do its work: a warning, never a failure of the backup.
- * In memory only, for tests and dev logs: no text, no i18n key, no support data (ADR-0020 §3).
+ * In memory only: no support data, and a text only for an `UnconfirmedEnd` (ADR-0020 §3 and addendum).
  */
 export interface AfterRenameWarning {
   readonly step: AfterRenameStep;
-  /**
-   * `end-record-not-intact`: the new ZIP's end record did not read back intact, so the previous
-   * manual backup was kept. `error`: the step threw.
-   */
-  readonly code: 'end-record-not-intact' | 'error';
+  /** `error`: the step threw. */
+  readonly code: UnconfirmedEnd | 'error';
 }
 
 /**
@@ -231,7 +234,7 @@ export interface AfterRenameAction {
    * `replaceable` are the only manual backups B8 may delete, as the plan before the rename found
    * them (ADR-0054, addendum point 3).
    */
-  run(replaceable: readonly ReplaceableFolder[]): 'end-record-not-intact' | null;
+  run(replaceable: readonly ReplaceableFolder[]): UnconfirmedEnd | null;
 }
 
 /** What `runBackupSteps` needs. */
@@ -982,20 +985,39 @@ function deletePreviousBackups(
   options: ManualBackupOptions,
   paths: ManualBackupPaths,
   replaceable: readonly ReplaceableFolder[],
-): 'end-record-not-intact' | null {
-  const { files, report } = options;
-  const { size, tail } = files.readEnd(paths.zipPath, END_RECORDS_MAX_LENGTH);
-  if (!hasIntactEndRecord(tail, size)) return 'end-record-not-intact';
+): UnconfirmedEnd | null {
+  const { files } = options;
+  const reportError = (error: unknown): void =>
+    options.report({ name: nameOfError(error), code: codeOfError(error), step: 'previous-backup' });
+  const unconfirmed = unconfirmedEndOf(files, paths.zipPath, reportError);
+  if (unconfirmed !== null) return unconfirmed;
   deletePreviousManualBackups({
     files,
     manualFolder: paths.manual,
     newFolder: paths.folder,
     mode: options.mode.kind,
     replaceable,
-    reportError: (error) =>
-      report({ name: nameOfError(error), code: codeOfError(error), step: 'previous-backup' }),
+    reportError,
   });
   return null;
+}
+
+/**
+ * Null if the end record of the ZIP at `zipPath` reads back intact, else why that is not known. A
+ * failed read is reported and is no `error` of the step: only then is the new backup in doubt.
+ */
+function unconfirmedEndOf(
+  files: Pick<BackupStepFiles, 'readEnd'>,
+  zipPath: string,
+  reportError: (error: unknown) => void,
+): UnconfirmedEnd | null {
+  try {
+    const { size, tail } = files.readEnd(zipPath, END_RECORDS_MAX_LENGTH);
+    return hasIntactEndRecord(tail, size) ? null : 'end-record-not-intact';
+  } catch (error) {
+    reportError(error);
+    return 'end-record-unreadable';
+  }
 }
 
 /** The errors of this app whose `code` is fixed and holds no path, so a report may carry it. */
