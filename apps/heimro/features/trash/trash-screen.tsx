@@ -181,7 +181,8 @@ function TrashContent({
         setFocused(groupKey(target.root));
         reload();
       } else {
-        router.push(target.href);
+        // On another tab, with its first screen below, so back does not lead past it.
+        router.push(target.href, { withAnchor: true });
       }
     },
     [reload],

@@ -4,6 +4,7 @@
  * a contact in the trash the stored company name stands alone. "Bearbeiten" opens the form; back
  * from it, the page is read again. A photo shows as a preview (`document-photo.tsx`), a PDF opens in the
  * system's viewer, and either type of file can be shared (`document-file.tsx`, #478).
+ * "Dokument löschen" asks first and leads back to the lists (#481).
  */
 import type { Contact, Document, EntityId } from '@nordbrise/home-core';
 import { router, useFocusEffect } from 'expo-router';
@@ -11,11 +12,13 @@ import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { format } from '../../i18n/format';
+import type { Repositories } from '../../services/data-access/guarded-repositories';
 import type { ResolveStoredFileUri } from '../../services/files/stored-file-uri';
 import { useOpenOnce } from '../navigation/use-open-once';
 import type { PartRead } from '../objects/part-read';
 import type { RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen, TO_DOCUMENTS } from '../objects/route-entity-screen';
+import { DeleteRecordButton } from '../trash/delete-record-button';
 import { ActionButton } from '../ui/action-button';
 import { DetailField, DetailPage, LinkedField, LinkedPart } from './detail-page';
 import { findDocumentDetail, type DocumentDetail } from './document-detail';
@@ -63,7 +66,9 @@ export function DocumentDetailScreen({ documentId, device }: DocumentDetailScree
       }}
       wayOut={TO_DOCUMENTS}
     >
-      {(detail, _access, reload) => <DetailView detail={detail} device={device} reload={reload} />}
+      {(detail, { repositories }, reload) => (
+        <DetailView detail={detail} device={device} repositories={repositories} reload={reload} />
+      )}
     </RouteEntityScreen>
   );
 }
@@ -72,10 +77,12 @@ export function DocumentDetailScreen({ documentId, device }: DocumentDetailScree
 function DetailView({
   detail: { document, room, device: linkedDevice, contact },
   device,
+  repositories,
   reload,
 }: {
   readonly detail: DocumentDetail;
   readonly device: DocumentDetailDevice;
+  readonly repositories: Repositories;
   readonly reload: () => void;
 }) {
   const { t } = useTranslation();
@@ -137,6 +144,11 @@ function DetailView({
       <ActionButton
         label={t('documentDetail.edit')}
         onPress={() => open({ pathname: EDIT_DOCUMENT_ROUTE, params: { documentId: document.id } })}
+      />
+      <DeleteRecordButton
+        item={{ kind: 'document', record: document }}
+        repositories={repositories}
+        reload={reload}
       />
     </DetailPage>
   );

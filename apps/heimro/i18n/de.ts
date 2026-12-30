@@ -1160,6 +1160,25 @@ export const de = {
         empty:
           'Die Wand hat keine Fotos und kommt in den Papierkorb. Von dort lässt sie sich wiederherstellen.',
       },
+      // Nothing goes along with a contact or a device, so their dialogs name what stays (#481).
+      contact:
+        'Der Kontakt kommt in den Papierkorb. Von dort lässt er sich wiederherstellen. Dokumente und Geräte, die mit ihm verknüpft sind, bleiben. An den Dokumenten steht weiter der Firmenname als Text, ohne Firma der Name.',
+      device: {
+        documents_one:
+          'Das Gerät kommt in den Papierkorb. Von dort lässt es sich wiederherstellen. {{number}} Dokument, das mit ihm verknüpft ist, bleibt.',
+        documents_other:
+          'Das Gerät kommt in den Papierkorb. Von dort lässt es sich wiederherstellen. {{number}} Dokumente, die mit ihm verknüpft sind, bleiben.',
+        noDocuments:
+          'Das Gerät kommt in den Papierkorb. Von dort lässt es sich wiederherstellen. Mit ihm ist kein Dokument verknüpft.',
+        // The documents could not be counted.
+        documentsUnknown:
+          'Das Gerät kommt in den Papierkorb. Von dort lässt es sich wiederherstellen. Dokumente, die mit ihm verknüpft sind, bleiben.',
+      },
+      document: {
+        withItems:
+          'Das Dokument kommt mit allem, was dazugehört, in den Papierkorb: {{items}}. Von dort lässt sich alles wiederherstellen.',
+        empty: 'Das Dokument kommt in den Papierkorb. Von dort lässt es sich wiederherstellen.',
+      },
     },
     count: {
       floor_one: '{{number}} Geschoss',
@@ -1213,6 +1232,10 @@ export const de = {
     deleteWall: 'Wand löschen',
     // What a screen reader says for "Wand löschen" of one Wall row.
     deleteWallOf: '{{wall}} löschen',
+    // On the pages of the three (#481).
+    deleteContact: 'Kontakt löschen',
+    deleteDevice: 'Gerät löschen',
+    deleteDocument: 'Dokument löschen',
   },
   // The four tabs of the spec ("Screens and navigation"), in their order. A tab whose area is
   // not built yet shows its `comingLater` text instead of content (founder decision Q1 (b), #204).
@@ -2469,6 +2492,9 @@ export const de = {
       property_other: '{{items}} sind jetzt ohne Zuhause.',
       other_one: '{{items}} ist jetzt ohne Zuordnung.',
       other_other: '{{items}} sind jetzt ohne Zuordnung.',
+      // A contact without its home is shown for every home (ADR-0026 §6).
+      contactProperty_one: '{{items}} gehört jetzt zu keinem Zuhause mehr und gilt für alle.',
+      contactProperty_other: '{{items}} gehören jetzt zu keinem Zuhause mehr und gelten für alle.',
     },
     clearedWhere: {
       room: 'Der Raum liegt im Papierkorb bei {{group}}.',

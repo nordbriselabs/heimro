@@ -72,6 +72,9 @@ describe('trashGroupTitle', () => {
     ['floor', 'Erdgeschoss', 'Geschoss Erdgeschoss'],
     ['room', 'Küche', 'Raum Küche'],
     ['wall', 'Nordwand', 'Wand Nordwand'],
+    ['contact', 'Muster GmbH', 'Kontakt Muster GmbH'],
+    ['device', 'Therme', 'Gerät Therme'],
+    ['document', 'Rechnung Therme', 'Dokument Rechnung Therme'],
   ] as const)('names a %s by its kind and name', (entity, name, title) => {
     expect(trashGroupTitle(group(entity, { kind: 'name', name }), t)).toBe(title);
   });

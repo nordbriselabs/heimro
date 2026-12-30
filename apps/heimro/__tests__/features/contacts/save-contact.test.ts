@@ -138,6 +138,27 @@ describe('recheckContact', () => {
     expect(recheck(STORED, { stored: false })).toBe('leave');
   });
 
+  it('says that a new contact is in the trash, instead of offering a save that cannot work', () => {
+    const store = emptyStore();
+    const { repositories } = store.access;
+    store.queueFailure({ kind: 'landThenFail', error: COMMIT_FAILED });
+    saveContact(repositories, NEW, INPUT);
+    store.removeContact(CONTACT_ID);
+    const inTrash = {
+      kind: 'failed',
+      error: new DatabaseError({ code: 'entity-deleted', entity: 'contact', id: CONTACT_ID }),
+    };
+    const changed = { ...INPUT, note: 'Neu' };
+
+    expect(recheckContact(repositories, NEW, changed)).toEqual(inTrash);
+    expect(saveContact(repositories, NEW, changed)).toEqual(inTrash);
+
+    store.restoreContact(CONTACT_ID);
+    expect(recheckContact(repositories, NEW, changed)).toEqual({ kind: 'not-saved' });
+    expect(saveContact(repositories, NEW, changed).kind).toBe('saved');
+    expect(store.contacts()).toMatchObject([{ id: CONTACT_ID, note: 'Neu' }]);
+  });
+
   it('hands over a failed read', () => {
     const store = emptyStore();
     store.queueReadFailure(COMMIT_FAILED);

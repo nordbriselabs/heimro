@@ -248,6 +248,30 @@ describe('Kontakt anlegen', () => {
     expect(store.contacts()).toHaveLength(1);
   });
 
+  it('keeps the input of a contact that landed and went to the trash, until it is restored', async () => {
+    const store = newStore();
+    store.queueFailure({ kind: 'landThenFail', error: COMMIT_FAILED });
+    const rendered = await open(store, NEW_ROUTE);
+    await type('Name', 'Muster GmbH');
+    await choose('Heizung');
+    await press('Speichern');
+    const id = store.contacts()[0]?.id ?? '';
+    store.removeContact(id);
+    await type('Notiz', 'Notdienst');
+
+    await press('Neu laden');
+    expect(screen.getByText(/liegt im Papierkorb.*zuerst .* wiederherstellen/)).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Speichern' })).toBeNull();
+    expect(valueOf('Notiz')).toBe('Notdienst');
+
+    store.restoreContact(id);
+    await press('Neu laden');
+    await press('Speichern');
+
+    expect(rendered.getPathname()).toBe('/documents');
+    expect(store.contacts()).toMatchObject([{ id, note: 'Notdienst' }]);
+  });
+
   it('goes back when the home is gone meanwhile', async () => {
     const store = newStore();
     const rendered = await open(store, NEW_ROUTE);
@@ -371,7 +395,7 @@ describe('Kontakt bearbeiten', () => {
     store.removeContact(CONTACT_ID);
     await type('Name', 'Anders');
     await press('Speichern');
-    expect(screen.getByText(/^Der Eintrag ist nicht mehr vorhanden\./)).toBeOnTheScreen();
+    expect(screen.getByText(/^Der Eintrag, .*, liegt im Papierkorb\./)).toBeOnTheScreen();
 
     await press('Neu laden');
 

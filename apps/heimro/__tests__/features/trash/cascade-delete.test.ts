@@ -33,8 +33,7 @@ function fakeTrash(counts: CascadeCounts) {
   const calls: string[] = [];
   const countFailures: unknown[] = [];
   const moveFailures: unknown[] = [];
-  const request = (kind: CascadeDeleteRequest['kind'], name: string): CascadeDeleteRequest => ({
-    kind,
+  const callsOf = (name: string) => ({
     name,
     countCascade: () => {
       calls.push('count');
@@ -47,7 +46,16 @@ function fakeTrash(counts: CascadeCounts) {
       return counts;
     },
   });
-  return { calls, countFailures, moveFailures, request };
+  const request = (
+    kind: Exclude<CascadeDeleteRequest['kind'], 'device'>,
+    name: string,
+  ): CascadeDeleteRequest => ({ kind, ...callsOf(name) });
+  const deviceRequest = (name: string, countDocuments: () => number): CascadeDeleteRequest => ({
+    kind: 'device',
+    ...callsOf(name),
+    countDocuments,
+  });
+  return { calls, countFailures, moveFailures, request, deviceRequest };
 }
 
 const writeFailed = () =>
@@ -202,6 +210,74 @@ describe('confirmAndDelete', () => {
       'Die Markierung kommt in den Papierkorb. Das Foto bleibt unverändert. Von dort lässt sie sich wiederherstellen.',
     );
     expect(trash.calls).toEqual(['count']);
+  });
+
+  it('says of a contact what stays and what the documents keep (#481)', async () => {
+    const trash = fakeTrash({});
+    const { ask, shown } = fakeAsk('cancel');
+
+    await confirmAndDelete(trash.request('contact', 'Erika Beispiel'), { ask, t });
+
+    expect(shown[0]?.title).toBe('„Erika Beispiel“ löschen?');
+    expect(shown[0]?.message).toBe(
+      'Der Kontakt kommt in den Papierkorb. Von dort lässt er sich wiederherstellen. Dokumente und Geräte, die mit ihm verknüpft sind, bleiben. An den Dokumenten steht weiter der Firmenname als Text, ohne Firma der Name.',
+    );
+  });
+
+  it.each([
+    [0, 'Mit ihm ist kein Dokument verknüpft.'],
+    [1, '1 Dokument, das mit ihm verknüpft ist, bleibt.'],
+    [1200, '1.200 Dokumente, die mit ihm verknüpft sind, bleiben.'],
+  ])('names the %i documents of a device that stay (#481)', async (count, text) => {
+    const trash = fakeTrash({});
+    const { ask, shown } = fakeAsk('cancel');
+
+    await confirmAndDelete(
+      trash.deviceRequest('Therme', () => count),
+      { ask, t },
+    );
+
+    expect(shown[0]?.message).toBe(
+      `Das Gerät kommt in den Papierkorb. Von dort lässt es sich wiederherstellen. ${text}`,
+    );
+  });
+
+  it('deletes a device whose documents cannot be counted, and says that they stay (#481)', async () => {
+    const trash = fakeTrash({});
+    const { ask, shown } = fakeAsk('delete');
+
+    const outcome = await confirmAndDelete(
+      trash.deviceRequest('Therme', () => {
+        throw new DatabaseError({
+          code: 'unknown-enum-value',
+          table: 'document',
+          id: 'x',
+          column: 'kind',
+        });
+      }),
+      { ask, t },
+    );
+
+    expect(shown[0]?.message).toMatch(/Dokumente, die mit ihm verknüpft sind, bleiben[.]$/);
+    expect(outcome).toEqual({ kind: 'deleted' });
+  });
+
+  it.each([
+    [
+      { event_document: 1 },
+      'Das Dokument kommt in den Papierkorb. Von dort lässt es sich wiederherstellen.',
+    ],
+    [
+      { reminder: 1, event_document: 1 },
+      'Das Dokument kommt mit allem, was dazugehört, in den Papierkorb: 1 Erinnerung. Von dort lässt sich alles wiederherstellen.',
+    ],
+  ])('says that a document can be restored (%j, #481)', async (counts, message) => {
+    const trash = fakeTrash(counts);
+    const { ask, shown } = fakeAsk('cancel');
+
+    await confirmAndDelete(trash.request('document', 'Rechnung'), { ask, t });
+
+    expect(shown[0]?.message).toBe(message);
   });
 
   it('after a failed write says what now, and "Erneut versuchen" counts and asks again', async () => {
