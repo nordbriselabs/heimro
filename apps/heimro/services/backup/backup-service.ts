@@ -141,7 +141,7 @@ export type AfterRenameStep =
 
 /**
  * Why nothing shows that the new ZIP is whole under its final name: its end record did not read back
- * intact, or could not be read. The previous manual backups were kept then.
+ * intact, or could not be read. The previous manual backups and `last_backup_at` were kept then.
  */
 export type UnconfirmedEnd = 'end-record-not-intact' | 'end-record-unreadable';
 
@@ -769,8 +769,8 @@ class InvalidBackupTimeError extends Error {
  * unjudged folder. A folder with a `*.partial` that may be finished always stays (addendum point 5).
  * If B3 could not fully sync the live data, nothing is deleted at all (addendum of #425), and no later
  * backup replaces this one (addendum of #438).
- * Outside safe mode `last_backup_at` is set to `<ms>`, so the reminder and the backup screen share one
- * date; then B9. In normal mode the empty marker
+ * Outside safe mode, and also only after an intact end record, `last_backup_at` is set to `<ms>`, so
+ * the reminder and the backup screen share one date; then B9. In normal mode the empty marker
  * `normal-mode.mark` goes into `<ms>/` right after the folder is created and before B2 (ADR-0034
  * §1); safe mode never writes it. In both modes the origin marker follows after B4 (ADR-0054 §1). A
  * backup that does not end `done` also deletes its `<ms>/` folder if it holds nothing but these markers
@@ -952,14 +952,29 @@ export function ensureFolders(files: BackupStepFiles, folders: readonly string[]
   }
 }
 
-/** Deleting the previous backup, then – outside safe mode – `last_backup_at` (ADR-0012 B8). */
+/**
+ * Deleting the previous backup, then – outside safe mode – `last_backup_at` (ADR-0012 B8). Both only
+ * once the new ZIP's end record reads back intact: without `fsync` a final name alone does not prove
+ * the file is whole (ADR-0012 §5). The first step reads the end and warns if nothing confirms it;
+ * the second only follows its result, so one doubt gives one warning (ADR-0020, addendum of #667).
+ */
 function manualStepsAfterRename(
   options: ManualBackupOptions,
   paths: ManualBackupPaths,
 ): AfterRenameAction[] {
+  const reportError = (error: unknown): void =>
+    options.report({ name: nameOfError(error), code: codeOfError(error), step: 'previous-backup' });
+  let endConfirmed = false;
   const previousBackup: AfterRenameAction = {
     step: 'previous-backup',
-    run: (replaceable) => deletePreviousBackups(options, paths, replaceable),
+    run: (replaceable) => {
+      const unconfirmed = unconfirmedEndOf(options.files, paths.zipPath, reportError);
+      if (unconfirmed !== null) return unconfirmed;
+      // Before the deletion, whose failure says nothing against the new backup.
+      endConfirmed = true;
+      deletePreviousBackups(options, paths, { replaceable, reportError });
+      return null;
+    },
   };
   const { mode } = options;
   if (mode.kind === 'safe') return [previousBackup];
@@ -968,7 +983,7 @@ function manualStepsAfterRename(
     {
       step: 'last-backup-at',
       run: () => {
-        mode.recordLastBackupAt(paths.takenAt);
+        if (endConfirmed) mode.recordLastBackupAt(paths.takenAt);
         return null;
       },
     },
@@ -976,30 +991,29 @@ function manualStepsAfterRename(
 }
 
 /**
- * B8's deletion of the previous manual backups, only once the new ZIP's end record reads back
- * intact: without `fsync` a final name alone does not prove the file is whole (ADR-0012 §5).
+ * B8's deletion of the previous manual backups; the caller has confirmed the new ZIP's end record.
  * Only folders in `replaceable` go (`deletePreviousManualBackups`); every error it goes on after is
- * reported under `previous-backup`, and only a folder it could not delete or clear makes it throw.
+ * passed to `reportError`, and only a folder it could not delete or clear makes it throw.
  */
 function deletePreviousBackups(
   options: ManualBackupOptions,
   paths: ManualBackupPaths,
-  replaceable: readonly ReplaceableFolder[],
-): UnconfirmedEnd | null {
-  const { files } = options;
-  const reportError = (error: unknown): void =>
-    options.report({ name: nameOfError(error), code: codeOfError(error), step: 'previous-backup' });
-  const unconfirmed = unconfirmedEndOf(files, paths.zipPath, reportError);
-  if (unconfirmed !== null) return unconfirmed;
+  {
+    replaceable,
+    reportError,
+  }: {
+    readonly replaceable: readonly ReplaceableFolder[];
+    readonly reportError: (error: unknown) => void;
+  },
+): void {
   deletePreviousManualBackups({
-    files,
+    files: options.files,
     manualFolder: paths.manual,
     newFolder: paths.folder,
     mode: options.mode.kind,
     replaceable,
     reportError,
   });
-  return null;
 }
 
 /**

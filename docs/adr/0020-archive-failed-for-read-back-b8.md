@@ -237,5 +237,9 @@ would be wrong.
   the user not to rely on it as the only copy and to create a new one. It does not offer to share the new
   file: the check before sharing refuses a ZIP without an intact end anyway (ADR-0012 §6).
 - **Unchanged:** the outcome is still `done`, and no previous backup is replaced. The new file stays until the
-  cleanup or a later backup judges it. The steps after the rename still run, so `last_backup_at` is set as
-  well. All other warnings of section 3 get no text. Nothing stored changes.
+  cleanup or a later backup judges it. B9 still runs. All other warnings of section 3 get no text. No stored
+  format changes.
+- **`last_backup_at` stays as it is for both codes** (#667; until then it was set as well). It feeds the 30-day
+  reminder, which must not stay silent after a backup that may be unusable. At worst the reminder comes early.
+  Skipping the write is no warning of its own: the one of `previous-backup` already names the doubt. With an
+  intact end the value is set as before, also if deleting a previous backup failed.

@@ -39,9 +39,10 @@ export class InvalidLastBackupTimeError extends Error {
  * the new value. Nothing goes into `change_log`: `device_local` is never logged or synced
  * (ADR-0011, point 9).
  *
- * The backup service calls it once per manual backup, after B8 verified and renamed the ZIP, and
- * never in safe mode, in which the live database is never written (ADR-0012 §3). Those rules are
- * the caller's; this function does not know the mode.
+ * The backup service calls it at most once per manual backup, after B8 verified and renamed the ZIP
+ * and its end read back intact (ADR-0020, addendum), and never in safe mode, in which the live
+ * database is never written (ADR-0012 §3). Those rules are the caller's; this function does not
+ * know the mode.
  *
  * @param backedUpAt When the backup was made, in ms UTC (ADR-0007).
  * @throws {InvalidLastBackupTimeError} if `backedUpAt` is no safe integer from 0 to
