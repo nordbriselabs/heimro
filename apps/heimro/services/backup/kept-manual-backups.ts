@@ -289,7 +289,11 @@ async function keepReasonsOf(
   if (!isProtected(folder)) return [];
   const originReason = originReasonOf(folder, files, currentOrigin, reportError);
   if (originReason === null) return ['may-hold-missing-files'];
-  const mayHoldMissing = await mayHoldMissingFile(folder, missingFiles, { files, reportError });
+  // The protection looks only into a `*.zip`, but a `*.partial` may be a finished backup too.
+  const isMissing = missingFiles === 'unknown' || missingFiles.length > 0;
+  const mayHoldMissing =
+    (isMissing && mayHoldFinishedPartial(folder)) ||
+    (await mayHoldMissingFile(folder, missingFiles, { files, reportError }));
   return mayHoldMissing ? ['may-hold-missing-files', originReason] : [originReason];
 }
 

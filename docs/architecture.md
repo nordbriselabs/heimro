@@ -212,7 +212,12 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
     it (manual and safety backups now; folders set aside later). Nothing is deleted while the
     database slot is empty or holds `restore-recovery-failed`, next to a rest of a restore that the
     start does not tolerate, or if the start could not check the data folder and a repair may be due
-    (ADR-0012, addendum on #494). `expo-shown-backup-deletion.ts` wires the delete; no screen calls it yet.
+    (ADR-0012, addendum on #494).
+  - **Deleting from the list (#513):** `use-deletion.ts` asks first, with every warning that applies
+    (`deletion-texts.ts`), then `expo-shown-backup-deletion.ts` waits for the data lock. Under it the list is
+    read once more: if what the question said is no longer true (`deletion-facts.ts`), such as a new
+    `keep.mark` or a copy that was to stay and is gone, nothing is deleted. Leaving the screen before the
+    delete began calls it off, and so does a backup or restore that hangs (`stuck-check.ts`).
   - **What the screen shows (#496):** `kept-manual-backups.ts` only reads and gives every kept backup and
     every further copy with date, size, the reasons why a protected one stays, and the lists the delete
     needs. It works without an open database. If `backups/manual/` as a whole cannot be read, that is a

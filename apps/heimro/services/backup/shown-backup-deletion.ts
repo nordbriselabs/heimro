@@ -3,7 +3,7 @@
  * choice holds"): the delete of a shown backup, and the delete of a further copy: an unjudged
  * folder the screen shows because it holds a regular `*.zip`, or a folder kept only because of a
  * `*.partial` that may be a finished backup (`keepForPartial`, ADR-0054 addendum point 6). The
- * screen itself is #104 and #290.
+ * screen itself is `features/backup/kept-backups-section.tsx` (#513).
  *
  * Both run under the data lock of B1 (`data-lock.ts`), so they never run during a backup or a
  * restore, and both touch only `backups/manual/`. They judge the folders again under the lock,
@@ -17,6 +17,9 @@
  *   judgement throws, it erases nothing and asks the screen to reload: a short `lstat` failure can
  *   make a real backup look like a further copy, and the cleanup can have given a `*.partial` its
  *   final name since.
+ *
+ * Both can wait long for the lock. So under it they first ask whether the user still wants the delete and
+ * whether what the confirmation said is still true (`DeletionConfirmation`); if not, nothing is erased.
  *
  * Every folder is erased by the one rule all erasing paths share (`removeOrClearFolder`): deleted
  * as a whole, or cleared by its regular `*.zip` and `*.partial` files if a link or another entry
@@ -66,24 +69,28 @@ export interface ShownManualBackups {
  */
 export type ChosenFolderRemains = 'nothing' | 'refused-entries' | 'zip';
 
-/** How a shown backup's delete ended. */
-export type ShownBackupDeletion =
+/** How a delete ended. */
+export type ManualBackupDeletion =
   /** The delete ran; `remains` says what stayed of the chosen folder. */
   | { readonly status: 'done'; readonly remains: ChosenFolderRemains }
+  /**
+   * Nothing was erased, and the screen reads the folders again: what the confirmation said is no longer
+   * true; or a further copy was neither unjudged nor kept only because of a `*.partial` under the lock,
+   * was gone, or the folders could not be judged.
+   */
+  | { readonly status: 'reload' }
+  /** The delete was called off before it began (`isCancelled`): nothing was erased. */
+  | { readonly status: 'cancelled' }
   /** A restore may be unfinished: nothing was erased; the user has to restart the app. */
   | { readonly status: 'restart-required' };
 
-/** How a further copy's delete ended. */
-export type FurtherCopyDeletion =
-  /** The delete ran; `remains` says what stayed of the further copy's folder. */
-  | { readonly status: 'done'; readonly remains: ChosenFolderRemains }
-  /**
-   * Under the lock the folder was neither unjudged nor kept only because of a `*.partial`, was gone,
-   * or the folders could not be judged: nothing was erased, and the screen reads the folders again.
-   */
-  | { readonly status: 'reload' }
-  /** A restore may be unfinished: nothing was erased; the user has to restart the app. */
-  | { readonly status: 'restart-required' };
+/** What the user agreed to. Asked only once the lock is held. */
+export interface DeletionConfirmation {
+  /** Whether what the confirmation said is still true. If it rejects, nothing is erased. */
+  readonly stillHolds: () => Promise<boolean>;
+  /** Whether the delete was called off. Asked last in one synchronous step with the delete. */
+  readonly isCancelled: () => boolean;
+}
 
 /** What both deletes need. */
 interface ManualBackupDeleteOptions {
@@ -96,6 +103,7 @@ interface ManualBackupDeleteOptions {
   readonly heldStart: UserDeletionLockOptions['heldStart'];
   /** The `<ms>` of the entry the user chose to delete. */
   readonly takenAt: number;
+  readonly confirmation: DeletionConfirmation;
   /** Receives every error the delete goes on after, for dev logs. */
   readonly report: ReportBackup;
 }
@@ -150,17 +158,16 @@ const REMAINS_AFTER: Readonly<Record<FolderRemoval, ChosenFolderRemains>> = {
  *
  * @throws {InvalidBackupDeleteRequestError} before the lock is taken, if `takenAt` is no `<ms>`
  *   name or not among `shown.backups`.
- * @throws whatever listing the document directory throws, before anything is erased.
+ * @throws whatever listing the document directory or `confirmation` throws, before anything is erased.
  */
-export function deleteShownBackup(options: DeleteShownBackupOptions): Promise<ShownBackupDeletion> {
+export function deleteShownBackup(
+  options: DeleteShownBackupOptions,
+): Promise<ManualBackupDeletion> {
   const { takenAt, shown } = options;
   if (!isFolderTime(takenAt) || !shown.backups.includes(takenAt)) {
     return Promise.reject(new InvalidBackupDeleteRequestError());
   }
-  return options.lock.runExclusive(async (): Promise<ShownBackupDeletion> => {
-    if (isUserDeletionLocked(options)) return { status: 'restart-required' };
-    return { status: 'done', remains: eraseShownBackup(options) };
-  }, LETS_WRITES_THROUGH);
+  return eraseIfConfirmed(options, () => ({ status: 'done', remains: eraseShownBackup(options) }));
 }
 
 /**
@@ -170,13 +177,33 @@ export function deleteShownBackup(options: DeleteShownBackupOptions): Promise<Sh
  *
  * @throws {InvalidBackupDeleteRequestError} before the lock is taken, if `takenAt` is no `<ms>`
  *   name.
- * @throws whatever listing the document directory throws, before anything is erased.
+ * @throws whatever listing the document directory or `confirmation` throws, before anything is erased.
  */
-export function deleteFurtherCopy(options: DeleteFurtherCopyOptions): Promise<FurtherCopyDeletion> {
+export function deleteFurtherCopy(
+  options: DeleteFurtherCopyOptions,
+): Promise<ManualBackupDeletion> {
   if (!isFolderTime(options.takenAt)) return Promise.reject(new InvalidBackupDeleteRequestError());
-  return options.lock.runExclusive(async (): Promise<FurtherCopyDeletion> => {
-    if (isUserDeletionLocked(options)) return { status: 'restart-required' };
-    return eraseFurtherCopy(options);
+  return eraseIfConfirmed(options, () => eraseFurtherCopy(options));
+}
+
+/**
+ * Runs `erase` under the data lock unless something speaks against it. The last checks and `erase` are one
+ * synchronous step, so nothing changes in between.
+ */
+function eraseIfConfirmed(
+  options: ManualBackupDeleteOptions,
+  erase: () => ManualBackupDeletion,
+): Promise<ManualBackupDeletion> {
+  const { confirmation } = options;
+  const whyNot = (): ManualBackupDeletion | null => {
+    if (confirmation.isCancelled()) return { status: 'cancelled' };
+    return isUserDeletionLocked(options) ? { status: 'restart-required' } : null;
+  };
+  return options.lock.runExclusive(async (): Promise<ManualBackupDeletion> => {
+    const before = whyNot();
+    if (before !== null) return before;
+    if (!(await confirmation.stillHolds())) return { status: 'reload' };
+    return whyNot() ?? erase();
   }, LETS_WRITES_THROUGH);
 }
 
@@ -272,7 +299,7 @@ function isGone(
 }
 
 /** The steps of a further copy's delete, under the lock and after `isUserDeletionLocked`. */
-function eraseFurtherCopy(options: DeleteFurtherCopyOptions): FurtherCopyDeletion {
+function eraseFurtherCopy(options: DeleteFurtherCopyOptions): ManualBackupDeletion {
   const { files, takenAt } = options;
   const reportError = reporterFor(options.report, FURTHER_COPY_STEP);
   const folders = judgeOrNull(files, manualFolderOf(files), reportError);

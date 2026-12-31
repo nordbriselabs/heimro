@@ -1,7 +1,7 @@
 /**
  * The list of the backup screen (#509): reads the backups on the device when the screen opens, when the
- * user comes back to it and after each backup. While a backup runs it reads nothing: the unfinished new
- * one would look like a further copy. A later read replaces an earlier one that still runs.
+ * user comes back to it and after each backup and delete. While a backup runs it reads nothing: the
+ * unfinished new one would look like a further copy. A later read replaces an earlier one that still runs.
  */
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
@@ -28,6 +28,8 @@ export interface KeptBackupsState {
   readonly canRetry: boolean;
   /** "Erneut versuchen"; does nothing while a backup runs. */
   readonly retry: () => void;
+  /** Reads again after a delete; it does not count as "Erneut versuchen". */
+  readonly refresh: () => void;
 }
 
 /** The part of the state that a read changes. */
@@ -88,5 +90,7 @@ export function useKeptBackups(
   const retry = useCallback(() => {
     if (!isBackupRunning) read(true);
   }, [isBackupRunning, read]);
-  return { kept, retryFailed, isDataOpen, canRetry: !reading && !isBackupRunning, retry };
+  const refresh = useCallback(() => read(false), [read]);
+  const canRetry = !reading && !isBackupRunning;
+  return { kept, retryFailed, isDataOpen, canRetry, retry, refresh };
 }

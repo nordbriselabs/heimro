@@ -1,26 +1,29 @@
 /**
  * The list of the backup screen (#509, ADR-0034 §4, ADR-0048 §5): every manual backup on the device with
- * date, size, why it stays and "Teilen", and every further copy the app cannot check. If something could
- * not be read it says so, and never that there are no backups.
+ * date, size, why it stays, "Teilen" and "Löschen", and every further copy the app cannot check with
+ * "Löschen" (#513). If something could not be read it says so, and never that there are no backups.
  */
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { format, isKnownMoment } from '../../i18n/format';
+import { isKnownMoment } from '../../i18n/format';
+import { deletionFactsOf, type DeletionFacts } from '../../services/backup/deletion-facts';
 import type {
   KeepReason,
   KeptBackup,
   KeptCopy,
   KeptManualBackups,
 } from '../../services/backup/kept-manual-backups';
-import { megabytesRoundedUp } from '../../services/storage-megabytes';
 import { ActionButton } from '../ui/action-button';
 import { useAnnouncement } from '../ui/save-failure';
 import { colors, fontSize, spacing } from '../ui/theme';
+import { deletionMessage, deletionQuestion, nameOfEntry } from './deletion-texts';
 import { announcementOf, MessageBox, type Message } from './message-box';
 import { momentOf } from './moment';
+import { sizeText } from './size-text';
 import type { ShareProgress } from './use-backup';
+import type { Deletion } from './use-deletion';
 import type { KeptBackupsState } from './use-kept-backups';
 
 /** Props of `KeptBackupsSection`. */
@@ -29,7 +32,8 @@ export interface KeptBackupsSectionProps {
   readonly progress: ShareProgress;
   /** The ZIPs whose share the message above the list reports, so the list does not. */
   readonly zipsInMessage: readonly string[];
-  /** Whether nothing can be shared right now. */
+  readonly deletion: Deletion;
+  /** Whether nothing can be shared or deleted right now. */
   readonly disabled: boolean;
   /** Whether the user can start a new backup, which may delete one of these. */
   readonly canCreate: boolean;
@@ -42,7 +46,8 @@ export interface KeptBackupsSectionProps {
 }
 
 export function KeptBackupsSection(props: KeptBackupsSectionProps) {
-  const { state, progress, zipsInMessage, disabled, canCreate, isDataOpen, onShare } = props;
+  const { state, progress, zipsInMessage, deletion, disabled, canCreate, isDataOpen, onShare } =
+    props;
   const { t } = useTranslation();
   const { kept } = state;
   const backups = kept?.status === 'read' ? kept.backups : [];
@@ -71,11 +76,36 @@ export function KeptBackupsSection(props: KeptBackupsSectionProps) {
   );
   const labelsNormalMode = backups.some(({ fromNormalMode }) => !fromNormalMode);
 
+  const askToDelete = (takenAt: number): void => {
+    if (kept?.status !== 'read') return;
+    const earlier = deletion.failedFacts(takenAt);
+    const facts = deletionFactsOf(kept, takenAt, { isDataOpen: state.isDataOpen, earlier });
+    if (facts === null) return;
+    const zipPath = backups.find((backup) => backup.takenAt === takenAt)?.shareablePath ?? null;
+    const canShare = zipPath === null ? 'not-possible' : 'possible';
+    const sharing = zipPath !== null && progress.shared.includes(zipPath) ? 'shared' : canShare;
+    deletion.start({ facts, shown: kept.shown, question: deletionQuestion(facts, sharing, t) });
+  };
+  const deleteAgain = (facts: DeletionFacts): void => {
+    if (kept?.status === 'read') deletion.start({ facts, shown: kept.shown, question: null });
+  };
+  const { canRetry } = state;
+  const deletionResult = deletionMessage(
+    deletion.view,
+    { kept, canRetry: canRetry && !disabled, isDataOpen, retry: deleteAgain },
+    t,
+  );
+  useAnnouncement(deletion.view, announcementOf(deletionResult));
+
   return (
     <View style={styles.section}>
       <Text accessibilityRole="header" style={styles.heading}>
         {t('backup.kept.title')}
       </Text>
+      {deletion.view.kind === 'deleting' ? (
+        <Text accessibilityLiveRegion="polite">{t('backup.delete.waiting')}</Text>
+      ) : null}
+      {deletionResult === null ? null : <MessageBox message={deletionResult} />}
       {kept === null ? <Text>{t('backup.kept.reading')}</Text> : null}
       {incomplete === null ? null : <MessageBox message={incomplete} />}
       {isEmpty ? <Text>{t('backup.kept.none')}</Text> : null}
@@ -93,9 +123,12 @@ export function KeptBackupsSection(props: KeptBackupsSectionProps) {
           labelsNormalMode={labelsNormalMode}
           disabled={disabled}
           onShare={onShare}
+          onDelete={askToDelete}
         />
       ))}
-      {furtherCopies.length === 0 ? null : <FurtherCopies copies={furtherCopies} />}
+      {furtherCopies.length === 0 ? null : (
+        <FurtherCopies copies={furtherCopies} disabled={disabled} onDelete={askToDelete} />
+      )}
     </View>
   );
 }
@@ -106,9 +139,11 @@ interface BackupEntryProps {
   readonly labelsNormalMode: boolean;
   readonly disabled: boolean;
   readonly onShare: (zipPath: string) => void;
+  readonly onDelete: (takenAt: number) => void;
 }
 
-function BackupEntry({ backup, labelsNormalMode, disabled, onShare }: BackupEntryProps) {
+function BackupEntry(props: BackupEntryProps) {
+  const { backup, labelsNormalMode, disabled, onShare, onDelete } = props;
   const { t } = useTranslation();
   const { takenAt, shareablePath, fromNormalMode, keepReasons } = backup;
   const moment = momentOf(takenAt, t);
@@ -120,7 +155,7 @@ function BackupEntry({ backup, labelsNormalMode, disabled, onShare }: BackupEntr
           ? t('backup.kept.takenAt', { moment })
           : t('backup.kept.takenAtUnknown')}
       </Text>
-      <Text style={styles.detail}>{sizeText(backup, t)}</Text>
+      <Text style={styles.detail}>{sizeText(backup.sizeInBytes, t)}</Text>
       {labelsNormalMode && fromNormalMode ? (
         <Text style={styles.detail}>{t('backup.kept.fromNormalMode')}</Text>
       ) : null}
@@ -136,12 +171,38 @@ function BackupEntry({ backup, labelsNormalMode, disabled, onShare }: BackupEntr
           disabled={disabled}
         />
       )}
+      <DeleteButton entry={{ kind: 'backup', takenAt }} disabled={disabled} onDelete={onDelete} />
     </View>
   );
 }
 
-/** Without any button: the app cannot check them, and nothing here urges to delete one. */
-function FurtherCopies({ copies }: { readonly copies: readonly KeptCopy[] }) {
+interface DeleteButtonProps {
+  readonly entry: Pick<DeletionFacts, 'kind' | 'takenAt'>;
+  readonly disabled: boolean;
+  readonly onDelete: (takenAt: number) => void;
+}
+
+function DeleteButton({ entry, disabled, onDelete }: DeleteButtonProps) {
+  const { t } = useTranslation();
+  return (
+    <ActionButton
+      kind="destructive"
+      label={t('backup.delete.action')}
+      accessibilityLabel={t('backup.delete.label', { name: nameOfEntry(entry, t) })}
+      onPress={() => onDelete(entry.takenAt)}
+      disabled={disabled}
+    />
+  );
+}
+
+interface FurtherCopiesProps {
+  readonly copies: readonly KeptCopy[];
+  readonly disabled: boolean;
+  readonly onDelete: (takenAt: number) => void;
+}
+
+/** Without share or restore: the app cannot check them. No text here urges to delete one. */
+function FurtherCopies({ copies, disabled, onDelete }: FurtherCopiesProps) {
   const { t } = useTranslation();
   return (
     <>
@@ -156,16 +217,16 @@ function FurtherCopies({ copies }: { readonly copies: readonly KeptCopy[] }) {
               ? t('backup.kept.furtherCopies.takenAt', { moment: momentOf(copy.takenAt, t) })
               : t('backup.kept.furtherCopies.takenAtUnknown')}
           </Text>
-          <Text style={styles.detail}>{sizeText(copy, t)}</Text>
+          <Text style={styles.detail}>{sizeText(copy.sizeInBytes, t)}</Text>
+          <DeleteButton
+            entry={{ kind: 'further-copy', takenAt: copy.takenAt }}
+            disabled={disabled}
+            onDelete={onDelete}
+          />
         </View>
       ))}
     </>
   );
-}
-
-function sizeText({ sizeInBytes }: KeptCopy, t: TFunction): string {
-  if (sizeInBytes === null) return t('backup.kept.sizeUnknown');
-  return t('backup.created.size', { megabytes: format.number(megabytesRoundedUp(sizeInBytes)) });
 }
 
 /** Why a protected backup stays, or null for one that is not protected. */

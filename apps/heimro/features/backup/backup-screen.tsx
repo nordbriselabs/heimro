@@ -1,7 +1,8 @@
 /**
  * The backup screen (#284, ADR-0012, ADR-0044): creates a checked backup and hands it to the share
  * dialog. What the backup holds and that it is unencrypted stands above every button that leads to
- * sharing. Below stands the list of all backups on the device (`kept-backups-section.tsx`, #509).
+ * sharing. Below stands the list of all backups on the device, each with a delete
+ * (`kept-backups-section.tsx`, #509, #513).
  * After a failure it offers the ways out of ADR-0012 §9: the backups of that list, a copy of each
  * safety backup, support data and the support. It needs no data access, so it also works when the
  * database did not start. If the data folder looked unexpected then, or an
@@ -55,6 +56,7 @@ import {
   type ShareProgress,
   type StartFailedState,
 } from './use-backup';
+import { useDeletion } from './use-deletion';
 import { useKeptBackups } from './use-kept-backups';
 import { useSafetyBackup, type SafetyBackupProgress } from './use-safety-backup';
 import { useSupportData, type SupportDataProgress } from './use-support-data';
@@ -69,17 +71,29 @@ export interface BackupScreenProps {
 
 export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps) {
   const { t } = useTranslation();
-  const { view, progress, create, cancel, share } = useBackup(service, ask);
+  const { view, progress, create, cancel, forgetCreated, share } = useBackup(service, ask);
   const isBusy = view.kind === 'busy';
   const isSharing = progress.state === 'sharing';
   const keptBackups = useKeptBackups(service, isBusy);
   const supportData = useSupportData(service, ask);
   const safetyBackup = useSafetyBackup(service);
   const copyBusy = isCopyBusy(supportData.progress.kind) || isCopyBusy(safetyBackup.progress.kind);
+  const deletion = useDeletion({
+    service,
+    ask,
+    isBlocked: isBusy || copyBusy || isSharing,
+    onEnd: (ran) => {
+      if (ran) forgetCreated();
+      keptBackups.refresh();
+    },
+  });
+  // Nothing begins while a delete runs: it could take away the file a share still reads.
+  const isDeleting = deletion.view.kind === 'deleting';
   const startBackup = (): void => {
     // Otherwise an old failure would show again below a new backup that fails too.
     supportData.clearFailure();
     safetyBackup.clearFailure();
+    deletion.clear();
     create();
   };
   const manageStorage = useManageStorage(service.openStorageSettings, ask);
@@ -92,6 +106,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
     create: startBackup,
     share,
     copyBusy,
+    isDeleting,
     supportFileOnDevice: supportData.file !== null,
     safetyCopyOnDevice: safetyBackup.copy !== null,
   });
@@ -119,7 +134,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
         <SafetyBackupSection
           backups={view.safetyBackups}
           progress={safetyBackup.progress}
-          disabled={copyBusy || isSharing}
+          disabled={copyBusy || isSharing || isDeleting}
           onShare={safetyBackup.share}
           manageStorage={manageStorage}
         />
@@ -133,7 +148,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
               : t('supportData.intro')
           }
           progress={supportData.progress}
-          disabled={copyBusy || isSharing}
+          disabled={copyBusy || isSharing || isDeleting}
           onShare={() => supportData.share(supportState)}
           manageStorage={manageStorage}
         />
@@ -143,14 +158,15 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
       {offersCreate(view) && !isSharing ? (
         <View style={styles.section}>
           <Text style={styles.secondary}>{t('backup.replaces')}</Text>
-          <ActionButton label={t('backup.create')} onPress={startBackup} />
+          <ActionButton label={t('backup.create')} onPress={startBackup} disabled={isDeleting} />
         </View>
       ) : null}
       <KeptBackupsSection
         state={keptBackups}
         progress={progress}
         zipsInMessage={zipsInMessage}
-        disabled={isBusy || copyBusy || isSharing}
+        deletion={deletion}
+        disabled={isBusy || copyBusy || isSharing || isDeleting}
         canCreate={view.kind !== 'start-failed' && view.kind !== 'unavailable'}
         isDataOpen={keptBackups.isDataOpen && allowsOpenData(view)}
         onShare={share}
@@ -228,6 +244,8 @@ interface MessageInput {
   readonly share: (zipPath: string) => void;
   /** Whether a file in the cache is being written or shared: no backup or other share starts then. */
   readonly copyBusy: boolean;
+  /** Whether a backup is being deleted: no backup and no share starts then. */
+  readonly isDeleting: boolean;
   /** Whether a support data file still takes up storage. */
   readonly supportFileOnDevice: boolean;
   /** Whether the copy of a safety backup still takes up storage. */
@@ -236,7 +254,8 @@ interface MessageInput {
 
 /** The message for `view`, or null while there is nothing to say. */
 function useMessage(input: MessageInput): Message | null {
-  const { view, progress, kept, service, manageStorage, create, share, copyBusy } = input;
+  const { view, progress, kept, service, manageStorage, create, share, copyBusy, isDeleting } =
+    input;
   const { t } = useTranslation();
   const shareable = shareableZipsOf(kept);
 
@@ -253,7 +272,11 @@ function useMessage(input: MessageInput): Message | null {
     case 'cancelled':
       return { tone: 'plain', title: null, lines: [t('backup.cancelled')], buttons: [] };
     case 'created':
-      return createdMessage(view.backup, { progress, shareable, share, supportButton }, t);
+      return createdMessage(
+        view.backup,
+        { progress, shareable, share, isDeleting, supportButton },
+        t,
+      );
     case 'failed': {
       const { failure } = view;
       const { title, message, actions, waysOut } = failureMessageOf(failure, t);
@@ -266,7 +289,7 @@ function useMessage(input: MessageInput): Message | null {
       };
       const buttons = actions.flatMap(({ action, label }): MessageButton[] => {
         const onPress = handlers[action];
-        const disabled = action === 'retry' && copyBusy;
+        const disabled = action === 'retry' && (copyBusy || isDeleting);
         return onPress === null ? [] : [{ key: action, label, onPress, disabled }];
       });
       const error = { tone: 'error', title, lines: [message] } as const;
@@ -306,7 +329,7 @@ function useMessage(input: MessageInput): Message | null {
     case 'blocked': {
       const { blocked } = view;
       const { title, message, retry, support } = blockedMessageKeys(blocked.status, 'backup');
-      const disabled = progress.state === 'sharing';
+      const disabled = progress.state === 'sharing' || isDeleting;
       return {
         tone: 'error',
         title: t(title),
@@ -413,6 +436,7 @@ interface CreatedInput {
   /** The ZIPs the list below the message offers to share. */
   readonly shareable: readonly string[];
   readonly share: (zipPath: string) => void;
+  readonly isDeleting: boolean;
   readonly supportButton: () => MessageButton;
 }
 
@@ -426,7 +450,7 @@ interface CreatedInput {
  */
 function createdMessage(
   backup: CreatedBackup,
-  { progress, shareable, share, supportButton }: CreatedInput,
+  { progress, shareable, share, isDeleting, supportButton }: CreatedInput,
   t: TFunction,
 ): Message {
   const { zipPath, endIntact, takenAt } = backup;
@@ -487,12 +511,14 @@ function createdMessage(
     key: 'share',
     label: alone ? aloneLabel : t('backup.created.shareNew'),
     onPress: () => share(zipPath),
+    disabled: isDeleting,
   };
   const buttons = [
     ...(endIntact ? [shareNew] : []),
-    ...previous.map((earlier) =>
-      sharePreviousButton(earlier.zipPath, earlier.moment, { t, share }),
-    ),
+    ...previous.map((earlier) => ({
+      ...sharePreviousButton(earlier.zipPath, earlier.moment, { t, share }),
+      disabled: isDeleting,
+    })),
     ...(endIntact && unprotectedBackups === null ? [] : [supportButton()]),
   ];
   if (!shareFailed) {

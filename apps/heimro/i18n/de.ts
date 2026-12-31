@@ -1817,6 +1817,74 @@ export const de = {
       laterOrSupport:
         'Diese Seite später noch einmal öffnen. Bleibt es dabei, den Support kontaktieren.',
     },
+    // Deleting an entry of `kept` (#513, ADR-0034 §4). `name` is `kept.takenAt` or
+    // `kept.furtherCopies.takenAt`. It can be the last copy of the data: never say it is safe to delete.
+    delete: {
+      action: 'Löschen',
+      label: '{{name}} löschen',
+      // While it waits for the data lock or deletes. The last sentences are the way out if it hangs.
+      waiting:
+        'Heimro löscht, sobald kein anderer Vorgang mehr läuft. Diese Seite so lange geöffnet lassen: Wer sie verlässt, bricht das Löschen ab. Dauert es länger als einige Minuten, diese Seite verlassen und Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und erneut löschen.',
+      confirm: {
+        backupTitle: 'Backup löschen?',
+        furtherCopyTitle: 'Kopie löschen?',
+        entry: '{{name}}. {{size}}.',
+        furtherCopy:
+          'Das ist eine Kopie persönlicher Daten, die Heimro hier nicht prüfen und nicht wiederherstellen kann. Vielleicht ist es ein echtes Backup.',
+        dataNotOpen:
+          'Achtung: Heimro hat die Daten gerade nicht geöffnet. Vielleicht ist das die letzte Kopie von allem, was in Heimro gespeichert war.',
+        missingFiles: 'Achtung: Vielleicht ist das die letzte Kopie eines Fotos oder Dokuments.',
+        otherData:
+          'Achtung: Diese Kopie stammt vielleicht aus anderen Daten oder enthält Einträge, die jetzt fehlen. Vielleicht liegen diese Einträge, Fotos und Dokumente sonst nirgends.',
+        // A backup without `normal-mode.mark` stays. Never that the chosen one can surely be restored.
+        leavesOneWithoutMark:
+          'Achtung: Von den Backups, die bleiben, lässt sich mit dieser Version von Heimro vielleicht nicht jedes wiederherstellen.',
+        forGood:
+          'Das Löschen lässt sich nicht rückgängig machen. Was nur darin gespeichert ist, geht endgültig verloren.',
+        waitForArrival:
+          'Dieses Backup wurde vor Kurzem geteilt. Erst löschen, wenn die Datei am Ziel angekommen ist, sonst könnte die Übertragung abbrechen.',
+        shareFirst:
+          'Soll etwas davon erhalten bleiben: abbrechen, das Backup teilen und an einem anderen Ort ablegen.',
+        backupsStay_one: '{{count}} weiteres Backup bleibt auf diesem Gerät.',
+        backupsStay_other: '{{count}} weitere Backups bleiben auf diesem Gerät.',
+        copiesStay_one:
+          '{{count}} weitere Kopie, die Heimro nicht prüfen kann, bleibt auf diesem Gerät.',
+        copiesStay_other:
+          '{{count}} weitere Kopien, die Heimro nicht prüfen kann, bleiben auf diesem Gerät.',
+        hiddenMayStay: 'Vielleicht liegen dort noch mehr, die Heimro gerade nicht zeigen kann.',
+        noneStays: 'Danach zeigt diese Liste kein Backup und keine Kopie mehr.',
+        // The other full copies: `safety.zip`, `kept-<ms>.zip` and `data.damaged-<ms>/`.
+        notCounted:
+          'Sicherheits-Backups und beiseitegelegte Daten aus einer Wiederherstellung sind nicht mitgezählt.',
+        holdsDeleted:
+          'Alles, was bleibt, kann Einträge enthalten, die inzwischen endgültig gelöscht sind.',
+      },
+      deleted: '{{name}} ist gelöscht.',
+      leavesEntries:
+        'In dem Ordner liegt noch etwas, das nicht von Heimro stammt. Heimro lässt es dort liegen. Ein Backup von Heimro ist nicht mehr darin.',
+      // Also if nothing could be deleted at all, so never how much is left.
+      failed: {
+        title: 'Löschen nicht gelungen',
+        message:
+          'Heimro konnte das nicht vollständig löschen: {{name}}. Vielleicht liegt es noch ganz oder in Teilen auf diesem Gerät.',
+        notListed:
+          'In der Liste steht es jetzt nicht mehr. Reste, die sich nicht wiederherstellen lassen, versucht Heimro bei einem späteren Start zu löschen.',
+      },
+      // Only while the data is open, and only after a second try failed (ADR-0034 §4, ADR-0051 §5).
+      lastResort:
+        'Diese Seite später noch einmal öffnen und erneut löschen. Bleibt es dabei, lässt es sich nur entfernen, indem Heimro deinstalliert wird. Das ist der letzte Ausweg: Dabei werden auch alle Daten in Heimro und alle Backups auf diesem Gerät endgültig gelöscht. Vorher unbedingt ein neues Backup teilen und an einem anderen Ort ablegen, ebenso jedes andere Backup, das erhalten bleiben soll. Gelingt das nicht, Heimro nicht deinstallieren und den Support kontaktieren.',
+      nothing: {
+        title: 'Nichts gelöscht',
+        reload:
+          'Was in der Nachfrage stand, stimmt nicht mehr, oder Heimro konnte vor dem Löschen nicht sicher prüfen, was dort liegt. Heimro liest die Liste deshalb neu. Den Eintrag dort noch einmal ansehen und erst dann löschen.',
+        cancelled:
+          'Diese Seite wurde verlassen, bevor das Löschen begonnen hat. Zum Löschen noch einmal auf „Löschen“ tippen.',
+        restartRequired:
+          'Vielleicht ist eine Wiederherstellung noch nicht abgeschlossen. Dann kann jede Kopie die letzte sein, deshalb löscht Heimro gerade nichts. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Kommt dieser Hinweis dann wieder, den Support kontaktieren. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
+        checkStuck:
+          'Ein Backup oder eine Wiederherstellung reagiert nicht mehr. Bis zum Neustart kann Heimro deshalb nichts löschen. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und erneut löschen. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
+      },
+    },
     // Instead of the buttons above and below, after a start that failed (ADR-0051).
     noneFound: 'Heimro hat auf diesem Gerät kein Backup gefunden, das sich teilen lässt.',
     // With the backups offered after a failed repair: entries made after a restore or its undo can be

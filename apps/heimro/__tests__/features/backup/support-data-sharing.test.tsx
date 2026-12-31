@@ -109,6 +109,7 @@ async function renderFailed(
     create: () => Promise.resolve(DAMAGED),
     share: () => Promise.resolve(),
     isDataOpen: () => true,
+    deleteBackup: () => Promise.reject(new Error('test: no delete expected')),
     keptBackups: () =>
       Promise.resolve(keptBackupsOf([{ takenAt: 1000, shareablePath: PREVIOUS_ZIP }])),
     finishedSafetyBackups: () => [],
@@ -351,7 +352,9 @@ describe('support data that could not be written', () => {
     await press(SHARE);
 
     expect(screen.getByText(/mindestens 513 MB frei/)).toBeOnTheScreen();
-    expect(screen.queryByRole('button', { name: /löschen/ })).toBeNull();
+    // Only the list has a delete, for its one entry (#513); this message offers none.
+    expect(screen.getAllByRole('button', { name: /löschen/i })).toHaveLength(1);
+    expect(screen.getByRole('button', { name: /^Backup vom .* löschen$/ })).toBeOnTheScreen();
     await press('Speicher verwalten');
     expect(openStorageSettings).toHaveBeenCalledTimes(1);
     expect(calls).toEqual(['write snapshot-damaged']);

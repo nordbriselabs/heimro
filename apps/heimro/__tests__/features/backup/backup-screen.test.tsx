@@ -502,6 +502,7 @@ function fakeService(overrides: Partial<BackupService> = {}): BackupService {
     share: () => Promise.resolve(),
     keptBackups: () => Promise.resolve(keptBackupsOf([])),
     isDataOpen: () => true,
+    deleteBackup: () => Promise.reject(new Error('test: no delete expected')),
     finishedSafetyBackups: () => [],
     copySafetyBackup: () => Promise.reject(new Error('test: no safety backup expected')),
     shareSafetyBackupCopy: () => Promise.reject(new Error('test: no safety backup expected')),

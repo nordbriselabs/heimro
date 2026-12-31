@@ -2,11 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals
 
 import { loadStoredFileStat } from '../../../modules/stored-file-stat';
 import { appDataLock } from '../../../services/backup/data-lock';
-import { createExpoLeftoverFiles } from '../../../services/backup/expo-leftover-files';
+import type { DeletionFacts } from '../../../services/backup/deletion-facts';
 import {
-  deleteLiveFurtherCopy,
-  deleteLiveShownBackup,
-} from '../../../services/backup/expo-shown-backup-deletion';
+  isLiveDataOpen,
+  keptLiveManualBackups,
+} from '../../../services/backup/expo-kept-manual-backups';
+import { createExpoLeftoverFiles } from '../../../services/backup/expo-leftover-files';
+import { deleteLiveManualBackup } from '../../../services/backup/expo-shown-backup-deletion';
+import { markCheckStuck } from '../../../services/backup/stuck-check';
 import { holdRestoreRecoveryFailed } from '../../../services/database/hold-restore-recovery-failed';
 import { holdDatabase } from '../../../services/database/live-database-slot';
 import { failedStart } from '../../../test-support/failed-start';
@@ -15,13 +18,19 @@ import {
   FAKE_DOCUMENT_DIRECTORY,
   type FakeLeftoverFiles,
 } from '../../../test-support/fake-leftover-files';
+import { keptBackupsOf } from '../../../test-support/kept-backups';
 import { storedZip } from '../../../test-support/stored-zip';
 
-// The wiring of the backup screen's delete (#494): the app's data lock, the database slot and the
-// link-safe file adapter, whose own rules `expo-leftover-files.test.ts` covers. Synthetic data only.
+// The wiring of the backup screen's delete (#494, #513): the app's data lock, the database slot, the list
+// read again and the link-safe file adapter, whose own rules `expo-leftover-files.test.ts` covers.
+// Synthetic data only.
 
 jest.mock('../../../services/backup/expo-leftover-files', () => ({
   createExpoLeftoverFiles: jest.fn(),
+}));
+jest.mock('../../../services/backup/expo-kept-manual-backups', () => ({
+  keptLiveManualBackups: jest.fn(),
+  isLiveDataOpen: jest.fn(),
 }));
 jest.mock('../../../modules/stored-file-stat', () => ({ loadStoredFileStat: jest.fn() }));
 
@@ -29,30 +38,73 @@ const MANUAL = `${FAKE_DOCUMENT_DIRECTORY}/backups/manual`;
 const BACKUP = `${MANUAL}/2000/Heimro-Backup.zip`;
 const COPY = `${MANUAL}/3000/other.partial`;
 const SHOWN = { backups: [2000], furtherCopies: [3000] };
+const KEPT = keptBackupsOf([{ takenAt: 2000, shareablePath: BACKUP }], {
+  furtherCopies: [{ takenAt: 3000, sizeInBytes: 1 }],
+});
+
+const FACTS: DeletionFacts = {
+  takenAt: 2000,
+  kind: 'backup',
+  sizeInBytes: 1,
+  mayHoldMissingFiles: false,
+  mayBeOtherData: false,
+  fromNormalMode: true,
+  leavesOneWithoutMark: false,
+  others: { backups: 0, furtherCopies: 1 },
+  mayHideCopies: false,
+  isDataOpen: true,
+};
+const COPY_FACTS: DeletionFacts = {
+  ...FACTS,
+  takenAt: 3000,
+  kind: 'further-copy',
+  others: { backups: 1, furtherCopies: 0 },
+};
+
+const deletion = (facts: DeletionFacts, signal = { aborted: false }) =>
+  deleteLiveManualBackup({ facts, shown: SHOWN, signal });
 
 const deletes = [
-  ['deleteLiveShownBackup', () => deleteLiveShownBackup(2000, SHOWN), BACKUP, COPY],
-  ['deleteLiveFurtherCopy', () => deleteLiveFurtherCopy(3000), COPY, BACKUP],
+  ['a backup', FACTS, BACKUP, COPY],
+  ['a further copy', COPY_FACTS, COPY, BACKUP],
 ] as const;
 
 let files: FakeLeftoverFiles;
 let consoleWarn: jest.SpiedFunction<typeof console.warn>;
+
+/** Holds the app's data lock until the returned function is called. */
+function holdLock(): () => Promise<void> {
+  let release: () => void = () => undefined;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const held = appDataLock().runExclusive(() => released, { blocksWrites: true });
+  return () => {
+    release();
+    return held;
+  };
+}
 
 beforeEach(() => {
   files = createFakeLeftoverFiles();
   files.addFile(BACKUP, storedZip());
   files.addFile(COPY, storedZip());
   jest.mocked(createExpoLeftoverFiles).mockReset().mockReturnValue(files);
+  jest.mocked(keptLiveManualBackups).mockReset().mockResolvedValue(KEPT);
+  jest.mocked(isLiveDataOpen).mockReset().mockReturnValue(true);
   consoleWarn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
 });
 
 afterEach(() => {
   delete globalThis.__nordbriseWalloryDataLock;
   delete globalThis.__nordbriseWalloryLiveDatabase;
+  delete globalThis.__nordbriseHeimroStuckCheck;
   consoleWarn.mockRestore();
 });
 
-describe.each(deletes)('%s', (_name, run, chosen, other) => {
+describe.each(deletes)('deleting %s', (_name, facts, chosen, other) => {
+  const run = () => deletion(facts);
+
   it('deletes the chosen folder only, with the file access of the device', async () => {
     holdDatabase(failedStart('unexpected'));
 
@@ -67,22 +119,14 @@ describe.each(deletes)('%s', (_name, run, chosen, other) => {
     holdDatabase(failedStart('unexpected'));
     files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/data.failed/home.db`);
     const before = files.entries();
-    let release: () => void = () => undefined;
-    const restore = appDataLock().runExclusive(
-      () =>
-        new Promise<void>((resolve) => {
-          release = resolve;
-        }),
-      { blocksWrites: true },
-    );
+    const release = holdLock();
 
-    const deletion = run();
+    const running = run();
     await Promise.resolve();
     holdRestoreRecoveryFailed({ restartRequired: false });
-    release();
-    await restore;
+    await release();
 
-    await expect(deletion).resolves.toEqual({ status: 'restart-required' });
+    await expect(running).resolves.toEqual({ status: 'restart-required' });
     expect(files.entries()).toEqual(before);
   });
 
@@ -118,5 +162,55 @@ describe.each(deletes)('%s', (_name, run, chosen, other) => {
     });
 
     await expect(run()).rejects.toThrow('fake: no document directory');
+  });
+
+  // #513: the backup it waited for can protect the chosen one, or replace one that was to stay.
+  it('reads the list again only under the lock, and deletes nothing if a fact changed', async () => {
+    holdDatabase(failedStart('unexpected'));
+    const release = holdLock();
+    const running = run();
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(keptLiveManualBackups).not.toHaveBeenCalled();
+    jest
+      .mocked(keptLiveManualBackups)
+      .mockResolvedValue(keptBackupsOf([{ takenAt: facts.takenAt, shareablePath: null }]));
+    await release();
+
+    await expect(running).resolves.toEqual({ status: 'reload' });
+    expect(files.bytesOf(chosen)).toEqual(storedZip());
+  });
+
+  it('deletes nothing if the data was closed since the question', async () => {
+    holdDatabase(failedStart('unexpected'));
+    jest.mocked(isLiveDataOpen).mockReturnValue(false);
+
+    await expect(run()).resolves.toEqual({ status: 'reload' });
+    expect(files.bytesOf(chosen)).toEqual(storedZip());
+  });
+
+  it('deletes nothing once it was called off', async () => {
+    holdDatabase(failedStart('unexpected'));
+    const signal = { aborted: false };
+    const release = holdLock();
+    const running = deletion(facts, signal);
+    signal.aborted = true;
+    await release();
+
+    await expect(running).resolves.toEqual({ status: 'cancelled' });
+    expect(files.bytesOf(chosen)).toEqual(storedZip());
+  });
+
+  // The hint of #520: the lock is then held until the app is closed.
+  it('ends at once if a backup or restore hangs, and deletes nothing even later', async () => {
+    holdDatabase(failedStart('unexpected'));
+    const release = holdLock();
+    const running = run();
+    markCheckStuck();
+
+    await expect(running).resolves.toEqual({ status: 'check-stuck' });
+    await expect(run()).resolves.toEqual({ status: 'check-stuck' });
+    await release();
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(files.bytesOf(chosen)).toEqual(storedZip());
   });
 });
