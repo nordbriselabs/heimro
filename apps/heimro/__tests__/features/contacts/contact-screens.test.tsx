@@ -388,14 +388,40 @@ describe('Kontakt bearbeiten', () => {
     expect(rendered.getPathname()).toBe('/documents');
   });
 
-  it('leads back to the list when the contact went to the trash while the form was open', async () => {
+  it('keeps the input while the contact is in the trash, and saves it once restored', async () => {
     const store = newStore([PLUMBER]);
     const alert = spyOnAlert();
     const rendered = await open(store, EDIT_ROUTE);
     store.removeContact(CONTACT_ID);
     await type('Name', 'Anders');
     await press('Speichern');
-    expect(screen.getByText(/^Der Eintrag, .*, liegt im Papierkorb\./)).toBeOnTheScreen();
+
+    await press('Neu laden');
+    expect(rendered.getPathname()).toBe('/documents/contact/edit');
+    expect(screen.getByText(/liegt im Papierkorb.*zuerst .* wiederherstellen/)).toBeOnTheScreen();
+    expect(valueOf('Name')).toBe('Anders');
+    // The input is not stored, so leaving still asks.
+    await goBack();
+    expect(alert.last().title).toBe('Eingaben verwerfen?');
+    await alert.press('Weiter bearbeiten');
+
+    store.restoreContact(CONTACT_ID);
+    await press('Neu laden');
+    await press('Speichern');
+
+    expect(rendered.getPathname()).toBe('/documents');
+    expect(store.contacts()).toEqual([{ ...PLUMBER, name: 'Anders' }]);
+    expect(alert.shown()).toHaveLength(1);
+  });
+
+  it('leads back to the list when the contact was deleted for good meanwhile', async () => {
+    const store = newStore([PLUMBER]);
+    const alert = spyOnAlert();
+    const rendered = await open(store, EDIT_ROUTE);
+    store.removeContact(CONTACT_ID);
+    store.purgeContact(CONTACT_ID);
+    await type('Name', 'Anders');
+    await press('Speichern');
 
     await press('Neu laden');
 
