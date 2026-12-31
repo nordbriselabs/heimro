@@ -322,10 +322,11 @@ describe('runManualBackup', () => {
     expect(files.kind(`${MANUAL}/123.zip`)).toBe('file');
   });
 
-  it('keeps the previous backup when the new end record is not intact, and warns', async () => {
+  it('keeps the previous backup when the new end record is not intact, sets no last_backup_at, and warns', async () => {
     const files = backupFiles();
     withPreviousBackup(files);
-    const { options, reports } = manualOptions(files);
+    const mode = normalMode();
+    const { options, reports } = manualOptions(files, { mode });
     const steps = fakeSteps(files, {
       writeArchive: (_snapshot, partialPath) => {
         // Cut short after the rename's check, as a power loss without fsync could.
@@ -349,17 +350,19 @@ describe('runManualBackup', () => {
     });
     expect(files.kind(PREVIOUS_ZIP)).toBe('file');
     expect(files.kind(ZIP)).toBe('file');
+    expect(mode.recorded).toEqual([]);
     expect(reports).toEqual([
       { name: 'BackupWarning', code: 'end-record-not-intact', step: 'previous-backup' },
     ]);
   });
 
   // Told apart from a previous backup it could not delete: only here the new one is unconfirmed (#665).
-  it('keeps the previous backup when the new end record cannot be read, and warns', async () => {
+  it('keeps the previous backup when the new end record cannot be read, sets no last_backup_at, and warns', async () => {
     const files = backupFiles();
     withPreviousBackup(files);
     files.failOn('readEnd', ZIP);
-    const { options, reports } = manualOptions(files);
+    const mode = normalMode();
+    const { options, reports } = manualOptions(files, { mode });
 
     const outcome = await runManualBackup(options);
 
@@ -372,6 +375,7 @@ describe('runManualBackup', () => {
     });
     expect(files.kind(PREVIOUS_ZIP)).toBe('file');
     expect(files.kind(ZIP)).toBe('file');
+    expect(mode.recorded).toEqual([]);
     expect(reports).toEqual([
       { name: 'Error', code: 'error', step: 'previous-backup' },
       { name: 'BackupWarning', code: 'end-record-unreadable', step: 'previous-backup' },
