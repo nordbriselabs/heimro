@@ -1,9 +1,10 @@
 /**
  * The backup screen (#284, ADR-0012, ADR-0044): creates a checked backup and hands it to the share
  * dialog. What the backup holds and that it is unencrypted stands above every button that leads to
- * sharing. After a failure it offers the ways out of ADR-0012 §9: every finished manual backup,
- * a copy of each safety backup, support data and the support. It needs no data access, so it also
- * works when the database did not start. If the data folder looked unexpected then, or an
+ * sharing. Below stands the list of all backups on the device (`kept-backups-section.tsx`, #509).
+ * After a failure it offers the ways out of ADR-0012 §9: the backups of that list, a copy of each
+ * safety backup, support data and the support. It needs no data access, so it also works when the
+ * database did not start. If the data folder looked unexpected then, or an
  * interrupted restore could not be repaired (#305), it offers the same ways out at once and no
  * backup (ADR-0051).
  */
@@ -21,6 +22,7 @@ import {
 } from '../../services/backup/backup-failure-message';
 import type { BackupStepsFailure } from '../../services/backup/backup-service';
 import { blockedMessageKeys } from '../../services/backup/data-operation';
+import type { KeptManualBackups } from '../../services/backup/kept-manual-backups';
 import type { CreatedBackup, NoBackupReason } from '../../services/backup/manual-backup';
 import type { ShareableManualBackup } from '../../services/backup/previous-manual-backup';
 import type { SupportDataState } from '../../services/backup/support-data';
@@ -36,6 +38,7 @@ import { TRASH_ROUTE } from '../more/more-screen';
 import { ActionButton } from '../ui/action-button';
 import { useAnnouncement } from '../ui/save-failure';
 import { useManageStorage } from '../ui/use-manage-storage';
+import { KeptBackupsSection } from './kept-backups-section';
 import { announcementOf, MessageBox, type Message, type MessageButton } from './message-box';
 import { momentOf } from './moment';
 import { SafetyBackupSection, SafetyBackupWaitNote } from './safety-backup-section';
@@ -51,6 +54,7 @@ import {
   type ShareProgress,
   type StartFailedState,
 } from './use-backup';
+import { useKeptBackups } from './use-kept-backups';
 import { useSafetyBackup, type SafetyBackupProgress } from './use-safety-backup';
 import { useSupportData, type SupportDataProgress } from './use-support-data';
 
@@ -64,7 +68,10 @@ export interface BackupScreenProps {
 
 export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps) {
   const { t } = useTranslation();
-  const { view, create, cancel, share } = useBackup(service, ask);
+  const { view, progress, create, cancel, share } = useBackup(service, ask);
+  const isBusy = view.kind === 'busy';
+  const isSharing = progress.state === 'sharing';
+  const keptBackups = useKeptBackups(service, isBusy);
   const supportData = useSupportData(service, ask);
   const safetyBackup = useSafetyBackup(service);
   const copyBusy = isCopyBusy(supportData.progress.kind) || isCopyBusy(safetyBackup.progress.kind);
@@ -77,6 +84,8 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
   const manageStorage = useManageStorage(service.openStorageSettings, ask);
   const message = useMessage({
     view,
+    progress,
+    kept: keptBackups.kept,
     service,
     manageStorage,
     create: startBackup,
@@ -86,13 +95,16 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
     safetyCopyOnDevice: safetyBackup.copy !== null,
   });
   const supportState = supportStateOf(view, t);
-  useAnnouncement(view, announcementOf(message));
+  const zipsInMessage = zipsOfMessage(view);
+  const isOfMessage = progress.zipPath !== null && zipsInMessage.includes(progress.zipPath);
+  // The list tells about any other share, so this message is not read again for it.
+  useAnnouncement(isOfMessage ? progress : null, announcementOf(message));
 
   return (
     <ScrollView contentContainerStyle={styles.screen}>
       <Text>{t('backup.intro')}</Text>
       <Text style={styles.warning}>{t('backup.unencrypted')}</Text>
-      {view.kind === 'busy' ? (
+      {isBusy ? (
         <View style={styles.section}>
           <ActivityIndicator accessible={false} />
           <Text accessibilityLiveRegion="polite">{busyText(view, t)}</Text>
@@ -104,7 +116,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
         <SafetyBackupSection
           backups={view.safetyBackups}
           progress={safetyBackup.progress}
-          disabled={copyBusy || isSharing(view)}
+          disabled={copyBusy || isSharing}
           onShare={safetyBackup.share}
           manageStorage={manageStorage}
         />
@@ -118,33 +130,42 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
               : t('supportData.intro')
           }
           progress={supportData.progress}
-          disabled={copyBusy || isSharing(view)}
+          disabled={copyBusy || isSharing}
           onShare={() => supportData.share(supportState)}
           manageStorage={manageStorage}
         />
       )}
       <SupportDataMissingNote file={supportData.file} />
       <SupportDataWaitNote file={supportData.file} />
-      {offersCreate(view) ? (
+      {offersCreate(view) && !isSharing ? (
         <View style={styles.section}>
           <Text style={styles.secondary}>{t('backup.replaces')}</Text>
           <ActionButton label={t('backup.create')} onPress={startBackup} />
         </View>
       ) : null}
+      <KeptBackupsSection
+        state={keptBackups}
+        progress={progress}
+        zipsInMessage={zipsInMessage}
+        disabled={isBusy || copyBusy || isSharing}
+        canCreate={view.kind !== 'start-failed' && view.kind !== 'unavailable'}
+        onShare={share}
+      />
       <Text style={styles.secondary}>{t('backup.restoreLater')}</Text>
     </ScrollView>
   );
 }
 
-/** Whether "Backup erstellen" is shown; after a failure its retry button takes that place. */
+/**
+ * Whether "Backup erstellen" is shown; after a failure its retry button takes that place. While a share
+ * dialog is open it is not: a new backup may delete the file the dialog still reads.
+ */
 function offersCreate(view: BackupView): boolean {
   switch (view.kind) {
     case 'idle':
     case 'cancelled':
-      return true;
     case 'created':
-      // A new backup deletes the file the open share dialog may still be reading.
-      return view.share.state !== 'sharing';
+      return true;
     case 'busy':
     case 'failed':
     case 'blocked':
@@ -157,11 +178,6 @@ function offersCreate(view: BackupView): boolean {
 /** Whether support data or the copy of a safety backup is being written or shared. */
 function isCopyBusy(progress: SupportDataProgress['kind'] | SafetyBackupProgress['kind']): boolean {
   return progress === 'writing' || progress === 'copying' || progress === 'sharing';
-}
-
-/** Whether the share dialog of a backup is open. */
-function isSharing(view: BackupView): boolean {
-  return 'share' in view && view.share.state === 'sharing';
 }
 
 /** The dead end support data is offered for, or null where ADR-0012 §9 has no ways out. */
@@ -190,6 +206,9 @@ function busyText(view: Extract<BackupView, { readonly kind: 'busy' }>, t: TFunc
 /** What `useMessage` builds the message and its buttons from. */
 interface MessageInput {
   readonly view: BackupView;
+  readonly progress: ShareProgress;
+  /** The list of backups below the message, or null before it was read. */
+  readonly kept: KeptManualBackups | null;
   readonly service: BackupService;
   readonly manageStorage: (() => void) | null;
   readonly create: () => void;
@@ -204,19 +223,15 @@ interface MessageInput {
 
 /** The message for `view`, or null while there is nothing to say. */
 function useMessage(input: MessageInput): Message | null {
-  const { view, service, manageStorage, create, share, copyBusy } = input;
+  const { view, progress, kept, service, manageStorage, create, share, copyBusy } = input;
   const { t } = useTranslation();
+  const shareable = shareableZipsOf(kept);
 
   const supportButton = (diagnosis?: SupportDiagnosis): MessageButton => ({
     key: 'support',
     label: t('backup.contactSupport'),
     onPress: () => void service.contactSupport(diagnosis),
   });
-  const finishedButtons = (finished: readonly ShareableManualBackup[]): MessageButton[] =>
-    finished.map(({ takenAt, shareablePath }) => ({
-      ...sharePreviousButton(shareablePath, momentOf(takenAt, t), { t, share }),
-      disabled: copyBusy,
-    }));
 
   switch (view.kind) {
     case 'idle':
@@ -225,9 +240,9 @@ function useMessage(input: MessageInput): Message | null {
     case 'cancelled':
       return { tone: 'plain', title: null, lines: [t('backup.cancelled')], buttons: [] };
     case 'created':
-      return createdMessage(view, { share, supportButton }, t);
+      return createdMessage(view.backup, { progress, shareable, share, supportButton }, t);
     case 'failed': {
-      const { failure, share: progress } = view;
+      const { failure } = view;
       const { title, message, actions, waysOut } = failureMessageOf(failure, t);
       const handlers: Readonly<Record<BackupFailureAction, (() => void) | null>> = {
         // A new backup may delete the file the open share dialog still reads.
@@ -252,25 +267,13 @@ function useMessage(input: MessageInput): Message | null {
         ];
         return { ...error, lines, buttons };
       }
-      const { finished } = view;
-      return {
-        ...error,
-        lines: [
-          ...notSharedLines(finished, progress, t),
-          ...error.lines,
-          ...finishedLines(finished, t),
-          ...(progress.shared.length > 0 ? [t('backup.previous.waitForArrival')] : []),
-        ],
-        buttons: [
-          ...buttons,
-          ...finishedButtons(finished),
-          supportButton(backupFailureDiagnosis(failure)),
-        ],
-      };
+      return { ...error, buttons: [...buttons, supportButton(backupFailureDiagnosis(failure))] };
     }
     case 'start-failed': {
-      const { state, repair, finished, safetyBackups, share: progress } = view;
-      const noBackup = finished.length === 0 && safetyBackups.length === 0;
+      const { state, repair, safetyBackups } = view;
+      const hasBackup = shareable.length > 0 || safetyBackups.length > 0;
+      // Only once the list is known to be complete: a backup it could not read is still one.
+      const noneFound = !hasBackup && kept?.status === 'read' && !kept.mayHideCopies;
       const repairFailed = state === 'restore-recovery-failed';
       const diagnosis = repairFailed
         ? failedRepairDiagnosis(repair?.failure ?? null)
@@ -280,24 +283,23 @@ function useMessage(input: MessageInput): Message | null {
         tone: 'error',
         title: t(texts.title),
         lines: [
-          ...notSharedLines(finished, progress, t),
           t(texts.message),
-          ...finishedLines(finished, t),
-          ...(noBackup ? [t('backup.noneFound')] : []),
-          ...(repairFailed && !noBackup ? [t('backup.mayLackNewest')] : []),
+          ...(noneFound ? [t('backup.noneFound')] : []),
+          ...(repairFailed && hasBackup ? [t('backup.mayLackNewest')] : []),
         ],
-        buttons: [...finishedButtons(finished), supportButton(diagnosis)],
+        buttons: [supportButton(diagnosis)],
       };
     }
     case 'blocked': {
       const { blocked } = view;
       const { title, message, retry, support } = blockedMessageKeys(blocked.status, 'backup');
+      const disabled = progress.state === 'sharing';
       return {
         tone: 'error',
         title: t(title),
         lines: [t(message)],
         buttons: [
-          ...(retry === null ? [] : [{ key: 'retry', label: t(retry), onPress: create }]),
+          ...(retry === null ? [] : [{ key: 'retry', label: t(retry), onPress: create, disabled }]),
           ...(support === null
             ? []
             : [{ ...supportButton(blockedBackupDiagnosis(blocked)), label: t(support) }]),
@@ -361,8 +363,38 @@ function unavailableText(reason: Exclude<NoBackupReason, StartFailedState>, t: T
   }
 }
 
-/** What the buttons of `createdMessage` do. */
-interface CreatedActions {
+/** The ZIPs of the listed backups that can be shared. */
+function shareableZipsOf(kept: KeptManualBackups | null): readonly string[] {
+  if (kept?.status !== 'read') return [];
+  return kept.backups.flatMap(({ shareablePath }) =>
+    shareablePath === null ? [] : [shareablePath],
+  );
+}
+
+/** The previous backups that the message about a new one offers to share itself. */
+function previousBackupsOf({
+  protectedBackups,
+  unprotectedBackups,
+}: CreatedBackup): readonly ShareableManualBackup[] {
+  return [protectedBackups, unprotectedBackups].flatMap((group) =>
+    group === null || typeof group === 'string' || group.shareablePath === null
+      ? []
+      : [{ takenAt: group.takenAt, shareablePath: group.shareablePath }],
+  );
+}
+
+/** The ZIPs whose share the message reports; the list reports the others. */
+function zipsOfMessage(view: BackupView): readonly string[] {
+  if (view.kind !== 'created') return [];
+  const previous = previousBackupsOf(view.backup).map(({ shareablePath }) => shareablePath);
+  return [view.backup.zipPath, ...previous];
+}
+
+/** What `createdMessage` needs besides the backup. */
+interface CreatedInput {
+  readonly progress: ShareProgress;
+  /** The ZIPs the list below the message offers to share. */
+  readonly shareable: readonly string[];
   readonly share: (zipPath: string) => void;
   readonly supportButton: () => MessageButton;
 }
@@ -373,11 +405,11 @@ interface CreatedActions {
  * replace because the data was not fully synced (addendum of #425), also after sharing one failed.
  * Those that may come from other data are named only (ADR-0054 §3). If the end of the new file did not
  * read back intact, it says so instead, claims nothing about what is in it and does not offer to
- * share it (ADR-0020, addendum of #665).
+ * share it (ADR-0020, addendum of #665); it points to the intact ones in the list instead.
  */
 function createdMessage(
-  { backup, share: progress }: Extract<BackupView, { readonly kind: 'created' }>,
-  { share, supportButton }: CreatedActions,
+  backup: CreatedBackup,
+  { progress, shareable, share, supportButton }: CreatedInput,
   t: TFunction,
 ): Message {
   const { zipPath, endIntact, takenAt } = backup;
@@ -386,6 +418,9 @@ function createdMessage(
     t('backup.created.takenAt', { date: format.dateLong(takenAt) }),
     ...(endIntact ? contentLines(backup, t) : [t('backup.damagedEnd.message')]),
   ];
+  if (!endIntact && shareable.some((path) => path !== zipPath)) {
+    lines.push(t('backup.damagedEnd.earlierInList'));
+  }
   if (protectedBackups !== null) {
     const { count } = protectedBackups;
     const moment = momentOf(protectedBackups.takenAt, t);
@@ -408,17 +443,11 @@ function createdMessage(
     unprotectedBackups === null || typeof unprotectedBackups === 'string'
       ? null
       : unprotectedBackups.shareablePath;
-  const previous = [protectedBackups, unprotectedBackups].flatMap((group) =>
-    group === null || typeof group === 'string' || group.shareablePath === null
-      ? []
-      : [{ zipPath: group.shareablePath, moment: momentOf(group.takenAt, t) }],
-  );
+  const previous = previousBackupsOf(backup).map(({ takenAt: earlier, shareablePath }) => ({
+    zipPath: shareablePath,
+    moment: momentOf(earlier, t),
+  }));
   if (previous.length > 0) lines.push(t('backup.previous.holdsDeleted'));
-  if (endIntact) {
-    lines.push(
-      alone ? t('backup.created.shareBeforeLeaving') : t('backup.created.shareNewBeforeLeaving'),
-    );
-  }
   // Never for a protected backup, nor for the new one if the data was not fully synced (ADR-0054,
   // addendum of #438): the next one does not delete it.
   if (unprotectedPath !== null && progress.shared.includes(unprotectedPath)) {
@@ -427,7 +456,11 @@ function createdMessage(
     lines.push(t('backup.created.waitForArrival'));
   }
 
-  const newFailed = progress.state === 'failed' && progress.zipPath === zipPath;
+  const isNew = progress.zipPath === zipPath;
+  const sharedPrevious = previous.find((earlier) => earlier.zipPath === progress.zipPath);
+  // The list says it if the share of any other one failed.
+  const shareFailed = progress.state === 'failed' && (isNew || sharedPrevious !== undefined);
+  const newFailed = shareFailed && isNew;
   const aloneLabel = newFailed ? t('backup.shareFailed.retry') : t('backup.created.share');
   const shareNew: MessageButton = {
     key: 'share',
@@ -441,14 +474,15 @@ function createdMessage(
     ),
     ...(endIntact && unprotectedBackups === null ? [] : [supportButton()]),
   ];
-  if (progress.state !== 'failed') {
+  if (!shareFailed) {
     return endIntact
       ? { tone: 'plain', title: t('backup.created.title'), lines, buttons }
       : { tone: 'error', title: t('backup.damagedEnd.title'), lines, buttons };
   }
   const reason = (): string => {
-    const failed = previous.find((earlier) => earlier.zipPath === progress.zipPath);
-    if (failed !== undefined) return t('backup.shareFailed.previous', { moment: failed.moment });
+    if (sharedPrevious !== undefined) {
+      return t('backup.shareFailed.previous', { moment: sharedPrevious.moment });
+    }
     return alone ? t('backup.shareFailed.message') : t('backup.shareFailed.new');
   };
   return {
@@ -498,29 +532,6 @@ function unprotectedLines(
     t('backup.unprotected.message', { count, moment: momentOf(takenAt, t) }),
     t('backup.unprotected.next'),
   ];
-}
-
-/** Which finished backup the last share failed for, if it did. */
-function notSharedLines(
-  finished: readonly ShareableManualBackup[],
-  progress: ShareProgress,
-  t: TFunction,
-): readonly string[] {
-  if (progress.state !== 'failed') return [];
-  return finished
-    .filter(({ shareablePath }) => shareablePath === progress.zipPath)
-    .map(({ takenAt }) =>
-      t('backup.shareFailed.previousAfterFailure', { moment: momentOf(takenAt, t) }),
-    );
-}
-
-/** What to know about sharing the finished backups, or nothing if there is none. */
-function finishedLines(
-  finished: readonly ShareableManualBackup[],
-  t: TFunction,
-): readonly string[] {
-  if (finished.length === 0) return [];
-  return [t('backup.previous.share'), t('backup.previous.holdsDeleted')];
 }
 
 function sharePreviousButton(

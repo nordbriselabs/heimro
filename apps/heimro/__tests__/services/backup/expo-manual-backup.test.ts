@@ -75,6 +75,9 @@ const PROPERTY_ID = '01900000-0000-7000-8000-0000000000a1';
 const PHOTO_BYTES = Uint8Array.from('synthetic photo bytes', (char) => char.charCodeAt(0));
 
 const service = jest.requireActual<Service>('../../../services/backup/expo-manual-backup');
+const { keptLiveManualBackups } = jest.requireActual<
+  typeof import('../../../services/backup/expo-kept-manual-backups')
+>('../../../services/backup/expo-kept-manual-backups');
 const supportData = jest.requireActual<typeof import('../../../services/backup/expo-support-data')>(
   '../../../services/backup/expo-support-data',
 );
@@ -158,6 +161,13 @@ function failStart(
     connection: keepConnection ? held.connection : null,
     dataFolder: held.dataFolder,
   });
+}
+
+/** The list of the backup screen, which must be readable. */
+async function readList() {
+  const kept = await keptLiveManualBackups();
+  if (kept.status !== 'read') throw new Error('test: expected a list');
+  return kept;
 }
 
 const isIntact = (path: string): boolean => {
@@ -842,8 +852,104 @@ describe('shareLiveManualBackup', () => {
   });
 });
 
+// #509: why a protected backup stays depends on the open database and on the files on the device.
+describe('the list of backups', () => {
+  const RESTORE = 1_798_761_600_000;
+  const BOTH = ['may-hold-missing-files', 'from-other-data'];
+
+  function makeBackupsFolder(): void {
+    makeFolder(inDocuments('backups'));
+    makeFolder(inDocuments('backups/manual'));
+  }
+
+  /** Adds a protected backup that holds the photo `photoId` and is marked with `origin`. */
+  function addProtected(takenAt: number, photoId: string, origin: string): void {
+    const folder = `backups/manual/${takenAt}`;
+    makeFolder(inDocuments(folder));
+    const zip = storedZip({ files: [`photo/${photoId}.jpg`] });
+    writeBytes(inDocuments(`${folder}/Heimro-Backup.zip`), zip);
+    for (const mark of ['keep.mark', origin]) {
+      writeBytes(inDocuments(`${folder}/${mark}`), new Uint8Array());
+    }
+  }
+
+  /** A started database with one missing photo, and two backups of other data; only 2000 holds it. */
+  async function startWithOtherBackups(): Promise<void> {
+    service.liveNoBackupReason();
+    seed();
+    await service.createLiveManualBackup(request());
+    const other = `origin-${PROPERTY_ID}-synced.mark`;
+    addProtected(1000, PHOTO_ID, other);
+    addProtected(2000, MISSING_PHOTO_ID, other);
+  }
+
+  const reasonsOf = async (takenAt: number): Promise<readonly string[] | undefined> => {
+    const { backups } = await readList();
+    return backups.find((backup) => backup.takenAt === takenAt)?.keepReasons;
+  };
+
+  it('names missing files only for a backup of other data that holds one of them', async () => {
+    await startWithOtherBackups();
+    const before = container().documentEntries();
+
+    expect(await reasonsOf(1000)).toEqual(['from-other-data']);
+    expect(await reasonsOf(2000)).toEqual(BOTH);
+    expect(container().documentEntries()).toEqual(before);
+  });
+
+  it.each([
+    [
+      'a stored path breaks the rule',
+      () => execute(sql`UPDATE photo SET file_path = 'Photo/A.jpg' WHERE id = ${PHOTO_ID}`),
+    ],
+    [
+      'the folder of the files cannot be checked',
+      () => {
+        removeTree(inDocuments('data/files'));
+        writeBytes(inDocuments('data/files'), PHOTO_BYTES);
+      },
+    ],
+  ])('names missing files for each of them if %s', async (_case, breakIt) => {
+    await startWithOtherBackups();
+    breakIt();
+
+    expect(await reasonsOf(1000)).toEqual(BOTH);
+    expect(await reasonsOf(2000)).toEqual(BOTH);
+  });
+
+  it('knows its own backups, also after a restore', async () => {
+    service.liveNoBackupReason();
+    seed();
+    makeBackupsFolder();
+    addProtected(1000, PHOTO_ID, originFile());
+    expect(await reasonsOf(1000)).toEqual(['may-hold-missing-files']);
+
+    const live = heldDatabase()?.connection?.database;
+    if (live === undefined) throw new Error('test: no connection');
+    writeRestoreNumber(live, RESTORE);
+    addProtected(2000, PHOTO_ID, originFile().replace('-synced', `-${RESTORE}-synced`));
+
+    expect(await reasonsOf(1000)).toEqual(['from-other-data']);
+    expect(await reasonsOf(2000)).toEqual(['may-hold-missing-files']);
+  });
+
+  it.each([
+    ['holds no valid number of a restore', () => execute(sql`PRAGMA application_id = -1`)],
+    ['has no readable device ID', () => execute(sql`DROP TABLE device_local`)],
+    ['is not there', () => failStart({}, false)],
+  ])('is complete, with an unconfirmed origin, if the open database %s', async (_case, breakIt) => {
+    service.liveNoBackupReason();
+    seed();
+    makeBackupsFolder();
+    addProtected(1000, PHOTO_ID, originFile());
+    breakIt();
+
+    expect(await reasonsOf(1000)).toContain('origin-unconfirmed');
+  });
+});
+
 describe('the ways out', () => {
-  it('lists the finished manual backups only, newest first', async () => {
+  it('lists the manual backups only, newest first, and shares only finished ones', async () => {
     service.liveNoBackupReason();
     const created = createdBackup(await service.createLiveManualBackup(request()));
     makeFolder(inDocuments('backups/manual/1000'));
@@ -853,8 +959,11 @@ describe('the ways out', () => {
     makeFolder(inDocuments('backups/safety'));
     writeBytes(inDocuments('backups/safety/safety.zip'), storedZip());
 
-    expect(service.finishedLiveManualBackups().map(({ shareablePath }) => shareablePath)).toEqual([
+    const { backups } = await readList();
+    expect(backups.map(({ shareablePath }) => shareablePath)).toEqual([
       created.zipPath,
+      // Its ZIP does not end intact.
+      null,
       inDocuments('backups/manual/1000/Heimro-Backup.zip'),
     ]);
   });
@@ -980,7 +1089,7 @@ describe('the ways out when the data folder looks unexpected at the start (#342)
         reason: 'data-folder-unexpected',
       });
 
-      const [newest] = service.finishedLiveManualBackups();
+      const [newest] = (await readList()).backups;
       expect(newest?.shareablePath).toBe(inDocuments(MANUAL));
       await service.shareLiveManualBackup(inDocuments(MANUAL));
       expect(safetyBackupCopy.finishedLiveSafetyBackups()).toEqual(['pending', 'safety']);

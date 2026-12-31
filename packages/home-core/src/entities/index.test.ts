@@ -150,6 +150,7 @@ describe('public API (src/index.ts)', () => {
       'readBackupManifestBytes',
       'readDeviceId',
       'readNewestStoredTime',
+      'readReferencedStoredFiles',
       'readStoredRestoreNumber',
       'recordLastBackupAt',
       'restoreNumberOf',

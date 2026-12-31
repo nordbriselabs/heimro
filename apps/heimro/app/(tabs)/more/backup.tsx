@@ -1,9 +1,9 @@
 import { BackupScreen } from '../../../features/backup/backup-screen';
 import type { BackupService } from '../../../features/backup/use-backup';
 import { liveRepairProblem } from '../../../services/app-start/live-app-start';
+import { keptLiveManualBackups } from '../../../services/backup/expo-kept-manual-backups';
 import {
   createLiveManualBackup,
-  finishedLiveManualBackups,
   liveNoBackupReason,
   shareLiveManualBackup,
 } from '../../../services/backup/expo-manual-backup';
@@ -26,7 +26,7 @@ const liveBackupService: BackupService = {
   noBackupReason: liveNoBackupReason,
   create: createLiveManualBackup,
   share: shareLiveManualBackup,
-  finishedBackups: finishedLiveManualBackups,
+  keptBackups: keptLiveManualBackups,
   finishedSafetyBackups: finishedLiveSafetyBackups,
   copySafetyBackup: copyLiveSafetyBackup,
   shareSafetyBackupCopy: shareLiveSafetyBackupCopy,

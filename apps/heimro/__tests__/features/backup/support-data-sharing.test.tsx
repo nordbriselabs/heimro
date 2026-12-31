@@ -16,6 +16,7 @@ import {
 import type { MissingSupportData } from '../../../services/backup/support-data-gaps';
 import type { AskDialog, Dialog } from '../../../services/dialog';
 import { blur, refocus } from '../../../test-support/fake-focus';
+import { keptBackupsOf } from '../../../test-support/kept-backups';
 
 jest.mock('expo-router', () => ({
   router: { push: jest.fn() },
@@ -107,7 +108,8 @@ async function renderFailed(
     noBackupReason: () => null,
     create: () => Promise.resolve(DAMAGED),
     share: () => Promise.resolve(),
-    finishedBackups: () => [{ takenAt: 1000, shareablePath: PREVIOUS_ZIP }],
+    keptBackups: () =>
+      Promise.resolve(keptBackupsOf([{ takenAt: 1000, shareablePath: PREVIOUS_ZIP }])),
     finishedSafetyBackups: () => [],
     copySafetyBackup: () => Promise.reject(new Error('test: no safety backup expected')),
     shareSafetyBackupCopy: () => Promise.reject(new Error('test: no safety backup expected')),

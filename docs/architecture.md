@@ -174,8 +174,8 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   on the device are `expo-backup-steps.ts`, which the safety backup of a restore reuses. Only
   `expo-share-zip.ts` imports `expo-sharing`, and it takes only a `ShareableZip`, which nothing but
   the end-record check in `shareable-zip.ts` can create, or the `DocumentCopy` of one document
-  (ADR-0060 §6). After a failure with ways out (ADR-0012 §9) the screen also shares every finished
-  manual backup and support data (`use-support-data.ts`, `expo-share-support-data.ts`).
+  (ADR-0060 §6). After a failure with ways out (ADR-0012 §9) the screen also shares support data
+  (`use-support-data.ts`, `expo-share-support-data.ts`); its list has every manual backup (below).
   Support data leaves out what it cannot read and counts it for the manifest (`missing`) and the
   screen (`support-data-gaps.ts`, ADR-0050). It is deleted when the
   screen loses the focus, also for another tab, and at every start. The files in
@@ -207,8 +207,11 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
     (ADR-0012, addendum on #494). `expo-shown-backup-deletion.ts` wires the delete; no screen calls it yet.
   - **What the screen shows (#496):** `kept-manual-backups.ts` only reads and gives every kept backup and
     every further copy with date, size, the reasons why a protected one stays, and the lists the delete
-    needs. It works without an open database. Unreadable folders are a state of their own, never an empty
-    list. No screen uses it yet (#509).
+    needs. It works without an open database. If `backups/manual/` as a whole cannot be read, that is a
+    state of its own, never an empty list. A single unreadable folder only sets `mayHideCopies`, so the
+    lists can be empty although a copy may be there. The backup screen's list
+    (`kept-backups-section.tsx`, #509) shows this in every state of the screen and reads it again on focus
+    and after each backup (`use-kept-backups.ts`); `expo-kept-manual-backups.ts` wires it.
   - **Origin (ADR-0054, addendum point 1):** each backup has an empty file that names the data it was made
     from: `origin-<device_id>-synced.mark` for data that was never restored, else
     `origin-<device_id>-<number>-synced.mark` with the number of the last passed restore (ADR-0055) in

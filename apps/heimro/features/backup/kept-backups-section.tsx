@@ -1,0 +1,223 @@
+/**
+ * The list of the backup screen (#509, ADR-0034 §4, ADR-0048 §5): every manual backup on the device with
+ * date, size, why it stays and "Teilen", and every further copy the app cannot check. If something could
+ * not be read it says so, and never that there are no backups.
+ */
+import type { TFunction } from 'i18next';
+import { useTranslation } from 'react-i18next';
+import { StyleSheet, Text, View } from 'react-native';
+
+import { format } from '../../i18n/format';
+import type {
+  KeepReason,
+  KeptBackup,
+  KeptCopy,
+  KeptManualBackups,
+} from '../../services/backup/kept-manual-backups';
+import { megabytesRoundedUp } from '../../services/storage-megabytes';
+import { ActionButton } from '../ui/action-button';
+import { useAnnouncement } from '../ui/save-failure';
+import { colors, fontSize, spacing } from '../ui/theme';
+import { announcementOf, MessageBox, type Message } from './message-box';
+import { isKnownMoment, momentOf } from './moment';
+import type { ShareProgress } from './use-backup';
+import type { KeptBackupsState } from './use-kept-backups';
+
+/** Props of `KeptBackupsSection`. */
+export interface KeptBackupsSectionProps {
+  readonly state: KeptBackupsState;
+  readonly progress: ShareProgress;
+  /** The ZIPs whose share the message above the list reports, so the list does not. */
+  readonly zipsInMessage: readonly string[];
+  /** Whether nothing can be shared right now. */
+  readonly disabled: boolean;
+  /** Whether the user can start a new backup, which may delete one of these. */
+  readonly canCreate: boolean;
+  readonly onShare: (zipPath: string) => void;
+}
+
+export function KeptBackupsSection(props: KeptBackupsSectionProps) {
+  const { state, progress, zipsInMessage, disabled, canCreate, onShare } = props;
+  const { t } = useTranslation();
+  const { kept } = state;
+  const backups = kept?.status === 'read' ? kept.backups : [];
+  const furtherCopies = kept?.status === 'read' ? kept.furtherCopies : [];
+  const ownShares = backups.flatMap(({ takenAt, keepReasons, shareablePath }) =>
+    shareablePath === null || zipsInMessage.includes(shareablePath)
+      ? []
+      : [{ takenAt, isProtected: keepReasons.length > 0, zipPath: shareablePath }],
+  );
+  const incomplete = incompleteMessage(state, t);
+  const failedShare =
+    progress.state === 'failed'
+      ? ownShares.find(({ zipPath }) => zipPath === progress.zipPath)
+      : undefined;
+  const notShared = failedShare === undefined ? null : notSharedMessage(failedShare.takenAt, t);
+  useAnnouncement(kept, announcementOf(incomplete));
+  useAnnouncement(progress, announcementOf(notShared));
+  const isEmpty =
+    kept?.status === 'read' &&
+    !kept.mayHideCopies &&
+    backups.length === 0 &&
+    furtherCopies.length === 0;
+  // A new backup never deletes a protected one, so nobody has to wait for that.
+  const sharedMayBeDeleted = ownShares.some(
+    ({ isProtected, zipPath }) => !isProtected && progress.shared.includes(zipPath),
+  );
+  const labelsNormalMode = backups.some(({ fromNormalMode }) => !fromNormalMode);
+
+  return (
+    <View style={styles.section}>
+      <Text accessibilityRole="header" style={styles.heading}>
+        {t('backup.kept.title')}
+      </Text>
+      {kept === null ? <Text>{t('backup.kept.reading')}</Text> : null}
+      {incomplete === null ? null : <MessageBox message={incomplete} />}
+      {isEmpty ? <Text>{t('backup.kept.none')}</Text> : null}
+      {backups.some(({ shareablePath }) => shareablePath !== null) ? (
+        <Text>{t('backup.kept.intro')}</Text>
+      ) : null}
+      {notShared === null ? null : <MessageBox message={notShared} />}
+      {canCreate && sharedMayBeDeleted ? (
+        <Text accessibilityLiveRegion="polite">{t('backup.kept.waitForArrival')}</Text>
+      ) : null}
+      {backups.map((backup) => (
+        <BackupEntry
+          key={backup.takenAt}
+          backup={backup}
+          labelsNormalMode={labelsNormalMode}
+          disabled={disabled}
+          onShare={onShare}
+        />
+      ))}
+      {furtherCopies.length === 0 ? null : <FurtherCopies copies={furtherCopies} />}
+    </View>
+  );
+}
+
+interface BackupEntryProps {
+  readonly backup: KeptBackup;
+  /** Whether a backup without the normal-mode mark is shown too, so the label tells them apart. */
+  readonly labelsNormalMode: boolean;
+  readonly disabled: boolean;
+  readonly onShare: (zipPath: string) => void;
+}
+
+function BackupEntry({ backup, labelsNormalMode, disabled, onShare }: BackupEntryProps) {
+  const { t } = useTranslation();
+  const { takenAt, shareablePath, fromNormalMode, keepReasons } = backup;
+  const moment = momentOf(takenAt, t);
+  const reason = reasonText(keepReasons, t);
+  return (
+    <View style={styles.entry}>
+      <Text style={styles.name}>
+        {isKnownMoment(takenAt)
+          ? t('backup.kept.takenAt', { moment })
+          : t('backup.kept.takenAtUnknown')}
+      </Text>
+      <Text style={styles.detail}>{sizeText(backup, t)}</Text>
+      {labelsNormalMode && fromNormalMode ? (
+        <Text style={styles.detail}>{t('backup.kept.fromNormalMode')}</Text>
+      ) : null}
+      {reason === null ? null : <Text style={styles.detail}>{reason}</Text>}
+      {shareablePath === null ? (
+        <Text style={styles.detail}>{t('backup.kept.notReadable')}</Text>
+      ) : (
+        <ActionButton
+          kind="secondary"
+          label={t('backup.kept.share')}
+          accessibilityLabel={t('backup.sharePrevious', { moment })}
+          onPress={() => onShare(shareablePath)}
+          disabled={disabled}
+        />
+      )}
+    </View>
+  );
+}
+
+/** Without any button: the app cannot check them, and nothing here urges to delete one. */
+function FurtherCopies({ copies }: { readonly copies: readonly KeptCopy[] }) {
+  const { t } = useTranslation();
+  return (
+    <>
+      <Text accessibilityRole="header" style={styles.name}>
+        {t('backup.kept.furtherCopies.title')}
+      </Text>
+      <Text>{t('backup.kept.furtherCopies.intro')}</Text>
+      {copies.map((copy) => (
+        <View key={copy.takenAt} style={styles.entry}>
+          <Text style={styles.name}>
+            {isKnownMoment(copy.takenAt)
+              ? t('backup.kept.furtherCopies.takenAt', { moment: momentOf(copy.takenAt, t) })
+              : t('backup.kept.furtherCopies.takenAtUnknown')}
+          </Text>
+          <Text style={styles.detail}>{sizeText(copy, t)}</Text>
+        </View>
+      ))}
+    </>
+  );
+}
+
+function sizeText({ sizeInBytes }: KeptCopy, t: TFunction): string {
+  if (sizeInBytes === null) return t('backup.kept.sizeUnknown');
+  return t('backup.created.size', { megabytes: format.number(megabytesRoundedUp(sizeInBytes)) });
+}
+
+/** Why a protected backup stays, or null for one that is not protected. */
+function reasonText(reasons: readonly KeepReason[], t: TFunction): string | null {
+  if (reasons.length === 0) return null;
+  if (reasons.length > 1) return t('backup.kept.reason.both');
+  return reasons.includes('may-hold-missing-files')
+    ? t('backup.kept.reason.missingFiles')
+    : t('backup.kept.reason.otherData');
+}
+
+/** That some or all backups could not be read, or null if the list is complete or not read yet. */
+function incompleteMessage(
+  { kept, reading, retryFailed, retry }: KeptBackupsState,
+  t: TFunction,
+): Message | null {
+  const texts = kept === null ? null : incompleteTexts(kept, t);
+  if (texts === null) return null;
+  return {
+    tone: 'error',
+    title: texts.title,
+    lines: [texts.message, ...(retryFailed ? [t('backup.kept.lastResort')] : [])],
+    buttons: [{ key: 'retry', label: t('backup.kept.retry'), onPress: retry, disabled: reading }],
+  };
+}
+
+function incompleteTexts(
+  kept: KeptManualBackups,
+  t: TFunction,
+): { readonly title: string; readonly message: string } | null {
+  if (kept.status === 'unreadable') {
+    return {
+      title: t('backup.kept.unreadable.title'),
+      message: t('backup.kept.unreadable.message'),
+    };
+  }
+  if (!kept.mayHideCopies) return null;
+  return {
+    title: t('backup.kept.mayHideCopies.title'),
+    message: t('backup.kept.mayHideCopies.message'),
+  };
+}
+
+function notSharedMessage(takenAt: number, t: TFunction): Message {
+  const moment = momentOf(takenAt, t);
+  return {
+    tone: 'error',
+    title: t('backup.shareFailed.title'),
+    lines: [t('backup.shareFailed.previousAfterFailure', { moment })],
+    buttons: [],
+  };
+}
+
+const styles = StyleSheet.create({
+  section: { gap: spacing.inset },
+  heading: { fontSize: fontSize.section, fontWeight: 'bold', color: colors.text },
+  entry: { gap: spacing.related },
+  name: { fontSize: fontSize.entry, fontWeight: '600', color: colors.text },
+  detail: { fontSize: fontSize.detail, color: colors.textSecondary },
+});

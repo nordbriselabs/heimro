@@ -13,6 +13,7 @@ import {
   findFilePathColumns,
   readColumns,
   readReferencedFilePaths,
+  readReferencedStoredFiles,
   readTables,
   UnresolvedTableNameError,
   type FilePathColumn,
@@ -690,6 +691,26 @@ describe('on expo-sqlite (#127)', () => {
         paths: ['plan/a.pdf', 'plan/b.pdf'],
         invalid: { ...PLAN_FILE_PATH, count: 1 },
       });
+      expect(expoLike.activeStatements()).toBe(0);
+    } finally {
+      expoLike.close();
+    }
+  });
+
+  it('gives every referenced file, or null as soon as one path breaks the rule', () => {
+    const expoLike = openExpoLikeDatabase(':memory:');
+    try {
+      setUpConnection(expoLike.db);
+      runMigrations(expoLike.db, noCopy);
+      expect(readReferencedStoredFiles(expoLike.db)).toEqual([]);
+      expoLike.db.run(sql`CREATE TABLE plan (id INTEGER PRIMARY KEY, deleted_at INTEGER,
+        file_path TEXT)`);
+      expoLike.db.run(sql`INSERT INTO plan (deleted_at, file_path)
+        VALUES (${null}, ${'plan/b.pdf'}), (${NOW}, ${'plan/a.pdf'})`);
+      expect(readReferencedStoredFiles(expoLike.db)).toEqual(['plan/a.pdf', 'plan/b.pdf']);
+
+      expoLike.db.run(sql`INSERT INTO plan (file_path) VALUES (${'Plan/C.pdf'})`);
+      expect(readReferencedStoredFiles(expoLike.db)).toBeNull();
       expect(expoLike.activeStatements()).toBe(0);
     } finally {
       expoLike.close();
