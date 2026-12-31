@@ -23,6 +23,7 @@ import { sessionKeptPurgedFiles } from '../housekeeping/kept-purged-files';
 import { sessionWalCheckpointMisses } from '../housekeeping/wal-checkpoint-misses';
 import { BACKUP_APP } from './backup-app';
 import { appDataLock } from './data-lock';
+import { rejectIfStuck } from './stuck-check';
 import {
   discardSupportData,
   removeSupportData,
@@ -109,23 +110,26 @@ export class DirectoryNotEmptyError extends Error {
  * checkpointed before packing, if it is open and its setup ran (ADR-0028 §2).
  *
  * @throws {SupportDataError} as `writeSupportData` does.
+ * @throws {CheckStuckError} if a backup or restore hangs, also while this waits for its data lock (#709).
  */
-export function writeLiveSupportData(state: SupportDataState): Promise<WrittenSupportData> {
-  return writeSupportData({
-    documentDirectory: fileUriToPath(Paths.document.uri),
-    files: createExpoSupportDataFiles(),
-    lock: appDataLock(),
-    now: () => Date.now(),
-    randomValues: (array) => {
-      Crypto.getRandomValues(array);
-    },
-    app: BACKUP_APP,
-    state,
-    fileBaseName: i18n.t('supportData.fileName'),
-    liveDatabase: () => checkpointConnection(heldDatabase()),
-    walCheckpointMisses: () => sessionWalCheckpointMisses.read(),
-    purgeFilesKept: () => sessionKeptPurgedFiles.read(),
-  });
+export async function writeLiveSupportData(state: SupportDataState): Promise<WrittenSupportData> {
+  return rejectIfStuck(async () =>
+    writeSupportData({
+      documentDirectory: fileUriToPath(Paths.document.uri),
+      files: createExpoSupportDataFiles(),
+      lock: appDataLock(),
+      now: () => Date.now(),
+      randomValues: (array) => {
+        Crypto.getRandomValues(array);
+      },
+      app: BACKUP_APP,
+      state,
+      fileBaseName: i18n.t('supportData.fileName'),
+      liveDatabase: () => checkpointConnection(heldDatabase()),
+      walCheckpointMisses: () => sessionWalCheckpointMisses.read(),
+      purgeFilesKept: () => sessionKeptPurgedFiles.read(),
+    }),
+  );
 }
 
 /**

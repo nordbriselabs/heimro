@@ -1422,7 +1422,7 @@ describe('a check of the copy that hangs', () => {
     service.liveNoBackupReason();
     // Ended before the hang: it hears nothing.
     const ended = request();
-    createdBackup(await service.createLiveManualBackup(ended));
+    const { zipPath } = createdBackup(await service.createLiveManualBackup(ended));
     const checkCopy = jest.requireActual<typeof import('../../../services/backup/expo-check-copy')>(
       '../../../services/backup/expo-check-copy',
     );
@@ -1451,5 +1451,9 @@ describe('a check of the copy that hangs', () => {
       status: 'unavailable',
       reason: 'check-stuck',
     });
+    // Sharing a manual backup never waits for the lock that the hanging one holds (#709).
+    expect(appDataLock().isBusy()).toBe(true);
+    await service.shareLiveManualBackup(zipPath);
+    expect(shareAsync).toHaveBeenCalledTimes(1);
   });
 });

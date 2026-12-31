@@ -14,6 +14,7 @@ import {
   type SafetyBackup,
   type SafetyBackupCopyFailure,
 } from '../../services/backup/safety-backup-copy';
+import { CheckStuckError } from '../../services/backup/stuck-check';
 import { nextFrame } from './next-frame';
 
 /** What sharing a safety backup needs from the device; must be stable. */
@@ -25,6 +26,7 @@ export interface SafetyBackupService {
    * null if `signal` was aborted before. With `shown`, only of the very ZIP the screen showed.
    *
    * @throws {SafetyBackupCopyError} if there is no copy; nothing of it stays then.
+   * @throws {CheckStuckError} if a backup or restore hangs, also while the copy waits for it.
    */
   copySafetyBackup(
     backup: SafetyBackup,
@@ -81,10 +83,14 @@ const NONE: SafetyBackupProgress = Object.freeze({ kind: 'none' });
 /** How an error that is no `SafetyBackupCopyError` is shown: only a bug in the wiring throws one. */
 const UNEXPECTED_FAILURE: SafetyBackupCopyFailure = Object.freeze({ code: 'copy-failed' });
 
-/** `onNotCopied`: called after a copy that failed, since the backup may have changed; must be stable. */
+/**
+ * `onNotCopied`: called after a copy that failed, since the backup may have changed. `onStuck`: called
+ * instead if there is no copy because a backup or restore hangs; the caller says so. Both must be stable.
+ */
 export function useSafetyBackup(
   service: SafetyBackupService,
   onNotCopied: () => void,
+  onStuck: () => void,
 ): SafetyBackupSharing {
   const [progress, setProgress] = useState<SafetyBackupProgress>(NONE);
   const [copy, setCopy] = useState<SafetyBackupCopyOnDevice | null>(null);
@@ -128,6 +134,11 @@ export function useSafetyBackup(
         try {
           zipPath = await service.copySafetyBackup(backup, visit, shown);
         } catch (error) {
+          if (error instanceof CheckStuckError) {
+            show(NONE);
+            if (!visit.aborted) onStuck();
+            return;
+          }
           const failure =
             error instanceof SafetyBackupCopyError ? error.detail : UNEXPECTED_FAILURE;
           show({ kind: 'not-copied', failure });
@@ -155,7 +166,7 @@ export function useSafetyBackup(
         visit.running = false;
       });
     },
-    [service, onNotCopied],
+    [service, onNotCopied, onStuck],
   );
 
   const clearFailure = useCallback(() => {

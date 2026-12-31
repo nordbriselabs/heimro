@@ -10,7 +10,8 @@
  * could not be repaired (#305), it offers the same ways out at once and no backup (ADR-0051).
  * The safety backups no list offers are that of an unfinished restore and any other that was found intact
  * but that the list cannot read right now. The other states without a backup offer them too (#702), except
- * while an operation hangs (`check-stuck`).
+ * while an operation hangs (`check-stuck`). Then only the manual backups can be shared: every other share
+ * makes a copy first, which would wait for the data lock for good (#709).
  */
 import { router } from 'expo-router';
 import type { TFunction } from 'i18next';
@@ -84,13 +85,17 @@ export interface BackupScreenProps {
 
 export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps) {
   const { t } = useTranslation();
-  const { view, progress, create, cancel, forgetCreated, share } = useBackup(service, ask);
+  const { view, progress, create, cancel, forgetCreated, showStuck, share } = useBackup(
+    service,
+    ask,
+  );
   const isBusy = view.kind === 'busy';
+  const isStuck = view.kind === 'unavailable' && view.reason === 'check-stuck';
   const isSharing = progress.state === 'sharing';
   const keptBackups = useKeptBackups(service, isBusy);
-  const supportData = useSupportData(service, ask);
+  const supportData = useSupportData(service, ask, showStuck);
   const safetyList = useSafetyBackupList(service, isBusy);
-  const safetyBackup = useSafetyBackup(service, safetyList.refresh);
+  const safetyBackup = useSafetyBackup(service, safetyList.refresh, showStuck);
   const folderList = useDataFolderList(service, isBusy);
   const copyBusy = isCopyBusy(supportData.progress.kind) || isCopyBusy(safetyBackup.progress.kind);
   const runningDeletions = useRef(new Set<DeletionList>());
@@ -237,6 +242,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
         state={safetyList}
         keptBackups={{ kept: keptBackups.kept, isDataOpen }}
         deletion={safetyDeletion}
+        isStuck={isStuck}
         disabled={isBusy || copyBusy || isSharing || isDeleting}
         onShare={(entry) => safetyBackup.share(entry.backup, entry)}
         shareStatus={lastIsWayOut ? null : shareStatus}

@@ -22,6 +22,7 @@ import {
 } from './safety-backup-copy';
 import { readSafetyZipState, type SafetyZipState } from './safety-backup-list';
 import { createNobleSha256 } from './sha256';
+import { checkIsStuck, rejectIfStuck } from './stuck-check';
 
 /** What the screen showed of a ZIP, to recognise it by. */
 export type ShownZip = Pick<SafetyZipState, 'sizeInBytes' | 'fingerprint'>;
@@ -37,8 +38,10 @@ export function finishedLiveSafetyBackups(): readonly SafetyBackup[] {
  * ZIP. A null fingerprint is never the same.
  *
  * @throws {SafetyBackupCopyError} as `copySafetyBackup` does.
+ * @throws {CheckStuckError} if a backup or restore hangs, also while this waits for its data lock (#709).
+ *   Nothing is copied then, not even later.
  */
-export function copyLiveSafetyBackup(
+export async function copyLiveSafetyBackup(
   backup: SafetyBackup,
   signal: CancelSignal,
   shown?: ShownZip,
@@ -57,20 +60,26 @@ export function copyLiveSafetyBackup(
     });
     return fingerprint === shown.fingerprint && sizeInBytes === shown.sizeInBytes;
   };
-  return copySafetyBackup({
-    isAsShown: shown === undefined ? undefined : isAsShown,
-    documentDirectory: fileUriToPath(Paths.document.uri),
-    files: createExpoSupportDataFiles(),
-    lock: appDataLock(),
-    backup,
-    signal,
-    randomValues: (array) => {
-      Crypto.getRandomValues(array);
-    },
-    createSha256: createNobleSha256,
-    fileBaseName: fileBaseNameOf(backup),
-    report: reportBackupInDevelopment,
-  });
+  return rejectIfStuck(async () =>
+    copySafetyBackup({
+      isAsShown: shown === undefined ? undefined : isAsShown,
+      documentDirectory: fileUriToPath(Paths.document.uri),
+      files: createExpoSupportDataFiles(),
+      lock: appDataLock(),
+      backup,
+      signal: {
+        get aborted() {
+          return signal.aborted || checkIsStuck();
+        },
+      },
+      randomValues: (array) => {
+        Crypto.getRandomValues(array);
+      },
+      createSha256: createNobleSha256,
+      fileBaseName: fileBaseNameOf(backup),
+      report: reportBackupInDevelopment,
+    }),
+  );
 }
 
 function fileBaseNameOf(backup: SafetyBackup): string {

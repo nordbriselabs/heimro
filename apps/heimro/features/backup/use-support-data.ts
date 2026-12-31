@@ -11,6 +11,7 @@ import { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { CancelSignal } from '../../services/backup/backup-service';
+import { CheckStuckError } from '../../services/backup/stuck-check';
 import {
   SupportDataError,
   type SupportDataFailure,
@@ -28,6 +29,7 @@ export interface SupportDataService {
    * The previous one is deleted first.
    *
    * @throws {SupportDataError} if it could not be written; nothing of it stays then.
+   * @throws {CheckStuckError} if a backup or restore hangs, also while the write waits for it.
    */
   writeSupportData(state: SupportDataState): Promise<WrittenSupportData>;
   /**
@@ -95,7 +97,15 @@ function confirmMessage(state: SupportDataState, t: TFunction): string {
   }
 }
 
-export function useSupportData(service: SupportDataService, ask: AskDialog): SupportDataSharing {
+/**
+ * `onStuck`: called if there is no file because a backup or restore hangs; the caller says so. Must be
+ * stable.
+ */
+export function useSupportData(
+  service: SupportDataService,
+  ask: AskDialog,
+  onStuck: () => void,
+): SupportDataSharing {
   const { t } = useTranslation();
   const [progress, setProgress] = useState<SupportDataProgress>(NONE);
   const [file, setFile] = useState<SupportDataOnDevice | null>(null);
@@ -143,6 +153,11 @@ export function useSupportData(service: SupportDataService, ask: AskDialog): Sup
           return written;
         } catch (error) {
           visit.file = null;
+          if (error instanceof CheckStuckError) {
+            show(NONE);
+            if (!visit.aborted) onStuck();
+            return null;
+          }
           const failure = error instanceof SupportDataError ? error.detail : UNEXPECTED_FAILURE;
           show({ kind: 'not-written', failure });
           return null;
@@ -179,7 +194,7 @@ export function useSupportData(service: SupportDataService, ask: AskDialog): Sup
         visit.running = false;
       });
     },
-    [service, ask, t],
+    [service, ask, onStuck, t],
   );
 
   const clearFailure = useCallback(() => {

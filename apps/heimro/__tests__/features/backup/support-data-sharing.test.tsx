@@ -8,6 +8,7 @@ import { BackupScreen } from '../../../features/backup/backup-screen';
 import type { BackupService } from '../../../features/backup/use-backup';
 import type { CancelSignal } from '../../../services/backup/backup-service';
 import type { CreateBackupOutcome } from '../../../services/backup/manual-backup';
+import { CheckStuckError } from '../../../services/backup/stuck-check';
 import {
   SupportDataError,
   type SupportDataFailure,
@@ -399,6 +400,29 @@ describe('support data that could not be written', () => {
     expect(screen.queryByText(/a bug/)).toBeNull();
     expect(isDisabled(SHARE)).toBe(false);
   });
+});
+
+it('ends the wait if a backup or restore hangs, and offers no share again (#709)', async () => {
+  let hang = (): void => undefined;
+  const { calls } = await renderFailed({
+    writeSupportData: () =>
+      new Promise((_resolve, reject) => {
+        hang = () => reject(new CheckStuckError());
+      }),
+  });
+  await press(SHARE);
+  expect(screen.getByText(WRITING)).toBeOnTheScreen();
+
+  hang();
+  await settle();
+
+  expect(screen.queryByText(WRITING)).toBeNull();
+  expect(screen.queryByText(FAILED_TITLE)).toBeNull();
+  expect(
+    screen.getByText(/reagiert nicht mehr.*Daten für den Support.*ganz schließen/),
+  ).toBeOnTheScreen();
+  expect(screen.queryByRole('button', { name: SHARE })).toBeNull();
+  expect(calls).toEqual(['write snapshot-damaged']);
 });
 
 describe('a new backup while the shared file is still there', () => {

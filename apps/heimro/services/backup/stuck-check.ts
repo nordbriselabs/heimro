@@ -84,6 +84,32 @@ export async function unlessStuck<T>(operation: () => Promise<T>): Promise<T | C
   });
 }
 
+/**
+ * A copy for sharing was not made, or not in time: a backup or restore hangs and holds the data lock until
+ * the app is closed. Trying again helps only then.
+ */
+export class CheckStuckError extends Error {
+  override readonly name = 'CheckStuckError';
+  readonly code = 'checkStuck';
+
+  constructor() {
+    super('a backup or restore hangs until the app is closed');
+  }
+}
+
+/**
+ * `unlessStuck` for an operation that resolves with what it made.
+ *
+ * @throws {CheckStuckError} if anything hangs for good, before `operation` or while it waits.
+ * @throws whatever `operation` throws.
+ */
+export async function rejectIfStuck<T>(operation: () => Promise<T>): Promise<T> {
+  if (checkIsStuck()) throw new CheckStuckError();
+  return new Promise((resolve, reject) => {
+    toldIfStuck(() => reject(new CheckStuckError()), operation).then(resolve, reject);
+  });
+}
+
 /** Runs `operation`; until it settles, `onStuck` is called if anything hangs for good. */
 export async function toldIfStuck<T>(
   onStuck: () => void,

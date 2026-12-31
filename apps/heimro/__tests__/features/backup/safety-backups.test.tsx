@@ -26,6 +26,7 @@ import {
   type SafetyBackupList,
 } from '../../../services/backup/safety-backup-list';
 import { createNobleSha256 } from '../../../services/backup/sha256';
+import { CheckStuckError } from '../../../services/backup/stuck-check';
 import { holdDatabase } from '../../../services/database/live-database-slot';
 import type { FileTree } from '../../../services/files/file-stat';
 import { spyOnAlert, type AlertSpy } from '../../../test-support/alert-spy';
@@ -226,7 +227,6 @@ describe('the list', () => {
     'not-opened',
     'storage-full',
     'restart-required',
-    'check-stuck',
     'data-folder-unexpected',
     'restore-recovery-failed',
   ])('shows them also if no backup is possible: %s', async (reason) => {
@@ -370,6 +370,111 @@ describe('sharing one of the list', () => {
     await settle();
 
     expect(all.map(isDisabled)).toEqual(all.map(() => false));
+  });
+});
+
+describe('while a backup or restore hangs (#709)', () => {
+  const NO_BACKUP =
+    /^Ein Backup oder eine Wiederherstellung reagiert nicht mehr.*kein Backup erstellen.*Sicherheits-Backups.*nicht teilen.*Heimro ganz schließen/;
+  const NO_SHARE =
+    /^Ein Backup oder eine Wiederherstellung reagiert nicht mehr.*kein Sicherheits-Backup teilen.*Heimro ganz schließen.*wieder öffnen und erneut teilen.*Die App nicht löschen/;
+  const SHARE_KEPT = `${KEPT_NAME} teilen`;
+  const SHARE_MANUAL = `Backup vom ${SECOND_MOMENT} teilen`;
+  const COPYING = /^Eine Kopie des Sicherheits-Backups wird erstellt/;
+
+  /** The list says what helps instead of offering a share that could never end. */
+  function expectNoSafetyShare(): void {
+    expect(screen.getByText(SAFETY_NAME)).toBeOnTheScreen();
+    expect(screen.getByText(KEPT_NAME)).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: /^Sicherheits-Backup.*teilen/ })).toBeNull();
+    expect(screen.getByText(NO_BACKUP)).toBeOnTheScreen();
+    expect(screen.getByText(NO_SHARE)).toBeOnTheScreen();
+    expect(screen.queryByText(/deinstallier/i)).toBeNull();
+    expect(noButton(CREATE)).toBeNull();
+  }
+
+  it('offers no safety backup to share, but still the manual ones, which wait for nothing', async () => {
+    const share = jest.fn<BackupService['share']>().mockResolvedValue();
+    await open([safetyBackupsOf([SAFETY, KEPT])], {
+      noBackupReason: () => 'check-stuck',
+      finishedSafetyBackups: () => ['pending', 'safety', { keptAt: SECOND_MS }],
+      keptBackups: () => Promise.resolve(keptBackupsOf([MANUAL])),
+      share,
+    });
+
+    expectNoSafetyShare();
+    await press(SHARE_MANUAL);
+    expect(share).toHaveBeenCalledWith(MANUAL.shareablePath);
+  });
+
+  it('never advises to delete the app if a list cannot be read again and again', async () => {
+    await open([safetyBackupsOf([SAFETY])], {
+      noBackupReason: () => 'check-stuck',
+      keptBackups: () => Promise.resolve({ status: 'unreadable' }),
+    });
+    await press(RETRY);
+    expect(screen.getByText(LATER)).toBeOnTheScreen();
+    expect(screen.queryByText(/deinstallier/i)).toBeNull();
+  });
+
+  it('says nothing about sharing if no safety backup could be shared anyway', async () => {
+    await open([safetyBackupsOf([{ ...SAFETY, ...CUT_SHORT }])], {
+      noBackupReason: () => 'check-stuck',
+    });
+    expect(screen.getByText(NO_BACKUP)).toBeOnTheScreen();
+    expect(screen.queryByText(NO_SHARE)).toBeNull();
+  });
+
+  it.each([
+    ['safety.zip', SHARE_SAFETY],
+    ['one set aside', SHARE_KEPT],
+    [
+      'that of an unfinished restore',
+      'Sicherheits-Backup der unterbrochenen Wiederherstellung teilen',
+    ],
+  ])('ends a share that waits already with the same message: %s', async (_case, name) => {
+    let hang = (): void => undefined;
+    const shareSafetyBackupCopy = jest.fn<BackupService['shareSafetyBackupCopy']>();
+    const { safetyBackups } = await open([safetyBackupsOf([SAFETY, KEPT])], {
+      create: () => Promise.resolve({ status: 'restart-required' }),
+      finishedSafetyBackups: () => ['pending', 'safety', { keptAt: SECOND_MS }],
+      copySafetyBackup: () =>
+        new Promise((_resolve, reject) => {
+          hang = () => reject(new CheckStuckError());
+        }),
+      shareSafetyBackupCopy,
+    });
+    await press(CREATE);
+    const reads = safetyBackups.mock.calls.length;
+    await press(name);
+    expect(screen.getByText(COPYING)).toBeOnTheScreen();
+
+    hang();
+    await settle();
+
+    expect(screen.queryByText(COPYING)).toBeNull();
+    expect(screen.queryByText('Sicherheits-Backup nicht geteilt')).toBeNull();
+    expectNoSafetyShare();
+    expect(shareSafetyBackupCopy).not.toHaveBeenCalled();
+    // The backup itself did not change.
+    expect(safetyBackups).toHaveBeenCalledTimes(reads);
+  });
+
+  it('changes nothing if the user left before', async () => {
+    let hang = (): void => undefined;
+    await open([safetyBackupsOf([SAFETY])], {
+      copySafetyBackup: () =>
+        new Promise((_resolve, reject) => {
+          hang = () => reject(new CheckStuckError());
+        }),
+    });
+    await press(SHARE_SAFETY);
+    await blur();
+    hang();
+    await settle();
+
+    expect(screen.queryByText(NO_BACKUP)).toBeNull();
+    expect(screen.queryByText(COPYING)).toBeNull();
   });
 });
 
