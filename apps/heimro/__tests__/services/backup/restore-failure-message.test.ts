@@ -390,6 +390,44 @@ describe('a safety backup that failed (R8)', () => {
     expect(closed.text).toContain('zu umfangreich für ein Backup');
     expect(closed.actions).toEqual([...WAYS_OUT, 'continue']);
   });
+
+  it.each([
+    ['entries', 'zu umfangreich für ein Backup', 'fehlen'],
+    ['manifest-bytes', 'zu umfangreich für ein Backup', 'fehlen'],
+    ['missing-files', 'fehlen auf diesem Gerät zu viele Dateien', 'umfangreich'],
+  ] as const)('names the true reason without open data: %s', (cap, reason, otherReason) => {
+    const { text, actions } = show(tooLarge(cap), 1, false);
+
+    expect(text).toContain(reason);
+    expect(text).not.toContain(otherReason);
+    expect(actions).toEqual([...WAYS_OUT, 'continue']);
+  });
+});
+
+describe('what the user must not give up', () => {
+  const KEEP_APP = 'Die App nicht löschen und nicht neu installieren';
+
+  it('asks to keep a file that was not recognized', () => {
+    for (const times of [1, 2]) {
+      expect(show(NOT_RECOGNIZED, times).text).toContain(
+        'Die bisher gewählte Datei behalten, falls sie doch ein Backup ist',
+      );
+    }
+  });
+
+  it.each<[string, RestoreFailure]>([
+    ['staging', staging('staging')],
+    ['free-storage', staging('free-storage')],
+    ['internal', staging('internal')],
+    ['check', check(null)],
+    ['check with the hint on storage', check('SQLITE_IOERR')],
+    ['marker', MARKER],
+  ])('warns against deleting the app from the second failure on: %s', (_, failure) => {
+    expect(show(failure, 1).text).not.toContain(KEEP_APP);
+    for (const times of [2, 3]) {
+      expect(show(failure, times).text.split('\n').at(-1)).toContain(KEEP_APP);
+    }
+  });
 });
 
 describe('countRestoreFailure', () => {

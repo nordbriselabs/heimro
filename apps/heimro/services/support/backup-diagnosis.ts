@@ -1,6 +1,7 @@
 /**
  * What the support draft says about a backup that failed or did not start, a restore that failed
- * before the exchange, or a start repair that failed: codes and counts only, never a table, column, path or value (ADR-0012 §9 and §11).
+ * before the exchange, or a start repair that failed: codes and counts only, never a table, column,
+ * path or value (ADR-0012 §9 and §11).
  */
 import type { BackupStepsFailure } from '../backup/backup-service';
 import type { BlockedBackup } from '../backup/manual-backup';

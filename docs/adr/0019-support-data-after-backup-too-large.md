@@ -173,3 +173,16 @@ A separate pull request for #216, after this ADR is merged:
 - Re-examine when support asks for support data after `backup-too-large` in practice, or when the
   caps of format v1 are reached on real devices: then a format v2 with higher caps needs its own
   ADR.
+
+## Addendum 2026-12-31: a restore without open data (#505)
+
+Section 1 gives `backup-too-large` the same next steps in every context. One context differs: the
+safety backup of a restore (R8) failed with it, and the app does not have its data open afterwards.
+
+- **Rule:** the message then offers neither "Papierkorb leeren" nor "Erneut versuchen", for every
+  `cap`. The ways out stay: share finished backups, "Daten für den Support teilen" and "Support
+  kontaktieren".
+- **Why:** the trash can only be emptied while the data is open. Without that, nothing makes the
+  backup smaller, and a retry would meet the same cap.
+- **Unchanged:** with open data, section 1 holds as it is, in R8 too. So do the list of section 2
+  and all stored formats.

@@ -519,6 +519,30 @@ and no longer `checkRestoreHeader`. That function never accepts a backup.
 **Consequence.** A backup whose database someone rewrote with another tool, outside WAL mode, was accepted before and
 is refused now, with the data unchanged.
 
+## Addendum 2026-12-31: failures for which another copy does not help (#505)
+
+Where this addendum and amendment 10 of section 7 differ, the addendum holds. ADR-0030 §5.4 ("stays for every code
+but `restore-staging-failed`") is read with it.
+
+**Rule.** The last sentence of amendment 10, which puts "Andere Kopie wählen" first when a retry fails again with the
+same code, does not apply to the failures below. Their message never offers "Andere Kopie wählen":
+
+- every failure of R8, whatever its code: the safety backup of the data that is there now;
+- `insufficient-storage`, in R1–R7 as well as in R8;
+- `restoreMarkerWriteFailed` of R9: `restore.json` could not be written.
+
+**Why.** Amendment 10 is for failures where the picked copy may be at fault. In R8 and R9 that copy has passed every
+check, and too little storage is a matter of the device. Another copy would most likely fail the same way, and
+offering it would cast doubt on what may be the user's only good backup (ADR-0030 §2.4).
+
+**The next steps of R9,** which no table names: at the first failure only "Erneut versuchen"; from the second in a row
+on "Erneut versuchen", then "Support kontaktieren". Support data is not offered, since the code is no `state` of
+ADR-0019 §2.
+
+**Unchanged:** the other next steps of R8 and of `insufficient-storage` (ADR-0012 §9, ADR-0013 §6), and the order for
+`restore-check-failed`, `backup-corrupted`, `backup-migration-failed` and `restore-staging-failed`. No stored format
+changes.
+
 ## References
 
 - ADR-0012 §4 (R4–R9), §7, §9, §11, §13; ADR-0013 §2–§5; ADR-0011 point 5.

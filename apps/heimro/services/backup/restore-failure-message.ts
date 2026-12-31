@@ -4,7 +4,9 @@
  * `restoreFailure` (`apps/heimro/CLAUDE.md` → "Error messages"). For `runRestore` and
  * `runRestoreWithoutData`, so no text says that there is data.
  *
- * Which buttons come, and in which order, follows ADR-0012 §9, ADR-0013 §6, ADR-0014 §7 and ADR-0030 §2.
+ * Which buttons come, and in which order, follows ADR-0012 §9, ADR-0013 §6, ADR-0014 §7 and ADR-0030 §2,
+ * with the addenda on #505 in ADR-0014 (no other copy for R8, R9 and too little storage) and ADR-0019
+ * (`backup-too-large` without open data).
  * "Erneut versuchen" is always about the same picked file. `continue` is last in every message: it frees
  * the screens again (`confirmShownRestore`).
  *
@@ -219,11 +221,15 @@ const STEPS: Readonly<Record<Kind, Readonly<Record<'first' | 'again', Steps>>>> 
   },
 };
 
+/** The device or the app may be at fault, so a user who fails again could think of a new installation. */
+const KEEP_APP_KINDS: readonly Kind[] = ['device', 'marker', 'check'];
+
 function stepParts(kind: Kind, isAgain: boolean, t: TFunction): Parts {
   const { next, actions } = STEPS[kind][isAgain ? 'again' : 'first'];
+  const keepApp = isAgain && KEEP_APP_KINDS.includes(kind) ? [t('restoreFailure.keepApp')] : [];
   return {
     what: [t(`restoreFailure.what.${kind}`)],
-    next: [t(`restoreFailure.next.${next}`)],
+    next: [t(`restoreFailure.next.${next}`), ...keepApp],
     actions,
   };
 }
@@ -308,7 +314,7 @@ function safetyParts(
         what: [],
         next: [
           // The trash is only there while the data is open.
-          isDataOpen ? backupTooLargeText(failure, deps) : t('restoreFailure.safety.tooLarge'),
+          isDataOpen ? backupTooLargeText(failure, deps) : tooLargeClosedText(failure.cap, t),
           t('restoreFailure.keepApp'),
         ],
         actions: isDataOpen ? ['empty-trash', 'retry', ...WAYS_OUT] : WAYS_OUT,
@@ -334,6 +340,19 @@ function safetyParts(
         case 'not-closed':
           return withFirst(notSaved, unsavedParts(failed, null, t));
       }
+  }
+}
+
+type TooLargeCap = Extract<SafetyFailed['failure'], { readonly code: 'backup-too-large' }>['cap'];
+
+/** `backup-too-large` without open data: no word of the trash, and true for each cap. */
+function tooLargeClosedText(cap: TooLargeCap, t: TFunction): string {
+  switch (cap) {
+    case 'missing-files':
+      return t('restoreFailure.safety.tooManyMissing');
+    case 'entries':
+    case 'manifest-bytes':
+      return t('restoreFailure.safety.tooLarge');
   }
 }
 

@@ -2472,7 +2472,7 @@ export const de = {
     },
     next: {
       pickFile:
-        'Eine andere Datei wählen. Backups, die Heimro teilt, heißen zum Beispiel „Heimro-Backup“ mit dem Datum und enden auf „.zip“. Ein entpacktes und neu gepacktes Backup erkennt Heimro nicht.',
+        'Eine andere Datei wählen. Backups, die Heimro teilt, heißen zum Beispiel „Heimro-Backup“ mit dem Datum und enden auf „.zip“. Ein entpacktes und neu gepacktes Backup erkennt Heimro nicht. Die bisher gewählte Datei behalten, falls sie doch ein Backup ist.',
       update:
         'Heimro aktualisieren und danach die Wiederherstellung erneut starten. Dafür nur das Update installieren und Heimro nicht löschen, sonst gehen die Daten verloren. Gibt es noch kein Update, eine andere Datei wählen oder den Support kontaktieren.',
       retry: 'Erneut versuchen. Klappt es wieder nicht, nennt Heimro weitere Schritte.',
@@ -2514,6 +2514,8 @@ export const de = {
         'Bei der Prüfung der jetzigen Daten sind Fehler aufgefallen. Vielleicht hat das Gerät sie nur kurz falsch gelesen.',
       // Without open data there is no trash to empty.
       tooLarge: 'Die jetzigen Daten sind zu umfangreich für ein Backup. Den Support kontaktieren.',
+      tooManyMissing:
+        'Von den jetzigen Fotos und Dokumenten fehlen auf diesem Gerät zu viele Dateien für ein Backup. Den Support kontaktieren.',
       afterRestart:
         'Danach die Wiederherstellung mit demselben Backup erneut starten. Lassen sich die Daten auch dann nicht lesen, kann Heimro anbieten, sie als Ordner auf diesem Gerät zu behalten und das Backup trotzdem wiederherzustellen. Hilft auch das nicht, den Support kontaktieren.',
     },
