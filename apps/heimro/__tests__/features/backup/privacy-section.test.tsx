@@ -52,16 +52,16 @@ describe('what it says', () => {
       /nicht verschlüsselt.*Fotos.*Einträge.*Papierkorb.*Änderungsverlauf.*Wer die Datei hat, kann alles lesen/,
     ],
     [
-      'that nothing leaves the device by itself',
-      /lädt nichts selbst hoch\. Selbst erstellte Backups und Sicherheits-Backups verlassen dieses Gerät nur, wenn sie geteilt werden/,
+      'that backups leave the device only if shared, or in an Android device transfer (ADR-0056)',
+      /lädt nichts selbst hoch\. Selbst erstellte Backups und Sicherheits-Backups verlassen dieses Gerät nur, wenn sie geteilt werden oder wenn ein Android-Gerät sie beim Einrichten eines neuen Telefons dorthin überträgt/,
     ],
     [
       'that the iOS device backup holds the data, but none of the backup folders (ADR-0010, ADR-0039)',
       /iPhone.*Gerätebackup.*die Daten in Heimro.*iCloud.*[Bb]eiseitegelegte Daten und unbenutzte Backups.*Nicht darin sind selbst erstellte Backups, Sicherheits-Backups und die Kopien.*Updates/,
     ],
     [
-      'that the Google backup holds no data (ADR-0010)',
-      /^Auf Android.*nicht im Google-Backup.*neuen Telefons/,
+      'that the Google backup holds no data and no backups, but a device transfer can copy both (ADR-0010, ADR-0056)',
+      /^Auf Android.*die Daten in Heimro und alle Backups nicht im Google-Backup.*neuen Telefons.*übertragen, zusammen mit allen Kopien/,
     ],
     [
       'how long copies stay and where to delete them',
@@ -81,12 +81,18 @@ describe('what it says', () => {
     ],
     [
       'what holds for support data',
-      /Support.*nur, wenn sie geteilt werden.*alles, was Heimro auf diesem Gerät von den Daten findet.*Kontaktdaten anderer.*Reste endgültig gelöschter Einträge.*spätestens nach 30 Tagen/,
+      /Support.*verschickt sie nie selbst: Sie müssen von Hand geteilt werden.*alles, was Heimro auf diesem Gerät von den Daten findet.*Kontaktdaten anderer.*Reste endgültig gelöschter Einträge.*spätestens nach 30 Tagen/,
     ],
   ])('%s', async (_what, text) => {
     await show();
     expect(screen.getByRole('header', { name: 'Datenschutz' })).toBeOnTheScreen();
     expect(screen.getByText(text)).toBeOnTheScreen();
+  });
+
+  // The Android device transfer copies everything (ADR-0056).
+  it('never says that sharing is the only way off the device', async () => {
+    await show(listsWith(2));
+    expect(screen.queryByText(/nur, wenn sie geteilt werden(?! oder wenn ein Android)/)).toBeNull();
   });
 
   it('has no word about the "abgesicherter Modus"', async () => {

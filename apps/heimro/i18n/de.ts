@@ -1714,12 +1714,13 @@ export const de = {
       content:
         'Backups sind nicht verschlüsselt. Sie enthalten alles, was in Heimro gespeichert ist: Fotos und Dokumente, alle Einträge, auch Kontaktdaten anderer Personen, den Papierkorb und den Änderungsverlauf. Wer die Datei hat, kann alles lesen. Auch alle Kopien, die auf diesem Gerät bleiben, sind nicht verschlüsselt.',
       leaves:
-        'Heimro lädt nichts selbst hoch. Selbst erstellte Backups und Sicherheits-Backups verlassen dieses Gerät nur, wenn sie geteilt werden.',
+        'Heimro lädt nichts selbst hoch. Selbst erstellte Backups und Sicherheits-Backups verlassen dieses Gerät nur, wenn sie geteilt werden oder wenn ein Android-Gerät sie beim Einrichten eines neuen Telefons dorthin überträgt.',
       deviceBackupIos:
         'Auf dem iPhone sichert das Gerätebackup auch die Daten in Heimro, je nach Einstellung in iCloud. Beiseitegelegte Daten und unbenutzte Backups von dieser Seite können ebenfalls darin sein. Was in Heimro gelöscht wird, kann in einem älteren Gerätebackup noch stehen. Nicht darin sind selbst erstellte Backups, Sicherheits-Backups und die Kopien, die Heimro bei Updates speichert.',
-      // The direct transfer to a new phone: ADR-0010, consequences (Android 12 and higher).
+      // The direct transfer to a new phone copies everything, also the backup folders, `snapshots/` and
+      // data set aside: ADR-0010, consequences (Android 12 and higher), ADR-0049, ADR-0056.
       deviceBackupAndroid:
-        'Auf Android sind die Daten in Heimro nicht im Google-Backup. Manche Geräte können sie aber beim Einrichten eines neuen Telefons direkt dorthin übertragen.',
+        'Auf Android sind die Daten in Heimro und alle Backups nicht im Google-Backup. Manche Geräte können sie aber beim Einrichten eines neuen Telefons direkt dorthin übertragen, zusammen mit allen Kopien auf diesem Gerät.',
       reading: 'Heimro sucht noch nach Backups und anderen Kopien auf diesem Gerät …',
       onDevice: 'Auf diesem Gerät liegen gerade:',
       manual_one: '{{count}} selbst erstelltes Backup',
@@ -1750,7 +1751,7 @@ export const de = {
         'Auch nicht mitgezählt: Bei manchen Updates speichert Heimro vorsichtshalber alle Einträge ein weiteres Mal, mit Papierkorb, Änderungsverlauf und Kontaktdaten anderer Personen, aber ohne Fotos und Dokumente. Löschen lassen sich diese Kopien in Heimro nicht. Meist sind es höchstens drei. Ältere löscht Heimro selbst, wenn bei einem späteren Update eine neue dazukommt.',
       // The 30 days are a promise of the founder's support mailbox (ADR-0012 §11).
       support:
-        'Lässt sich kein Backup erstellen, bietet Heimro manchmal an, Daten für den Support zu teilen. Auch sie sind nicht verschlüsselt und verlassen dieses Gerät nur, wenn sie geteilt werden. Sie enthalten alles, was Heimro auf diesem Gerät von den Daten findet, auch Kontaktdaten anderer Personen, den Papierkorb, den Änderungsverlauf, ältere Daten und Reste endgültig gelöschter Einträge. Der Support löscht sie, sobald der Fall abgeschlossen ist, spätestens nach 30 Tagen.',
+        'Lässt sich kein Backup erstellen, bietet Heimro manchmal an, Daten für den Support zu teilen. Auch sie sind nicht verschlüsselt. Heimro verschickt sie nie selbst: Sie müssen von Hand geteilt werden. Sie enthalten alles, was Heimro auf diesem Gerät von den Daten findet, auch Kontaktdaten anderer Personen, den Papierkorb, den Änderungsverlauf, ältere Daten und Reste endgültig gelöschter Einträge. Der Support löscht sie, sobald der Fall abgeschlossen ist, spätestens nach 30 Tagen.',
     },
     create: 'Backup erstellen',
     waiting:
