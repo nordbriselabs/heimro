@@ -448,6 +448,6 @@ not to `data/home.db`.
   as well.
 
 The folder can be renamed under the old connection in both. That costs no data of the user: the copy has no number
-and no entry of theirs, and the picked backup is only read. Accepted.
+and no entry that is not also in the picked backup, which is only read. Accepted.
 
 All of this was concluded from the code, not reproduced on a device.

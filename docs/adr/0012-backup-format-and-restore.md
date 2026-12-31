@@ -775,7 +775,8 @@ and so does a tolerated one next to `data.previous/` or without `data/`.
 - **Housekeeping and deleting for good** ("Endgültig löschen", "Papierkorb leeren"): run. This refines ADR-0026
   §3. They were stopped because the repair could still exchange `data/`, and it has decided now.
 - **Deleting a shown backup or a further copy:** may run, if the caller hands over the tolerated markers. Without
-  them it stays blocked. No screen calls it yet (#290).
+  them it stays blocked. (Since 2026-12-31 the backup screen calls it, and the markers come from the start that the
+  database slot holds: #513, `user-deletion-lock.ts`.)
 - **Deleting the copy of an undone restore** (`removeUndoneSnapshot`): stays blocked. In doubt the copy stays.
 - **"Erneut versuchen" in safe mode:** runs the repair first, as with any marker.
 
@@ -860,8 +861,9 @@ loss that takes back the rename `restore-staging/` → `data/` leaves the number
 `restore-staging/`, and the next start puts it back. One that takes back the delete of a marker changes nothing,
 since no marker decides.
 
-- **It costs** storage for the old data, which no screen shows under that name yet (#290), the notice of the repair
-  at every start, and no new restore in that time.
+- **It costs** storage for the old data, the notice of the repair at every start, and no new restore in that time.
+  (Since 2026-12-31 the backup screen lists such a `data.previous/`, but offers no delete for it: #515,
+  `data-folders-aside.ts`.)
 - **Entries deleted for good** stay readable in `data.previous/` as long as the folder is stuck, as in every older copy
   ([ADR-0026](0026-purge-and-orphaned-files.md), "Residual risk – older copies").
 - **Residual risk 1:** the number itself is lost (ADR-0055, remaining risks 2 and 3), or a power loss takes back both
