@@ -1,6 +1,7 @@
 /**
- * One delete at a time on the backup screen, for its two lists (`use-deletion.ts` #513,
- * `use-safety-deletion.ts` #514): asks the user first, then deletes. A tap while one runs starts nothing.
+ * One delete at a time in each list of the backup screen (`use-deletion.ts` #513, `use-safety-deletion.ts`
+ * #514, `use-data-folder-deletion.ts` #515): asks the user first, then deletes. A tap while one runs starts
+ * nothing, and none starts while a list of its `blockedBy` asks or deletes.
  *
  * The delete can wait for the data lock. Leaving the screen calls it off, so nothing goes while the user
  * is not there to see it. If the wait never ends, that is also the way out where the app cannot tell
@@ -29,10 +30,30 @@ export type DeletionView<Facts> =
   | { readonly kind: 'not-deleted'; readonly reason: NotDeletedReason };
 
 /** Why nothing was deleted. */
-export type NotDeletedReason = Exclude<LiveBackupDeletion['status'], 'done'>;
+export type NotDeletedReason =
+  | Exclude<LiveBackupDeletion['status'], 'done'>
+  /** Only for a data folder: nothing shows that it is the chosen one. */
+  | 'not-recognisable'
+  /** Only for a data folder: the app could not look at what is on the device. */
+  | 'not-checked';
 
 /** How a delete ended. `declined`: the user said no to a further question, so there is nothing to say. */
-export type DeletionOutcome = LiveBackupDeletion | { readonly status: 'declined' };
+export type DeletionOutcome =
+  LiveBackupDeletion | { readonly status: 'declined' | 'not-recognisable' | 'not-checked' };
+
+/** The lists of the screen that can delete. */
+export type DeletionList = 'manual' | 'safety' | 'folders';
+
+/** The lists that ask or delete right now: one ref for the whole screen. */
+export interface RunningDeletions {
+  readonly current: Set<DeletionList>;
+}
+
+/** Which list deletes, and which ones it never runs next to; must be stable. */
+export interface DeletionTurn {
+  readonly list: DeletionList;
+  readonly blockedBy: readonly DeletionList[];
+}
 
 /** One delete, ready to run. */
 export interface ConfirmedDeletionStart<Facts> {
@@ -45,11 +66,12 @@ export interface ConfirmedDeletionStart<Facts> {
   readonly remove: (signal: CancelSignal) => Promise<DeletionOutcome>;
 }
 
-/** What `useConfirmedDeletion` needs. */
+/** What the screen passes for each list. */
 export interface ConfirmedDeletionOptions {
   readonly ask: AskDialog;
   /** Whether something else runs, such as a backup, a share or a copy: nothing may be deleted then. */
   readonly isBlocked: boolean;
+  readonly runningDeletions: RunningDeletions;
   /** Called after each delete; `ran`: something may have been deleted. */
   readonly onEnd: (ran: boolean) => void;
 }
@@ -69,11 +91,10 @@ const NONE = Object.freeze({ kind: 'none' });
 /** A delete that rejected: nothing was deleted, so the entry is still there. */
 const NOTHING_ERASED: LiveBackupDeletion = Object.freeze({ status: 'done', remains: 'zip' });
 
-export function useConfirmedDeletion<Facts>({
-  ask,
-  isBlocked,
-  onEnd,
-}: ConfirmedDeletionOptions): ConfirmedDeletion<Facts> {
+export function useConfirmedDeletion<Facts>(
+  { list, blockedBy }: DeletionTurn,
+  { ask, isBlocked, runningDeletions, onEnd }: ConfirmedDeletionOptions,
+): ConfirmedDeletion<Facts> {
   const [view, setView] = useState<DeletionView<Facts>>(NONE);
   /** Each entry whose last delete failed, with what its confirmation said. */
   const [failed, setFailed] = useState<ReadonlyMap<string | number, Facts>>(new Map());
@@ -84,6 +105,11 @@ export function useConfirmedDeletion<Facts>({
     latest.current = { isBlocked, onEnd };
   }, [isBlocked, onEnd]);
 
+  const end = useCallback(() => {
+    running.current = null;
+    runningDeletions.current.delete(list);
+  }, [runningDeletions, list]);
+
   // The cleanup runs when the screen loses the focus. Nothing was deleted by then, or this delete would
   // have ended: from its last check on it is one synchronous step.
   useFocusEffect(
@@ -91,24 +117,26 @@ export function useConfirmedDeletion<Facts>({
       () => () => {
         if (running.current === null) return;
         running.current.aborted = true;
-        running.current = null;
+        end();
         setView({ kind: 'not-deleted', reason: 'cancelled' });
       },
-      [],
+      [end],
     ),
   );
 
   const start = useCallback(
     ({ key, facts, question, remove }: ConfirmedDeletionStart<Facts>) => {
       if (running.current !== null || latest.current.isBlocked) return;
+      if (blockedBy.some((other) => runningDeletions.current.has(other))) return;
       const signal = { aborted: false };
       running.current = signal;
+      runningDeletions.current.add(list);
 
       const run = async (): Promise<void> => {
         const choice = question === null ? 'delete' : await ask(question);
         if (signal.aborted) return;
         if (choice === 'cancel') {
-          running.current = null;
+          end();
           return;
         }
         let outcome: DeletionOutcome;
@@ -120,7 +148,7 @@ export function useConfirmedDeletion<Facts>({
           outcome = await remove(signal).catch(() => NOTHING_ERASED);
         }
         if (signal.aborted) return;
-        running.current = null;
+        end();
         if (outcome.status !== 'done') {
           setView(
             outcome.status === 'declined' ? NONE : { kind: 'not-deleted', reason: outcome.status },
@@ -144,7 +172,7 @@ export function useConfirmedDeletion<Facts>({
       };
       void run();
     },
-    [ask, failed],
+    [ask, failed, list, blockedBy, runningDeletions, end],
   );
 
   const failedFacts = useCallback((key: string | number) => failed.get(key), [failed]);

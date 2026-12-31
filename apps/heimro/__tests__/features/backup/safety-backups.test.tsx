@@ -173,6 +173,8 @@ async function open(
     deleteBackup: () => Promise.reject(new Error('test: no delete of a manual backup expected')),
     safetyBackups,
     deleteSafetyBackup,
+    dataFoldersAside: () => Promise.resolve({ status: 'read', folders: [] }),
+    deleteDataFolderAside: () => Promise.reject(new Error('test: no data folder expected')),
     finishedSafetyBackups: () => [],
     copySafetyBackup: () => Promise.reject(new Error('test: no copy expected')),
     shareSafetyBackupCopy: () => Promise.resolve(),

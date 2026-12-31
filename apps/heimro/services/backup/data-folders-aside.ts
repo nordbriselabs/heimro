@@ -54,8 +54,8 @@ export interface DataFolderMeasure {
   readonly newestFileAt: number | null;
 }
 
-/** A data folder the screen shows. */
-export interface DataFolderAside extends DataFolderMeasure {
+/** What the name of a data folder set aside says, without a look into it. */
+export interface NamedDataFolder {
   /**
    * When it was set aside, or when the restore that did so began, in ms UTC. It is not the age of the
    * data. Null for a rest under its first name, and if the name holds no time.
@@ -69,10 +69,13 @@ export interface DataFolderAside extends DataFolderMeasure {
   readonly deletableName: string | null;
 }
 
+/** A data folder the screen shows. */
+export interface DataFolderAside extends NamedDataFolder, DataFolderMeasure {}
+
 /** The data folders set aside. */
-export type DataFoldersAside =
+export type DataFoldersAside<Folder = DataFolderAside> =
   /** The latest set aside first, then the rests under their first name. */
-  | { readonly status: 'read'; readonly folders: readonly DataFolderAside[] }
+  | { readonly status: 'read'; readonly folders: readonly Folder[] }
   /** The document directory could not be listed: nothing is known, and it may hold such folders. */
   | { readonly status: 'unreadable' };
 
@@ -102,15 +105,38 @@ const FIRST_NAMES: readonly string[] = [
  * out.
  */
 export function readDataFoldersAside(options: ReadDataFoldersAsideOptions): DataFoldersAside {
-  const { tree, documentDirectory, report } = options;
-  const reportError = (error: unknown): void =>
-    report({ name: nameOfError(error), code: codeOfError(error), step: STEP });
+  const { tree, documentDirectory } = options;
+  const reportError = reporterOf(options);
+  return listFolders(options, (name, folder) => ({
+    ...folder,
+    ...measureDataFolder(tree, joinPath(documentDirectory, name), reportError),
+  }));
+}
+
+/** `readDataFoldersAside` without a look into the folders, which can take long with many photos. */
+export function nameDataFoldersAside(
+  options: ReadDataFoldersAsideOptions,
+): DataFoldersAside<NamedDataFolder> {
+  return listFolders(options, (_name, folder) => folder);
+}
+
+function reporterOf({ report }: ReadDataFoldersAsideOptions): (error: unknown) => void {
+  return (error) => report({ name: nameOfError(error), code: codeOfError(error), step: STEP });
+}
+
+function listFolders<Folder>(
+  options: ReadDataFoldersAsideOptions,
+  complete: (name: string, folder: NamedDataFolder) => Folder,
+): DataFoldersAside<Folder> {
+  const reportError = reporterOf(options);
   let names: string[];
   try {
-    names = tree
-      .list(documentDirectory)
+    const found = options.tree
+      .list(options.documentDirectory)
       .filter(({ type }) => type === 'directory')
       .map(({ name }) => name);
+    // A damaged directory may name an entry twice. Counted twice, it would look like a second copy.
+    names = [...new Set(found)];
   } catch (error) {
     reportError(error);
     return { status: 'unreadable' };
@@ -121,12 +147,12 @@ export function readDataFoldersAside(options: ReadDataFoldersAsideOptions): Data
     .sort()
     .sort((a, b) => (dataDamagedTime(b) ?? -1) - (dataDamagedTime(a) ?? -1));
   const underFirstName = FIRST_NAMES.filter((name) => names.includes(name));
-  const folderOf = (name: string, deletableName: string | null): DataFolderAside => ({
-    setAsideAt: dataDamagedTime(name),
-    content: isUnusedStagingFolder(name) ? 'unused-backup' : 'may-hold-newer-entries',
-    ...measureDataFolder(tree, joinPath(documentDirectory, name), reportError),
-    deletableName,
-  });
+  const folderOf = (name: string, deletableName: string | null): Folder =>
+    complete(name, {
+      setAsideAt: dataDamagedTime(name),
+      content: isUnusedStagingFolder(name) ? 'unused-backup' : 'may-hold-newer-entries',
+      deletableName,
+    });
   return {
     status: 'read',
     folders: [

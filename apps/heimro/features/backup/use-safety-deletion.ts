@@ -19,6 +19,7 @@ import {
   type ConfirmedDeletion,
   type ConfirmedDeletionOptions,
   type DeletionOutcome,
+  type DeletionTurn,
 } from './use-confirmed-deletion';
 
 /** What deleting a safety backup needs from the device; must be stable. */
@@ -53,10 +54,12 @@ export interface SafetyDeletion extends Pick<
   readonly repeat: (target: SafetyDeletionTarget) => void;
 }
 
+const TURN: DeletionTurn = { list: 'safety', blockedBy: ['folders'] };
+
 export function useSafetyDeletion({ service, ...options }: SafetyDeletionOptions): SafetyDeletion {
   const { t } = useTranslation();
   const { ask: askUser } = options;
-  const { view, start, clear } = useConfirmedDeletion<SafetyDeletionTarget>(options);
+  const { view, start, clear } = useConfirmedDeletion<SafetyDeletionTarget>(TURN, options);
 
   const begin = useCallback(
     (target: SafetyDeletionTarget, asksFirst: boolean) => {

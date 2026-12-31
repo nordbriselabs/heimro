@@ -1,6 +1,8 @@
 import { BackupScreen } from '../../../features/backup/backup-screen';
 import type { BackupService } from '../../../features/backup/use-backup';
 import { liveRepairProblem } from '../../../services/app-start/live-app-start';
+import { deleteLiveDataFolderAside } from '../../../services/backup/expo-data-folder-aside-deletion';
+import { liveDataFoldersAside } from '../../../services/backup/expo-data-folders-aside';
 import {
   isLiveDataOpen,
   keptLiveManualBackups,
@@ -37,6 +39,8 @@ const liveBackupService: BackupService = {
   deleteBackup: deleteLiveManualBackup,
   safetyBackups: liveSafetyBackups,
   deleteSafetyBackup: deleteLiveSafetyBackup,
+  dataFoldersAside: liveDataFoldersAside,
+  deleteDataFolderAside: deleteLiveDataFolderAside,
   finishedSafetyBackups: finishedLiveSafetyBackups,
   copySafetyBackup: copyLiveSafetyBackup,
   shareSafetyBackupCopy: shareLiveSafetyBackupCopy,

@@ -2004,6 +2004,84 @@ export const de = {
         notListed: 'In der Liste steht es jetzt nicht mehr.',
       },
     },
+    // The data folders set aside: every `data.damaged-*`, and a rest of a restore under its first name
+    // (#515, ADR-0029, ADR-0055 §4). Never a folder name or "beschädigt". Other texts send the user to "die
+    // älteren Daten auf dem Backup-Bildschirm", so the title and the names have those words, but never claim
+    // that the data is always older: a restore that was undone leaves newer entries there.
+    folders: {
+      title: 'Ältere und andere beiseitegelegte Daten',
+      intro:
+        'Bei einer Wiederherstellung oder nach einer Unterbrechung legt Heimro Daten beiseite, statt sie zu löschen. Jeder Eintrag hier kann die einzige Kopie der Daten sein. Diese Version von Heimro kann sie nicht öffnen. Sie belegen Speicher, bis sie hier gelöscht werden.',
+      // The time in the name of the folder; also in the question. Never the age of the data.
+      dateNote:
+        'Der Zeitpunkt sagt, wann Heimro die Daten beiseitegelegt oder die Wiederherstellung dazu begonnen hat. Das ist nicht der Zeitpunkt, von dem die Daten darin sind.',
+      // The name of an entry; `backup.delete.label` follows it with a verb.
+      name: {
+        setAside: 'Ältere oder andere Daten, beiseitegelegt am {{moment}}',
+        setAsideUnknown: 'Ältere oder andere Daten, beiseitegelegt, Zeitpunkt unbekannt',
+        // `-unused`: never "ältere Daten".
+        unused:
+          'Unbenutztes Backup aus einer unterbrochenen Wiederherstellung, beiseitegelegt am {{moment}}',
+        unusedUnknown:
+          'Unbenutztes Backup aus einer unterbrochenen Wiederherstellung, Zeitpunkt unbekannt',
+        // Under its first name, so without a date.
+        stuck: 'Ältere oder andere Daten, noch nicht beiseitegelegt',
+      },
+      // A part of it could not be read.
+      sizeAtLeast: 'Größe: mindestens {{megabytes}} MB',
+      // Next to every entry but an unused backup, in every state of the app: it replaces a message that is
+      // not stored (#488).
+      newerEntriesNote:
+        'Darin können neuere Einträge stehen, die in Heimro fehlen. Fehlt etwas, diese Daten nicht löschen und den Support kontaktieren.',
+      unusedNote:
+        'Diese Daten stammen aus dem Backup, das damals wiederhergestellt werden sollte. Heimro hat sie nie benutzt.',
+      stuckNote:
+        'Heimro konnte diese Daten noch nicht beiseitelegen und versucht es beim nächsten Start noch einmal. Bis dahin lassen sie sich hier nicht löschen.',
+      // Never that there are none.
+      unreadable: {
+        title: 'Beiseitegelegte Daten nicht gelesen',
+        message:
+          'Heimro konnte nicht lesen, ob auf diesem Gerät beiseitegelegte Daten liegen. Vielleicht liegen dort welche. Heimro hat dabei nichts verändert.',
+      },
+      // Next to the texts of `backup.delete`. Never say that it is safe to delete.
+      delete: {
+        dataTitle: 'Beiseitegelegte Daten löschen?',
+        unusedTitle: 'Unbenutztes Backup löschen?',
+        newerEntries:
+          'Achtung: Darin können neuere Einträge stehen, die in Heimro fehlen. Fehlt etwas, abbrechen und den Support kontaktieren.',
+        // `safety.zip` is not synced (ADR-0055, remaining risk 6).
+        onlyCopy:
+          'Achtung: Vielleicht ist das die einzige Kopie dieser Daten. Direkt nach einer Wiederherstellung ist das Sicherheits-Backup vielleicht noch nicht dauerhaft gespeichert.',
+        dataStay_one:
+          '{{count}} weiterer Eintrag mit beiseitegelegten Daten bleibt auf diesem Gerät.',
+        dataStay_other:
+          '{{count}} weitere Einträge mit beiseitegelegten Daten bleiben auf diesem Gerät.',
+        unusedStay_one:
+          '{{count}} unbenutztes Backup aus einer unterbrochenen Wiederherstellung bleibt auf diesem Gerät.',
+        unusedStay_other:
+          '{{count}} unbenutzte Backups aus unterbrochenen Wiederherstellungen bleiben auf diesem Gerät.',
+        mayDiffer: 'Ob darin dieselben Daten stehen, kann Heimro nicht sagen.',
+        noneStays:
+          'Danach zeigt diese Seite kein Backup, keine Kopie und keine beiseitegelegten Daten mehr.',
+        // `pending.zip`.
+        notCounted:
+          'Das Sicherheits-Backup einer unterbrochenen Wiederherstellung ist nicht mitgezählt.',
+        // The question of its own if no data of the app can be seen. It can also be a passing read error.
+        withoutData: {
+          title: 'Vielleicht die letzte Kopie löschen?',
+          message:
+            'Achtung: Heimro findet auf diesem Gerät gerade keine eigenen Daten. Vielleicht ist das hier alles, was davon noch da ist. Besser abbrechen und zuerst den Support kontaktieren.',
+          action: 'Trotzdem löschen',
+        },
+        leavesEntries:
+          'Heimro hat alles gelöscht, was es darin löschen kann: {{name}}. Übrig ist nur etwas, das nicht von Heimro stammt. Heimro lässt es dort liegen. Der Eintrag bleibt deshalb in der Liste, auch nach erneutem Löschen.',
+        notRecognisable:
+          'Heimro konnte diese Daten nicht vollständig lesen und deshalb nicht sicher erkennen, ob es die ausgewählten sind. Erneutes Löschen hilft nur, wenn sie sich wieder lesen lassen. Dafür Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Bleibt es dabei, den Support kontaktieren.',
+        // The document directory could not be listed, or the delete could not start.
+        notChecked:
+          'Heimro konnte vor dem Löschen nicht nachsehen, was auf diesem Gerät liegt. Später erneut löschen. Bleibt es dabei, den Support kontaktieren.',
+      },
+    },
     // Next to a finished backup: previous ones it could not check or protect (ADR-0054, addendum
     // point 4). Never that Heimro keeps them for good: a later backup may replace them.
     unprotected: {

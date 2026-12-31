@@ -107,6 +107,8 @@ async function renderFailed(
     safetyBackups: () =>
       Promise.resolve(safetyListOf(overrides.finishedSafetyBackups?.() ?? ['safety'])),
     deleteSafetyBackup: () => Promise.reject(new Error('test: no delete expected')),
+    dataFoldersAside: () => Promise.resolve({ status: 'read', folders: [] }),
+    deleteDataFolderAside: () => Promise.reject(new Error('test: no delete expected')),
     repairProblem: () => null,
     contactSupport: () => Promise.resolve(),
     openStorageSettings: () => Promise.resolve(true),

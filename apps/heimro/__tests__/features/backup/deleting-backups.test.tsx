@@ -154,6 +154,8 @@ async function open(overrides: Partial<BackupService>) {
     finishedSafetyBackups: () => [],
     safetyBackups: () => Promise.resolve({ status: 'read', entries: [] }),
     deleteSafetyBackup: () => Promise.reject(new Error('test: no safety backup expected')),
+    dataFoldersAside: () => Promise.resolve({ status: 'read', folders: [] }),
+    deleteDataFolderAside: () => Promise.reject(new Error('test: no data folder expected')),
     copySafetyBackup: () => Promise.reject(new Error('test: no safety backup expected')),
     shareSafetyBackupCopy: () => Promise.reject(new Error('test: no safety backup expected')),
     discardSafetyBackupCopy: () => Promise.resolve(),

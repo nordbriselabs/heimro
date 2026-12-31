@@ -27,6 +27,8 @@ import type { SupportDataState } from '../../services/backup/support-data';
 import type { AskDialog } from '../../services/dialog';
 import type { SupportDiagnosis } from '../../services/support/contact-support';
 import { nextFrame } from './next-frame';
+import type { DataFolderDeletionService } from './use-data-folder-deletion';
+import type { DataFolderListService } from './use-data-folder-list';
 import type { DeletionService } from './use-deletion';
 import type { KeptBackupsService } from './use-kept-backups';
 import type { SafetyBackupService } from './use-safety-backup';
@@ -42,7 +44,9 @@ export interface BackupService
     SafetyBackupListService,
     SafetyDeletionService,
     KeptBackupsService,
-    DeletionService {
+    DeletionService,
+    DataFolderListService,
+    DataFolderDeletionService {
   /** Why no backup can be made right now, or null if one can. */
   noBackupReason(): NoBackupReason | null;
   /** Creates a manual backup (`createManualBackup`). */

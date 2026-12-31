@@ -117,7 +117,7 @@ export function deletionMessage(
   }
 }
 
-/** That nothing was deleted and why, also for a safety backup. */
+/** That nothing was deleted and why, for every list. */
 export function nothingDeletedMessage(reason: NotDeletedReason, t: TFunction): Message {
   return {
     tone: 'error',
@@ -169,5 +169,9 @@ function nothingDeletedText(reason: NotDeletedReason, t: TFunction): string {
       return t('backup.delete.nothing.restartRequired');
     case 'check-stuck':
       return t('backup.delete.nothing.checkStuck');
+    case 'not-recognisable':
+      return t('backup.folders.delete.notRecognisable');
+    case 'not-checked':
+      return t('backup.folders.delete.notChecked');
   }
 }
