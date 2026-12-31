@@ -4,6 +4,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react-native
 import { router } from 'expo-router';
 import { StyleSheet } from 'react-native';
 
+import { takeNewPhotoRequest } from '../../../features/photos/new-photo-request';
 import {
   OVERVIEW_SCROLL_TEST_ID,
   PropertyOverviewScreen,
@@ -51,6 +52,8 @@ const rooms = [
 
 async function renderScreen(access: DataAccess) {
   jest.mocked(router.push).mockClear();
+  // No screen takes the request of an earlier test here.
+  takeNewPhotoRequest();
   await render(
     <DataAccessProvider value={access}>
       <PropertyOverviewScreen />

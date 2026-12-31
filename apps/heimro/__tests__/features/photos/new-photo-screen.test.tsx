@@ -15,15 +15,18 @@ import {
 import { STORAGE_RESERVE_BYTES, type EntityId } from '@nordbrise/home-core';
 import { router, useLocalSearchParams } from 'expo-router';
 import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
-import { AccessibilityInfo, Text } from 'react-native';
+import { useState } from 'react';
+import { AccessibilityInfo, Text, TextInput } from 'react-native';
 
 import { stripAndVerifyJpeg } from '../../../domain/photos/verified-jpeg';
+import { jpegDataUri } from '../../../features/documents/jpeg-data-uri';
 import { requestNewPhoto } from '../../../features/photos/new-photo-request';
 import type { PhotoCaptureService } from '../../../features/photos/use-photo-capture';
-import type { ReadyDataAccess } from '../../../services/data-access/data-access';
+import type { DataAccess, ReadyDataAccess } from '../../../services/data-access/data-access';
 import { createFileSaveGuard } from '../../../services/files/file-save-guard';
 import { createCaptureLock } from '../../../services/photos/capture-lock';
 import type { CameraPermission } from '../../../services/photos/device-camera';
+import type { CapturedImage, PhotoProcessingResult } from '../../../services/photos/photo-pipeline';
 import type { PendingPhoto } from '../../../services/photos/pick-photo';
 import { openPhotoSave } from '../../../services/photos/save-photo';
 import { spyOnAlert, type AlertSpy } from '../../../test-support/alert-spy';
@@ -38,6 +41,8 @@ type Platform = typeof import('../../../test-support/node-expo-platform');
 
 const mockCurrent: { container: NodeContainer | null } = { container: null };
 const mockRandom = { next: 0 };
+/** The device's processing phase: what removes the copy of a photo that no screen gets. */
+const mockProcessOnDevice = jest.fn<(image: CapturedImage) => Promise<PhotoProcessingResult>>();
 
 jest.mock('expo', () => {
   const actual = jest.requireActual<typeof import('expo')>('expo');
@@ -67,6 +72,9 @@ jest.mock('expo-sqlite', () => {
 jest.mock('expo-crypto', () => ({
   getRandomValues: (array: Uint8Array) => array.fill((mockRandom.next += 1)),
 }));
+jest.mock('../../../services/photos/expo-photo-pipeline', () => ({
+  processCapturedPhotoOnDevice: (image: CapturedImage) => mockProcessOnDevice(image),
+}));
 jest.mock('expo-camera', () => ({
   CameraView: jest.requireActual<typeof import('../../../test-support/fake-camera-view')>(
     '../../../test-support/fake-camera-view',
@@ -85,6 +93,9 @@ const { default: TabLayout } = jest.requireActual<typeof import('../../../app/(t
 const HomeStackLayout = jest.requireActual<typeof import('../../../app/(tabs)/(home)/_layout')>(
   '../../../app/(tabs)/(home)/_layout',
 );
+const { default: DocumentsStackLayout } = jest.requireActual<
+  typeof import('../../../app/(tabs)/(documents)/_layout')
+>('../../../app/(tabs)/(documents)/_layout');
 const { default: HomeRoute } = jest.requireActual<
   typeof import('../../../app/(tabs)/(home)/index')
 >('../../../app/(tabs)/(home)/index');
@@ -186,8 +197,16 @@ function createDevice(permission: CameraPermission = 'granted') {
   return { service, sync, pick, readPermission };
 }
 
+/** A page of the Documents tab with input. */
+function DocumentsPage() {
+  const [typed, setTyped] = useState('');
+  return (
+    <TextInput accessibilityLabel="Synthetisches Feld" value={typed} onChangeText={setTyped} />
+  );
+}
+
 /** Opens the app at `initialUrl`; "Mehr" is another tab. */
-async function openApp(device = createDevice(), initialUrl = '/') {
+async function openApp(device = createDevice(), initialUrl = '/', data: DataAccess = access) {
   function WallRoute() {
     const { wallId } = useLocalSearchParams<{ wallId: string }>();
     return (
@@ -197,7 +216,7 @@ async function openApp(device = createDevice(), initialUrl = '/') {
   return renderRouter(
     {
       _layout: () => (
-        <DataAccessProvider value={access}>
+        <DataAccessProvider value={data}>
           <TabLayout />
         </DataAccessProvider>
       ),
@@ -207,7 +226,8 @@ async function openApp(device = createDevice(), initialUrl = '/') {
       '(home)/photo/new': () => <NewPhotoScreen service={device.service} />,
       '(home)/wall/[wallId]': WallRoute,
       search: () => <Text>Suche-Seite</Text>,
-      documents: () => <Text>Dokumente-Seite</Text>,
+      '(documents)/_layout': DocumentsStackLayout,
+      '(documents)/documents/index': DocumentsPage,
       more: () => <Text>Mehr-Seite</Text>,
     },
     { initialUrl },
@@ -241,6 +261,7 @@ beforeAll(() => {
 beforeEach(() => {
   alert = spyOnAlert();
   jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => undefined);
+  mockProcessOnDevice.mockReset().mockResolvedValue({ ok: true, photo: PHOTO });
   takePicture.mockReset();
   takePicture.mockResolvedValue({
     uri: 'file:///cache/Camera/synthetic.jpg',
@@ -645,6 +666,70 @@ describe('a photo picked before Android ended the app (#537)', () => {
 
     await waitFor(() => expect(view.getPathname()).toBe(`/wall/${south.id}`));
     expect(photosOf(north.id)).toHaveLength(1);
+  });
+
+  it('shows which photo it is, as nobody asked for this screen', async () => {
+    homeWithLastUsedWall();
+    await openApp();
+    await offer(PICKED);
+
+    const preview = await screen.findByRole('image', { name: 'Das ausgewählte Foto' });
+    // The processed photo from memory, never the original.
+    expect(preview.props.source.uri).toBe(jpegDataUri(PHOTO.jpeg));
+
+    await fireEvent(preview, 'error', { nativeEvent: { error: 'test: /secret/path' } });
+
+    expect(screen.queryByRole('image', { name: 'Das ausgewählte Foto' })).toBeNull();
+    expect(screen.getByText(/^Heimro kann das Foto hier nicht anzeigen\./)).toBeOnTheScreen();
+    expect(screen.queryByText(/secret/)).toBeNull();
+    expect(button('Speichern')).toBeEnabled();
+  });
+
+  it('leads to the page of the Home tab when dropped; another tab keeps its page', async () => {
+    homeWithLastUsedWall();
+    const view = await openApp();
+    await press('Dokumente');
+    await fireEvent.changeText(screen.getByLabelText('Synthetisches Feld'), 'Eingabe');
+    await offer(PICKED);
+    expect(await screen.findByText('Wand: Nordwand')).toBeOnTheScreen();
+
+    await press('Abbrechen');
+    await alert.press('Verwerfen');
+
+    await waitFor(() => expect(view.getPathname()).toBe('/'));
+    expect(button(BUTTON)).toBeOnTheScreen();
+    await press('Dokumente');
+    expect(view.getPathname()).toBe('/documents');
+    expect(screen.getByLabelText('Synthetisches Feld').props.value).toBe('Eingabe');
+  });
+
+  it('leaves no copy when the data is gone before the screen takes it', async () => {
+    const device = createDevice();
+    const view = await openApp(device, '/', { kind: 'unavailable', reason: 'unexpected' });
+
+    await offer(PICKED);
+
+    expect(mockProcessOnDevice.mock.calls).toEqual([[PICKED.image]]);
+    await waitFor(() => expect(view.getPathname()).toBe('/'));
+  });
+
+  it('leaves no copy when the user opens the camera before the screen takes it', async () => {
+    homeWithLastUsedWall();
+    const device = createDevice();
+    const process = jest.spyOn(device.service, 'process');
+    const view = await openApp(device);
+    const camera = button(BUTTON).props.onClick as (event: object) => void;
+
+    await act(async () => {
+      requestNewPhoto({ roomId: null, pending: PICKED });
+      camera({});
+    });
+
+    expect(mockProcessOnDevice.mock.calls).toEqual([[PICKED.image]]);
+    expect(process).not.toHaveBeenCalled();
+    // The user gets what the last tap asked for.
+    await cameraIsOn();
+    expect(view.getPathname()).toBe('/photo/new');
   });
 
   it('says when it could not be loaded, with the gallery as the way out', async () => {

@@ -13,6 +13,7 @@ import { takeNewPhotoRequest } from '../../features/photos/new-photo-request';
 import { startCleanupOnce, type StartCleanupOutcome } from '../../services/backup/start-cleanup';
 import type { DataAccess } from '../../services/data-access/data-access';
 import { liveDataAccess } from '../../services/data-access/live-data-access';
+import { processCapturedPhotoOnDevice } from '../../services/photos/expo-photo-pipeline';
 
 jest.mock('../../services/app-start/live-app-start', () => ({
   startLiveApp: jest.fn(),
@@ -34,6 +35,10 @@ jest.mock('expo-image-picker', () => ({
   getPendingResultAsync: jest.fn(),
 }));
 
+jest.mock('../../services/photos/expo-photo-pipeline', () => ({
+  processCapturedPhotoOnDevice: jest.fn(),
+}));
+
 const READY = { kind: 'ready', repositories: {}, newId: () => 'id' } as unknown as DataAccess;
 const URI = 'file:///cache/ImagePicker/synthetic.jpeg';
 const FOUND: ImagePicker.ImagePickerResult = {
@@ -52,6 +57,8 @@ const FOUND: ImagePicker.ImagePickerResult = {
 
 const pending = jest.mocked(ImagePicker.getPendingResultAsync);
 const push = jest.mocked(router.push);
+/** The processing phase, which removes the copy from the cache. */
+const process = jest.mocked(processCapturedPhotoOnDevice);
 let endCleanup: (outcome: StartCleanupOutcome) => Promise<void>;
 
 beforeEach(() => {
@@ -59,6 +66,7 @@ beforeEach(() => {
   jest.mocked(liveDataAccess).mockReturnValue(READY);
   pending.mockReset().mockResolvedValue(FOUND);
   push.mockReset();
+  process.mockReset().mockRejectedValue(new Error('synthetic'));
   delete globalThis.__nordbriseHeimroPhotoPicker;
   delete globalThis.__nordbriseHeimroStartCleanup;
   void startCleanupOnce(
@@ -86,6 +94,8 @@ describe('the photo that was picked before Android ended the app', () => {
       expect(pending).toHaveBeenCalledTimes(1);
       // The route carries nothing of the photo.
       expect(push.mock.calls).toEqual([['/photo/new']]);
+      // The screen needs the copy, so nothing else processes it.
+      expect(process).not.toHaveBeenCalled();
       expect(takeNewPhotoRequest()).toEqual({
         roomId: null,
         pending: {
@@ -127,6 +137,21 @@ describe('the photo that was picked before Android ended the app', () => {
 
     expect(push.mock.calls).toEqual([['/photo/new']]);
     expect(takeNewPhotoRequest()).toEqual({ roomId: null, pending: { kind: 'not-loaded' } });
+  });
+
+  it('leaves no copy and no request when the screen cannot be opened', async () => {
+    push.mockImplementation(() => {
+      throw new Error('synthetic');
+    });
+    await render(<RootLayout />);
+
+    await endCleanup('done');
+
+    expect(process.mock.calls).toEqual([
+      [{ source: 'gallery', uri: URI, mimeType: 'image/jpeg', exif: { GPSLatitude: 1 } }],
+    ]);
+    // A link to the route must not find it later.
+    expect(takeNewPhotoRequest()).toBeNull();
   });
 
   it('changes nothing at the start without one', async () => {
