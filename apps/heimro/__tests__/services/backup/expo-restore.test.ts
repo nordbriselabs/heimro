@@ -504,8 +504,10 @@ describe('a restore started for the screens (#367)', () => {
   it.each([
     ['unchanged', [], null],
     ['entries-aside', [], 'earlier-entries-aside'],
+    ['unclear', [], 'earlier-entries-aside'],
     ['unchanged', ['rename data data.previous'], 'unchanged'],
     ['entries-aside', ['rename data data.previous'], 'entries-aside'],
+    ['unclear', ['rename data data.previous'], 'unclear'],
   ] as const)(
     'keeps the waiting notice "%s" true, with failing steps %j',
     async (notice, failing, left) => {

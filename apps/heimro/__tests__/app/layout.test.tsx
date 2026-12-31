@@ -139,6 +139,12 @@ describe('RootLayout', () => {
     ['unchanged', /Die Daten sind unverändert/],
     // It must not say that nothing changed (ADR-0055, remaining risks 1 and 2).
     ['entries-aside', /^(?!.*unverändert).*können fehlen.*Backup-Bildschirm.*nicht öffnen/],
+    // It must not say either which data is shown, or that a folder was set aside already (#527). Its only
+    // word on deleting is not to.
+    [
+      'unclear',
+      /^(?!.*(unverändert|rückgängig|beiseite|(?<!nicht )löschen)).*nicht sicher sagen.*die Wiederherstellung erneut starten.*Support kontaktieren/,
+    ],
   ])('shows the notice about an interrupted restore in German: %s', async (notice, text) => {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
     const unsubscribe = jest.fn();

@@ -40,19 +40,18 @@ export type InterruptedRestoreNotice =
    * The same of an earlier restore, once a later one may have replaced the data (#367): the entries are
    * still set aside, but nothing is said of the data shown now. Speaks of no `restore-staging/`.
    */
-  | 'earlier-entries-aside';
-
-/**
- * What can be raised. `unclear` is about a `restore-staging/` next to data that may be restored itself, so
- * nothing may be said of that data (#524). It is shown as `earlier-entries-aside`, but recorded, since it
- * speaks of that folder: otherwise it would come at every start while the folder cannot be moved.
- */
-export type RaisedRestoreNotice = InterruptedRestoreNotice | 'unclear';
+  | 'earlier-entries-aside'
+  /**
+   * About a `restore-staging/` next to data that may be restored itself, so nothing may be said of that
+   * data (#524). Nor that the folder was set aside: the notice mostly comes before the cleanup, and the
+   * cleanup can fail (#527).
+   */
+  | 'unclear';
 
 /** The notice state of one runtime, in a `globalThis` slot. */
 interface RestoreNoticeSlot {
   /** Set by the run, cleared to null by the one listener that shows the notice. */
-  pending: RaisedRestoreNotice | null;
+  pending: InterruptedRestoreNotice | null;
   /** The dialog the notice waits for (`holdInterruptedRestoreNotice`); null if there is none. */
   heldBy: object | null;
   readonly listeners: Set<() => void>;
@@ -83,7 +82,7 @@ function restoreNoticeSlot(scope: RestoreNoticeScope): RestoreNoticeSlot {
 
 /** Raises the notice and tells every subscriber. Called by the start cleanup run. */
 export function raiseInterruptedRestoreNotice(
-  notice: RaisedRestoreNotice,
+  notice: InterruptedRestoreNotice,
   scope: RestoreNoticeScope = globalThis,
 ): void {
   const slot = restoreNoticeSlot(scope);
@@ -127,6 +126,11 @@ export function endInterruptedRestoreNoticeHold(scope: RestoreNoticeScope = glob
 /**
  * Keeps a notice that still waits true once a restore in the running app replaced the data (#367):
  * "unchanged" is dropped, and entries set aside are told without a word on the data shown now.
+ *
+ * `unclear` becomes `earlier-entries-aside` too (#527). Its advice to start the restore again would be
+ * wrong right after one, and dropping it could hide entries. That data was set aside is true by then: a
+ * restore begins only once the cleanup moved `restore-staging/` away. Only if that folder was empty was
+ * it deleted instead; the notice then speaks of older data that is not there.
  */
 export function keepNoticeTrueAfterRestore(scope: RestoreNoticeScope = globalThis): void {
   const slot = restoreNoticeSlot(scope);
@@ -161,7 +165,8 @@ export interface ShowRestoreNoticeOptions {
  * so the folder itself, not a stored notice, is what tells the backup screen of them (#290).
  *
  * `earlier-entries-aside` is not recorded: `restore-interrupted.noticed` speaks of the
- * `restore-staging/` that is there, and would hide the notice of a later restore.
+ * `restore-staging/` that is there, and would hide the notice of a later restore. `unclear` speaks of that
+ * folder and is recorded: otherwise it would come at every start while the folder cannot be moved.
  *
  * @returns the unsubscribe function, for the layout's effect cleanup.
  */
@@ -172,7 +177,7 @@ export function showInterruptedRestoreNotice(options: ShowRestoreNoticeOptions):
     if (pending === null || slot.heldBy !== null) return;
     // Cleared before showing, so a second subscriber or a re-raise cannot show it twice.
     slot.pending = null;
-    options.show(pending === 'unclear' ? 'earlier-entries-aside' : pending);
+    options.show(pending);
     if (pending !== 'earlier-entries-aside') options.recordShown();
   };
   slot.listeners.add(listener);

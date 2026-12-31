@@ -25,7 +25,7 @@ import { settledWithin } from '../settled-within';
 import { RESTORE_STAGING_FOLDER } from './backup-layout';
 import type { DataLock } from './data-lock';
 import { LeftoverCleanupFailedError, type LeftoverCleanupResult } from './leftover-cleanup';
-import { needsInterruptedRestoreNotice, type RaisedRestoreNotice } from './restore-notice';
+import { needsInterruptedRestoreNotice, type InterruptedRestoreNotice } from './restore-notice';
 import {
   enterGuard,
   leaveGuard,
@@ -96,7 +96,7 @@ export interface StartCleanupOptions {
    */
   readonly openDataMayBeRestored: () => boolean;
   /** Raises the notice about an interrupted restore for the root layout (`restore-notice.ts`). */
-  readonly raiseRestoreNotice: (notice: RaisedRestoreNotice) => void;
+  readonly raiseRestoreNotice: (notice: InterruptedRestoreNotice) => void;
   /**
    * Empties `<cache>/support/` with the link-safe removal (`removeSupportData`), which loads
    * `FileStat` on its first use. May throw; the run reports the error and goes on with step 2.
@@ -259,7 +259,7 @@ async function cleanUpBehindGuard(options: StartCleanupOptions): Promise<StartCl
  */
 async function raiseRestoreNoticeIfOwed(
   options: StartCleanupOptions,
-): Promise<RaisedRestoreNotice | null> {
+): Promise<InterruptedRestoreNotice | null> {
   try {
     if (!options.normalStart() || options.restoreUndone()) return null;
     const names = options.documentNames();
@@ -277,7 +277,10 @@ async function raiseRestoreNoticeIfOwed(
 }
 
 /** What the notice may say; `unclear` unless the open data was surely never restored. */
-function noticeAbout(options: StartCleanupOptions, mayHoldEntries: boolean): RaisedRestoreNotice {
+function noticeAbout(
+  options: StartCleanupOptions,
+  mayHoldEntries: boolean,
+): InterruptedRestoreNotice {
   try {
     if (options.openDataMayBeRestored()) return 'unclear';
   } catch (error) {
@@ -292,7 +295,7 @@ function noticeAbout(options: StartCleanupOptions, mayHoldEntries: boolean): Rai
  * folder stays, nothing is said, so the notice does not repeat on every start; at worst the user reads
  * it once more when the folder is set aside at last. Never throws: an error is reported.
  */
-function raiseHeldBackNotice(options: StartCleanupOptions, notice: RaisedRestoreNotice): void {
+function raiseHeldBackNotice(options: StartCleanupOptions, notice: InterruptedRestoreNotice): void {
   try {
     if (options.documentNames().includes(RESTORE_STAGING_FOLDER)) return;
     options.raiseRestoreNotice(notice);
