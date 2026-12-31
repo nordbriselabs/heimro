@@ -151,8 +151,10 @@ releaseRestoreLatch(): void;
 
 This works after a reload because every state of a repair, and of a restore from R10 on, in which a
 connection may be open leaves one of the names of section 1, which leads to a run that asks the latch
-first. Two cases leave no name and are accepted: a connection left open without a repair (below), and
-the one of R8 before the marker (addendum on #485).
+first. Two cases of a connection to `data/home.db` leave no name and are accepted: one left open without a
+repair (below), and the one of R8 before the marker (addendum on #485). In the states that should leave a
+name it can still be missing after several faults at once: "Residual risk – no name left" under
+"Consequences". A connection to the copy in `restore-staging/` is another matter (addendum on #525).
 
 | Where the connection may stay open                             | Name left on the device                |
 | -------------------------------------------------------------- | -------------------------------------- |
@@ -397,11 +399,13 @@ does not close the connection on teardown. The latch may be held then, but witho
 
 **What follows.**
 
-- The start opens the old data. No marker was written, so `data/` was only read.
+- The start opens the old data. No marker was written, and R8 changed no row and no schema (what SQLite may
+  still change in the files: addendum on #525).
 - Nothing renames `data/` under the old connection. That start runs no repair, and every new restore in
   this process is refused as `earlier-runtime` (addendum on #351) before it changes anything.
 - The worst expected result is a locked database until the app is closed completely. R8 writes no row and
-  opens no transaction of its own, so no entry can be lost with that connection.
+  opens no transaction of its own, so no entry can be lost with that connection. It can also block a
+  checkpoint (addendum on #525).
 - After a real restart nothing is left of it: the start is normal.
 
 **Accepted, no change to the app.** It takes a failed close and a reload, and the app itself never
@@ -417,3 +421,33 @@ nor in the retry of safe mode: a failed close and a reload are enough. Both are 
 **What is shown.** `run-restore-crashes.test.ts` checks on the fake device: exactly one second open, no
 rename, the old data open, a new restore refused, and a normal start after a restart. How SQLite behaves
 with both connections was concluded from the code, not reproduced on a device.
+
+## Addendum 2026-12-31: what the old connection can still do (#525)
+
+Makes section 5 and the addendum on #485 more exact. Nothing in the app changes.
+
+**A blocked checkpoint.** If the old connection did not close because a statement that reads is still active, it
+can block the checkpoints of the new one (`blocked`, [ADR-0028](0028-secure-delete-and-wal-checkpoint.md) §2,
+`packages/home-core/src/database/wal-checkpoint.ts`). Content that was deleted for good then stays in `home.db`
+and `home.db-wal` until a later checkpoint succeeds, and the log can grow. No committed entry is lost. After a real
+restart the old connection is gone, and the housekeeping of the start runs a checkpoint. The same holds for the
+connection left open without a repair (section 5, #459).
+
+**`data/` is not strictly "only read" in R8.** If R8 opens a connection of its own, it runs the normal setup with
+`PRAGMA journal_mode = WAL`. By opening, switching and closing, SQLite can change the header of `home.db`, create
+or remove `home.db-wal` and `home.db-shm`, and move committed content from the log into the file. R8 changes no
+row and no schema, and no file in `data/files/`.
+
+**A connection of R4 to R7** can stay open without a name, too: the restore then ends as `restart-required`, cause
+`check-connection`, before R8 and before the latch is taken. It is a connection to the copy in `restore-staging/`,
+not to `data/home.db`.
+
+- Next to `data/`, that folder calls for no repair. After a reload the start opens `data/home.db` as usual, and the
+  leftover cleanup sets `restore-staging/` aside.
+- Without `data/` (ADR-0057), the folder leads to the repair, but the latch is free. So the repair can set it aside
+  as well.
+
+The folder can be renamed under the old connection in both. That costs no data of the user: the copy has no number
+and no entry of theirs, and the picked backup is only read. Accepted.
+
+All of this was concluded from the code, not reproduced on a device.

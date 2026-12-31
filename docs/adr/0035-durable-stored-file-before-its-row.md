@@ -276,6 +276,8 @@ also proves the path is no symbolic link before any native sync runs.
   into its own fixed error (`FileStatFailedError` with operation `syncToStorage`), and a result
   other than `undefined` into the same error. `FileStatOperation` gains `'syncToStorage'`
   (additive), and the doc comments of `FileStatOperation` and `FileStatFailedError` name it.
+  Added 2026-12-31 (#525): `null` counts as "no result" like `undefined`, here and in the tests of
+  section 4, because Expo delivers a Kotlin function without a result as `null` on Android.
 - **Privacy manifest:** `fstat` is in the same "file timestamp" category of required-reason APIs
   as `lstat`, and the use (files inside the app container) is the declared reason `C617.1`
   (ADR-0015 §5). `open`, `fsync`, `fcntl` and `close` are no required-reason APIs. No new entry;

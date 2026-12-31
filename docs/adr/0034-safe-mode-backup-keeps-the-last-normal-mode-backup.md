@@ -155,7 +155,8 @@ every folder a delete may remove loses its ZIPs, whatever entry blocks the whole
   anyway. The restore confirmation already names the backup's date, says that changes after it
   are not in it (section 4), and names the safety backup that it replaces and offers to share it
   first (ADR-0012 §6). So the unmarked folder is a second copy of data the device still holds, and
-  normal mode keeps deleting it ("Alternatives": keep it or confirm first).
+  normal mode keeps deleting it ("Alternatives": keep it or confirm first). **Since 2026-12-24 it
+  stays after such a restore:** see the addendum at the end.
 - **Safe mode:** first judges every other `<ms>` folder (read-only, as the cleanup does), then
   deletes all of them except the folders `keepMarked` and `keepUnjudged` (section 3) keep among
   them, and clears each one it deletes that `removeDirectory` refuses. The new, verified backup
@@ -361,7 +362,8 @@ attempt had just verified, before the next attempt has verified its own.
   the other folders and does not end `failed` for it), unfinished) and runs both B8 in safe mode
   and the cleanup against it; the layouts with a refused entry also run B8 in normal mode. A
   follow-up case runs a sequence: an older marked and a newer unmarked folder, a restore of the
-  marked backup in safe mode, then a normal-mode B8 – the unmarked folder is deleted, and the
+  marked backup in safe mode, then a normal-mode B8 – the unmarked folder is deleted (since
+  2026-12-24 it stays: [ADR-0054](0054-keep-a-backup-made-from-other-data.md), addendum), and the
   safe-mode data it held is in `backups/safety/safety.zip` (or, when R8's B2 or B3 fail and the
   folder fallback is confirmed, in `data.damaged-<ms>/`). Like the golden backups
   of ADR-0012 §12, its cases only grow: a case is never removed or changed while the rule holds.
@@ -509,7 +511,8 @@ Each replaces or extends the quoted text of the accepted file (line numbers ther
   `*.partial` files and folders are still handled, and the cleanup does not end `failed`; **a
   restore of the marked backup, then a normal-mode B8**: with an older marked and a newer
   unmarked folder, a restore of the marked backup in safe mode and a following normal-mode manual
-  backup delete the unmarked folder, and its data is in `safety.zip` (or `data.damaged-<ms>/`
+  backup delete the unmarked folder (since 2026-12-24 it stays:
+  [ADR-0054](0054-keep-a-backup-made-from-other-data.md), addendum), and its data is in `safety.zip` (or `data.damaged-<ms>/`
   after a confirmed folder fallback); a judgement that throws in B8 deletes nothing; the
   cleanup on a layout without any marker keeps exactly what it keeps today; the cleanup, at start
   and at B1, keeps a safe-mode folder next to a marked folder with a larger `<ms>`; the cleanup
@@ -600,7 +603,8 @@ Each replaces or extends the quoted text of the accepted file (line numbers ther
   for a reason other than storage or a B3 timeout), the user confirms the folder fallback and the
   newer data stays only as `data.damaged-<ms>/`, which v1 cannot restore (ADR-0012 §6). The
   unmarked safe-mode backup is then the only restorable copy of that data, and the next
-  normal-mode manual backup deletes it without asking (section 2). It is rare: R8's B2 and B3 run
+  normal-mode manual backup deletes it without asking (section 2). **Closed since 2026-12-24:** it
+  stays (addendum at the end). It is rare: R8's B2 and B3 run
   on the same unchanged database that the safe-mode backup's B2 and B3 just passed, so it needs a
   transient failure, and the folder fallback asks a second time first. A rule that keeps the
   unmarked folder while a `data.damaged-*` folder exists was not taken: it would tie the manual
@@ -615,3 +619,14 @@ Each replaces or extends the quoted text of the accepted file (line numbers ther
 - Re-examine when a third kind of manual backup appears, when the clock-ahead risk is seen in
   practice, or when the app gets a way to check restorability cheaply (then a new ADR may narrow
   the marker's meaning, never drop the folder it protects).
+
+## Addendum 2026-12-31: the unmarked backup stays after a restore (#525)
+
+Records what [ADR-0054](0054-keep-a-backup-made-from-other-data.md) (addendum of #402, points 1 and 3) changed on
+2026-12-24. Where this ADR says that the next normal-mode backup deletes the unmarked folder after a restore of the
+marked one (section 2, section 5 "Golden layouts", section 7 "Tests", "Alternatives", "Consequences"), ADR-0054 holds.
+
+A manual backup deletes only a folder that it confirmed as made from the database that is open now. A restore gives the
+database a number, so the unmarked backup counts as made from other data and stays until the user deletes it. ADR-0054
+names the exception: the number is lost after a power loss (remaining risk 3). Without a restore in between, a
+normal-mode backup still replaces the unmarked folder, if every condition of ADR-0054 holds.
