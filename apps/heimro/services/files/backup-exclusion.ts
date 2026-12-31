@@ -21,6 +21,7 @@ import {
   RESTORE_STAGING_FOLDER,
 } from '../backup/backup-layout';
 import { DATA_FOLDER, joinPath, SNAPSHOTS_FOLDER } from '../database/paths';
+import { nameOfError } from '../error-names';
 import type { FileStat } from './file-stat';
 
 /**
@@ -250,9 +251,4 @@ function stateOf(deps: DeviceBackupDeps, path: string): DeviceBackupState {
     // The check only shows a state; the error itself may carry a path, so it is not kept.
     return 'error';
   }
-}
-
-/** The loggable kind of `error`: its `name`, never its `message`, which can name a path. */
-function nameOfError(error: unknown): string {
-  return error instanceof Error ? error.name : typeof error;
 }

@@ -16,6 +16,7 @@ import { openDatabaseSync } from 'expo-sqlite';
 
 import { endingDatabaseNote } from '../backup/expo-restore-blocked-note';
 import { databaseStartReport } from '../backup/restore-recovery-log';
+import { nameOfError } from '../error-names';
 import type { ReportError } from '../report-safely';
 import { closeAfterRollbackFailed } from './close-after-rollback-failed';
 import { closeConfirmed } from './close-confirmed';
@@ -163,6 +164,5 @@ export function describeError(error: unknown): Readonly<Record<string, string>> 
     const kind = { name: error.name, code: detail.code };
     return reason === undefined ? kind : { ...kind, reason };
   }
-  if (error instanceof Error) return { name: error.name };
-  return { name: typeof error };
+  return { name: nameOfError(error) };
 }

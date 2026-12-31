@@ -27,6 +27,7 @@
  * device. Apart from the self-test of ADR-0015 (`self-test.ts`), so each has its own scratch folder
  * and dev-menu item.
  */
+import { nameOfError } from '../../services/error-names';
 import type { FileTree } from '../../services/files/file-stat';
 import type { StoredFileWrites } from '../../services/files/stored-files';
 import { FileStatFailedError, nativeDiagnostic } from './index';
@@ -170,10 +171,6 @@ const FIXTURE_PATH_KEYS = [
   'largeCopy',
   'largeSource',
 ] as const;
-
-/** An error name that can go into a detail: an identifier, so no part of a path comes through. */
-const PRINTABLE_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
-const UNPRINTABLE_NAME = 'Unnamed';
 
 /** What a check reports, before it is named. */
 interface Outcome {
@@ -552,7 +549,7 @@ async function checkNativeErrors(
 
 /** A raw native error with the module's code whose message holds none of `fragments`. */
 function pathFree(error: unknown, fragments: readonly string[]): Outcome {
-  if (nativeDiagnostic(error) === null) return failed(`not-file-stat-error:${errorName(error)}`);
+  if (nativeDiagnostic(error) === null) return failed(`not-file-stat-error:${nameOfError(error)}`);
   const text = error instanceof Error ? error.message : String(error);
   return fragments.some((fragment) => text.includes(fragment)) ? failed('path-in-error') : PASSED;
 }
@@ -695,10 +692,5 @@ function describeThrown(error: unknown): string {
     return `threw:${error.name}:${error.operation}:${error.diagnostic ?? 'none'}`;
   }
   const diagnostic = nativeDiagnostic(error);
-  return `threw:${errorName(error)}${diagnostic === null ? '' : `:${diagnostic}`}`;
-}
-
-function errorName(error: unknown): string {
-  const name = error instanceof Error ? error.name : typeof error;
-  return PRINTABLE_NAME.test(name) ? name : UNPRINTABLE_NAME;
+  return `threw:${nameOfError(error)}${diagnostic === null ? '' : `:${diagnostic}`}`;
 }

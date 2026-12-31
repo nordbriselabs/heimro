@@ -17,6 +17,7 @@ import { checkpointConnection } from '../database/checkpoint-connection';
 import { createExpoDatabaseFiles } from '../database/expo-database-files';
 import { heldDatabase } from '../database/live-database-slot';
 import { fileUriToPath, pathToFileUri } from '../database/paths';
+import { nameOfError } from '../error-names';
 import type { ListingFileStat } from '../files/file-stat';
 import { sessionKeptPurgedFiles } from '../housekeeping/kept-purged-files';
 import { sessionWalCheckpointMisses } from '../housekeeping/wal-checkpoint-misses';
@@ -156,8 +157,6 @@ export function discardSupportDataAtStart(): void {
 /** Logs only the error's name, never its message: it could name a path (ADR-0012 §11). */
 function reportInDevelopment(error: unknown): void {
   if (__DEV__) {
-    console.error('Support data could not be deleted', {
-      name: error instanceof Error ? error.name : typeof error,
-    });
+    console.error('Support data could not be deleted', { name: nameOfError(error) });
   }
 }

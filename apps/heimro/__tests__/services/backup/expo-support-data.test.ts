@@ -336,12 +336,19 @@ describe('discardLiveSupportData', () => {
     });
   });
 
-  it('logs a thrown non-error by its type', async () => {
+  it.each([
+    ['a thrown non-error by its type', 'a string, not an error', 'string'],
+    [
+      'a foreign error, whose name can hold a path, only as Error',
+      Object.assign(new Error('fake'), { name: '/var/secret' }),
+      'Error',
+    ],
+  ])('logs %s', async (_kind, thrown, name) => {
     const { Paths } = jest.requireMock<{ Paths: { info: (uri: string) => unknown } }>(
       'expo-file-system',
     );
     jest.spyOn(Paths, 'info').mockImplementation(() => {
-      throw 'a string, not an error';
+      throw thrown;
     });
     fake.tree.set(SUPPORT, 'directory');
     fake.tree.set(FOLDER, 'directory');
@@ -350,7 +357,7 @@ describe('discardLiveSupportData', () => {
 
     await expect(discardLiveSupportData()).resolves.toBeUndefined();
 
-    expect(log).toHaveBeenCalledWith('Support data could not be deleted', { name: 'string' });
+    expect(log).toHaveBeenCalledWith('Support data could not be deleted', { name });
   });
 
   it('logs nothing in a release build', async () => {

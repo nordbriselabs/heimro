@@ -160,6 +160,19 @@ describe('registerStoredFileStatSelfTest', () => {
     });
   });
 
+  it('logs a foreign error name only as Error: it can hold a path', async () => {
+    const error = Object.assign(new Error('fake'), { name: '/var/secret' });
+    registerDevMenuItems.mockImplementationOnce(() => Promise.reject(error));
+
+    registerStoredFileStatSelfTest();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(warn).toHaveBeenCalledWith('stored-file-stat self-test: dev-menu item not registered', {
+      name: 'Error',
+    });
+  });
+
   it('logs the type of a rejection that is no Error', async () => {
     registerDevMenuItems.mockImplementationOnce(() => Promise.reject('no module'));
 

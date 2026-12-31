@@ -40,6 +40,7 @@ import {
 } from '@nordbrise/home-core';
 
 import { joinPath, nameOf, parentOf } from '../database/paths';
+import { nameOfError } from '../error-names';
 import { excludeFromDeviceBackup, type DeviceBackupPorts } from '../files/backup-exclusion';
 import {
   BackupArchiveError,
@@ -673,13 +674,7 @@ function runAfterRename(
   return warning;
 }
 
-/**
- * The loggable kind of `error`: its `name`, never its `message`, which can name a path. Shared
- * with R8 (`safety-backup.ts`).
- */
-export function nameOfError(error: unknown): string {
-  return error instanceof Error ? error.name : typeof error;
-}
+export { nameOfError };
 
 /**
  * Whether the live database may be written. In safe mode it never is (ADR-0011 points 4 and 7,
