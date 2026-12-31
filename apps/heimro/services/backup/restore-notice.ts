@@ -129,8 +129,9 @@ export function endInterruptedRestoreNoticeHold(scope: RestoreNoticeScope = glob
  *
  * `unclear` becomes `earlier-entries-aside` too (#527). Its advice to start the restore again would be
  * wrong right after one, and dropping it could hide entries. That data was set aside is true by then: a
- * restore begins only once the cleanup moved `restore-staging/` away. Only if that folder was empty was
- * it deleted instead; the notice then speaks of older data that is not there.
+ * restore begins only once the cleanup moved `restore-staging/` away. In two cases the notice speaks
+ * of older data that is not there: that folder was empty and so deleted instead, or the app never used it
+ * (`data.damaged-<ms>-unused/`), so it holds no entry that is not also in the picked backup.
  */
 export function keepNoticeTrueAfterRestore(scope: RestoreNoticeScope = globalThis): void {
   const slot = restoreNoticeSlot(scope);

@@ -48,7 +48,8 @@
  * which asks for the latch (ADR-0046 §1). Strictly, that holds from step 3 on: the check of R4 to R7 has a
  * connection to `restore-staging/home.db` open as well, before the latch is taken. A repair after a reload in
  * that time may rename the folder under it. That costs no data of the user: the folder has no number and
- * no entry of theirs, and the picked backup is only read. It is the same after `check-connection`.
+ * no entry that is not also in the picked backup, which is only read. It is the same after
+ * `check-connection`.
  *
  * If this run keeps the latch and that name is not there, it creates `restore-check.started`
  * (`leaveNameForReload`, ADR-0046 §5; ADR-0057, addendum):

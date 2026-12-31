@@ -180,7 +180,7 @@ changed are met by a start or a cleanup.
 | Cleanup                         | a `pending.zip.partial` that is cut short       | Nothing can be restored from it. R8 only read the folder it was made from, and no row of this table deletes that folder.                       |
 | Cleanup                         | `*.partial` files in the document directory     | Only a file, never a folder. The one the app writes there is `restore.json.partial`, a marker that was never finished: no user data.           |
 | Run, R6                         | files in its `restore-staging/` without a row   | Its own staging, never opened as the app's data. The picked backup, which is only read, still has them.                                        |
-| Run, end before R9              | its `restore-staging/`, `pending.zip(.partial)` | `data/` was only read. The app never opened the staging as its data, and the picked backup is only read.                                       |
+| Run, end before R9              | its `restore-staging/`, `pending.zip(.partial)` | `data/` keeps its rows and files (ADR-0046, addendum on #525). The app never opened the staging as its data. The picked backup is only read.   |
 | Run, R12 not passed             | its `data.failed/` and `pending.zip`            | The run has just moved the old data back to `data/`. `data.failed/` was never handed to the app, so it has no entry of the user.               |
 | Run, `data/` cannot be renamed  | its `restore-staging/` and `pending.zip`        | `lstat` and `realpath` show the old data in `data/`; nothing was moved.                                                                        |
 | Run, P2, after the check passed | the `safety.zip` of an earlier restore          | The one exception: the user confirmed it before the start (ADR-0012 §6). Its data also stays as a folder, unless the user deleted that folder. |
@@ -544,6 +544,8 @@ the data is unchanged then. It says that entries may be in older data, not that 
   still be `restore-staging/`. The new text says only that Heimro cannot tell whether the backup was taken over, that the
   restore can be started again if its data is missing, and that newer entries may still be on the device.
 - If the notice still waits when a new restore replaced the data, it becomes `earlier-entries-aside`. The advice to start
-  again would be wrong then, and a restore begins only once `restore-staging/` is out of the way. If that folder was empty,
-  the cleanup deleted it, and the older data the notice speaks of does not exist. That is accepted: rather that than no word.
+  again would be wrong then, and a restore begins only once `restore-staging/` is out of the way. In two cases the older data
+  the notice speaks of does not exist: that folder was empty, and the cleanup deleted it, or the app never used it. Then it is
+  `data.damaged-<ms>-unused/` and holds no entry that is not also in the picked backup. That is accepted: rather that than no
+  word.
 - When the notice comes and that it comes once per folder stay the same.

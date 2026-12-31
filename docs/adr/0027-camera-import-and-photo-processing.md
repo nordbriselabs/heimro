@@ -393,9 +393,10 @@ proposes the wording that matches question 1 to the founder.
     document (#706). Given up, the screen leads back to the page below it in the Home tab, which may
     hold input. If the user was in another tab, it leads to the Home tab too; that tab keeps its page
     and its input.
-  - **The copy never waits for the next start (#706).** If the data is gone when the screen takes the
-    request, if another request replaces it before that, or if the screen cannot be opened, the photo
-    still goes through the processing phase, which deletes the copy, and the result is dropped.
+  - **A photo that is given up does not leave its copy to the next start (#706).** If the data is gone
+    when the screen takes the request, if another request replaces it before that, or if opening the
+    screen fails with an error, the photo still goes through the processing phase, which deletes the
+    copy, and the result is dropped. The exceptions are under "What remains".
   - **If Android ends only the activity, the call of the picker never answers.** `ON_DESTROY` drops
     its callback (`unregister` in `AppContextActivityResultRegistry.kt`), and nothing else resumes the
     waiting coroutine. The new activity registers its contracts under new keys, so the result stays
@@ -411,7 +412,11 @@ proposes the wording that matches question 1 to the founder.
     late, the library has no photo to give, and the app starts as if none was picked. How often that
     happens only a device can show. Whether a photo was meant for a document is not known either; it is
     offered for a wall. If the library fails while it copies the photo, it names no file, so a partial
-    copy can stay in `<cache>/ImagePicker/` until step 1a of the next start.
+    copy can stay in `<cache>/ImagePicker/` until step 1a of the next start. A whole copy stays until
+    then too if deleting it fails or the process ends before that. If opening the screen gets lost
+    without an error, the request waits with its copy: the next `requestNewPhoto` (the camera and room
+    buttons of the overview) drops both, a shot from a wall page or a document form does not. Without
+    one, step 1a of the next start deletes the copy.
   - Rejected: restarting the JavaScript runtime to free the picker (`reloadAppAsync`): ADR-0046 relies
     on the app never doing that.
 - **Unit tests (Jest, no mock of the byte step):** synthetic JPEGs built byte by byte in the test

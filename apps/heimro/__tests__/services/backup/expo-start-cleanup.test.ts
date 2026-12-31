@@ -1013,7 +1013,7 @@ describe('requestStartCleanup', () => {
 
       expect(show).not.toHaveBeenCalled();
       expect(fake.tree.has(NOTICED_URI)).toBe(false);
-      expect(fake.calls).toContain(`File.delete ${NOTICED_URI}`);
+      expect(fake.calls).toContain(`NativeUnlink.delete ${NOTICED_URI}`);
     });
 
     // The file would outlive its restore and hide the notice of a later one.

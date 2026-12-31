@@ -31,6 +31,10 @@ let requested: NewPhotoRequest | null = null;
  * A request that no screen has taken yet is dropped, and the screen it is opening takes this one: a
  * second screen would find none, and its way back would close both. If the screen cannot be opened,
  * this request is dropped too, and the error goes on to the caller.
+ *
+ * That also holds the other way round: a `pending` photo that arrives after a tap, but before the screen
+ * has taken that request, replaces it together with its `roomId`. The camera then stays closed, and the
+ * save step starts with the last used Wall. No data is lost, since nothing was photographed yet.
  */
 export function requestNewPhoto(request: NewPhotoRequest): void {
   const replaced = takeNewPhotoRequest();
