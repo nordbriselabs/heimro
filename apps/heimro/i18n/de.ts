@@ -2230,6 +2230,85 @@ export const de = {
     message:
       'Heimro bringt eine unterbrochene Wiederherstellung zu Ende. Das kann etwas dauern. Heimro bitte offen lassen, bis die Daten erscheinen.',
   },
+  // Asked before a restore that replaces data (`restore-confirmation.ts`, #511, ADR-0012 §6).
+  restoreConfirmation: {
+    title: 'Daten in Heimro ersetzen?',
+    replaces:
+      'Das Backup ersetzt die Daten, die jetzt in Heimro sind. Was nicht im Backup steht, zeigt Heimro danach nicht mehr.',
+    // Without a safety backup the restore ends or asks a second time (`folderFallback`).
+    safetyBackup:
+      'Vorher legt Heimro ein Sicherheits-Backup der jetzigen Daten an. Klappt das nicht, ersetzt Heimro nichts, ohne noch einmal zu fragen.',
+    unsavedInput:
+      'Nicht gespeicherte Eingaben auf anderen Seiten gehen dabei verloren. Sie deshalb vorher speichern.',
+    // The safety backup of an earlier restore. It goes only once the new one takes its place.
+    previous: {
+      dated: 'Auf diesem Gerät liegt schon ein Sicherheits-Backup vom {{moment}}.',
+      dateUnknown:
+        'Auf diesem Gerät liegt schon ein Sicherheits-Backup. Heimro kann nicht lesen, von wann es ist.',
+      // Without a number: only the restore itself finds out (ADR-0048 §5).
+      replaced:
+        'Gelingen das neue Sicherheits-Backup und die Wiederherstellung, wird das alte ersetzt und ist dann gelöscht. Es kann Fotos oder Dokumente enthalten, die auf dem Gerät jetzt fehlen.',
+      shareFirst:
+        'Das alte deshalb zuerst teilen und sicher ablegen, zum Beispiel auf einem Computer.',
+      notShareable:
+        'Heimro kann das alte gerade nicht vollständig lesen und deshalb nicht zum Teilen anbieten. Um es zu behalten, abbrechen. Vielleicht kann Heimro es nach einem Neustart lesen.',
+      unknown:
+        'Heimro konnte nicht prüfen, ob auf diesem Gerät schon ein Sicherheits-Backup liegt. Gelingen das neue und die Wiederherstellung, wird ein altes ersetzt und ist dann gelöscht. Es kann Fotos oder Dokumente enthalten, die auf dem Gerät jetzt fehlen. Um es zu behalten, abbrechen. Vielleicht kann Heimro es nach einem Neustart prüfen.',
+      // The user restores from it (ADR-0055 §4).
+      stays:
+        'Heimro stellt dieses Sicherheits-Backup wieder her. Es bleibt danach auf diesem Gerät, auch wenn ein neues dazukommt.',
+    },
+    // Sharing returned: on Android that also happens without a target, so the text asks.
+    afterShare: {
+      title: 'Sicherheits-Backup sicher abgelegt?',
+      message:
+        'Ist das alte Sicherheits-Backup am Ziel angekommen, zum Beispiel auf einem Computer? Erst dann ersetzen: Gelingen das neue und die Wiederherstellung, ist das alte auf diesem Gerät gelöscht.',
+    },
+    action: {
+      shareAgain: 'Erneut teilen',
+      cancel: 'Abbrechen',
+      replace: 'Ersetzen',
+      back: 'Zurück',
+    },
+  },
+  // The second question, during a restore that can make no safety backup because the data cannot be read
+  // (`folder-fallback-questions.ts`, #511, ADR-0052). Never "beschädigt": nothing proves that.
+  folderFallback: {
+    title: 'Ohne Sicherheits-Backup ersetzen?',
+    cause: {
+      noHandle:
+        'Heimro kann die Datenbank mit den jetzigen Einträgen nicht lesen und deshalb kein Sicherheits-Backup anlegen. Das kann auch nur vorübergehend sein.',
+      database:
+        'Heimro kann die Datenbank mit den jetzigen Einträgen auch nach einem Neustart nicht lesen und deshalb kein Sicherheits-Backup anlegen.',
+      storedFiles:
+        'Heimro kann einzelne Dateien von Fotos oder Dokumenten auch nach einem Neustart nicht lesen und deshalb kein Sicherheits-Backup anlegen.',
+    },
+    // Before `restoreEnd.restart.closeApp`.
+    restartFirst:
+      'Deshalb zuerst abbrechen, Heimro neu starten und die Wiederherstellung dann noch einmal versuchen.',
+    kept: 'Beim Ersetzen bleiben die jetzigen Daten als Ordner auf diesem Gerät. Diese Version von Heimro kann sie aber nicht wieder öffnen, und wer die App löscht, löscht auch diesen Ordner.',
+    cancelled: 'Beim Abbrechen bleiben die Daten, wie sie sind.',
+    share: {
+      first:
+        'Auf diesem Gerät liegt ein selbst erstelltes Backup vom {{moment}}. Es zuerst teilen und sicher ablegen, zum Beispiel auf einem Computer.',
+      // The restore holds the data lock, so nothing else can be shared from here.
+      others:
+        'Um etwas anderes zu teilen: abbrechen, auf dem Backup-Bildschirm teilen und die Wiederherstellung danach erneut starten.',
+      elsewhere:
+        'Zuerst vorhandene Backups teilen. Das geht hier gerade nicht: abbrechen, auf dem Backup-Bildschirm teilen und die Wiederherstellung danach erneut starten.',
+    },
+    afterShare: {
+      title: 'Backup sicher abgelegt?',
+      message:
+        'Ist das Backup am Ziel angekommen, zum Beispiel auf einem Computer? Erst dann die Daten ersetzen.',
+    },
+    shareFailed:
+      'Heimro konnte das Teilen nicht öffnen oder die Backup-Datei nicht lesen. Die Daten in Heimro sind unverändert. Erneut teilen. Klappt es wieder nicht, zurückgehen, die Wiederherstellung abbrechen und das Backup auf dem Backup-Bildschirm teilen.',
+    action: {
+      share: 'Backup teilen',
+      replace: 'Trotzdem ersetzen',
+    },
+  },
   // Over all screens from the start of a restore until its result was confirmed (#367).
   shownRestore: {
     running: {
