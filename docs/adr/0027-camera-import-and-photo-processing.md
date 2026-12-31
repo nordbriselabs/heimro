@@ -380,6 +380,31 @@ proposes the wording that matches question 1 to the founder.
   `<cache>/Camera/` and `<cache>/ImageManipulator/` as well (corrected by the addendum on #542;
   this sentence used to leave them to the operating system's cache eviction). Nothing in the cache
   is part of a backup or of support data.
+- **A photo picked while Android ended the app or its activity (added 2026-12-31, #537).** Read from
+  the source of `expo-image-picker` 58.0.10, `expo-modules-core` 58.2.3, `expo` 58.1.4 and
+  `react-native` 0.89.1, not checked on a device (#59):
+  - **The app asks once per run for it.** On Android, once the data is ready and the start cleanup has
+    ended or was skipped (step 1a would otherwise delete the copy the library makes only now),
+    `takePendingPhoto` calls `getPendingResultAsync`. The start does not wait for it. A photo takes the
+    way of every gallery photo: the processing phase, then the save step without a given wall; nothing
+    is stored before "Speichern". One that cannot be loaded gets the text of `not-loaded` (§5). The
+    route carries nothing of the photo, and no text of the library is kept. Given up, the screen leads
+    back to the page the user was on, which may hold input.
+  - **If Android ends only the activity, the call of the picker never answers.** `ON_DESTROY` drops
+    its callback (`unregister` in `AppContextActivityResultRegistry.kt`), and nothing else resumes the
+    waiting coroutine. The new activity registers its contracts under new keys, so the result stays
+    under the old one and never reaches `getPendingResultAsync` either: that photo is lost to the app
+    and still in the gallery. The flag `isPickerOpen` stays set, so the library refuses the next call
+    as `canceled`; the `finally` around that refusal clears the flag. So `pickPhotoFromGallery` opens
+    the picker once more if a call was refused while an earlier one has no answer, on Android only.
+  - **What remains.** The registry stores what it needs to recognise a result only when the activity is
+    destroyed, for five minutes, and React Native drops a result that arrives before its context
+    exists. If the system ends the process without destroying the activity first, or the context is too
+    late, the library has no photo to give, and the app starts as if none was picked. How often that
+    happens only a device can show. Whether a photo was meant for a document is not known either; it is
+    offered for a wall.
+  - Rejected: restarting the JavaScript runtime to free the picker (`reloadAppAsync`): ADR-0046 relies
+    on the app never doing that.
 - **Unit tests (Jest, no mock of the byte step):** synthetic JPEGs built byte by byte in the test
   (no real photos): APP0, APP1 Exif with a GPS IFD and a thumbnail, APP1 Exif with `Orientation`
   1, 6 and an unreadable IFD0 (both byte orders), APP1 XMP, APP2 ICC and MPF, COM, fill bytes

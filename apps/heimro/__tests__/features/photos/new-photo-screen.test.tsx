@@ -18,11 +18,13 @@ import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testi
 import { AccessibilityInfo, Text } from 'react-native';
 
 import { stripAndVerifyJpeg } from '../../../domain/photos/verified-jpeg';
+import { requestNewPhoto } from '../../../features/photos/new-photo-request';
 import type { PhotoCaptureService } from '../../../features/photos/use-photo-capture';
 import type { ReadyDataAccess } from '../../../services/data-access/data-access';
 import { createFileSaveGuard } from '../../../services/files/file-save-guard';
 import { createCaptureLock } from '../../../services/photos/capture-lock';
 import type { CameraPermission } from '../../../services/photos/device-camera';
+import type { PendingPhoto } from '../../../services/photos/pick-photo';
 import { openPhotoSave } from '../../../services/photos/save-photo';
 import { spyOnAlert, type AlertSpy } from '../../../test-support/alert-spy';
 import { cameraGetsReady, camerasOn, takePicture } from '../../../test-support/fake-camera-view';
@@ -600,6 +602,62 @@ describe('the onboarding (#298)', () => {
     expect(floorsOf(home.id).find(({ name }) => name === 'Erdgeschoss')?.rooms).toMatchObject([
       { name: 'Werkstatt' },
     ]);
+  });
+});
+
+describe('a photo picked before Android ended the app (#537)', () => {
+  const PICKED = {
+    kind: 'picked',
+    image: { source: 'gallery', uri: 'file:///pending.jpg' },
+  } as const;
+  const offer = (pending: PendingPhoto) =>
+    act(async () => requestNewPhoto({ roomId: null, pending }));
+
+  it('goes through the pipeline to the save step without a camera, and is saved only then', async () => {
+    const { north } = homeWithLastUsedWall();
+    const device = createDevice();
+    const process = jest.spyOn(device.service, 'process');
+    const view = await openApp(device);
+
+    await offer(PICKED);
+
+    expect(await screen.findByText('Wand: Nordwand')).toBeOnTheScreen();
+    expect(process.mock.calls).toEqual([[PICKED.image]]);
+    expect(device.readPermission).not.toHaveBeenCalled();
+    expect(device.pick).not.toHaveBeenCalled();
+    expect(photosOf(north.id)).toHaveLength(1);
+
+    await press('Speichern');
+
+    await waitFor(() => expect(view.getPathname()).toBe(`/wall/${north.id}`));
+    expect(photosOf(north.id)).toHaveLength(2);
+  });
+
+  it('asks before it is dropped, and leads back to where the user was', async () => {
+    const { north, south } = homeWithLastUsedWall();
+    const view = await openApp(createDevice(), `/wall/${south.id}`);
+    await offer(PICKED);
+    expect(await screen.findByText('Wand: Nordwand')).toBeOnTheScreen();
+
+    await act(async () => router.back());
+    expect(alert.last().title).toBe('Foto verwerfen?');
+    await alert.press('Verwerfen');
+
+    await waitFor(() => expect(view.getPathname()).toBe(`/wall/${south.id}`));
+    expect(photosOf(north.id)).toHaveLength(1);
+  });
+
+  it('says when it could not be loaded, with the gallery as the way out', async () => {
+    homeWithLastUsedWall();
+    const device = createDevice();
+    await openApp(device);
+
+    await offer({ kind: 'not-loaded' });
+
+    expect(await screen.findByText('Foto nicht geladen')).toBeOnTheScreen();
+    await press('Erneut versuchen');
+    expect(device.pick).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('Wand: Nordwand')).toBeOnTheScreen();
   });
 });
 

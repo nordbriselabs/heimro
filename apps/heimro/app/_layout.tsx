@@ -12,6 +12,7 @@ import {
 } from '../features/backup/repair-problem-context';
 import { RestoreCovered, type RestoreCoverService } from '../features/backup/restore-cover';
 import { RestoreRepairNotice } from '../features/backup/restore-repair-notice';
+import { usePendingPhoto } from '../features/photos/use-pending-photo';
 import { useAppIsActive } from '../features/ui/use-app-is-active';
 import { appStartPhase, onAppStartPhaseChanged } from '../services/app-start/app-start';
 import {
@@ -151,6 +152,8 @@ function Screens() {
       );
     });
   }, [isActive, isCovered, t]);
+  // A photo picked before Android ended the app (#537).
+  usePendingPhoto(dataAccess.kind === 'ready' && !isCovered);
   return (
     <RestoreCovered service={liveRestoreCoverService}>
       <RepairProblemProvider value={repairProblem}>
