@@ -92,8 +92,16 @@ function reasonOf(refusal: RestoreNotBegun): Reason {
 /** The way on, if the text of the reason does not say it itself. */
 function stepLines(wayOn: WayOn, t: TFunction): readonly string[] {
   if (wayOn === 'as-told' || wayOn === 'as-told-or-support') return [];
+  return wayOn === 'retry' ? retryOrRestartLines(t) : restartLines(t);
+}
+
+/** Try again, then a restart without a promise; also for `restore-failure-message.ts`. */
+export function retryOrRestartLines(t: TFunction): readonly string[] {
+  return [t('restoreStart.retryFirst'), ...restartLines(t)];
+}
+
+function restartLines(t: TFunction): readonly string[] {
   return [
-    ...(wayOn === 'retry' ? [t('restoreStart.retryFirst')] : []),
     t('restoreStart.unsavedInput'),
     t('restoreEnd.restart.closeApp'),
     t('restoreStart.next'),

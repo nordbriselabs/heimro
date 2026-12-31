@@ -14,7 +14,10 @@ import { Linking } from 'react-native';
 
 import type { JpegCheckFailureKind } from '../../domain/photos/verified-jpeg';
 import { i18n } from '../../i18n';
+import type { BackupArchiveFailure } from '../backup/backup-archive';
 import type { LeftoverCleanupFailedError, LeftoverCleanupStep } from '../backup/leftover-cleanup';
+import type { RestoreStagingFailedDetail } from '../backup/restore-staging';
+import type { RestoreFailure } from '../backup/restore-to-marker';
 import type { RestoreRecoveryRunFailure } from '../backup/run-restore-recovery';
 import type { SupportDataState } from '../backup/support-data';
 import { askWithAlert, type AskDialog, type Dialog } from '../dialog';
@@ -33,9 +36,11 @@ const MAIL_LINE_BREAK = '\r\n';
 /**
  * The error codes the draft can name: the backup and restore codes of home-core, the dead ends of
  * ADR-0012 §9 (as listed by ADR-0019 §2), the failed leftover cleanup, the failed deletion of the
- * document copies (ADR-0060 §8) and the photo kinds that are an app error (ADR-0027 §5).
+ * document copies (ADR-0060 §8), the photo kinds that are an app error (ADR-0027 §5) and every code a
+ * restore fails with before the exchange (#505).
  */
 export type SupportDiagnosisCode =
+  | RestoreFailure['failure']['code']
   | BackupErrorDetail['code']
   | SupportDataState
   | LeftoverCleanupFailedError['code']
@@ -54,11 +59,15 @@ type RestoreCheckFailedDetail = Extract<
   { readonly code: 'restore-check-failed' }
 >;
 
+/** A step of B5–B8 failed (ADR-0017 §2). */
+type ArchiveFailedDetail = Extract<BackupArchiveFailure, { readonly code: 'archive-failed' }>;
+
 /**
  * Codes that narrow the error code: a cap (ADR-0019 §1), a corruption reason, a cleanup step, the
  * step a start repair failed at (#305), the check that found damage, the step and reason of a failed
- * snapshot or restore check, the step of the photo pipeline, and the primary SQLite result code,
- * which home-core documents as a hint for support.
+ * snapshot, archive or restore check, the step a restore failed in and its source (ADR-0030 §1), the
+ * step of the photo pipeline, and the primary SQLite result code, which home-core documents as a hint
+ * for support.
  */
 export type SupportDiagnosisDetail =
   | BackupTooLargeDetail['cap']
@@ -71,6 +80,11 @@ export type SupportDiagnosisDetail =
   | NonNullable<SnapshotFailedDetail['step']>
   | RestoreCheckFailedDetail['step']
   | RestoreCheckFailedDetail['reason']
+  | ArchiveFailedDetail['step']
+  | ArchiveFailedDetail['reason']
+  | RestoreStagingFailedDetail['step']
+  | RestoreStagingFailedDetail['source']
+  | RestoreFailure['step']
   | NonNullable<
       | Extract<SnapshotFailedDetail, { readonly resultCode: unknown }>['resultCode']
       | RestoreCheckFailedDetail['resultCode']
