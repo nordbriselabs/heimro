@@ -247,7 +247,7 @@ function stoppedState({ cause, protection }: EndWith<'restart-required'>): Stopp
 /**
  * Once the restored data is final: the data before stays as a folder (ADR-0055 §4), and what its safety
  * backup lacks. `missingFiles` is null only after the folder fallback, which makes none. While the
- * restored data is not open (`isOpen`), the folder must stay: without it only the safety backup is left.
+ * restored data is not open (`isOpen`), the folder must stay: without it at most the safety backup is left.
  */
 function earlierDataLines(
   protection: RestoreProtection | null,
@@ -298,7 +298,8 @@ function isReady({ status }: StartedDatabase): boolean {
   return status.kind === 'ready';
 }
 
-function labelled(
+/** The buttons with their labels; also for `restore-start-message.ts`. */
+export function labelled(
   actions: readonly RestoreEndAction[],
   t: TFunction,
 ): RestoreEndMessage['actions'] {

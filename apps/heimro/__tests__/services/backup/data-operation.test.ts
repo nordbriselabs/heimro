@@ -711,7 +711,10 @@ describe('blockedMessageKeys', () => {
   it('offers to try again and then support after a failed cleanup', () => {
     const keys = blockedMessageKeys('cleanup-failed', 'backup');
 
-    expect(i18n.t(keys.message)).toContain('Die Daten sind unverändert.');
+    // Not "unverändert": `data/` can be missing, and then nobody knows what became of it (#393).
+    expect(i18n.t(keys.message)).toContain('An den Daten hat Heimro dabei nichts geändert.');
+    expect(i18n.t(keys.message)).not.toContain('unverändert');
+    expect(i18n.t(keys.message)).toContain('Die App nicht löschen und nicht neu installieren');
     expect(i18n.t(keys.message)).toContain('Hilft auch das nicht, den Support kontaktieren.');
     expect(keys.retry).toBe('dataOperation.cleanupFailed.retry');
     expect(i18n.t('dataOperation.cleanupFailed.retry')).toBe('Erneut versuchen');

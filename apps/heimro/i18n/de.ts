@@ -2020,8 +2020,10 @@ export const de = {
     cleanupFailed: {
       backupTitle: 'Backup nicht gestartet',
       restoreTitle: 'Wiederherstellung nicht gestartet',
+      // Never "unchanged": the cleanup also stops because `data/` is missing and `restore-staging/` may be
+      // the only data (ADR-0012, addendum on #393). It changes nothing of the data in any case.
       message:
-        'Reste eines früheren Backups oder einer Wiederherstellung ließen sich nicht entfernen. Die Daten sind unverändert. Erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Hilft auch das nicht, den Support kontaktieren.',
+        'Vor einem Backup und vor einer Wiederherstellung räumt Heimro Reste früherer Vorgänge weg. Das hat nicht geklappt. An den Daten hat Heimro dabei nichts geändert. Erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Hilft auch das nicht, den Support kontaktieren. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
       retry: 'Erneut versuchen',
       support: 'Support kontaktieren',
     },
@@ -2291,6 +2293,62 @@ export const de = {
       'contact-support': 'Support kontaktieren',
       continue: 'Weiter',
     },
+  },
+  // A restore that did not begin (`restore-start-message.ts`, #504). The lines in this order: the reason,
+  // `untouched`, then what to do, with `restoreEnd.restart.closeApp` between the texts below.
+  restoreStart: {
+    title: 'Wiederherstellung nicht gestartet',
+    // One text per reason, all in the user's words.
+    reason: {
+      // The guard does not say whether it is a photo or a document, so the text names both places.
+      'photo-save-open':
+        'Ein neues Foto oder Dokument ist noch nicht fertig gespeichert. Es zuerst speichern oder verwerfen: Ein Foto wartet unter „Home“, ein Dokument unter „Dokumente“ oder „Home“ auf der Seite „Dokument hinzufügen“. Danach die Wiederherstellung erneut starten.',
+      'restore-running':
+        'Eine andere Wiederherstellung läuft schon oder beginnt gerade. Warten, bis sie beendet ist, und Heimro so lange offen lassen. Danach die Wiederherstellung erneut starten, falls sie noch nötig ist.',
+      'restore-recovery-failed':
+        'Eine frühere Wiederherstellung wurde unterbrochen, und Heimro konnte sie noch nicht zu Ende bringen. Erst danach kann eine neue beginnen. Unter „Home“ steht, was jetzt helfen kann. Hilft das nicht, den Support kontaktieren. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
+      // Only a restore without existing data: the next one is a normal one, which keeps them.
+      'data-not-missing':
+        'Diese Wiederherstellung ist nur für den Fall gedacht, dass auf diesem Gerät keine Daten mehr da sind. Es können aber noch welche da sein. Damit sie nicht verloren gehen, hat Heimro nicht begonnen. Die Seite „Backup und Wiederherstellung“ neu öffnen und die Wiederherstellung dort erneut starten. Klappt es wieder nicht, den Support kontaktieren.',
+      'restart-required':
+        'Ein früherer Zugriff auf die Daten wurde nicht sauber beendet. Bis zum Neustart kann Heimro nicht sicher auf die Daten zugreifen.',
+      'data-folder-unexpected':
+        'Die Daten liegen auf diesem Gerät nicht so, wie Heimro sie erwartet. Damit nichts verloren geht, stellt Heimro so nichts wieder her.',
+      'restore-recovery-needed':
+        'Auf diesem Gerät liegen noch Reste einer früheren Wiederherstellung. Heimro kümmert sich beim nächsten Start darum. Erst danach kann eine neue beginnen.',
+      'restore-marker':
+        'Auf diesem Gerät liegen noch Reste einer früheren Wiederherstellung. Heimro kümmert sich beim nächsten Start darum. Erst danach kann eine neue beginnen.',
+      // Never that a restart solves it: nothing here can tell (ADR-0046, addendum on #351).
+      'earlier-runtime':
+        'Heimro kann nicht ausschließen, dass ein früherer Zugriff auf die Daten noch offen ist. Solange das so ist, stellt Heimro nichts wieder her.',
+      'second-connection':
+        'Heimro kann nicht ausschließen, dass ein früherer Zugriff auf die Daten noch offen ist. Solange das so ist, stellt Heimro nichts wieder her.',
+      'check-stuck':
+        'Ein Backup oder eine Wiederherstellung davor reagiert nicht mehr. Bis zum Neustart kann deshalb keine Wiederherstellung beginnen. War es eine Wiederherstellung, stellt Heimro beim Neustart fest, welche Daten gelten.',
+      // It can be gone by now, or the look at it failed, so never that it is there.
+      'leftover-stuck':
+        'Von einer früheren Wiederherstellung können noch Reste auf diesem Gerät liegen, die Heimro nur beim Start wegräumen kann. Beim nächsten Start versucht Heimro das erneut.',
+      'database-not-started': 'Heimro hat die Daten noch nicht geöffnet.',
+      'data-folder-unknown':
+        'Heimro konnte nicht prüfen, ob die Daten auf diesem Gerät so liegen, wie es für eine Wiederherstellung nötig ist.',
+      'process-state-unknown':
+        'Heimro konnte nicht prüfen, ob ein früherer Zugriff auf die Daten noch offen ist. Ohne diese Prüfung stellt Heimro nichts wieder her.',
+      'cleanup-failed':
+        'Vor einer Wiederherstellung räumt Heimro Reste früherer Vorgänge weg. Das hat nicht geklappt.',
+    },
+    // About this try only: a restore before it may have changed the data.
+    untouched: 'Dieser Versuch hat an den Daten nichts geändert.',
+    // Before `closeApp`. It promises nothing: some of these causes come back after a restart.
+    retryFirst:
+      'Erneut versuchen. Klappt es wieder nicht, kann ein Neustart von Heimro helfen, sicher ist das aber nicht.',
+    // Not "save them first": some of these states refuse every save.
+    unsavedInput:
+      'Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren. Wichtiges deshalb vorher an einem anderen Ort notieren.',
+    // The repair at the start can have finished the earlier restore, with the same backup.
+    next: 'Danach die Wiederherstellung erneut starten, falls sie noch nötig ist.',
+    // Android can keep the process of a closed app; restarting the phone ends it (ADR-0046 §5).
+    ifAgain:
+      'Kommt diese Meldung dann wieder, das Telefon neu starten. Hilft auch das nicht, den Support kontaktieren.',
   },
   // Shown once over the data after the repair of an interrupted restore (#305, ADR-0046 §6).
   repairResult: {
