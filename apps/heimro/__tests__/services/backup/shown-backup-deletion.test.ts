@@ -8,6 +8,7 @@ import {
   deleteShownBackup,
   InvalidBackupDeleteRequestError,
   type DeleteFurtherCopyOptions,
+  type DeletionConfirmation,
   type ShownManualBackups,
 } from '../../../services/backup/shown-backup-deletion';
 import { RESTORE_MARKERS } from '../../../services/database/data-folder';
@@ -66,6 +67,12 @@ function collectReports(): Reports {
   return { reports, report: (report) => reports.push(report) };
 }
 
+/** The user still wants the delete, and what was said is still true. */
+const CONFIRMED: DeletionConfirmation = {
+  stillHolds: () => Promise.resolve(true),
+  isCancelled: () => false,
+};
+
 /** A start that locks no delete and tolerates no rest of a restore. */
 const heldStart = (): StartedDatabase => failedStart('unexpected');
 
@@ -75,11 +82,14 @@ function deleteShown(
   shown: ShownManualBackups,
   { report }: Reports = collectReports(),
 ) {
-  return deleteShownBackup({ lock: createDataLock(), heldStart, files, takenAt, shown, report });
+  const lock = createDataLock();
+  const confirmation = CONFIRMED;
+  return deleteShownBackup({ lock, heldStart, files, takenAt, shown, confirmation, report });
 }
 
 function deleteCopy(files: FakeLeftoverFiles, takenAt: number, { report } = collectReports()) {
-  return deleteFurtherCopy({ lock: createDataLock(), heldStart, files, takenAt, report });
+  const lock = createDataLock();
+  return deleteFurtherCopy({ lock, heldStart, files, takenAt, confirmation: CONFIRMED, report });
 }
 
 /** The `<ms>` entries left in `backups/manual/`, sorted by name. */
@@ -348,6 +358,7 @@ describe('deleteShownBackup', () => {
     const options = {
       lock: createDataLock(),
       files,
+      confirmation: CONFIRMED,
       report: () => undefined,
       heldStart: () => failedStart('unexpected', [tolerated]),
     };
@@ -399,7 +410,15 @@ describe('deleteShownBackup', () => {
     };
 
     await expect(
-      deleteShownBackup({ lock, heldStart, files, takenAt, shown, report: () => undefined }),
+      deleteShownBackup({
+        lock,
+        heldStart,
+        files,
+        takenAt,
+        shown,
+        confirmation: CONFIRMED,
+        report: () => undefined,
+      }),
     ).rejects.toBeInstanceOf(InvalidBackupDeleteRequestError);
     expect(lockTaken).toBe(false);
     expect(manualEntries(files)).toEqual(['1000', '2000']);
@@ -423,6 +442,7 @@ describe('deleteShownBackup', () => {
       files,
       takenAt: 2000,
       shown: { backups: [1000, 2000], furtherCopies: [] },
+      confirmation: CONFIRMED,
       report: () => undefined,
     });
     await Promise.resolve();
@@ -448,6 +468,89 @@ describe('deleteShownBackup', () => {
       expect(JSON.stringify(report)).not.toContain('/');
       expect(JSON.stringify(report)).not.toContain('2000');
     }
+  });
+});
+
+describe('the confirmation under the data lock (#513)', () => {
+  const shown = { backups: [1000, 2000], furtherCopies: [3000] };
+  const deletes = [
+    [
+      'deleteShownBackup',
+      (options: Omit<DeleteFurtherCopyOptions, 'takenAt'>) =>
+        deleteShownBackup({ ...options, takenAt: 2000, shown }),
+    ],
+    [
+      'deleteFurtherCopy',
+      (options: Omit<DeleteFurtherCopyOptions, 'takenAt'>) =>
+        deleteFurtherCopy({ ...options, takenAt: 3000 }),
+    ],
+  ] as const;
+
+  /** Runs the delete and gives its outcome, or its error, once nothing was erased. */
+  async function runUnerased(
+    run: (typeof deletes)[number][1],
+    confirmation: DeletionConfirmation,
+    start = heldStart,
+  ): Promise<unknown> {
+    const files = twoBackups();
+    furtherCopy(files, 3000);
+    files.addFile(`${folder(500)}/${ZIP}.partial`);
+    const before = files.entries();
+    const outcome = await run({
+      lock: createDataLock(),
+      heldStart: start,
+      files,
+      confirmation,
+      report: () => undefined,
+    }).catch((error: unknown) => error);
+    expect(files.entries()).toEqual(before);
+    return outcome;
+  }
+
+  describe.each(deletes)('%s erases nothing', (_name, run) => {
+    it('and asks to read again if what was said is no longer true', async () => {
+      const stillHolds = () => Promise.resolve(false);
+      const outcome = await runUnerased(run, { ...CONFIRMED, stillHolds });
+      expect(outcome).toEqual({ status: 'reload' });
+    });
+
+    it('if that cannot be checked', async () => {
+      const error = new Error('fake: no answer');
+      const stillHolds = () => Promise.reject(error);
+      expect(await runUnerased(run, { ...CONFIRMED, stillHolds })).toBe(error);
+    });
+
+    it('if it was called off before, also without asking what still holds', async () => {
+      let asked = false;
+      const stillHolds = () => {
+        asked = true;
+        return Promise.resolve(true);
+      };
+      const outcome = await runUnerased(run, { stillHolds, isCancelled: () => true });
+      expect(outcome).toEqual({ status: 'cancelled' });
+      expect(asked).toBe(false);
+    });
+
+    it('if it was called off, or the slot was locked, while the list was read again', async () => {
+      let isCancelled = false;
+      const cancelling = async () => {
+        isCancelled = true;
+        return true;
+      };
+      const outcome = await runUnerased(run, {
+        stillHolds: cancelling,
+        isCancelled: () => isCancelled,
+      });
+      expect(outcome).toEqual({ status: 'cancelled' });
+
+      let held = heldStart();
+      const locking = async () => {
+        held = restoreRecoveryFailedStart(false, null);
+        return true;
+      };
+      const locked = await runUnerased(run, { ...CONFIRMED, stillHolds: locking }, () => held);
+      expect(locked).toEqual({ status: 'restart-required' });
+    });
   });
 });
 
@@ -480,7 +583,13 @@ describe('the database slot under the data lock (#494)', () => {
     const locked = () => restoreRecoveryFailedStart(false, null);
 
     await expect(
-      run({ lock: createDataLock(), heldStart: locked, files, report: () => undefined }),
+      run({
+        lock: createDataLock(),
+        heldStart: locked,
+        files,
+        confirmation: CONFIRMED,
+        report: () => undefined,
+      }),
     ).resolves.toEqual({ status: 'restart-required' });
     expect(files.entries()).toEqual(before);
   });
@@ -500,7 +609,13 @@ describe('the database slot under the data lock (#494)', () => {
       const heldStart = () => UNEXPECTED_START;
 
       await expect(
-        run({ lock: createDataLock(), heldStart, files, report: () => undefined }),
+        run({
+          lock: createDataLock(),
+          heldStart,
+          files,
+          confirmation: CONFIRMED,
+          report: () => undefined,
+        }),
       ).resolves.toEqual({ status: 'restart-required' });
       expect(files.entries()).toEqual(before);
     });
@@ -525,7 +640,13 @@ describe('the database slot under the data lock (#494)', () => {
       return held;
     };
 
-    const deletion = run({ lock, heldStart: lookAtSlot, files, report: () => undefined });
+    const deletion = run({
+      lock,
+      heldStart: lookAtSlot,
+      files,
+      confirmation: CONFIRMED,
+      report: () => undefined,
+    });
     await Promise.resolve();
     expect(looks).toBe(0);
     held = restoreRecoveryFailedStart(true, null);
@@ -550,7 +671,13 @@ describe('the database slot under the data lock (#494)', () => {
       { blocksWrites: false },
     );
 
-    const deletion = run({ lock, heldStart: () => held, files, report: () => undefined });
+    const deletion = run({
+      lock,
+      heldStart: () => held,
+      files,
+      confirmation: CONFIRMED,
+      report: () => undefined,
+    });
     await running;
 
     await expect(deletion).resolves.toEqual({ status: 'restart-required' });

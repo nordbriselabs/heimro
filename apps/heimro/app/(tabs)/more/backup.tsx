@@ -17,6 +17,7 @@ import {
 } from '../../../services/backup/expo-safety-backup-copy';
 import { shareLiveSafetyBackupCopy } from '../../../services/backup/expo-share-safety-backup';
 import { shareLiveSupportData } from '../../../services/backup/expo-share-support-data';
+import { deleteLiveManualBackup } from '../../../services/backup/expo-shown-backup-deletion';
 import {
   discardLiveSupportData,
   writeLiveSupportData,
@@ -31,6 +32,7 @@ const liveBackupService: BackupService = {
   share: shareLiveManualBackup,
   keptBackups: keptLiveManualBackups,
   isDataOpen: isLiveDataOpen,
+  deleteBackup: deleteLiveManualBackup,
   finishedSafetyBackups: finishedLiveSafetyBackups,
   copySafetyBackup: copyLiveSafetyBackup,
   shareSafetyBackupCopy: shareLiveSafetyBackupCopy,

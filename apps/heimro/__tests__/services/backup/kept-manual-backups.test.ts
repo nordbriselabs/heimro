@@ -224,6 +224,46 @@ describe('the reasons to keep a protected backup', () => {
     ]);
   });
 
+  // #513: the protection reads only a `*.zip`, but the `*.partial` can be the last copy of a file.
+  it.each([
+    [
+      'next to a cut-short ZIP',
+      (files: FakeLeftoverFiles) => {
+        files.addFile(inFolder(1000, ZIP), cutShortZip());
+      },
+    ],
+    [
+      'next to a folder named *.zip',
+      (files: FakeLeftoverFiles) => {
+        files.addDirectory(inFolder(1000, ZIP));
+      },
+    ],
+    [
+      'next to a ZIP without the file',
+      (files: FakeLeftoverFiles) => {
+        files.addFile(inFolder(1000, ZIP), holding('photo/b.jpg'));
+      },
+    ],
+  ])('name missing files for a *.partial that may be finished, %s', async (_case, addZip) => {
+    const files = createFakeLeftoverFiles();
+    addZip(files);
+    files.addFile(inFolder(1000, 'keep.mark'));
+    files.addFile(inFolder(1000, 'other.zip.partial'), storedZip());
+    const reasonsWith = async (missingFiles: Settings['missingFiles']) =>
+      (await read(files, { missingFiles })).backups[0]?.keepReasons;
+
+    const both = ['may-hold-missing-files', 'origin-unconfirmed'];
+    expect(await reasonsWith([PHOTO])).toEqual(both);
+    expect(await reasonsWith('unknown')).toEqual(both);
+    expect(await reasonsWith([])).toEqual(['origin-unconfirmed']);
+
+    // Provably cut short: nothing can be restored from it.
+    files.addFile(inFolder(1000, 'other.zip.partial'), cutShortZip());
+    expect(
+      (await read(files, { missingFiles: [PHOTO] })).backups[0]?.keepReasons ?? [],
+    ).not.toContain('may-hold-missing-files');
+  });
+
   it('say without an open database that the origin is not confirmed', async () => {
     const files = createFakeLeftoverFiles();
     backup(files, 1000, 'keep.mark', CURRENT_MARK);

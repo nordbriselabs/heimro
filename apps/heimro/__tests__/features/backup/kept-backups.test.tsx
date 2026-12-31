@@ -95,6 +95,7 @@ async function open(results: readonly KeptManualBackups[], overrides: Partial<Ba
     share: () => Promise.resolve(),
     keptBackups,
     isDataOpen: () => true,
+    deleteBackup: () => Promise.reject(new Error('test: no delete expected')),
     finishedSafetyBackups: () => [],
     copySafetyBackup: () => Promise.reject(new Error('test: no safety backup expected')),
     shareSafetyBackupCopy: () => Promise.reject(new Error('test: no safety backup expected')),
@@ -215,8 +216,9 @@ describe('further copies', () => {
     expect(screen.getByText('Kopie, Datum unbekannt')).toBeOnTheScreen();
     expect(screen.getByText(/Vielleicht ist ein echtes Backup darunter/)).toBeOnTheScreen();
     expect(screen.queryByText(NONE)).toBeNull();
-    // Only "Backup erstellen".
-    expect(screen.getAllByRole('button')).toHaveLength(1);
+    // "Backup erstellen" and one "Löschen" each (`deleting-backups.test.tsx`).
+    expect(screen.getAllByRole('button')).toHaveLength(3);
+    expect(screen.getAllByText('Löschen')).toHaveLength(2);
     expect(screen.queryByText(/[Kk]opien?.*löschen/)).toBeNull();
   });
 });

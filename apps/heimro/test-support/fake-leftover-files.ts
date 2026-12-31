@@ -28,6 +28,8 @@ export interface FakeLeftoverFiles extends LeftoverFiles {
   addLink(path: string): void;
   /** Makes `operation` on `path` throw from now on. */
   failOn(operation: FakeLeftoverOperation, path: string): void;
+  /** Ends `failOn` for `operation` on `path`: a short read error is over. */
+  recover(operation: FakeLeftoverOperation, path: string): void;
   /** Every entry below the document directory, relative to it, sorted. */
   entries(): readonly string[];
   /** The bytes of the file at `path`. */
@@ -127,6 +129,9 @@ export function createFakeLeftoverFiles(): FakeLeftoverFiles {
     addLink: (path) => addWithParents(path, { kind: 'link' }),
     failOn: (operation, path) => {
       failures.add(`${operation}:${path}`);
+    },
+    recover: (operation, path) => {
+      failures.delete(`${operation}:${path}`);
     },
     entries: () =>
       [...tree.keys()]

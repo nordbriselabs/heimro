@@ -27,12 +27,14 @@ import type { SupportDataState } from '../../services/backup/support-data';
 import type { AskDialog } from '../../services/dialog';
 import type { SupportDiagnosis } from '../../services/support/contact-support';
 import { nextFrame } from './next-frame';
+import type { DeletionService } from './use-deletion';
 import type { KeptBackupsService } from './use-kept-backups';
 import type { SafetyBackupService } from './use-safety-backup';
 import type { SupportDataService } from './use-support-data';
 
 /** What the screen needs from the device; must be stable. */
-export interface BackupService extends SupportDataService, SafetyBackupService, KeptBackupsService {
+export interface BackupService
+  extends SupportDataService, SafetyBackupService, KeptBackupsService, DeletionService {
   /** Why no backup can be made right now, or null if one can. */
   noBackupReason(): NoBackupReason | null;
   /** Creates a manual backup (`createManualBackup`). */
@@ -101,6 +103,8 @@ export interface BackupState {
   readonly progress: ShareProgress;
   readonly create: () => void;
   readonly cancel: () => void;
+  /** Drops the message about a created backup: it also names earlier ones, and one was deleted now. */
+  readonly forgetCreated: () => void;
   /** Shares the backup at `zipPath`, one that `view` or the list of backups offers. */
   readonly share: (zipPath: string) => void;
 }
@@ -238,5 +242,9 @@ export function useBackup(service: BackupService, ask: AskDialog): BackupState {
     [service],
   );
 
-  return { view, progress, create, cancel, share };
+  const forgetCreated = useCallback(() => {
+    setView((shown) => (shown.kind === 'created' ? { kind: 'idle' } : shown));
+  }, []);
+
+  return { view, progress, create, cancel, forgetCreated, share };
 }
