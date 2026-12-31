@@ -1749,7 +1749,9 @@ export const de = {
     damagedEnd: {
       title: 'Neues Backup vielleicht beschädigt',
       message:
-        'Heimro konnte die Datei des neuen Backups nach dem Speichern nicht fehlerfrei lesen. Vielleicht lässt es sich nicht wiederherstellen. Die Daten in Heimro sind unverändert, und das neue Backup hat kein früheres ersetzt. Dieses Backup nicht als einzige Kopie nutzen und ein neues erstellen. Kommt dieser Hinweis dann wieder, den Support kontaktieren.',
+        'Heimro konnte die Datei des neuen Backups nach dem Speichern nicht fehlerfrei lesen. Vielleicht lässt es sich nicht wiederherstellen. Die Daten in Heimro sind unverändert, und das neue Backup hat kein früheres ersetzt. Dieses Backup nicht als einzige Kopie nutzen.',
+      // Not next to `unprotected.nextAll`, which asks for a restart before the next backup.
+      next: 'Ein neues Backup erstellen. Kommt dieser Hinweis dann wieder, den Support kontaktieren.',
       // Only if the list below has an intact one: it can be the only reliable copy.
       earlierInList:
         'Frühere Backups stehen weiter unten auf dieser Seite und lassen sich dort teilen.',
@@ -1780,6 +1782,9 @@ export const de = {
       fromNormalMode: 'Im normalen Betrieb von Heimro erstellt.',
       notReadable:
         'Heimro kann dieses Backup gerade nicht fehlerfrei lesen und bietet das Teilen deshalb nicht an. Diese Seite später erneut öffnen.',
+      // Instead of it if the file was read and surely does not end intact. Never an advice to delete.
+      notIntact:
+        'Die Datei dieses Backups ist unvollständig oder beschädigt. Heimro kann sie nicht wiederherstellen und bietet das Teilen deshalb nicht an. Daran ändert sich auch später nichts. Vielleicht enthält sie trotzdem noch Daten. Werden sie gebraucht, den Support kontaktieren.',
       // Why Heimro never deletes it by itself. Never that the origin is unknown: the data can be the
       // same, only not fully synced. Worded as in `created.protected` and `created.otherData`.
       reason: {
@@ -2104,9 +2109,10 @@ export const de = {
       // The full sync before a backup ends was not possible (ADR-0054, addenda of #425 and #438).
       notSynced:
         'Heimro konnte nicht sicherstellen, dass die neuesten Einträge dauerhaft auf diesem Gerät gespeichert sind. Das neue Backup enthält sie. Es hat vorsichtshalber aber kein früheres ersetzt, und auch spätere Backups ersetzen es nicht. Es belegt deshalb weiter Speicher. Liegen auf diesem Gerät frühere Backups, belegen auch sie weiter Speicher.',
-      // The same below `damagedEnd.message`: nothing about what the new backup contains.
+      // The same below `damagedEnd.message`: nothing about what the new backup contains. "vielleicht",
+      // since a later backup does replace it if its ZIP is surely cut short.
       notSyncedDamagedEnd:
-        'Heimro konnte auch nicht sicherstellen, dass die neuesten Einträge dauerhaft auf diesem Gerät gespeichert sind.',
+        'Heimro konnte auch nicht sicherstellen, dass die neuesten Einträge dauerhaft auf diesem Gerät gespeichert sind. Das neue Backup belegt weiter Speicher, und vielleicht ersetzen es auch spätere Backups nicht. Liegen auf diesem Gerät frühere Backups, belegen auch sie weiter Speicher.',
       next: 'Das nächste Backup prüft die früheren erneut. Kommt dieser Hinweis dann wieder, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und noch ein Backup erstellen. Hilft auch das nicht, den Support kontaktieren.',
       // Above `nextAll`, since the restart leaves the page that shares the new backup.
       newIsComplete:

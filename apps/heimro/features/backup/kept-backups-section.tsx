@@ -168,7 +168,9 @@ function BackupEntry(props: BackupEntryProps) {
       ) : null}
       {reason === null ? null : <Text style={styles.detail}>{reason}</Text>}
       {shareablePath === null ? (
-        <Text style={styles.detail}>{t('backup.kept.notReadable')}</Text>
+        <Text style={styles.detail}>
+          {backup.isNotIntact ? t('backup.kept.notIntact') : t('backup.kept.notReadable')}
+        </Text>
       ) : (
         <ActionButton
           kind="secondary"

@@ -120,11 +120,12 @@ describe('the kept backups', () => {
       others: { backups: 5, furtherCopies: 0 },
       fromNormalMode: true,
       shareablePath: inFolder(6000, ZIP),
+      isNotIntact: false,
     });
     expect(result.backups[2]?.keepReasons).toEqual([]);
   });
 
-  it('can be shared only if the ZIP ends intact', async () => {
+  it('can be shared only if the ZIP ends intact, and tell a failed read from a damaged ZIP', async () => {
     const files = createFakeLeftoverFiles();
     files.addFile(inFolder(1000, ZIP), cutShortZip());
     backup(files, 2000, 'normal-mode.mark');
@@ -132,9 +133,9 @@ describe('the kept backups', () => {
 
     const { backups } = await read(files);
 
-    expect(backups.map(({ takenAt, shareablePath }) => [takenAt, shareablePath])).toEqual([
-      [2000, null],
-      [1000, null],
+    expect(backups).toMatchObject([
+      { takenAt: 2000, shareablePath: null, isNotIntact: false },
+      { takenAt: 1000, shareablePath: null, isNotIntact: true },
     ]);
   });
 
