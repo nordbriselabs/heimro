@@ -420,14 +420,14 @@ describe('runStoredFileStatSelfTest when setting up or cleaning up fails', () =>
     });
   });
 
-  it('names a thrown value that is no Error by its type, and an unprintable name as Unnamed', () => {
+  it('names a thrown value that is no Error by its type, and a foreign name as Error', () => {
     device.createError = { thrown: 'a string' };
     expect(run()[0]?.detail).toBe('threw:string');
 
-    const error = new Error('with a path in its name');
-    error.name = '/var/mobile/bad name';
+    const error = new Error('with a folder in its name');
+    error.name = 'secret';
     device.createError = { thrown: error };
-    expect(run()[0]?.detail).toBe('threw:Unnamed');
+    expect(run()[0]?.detail).toBe('threw:Error');
   });
 
   it('fails cleanup when removing the cases throws', () => {

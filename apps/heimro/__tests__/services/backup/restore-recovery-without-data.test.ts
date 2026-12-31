@@ -399,7 +399,7 @@ describe('a rename fails', () => {
       expect(device.stat.snapshot()).toEqual(before);
     }
     expect(device.reports.at(-1)).toEqual({
-      name: 'InjectedFailure',
+      name: 'Error',
       code: 'restoreSwapStepFailed',
       step: 'staging-aside',
     });
@@ -546,7 +546,7 @@ describe('a data.damaged-<ms>-unread/ next to it (ADR-0057 §1)', () => {
     expect(await device.repair()).toEqual(UNDONE_WITH_ENTRIES);
 
     expect(device.reports).toEqual([
-      { name: 'InjectedFailure', code: 'restoreSwapStepFailed', step: 'unread-named' },
+      { name: 'Error', code: 'restoreSwapStepFailed', step: 'unread-named' },
     ]);
     expect(unreadAt(device)).toBe(real(UNREAD));
   });

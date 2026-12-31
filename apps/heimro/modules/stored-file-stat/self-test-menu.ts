@@ -12,6 +12,7 @@ import { File, FileMode, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
 
 import { databaseLayout, fileUriToPath, pathToFileUri } from '../../services/database/paths';
+import { nameOfError } from '../../services/error-names';
 import { loadStoredFileStat, loadStoredFileSync, NATIVE_MODULE_NAME } from './index';
 import {
   formatSelfTestReport,
@@ -42,7 +43,7 @@ export function registerStoredFileStatSelfTest(
     ...additionalItems,
   ]).catch((error: unknown) => {
     console.warn('stored-file-stat self-test: dev-menu item not registered', {
-      name: error instanceof Error ? error.name : typeof error,
+      name: nameOfError(error),
     });
   });
 }

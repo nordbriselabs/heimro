@@ -16,6 +16,7 @@
  *
  * Pure over its dependencies, so Jest runs it with fakes; `self-test-menu.ts` wires the device.
  */
+import { nameOfError } from '../../services/error-names';
 import type { EntryStat, FileStat } from '../../services/files/file-stat';
 import type { FileSync } from '../../services/files/file-sync';
 import { FileStatFailedError, FileStatPathRefusedError, nativeDiagnostic } from './index';
@@ -172,10 +173,6 @@ const SYNC_DIAGNOSTICS = {
   notAFile: 'NotRegularFile',
   sizeMismatch: 'SizeMismatch',
 } as const;
-
-/** An error name that can go into a detail: an identifier, so no part of a path comes through. */
-const PRINTABLE_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
-const UNPRINTABLE_NAME = 'Unnamed';
 
 /** What a check found. */
 interface Outcome {
@@ -457,7 +454,7 @@ function checkReadFails(fixture: SelfTestFixture, deps: SelfTestDeps): Outcome {
   try {
     deps.openForReading(fixture.unreadableFile);
   } catch (error: unknown) {
-    return { passed: true, detail: `threw:${errorName(error)}` };
+    return { passed: true, detail: `threw:${nameOfError(error)}` };
   }
   return failed('opened');
 }
@@ -580,7 +577,7 @@ function pathFreeOutcome(
   fixture: SelfTestFixture,
   key: (typeof FIXTURE_PATH_KEYS)[number],
 ): Outcome {
-  if (nativeDiagnostic(error) === null) return failed(`not-file-stat-error:${errorName(error)}`);
+  if (nativeDiagnostic(error) === null) return failed(`not-file-stat-error:${nameOfError(error)}`);
   const fragments = [lastSegment(fixture.root), lastSegment(fixture[key])];
   const text = errorMessage(error);
   return fragments.some((fragment) => text.includes(fragment)) ? failed('path-in-error') : PASSED;
@@ -630,12 +627,7 @@ function describeThrown(error: unknown): string {
     return `threw:${error.name}:${error.operation}:${error.diagnostic ?? 'none'}`;
   }
   const diagnostic = nativeDiagnostic(error);
-  return `threw:${errorName(error)}${diagnostic === null ? '' : `:${diagnostic}`}`;
-}
-
-function errorName(error: unknown): string {
-  const name = error instanceof Error ? error.name : typeof error;
-  return PRINTABLE_NAME.test(name) ? name : UNPRINTABLE_NAME;
+  return `threw:${nameOfError(error)}${diagnostic === null ? '' : `:${diagnostic}`}`;
 }
 
 /** The message of a thrown value, or its text if it is no Error. */

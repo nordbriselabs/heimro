@@ -226,7 +226,4 @@ export async function surelyHasNoNumber(
   return reading.status === 'none' && isDatabaseLogEmpty(entries, folder);
 }
 
-/** An error's `name`, or its type for anything that is no `Error`. */
-export function nameOf(error: unknown): string {
-  return error instanceof Error ? error.name : typeof error;
-}
+export { nameOfError as nameOf } from '../error-names';

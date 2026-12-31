@@ -629,7 +629,7 @@ describe('recoverInterruptedRestore – refused with nothing touched', () => {
       failure: 'read-state',
     });
     expect(device.files.fileStat.snapshot()).toEqual(before);
-    expect(device.reports[0]?.name).toBe('InjectedFailure');
+    expect(device.reports[0]?.name).toBe('Error');
   });
 
   it('a marker of a later app version, also in a retry', async () => {
@@ -668,7 +668,7 @@ describe('recoverInterruptedRestore – something cannot be read', () => {
     expect(openedIn(device)).toBe('p');
     expect(keptIn(device)).toBe('dps');
     expect(device.reports[0]).toEqual({
-      name: 'InjectedFailure',
+      name: 'Error',
       code: 'restoreRecoveryNotRead',
       step: 'read-number',
     });
@@ -732,9 +732,7 @@ describe('recoverInterruptedRestore – a step fails', () => {
 
     expect(await device.repair()).toMatchObject({ status: 'failed', failure: step });
 
-    expect(device.reports).toEqual([
-      { name: 'InjectedFailure', code: 'restoreSwapStepFailed', step },
-    ]);
+    expect(device.reports).toEqual([{ name: 'Error', code: 'restoreSwapStepFailed', step }]);
     expect(keptIn(device)).toBe(letters);
     expect(device.files.fileStat.lstat(MARKER)).not.toBeNull();
   });
@@ -769,7 +767,7 @@ describe('recoverInterruptedRestore – a rest that cannot be moved (#407)', () 
         expect(await device.repair()).toEqual({ status: again });
       }
       expect(device.reports[0]).toEqual({
-        name: 'InjectedFailure',
+        name: 'Error',
         code: 'restoreSwapStepFailed',
         step,
       });
@@ -915,7 +913,7 @@ describe('recoverInterruptedRestore – a staging with an unreadable header (#44
     for (let start = 0; start < 2; start += 1) {
       expect(await device.repair()).toMatchObject(TOLD);
       expect(device.reports.at(-1)).toEqual({
-        name: 'InjectedFailure',
+        name: 'Error',
         code: 'restoreSwapStepFailed',
         step: 'unread-named',
       });
@@ -937,7 +935,7 @@ describe('recoverInterruptedRestore – a staging with an unreadable header (#44
 
   describe('the names in the document directory cannot be read', () => {
     const NOT_LISTED = {
-      name: 'InjectedFailure',
+      name: 'Error',
       code: 'restoreRecoveryNotRead',
       step: 'read-state',
     };

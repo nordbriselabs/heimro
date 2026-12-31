@@ -416,7 +416,7 @@ describe('swapRestoredData – whose ZIP it is (ADR-0055 §4)', () => {
 describe('swapRestoredData – the number of the restore (ADR-0055 §1)', () => {
   const LOG = `${DATA}/home.db-wal`;
   const FAILED_WRITE = {
-    name: 'InjectedFailure',
+    name: 'Error',
     code: 'restoreSwapStepFailed',
     step: 'R12-number',
   };
@@ -492,10 +492,7 @@ describe('swapRestoredData – the number of the restore (ADR-0055 §1)', () => 
     ]);
     expect(dataSetAt(files.fileStat, DATA)).toBe('old');
     expect(startUpRow(files.fileStat)).toBe('normal');
-    expect(reports).toEqual([
-      FAILED_WRITE,
-      { name: 'InjectedFailure', code: 'number', step: 'R12' },
-    ]);
+    expect(reports).toEqual([FAILED_WRITE, { name: 'Error', code: 'number', step: 'R12' }]);
   });
 
   it.each<{ readonly name: string; readonly change: (files: Fixture['files']) => void }>([
@@ -612,7 +609,7 @@ describe('swapRestoredData – failed check rolls back', () => {
     setup.files.failOn('createEmptyFile', CHECK_STARTED);
 
     await expectUndone(setup, 'started');
-    expect(setup.reports[0]?.name).toBe('InjectedFailure');
+    expect(setup.reports[0]?.name).toBe('Error');
     expect(setup.files.log).not.toContain('open');
   });
 
@@ -695,7 +692,7 @@ describe('swapRestoredData – failed check rolls back', () => {
 
 describe('swapRestoredData – data/ cannot be renamed (#396)', () => {
   const RENAME_FAILED = {
-    name: 'InjectedFailure',
+    name: 'Error',
     code: 'restoreSwapStepFailed',
     step: 'R11-previous',
   };
@@ -841,7 +838,7 @@ describe('swapRestoredData – data/ cannot be renamed (#396)', () => {
 
 describe('swapRestoredData – restore-staging/ cannot be renamed (#407)', () => {
   const RENAME_FAILED = {
-    name: 'InjectedFailure',
+    name: 'Error',
     code: 'restoreSwapStepFailed',
     step: 'R11-staging',
   };
@@ -1035,7 +1032,7 @@ describe('swapRestoredData – a step fails at runtime', () => {
       expect(startUpRow(setup.files.fileStat)).toBe(row);
       expectCompleteData(setup.files.fileStat, row, restored);
       expect(setup.reports.at(-1)).toEqual({
-        name: 'InjectedFailure',
+        name: 'Error',
         code: 'restoreSwapStepFailed',
         step,
       });
@@ -1131,8 +1128,8 @@ describe('swapRestoredData – a step fails at runtime', () => {
       connectionMayBeOpen: true,
     });
     expect(setup.reports).toEqual([
-      { name: 'InjectedFailure', code: 'restoreSwapStepFailed', step: 'P1' },
-      { name: 'InjectedFailure', code: 'restoreSwapStepFailed', step: 'close-before-restart' },
+      { name: 'Error', code: 'restoreSwapStepFailed', step: 'P1' },
+      { name: 'Error', code: 'restoreSwapStepFailed', step: 'close-before-restart' },
     ]);
   });
 
@@ -1173,9 +1170,7 @@ describe('swapRestoredData – a step fails at runtime', () => {
     const outcome = await setup.run();
 
     expect(outcome).toEqual({ status: 'restart-required', step: 'P3', restored: true });
-    expect(setup.reports).toEqual([
-      { name: 'InjectedFailure', code: 'restoreSwapStepFailed', step: 'P3' },
-    ]);
+    expect(setup.reports).toEqual([{ name: 'Error', code: 'restoreSwapStepFailed', step: 'P3' }]);
     expect(setup.files.log.slice(-2)).toEqual(['removeFile restore-check.started', 'close 1']);
     expect(setup.files.fileStat.lstat(MARKER)).toBeNull();
     expect(setup.files.fileStat.lstat(CHECK_STARTED)).toEqual({ type: 'file', size: 0 });

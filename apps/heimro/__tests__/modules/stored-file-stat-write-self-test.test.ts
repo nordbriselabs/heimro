@@ -477,13 +477,9 @@ describe('runStoredFileWriteSelfTest', () => {
   });
 
   it.each([
-    ['an Error with a printable name', new RangeError('at /x'), 'threw:RangeError'],
+    ['an Error with a known name', new RangeError('at /x'), 'threw:RangeError'],
     ['a value that is no Error', 'at /x', 'threw:string'],
-    [
-      'an Error whose name is no identifier',
-      Object.assign(new Error(), { name: 'a/b c' }),
-      'threw:Unnamed',
-    ],
+    ['an Error with a foreign name', Object.assign(new Error(), { name: 'secret' }), 'threw:Error'],
   ])('fails cleanup when removing throws %s', async (_name, thrown, detail) => {
     device.removeError = { thrown };
 

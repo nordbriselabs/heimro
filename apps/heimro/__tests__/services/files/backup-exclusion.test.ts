@@ -26,9 +26,9 @@ const STAGING = `${DOCUMENTS}/restore-staging`;
 const SNAPSHOTS = `${DOCUMENTS}/snapshots`;
 const DATA = `${DOCUMENTS}/data`;
 
-/** An error whose message names a path, as a platform error might. */
+/** An error whose name and message hold a path, as a platform error might. */
 class PathError extends Error {
-  override readonly name = 'PathError';
+  override readonly name = `${DOCUMENTS}/backups`;
 
   constructor() {
     super(`failed at ${DOCUMENTS}/backups`);
@@ -144,9 +144,7 @@ describe('excludeFromDeviceBackup', () => {
 
     expect(() => excludeFromDeviceBackup(deps, BACKUP_WORK, report)).not.toThrow();
 
-    expect(reports).toEqual([
-      { name: 'PathError', code: 'error', step: 'device-backup-backup-work' },
-    ]);
+    expect(reports).toEqual([{ name: 'Error', code: 'error', step: 'device-backup-backup-work' }]);
     expectNoPathInReports();
   });
 
@@ -156,9 +154,7 @@ describe('excludeFromDeviceBackup', () => {
     excludeFromDeviceBackup(deps, SNAPSHOTS, report);
 
     expect(exclusion.calls).toEqual([]);
-    expect(reports).toEqual([
-      { name: 'PathError', code: 'error', step: 'device-backup-snapshots' },
-    ]);
+    expect(reports).toEqual([{ name: 'Error', code: 'error', step: 'device-backup-snapshots' }]);
   });
 
   it('reports a thrown value that is no Error by its type', () => {
@@ -203,7 +199,7 @@ describe('includeStagingInDeviceBackup', () => {
     expect(exclusion.calls).toEqual([`set ${STAGING} false`, `read ${STAGING}`]);
     // `name`, `code` and `step` only: the error's message names a path and is not reported.
     expect(reports).toEqual([
-      { name: 'PathError', code: 'error', step: 'device-backup-include-restore-staging' },
+      { name: 'Error', code: 'error', step: 'device-backup-include-restore-staging' },
     ]);
   });
 
@@ -213,7 +209,7 @@ describe('includeStagingInDeviceBackup', () => {
 
     expect(include).toThrow(expect.objectContaining({ reason: 'still-excluded' }));
     expect(reports).toContainEqual({
-      name: 'PathError',
+      name: 'Error',
       code: 'error',
       step: 'device-backup-include-restore-staging',
     });
@@ -306,8 +302,8 @@ describe('applyDeviceBackupExclusionAtStart', () => {
 
     expect(exclusion.excluded.has(SNAPSHOTS)).toBe(true);
     expect(reports).toEqual([
-      { name: 'PathError', code: 'error', step: 'device-backup-backups' },
-      { name: 'PathError', code: 'error', step: 'device-backup-data' },
+      { name: 'Error', code: 'error', step: 'device-backup-backups' },
+      { name: 'Error', code: 'error', step: 'device-backup-data' },
     ]);
     expectNoPathInReports();
   });
@@ -319,7 +315,7 @@ describe('applyDeviceBackupExclusionAtStart', () => {
 
     applyDeviceBackupExclusionAtStart(deps, report);
 
-    expect(reports).toEqual([{ name: 'PathError', code: 'error', step: 'device-backup-data' }]);
+    expect(reports).toEqual([{ name: 'Error', code: 'error', step: 'device-backup-data' }]);
   });
 });
 

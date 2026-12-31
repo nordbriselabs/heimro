@@ -280,6 +280,12 @@ describe('describeError', () => {
     });
   });
 
+  it('names a foreign error only Error: its name can hold a path', () => {
+    const error = Object.assign(new Error('fake'), { name: '/var/secret/home.db' });
+
+    expect(describeError(error)).toEqual({ name: 'Error' });
+  });
+
   it('names only the type of a thrown value that is no Error', () => {
     expect(describeError('secret text')).toEqual({ name: 'string' });
   });
