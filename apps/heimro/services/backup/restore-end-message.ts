@@ -5,7 +5,7 @@
  * always replaces data. **Not for `runRestoreWithoutData`**: its outcomes look the same, but there was no
  * data before, so what is said here of that data would be wrong.
  *
- * No message holds a path, a folder name, a cause or an error text. Nothing shows them yet (#512).
+ * No message holds a path, a folder name, a cause or an error text.
  */
 import type { TFunction } from 'i18next';
 

@@ -2,21 +2,31 @@ import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 
 import type { LiveRestoreResult } from '../../../services/backup/expo-restore';
 import {
+  cancelShownRestore,
   confirmShownRestore,
+  continueFromShownRestore,
+  forgetRestoreFailures,
   onShownRestoreChanged,
   runShownRestore,
   shownRestore,
+  type EndedRestore,
   type RestoreProgress,
   type ShownRestoreScope,
 } from '../../../services/backup/shown-restore';
 
 const CANCELLED: LiveRestoreResult = { outcome: { status: 'cancelled' }, database: undefined };
+const FAILED: LiveRestoreResult = {
+  outcome: { status: 'failed', step: 'R1-R7', failure: { code: 'backup-not-recognized' } },
+  database: undefined,
+};
 
 let scope: ShownRestoreScope;
 let progress: RestoreProgress;
 let end: (result: LiveRestoreResult) => void;
 let fail: (error: Error) => void;
 const onError = jest.fn<() => void>();
+const retry = jest.fn<() => void>();
+const actions = { retry, 'pick-other-copy': () => undefined };
 
 const start = () =>
   runShownRestore(
@@ -27,20 +37,37 @@ const start = () =>
         fail = reject;
       });
     },
-    onError,
+    { onError, withoutData: false, actions },
     scope,
   );
 
-const running = (step: string, percent: number | null = null) => ({
+const running = (step: string, percent: number | null = null, isCancelling = false) => ({
   kind: 'running',
   step,
   percent,
   canCancel: step !== 'swapping',
+  isCancelling,
 });
+
+/** The result that is shown now. */
+function shownEnd(): EndedRestore {
+  const shown = shownRestore(scope);
+  if (shown?.kind !== 'ended') throw new Error('test: no result is shown');
+  return shown;
+}
+
+/** Runs a restore to its end, which stays shown. */
+async function runTo(result: LiveRestoreResult): Promise<EndedRestore> {
+  const ended = start();
+  end(result);
+  await ended;
+  return shownEnd();
+}
 
 beforeEach(() => {
   scope = {};
   onError.mockClear();
+  retry.mockClear();
 });
 
 describe('a shown restore', () => {
@@ -53,7 +80,7 @@ describe('a shown restore', () => {
         progress = told;
         return new Promise((resolve) => (end = resolve));
       },
-      onError,
+      { onError, withoutData: false, actions },
       scope,
     );
     expect(atStart).toEqual(running('starting'));
@@ -72,7 +99,13 @@ describe('a shown restore', () => {
     end(CANCELLED);
     expect(await ended).toBe(CANCELLED);
     const shown = shownRestore(scope);
-    expect(shown).toEqual({ kind: 'ended', result: CANCELLED });
+    expect(shown).toEqual({
+      kind: 'ended',
+      result: CANCELLED,
+      withoutData: false,
+      actions,
+      failures: null,
+    });
     if (shown === null) throw new Error('test: nothing shown');
     confirmShownRestore(shown, scope);
     expect(shownRestore(scope)).toBeNull();
@@ -120,7 +153,7 @@ describe('a shown restore', () => {
     fail(new Error('EIO at /secret/home.db'));
 
     expect(await ended).toBeNull();
-    expect(shownRestore(scope)).toEqual({ kind: 'ended', result: null });
+    expect(shownRestore(scope)).toMatchObject({ kind: 'ended', result: null });
     expect(onError).toHaveBeenCalledTimes(1);
     expect(onError).toHaveBeenCalledWith();
   });
@@ -149,18 +182,144 @@ describe('a shown restore', () => {
   });
 
   it('lives in globalThis, so a module that Fast Refresh re-ran finds it', () => {
+    const options = { onError, withoutData: false, actions };
     try {
-      void runShownRestore(() => new Promise(() => undefined), onError);
+      void runShownRestore(() => new Promise(() => undefined), options);
       jest.isolateModules(() => {
         const again = jest.requireActual<typeof import('../../../services/backup/shown-restore')>(
           '../../../services/backup/shown-restore',
         );
         expect(again.shownRestore()).toBe(shownRestore());
-        expect(again.runShownRestore(() => Promise.reject(new Error('test')), onError)).toBeNull();
+        expect(again.runShownRestore(() => Promise.reject(new Error('test')), options)).toBeNull();
+        // Its cancel reaches the run that the module before started.
+        again.cancelShownRestore();
       });
-      expect(shownRestore()).toEqual(running('starting'));
+      expect(shownRestore()).toEqual(running('starting', null, true));
     } finally {
       globalThis.__nordbriseHeimroShownRestore = undefined;
     }
+  });
+});
+
+describe('the cancel', () => {
+  it.each(['starting', 'waiting-for-save', 'copying', 'checking'] as const)(
+    'aborts the run once and is shown at once: %s',
+    (step) => {
+      void start();
+      const onAbort = jest.fn();
+      progress.signal.addEventListener('abort', onAbort);
+      if (step === 'waiting-for-save') progress.onWaitingForSave();
+      if (step === 'copying') progress.onProgress(1, 2);
+      if (step === 'checking') progress.onProgress(2, 2);
+      const percent = step === 'copying' ? 50 : null;
+      expect(shownRestore(scope)).toEqual(running(step, percent));
+      expect(progress.signal.aborted).toBe(false);
+      const listener = jest.fn();
+      onShownRestoreChanged(listener, scope);
+
+      cancelShownRestore(scope);
+      cancelShownRestore(scope);
+      // What the run still tells brings no step back.
+      progress.onProgress(3, 4);
+
+      expect(shownRestore(scope)).toEqual(running(step, percent, true));
+      expect(progress.signal.aborted).toBe(true);
+      expect(onAbort).toHaveBeenCalledTimes(1);
+      expect(listener).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('does nothing from the marker on, nor without a running restore', async () => {
+    cancelShownRestore(scope);
+    expect(shownRestore(scope)).toBeNull();
+
+    const ended = start();
+    progress.onCommitting();
+    cancelShownRestore(scope);
+    expect(shownRestore(scope)).toEqual(running('swapping'));
+    end(CANCELLED);
+    await ended;
+    const shown = shownEnd();
+    cancelShownRestore(scope);
+
+    expect(shownRestore(scope)).toBe(shown);
+    expect(progress.signal.aborted).toBe(false);
+  });
+
+  it('is no longer shown if it came too late', () => {
+    void start();
+    cancelShownRestore(scope);
+    progress.onCommitting();
+
+    expect(shownRestore(scope)).toEqual(running('swapping'));
+  });
+
+  it('never reaches a later restore', async () => {
+    const ended = start();
+    cancelShownRestore(scope);
+    end(CANCELLED);
+    await ended;
+    confirmShownRestore(shownEnd(), scope);
+    void start();
+
+    expect(progress.signal.aborted).toBe(false);
+  });
+});
+
+describe('going on from a result', () => {
+  it('frees the screens before the action, so it can start the next restore', async () => {
+    const shown = await runTo(FAILED);
+    retry.mockImplementationOnce(() => void start());
+
+    continueFromShownRestore(shown, 'retry', scope);
+    expect(shownRestore(scope)).toEqual(running('starting'));
+    continueFromShownRestore(shown, 'retry', scope);
+
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it('only frees the screens for an action nobody passed', async () => {
+    continueFromShownRestore(await runTo(FAILED), 'update-app', scope);
+
+    expect(shownRestore(scope)).toBeNull();
+  });
+});
+
+describe('the count of failures in a row', () => {
+  const timesAfter = async (result: LiveRestoreResult) => (await runTo(result)).failures?.times;
+
+  it('grows from one try to the next and is not lost between them', async () => {
+    expect(await timesAfter(FAILED)).toBe(1);
+    continueFromShownRestore(shownEnd(), 'retry', scope);
+    expect(await timesAfter(FAILED)).toBe(2);
+    continueFromShownRestore(shownEnd(), 'pick-other-copy', scope);
+    expect(await timesAfter(FAILED)).toBe(3);
+  });
+
+  it('starts anew once the user confirmed the result', async () => {
+    await runTo(FAILED);
+    confirmShownRestore(shownEnd(), scope);
+
+    expect(await timesAfter(FAILED)).toBe(1);
+  });
+
+  it('starts anew once the user left the screen, but not while a restore is shown', async () => {
+    await runTo(FAILED);
+    forgetRestoreFailures(scope);
+    continueFromShownRestore(shownEnd(), 'pick-other-copy', scope);
+    expect(await timesAfter(FAILED)).toBe(2);
+
+    continueFromShownRestore(shownEnd(), 'pick-other-copy', scope);
+    forgetRestoreFailures(scope);
+    expect(await timesAfter(FAILED)).toBe(1);
+  });
+
+  it('starts anew after another end', async () => {
+    await runTo(FAILED);
+    continueFromShownRestore(shownEnd(), 'retry', scope);
+    expect(await timesAfter(CANCELLED)).toBeUndefined();
+    continueFromShownRestore(shownEnd(), 'retry', scope);
+
+    expect(await timesAfter(FAILED)).toBe(1);
   });
 });

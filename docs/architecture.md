@@ -380,10 +380,13 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   `globalThis` slot with the progress and then the result, until the user confirmed it. The root layout
   draws it over all screens (`features/backup/restore-cover.tsx`), so it survives the renewed screens
   and Fast Refresh. Below it nothing takes touches or is read out, the back button does nothing, and
-  `app/+native-intent.ts` drops links. It is never drawn together with the notice of the start repair: no
-  restore starts while that is shown, and the result of a repair and the notice about an interrupted
-  restore wait until the restore was confirmed. An untold "restored" of the start repair is dropped when
-  a restore starts; any other result, and "unchanged", once the restored data is final. Entries that were
+  `app/+native-intent.ts` drops links. The user can cancel there until the marker, also while the restore
+  waits. The result has a message of its own for every outcome (`restore-result-message.ts`, #512); most of
+  its buttons get their action from who started the restore. The slot also counts failures in a row until
+  the user leaves the restore (ADR-0030 §2.3). The cover is never drawn together with the
+  notice of the start repair: no restore starts while that is shown, and the result of a repair and the
+  notice about an interrupted restore wait until the restore was confirmed. An untold "restored" of the
+  start repair is dropped when a restore starts; any other result, and "unchanged", once the restored data is final. Entries that were
   set aside are still told then, without a word on the data now shown (`earlier-entries-aside`). The start
   repair says the same if restored data may be open (#500), and so does the start cleanup about a
   `restore-staging/` it finds then (#524). If both

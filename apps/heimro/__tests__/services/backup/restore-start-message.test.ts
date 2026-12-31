@@ -152,6 +152,8 @@ describe('a refusal that a new try can end', () => {
     expect(actions).toEqual(WITH_RETRY);
   });
 
+  // Goes past `beginRestore`, which refuses without a start in the slot: `heldStart` gives none here, so
+  // the cleanup runs and stops by itself.
   it('claims only that the try changed nothing if the data itself is missing', async () => {
     const files = createFakeLeftoverFiles();
     files.addFile(`${FAKE_DOCUMENT_DIRECTORY}/restore-staging/home.db`);

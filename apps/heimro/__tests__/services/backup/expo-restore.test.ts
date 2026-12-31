@@ -5,9 +5,14 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, jest } from '@je
 import { sql } from 'drizzle-orm';
 
 import type { RepairResult } from '../../../services/app-start/app-start';
+import { appDataLock } from '../../../services/backup/data-lock';
 import type { LiveRestoreRequest } from '../../../services/backup/expo-restore';
 import { raiseInterruptedRestoreNotice } from '../../../services/backup/restore-notice';
-import { onShownRestoreChanged, shownRestore } from '../../../services/backup/shown-restore';
+import {
+  cancelShownRestore,
+  onShownRestoreChanged,
+  shownRestore,
+} from '../../../services/backup/shown-restore';
 import { CONNECTION_CALL_TIMEOUT_MS } from '../../../services/backup/stuck-call';
 import { onDataAccessRenewed } from '../../../services/data-access/data-access-slot';
 import {
@@ -451,13 +456,13 @@ describe('a restore started for the screens (#367)', () => {
     });
     onDataAccessRenewed(() => (atRenewal = shownRestore()));
 
-    const result = await startLiveRestore(request());
+    const result = await startLiveRestore(request(), {});
 
     expect(result?.outcome.status).toBe('restored');
     // The copy of a small file ends with its first chunk.
     expect(seen).toEqual(['starting', 'copying', 'checking', 'swapping', 'ended']);
     expect(atRenewal).toMatchObject({ kind: 'running', step: 'swapping', canCancel: false });
-    expect(shownRestore()).toEqual({ kind: 'ended', result });
+    expect(shownRestore()).toMatchObject({ kind: 'ended', result, withoutData: false });
     expect(shownNames()).toEqual([BACKUP_NAME]);
   });
 
@@ -473,7 +478,7 @@ describe('a restore started for the screens (#367)', () => {
       const appStart = untoldRepair();
       if (failing.length > 0) before(failing, failWithPath);
 
-      const result = await startLiveRestore(request());
+      const result = await startLiveRestore(request(), {});
 
       const { outcome } = result ?? {};
       const isFinal = outcome !== undefined && 'restored' in outcome && outcome.restored;
@@ -490,7 +495,7 @@ describe('a restore started for the screens (#367)', () => {
     const appStart = untoldRepair('restored');
     before(failing, failWithPath);
 
-    const result = await startLiveRestore(request());
+    const result = await startLiveRestore(request(), {});
 
     expect(result?.outcome.status).toBe(end);
     expect(appStart.repairResult).toBeNull();
@@ -507,17 +512,44 @@ describe('a restore started for the screens (#367)', () => {
       raiseInterruptedRestoreNotice(notice);
       if (failing.length > 0) before(failing, failWithPath);
 
-      await startLiveRestore(request());
+      await startLiveRestore(request(), {});
 
       expect(globalThis.__nordbriseHeimroRestoreNotice?.pending).toBe(left);
     },
   );
 
+  it('ends without any change if the user cancels while it waits for the data lock (#512)', async () => {
+    let release: () => void = () => undefined;
+    const holder = appDataLock().runExclusive(
+      () => new Promise<void>((resolve) => (release = resolve)),
+      { blocksWrites: false },
+    );
+    const entries = container().documentEntries();
+    const isSettled = jest.fn();
+    const ended = startLiveRestore(request(), {});
+    void ended?.then(isSettled);
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 5));
+    expect(isSettled).not.toHaveBeenCalled();
+    expect(shownRestore()).toMatchObject({ step: 'starting', canCancel: true });
+
+    cancelShownRestore();
+
+    // At once, although the lock is still held.
+    expect((await ended)?.outcome).toEqual({ status: 'cancelled' });
+    release();
+    await holder;
+    // Its turn in the queue does nothing any more.
+    await appDataLock().runExclusive(async () => undefined, { blocksWrites: false });
+    expect(container().documentEntries()).toEqual(entries);
+    expect(mockCurrent.loaded).toEqual([]);
+    expect(shownNames()).toEqual([LIVE_NAME]);
+  });
+
   it('does not start while the start repair runs behind its notice', () => {
     const appStart = untoldRepair('restored');
     appStart.phase = { kind: 'repairing', noticeDrawn: () => undefined };
 
-    expect(startLiveRestore(request())).toBeNull();
+    expect(startLiveRestore(request(), {})).toBeNull();
 
     expect(shownRestore()).toBeNull();
     expect(appStart.repairResult).toBe('restored');
@@ -529,10 +561,10 @@ describe('a restore started for the screens (#367)', () => {
       uri: '/secret/no-file-uri',
     } as never);
 
-    expect(await startLiveRestore(request())).toBeNull();
+    expect(await startLiveRestore(request(), {})).toBeNull();
 
     documents.restore();
-    expect(shownRestore()).toEqual({ kind: 'ended', result: null });
+    expect(shownRestore()).toMatchObject({ kind: 'ended', result: null });
     expect(logged).toEqual([
       [
         'Restore step reported',

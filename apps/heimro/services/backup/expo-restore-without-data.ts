@@ -35,7 +35,7 @@ import {
   setUpStagedDatabase,
   type RunRestoreWithoutDataOptions,
 } from './run-restore-without-data';
-import type { RestoreProgress } from './shown-restore';
+import type { RestoreCallerActions, RestoreProgress } from './shown-restore';
 import { markCheckStuck } from './stuck-check';
 
 /** A `LiveRestoreRequest` without what only a restore with existing data asks for. */
@@ -52,11 +52,18 @@ export function runLiveRestoreWithoutData(
   return unlessStuck(request, () => runRestoreWithoutData(liveOptions(request)));
 }
 
-/** `runLiveRestoreWithoutData`, shown over the whole app as `startLiveRestore` does. */
+/**
+ * `runLiveRestoreWithoutData`, shown over the whole app as `startLiveRestore` does. Marked as such, since
+ * most of its ends need texts of their own (`restore-result-message.ts`).
+ */
 export function startLiveRestoreWithoutData(
   request: Omit<LiveRestoreWithoutDataRequest, keyof RestoreProgress>,
+  actions: RestoreCallerActions,
 ): Promise<LiveRestoreResult | null> | null {
-  return showLiveRestore((progress) => runLiveRestoreWithoutData({ ...request, ...progress }));
+  return showLiveRestore((progress) => runLiveRestoreWithoutData({ ...request, ...progress }), {
+    withoutData: true,
+    actions,
+  });
 }
 
 /** The dependencies of one restore. Loads, opens and changes nothing itself. */

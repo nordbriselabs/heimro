@@ -2,7 +2,8 @@
  * The messages for a restore that failed with a code before the exchange (#505): what happened, that this
  * try changed neither the data nor the picked file, and what now, from the texts of `de.ts` under
  * `restoreFailure` (`apps/heimro/CLAUDE.md` → "Error messages"). For `runRestore` and
- * `runRestoreWithoutData`, so no text says that there is data.
+ * `runRestoreWithoutData`, so no text says that there is data. The advice to keep the app (`keepApp`) also
+ * holds without `data/`, since `snapshots/` lies in the app.
  *
  * Which buttons come, and in which order, follows ADR-0012 §9, ADR-0013 §6, ADR-0014 §7 and ADR-0030 §2,
  * with the addenda on #505 in ADR-0014 (no other copy for R8, R9 and too little storage) and ADR-0019
@@ -13,7 +14,7 @@
  * Only `backup-corrupted` speaks of a damaged backup, and never as certain: a passing read error of the
  * device can look the same (ADR-0014 §7.7).
  *
- * No message holds a path, a file name, a cause or an error text. Nothing shows them yet (#512).
+ * No message holds a path, a file name, a cause or an error text.
  */
 import type { BackupCorruptedReason, BackupErrorDetail } from '@nordbrise/home-core';
 import type { TFunction } from 'i18next';
@@ -75,7 +76,7 @@ export interface RestoreFailureCount {
 
 /**
  * The count after a restore ended, for the next message. Every end but the same code again starts it
- * anew. The caller drops it when the user leaves the restore, and keeps it over new screens (#512).
+ * anew. `shown-restore.ts` keeps it over new screens and drops it when the user leaves the restore.
  *
  * @param outcome null if the restore ended with an error instead of an outcome.
  */

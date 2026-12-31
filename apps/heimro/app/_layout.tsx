@@ -10,7 +10,7 @@ import {
   RepairProblemProvider,
   type RepairProblemState,
 } from '../features/backup/repair-problem-context';
-import { RestoreCovered } from '../features/backup/restore-cover';
+import { RestoreCovered, type RestoreCoverService } from '../features/backup/restore-cover';
 import { RestoreRepairNotice } from '../features/backup/restore-repair-notice';
 import { useAppIsActive } from '../features/ui/use-app-is-active';
 import { appStartPhase, onAppStartPhaseChanged } from '../services/app-start/app-start';
@@ -34,6 +34,7 @@ import {
   useRenewableDataAccess,
 } from '../services/data-access/data-access-context';
 import { liveDataAccess } from '../services/data-access/live-data-access';
+import { storageSettingsOpener } from '../services/storage-settings';
 import { contactSupport } from '../services/support/contact-support';
 
 // Starts the app before any screen renders, once per runtime: a Fast Refresh re-run of this module
@@ -79,6 +80,12 @@ if (__DEV__) {
     documentPicker.documentPickerCheckItem,
   ]);
 }
+
+/** The buttons of a restore's result that need no screen; the others come from who started it. */
+const liveRestoreCoverService: RestoreCoverService = {
+  contactSupport: (diagnosis) => void contactSupport({ diagnosis }),
+  openStorageSettings: storageSettingsOpener(),
+};
 
 /**
  * Root layout: the screens, or only the notice while an interrupted restore is repaired (#304). No
@@ -145,7 +152,7 @@ function Screens() {
     });
   }, [isActive, isCovered, t]);
   return (
-    <RestoreCovered>
+    <RestoreCovered service={liveRestoreCoverService}>
       <RepairProblemProvider value={repairProblem}>
         <DataAccessProvider value={dataAccess}>
           <Slot />

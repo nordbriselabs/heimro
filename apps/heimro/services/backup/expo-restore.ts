@@ -63,7 +63,12 @@ import type { RestoreSource } from './restore-swap';
 import type { RestoreToMarkerOptions } from './restore-to-marker';
 import { runRestore, type RestoreOutcome, type RunRestoreOptions } from './run-restore';
 import { createNobleSha256 } from './sha256';
-import { runShownRestore, type RestoreProgress } from './shown-restore';
+import {
+  runShownRestore,
+  type RestoreCallerActions,
+  type RestoreProgress,
+  type ShownRestoreOptions,
+} from './shown-restore';
 import { checkIsStuck, markCheckStuck, toldIfStuck } from './stuck-check';
 
 /** What the restore screen passes (#289). */
@@ -130,20 +135,26 @@ export async function unlessStuck(
 /**
  * Restores the picked backup like `runLiveRestore` and shows it over all screens from this call until
  * the user confirmed the result (#367). The promise never rejects. The caller's screen may be built
- * anew before it settles, so it is only for work that needs no screen.
+ * anew before it settles, so it is only for work that needs no screen. The user cancels it there too.
  *
+ * @param actions what the buttons of the result do, as far as the view cannot do it itself.
  * @returns null if nothing was started: another restore or its result is still shown, or the start
  *   repair runs behind its notice. The two never lie over each other.
  */
 export function startLiveRestore(
   request: Omit<LiveRestoreRequest, keyof RestoreProgress>,
+  actions: RestoreCallerActions,
 ): Promise<LiveRestoreResult | null> | null {
-  return showLiveRestore((progress) => runLiveRestore({ ...request, ...progress }));
+  return showLiveRestore((progress) => runLiveRestore({ ...request, ...progress }), {
+    withoutData: false,
+    actions,
+  });
 }
 
 /** Shows `run` as `startLiveRestore` says. */
 export function showLiveRestore(
   run: (progress: RestoreProgress) => Promise<LiveRestoreResult>,
+  options: Omit<ShownRestoreOptions, 'onError'>,
 ): Promise<LiveRestoreResult | null> | null {
   if (appStartPhase().kind === 'repairing') return null;
   return runShownRestore(
@@ -151,12 +162,15 @@ export function showLiveRestore(
       noteRestoreStarted();
       return run(progress);
     },
-    () =>
-      reportRestoreInDevelopment({
-        name: 'RestoreStepUnexpectedError',
-        code: 'restoreStepUnexpected',
-        step: 'start',
-      }),
+    {
+      ...options,
+      onError: () =>
+        reportRestoreInDevelopment({
+          name: 'RestoreStepUnexpectedError',
+          code: 'restoreStepUnexpected',
+          step: 'start',
+        }),
+    },
   );
 }
 

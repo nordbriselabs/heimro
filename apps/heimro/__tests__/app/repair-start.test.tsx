@@ -948,10 +948,11 @@ describe('next to a restore in the running app (#367)', () => {
   async function startRestore(): Promise<() => Promise<void>> {
     let end: (result: LiveRestoreResult) => void = () => undefined;
     await act(() => {
-      void runShownRestore(
-        () => new Promise((resolve) => (end = resolve)),
-        () => undefined,
-      );
+      void runShownRestore(() => new Promise((resolve) => (end = resolve)), {
+        onError: () => undefined,
+        withoutData: false,
+        actions: {},
+      });
     });
     return () =>
       act(async () => end({ outcome: { status: 'cancelled' }, database: heldDatabase() }));
