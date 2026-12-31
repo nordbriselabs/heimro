@@ -4,12 +4,13 @@
  * sharing. Below stand the lists of all backups on the device, each with a delete, in every state of the
  * screen: the manual ones (`kept-backups-section.tsx`, #509, #513), the safety backups
  * (`safety-backups-section.tsx`, #514) and the data folders set aside (`data-folders-section.tsx`, #515).
- * After a failure it offers the ways out of ADR-0012 §9: the backups of these lists, a copy of the safety
- * backup of an unfinished restore, support data and the support. It needs no data access, so it also works when the
- * database did not start. If the data folder looked unexpected then, or an
- * interrupted restore could not be repaired (#305), it offers the same ways out at once and no
- * backup (ADR-0051). In the other states without a backup it offers only the safety backup of an unfinished
- * restore, since no list has it (#702).
+ * After a failure it offers the ways out of ADR-0012 §9: the backups of these lists, a copy of a safety
+ * backup the lists do not offer, support data and the support. It needs no data access, so it also works
+ * when the database did not start. If the data folder looked unexpected then, or an interrupted restore
+ * could not be repaired (#305), it offers the same ways out at once and no backup (ADR-0051).
+ * The safety backups no list offers are that of an unfinished restore and any other that was found intact
+ * but that the list cannot read right now. The other states without a backup offer them too (#702), except
+ * while an operation hangs (`check-stuck`).
  */
 import { router } from 'expo-router';
 import type { TFunction } from 'i18next';
