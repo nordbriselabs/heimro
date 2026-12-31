@@ -151,7 +151,7 @@ export function backupFailureMessage(
     case 'backup-too-large':
       return {
         title: t('backupFailure.notCreatedTitle'),
-        message: tooLargeText(failure, deps),
+        message: backupTooLargeText(failure, deps),
         actions: labelled(TOO_LARGE_ACTIONS, t),
         waysOut: true,
       };
@@ -253,8 +253,9 @@ function storageMessage(
 /**
  * `backup-too-large` by `cap`, in plain words and without byte counts. For `entries` the text
  * counts files: `actual` and `limit` include the database's entry, so both lose one.
+ * Also for the safety backup of a restore (`restore-failure-message.ts`).
  */
-function tooLargeText(failure: BackupTooLarge, deps: BackupFailureTextDeps): string {
+export function backupTooLargeText(failure: BackupTooLarge, deps: BackupFailureTextDeps): string {
   const { t, formatNumber } = deps;
   switch (failure.cap) {
     case 'entries':

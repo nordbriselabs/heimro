@@ -2438,6 +2438,101 @@ export const de = {
       emptyTrash: 'Papierkorb leeren',
     },
   },
+  // A restore that failed before the exchange (`restore-failure-message.ts`, #505). The lines in this
+  // order: `what` or `safety`, `untouched`, `next`. After some failures of the safety backup the steps
+  // with a restart come from `restoreStart` and `restoreEnd`.
+  restoreFailure: {
+    // Also true without any data on the device (ADR-0057), so never that the data is still there.
+    untouched:
+      'An den Daten in Heimro und an der gewählten Datei hat dieser Versuch nichts geändert.',
+    what: {
+      'not-recognized': 'Heimro hat in der gewählten Datei kein Backup von Heimro erkannt.',
+      newer:
+        'Das gewählte Backup stammt aus einer neueren Version von Heimro. Diese Version kann es nicht lesen.',
+      newerVersion:
+        'Das gewählte Backup stammt aus einer neueren Version von Heimro ({{version}}). Diese Version kann es nicht lesen.',
+      // Never as certain: a passing read error of the device can look the same (ADR-0014 §7.7).
+      corrupted:
+        'Bei der Prüfung des gewählten Backups sind Fehler aufgefallen. Vielleicht ist es beschädigt oder unvollständig, vielleicht hat das Gerät es nur kurz falsch gelesen. Die Datei auf jeden Fall behalten.',
+      'not-checked':
+        'Heimro konnte das gewählte Backup nicht öffnen und prüfen. Vielleicht liegt das am Gerät, vielleicht ist das Backup beschädigt. Die Datei auf jeden Fall behalten.',
+      migration:
+        'Heimro konnte das gewählte Backup nicht an diese Version von Heimro anpassen. Die Datei auf jeden Fall behalten.',
+      check:
+        'Heimro konnte die Prüfung des gewählten Backups auf diesem Gerät nicht zu Ende bringen. Dass mit dem Backup etwas nicht stimmt, heißt das nicht.',
+      'picked-file': 'Heimro konnte die gewählte Datei nicht lesen.',
+      device: 'Heimro konnte die Wiederherstellung auf diesem Gerät nicht vorbereiten.',
+      marker:
+        'Heimro konnte auf diesem Gerät nicht damit beginnen, die Daten aus dem Backup zu übernehmen.',
+      storage:
+        'Auf dem Gerät ist zu wenig Speicher frei. Für die Wiederherstellung müssen mindestens {{megabytes}} MB frei sein.',
+      // Enough was free at first, or only a part of what is needed is known.
+      storageRanOut:
+        'Während der Wiederherstellung wurde der Speicher auf dem Gerät knapp. Mindestens {{megabytes}} MB müssen frei sein, besser deutlich mehr.',
+    },
+    next: {
+      pickFile:
+        'Eine andere Datei wählen. Backups, die Heimro teilt, heißen zum Beispiel „Heimro-Backup“ mit dem Datum und enden auf „.zip“. Ein entpacktes und neu gepacktes Backup erkennt Heimro nicht. Die bisher gewählte Datei behalten, falls sie doch ein Backup ist.',
+      update:
+        'Heimro aktualisieren und danach die Wiederherstellung erneut starten. Dafür nur das Update installieren und Heimro nicht löschen, sonst gehen die Daten verloren. Gibt es noch kein Update, eine andere Datei wählen oder den Support kontaktieren.',
+      retry: 'Erneut versuchen. Klappt es wieder nicht, nennt Heimro weitere Schritte.',
+      retryOrCopy:
+        'Erneut versuchen. Klappt es wieder nicht, eine andere Kopie des Backups wählen.',
+      updateOrRetry:
+        'Gibt es ein Update für Heimro, es installieren und danach die Wiederherstellung erneut starten. Sonst erneut versuchen. Klappt es wieder nicht, den Support kontaktieren. Heimro nicht löschen, sonst gehen die Daten verloren.',
+      copyOrUpdate:
+        'Es hat wieder nicht geklappt. Eine andere Kopie des Backups wählen. Oder Heimro aktualisieren, falls es ein Update gibt, sonst erneut versuchen. Hilft das nicht, den Support kontaktieren. Heimro nicht löschen, sonst gehen die Daten verloren.',
+      pickAgain:
+        'Die Datei erneut wählen. Oder erneut versuchen, ohne sie neu zu wählen. Klappt es wieder nicht, nennt Heimro weitere Schritte.',
+      copyFirst:
+        'Es hat wieder nicht geklappt. Eine andere Kopie des Backups wählen. Gibt es keine, erneut versuchen. Hilft das nicht, den Support kontaktieren.',
+      copyLast:
+        'Es hat wieder nicht geklappt. Erneut versuchen. Hilft das nicht, den Support kontaktieren. Auch eine andere Kopie des Backups lässt sich wählen.',
+      retryOrSupport:
+        'Es hat wieder nicht geklappt. Erneut versuchen. Hilft das nicht, den Support kontaktieren.',
+      retryLater:
+        'Erneut versuchen. Klappt es wieder nicht, andere Apps schließen, etwas warten und es noch einmal versuchen.',
+      freeStorage:
+        'Ist auf dem Gerät wenig Speicher frei, zuerst Speicher freigeben: Fotos in der Galerie oder nicht mehr benötigte Apps löschen, aber nicht Heimro oder die Daten von Heimro.',
+      // A backup or folder there can be the last copy of the data, so only with a condition.
+      storage:
+        'Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut versuchen. Oder auf „Weiter“ tippen und auf dem Backup-Bildschirm beiseitegelegte Daten und Backups löschen, aber nur, was sicher nicht mehr gebraucht wird. Danach die Wiederherstellung erneut starten. Das gewählte Backup behalten.',
+    },
+    keepApp:
+      'Die App nicht löschen und nicht neu installieren, auch nicht ihre Daten in den Einstellungen des Geräts löschen, sonst gehen die Daten verloren.',
+    // The backup of the data that is there now (R8). Never that the picked backup is the cause.
+    safety: {
+      notSaved:
+        'Vor einer Wiederherstellung sichert Heimro die jetzigen Daten. Das hat nicht geklappt, deshalb hat Heimro das gewählte Backup nicht wiederhergestellt. Mit dem Backup selbst hat das nichts zu tun.',
+      error: 'Beim Sichern ist auf diesem Gerät ein Fehler aufgetreten.',
+      storedFiles:
+        'Mindestens ein Foto oder Dokument in Heimro ließ sich auf diesem Gerät nicht lesen.',
+      database: 'Die jetzigen Daten ließen sich auf diesem Gerät nicht öffnen.',
+      timeout: 'Die Prüfung der jetzigen Daten hat zu lange gedauert.',
+      // Evidence, no proof (ADR-0013 §3).
+      damaged:
+        'Bei der Prüfung der jetzigen Daten sind Fehler aufgefallen. Vielleicht hat das Gerät sie nur kurz falsch gelesen.',
+      // Without open data there is no trash to empty.
+      tooLarge: 'Die jetzigen Daten sind zu umfangreich für ein Backup. Den Support kontaktieren.',
+      tooManyMissing:
+        'Von den jetzigen Fotos und Dokumenten fehlen auf diesem Gerät zu viele Dateien für ein Backup. Den Support kontaktieren.',
+      afterRestart:
+        'Danach die Wiederherstellung mit demselben Backup erneut starten. Lassen sich die Daten auch dann nicht lesen, kann Heimro anbieten, sie als Ordner auf diesem Gerät zu behalten und das Backup trotzdem wiederherzustellen. Hilft auch das nicht, den Support kontaktieren.',
+    },
+    action: {
+      retry: 'Erneut versuchen',
+      'pick-again': 'Datei erneut wählen',
+      'pick-other-copy': 'Andere Kopie wählen',
+      'pick-other-file': 'Andere Datei wählen',
+      'update-app': 'Heimro aktualisieren',
+      'manage-storage': 'Speicher verwalten',
+      'empty-trash': 'Papierkorb leeren',
+      'share-backups': 'Backups teilen',
+      'share-support-data': 'Daten für den Support teilen',
+      'contact-support': 'Support kontaktieren',
+      continue: 'Weiter',
+    },
+  },
   // A backup file for a restore could not be fetched with the system's file dialog (#510).
   backupFilePick: {
     title: 'Datei nicht geladen',
