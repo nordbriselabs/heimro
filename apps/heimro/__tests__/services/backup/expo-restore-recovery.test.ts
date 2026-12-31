@@ -301,11 +301,9 @@ describe('the notice next to a restore-staging/ that cannot be moved (#524)', ()
     arrangeInterruptedRestore(false, 'data');
   });
 
-  const NEUTRAL = 'earlier-entries-aside';
-
   it.each([
-    ['restored data', 'after a repair', 'numbered', 'repaired', NEUTRAL],
-    ['restored data', 'at a start without a marker', 'numbered', null, NEUTRAL],
+    ['restored data', 'after a repair', 'numbered', 'repaired', 'unclear'],
+    ['restored data', 'at a start without a marker', 'numbered', null, 'unclear'],
     ['data that was never restored', 'at a start without a marker', 'plain', null, 'unchanged'],
   ] as const)('over %s %s is told once', async (_data, _start, database, status, notice) => {
     removeTree(path('data/home.db'));

@@ -6,7 +6,7 @@ import {
   LeftoverCleanupFailedError,
   type LeftoverCleanupResult,
 } from '../../../services/backup/leftover-cleanup';
-import type { RaisedRestoreNotice } from '../../../services/backup/restore-notice';
+import type { InterruptedRestoreNotice } from '../../../services/backup/restore-notice';
 import {
   CameraCleanupFailedError,
   describeStartCleanupError,
@@ -91,7 +91,7 @@ describe('runStartCleanup', () => {
   let reportError: jest.Mock<(error: unknown) => void>;
   let normalStart: boolean;
   let documentNames: string[];
-  let raiseRestoreNotice: jest.Mock<(notice: RaisedRestoreNotice) => void>;
+  let raiseRestoreNotice: jest.Mock<(notice: InterruptedRestoreNotice) => void>;
   let stagingMayHoldEntries: jest.Mock<() => Promise<boolean>>;
   let openDataMayBeRestored: jest.Mock<() => boolean>;
   let removeSupportData: jest.Mock<() => void>;
@@ -153,7 +153,7 @@ describe('runStartCleanup', () => {
     reportError = jest.fn<(error: unknown) => void>();
     normalStart = true;
     documentNames = ['data'];
-    raiseRestoreNotice = jest.fn<(notice: RaisedRestoreNotice) => void>();
+    raiseRestoreNotice = jest.fn<(notice: InterruptedRestoreNotice) => void>();
     stagingMayHoldEntries = jest.fn(async () => false);
     openDataMayBeRestored = jest.fn(() => false);
     removeSupportData = jest.fn<() => void>(() => {
@@ -1266,7 +1266,7 @@ describe('runStartCleanup', () => {
       expect(stagingMayHoldEntries).not.toHaveBeenCalled();
     });
 
-    it.each<[RaisedRestoreNotice, boolean]>([
+    it.each<[InterruptedRestoreNotice, boolean]>([
       ['unchanged', false],
       ['entries-aside', true],
     ])('says "%s" by what restore-staging/ may hold, before the cleanup', async (notice, may) => {

@@ -964,7 +964,7 @@ describe('requestStartCleanup', () => {
         await requestStartCleanup();
         unsubscribe();
 
-        expect(show.mock.calls).toEqual([['earlier-entries-aside']]);
+        expect(show.mock.calls).toEqual([['unclear']]);
         expect(consoleError).toHaveBeenCalledTimes(reports);
       },
     );
@@ -1019,7 +1019,7 @@ describe('requestStartCleanup', () => {
     });
 
     // The file would outlive its restore and hide the notice of a later one.
-    it.each(['unchanged', 'entries-aside'] as const)(
+    it.each(['unchanged', 'entries-aside', 'unclear'] as const)(
       'creates no file if restore-staging/ was gone before the waiting notice was shown: %s',
       (notice) => {
         const show = jest.fn();

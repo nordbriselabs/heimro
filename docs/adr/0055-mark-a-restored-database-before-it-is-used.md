@@ -532,3 +532,13 @@ data. That also holds if the header cannot be read or no usable connection is op
 
 **Limit:** once data was restored, a later restore that ends before its marker is told by the neutral text too, although
 the data is unchanged then. It says that entries may be in older data, not that the restore can be started again.
+
+**Since 2026-12-31 this case has a text of its own** (`unclear`, #527) in place of that of `earlier-entries-aside`:
+
+- That text says that data was set aside. The notice mostly comes before the cleanup, which can fail, so the folder may
+  still be `restore-staging/`. The new text says only that Heimro cannot tell whether the backup was taken over, that the
+  restore can be started again if its data is missing, and that newer entries may still be on the device.
+- If the notice still waits when a new restore replaced the data, it becomes `earlier-entries-aside`. The advice to start
+  again would be wrong then, and a restore begins only once `restore-staging/` is out of the way. If that folder was empty,
+  the cleanup deleted it, and the older data the notice speaks of does not exist. That is accepted: rather that than no word.
+- When the notice comes and that it comes once per folder stay the same.
