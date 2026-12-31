@@ -252,7 +252,8 @@ export function createExpoGuardFile(name: GuardFileName = START_CLEANUP_GUARD_FI
       // This check must stay: it is what keeps `remove` to a single file. `exists` is false for a
       // folder, and `delete` on a folder deletes it recursively (Android `deleteRecursively`, iOS
       // `removeItem`), so without the check a folder at the name would be deleted with everything
-      // in it.
+      // in it. Not the native `unlink` (#577): this file guards against a crash of that very module, so
+      // it has to work without it, also before its first call (ADR-0025 §5, ADR-0046 §3).
       if (guard.exists) guard.delete();
     },
   };

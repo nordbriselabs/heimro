@@ -347,6 +347,13 @@ Keeping one costs storage, deleting one may cost the only copy of a photo.
   - Not covered: a parent folder swapped for a link between the last check and the delete. That needs
     `openat`/`unlinkat`, on Android with NDK code of our own (ADR-0040).
 
+- **Addendum (#577): single files go through `unlink` too.** `File.delete()` of expo-file-system also
+  deletes a folder at the path recursively. So `expo-leftover-files.ts`, `expo-support-data.ts` and
+  the working copy of a backup (`expo-backup-snapshot-files.ts`) delete with `unlink`, after the same
+  checks as before. Three places keep `File.delete()`, because they must work without the module: the
+  database start, which may not load it (ADR-0025 §2, ADR-0046 §1), the guard files against a crash of
+  this very module (ADR-0025 §5) and the photo pipeline's cache files.
+
 - Deletion follows point 4's file service rules. The cleanup deletes only through the listed
   relative path, never through a path built from a row.
 - **Kept orphans** (founder choice 3a, 2026-12-06): files the cleanup keeps by D1, D4 or D5 stay

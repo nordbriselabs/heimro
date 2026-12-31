@@ -468,7 +468,7 @@ describe('a restore started for the screens (#367)', () => {
 
   it.each<[string, readonly string[], string | null]>([
     ['restored', [], null],
-    ['restored, but the marker stays', ['unlink restore.json', 'delete restore.json'], null],
+    ['restored, but the marker stays', ['unlink restore.json'], null],
     // The data are the ones that result speaks of.
     ['undone', ['rename data data.previous'], 'undone'],
     ['failed before the marker', ['create restore.json.partial'], 'undone'],
@@ -579,7 +579,7 @@ describe('a restore started for the screens (#367)', () => {
 
 describe('the development log', () => {
   it.each([
-    ['R0', ['delete restore-check.started']],
+    ['R0', ['unlink restore-check.started']],
     ['R2', ['create restore-staging']],
     ['R8: the working folder', ['create backup-work']],
     ['R8: the rename', ['rename pending.zip.partial pending.zip']],

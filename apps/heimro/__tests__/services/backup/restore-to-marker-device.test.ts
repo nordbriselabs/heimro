@@ -435,7 +435,7 @@ function withoutLeftover(entries: ReadonlyMap<string, string>): ReadonlyMap<stri
   return new Map([...entries].filter(([path]) => path !== LEFTOVER));
 }
 
-const UNREFERENCED = `delete ${UNREFERENCED_NAME}`;
+const UNREFERENCED = `unlink ${UNREFERENCED_NAME}`;
 const VACUUM = 'sql data VACUUM INTO';
 const RENAME_PENDING = 'rename pending.zip.partial pending.zip';
 
@@ -476,7 +476,7 @@ const FAILURES: readonly (readonly [string, Call, object])[] = [
 ];
 
 const CANCELS: readonly (readonly [string, Call])[] = [
-  ['R0', [`delete ${LEFTOVER}`]],
+  ['R0', [`unlink ${LEFTOVER}`]],
   ['R1', ['open picked.zip']],
   ['R2', ['write home.db']],
   ['R3', ['digest', 3]],
@@ -516,7 +516,7 @@ describe('each step over the device adapters', () => {
 
   it('leaves everything as it was, the leftover too, if R0 fails', async () => {
     const earlier = documents();
-    const failed = before([`delete ${LEFTOVER}`], failing);
+    const failed = before([`unlink ${LEFTOVER}`], failing);
 
     expect(await run()).toMatchObject({ status: 'refused', reason: 'cleanup-failed' });
 
@@ -719,7 +719,7 @@ describe('from R0 to R12 and the open database (#364)', () => {
 
   it('refuses them after a swap that got stuck too, and the screens lose the data access', async () => {
     mockCurrent.beforeCall = (call) => {
-      if (call === 'rename data data.previous' || call === 'delete restore.json') failing();
+      if (call === 'rename data data.previous' || call === 'unlink restore.json') failing();
     };
 
     const { old, atSteps } = await runUnderScreens();
@@ -753,7 +753,7 @@ describe('from R0 to R12 and the open database (#364)', () => {
     const order = [
       // R0: the look at the latch gives it back, then the cleanup.
       'release latch',
-      `delete ${LEFTOVER}`,
+      `unlink ${LEFTOVER}`,
       `create ${STAGING}`,
       RENAME_PENDING,
       MARKED,
@@ -764,8 +764,8 @@ describe('from R0 to R12 and the open database (#364)', () => {
       'sql data PRAGMA quick_check',
       'rename data.previous data.discard',
       'rename pending.zip safety.zip',
-      'delete restore.json',
-      `delete ${LEFTOVER}`,
+      'unlink restore.json',
+      `unlink ${LEFTOVER}`,
       'release latch',
     ];
     const calls: string[] = [];
@@ -858,7 +858,9 @@ describe('next to the marker of an earlier restore, which R0 rules out', () => {
       if (hasEnded) throw new Error('the app has ended');
       if (call === 'lstat restore.json') meetsMarker = true;
       if (call.startsWith(VACUUM)) writeBytes(inDocuments(MARKER), EARLIER_MARKER);
-      if (!meetsMarker || !call.startsWith('delete ')) return;
+      // `unlink` is the delete of a file, `delete` that of an empty folder.
+      const isDelete = call.startsWith('unlink ') || call.startsWith('delete ');
+      if (!meetsMarker || !isDelete) return;
       hasEnded = deletes.length === endsAt;
       deletes.push(call);
       if (hasEnded) throw new Error('the app has ended');
@@ -896,7 +898,7 @@ describe('next to the marker of an earlier restore, which R0 rules out', () => {
 
   it('deletes the staging first, and the next start opens the live data wherever the app ended', async () => {
     const deletes = await runUntil(Infinity);
-    expect(deletes.at(-1)).toBe('delete pending.zip');
+    expect(deletes.at(-1)).toBe('unlink pending.zip');
     expect(deletes.at(-2)).toBe(`delete ${STAGING}`);
     const statuses: string[] = [];
     // The adapter deletes file by file, so the staging is also met half deleted.

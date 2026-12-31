@@ -18,7 +18,7 @@ import { createExpoDatabaseFiles } from '../database/expo-database-files';
 import { heldDatabase } from '../database/live-database-slot';
 import { fileUriToPath, pathToFileUri } from '../database/paths';
 import { nameOfError } from '../error-names';
-import type { ListingFileStat } from '../files/file-stat';
+import type { FileTree } from '../files/file-stat';
 import { sessionKeptPurgedFiles } from '../housekeeping/kept-purged-files';
 import { sessionWalCheckpointMisses } from '../housekeeping/wal-checkpoint-misses';
 import { BACKUP_APP } from './backup-app';
@@ -33,11 +33,11 @@ import {
 } from './support-data';
 
 /**
- * The file access of support data on the device. `rename` and the one-file delete are those of the
- * database start (`expo-database-files.ts`, with the limits documented there). `list` is the native
- * one, which throws on every error: expo-file-system reports an unreadable folder as empty on
- * Android (#333). The delete of an empty folder is native too (#572). `fileStat`, `list` and
- * `removeEmptyDirectory` load the native module on first use.
+ * The file access of support data on the device. `rename` and the check before the one-file delete are
+ * those of the database start (`expo-database-files.ts`, with the limits documented there). `list` is
+ * the native one, which throws on every error: expo-file-system reports an unreadable folder as empty
+ * on Android (#333). The deletes of a file (#577) and of an empty folder (#572) are native too.
+ * `fileStat`, `list` and both deletes load the native module on first use.
  *
  * `listPossiblyIncomplete` is that listing of expo-file-system all the same, for a folder the native
  * `list` failed for (ADR-0050). It gives the names without looking at the entries, so a defective
@@ -48,14 +48,14 @@ import {
  * @throws {InvalidFileUriError} if the document or cache directory is no `file://` URI.
  */
 export function createExpoSupportDataFiles(
-  loadFileStat: () => ListingFileStat = loadStoredFileStat,
+  loadFileStat: () => FileTree = loadStoredFileStat,
 ): SupportDataFiles {
-  const databaseFiles = createExpoDatabaseFiles();
-  let loaded: ListingFileStat | null = null;
-  const fileStat = (): ListingFileStat => {
+  let loaded: FileTree | null = null;
+  const fileStat = (): FileTree => {
     loaded ??= loadFileStat();
     return loaded;
   };
+  const databaseFiles = createExpoDatabaseFiles((path) => fileStat().unlink(path));
   const list = (path: string): readonly string[] =>
     fileStat()
       .list(path)

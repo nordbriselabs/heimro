@@ -183,6 +183,15 @@ export function readBytesOf(path: string): Uint8Array {
   return Uint8Array.from(fs.readFileSync(path));
 }
 
+/** `deleteRecursively` of expo-file-system's `JavaFile.kt`, which empties the target of a link too. */
+function deleteFollowingLinks(path: string): void {
+  if (fs.existsSync(path) && fs.statSync(path).isDirectory()) {
+    for (const name of fs.readdirSync(path)) deleteFollowingLinks(`${path}/${name}`);
+  }
+  if (fs.lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true) fs.rmdirSync(path);
+  else fs.unlinkSync(path);
+}
+
 /** `expo-file-system` over `container`: `File`, `Directory`, `Paths` and `FileMode`. */
 export function createNodeFileSystem(container: NodeContainer) {
   class Entry {
@@ -221,9 +230,10 @@ export function createNodeFileSystem(container: NodeContainer) {
       fs.closeSync(fs.openSync(this.path, 'wx'));
       container.changes.push(this.path);
     }
+    /** Like expo-file-system's on Android: a folder at the path goes with everything in it (#577). */
     delete(): void {
       container.beforeCall(`delete ${this.name}`);
-      fs.unlinkSync(this.path);
+      deleteFollowingLinks(this.path);
       container.changes.push(this.path);
     }
     /** Like expo-file-system's without `overwrite`: refuses an existing target. */

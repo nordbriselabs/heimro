@@ -449,7 +449,10 @@ development build, in a scratch folder under the cache directory, never in `data
    `file` only, never on a folder, link or other entry.
 4. `unlink` of an empty folder throws (iOS `EPERM`, Android `EISDIR`) and the folder still exists;
    `unlink` of a link removes the link and leaves its target; `unlink` of a missing path throws.
+   `unlink` of a folder with a file in it throws the same, and the file is still there (#577).
 5. No error message or diagnostic holds a path.
+6. In the app (#577): make a manual backup, then a second one, and share the support data and leave the
+   screen. Everything works as before; `backup-work/` and `<cache>/support/` are gone.
 
 ### Device checks of `removeEmptyDirectory` (ADR-0026 point 5, #572)
 
