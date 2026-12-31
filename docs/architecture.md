@@ -186,6 +186,9 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   link-safe removal rule for these two folders and `<cache>/document-out/` (document copies, below).
   `safety-backup-list.ts` (#497) only reads and lists `safety.zip` and every `kept-<ms>.zip` with date,
   size and the fingerprint by which a delete recognises the shown ZIP; no screen uses it yet (#514).
+  `safety-backup-deletion.ts` (#507) deletes only the one shown, never `pending.zip` or a `*.partial`, and
+  only if size and fingerprint still match. A ZIP that cannot be read has no fingerprint: it goes only
+  after a second confirmation, bound to its size and modification time.
   If the start ended as `data-folder-unexpected`, Home leads
   to this screen (`start-failed-notice.tsx`), which offers the same ways out at once and no backup;
   support data then also packs the copies in `snapshots/` (ADR-0051).
@@ -201,7 +204,7 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   judge without knowing what the screen showed) and acts only on the `<ms>` the screen showed. A
   new path ("Delete all data") uses both too.
   - **Before the user deletes a copy:** under the data lock, `user-deletion-lock.ts` is the one check for
-    it (shown backups now; safety backups and folders set aside later). Nothing is deleted while the
+    it (manual and safety backups now; folders set aside later). Nothing is deleted while the
     database slot is empty or holds `restore-recovery-failed`, next to a rest of a restore that the
     start does not tolerate, or if the start could not check the data folder and a repair may be due
     (ADR-0012, addendum on #494). `expo-shown-backup-deletion.ts` wires the delete; no screen calls it yet.

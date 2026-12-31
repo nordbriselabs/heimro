@@ -5,8 +5,8 @@
  * only copy of the old data, so the list never offers it.
  *
  * It only reads, takes no lock and needs no open database. So a restore that ends meanwhile can
- * change what it reads; the delete compares the state again under the lock (`readSafetyZipState`), and
- * the screen reads again afterwards.
+ * change what it reads; the delete (`safety-backup-deletion.ts`) compares the state again under the lock
+ * (`readSafetyZipState`), and the screen reads again afterwards.
  *
  * Logs: only `name`, `code` and `step` of each error, through `report`; never a path.
  */
@@ -53,14 +53,20 @@ export interface SafetyZipState {
   readonly endsIntact: boolean;
   /**
    * Recognises this very ZIP, since `safety.zip` keeps its name when a new restore replaces it. It is a
-   * SHA-256 over the size, the start and the end of the file. The start holds the time of the backup
-   * and the digest of its database, so two different backups never share it. It is no check of the content. Null
-   * if the start or end cannot be read.
+   * SHA-256 over the size, the start and the end of the file. The start of a backup with a readable
+   * manifest holds its time and the digest of its database, so two different ones of these never share
+   * it. It is no check of the content.
+   *
+   * Null if the start or end cannot be read. Null recognises nothing and equals nothing, not even
+   * another null: a delete never takes it for a match, whatever the sizes say.
    */
   readonly fingerprint: string | null;
 }
 
-/** A safety backup the screen shows. It can always be deleted. */
+/**
+ * A safety backup the screen shows. The delete is always offered; without a `fingerprint` it needs a
+ * second confirmation (`confirm-unreadable` in `safety-backup-deletion.ts`).
+ */
 export interface SafetyBackupEntry extends Pick<SafetyZipState, 'sizeInBytes' | 'fingerprint'> {
   readonly backup: DeletableSafetyBackup;
   /** Null if neither the manifest nor the name gives one. */
@@ -151,7 +157,10 @@ export async function readSafetyBackups(
 
 /**
  * The state of the ZIP of `backup` now. The delete calls it again under the data lock and compares
- * `sizeInBytes` and `fingerprint` with the shown entry. Never throws: a failed read is reported.
+ * `sizeInBytes` and `fingerprint` with the shown entry. A `fingerprint` of null matches nothing, not even
+ * null, also if both sizes are equal or unknown. Never throws: a failed read is reported.
+ *
+ * It opens whatever the path leads to, also through a link, so the delete checks the path itself first.
  */
 export function readSafetyZipState(
   backup: DeletableSafetyBackup,
