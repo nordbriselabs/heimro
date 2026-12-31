@@ -39,6 +39,7 @@ import {
   type FakeLeftoverFiles,
 } from '../../../test-support/fake-leftover-files';
 import { keptBackupsOf } from '../../../test-support/kept-backups';
+import { NO_RESTORE } from '../../../test-support/no-restore-service';
 import { safetyBackupsOf, type SafetyBackupInput } from '../../../test-support/safety-backups';
 import { cutShortZip, storedZip } from '../../../test-support/stored-zip';
 
@@ -184,6 +185,7 @@ async function open(
     writeSupportData: () => Promise.reject(new Error('test: no support data expected')),
     shareSupportData: () => Promise.reject(new Error('test: no support data expected')),
     discardSupportData: () => Promise.resolve(),
+    ...NO_RESTORE,
     repairProblem: () => null,
     contactSupport: () => Promise.resolve(),
     openStorageSettings: null,

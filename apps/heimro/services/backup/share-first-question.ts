@@ -35,7 +35,13 @@ export interface ShareOffer {
   /** The question once sharing returned. */
   readonly afterShare: QuestionText;
   /** The message for an error of `share`. */
-  readonly failed: (error: unknown) => QuestionText;
+  readonly failed: (error: unknown) => ShareFailureText;
+}
+
+/** The message about a failed share. */
+export interface ShareFailureText extends QuestionText {
+  /** True if sharing again would surely fail the same way: then the message only leads back. */
+  readonly isFinal?: boolean;
 }
 
 /** What `askShareFirst` needs. */
@@ -79,7 +85,7 @@ async function shareUntilDone(
   { share, failed }: ShareOffer,
 ): Promise<boolean> {
   while (!signal.aborted) {
-    let failure: QuestionText;
+    let failure: ShareFailureText;
     try {
       await share();
       return true;
@@ -88,13 +94,14 @@ async function shareUntilDone(
       failure = failed(error);
     }
     if (signal.aborted) return false;
-    const choice = await ask({
+    const shareAgain: readonly DialogButton<'back' | 'share-again'>[] =
+      failure.isFinal === true
+        ? []
+        : [{ choice: 'share-again', label: labels.shareAgain, style: 'default' }];
+    const choice = await ask<'back' | 'share-again'>({
       title: failure.title,
       message: messageOf(failure),
-      buttons: [
-        { choice: 'back', label: labels.back, style: 'cancel' },
-        { choice: 'share-again', label: labels.shareAgain, style: 'default' },
-      ],
+      buttons: [{ choice: 'back', label: labels.back, style: 'cancel' }, ...shareAgain],
       dismissChoice: 'back',
     });
     if (choice === 'back') return false;

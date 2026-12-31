@@ -13,6 +13,7 @@ import { takeNewPhotoRequest } from '../../features/photos/new-photo-request';
 import { startCleanupOnce, type StartCleanupOutcome } from '../../services/backup/start-cleanup';
 import type { DataAccess } from '../../services/data-access/data-access';
 import { liveDataAccess } from '../../services/data-access/live-data-access';
+import { appFileSaveGuard } from '../../services/files/file-save-guard';
 import { processCapturedPhotoOnDevice } from '../../services/photos/expo-photo-pipeline';
 
 jest.mock('../../services/app-start/live-app-start', () => ({
@@ -105,6 +106,25 @@ describe('the photo that was picked before Android ended the app', () => {
       });
     },
   );
+
+  // #516: a restore builds the screens anew, and no screen holds the photo yet.
+  it.each([FOUND, null])('keeps a restore away until the library answered: %#', async (answer) => {
+    let answerNow: () => void = () => undefined;
+    pending.mockReturnValue(
+      new Promise((resolve) => {
+        answerNow = () => resolve(answer);
+      }),
+    );
+    await render(<RootLayout />);
+    await endCleanup('done');
+    expect(appFileSaveGuard().startRestore()).toEqual({ started: false, reason: 'save-open' });
+
+    await act(async () => answerNow());
+
+    // From here on the screen that takes the photo keeps it away (`use-photo-capture.ts`).
+    expect(appFileSaveGuard().startRestore()).toEqual({ started: true });
+    appFileSaveGuard().finishRestore();
+  });
 
   it('is offered once, also when Android builds the screens anew', async () => {
     const app = await render(<RootLayout />);

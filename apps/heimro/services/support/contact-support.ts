@@ -17,6 +17,7 @@ import { i18n } from '../../i18n';
 import type { BackupArchiveFailure } from '../backup/backup-archive';
 import type { LeftoverCleanupFailedError, LeftoverCleanupStep } from '../backup/leftover-cleanup';
 import type { RestoreStagingFailedDetail } from '../backup/restore-staging';
+import type { RestoreCheckFailure } from '../backup/restore-swap';
 import type { RestoreFailure } from '../backup/restore-to-marker';
 import type { RestoreRecoveryRunFailure } from '../backup/run-restore-recovery';
 import type { SupportDataState } from '../backup/support-data';
@@ -41,6 +42,8 @@ const MAIL_LINE_BREAK = '\r\n';
  */
 export type SupportDiagnosisCode =
   | RestoreFailure['failure']['code']
+  /** A restore was undone after the marker; the check that failed is a detail (#516). */
+  | 'restore-undone'
   | BackupErrorDetail['code']
   | SupportDataState
   | LeftoverCleanupFailedError['code']
@@ -85,6 +88,7 @@ export type SupportDiagnosisDetail =
   | RestoreStagingFailedDetail['step']
   | RestoreStagingFailedDetail['source']
   | RestoreFailure['step']
+  | RestoreCheckFailure
   | NonNullable<
       | Extract<SnapshotFailedDetail, { readonly resultCode: unknown }>['resultCode']
       | RestoreCheckFailedDetail['resultCode']

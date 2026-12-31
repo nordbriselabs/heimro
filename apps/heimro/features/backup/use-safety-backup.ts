@@ -70,6 +70,11 @@ export interface SafetyBackupSharing {
   readonly share: (backup: SafetyBackup, shown?: ShownZip) => void;
   /** Forgets that the last try failed, for a new backup; a running one goes on. */
   readonly clearFailure: () => void;
+  /**
+   * A restore made the copy of `safety.zip` before it starts (`use-restore.ts`), or is deleting the last
+   * one for that (null): leaving the screen deletes that copy as well, so the screen says the same of it.
+   */
+  readonly noteCopy: (copy: SafetyBackupCopyOnDevice | null) => void;
 }
 
 /** One stay of the user on the screen. Whatever outlives it changes nothing any more. */
@@ -175,5 +180,11 @@ export function useSafetyBackup(
     );
   }, []);
 
-  return { progress, copy, last, share, clearFailure };
+  const noteCopy = useCallback((next: SafetyBackupCopyOnDevice | null) => {
+    setLast('safety');
+    setProgress(NONE);
+    setCopy(next);
+  }, []);
+
+  return { progress, copy, last, share, clearFailure, noteCopy };
 }

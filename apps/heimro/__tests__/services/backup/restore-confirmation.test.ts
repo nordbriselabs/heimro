@@ -218,8 +218,6 @@ describe('sharing the earlier safety backup first', () => {
     [new SafetyBackupCopyError({ code: 'copy-failed' }), 'keine vollständige Kopie'],
     [new SafetyBackupCopyError({ code: 'not-as-shown' }), 'vielleicht ein anderes'],
     [new Error('/secret/path'), 'konnte das Teilen nicht öffnen'],
-    // Only closing the app helps then, so never a mere "Erneut teilen" (#709).
-    [new CheckStuckError(), `${RESTART}: die App-Übersicht öffnen`],
   ])('explains a failure and goes back to the question: %s', async (error, expected) => {
     const share = jest.fn(() => Promise.reject(error));
     const { confirmed, shown, reports } = await run(
@@ -239,6 +237,20 @@ describe('sharing the earlier safety backup first', () => {
     expect(textOf(shown[1])).toContain(expected);
     expect(reports).toHaveLength(2);
     expect(JSON.stringify([shown, reports])).not.toContain('secret');
+  });
+
+  // Only closing the app helps then, so never "Erneut teilen" (#709, #516).
+  it('only leads back to the question while a backup or restore hangs', async () => {
+    const { confirmed, shown, reports } = await run(read(ENTRY), ['share', 'back', 'cancel'], {
+      shareSafetyBackup: () => Promise.reject(new CheckStuckError()),
+    });
+
+    expect(confirmed).toBe(false);
+    expect(textOf(shown[1])).toContain(`${RESTART}: die App-Übersicht öffnen`);
+    expect(buttonsOf(shown[1])).toEqual([['Zurück', 'cancel']]);
+    expect(shown[1]?.dismissChoice).toBe('back');
+    expect(shown[2]?.title).toBe('Daten in Heimro ersetzen?');
+    expect(reports).toHaveLength(1);
   });
 
   it('asks nothing more once the user left the screen', async () => {

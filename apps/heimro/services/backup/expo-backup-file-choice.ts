@@ -1,6 +1,6 @@
 /**
  * Wiring: the choice of a backup file on the device (`backup-file-choice.ts`), over the file dialog
- * and expo-file-system. No screen uses it yet: the button and the confirmation have their own issues.
+ * and expo-file-system, for the backup screen (`features/backup/use-restore.ts`).
  * Importing this file loads no native module of `modules/`.
  */
 import { File, FileMode } from 'expo-file-system';

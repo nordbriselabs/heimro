@@ -64,6 +64,22 @@ describe('createFileSaveGuard', () => {
     expect(guard.startRestore()).toEqual({ started: true });
   });
 
+  // #516: a photo before "Speichern" has no save yet, and a restore would drop it without a word.
+  it('refuses a restore while a photo is not saved, until every one of them is let go', () => {
+    const guard = createFileSaveGuard();
+    const endFirst = guard.holdUnsavedPhoto();
+    const endSecond = guard.holdUnsavedPhoto();
+    // The save of that photo.
+    opened(guard.openSave()).end();
+
+    endFirst();
+    endFirst();
+    expect(guard.startRestore()).toEqual({ started: false, reason: 'save-open' });
+
+    endSecond();
+    expect(guard.startRestore()).toEqual({ started: true });
+  });
+
   it('lets exactly one of a save and a restore started in the same tick proceed', () => {
     const saveFirst = createFileSaveGuard();
     expect(saveFirst.openSave()).not.toBeNull();

@@ -5,6 +5,9 @@
  * screen: the manual ones (`kept-backups-section.tsx`, #509, #513), the safety backups
  * (`safety-backups-section.tsx`, #514) and the data folders set aside (`data-folders-section.tsx`, #515).
  * The privacy text at the end counts what they show (`privacy-section.tsx`, #292).
+ * "Backup wiederherstellen" stands above the lists (`restore-section.tsx`, #516), also when the database did
+ * not start, but not where every restore would be refused. Nothing else of the screen starts while it runs,
+ * nor the other way round.
  * After a failure it offers the ways out of ADR-0012 §9: the backups of these lists, a copy of a safety
  * backup the lists do not offer, support data and the support. It needs no data access, so it also works
  * when the database did not start. If the data folder looked unexpected then, or an interrupted restore
@@ -16,7 +19,7 @@
  */
 import { router } from 'expo-router';
 import type { TFunction } from 'i18next';
-import { useRef, useState } from 'react';
+import { useRef, useState, type ComponentRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 
@@ -52,6 +55,7 @@ import { KeptBackupsSection } from './kept-backups-section';
 import { announcementOf, MessageBox, type Message, type MessageButton } from './message-box';
 import { momentOf } from './moment';
 import { PrivacySection } from './privacy-section';
+import { RestoreSection } from './restore-section';
 import { hasShareStatus, SafetyBackupSection, SafetyShareStatus } from './safety-backup-section';
 import { SafetyBackupsSection } from './safety-backups-section';
 import {
@@ -72,6 +76,7 @@ import { useDataFolderDeletion } from './use-data-folder-deletion';
 import { useDataFolderList } from './use-data-folder-list';
 import { useDeletion } from './use-deletion';
 import { useKeptBackups } from './use-kept-backups';
+import { useRestore } from './use-restore';
 import { useSafetyBackup, type SafetyBackupProgress } from './use-safety-backup';
 import { useSafetyBackupList } from './use-safety-backup-list';
 import { useSafetyDeletion } from './use-safety-deletion';
@@ -87,19 +92,31 @@ export interface BackupScreenProps {
 
 export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps) {
   const { t } = useTranslation();
-  const { view, progress, create, cancel, forgetCreated, showStuck, share } = useBackup(
+  const { view, progress, create, cancel, forgetCreated, showStuck, reload, share } = useBackup(
     service,
     ask,
   );
   const isBusy = view.kind === 'busy';
   const isStuck = view.kind === 'unavailable' && view.reason === 'check-stuck';
   const isSharing = progress.state === 'sharing';
-  const keptBackups = useKeptBackups(service, isBusy);
+  const scrollView = useRef<ComponentRef<typeof ScrollView>>(null);
+  const restore = useRestore({
+    service,
+    ask,
+    isBlocked: () => blocksRestore,
+    onSafetyCopy: (copy) => safetyBackup.noteCopy(copy),
+    onEnded: reload,
+    onShowTop: () => scrollView.current?.scrollTo({ y: 0 }),
+  });
+  // A restore replaces and renames what the lists read, too; they are read again once it ended.
+  const isChanging = isBusy || restore.view.kind === 'running';
+  const keptBackups = useKeptBackups(service, isChanging);
   const supportData = useSupportData(service, ask, showStuck);
-  const safetyList = useSafetyBackupList(service, isBusy);
+  const safetyList = useSafetyBackupList(service, isChanging);
   const safetyBackup = useSafetyBackup(service, safetyList.refresh, showStuck);
-  const folderList = useDataFolderList(service, isBusy);
-  const copyBusy = isCopyBusy(supportData.progress.kind) || isCopyBusy(safetyBackup.progress.kind);
+  const folderList = useDataFolderList(service, isChanging);
+  const isCopying = isCopyBusy(supportData.progress.kind) || isCopyBusy(safetyBackup.progress.kind);
+  const copyBusy = isCopying || restore.isBusy;
   const runningDeletions = useRef(new Set<DeletionList>());
   const deletion = useDeletion({
     service,
@@ -138,7 +155,9 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
   const isDeleting = [deletion, safetyDeletion, folderDeletion].some(
     ({ view: { kind } }) => kind === 'deleting',
   );
+  const blocksRestore = isBusy || isCopying || isSharing || isDeleting;
   const startBackup = (): void => {
+    restore.clear();
     // Otherwise an old failure would show again below a new backup that fails too.
     supportData.clearFailure();
     safetyBackup.clearFailure();
@@ -148,10 +167,11 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
     create();
   };
   const manageStorage = useManageStorage(service.openStorageSettings, ask);
-  const supportState = supportStateOf(view, t);
+  const backupSupportState = supportStateOf(view, t);
+  const supportState = backupSupportState ?? restore.supportState;
   // After a failed backup only if its message has ways out.
   const waysOut =
-    view.kind === 'failed' && supportState === null
+    view.kind === 'failed' && backupSupportState === null
       ? []
       : safetyBackupsOfWaysOut(view, safetyList.result);
   const isDataOpen = keptBackups.isDataOpen && allowsOpenData(view);
@@ -187,7 +207,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
   const lastIsWayOut = waysOut.some(({ backup }) => backup === safetyBackup.last);
 
   return (
-    <ScrollView contentContainerStyle={styles.screen}>
+    <ScrollView ref={scrollView} contentContainerStyle={styles.screen}>
       <Text>{t('backup.intro')}</Text>
       <Text style={styles.warning}>{t('backup.unencrypted')}</Text>
       {isBusy ? (
@@ -230,6 +250,9 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
           />
         </View>
       ) : null}
+      {allowsRestore(view) && service.isRestoreOffered() ? (
+        <RestoreSection restore={restore} disabled={blocksRestore} manageStorage={manageStorage} />
+      ) : null}
       <KeptBackupsSection
         state={keptBackups}
         progress={progress}
@@ -259,7 +282,6 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
         deletion={folderDeletion}
         disabled={isBusy || copyBusy || isSharing || isDeleting}
       />
-      <Text style={styles.secondary}>{t('backup.restoreLater')}</Text>
       <PrivacySection
         kept={keptBackups.kept}
         safety={safetyList.result}
@@ -285,6 +307,23 @@ function offersCreate(view: BackupView): boolean {
     case 'start-failed':
     case 'unavailable':
       return false;
+  }
+}
+
+/**
+ * False where the screen already says that a restore cannot start: in the failed starts of ADR-0051, and
+ * once only closing the app helps. `isRestoreOffered` asks the device the same; both have to agree.
+ */
+function allowsRestore(view: BackupView): boolean {
+  switch (view.kind) {
+    case 'start-failed':
+      return false;
+    case 'blocked':
+      return view.blocked.status !== 'restart-required';
+    case 'unavailable':
+      return view.reason !== 'check-stuck' && view.reason !== 'restart-required';
+    default:
+      return true;
   }
 }
 
@@ -357,7 +396,10 @@ interface MessageInput {
   readonly manageStorage: (() => void) | null;
   readonly create: () => void;
   readonly share: (zipPath: string) => void;
-  /** Whether a file in the cache is being written or shared: no backup or other share starts then. */
+  /**
+   * Whether a file in the cache is being written or shared, or a restore is on its way: no backup or other
+   * share starts then.
+   */
   readonly copyBusy: boolean;
   /** Whether a backup is being deleted: no backup and no share starts then. */
   readonly isDeleting: boolean;

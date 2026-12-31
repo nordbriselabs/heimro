@@ -33,6 +33,7 @@ import {
   type FakeLeftoverFiles,
 } from '../../../test-support/fake-leftover-files';
 import { keptBackupsOf, type KeptBackupInput } from '../../../test-support/kept-backups';
+import { NO_RESTORE } from '../../../test-support/no-restore-service';
 import { cutShortZip, storedZip } from '../../../test-support/stored-zip';
 
 jest.mock('expo-router', () => ({
@@ -162,6 +163,7 @@ async function open(overrides: Partial<BackupService>) {
     writeSupportData: () => Promise.reject(new Error('test: no support data expected')),
     shareSupportData: () => Promise.reject(new Error('test: no support data expected')),
     discardSupportData: () => Promise.resolve(),
+    ...NO_RESTORE,
     repairProblem: () => null,
     contactSupport: () => Promise.resolve(),
     openStorageSettings: null,

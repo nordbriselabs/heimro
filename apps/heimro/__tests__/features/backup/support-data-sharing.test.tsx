@@ -18,6 +18,7 @@ import type { MissingSupportData } from '../../../services/backup/support-data-g
 import type { AskDialog, Dialog } from '../../../services/dialog';
 import { blur, refocus } from '../../../test-support/fake-focus';
 import { keptBackupsOf } from '../../../test-support/kept-backups';
+import { NO_RESTORE } from '../../../test-support/no-restore-service';
 
 jest.mock('expo-router', () => ({
   router: { push: jest.fn() },
@@ -124,6 +125,7 @@ async function renderFailed(
     repairProblem: () => null,
     contactSupport: () => Promise.resolve(),
     openStorageSettings: () => Promise.resolve(true),
+    ...NO_RESTORE,
     discardSupportData: () => {
       calls.push('discard');
       return Promise.resolve();

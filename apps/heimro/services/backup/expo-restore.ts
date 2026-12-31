@@ -4,7 +4,8 @@
  * repair after a restore that was cut off is `expo-restore-recovery.ts`. `startLiveRestore` is the entry
  * for the screens: it shows the restore over the whole app (`shown-restore.ts`).
  *
- * **Nothing in `app/` or `features/` may call it yet**: the button comes with #516.
+ * **Only the backup screen starts one**, and only through `startLiveRestore` (#516;
+ * `__tests__/config/restore-callers.test.ts`).
  *
  * **Loading.** Importing this file opens nothing and loads no native module of `modules/`. A run loads
  * `StoredFileStat` only under the data lock, after the database slot let the restore start, so a module
@@ -18,7 +19,12 @@ import { Paths } from 'expo-file-system';
 
 import { loadRestoreLatch, loadStoredFileStat } from '../../modules/stored-file-stat';
 import { loadRuntimeCount } from '../../modules/stored-file-stat/runtime-count';
-import { appStartPhase, forgetRepairResult, noteRestoreStarted } from '../app-start/app-start';
+import {
+  appStartPhase,
+  forgetRepairResult,
+  noteRestoreStarted,
+  repairProblem,
+} from '../app-start/app-start';
 import { renewLiveDataAccess } from '../data-access/live-data-access';
 import { createHomeDatabaseStart } from '../database/live-database';
 import { heldDatabase } from '../database/live-database-slot';
@@ -59,7 +65,7 @@ import { keepNoticeTrueAfterRestore } from './restore-notice';
 import { prepareRestore } from './restore-preparation';
 import { databaseStartReport, reportRestoreInDevelopment } from './restore-recovery-log';
 import type { PickedBackupFile, StageBackupOptions } from './restore-staging';
-import type { BeginRestoreOptions } from './restore-start';
+import { whyStartRefuses, type BeginRestoreOptions } from './restore-start';
 import type { RestoreSource } from './restore-swap';
 import type { RestoreToMarkerOptions } from './restore-to-marker';
 import { runRestore, type RestoreOutcome, type RunRestoreOptions } from './run-restore';
@@ -72,7 +78,7 @@ import {
 } from './shown-restore';
 import { checkIsStuck, markCheckStuck, toldIfStuck } from './stuck-check';
 
-/** What the restore screen passes (#289). */
+/** What a restore needs besides the device (#516). */
 export interface LiveRestoreRequest {
   /** The copy of the picked file; it stays the screen's to delete (ADR-0044). */
   readonly picked: PickedBackupFile;
@@ -116,6 +122,17 @@ export interface LiveRestoreResult {
    * knew before: R8 can have closed the connection of the start although the restore then ended.
    */
   readonly database: StartedDatabase | undefined;
+}
+
+/**
+ * Whether the backup screen may offer a restore now. False while every one would be refused until the app
+ * was closed or the start repair is done: after `restore-recovery-failed`, with `data-folder-unexpected`,
+ * once only a restart helps, and while a backup or restore hangs. A restore can still be refused later.
+ */
+export function liveRestoreIsOffered(): boolean {
+  const held = heldDatabase();
+  if (held === undefined || checkIsStuck() || repairProblem(held.status) !== null) return false;
+  return whyStartRefuses(held) === null;
 }
 
 /**
