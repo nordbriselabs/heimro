@@ -1839,8 +1839,9 @@ export const de = {
       // Never "unchanged": a repair may have finished a restore just before (#305).
       notOpened:
         'Heimro konnte die Daten beim Start nicht öffnen und deshalb auch kein Backup erstellen. Heimro hat die Daten nicht gelöscht, sie liegen weiter auf diesem Gerät. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Klappt es wieder nicht, den Support kontaktieren. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
+      // Never "unchanged": a restore can hang after the data was exchanged as well (#503).
       checkStuck:
-        'Das Prüfen der Daten für das Backup reagiert nicht mehr. Es wurde kein Backup gespeichert, die Daten sind unverändert. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und das Backup erneut erstellen.',
+        'Ein Backup oder eine Wiederherstellung reagiert nicht mehr. Bis zum Neustart lässt sich deshalb kein Backup erstellen. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. War es eine Wiederherstellung, prüft Heimro dabei, welche Daten vollständig sind. Danach das Backup erneut erstellen. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
     },
     contactSupport: 'Support kontaktieren',
     manageStorage: 'Speicher verwalten',
@@ -2177,6 +2178,89 @@ export const de = {
       message:
         'Die Wiederherstellung läuft nicht mehr. Nach „Weiter“ zeigt Heimro die Daten, die jetzt geöffnet sind, oder was noch zu tun ist.',
       confirm: 'Weiter',
+    },
+  },
+  // The end of a restore that was neither refused nor failed with a code (`restore-end-message.ts`,
+  // #503). Never "beschädigt": no outcome proves that.
+  restoreEnd: {
+    notRestoredTitle: 'Nicht wiederhergestellt',
+    restored: {
+      title: 'Backup wiederhergestellt',
+      open: 'Heimro zeigt jetzt die Daten aus dem Backup.',
+      // Safe mode on Home then names the cause.
+      notOpenTitle: 'Backup wiederhergestellt, aber nicht geöffnet',
+      notOpen:
+        'Die Daten aus dem Backup sind auf diesem Gerät, aber Heimro konnte sie nicht öffnen. Nach „Weiter“ steht unter „Home“, was jetzt helfen kann. Die App und ihre Daten nicht löschen und die App nicht neu installieren, sonst gehen die Daten verloren.',
+      missingFiles_one:
+        '{{number}} Foto oder Dokument fehlt, weil es schon im Backup nicht enthalten war. Alles andere aus dem Backup ist da.',
+      missingFiles_other:
+        '{{number}} Fotos oder Dokumente fehlen, weil sie schon im Backup nicht enthalten waren. Alles andere aus dem Backup ist da.',
+    },
+    // The data before the restore, once the restored data is final (ADR-0055 §4 and "Consequences").
+    earlierData: {
+      kept: 'Die bisherigen Daten bleiben in einem Ordner auf diesem Gerät und belegen Speicher, bis sie auf dem Backup-Bildschirm gelöscht werden. Darin können auch Dateien von Fotos und Dokumenten liegen, die in Heimro schon endgültig gelöscht wurden.',
+      noSafetyBackup:
+        'Von diesen bisherigen Daten gibt es kein Sicherheits-Backup. Den Ordner deshalb erst löschen, wenn sie sicher nicht mehr gebraucht werden.',
+      safetyBackupLacks_one:
+        'Im Sicherheits-Backup dieser bisherigen Daten fehlt {{number}} Foto oder Dokument, weil es schon vorher auf diesem Gerät gefehlt hat.',
+      safetyBackupLacks_other:
+        'Im Sicherheits-Backup dieser bisherigen Daten fehlen {{number}} Fotos oder Dokumente, weil sie schon vorher auf diesem Gerät gefehlt haben.',
+    },
+    undone: {
+      title: 'Wiederherstellung rückgängig gemacht',
+      open: 'Heimro konnte die Daten aus dem Backup nicht übernehmen. Die bisherigen Daten sind wieder da: Es gilt der Stand von vor der Wiederherstellung.',
+      notOpen:
+        'Heimro konnte die Daten aus dem Backup nicht übernehmen. Die bisherigen Daten sind weiter auf diesem Gerät: Es gilt der Stand von vor der Wiederherstellung. Heimro konnte sie danach nicht öffnen. Nach „Weiter“ steht unter „Home“, was jetzt helfen kann. Die App und ihre Daten nicht löschen und die App nicht neu installieren, sonst gehen die Daten verloren.',
+      nextBackup:
+        'Die Ursache kann am Gerät oder am Backup liegen. Die Wiederherstellung erneut starten. Klappt es wieder nicht, ein anderes Backup verwenden oder den Support kontaktieren.',
+      nextDevice:
+        'Die Ursache liegt an diesem Gerät, nicht am Backup. Die Wiederherstellung erneut starten. Klappt es wieder nicht, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und es noch einmal versuchen. Ist auf dem Gerät wenig Speicher frei, vorher nicht mehr benötigte Dateien oder andere Apps löschen. Hilft auch das nicht, den Support kontaktieren.',
+    },
+    cancelled: {
+      title: 'Wiederherstellung abgebrochen',
+      message:
+        'Die Daten sind unverändert, und aus dem Backup wurde nichts übernommen. Um es doch zu übernehmen, die Wiederherstellung erneut starten.',
+    },
+    fallbackDeclined:
+      'Die Daten sind unverändert. Heimro konnte die bisherigen Daten nicht vollständig lesen und deshalb kein Sicherheits-Backup davon anlegen. Ohne Zustimmung, sie nur als Ordner auf dem Gerät zu behalten, stellt Heimro nichts wieder her. Um das Backup doch zu übernehmen, die Wiederherstellung erneut starten und bei dieser Frage zustimmen.',
+    noResult:
+      'Beim Start der Wiederherstellung ist ein unerwarteter Fehler aufgetreten. Die Daten sind unverändert. Erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und die Wiederherstellung noch einmal starten. Hilft auch das nicht, den Support kontaktieren.',
+    // Only closing the app completely helps.
+    restart: {
+      title: 'Bitte Heimro neu starten',
+      restoredTitle: 'Backup wiederhergestellt: bitte Heimro neu starten',
+      restored:
+        'Die Daten aus dem Backup gelten jetzt, daran ändert sich nichts mehr. Heimro konnte nur die letzten Schritte danach nicht beenden und zeigt die Daten erst nach einem Neustart.',
+      unchanged:
+        'Heimro hat die Wiederherstellung beendet, bevor sich an den Daten etwas geändert hat. Bis zum Neustart kann Heimro nicht mehr sicher auf die Daten zugreifen.',
+      // Before the user types on: the forms below are still open, but every save is refused.
+      openForms:
+        'Eingaben in offenen Formularen bleiben stehen, lassen sich aber nicht mehr speichern. Beim Schließen von Heimro gehen sie verloren. Wichtiges deshalb vorher an einem anderen Ort notieren.',
+      'earlier-data':
+        'Heimro konnte die Wiederherstellung nicht abschließen. Die bisherigen Daten bleiben erhalten.',
+      // The number of the restore may be in the restored data (ADR-0055 §1): the next start finds out.
+      unclear:
+        'Heimro konnte die Wiederherstellung nicht abschließen und kann noch nicht sagen, ob die bisherigen Daten oder die Daten aus dem Backup gelten. Die bisherigen Daten sind nicht gelöscht. Nach dem Neustart prüft Heimro, welche Daten gelten.',
+      closeApp:
+        'Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
+      next: 'Danach die Wiederherstellung erneut starten.',
+      nextIfEarlierData:
+        'Zeigt Heimro danach die bisherigen Daten, die Wiederherstellung erneut starten.',
+    },
+    // Manual backups that could not be protected (ADR-0048, ADR-0054). A restore deletes none of them;
+    // an earlier safety backup it does replace, so the texts speak only of those the user made.
+    warning: {
+      notProtected_one:
+        'Heimro konnte das selbst erstellte Backup vom {{moment}} nicht prüfen oder nicht als geschützt kennzeichnen. Die Wiederherstellung hat es nicht gelöscht. Das nächste Backup prüft es erneut.',
+      notProtected_other:
+        '{{number}} selbst erstellte Backups konnte Heimro nicht prüfen oder nicht als geschützt kennzeichnen. Das neueste davon ist vom {{moment}}. Die Wiederherstellung hat keines davon gelöscht. Das nächste Backup prüft sie erneut.',
+      noneChecked:
+        'Heimro konnte nicht prüfen, welche selbst erstellten Backups auf diesem Gerät liegen. Die Wiederherstellung hat keines davon gelöscht. Das nächste Backup prüft sie erneut.',
+    },
+    action: {
+      retry: 'Erneut versuchen',
+      'contact-support': 'Support kontaktieren',
+      continue: 'Weiter',
     },
   },
   // Shown once over the data after the repair of an interrupted restore (#305, ADR-0046 §6).
