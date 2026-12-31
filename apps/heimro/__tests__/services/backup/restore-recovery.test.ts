@@ -5,12 +5,14 @@
 import { describe, expect, it } from '@jest/globals';
 
 import type { BackupReport } from '../../../services/backup/backup-service';
+import { readDataFoldersAside } from '../../../services/backup/data-folders-aside';
 import type { RestoreMarkerReading } from '../../../services/backup/restore-marker';
 import {
   recoverInterruptedRestore,
   type RestoreRecoveryOptions,
   type RestoreRecoveryOutcome,
 } from '../../../services/backup/restore-recovery';
+import { createFakeFileTree } from '../../../test-support/fake-file-tree';
 import {
   CHECK_STARTED,
   createFakeSwapFiles,
@@ -18,6 +20,7 @@ import {
   DATA,
   DISCARD,
   doc,
+  DOCUMENT,
   FAILED,
   InjectedFailure,
   MARKER,
@@ -57,7 +60,7 @@ interface Device {
   readonly reports: BackupReport[];
   /** Runs the repair; `endAfter` renames and deletes the app ends. */
   repair(
-    options?: Partial<Pick<RestoreRecoveryOptions, 'readMarker' | 'unreadableHeader'>>,
+    options?: Partial<Pick<RestoreRecoveryOptions, 'readMarker' | 'unreadableHeader' | 'now'>>,
     endAfter?: number,
   ): Promise<RestoreRecoveryOutcome>;
 }
@@ -288,6 +291,37 @@ describe('recoverInterruptedRestore – which data wins (ADR-0055 §3)', () => {
     expect((await device.repair()).status).toBe('undone');
 
     expect(device.files.fileStat.tagAt(real(aside(2)))).toEqual({ id: 's' });
+  });
+
+  it('gives names the app finds again with a clock before 1970, and replaces nothing (#656)', async () => {
+    const device = deviceWith('marker', 'dsfx');
+    const { fileStat } = device.files;
+    const EARLIER = doc('data.damaged-0');
+    fileStat.addFile(real(`${EARLIER}/home.db`), 7);
+    fileStat.setTag(real(EARLIER), { id: 'earlier' });
+
+    expect((await device.repair({ now: () => -5 })).status).toBe('undone');
+
+    const tree = createFakeFileTree();
+    tree.stat.restore(fileStat.snapshot());
+    const list = readDataFoldersAside({
+      tree,
+      documentDirectory: real(DOCUMENT),
+      report: (entry) => device.reports.push(entry),
+    });
+    if (list.status !== 'read') throw new Error('test: expected a list');
+    const found = list.folders.map(({ deletableName: name }) => [
+      name,
+      fileStat.tagAt(real(doc(name ?? 'none'))).id,
+    ]);
+    expect(found).toEqual([
+      ['data.damaged-3', 'x'],
+      ['data.damaged-2', 'f'],
+      ['data.damaged-1', 's'],
+      ['data.damaged-0', 'earlier'],
+    ]);
+    expect(fileStat.lstat(real(`${EARLIER}/home.db`))).toMatchObject({ size: 7 });
+    expect(device.reports).toEqual([]);
   });
 
   it('is not needed with only restore-check.started, and leaves it to the cleanup', async () => {
