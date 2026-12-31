@@ -1,10 +1,13 @@
 // The security overrides in `pnpm-workspace.yaml` give some packages a dependency that is a major
 // version newer than the one they ask for (#278, #532, #673). These tests run the calling packages
 // on it, so an incompatible version fails here and not in an iOS prebuild. The input that triggered
-// the advisory is included where the old version contained the vulnerable code. Except for glob and
-// minimatch, these newer versions are ES modules that a CommonJS package loads with `require`.
+// the advisory is included where the old version contained the vulnerable code. These newer versions
+// are ES modules that a CommonJS package loads with `require`; glob and minimatch also ship a
+// CommonJS build. The ws overrides stay within the major version (#677).
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { once } from 'node:events';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { createRequire, registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -245,4 +248,50 @@ test('jsdom parses and serializes with the overridden parse5 (GHSA-wp8c-jm64-5g8
   assert.equal(document.documentElement.outerHTML.includes('<template><b>t</b></template>'), true);
   // Two consecutive low surrogates threw a RangeError before parse5 8.1.1.
   assert.doesNotThrow(() => new JSDOM('<p>\uDC00\uDC00</p>'));
+});
+
+test('the lockfile holds only fixed ws versions (GHSA-8862-65x6-997w, GHSA-25qv-j4h4-x525)', () => {
+  const lockfile = readFileSync(new URL('../pnpm-lock.yaml', import.meta.url), 'utf8');
+  // The `packages` section lists each version once, followed by its `resolution`.
+  const versions = [...lockfile.matchAll(/^ {2}ws@(\d+)\.(\d+)\.(\d+):\n {4}resolution:/gm)].map(
+    (match) => match.slice(1).map(Number),
+  );
+  const firstFixed = { 7: [5, 16], 8: [23, 4] };
+
+  assert.deepEqual(versions.map(([major]) => major).toSorted(), [7, 8]);
+  for (const [major, minor, patch] of versions) {
+    const [fixedMinor, fixedPatch] = firstFixed[major];
+    const fixed = minor > fixedMinor || (minor === fixedMinor && patch >= fixedPatch);
+    assert.ok(fixed, `ws ${major}.${minor}.${patch} is vulnerable`);
+  }
+});
+
+test("metro's server (ws 7) and jsdom's WebSocket (ws 8) exchange messages", async () => {
+  const { default: createWebsocketServer } = require('metro/private/lib/createWebsocketServer');
+  const { JSDOM } = require('jsdom');
+  const sockets = createWebsocketServer({
+    websocketServer: {
+      onClientConnect: async (url) => ({ url }),
+      onClientMessage: (client, message, send) => send(`${client.url} ${message}`),
+    },
+  });
+  const server = createServer().on('upgrade', (request, socket, head) =>
+    sockets.handleUpgrade(request, socket, head, (ws) => sockets.emit('connection', ws, request)),
+  );
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { window } = new JSDOM();
+  try {
+    const client = new window.WebSocket(`ws://127.0.0.1:${server.address().port}/hot`);
+    const answer = await new Promise((resolve, reject) => {
+      client.onopen = () => client.send('Grüße');
+      client.onmessage = (event) => resolve(event.data);
+      client.onerror = () => reject(new Error('WebSocket failed'));
+    });
+    assert.equal(answer, '/hot Grüße');
+  } finally {
+    window.close();
+    for (const ws of sockets.clients) ws.terminate();
+    server.close();
+  }
 });

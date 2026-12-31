@@ -52,8 +52,10 @@ overrides:
   test-exclude@7>glob: ^15.0.14
   # The minimatch advisories named at the first entry, via jest (#280, #673): 11.0.25 fixes all of
   # them. test-exclude 7 calls only `minimatch(path, pattern, { dot })`, unchanged in minimatch 11.
-  # glob needs no entry: the locked 15.0.20 itself asks for minimatch ^11.0.31. Remove once
-  # test-exclude itself requires minimatch >=11.0.25.
+  # glob needs no entry: the locked 15.0.20 itself asks for minimatch ^11.0.31. But the file glob 15
+  # loads by default has its dependencies, minimatch included, built in: for a new minimatch
+  # advisory an override of minimatch alone is not enough, glob itself has to move up too. Remove
+  # once test-exclude itself requires minimatch >=11.0.25.
   test-exclude@7>minimatch: ^11.0.25
   # GHSA-c6wh-w8c3-cv3g (#29): @react-native/jest-preset (0.88 and 0.89) still depends on
   # babel-jest 29, whose babel-plugin-istanbul 6 brings test-exclude 6 with glob 7. jest-expo
@@ -91,3 +93,9 @@ overrides:
   # @types/jsdom 21 with parse5 7; 8.1.1 fixes it. Remove once both require parse5 >=8.1.1.
   jsdom>parse5: ^8.1.1
   '@types/jsdom>parse5': ^8.1.1
+  # GHSA-8862-65x6-997w and GHSA-25qv-j4h4-x525 (#677): fixed in ws 7.5.16 and 8.23.4. Two entries,
+  # so that every parent stays on the major version it asks for. ws 7 comes from react-native,
+  # react-devtools-core, metro and @react-native/dev-middleware, ws 8 from @expo/cli,
+  # @expo/ws-tunnel and jsdom. Remove an entry once all its parents require the fixed version.
+  ws@7: ^7.5.16
+  ws@8: ^8.23.4
