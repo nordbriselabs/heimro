@@ -1,6 +1,6 @@
 // Sharing a safety backup from the backup screen (#284, ADR-0044), with a fake service: which ones are
 // offered, the order of copying and sharing, the errors, and that the copy is deleted and never shared
-// once the user left. Synthetic data only.
+// once the user left. `safety-backups.test.tsx` covers the list itself. Synthetic data only.
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 
@@ -11,6 +11,7 @@ import type { CreateBackupOutcome } from '../../../services/backup/manual-backup
 import { SafetyBackupCopyError } from '../../../services/backup/safety-backup-copy';
 import { blur, refocus } from '../../../test-support/fake-focus';
 import { keptBackupsOf } from '../../../test-support/kept-backups';
+import { safetyListOf } from '../../../test-support/safety-backups';
 
 jest.mock('expo-router', () => ({
   router: { push: jest.fn() },
@@ -29,7 +30,7 @@ jest.mock('../../../features/backup/next-frame', () => {
   return { nextFrame: () => mockFrame.pending ?? actual.nextFrame() };
 });
 
-const SHARE = 'Sicherheits-Backup teilen';
+const SHARE = 'Sicherheits-Backup, Datum unbekannt teilen';
 const SHARE_PENDING = 'Sicherheits-Backup der unterbrochenen Wiederherstellung teilen';
 const RETRY = 'Erneut versuchen';
 const FAILED_TITLE = 'Sicherheits-Backup nicht geteilt';
@@ -87,7 +88,7 @@ function deferred<T>(): { readonly promise: Promise<T>; resolve(value: T): void 
 
 /**
  * The screen after a failed backup, or with `create` null as it opens; the service records its safety
- * backup calls in `calls`.
+ * backup calls in `calls`. Unless `overrides` says so, the list has the same ZIPs as the ways out.
  */
 async function renderFailed(
   overrides: Partial<BackupService> = {},
@@ -103,6 +104,9 @@ async function renderFailed(
     keptBackups: () =>
       Promise.resolve(keptBackupsOf([{ takenAt: 1000, shareablePath: PREVIOUS_ZIP }])),
     finishedSafetyBackups: () => ['safety'],
+    safetyBackups: () =>
+      Promise.resolve(safetyListOf(overrides.finishedSafetyBackups?.() ?? ['safety'])),
+    deleteSafetyBackup: () => Promise.reject(new Error('test: no delete expected')),
     repairProblem: () => null,
     contactSupport: () => Promise.resolve(),
     openStorageSettings: () => Promise.resolve(true),
@@ -119,9 +123,9 @@ async function renderFailed(
       return Promise.resolve();
     },
     ...overrides,
-    copySafetyBackup: (kind, signal) => {
+    copySafetyBackup: (kind, signal, shown) => {
       calls.push(`copy ${JSON.stringify(kind).replaceAll('"', '')}`);
-      return overrides.copySafetyBackup?.(kind, signal) ?? Promise.resolve(COPY);
+      return overrides.copySafetyBackup?.(kind, signal, shown) ?? Promise.resolve(COPY);
     },
     shareSafetyBackupCopy: (zipPath, signal) => {
       calls.push(`share ${zipPath}`);
@@ -130,6 +134,7 @@ async function renderFailed(
   };
   const { unmount } = await render(<BackupScreen service={service} />);
   if (create !== null) await press(create);
+  await settle();
   return { calls, unmount };
 }
 
@@ -167,10 +172,66 @@ describe('which safety backups are offered', () => {
     expect(calls).toEqual(['copy safety', `share ${COPY}`]);
   });
 
-  it('offers none where there are no ways out', async () => {
-    await renderFailed({ create: () => Promise.resolve(NO_SPACE) });
+  it('offers that of an unfinished restore only with the ways out, the others always', async () => {
+    await renderFailed({
+      create: () => Promise.resolve(NO_SPACE),
+      finishedSafetyBackups: () => ['pending', 'safety'],
+    });
 
-    expect(screen.queryByRole('button', { name: SHARE })).toBeNull();
+    expect(screen.queryByRole('button', { name: SHARE_PENDING })).toBeNull();
+    expect(button(SHARE)).toBeOnTheScreen();
+  });
+
+  it('passes on what the list showed, so no other backup is shared, and nothing for the rest', async () => {
+    const copySafetyBackup = jest.fn<BackupService['copySafetyBackup']>().mockResolvedValue(COPY);
+    await renderFailed({
+      copySafetyBackup,
+      finishedSafetyBackups: () => ['pending', 'safety'],
+    });
+    await press(SHARE);
+    await press(SHARE_PENDING);
+
+    const shown = copySafetyBackup.mock.calls.map((call) => call[2]);
+    expect(shown).toEqual([
+      expect.objectContaining({ sizeInBytes: 12_300_000, fingerprint: 'safety' }),
+      undefined,
+    ]);
+  });
+});
+
+describe('while the list of the safety backups cannot be read', () => {
+  const KEPT_AT = new Date(2026, 11, 1, 9, 5).getTime();
+  const ASIDE = 'beiseitegelegt am Dienstag, 1. Dezember 2026, 09:05 Uhr';
+  const unreadable: Partial<BackupService> = {
+    safetyBackups: () => Promise.resolve({ status: 'unreadable' }),
+    finishedSafetyBackups: () => ['pending', 'safety', { keptAt: KEPT_AT }],
+  };
+
+  it('still offers with the ways out what was found', async () => {
+    const { calls } = await renderFailed(unreadable);
+
+    expect(screen.getByText(/nicht der Zeitpunkt, von dem die Daten darin sind/)).toBeOnTheScreen();
+    expect(screen.getByText(/Heimro teilt davon eine Kopie/)).toBeOnTheScreen();
+    await press(SHARE_PENDING);
+    await press('Sicherheits-Backup teilen');
+    await press(`Sicherheits-Backup teilen, ${ASIDE}`);
+
+    expect(calls.filter((call) => call.startsWith('copy'))).toEqual([
+      'copy pending',
+      'copy safety',
+      `copy {keptAt:${KEPT_AT}}`,
+    ]);
+    expect(screen.getByText(LEAVE_LATER)).toBeOnTheScreen();
+  });
+
+  it('numbers those set aside in the same minute', async () => {
+    await renderFailed({
+      ...unreadable,
+      finishedSafetyBackups: () => [{ keptAt: KEPT_AT + 1 }, { keptAt: KEPT_AT }],
+    });
+
+    expect(button(`Sicherheits-Backup Nr. 1 teilen, ${ASIDE}`)).toBeOnTheScreen();
+    expect(button(`Sicherheits-Backup Nr. 2 teilen, ${ASIDE}`)).toBeOnTheScreen();
   });
 });
 
@@ -178,10 +239,10 @@ describe('safety backups that were set aside (#443)', () => {
   const KEPT_AT = new Date(2026, 11, 1, 9, 5).getTime();
   const LATER = new Date(2026, 11, 2, 18, 30).getTime();
   const ASIDE = 'beiseitegelegt am Dienstag, 1. Dezember 2026, 09:05 Uhr';
-  const SHARE_KEPT = `Sicherheits-Backup teilen, ${ASIDE}`;
+  const SHARE_KEPT = `Sicherheits-Backup, ${ASIDE} teilen`;
   const SHARE_LATER =
-    'Sicherheits-Backup teilen, beiseitegelegt am Mittwoch, 2. Dezember 2026, 18:30 Uhr';
-  const NOT_THE_DATE = /nicht der Zeitpunkt, von dem die Daten darin sind/;
+    'Sicherheits-Backup, beiseitegelegt am Mittwoch, 2. Dezember 2026, 18:30 Uhr teilen';
+  const NOT_THE_DATE = /^Das ist der Zeitpunkt, zu dem Heimro es beiseitegelegt hat/;
   const HOLDS_DELETED = /Einträge enthalten, die inzwischen endgültig gelöscht sind\. Heimro teilt/;
 
   it('says nothing about them without one', async () => {
@@ -201,7 +262,7 @@ describe('safety backups that were set aside (#443)', () => {
       },
     });
 
-    expect(screen.getByText(NOT_THE_DATE)).toBeOnTheScreen();
+    expect(screen.getAllByText(NOT_THE_DATE)).toHaveLength(2);
     expect(screen.getByText(HOLDS_DELETED)).toBeOnTheScreen();
     await press(SHARE_KEPT);
     await press(SHARE_LATER);
@@ -226,8 +287,8 @@ describe('safety backups that were set aside (#443)', () => {
 
     expect(button(SHARE_LATER)).toBeOnTheScreen();
     expect(screen.queryByRole('button', { name: SHARE_KEPT })).toBeNull();
-    await press(`Sicherheits-Backup Nr. 1 teilen, ${ASIDE}`);
-    await press(`Sicherheits-Backup Nr. 2 teilen, ${ASIDE}`);
+    await press(`Sicherheits-Backup, ${ASIDE} (Nr. 1) teilen`);
+    await press(`Sicherheits-Backup, ${ASIDE} (Nr. 2) teilen`);
 
     expect(copied).toEqual([{ keptAt: KEPT_AT + 1 }, { keptAt: KEPT_AT }]);
   });
@@ -387,9 +448,10 @@ describe('too little storage', () => {
     await press(SHARE);
 
     expect(screen.getByText(/mindestens 513 MB frei/)).toBeOnTheScreen();
-    // Only the list has a delete, for its one entry (#513); this message offers none.
-    expect(screen.getAllByRole('button', { name: /löschen/i })).toHaveLength(1);
-    expect(screen.getByRole('button', { name: /^Backup vom .* löschen$/ })).toBeOnTheScreen();
+    // Only the lists have a delete, for their one entry each (#513, #514); this message offers none.
+    expect(screen.getAllByRole('button', { name: /löschen/i })).toHaveLength(2);
+    expect(button(/^Backup vom .* löschen$/)).toBeOnTheScreen();
+    expect(button('Sicherheits-Backup, Datum unbekannt löschen')).toBeOnTheScreen();
     await press('Speicher verwalten');
     expect(openStorageSettings).toHaveBeenCalledTimes(1);
     expect(calls).toEqual(['copy safety']);

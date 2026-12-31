@@ -201,6 +201,15 @@ describe('an intact ZIP', () => {
     },
   );
 
+  // The clock was wrong when it was set aside (#514).
+  it.each([0, Date.UTC(2026, 10, 1) - 1, NOW + 1])(
+    'has no date if its name says that it was set aside at %d',
+    async (keptAt) => {
+      const entry = await readOne(`${SAFETY}/kept-${keptAt}.zip`, madeAt(0));
+      expect(entry).toMatchObject({ backup: { keptAt }, date: null, canShareAndRestore: true });
+    },
+  );
+
   it.each([Date.UTC(2026, 10, 1), NOW])('shows the date %d of its manifest', async (at) => {
     expect((await readOne(SAFETY_ZIP, madeAt(at))).date).toEqual({ kind: 'data-from', at });
   });

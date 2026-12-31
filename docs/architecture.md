@@ -190,10 +190,15 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   like the support data (start cleanup step 1b). `cache-copies.ts` holds the one
   link-safe removal rule for these two folders and `<cache>/document-out/` (document copies, below).
   `safety-backup-list.ts` (#497) only reads and lists `safety.zip` and every `kept-<ms>.zip` with date,
-  size and the fingerprint by which a delete recognises the shown ZIP; no screen uses it yet (#514).
+  size and the fingerprint by which a delete or a share recognises the shown ZIP.
   `safety-backup-deletion.ts` (#507) deletes only the one shown, never `pending.zip` or a `*.partial`, and
   only if size and fingerprint still match. A ZIP that cannot be read has no fingerprint: it goes only
   after a second confirmation, bound to its size and modification time.
+  The backup screen lists them in every state, also without an open database
+  (`safety-backups-section.tsx`, #514), to share and to delete; `pending.zip` is only shared with the ways
+  out. The question before a delete counts what stays in both lists; if that is no longer true once the
+  delete has the data lock (`safety-deletion-facts.ts`), nothing is deleted. Asking, waiting and calling
+  off is the same for both lists (`use-confirmed-deletion.ts`).
   If the start ended as `data-folder-unexpected`, Home leads
   to this screen (`start-failed-notice.tsx`), which offers the same ways out at once and no backup;
   support data then also packs the copies in `snapshots/` (ADR-0051).

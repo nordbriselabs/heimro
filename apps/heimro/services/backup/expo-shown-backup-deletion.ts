@@ -16,7 +16,7 @@ import {
   type ManualBackupDeletion,
   type ShownManualBackups,
 } from './shown-backup-deletion';
-import { checkIsStuck, toldIfStuck } from './stuck-check';
+import { checkIsStuck, unlessStuck, type CheckStuck } from './stuck-check';
 
 /** One delete the user confirmed. */
 export interface BackupDeleteRequest {
@@ -29,13 +29,7 @@ export interface BackupDeleteRequest {
 }
 
 /** How it ended, see `ManualBackupDeletion`. */
-export type LiveBackupDeletion =
-  | ManualBackupDeletion
-  /**
-   * A backup or restore hangs and holds the data lock until the app is closed (`stuck-check.ts`): nothing
-   * was erased, and nothing will be, even if the lock came free.
-   */
-  | { readonly status: 'check-stuck' };
+export type LiveBackupDeletion = ManualBackupDeletion | CheckStuck;
 
 /**
  * Deletes the backup or further copy of `facts`, see `deleteShownBackup` and `deleteFurtherCopy`. Once it
@@ -46,24 +40,23 @@ export async function deleteLiveManualBackup({
   shown,
   signal,
 }: BackupDeleteRequest): Promise<LiveBackupDeletion> {
-  if (checkIsStuck()) return { status: 'check-stuck' };
-  const options = {
-    lock: appDataLock(),
-    heldStart: () => heldDatabase(),
-    files: createExpoLeftoverFiles(loadStoredFileStat),
-    report: reportBackupInDevelopment,
-    takenAt: facts.takenAt,
-    confirmation: {
-      stillHolds: async () => {
-        const kept = await keptLiveManualBackups();
-        return confirmationStillHolds(facts, kept, { isDataOpen: isLiveDataOpen() });
+  return unlessStuck(async () => {
+    const options = {
+      lock: appDataLock(),
+      heldStart: () => heldDatabase(),
+      files: createExpoLeftoverFiles(loadStoredFileStat),
+      report: reportBackupInDevelopment,
+      takenAt: facts.takenAt,
+      confirmation: {
+        stillHolds: async () => {
+          const kept = await keptLiveManualBackups();
+          return confirmationStillHolds(facts, kept, { isDataOpen: isLiveDataOpen() });
+        },
+        isCancelled: () => signal.aborted || checkIsStuck(),
       },
-      isCancelled: () => signal.aborted || checkIsStuck(),
-    },
-  };
-  const run = (): Promise<ManualBackupDeletion> =>
-    facts.kind === 'backup' ? deleteShownBackup({ ...options, shown }) : deleteFurtherCopy(options);
-  return new Promise((resolve, reject) => {
-    toldIfStuck(() => resolve({ status: 'check-stuck' }), run).then(resolve, reject);
+    };
+    return facts.kind === 'backup'
+      ? deleteShownBackup({ ...options, shown })
+      : deleteFurtherCopy(options);
   });
 }

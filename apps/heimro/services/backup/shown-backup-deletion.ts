@@ -186,20 +186,33 @@ export function deleteFurtherCopy(
   return eraseIfConfirmed(options, () => eraseFurtherCopy(options));
 }
 
+/** What `eraseIfConfirmed` needs. */
+export interface EraseIfConfirmedOptions extends UserDeletionLockOptions {
+  readonly lock: Pick<DataLock, 'runExclusive'>;
+  readonly confirmation: DeletionConfirmation;
+}
+
+/** Why `erase` did not run, as in `ManualBackupDeletion`. */
+export interface NotErased {
+  readonly status: 'reload' | 'cancelled' | 'restart-required';
+}
+
 /**
  * Runs `erase` under the data lock unless something speaks against it. The last checks and `erase` are one
- * synchronous step, so nothing changes in between.
+ * synchronous step, so nothing changes in between. Also for a safety backup (`safety-backup-deletion.ts`).
+ *
+ * @throws whatever listing the document directory or `confirmation` throws, before `erase` runs.
  */
-function eraseIfConfirmed(
-  options: ManualBackupDeleteOptions,
-  erase: () => ManualBackupDeletion,
-): Promise<ManualBackupDeletion> {
+export function eraseIfConfirmed<Outcome>(
+  options: EraseIfConfirmedOptions,
+  erase: () => Outcome,
+): Promise<Outcome | NotErased> {
   const { confirmation } = options;
-  const whyNot = (): ManualBackupDeletion | null => {
+  const whyNot = (): NotErased | null => {
     if (confirmation.isCancelled()) return { status: 'cancelled' };
     return isUserDeletionLocked(options) ? { status: 'restart-required' } : null;
   };
-  return options.lock.runExclusive(async (): Promise<ManualBackupDeletion> => {
+  return options.lock.runExclusive(async (): Promise<Outcome | NotErased> => {
     const before = whyNot();
     if (before !== null) return before;
     if (!(await confirmation.stillHolds())) return { status: 'reload' };

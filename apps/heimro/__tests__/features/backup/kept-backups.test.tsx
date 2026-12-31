@@ -97,6 +97,8 @@ async function open(results: readonly KeptManualBackups[], overrides: Partial<Ba
     isDataOpen: () => true,
     deleteBackup: () => Promise.reject(new Error('test: no delete expected')),
     finishedSafetyBackups: () => [],
+    safetyBackups: () => Promise.resolve({ status: 'read', entries: [] }),
+    deleteSafetyBackup: () => Promise.reject(new Error('test: no safety backup expected')),
     copySafetyBackup: () => Promise.reject(new Error('test: no safety backup expected')),
     shareSafetyBackupCopy: () => Promise.reject(new Error('test: no safety backup expected')),
     discardSafetyBackupCopy: () => Promise.resolve(),

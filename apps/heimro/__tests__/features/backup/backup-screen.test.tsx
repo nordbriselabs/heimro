@@ -48,6 +48,7 @@ import { endProcess, filesOf, startApp } from '../../../test-support/fake-restor
 import { leftoverFilesOf } from '../../../test-support/fake-restore-swap';
 import { keptBackupsOf } from '../../../test-support/kept-backups';
 import { endsAfter, swapFrom } from '../../../test-support/restore-ends';
+import { safetyListOf } from '../../../test-support/safety-backups';
 import { cutShortZip, storedZip } from '../../../test-support/stored-zip';
 
 jest.mock('expo-router', () => ({
@@ -504,6 +505,8 @@ function fakeService(overrides: Partial<BackupService> = {}): BackupService {
     isDataOpen: () => true,
     deleteBackup: () => Promise.reject(new Error('test: no delete expected')),
     finishedSafetyBackups: () => [],
+    safetyBackups: () => Promise.resolve(safetyListOf([])),
+    deleteSafetyBackup: () => Promise.reject(new Error('test: no safety backup expected')),
     copySafetyBackup: () => Promise.reject(new Error('test: no safety backup expected')),
     shareSafetyBackupCopy: () => Promise.reject(new Error('test: no safety backup expected')),
     discardSafetyBackupCopy: () => Promise.resolve(),
@@ -1278,7 +1281,7 @@ describe('when the data folder looks unexpected at the start (#342)', () => {
     // Nothing here starts a new backup, so no text warns of one.
     expect(screen.queryByText(/Ein neues Backup kann/)).toBeNull();
     await press('Sicherheits-Backup der unterbrochenen Wiederherstellung teilen');
-    expect(copySafetyBackup).toHaveBeenCalledWith('pending', expect.anything());
+    expect(copySafetyBackup).toHaveBeenCalledWith('pending', expect.anything(), undefined);
     await press(SUPPORT);
     expect(contactSupport).toHaveBeenCalledWith({ code: 'data-folder-unexpected' });
   });
@@ -1420,19 +1423,21 @@ describe('when an interrupted restore could not be repaired (#305)', () => {
     const { failure } = automatic;
     const { reason } = started.status;
     expect([failure, reason]).toEqual(['data-aside', 'restore-recovery-failed']);
+    const found = findSafetyBackups(leftoverFilesOf(filesOf(after)), () => undefined);
     const service = fakeService({
       noBackupReason: () => 'restore-recovery-failed',
       repairProblem: () => ({ kind: 'failed', failure }),
       keptBackups: previousOnly,
-      finishedSafetyBackups: () =>
-        findSafetyBackups(leftoverFilesOf(filesOf(after)), () => undefined),
+      finishedSafetyBackups: () => found,
+      safetyBackups: () => Promise.resolve(safetyListOf(found)),
     });
 
     await render(<BackupScreen service={service} />);
+    await settle();
 
     expect(noButton(CREATE)).toBeNull();
     expect(button(SHARE_PREVIOUS)).toBeOnTheScreen();
-    expect(button('Sicherheits-Backup teilen')).toBeOnTheScreen();
+    expect(button('Sicherheits-Backup, Datum unbekannt teilen')).toBeOnTheScreen();
     expect(noButton('Sicherheits-Backup der unterbrochenen Wiederherstellung teilen')).toBeNull();
     expect(button(SHARE_SUPPORT_DATA)).toBeOnTheScreen();
     expect(button(SUPPORT)).toBeOnTheScreen();

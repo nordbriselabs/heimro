@@ -113,6 +113,8 @@ async function renderFailed(
     keptBackups: () =>
       Promise.resolve(keptBackupsOf([{ takenAt: 1000, shareablePath: PREVIOUS_ZIP }])),
     finishedSafetyBackups: () => [],
+    safetyBackups: () => Promise.resolve({ status: 'read', entries: [] }),
+    deleteSafetyBackup: () => Promise.reject(new Error('test: no safety backup expected')),
     copySafetyBackup: () => Promise.reject(new Error('test: no safety backup expected')),
     shareSafetyBackupCopy: () => Promise.reject(new Error('test: no safety backup expected')),
     discardSafetyBackupCopy: () => Promise.resolve(),

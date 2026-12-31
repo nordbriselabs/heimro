@@ -1,8 +1,11 @@
 /**
- * The safety backups below a failed backup (ADR-0012 §9, ADR-0044): what they are, a button for each,
- * and how copying and sharing went.
+ * The safety backups with the ways out below a failed backup or start (ADR-0012 §9, ADR-0044): a button to
+ * share each, never one to delete. The list below them (`safety-backups-section.tsx`, #514) has every other
+ * one, so here is only that of a restore that has not ended, or all of them while the list cannot be read.
+ * Also how copying and sharing one went, for both places.
  */
 import type { TFunction } from 'i18next';
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
@@ -19,31 +22,24 @@ import type { SafetyBackupCopyOnDevice, SafetyBackupProgress } from './use-safet
 export interface SafetyBackupSectionProps {
   /** The safety backups to offer; nothing is shown without one. */
   readonly backups: readonly SafetyBackup[];
-  readonly progress: SafetyBackupProgress;
+  /** Whether the list below says what a safety backup is, so this does not say it again. */
+  readonly listHasIntro: boolean;
   readonly disabled: boolean;
   readonly onShare: (backup: SafetyBackup) => void;
-  /** Opens the storage settings, or null where nothing can. */
-  readonly manageStorage: (() => void) | null;
+  /** How sharing one of these went, or null. */
+  readonly shareStatus: ReactNode;
 }
 
 export function SafetyBackupSection(props: SafetyBackupSectionProps) {
-  const { backups, progress, disabled, onShare, manageStorage } = props;
+  const { backups, listHasIntro, disabled, onShare, shareStatus } = props;
   const { t } = useTranslation();
-  const message = messageOf(progress, manageStorage, t);
-  useAnnouncement(progress, announcementOf(message));
   if (backups.length === 0) return null;
 
   return (
     <View style={styles.section}>
-      <Text>{t('backup.safety.intro')}</Text>
+      {listHasIntro ? null : <Text>{t('backup.safety.intro')}</Text>}
       {backups.some(isKept) ? <Text>{t('backup.safety.keptDate')}</Text> : null}
-      {progress.kind === 'copying' ? (
-        <>
-          <ActivityIndicator accessible={false} />
-          <Text accessibilityLiveRegion="polite">{t('backup.safety.copying')}</Text>
-        </>
-      ) : null}
-      {message === null ? null : <MessageBox message={message} />}
+      {shareStatus}
       {backups.map((backup) => (
         <ActionButton
           key={isKept(backup) ? backup.keptAt : backup}
@@ -78,16 +74,47 @@ function shareLabelOf(
   return t('backup.safety.shareKeptNumbered', { moment, number });
 }
 
+/** Props of `SafetyShareStatus`. */
+export interface SafetyShareStatusProps {
+  readonly progress: SafetyBackupProgress;
+  readonly copy: SafetyBackupCopyOnDevice | null;
+  /** Opens the storage settings, or null where nothing can. */
+  readonly manageStorage: (() => void) | null;
+}
+
+/** Whether `SafetyShareStatus` has something to show. */
+export function hasShareStatus({
+  progress,
+  copy,
+}: Pick<SafetyShareStatusProps, 'progress' | 'copy'>): boolean {
+  return progress.kind !== 'none' || copy?.shared === true;
+}
+
 /**
- * After sharing: stay until the file arrived, since leaving deletes it. Shown as long as the copy is
- * there, also while a new backup runs and after it.
+ * How copying and sharing the last safety backup goes, or why it failed. After sharing: stay until the file
+ * arrived, since leaving deletes it. That shows as long as the copy is there, also while a new backup runs
+ * and after it.
  */
-export function SafetyBackupWaitNote({ copy }: { readonly copy: SafetyBackupCopyOnDevice | null }) {
+export function SafetyShareStatus({ progress, copy, manageStorage }: SafetyShareStatusProps) {
   const { t } = useTranslation();
-  const text = copy?.shared === true ? t('backup.safety.shared') : null;
-  useAnnouncement(copy, text);
-  if (text === null) return null;
-  return <MessageBox message={{ tone: 'plain', title: null, lines: [text], buttons: [] }} />;
+  const message = messageOf(progress, manageStorage, t);
+  const shared = copy?.shared === true ? t('backup.safety.shared') : null;
+  useAnnouncement(progress, announcementOf(message));
+  useAnnouncement(copy, shared);
+  return (
+    <>
+      {progress.kind === 'copying' ? (
+        <>
+          <ActivityIndicator accessible={false} />
+          <Text accessibilityLiveRegion="polite">{t('backup.safety.copying')}</Text>
+        </>
+      ) : null}
+      {message === null ? null : <MessageBox message={message} />}
+      {shared === null ? null : (
+        <MessageBox message={{ tone: 'plain', title: null, lines: [shared], buttons: [] }} />
+      )}
+    </>
+  );
 }
 
 function messageOf(
@@ -105,6 +132,9 @@ function messageOf(
     case 'not-copied': {
       const { failure } = progress;
       if (failure.code === 'copy-failed') return failedMessage(t('backup.safety.failed.error'), t);
+      if (failure.code === 'not-as-shown') {
+        return failedMessage(t('backup.safety.failed.notAsShown'), t);
+      }
       const megabytes = format.number(megabytesRoundedUp(failure.bytesNeeded));
       const message = failedMessage(t('backup.safety.failed.storageFull', { megabytes }), t);
       if (manageStorage === null) return message;

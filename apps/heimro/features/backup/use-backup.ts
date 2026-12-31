@@ -30,11 +30,19 @@ import { nextFrame } from './next-frame';
 import type { DeletionService } from './use-deletion';
 import type { KeptBackupsService } from './use-kept-backups';
 import type { SafetyBackupService } from './use-safety-backup';
+import type { SafetyBackupListService } from './use-safety-backup-list';
+import type { SafetyDeletionService } from './use-safety-deletion';
 import type { SupportDataService } from './use-support-data';
 
 /** What the screen needs from the device; must be stable. */
 export interface BackupService
-  extends SupportDataService, SafetyBackupService, KeptBackupsService, DeletionService {
+  extends
+    SupportDataService,
+    SafetyBackupService,
+    SafetyBackupListService,
+    SafetyDeletionService,
+    KeptBackupsService,
+    DeletionService {
   /** Why no backup can be made right now, or null if one can. */
   noBackupReason(): NoBackupReason | null;
   /** Creates a manual backup (`createManualBackup`). */
@@ -77,7 +85,10 @@ export type BackupView =
   | {
       readonly kind: 'failed';
       readonly failure: BackupStepsFailure;
-      /** The safety backups the screen offers with the ways out, each as a one-time copy (ADR-0044). */
+      /**
+       * The intact safety backups for the ways out, each shared as a one-time copy (ADR-0044). Those the
+       * list of the screen has are offered only there (#514).
+       */
       readonly safetyBackups: readonly SafetyBackup[];
     }
   | { readonly kind: 'blocked'; readonly blocked: BlockedBackup }
