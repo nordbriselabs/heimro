@@ -1,7 +1,8 @@
 /**
- * What lies over all screens from the start of a restore until its result was confirmed (#367):
- * what it does now, whether it still can be cancelled, and that it has ended. The screens stay
- * mounted below, since a restore that ends before it changes anything costs nobody their input.
+ * What lies over all screens from the start of a restore until its result was confirmed (#367): what it
+ * does now with "Abbrechen" as long as that helps, and how it ended with the next steps (#512). The
+ * screens stay mounted below, since a restore that ends before it changes anything costs nobody their
+ * input.
  *
  * Nothing below can be used meanwhile:
  * - touches end at the cover, and the screens take none;
@@ -22,20 +23,49 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FullWindowOverlay } from 'react-native-screens';
 
 import { format } from '../../i18n/format';
 import {
+  restoreResultMessage,
+  type RestoreResultMessage,
+} from '../../services/backup/restore-result-message';
+import {
+  cancelShownRestore,
   confirmShownRestore,
+  continueFromShownRestore,
   onShownRestoreChanged,
   shownRestore,
+  type EndedRestore,
   type ShownRestore,
 } from '../../services/backup/shown-restore';
+import { askWithAlert } from '../../services/dialog';
+import type { SupportDiagnosis } from '../../services/support/contact-support';
 import { ActionButton } from '../ui/action-button';
 import { useAnnouncement } from '../ui/save-failure';
+import { useManageStorage } from '../ui/use-manage-storage';
+import { momentOf } from './moment';
+
+/** Finds the scrolling part in tests: the text and all buttons are in it. */
+export const RESTORE_COVER_SCROLL_TEST_ID = 'restore-cover-scroll';
+
+/** The buttons of a result that need no screen, so the cover offers them whoever started the restore. */
+export interface RestoreCoverService {
+  /** Opens the email draft. */
+  readonly contactSupport: (diagnosis?: SupportDiagnosis) => void;
+  /** `storageSettingsOpener()`; null where there is nothing to open, and then the button is missing. */
+  readonly openStorageSettings: (() => Promise<boolean>) | null;
+}
+
+/** Props of `RestoreCovered`. */
+export interface RestoreCoveredProps {
+  readonly service: RestoreCoverService;
+  readonly children: ReactNode;
+}
 
 /** The screens in `children`, with the cover over them while a restore is shown. */
-export function RestoreCovered({ children }: { readonly children: ReactNode }) {
+export function RestoreCovered({ service, children }: RestoreCoveredProps) {
   const restore = useSyncExternalStore(onShownRestoreChanged, shownRestore);
   const isCovered = restore !== null;
   return (
@@ -50,35 +80,57 @@ export function RestoreCovered({ children }: { readonly children: ReactNode }) {
       >
         {children}
       </View>
-      {restore === null ? null : <RestoreCover restore={restore} />}
+      {restore === null ? null : <RestoreCover restore={restore} service={service} />}
     </View>
   );
 }
 
-function RestoreCover({ restore }: { readonly restore: ShownRestore }) {
+interface RestoreCoverProps {
+  readonly restore: ShownRestore;
+  readonly service: RestoreCoverService;
+}
+
+function RestoreCover({ restore, service }: RestoreCoverProps) {
   const { t } = useTranslation();
+  const { top, bottom } = useSafeAreaInsets();
   useBlockedInput();
-  const title = t(`shownRestore.${restore.kind}.title`);
-  const message = t(`shownRestore.${restore.kind}.message`);
-  useAnnouncement(restore.kind, `${title}. ${message}`);
+  const result =
+    restore.kind === 'ended'
+      ? restoreResultMessage(restore, {
+          t,
+          formatNumber: format.number,
+          formatMoment: (ms) => momentOf(ms, t),
+        })
+      : null;
+  const { title, lines } = result ?? {
+    title: t(`shownRestore.${restore.kind}.title`),
+    lines: [t(`shownRestore.${restore.kind}.message`)],
+  };
+  useAnnouncement(restore.kind, `${title}. ${lines.join(' ')}`);
+  // A long message fills the window, so it keeps clear of the status bar and the home indicator.
+  const insets = { paddingTop: PADDING + top, paddingBottom: PADDING + bottom };
   const cover = (
     <View style={[StyleSheet.absoluteFill, styles.cover]}>
-      {/* Scrolls, so a large font size never cuts the text or the button off. */}
-      <ScrollView contentContainerStyle={styles.content}>
+      {/* Scrolls, so a large font size never cuts the text or a button off. */}
+      <ScrollView
+        testID={RESTORE_COVER_SCROLL_TEST_ID}
+        contentContainerStyle={[styles.content, insets]}
+      >
         {restore.kind === 'running' ? <ActivityIndicator accessible={false} /> : null}
         {/* Without the step: its percentage would be read out again and again. */}
         <View accessibilityRole="alert" accessibilityLiveRegion="assertive" style={styles.texts}>
           <Text accessibilityRole="header" style={styles.title}>
             {title}
           </Text>
-          <Text style={styles.message}>{message}</Text>
+          {lines.map((line) => (
+            <Text key={line} style={styles.message}>
+              {line}
+            </Text>
+          ))}
         </View>
         {restore.kind === 'running' ? <Step restore={restore} /> : null}
-        {restore.kind === 'ended' ? (
-          <ActionButton
-            label={t('shownRestore.ended.confirm')}
-            onPress={() => confirmShownRestore(restore)}
-          />
+        {restore.kind === 'ended' && result !== null ? (
+          <ResultButtons restore={restore} message={result} service={service} />
         ) : null}
       </ScrollView>
     </View>
@@ -86,24 +138,75 @@ function RestoreCover({ restore }: { readonly restore: ShownRestore }) {
   return Platform.OS === 'ios' ? <FullWindowOverlay>{cover}</FullWindowOverlay> : cover;
 }
 
-/** What the restore does now, and that it cannot be cancelled any more once that is so. */
+/** What the restore does now, and "Abbrechen" until a cancel does nothing any more. */
 function Step({ restore }: { readonly restore: ShownRestore & { readonly kind: 'running' } }) {
   const { t } = useTranslation();
-  const { step, percent, canCancel } = restore;
+  const { step, percent, canCancel, isCancelling } = restore;
   const text =
     step === 'copying'
       ? t('shownRestore.step.copying', { percent: format.number(percent ?? 0) })
       : t(`shownRestore.step.${step}`);
-  const noCancel = canCancel ? null : t('shownRestore.noCancel');
-  useAnnouncement(noCancel, noCancel);
+  const ofCancel = canCancel ? null : t('shownRestore.noCancel');
+  const notice = isCancelling ? t('shownRestore.cancelling') : ofCancel;
+  useAnnouncement(notice, notice);
   return (
     <>
-      <Text style={styles.message}>{text}</Text>
+      {isCancelling ? null : <Text style={styles.message}>{text}</Text>}
       <Text accessibilityLiveRegion="polite" style={styles.message}>
-        {noCancel}
+        {notice}
       </Text>
+      {/* Stays in place after the tap, so the focus of a screen reader does not jump. */}
+      {canCancel ? (
+        <ActionButton
+          kind="secondary"
+          label={t('shownRestore.cancel')}
+          onPress={() => cancelShownRestore()}
+          disabled={isCancelling}
+        />
+      ) : null}
     </>
   );
+}
+
+interface ResultButtonsProps {
+  readonly restore: EndedRestore;
+  readonly message: RestoreResultMessage;
+  readonly service: RestoreCoverService;
+}
+
+/**
+ * The buttons of the message, in its order. The support and the storage settings leave the result shown,
+ * since the user comes back to it. Every other button ends it.
+ */
+function ResultButtons({ restore, message, service }: ResultButtonsProps) {
+  const manageStorage = useManageStorage(service.openStorageSettings, askWithAlert);
+  const handlerOf = (
+    action: RestoreResultMessage['actions'][number]['action'],
+  ): (() => void) | null => {
+    switch (action) {
+      case 'continue':
+        return () => confirmShownRestore(restore);
+      case 'contact-support':
+        return () => service.contactSupport(message.diagnosis);
+      case 'manage-storage':
+        return manageStorage;
+      default:
+        if (restore.actions[action] === undefined) return null;
+        return () => continueFromShownRestore(restore, action);
+    }
+  };
+  const buttons = message.actions.flatMap(({ action, label }) => {
+    const onPress = handlerOf(action);
+    return onPress === null ? [] : [{ action, label, onPress }];
+  });
+  return buttons.map(({ action, label, onPress }, index) => (
+    <ActionButton
+      key={action}
+      kind={index === 0 ? 'primary' : 'secondary'}
+      label={label}
+      onPress={onPress}
+    />
+  ));
 }
 
 /** Closes the keyboard of a form below, and takes Android's back button. */
@@ -125,10 +228,18 @@ function useBlockedInput(): void {
   }, []);
 }
 
+const PADDING = 24;
+
 const styles = StyleSheet.create({
   app: { flex: 1 },
   cover: { backgroundColor: '#FFFFFF' },
-  content: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24 },
+  content: {
+    flexGrow: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+    paddingHorizontal: PADDING,
+  },
   texts: { gap: 12 },
   title: { fontSize: 20, fontWeight: 'bold', textAlign: 'center' },
   message: { textAlign: 'center' },

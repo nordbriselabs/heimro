@@ -6,7 +6,7 @@
  * "Erneut versuchen" is offered only where the next try looks anew at what refused this one. Every other
  * refusal stays until the user did something first or closed the app completely.
  *
- * No message holds a path, a folder name, a cause or an error text. Nothing shows them yet (#512).
+ * No message holds a path, a folder name, a cause or an error text.
  */
 import type { TFunction } from 'i18next';
 

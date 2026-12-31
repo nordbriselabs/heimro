@@ -6,8 +6,17 @@
  * screens anew, and Fast Refresh re-runs modules and would reset a module variable. Observer, like
  * the data access (`data-access-slot.ts`). Pure: `startLiveRestore` (`expo-restore.ts`) runs the
  * restore of the device through it.
+ *
+ * For the same reason the slot holds how to cancel the running restore, what the buttons of its result
+ * do, and how often a restore failed in a row (ADR-0030 §2.3).
  */
 import type { LiveRestoreRequest, LiveRestoreResult } from './expo-restore';
+import type { RestoreEndAction } from './restore-end-message';
+import {
+  countRestoreFailure,
+  type RestoreFailureAction,
+  type RestoreFailureCount,
+} from './restore-failure-message';
 
 /** What a running restore does now, as far as the user is told. */
 export type RestoreStep =
@@ -22,6 +31,30 @@ export type RestoreStep =
   /** From the marker on: the data is exchanged. */
   | 'swapping';
 
+/** The buttons of a result that only the caller of the restore can fill. */
+export type RestoreCallerAction = Exclude<
+  RestoreEndAction | RestoreFailureAction,
+  'continue' | 'contact-support' | 'manage-storage'
+>;
+
+/**
+ * What those buttons do. One that is left out gets no button. Each runs once the screens are free again,
+ * so it can start the next restore or lead to a screen. The screen that passed them may be gone by then.
+ */
+export type RestoreCallerActions = Readonly<Partial<Record<RestoreCallerAction, () => void>>>;
+
+/** A restore that has ended, with all its message needs (`restore-result-message.ts`). */
+export interface EndedRestore {
+  readonly kind: 'ended';
+  /** Null if it ended with an error, which `runLiveRestore` has only before it changes anything. */
+  readonly result: LiveRestoreResult | null;
+  /** See `ShownRestoreOptions.withoutData`. */
+  readonly withoutData: boolean;
+  readonly actions: RestoreCallerActions;
+  /** How often a restore failed in a row, this one included; null if this one did not fail. */
+  readonly failures: RestoreFailureCount | null;
+}
+
 /** What lies over the screens. A new object for every change. */
 export type ShownRestore =
   | {
@@ -31,25 +64,36 @@ export type ShownRestore =
       readonly percent: number | null;
       /** False from the marker on: a cancel does nothing any more (`onCommitting`). */
       readonly canCancel: boolean;
+      /** True from the user's cancel until the restore ended. */
+      readonly isCancelling: boolean;
     }
   /** It hangs for good, and only closing the app completely helps (`onStuck`). */
   | { readonly kind: 'stuck' }
-  /** It has ended; shown until `confirmShownRestore`. */
-  | {
-      readonly kind: 'ended';
-      /** Null if it ended with an error, which `runLiveRestore` has only before it changes anything. */
-      readonly result: LiveRestoreResult | null;
-    };
+  /** It has ended; shown until the user confirmed it or went on from it. */
+  | EndedRestore;
 
-/** What a restore tells while it runs. */
+/** What a restore tells while it runs, and the signal of the user's cancel. */
 export type RestoreProgress = Pick<
   LiveRestoreRequest,
-  'onWaitingForSave' | 'onProgress' | 'onCommitting' | 'onStuck'
+  'signal' | 'onWaitingForSave' | 'onProgress' | 'onCommitting' | 'onStuck'
 >;
+
+/** What a shown restore needs besides its run. */
+export interface ShownRestoreOptions {
+  /** Told that the run rejected, without the error, since its text may hold a path. */
+  readonly onError: () => void;
+  /** True for a restore where there was no data (`runRestoreWithoutData`): its ends need other texts. */
+  readonly withoutData: boolean;
+  readonly actions: RestoreCallerActions;
+}
 
 /** The shown restore of one runtime. */
 interface ShownRestoreSlot {
   shown: ShownRestore | null;
+  /** Aborts the `signal` of the latest run. */
+  abort: () => void;
+  /** The failures in a row, kept while the user goes on from one try to the next. */
+  failures: RestoreFailureCount | null;
   readonly listeners: Set<() => void>;
 }
 
@@ -66,7 +110,12 @@ export type ShownRestoreScope = Partial<Pick<typeof globalThis, typeof SLOT_PROP
 
 /** The slot of this runtime, created on first use. */
 function slotOf(scope: ShownRestoreScope): ShownRestoreSlot {
-  return (scope[SLOT_PROPERTY] ??= { shown: null, listeners: new Set() });
+  return (scope[SLOT_PROPERTY] ??= {
+    shown: null,
+    abort: () => undefined,
+    failures: null,
+    listeners: new Set(),
+  });
 }
 
 /** What lies over the screens now: the same object until it changes; null if nothing does. */
@@ -97,14 +146,13 @@ function show(slot: ShownRestoreSlot, shown: ShownRestore | null): void {
 
 /**
  * Runs `run` and shows it from this call on, until the user has confirmed its result. The promise
- * never rejects: an error of `run` ends as null, after `onError`, which gets no error since its text
- * may hold a path.
+ * never rejects: an error of `run` ends as null, after `onError`.
  *
  * @returns null, without calling `run`, while another restore is shown, its result included.
  */
 export function runShownRestore(
   run: (progress: RestoreProgress) => Promise<LiveRestoreResult>,
-  onError: () => void,
+  { onError, withoutData, actions }: ShownRestoreOptions,
   scope: ShownRestoreScope = globalThis,
 ): Promise<LiveRestoreResult | null> | null {
   const slot = slotOf(scope);
@@ -112,11 +160,17 @@ export function runShownRestore(
   const step = (next: RestoreStep, percent: number | null = null): void => {
     // Nothing brings back a cancel once it is gone, nor a restore that hangs.
     if (slot.shown?.kind !== 'running' || !slot.shown.canCancel) return;
+    const canCancel = next !== 'swapping';
+    // After a cancel no step says anything any more, except that it came too late.
+    if (slot.shown.isCancelling && canCancel) return;
     // The copy tells every chunk; only a new whole percent is worth drawing.
     if (slot.shown.step === next && slot.shown.percent === percent) return;
-    show(slot, { kind: 'running', step: next, percent, canCancel: next !== 'swapping' });
+    show(slot, { kind: 'running', step: next, percent, canCancel, isCancelling: false });
   };
+  const controller = new AbortController();
+  slot.abort = () => controller.abort();
   const progress: RestoreProgress = {
+    signal: controller.signal,
     onWaitingForSave: () => step('waiting-for-save'),
     onProgress: (copied, total) => {
       if (copied >= total) step('checking');
@@ -127,7 +181,13 @@ export function runShownRestore(
       if (slot.shown?.kind === 'running') show(slot, { kind: 'stuck' });
     },
   };
-  show(slot, { kind: 'running', step: 'starting', percent: null, canCancel: true });
+  show(slot, {
+    kind: 'running',
+    step: 'starting',
+    percent: null,
+    canCancel: true,
+    isCancelling: false,
+  });
   return (async () => {
     let result: LiveRestoreResult | null = null;
     try {
@@ -135,19 +195,59 @@ export function runShownRestore(
     } catch {
       onError();
     }
-    show(slot, { kind: 'ended', result });
+    slot.failures = countRestoreFailure(slot.failures, result?.outcome ?? null);
+    show(slot, { kind: 'ended', result, withoutData, actions, failures: slot.failures });
     return result;
   })();
 }
 
 /**
- * The user has read the result: the screens are free again. Does nothing if `shown` is not what is
- * shown now, so a second tap never confirms the result of a later restore.
+ * Cancels the running restore, also while it waits. Does nothing once a cancel has no effect any more,
+ * nor at a second call.
+ */
+export function cancelShownRestore(scope: ShownRestoreScope = globalThis): void {
+  const slot = slotOf(scope);
+  const { shown } = slot;
+  if (shown?.kind !== 'running' || !shown.canCancel || shown.isCancelling) return;
+  show(slot, { ...shown, isCancelling: true });
+  slot.abort();
+}
+
+/**
+ * The user has read the result and leaves the restore: the screens are free again, and the next failure
+ * counts as the first. Does nothing if `shown` is not what is shown now, so a second tap never confirms
+ * the result of a later restore.
  */
 export function confirmShownRestore(
   shown: ShownRestore,
   scope: ShownRestoreScope = globalThis,
 ): void {
   const slot = slotOf(scope);
-  if (slot.shown === shown && shown.kind === 'ended') show(slot, null);
+  if (slot.shown !== shown || shown.kind !== 'ended') return;
+  slot.failures = null;
+  show(slot, null);
+}
+
+/**
+ * The user goes on from the result with `action`: frees the screens like `confirmShownRestore`, but keeps
+ * the count of failures (ADR-0030 §2.3), and then runs what the caller passed. A second tap does nothing.
+ */
+export function continueFromShownRestore(
+  shown: EndedRestore,
+  action: RestoreCallerAction,
+  scope: ShownRestoreScope = globalThis,
+): void {
+  const slot = slotOf(scope);
+  if (slot.shown !== shown) return;
+  show(slot, null);
+  shown.actions[action]?.();
+}
+
+/**
+ * The user left the screen that starts restores: the next failure counts as the first. Does nothing while
+ * a restore is shown, since that restore builds the screens anew and nobody left.
+ */
+export function forgetRestoreFailures(scope: ShownRestoreScope = globalThis): void {
+  const slot = slotOf(scope);
+  if (slot.shown === null) slot.failures = null;
 }

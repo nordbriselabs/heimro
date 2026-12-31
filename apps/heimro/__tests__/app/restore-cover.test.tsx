@@ -23,7 +23,7 @@ import {
 } from '../../services/backup/shown-restore';
 import { useDataAccess } from '../../services/data-access/data-access-context';
 import { renewDataAccess } from '../../services/data-access/data-access-slot';
-import type { DatabaseStatus } from '../../services/database/start-database';
+import type { DatabaseStatus, StartedDatabase } from '../../services/database/start-database';
 
 /** The listeners of Android's back button; the newest is asked first. */
 const mockBackListeners: (() => boolean | null | undefined)[] = [];
@@ -62,9 +62,22 @@ jest.mock('../../modules/stored-file-stat/self-test-menu', () => ({
 }));
 
 const RUNNING = 'Backup wird wiederhergestellt';
-const ENDED = 'Wiederherstellung beendet';
+const ENDED = 'Wiederherstellung abgebrochen';
 const HIDDEN = { includeHiddenElements: true } as const;
 const RESULT: LiveRestoreResult = { outcome: { status: 'cancelled' }, database: undefined };
+/** The message reads only `status` of a start. */
+const READY = { status: { kind: 'ready' } } as unknown as StartedDatabase;
+const RESTORED: LiveRestoreResult = {
+  outcome: {
+    status: 'restored',
+    missingFiles: 0,
+    started: READY,
+    protection: { missingFiles: 0, protectedFolders: [], warnings: [] },
+  },
+  database: READY,
+};
+const RESTORED_TITLE = 'Backup wiederhergestellt';
+const RESTORED_TEXT = 'Heimro zeigt jetzt die Daten aus dem Backup.';
 
 /** A screen with input, which shows which data it is over. */
 function Home() {
@@ -111,11 +124,11 @@ const startRestore = () =>
         progress = told;
         return new Promise((resolve) => (end = resolve));
       },
-      () => undefined,
+      { onError: () => undefined, withoutData: false, actions: {} },
     );
   });
 
-const endRestore = () => act(async () => end(RESULT));
+const endRestore = (result = RESULT) => act(async () => end(result));
 
 /** As a restore does once the slot holds another start. */
 const renew = () =>
@@ -156,7 +169,9 @@ describe('the cover', () => {
     expect(screen.getByRole('header', { name: RUNNING })).toBeOnTheScreen();
     expect(screen.getByText(/Heimro bitte offen lassen/)).toBeOnTheScreen();
     expect(dismiss).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.getAllByRole('button')).toEqual([
+      screen.getByRole('button', { name: 'Abbrechen' }),
+    ]);
     expect(screen.queryByLabelText('Name')).toBeNull();
 
     await endRestore();
@@ -330,11 +345,12 @@ describe('screens that are built anew during a restore', () => {
     expect(screen.getByText('Daten: rollback-failed', HIDDEN)).toBeOnTheScreen();
     expect(screen.queryByText('Daten: rollback-failed')).toBeNull();
     expect(screen.getByText(RUNNING)).toBeOnTheScreen();
-    await endRestore();
+    await endRestore(RESTORED);
 
-    expect(screen.getByText(ENDED)).toBeOnTheScreen();
+    expect(screen.getAllByText(RESTORED_TITLE)).toHaveLength(1);
+    expect(screen.getByText(RESTORED_TEXT)).toBeOnTheScreen();
     await fireEvent.press(screen.getByRole('button', { name: 'Weiter' }));
-    expect(screen.queryByText(ENDED)).toBeNull();
+    expect(screen.queryByText(RESTORED_TITLE)).toBeNull();
     expect(screen.getByText('Daten: rollback-failed')).toBeOnTheScreen();
     expect(screen.getByLabelText('Name').props.value).toBe('');
   });
@@ -354,9 +370,10 @@ describe('screens that are built anew during a restore', () => {
     await act(() => void reloaded());
     expect(screen.getByText(RUNNING)).toBeOnTheScreen();
     await renew();
-    await endRestore();
+    await endRestore(RESTORED);
     await act(() => void reloaded());
-    expect(screen.getByText(ENDED)).toBeOnTheScreen();
+    expect(screen.getAllByText(RESTORED_TITLE)).toHaveLength(1);
+    expect(screen.getByText(RESTORED_TEXT)).toBeOnTheScreen();
 
     // Even if everything is mounted again.
     await app.unmount();
@@ -365,7 +382,7 @@ describe('screens that are built anew during a restore', () => {
     await renew();
     await act(() => void reloaded());
 
-    expect(screen.queryByText(ENDED)).toBeNull();
+    expect(screen.queryByText(RESTORED_TITLE)).toBeNull();
     expect(shownRestore()).toBeNull();
   });
 });

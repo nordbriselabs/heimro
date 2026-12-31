@@ -529,7 +529,8 @@ same code, does not apply to the failures below. Their message never offers "And
 
 - every failure of R8, whatever its code: the safety backup of the data that is there now;
 - `insufficient-storage`, in R1–R7 as well as in R8;
-- `restoreMarkerWriteFailed` of R9: `restore.json` could not be written.
+- `restoreMarkerWriteFailed`: R9 failed before anything was committed, for example because `restore.json` could not
+  be written.
 
 **Why.** Amendment 10 is for failures where the picked copy may be at fault. In R8 and R9 that copy has passed every
 check, and too little storage is a matter of the device. Another copy would most likely fail the same way, and

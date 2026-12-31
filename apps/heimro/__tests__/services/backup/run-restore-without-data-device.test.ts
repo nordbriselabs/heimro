@@ -503,10 +503,10 @@ describe('a restore without existing data', () => {
   });
 
   it('is shown over the screens like every restore', async () => {
-    const result = await startLiveRestoreWithoutData(request());
+    const result = await startLiveRestoreWithoutData(request(), {});
 
     expect(result?.outcome.status).toBe('restored');
-    expect(shownRestore()).toEqual({ kind: 'ended', result });
+    expect(shownRestore()).toMatchObject({ kind: 'ended', result, withoutData: true });
   });
 });
 

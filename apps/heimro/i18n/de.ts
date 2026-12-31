@@ -2317,7 +2317,7 @@ export const de = {
     running: {
       title: 'Backup wird wiederhergestellt',
       message:
-        'Das kann bei vielen Fotos einige Minuten dauern. Heimro bitte offen lassen, bis hier steht, dass die Wiederherstellung beendet ist.',
+        'Das kann bei vielen Fotos einige Minuten dauern. Heimro bitte offen lassen, bis hier das Ergebnis steht.',
     },
     step: {
       starting: 'Die Wiederherstellung wird vorbereitet …',
@@ -2326,6 +2326,8 @@ export const de = {
       checking: 'Das Backup wird geprüft, und die bisherigen Daten werden gesichert …',
       swapping: 'Die Daten werden ausgetauscht …',
     },
+    cancel: 'Abbrechen',
+    cancelling: 'Die Wiederherstellung wird abgebrochen …',
     noCancel: 'Abbrechen geht jetzt nicht mehr.',
     // Never "unchanged": it can hang after the data was exchanged as well.
     stuck: {
@@ -2333,7 +2335,8 @@ export const de = {
       message:
         'Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Heimro stellt dabei fest, welche Daten gelten. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
     },
-    // The same for every outcome until each has its own text (#289), so it names none.
+    // Only after a restore where there was no data, for every end without a text of its own yet (#518), so
+    // it names none.
     ended: {
       title: 'Wiederherstellung beendet',
       message:
