@@ -6,9 +6,9 @@
  * ADR-0058), they cannot be changed. Leaving always asks first: the photo is nowhere else.
  */
 import { vendorOfContact, type EntityId } from '@nordbrise/home-core';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Image, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 
 import type { VerifiedJpeg } from '../../domain/photos/verified-jpeg';
 import { format } from '../../i18n/format';
@@ -18,6 +18,7 @@ import { documentSaveFailureMessage } from '../../services/documents/document-sa
 import type { PickedPdf } from '../../services/documents/picked-pdf';
 import { megabytesRoundedUp } from '../../services/storage-megabytes';
 import { announcementOf, MessageBox } from '../backup/message-box';
+import { PhotoPreview } from '../photos/photo-preview';
 import { PhotoProgress } from '../photos/photo-progress';
 import { canPickAgain, canRetrySave, saveFailureBox } from '../photos/save-failure-box';
 import { useDiscardQuestion, type DiscardQuestion } from '../photos/use-discard-question';
@@ -29,7 +30,6 @@ import { useAnnouncement } from '../ui/save-failure';
 import { colors, fontSize } from '../ui/theme';
 import { useManageStorage } from '../ui/use-manage-storage';
 import { DocumentFields, refusedFieldNames } from './document-fields';
-import { jpegDataUri } from './jpeg-data-uri';
 import { useDocumentLinkChoices } from './link-choices';
 import { EMPTY_DOCUMENT_INPUT, linkIssues, readNewDocument } from './new-document';
 import { PdfPickFailure } from './pdf-pick-failure';
@@ -183,7 +183,11 @@ export function NewDocumentForm({
             })}
           </Text>
         ) : (
-          <PhotoPreview photo={file.photo} />
+          <PhotoPreview
+            photo={file.photo}
+            label={t('newDocument.preview')}
+            failedText={t('newDocument.previewFailed')}
+          />
         )}
         <DocumentFields
           input={input}
@@ -222,31 +226,7 @@ export function NewDocumentForm({
   );
 }
 
-/** The photo as it will be stored, from memory: it is in no file yet. */
-function PhotoPreview({ photo }: { readonly photo: VerifiedJpeg }) {
-  const { t } = useTranslation();
-  const uri = useMemo(() => jpegDataUri(photo), [photo]);
-  const [failed, setFailed] = useState(false);
-  if (failed) return <Text>{t('newDocument.previewFailed')}</Text>;
-  return (
-    <Image
-      source={{ uri }}
-      style={styles.preview}
-      resizeMode="contain"
-      // Android: decodes only as many pixels as the preview needs.
-      resizeMethod="resize"
-      accessible
-      accessibilityRole="image"
-      accessibilityLabel={t('newDocument.preview')}
-      accessibilityIgnoresInvertColors
-      // The event can hold the URI, and with it the photo, so it goes nowhere.
-      onError={() => setFailed(true)}
-    />
-  );
-}
-
 const styles = StyleSheet.create({
   frame: { flex: 1, padding: 24 },
   pdf: { fontSize: fontSize.entry, color: colors.text },
-  preview: { alignSelf: 'stretch', height: 240, borderRadius: 8, backgroundColor: '#ECEEF1' },
 });

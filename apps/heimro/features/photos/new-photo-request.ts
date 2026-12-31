@@ -7,6 +7,7 @@
 import type { EntityId } from '@nordbrise/home-core';
 import { router } from 'expo-router';
 
+import { processCapturedPhotoOnDevice } from '../../services/photos/expo-photo-pipeline';
 import type { PendingPhoto } from '../../services/photos/pick-photo';
 
 /** The route of a new photo without a given Wall. */
@@ -26,10 +27,24 @@ let requested: NewPhotoRequest | null = null;
  * Opens the camera, or goes on with the `pending` photo. A button calls it through the lock of the
  * screen (`useOpenOnce`), which its other buttons share: a double tap, or a tap on another button right
  * after, must not open a second screen.
+ *
+ * A request that no screen has taken yet is dropped, and the screen it is opening takes this one: a
+ * second screen would find none, and its way back would close both. If the screen cannot be opened,
+ * this request is dropped too, and the error goes on to the caller.
  */
 export function requestNewPhoto(request: NewPhotoRequest): void {
+  const replaced = takeNewPhotoRequest();
+  if (replaced !== null) void dropNewPhotoRequest(replaced);
   requested = request;
-  router.push(NEW_PHOTO_ROUTE);
+  try {
+    // `navigate` opens the screen only if it is not in front, for example if its first way got lost.
+    if (replaced === null) router.push(NEW_PHOTO_ROUTE);
+    else router.navigate(NEW_PHOTO_ROUTE);
+  } catch (error) {
+    requested = null;
+    void dropNewPhotoRequest(request);
+    throw error;
+  }
 }
 
 /** The request this screen was opened with, at most once per request; null for a link. */
@@ -37,4 +52,19 @@ export function takeNewPhotoRequest(): NewPhotoRequest | null {
   const taken = requested;
   requested = null;
   return taken;
+}
+
+/**
+ * For a request nobody goes on with: removes the copy of its photo from the cache at once, which
+ * holds the original's EXIF and GPS data (#706). Only processing moves and deletes that file
+ * (ADR-0027 §8), so it runs and its result is dropped, as `usePhotoCapture` does with a photo that is
+ * not wanted any more. Never rejects, and nobody needs to wait for it.
+ */
+export async function dropNewPhotoRequest({ pending }: NewPhotoRequest): Promise<void> {
+  if (pending?.kind !== 'picked') return;
+  try {
+    await processCapturedPhotoOnDevice(pending.image);
+  } catch {
+    // The error can name the file, so it goes nowhere; the next start cleanup removes what is left.
+  }
 }

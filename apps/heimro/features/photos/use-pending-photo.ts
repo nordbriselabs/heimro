@@ -15,9 +15,15 @@ export function usePendingPhoto(mayOffer: boolean): void {
     let isCurrent = true;
     const offer = async (): Promise<void> => {
       const pending = await takePendingPhoto(() => isCurrent);
-      // Also if the screens changed meanwhile: only the screen processes the photo, which removes its
-      // copy from the cache.
-      if (pending !== null) requestNewPhoto({ roomId: null, pending });
+      if (pending === null) return;
+      try {
+        // Also if the screens changed meanwhile: whoever gets the request, or drops it, removes the
+        // photo's copy from the cache.
+        requestNewPhoto({ roomId: null, pending });
+      } catch {
+        // No screen could be opened. The copy is dropped with the request, the photo is still in the
+        // gallery, and the app goes on as if none was picked.
+      }
     };
     void offer();
     return () => {

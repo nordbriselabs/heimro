@@ -521,6 +521,10 @@ export const de = {
   // names are the user's; they go in as values, never as keys. The date comes formatted.
   photoSaveStep: {
     title: 'Foto speichern',
+    // Only for a photo picked before Android ended the app. Read by screen readers for the photo.
+    preview: 'Das ausgewählte Foto',
+    previewFailed:
+      'Heimro kann das Foto hier nicht anzeigen. Es ist trotzdem da und lässt sich speichern.',
     wall: 'Wand: {{name}}',
     room: 'Raum: {{room}}, {{floor}}',
     changeWall: 'Andere Wand wählen',

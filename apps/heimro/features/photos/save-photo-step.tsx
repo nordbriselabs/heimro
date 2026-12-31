@@ -24,6 +24,7 @@ import { KeyboardAwareScroll } from '../ui/keyboard-aware-scroll';
 import { useAnnouncement } from '../ui/save-failure';
 import { useManageStorage } from '../ui/use-manage-storage';
 import { noteIssueText } from './photo-edit-issue';
+import { PhotoPreview } from './photo-preview';
 import { PhotoProgress } from './photo-progress';
 import { canRetrySave, saveFailureBox } from './save-failure-box';
 import { StageChoice } from './stage-choice';
@@ -43,6 +44,8 @@ export interface SavePhotoStepProps {
   readonly wall: Wall | null;
   /** Without a `wall`: the Room whose Walls are offered in place of the last used Wall. */
   readonly inRoomId?: EntityId | null;
+  /** Shows the photo: the step opened by itself, so the user does not know which one it is (#706). */
+  readonly isPhotoShown?: boolean;
   /** The data access the Wall was read from. */
   readonly access: ReadyDataAccess;
   readonly service: Pick<PhotoCaptureService, 'openSave' | 'openStorageSettings'>;
@@ -68,6 +71,7 @@ export function SavePhotoStep({
   photo,
   wall,
   inRoomId = null,
+  isPhotoShown = false,
   access,
   service,
   onSaved,
@@ -150,6 +154,13 @@ export function SavePhotoStep({
         <Text accessibilityRole="header" style={styles.title}>
           {t('photoSaveStep.title')}
         </Text>
+        {isPhotoShown ? (
+          <PhotoPreview
+            photo={photo.jpeg}
+            label={t('photoSaveStep.preview')}
+            failedText={t('photoSaveStep.previewFailed')}
+          />
+        ) : null}
         <WallChoiceField
           control={walls}
           disabled={isLocked}

@@ -7,7 +7,9 @@
  * link instead of the button, the screen goes to the overview.
  *
  * A photo that was picked before Android ended the app (#537) starts here without the camera. It opens
- * by itself, so given up it leads back to the page the user was on.
+ * by itself, so the save step shows which photo it is, and given up it leads back to the page below: the
+ * one the user was on in the Home tab. From another tab it leads to the Home tab as well; the other tab
+ * keeps its page and its input (#706).
  */
 import type { EntityId } from '@nordbrise/home-core';
 import { router, useIsFocused } from 'expo-router';
@@ -18,7 +20,11 @@ import { StyleSheet, View } from 'react-native';
 import type { ReadyDataAccess } from '../../services/data-access/data-access';
 import { useDataAccess } from '../../services/data-access/data-access-context';
 import { spacing } from '../ui/theme';
-import { takeNewPhotoRequest, type NewPhotoRequest } from './new-photo-request';
+import {
+  dropNewPhotoRequest,
+  takeNewPhotoRequest,
+  type NewPhotoRequest,
+} from './new-photo-request';
 import { isCaptureShown, PhotoCaptureView } from './photo-capture-view';
 import { PhotoProgress } from './photo-progress';
 import { SavePhotoStep } from './save-photo-step';
@@ -51,11 +57,12 @@ export function NewPhotoScreen({ service }: NewPhotoScreenProps) {
   const [savedTo, setSavedTo] = useState<EntityId | null>(null);
 
   useEffect(() => {
-    // The overview explains why there is no data, so nothing is said here.
     const request = takeNewPhotoRequest();
-    if (request !== null && access.kind === 'ready') {
+    if (request !== null) {
       const { roomId, pending } = request;
-      if (pending === undefined) openCamera({ roomId, access });
+      // The overview explains why there is no data, so nothing is said here.
+      if (access.kind !== 'ready') void dropNewPhotoRequest(request);
+      else if (pending === undefined) openCamera({ roomId, access });
       else {
         startWith({ roomId, access }, pending);
         setOpenedByItself(true);
@@ -83,6 +90,7 @@ export function NewPhotoScreen({ service }: NewPhotoScreenProps) {
             photo={photo}
             wall={null}
             inRoomId={target.roomId}
+            isPhotoShown={openedByItself}
             access={target.access}
             service={service}
             onSaved={(wallId) => {

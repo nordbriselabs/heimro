@@ -388,21 +388,30 @@ proposes the wording that matches question 1 to the founder.
     `takePendingPhoto` calls `getPendingResultAsync`. The start does not wait for it. A photo takes the
     way of every gallery photo: the processing phase, then the save step without a given wall; nothing
     is stored before "Speichern". One that cannot be loaded gets the text of `not-loaded` (§5). The
-    route carries nothing of the photo, and no text of the library is kept. Given up, the screen leads
-    back to the page the user was on, which may hold input.
+    route carries nothing of the photo, and no text of the library is kept. The save step shows the
+    processed photo from memory, because it opened by itself and the photo may have been meant for a
+    document (#706). Given up, the screen leads back to the page below it in the Home tab, which may
+    hold input. If the user was in another tab, it leads to the Home tab too; that tab keeps its page
+    and its input.
+  - **The copy never waits for the next start (#706).** If the data is gone when the screen takes the
+    request, if another request replaces it before that, or if the screen cannot be opened, the photo
+    still goes through the processing phase, which deletes the copy, and the result is dropped.
   - **If Android ends only the activity, the call of the picker never answers.** `ON_DESTROY` drops
     its callback (`unregister` in `AppContextActivityResultRegistry.kt`), and nothing else resumes the
     waiting coroutine. The new activity registers its contracts under new keys, so the result stays
-    under the old one and never reaches `getPendingResultAsync` either: that photo is lost to the app
-    and still in the gallery. The flag `isPickerOpen` stays set, so the library refuses the next call
-    as `canceled`; the `finally` around that refusal clears the flag. So `pickPhotoFromGallery` opens
-    the picker once more if a call was refused while an earlier one has no answer, on Android only.
+    under the old one and does not reach `getPendingResultAsync` either while this process runs: that
+    photo is lost to the app and still in the gallery. Only if the process ends as well and the app
+    starts again within five minutes can the library still hand it over, and Heimro then offers it.
+    The flag `isPickerOpen` stays set, so the library refuses the next call as `canceled`; the
+    `finally` around that refusal clears the flag. So `pickPhotoFromGallery` opens the picker once more
+    if a call was refused while an earlier one has no answer, on Android only.
   - **What remains.** The registry stores what it needs to recognise a result only when the activity is
     destroyed, for five minutes, and React Native drops a result that arrives before its context
     exists. If the system ends the process without destroying the activity first, or the context is too
     late, the library has no photo to give, and the app starts as if none was picked. How often that
     happens only a device can show. Whether a photo was meant for a document is not known either; it is
-    offered for a wall.
+    offered for a wall. If the library fails while it copies the photo, it names no file, so a partial
+    copy can stay in `<cache>/ImagePicker/` until step 1a of the next start.
   - Rejected: restarting the JavaScript runtime to free the picker (`reloadAppAsync`): ADR-0046 relies
     on the app never doing that.
 - **Unit tests (Jest, no mock of the byte step):** synthetic JPEGs built byte by byte in the test
