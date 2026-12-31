@@ -62,6 +62,10 @@ const OLDER_SHAREABLE: PreviousManualBackup = {
   olderShareable: { takenAt: OLDER_TAKEN_AT, shareablePath: OLDER_ZIP },
 };
 
+// The first ms no `Date` can hold: a folder can have this name, but no date can show it (#686).
+const NO_DATE_MS = 8.64e15 + 1;
+const NO_DATE_ZIP = `${FAKE_DOCUMENT_DIRECTORY}/backups/manual/${NO_DATE_MS}/Heimro-Backup.zip`;
+
 /** An `ask` that answers with `choices` in order and records every dialog it was shown. */
 function scriptedAsk(...choices: string[]) {
   const shown: Dialog<string>[] = [];
@@ -144,7 +148,7 @@ describe('safeModeBackupConfirmation', () => {
 
     expect(dialog?.title).toBe(CONFIRMATION_TITLE);
     expect(dialog?.message).toBe(
-      `Auf diesem Gerät liegen ein Backup vom Dienstag, 1. Dezember 2026 und ein älteres vom Sonntag, 1. November 2026. Ein neues Backup löscht die vorherigen Backups, außer sie enthalten vielleicht Fotos oder Dokumente, die auf dem Gerät fehlen, oder stammen vielleicht aus anderen Daten. Diese Version von Heimro kann das neue Backup vielleicht nicht wiederherstellen, die vorherigen vielleicht schon. Heimro kann das Backup vom Dienstag, 1. Dezember 2026 gerade nicht lesen und deshalb nicht zum Teilen anbieten. Das ältere vom Sonntag, 1. November 2026 deshalb zuerst teilen und sicher ablegen, zum Beispiel auf einem Computer. Um auch das vom Dienstag, 1. Dezember 2026 zu behalten, abbrechen und ${CLOSE_HEIMRO} und das Backup erneut starten.`,
+      `Auf diesem Gerät liegen ein Backup vom Dienstag, 1. Dezember 2026 und ein älteres vom Sonntag, 1. November 2026. Ein neues Backup löscht die vorherigen Backups, außer sie enthalten vielleicht Fotos oder Dokumente, die auf dem Gerät fehlen, oder stammen vielleicht aus anderen Daten. Diese Version von Heimro kann das neue Backup vielleicht nicht wiederherstellen, die vorherigen vielleicht schon. Heimro kann das Backup vom Dienstag, 1. Dezember 2026 gerade nicht lesen und deshalb nicht zum Teilen anbieten. Das ältere vom Sonntag, 1. November 2026 deshalb zuerst teilen und sicher ablegen, zum Beispiel auf einem Computer. Um auch das Backup vom Dienstag, 1. Dezember 2026 zu behalten, abbrechen und ${CLOSE_HEIMRO} und das Backup erneut starten.`,
     );
     expect(labelsOf(dialog)).toEqual([
       ['share-previous', 'Älteres teilen', 'default'],
@@ -161,6 +165,45 @@ describe('safeModeBackupConfirmation', () => {
       `Heimro konnte nicht prüfen, ob auf diesem Gerät schon ein Backup liegt. Ein neues Backup löscht ein vorheriges, außer es enthält vielleicht Fotos oder Dokumente, die auf dem Gerät fehlen, oder stammt vielleicht aus anderen Daten. Diese Version von Heimro kann das neue Backup vielleicht nicht wiederherstellen. Um ein vorheriges Backup zu behalten, abbrechen und ${CLOSE_HEIMRO} und das Backup erneut starten.`,
     );
     expect(labelsOf(dialog)?.map(([choice]) => choice)).toEqual(['cancel', 'create-backup']);
+  });
+
+  it.each([
+    ['one to share', NO_DATE_ZIP],
+    ['one that cannot be read', null],
+  ])('says that the date is unknown for a time no date can show: %s', (_case, shareablePath) => {
+    const dialog = safeModeBackupConfirmation(
+      { kind: 'found', takenAt: NO_DATE_MS, shareablePath },
+      TEXTS,
+    );
+
+    expect(dialog?.message).toContain(
+      'Auf diesem Gerät liegt ein Backup (Datum unbekannt). Ein neues Backup löscht es,',
+    );
+  });
+
+  it('says that the newest date is unknown next to an older one with a date', () => {
+    const dialog = safeModeBackupConfirmation({ ...OLDER_SHAREABLE, takenAt: NO_DATE_MS }, TEXTS);
+
+    expect(dialog?.message).toContain(
+      'liegen ein Backup (Datum unbekannt) und ein älteres vom Sonntag, 1. November 2026.',
+    );
+    expect(dialog?.message).toContain('Heimro kann das Backup (Datum unbekannt) gerade nicht');
+    expect(dialog?.message).toContain('Um auch das Backup (Datum unbekannt) zu behalten');
+  });
+
+  it('says that the older date is unknown too', () => {
+    const dialog = safeModeBackupConfirmation(
+      {
+        kind: 'found',
+        takenAt: NO_DATE_MS + 1,
+        shareablePath: null,
+        olderShareable: { takenAt: NO_DATE_MS, shareablePath: NO_DATE_ZIP },
+      },
+      TEXTS,
+    );
+
+    expect(dialog?.message).toContain('und ein älteres (Datum unbekannt).');
+    expect(dialog?.message).toContain('Das ältere (Datum unbekannt) deshalb zuerst teilen');
   });
 
   it('formats the date with the formatter it is given', () => {
@@ -188,6 +231,15 @@ describe('afterShareConfirmation', () => {
     ]);
     expect(dialog.dismissChoice).toBe('cancel');
   });
+
+  it.each([false, true])(
+    'says that the date is unknown for a time no date can show (older: %s)',
+    (older) => {
+      expect(afterShareConfirmation(NO_DATE_MS, TEXTS, older).message).toContain(
+        'Ist das Backup (Datum unbekannt) sicher abgelegt,',
+      );
+    },
+  );
 
   it('says that the new backup deletes more than one after sharing the older backup', () => {
     const dialog = afterShareConfirmation(OLDER_TAKEN_AT, TEXTS, true);

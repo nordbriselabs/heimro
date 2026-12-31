@@ -769,12 +769,12 @@ describe('a backup after a restore', () => {
 describe('a backup after a failed database start', () => {
   const PREVIOUS = 'backups/manual/1796083200000';
 
-  function addPreviousBackup(): string {
-    for (const folder of ['backups', 'backups/manual', PREVIOUS]) makeFolder(inDocuments(folder));
-    const path = inDocuments(`${PREVIOUS}/Heimro-Backup-2026-12-01.zip`);
+  function addPreviousBackup(previous = PREVIOUS): string {
+    for (const folder of ['backups', 'backups/manual', previous]) makeFolder(inDocuments(folder));
+    const path = inDocuments(`${previous}/Heimro-Backup-2026-12-01.zip`);
     writeBytes(path, storedZip());
     // Made from the same database, or it would stay (ADR-0054).
-    writeBytes(inDocuments(`${PREVIOUS}/${originFile()}`), new Uint8Array());
+    writeBytes(inDocuments(`${previous}/${originFile()}`), new Uint8Array());
     return path;
   }
 
@@ -806,6 +806,29 @@ describe('a backup after a failed database start', () => {
       expect.stringMatching(/\.zip$/),
       `backups/manual/${backup.takenAt}/${originFile()}`,
     ]);
+  });
+
+  it('asks and creates the backup next to a folder whose time no date can show (#686)', async () => {
+    failStart();
+    const noDate = `backups/manual/${8.64e15 + 1}`;
+    addPreviousBackup(noDate);
+    const messages: string[] = [];
+    const answers = ['share-previous', 'create-backup'];
+    const ask: AskDialog = (dialog) => {
+      messages.push(dialog.message);
+      const answer = answers.shift();
+      const button = dialog.buttons.find(({ choice }) => choice === answer);
+      return Promise.resolve(button?.choice ?? dialog.dismissChoice);
+    };
+
+    const backup = createdBackup(await service.createLiveManualBackup(request({ ask })));
+
+    expect(messages).toEqual([
+      expect.stringContaining('liegt ein Backup (Datum unbekannt).'),
+      expect.stringContaining('Ist das Backup (Datum unbekannt) sicher abgelegt'),
+    ]);
+    expect(isIntact(backup.zipPath)).toBe(true);
+    expect(container().documentEntries()).not.toContain(noDate);
   });
 
   it('leaves everything as it is when the user says no', async () => {

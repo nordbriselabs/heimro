@@ -2189,14 +2189,17 @@ export const de = {
   // ADR-0012 §6 and B8): the new backup replaces it, and this version may not restore the new one.
   safeModeBackupConfirmation: {
     title: 'Vorheriges Backup ersetzen?',
+    // The texts below hold one of these two as `dated` and `olderDated` (#686).
+    dated: 'vom {{date}}',
+    dateUnknown: '(Datum unbekannt)',
     message: {
       shareable:
-        'Auf diesem Gerät liegt ein Backup vom {{date}}. Ein neues Backup löscht es, außer es enthält vielleicht Fotos oder Dokumente, die auf dem Gerät fehlen, oder stammt vielleicht aus anderen Daten. Diese Version von Heimro kann das neue Backup vielleicht nicht wiederherstellen, das vorherige vielleicht schon. Das vorherige deshalb zuerst teilen und sicher ablegen, zum Beispiel auf einem Computer.',
+        'Auf diesem Gerät liegt ein Backup {{dated}}. Ein neues Backup löscht es, außer es enthält vielleicht Fotos oder Dokumente, die auf dem Gerät fehlen, oder stammt vielleicht aus anderen Daten. Diese Version von Heimro kann das neue Backup vielleicht nicht wiederherstellen, das vorherige vielleicht schon. Das vorherige deshalb zuerst teilen und sicher ablegen, zum Beispiel auf einem Computer.',
       notShareable:
-        'Auf diesem Gerät liegt ein Backup vom {{date}}. Ein neues Backup löscht es, außer es enthält vielleicht Fotos oder Dokumente, die auf dem Gerät fehlen, oder stammt vielleicht aus anderen Daten. Diese Version von Heimro kann das neue Backup vielleicht nicht wiederherstellen, das vorherige vielleicht schon. Heimro kann das vorherige gerade nicht lesen und deshalb nicht zum Teilen anbieten. Um es zu behalten, abbrechen und Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und das Backup erneut starten.',
+        'Auf diesem Gerät liegt ein Backup {{dated}}. Ein neues Backup löscht es, außer es enthält vielleicht Fotos oder Dokumente, die auf dem Gerät fehlen, oder stammt vielleicht aus anderen Daten. Diese Version von Heimro kann das neue Backup vielleicht nicht wiederherstellen, das vorherige vielleicht schon. Heimro kann das vorherige gerade nicht lesen und deshalb nicht zum Teilen anbieten. Um es zu behalten, abbrechen und Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und das Backup erneut starten.',
       // The newest backup that goes cannot be read, an older one that goes too can (#124).
       olderShareable:
-        'Auf diesem Gerät liegen ein Backup vom {{date}} und ein älteres vom {{olderDate}}. Ein neues Backup löscht die vorherigen Backups, außer sie enthalten vielleicht Fotos oder Dokumente, die auf dem Gerät fehlen, oder stammen vielleicht aus anderen Daten. Diese Version von Heimro kann das neue Backup vielleicht nicht wiederherstellen, die vorherigen vielleicht schon. Heimro kann das Backup vom {{date}} gerade nicht lesen und deshalb nicht zum Teilen anbieten. Das ältere vom {{olderDate}} deshalb zuerst teilen und sicher ablegen, zum Beispiel auf einem Computer. Um auch das vom {{date}} zu behalten, abbrechen und Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und das Backup erneut starten.',
+        'Auf diesem Gerät liegen ein Backup {{dated}} und ein älteres {{olderDated}}. Ein neues Backup löscht die vorherigen Backups, außer sie enthalten vielleicht Fotos oder Dokumente, die auf dem Gerät fehlen, oder stammen vielleicht aus anderen Daten. Diese Version von Heimro kann das neue Backup vielleicht nicht wiederherstellen, die vorherigen vielleicht schon. Heimro kann das Backup {{dated}} gerade nicht lesen und deshalb nicht zum Teilen anbieten. Das ältere {{olderDated}} deshalb zuerst teilen und sicher ablegen, zum Beispiel auf einem Computer. Um auch das Backup {{dated}} zu behalten, abbrechen und Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und das Backup erneut starten.',
       unknown:
         'Heimro konnte nicht prüfen, ob auf diesem Gerät schon ein Backup liegt. Ein neues Backup löscht ein vorheriges, außer es enthält vielleicht Fotos oder Dokumente, die auf dem Gerät fehlen, oder stammt vielleicht aus anderen Daten. Diese Version von Heimro kann das neue Backup vielleicht nicht wiederherstellen. Um ein vorheriges Backup zu behalten, abbrechen und Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und das Backup erneut starten.',
     },
@@ -2205,10 +2208,10 @@ export const de = {
     afterShare: {
       title: 'Vorheriges Backup sicher abgelegt?',
       message:
-        'Ist das Backup vom {{date}} sicher abgelegt, zum Beispiel auf einem Computer? Erst dann das neue Backup erstellen. Es löscht das vorherige auf diesem Gerät, außer es enthält vielleicht Fotos oder Dokumente, die auf dem Gerät fehlen, oder stammt vielleicht aus anderen Daten.',
+        'Ist das Backup {{dated}} sicher abgelegt, zum Beispiel auf einem Computer? Erst dann das neue Backup erstellen. Es löscht das vorherige auf diesem Gerät, außer es enthält vielleicht Fotos oder Dokumente, die auf dem Gerät fehlen, oder stammt vielleicht aus anderen Daten.',
       // After sharing the older backup of `message.olderShareable` (#124).
       messageOlder:
-        'Ist das Backup vom {{date}} sicher abgelegt, zum Beispiel auf einem Computer? Erst dann das neue Backup erstellen. Es löscht die vorherigen Backups auf diesem Gerät, außer sie enthalten vielleicht Fotos oder Dokumente, die auf dem Gerät fehlen, oder stammen vielleicht aus anderen Daten.',
+        'Ist das Backup {{dated}} sicher abgelegt, zum Beispiel auf einem Computer? Erst dann das neue Backup erstellen. Es löscht die vorherigen Backups auf diesem Gerät, außer sie enthalten vielleicht Fotos oder Dokumente, die auf dem Gerät fehlen, oder stammen vielleicht aus anderen Daten.',
     },
     action: {
       sharePrevious: 'Vorheriges teilen',

@@ -15,6 +15,7 @@
  */
 import type { TFunction } from 'i18next';
 
+import { isKnownMoment } from '../../i18n/format';
 import type { AskDialog, Dialog, DialogButton } from '../dialog';
 import { nameOfError, type ReportBackup } from './backup-service';
 import type { PreviousManualBackup, ShareableManualBackup } from './previous-manual-backup';
@@ -27,6 +28,16 @@ export interface ConfirmationTextDeps {
   readonly t: TFunction;
   /** `format.dateLong` (`i18n/format.ts`), so the date follows the format locale. */
   readonly formatDate: (takenAt: number) => string;
+}
+
+/**
+ * What follows "Backup" in the texts: "vom <date>", or that the date is unknown if no date can show
+ * `takenAt`. A folder name can be such a number, and it must not stop the backup (#686).
+ */
+function datedText(takenAt: number, { t, formatDate }: ConfirmationTextDeps): string {
+  return isKnownMoment(takenAt)
+    ? t('safeModeBackupConfirmation.dated', { date: formatDate(takenAt) })
+    : t('safeModeBackupConfirmation.dateUnknown');
 }
 
 /** The buttons of a confirmation; `shareLabel` adds the share button first. */
@@ -72,25 +83,25 @@ export function safeModeBackupConfirmation(
       buttons: confirmationButtons(t, null),
     };
   }
-  const date = deps.formatDate(previous.takenAt);
+  const dated = datedText(previous.takenAt, deps);
   if (previous.shareablePath === null && previous.olderShareable !== undefined) {
-    const olderDate = deps.formatDate(previous.olderShareable.takenAt);
+    const olderDated = datedText(previous.olderShareable.takenAt, deps);
     return {
       ...base,
-      message: t('safeModeBackupConfirmation.message.olderShareable', { date, olderDate }),
+      message: t('safeModeBackupConfirmation.message.olderShareable', { dated, olderDated }),
       buttons: confirmationButtons(t, t('safeModeBackupConfirmation.action.shareOlder')),
     };
   }
   if (previous.shareablePath === null) {
     return {
       ...base,
-      message: t('safeModeBackupConfirmation.message.notShareable', { date }),
+      message: t('safeModeBackupConfirmation.message.notShareable', { dated }),
       buttons: confirmationButtons(t, null),
     };
   }
   return {
     ...base,
-    message: t('safeModeBackupConfirmation.message.shareable', { date }),
+    message: t('safeModeBackupConfirmation.message.shareable', { dated }),
     buttons: confirmationButtons(t, t('safeModeBackupConfirmation.action.sharePrevious')),
   };
 }
@@ -108,12 +119,12 @@ export function afterShareConfirmation(
   older = false,
 ): Dialog<ConfirmationChoice> {
   const { t } = deps;
-  const date = deps.formatDate(takenAt);
+  const dated = datedText(takenAt, deps);
   return {
     title: t('safeModeBackupConfirmation.afterShare.title'),
     message: older
-      ? t('safeModeBackupConfirmation.afterShare.messageOlder', { date })
-      : t('safeModeBackupConfirmation.afterShare.message', { date }),
+      ? t('safeModeBackupConfirmation.afterShare.messageOlder', { dated })
+      : t('safeModeBackupConfirmation.afterShare.message', { dated }),
     buttons: confirmationButtons(t, t('safeModeBackupConfirmation.action.shareAgain')),
     dismissChoice: 'cancel',
   };

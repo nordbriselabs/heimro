@@ -7,7 +7,7 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { format } from '../../i18n/format';
+import { format, isKnownMoment } from '../../i18n/format';
 import type {
   KeepReason,
   KeptBackup,
@@ -19,7 +19,7 @@ import { ActionButton } from '../ui/action-button';
 import { useAnnouncement } from '../ui/save-failure';
 import { colors, fontSize, spacing } from '../ui/theme';
 import { announcementOf, MessageBox, type Message } from './message-box';
-import { isKnownMoment, momentOf } from './moment';
+import { momentOf } from './moment';
 import type { ShareProgress } from './use-backup';
 import type { KeptBackupsState } from './use-kept-backups';
 
