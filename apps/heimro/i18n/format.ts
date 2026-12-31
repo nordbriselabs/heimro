@@ -26,6 +26,14 @@ export function resolveFormatLocale(locales: readonly Pick<Locale, 'regionCode'>
 }
 
 /**
+ * Whether `ms` is a time a date can show. The folder name of a backup can be any number, and
+ * `Intl.DateTimeFormat` throws for one a `Date` cannot hold.
+ */
+export function isKnownMoment(ms: number): boolean {
+  return !Number.isNaN(new Date(ms).getTime());
+}
+
+/**
  * Formats values for display only. Never compare, store or parse the strings they return.
  */
 export interface Formatters {

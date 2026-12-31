@@ -1,6 +1,6 @@
 import { describe, expect, it, jest } from '@jest/globals';
 
-import { createFormatters, format, resolveFormatLocale } from '../../i18n/format';
+import { createFormatters, format, isKnownMoment, resolveFormatLocale } from '../../i18n/format';
 
 // Intl separates amount and currency sign with a no-break space, not a plain one.
 const NBSP = '\u00A0';
@@ -168,6 +168,18 @@ describe('createFormatters', () => {
     expect(us.date(sunday)).toBe('11/22/2026');
     expect(us.number(1234.5)).toBe('1,234.5');
     expect(us.money(123456)).toBe('€1,234.56');
+  });
+});
+
+describe('isKnownMoment', () => {
+  it.each([0, sunday.getTime(), 8.64e15])('is true for %d, which a date can show', (ms) => {
+    expect(isKnownMoment(ms)).toBe(true);
+    expect(() => format.dateLong(ms)).not.toThrow();
+  });
+
+  it.each([8.64e15 + 1, Number.MAX_SAFE_INTEGER])('is false for %d, which would throw', (ms) => {
+    expect(isKnownMoment(ms)).toBe(false);
+    expect(() => format.dateLong(ms)).toThrow(RangeError);
   });
 });
 
