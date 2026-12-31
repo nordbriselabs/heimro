@@ -1,0 +1,176 @@
+/**
+ * The confirmation before a restore that replaces data (#511, ADR-0012 §6, ADR-0048 §5): what is
+ * replaced, and what becomes of the safety backup of an earlier restore. **Not for
+ * `runRestoreWithoutData`**, which has no data to replace.
+ *
+ * What it says of `safety.zip` follows P2 of `restore-swap.ts`:
+ * - It is deleted only once the restored data passed its check and the new safety backup takes its
+ *   place, so not if the restore fails or goes on without a safety backup.
+ * - If the user restores from it (`source` `safety-zip`), it stays under another name (ADR-0055 §4).
+ *   Nothing is lost then, so nothing is offered to share.
+ * - It may hold files that are missing now. No number: only R8 finds that out.
+ *
+ * A `kept-<ms>.zip` and the manual backups are not named: no restore deletes them.
+ *
+ * It only reads and asks. Nothing calls it yet: the button comes with #516.
+ */
+import type { TFunction } from 'i18next';
+
+import type { AskDialog } from '../dialog';
+import { megabytesRoundedUp } from '../storage-megabytes';
+import type { CancelSignal, ReportBackup } from './backup-service';
+import type { RestoreSource } from './restore-swap';
+import { SafetyBackupCopyError } from './safety-backup-copy';
+import type { SafetyBackupEntry, SafetyBackupList } from './safety-backup-list';
+import { askShareFirst, type QuestionText } from './share-first-question';
+
+/** What the texts are built with. */
+export interface RestoreConfirmationTextDeps {
+  readonly t: TFunction;
+  /** `format.number` (`i18n/format.ts`). */
+  readonly formatNumber: (value: number) => string;
+  /** The date and time of a backup, from ms UTC, as the backup screen shows them (`momentOf`). */
+  readonly formatMoment: (ms: number) => string;
+}
+
+/** What `confirmRestore` needs. */
+export interface ConfirmRestoreOptions {
+  /** What the user restores from; the same value goes to the restore. */
+  readonly source: RestoreSource;
+  /** `readSafetyBackups` on the device. */
+  readonly readSafetyBackups: () => Promise<SafetyBackupList>;
+  readonly ask: AskDialog;
+  /**
+   * Makes the one-time copy of `safety.zip` and opens the share dialog for it (`copyLiveSafetyBackup`,
+   * `shareLiveSafetyBackupCopy`); never shares `safety.zip` itself. Rejects as these do. The copy takes
+   * the data lock, which the restore does not hold yet.
+   */
+  readonly shareSafetyBackup: () => Promise<void>;
+  /** Aborted when the user leaves the screen: that is a no. */
+  readonly signal: CancelSignal;
+  readonly texts: RestoreConfirmationTextDeps;
+  readonly report: ReportBackup;
+}
+
+/** What is known of `safety.zip`. */
+type PreviousSafetyBackup =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'found'; readonly entry: SafetyBackupEntry }
+  /** `backups/safety/` could not be read, so there may be one. */
+  | { readonly kind: 'unknown' };
+
+/**
+ * Asks before a restore starts. True only for an explicit "Ersetzen"; closing the dialog is a no.
+ *
+ * @throws what `ask` or `readSafetyBackups` throws. Nothing was started then.
+ */
+export async function confirmRestore({
+  source,
+  readSafetyBackups,
+  ask,
+  shareSafetyBackup,
+  signal,
+  texts,
+  report,
+}: ConfirmRestoreOptions): Promise<boolean> {
+  const { t } = texts;
+  const previous = previousOf(await readSafetyBackups());
+  const isReplaced = source === 'other';
+  const canShare = isReplaced && previous.kind === 'found' && previous.entry.canShareAndRestore;
+  return askShareFirst({
+    ask,
+    question: {
+      title: t('restoreConfirmation.title'),
+      lines: [
+        t('restoreConfirmation.replaces'),
+        t('restoreConfirmation.safetyBackup'),
+        ...(isReplaced ? replacedLines(previous, texts) : keptLines(previous, texts)),
+        t('restoreConfirmation.unsavedInput'),
+      ],
+    },
+    labels: {
+      share: t('backup.safety.share'),
+      shareAgain: t('restoreConfirmation.action.shareAgain'),
+      cancel: t('restoreConfirmation.action.cancel'),
+      replace: t('restoreConfirmation.action.replace'),
+      back: t('restoreConfirmation.action.back'),
+    },
+    offer: canShare
+      ? {
+          share: shareSafetyBackup,
+          afterShare: {
+            title: t('restoreConfirmation.afterShare.title'),
+            lines: [
+              t('restoreConfirmation.afterShare.message'),
+              t('restoreConfirmation.replaces'),
+              t('restoreConfirmation.unsavedInput'),
+            ],
+          },
+          failed: (error) => shareFailure(error, texts),
+        }
+      : null,
+    signal,
+    report,
+  });
+}
+
+function previousOf(list: SafetyBackupList): PreviousSafetyBackup {
+  if (list.status === 'unreadable') return { kind: 'unknown' };
+  const entry = list.entries.find(({ backup }) => backup === 'safety');
+  return entry === undefined ? { kind: 'none' } : { kind: 'found', entry };
+}
+
+/** The user restores from `safety.zip` itself, which stays. */
+function keptLines(
+  previous: PreviousSafetyBackup,
+  texts: RestoreConfirmationTextDeps,
+): readonly string[] {
+  const stays = texts.t('restoreConfirmation.previous.stays');
+  return previous.kind === 'found' ? [dateLine(previous.entry, texts), stays] : [stays];
+}
+
+/** The new safety backup replaces an earlier one, if there is one. */
+function replacedLines(
+  previous: PreviousSafetyBackup,
+  texts: RestoreConfirmationTextDeps,
+): readonly string[] {
+  const { t } = texts;
+  const closeApp = t('restoreEnd.restart.closeApp');
+  switch (previous.kind) {
+    case 'none':
+      return [];
+    case 'unknown':
+      return [t('restoreConfirmation.previous.unknown'), closeApp];
+    case 'found': {
+      const lines = [dateLine(previous.entry, texts), t('restoreConfirmation.previous.replaced')];
+      return previous.entry.canShareAndRestore
+        ? [...lines, t('restoreConfirmation.previous.shareFirst')]
+        : [...lines, t('restoreConfirmation.previous.notShareable'), closeApp];
+    }
+  }
+}
+
+/** That there is a safety backup, with its date or that the date cannot be read. */
+function dateLine(
+  { date }: SafetyBackupEntry,
+  { t, formatMoment }: RestoreConfirmationTextDeps,
+): string {
+  return date === null
+    ? t('restoreConfirmation.previous.dateUnknown')
+    : t('restoreConfirmation.previous.dated', { moment: formatMoment(date.at) });
+}
+
+/** The texts of the backup screen for the same errors (`safety-backup-section.tsx`). */
+function shareFailure(
+  error: unknown,
+  { t, formatNumber }: RestoreConfirmationTextDeps,
+): QuestionText {
+  const title = t('backup.safety.failed.title');
+  if (!(error instanceof SafetyBackupCopyError)) {
+    return { title, lines: [t('backup.safety.failed.notShared')] };
+  }
+  const { detail } = error;
+  if (detail.code === 'copy-failed') return { title, lines: [t('backup.safety.failed.error')] };
+  const megabytes = formatNumber(megabytesRoundedUp(detail.bytesNeeded));
+  return { title, lines: [t('backup.safety.failed.storageFull', { megabytes })] };
+}
