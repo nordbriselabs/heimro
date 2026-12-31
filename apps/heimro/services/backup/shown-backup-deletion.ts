@@ -111,15 +111,16 @@ export type DeleteFurtherCopyOptions = ManualBackupDeleteOptions;
 
 /**
  * The `<ms>` passed to a delete is no manual-backup folder name, or a shown backup's delete was
- * asked for a backup the screen did not show as one. A wiring error: nothing was erased, and the
- * lock was not taken. No `message` holds a path.
+ * asked for a backup the screen did not show as one. Also for a safety backup the screen never shows
+ * (`safety-backup-deletion.ts`). A wiring error: nothing was erased, and the lock was not taken. No
+ * `message` holds a path.
  */
 export class InvalidBackupDeleteRequestError extends Error {
   override readonly name = 'InvalidBackupDeleteRequestError';
   readonly code = 'invalidBackupDeleteRequest';
 
   constructor() {
-    super('the backup to delete is no shown manual backup');
+    super('the backup to delete is none the screen shows');
   }
 }
 
