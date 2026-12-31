@@ -1841,7 +1841,7 @@ export const de = {
         'Heimro konnte die Daten beim Start nicht öffnen und deshalb auch kein Backup erstellen. Heimro hat die Daten nicht gelöscht, sie liegen weiter auf diesem Gerät. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Klappt es wieder nicht, den Support kontaktieren. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
       // Never "unchanged": a restore can hang after the data was exchanged as well (#503).
       checkStuck:
-        'Ein Backup oder eine Wiederherstellung reagiert nicht mehr. Bis zum Neustart lässt sich deshalb kein Backup erstellen. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. War es eine Wiederherstellung, prüft Heimro dabei, welche Daten vollständig sind. Danach das Backup erneut erstellen. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
+        'Ein Backup oder eine Wiederherstellung reagiert nicht mehr. Bis zum Neustart lässt sich deshalb kein Backup erstellen. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. War es eine Wiederherstellung, stellt Heimro dabei fest, welche Daten gelten. Danach das Backup erneut erstellen. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
     },
     contactSupport: 'Support kontaktieren',
     manageStorage: 'Speicher verwalten',
@@ -2170,7 +2170,7 @@ export const de = {
     stuck: {
       title: 'Wiederherstellung reagiert nicht mehr',
       message:
-        'Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Heimro prüft dann, welche Daten vollständig sind. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
+        'Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Heimro stellt dabei fest, welche Daten gelten. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
     },
     // The same for every outcome until each has its own text (#289), so it names none.
     ended: {

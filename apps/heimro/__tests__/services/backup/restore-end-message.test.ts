@@ -7,7 +7,10 @@ import { restoreEndMessage, type RestoreEnd } from '../../../services/backup/res
 import type { RestoreCheckFailure } from '../../../services/backup/restore-swap';
 import type { RestoreProtection } from '../../../services/backup/restore-to-marker';
 import type { RestoreStopCause } from '../../../services/backup/run-restore';
-import type { StartedDatabase } from '../../../services/database/start-database';
+import type {
+  StartedDatabase,
+  StartFailureReason,
+} from '../../../services/database/start-database';
 
 const FOLDER = '/documents/backups/manual/1700000000000';
 const CLOSE_APP =
@@ -22,10 +25,13 @@ const BY_FOLDER: RestoreProtection = { ...ZIP, missingFiles: null, protectedFold
 
 /** The mapping reads only `status` of a start. */
 const READY = { status: { kind: 'ready' } } as unknown as StartedDatabase;
-const failedStart = (restartRequired: boolean): StartedDatabase => ({
+const failedStart = (
+  restartRequired: boolean,
+  reason: StartFailureReason = 'unexpected',
+): StartedDatabase => ({
   status: {
     kind: 'failed',
-    reason: 'unexpected',
+    reason,
     restartRequired,
     storageFull: false,
     bytesNeeded: null,
@@ -262,14 +268,32 @@ describe('after "undone"', () => {
     },
   );
 
-  it.each([
-    [false, ['retry', 'contact-support', 'continue']],
-    [true, ['contact-support', 'continue']],
-  ])('says if the data did not open; restart needed: %s', (restartRequired, expected) => {
-    const { text, actions } = show(undone({ started: failedStart(restartRequired) }));
+  it('says that the data did not open, and offers to try again where that can start', () => {
+    const { text, actions } = show(undone({ started: failedStart(false) }));
 
     expect(text).toContain('konnte sie danach nicht öffnen');
-    expect(actions).toEqual(expected);
+    expect(actions).toEqual(['retry', 'contact-support', 'continue']);
+  });
+
+  // `beginRestore` refuses a new restore after each of these starts.
+  describe.each([
+    ['a restart is needed', failedStart(true)],
+    ['the data folder looks unexpected', failedStart(false, 'data-folder-unexpected')],
+    ['the repair has to run', failedStart(false, 'restore-recovery-failed')],
+  ])('if %s', (_, started) => {
+    it.each([null, ...(Object.keys(CHECKS) as RestoreCheckFailure[])])(
+      'names the restart before a new restore, and no other backup: %s',
+      (check) => {
+        const { text, actions } = show(undone({ check, started }));
+
+        expect(text).toContain('konnte sie danach nicht öffnen');
+        expect(text).toContain(CLOSE_APP);
+        expect(count(text, 'erneut starten')).toBe(1);
+        expect(text.indexOf('erneut starten')).toBeGreaterThan(text.indexOf(CLOSE_APP));
+        expect(text).not.toContain(OTHER_BACKUP);
+        expect(actions).toEqual(['contact-support', 'continue']);
+      },
+    );
   });
 });
 
@@ -350,4 +374,13 @@ describe('a hanging check, on the backup screen', () => {
     expect(text).not.toContain('unverändert');
     expect(text).toContain(CLOSE_APP);
   });
+
+  // The next start decides by the number of the restore and checks no data (ADR-0055 §3).
+  it.each(['backup.unavailable.checkStuck', 'shownRestore.stuck.message'] as const)(
+    'claims no check of the data at the next start: %s',
+    (key) => {
+      expect(i18n.t(key)).toContain('dabei fest, welche Daten gelten');
+      expect(i18n.t(key)).not.toContain('vollständig');
+    },
+  );
 });

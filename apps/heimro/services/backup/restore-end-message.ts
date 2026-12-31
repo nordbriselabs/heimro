@@ -9,10 +9,9 @@
  */
 import type { TFunction } from 'i18next';
 
-import { requiresRestart } from '../database/start-after-restore';
 import type { StartedDatabase } from '../database/start-database';
 import type { BackupWarning, NotProtectedWarning } from './backup-service';
-import type { RestoreStartRefusal } from './restore-start';
+import { whyStartRefuses, type RestoreStartRefusal } from './restore-start';
 import type { RestoreCheckFailure } from './restore-swap';
 import type { RestoreProtection } from './restore-to-marker';
 import type { RestoreOutcome, RestoreStopCause } from './run-restore';
@@ -135,22 +134,33 @@ function undoneMessage(
   deps: RestoreEndTextDeps,
 ): RestoreEndMessage {
   const { t } = deps;
-  const mayBeTheBackup = check !== null && MAY_BE_THE_BACKUP[check];
+  const canRetry = whyStartRefuses(started) === null;
   return {
     title: t('restoreEnd.undone.title'),
     lines: [
       isReady(started) ? t('restoreEnd.undone.open') : t('restoreEnd.undone.notOpen'),
-      mayBeTheBackup ? t('restoreEnd.undone.nextBackup') : t('restoreEnd.undone.nextDevice'),
+      ...(canRetry ? [nextTry(check, t)] : afterRestart(t)),
       ...warningLines(protection, deps),
     ],
-    // A restore is refused until the restart (`RestoreStartRefusalReason`).
     actions: labelled(
-      requiresRestart(started)
-        ? ['contact-support', 'continue']
-        : ['retry', 'contact-support', 'continue'],
+      canRetry ? ['retry', 'contact-support', 'continue'] : ['contact-support', 'continue'],
       t,
     ),
   };
+}
+
+function nextTry(check: RestoreCheckFailure | null, t: TFunction): string {
+  return check !== null && MAY_BE_THE_BACKUP[check]
+    ? t('restoreEnd.undone.nextBackup')
+    : t('restoreEnd.undone.nextDevice');
+}
+
+/**
+ * Until the restart every restore is refused, whatever the backup. After it the start can fail again
+ * and a restore be refused again, so the text ties a new one to the data being shown.
+ */
+function afterRestart(t: TFunction): readonly string[] {
+  return [t('restoreEnd.restart.closeApp'), t('restoreEnd.restart.nextIfEarlierData')];
 }
 
 /** What a restore that is not final left, by where it stopped. */

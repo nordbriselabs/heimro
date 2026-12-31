@@ -272,18 +272,27 @@ async function runUnderLock<T>(
   }
 }
 
+/**
+ * Why `beginRestore` refuses every restore while the slot holds `started`, or null if the start itself
+ * does not speak against one. Also asked by `restoreEndMessage`, so no text offers a restore that
+ * would be refused.
+ */
+export function whyStartRefuses({ status }: StartedDatabase): RestoreStartRefusalReason | null {
+  if (status.kind !== 'failed') return null;
+  if (status.restartRequired) return 'restart-required';
+  if (status.reason === 'restore-recovery-failed') return status.reason;
+  if (status.reason === 'data-folder-unexpected') return status.reason;
+  return null;
+}
+
 /** The checks under the data lock; they change nothing. The slot first: it needs no native module. */
 function whyRefused(
   options: BeginRestoreOptions,
   held: StartedDatabase | undefined,
 ): RestoreStartRefusalReason | null {
   if (held === undefined) return 'database-not-started';
-  const { status } = held;
-  if (status.kind === 'failed') {
-    if (status.restartRequired) return 'restart-required';
-    if (status.reason === 'restore-recovery-failed') return status.reason;
-    if (status.reason === 'data-folder-unexpected') return status.reason;
-  }
+  const startReason = whyStartRefuses(held);
+  if (startReason !== null) return startReason;
   if (held.dataFolder === null) {
     const reason = whyDataFolderRefuses(options.cleanup);
     if (reason !== null) return reason;
