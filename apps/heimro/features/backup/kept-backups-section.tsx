@@ -33,11 +33,16 @@ export interface KeptBackupsSectionProps {
   readonly disabled: boolean;
   /** Whether the user can start a new backup, which may delete one of these. */
   readonly canCreate: boolean;
+  /**
+   * Whether the data of the app is open. If not, nothing here names the deinstallation: the last copy may
+   * lie on the device (ADR-0051 §5).
+   */
+  readonly isDataOpen: boolean;
   readonly onShare: (zipPath: string) => void;
 }
 
 export function KeptBackupsSection(props: KeptBackupsSectionProps) {
-  const { state, progress, zipsInMessage, disabled, canCreate, onShare } = props;
+  const { state, progress, zipsInMessage, disabled, canCreate, isDataOpen, onShare } = props;
   const { t } = useTranslation();
   const { kept } = state;
   const backups = kept?.status === 'read' ? kept.backups : [];
@@ -47,7 +52,7 @@ export function KeptBackupsSection(props: KeptBackupsSectionProps) {
       ? []
       : [{ takenAt, isProtected: keepReasons.length > 0, zipPath: shareablePath }],
   );
-  const incomplete = incompleteMessage(state, t);
+  const incomplete = incompleteMessage(state, isDataOpen, t);
   const failedShare =
     progress.state === 'failed'
       ? ownShares.find(({ zipPath }) => zipPath === progress.zipPath)
@@ -174,16 +179,18 @@ function reasonText(reasons: readonly KeepReason[], t: TFunction): string | null
 
 /** That some or all backups could not be read, or null if the list is complete or not read yet. */
 function incompleteMessage(
-  { kept, reading, retryFailed, retry }: KeptBackupsState,
+  { kept, canRetry, retryFailed, retry }: KeptBackupsState,
+  isDataOpen: boolean,
   t: TFunction,
 ): Message | null {
   const texts = kept === null ? null : incompleteTexts(kept, t);
   if (texts === null) return null;
+  const next = isDataOpen ? t('backup.kept.lastResort') : t('backup.kept.laterOrSupport');
   return {
     tone: 'error',
     title: texts.title,
-    lines: [texts.message, ...(retryFailed ? [t('backup.kept.lastResort')] : [])],
-    buttons: [{ key: 'retry', label: t('backup.kept.retry'), onPress: retry, disabled: reading }],
+    lines: [texts.message, ...(retryFailed ? [next] : [])],
+    buttons: [{ key: 'retry', label: t('backup.kept.retry'), onPress: retry, disabled: !canRetry }],
   };
 }
 

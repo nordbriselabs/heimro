@@ -10,6 +10,7 @@
  */
 import { router } from 'expo-router';
 import type { TFunction } from 'i18next';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 
@@ -97,8 +98,10 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
   const supportState = supportStateOf(view, t);
   const zipsInMessage = zipsOfMessage(view);
   const isOfMessage = progress.zipPath !== null && zipsInMessage.includes(progress.zipPath);
-  // The list tells about any other share, so this message is not read again for it.
-  useAnnouncement(isOfMessage ? progress : null, announcementOf(message));
+  // The list tells about any other share, so the message is not read again for it: its last share stays.
+  const [shareOfMessage, setShareOfMessage] = useState(progress);
+  if (isOfMessage && shareOfMessage !== progress) setShareOfMessage(progress);
+  useAnnouncement(shareOfMessage, announcementOf(message));
 
   return (
     <ScrollView contentContainerStyle={styles.screen}>
@@ -149,6 +152,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
         zipsInMessage={zipsInMessage}
         disabled={isBusy || copyBusy || isSharing}
         canCreate={view.kind !== 'start-failed' && view.kind !== 'unavailable'}
+        isDataOpen={isDataOpen(view)}
         onShare={share}
       />
       <Text style={styles.secondary}>{t('backup.restoreLater')}</Text>
@@ -173,6 +177,12 @@ function offersCreate(view: BackupView): boolean {
     case 'unavailable':
       return false;
   }
+}
+
+/** Whether the app has its data open, as far as `view` tells; not next to an unfinished restore either. */
+function isDataOpen(view: BackupView): boolean {
+  if (view.kind === 'blocked') return view.blocked.status !== 'restart-required';
+  return view.kind !== 'start-failed' && view.kind !== 'unavailable';
 }
 
 /** Whether support data or the copy of a safety backup is being written or shared. */
@@ -383,11 +393,15 @@ function previousBackupsOf({
   );
 }
 
-/** The ZIPs whose share the message reports; the list reports the others. */
+/**
+ * The ZIPs the message shares itself, so it reports how that went; the list reports the others. A new one
+ * whose end was not intact is only in the list, if it reads intact by then.
+ */
 function zipsOfMessage(view: BackupView): readonly string[] {
   if (view.kind !== 'created') return [];
+  const { zipPath, endIntact } = view.backup;
   const previous = previousBackupsOf(view.backup).map(({ shareablePath }) => shareablePath);
-  return [view.backup.zipPath, ...previous];
+  return endIntact ? [zipPath, ...previous] : previous;
 }
 
 /** What `createdMessage` needs besides the backup. */
@@ -452,11 +466,15 @@ function createdMessage(
   // addendum of #438): the next one does not delete it.
   if (unprotectedPath !== null && progress.shared.includes(unprotectedPath)) {
     lines.push(t('backup.unprotected.waitForArrival'));
-  } else if (unprotectedBackups !== 'not-synced' && progress.shared.includes(zipPath)) {
+  } else if (
+    endIntact &&
+    unprotectedBackups !== 'not-synced' &&
+    progress.shared.includes(zipPath)
+  ) {
     lines.push(t('backup.created.waitForArrival'));
   }
 
-  const isNew = progress.zipPath === zipPath;
+  const isNew = endIntact && progress.zipPath === zipPath;
   const sharedPrevious = previous.find((earlier) => earlier.zipPath === progress.zipPath);
   // The list says it if the share of any other one failed.
   const shareFailed = progress.state === 'failed' && (isNew || sharedPrevious !== undefined);

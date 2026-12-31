@@ -18,11 +18,17 @@ export interface KeptBackupsService {
 export interface KeptBackupsState {
   /** The last result, or null before the first one. It stays while a new read runs. */
   readonly kept: KeptManualBackups | null;
-  readonly reading: boolean;
   /** Whether "Erneut versuchen" failed too, and nothing could be read completely since then. */
   readonly retryFailed: boolean;
-  /** "Erneut versuchen". */
+  /** False while a read or a backup runs. */
+  readonly canRetry: boolean;
+  /** "Erneut versuchen"; does nothing while a backup runs. */
   readonly retry: () => void;
+}
+
+/** The part of the state that a read changes. */
+interface ReadState extends Pick<KeptBackupsState, 'kept' | 'retryFailed'> {
+  readonly reading: boolean;
 }
 
 const UNREADABLE: KeptManualBackups = Object.freeze({ status: 'unreadable' });
@@ -35,7 +41,7 @@ export function useKeptBackups(
   service: KeptBackupsService,
   isBackupRunning: boolean,
 ): KeptBackupsState {
-  const [state, setState] = useState<Omit<KeptBackupsState, 'retry'>>({
+  const [{ kept, reading, retryFailed }, setState] = useState<ReadState>({
     kept: null,
     reading: true,
     retryFailed: false,
@@ -51,12 +57,12 @@ export function useKeptBackups(
       void service
         .keptBackups()
         .catch(() => UNREADABLE)
-        .then((kept) => {
+        .then((result) => {
           if (lastRead.current !== thisRead) return;
           setState((shown) => ({
-            kept,
+            kept: result,
             reading: false,
-            retryFailed: isIncomplete(kept) && (isRetry || shown.retryFailed),
+            retryFailed: isIncomplete(result) && (isRetry || shown.retryFailed),
           }));
         });
     },
@@ -72,6 +78,8 @@ export function useKeptBackups(
     }, [isBackupRunning, read]),
   );
 
-  const retry = useCallback(() => read(true), [read]);
-  return { ...state, retry };
+  const retry = useCallback(() => {
+    if (!isBackupRunning) read(true);
+  }, [isBackupRunning, read]);
+  return { kept, retryFailed, canRetry: !reading && !isBackupRunning, retry };
 }

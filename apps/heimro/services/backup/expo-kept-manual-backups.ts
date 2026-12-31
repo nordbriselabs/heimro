@@ -27,7 +27,8 @@ import {
 
 /** Every manual backup and further copy on the device; see `readKeptManualBackups`. */
 export async function keptLiveManualBackups(): Promise<KeptManualBackups> {
-  const live = heldDatabase()?.connection?.database ?? null;
+  const started = heldDatabase();
+  const live = started?.connection?.database ?? null;
   const options: KeptManualBackupsOptions = {
     files: createExpoManualBackupFiles(),
     currentOrigin: live === null ? null : orNull(() => currentOriginOf(live)),
@@ -39,6 +40,8 @@ export async function keptLiveManualBackups(): Promise<KeptManualBackups> {
   const dependsOnThem =
     kept.status === 'read' && kept.backups.some(({ keepReasons }) => keepReasons.length > 1);
   if (live === null || !dependsOnThem) return kept;
+  // Another start may have taken the slot during the read, and the connection of this one be closed.
+  if (heldDatabase() !== started) return kept;
   const missingFiles = orNull(() => missingFilesOf(live));
   return missingFiles === null ? kept : readKeptManualBackups({ ...options, missingFiles });
 }

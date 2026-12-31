@@ -917,6 +917,19 @@ describe('the list of backups', () => {
     expect(await reasonsOf(2000)).toEqual(BOTH);
   });
 
+  it('no longer asks the database for missing files once the slot does not hold it', async () => {
+    await startWithOtherBackups();
+
+    const reading = reasonsOf(1000);
+    const started = releaseDatabase();
+    if (started === undefined) throw new Error('test: no start');
+    const reasons = await reading;
+    holdDatabase(started);
+
+    expect(reasons).toEqual(BOTH);
+    expect(await reasonsOf(1000)).toEqual(['from-other-data']);
+  });
+
   it('knows its own backups, also after a restore', async () => {
     service.liveNoBackupReason();
     seed();

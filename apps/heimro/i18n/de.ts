@@ -1740,11 +1740,12 @@ export const de = {
       shareNew: 'Neues Backup teilen',
     },
     // Instead of `created.title` and its claims, if the end of the new file did not read back intact
-    // (#665). Never "geprüft" or "vollständig" here, and no share: the check before it refuses the file.
+    // (#665). Never "geprüft" or "vollständig" here, and no share button. No word about that either: the
+    // list offers to share it if the file reads back intact later.
     damagedEnd: {
       title: 'Neues Backup vielleicht beschädigt',
       message:
-        'Heimro konnte die Datei des neuen Backups nach dem Speichern nicht fehlerfrei lesen. Vielleicht lässt es sich nicht wiederherstellen, deshalb bietet Heimro das Teilen dafür nicht an. Die Daten in Heimro sind unverändert, und das neue Backup hat kein früheres ersetzt. Dieses Backup nicht als einzige Kopie nutzen und ein neues erstellen. Kommt dieser Hinweis dann wieder, den Support kontaktieren.',
+        'Heimro konnte die Datei des neuen Backups nach dem Speichern nicht fehlerfrei lesen. Vielleicht lässt es sich nicht wiederherstellen. Die Daten in Heimro sind unverändert, und das neue Backup hat kein früheres ersetzt. Dieses Backup nicht als einzige Kopie nutzen und ein neues erstellen. Kommt dieser Hinweis dann wieder, den Support kontaktieren.',
       // Only if the list below has an intact one: it can be the only reliable copy.
       earlierInList:
         'Frühere Backups stehen weiter unten auf dieser Seite und lassen sich dort teilen.',
@@ -1811,6 +1812,10 @@ export const de = {
       // Below either one, and only after "Erneut versuchen" failed too (ADR-0034 §4).
       lastResort:
         'Diese Seite später noch einmal öffnen. Bleibt es dabei, lassen sich Kopien, die Heimro nicht zeigen kann, nur entfernen, indem Heimro deinstalliert wird. Das ist der letzte Ausweg: Dabei werden auch alle Daten in Heimro endgültig gelöscht. Vorher unbedingt ein Backup teilen und an einem anderen Ort ablegen. Lässt sich keines teilen, Heimro nicht deinstallieren und den Support kontaktieren.',
+      // Instead of `lastResort` while the data is not open: the last copy may lie on the device, so no
+      // text advises deleting the app then (ADR-0051 §5).
+      laterOrSupport:
+        'Diese Seite später noch einmal öffnen. Bleibt es dabei, den Support kontaktieren.',
     },
     // Instead of the buttons above and below, after a start that failed (ADR-0051).
     noneFound: 'Heimro hat auf diesem Gerät kein Backup gefunden, das sich teilen lässt.',

@@ -53,7 +53,7 @@ export interface BackupService extends SupportDataService, SafetyBackupService, 
   readonly openStorageSettings: (() => Promise<boolean>) | null;
 }
 
-/** Sharing the backups of the message and of the list, one at a time; a new backup starts it anew. */
+/** Sharing the backups of the message and of the list, one at a time. A finished new backup starts it anew. */
 export interface ShareProgress {
   /** Not running, running, or the last try failed. */
   readonly state: 'ready' | 'sharing' | 'failed';
@@ -179,7 +179,10 @@ export function useBackup(service: BackupService, ask: AskDialog): BackupState {
       if (!isCurrent()) return;
       running.current = null;
       setView(next);
-      setProgress(NOT_SHARED);
+      // Without a new backup, an app may still read what was shared before.
+      setProgress(({ shared }) =>
+        next.kind === 'created' ? NOT_SHARED : { ...NOT_SHARED, shared },
+      );
     };
     setView(WORKING);
     const request: CreateBackupRequest = {

@@ -2,11 +2,12 @@
 // entry says and offers, what is said if something cannot be read, and when the list is read again.
 // Synthetic data only.
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, renderHook, screen } from '@testing-library/react-native';
 import { AccessibilityInfo } from 'react-native';
 
 import { BackupScreen } from '../../../features/backup/backup-screen';
 import type { BackupService } from '../../../features/backup/use-backup';
+import { useKeptBackups } from '../../../features/backup/use-kept-backups';
 import type { KeepReason, KeptManualBackups } from '../../../services/backup/kept-manual-backups';
 import type { CreateBackupOutcome } from '../../../services/backup/manual-backup';
 import { blur, refocus } from '../../../test-support/fake-focus';
@@ -339,6 +340,29 @@ describe('reading again', () => {
     expect(button(SHARE_SECOND)).toBeOnTheScreen();
   });
 
+  it('does not happen by "Erneut versuchen" while a backup runs', async () => {
+    const outcome = deferred<CreateBackupOutcome>();
+    const { keptBackups } = await open([UNREADABLE], { create: () => outcome.promise });
+    await press(CREATE);
+    expect(button(RETRY).props.accessibilityState).toEqual({ disabled: true });
+    await press(RETRY);
+
+    expect(keptBackups).toHaveBeenCalledTimes(1);
+    outcome.resolve(CREATED);
+    await settle();
+    expect(keptBackups).toHaveBeenCalledTimes(2);
+    expect(button(RETRY).props.accessibilityState).toEqual({ disabled: false });
+  });
+
+  it('does nothing while a backup runs, even without the disabled button', async () => {
+    const service = { keptBackups: jest.fn(() => Promise.resolve(UNREADABLE)) };
+    const { result } = await renderHook(() => useKeptBackups(service, true));
+
+    await act(() => result.current.retry());
+
+    expect(service.keptBackups).not.toHaveBeenCalled();
+  });
+
   it('changes nothing once the screen is closed', async () => {
     const late = deferred<KeptManualBackups>();
     const { unmount } = await open([], { keptBackups: () => late.promise });
@@ -402,7 +426,115 @@ describe('sharing from the list', () => {
   });
 });
 
+describe('sharing from the list around a backup', () => {
+  const FAILED: CreateBackupOutcome = {
+    status: 'failed',
+    failure: { code: 'archive-failed', step: 'B6', reason: 'error' },
+  };
+
+  it.each<[string, CreateBackupOutcome]>([
+    ['failed', FAILED],
+    ['was cancelled', { status: 'cancelled' }],
+    [
+      'did not start',
+      { status: 'cleanup-failed', code: 'leftoverCleanupFailed', failedSteps: ['pending-zip'] },
+    ],
+  ])('still says to wait for the transfer after a backup that %s', async (_case, outcome) => {
+    await open([keptBackupsOf([FIRST])], { create: () => Promise.resolve(outcome) });
+
+    await press(SHARE_FIRST);
+    await press(CREATE);
+
+    expect(screen.getByText(WAIT)).toBeOnTheScreen();
+  });
+
+  it('no longer says so after a new backup, nor that a share failed before', async () => {
+    const share = jest
+      .fn<BackupService['share']>()
+      .mockResolvedValueOnce()
+      .mockRejectedValue(new Error('test: no dialog'));
+    await open([keptBackupsOf([SECOND, FIRST])], { share });
+    await press(SHARE_FIRST);
+    await press(SHARE_FIRST);
+    expect(screen.getByText('Backup nicht geteilt')).toBeOnTheScreen();
+    await press(CREATE);
+
+    expect(screen.queryByText(WAIT)).toBeNull();
+    expect(screen.queryByText('Backup nicht geteilt')).toBeNull();
+  });
+
+  it('leaves a new backup that may be damaged to the list, which reads it as intact', async () => {
+    const share = jest
+      .fn<BackupService['share']>()
+      .mockRejectedValueOnce(new Error('test: no dialog'))
+      .mockResolvedValue();
+    const damaged: CreateBackupOutcome = {
+      ...CREATED,
+      backup: { ...CREATED.backup, endIntact: false },
+    };
+    await open([keptBackupsOf([SECOND])], { create: () => Promise.resolve(damaged), share });
+    await press(CREATE);
+    // Nothing denies a share the list offers.
+    expect(screen.queryByText(/Teilen.*nicht an/)).toBeNull();
+
+    await press(SHARE_SECOND);
+    expect(screen.getByText('Neues Backup vielleicht beschädigt')).toBeOnTheScreen();
+    expect(screen.getAllByText('Backup nicht geteilt')).toHaveLength(1);
+    expect(
+      screen.getByText(new RegExp(`oder das Backup vom ${SECOND_MOMENT} nicht lesen`)),
+    ).toBeOnTheScreen();
+
+    await press(SHARE_SECOND);
+    expect(screen.getByText('Neues Backup vielleicht beschädigt')).toBeOnTheScreen();
+    expect(screen.getAllByText(/^Erst ein neues Backup erstellen/)).toHaveLength(1);
+  });
+
+  it('does not make VoiceOver read the message of the new backup again', async () => {
+    const announce = jest
+      .spyOn(AccessibilityInfo, 'announceForAccessibility')
+      .mockImplementation(() => undefined);
+    await open([keptBackupsOf([SECOND, FIRST])]);
+    await press(CREATE);
+    // The button of the message: it reads the message, now with the advice to wait.
+    await press('Teilen');
+    const messagesRead = (): number =>
+      announce.mock.calls.filter(([text]) => text.startsWith('Backup erstellt und geprüft')).length;
+    const before = messagesRead();
+    expect(before).toBeGreaterThan(1);
+
+    await press(SHARE_FIRST);
+
+    expect(messagesRead()).toBe(before);
+  });
+});
+
 describe('without an open database', () => {
+  it.each<[string, Partial<BackupService>, CreateBackupOutcome | null]>([
+    ['data-folder-unexpected', { noBackupReason: () => 'data-folder-unexpected' }, null],
+    ['restore-recovery-failed', { noBackupReason: () => 'restore-recovery-failed' }, null],
+    ['not-opened', { noBackupReason: () => 'not-opened' }, null],
+    ['restart-required after the tap', {}, { status: 'restart-required' }],
+  ])(
+    'never advises to delete the app, also after a failed retry: %s',
+    async (_case, overrides, outcome) => {
+      for (const broken of [UNREADABLE, keptBackupsOf([], { mayHideCopies: true })]) {
+        const create = () => Promise.resolve(outcome ?? CREATED);
+        const { unmount } = await open([broken], { create, ...overrides });
+        if (outcome !== null) await press(CREATE);
+
+        await press(RETRY);
+
+        expect(screen.queryByText(/deinstallier/i)).toBeNull();
+        expect(
+          screen.getByText(
+            'Diese Seite später noch einmal öffnen. Bleibt es dabei, den Support kontaktieren.',
+          ),
+        ).toBeOnTheScreen();
+        await unmount();
+      }
+    },
+  );
+
   it.each(['not-opened', 'data-folder-unexpected', 'restore-recovery-failed'] as const)(
     'shows each backup once and no advice about a new one: %s',
     async (reason) => {

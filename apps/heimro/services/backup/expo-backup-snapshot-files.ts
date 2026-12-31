@@ -3,7 +3,8 @@
  * native module `modules/stored-file-stat` (ADR-0015 §4). It hands the module's loader to the
  * adapter, which calls it on its first port call, so the module loads when a backup runs, never at
  * app start, and a load error (`FileStatUnavailableError`) ends that backup with `snapshot-failed`
- * `error` like every other port error.
+ * `error` like every other port error. The list of the backup screen also uses it to find missing files
+ * (`expo-kept-manual-backups.ts`); an error there only leaves them unknown.
  *
  * Every path the adapter passes to the module lies below `documentDirectory` (`data/files/…` and
  * `backup-work/…`, checked there), so the module only reads metadata inside the app container, as
