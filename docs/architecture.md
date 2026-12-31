@@ -126,6 +126,11 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   `data.damaged-*` with date, size and whether newer entries may be in it, in every state of the app. A
   folder of a restore still under its first name is listed too, but never as deletable. An unreadable
   document directory is a state of its own, never an empty list. No screen uses it yet (#515).
+- **The user's delete of a folder set aside (#508):** `data-folder-aside-deletion.ts` deletes only the one
+  shown, never a folder under its first name, and starts no cleanup. The folder may be the only copy, so
+  under the data lock it asks `user-deletion-lock.ts` and compares name, size and the time of the newest
+  file with what was shown. If it sees no `data/` with a database, it deletes only after a second
+  confirmation. A rest stays under its name and can be deleted again.
 - **Live data is only ever in `data/` (ADR-0056).** If the data that wins cannot be renamed to `data/`, the
   app stays closed with `restore-recovery-failed` and tries the rename again at every start. It never opens
   or copies another data folder; the backup screen shares what is on the device.
