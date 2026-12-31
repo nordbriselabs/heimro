@@ -30,27 +30,31 @@ allowBuilds:
 # Security overrides for transitive dependencies. Each entry names its advisories and when to
 # remove it.
 overrides:
-  # GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4 (#229, #234): the minimatch that expo's
-  # @expo/fingerprint brings is vulnerable; 11.0.8 fixes both. Remove once @expo/fingerprint itself
-  # requires minimatch >=11.0.8. The jest path has its own entries below (#280).
-  '@expo/fingerprint>minimatch': ^11.0.8
+  # GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4 (#229, #234), GHSA-p9q2-3w37-w9wr,
+  # GHSA-69rp-mmxg-f33g and GHSA-x3pc-7mcg-p4r2 (#673): the minimatch that expo's
+  # @expo/fingerprint brings is vulnerable; 11.0.25 fixes all of them. Remove once
+  # @expo/fingerprint itself requires minimatch >=11.0.25. The jest path has its own entries below
+  # (#280).
+  '@expo/fingerprint>minimatch': ^11.0.25
   # GHSA-3g3m-2fjr-6pw4, GHSA-qxr8-q827-836c and GHSA-c6wh-w8c3-cv3g (#280): jest 30.5 brings
   # glob 13 (@jest/reporters, jest-config, jest-runtime) and, through babel-plugin-istanbul,
-  # test-exclude 7 with glob 10; glob 14.0.6 fixes all three. Jest calls only `glob.sync(pattern,
+  # test-exclude 7 with glob 10; glob 14.0.6 fixes all three. GHSA-c2rc-mfgr-7g6v,
+  # GHSA-hp5p-9wvv-f553, GHSA-ph72-6qx5-m2gq and GHSA-w4g8-mp59-hhc3 (#673): 15.0.14 fixes these
+  # too; the last two have no fix in glob 14. Jest calls only `glob.sync(pattern,
   # { windowsPathsNoEscape })`, and test-exclude only `glob()`/`glob.sync()` with cwd, nodir, dot,
-  # posix and ignore: unchanged in glob 14. `test-exclude@7` keeps the override off test-exclude
-  # 6, whose glob 7 callback API glob 14 would break (its only source is handled below, #29).
-  # Remove each entry once its parent itself requires glob >=14.0.6.
-  '@jest/reporters>glob': ^14.0.6
-  jest-config>glob: ^14.0.6
-  jest-runtime>glob: ^14.0.6
-  test-exclude@7>glob: ^14.0.6
-  # GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4 via jest (#280): minimatch 11.0.8 fixes both.
-  # test-exclude 7 calls only `minimatch(path, pattern, { dot })`, unchanged in minimatch 11; glob
-  # 14 asks for ^11.0.5, so the floor keeps it on a fixed version. Remove once test-exclude and
-  # glob 14 themselves require minimatch >=11.0.8.
-  test-exclude@7>minimatch: ^11.0.8
-  glob@14>minimatch: ^11.0.8
+  # posix and ignore: all still there in glob 15 (`scripts/dependency-overrides.test.mjs`).
+  # `test-exclude@7` keeps the override off test-exclude 6, whose glob 7 callback API glob 15 would
+  # break (its only source is handled below, #29). Remove each entry once its parent itself requires
+  # glob >=15.0.14.
+  '@jest/reporters>glob': ^15.0.14
+  jest-config>glob: ^15.0.14
+  jest-runtime>glob: ^15.0.14
+  test-exclude@7>glob: ^15.0.14
+  # The minimatch advisories named at the first entry, via jest (#280, #673): 11.0.25 fixes all of
+  # them. test-exclude 7 calls only `minimatch(path, pattern, { dot })`, unchanged in minimatch 11.
+  # glob needs no entry: the locked 15.0.20 itself asks for minimatch ^11.0.31. Remove once
+  # test-exclude itself requires minimatch >=11.0.25.
+  test-exclude@7>minimatch: ^11.0.25
   # GHSA-c6wh-w8c3-cv3g (#29): @react-native/jest-preset (0.88 and 0.89) still depends on
   # babel-jest 29, whose babel-plugin-istanbul 6 brings test-exclude 6 with glob 7. jest-expo
   # removes the preset's `'babel-jest'` transform and uses its own babel-jest 30, so the preset's
