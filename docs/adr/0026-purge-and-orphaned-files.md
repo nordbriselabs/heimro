@@ -206,7 +206,8 @@ Rules:
 - **Manual purge** ("delete permanently", "empty trash"): the same function without the due check
   and without the clock guard, after the user confirmed it. The confirmation names how many photos
   and documents will be deleted for good, and says that backups made earlier still contain them
-  (Consequences, "Residual risk – older copies"); a long "Papierkorb leeren" shows its progress.
+  (Consequences, "Residual risk – older copies"; since #499 also that older data on the device may
+  still contain them); a long "Papierkorb leeren" shows its progress.
   On `purge-blocked` the app shows the dialog of point 2 ("Blocks"), never an offer to purge the
   blocking group.
 - **"Empty trash"** takes all groups oldest first (root `deleted_at`, then root `id`), each in its
@@ -555,7 +556,8 @@ Keeping one costs storage, deleting one may cost the only copy of a photo.
   before the purge, and kept data folders (`data.previous/`, `data.failed/`, `data.discard/`,
   `data.damaged-*/`), still hold the purged rows and files; restoring one brings them back. The
   privacy text (#61) and the "Endgültig löschen" confirmation say that older backups still
-  contain the item.
+  contain the item. Since #499 the confirmations of "Endgültig löschen" and "Papierkorb leeren" also
+  say that older data on this device may still contain it.
 - **Follow-ups once accepted:**
   - `packages/home-core/CLAUDE.md`: the purge and file bullets, including the foreign key
     bullet's "clearing `property.cover_photo_id` too", the rule "never a row outside the group"

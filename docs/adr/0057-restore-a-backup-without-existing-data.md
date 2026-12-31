@@ -229,7 +229,8 @@ The run has one commit (the number, synced) and one rename (not synced).
 - **A marker with `marker_version` 2 or a field "no data before",** as the issue asks. Rejected:
   - Unreadable, it leaves the two meanings of `data/` without a number (Context). The start would open data that did not pass, or
     set old data aside.
-  - `restore-rollback.json` is never read, so it would need the information as well.
+  - `restore-rollback.json` is never read for a step (only for the message: ADR-0055, addendum on #500), so it would need the
+    information as well.
   - A field in version 1 would be ignored by an app that does not know it, which then opens the unchecked `data/`. Version 2 makes
     it refuse, but only while the marker can be read.
 - **The information in a file name,** as in ADR-0054 §1. Cannot be half written, but a power loss can take the file and leave
@@ -353,3 +354,11 @@ as the normal restore does:
 
 In every other outcome the file is not created. It is empty and says nothing about the data: after a real restart the latch
 is free, the start goes by the number as in section 3, and the file is deleted.
+
+**Two limits of that last sentence** (added 2026-12-31, #525):
+
+- **`data/` lies next to `restore-staging/`,** and there is no marker, `data.previous/` or `data.failed/`. The file starts a run of
+  the repair, but the run finds nothing to repair and reads no number. The start opens `data/`, as section 7 describes.
+- **The start then ends as `data-folder-unexpected`,** for example because that `data/` is empty and `snapshots/` holds copies, or
+  because neither `data/` nor `restore-staging/` is there. Then no leftover cleanup runs, and `restore-check.started` stays. That
+  costs one run of the repair at each start and puts no data at risk.

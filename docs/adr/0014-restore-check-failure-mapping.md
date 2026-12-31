@@ -496,7 +496,8 @@ Each replaces the quoted text of ADR-0012 (line numbers of the accepted file). T
 
 ## Addendum 2026-12-26: only a database in WAL mode (#501)
 
-Where this addendum and section 5 or amendment 4 of section 7 differ, the addendum holds.
+Where this addendum and section 5, amendment 4 of section 7 or section 8 differ, the addendum holds. In section 8 that is
+the sentence "Bytes 18 and 19 of 1 and of 2 … pass" (R4 in the restore's sequence): only 2 and 2 pass, and the tests hold that.
 
 **Rule.** In a restore, header bytes 18 and 19 are both exactly 2, no longer "at most 2". Anything else, such as
 1/1, 1/2 or 2/1, is `backup-corrupted` with `header`, in R2 (ADR-0055 §2) and in R4, before the file is opened.

@@ -285,7 +285,8 @@ Before the database is opened:
   the marker, and the normal start's cleanup removes `restore-staging/` and `pending.zip`. Deleting
   the marker before them means an interrupted undo can never look like the "finish the pass" row.
   The R12 row rolls back, because the file list is missing. `restore-rollback.json` is never read;
-  its name is enough.
+  its name is enough (since 2026-12-26 it is read if its time decides the message, never for a step:
+  addendum on #500 in [ADR-0055](0055-mark-a-restored-database-before-it-is-used.md)).
 - "Anything else" includes `data.failed/` without a marker, both markers and an unknown
   `marker_version`. A recovery step that fails also ends in `restore-recovery-failed` instead of
   failing silently on every start. Its screen offers the ways out of section 9.
@@ -752,7 +753,9 @@ header aside ("Erneut versuchen"), if the marker is still there.
 
 A `restore.json` with an unknown `marker_version` is still refused before the first step. **Only `restore.json` is
 checked for that.** `restore-rollback.json` is never read, as before, so one of a later app version is deleted, or
-tolerated if that fails. A marker that cannot be read at all stops nothing, as before: no step depends on it.
+tolerated if that fails. (Since 2026-12-26 it is read if its time decides the message: addendum on #500 in
+[ADR-0055](0055-mark-a-restored-database-before-it-is-used.md). It still refuses nothing.) A marker that cannot be read at
+all stops nothing, as before: no step depends on it.
 
 **Only what this start checked.** The repair hands the names of the markers it left to the database start right
 after it, and that start keeps them (`StartedDatabase.toleratedMarkers`). Nothing is stored on the device: the

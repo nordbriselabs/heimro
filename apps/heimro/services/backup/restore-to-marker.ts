@@ -13,7 +13,10 @@
  * Then `afterMarker` runs, under the same lock: R10 to R12 belong there, since nothing may write
  * between the marker and the swap.
  *
- * **Before the marker, every end leaves the data as it was.** `data/` is only read up to R9, and
+ * **Before the marker, every end leaves the data as it was.** Up to R9 no step changes a row or the
+ * schema in `data/home.db`, or a file in `data/files/`. If R8 opens a connection of its own, SQLite can
+ * still change the header of `home.db`, create or remove `-wal` and `-shm`, and move committed content
+ * from the log into the file (`setUpConnection` sets `journal_mode = WAL`; ADR-0046, addendum on #525).
  * `safety.zip` is never touched. What this run made is taken back in this order (`undo`):
  *
  * 1. the connection that R8 opened only for itself is closed and shown closed;

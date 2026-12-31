@@ -511,6 +511,11 @@ where it is used.
   "entries aside" where "undone" was right. What opens does not depend on it.
 - **A power loss that takes `restore-staging/` away completely** (remaining risk 4) also leaves `data.previous/` alone. "Undone"
   is right then, but the older data the message points to does not exist.
+- **Something else lies next to `data.previous/`** (added 2026-12-31, #525). The app ends after `data/` went aside, as in the first
+  case above, but `data.failed/`, or a `restore-staging/` whose header was read and has no number, is still there. The next start
+  says "undone". It says that newer entries may be in the older data only for what it sets aside itself (a log with content), or if
+  it finds an `-unread` folder or cannot rule one out, not for the `data/` that went aside before. Those names are also what a restore leaves that ended
+  between two renames, so they do not show that a `data/` went aside. Rare, and nothing is deleted: the backup screen lists the folder.
 - **Unclear cases** get "entries aside" also if the folder has none: rather that than no word after an interrupted restore.
 
 ## Addendum 2026-12-26: the notice of the start cleanup asks the open data too (#524)
