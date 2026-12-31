@@ -137,6 +137,10 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   question before a delete always says that the folder can be the only copy, and counts what stays in all
   three lists of the screen; under the data lock that is checked again (`data-folder-deletion-facts.ts`).
   The second question comes only after `confirm-without-data` (`use-data-folder-deletion.ts`).
+- **Privacy text on the backup screen (#292):** `features/backup/privacy-section.tsx` says what is in a
+  backup, how many copies the three lists of the screen show now and how long they stay, and what holds for
+  support data (ADR-0012 §11). `pending.zip` and the copies in `snapshots/` are in no list, so it names them
+  without a number.
 - **Live data is only ever in `data/` (ADR-0056).** If the data that wins cannot be renamed to `data/`, the
   app stays closed with `restore-recovery-failed` and tries the rename again at every start. It never opens
   or copies another data folder; the backup screen shares what is on the device.

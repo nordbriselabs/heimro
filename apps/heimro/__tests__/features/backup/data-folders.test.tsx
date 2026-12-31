@@ -322,6 +322,19 @@ describe('the list', () => {
   });
 });
 
+it('counts what all three lists show in the privacy text, also after a new read (#292)', async () => {
+  await open([dataFoldersOf([FOLDER, UNREAD]), dataFoldersOf([FOLDER])], WITH_BACKUPS);
+  expect(screen.getByText('1 selbst erstelltes Backup')).toBeOnTheScreen();
+  expect(screen.getByText('1 Sicherheits-Backup')).toBeOnTheScreen();
+  expect(screen.getByText('2 Einträge mit beiseitegelegten Daten')).toBeOnTheScreen();
+
+  await blur();
+  await refocus();
+  await settle();
+
+  expect(screen.getByText('1 Eintrag mit beiseitegelegten Daten')).toBeOnTheScreen();
+});
+
 describe('the question before a delete', () => {
   it('names the entry, both warnings and what stays; "Abbrechen" deletes nothing', async () => {
     const { deleteDataFolderAside } = await open([dataFoldersOf([FOLDER, UNREAD, UNUSED, STUCK])], {

@@ -41,6 +41,8 @@ const FAILED_TITLE = 'Sicherheits-Backup nicht geteilt';
 const COPYING = /^Eine Kopie des Sicherheits-Backups wird erstellt/;
 const LEAVE_LATER = /^Heimro löscht die Kopie des Sicherheits-Backups, sobald/;
 const TAKES_STORAGE = /^Auch die Kopie des Sicherheits-Backups belegt noch Speicher/;
+/** The start of every title, name, button and intro; the privacy text names them always (#292). */
+const NAMES_SAFETY_BACKUP = /^(Sicherheits-Backup|Vor dem Wiederherstellen)/;
 const PREVIOUS_ZIP = '/documents/backups/manual/1000/Heimro-Backup.zip';
 const COPY = '/cache/shared-backup/a/copy.zip';
 
@@ -153,7 +155,7 @@ describe('which safety backups are offered', () => {
   it('offers none when there is none', async () => {
     await renderFailed({ finishedSafetyBackups: () => [] });
 
-    expect(screen.queryByText(/Sicherheits-Backup/)).toBeNull();
+    expect(screen.queryByText(NAMES_SAFETY_BACKUP)).toBeNull();
   });
 
   it('shares the one the user chose', async () => {
@@ -386,7 +388,7 @@ describe('that of an unfinished restore while no backup is possible (#702)', () 
       { noBackupReason: () => 'not-opened', finishedSafetyBackups: () => [] },
       null,
     );
-    expect(screen.queryByText(/Sicherheits-Backup/)).toBeNull();
+    expect(screen.queryByText(NAMES_SAFETY_BACKUP)).toBeNull();
   });
 });
 

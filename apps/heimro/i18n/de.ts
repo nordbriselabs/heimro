@@ -1706,6 +1706,42 @@ export const de = {
       'Ein neues Backup ersetzt das vorherige auf diesem Gerät, außer es enthält vielleicht Daten, die auf dem Gerät fehlen.',
     restoreLater:
       'Das Wiederherstellen aus einem Backup ist noch in Arbeit und kommt mit einem der nächsten Updates.',
+    // The privacy text at the end of the screen (#292). Nothing about the iOS device backup: the folders are
+    // excluded from it (ADR-0039).
+    privacy: {
+      title: 'Datenschutz',
+      content:
+        'Backups sind nicht verschlüsselt. Sie enthalten alles, was in Heimro gespeichert ist: Fotos und Dokumente, alle Einträge, auch Kontaktdaten anderer Personen, den Papierkorb und den Änderungsverlauf. Wer die Datei hat, kann alles lesen. Auch alle Kopien, die auf diesem Gerät bleiben, sind nicht verschlüsselt.',
+      leaves:
+        'Heimro lädt nichts selbst hoch. Ein Backup verlässt dieses Gerät nur, wenn es geteilt wird.',
+      reading: 'Heimro sucht noch nach Backups und anderen Kopien auf diesem Gerät …',
+      onDevice: 'Auf diesem Gerät liegen gerade:',
+      manual_one: '{{count}} selbst erstelltes Backup',
+      manual_other: '{{count}} selbst erstellte Backups',
+      furtherCopies_one: '{{count}} weitere Kopie, die Heimro nicht prüfen kann',
+      furtherCopies_other: '{{count}} weitere Kopien, die Heimro nicht prüfen kann',
+      safety_one: '{{count}} Sicherheits-Backup',
+      safety_other: '{{count}} Sicherheits-Backups',
+      data_one: '{{count}} Eintrag mit beiseitegelegten Daten',
+      data_other: '{{count}} Einträge mit beiseitegelegten Daten',
+      unused_one: '{{count}} unbenutztes Backup aus einer unterbrochenen Wiederherstellung',
+      unused_other: '{{count}} unbenutzte Backups aus unterbrochenen Wiederherstellungen',
+      none: 'Diese Seite zeigt gerade kein Backup und keine beiseitegelegten Daten.',
+      hidden:
+        'Vielleicht liegen auf diesem Gerät weitere Backups oder Kopien, die Heimro gerade nicht lesen und deshalb nicht zählen kann.',
+      // A protected backup is never replaced (ADR-0048, ADR-0054). A restore replaces only `safety.zip`.
+      stays:
+        'Ein neues Backup ersetzt manche früheren, eine neue Wiederherstellung das letzte Sicherheits-Backup. Nach jeder Wiederherstellung bleiben aber die früheren selbst erstellten Backups auf diesem Gerät. Was Heimro nicht ersetzt, bleibt, bis es weiter oben auf dieser Seite gelöscht wird. Geht das bei einem Eintrag gerade nicht, steht es dort.',
+      holdsDeleted:
+        'Alles, was bleibt, kann Einträge, Fotos und Dokumente enthalten, die inzwischen endgültig gelöscht sind. Das gilt auch für ältere Backups an einem anderen Ort. Wird ein solches Backup wiederhergestellt, sind sie wieder in Heimro.',
+      // `pending.zip`, and the copies in `snapshots/` (`SNAPSHOTS_KEPT`; more only after ADR-0057 §5). Never
+      // that a restore was interrupted: this always stands here.
+      notCounted:
+        'Nicht mitgezählt: Bricht eine Wiederherstellung ab, kann ihr Sicherheits-Backup zusätzlich auf diesem Gerät liegen. Es lässt sich erst löschen, wenn Heimro die Wiederherstellung abgeschlossen oder rückgängig gemacht hat. Außerdem speichert Heimro bei manchen Updates vorsichtshalber alle Einträge ein weiteres Mal, ohne Fotos und Dokumente. Diese Seite zeigt das nicht, und es lässt sich hier auch nicht löschen. Meist sind es höchstens drei solche Kopien. Ältere löscht Heimro selbst, wenn bei einem späteren Update eine neue dazukommt.',
+      // The 30 days are a promise of the founder's support mailbox (ADR-0012 §11).
+      support:
+        'Lässt sich kein Backup erstellen, bietet Heimro manchmal an, Daten für den Support zu teilen. Auch sie sind nicht verschlüsselt und verlassen dieses Gerät nur, wenn sie geteilt werden. Sie enthalten auch Kontaktdaten anderer Personen. Der Support löscht sie, sobald der Fall abgeschlossen ist, spätestens nach 30 Tagen.',
+    },
     create: 'Backup erstellen',
     waiting:
       'Heimro beendet noch einen anderen Vorgang. Das Backup beginnt gleich danach. Diese Seite geöffnet lassen: Wer sie verlässt, bricht das Backup ab.',
