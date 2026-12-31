@@ -74,6 +74,12 @@ export function KeptBackupsSection(props: KeptBackupsSectionProps) {
   const sharedMayBeDeleted = ownShares.some(
     ({ isProtected, zipPath }) => !isProtected && progress.shared.includes(zipPath),
   );
+  // The message above the list already says to wait for these.
+  const namedInMessage = zipsInMessage.filter((zipPath) => progress.shared.includes(zipPath));
+  const waitIfShared = newBackupMayDeleteOneOf(kept, namedInMessage)
+    ? t('backup.kept.waitForArrivalIfShared')
+    : null;
+  const waitText = sharedMayBeDeleted ? t('backup.kept.waitForArrival') : waitIfShared;
   const labelsNormalMode = backups.some(({ fromNormalMode }) => !fromNormalMode);
 
   const askToDelete = (takenAt: number): void => {
@@ -113,8 +119,8 @@ export function KeptBackupsSection(props: KeptBackupsSectionProps) {
         <Text>{t('backup.kept.intro')}</Text>
       ) : null}
       {notShared === null ? null : <MessageBox message={notShared} />}
-      {canCreate && sharedMayBeDeleted ? (
-        <Text accessibilityLiveRegion="polite">{t('backup.kept.waitForArrival')}</Text>
+      {canCreate && waitText !== null ? (
+        <Text accessibilityLiveRegion="polite">{waitText}</Text>
       ) : null}
       {backups.map((backup) => (
         <BackupEntry
@@ -226,6 +232,28 @@ function FurtherCopies({ copies, disabled, onDelete }: FurtherCopiesProps) {
         </View>
       ))}
     </>
+  );
+}
+
+/**
+ * Whether a new backup may delete one that was shared before this screen was opened, which the app does not
+ * remember (#693). `except`: ZIPs that do not count. One that cannot be read now counts, since it may be
+ * readable again when the new backup is made. False until the list was read.
+ */
+function newBackupMayDeleteOneOf(
+  kept: KeptManualBackups | null,
+  except: readonly string[],
+): boolean {
+  if (kept === null) return false;
+  if (kept.status === 'unreadable' || kept.mayHideCopies) return true;
+  const isUnprotected = ({ keepReasons }: KeptCopy): boolean => keepReasons.length === 0;
+  return (
+    kept.furtherCopies.some(isUnprotected) ||
+    kept.backups.some(
+      (backup) =>
+        isUnprotected(backup) &&
+        (backup.shareablePath === null || !except.includes(backup.shareablePath)),
+    )
   );
 }
 

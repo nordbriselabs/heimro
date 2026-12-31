@@ -42,6 +42,8 @@ const MAY_HIDE = /^Vielleicht liegen auf diesem Gerät weitere Kopien, die Heimr
 const LAST_RESORT =
   /letzte Ausweg: Dabei werden auch alle Daten in Heimro endgültig gelöscht[.] Vorher unbedingt ein Backup teilen/;
 const WAIT = /^Erst ein neues Backup erstellen, wenn die geteilte Datei am Ziel/;
+const WAIT_IF_SHARED =
+  /^Falls ein Backup gerade erst geteilt wurde: Erst ein neues erstellen, wenn die Datei am Ziel/;
 const UNREADABLE: KeptManualBackups = { status: 'unreadable' };
 
 const CREATED: CreateBackupOutcome = {
@@ -518,6 +520,82 @@ describe('sharing from the list around a backup', () => {
     await press(SHARE_FIRST);
 
     expect(messagesRead()).toBe(before);
+  });
+});
+
+// #693: an app may still read a backup that was shared before this screen was opened.
+describe('a transfer from before the screen was opened', () => {
+  const PROTECTED: KeptBackupInput = { ...FIRST, keepReasons: ['may-hold-missing-files'] };
+  const NOT_READABLE: KeptBackupInput = { ...FIRST, shareablePath: null };
+
+  it('is named as possible after closing and opening the screen, never as known', async () => {
+    const { unmount } = await open([keptBackupsOf([FIRST])]);
+    await press(SHARE_FIRST);
+    expect(screen.getByText(WAIT)).toBeOnTheScreen();
+    expect(screen.queryByText(WAIT_IF_SHARED)).toBeNull();
+    await unmount();
+
+    await open([keptBackupsOf([FIRST])]);
+
+    expect(button(CREATE)).toBeOnTheScreen();
+    expect(screen.getByText(WAIT_IF_SHARED)).toBeOnTheScreen();
+    expect(screen.queryByText(WAIT)).toBeNull();
+  });
+
+  // A short read error does not stop a new backup from deleting it later.
+  it.each<[string, KeptManualBackups]>([
+    ['an unprotected one next to a protected one', keptBackupsOf([SECOND, PROTECTED])],
+    ['one that cannot be read now', keptBackupsOf([NOT_READABLE])],
+    [
+      'a further copy',
+      keptBackupsOf([], { furtherCopies: [{ takenAt: FIRST_MS, sizeInBytes: 1 }] }),
+    ],
+    ['a hidden copy', keptBackupsOf([], { mayHideCopies: true })],
+    ['an unreadable list', UNREADABLE],
+  ])('is named with %s', async (_case, kept) => {
+    await open([kept]);
+
+    expect(screen.getByText(WAIT_IF_SHARED)).toBeOnTheScreen();
+  });
+
+  it.each<[string, KeptManualBackups]>([
+    ['there is none', keptBackupsOf([])],
+    ['all are protected', keptBackupsOf([PROTECTED])],
+  ])('is not named if a new backup deletes nothing: %s', async (_case, kept) => {
+    await open([kept]);
+
+    expect(screen.queryByText(WAIT_IF_SHARED)).toBeNull();
+  });
+
+  it('is not named where no new backup can be made', async () => {
+    await open([keptBackupsOf([FIRST])], { noBackupReason: () => 'not-opened' });
+
+    expect(screen.queryByText(WAIT_IF_SHARED)).toBeNull();
+  });
+
+  it('is still named after a new backup that left the old one, also if its message offers it', async () => {
+    const unprotectedBackups = { count: 1, takenAt: FIRST_MS, shareablePath: zipOf(FIRST_MS) };
+    const outcome: CreateBackupOutcome = {
+      ...CREATED,
+      backup: { ...CREATED.backup, unprotectedBackups },
+    };
+    await open([keptBackupsOf([FIRST]), keptBackupsOf([SECOND, FIRST])], {
+      create: () => Promise.resolve(outcome),
+    });
+
+    await press(CREATE);
+
+    expect(screen.getByText(WAIT_IF_SHARED)).toBeOnTheScreen();
+  });
+
+  it('is not named next to the message that already says to wait for that backup', async () => {
+    await open([keptBackupsOf([SECOND])]);
+    await press(CREATE);
+
+    await press('Teilen');
+
+    expect(screen.getAllByText(/^Erst ein neues Backup erstellen/)).toHaveLength(1);
+    expect(screen.queryByText(WAIT_IF_SHARED)).toBeNull();
   });
 });
 
