@@ -11,7 +11,7 @@ import type { Dialog } from '../../services/dialog';
 import type { Message } from './message-box';
 import { momentOf } from './moment';
 import { sizeText } from './size-text';
-import type { DeletionChoice, DeletionView, NotDeletedReason } from './use-deletion';
+import type { DeletionChoice, DeletionView, NotDeletedReason } from './use-confirmed-deletion';
 
 /** "Backup vom …" or "Kopie vom …", which begins a sentence or stands before "löschen". */
 export function nameOfEntry(
@@ -95,7 +95,7 @@ export interface DeletionMessageInput {
 
 /** How the last delete ended, or null while there is nothing to say. */
 export function deletionMessage(
-  view: DeletionView,
+  view: DeletionView<DeletionFacts>,
   input: DeletionMessageInput,
   t: TFunction,
 ): Message | null {
@@ -113,18 +113,23 @@ export function deletionMessage(
     case 'failed':
       return failedMessage(view, input, t);
     case 'not-deleted':
-      return {
-        tone: 'error',
-        title: t('backup.delete.nothing.title'),
-        lines: [nothingDeletedText(view.reason, t)],
-        buttons: [],
-      };
+      return nothingDeletedMessage(view.reason, t);
   }
+}
+
+/** That nothing was deleted and why, also for a safety backup. */
+export function nothingDeletedMessage(reason: NotDeletedReason, t: TFunction): Message {
+  return {
+    tone: 'error',
+    title: t('backup.delete.nothing.title'),
+    lines: [nothingDeletedText(reason, t)],
+    buttons: [],
+  };
 }
 
 /** "Erneut versuchen" only for an entry the list still has, as the kind the user confirmed. */
 function failedMessage(
-  { facts, again }: Extract<DeletionView, { readonly kind: 'failed' }>,
+  { facts, again }: Extract<DeletionView<DeletionFacts>, { readonly kind: 'failed' }>,
   { kept, canRetry, isDataOpen, retry }: DeletionMessageInput,
   t: TFunction,
 ): Message {

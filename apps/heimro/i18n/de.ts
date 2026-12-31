@@ -1935,6 +1935,73 @@ export const de = {
           'Heimro konnte das Sicherheits-Backup nicht lesen oder keine vollständige Kopie davon erstellen. Heimro hat dabei weder das Sicherheits-Backup noch die Daten verändert. Erneut teilen. Klappt es wieder nicht, den Support kontaktieren.',
         notShared:
           'Heimro konnte das Teilen nicht öffnen oder die Kopie nicht lesen. Heimro hat dabei weder das Sicherheits-Backup noch die Daten verändert. Erneut teilen. Klappt es wieder nicht, den Support kontaktieren.',
+        // Another ZIP has its name now, or it cannot be read any more (#514).
+        notAsShown:
+          'Dort liegt inzwischen vielleicht ein anderes Sicherheits-Backup als das angezeigte. Heimro hat deshalb nichts geteilt und nichts verändert. Das Datum noch einmal ansehen und dann erneut teilen.',
+      },
+      // The list of `safety.zip` and every `kept-<ms>.zip` (#514, ADR-0055 §4). Never the one of an
+      // interrupted restore: it can be the only copy of the data.
+      list: {
+        title: 'Sicherheits-Backups',
+        // The name of an entry; `backup.delete.label` and `shareLabel` follow it with a verb.
+        takenAt: 'Sicherheits-Backup vom {{moment}}',
+        dateUnknown: 'Sicherheits-Backup, Datum unbekannt',
+        setAsideAt: 'Sicherheits-Backup, beiseitegelegt am {{moment}}',
+        // Also if the clock was wrong then, so that the name gives an impossible date.
+        setAsideUnknown: 'Sicherheits-Backup, beiseitegelegt, Zeitpunkt unbekannt',
+        // For several with the same name.
+        numbered: '{{name}} (Nr. {{number}})',
+        shareLabel: '{{name}} teilen',
+        readAgainLabel: '{{name}} erneut lesen',
+        // Below `setAsideAt`.
+        setAsideNote:
+          'Das ist der Zeitpunkt, zu dem Heimro es beiseitegelegt hat, statt es zu löschen. Die Daten darin können älter sein.',
+        // It can be read, but its end is missing.
+        unusable:
+          'Dieses Sicherheits-Backup ist nicht vollständig gespeichert. Es lässt sich nicht mehr verwenden.',
+        // Never "beschädigt": it can be a read error that passes.
+        notReadable:
+          'Heimro kann dieses Sicherheits-Backup gerade nicht lesen. Es kann trotzdem vollständig sein. Vor dem Löschen erneut versuchen oder Heimro ganz schließen und wieder öffnen.',
+        // Never that there are none.
+        unreadable: {
+          title: 'Sicherheits-Backups nicht gelesen',
+          message:
+            'Heimro konnte nicht lesen, welche Sicherheits-Backups auf diesem Gerät liegen. Vielleicht liegen dort welche. Heimro hat dabei nichts verändert.',
+        },
+      },
+      // Deleting an entry of `list`, next to the texts of `backup.delete`. It can be the only copy of the
+      // data: never say it is safe to delete.
+      delete: {
+        title: 'Sicherheits-Backup löschen?',
+        content:
+          'Achtung: Darin sind die Daten, die vor einer Wiederherstellung in Heimro waren. Vielleicht liegen sie sonst nirgends, und das ist die einzige Kopie.',
+        notReadable:
+          'Heimro kann dieses Sicherheits-Backup gerade nicht lesen und weiß deshalb nicht sicher, welches es ist. Es kann trotzdem vollständig sein. Besser abbrechen und zuerst „Erneut versuchen“ antippen oder Heimro ganz schließen und wieder öffnen.',
+        leavesNoReadableBackup:
+          'Achtung: Unter dem, was danach auf diesem Gerät bleibt, ist kein Backup, das Heimro gerade fehlerfrei lesen kann. Vielleicht lässt sich nichts davon wiederherstellen.',
+        safetyStay_one: '{{count}} weiteres Sicherheits-Backup bleibt auf diesem Gerät.',
+        safetyStay_other: '{{count}} weitere Sicherheits-Backups bleiben auf diesem Gerät.',
+        manualStay_one: '{{count}} selbst erstelltes Backup bleibt auf diesem Gerät.',
+        manualStay_other: '{{count}} selbst erstellte Backups bleiben auf diesem Gerät.',
+        hiddenMayStay:
+          'Vielleicht liegen auf diesem Gerät noch mehr, die Heimro gerade nicht zeigen kann.',
+        noneStays: 'Danach zeigt diese Seite kein Backup und keine Kopie mehr.',
+        // `pending.zip` and `data.damaged-<ms>/`.
+        notCounted:
+          'Beiseitegelegte Daten und das Sicherheits-Backup einer unterbrochenen Wiederherstellung sind nicht mitgezählt.',
+        // The question of its own for one that cannot be read, after `title`.
+        unreadable: {
+          title: 'Nicht lesbares Sicherheits-Backup löschen?',
+          unknown:
+            'Achtung: Heimro kann diese Datei gerade nicht lesen und weiß deshalb nicht, welches Sicherheits-Backup es ist. Es kann trotzdem vollständig und die einzige Kopie der Daten sein.',
+          readFirst:
+            'Vor dem Löschen abbrechen und „Erneut versuchen“ antippen. Hilft das nicht, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und noch einmal nachsehen.',
+          action: 'Trotzdem löschen',
+        },
+        // Also if the app could not even look at it: never that a delete was tried.
+        failed:
+          'Heimro konnte das nicht löschen oder nicht feststellen, ob es gelöscht ist: {{name}}. Vielleicht liegt es noch auf diesem Gerät.',
+        notListed: 'In der Liste steht es jetzt nicht mehr.',
       },
     },
     // Next to a finished backup: previous ones it could not check or protect (ADR-0054, addendum

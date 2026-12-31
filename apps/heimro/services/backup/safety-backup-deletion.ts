@@ -1,11 +1,13 @@
 /**
  * The backup screen's delete of one safety backup (ADR-0012 §6, ADR-0055 §4): `safety.zip` or a
  * `kept-<ms>.zip`, also one without an intact end. It never deletes `pending.zip` or a `*.partial`,
- * starts no leftover cleanup and touches no other entry. The screen itself is #290.
+ * starts no leftover cleanup and touches no other entry. The screen itself is
+ * `features/backup/safety-backups-section.tsx` (#514).
  *
  * What it deletes can be the only copy of the data, so in doubt it deletes nothing. Under the data lock
- * of B1, and in one synchronous step with the delete:
- * 1. A restore may be unfinished (`isUserDeletionLocked`): nothing goes.
+ * of B1 it first asks whether what the confirmation said is still true (`DeletionConfirmation`). Then, in
+ * one synchronous step with the delete:
+ * 1. The user may have called it off, or a restore may be unfinished (`isUserDeletionLocked`): nothing goes.
  * 2. `lstat` and `realpath` must show a regular file at its own path (`confirmNamedEntry`), before
  *    anything of it is read. `removeFile` checks the same again right before its delete.
  * 3. It must be the ZIP the screen showed: same size, same fingerprint. The name proves nothing. A
@@ -34,8 +36,13 @@ import {
   type SafetyBackupEntry,
 } from './safety-backup-list';
 import type { CreateSha256 } from './sha256';
-import { InvalidBackupDeleteRequestError } from './shown-backup-deletion';
-import { isUserDeletionLocked, type UserDeletionLockOptions } from './user-deletion-lock';
+import {
+  eraseIfConfirmed,
+  InvalidBackupDeleteRequestError,
+  type DeletionConfirmation,
+  type NotErased,
+} from './shown-backup-deletion';
+import type { UserDeletionLockOptions } from './user-deletion-lock';
 
 /** The entry the user chose, as the screen showed it. */
 export type ShownSafetyBackup = Pick<SafetyBackupEntry, 'backup' | 'sizeInBytes' | 'fingerprint'>;
@@ -50,8 +57,9 @@ export interface UnreadableZip {
 /** How the delete ended. */
 export type SafetyBackupDeletion =
   /**
-   * The delete was tried. `nothing`: the ZIP is gone. `zip`: it is still there, or may be; the screen
-   * keeps showing it and offers "Erneut versuchen".
+   * `nothing`: the ZIP was deleted and is gone. `zip`: it is still there, or may be; the screen keeps
+   * showing it and offers "Erneut versuchen". `zip` does not say that a delete was tried: it also comes if
+   * the ZIP could not be looked at, or if one that cannot be read has no modification time.
    */
   | { readonly status: 'done'; readonly remains: 'nothing' | 'zip' }
   /**
@@ -60,12 +68,13 @@ export type SafetyBackupDeletion =
    */
   | { readonly status: 'confirm-unreadable'; readonly zip: UnreadableZip }
   /**
-   * Nothing was deleted: what is there now is not what was shown (another ZIP, none, a link, a folder),
-   * or it can be read now and could not before, or the other way round. The screen reads the list again.
+   * `reload`: nothing was deleted. What is there now is not what was shown (another ZIP, none, a link, a
+   * folder), or it can be read now and could not before, or the other way round, or what the confirmation
+   * said is no longer true. The screen reads the list again.
+   * `cancelled`: the delete was called off before it began.
+   * `restart-required`: a restore may be unfinished; the user has to restart the app.
    */
-  | { readonly status: 'reload' }
-  /** A restore may be unfinished: nothing was deleted; the user has to restart the app. */
-  | { readonly status: 'restart-required' };
+  | NotErased;
 
 /** What `deleteSafetyBackup` needs. */
 export interface DeleteSafetyBackupOptions {
@@ -84,14 +93,12 @@ export interface DeleteSafetyBackupOptions {
    * no effect on a ZIP that can be read.
    */
   readonly confirmedUnreadable?: UnreadableZip | undefined;
+  readonly confirmation: DeletionConfirmation;
   /** Receives every error the delete goes on after, for dev logs. */
   readonly report: ReportBackup;
 }
 
 type ReportError = (error: unknown) => void;
-
-/** A delete reads and erases only the ZIP; a write to the data cannot harm it. */
-const LETS_WRITES_THROUGH = { blocksWrites: false } as const;
 
 /** The `step` of the reports. */
 const STEP = 'delete-safety-backup';
@@ -101,7 +108,7 @@ const STEP = 'delete-safety-backup';
  *
  * @throws {InvalidBackupDeleteRequestError} before the lock is taken, if `shown` names neither
  *   `safety.zip` nor a `kept-<ms>.zip`.
- * @throws whatever listing the document directory throws, before anything is deleted.
+ * @throws whatever listing the document directory or `confirmation` throws, before anything is deleted.
  */
 export function deleteSafetyBackup(
   options: DeleteSafetyBackupOptions,
@@ -109,15 +116,14 @@ export function deleteSafetyBackup(
   if (!isDeletable(options.shown.backup)) {
     return Promise.reject(new InvalidBackupDeleteRequestError());
   }
-  return options.lock.runExclusive(async (): Promise<SafetyBackupDeletion> => {
-    if (isUserDeletionLocked(options)) return { status: 'restart-required' };
-    return deleteShownZip(options);
-  }, LETS_WRITES_THROUGH);
+  return eraseIfConfirmed(options, () => deleteShownZip(options));
 }
 
 /** Whether `backup` names a ZIP the list can hold; at runtime too, so `pending` never gets through. */
 function isDeletable(backup: DeletableSafetyBackup): boolean {
-  return backup === 'safety' || keptZipTime(keptZipFile(backup.keptAt)) === backup.keptAt;
+  if (backup === 'safety') return true;
+  const { keptAt } = backup;
+  return Number.isSafeInteger(keptAt) && keptZipTime(keptZipFile(keptAt)) === keptAt;
 }
 
 /** Steps 2 and 3 of the module comment, then the delete. Synchronous on purpose. */

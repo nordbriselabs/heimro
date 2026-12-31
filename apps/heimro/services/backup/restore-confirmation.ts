@@ -171,6 +171,9 @@ function shareFailure(
   }
   const { detail } = error;
   if (detail.code === 'copy-failed') return { title, lines: [t('backup.safety.failed.error')] };
+  if (detail.code === 'not-as-shown') {
+    return { title, lines: [t('backup.safety.failed.notAsShown')] };
+  }
   const megabytes = formatNumber(megabytesRoundedUp(detail.bytesNeeded));
   return { title, lines: [t('backup.safety.failed.storageFull', { megabytes })] };
 }

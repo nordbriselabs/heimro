@@ -215,6 +215,7 @@ describe('sharing the earlier safety backup first', () => {
       'mindestens 1.235 MB',
     ],
     [new SafetyBackupCopyError({ code: 'copy-failed' }), 'keine vollständige Kopie'],
+    [new SafetyBackupCopyError({ code: 'not-as-shown' }), 'vielleicht ein anderes'],
     [new Error('/secret/path'), 'konnte das Teilen nicht öffnen'],
   ])('explains a failure and goes back to the question: %s', async (error, expected) => {
     const share = jest.fn(() => Promise.reject(error));

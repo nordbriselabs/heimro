@@ -69,7 +69,7 @@ export interface SafetyZipState {
  */
 export interface SafetyBackupEntry extends Pick<SafetyZipState, 'sizeInBytes' | 'fingerprint'> {
   readonly backup: DeletableSafetyBackup;
-  /** Null if neither the manifest nor the name gives one. */
+  /** Null if neither the manifest nor the name gives a plausible one. */
   readonly date: SafetyBackupDate | null;
   /** Whether sharing and restoring are offered besides deleting: only if its end is intact. */
   readonly canShareAndRestore: boolean;
@@ -89,7 +89,7 @@ export interface ReadSafetyBackupsOptions {
     'documentDirectory' | 'kind' | 'list' | 'size' | 'readStart' | 'readEnd' | 'openForReading'
   >;
   readonly createSha256: CreateSha256;
-  /** The clock, in ms UTC: a manifest with a later date is not believed. */
+  /** The clock, in ms UTC: a later date is not believed. */
   readonly now: () => number;
   /** Receives every read that failed, for dev logs. */
   readonly report: ReportBackup;
@@ -146,7 +146,7 @@ export async function readSafetyBackups(
     const madeAt = endsIntact ? await madeAtOf(backup, options, reportError) : null;
     entries.push({
       backup,
-      date: dateOf(backup, madeAt),
+      date: dateOf(backup, madeAt, options.now()),
       canShareAndRestore: endsIntact,
       sizeInBytes,
       fingerprint,
@@ -249,7 +249,7 @@ async function madeAtOf(
       const manifest = await readManifest(createFileHandleByteSource(file));
       if (manifest === null) return null;
       const { createdAt } = manifest;
-      return createdAt >= FIRST_BACKUP_TIME && createdAt <= now() ? createdAt : null;
+      return isPlausible(createdAt, now()) ? createdAt : null;
     } finally {
       file.close();
     }
@@ -259,7 +259,18 @@ async function madeAtOf(
   }
 }
 
-function dateOf(backup: DeletableSafetyBackup, madeAt: number | null): SafetyBackupDate | null {
+/** The date to show. A name can give an impossible one if the clock was wrong then: no date is shown. */
+function dateOf(
+  backup: DeletableSafetyBackup,
+  madeAt: number | null,
+  now: number,
+): SafetyBackupDate | null {
   if (madeAt !== null) return { kind: 'data-from', at: madeAt };
-  return backup === 'safety' ? null : { kind: 'set-aside', at: backup.keptAt };
+  if (backup === 'safety' || !isPlausible(backup.keptAt, now)) return null;
+  return { kind: 'set-aside', at: backup.keptAt };
+}
+
+/** Whether the app can have written something at `at`: not before its first version nor in the future. */
+function isPlausible(at: number, now: number): boolean {
+  return at >= FIRST_BACKUP_TIME && at <= now;
 }

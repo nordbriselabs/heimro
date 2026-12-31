@@ -69,6 +69,9 @@ jest.mock('expo-sharing', () => ({
 const live = jest.requireActual<typeof import('../../../services/backup/expo-safety-backup-copy')>(
   '../../../services/backup/expo-safety-backup-copy',
 );
+const { liveSafetyBackups } = jest.requireActual<
+  typeof import('../../../services/backup/expo-safety-backup-list')
+>('../../../services/backup/expo-safety-backup-list');
 const { shareLiveSafetyBackupCopy } = jest.requireActual<
   typeof import('../../../services/backup/expo-share-safety-backup')
 >('../../../services/backup/expo-share-safety-backup');
@@ -232,6 +235,84 @@ describe('sharing a safety backup (guard 5)', () => {
     await sharing;
 
     expect(shareAsync).not.toHaveBeenCalled();
+  });
+});
+
+describe('sharing the very ZIP the list showed (#514)', () => {
+  const inSafety = (name: string): string => inDocuments(`backups/safety/${name}`);
+  const NOT_AS_SHOWN = { detail: { code: 'not-as-shown' } };
+
+  /** The one entry of the real list. */
+  async function shownEntry() {
+    const list = await liveSafetyBackups();
+    const [entry] = list.status === 'read' ? list.entries : [];
+    if (entry === undefined) throw new Error('test: no entry');
+    return entry;
+  }
+
+  it('lists safety.zip and every kept one with the files of the device, never pending.zip', async () => {
+    writeBytes(inSafety('pending.zip'), PENDING_BYTES);
+    writeBytes(inSafety('kept-1.zip'), cutShortZip());
+
+    expect(await liveSafetyBackups()).toMatchObject({
+      status: 'read',
+      entries: [
+        { backup: 'safety', canShareAndRestore: true, sizeInBytes: SAFETY_BYTES.length },
+        { backup: { keptAt: 1 }, canShareAndRestore: false },
+      ],
+    });
+  });
+
+  it('copies it if it is still there', async () => {
+    const path = await live.copyLiveSafetyBackup('safety', STAYS, await shownEntry());
+
+    if (path === null) throw new Error('test: no copy');
+    expect(readBytesOf(path)).toEqual(SAFETY_BYTES);
+  });
+
+  it('copies nothing if a restore replaced it while the copy waited, also of the same size', async () => {
+    const other = storedZip({ createdAt: 2 });
+    expect(other).toHaveLength(SAFETY_BYTES.length);
+    const shown = await shownEntry();
+    let release = (): void => undefined;
+    const restore = appDataLock().runExclusive(
+      () => new Promise<void>((resolve) => (release = resolve)),
+      { blocksWrites: true },
+    );
+    const copying = live.copyLiveSafetyBackup('safety', STAYS, shown);
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 0));
+    removeTree(inSafety('safety.zip'));
+    writeBytes(inSafety('safety.zip'), other);
+    release();
+    await restore;
+
+    await expect(copying).rejects.toMatchObject(NOT_AS_SHOWN);
+    expect(cacheEntries()).toEqual([]);
+    expect(readBytesOf(inSafety('safety.zip'))).toEqual(other);
+  });
+
+  it('never takes one without a fingerprint for the same', async () => {
+    const shown = { ...(await shownEntry()), fingerprint: null };
+    await expect(live.copyLiveSafetyBackup('safety', STAYS, shown)).rejects.toMatchObject(
+      NOT_AS_SHOWN,
+    );
+  });
+
+  it('copies nothing if it cannot be read any more, and reports no path', async () => {
+    const shown = await shownEntry();
+    container().beforeHandleCall = () => {
+      throw new Error(`test: ${inSafety('safety.zip')}`);
+    };
+    try {
+      await expect(live.copyLiveSafetyBackup('safety', STAYS, shown)).rejects.toMatchObject(
+        NOT_AS_SHOWN,
+      );
+    } finally {
+      container().beforeHandleCall = () => undefined;
+    }
+    expect(cacheEntries()).toEqual([]);
+    expect(console.warn).toHaveBeenCalled();
+    expect(JSON.stringify(jest.mocked(console.warn).mock.calls)).not.toContain('/backups/');
   });
 });
 

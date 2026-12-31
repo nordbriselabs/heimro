@@ -102,6 +102,7 @@ function optionsOn(
     fileStat,
     createSha256: createNobleSha256,
     shown,
+    confirmation: { stillHolds: () => Promise.resolve(true), isCancelled: () => false },
     report: (report) => reports.push(report),
   };
 }
@@ -318,10 +319,9 @@ describe.each(backups)('%s, if it cannot be read', (_name, backup, path) => {
     );
   });
 
-  it('stays if no size is known on either side', async () => {
+  it('stays if it cannot be looked at either, whatever was confirmed', async () => {
     const { on, shown } = unreadable();
     on.unknown.add(path);
-    on.files.failOn('size', path);
     await expectUntouched(on, { status: 'done', remains: 'zip' }, () =>
       remove(on, { ...shown, sizeInBytes: null }, zipOn(on)),
     );
@@ -346,6 +346,45 @@ describe.each(backups)('%s, if it cannot be read', (_name, backup, path) => {
     const on = device();
     const shown = { ...shownOn(on, backup), fingerprint: null };
     await expectUntouched(on, { status: 'reload' }, () => remove(on, shown, zipOn(on)));
+  });
+});
+
+describe('what the user agreed to', () => {
+  const both = [...backups.map(([name, backup]) => [name, backup] as const)];
+
+  it.each(both)('deletes no %s if it is no longer true', async (_name, backup) => {
+    const on = device();
+    const options = {
+      ...optionsOn(on, shownOn(on, backup)),
+      confirmation: { stillHolds: () => Promise.resolve(false), isCancelled: () => false },
+    };
+    await expectUntouched(on, { status: 'reload' }, () => deleteSafetyBackup(options));
+  });
+
+  it('rejects and deletes nothing if that cannot be told', async () => {
+    const on = device();
+    const before = contentOf(on);
+    const confirmation = {
+      stillHolds: () => Promise.reject(new Error('test: a bug')),
+      isCancelled: () => false,
+    };
+    const options = { ...optionsOn(on, shownOn(on, 'safety')), confirmation };
+    await expect(deleteSafetyBackup(options)).rejects.toThrow('test: a bug');
+    expect(contentOf(on)).toEqual(before);
+  });
+
+  it.each([1, 2])('deletes nothing if it is called off by check %d', async (calledOffAt) => {
+    const on = device();
+    let checks = 0;
+    const confirmation = {
+      stillHolds: () => Promise.resolve(true),
+      isCancelled: () => {
+        checks += 1;
+        return checks >= calledOffAt;
+      },
+    };
+    const options = { ...optionsOn(on, shownOn(on, 'safety')), confirmation };
+    await expectUntouched(on, { status: 'cancelled' }, () => deleteSafetyBackup(options));
   });
 });
 
@@ -425,6 +464,7 @@ describe('the data lock and the database slot', () => {
     ['a negative <ms>', { keptAt: -1 }],
     ['a fraction', { keptAt: 1.5 }],
     ['NaN', { keptAt: Number.NaN }],
+    ['null', { keptAt: null }],
     ['another name', { keptAt: '5.zip.partial' }],
   ])('refuses %s before it takes the lock', async (_case, backup) => {
     const on = device();

@@ -20,7 +20,11 @@ import {
   removeSharedBackups,
   type SafetyBackup,
 } from './safety-backup-copy';
+import { readSafetyZipState, type SafetyZipState } from './safety-backup-list';
 import { createNobleSha256 } from './sha256';
+
+/** What the screen showed of a ZIP, to recognise it by. */
+export type ShownZip = Pick<SafetyZipState, 'sizeInBytes' | 'fingerprint'>;
 
 /** The intact safety backups on the device, for the ways out of ADR-0012 §9; never throws. */
 export function finishedLiveSafetyBackups(): readonly SafetyBackup[] {
@@ -29,15 +33,32 @@ export function finishedLiveSafetyBackups(): readonly SafetyBackup[] {
 
 /**
  * Makes a verified copy of the safety backup `backup` and returns its path, or null if `signal` was
- * aborted before.
+ * aborted before. With `shown`, the size and fingerprint the screen showed it with, it copies only that very
+ * ZIP. A null fingerprint is never the same.
  *
  * @throws {SafetyBackupCopyError} as `copySafetyBackup` does.
  */
 export function copyLiveSafetyBackup(
   backup: SafetyBackup,
   signal: CancelSignal,
+  shown?: ShownZip,
 ): Promise<string | null> {
+  const isAsShown = (): boolean => {
+    if (shown === undefined || backup === 'pending' || shown.fingerprint === null) return false;
+    const { fingerprint, sizeInBytes } = readSafetyZipState(backup, {
+      files: createExpoLeftoverFiles(loadStoredFileStat),
+      createSha256: createNobleSha256,
+      reportError: (error) =>
+        reportBackupInDevelopment({
+          name: nameOfError(error),
+          code: 'error',
+          step: 'safety-backup-copy',
+        }),
+    });
+    return fingerprint === shown.fingerprint && sizeInBytes === shown.sizeInBytes;
+  };
   return copySafetyBackup({
+    isAsShown: shown === undefined ? undefined : isAsShown,
     documentDirectory: fileUriToPath(Paths.document.uri),
     files: createExpoSupportDataFiles(),
     lock: appDataLock(),

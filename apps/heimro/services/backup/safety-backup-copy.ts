@@ -8,7 +8,7 @@
  * `copySafetyBackup` runs under the data lock, taken directly and not through `runDataOperation`:
  * that one does not start while a restore marker exists, when `pending.zip` may be the only copy of
  * the old data, and without a marker its cleanup renames `pending.zip`. Its steps:
- * 1. delete the previous copy;
+ * 1. delete the previous copy, and stop if the backup is no longer the one the screen showed (#514);
  * 2. check the space: the size of the backup plus the 200 MB reserve (ADR-0012 §7);
  * 3. copy to `<name>.zip.partial` and hash what was read;
  * 4. read the copy back; its size and SHA-256 must equal the source's;
@@ -95,6 +95,11 @@ export interface CopySafetyBackupOptions {
   readonly lock: DataLock;
   /** The safety backup to copy, one of `findSafetyBackups`. */
   readonly backup: SafetyBackup;
+  /**
+   * Whether the ZIP of `backup` is still the one the screen showed with its date; left out if it showed
+   * nothing of it. Asked under the lock, once the ZIP is known to be a regular file at its own path.
+   */
+  readonly isAsShown?: (() => boolean) | undefined;
   /** Aborted when the user leaves the screen. */
   readonly signal: CancelSignal;
   /** Fills the array with cryptographically random bytes in place. */
@@ -115,7 +120,9 @@ export type SafetyBackupCopyFailure =
       readonly bytesAvailable: number;
     }
   /** The backup could not be read, or the copy could not be written or differs from it. */
-  | { readonly code: 'copy-failed' };
+  | { readonly code: 'copy-failed' }
+  /** Another backup has its name now, or nothing shows that it is the same one: the screen reads again. */
+  | { readonly code: 'not-as-shown' };
 
 /** The only error `copySafetyBackup` rejects with. Holds no path and no `cause`. */
 export class SafetyBackupCopyError extends Error {
@@ -280,6 +287,7 @@ async function copySteps(options: CopySafetyBackupOptions): Promise<string> {
   const { fileStat } = files;
   const source = confirmNamedEntry({ fileStat, documentDirectory, path: sourcePath });
   if (source.type !== 'file') throw new CopyDiffersError();
+  if (options.isAsShown?.() === false) throw new SafetyBackupCopyError({ code: 'not-as-shown' });
   checkSpace(source.size, files);
 
   const root = joinPath(files.cacheDirectory, SHARED_BACKUPS.folder);

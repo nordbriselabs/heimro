@@ -63,6 +63,27 @@ export function markCheckStuck(scope: StuckCheckScope = globalThis): void {
   }
 }
 
+/**
+ * A delete did not run: a backup or restore hangs and holds the data lock until the app is closed. Nothing
+ * was erased, and nothing will be if the delete also asks `checkIsStuck` once it has the lock.
+ */
+export interface CheckStuck {
+  readonly status: 'check-stuck';
+}
+
+const CHECK_STUCK: CheckStuck = Object.freeze({ status: 'check-stuck' });
+
+/**
+ * Runs `operation`, but ends as `check-stuck` if anything hangs for good, before it or while it waits: its
+ * own end may never come then.
+ */
+export async function unlessStuck<T>(operation: () => Promise<T>): Promise<T | CheckStuck> {
+  if (checkIsStuck()) return CHECK_STUCK;
+  return new Promise((resolve, reject) => {
+    toldIfStuck(() => resolve(CHECK_STUCK), operation).then(resolve, reject);
+  });
+}
+
 /** Runs `operation`; until it settles, `onStuck` is called if anything hangs for good. */
 export async function toldIfStuck<T>(
   onStuck: () => void,

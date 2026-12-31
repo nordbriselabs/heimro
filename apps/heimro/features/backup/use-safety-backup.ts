@@ -8,6 +8,7 @@ import { useFocusEffect } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 
 import type { CancelSignal } from '../../services/backup/backup-service';
+import type { ShownZip } from '../../services/backup/expo-safety-backup-copy';
 import {
   SafetyBackupCopyError,
   type SafetyBackup,
@@ -21,11 +22,15 @@ export interface SafetyBackupService {
   finishedSafetyBackups(): readonly SafetyBackup[];
   /**
    * Makes a new copy of `backup`, after deleting the previous one, and resolves with its path, or with
-   * null if `signal` was aborted before.
+   * null if `signal` was aborted before. With `shown`, only of the very ZIP the screen showed.
    *
    * @throws {SafetyBackupCopyError} if there is no copy; nothing of it stays then.
    */
-  copySafetyBackup(backup: SafetyBackup, signal: CancelSignal): Promise<string | null>;
+  copySafetyBackup(
+    backup: SafetyBackup,
+    signal: CancelSignal,
+    shown?: ShownZip,
+  ): Promise<string | null>;
   /**
    * Checks the copy at `zipPath` and opens the share dialog, unless `signal` is aborted by then;
    * rejects if it cannot.
@@ -54,8 +59,13 @@ export interface SafetyBackupSharing {
   readonly progress: SafetyBackupProgress;
   /** The copy on the device, or null; it outlives a retry of the backup. */
   readonly copy: SafetyBackupCopyOnDevice | null;
-  /** Copies and shares; a tap while one runs starts nothing. */
-  readonly share: (backup: SafetyBackup) => void;
+  /** The one shared last, so the screen says there how it went; null before the first. */
+  readonly last: SafetyBackup | null;
+  /**
+   * Copies and shares; a tap while one runs starts nothing. `shown`: what the screen shows of it, if it
+   * shows a date. If another ZIP has its name by then, nothing is shared.
+   */
+  readonly share: (backup: SafetyBackup, shown?: ShownZip) => void;
   /** Forgets that the last try failed, for a new backup; a running one goes on. */
   readonly clearFailure: () => void;
 }
@@ -71,9 +81,14 @@ const NONE: SafetyBackupProgress = Object.freeze({ kind: 'none' });
 /** How an error that is no `SafetyBackupCopyError` is shown: only a bug in the wiring throws one. */
 const UNEXPECTED_FAILURE: SafetyBackupCopyFailure = Object.freeze({ code: 'copy-failed' });
 
-export function useSafetyBackup(service: SafetyBackupService): SafetyBackupSharing {
+/** `onNotCopied`: called after a copy that failed, since the backup may have changed; must be stable. */
+export function useSafetyBackup(
+  service: SafetyBackupService,
+  onNotCopied: () => void,
+): SafetyBackupSharing {
   const [progress, setProgress] = useState<SafetyBackupProgress>(NONE);
   const [copy, setCopy] = useState<SafetyBackupCopyOnDevice | null>(null);
+  const [last, setLast] = useState<SafetyBackup | null>(null);
   const current = useRef<Visit | null>(null);
 
   useFocusEffect(
@@ -92,7 +107,7 @@ export function useSafetyBackup(service: SafetyBackupService): SafetyBackupShari
   );
 
   const share = useCallback(
-    (backup: SafetyBackup) => {
+    (backup: SafetyBackup, shown?: ShownZip) => {
       const visit = current.current;
       if (visit === null || visit.running) return;
       const show = (next: SafetyBackupProgress): void => {
@@ -111,11 +126,12 @@ export function useSafetyBackup(service: SafetyBackupService): SafetyBackupShari
         showCopy(null);
         let zipPath: string | null;
         try {
-          zipPath = await service.copySafetyBackup(backup, visit);
+          zipPath = await service.copySafetyBackup(backup, visit, shown);
         } catch (error) {
           const failure =
             error instanceof SafetyBackupCopyError ? error.detail : UNEXPECTED_FAILURE;
           show({ kind: 'not-copied', failure });
+          if (!visit.aborted) onNotCopied();
           return;
         }
         if (zipPath === null || visit.aborted) {
@@ -134,11 +150,12 @@ export function useSafetyBackup(service: SafetyBackupService): SafetyBackupShari
       };
 
       visit.running = true;
+      setLast(backup);
       void run().finally(() => {
         visit.running = false;
       });
     },
-    [service],
+    [service, onNotCopied],
   );
 
   const clearFailure = useCallback(() => {
@@ -147,5 +164,5 @@ export function useSafetyBackup(service: SafetyBackupService): SafetyBackupShari
     );
   }, []);
 
-  return { progress, copy, share, clearFailure };
+  return { progress, copy, last, share, clearFailure };
 }
