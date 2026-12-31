@@ -2,7 +2,7 @@
 // The routes of `app/` with their real screens, rendered by Expo Router's test navigator: which
 // screen opens at start, the four tabs of the spec, the room and wall routes with an ID, and the
 // floor and room screens below the overview.
-import { describe, expect, it, jest } from '@jest/globals';
+import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import { TRASH_RETENTION_MS } from '@nordbrise/home-core';
 import { router } from 'expo-router';
 import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
@@ -48,7 +48,10 @@ import NewPhotoRoute from '../../app/(tabs)/(home)/photo/new';
 import PhotoEditorRoute from '../../app/(tabs)/(home)/photo/markings';
 import { format } from '../../i18n/format';
 import * as dataAccessContext from '../../services/data-access/data-access-context';
+import type { DataAccess } from '../../services/data-access/data-access';
+import { renewDataAccess } from '../../services/data-access/data-access-slot';
 import { liveDataAccess } from '../../services/data-access/live-data-access';
+import type { DatabaseStatus } from '../../services/database/start-database';
 import { shareDocumentCopy } from '../../services/backup/expo-share-zip';
 import { discardLiveDocumentCopies } from '../../services/documents/expo-document-copies';
 import { makeLiveDocumentCopy } from '../../services/documents/expo-make-document-copy';
@@ -66,6 +69,7 @@ import {
   syntheticRoom,
 } from '../../test-support/fake-read-access';
 import { fakeRoomStore } from '../../test-support/fake-room-store';
+import { fakeTrashList } from '../../test-support/fake-trash';
 
 // The IDs of the synthetic room and wall in the start below.
 const KITCHEN_ID = '01900000-0000-7000-8000-000000000001';
@@ -1141,6 +1145,146 @@ describe('navigation', () => {
 
     expect(renderedRouter.getPathname()).toBe('/');
     expect(screen.getByRole('header', { name: 'Haus Muster' })).toBeOnTheScreen();
+  });
+
+  // The data is renewed after a restore, the repair of one, or a retry of the start (#506). The cover
+  // over a running restore is tested in restore-cover.test.tsx.
+  describe('when the data is renewed', () => {
+    /** The access the root layout hands out from now on. Every call holds a new start. */
+    const renewWith = (access: DataAccess) =>
+      act(async () => {
+        const status: DatabaseStatus = {
+          kind: 'failed',
+          reason: 'rollback-failed',
+          restartRequired: false,
+          storageFull: false,
+          bytesNeeded: null,
+        };
+        renewDataAccess(status, () => access);
+        // A navigator that is unmounted may drop its state a moment later.
+        await jest.advanceTimersByTimeAsync(100);
+      });
+
+    /** The data of a backup: the same home, with or without the floor of the open form. */
+    const restoredData = ({ hasFloor }: { readonly hasFloor: boolean }) => {
+      const store = fakeRoomStore({
+        properties: [syntheticProperty(HOUSE_ID, 'Haus aus dem Backup')],
+        floors: hasFloor ? [syntheticFloor(GROUND_FLOOR_ID, HOUSE_ID, 'Erdgeschoss', 0)] : [],
+      });
+      const repositories = {
+        ...store.access.repositories,
+        trash: fakeTrashList([]).repository,
+      } as unknown as typeof store.access.repositories;
+      return { ...store, access: { ...store.access, repositories } };
+    };
+
+    /** A form with input on the Home tab, then the trash on the More tab. */
+    const openFormThenTrash = async () => {
+      const app = await renderRouter(ROUTES);
+      await fireEvent.press(screen.getByRole('button', { name: 'Raum anlegen in Erdgeschoss' }));
+      await fireEvent.changeText(screen.getByLabelText('Eigener Name'), 'Hobbyraum');
+      await fireEvent.press(screen.getByLabelText('Mehr'));
+      await fireEvent.press(screen.getByRole('button', { name: 'Papierkorb' }));
+      expect(app.getPathname()).toBe('/more/trash');
+      expect(screen.getByText('Raum Abstellraum')).toBeOnTheScreen();
+      return app;
+    };
+
+    afterEach(() => {
+      // Later tests start with the data of the file again.
+      globalThis.__nordbriseHeimroDataAccess = undefined;
+    });
+
+    it('stays on the open screen with the new data, and back leads to the list below it', async () => {
+      const app = await openFormThenTrash();
+
+      await renewWith(restoredData({ hasFloor: true }).access);
+
+      expect(app.getPathname()).toBe('/more/trash');
+      expect(screen.getByRole('button', { name: 'Mehr', selected: true })).toBeOnTheScreen();
+      expect(screen.queryByText('Raum Abstellraum')).toBeNull();
+      expect(router.canGoBack()).toBe(true);
+      await act(() => router.back());
+      expect(app.getPathname()).toBe('/more');
+      expect(screen.getByRole('button', { name: 'Papierkorb' })).toBeOnTheScreen();
+    });
+
+    it('keeps the form open on the Home tab without its input, with the overview below', async () => {
+      const app = await openFormThenTrash();
+      const restored = restoredData({ hasFloor: true });
+      await renewWith(restored.access);
+
+      await fireEvent.press(screen.getByLabelText('Home'));
+
+      expect(app.getPathname()).toBe('/room/new');
+      expect(app.getSearchParams()).toMatchObject({ floorId: GROUND_FLOOR_ID });
+      expect(screen.getByLabelText('Eigener Name').props.value).toBe('');
+      await act(() => router.back());
+      expect(app.getPathname()).toBe('/');
+      expect(screen.getByRole('header', { name: 'Haus aus dem Backup' })).toBeOnTheScreen();
+      expect(restored.createCalls).toEqual([]);
+    });
+
+    it('leads to Home from a form whose floor is not in the new data', async () => {
+      const app = await openFormThenTrash();
+      await renewWith(restoredData({ hasFloor: false }).access);
+
+      await fireEvent.press(screen.getByLabelText('Home'));
+
+      expect(app.getPathname()).toBe('/room/new');
+      expect(screen.getByRole('header', { name: 'Geschoss nicht gefunden' })).toBeOnTheScreen();
+      await fireEvent.press(screen.getByRole('button', { name: 'Zu Home' }));
+      expect(app.getPathname()).toBe('/');
+      expect(screen.getByRole('header', { name: 'Haus aus dem Backup' })).toBeOnTheScreen();
+      expect(router.canGoBack()).toBe(false);
+    });
+
+    it('no longer asks about the input of a form that the renewal dropped', async () => {
+      const data = {
+        properties: [syntheticProperty(HOUSE_ID, 'Haus Muster')],
+        floors: [syntheticFloor(GROUND_FLOOR_ID, HOUSE_ID, 'Erdgeschoss', 0)],
+        rooms: [syntheticRoom(KITCHEN_ID, 'Küche', GROUND_FLOOR_ID)],
+      };
+      const alert = spyOnAlert();
+      try {
+        const app = await renderRouter(ROUTES);
+        await renewWith(fakeDeviceStore(data).access);
+        await act(() =>
+          router.push(`/documents/device/new?propertyId=${HOUSE_ID}&roomId=${KITCHEN_ID}`),
+        );
+        await fireEvent.changeText(screen.getByLabelText('Name'), 'Heizung');
+        // With this input, leaving asks.
+        await act(() => router.back());
+        expect(alert.last().title).toBe('Eingaben verwerfen?');
+        await alert.press('Weiter bearbeiten');
+        await fireEvent.press(screen.getByLabelText('Mehr'));
+
+        const restored = fakeDeviceStore(data);
+        await renewWith(restored.access);
+        await fireEvent.press(screen.getByLabelText('Home'));
+
+        expect(app.getPathname()).toBe('/documents/device/new');
+        expect(screen.getByLabelText('Name').props.value).toBe('');
+        await act(() => router.back());
+        expect(app.getPathname()).toBe('/');
+        expect(alert.shown()).toHaveLength(1);
+        expect(restored.writeCalls()).toBe(0);
+      } finally {
+        jest.mocked(Alert.alert).mockRestore();
+      }
+    });
+
+    it('leads to the overview with a second tap on the tab Home', async () => {
+      const app = await openFormThenTrash();
+      await renewWith(restoredData({ hasFloor: false }).access);
+
+      await fireEvent.press(screen.getByLabelText('Home'));
+      await fireEvent.press(screen.getByLabelText('Home'));
+
+      // The stack goes to its first screen one frame after the tap.
+      await waitFor(() => expect(app.getPathname()).toBe('/'));
+      expect(screen.getByRole('header', { name: 'Haus aus dem Backup' })).toBeOnTheScreen();
+    });
   });
 
   // Near the end: it changes the stored note and stage of the wall photo for the rest of the file.

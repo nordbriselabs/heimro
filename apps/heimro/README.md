@@ -154,6 +154,9 @@ layout provides:
   new ones: every screen is unmounted and mounted anew, so it reads again and keeps nothing of the
   old data; the routes stay open. Unsaved input is dropped with it, so whoever starts such an
   operation asks the user first. With the same start in the slot it does nothing (#304).
+  The app does not go to Home by itself, also not after a restore (#506): the backup screen, where a
+  restore starts, stays open, and each tab keeps its stack. A screen whose entry is not in the new
+  data says so and leads back.
 - `repositoryErrorKeys(error)` maps what a repository call threw to the i18n keys of its message
   (title, message, button), never to raw error text.
 
