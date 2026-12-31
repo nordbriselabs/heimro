@@ -62,7 +62,8 @@ export type ContactSaveOutcome =
 /**
  * What "Neu laden" found after an uncertain or refused save: the Contact, or the Property of a new
  * one, is gone (`leave`), the input is stored (`saved`, the earlier try landed), it is not, or the
- * read failed.
+ * read failed. A new Contact that landed and now lies in the trash is `failed` with
+ * `entity-deleted`, whose message says to restore it first.
  */
 export type ContactRecheck =
   | { readonly kind: 'leave' }
@@ -95,7 +96,9 @@ export function saveContact(
 
 /**
  * After an uncertain or refused save: reads the Contact of `target` and compares it with `input`.
- * Never throws: a failed read comes back as `failed`.
+ * Never throws: a failed read comes back as `failed`, and so does a new Contact in the trash. Saving
+ * that one again would only end in `entity-deleted` once more, so the form does not offer it; it
+ * keeps the input until the user has restored the Contact (#481).
  */
 export function recheckContact(
   repositories: Pick<Repositories, 'contact' | 'property'>,
@@ -110,9 +113,24 @@ export function recheckContact(
     // A new Contact can still be saved while its Property is there.
     const canBeCreated =
       target.kind === 'new' && repositories.property.findById(target.propertyId) !== null;
-    return canBeCreated ? { kind: 'not-saved' } : { kind: 'leave' };
+    if (!canBeCreated) return { kind: 'leave' };
+    refuseTrashedContact(repositories, target.id);
+    return { kind: 'not-saved' };
   } catch (error: unknown) {
     return { kind: 'failed', error };
+  }
+}
+
+/**
+ * Throws `entity-deleted` if the Contact `id` is in the trash; nothing if it was never stored or is
+ * deleted for good. `findById` cannot tell the two apart, the preview of a delete can.
+ */
+function refuseTrashedContact({ contact }: Pick<Repositories, 'contact'>, id: EntityId): void {
+  try {
+    contact.countCascade(id);
+  } catch (error: unknown) {
+    const missing = error instanceof DatabaseError && error.detail.code === 'entity-not-found';
+    if (!missing) throw error;
   }
 }
 

@@ -2,8 +2,8 @@
  * Deleting an item with everything below it, behind a dialog that names how many items go along
  * (#37; spec → "Edge cases": "Deleting a room, floor or property with content", A-F1-2). One flow
  * for every delete action that moves a cascade to the trash: the caller hands over the item's
- * kind and name and two calls – the preview and the move – so a Property, Floor, Room and Wall
- * (#163) share the dialog without a copy.
+ * kind and name and two calls – the preview and the move – so a Property, Floor, Room, Wall
+ * (#163), Contact, Device and Document (#481) share the dialog without a copy.
  *
  * The preview reads only; the move writes the whole cascade in one transaction or nothing
  * (home-core, #1). Cancelling ends the flow after the preview, so nothing is written. A failure
@@ -22,11 +22,30 @@ import type { AskDialog, Dialog, DialogButton } from '../../services/dialog';
  * The kinds of item this flow deletes, each with its own wording in `cascadeDelete.message`. A
  * new kind joins this list and gets its texts.
  */
-export type DeletableKind = 'property' | 'floor' | 'room' | 'wall' | 'photo' | 'annotation';
+export type DeletableKind =
+  | 'property'
+  | 'floor'
+  | 'room'
+  | 'wall'
+  | 'photo'
+  | 'annotation'
+  | 'contact'
+  | 'device'
+  | 'document';
 
 /** One delete action. */
-export interface CascadeDeleteRequest {
-  readonly kind: DeletableKind;
+export type CascadeDeleteRequest = DeleteCalls &
+  (
+    | { readonly kind: Exclude<DeletableKind, 'device'> }
+    | {
+        readonly kind: 'device';
+        /** How many Documents are linked to the Device and stay, for its dialog; reads only. */
+        readonly countDocuments: () => number;
+      }
+  );
+
+/** What every delete action hands over. */
+interface DeleteCalls {
   /** The item's name as stored, for the dialog's title. */
   readonly name: string;
   /** What deleting would take along (`countCascade`); reads only. */
@@ -158,25 +177,49 @@ function confirmDialog(
   counts: CascadeCounts,
   t: TFunction,
 ): Dialog<ConfirmChoice> {
-  const items = cascadeItemsText(request.kind, counts, t);
-  let message: string;
-  if (items === null) {
-    message = t(`cascadeDelete.message.${request.kind}.empty`);
-  } else if (request.kind === 'wall' && (counts.photo ?? 0) <= 0) {
-    // A Wall's dialog always names its photos (#163), so it says when there are none.
-    message = t('cascadeDelete.message.wall.withItemsNoPhotos', { items });
-  } else {
-    message = t(`cascadeDelete.message.${request.kind}.withItems`, { items });
-  }
   return {
     title: t('cascadeDelete.confirmTitle', { name: request.name }),
-    message,
+    message: confirmMessage(request, counts, t),
     buttons: [
       { choice: 'cancel', label: t('cascadeDelete.action.cancel'), style: 'cancel' },
       { choice: 'delete', label: t('cascadeDelete.action.delete'), style: 'destructive' },
     ],
     dismissChoice: 'cancel',
   };
+}
+
+/** What goes to the trash and what stays. */
+function confirmMessage(
+  request: CascadeDeleteRequest,
+  counts: CascadeCounts,
+  t: TFunction,
+): string {
+  // Nothing goes along with a Contact or a Device: every reference to them is a link (#470).
+  if (request.kind === 'contact') return t('cascadeDelete.message.contact');
+  if (request.kind === 'device') return deviceMessage(request.countDocuments, t);
+  const items = cascadeItemsText(request.kind, counts, t);
+  if (items === null) return t(`cascadeDelete.message.${request.kind}.empty`);
+  if (request.kind === 'wall' && (counts.photo ?? 0) <= 0) {
+    // A Wall's dialog always names its photos (#163), so it says when there are none.
+    return t('cascadeDelete.message.wall.withItemsNoPhotos', { items });
+  }
+  return t(`cascadeDelete.message.${request.kind}.withItems`, { items });
+}
+
+/**
+ * The message for a Device with the number of its Documents. If they cannot be read, such as one
+ * of a kind this version does not know, it says without a number that they stay: that must not
+ * keep the Device from being deleted.
+ */
+function deviceMessage(countDocuments: () => number, t: TFunction): string {
+  let count: number;
+  try {
+    count = countDocuments();
+  } catch {
+    return t('cascadeDelete.message.device.documentsUnknown');
+  }
+  if (count === 0) return t('cascadeDelete.message.device.noDocuments');
+  return t('cascadeDelete.message.device.documents', { count, number: format.number(count) });
 }
 
 type FailureChoice = 'retry' | 'reload' | 'close';

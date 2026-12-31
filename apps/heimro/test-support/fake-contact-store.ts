@@ -52,6 +52,8 @@ export interface FakeContactStore {
   queueReadFailure(error: unknown): void;
   /** Moves the Contact to the trash, as deleting it on another screen would. */
   removeContact(id: EntityId): void;
+  /** Takes the Contact out of the trash again. */
+  restoreContact(id: EntityId): void;
   /** Moves the Property to the trash. */
   removeProperty(id: EntityId): void;
 }
@@ -60,6 +62,7 @@ export interface FakeContactStore {
 export function fakeContactStore(data: FakeContactStoreData): FakeContactStore {
   let properties = [...data.properties];
   let contacts = [...(data.contacts ?? [])];
+  const trashed = new Map<EntityId, Contact>();
   const documentsOf = (contactId: EntityId) =>
     (data.documents ?? []).filter((document) => document.contactId === contactId);
   const failures: QueuedFailure[] = [];
@@ -89,7 +92,7 @@ export function fakeContactStore(data: FakeContactStoreData): FakeContactStore {
       if (propertyId !== null && !properties.some((property) => property.id === propertyId)) {
         throw new DatabaseError({ code: 'entity-not-found', entity: 'property', id: propertyId });
       }
-      if (contacts.some((contact) => contact.id === id)) {
+      if (trashed.has(id) || contacts.some((contact) => contact.id === id)) {
         throw new DatabaseError({ code: 'entity-exists', entity: 'contact', id });
       }
       return syntheticContact(id, name, { ...cleaned, propertyId });
@@ -98,10 +101,16 @@ export function fakeContactStore(data: FakeContactStoreData): FakeContactStore {
   const update: Repositories['contact']['update'] = (id, patch) =>
     run(patch, (cleaned) => {
       const current = contacts.find((contact) => contact.id === id);
-      if (current === undefined) {
-        throw new DatabaseError({ code: 'entity-not-found', entity: 'contact', id });
-      }
+      if (current === undefined) throw goneError(id);
       return { ...current, ...cleaned };
+    });
+
+  /** What a call on a Contact that is not active throws. */
+  const goneError = (id: EntityId) =>
+    new DatabaseError({
+      code: trashed.has(id) ? 'entity-deleted' : 'entity-not-found',
+      entity: 'contact',
+      id,
     });
 
   const repositories = {
@@ -136,6 +145,10 @@ export function fakeContactStore(data: FakeContactStoreData): FakeContactStore {
     contact: {
       create,
       update,
+      countCascade: (id: EntityId) => {
+        if (!contacts.some((contact) => contact.id === id)) throw goneError(id);
+        return {};
+      },
       findById: (id: EntityId) => {
         // `length`, not the shifted value: a queued error may be any value, `undefined` included.
         if (readFailures.length > 0) throw readFailures.shift();
@@ -155,7 +168,15 @@ export function fakeContactStore(data: FakeContactStoreData): FakeContactStore {
     queueFailure: (failure) => failures.push(failure),
     queueReadFailure: (error) => readFailures.push(error),
     removeContact: (id) => {
+      const removed = contacts.find((contact) => contact.id === id);
+      if (removed !== undefined) trashed.set(id, removed);
       contacts = contacts.filter((contact) => contact.id !== id);
+    },
+    restoreContact: (id) => {
+      const restored = trashed.get(id);
+      if (restored === undefined) throw new Error('test: the contact is not in the trash');
+      trashed.delete(id);
+      contacts = [...contacts, restored];
     },
     removeProperty: (id) => {
       properties = properties.filter((property) => property.id !== id);

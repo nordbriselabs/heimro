@@ -388,10 +388,10 @@ describe('TrashScreen "Endgültig löschen"', () => {
 
     await fireEvent.press(screen.getByRole('button', { name: PURGE_KITCHEN }));
 
-    expect(router.push).toHaveBeenCalledWith({
-      pathname: '/room/[roomId]',
-      params: { roomId: WALL_ID },
-    });
+    expect(router.push).toHaveBeenCalledWith(
+      { pathname: '/room/[roomId]', params: { roomId: WALL_ID } },
+      { withAnchor: true },
+    );
     expect(screen.getByLabelText(KITCHEN_LABEL)).toBeOnTheScreen();
   });
 
@@ -703,10 +703,10 @@ describe('TrashScreen "Papierkorb leeren"', () => {
 
     await pressAndSettle(EMPTY_BUTTON);
 
-    expect(router.push).toHaveBeenCalledWith({
-      pathname: '/wall/[wallId]',
-      params: { wallId: WALL_ID },
-    });
+    expect(router.push).toHaveBeenCalledWith(
+      { pathname: '/wall/[wallId]', params: { wallId: WALL_ID } },
+      { withAnchor: true },
+    );
   });
 
   describe('the calm note on files that stay for now (#285)', () => {
@@ -1066,10 +1066,10 @@ describe('TrashScreen "Wiederherstellen" (#191)', () => {
     expect(recorded.dialogs[0]?.message).toBe(
       'Wand Nordwand kann nicht zurück, weil an derselben Stelle schon ein Eintrag aktiv ist: ein Raum. Es kann nur einen davon geben. Es wurde nichts verändert.',
     );
-    expect(router.push).toHaveBeenCalledWith({
-      pathname: '/room/[roomId]',
-      params: { roomId: KITCHEN_ID },
-    });
+    expect(router.push).toHaveBeenCalledWith(
+      { pathname: '/room/[roomId]', params: { roomId: KITCHEN_ID } },
+      { withAnchor: true },
+    );
     expect(screen.getByText('Wand Nordwand')).toBeOnTheScreen();
   });
 

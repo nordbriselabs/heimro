@@ -165,7 +165,8 @@ describe('the page of a document', () => {
     ]) {
       expect(screen.queryByText(label)).toBeNull();
     }
-    expect(screen.getAllByRole('button')).toHaveLength(3);
+    expect(screen.getAllByRole('button')).toHaveLength(4);
+    expect(button('Dokument löschen')).toBeOnTheScreen();
     expect(button('PDF öffnen')).toBeOnTheScreen();
     expect(button('Dokument teilen')).toBeOnTheScreen();
     expect(button('Bearbeiten')).toBeOnTheScreen();
@@ -196,8 +197,9 @@ describe('the page of a document', () => {
     expect(screen.getByText('Muster GmbH')).toBeOnTheScreen();
     expect(screen.queryByText('Raum')).toBeNull();
     expect(screen.queryByText('Gerät')).toBeNull();
-    // For the file and to the form, none to what is in the trash.
-    expect(screen.getAllByRole('button')).toHaveLength(3);
+    // For the file, to the form and to delete, none to what is in the trash.
+    expect(screen.getAllByRole('button')).toHaveLength(4);
+    expect(button('Dokument löschen')).toBeOnTheScreen();
     expect(button('PDF öffnen')).toBeOnTheScreen();
     expect(button('Dokument teilen')).toBeOnTheScreen();
     expect(button('Bearbeiten')).toBeOnTheScreen();

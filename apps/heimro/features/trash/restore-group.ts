@@ -194,7 +194,9 @@ export function clearedAssignmentsNote(
     const count = ids.size;
     const isRoot = count === 1 && sameRoot({ entity: first.entity, id: first.id }, root);
     const items = isRoot && rootTitle !== null ? rootTitle : countText(first.entity, count, t);
-    sentences.push(t(`restoreGroup.cleared.${kind}`, { count, items }));
+    // Only a Contact lives on without its home: it is there for every home then.
+    const lost = first.entity === 'contact' && kind === 'property' ? 'contactProperty' : kind;
+    sentences.push(t(`restoreGroup.cleared.${lost}`, { count, items }));
     const group = titleOf(first.trashedIn, groups, t);
     sentences.push(
       group === null

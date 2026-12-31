@@ -148,6 +148,23 @@ describe('clearedAssignmentsNote', () => {
   });
 });
 
+describe('clearedAssignmentsNote for contacts (#481)', () => {
+  const contact = (id: string) =>
+    ({ entity: 'contact', id, column: 'property_id', trashedIn: ROOM.root }) as const;
+
+  it.each([
+    [[contact(CONTACT_ID)], '1 Kontakt gehört jetzt zu keinem Zuhause mehr und gilt für alle.'],
+    [
+      [contact(CONTACT_ID), contact(DEVICE_ID)],
+      '2 Kontakte gehören jetzt zu keinem Zuhause mehr und gelten für alle.',
+    ],
+  ])('says that they are there for every home now', (cleared, text) => {
+    expect(clearedAssignmentsNote(WALL.root, null, cleared, [], t)).toBe(
+      `${text} Das Zuhause liegt im Papierkorb.`,
+    );
+  });
+});
+
 describe('restoreBlockedOf', () => {
   it('returns the detail of restore-blocked only', () => {
     expect(restoreBlockedOf(blocked('active', 'room', ROOM_ID).error)?.blockedBy.id).toBe(ROOM_ID);

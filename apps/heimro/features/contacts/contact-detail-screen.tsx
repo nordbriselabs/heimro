@@ -3,7 +3,8 @@
  * what its invoices come to, and the documents and devices linked to it. A number or address the
  * app cannot open safely stays a text to copy, with a hint and without a button. Nothing opens
  * without a tap. "Bearbeiten" opens the form (#472); back from it, the page is read again. A tap on
- * a device (#474) or a document (#475) opens its page.
+ * a device (#474) or a document (#475) opens its page. "Kontakt löschen" asks first and leads back to
+ * the lists (#481).
  */
 import type { Contact } from '@nordbrise/home-core';
 import { router } from 'expo-router';
@@ -11,12 +12,14 @@ import { useTranslation } from 'react-i18next';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { format } from '../../i18n/format';
+import type { Repositories } from '../../services/data-access/guarded-repositories';
 import { DetailField, DetailPage, LinkedPart, LinkedRows } from '../documents/detail-page';
 import { useOpenDocument } from '../documents/open-document';
 import { deviceRow, documentRow } from '../documents/record-rows';
 import { useOpenOnce } from '../navigation/use-open-once';
 import type { RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen, TO_DOCUMENTS } from '../objects/route-entity-screen';
+import { DeleteRecordButton } from '../trash/delete-record-button';
 import { ActionButton } from '../ui/action-button';
 import { mailUrl, phoneUrl, websiteUrl, type ContactUrl } from './contact-address';
 import { findContactDetail, type ContactDetail, type LinkedInvoices } from './contact-detail';
@@ -47,16 +50,20 @@ export function ContactDetailScreen({ contactId }: ContactDetailScreenProps) {
       }}
       wayOut={TO_DOCUMENTS}
     >
-      {(detail, _access, reload) => <DetailView detail={detail} reload={reload} />}
+      {(detail, { repositories }, reload) => (
+        <DetailView detail={detail} repositories={repositories} reload={reload} />
+      )}
     </RouteEntityScreen>
   );
 }
 
 function DetailView({
   detail: { contact, documents, devices },
+  repositories,
   reload,
 }: {
   readonly detail: ContactDetail;
+  readonly repositories: Repositories;
   readonly reload: () => void;
 }) {
   const { t } = useTranslation();
@@ -69,6 +76,11 @@ function DetailView({
       <ActionButton
         label={t('contactDetail.edit')}
         onPress={() => open({ pathname: EDIT_CONTACT_ROUTE, params: { contactId: contact.id } })}
+      />
+      <DeleteRecordButton
+        item={{ kind: 'contact', record: contact }}
+        repositories={repositories}
+        reload={reload}
       />
       <LinkedPart title={t('contactDetail.documents')} part={documents} reload={reload}>
         {({ documents: linked, invoices }) => (

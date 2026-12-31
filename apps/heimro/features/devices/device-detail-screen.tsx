@@ -2,11 +2,13 @@
  * The page of a device (spec F5, #474): its details, its room, who installed it and its documents.
  * What is not filled in does not show, nor does a room or contact in the trash. "Bearbeiten" opens
  * the form; back from it, the page is read again. A tap on a document opens its page (#475).
+ * "Gerät löschen" asks first, names how many documents stay, and leads back to the lists (#481).
  */
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
 import { format } from '../../i18n/format';
+import type { Repositories } from '../../services/data-access/guarded-repositories';
 import {
   DetailField,
   DetailPage,
@@ -21,6 +23,7 @@ import { roomLabel } from '../documents/room-label';
 import { useOpenOnce } from '../navigation/use-open-once';
 import type { RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen, TO_DOCUMENTS } from '../objects/route-entity-screen';
+import { DeleteRecordButton } from '../trash/delete-record-button';
 import { ActionButton } from '../ui/action-button';
 import { findDeviceDetail, type DeviceDetail } from './device-detail';
 
@@ -44,7 +47,9 @@ export function DeviceDetailScreen({ deviceId }: DeviceDetailScreenProps) {
       }}
       wayOut={TO_DOCUMENTS}
     >
-      {(detail, _access, reload) => <DetailView detail={detail} reload={reload} />}
+      {(detail, { repositories }, reload) => (
+        <DetailView detail={detail} repositories={repositories} reload={reload} />
+      )}
     </RouteEntityScreen>
   );
 }
@@ -52,9 +57,11 @@ export function DeviceDetailScreen({ deviceId }: DeviceDetailScreenProps) {
 /** Every detail that is filled in, in the order of the form, then the documents. */
 function DetailView({
   detail: { device, room, contact, documents },
+  repositories,
   reload,
 }: {
   readonly detail: DeviceDetail;
+  readonly repositories: Repositories;
   readonly reload: () => void;
 }) {
   const { t } = useTranslation();
@@ -86,6 +93,11 @@ function DetailView({
       />
       <DetailField label={t('deviceForm.label.note')} value={device.note} />
       <ActionButton label={t('deviceDetail.edit')} onPress={edit} />
+      <DeleteRecordButton
+        item={{ kind: 'device', record: device }}
+        repositories={repositories}
+        reload={reload}
+      />
       <LinkedPart title={t('deviceDetail.documents')} part={documents} reload={reload}>
         {(linked) => (
           <LinkedRows

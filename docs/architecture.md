@@ -268,6 +268,11 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   the round itself waits for the start cleanup without blocking writes; the purge's clock guard
   checks against the earlier of it and the value read under the lock (`newestStoredTimeAtStart`),
   so a user edit under a clock jumped forward cannot lift the guard.
+- **Moving to the trash (#37, #481):** every delete action runs `confirmAndDelete`
+  (`apps/heimro/features/trash/cascade-delete.ts`): count, ask, move in one transaction. The dialog
+  of a place names what goes along. Nothing goes along with a contact or a device, so theirs name
+  what stays. The pages of contact, device and document share `delete-record-button.tsx`, which leads
+  back to the lists of the Documents tab.
 - **"Endgültig löschen" (ADR-0026 point 3, #178):** each row of the trash screen
   (`apps/heimro/features/trash/trash-screen.tsx`) shows the "frühestens" date and the button; the
   flow is `confirmAndPurge` (`features/trash/purge-group.ts`), the purge `purgeTrashGroupLive`

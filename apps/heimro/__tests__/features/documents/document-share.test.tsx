@@ -231,12 +231,13 @@ describe('sharing a document', () => {
     expect(cachedFiles()).toHaveLength(1);
   });
 
-  it('is for a photo the only button besides its preview and "Bearbeiten"', async () => {
+  it('is for a photo the only button besides its preview, "Bearbeiten" and "Löschen"', async () => {
     await show(IMAGE, syntheticJpeg(JPEG));
 
     expect(screen.getAllByRole('button').map((node) => node.props.accessibilityLabel)).toEqual([
       'Foto des Dokuments Rechnung Therme',
       SHARE,
+      undefined,
       undefined,
     ]);
   });

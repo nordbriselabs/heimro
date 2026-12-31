@@ -1,8 +1,8 @@
 /**
  * Where "Öffnen" of the blocked dialog (ADR-0026 §2 "Blocks"; #178) leads: a blocking item in the
  * trash is shown in the trash, at its group; an active one opens its own screen where it lives.
- * Only the kinds with a screen of their own have a target (Property, Room, Wall, Photo); for any
- * other kind there is none, and the dialog ends without navigation.
+ * Only the kinds with a screen of their own have a target (Property, Room, Wall, Photo, Contact,
+ * Device, Document); for any other kind there is none, and the dialog ends without navigation.
  */
 import type { TrashGroupRoot } from '@nordbrise/home-core';
 
@@ -13,12 +13,19 @@ import type { BlockingItem } from './purge-group';
 const PROPERTY_ROUTE = '/';
 const ROOM_ROUTE = '/room/[roomId]';
 const WALL_ROUTE = '/wall/[wallId]';
+// Named with the Documents tab, where the lists are: the Home tab has the same paths (#479).
+const CONTACT_ROUTE = '/(tabs)/(documents)/documents/contact/[contactId]';
+const DEVICE_ROUTE = '/(tabs)/(documents)/documents/device/[deviceId]';
+const DOCUMENT_ROUTE = '/(tabs)/(documents)/documents/document/[documentId]';
 
 /** A route the screen opens with `router.push`. */
 export type BlockingHref =
   | typeof PROPERTY_ROUTE
   | { readonly pathname: typeof ROOM_ROUTE; readonly params: { readonly roomId: string } }
   | { readonly pathname: typeof WALL_ROUTE; readonly params: { readonly wallId: string } }
+  | { readonly pathname: typeof CONTACT_ROUTE; readonly params: { readonly contactId: string } }
+  | { readonly pathname: typeof DEVICE_ROUTE; readonly params: { readonly deviceId: string } }
+  | { readonly pathname: typeof DOCUMENT_ROUTE; readonly params: { readonly documentId: string } }
   | ReturnType<typeof photoViewerHref>;
 
 /** Where to open a blocking item, discriminated by `kind`. */
@@ -42,6 +49,12 @@ export function blockingTarget(item: BlockingItem): BlockingTarget | null {
       return { kind: 'route', href: { pathname: WALL_ROUTE, params: { wallId: item.id } } };
     case 'photo':
       return { kind: 'route', href: photoViewerHref(item.id) };
+    case 'contact':
+      return { kind: 'route', href: { pathname: CONTACT_ROUTE, params: { contactId: item.id } } };
+    case 'device':
+      return { kind: 'route', href: { pathname: DEVICE_ROUTE, params: { deviceId: item.id } } };
+    case 'document':
+      return { kind: 'route', href: { pathname: DOCUMENT_ROUTE, params: { documentId: item.id } } };
     default:
       return null;
   }
