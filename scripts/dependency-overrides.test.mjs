@@ -1,13 +1,13 @@
 // The security overrides in `pnpm-workspace.yaml` give some packages a dependency that is a major
-// version newer than the one they ask for (#278, #532). These tests run the calling packages on it,
-// so an incompatible version fails here and not in an iOS prebuild. The input that triggered the
-// advisory is included where the old version contained the vulnerable code. All these newer
-// versions are ES modules that a CommonJS package loads with `require`.
+// version newer than the one they ask for (#278, #532, #673). These tests run the calling packages
+// on it, so an incompatible version fails here and not in an iOS prebuild. The input that triggered
+// the advisory is included where the old version contained the vulnerable code. Except for glob and
+// minimatch, these newer versions are ES modules that a CommonJS package loads with `require`.
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire, registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 
 const require = createRequire(import.meta.url);
@@ -183,6 +183,57 @@ test('xcode and simple-plist read and write with the overridden plist', () => {
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
+});
+
+/** Runs `check` in a temporary folder that holds the given empty files. */
+async function withFiles(files, check) {
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'heimro-overrides-')));
+  try {
+    for (const file of files) {
+      mkdirSync(dirname(join(folder, file)), { recursive: true });
+      writeFileSync(join(folder, file), '');
+    }
+    await check(folder);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+test('jest-config expands a project glob with the overridden glob', () =>
+  // @jest/reporters and jest-runtime make the same call: `glob.sync(path, { windowsPathsNoEscape })`.
+  withFiles(['packages/a/x.js', 'packages/b/x.js', 'other/x.js'], async (folder) => {
+    const { normalize } = require('jest-config');
+    const { options } = await normalize(
+      { rootDir: folder, projects: ['<rootDir>/packages/*'] },
+      { _: [], $0: '' },
+    );
+    assert.deepEqual(options.projects.toSorted(), [
+      join(folder, 'packages/a'),
+      join(folder, 'packages/b'),
+    ]);
+  }));
+
+test('test-exclude finds files with the overridden glob and minimatch', () =>
+  withFiles(
+    ['src/a.js', 'src/.b.js', 'src/a.txt', 'src/skip/c.js', 'node_modules/d/index.js'],
+    async (folder) => {
+      const TestExclude = require('test-exclude');
+      const files = new TestExclude({ cwd: folder, extension: ['.js'], exclude: ['src/skip'] });
+
+      assert.deepEqual(files.globSync().toSorted(), ['src/.b.js', 'src/a.js']);
+      assert.deepEqual((await files.glob()).toSorted(), ['src/.b.js', 'src/a.js']);
+      assert.equal(files.shouldInstrument(join(folder, 'src/a.js')), true);
+      assert.equal(files.shouldInstrument(join(folder, 'src/skip/c.js')), false);
+    },
+  ));
+
+test('@expo/fingerprint ignores paths with the overridden minimatch', () => {
+  const { isIgnoredPath } = require('@expo/fingerprint/build/utils/Path');
+  const ignore = ['**/ios/Pods/**/*', '!**/ios/Pods/keep.txt'];
+
+  assert.equal(isIgnoredPath('../app/ios/Pods/a/.b', ignore), true);
+  assert.equal(isIgnoredPath('app/ios/Pods/keep.txt', ignore), false);
+  assert.equal(isIgnoredPath('app/ios/Podfile', ignore), false);
 });
 
 test('jsdom parses and serializes with the overridden parse5 (GHSA-wp8c-jm64-5g84)', () => {
