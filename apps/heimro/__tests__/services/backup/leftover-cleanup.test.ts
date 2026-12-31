@@ -1,4 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
+import { readDataFoldersAside } from '../../../services/backup/data-folders-aside';
 import { EntryTypeRefusedError } from '../../../services/backup/entry-errors';
 import {
   EntryNotAFileError,
@@ -7,6 +8,10 @@ import {
   runLeftoverCleanup,
   type LeftoverCleanupStep,
 } from '../../../services/backup/leftover-cleanup';
+import { readSafetyBackups } from '../../../services/backup/safety-backup-list';
+import { createNobleSha256 } from '../../../services/backup/sha256';
+import { fakeMarkerFiles } from '../../../test-support/fake-backup-step-files';
+import { createFakeFileTree } from '../../../test-support/fake-file-tree';
 import {
   createFakeLeftoverFiles,
   FAKE_DOCUMENT_DIRECTORY,
@@ -1891,6 +1896,76 @@ describe('runLeftoverCleanup', () => {
       expect(stepsOf(errors)).toEqual(['pending-zip-partial']);
       expect((errors[0] as Error).cause).toBeInstanceOf(EntryTypeRefusedError);
       expect(othersInSafety(files)).toEqual(['backups/safety/pending.zip.partial']);
+    });
+  });
+
+  describe('with a clock before 1970 (#656)', () => {
+    const inDocuments = (name: string): string => `${FAKE_DOCUMENT_DIRECTORY}/${name}`;
+    const failTest = (error: unknown): never => {
+      throw error;
+    };
+
+    function runBefore1970(files: FakeLeftoverFiles): void {
+      const result = runLeftoverCleanup({
+        files,
+        now: () => -5,
+        reportError: failTest,
+        snapshotWritesSettled: () => true,
+      });
+      expect(result).toBe('done');
+    }
+
+    it('sets folders aside under names the list holds, and replaces nothing', () => {
+      const files = createFakeLeftoverFiles();
+      withLiveData(files);
+      files.addFile(inDocuments('data.damaged-0/home.db'), Uint8Array.from([1]));
+      files.addFile(`${STAGING}/home.db`, headerWith(7));
+      files.addFile(inDocuments('data.discard/home.db'), Uint8Array.from([3]));
+
+      runBefore1970(files);
+
+      const tree = createFakeFileTree();
+      for (const entry of files.entries()) {
+        const bytes = files.bytesOf(inDocuments(entry));
+        if (bytes === undefined) tree.stat.addDirectory(inDocuments(entry));
+        else tree.stat.addFile(inDocuments(entry), bytes.length);
+      }
+      const list = readDataFoldersAside({
+        tree,
+        documentDirectory: FAKE_DOCUMENT_DIRECTORY,
+        report: failTest,
+      });
+      if (list.status !== 'read') throw new Error('test: expected a list');
+      const found = list.folders.map(({ deletableName: name }) => [
+        name,
+        files.bytesOf(inDocuments(`${name}/home.db`)),
+      ]);
+      expect(found).toEqual([
+        ['data.damaged-2', Uint8Array.from([3])],
+        ['data.damaged-1', headerWith(7)],
+        ['data.damaged-0', Uint8Array.from([1])],
+      ]);
+    });
+
+    it('keeps a pending.zip under a name the list holds, and replaces nothing', async () => {
+      const files = createFakeLeftoverFiles();
+      withLiveData(files);
+      const earlier = Uint8Array.from([1]);
+      files.addFile(inDocuments('backups/safety/kept-0.zip'), earlier);
+      files.addFile(PENDING_ZIP, storedZip());
+
+      runBefore1970(files);
+
+      const list = await readSafetyBackups({
+        files: { ...files, openForReading: fakeMarkerFiles(files).openForReading },
+        createSha256: createNobleSha256,
+        now: () => -5,
+        report: () => undefined,
+      });
+      if (list.status !== 'read') throw new Error('test: expected a list');
+      expect(list.entries.map(({ backup }) => backup)).toEqual([{ keptAt: 1 }, { keptAt: 0 }]);
+      expect(files.bytesOf(inDocuments('backups/safety/kept-1.zip'))).toEqual(storedZip());
+      expect(files.bytesOf(inDocuments('backups/safety/kept-0.zip'))).toEqual(earlier);
     });
   });
 });

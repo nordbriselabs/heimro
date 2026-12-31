@@ -140,7 +140,10 @@ export interface ConfirmingEntries {
   rename(from: string, to: string, kind: SwapEntryKind): void;
   /** Deletes the confirmed entry of `kind` at `path`, if anything sits there. */
   removeIfPresent(path: string, kind: SwapEntryKind): void;
-  /** The first of `nameFor(ms)`, `nameFor(ms + 1)` and so on at which nothing sits. */
+  /**
+   * The first of `nameFor(ms)`, `nameFor(ms + 1)` and so on at which nothing sits. A clock before 1970
+   * counts from 0: the lists of what was set aside know no name with a negative number (#656).
+   */
   freeName(ms: number, nameFor: (ms: number) => string): string;
 }
 
@@ -184,7 +187,7 @@ export function confirmingEntries(files: RestoreSwapFiles): ConfirmingEntries {
       else files.removeDirectory(path);
     },
     freeName: (ms, nameFor) => {
-      let free = ms;
+      let free = Math.max(0, ms);
       while (!isFree(nameFor(free))) free += 1;
       return nameFor(free);
     },
