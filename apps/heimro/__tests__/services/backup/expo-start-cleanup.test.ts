@@ -20,7 +20,6 @@ import type { DataFolderCheck } from '../../../services/database/data-folder';
 import type { SyncDatabase } from '../../../services/database/start-database';
 import type { StartCleanupOutcome } from '../../../services/backup/start-cleanup';
 import type { BackupExclusion } from '../../../services/files/backup-exclusion';
-import type { ListingFileStat } from '../../../services/files/file-stat';
 import {
   createFakeBackupExclusion,
   type FakeBackupExclusion,
@@ -133,8 +132,7 @@ jest.mock('../../../modules/backup-exclusion', () => ({
 jest.mock('../../../modules/document-viewer', () => ({ revokeGrants: jest.fn() }));
 
 const fake = jest.requireMock<{ __fake: FakeFileSystem }>('expo-file-system').__fake;
-// The start cleanup uses the module only as a `ListingFileStat`; the fake implements that much.
-const mockedLoad = jest.mocked<() => ListingFileStat>(loadStoredFileStat);
+const mockedLoad = jest.mocked(loadStoredFileStat);
 const mockedLoadExclusion = jest.mocked<() => BackupExclusion>(loadBackupExclusion);
 const constants = Constants as unknown as {
   expoConfig: { version: string } | null;

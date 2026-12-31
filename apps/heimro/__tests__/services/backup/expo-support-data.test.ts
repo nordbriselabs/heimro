@@ -66,6 +66,11 @@ jest.mock('expo', () => {
               type: entry === 'directory' ? 'directory' : 'file',
             }));
         },
+        unlink: (path: string) => {
+          fake.calls.push(`native.unlink ${path}`);
+          if (!(fake.tree.get(path) instanceof Uint8Array)) throw new Error('fake: no file');
+          fake.tree.delete(path);
+        },
         removeEmptyDirectory: (path: string) => {
           fake.calls.push(`native.delete ${path}`);
           if ([...fake.tree.keys()].some((key) => key.startsWith(`${path}/`))) {
@@ -405,6 +410,7 @@ describe('createExpoSupportDataFiles', () => {
       lstat: () => null,
       realpath: (path: string) => path,
       list: () => [],
+      unlink: () => undefined,
       removeEmptyDirectory: () => undefined,
     }));
 
@@ -440,7 +446,7 @@ describe('createExpoSupportDataFiles', () => {
     );
     expect(() => discardSupportDataAtStart()).toThrow(FileStatFailedError);
 
-    expect(fake.calls.filter((call) => call.includes('.delete '))).toEqual([]);
+    expect(fake.calls.filter((call) => /[.](delete|unlink) /.test(call))).toEqual([]);
     expect(fake.tree.get(ZIP)).toEqual(bytes('zip'));
   });
 

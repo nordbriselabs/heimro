@@ -192,8 +192,14 @@ export function listDocumentNames(): readonly string[] {
  *   API 26 Android copies and then deletes, which could leave a half-written copy under its final
  *   name, so the app requires API 26 (`minSdkVersion` in `app.json`, ADR-0012 §5). Not
  *   `moveSync`: on Android it checks first and then replaces whatever appeared in between.
+ *
+ * @param deleteFile deletes the file at a path where `remove` has just found one. A caller that deletes and
+ *   may load the native module passes its `unlink` (#577); only the database start deletes with the
+ *   default (`deleteWithExpo`).
  */
-export function createExpoDatabaseFiles(): DatabaseFiles {
+export function createExpoDatabaseFiles(
+  deleteFile: (path: string) => void = deleteWithExpo,
+): DatabaseFiles {
   return {
     // A getter, so a URI it cannot convert throws inside `startDatabase`, which maps the error.
     get documentDirectory() {
@@ -213,9 +219,27 @@ export function createExpoDatabaseFiles(): DatabaseFiles {
     },
     remove: (path) => {
       if (entryKind(path) !== 'file') throw new NotARegularFileError();
-      new File(pathToFileUri(path)).delete();
+      deleteFile(path);
     },
   };
+}
+
+/**
+ * The one-file delete of the database start, which deletes only copies in `snapshots/` (home-core's
+ * migration runner and `snapshot-retention.ts`).
+ *
+ * Known limit: `File.delete()` deletes a folder with everything in it, and on Android also follows links. If
+ * a folder took the place of the copy between the check in `remove` and this call, its content would be
+ * lost. Both calls run in one synchronous step, and nothing in the app creates a folder at such a name.
+ *
+ * Not the native `unlink`, on purpose (#577). The database start may load no native module of ours
+ * (ADR-0025 §2, ADR-0046 §1): nothing catches a crash in one, no guard file counts it here, and the app
+ * might never open again. A module that merely fails to load would do harm too: a leftover `.partial` at the
+ * name of the next copy could not be deleted, which fails that copy and so the migration and the start, and
+ * old copies of the whole database would pile up. This way the start is the same with and without the module.
+ */
+function deleteWithExpo(path: string): void {
+  new File(pathToFileUri(path)).delete();
 }
 
 /**

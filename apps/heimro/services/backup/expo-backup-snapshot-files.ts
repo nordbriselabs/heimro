@@ -8,7 +8,7 @@
  *
  * Every path the adapter passes to the module lies below `documentDirectory` (`data/files/…` and
  * `backup-work/…`, checked there), so the module only reads metadata inside the app container, as
- * the privacy manifest's reason `C617.1` declares.
+ * the privacy manifest's reason `C617.1` declares, and deletes single files in `backup-work/` (#577).
  */
 import type { BackupSnapshotFiles } from '@nordbrise/home-core';
 import { Paths } from 'expo-file-system';
@@ -20,15 +20,16 @@ import { createBackupSnapshotFiles } from './snapshot-files';
 /**
  * The file ports of one backup snapshot on the device. Call it when the backup starts.
  *
- * `rename` and `remove` use the atomic rename and the one-file delete of the database start
+ * `rename` and `remove` use the atomic rename and the file check of the database start
  * (`expo-database-files.ts`, with the limits documented there); the adapter first checks with
- * `lstat` that `remove` deletes a regular file, never through a link.
+ * `lstat` that `remove` deletes a regular file, never through a link. The delete itself is the native
+ * `unlink`, which fails for a folder that takes the place of the file (#577).
  *
  * @param documentDirectory the app's document directory as a plain absolute path, as the backup
  *   computes it for the working copy (`fileUriToPath(Paths.document.uri)`).
  */
 export function createExpoBackupSnapshotFiles(documentDirectory: string): BackupSnapshotFiles {
-  const databaseFiles = createExpoDatabaseFiles();
+  const databaseFiles = createExpoDatabaseFiles((path) => loadStoredFileStat().unlink(path));
   return createBackupSnapshotFiles({
     documentDirectory,
     loadFileStat: loadStoredFileStat,

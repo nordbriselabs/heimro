@@ -32,6 +32,9 @@ jest.mock('expo', () => {
           return fake.lstatResult;
         },
         realpath: (path: string) => path,
+        unlink: (path: string) => {
+          fake.calls.push(`unlink ${path}`);
+        },
       };
     },
     __fake: fake,
@@ -47,9 +50,6 @@ jest.mock('expo-file-system', () => {
     }
     rename(name: string): void {
       fake.calls.push(`File.rename ${this.uri} ${name}`);
-    }
-    delete(): void {
-      fake.calls.push(`File.delete ${this.uri}`);
     }
   }
   const Paths = {
@@ -99,7 +99,7 @@ describe('createExpoBackupSnapshotFiles', () => {
     );
   });
 
-  it('renames and removes through expo-file-system', () => {
+  it('renames through expo-file-system and removes with the native unlink (#577)', () => {
     fake.lstatResult = { type: 'file', size: 1 };
     const files = createExpoBackupSnapshotFiles(DOCUMENTS);
 
@@ -109,6 +109,6 @@ describe('createExpoBackupSnapshotFiles', () => {
     expect(fake.calls).toContain(
       `File.rename file://${encodeURI(WORK)}/database.sqlite.partial database.sqlite`,
     );
-    expect(fake.calls).toContain(`File.delete file://${encodeURI(WORK)}/database.sqlite.partial`);
+    expect(fake.calls.at(-1)).toBe(`unlink ${WORK}/database.sqlite.partial`);
   });
 });

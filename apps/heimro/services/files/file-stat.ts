@@ -47,16 +47,13 @@ export interface ListedEntry {
 }
 
 /**
- * `FileStat` plus the listing that throws on every error and the delete of an empty folder, for
- * adapters that delete by what a listing says: expo-file-system reports an unreadable folder as
- * empty on Android (#333), and its `Directory.delete()` recurses and follows links there (#572).
- */
-export type ListingFileStat = FileStat & Pick<FileTree, 'list' | 'removeEmptyDirectory'>;
-
-/**
  * `FileStat` plus listing a folder and deleting a single file or an empty folder (ADR-0026 point 5),
- * for the purge's file step, the orphan cleanup and the deletes of folders. Every error throws, and
- * no error holds the path.
+ * for the purge's file step, the orphan cleanup and the adapters that delete files and folders. Every
+ * error throws, and no error holds the path.
+ *
+ * expo-file-system is no replacement: on Android it reports an unreadable folder as empty (#333), and
+ * its `delete()`, that of a `File` too, deletes a folder at the path with everything in it and follows
+ * links there (#572, #577).
  */
 export interface FileTree extends FileStat {
   /**

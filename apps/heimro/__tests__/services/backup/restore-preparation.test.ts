@@ -285,7 +285,7 @@ async function prepareLeavingDataAlone(
   const previousHook = container().beforeCall;
   const openAtDelete: number[] = [];
   container().beforeCall = (call) => {
-    if (call === 'delete home.db') openAtDelete.push(container().connections.size);
+    if (call === 'unlink home.db') openAtDelete.push(container().connections.size);
     previousHook(call);
   };
 
@@ -674,7 +674,7 @@ describe('prepareRestore', () => {
       const run = options(goodBackup(entries));
       let failed = false;
       container().beforeCall = (call) => {
-        if (failed || call !== `delete ${UNREFERENCED_NAME}`) return;
+        if (failed || call !== `unlink ${UNREFERENCED_NAME}`) return;
         failed = true;
         throw new Error(`EIO at ${staged(UNREFERENCED)}`);
       };
@@ -773,7 +773,7 @@ describe('prepareRestore', () => {
 
       const names = calls.map(({ call }) => call);
       expect(names).toContain('open home.db');
-      expect(names.indexOf('delete home.db')).toBeGreaterThan(names.indexOf('close home.db'));
+      expect(names.indexOf('unlink home.db')).toBeGreaterThan(names.indexOf('close home.db'));
       expect(stagedEntries()).toEqual([]);
       expect(run.reports).toEqual([]);
     });

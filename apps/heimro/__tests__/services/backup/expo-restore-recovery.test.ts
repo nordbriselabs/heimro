@@ -372,7 +372,7 @@ describe('the repair with the real adapters', () => {
     expect(openData()).toBe('old');
     expect(calls.filter((call) => call.startsWith('rename data'))).toEqual([]);
     expect(container().connections.size).toBe(1);
-    const order = ['delete restore.json', 'open home.db', 'release latch'];
+    const order = ['unlink restore.json', 'open home.db', 'release latch'];
     expect(calls.filter((call) => order.includes(call))).toEqual(order);
     expect(locked).toMatchObject({ 'open home.db': true, 'release latch': true });
     expect(globalThis.__nordbriseWalloryDataLock?.isBusy()).toBe(false);
@@ -494,7 +494,7 @@ describe('the repair with the real adapters', () => {
       const statuses: (string | undefined)[] = [];
       for (let start = 0; start < 4; start += 1) {
         container().beforeCall = (call) => {
-          if (call === 'delete restore.json') throw new Error('test: EPERM');
+          if (call === 'unlink restore.json') throw new Error('test: EPERM');
         };
         statuses.push((await startApp())?.status);
 
@@ -529,7 +529,10 @@ describe('the repair with the real adapters', () => {
       for (let start = 0; start < 4; start += 1) {
         container().beforeCall = (call) => {
           const isStuck = left.some(
-            (name) => call === `delete ${name}` || call.startsWith(`rename ${name} `),
+            (name) =>
+              call === `delete ${name}` ||
+              call === `unlink ${name}` ||
+              call.startsWith(`rename ${name} `),
           );
           if (isStuck) throw new Error('test: EPERM');
         };
@@ -593,8 +596,8 @@ describe('the two ways to start a run', () => {
     let isUnclear = false;
     container().beforeCall = (call) => {
       // Nobody knows what is there after the failed delete, so the repair cannot go on.
-      if (call === 'delete restore.json') isUnclear = true;
-      if (call === 'delete restore.json' || (isUnclear && call === 'lstat data')) {
+      if (call === 'unlink restore.json') isUnclear = true;
+      if (call === 'unlink restore.json' || (isUnclear && call === 'lstat data')) {
         throw new Error('EIO');
       }
     };

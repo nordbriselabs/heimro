@@ -76,6 +76,10 @@ export function createExpoPipelineFiles(): PipelineFiles {
     move: (fromUri, toUri) => new File(fromUri).move(new File(toUri)),
     exists: (uri) => new File(uri).exists,
     readBytes: (uri) => new File(uri).bytes(),
+    // Not the native `unlink` (#577): the file can hold EXIF and GPS data and must go even if that module
+    // cannot be loaded, because step 1a of the start cleanup needs it too. `delete` would also delete a
+    // folder, but the pipeline asks `exists` first, which is false for one, and only names files below
+    // the cache directory, so no user data could be lost.
     deleteFile: (uri) => new File(uri).delete(),
   };
 }

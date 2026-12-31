@@ -5,7 +5,8 @@
  * It never deletes or renames anything in `data/` (ADR-0012 section 5), not even through a link
  * (#175). expo-file-system's `Directory.delete()` follows links on Android
  * (`JavaFile.deleteRecursively`), so a link from `data.discard/` into `data/` would delete live
- * data; it is never used here (#572). Three checks keep links out of the other calls too:
+ * data; it is never used here (#572). Neither is `File.delete()`, which does the same if a folder has
+ * taken the place of the file (#577). Three checks keep links out of the other calls too:
  * - The path itself is refused if it names `data/` or anything inside it.
  * - Every decision comes from `lstat`: a `symlink` or `other` entry at the path, or anywhere in a
  *   tree to delete, fails the call before anything is deleted (`EntryTypeRefusedError`). The link
@@ -14,6 +15,9 @@
  * - Before deleting or renaming, `realpath` of the entry must be exactly the path it names below
  *   `realpath(documentDirectory)` (no link on the way; links above it, as `/var` → `/private/var`
  *   on iOS, are fine) and never `realpath(data/)` or inside it.
+ *
+ * A file is deleted by the native `unlink` (#577): it fails for a folder, and of a link it removes only
+ * the link itself, never its target.
  *
  * A folder is deleted bottom-up: the whole tree is `lstat`ed first, then every file is deleted one
  * by one, and each folder only once it is empty, by the native `removeEmptyDirectory` (#572), which
@@ -53,7 +57,7 @@ import {
   parentOf,
   pathToFileUri,
 } from '../database/paths';
-import type { FileStat, ListingFileStat } from '../files/file-stat';
+import type { FileStat, FileTree } from '../files/file-stat';
 import { clearDirectoryEntries, isClearableName } from './clear-directory';
 import {
   DataFolderProtectedError,
@@ -96,11 +100,11 @@ export class FileEndUnreadableError extends Error {
  *   cleanup run).
  * @throws {InvalidFileUriError} if the document directory is no `file://` URI.
  */
-export function createExpoLeftoverFiles(loadFileStat: () => ListingFileStat): LeftoverFiles {
+export function createExpoLeftoverFiles(loadFileStat: () => FileTree): LeftoverFiles {
   const documentDirectory = fileUriToPath(Paths.document.uri);
   const dataDirectory = joinPath(documentDirectory, DATA_FOLDER);
-  let loaded: ListingFileStat | null = null;
-  const fileStat = (): ListingFileStat => {
+  let loaded: FileTree | null = null;
+  const fileStat = (): FileTree => {
     loaded ??= loadFileStat();
     return loaded;
   };
@@ -120,7 +124,7 @@ export function createExpoLeftoverFiles(loadFileStat: () => ListingFileStat): Le
   };
   const removeFile = (path: string): void => {
     confirmEntry(path, 'file');
-    new File(pathToFileUri(path)).delete();
+    fileStat().unlink(path);
   };
 
   return {
@@ -174,7 +178,7 @@ function entryKind(fileStat: FileStat, path: string): EntryKind {
 }
 
 /** The names in the folder at `path`. Throws on every error, so no folder wrongly looks empty. */
-function listNames(fileStat: ListingFileStat, path: string): readonly string[] {
+function listNames(fileStat: FileTree, path: string): readonly string[] {
   return fileStat.list(path).map((entry) => entry.name);
 }
 
@@ -235,7 +239,7 @@ interface RemovalPlan {
  *
  * @throws {EntryTypeRefusedError} for a link or another entry type anywhere in the tree.
  */
-function planRemoval(fileStat: ListingFileStat, root: string): RemovalPlan {
+function planRemoval(fileStat: FileTree, root: string): RemovalPlan {
   const files: string[] = [];
   const directories: string[] = [];
   const visit = (directory: string): void => {
@@ -270,16 +274,17 @@ function backupFilesFirst(files: readonly string[]): string[] {
  *
  * @throws {DirectoryNotEmptyError} if a folder is not empty when its turn comes.
  * @throws whatever `confirmEntry` throws, before the entry concerned is deleted.
+ * @throws whatever `fileStat.unlink` throws, also for a folder that took the file's place after the check.
  * @throws whatever `fileStat.removeEmptyDirectory` throws, also for a folder filled after that check.
  */
 function removeTreeBottomUp(
-  fileStat: ListingFileStat,
+  fileStat: FileTree,
   plan: RemovalPlan,
   confirmEntry: ConfirmEntry,
 ): void {
   for (const path of plan.files) {
     confirmEntry(path, 'file');
-    new File(pathToFileUri(path)).delete();
+    fileStat.unlink(path);
   }
   for (const path of plan.directories) {
     if (listNames(fileStat, path).length > 0) throw new DirectoryNotEmptyError();
