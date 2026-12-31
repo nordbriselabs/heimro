@@ -159,6 +159,21 @@ describe('recheckContact', () => {
     expect(store.contacts()).toMatchObject([{ id: CONTACT_ID, note: 'Neu' }]);
   });
 
+  it('says that a stored contact is in the trash, and leaves once it is deleted for good', () => {
+    const store = emptyStore();
+    const { repositories } = store.access;
+    saveContact(repositories, NEW, INPUT);
+    store.removeContact(CONTACT_ID);
+
+    expect(recheckContact(repositories, STORED, INPUT)).toEqual({
+      kind: 'failed',
+      error: new DatabaseError({ code: 'entity-deleted', entity: 'contact', id: CONTACT_ID }),
+    });
+
+    store.purgeContact(CONTACT_ID);
+    expect(recheckContact(repositories, STORED, INPUT)).toEqual({ kind: 'leave' });
+  });
+
   it('hands over a failed read', () => {
     const store = emptyStore();
     store.queueReadFailure(COMMIT_FAILED);

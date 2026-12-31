@@ -74,6 +74,9 @@ const { liveDataAccess } = jest.requireActual<
 const { DataAccessProvider } = jest.requireActual<
   typeof import('../../../services/data-access/data-access-context')
 >('../../../services/data-access/data-access-context');
+const { purgeTrashGroupLive } = jest.requireActual<
+  typeof import('../../../services/trash/live-manual-purge')
+>('../../../services/trash/live-manual-purge');
 const { findRoomDetail } = jest.requireActual<typeof import('../../../features/rooms/room-detail')>(
   '../../../features/rooms/room-detail',
 );
@@ -471,7 +474,7 @@ describe('the way out of an entry that is gone, from the Home tab', () => {
     expect(view.getPathname()).toBe(`/room/${roomId}`);
   });
 
-  it('closes the form of a contact after "Neu laden"', async () => {
+  it('closes the form of a contact deleted for good after "Neu laden"', async () => {
     const contactId = valueOf(
       access.repositories.contact.create(access.newId(), {
         propertyId,
@@ -489,6 +492,13 @@ describe('the way out of an entry that is gone, from the Home tab', () => {
     await fireEvent.changeText(screen.getByLabelText('Name'), 'Anders');
     await press('Speichern');
 
+    // In the trash it can be restored, so the form stays with its input (#672).
+    await press('Neu laden');
+    expect(view.getPathname()).toBe('/documents/contact/edit');
+    expect(screen.getByLabelText('Name').props.value).toBe('Anders');
+
+    const group = access.repositories.trash.describeGroup({ entity: 'contact', id: contactId });
+    expect(await purgeTrashGroupLive(group, access)).toMatchObject({ kind: 'purged' });
     await press('Neu laden');
     expect(view.getPathname()).toBe('/documents');
 

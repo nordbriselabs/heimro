@@ -60,10 +60,10 @@ export type ContactSaveOutcome =
   | { readonly kind: 'failed'; readonly error: unknown };
 
 /**
- * What "Neu laden" found after an uncertain or refused save: the Contact, or the Property of a new
- * one, is gone (`leave`), the input is stored (`saved`, the earlier try landed), it is not, or the
- * read failed. A new Contact that landed and now lies in the trash is `failed` with
- * `entity-deleted`, whose message says to restore it first.
+ * What "Neu laden" found after an uncertain or refused save: the Contact is deleted for good, or the
+ * Property of a new one is gone (`leave`), the input is stored (`saved`, the earlier try landed), it
+ * is not, or the read failed. A Contact that lies in the trash is `failed` with `entity-deleted`,
+ * whose message says to restore it first.
  */
 export type ContactRecheck =
   | { readonly kind: 'leave' }
@@ -96,9 +96,9 @@ export function saveContact(
 
 /**
  * After an uncertain or refused save: reads the Contact of `target` and compares it with `input`.
- * Never throws: a failed read comes back as `failed`, and so does a new Contact in the trash. Saving
+ * Never throws: a failed read comes back as `failed`, and so does a Contact in the trash. Saving
  * that one again would only end in `entity-deleted` once more, so the form does not offer it; it
- * keeps the input until the user has restored the Contact (#481).
+ * keeps the input until the user has restored the Contact (#481, #672).
  */
 export function recheckContact(
   repositories: Pick<Repositories, 'contact' | 'property'>,
@@ -110,12 +110,12 @@ export function recheckContact(
     if (stored !== null) {
       return holdsInput(stored, input) ? { kind: 'saved', contact: stored } : { kind: 'not-saved' };
     }
-    // A new Contact can still be saved while its Property is there.
-    const canBeCreated =
-      target.kind === 'new' && repositories.property.findById(target.propertyId) !== null;
-    if (!canBeCreated) return { kind: 'leave' };
+    // A new Contact can only be saved while its Property is there.
+    if (target.kind === 'new' && repositories.property.findById(target.propertyId) === null) {
+      return { kind: 'leave' };
+    }
     refuseTrashedContact(repositories, target.id);
-    return { kind: 'not-saved' };
+    return target.kind === 'new' ? { kind: 'not-saved' } : { kind: 'leave' };
   } catch (error: unknown) {
     return { kind: 'failed', error };
   }

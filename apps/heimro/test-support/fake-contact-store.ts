@@ -54,6 +54,8 @@ export interface FakeContactStore {
   removeContact(id: EntityId): void;
   /** Takes the Contact out of the trash again. */
   restoreContact(id: EntityId): void;
+  /** Deletes the Contact in the trash for good. */
+  purgeContact(id: EntityId): void;
   /** Moves the Property to the trash. */
   removeProperty(id: EntityId): void;
 }
@@ -177,6 +179,9 @@ export function fakeContactStore(data: FakeContactStoreData): FakeContactStore {
       if (restored === undefined) throw new Error('test: the contact is not in the trash');
       trashed.delete(id);
       contacts = [...contacts, restored];
+    },
+    purgeContact: (id) => {
+      if (!trashed.delete(id)) throw new Error('test: the contact is not in the trash');
     },
     removeProperty: (id) => {
       properties = properties.filter((property) => property.id !== id);
