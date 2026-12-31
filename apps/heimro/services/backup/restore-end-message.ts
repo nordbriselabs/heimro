@@ -108,7 +108,7 @@ function restoredMessage(
             }),
           ]
         : []),
-      ...earlierDataLines(protection, deps),
+      ...earlierDataLines(protection, isOpen, deps),
       ...warningLines(protection, deps),
     ],
     actions: labelled(['continue'], t),
@@ -217,7 +217,7 @@ function restartMessage(
       lines: [
         t('restoreEnd.restart.restored'),
         t('restoreEnd.restart.closeApp'),
-        ...earlierDataLines(protection, deps),
+        ...earlierDataLines(protection, false, deps),
         ...warnings,
       ],
       actions,
@@ -246,18 +246,28 @@ function stoppedState({ cause, protection }: EndWith<'restart-required'>): Stopp
 
 /**
  * Once the restored data is final: the data before stays as a folder (ADR-0055 §4), and what its safety
- * backup lacks. `missingFiles` is null only after the folder fallback, which makes none.
+ * backup lacks. `missingFiles` is null only after the folder fallback, which makes none. While the
+ * restored data is not open (`isOpen`), the folder must stay: without it only the safety backup is left.
  */
 function earlierDataLines(
   protection: RestoreProtection | null,
+  isOpen: boolean,
   { t, formatNumber }: RestoreEndTextDeps,
 ): readonly string[] {
   const kept = t('restoreEnd.earlierData.kept');
-  if (protection === null || protection.missingFiles === 0) return [kept];
-  const { missingFiles: count } = protection;
-  if (count === null) return [kept, t('restoreEnd.earlierData.noSafetyBackup')];
+  const count = protection === null ? 0 : protection.missingFiles;
+  if (count === null) {
+    return [
+      kept,
+      isOpen
+        ? t('restoreEnd.earlierData.noSafetyBackup')
+        : t('restoreEnd.earlierData.noSafetyBackupNotOpen'),
+    ];
+  }
+  const lines = isOpen ? [kept] : [kept, t('restoreEnd.earlierData.keepUntilOpen')];
+  if (count === 0) return lines;
   return [
-    kept,
+    ...lines,
     t('restoreEnd.earlierData.safetyBackupLacks', { count, number: formatNumber(count) }),
   ];
 }

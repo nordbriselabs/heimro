@@ -206,6 +206,51 @@ describe('after "restored"', () => {
   });
 });
 
+describe('the folder with the data before, while the restored data is not open', () => {
+  const KEEP = 'Den Ordner erst löschen, wenn Heimro die Daten aus dem Backup geöffnet hat';
+  const KEEP_ONLY_COPY =
+    'Den Ordner deshalb erst löschen, wenn Heimro die Daten aus dem Backup geöffnet hat und die bisherigen Daten sicher nicht mehr gebraucht werden';
+  const NOT_OPEN: readonly (readonly [string, (protection: RestoreProtection) => RestoreEnd])[] = [
+    ['restored, not open', (protection) => restored({ started: failedStart(false), protection })],
+    [
+      'restored, restart needed',
+      (protection) => restart({ cause: 'P1', restored: true, protection }),
+    ],
+  ];
+
+  it.each(NOT_OPEN)('is kept until the data was opened: %s', (_, end) => {
+    const { text } = show(end(ZIP));
+
+    expect(text).toContain(KEEP);
+    expect(count(text, 'erst löschen')).toBe(1);
+  });
+
+  it.each(NOT_OPEN)('is kept as well if the safety backup lacks files: %s', (_, end) => {
+    const { text } = show(end({ ...ZIP, missingFiles: 2 }));
+
+    expect(text).toContain(KEEP);
+    expect(text).toContain('fehlen 2 Fotos oder Dokumente');
+  });
+
+  it.each(NOT_OPEN)('gets one advice only after the folder fallback: %s', (_, end) => {
+    const { text } = show(end(BY_FOLDER));
+
+    expect(count(text, NO_SAFETY_BACKUP)).toBe(1);
+    expect(text).toContain(KEEP_ONLY_COPY);
+    expect(count(text, 'erst löschen')).toBe(1);
+  });
+
+  it('is kept if nothing is known of a safety backup', () => {
+    const end = restart({ cause: 'P1', restored: true, protection: null });
+
+    expect(show(end).text).toContain(KEEP);
+  });
+
+  it.each([ZIP, BY_FOLDER])('is not tied to the opening once the data is open', (protection) => {
+    expect(show(restored({ protection })).text).not.toContain('geöffnet hat');
+  });
+});
+
 describe('warnings of the protection', () => {
   const notProtected = (takenAt: number | null): BackupWarning => ({
     step: 'protect-backups',

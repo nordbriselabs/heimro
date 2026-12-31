@@ -2199,8 +2199,14 @@ export const de = {
     // The data before the restore, once the restored data is final (ADR-0055 §4 and "Consequences").
     earlierData: {
       kept: 'Die bisherigen Daten bleiben in einem Ordner auf diesem Gerät und belegen Speicher, bis sie auf dem Backup-Bildschirm gelöscht werden. Darin können auch Dateien von Fotos und Dokumenten liegen, die in Heimro schon endgültig gelöscht wurden.',
+      // While the restored data is not open, nobody has seen yet whether it is all there.
+      keepUntilOpen:
+        'Den Ordner erst löschen, wenn Heimro die Daten aus dem Backup geöffnet hat und darin nichts fehlt, was noch gebraucht wird.',
       noSafetyBackup:
         'Von diesen bisherigen Daten gibt es kein Sicherheits-Backup. Den Ordner deshalb erst löschen, wenn sie sicher nicht mehr gebraucht werden.',
+      // Instead of the two above, so there is one advice only.
+      noSafetyBackupNotOpen:
+        'Von diesen bisherigen Daten gibt es kein Sicherheits-Backup. Den Ordner deshalb erst löschen, wenn Heimro die Daten aus dem Backup geöffnet hat und die bisherigen Daten sicher nicht mehr gebraucht werden.',
       safetyBackupLacks_one:
         'Im Sicherheits-Backup dieser bisherigen Daten fehlt {{number}} Foto oder Dokument, weil es schon vorher auf diesem Gerät gefehlt hat.',
       safetyBackupLacks_other:

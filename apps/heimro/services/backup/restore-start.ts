@@ -274,8 +274,9 @@ async function runUnderLock<T>(
 
 /**
  * Why `beginRestore` refuses every restore while the slot holds `started`, or null if the start itself
- * does not speak against one. Also asked by `restoreEndMessage`, so no text offers a restore that
- * would be refused.
+ * does not speak against one. `beginRestore` can still refuse for a reason outside the start, such as an
+ * open save or an earlier runtime. Also asked by `restoreEndMessage`, so no text offers a restore that
+ * this start already rules out.
  */
 export function whyStartRefuses({ status }: StartedDatabase): RestoreStartRefusalReason | null {
   if (status.kind !== 'failed') return null;
