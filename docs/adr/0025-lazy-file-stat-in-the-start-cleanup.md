@@ -189,7 +189,8 @@ fails, or the run is skipped (section 5) – that notice would repeat on every s
   guard file, the run deletes it and creates it anew, so it never writes into an existing entry.
   These two names are the one exception to "every delete of the start cleanup run goes through
   `lstat` and `realpath`" (section 8). Deleting either name through the `LeftoverFiles` adapter –
-  the `lstat` check of #175, then `File.delete` – in B1, R0 or step 2 is allowed as well.
+  the `lstat` check of #175, then the native `unlink` (`File.delete` until the addendum on #577 in
+  [ADR-0026](0026-purge-and-orphaned-files.md)) – in B1, R0 or step 2 is allowed as well.
 - **Links at these names:** expo-file-system's presence check follows links, so a dangling link at
   either name counts as absent, and `create` then fails, so the run or the notice is skipped for
   that start. That is acceptable: both names lie directly in the app's private document directory,

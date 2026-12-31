@@ -323,7 +323,7 @@ describe('createExpoLeftoverFiles', () => {
       createFiles().removeDirectory(`${DOCUMENTS}/data.discard`);
 
       expect(fake.calls).toEqual([
-        `File.delete ${DOCS}/data.discard/home.db`,
+        `NativeUnlink.delete ${DOCS}/data.discard/home.db`,
         `Directory.delete ${DOCS}/data.discard`,
       ]);
       expect(fake.tree.has(`${DOCS}/data/home.db`)).toBe(true);
@@ -435,7 +435,7 @@ describe('createExpoLeftoverFiles', () => {
 
       expect(outcome).toEqual({ status: 'done', value: 'restored' });
       expect(fake.calls.filter((call) => call.includes('.delete '))).toEqual([
-        `File.delete ${DOCS}/${START_CLEANUP_GUARD_FILE}`,
+        `NativeUnlink.delete ${DOCS}/${START_CLEANUP_GUARD_FILE}`,
       ]);
     });
 
@@ -508,7 +508,7 @@ describe('createExpoLeftoverFiles', () => {
 
       expect(outcome).toEqual({ status: 'done', value: 'backed up' });
       expect(fake.calls.filter((call) => call.includes('.delete '))).toEqual([
-        `File.delete ${DOCS}/${RESTORE_INTERRUPTED_NOTICED_FILE}`,
+        `NativeUnlink.delete ${DOCS}/${RESTORE_INTERRUPTED_NOTICED_FILE}`,
       ]);
     });
 
@@ -608,8 +608,25 @@ describe('createExpoLeftoverFiles', () => {
 
       createFiles().removeFile(`${DOCUMENTS}/x.partial`);
 
-      expect(fake.calls).toEqual([`File.delete ${DOCS}/x.partial`]);
+      expect(fake.calls).toEqual([`NativeUnlink.delete ${DOCS}/x.partial`]);
       expect(stat.calls).toContain(`realpath ${DOCUMENTS}/x.partial`);
+    });
+
+    it('keeps a folder, also an empty one, that takes the place of the file after the checks', () => {
+      const path = `${DOCUMENTS}/x.partial`;
+      addFile(path);
+      const files = createExpoLeftoverFiles(() => ({
+        ...withExpoListing(stat),
+        realpath: (entry) => {
+          const real = stat.realpath(entry);
+          if (entry === path) addDirectory(path);
+          return real;
+        },
+      }));
+
+      expect(() => files.removeFile(path)).toThrow('EISDIR');
+      expect(fake.calls).toEqual([]);
+      expect(fake.tree.get(pathToFileUri(path))).toBe('directory');
     });
 
     it('refuses a folder, a missing entry, a link and another entry type', () => {
@@ -653,7 +670,7 @@ describe('createExpoLeftoverFiles', () => {
 
       createFiles().removeFile(`${DOCUMENTS}/x.partial`);
 
-      expect(fake.calls).toEqual([`File.delete ${DOCS}/x.partial`]);
+      expect(fake.calls).toEqual([`NativeUnlink.delete ${DOCS}/x.partial`]);
     });
 
     it('deletes when data/ is missing, as nothing can be inside it', () => {
@@ -663,7 +680,7 @@ describe('createExpoLeftoverFiles', () => {
 
       createFiles().removeFile(`${DOCUMENTS}/x.partial`);
 
-      expect(fake.calls).toEqual([`File.delete ${DOCS}/x.partial`]);
+      expect(fake.calls).toEqual([`NativeUnlink.delete ${DOCS}/x.partial`]);
     });
 
     it('fails without deleting when a real path cannot be read', () => {
@@ -685,8 +702,8 @@ describe('createExpoLeftoverFiles', () => {
 
       const deletes = fake.calls.filter((call) => call.includes('.delete '));
       expect(deletes.slice(0, 2).sort()).toEqual([
-        `File.delete ${DOCS}/backup-work/database.sqlite`,
-        `File.delete ${DOCS}/backup-work/files/a/b.jpg`,
+        `NativeUnlink.delete ${DOCS}/backup-work/database.sqlite`,
+        `NativeUnlink.delete ${DOCS}/backup-work/files/a/b.jpg`,
       ]);
       expect(deletes.indexOf(`Directory.delete ${DOCS}/backup-work/files/a`)).toBeLessThan(
         deletes.indexOf(`Directory.delete ${DOCS}/backup-work/files`),
@@ -747,8 +764,8 @@ describe('createExpoLeftoverFiles', () => {
 
       createFiles().removeDirectory(`${DOCUMENTS}/backup-work`);
 
-      expect(fake.calls).not.toContain(`File.delete ${DOCS}/backup-work/gone.jpg`);
-      expect(fake.calls).toContain(`File.delete ${DOCS}/backup-work/a.jpg`);
+      expect(fake.calls).not.toContain(`NativeUnlink.delete ${DOCS}/backup-work/gone.jpg`);
+      expect(fake.calls).toContain(`NativeUnlink.delete ${DOCS}/backup-work/a.jpg`);
     });
 
     it.each([
@@ -765,7 +782,7 @@ describe('createExpoLeftoverFiles', () => {
         expect(() => files.removeDirectory(`${DOCUMENTS}/backup-work`)).toThrow(
           EntryTypeRefusedError,
         );
-        expect(fake.calls).not.toContain(`File.delete ${pathToFileUri(swapped)}`);
+        expect(fake.calls).not.toContain(`NativeUnlink.delete ${pathToFileUri(swapped)}`);
         expect(fake.calls).not.toContain(`Directory.delete ${pathToFileUri(swapped)}`);
         expect(fake.calls).not.toContain(`Directory.delete ${DOCS}/backup-work`);
         expect(entriesBelow(DATA)).toEqual(dataBefore);
@@ -794,13 +811,14 @@ describe('createExpoLeftoverFiles', () => {
 
       createFiles().removeDirectory(`${DOCUMENTS}/backup-work`);
 
-      for (const path of [
-        `${DOCUMENTS}/backup-work/sub/b.jpg`,
-        `${DOCUMENTS}/backup-work/sub`,
-        `${DOCUMENTS}/backup-work`,
-      ]) {
-        // Once in the plan (the root: in the check before the plan), once before its delete.
-        expect(stat.calls.filter((call) => call === `lstat ${path}`)).toHaveLength(2);
+      // Once in the plan (the root: in the check before the plan), once before its delete. The third
+      // look at the file is that of the stand-in's `unlink`.
+      for (const [path, looks] of [
+        [`${DOCUMENTS}/backup-work/sub/b.jpg`, 3],
+        [`${DOCUMENTS}/backup-work/sub`, 2],
+        [`${DOCUMENTS}/backup-work`, 2],
+      ] as const) {
+        expect(stat.calls.filter((call) => call === `lstat ${path}`)).toHaveLength(looks);
         expect(stat.calls).toContain(`realpath ${path}`);
       }
     });
@@ -843,10 +861,10 @@ describe('createExpoLeftoverFiles', () => {
         createFiles().removeDirectory(FOLDER);
 
         expect(fake.calls.filter((call) => call.includes('.delete '))).toEqual([
-          `File.delete ${FOLDER_URI}/Wallory-Backup.zip`,
-          `File.delete ${FOLDER_URI}/Wallory-Backup-2.zip.partial`,
-          `File.delete ${FOLDER_URI}/${NORMAL_MODE_MARKER_FILE}`,
-          `File.delete ${FOLDER_URI}/notes.txt`,
+          `NativeUnlink.delete ${FOLDER_URI}/Wallory-Backup.zip`,
+          `NativeUnlink.delete ${FOLDER_URI}/Wallory-Backup-2.zip.partial`,
+          `NativeUnlink.delete ${FOLDER_URI}/${NORMAL_MODE_MARKER_FILE}`,
+          `NativeUnlink.delete ${FOLDER_URI}/notes.txt`,
           `Directory.delete ${FOLDER_URI}`,
         ]);
         expect(entriesBelow(FOLDER)).toEqual([]);
@@ -859,7 +877,9 @@ describe('createExpoLeftoverFiles', () => {
 
         expect(() => files.removeDirectory(FOLDER)).toThrow('fake: delete failed');
 
-        expect(fake.calls).not.toContain(`File.delete ${FOLDER_URI}/${NORMAL_MODE_MARKER_FILE}`);
+        expect(fake.calls).not.toContain(
+          `NativeUnlink.delete ${FOLDER_URI}/${NORMAL_MODE_MARKER_FILE}`,
+        );
         expect(fake.tree.has(`${FOLDER_URI}/${NORMAL_MODE_MARKER_FILE}`)).toBe(true);
         const reportReadError = jest.fn();
         expect(judgeManualBackupFolders({ files, manualFolder: MANUAL, reportReadError })).toEqual([
@@ -889,7 +909,7 @@ describe('createExpoLeftoverFiles', () => {
     const FOLDER = `${DOCUMENTS}/backups/manual/1798761600000`;
     const FOLDER_URI = pathToFileUri(FOLDER);
 
-    /** The `File.delete` and `Directory.delete` calls so far. */
+    /** The `NativeUnlink.delete` and `Directory.delete` calls so far. */
     const deletes = (): string[] => fake.calls.filter((call) => call.includes('.delete '));
 
     /** The names of the refused entries' errors, sorted, so the listing order does not matter. */
@@ -907,8 +927,8 @@ describe('createExpoLeftoverFiles', () => {
       const cleared = createFiles().clearDirectory(FOLDER);
 
       expect(deletes().sort()).toEqual([
-        `File.delete ${FOLDER_URI}/heimro-backup.zip`,
-        `File.delete ${FOLDER_URI}/heimro-backup.zip.partial`,
+        `NativeUnlink.delete ${FOLDER_URI}/heimro-backup.zip`,
+        `NativeUnlink.delete ${FOLDER_URI}/heimro-backup.zip.partial`,
       ]);
       expect(cleared.keptByName).toBe(1);
       expect(refusedNames(cleared.refused)).toEqual(['EntryTypeRefusedError']);
@@ -929,7 +949,7 @@ describe('createExpoLeftoverFiles', () => {
 
       const cleared = createFiles().clearDirectory(FOLDER);
 
-      expect(deletes()).toEqual([`File.delete ${FOLDER_URI}/regular.zip`]);
+      expect(deletes()).toEqual([`NativeUnlink.delete ${FOLDER_URI}/regular.zip`]);
       expect(cleared.keptByName).toBe(0);
       expect(refusedNames(cleared.refused)).toEqual([
         'EntryNotAFileError',
@@ -959,8 +979,8 @@ describe('createExpoLeftoverFiles', () => {
       const cleared = createFiles().clearDirectory(FOLDER);
 
       expect(deletes().sort()).toEqual([
-        `File.delete ${FOLDER_URI}/b.zip`,
-        `File.delete ${FOLDER_URI}/c.partial`,
+        `NativeUnlink.delete ${FOLDER_URI}/b.zip`,
+        `NativeUnlink.delete ${FOLDER_URI}/c.partial`,
       ]);
       expect(fake.tree.has(`${FOLDER_URI}/a.zip`)).toBe(true);
       expect(fake.tree.has(`${FOLDER_URI}/d.zip`)).toBe(true);
@@ -992,7 +1012,7 @@ describe('createExpoLeftoverFiles', () => {
 
       const cleared = createFiles().clearDirectory(FOLDER);
 
-      expect(deletes()).toEqual([`File.delete ${FOLDER_URI}/a.zip`]);
+      expect(deletes()).toEqual([`NativeUnlink.delete ${FOLDER_URI}/a.zip`]);
       expect(cleared).toEqual({ keptByName: 0, refused: [] });
     });
 

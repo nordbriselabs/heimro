@@ -184,8 +184,9 @@ export function dataDamagedTime(name: string): number | null {
 export const RESTORE_MARKER_FILE = 'restore.json';
 
 /**
- * `restore.json` after a failed R12 check, renamed exactly once; never read, its name is enough
- * (ADR-0012 §5).
+ * `restore.json` after a failed R12 check, renamed exactly once. For every step its name is enough
+ * (ADR-0012 §5); the start repair reads it only if its time decides the message (ADR-0055, addendum on
+ * #500).
  */
 export const RESTORE_ROLLBACK_MARKER_FILE = 'restore-rollback.json';
 

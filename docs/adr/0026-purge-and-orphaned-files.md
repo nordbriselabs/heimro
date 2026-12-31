@@ -350,7 +350,8 @@ Keeping one costs storage, deleting one may cost the only copy of a photo.
 - **Addendum (#577): single files go through `unlink` too.** `File.delete()` of expo-file-system also
   deletes a folder at the path recursively. So `expo-leftover-files.ts`, `expo-support-data.ts` and
   the working copy of a backup (`expo-backup-snapshot-files.ts`) delete with `unlink`, after the same
-  checks as before. Three places keep `File.delete()`, because they must work without the module: the
+  checks as before. In the app's services, three places keep `File.delete()`, because they must work
+  without the module (outside them, only the development menu of the document picker uses it): the
   database start, which may not load it (ADR-0025 §2, ADR-0046 §1), the guard files against a crash of
   this very module (ADR-0025 §5) and the photo pipeline's cache files.
 
