@@ -79,6 +79,7 @@ describe('the list', () => {
         content: 'may-hold-newer-entries',
         sizeInBytes: 4,
         sizeIsMinimum: false,
+        newestFileAt: null,
         deletableName: 'data.damaged-1000',
       },
       {
@@ -86,6 +87,7 @@ describe('the list', () => {
         content: 'unused-backup',
         sizeInBytes: 2,
         sizeIsMinimum: false,
+        newestFileAt: null,
         deletableName: 'data.damaged-1000-unused',
       },
       {
@@ -93,6 +95,7 @@ describe('the list', () => {
         content: 'may-hold-newer-entries',
         sizeInBytes: 3,
         sizeIsMinimum: false,
+        newestFileAt: null,
         deletableName: 'data.damaged-200-unread',
       },
       {
@@ -100,6 +103,7 @@ describe('the list', () => {
         content: 'may-hold-newer-entries',
         sizeInBytes: 1,
         sizeIsMinimum: false,
+        newestFileAt: null,
         deletableName: 'data.damaged-9',
       },
     ]);
@@ -179,6 +183,7 @@ describe('a rest under its first name', () => {
         content: 'may-hold-newer-entries',
         sizeInBytes: 7,
         sizeIsMinimum: false,
+        newestFileAt: null,
         deletableName: null,
       },
     ]);
@@ -227,6 +232,7 @@ describe('a rest under its first name', () => {
         content: 'may-hold-newer-entries',
         sizeInBytes: 4128,
         sizeIsMinimum: false,
+        newestFileAt: null,
         deletableName: null,
       },
     ]);
@@ -310,6 +316,23 @@ describe('the size', () => {
     tree.stat.addFile(`${FOLDER}/home.db`, 5);
     tree.stat.addFile(`${FOLDER}/bad`, size);
     expect(sizeOf(tree)).toEqual({ sizeInBytes: 5, sizeIsMinimum: true });
+  });
+
+  it('comes with the time of the newest file, a link not counted', () => {
+    const tree = documents();
+    tree.stat.addFile(at('data/home.db'), 1, 9000);
+    tree.stat.addFile(`${FOLDER}/home.db`, 5, 70);
+    tree.stat.addFile(`${FOLDER}/files/a`, 5, 80);
+    tree.stat.addFile(`${FOLDER}/files/b`, 5, 60);
+    tree.stat.addSymlink(`${FOLDER}/link`, at('data/home.db'));
+    expect(read(tree)).toMatchObject([{ newestFileAt: 80 }]);
+  });
+
+  it('comes without a time if one file has none', () => {
+    const tree = documents();
+    tree.stat.addFile(`${FOLDER}/home.db`, 5, 70);
+    tree.stat.addFile(`${FOLDER}/other`, 5);
+    expect(read(tree)).toMatchObject([{ newestFileAt: null }]);
   });
 
   it('is unknown if nothing can be read, and the folder stays in the list', () => {

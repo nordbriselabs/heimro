@@ -4,9 +4,14 @@
  * its first name because it could not be renamed. The app cannot open any of them.
  *
  * It only reads, never runs the leftover cleanup, takes no lock and needs no open database, so it works in
- * every state of the app. A running restore can therefore show its own folders for a moment. Without
- * `data/`, a folder under its first name can be the data the next start repair opens. Both only as an
- * entry that cannot be deleted.
+ * every state of the app. A running restore can therefore show its own folders for a moment: one under its
+ * first name only as an entry that cannot be deleted, but one that already is `data.damaged-<created_at>/`
+ * before the marker is deleted (P1 after the folder fallback and P2 (b), `restore-swap.ts`) like any other.
+ * Without `data/`, a folder under its first name can be the data the next start repair opens, and every
+ * other one can be the only copy of the data.
+ *
+ * So a `deletableName` never says that a folder can be spared. The delete
+ * (`data-folder-aside-deletion.ts`) checks name and state again under the data lock.
  *
  * It lists with the native `list`, which throws on every error and never follows a link:
  * expo-file-system reports an unreadable folder as empty on Android (#333).
@@ -36,18 +41,27 @@ import { codeOfError, nameOfError, type ReportBackup } from './backup-service';
  */
 export type DataFolderContent = 'unused-backup' | 'may-hold-newer-entries';
 
+/** What the files of a folder add up to. The delete recognises the shown folder by it. */
+export interface DataFolderMeasure {
+  /** The size of all its files, links not counted; null if nothing could be measured. */
+  readonly sizeInBytes: number | null;
+  /** Whether a part could not be read, so that `sizeInBytes` is only a minimum. */
+  readonly sizeIsMinimum: boolean;
+  /**
+   * When the newest of the files that could be read was written, in ms since the epoch. Only to recognise
+   * the folder, never to show as the age of the data. Null without such a file, or if one has no time.
+   */
+  readonly newestFileAt: number | null;
+}
+
 /** A data folder the screen shows. */
-export interface DataFolderAside {
+export interface DataFolderAside extends DataFolderMeasure {
   /**
    * When it was set aside, or when the restore that did so began, in ms UTC. It is not the age of the
    * data. Null for a rest under its first name, and if the name holds no time.
    */
   readonly setAsideAt: number | null;
   readonly content: DataFolderContent;
-  /** The size of all its files, links not counted; null if nothing could be measured. */
-  readonly sizeInBytes: number | null;
-  /** Whether a part could not be read, so that `sizeInBytes` is only a minimum. */
-  readonly sizeIsMinimum: boolean;
   /**
    * The name of the folder, only to choose it for a delete, never to show or log it. Null for a rest
    * under its first name, which is only shown: a start repair may still need it.
@@ -110,7 +124,7 @@ export function readDataFoldersAside(options: ReadDataFoldersAsideOptions): Data
   const folderOf = (name: string, deletableName: string | null): DataFolderAside => ({
     setAsideAt: dataDamagedTime(name),
     content: isUnusedStagingFolder(name) ? 'unused-backup' : 'may-hold-newer-entries',
-    ...measure(tree, joinPath(documentDirectory, name), reportError),
+    ...measureDataFolder(tree, joinPath(documentDirectory, name), reportError),
     deletableName,
   });
   return {
@@ -122,13 +136,25 @@ export function readDataFoldersAside(options: ReadDataFoldersAsideOptions): Data
   };
 }
 
-/** The size of all regular files below `folder`. Reports only the first failure. */
-function measure(
+/** Measures all regular files below `folder`. Never throws; reports only the first failure. */
+export function measureDataFolder(
   tree: ReadDataFoldersAsideOptions['tree'],
   folder: string,
   reportError: (error: unknown) => void,
-): Pick<DataFolderAside, 'sizeInBytes' | 'sizeIsMinimum'> {
+): DataFolderMeasure {
   let total = 0;
+  let newest: number | null = null;
+  let hasUnknownTime = false;
+  const addFile = (path: string): void => {
+    const file = tree.lstat(path);
+    // Gone since the listing, or no file any more.
+    if (file?.type !== 'file') return;
+    const { size, mtimeMs } = file;
+    if (!Number.isSafeInteger(size) || size < 0) throw new Error('impossible file size');
+    total += size;
+    if (mtimeMs === undefined) hasUnknownTime = true;
+    else newest = Math.max(newest ?? mtimeMs, mtimeMs);
+  };
   let isComplete = true;
   const attempt = (read: () => void): void => {
     try {
@@ -146,24 +172,13 @@ function measure(
       for (const { name, type } of tree.list(directory)) {
         const entryPath = joinPath(directory, name);
         if (type === 'directory') toList.push(entryPath);
-        if (type === 'file') attempt(() => (total += fileSize(tree, entryPath)));
+        if (type === 'file') attempt(() => addFile(entryPath));
       }
     });
   }
-  if (isComplete) return { sizeInBytes: total, sizeIsMinimum: false };
+  const newestFileAt = hasUnknownTime ? null : newest;
+  if (isComplete) return { sizeInBytes: total, sizeIsMinimum: false, newestFileAt };
   return total === 0
-    ? { sizeInBytes: null, sizeIsMinimum: false }
-    : { sizeInBytes: total, sizeIsMinimum: true };
-}
-
-/**
- * The size of the file at `path`; 0 if it is gone or no file any more.
- *
- * @throws if it cannot be read, or its size is one no file can have.
- */
-function fileSize(tree: ReadDataFoldersAsideOptions['tree'], path: string): number {
-  const entry = tree.lstat(path);
-  if (entry?.type !== 'file') return 0;
-  if (!Number.isSafeInteger(entry.size) || entry.size < 0) throw new Error('impossible file size');
-  return entry.size;
+    ? { sizeInBytes: null, sizeIsMinimum: false, newestFileAt }
+    : { sizeInBytes: total, sizeIsMinimum: true, newestFileAt };
 }

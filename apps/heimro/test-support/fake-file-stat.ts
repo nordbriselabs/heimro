@@ -37,8 +37,11 @@ export type FakeFileStatOperation = keyof FileStat;
 export interface FakeFileStat extends FileStat {
   /** Adds a folder at `path`; missing parent folders are added too. */
   addDirectory(path: string): void;
-  /** Adds a regular file of `size` bytes at `path`; missing parent folders are added too. */
-  addFile(path: string, size: number): void;
+  /**
+   * Adds a regular file of `size` bytes at `path`; missing parent folders are added too. `lstat`
+   * reports an `mtimeMs` only if one is given.
+   */
+  addFile(path: string, size: number, mtimeMs?: number): void;
   /**
    * Adds a regular file that holds `text`, one byte per character, or replaces the one at `path`.
    * The text belongs to the entry: `move`, `remove`, `snapshot` and `restore` carry it.
@@ -93,6 +96,7 @@ type Entry =
   | {
       readonly type: 'file';
       readonly size: number;
+      readonly mtimeMs?: number;
       readonly text?: string;
       readonly tag?: FakeEntryTag;
     }
@@ -121,7 +125,10 @@ export function createFakeFileStat(): FakeFileStat {
     return entry?.type === 'file' || entry?.type === 'directory' ? (entry.tag ?? {}) : {};
   };
   /** Adds a file, or writes the one at `path` anew: it is the same entry then. */
-  const addFile = (path: string, content: { readonly size: number; readonly text?: string }) => {
+  const addFile = (
+    path: string,
+    content: { readonly size: number; readonly mtimeMs?: number; readonly text?: string },
+  ) => {
     const isSame = tree.get(path)?.type === 'file' && Object.keys(tagAt(path)).length > 0;
     add(path, { type: 'file', ...content, ...(isSame ? { tag: tagAt(path) } : {}) });
   };
@@ -134,7 +141,7 @@ export function createFakeFileStat(): FakeFileStat {
 
   return {
     addDirectory: (path) => add(path, { type: 'directory' }),
-    addFile: (path, size) => addFile(path, { size }),
+    addFile: (path, size, mtimeMs) => addFile(path, { size, ...timeOf({ mtimeMs }) }),
     addTextFile: (path, text) => addFile(path, { size: text.length, text }),
     setTag: (path, tag) => {
       const entry = tree.get(path);
@@ -263,10 +270,17 @@ function requireAbsolute(path: string): string {
   return path;
 }
 
+/** `mtimeMs` alone, or nothing if there is none. */
+function timeOf({ mtimeMs }: { readonly mtimeMs?: number | undefined }): {
+  readonly mtimeMs?: number;
+} {
+  return mtimeMs === undefined ? {} : { mtimeMs };
+}
+
 function toEntryStat(entry: Entry): EntryStat {
   switch (entry.type) {
     case 'file':
-      return { type: 'file', size: entry.size };
+      return { type: 'file', size: entry.size, ...timeOf(entry) };
     case 'directory':
     case 'symlink':
     case 'other':
