@@ -295,6 +295,21 @@ describe('the question before a delete', () => {
     expect(question()).not.toContain(NOT_ALL_RESTORABLE);
   });
 
+  it('says that the data is not open once only a restart helps, also with a connection (#702)', async () => {
+    const { deleteBackup } = await openWith([keptBackupsOf([FIRST])], {
+      isDataOpen: () => true,
+      create: () => Promise.resolve({ status: 'restart-required' }),
+    });
+    await press(CREATE);
+
+    await press(DELETE_FIRST);
+
+    expect(question()).toContain(DATA_NOT_OPEN);
+    await alert.press(DELETE);
+    await settle();
+    expect(deleteBackup.mock.calls[0]?.[0].facts).toMatchObject({ isDataOpen: false });
+  });
+
   it('is another one for a further copy, which the app cannot restore', async () => {
     const { deleteBackup } = await openWith([keptBackupsOf([FIRST], { furtherCopies: [COPY] })]);
 

@@ -4,11 +4,13 @@
  * sharing. Below stand the lists of all backups on the device, each with a delete, in every state of the
  * screen: the manual ones (`kept-backups-section.tsx`, #509, #513), the safety backups
  * (`safety-backups-section.tsx`, #514) and the data folders set aside (`data-folders-section.tsx`, #515).
- * After a failure it offers the ways out of ADR-0012 §9: the backups of these lists, a copy of the safety
- * backup of an unfinished restore, support data and the support. It needs no data access, so it also works when the
- * database did not start. If the data folder looked unexpected then, or an
- * interrupted restore could not be repaired (#305), it offers the same ways out at once and no
- * backup (ADR-0051).
+ * After a failure it offers the ways out of ADR-0012 §9: the backups of these lists, a copy of a safety
+ * backup the lists do not offer, support data and the support. It needs no data access, so it also works
+ * when the database did not start. If the data folder looked unexpected then, or an interrupted restore
+ * could not be repaired (#305), it offers the same ways out at once and no backup (ADR-0051).
+ * The safety backups no list offers are that of an unfinished restore and any other that was found intact
+ * but that the list cannot read right now. The other states without a backup offer them too (#702), except
+ * while an operation hangs (`check-stuck`).
  */
 import { router } from 'expo-router';
 import type { TFunction } from 'i18next';
@@ -28,8 +30,8 @@ import { blockedMessageKeys } from '../../services/backup/data-operation';
 import type { KeptManualBackups } from '../../services/backup/kept-manual-backups';
 import type { CreatedBackup, NoBackupReason } from '../../services/backup/manual-backup';
 import type { ShareableManualBackup } from '../../services/backup/previous-manual-backup';
-import type { SafetyBackup } from '../../services/backup/safety-backup-copy';
 import type { SafetyBackupList } from '../../services/backup/safety-backup-list';
+import { isSameBackup } from '../../services/backup/safety-deletion-facts';
 import type { SupportDataState } from '../../services/backup/support-data';
 import { askWithAlert, type AskDialog } from '../../services/dialog';
 import { megabytesRoundedUp } from '../../services/storage-megabytes';
@@ -58,6 +60,7 @@ import {
   useBackup,
   type BackupService,
   type BackupView,
+  type FoundSafetyBackup,
   type ShareProgress,
   type StartFailedState,
 } from './use-backup';
@@ -104,7 +107,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
   const safetyDeletion = useSafetyDeletion({
     service,
     ask,
-    isBlocked: isBusy || copyBusy || isSharing || deletion.view.kind === 'deleting',
+    isBlocked: isBusy || copyBusy || isSharing,
     runningDeletions,
     // The question counted what is in both lists.
     onEnd: () => {
@@ -138,7 +141,13 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
     create();
   };
   const manageStorage = useManageStorage(service.openStorageSettings, ask);
-  const waysOut = safetyBackupsOfWaysOut(view, safetyList.result);
+  const supportState = supportStateOf(view, t);
+  // After a failed backup only if its message has ways out.
+  const waysOut =
+    view.kind === 'failed' && supportState === null
+      ? []
+      : safetyBackupsOfWaysOut(view, safetyList.result);
+  const isDataOpen = keptBackups.isDataOpen && allowsOpenData(view);
   const message = useMessage({
     view,
     progress,
@@ -154,7 +163,6 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
     supportFileOnDevice: supportData.file !== null,
     safetyCopyOnDevice: safetyBackup.copy !== null,
   });
-  const supportState = supportStateOf(view, t);
   const zipsInMessage = zipsOfMessage(view);
   const isOfMessage = progress.zipPath !== null && zipsInMessage.includes(progress.zipPath);
   // The list tells about any other share, so the message is not read again for it: its last share stays.
@@ -169,8 +177,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
     />
   ) : null;
   // Next to the button the user tapped, as long as that is there.
-  const lastIsWayOut =
-    supportState !== null && waysOut.some((backup) => backup === safetyBackup.last);
+  const lastIsWayOut = waysOut.some(({ backup }) => backup === safetyBackup.last);
 
   return (
     <ScrollView contentContainerStyle={styles.screen}>
@@ -184,17 +191,13 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
         </View>
       ) : null}
       {message === null ? null : <MessageBox message={message} />}
-      {supportState === null ? null : (
-        <SafetyBackupSection
-          backups={waysOut}
-          listHasIntro={
-            safetyList.result?.status === 'read' && safetyList.result.entries.length > 0
-          }
-          disabled={copyBusy || isSharing || isDeleting}
-          onShare={(backup) => safetyBackup.share(backup)}
-          shareStatus={lastIsWayOut ? shareStatus : null}
-        />
-      )}
+      <SafetyBackupSection
+        backups={waysOut}
+        listHasIntro={safetyList.result?.status === 'read' && safetyList.result.entries.length > 0}
+        disabled={copyBusy || isSharing || isDeleting}
+        onShare={(backup) => safetyBackup.share(backup)}
+        shareStatus={lastIsWayOut ? shareStatus : null}
+      />
       {supportState === null ? null : (
         <SupportDataSection
           intro={
@@ -227,12 +230,12 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
         deletion={deletion}
         disabled={isBusy || copyBusy || isSharing || isDeleting}
         canCreate={view.kind !== 'start-failed' && view.kind !== 'unavailable'}
-        isDataOpen={keptBackups.isDataOpen && allowsOpenData(view)}
+        isDataOpen={isDataOpen}
         onShare={share}
       />
       <SafetyBackupsSection
         state={safetyList}
-        keptBackups={keptBackups}
+        keptBackups={{ kept: keptBackups.kept, isDataOpen }}
         deletion={safetyDeletion}
         disabled={isBusy || copyBusy || isSharing || isDeleting}
         onShare={(entry) => safetyBackup.share(entry.backup, entry)}
@@ -243,11 +246,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
         otherCopies={
           keptBackups.kept === null || safetyList.result === null
             ? null
-            : {
-                kept: keptBackups.kept,
-                safety: safetyList.result,
-                isDataOpen: keptBackups.isDataOpen,
-              }
+            : { kept: keptBackups.kept, safety: safetyList.result, isDataOpen }
         }
         deletion={folderDeletion}
         disabled={isBusy || copyBusy || isSharing || isDeleting}
@@ -286,16 +285,21 @@ function allowsOpenData(view: BackupView): boolean {
 }
 
 /**
- * The safety backups the ways out offer to share: only that of an unfinished restore, since the list below
- * has the others, so none is offered twice (#514). If the list cannot be read, all that were found.
+ * The safety backups offered to share above the list: that of an unfinished restore, and any other the list
+ * cannot read right now, though it was found intact. The list shares the rest, so none is offered twice
+ * (#514). If the list itself cannot be read, all that were found.
  */
 function safetyBackupsOfWaysOut(
   view: BackupView,
   list: SafetyBackupList | null,
-): readonly SafetyBackup[] {
+): readonly FoundSafetyBackup[] {
   if (!('safetyBackups' in view)) return [];
   if (list?.status === 'unreadable') return view.safetyBackups;
-  return view.safetyBackups.filter((backup) => backup === 'pending');
+  const unreadable = (list?.entries ?? []).filter(({ fingerprint }) => fingerprint === null);
+  return view.safetyBackups.filter(
+    ({ backup }) =>
+      backup === 'pending' || unreadable.some((entry) => isSameBackup(entry.backup, backup)),
+  );
 }
 
 /** Whether support data or the copy of a safety backup is being written or shared. */
@@ -335,7 +339,7 @@ interface MessageInput {
   /** The list of safety backups, or null before it was read. */
   readonly safety: SafetyBackupList | null;
   /** The safety backups offered next to the message. */
-  readonly waysOut: readonly SafetyBackup[];
+  readonly waysOut: readonly FoundSafetyBackup[];
   readonly service: BackupService;
   readonly manageStorage: (() => void) | null;
   readonly create: () => void;

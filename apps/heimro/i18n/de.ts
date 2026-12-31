@@ -1916,6 +1916,10 @@ export const de = {
       shareKept: 'Sicherheits-Backup teilen, beiseitegelegt am {{moment}}',
       // For several that were set aside in the same minute.
       shareKeptNumbered: 'Sicherheits-Backup Nr. {{number}} teilen, beiseitegelegt am {{moment}}',
+      // The same two if the clock was wrong then, so that the name gives an impossible date.
+      shareKeptUnknown: 'Sicherheits-Backup teilen, beiseitegelegt, Zeitpunkt unbekannt',
+      shareKeptUnknownNumbered:
+        'Sicherheits-Backup Nr. {{number}} teilen, beiseitegelegt, Zeitpunkt unbekannt',
       keptDate:
         'Manche Sicherheits-Backups hat Heimro beiseitegelegt, statt sie zu löschen. Bei ihnen steht, wann das war. Das ist nicht der Zeitpunkt, von dem die Daten darin sind: Sie können älter sein.',
       copying:

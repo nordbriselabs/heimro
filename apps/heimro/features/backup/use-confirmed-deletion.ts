@@ -91,6 +91,18 @@ const NONE = Object.freeze({ kind: 'none' });
 /** A delete that rejected: nothing was deleted, so the entry is still there. */
 const NOTHING_ERASED: LiveBackupDeletion = Object.freeze({ status: 'done', remains: 'zip' });
 
+/** The answer to `question`. One that could not be asked counts as "Abbrechen", so nothing stays locked. */
+export async function choiceOf(
+  ask: AskDialog,
+  question: Dialog<DeletionChoice>,
+): Promise<DeletionChoice> {
+  try {
+    return await ask(question);
+  } catch {
+    return 'cancel';
+  }
+}
+
 export function useConfirmedDeletion<Facts>(
   { list, blockedBy }: DeletionTurn,
   { ask, isBlocked, runningDeletions, onEnd }: ConfirmedDeletionOptions,
@@ -133,7 +145,7 @@ export function useConfirmedDeletion<Facts>(
       runningDeletions.current.add(list);
 
       const run = async (): Promise<void> => {
-        const choice = question === null ? 'delete' : await ask(question);
+        const choice = question === null ? 'delete' : await choiceOf(ask, question);
         if (signal.aborted) return;
         if (choice === 'cancel') {
           end();

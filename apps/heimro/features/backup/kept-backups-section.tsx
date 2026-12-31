@@ -28,7 +28,8 @@ import type { KeptBackupsState } from './use-kept-backups';
 
 /** Props of `KeptBackupsSection`. */
 export interface KeptBackupsSectionProps {
-  readonly state: KeptBackupsState;
+  /** Without its `isDataOpen`: only the prop below also knows what the screen's view rules out. */
+  readonly state: Omit<KeptBackupsState, 'isDataOpen'>;
   readonly progress: ShareProgress;
   /** The ZIPs whose share the message above the list reports, so the list does not. */
   readonly zipsInMessage: readonly string[];
@@ -85,7 +86,7 @@ export function KeptBackupsSection(props: KeptBackupsSectionProps) {
   const askToDelete = (takenAt: number): void => {
     if (kept?.status !== 'read') return;
     const earlier = deletion.failedFacts(takenAt);
-    const facts = deletionFactsOf(kept, takenAt, { isDataOpen: state.isDataOpen, earlier });
+    const facts = deletionFactsOf(kept, takenAt, { isDataOpen, earlier });
     if (facts === null) return;
     const canShare = backups.some(
       (backup) => backup.takenAt === takenAt && backup.shareablePath !== null,
@@ -268,7 +269,7 @@ function reasonText(reasons: readonly KeepReason[], t: TFunction): string | null
 
 /** That some or all backups could not be read, or null if the list is complete or not read yet. */
 function incompleteMessage(
-  { kept, canRetry, retryFailed, retry }: KeptBackupsState,
+  { kept, canRetry, retryFailed, retry }: KeptBackupsSectionProps['state'],
   isDataOpen: boolean,
   t: TFunction,
 ): Message | null {
