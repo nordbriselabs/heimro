@@ -272,7 +272,8 @@ interface ManifestReadOptions {
 
 /**
  * Whether `folder` holds one of `missingFiles`, by the same table as the plan (ADR-0048 §1). For the
- * backup screen, which says why a protected backup stays (`kept-manual-backups.ts`). It only reads.
+ * backup screen, which says why a protected backup stays and warns before the delete of any one
+ * (`kept-manual-backups.ts`). It only reads.
  */
 export function mayHoldMissingFile(
   folder: ManualBackupFolder,

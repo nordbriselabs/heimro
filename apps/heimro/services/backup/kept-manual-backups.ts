@@ -65,6 +65,12 @@ export interface KeptCopy {
   readonly sizeInBytes: number | null;
   /** Why it is protected; empty if it is not. At most one of the two reasons about its origin. */
   readonly keepReasons: readonly KeepReason[];
+  /**
+   * Whether it holds a file that is missing now, or nothing rules that out, protected or not: a file can
+   * go missing after the last backup, which then has no `keep.mark` yet (#692). Only for the question
+   * before a delete; it protects nothing. If protected, true exactly with that reason in `keepReasons`.
+   */
+  readonly mayHoldMissingFiles: boolean;
   /** How many of the shown backups and further copies stay if this one is deleted. */
   readonly others: { readonly backups: number; readonly furtherCopies: number };
 }
@@ -108,7 +114,7 @@ export interface KeptManualBackupsOptions {
   readonly currentOrigin: Pick<MarkedOrigin, 'deviceId' | 'restoreNumber'> | null;
   /**
    * The stored file paths missing on the device now, or `unknown`: then no manifest is read, and every
-   * protected copy that may hold a backup may also hold missing files.
+   * copy that may hold a backup may also hold missing files.
    */
   readonly missingFiles: readonly string[] | 'unknown';
   /** Receives every read that failed, for dev logs. */
@@ -158,7 +164,7 @@ export async function readKeptManualBackups(
     backups.push({
       takenAt: folder.takenAt,
       sizeInBytes,
-      keepReasons: await keepReasonsOf(folder, options, reportError),
+      ...(await whatMayBeLostWith(folder, options, reportError)),
       others: { backups: backupCount - 1, furtherCopies: furtherCount },
       fromNormalMode: folder.marking === 'marked',
       shareablePath: intactZipPathOf(folder),
@@ -169,7 +175,7 @@ export async function readKeptManualBackups(
     furtherCopies.push({
       takenAt: folder.takenAt,
       sizeInBytes,
-      keepReasons: await keepReasonsOf(folder, options, reportError),
+      ...(await whatMayBeLostWith(folder, options, reportError)),
       others: { backups: backupCount, furtherCopies: furtherCount - 1 },
     });
   }
@@ -280,21 +286,27 @@ function measure(
   return { hasZip, zipUnchecked, sizeInBytes };
 }
 
-/** Why `folder` is protected; empty if it is not. */
-async function keepReasonsOf(
+/** Why `folder` is protected, if it is, and whether it may hold a missing file in any case. */
+async function whatMayBeLostWith(
   folder: ManualBackupFolder,
   { files, currentOrigin, missingFiles }: KeptManualBackupsOptions,
   reportError: ReportError,
-): Promise<readonly KeepReason[]> {
-  if (!isProtected(folder)) return [];
-  const originReason = originReasonOf(folder, files, currentOrigin, reportError);
-  if (originReason === null) return ['may-hold-missing-files'];
+): Promise<Pick<KeptCopy, 'keepReasons' | 'mayHoldMissingFiles'>> {
+  const isKept = isProtected(folder);
+  const originReason = isKept ? originReasonOf(folder, files, currentOrigin, reportError) : null;
+  if (isKept && originReason === null) {
+    return { keepReasons: ['may-hold-missing-files'], mayHoldMissingFiles: true };
+  }
   // The protection looks only into a `*.zip`, but a `*.partial` may be a finished backup too.
   const isMissing = missingFiles === 'unknown' || missingFiles.length > 0;
-  const mayHoldMissing =
+  const mayHoldMissingFiles =
     (isMissing && mayHoldFinishedPartial(folder)) ||
     (await mayHoldMissingFile(folder, missingFiles, { files, reportError }));
-  return mayHoldMissing ? ['may-hold-missing-files', originReason] : [originReason];
+  if (originReason === null) return { keepReasons: [], mayHoldMissingFiles };
+  const keepReasons: readonly KeepReason[] = mayHoldMissingFiles
+    ? ['may-hold-missing-files', originReason]
+    : [originReason];
+  return { keepReasons, mayHoldMissingFiles };
 }
 
 /** What the origin of `folder` adds as a reason, or null if it is surely the current, synced data. */

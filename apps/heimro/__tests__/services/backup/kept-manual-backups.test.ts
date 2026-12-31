@@ -116,6 +116,7 @@ describe('the kept backups', () => {
       takenAt: 6000,
       sizeInBytes: SIZE,
       keepReasons: ['may-hold-missing-files'],
+      mayHoldMissingFiles: true,
       others: { backups: 5, furtherCopies: 0 },
       fromNormalMode: true,
       shareablePath: inFolder(6000, ZIP),
@@ -282,6 +283,66 @@ describe('the reasons to keep a protected backup', () => {
   });
 });
 
+// #692: a file can go missing after the last backup, which then has no `keep.mark` yet.
+describe('what may hold a missing file, also without protection', () => {
+  const PHOTO_ZIP = storedZip({ files: [PHOTO] });
+
+  it.each<[string, Settings['missingFiles'], boolean]>([
+    ['a file it holds is missing', ['photo/b.jpg', PHOTO], true],
+    ['only a file it does not hold is missing', ['photo/b.jpg'], false],
+    ['no file is missing', [], false],
+    ['nobody knows which files are missing', 'unknown', true],
+  ])('is an unprotected backup if %s: %s', async (_case, missingFiles, expected) => {
+    const files = createFakeLeftoverFiles();
+    files.addFile(inFolder(1000, ZIP), PHOTO_ZIP);
+
+    expect((await read(files, { missingFiles })).backups).toMatchObject([
+      { keepReasons: [], mayHoldMissingFiles: expected },
+    ]);
+  });
+
+  it('is one that cannot be read, but none that is cut short', async () => {
+    const files = createFakeLeftoverFiles();
+    files.addFile(inFolder(1000, ZIP), PHOTO_ZIP);
+    files.failOn('readEnd', inFolder(1000, ZIP));
+    files.addFile(inFolder(2000, ZIP), cutShortZip(4, { files: [PHOTO] }));
+
+    const { backups } = await read(files, { missingFiles: [PHOTO] });
+
+    expect(
+      backups.map(({ takenAt, mayHoldMissingFiles }) => [takenAt, mayHoldMissingFiles]),
+    ).toEqual([
+      [2000, false],
+      [1000, true],
+    ]);
+    expect((await read(files)).backups.some((backup) => backup.mayHoldMissingFiles)).toBe(false);
+  });
+
+  it('is a further copy only while a file may be missing', async () => {
+    const files = createFakeLeftoverFiles();
+    backup(files, 1000);
+    files.addLink(inFolder(1000, 'normal-mode.mark'));
+    files.addFile(inFolder(2000, `${ZIP}.partial`), storedZip());
+    const heldWith = async (missingFiles: Settings['missingFiles']) =>
+      (await read(files, { missingFiles })).furtherCopies.map((copy) => copy.mayHoldMissingFiles);
+
+    expect(await heldWith([PHOTO])).toEqual([true, true]);
+    expect(await heldWith('unknown')).toEqual([true, true]);
+    expect(await heldWith([])).toEqual([false, false]);
+  });
+
+  it('is a protected one exactly if that is one of its reasons', async () => {
+    const files = createFakeLeftoverFiles();
+    backup(files, 1000, 'keep.mark', CURRENT_MARK);
+    backup(files, 2000, 'keep.mark', OTHER_MARK);
+
+    expect((await read(files)).backups).toMatchObject([
+      { keepReasons: ['from-other-data'], mayHoldMissingFiles: false },
+      { keepReasons: ['may-hold-missing-files'], mayHoldMissingFiles: true },
+    ]);
+  });
+});
+
 describe('the further copies', () => {
   it('are unjudged folders with a regular ZIP and folders kept for a *.partial', async () => {
     const files = createFakeLeftoverFiles();
@@ -297,6 +358,7 @@ describe('the further copies', () => {
     const copy = {
       sizeInBytes: SIZE,
       keepReasons: [],
+      mayHoldMissingFiles: false,
       others: { backups: 1, furtherCopies: 2 },
     };
     expect(result.furtherCopies).toEqual([

@@ -226,6 +226,10 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
     lists can be empty although a copy may be there. The backup screen's list
     (`kept-backups-section.tsx`, #509) shows this in every state of the screen and reads it again on focus
     and after each backup (`use-kept-backups.ts`); `expo-kept-manual-backups.ts` wires it.
+  - **Missing files (#692):** the list also says of each unprotected copy whether it may hold a file missing
+    now, only for the question before its delete; that protects nothing. For this every stored file is
+    checked at each read, in short slices with pauses, so the screen stays responsive (`missing-files.ts`).
+    If the missing files cannot be told, every copy that may hold a backup counts, and it stays deletable.
   - **Origin (ADR-0054, addendum point 1):** each backup has an empty file that names the data it was made
     from: `origin-<device_id>-synced.mark` for data that was never restored, else
     `origin-<device_id>-<number>-synced.mark` with the number of the last passed restore (ADR-0055) in

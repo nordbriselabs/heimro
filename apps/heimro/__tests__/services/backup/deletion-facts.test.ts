@@ -67,6 +67,18 @@ describe('deletionFactsOf', () => {
     });
   });
 
+  // #692: without a `keep.mark` there is no reason to keep it, but it may still be the last copy.
+  it('says that one without protection may hold missing files, also a further copy', () => {
+    const kept = keptBackupsOf([{ ...backup(1000), mayHoldMissingFiles: true }], {
+      furtherCopies: [{ takenAt: 2000, sizeInBytes: 7, mayHoldMissingFiles: true }],
+    });
+
+    for (const takenAt of [1000, 2000]) {
+      const facts = deletionFactsOf(kept, takenAt, OPEN);
+      expect(facts).toMatchObject({ mayHoldMissingFiles: true, mayBeOtherData: false });
+    }
+  });
+
   it.each([
     ['a marked one while an unmarked one stays', true, false, true],
     ['a marked one while a marked one stays', true, true, false],

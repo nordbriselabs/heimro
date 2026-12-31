@@ -12,7 +12,8 @@ export type KeptBackupInput = Partial<KeptBackup> & Pick<KeptBackup, 'takenAt' |
 export function keptBackupsOf(
   backups: readonly KeptBackupInput[],
   rest: {
-    readonly furtherCopies?: readonly Pick<KeptCopy, 'takenAt' | 'sizeInBytes'>[];
+    readonly furtherCopies?: readonly (Pick<KeptCopy, 'takenAt' | 'sizeInBytes'> &
+      Partial<Pick<KeptCopy, 'mayHoldMissingFiles'>>)[];
     readonly mayHideCopies?: boolean;
   } = {},
 ): KeptManualBackups {
@@ -22,13 +23,16 @@ export function keptBackupsOf(
     backups: backups.map((backup) => ({
       sizeInBytes: 12_300_000,
       keepReasons: [],
+      // As the real list: a protected one says so by its reasons.
+      mayHoldMissingFiles: backup.keepReasons?.includes('may-hold-missing-files') ?? false,
       others: { backups: backups.length - 1, furtherCopies: furtherCopies.length },
       fromNormalMode: true,
       ...backup,
     })),
     furtherCopies: furtherCopies.map((copy) => ({
-      ...copy,
       keepReasons: [],
+      mayHoldMissingFiles: false,
+      ...copy,
       others: { backups: backups.length, furtherCopies: furtherCopies.length - 1 },
     })),
     shown: {

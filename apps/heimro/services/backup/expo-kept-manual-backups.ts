@@ -2,9 +2,10 @@
  * Wiring: the backups on the device for the backup screen's list (#509), over expo-file-system and the
  * open database, if there is one. It only reads, takes no lock and starts no database.
  *
- * The model needs the files missing on the device only to say whether a protected backup or further copy
- * of other or unconfirmed origin may also hold one of them. Looking for them checks every stored file, so
- * it is done only if there is such a one.
+ * The model needs the files missing on the device only to say whether a backup or further copy may hold
+ * one of them. Looking for them checks every stored file, so it is done only if the answer depends on it:
+ * for each one that may hold a backup, except a protected one that has only one reason anyway. That is the
+ * usual case, so the search pauses in between (`missing-files.ts`).
  */
 import {
   readDeviceId,
@@ -24,6 +25,7 @@ import {
   type KeptManualBackups,
   type KeptManualBackupsOptions,
 } from './kept-manual-backups';
+import { findMissingFiles } from './missing-files';
 
 /** Every manual backup and further copy on the device; see `readKeptManualBackups`. */
 export async function keptLiveManualBackups(): Promise<KeptManualBackups> {
@@ -39,11 +41,13 @@ export async function keptLiveManualBackups(): Promise<KeptManualBackups> {
   // With one reason only, the missing files change nothing.
   const dependsOnThem =
     kept.status === 'read' &&
-    [...kept.backups, ...kept.furtherCopies].some(({ keepReasons }) => keepReasons.length > 1);
+    [...kept.backups, ...kept.furtherCopies].some(
+      ({ mayHoldMissingFiles, keepReasons }) => mayHoldMissingFiles && keepReasons.length !== 1,
+    );
   if (live === null || !dependsOnThem) return kept;
-  // Another start may have taken the slot during the read, and the connection of this one be closed.
-  if (heldDatabase() !== started) return kept;
-  const missingFiles = orNull(() => missingFilesOf(live));
+  // Another start may have taken the slot in the meantime, and the connection of this one be closed.
+  const isStillHeld = (): boolean => heldDatabase() === started;
+  const missingFiles = await missingFilesOf(live, isStillHeld);
   return missingFiles === null ? kept : readKeptManualBackups({ ...options, missingFiles });
 }
 
@@ -62,12 +66,36 @@ function currentOriginOf(live: SyncDatabase): KeptManualBackupsOptions['currentO
   return { deviceId, restoreNumber: restore.status === 'number' ? restore.number : null };
 }
 
-/** The stored files `live` references that are missing on the device; null if they are not all known. */
-function missingFilesOf(live: SyncDatabase): readonly string[] | null {
-  const storedPaths = readReferencedStoredFiles(live);
+/**
+ * The stored files `live` references that are missing on the device; null if they are not all known, or if
+ * `isStillHeld` says that `live` may be closed. Never rejects; an error is reported.
+ */
+async function missingFilesOf(
+  live: SyncDatabase,
+  isStillHeld: () => boolean,
+): Promise<readonly string[] | null> {
+  const referenced = (): readonly string[] | null =>
+    isStillHeld() ? orNull(() => readReferencedStoredFiles(live)) : null;
+  const storedPaths = referenced();
   if (storedPaths === null) return null;
-  const files = createExpoBackupSnapshotFiles(fileUriToPath(Paths.document.uri));
-  return storedPaths.filter((path) => files.storedFileSize(path) === null);
+  let missing: readonly string[];
+  try {
+    const files = createExpoBackupSnapshotFiles(fileUriToPath(Paths.document.uri));
+    missing = await findMissingFiles({
+      storedPaths,
+      isMissing: (path) => files.storedFileSize(path) === null,
+      now: () => Date.now(),
+      pause: () => new Promise((resolve) => setTimeout(resolve, 0)),
+    });
+  } catch (error) {
+    reportError(error);
+    return null;
+  }
+  // During a pause, the user or the trash can have deleted an entry with its file for good.
+  const stillReferenced = referenced();
+  if (stillReferenced === null) return null;
+  const counted = new Set(stillReferenced);
+  return missing.filter((path) => counted.has(path));
 }
 
 /** What `read` returns, or null if it throws (reported): the list then names a reason too many. */
@@ -75,8 +103,12 @@ function orNull<T>(read: () => T | null): T | null {
   try {
     return read();
   } catch (error) {
-    const step = 'kept-backups';
-    reportBackupInDevelopment({ name: nameOfError(error), code: codeOfError(error), step });
+    reportError(error);
     return null;
   }
+}
+
+function reportError(error: unknown): void {
+  const step = 'kept-backups';
+  reportBackupInDevelopment({ name: nameOfError(error), code: codeOfError(error), step });
 }
