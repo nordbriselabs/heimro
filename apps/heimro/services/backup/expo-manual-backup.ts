@@ -32,7 +32,6 @@ import {
   type CreateBackupRequest,
   type NoBackupReason,
 } from './manual-backup';
-import { findShareableManualBackups, type ShareableManualBackup } from './previous-manual-backup';
 import { ShareableZip } from './shareable-zip';
 import { checkIsStuck, markCheckStuck, toldIfStuck } from './stuck-check';
 
@@ -105,17 +104,6 @@ function endingBlockedNote(steps: BackupSteps): BackupSteps {
       return archive;
     },
   };
-}
-
-/**
- * Every intact manual backup on the device, newest first, for the ways out of ADR-0012 §9. The
- * safety backups are shared only as a one-time copy (`expo-safety-backup-copy.ts`, ADR-0044).
- */
-export function finishedLiveManualBackups(): readonly ShareableManualBackup[] {
-  return findShareableManualBackups({
-    files: createExpoManualBackupFiles(),
-    report: reportBackupInDevelopment,
-  });
 }
 
 /**

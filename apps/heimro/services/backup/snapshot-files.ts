@@ -11,6 +11,8 @@
  * The adapter never imports the native module: the wiring (`expo-backup-snapshot-files.ts`)
  * passes its loader, and the adapter calls it on its first port call, so the module loads only
  * when a backup runs and a load error ends that backup like any other port error (ADR-0015 §4).
+ * The list of the backup screen also uses `storedFileSize`, to find missing files
+ * (`expo-kept-manual-backups.ts`); an error there only leaves them unknown.
  */
 import {
   isStoredFilePath,

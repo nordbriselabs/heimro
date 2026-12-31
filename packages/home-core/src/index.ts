@@ -17,6 +17,7 @@ export {
   readBackupManifest,
   readBackupManifestAtSchemaVersion,
   readBackupManifestBytes,
+  readReferencedStoredFiles,
   readStoredRestoreNumber,
   restoreNumberOf,
   selectPurgedFilesToDelete,

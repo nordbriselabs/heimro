@@ -16,6 +16,10 @@ import type { BackupSteps, BackupStepsFailure } from '../../../services/backup/b
 import { createDataLock } from '../../../services/backup/data-lock';
 import { shareZip } from '../../../services/backup/expo-share-zip';
 import {
+  readKeptManualBackups,
+  type KeptManualBackups,
+} from '../../../services/backup/kept-manual-backups';
+import {
   backupFileName,
   createManualBackup,
   type BackupSource,
@@ -42,6 +46,7 @@ import {
 } from '../../../test-support/fake-leftover-files';
 import { endProcess, filesOf, startApp } from '../../../test-support/fake-restore-device';
 import { leftoverFilesOf } from '../../../test-support/fake-restore-swap';
+import { keptBackupsOf } from '../../../test-support/kept-backups';
 import { endsAfter, swapFrom } from '../../../test-support/restore-ends';
 import { cutShortZip, storedZip } from '../../../test-support/stored-zip';
 
@@ -71,6 +76,10 @@ const STAYS =
 
 const HOLDS_DELETED =
   'Frühere Backups können Einträge enthalten, die inzwischen endgültig gelöscht sind.';
+/** The first text of the list if one of its backups can be shared (#509). */
+const LIST_INTRO =
+  'Am besten jedes Backup teilen und an einem anderen Ort ablegen, zum Beispiel auf einem Computer. Die Backups können Einträge enthalten, die inzwischen endgültig gelöscht sind.';
+const WAIT_AFTER_LIST = /^Erst ein neues Backup erstellen, wenn die geteilte Datei am Ziel/;
 const MAY_LACK_NEWEST = /^Den Backups auf dieser Seite können die neuesten Einträge fehlen/;
 const SHARE_NEW = 'Neues Backup teilen';
 const SHARE_SUPPORT_DATA = 'Daten für den Support teilen';
@@ -89,6 +98,10 @@ const DAMAGED_END =
 /** What no text may say about a backup whose end is not intact (#665), in any form of the words. */
 const CLAIMS_CHECKED =
   /geprüft|vollständig|enthält alles außer|Alles andere ist enthalten|enthält sie/;
+
+/** A device with one earlier backup. */
+const previousOnly = (): Promise<KeptManualBackups> =>
+  Promise.resolve(keptBackupsOf([{ takenAt: PREVIOUS_MS, shareablePath: PREVIOUS_ZIP }]));
 
 const button = (name: string) => screen.getByRole('button', { name });
 const noButton = (name: string) => screen.queryByRole('button', { name });
@@ -339,6 +352,38 @@ describe('from the tap to the shared file', () => {
     },
   );
 
+  // #509: the message names no earlier backup here, but one can be the only reliable copy.
+  it('points to the earlier intact backup in the list, and shares it, if the new end is missing', async () => {
+    const files = createFakeLeftoverFiles();
+    files.addFile(PREVIOUS_ZIP, storedZip());
+    files.addFile(`${DOCUMENTS}/backups/manual/${PREVIOUS_MS}/origin-${DEVICE_ID}-synced.mark`);
+    const source: BackupSource = { kind: 'normal', recordLastBackupAt: () => undefined };
+    const service: BackupService = {
+      ...realService(losingTheNewEnd(files), source, undefined, { ...SNAPSHOT, missingFiles: [] }),
+      keptBackups: () =>
+        readKeptManualBackups({
+          files: { ...files, ...fakeMarkerFiles(files) },
+          currentOrigin: { deviceId: DEVICE_ID, restoreNumber: null },
+          missingFiles: [],
+          report: () => undefined,
+        }),
+    };
+    await render(<BackupScreen service={service} />);
+
+    await press(CREATE);
+
+    expect(screen.getByText(DAMAGED_TITLE)).toBeOnTheScreen();
+    expect(
+      screen.getByText(
+        'Frühere Backups stehen weiter unten auf dieser Seite und lassen sich dort teilen.',
+      ),
+    ).toBeOnTheScreen();
+    await press(SHARE_PREVIOUS);
+    expect(jest.mocked(shareAsync).mock.calls).toEqual([
+      [`file://${PREVIOUS_ZIP}`, { dialogTitle: 'Backup teilen' }],
+    ]);
+  });
+
   it('claims no earlier backup when the first one was made without a full sync', async () => {
     const files = createFakeLeftoverFiles();
     const source: BackupSource = { kind: 'normal', recordLastBackupAt: () => undefined };
@@ -455,7 +500,8 @@ function fakeService(overrides: Partial<BackupService> = {}): BackupService {
     noBackupReason: () => null,
     create: () => Promise.resolve(CREATED),
     share: () => Promise.resolve(),
-    finishedBackups: () => [],
+    keptBackups: () => Promise.resolve(keptBackupsOf([])),
+    isDataOpen: () => true,
     finishedSafetyBackups: () => [],
     copySafetyBackup: () => Promise.reject(new Error('test: no safety backup expected')),
     shareSafetyBackupCopy: () => Promise.reject(new Error('test: no safety backup expected')),
@@ -641,13 +687,19 @@ describe('sharing', () => {
     expect(screen.getByText('Backup erstellt und geprüft')).toBeOnTheScreen();
   });
 
-  it('says to share before leaving, and after sharing to wait before a new backup', async () => {
+  it('says after sharing to wait before a new backup', async () => {
     const share = jest
       .fn<BackupService['share']>()
       .mockResolvedValueOnce(undefined)
       .mockRejectedValue(new Error('test: no dialog'));
-    await endWith(CREATED, { share });
-    expect(screen.getByText(/^Dieses Backup jetzt teilen/)).toBeOnTheScreen();
+    const next = createdWith({ zipPath: ZIP.replace(String(NOW), String(NOW + 1)) });
+    const create = jest
+      .fn<BackupService['create']>()
+      .mockResolvedValueOnce(CREATED)
+      .mockResolvedValue(next);
+    await endWith(CREATED, { share, create });
+    // The list shares it later too (#509).
+    expect(screen.queryByText(/Verlassen dieser Seite/)).toBeNull();
     expect(screen.queryByText(WAIT_FOR_ARRIVAL)).toBeNull();
 
     await press('Teilen');
@@ -701,8 +753,7 @@ describe('protected backups after a backup with missing files', () => {
     expect(screen.getByText(new RegExp(`ist vom ${PREVIOUS_MOMENT}`))).toBeOnTheScreen();
     expect(button(SHARE_PREVIOUS)).toBeOnTheScreen();
     expect(screen.getByText(HOLDS_DELETED)).toBeOnTheScreen();
-    // Two backups are on the screen, so neither the text nor the button says just "this one".
-    expect(screen.getByText(/^Das neue Backup jetzt teilen/)).toBeOnTheScreen();
+    // Two backups are on the screen, so the button says which one it shares.
     expect(button(SHARE_NEW)).toBeOnTheScreen();
     expect(noButton('Teilen')).toBeNull();
   });
@@ -742,7 +793,7 @@ describe('protected backups after a backup with missing files', () => {
 // ADR-0054 §3 (#499). Sharing and deleting them is not part of this message.
 describe('earlier backups that stay because they may come from other data', () => {
   const OTHER_DATA = { count: 1, takenAt: PREVIOUS_MS, shareablePath: PREVIOUS_ZIP };
-  const ONE = `Das Backup vom ${PREVIOUS_MOMENT} bleibt auf diesem Gerät, weil es vielleicht aus anderen Daten stammt als denen, die jetzt in Heimro sind. Es belegt weiter Speicher.`;
+  const ONE = `Das Backup vom ${PREVIOUS_MOMENT} bleibt auf diesem Gerät, weil es vielleicht aus anderen Daten stammt oder Einträge enthält, die jetzt fehlen. Es belegt weiter Speicher.`;
   const SEVERAL_REASONS = /^Ein früheres Backup kann aus mehreren Gründen bleiben/;
 
   it('names one by its date, and says which backup to share', async () => {
@@ -750,7 +801,6 @@ describe('earlier backups that stay because they may come from other data', () =
 
     expect(screen.getByText(ONE)).toBeOnTheScreen();
     expect(screen.queryByText(SEVERAL_REASONS)).toBeNull();
-    expect(screen.getByText(/^Das neue Backup jetzt teilen/)).toBeOnTheScreen();
     expect(button(SHARE_NEW)).toBeOnTheScreen();
     expect(noButton('Teilen')).toBeNull();
     expect(noButton(SHARE_PREVIOUS)).toBeNull();
@@ -762,7 +812,7 @@ describe('earlier backups that stay because they may come from other data', () =
 
     expect(
       screen.getByText(
-        `3 frühere Backups bleiben auf diesem Gerät, weil sie vielleicht aus anderen Daten stammen als denen, die jetzt in Heimro sind. Sie belegen weiter Speicher. Das neueste davon ist vom ${PREVIOUS_MOMENT}.`,
+        `3 frühere Backups bleiben auf diesem Gerät, weil sie vielleicht aus anderen Daten stammen oder Einträge enthalten, die jetzt fehlen. Sie belegen weiter Speicher. Das neueste davon ist vom ${PREVIOUS_MOMENT}.`,
       ),
     ).toBeOnTheScreen();
   });
@@ -863,7 +913,7 @@ describe('a previous backup that could not be protected', () => {
     expect(button(SUPPORT)).toBeOnTheScreen();
   });
 
-  // Closing Heimro leaves this page, and the new backup can be shared only here (#499).
+  // Closing Heimro leaves this page (#499).
   it.each(['all', 'not-synced'] as const)(
     'says before the restart that the new backup is complete and to be shared now, for %s',
     async (unprotectedBackups) => {
@@ -998,14 +1048,13 @@ describe('a new backup whose end is not intact', () => {
 });
 
 describe('the ways out of a failed backup', () => {
-  const FINISHED = [{ takenAt: PREVIOUS_MS, shareablePath: PREVIOUS_ZIP }];
-
   it('shares every finished backup, and offers no retry while the dialog is open', async () => {
     const dialog = deferred<void>();
     const share = jest.fn(() => dialog.promise);
-    await endWith(DAMAGED, { share, finishedBackups: () => FINISHED });
-    expect(screen.getByText(/^Frühere Backups lassen sich hier teilen/)).toBeOnTheScreen();
-    expect(screen.getByText(HOLDS_DELETED)).toBeOnTheScreen();
+    await endWith(DAMAGED, { share, keptBackups: previousOnly });
+    // Only in the list, not once more among the ways out.
+    expect(screen.getAllByRole('button', { name: SHARE_PREVIOUS })).toHaveLength(1);
+    expect(screen.getByText(LIST_INTRO)).toBeOnTheScreen();
 
     await press(SHARE_PREVIOUS);
     expect(noButton('Erneut versuchen')).toBeNull();
@@ -1015,12 +1064,12 @@ describe('the ways out of a failed backup', () => {
 
     expect(share.mock.calls).toEqual([[PREVIOUS_ZIP]]);
     expect(button('Erneut versuchen')).toBeOnTheScreen();
-    expect(screen.getByText(/^Erst erneut versuchen, wenn die Datei am Ziel/)).toBeOnTheScreen();
+    expect(screen.getByText(WAIT_AFTER_LIST)).toBeOnTheScreen();
   });
 
   it('says which share failed', async () => {
     const share = () => Promise.reject(new Error('test: no dialog'));
-    await endWith(DAMAGED, { share, finishedBackups: () => FINISHED });
+    await endWith(DAMAGED, { share, keptBackups: previousOnly });
 
     await press(SHARE_PREVIOUS);
 
@@ -1037,9 +1086,10 @@ describe('the ways out of a failed backup', () => {
       failed({ code: 'snapshot-failed', step: 'B3', reason: 'timeout' } as BackupStepsFailure),
     ],
   ])('are not offered after %s', async (_case, outcome) => {
-    await endWith(outcome, { finishedBackups: () => FINISHED });
+    await endWith(outcome, { keptBackups: previousOnly });
 
-    expect(noButton(SHARE_PREVIOUS)).toBeNull();
+    // The list of backups is there in every state (#509).
+    expect(button(SHARE_PREVIOUS)).toBeOnTheScreen();
     expect(noButton(SHARE_SUPPORT_DATA)).toBeNull();
     expect(noButton(SUPPORT)).toBeNull();
   });
@@ -1191,7 +1241,7 @@ describe('when the data folder looks unexpected at the start (#342)', () => {
   const startFailedService = (overrides: Partial<BackupService> = {}): BackupService =>
     fakeService({
       noBackupReason: () => 'data-folder-unexpected',
-      finishedBackups: () => [{ takenAt: PREVIOUS_MS, shareablePath: PREVIOUS_ZIP }],
+      keptBackups: previousOnly,
       finishedSafetyBackups: () => ['pending', 'safety'],
       ...overrides,
     });
@@ -1216,7 +1266,8 @@ describe('when the data folder looks unexpected at the start (#342)', () => {
     expect(screen.getByText('Daten können nicht geöffnet werden')).toBeOnTheScreen();
     expect(screen.getByText(/Die App und ihre Daten nicht löschen/)).toBeOnTheScreen();
     expect(screen.getByText(UNENCRYPTED)).toBeOnTheScreen();
-    expect(screen.getByText(HOLDS_DELETED)).toBeOnTheScreen();
+    expect(screen.getByText(LIST_INTRO)).toBeOnTheScreen();
+    expect(screen.getAllByRole('button', { name: SHARE_PREVIOUS })).toHaveLength(1);
     expect(screen.queryByText(NO_BACKUP)).toBeNull();
     expect(screen.queryByText(/abgesichert/i)).toBeNull();
     expect(noButton(CREATE)).toBeNull();
@@ -1269,7 +1320,7 @@ describe('when the data folder looks unexpected at the start (#342)', () => {
   it('says that no backup and no support data was found, with the support as next step', async () => {
     const alert = spyOnAlert();
     const service = startFailedService({
-      finishedBackups: () => [],
+      keptBackups: () => Promise.resolve(keptBackupsOf([])),
       finishedSafetyBackups: () => [],
       writeSupportData: () =>
         Promise.reject(
@@ -1304,7 +1355,7 @@ describe('when the data folder looks unexpected at the start (#342)', () => {
   it('offers them too if only the tap on "Backup erstellen" finds out', async () => {
     await endWith(
       { status: 'unavailable', reason: 'data-folder-unexpected' },
-      { finishedBackups: () => [{ takenAt: PREVIOUS_MS, shareablePath: PREVIOUS_ZIP }] },
+      { keptBackups: previousOnly },
     );
 
     expect(button(SHARE_PREVIOUS)).toBeOnTheScreen();
@@ -1324,7 +1375,7 @@ describe('when an interrupted restore could not be repaired (#305)', () => {
     const service = fakeService({
       noBackupReason: () => 'restore-recovery-failed',
       repairProblem: () => ({ kind: 'failed', failure: 'delete-marker' }),
-      finishedBackups: () => [{ takenAt: PREVIOUS_MS, shareablePath: PREVIOUS_ZIP }],
+      keptBackups: previousOnly,
       finishedSafetyBackups: () => ['pending', 'safety'],
       contactSupport,
       writeSupportData,
@@ -1371,7 +1422,7 @@ describe('when an interrupted restore could not be repaired (#305)', () => {
     const service = fakeService({
       noBackupReason: () => 'restore-recovery-failed',
       repairProblem: () => ({ kind: 'failed', failure }),
-      finishedBackups: () => [{ takenAt: PREVIOUS_MS, shareablePath: PREVIOUS_ZIP }],
+      keptBackups: previousOnly,
       finishedSafetyBackups: () =>
         findSafetyBackups(leftoverFilesOf(filesOf(after)), () => undefined),
     });
@@ -1413,10 +1464,7 @@ describe('when an interrupted restore could not be repaired (#305)', () => {
   });
 
   it.each<[string, Partial<BackupService>]>([
-    [
-      'a manual backup',
-      { finishedBackups: () => [{ takenAt: PREVIOUS_MS, shareablePath: PREVIOUS_ZIP }] },
-    ],
+    ['a manual backup', { keptBackups: previousOnly }],
     ['only a safety backup', { finishedSafetyBackups: () => ['pending'] }],
   ])('says that %s can lack the newest entries, and points to Home', async (_case, backups) => {
     for (const kind of ['failed', 'restart-required'] as const) {
@@ -1458,7 +1506,7 @@ describe('when an interrupted restore could not be repaired (#305)', () => {
       noBackupReason: () => 'restore-recovery-failed',
       // The restored data can be complete by then: only `restore-check.started` may be left.
       repairProblem: () => ({ kind: 'restart-required', failure: 'latch-held' }),
-      finishedBackups: () => [{ takenAt: PREVIOUS_MS, shareablePath: PREVIOUS_ZIP }],
+      keptBackups: previousOnly,
       contactSupport,
     });
     await render(<BackupScreen service={service} />);

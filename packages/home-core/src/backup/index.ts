@@ -10,6 +10,7 @@ export {
   type BackupTooLargeDetail,
   type RestoreCheckStep,
 } from './errors';
+export { readReferencedStoredFiles } from './file-paths';
 export {
   readBackupManifest,
   readBackupManifestAtSchemaVersion,

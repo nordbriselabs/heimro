@@ -10,6 +10,7 @@ import type { CancelSignal } from '../../../services/backup/backup-service';
 import type { CreateBackupOutcome } from '../../../services/backup/manual-backup';
 import { SafetyBackupCopyError } from '../../../services/backup/safety-backup-copy';
 import { blur, refocus } from '../../../test-support/fake-focus';
+import { keptBackupsOf } from '../../../test-support/kept-backups';
 
 jest.mock('expo-router', () => ({
   router: { push: jest.fn() },
@@ -97,7 +98,9 @@ async function renderFailed(
     noBackupReason: () => null,
     create: () => Promise.resolve(DAMAGED),
     share: () => Promise.resolve(),
-    finishedBackups: () => [{ takenAt: 1000, shareablePath: PREVIOUS_ZIP }],
+    isDataOpen: () => true,
+    keptBackups: () =>
+      Promise.resolve(keptBackupsOf([{ takenAt: 1000, shareablePath: PREVIOUS_ZIP }])),
     finishedSafetyBackups: () => ['safety'],
     repairProblem: () => null,
     contactSupport: () => Promise.resolve(),
@@ -234,7 +237,7 @@ describe('safety backups that were set aside (#443)', () => {
       await renderFailed(
         {
           noBackupReason: () => reason,
-          finishedBackups: () => [],
+          keptBackups: () => Promise.resolve(keptBackupsOf([])),
           finishedSafetyBackups: () => [{ keptAt: KEPT_AT }],
         },
         null,

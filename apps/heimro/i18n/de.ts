@@ -1718,11 +1718,6 @@ export const de = {
         '{{count}} Foto oder Dokument fehlt auf diesem Gerät und ist deshalb nicht im Backup. Alles andere ist enthalten.',
       missingFiles_other:
         '{{count}} Fotos oder Dokumente fehlen auf diesem Gerät und sind deshalb nicht im Backup. Alles andere ist enthalten.',
-      shareBeforeLeaving:
-        'Dieses Backup jetzt teilen: Nach dem Verlassen dieser Seite lässt es sich vorerst nicht mehr teilen.',
-      // The same next to a protected backup, where "dieses" could mean either one.
-      shareNewBeforeLeaving:
-        'Das neue Backup jetzt teilen: Nach dem Verlassen dieser Seite lässt es sich vorerst nicht mehr teilen.',
       // After sharing: the target app may still be reading the file, which a new backup deletes.
       waitForArrival:
         'Erst ein neues Backup erstellen, wenn die Datei am Ziel angekommen ist. Ein neues Backup kann das zuletzt erstellte löschen, und die Übertragung könnte abbrechen.',
@@ -1732,11 +1727,12 @@ export const de = {
       protected_other:
         '{{count}} frühere Backups bleiben auf diesem Gerät, weil sie vielleicht fehlende Fotos oder Dokumente enthalten. Heimro löscht sie nicht von selbst. Das neueste davon ist vom {{moment}}.',
       // Previous backups nothing shows to be made from the current data (ADR-0054 §2). Never that
-      // Heimro keeps them for good: one it could not mark may go once it can be checked.
+      // Heimro keeps them for good: one it could not mark may go once it can be checked. They can also
+      // be from the same data, not fully synced (addendum of #438). The reason is worded as in `kept`.
       otherData_one:
-        'Das Backup vom {{moment}} bleibt auf diesem Gerät, weil es vielleicht aus anderen Daten stammt als denen, die jetzt in Heimro sind. Es belegt weiter Speicher.',
+        'Das Backup vom {{moment}} bleibt auf diesem Gerät, weil es vielleicht aus anderen Daten stammt oder Einträge enthält, die jetzt fehlen. Es belegt weiter Speicher.',
       otherData_other:
-        '{{count}} frühere Backups bleiben auf diesem Gerät, weil sie vielleicht aus anderen Daten stammen als denen, die jetzt in Heimro sind. Sie belegen weiter Speicher. Das neueste davon ist vom {{moment}}.',
+        '{{count}} frühere Backups bleiben auf diesem Gerät, weil sie vielleicht aus anderen Daten stammen oder Einträge enthalten, die jetzt fehlen. Sie belegen weiter Speicher. Das neueste davon ist vom {{moment}}.',
       // So the numbers of two of these messages are not added up.
       severalReasons:
         'Ein früheres Backup kann aus mehreren Gründen bleiben und ist dann hier mehrfach genannt.',
@@ -1744,24 +1740,82 @@ export const de = {
       shareNew: 'Neues Backup teilen',
     },
     // Instead of `created.title` and its claims, if the end of the new file did not read back intact
-    // (#665). Never "geprüft" or "vollständig" here, and no share: the check before it refuses the file.
+    // (#665). Never "geprüft" or "vollständig" here, and no share button. No word about that either: the
+    // list offers to share it if the file reads back intact later.
     damagedEnd: {
       title: 'Neues Backup vielleicht beschädigt',
       message:
-        'Heimro konnte die Datei des neuen Backups nach dem Speichern nicht fehlerfrei lesen. Vielleicht lässt es sich nicht wiederherstellen, deshalb bietet Heimro das Teilen dafür nicht an. Die Daten in Heimro sind unverändert, und das neue Backup hat kein früheres ersetzt. Dieses Backup nicht als einzige Kopie nutzen und ein neues erstellen. Kommt dieser Hinweis dann wieder, den Support kontaktieren.',
+        'Heimro konnte die Datei des neuen Backups nach dem Speichern nicht fehlerfrei lesen. Vielleicht lässt es sich nicht wiederherstellen. Die Daten in Heimro sind unverändert, und das neue Backup hat kein früheres ersetzt. Dieses Backup nicht als einzige Kopie nutzen und ein neues erstellen. Kommt dieser Hinweis dann wieder, den Support kontaktieren.',
+      // Only if the list below has an intact one: it can be the only reliable copy.
+      earlierInList:
+        'Frühere Backups stehen weiter unten auf dieser Seite und lassen sich dort teilen.',
     },
     // With the time, so two backups of the same day are not mixed up.
     moment: '{{date}}, {{time}} Uhr',
+    // In place of `moment` after "vom" or "am", if the name of the folder is no date.
+    momentUnknown: 'unbekannten Datum',
     sharePrevious: 'Backup vom {{moment}} teilen',
-    // The finished backups that stay on the device, next to the buttons that share them.
+    // Below a new backup, next to the buttons that share previous ones.
     previous: {
-      share:
-        'Frühere Backups lassen sich hier teilen. Am besten jetzt an einem anderen Ort ablegen, zum Beispiel auf einem Computer.',
       holdsDeleted:
         'Frühere Backups können Einträge enthalten, die inzwischen endgültig gelöscht sind.',
-      // After sharing: the target app may still be reading the file, which a new backup can delete.
+    },
+    // The list of all manual backups and further copies on the device (#509, ADR-0034 §4).
+    kept: {
+      title: 'Backups auf diesem Gerät',
+      reading: 'Heimro sucht nach Backups auf diesem Gerät …',
+      none: 'Auf diesem Gerät liegt kein selbst erstelltes Backup.',
+      intro:
+        'Am besten jedes Backup teilen und an einem anderen Ort ablegen, zum Beispiel auf einem Computer. Die Backups können Einträge enthalten, die inzwischen endgültig gelöscht sind.',
+      takenAt: 'Backup vom {{moment}}',
+      takenAtUnknown: 'Backup, Datum unbekannt',
+      sizeUnknown: 'Größe unbekannt',
+      share: 'Teilen',
+      // Only next to one without this mark. Never that it can surely be restored: the mark says how the
+      // data was opened, not that the file was checked (ADR-0054, addendum of #402, remaining risk 5).
+      fromNormalMode: 'Im normalen Betrieb von Heimro erstellt.',
+      notReadable:
+        'Heimro kann dieses Backup gerade nicht fehlerfrei lesen und bietet das Teilen deshalb nicht an. Diese Seite später erneut öffnen.',
+      // Why Heimro never deletes it by itself. Never that the origin is unknown: the data can be the
+      // same, only not fully synced. Worded as in `created.protected` and `created.otherData`.
+      reason: {
+        missingFiles:
+          'Bleibt auf diesem Gerät, weil es vielleicht fehlende Fotos oder Dokumente enthält. Heimro löscht es nicht von selbst.',
+        otherData:
+          'Bleibt auf diesem Gerät, weil es vielleicht aus anderen Daten stammt oder Einträge enthält, die jetzt fehlen. Heimro löscht es nicht von selbst.',
+        both: 'Bleibt auf diesem Gerät, weil es vielleicht fehlende Fotos oder Dokumente enthält. Außerdem stammt es vielleicht aus anderen Daten oder enthält Einträge, die jetzt fehlen. Heimro löscht es nicht von selbst.',
+      },
+      // After sharing one that a new backup may delete while the target app still reads it.
       waitForArrival:
-        'Erst erneut versuchen, wenn die Datei am Ziel angekommen ist. Ein neues Backup kann ein früheres löschen, und die Übertragung könnte abbrechen.',
+        'Erst ein neues Backup erstellen, wenn die geteilte Datei am Ziel angekommen ist. Ein neues Backup kann ein früheres löschen, und die Übertragung könnte abbrechen.',
+      // Never an advice to delete: a short read error can show a real backup here.
+      furtherCopies: {
+        title: 'Weitere Kopien',
+        intro:
+          'Diese Kopien kann Heimro gerade nicht prüfen und deshalb nicht teilen. Vielleicht ist ein echtes Backup darunter. Diese Seite später erneut öffnen, vielleicht lassen sie sich dann lesen.',
+        takenAt: 'Kopie vom {{moment}}',
+        takenAtUnknown: 'Kopie, Datum unbekannt',
+      },
+      // One folder could not be read.
+      mayHideCopies: {
+        title: 'Vielleicht nicht alle Kopien sichtbar',
+        message:
+          'Vielleicht liegen auf diesem Gerät weitere Kopien, die Heimro gerade nicht lesen und deshalb hier nicht zeigen kann. An den Daten in Heimro ändert das nichts.',
+      },
+      // The folder of the backups as a whole could not be read. Never that there are none.
+      unreadable: {
+        title: 'Backups nicht gelesen',
+        message:
+          'Heimro konnte nicht lesen, welche Backups auf diesem Gerät liegen. An den Daten in Heimro ändert das nichts.',
+      },
+      retry: 'Erneut versuchen',
+      // Below either one, and only after "Erneut versuchen" failed too (ADR-0034 §4).
+      lastResort:
+        'Diese Seite später noch einmal öffnen. Bleibt es dabei, lassen sich Kopien, die Heimro nicht zeigen kann, nur entfernen, indem Heimro deinstalliert wird. Das ist der letzte Ausweg: Dabei werden auch alle Daten in Heimro endgültig gelöscht. Vorher unbedingt ein Backup teilen und an einem anderen Ort ablegen. Lässt sich keines teilen, Heimro nicht deinstallieren und den Support kontaktieren.',
+      // Instead of `lastResort` while the data is not open: the last copy may lie on the device, so no
+      // text advises deleting the app then (ADR-0051 §5).
+      laterOrSupport:
+        'Diese Seite später noch einmal öffnen. Bleibt es dabei, den Support kontaktieren.',
     },
     // Instead of the buttons above and below, after a start that failed (ADR-0051).
     noneFound: 'Heimro hat auf diesem Gerät kein Backup gefunden, das sich teilen lässt.',

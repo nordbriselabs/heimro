@@ -24,7 +24,8 @@
  * The SQL quotes table and column names read from a schema with `sql.identifier`, the one use
  * `packages/home-core/CLAUDE.md` allows in `src/backup/`; every value is a bound parameter. Every
  * statement names the schema `main`, because an unqualified name resolves to a temporary table
- * first, which could shadow a table of the database. Internal: not exported from `src/index.ts`.
+ * first, which could shadow a table of the database. Only `readReferencedStoredFiles` is exported from
+ * `src/index.ts`; the rest is internal.
  */
 import { sql, type SQL } from 'drizzle-orm';
 import type { SyncDatabase } from '../database/types';
@@ -266,6 +267,19 @@ export function readReferencedFilePaths(
           count: firstInvalid.invalidCount,
         });
   return Object.freeze({ paths: Object.freeze(paths), invalid });
+}
+
+/**
+ * Every stored file the open database `db` references, sorted, trashed rows included, found in `db`'s own
+ * schema; or null if a value breaks the path rule, so the list would not be complete. It only reads.
+ * For the app's look at which files are missing now. No caller deletes files by it: that needs the
+ * further checks of `readReferencedFilePaths`.
+ *
+ * @throws what `findFilePathColumns` and `readReferencedFilePaths` throw.
+ */
+export function readReferencedStoredFiles(db: SyncDatabase): readonly string[] | null {
+  const { paths, invalid } = readReferencedFilePaths(db, findFilePathColumns(db));
+  return invalid === null ? paths : null;
 }
 
 /** What one file path column holds. */
