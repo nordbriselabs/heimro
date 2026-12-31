@@ -236,7 +236,8 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
     every further copy with date, size, the reasons why a protected one stays, and the lists the delete
     needs. It works without an open database. If `backups/manual/` as a whole cannot be read, that is a
     state of its own, never an empty list. A single unreadable folder only sets `mayHideCopies`, so the
-    lists can be empty although a copy may be there. The backup screen's list
+    lists can be empty although a copy may be there. A backup whose ZIP was read and does not end intact is
+    told apart from one that cannot be read right now (`isNotIntact`, #684). The backup screen's list
     (`kept-backups-section.tsx`, #509) shows this in every state of the screen and reads it again on focus
     and after each backup (`use-kept-backups.ts`); `expo-kept-manual-backups.ts` wires it. The app remembers
     a share only while the screen is open, so while a new backup may delete a copy, the list says to wait

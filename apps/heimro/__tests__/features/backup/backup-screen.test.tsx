@@ -95,7 +95,9 @@ const NEXT_ALL = /^Heimro ganz schließen: .* höchstens ein weiteres Backup .* 
 
 const DAMAGED_TITLE = 'Neues Backup vielleicht beschädigt';
 const DAMAGED_END =
-  /^Heimro konnte die Datei des neuen Backups nach dem Speichern nicht fehlerfrei lesen[.].* hat kein früheres ersetzt[.] .* nicht als einzige Kopie nutzen und ein neues erstellen[.] .* Support kontaktieren[.]$/;
+  /^Heimro konnte die Datei des neuen Backups nach dem Speichern nicht fehlerfrei lesen[.].* hat kein früheres ersetzt[.] Dieses Backup nicht als einzige Kopie nutzen[.]$/;
+const DAMAGED_NEXT =
+  'Ein neues Backup erstellen. Kommt dieser Hinweis dann wieder, den Support kontaktieren.';
 /** What no text may say about a backup whose end is not intact (#665), in any form of the words. */
 const CLAIMS_CHECKED =
   /geprüft|vollständig|enthält alles außer|Alles andere ist enthalten|enthält sie/;
@@ -833,6 +835,29 @@ describe('earlier backups that stay because they may come from other data', () =
     expect(screen.getByText(SEVERAL_REASONS)).toBeOnTheScreen();
   });
 
+  // #684: it is about the numbers, so no step may stand between them.
+  it.each<[string, Partial<CreatedBackup>, RegExp, RegExp]>([
+    [
+      'one that could not be protected',
+      { protectedBackups: OTHER_DATA, unprotectedBackups: OTHER_DATA },
+      /^Heimro konnte das frühere Backup vom/,
+      /^Das nächste Backup prüft die früheren erneut/,
+    ],
+    [
+      'data that was not fully synced',
+      { protectedBackups: OTHER_DATA, unprotectedBackups: 'not-synced' },
+      /^Das Backup vom .* aus anderen Daten stammt/,
+      NOT_SYNCED,
+    ],
+  ])('says so right after the numbers, with %s', async (_case, others, before, after) => {
+    await endWith(createdWith({ otherDataBackups: OTHER_DATA, ...others }));
+
+    const texts = screen.getAllByText(/./).map(({ props }) => String(props.children));
+    const at = texts.findIndex((text) => SEVERAL_REASONS.test(text));
+    expect(texts[at - 1]).toMatch(before);
+    expect(texts[at + 1]).toMatch(after);
+  });
+
   it('says nothing when there is none', async () => {
     await endWith(CREATED);
 
@@ -1001,6 +1026,7 @@ describe('a new backup whose end is not intact', () => {
     expect(screen.getByText(DAMAGED_TITLE)).toBeOnTheScreen();
     expect(screen.getByText('Backup vom Freitag, 1. Januar 2027')).toBeOnTheScreen();
     expect(screen.getByText(DAMAGED_END)).toBeOnTheScreen();
+    expect(screen.getByText(DAMAGED_NEXT)).toBeOnTheScreen();
     expect(screen.queryByText(CLAIMS_CHECKED)).toBeNull();
     expect(screen.queryByText(/^Größe/)).toBeNull();
     expect(screen.queryByText(/jetzt teilen/)).toBeNull();
@@ -1014,7 +1040,8 @@ describe('a new backup whose end is not intact', () => {
     ['all', /^Heimro konnte nicht prüfen, welche früheren/],
     [
       'not-synced',
-      'Heimro konnte auch nicht sicherstellen, dass die neuesten Einträge dauerhaft auf diesem Gerät gespeichert sind.',
+      // "vielleicht": a later backup does replace a ZIP that is surely cut short.
+      'Heimro konnte auch nicht sicherstellen, dass die neuesten Einträge dauerhaft auf diesem Gerät gespeichert sind. Das neue Backup belegt weiter Speicher, und vielleicht ersetzen es auch spätere Backups nicht. Liegen auf diesem Gerät frühere Backups, belegen auch sie weiter Speicher.',
     ],
   ] as const)(
     'keeps the hint about the earlier backups without a claim about the new one, for %s',
@@ -1022,8 +1049,12 @@ describe('a new backup whose end is not intact', () => {
       await endWith(damaged({ missingFiles: 1, unprotectedBackups }));
 
       expect(screen.getByText(DAMAGED_TITLE)).toBeOnTheScreen();
+      expect(screen.getByText(DAMAGED_END)).toBeOnTheScreen();
       expect(screen.getByText(hint)).toBeOnTheScreen();
+      // The only instruction (#684): a second one would ask for a backup without the restart.
       expect(screen.getByText(NEXT_ALL)).toBeOnTheScreen();
+      expect(screen.queryByText(DAMAGED_NEXT)).toBeNull();
+      expect(screen.queryByText(/ein neues (Backup )?erstellen/i)).toBeNull();
       expect(screen.queryByText(CLAIMS_CHECKED)).toBeNull();
       expect(screen.queryByText(/jetzt teilen/)).toBeNull();
     },

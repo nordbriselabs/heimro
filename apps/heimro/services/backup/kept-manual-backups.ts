@@ -85,6 +85,11 @@ export interface KeptBackup extends KeptCopy {
   readonly fromNormalMode: boolean;
   /** Its ZIP if that ends intact, so it can be shared and restored; else null, and neither is offered. */
   readonly shareablePath: string | null;
+  /**
+   * Whether every ZIP in it was read and none ends intact, so reading again later does not help. False if
+   * one could not be read. A `*.partial` next to it may still be a finished backup.
+   */
+  readonly isNotIntact: boolean;
 }
 
 /** What is in `backups/manual/`; both lists newest first. */
@@ -168,6 +173,7 @@ export async function readKeptManualBackups(
       others: { backups: backupCount - 1, furtherCopies: furtherCount },
       fromNormalMode: folder.marking === 'marked',
       shareablePath: intactZipPathOf(folder),
+      isNotIntact: folder.state.kind === 'not-intact',
     });
   }
   const furtherCopies: KeptCopy[] = [];

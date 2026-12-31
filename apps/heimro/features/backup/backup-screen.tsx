@@ -578,6 +578,8 @@ function createdMessage(
     t('backup.created.takenAt', { date: format.dateLong(takenAt) }),
     ...(endIntact ? contentLines(backup, t) : [t('backup.damagedEnd.message')]),
   ];
+  // Next to `all` and `not-synced` stands `unprotected.nextAll`, and two instructions would disagree.
+  if (!endIntact && typeof unprotectedBackups !== 'string') lines.push(t('backup.damagedEnd.next'));
   if (!endIntact && shareable.some((path) => path !== zipPath)) {
     lines.push(t('backup.damagedEnd.earlierInList'));
   }
@@ -591,18 +593,23 @@ function createdMessage(
     const moment = momentOf(otherDataBackups.takenAt, t);
     lines.push(t('backup.created.otherData', { count, moment }));
   }
-  if (unprotectedBackups !== null) {
-    lines.push(...unprotectedLines(unprotectedBackups, backup, t));
+  const countedUnprotected = typeof unprotectedBackups === 'string' ? null : unprotectedBackups;
+  if (countedUnprotected !== null) {
+    const { count } = countedUnprotected;
+    const moment = momentOf(countedUnprotected.takenAt, t);
+    lines.push(t('backup.unprotected.message', { count, moment }));
   }
   const alone =
     protectedBackups === null && otherDataBackups === null && unprotectedBackups === null;
+  // Right after the numbers it is about, before any step.
   if (otherDataBackups !== null && (protectedBackups !== null || unprotectedBackups !== null)) {
     lines.push(t('backup.created.severalReasons'));
   }
-  const unprotectedPath =
-    unprotectedBackups === null || typeof unprotectedBackups === 'string'
-      ? null
-      : unprotectedBackups.shareablePath;
+  if (countedUnprotected !== null) lines.push(t('backup.unprotected.next'));
+  if (typeof unprotectedBackups === 'string') {
+    lines.push(...noneReplacedLines(unprotectedBackups, backup, t));
+  }
+  const unprotectedPath = countedUnprotected?.shareablePath ?? null;
   const previous = previousBackupsOf(backup).map(({ takenAt: earlier, shareablePath }) => ({
     zipPath: shareablePath,
     moment: momentOf(earlier, t),
@@ -670,33 +677,24 @@ function contentLines({ size, missingFiles }: CreatedBackup, t: TFunction): read
   return lines;
 }
 
-/** The previous backups that could not be checked or protected: which ones, and what to do. */
-function unprotectedLines(
-  unprotected: NonNullable<CreatedBackup['unprotectedBackups']>,
+/** Why the new backup replaced no previous one at all, and what to do. */
+function noneReplacedLines(
+  reason: Extract<CreatedBackup['unprotectedBackups'], string>,
   { endIntact, missingFiles }: CreatedBackup,
   t: TFunction,
 ): readonly string[] {
-  if (typeof unprotected === 'string' && !endIntact) {
+  if (!endIntact) {
     return [
-      unprotected === 'all'
-        ? t('backup.unprotected.all')
-        : t('backup.unprotected.notSyncedDamagedEnd'),
+      reason === 'all' ? t('backup.unprotected.all') : t('backup.unprotected.notSyncedDamagedEnd'),
       t('backup.unprotected.nextAll'),
     ];
   }
-  if (typeof unprotected === 'string') {
-    return [
-      unprotected === 'all' ? t('backup.unprotected.all') : t('backup.unprotected.notSynced'),
-      missingFiles === 0
-        ? t('backup.unprotected.newIsComplete')
-        : t('backup.unprotected.newLacksMissingFiles'),
-      t('backup.unprotected.nextAll'),
-    ];
-  }
-  const { count, takenAt } = unprotected;
   return [
-    t('backup.unprotected.message', { count, moment: momentOf(takenAt, t) }),
-    t('backup.unprotected.next'),
+    reason === 'all' ? t('backup.unprotected.all') : t('backup.unprotected.notSynced'),
+    missingFiles === 0
+      ? t('backup.unprotected.newIsComplete')
+      : t('backup.unprotected.newLacksMissingFiles'),
+    t('backup.unprotected.nextAll'),
   ];
 }
 

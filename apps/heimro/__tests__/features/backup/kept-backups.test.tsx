@@ -200,6 +200,19 @@ describe('the backups', () => {
     expect(noButton(SHARE_FIRST)).toBeNull();
   });
 
+  // #684: opening the page later never helps then.
+  it('say of one that is surely not intact that it stays so, without an advice to delete', async () => {
+    await open([keptBackupsOf([{ ...FIRST, shareablePath: null, isNotIntact: true }])]);
+
+    expect(
+      screen.getByText(
+        'Die Datei dieses Backups ist unvollständig oder beschädigt. Heimro kann sie nicht wiederherstellen und bietet das Teilen deshalb nicht an. Daran ändert sich auch später nichts. Vielleicht enthält sie trotzdem noch Daten. Werden sie gebraucht, den Support kontaktieren.',
+      ),
+    ).toBeOnTheScreen();
+    expect(screen.queryByText(/gerade nicht fehlerfrei|später erneut öffnen/)).toBeNull();
+    expect(noButton(SHARE_FIRST)).toBeNull();
+  });
+
   it('are none only if everything could be read', async () => {
     await open([keptBackupsOf([])]);
 
@@ -480,6 +493,24 @@ describe('sharing from the list around a backup', () => {
 
     expect(screen.queryAllByText(WAIT)).toHaveLength(advice);
     expect(screen.queryByText('Backup nicht geteilt')).toBeNull();
+  });
+
+  // It replaced nothing, so an app can still read the shared one (#684).
+  it('still says to wait after a new backup that may be damaged', async () => {
+    const damaged: CreateBackupOutcome = {
+      ...CREATED,
+      backup: { ...CREATED.backup, endIntact: false },
+    };
+    const after = [{ ...SECOND, shareablePath: null }, FIRST];
+    await open([keptBackupsOf([FIRST]), keptBackupsOf(after)], {
+      create: () => Promise.resolve(damaged),
+    });
+
+    await press(SHARE_FIRST);
+    await press(CREATE);
+
+    expect(screen.getByText('Neues Backup vielleicht beschädigt')).toBeOnTheScreen();
+    expect(screen.getByText(WAIT)).toBeOnTheScreen();
   });
 
   it('leaves a new backup that may be damaged to the list, which reads it as intact', async () => {

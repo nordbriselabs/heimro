@@ -27,6 +27,7 @@ export function keptBackupsOf(
       mayHoldMissingFiles: backup.keepReasons?.includes('may-hold-missing-files') ?? false,
       others: { backups: backups.length - 1, furtherCopies: furtherCopies.length },
       fromNormalMode: true,
+      isNotIntact: false,
       ...backup,
     })),
     furtherCopies: furtherCopies.map((copy) => ({
