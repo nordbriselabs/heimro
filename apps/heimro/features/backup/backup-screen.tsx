@@ -152,7 +152,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
         zipsInMessage={zipsInMessage}
         disabled={isBusy || copyBusy || isSharing}
         canCreate={view.kind !== 'start-failed' && view.kind !== 'unavailable'}
-        isDataOpen={isDataOpen(view)}
+        isDataOpen={keptBackups.isDataOpen && allowsOpenData(view)}
         onShare={share}
       />
       <Text style={styles.secondary}>{t('backup.restoreLater')}</Text>
@@ -179,8 +179,11 @@ function offersCreate(view: BackupView): boolean {
   }
 }
 
-/** Whether the app has its data open, as far as `view` tells; not next to an unfinished restore either. */
-function isDataOpen(view: BackupView): boolean {
+/**
+ * False if `view` rules out that the app has its data open, also next to an unfinished restore. Never
+ * enough on its own: in safe mode with a connection every other view is possible.
+ */
+function allowsOpenData(view: BackupView): boolean {
   if (view.kind === 'blocked') return view.blocked.status !== 'restart-required';
   return view.kind !== 'start-failed' && view.kind !== 'unavailable';
 }

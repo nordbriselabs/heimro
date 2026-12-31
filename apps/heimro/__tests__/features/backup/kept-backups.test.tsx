@@ -94,6 +94,7 @@ async function open(results: readonly KeptManualBackups[], overrides: Partial<Ba
     create: () => Promise.resolve(CREATED),
     share: () => Promise.resolve(),
     keptBackups,
+    isDataOpen: () => true,
     finishedSafetyBackups: () => [],
     copySafetyBackup: () => Promise.reject(new Error('test: no safety backup expected')),
     shareSafetyBackupCopy: () => Promise.reject(new Error('test: no safety backup expected')),
@@ -355,12 +356,13 @@ describe('reading again', () => {
   });
 
   it('does nothing while a backup runs, even without the disabled button', async () => {
-    const service = { keptBackups: jest.fn(() => Promise.resolve(UNREADABLE)) };
+    const keptBackups = jest.fn(() => Promise.resolve(UNREADABLE));
+    const service = { keptBackups, isDataOpen: () => true };
     const { result } = await renderHook(() => useKeptBackups(service, true));
 
     await act(() => result.current.retry());
 
-    expect(service.keptBackups).not.toHaveBeenCalled();
+    expect(keptBackups).not.toHaveBeenCalled();
   });
 
   it('changes nothing once the screen is closed', async () => {
@@ -448,18 +450,27 @@ describe('sharing from the list around a backup', () => {
     expect(screen.getByText(WAIT)).toBeOnTheScreen();
   });
 
-  it('no longer says so after a new backup, nor that a share failed before', async () => {
+  it.each([
+    ['still says so', 'is there and unprotected', [SECOND, FIRST], 1],
+    ['no longer says so', 'is gone', [SECOND], 0],
+    [
+      'no longer says so',
+      'is protected now',
+      [SECOND, { ...FIRST, keepReasons: ['may-hold-missing-files'] as const }],
+      0,
+    ],
+  ])('%s after a new backup if the shared one %s', async (_says, _case, after, advice) => {
     const share = jest
       .fn<BackupService['share']>()
       .mockResolvedValueOnce()
       .mockRejectedValue(new Error('test: no dialog'));
-    await open([keptBackupsOf([SECOND, FIRST])], { share });
+    await open([keptBackupsOf([FIRST]), keptBackupsOf(after)], { share });
     await press(SHARE_FIRST);
     await press(SHARE_FIRST);
     expect(screen.getByText('Backup nicht geteilt')).toBeOnTheScreen();
     await press(CREATE);
 
-    expect(screen.queryByText(WAIT)).toBeNull();
+    expect(screen.queryAllByText(WAIT)).toHaveLength(advice);
     expect(screen.queryByText('Backup nicht geteilt')).toBeNull();
   });
 
@@ -514,6 +525,9 @@ describe('without an open database', () => {
     ['restore-recovery-failed', { noBackupReason: () => 'restore-recovery-failed' }, null],
     ['not-opened', { noBackupReason: () => 'not-opened' }, null],
     ['restart-required after the tap', {}, { status: 'restart-required' }],
+    // Safe mode with a connection: a backup is possible, so the view alone does not tell.
+    ['safe mode', { isDataOpen: () => false }, null],
+    ['safe mode, after a new backup', { isDataOpen: () => false }, CREATED],
   ])(
     'never advises to delete the app, also after a failed retry: %s',
     async (_case, overrides, outcome) => {
@@ -545,6 +559,18 @@ describe('without an open database', () => {
       expect(screen.queryByText(WAIT)).toBeNull();
     },
   );
+
+  it('asks anew at each read whether the data is open', async () => {
+    let isOpen = true;
+    await open([UNREADABLE], { isDataOpen: () => isOpen });
+    await press(RETRY);
+    expect(screen.getByText(LAST_RESORT)).toBeOnTheScreen();
+
+    isOpen = false;
+    await press(RETRY);
+
+    expect(screen.queryByText(/deinstallier/i)).toBeNull();
+  });
 
   it.each([
     ['one folder', keptBackupsOf([], { mayHideCopies: true })],

@@ -501,6 +501,7 @@ function fakeService(overrides: Partial<BackupService> = {}): BackupService {
     create: () => Promise.resolve(CREATED),
     share: () => Promise.resolve(),
     keptBackups: () => Promise.resolve(keptBackupsOf([])),
+    isDataOpen: () => true,
     finishedSafetyBackups: () => [],
     copySafetyBackup: () => Promise.reject(new Error('test: no safety backup expected')),
     shareSafetyBackupCopy: () => Promise.reject(new Error('test: no safety backup expected')),
@@ -691,7 +692,12 @@ describe('sharing', () => {
       .fn<BackupService['share']>()
       .mockResolvedValueOnce(undefined)
       .mockRejectedValue(new Error('test: no dialog'));
-    await endWith(CREATED, { share });
+    const next = createdWith({ zipPath: ZIP.replace(String(NOW), String(NOW + 1)) });
+    const create = jest
+      .fn<BackupService['create']>()
+      .mockResolvedValueOnce(CREATED)
+      .mockResolvedValue(next);
+    await endWith(CREATED, { share, create });
     // The list shares it later too (#509).
     expect(screen.queryByText(/Verlassen dieser Seite/)).toBeNull();
     expect(screen.queryByText(WAIT_FOR_ARRIVAL)).toBeNull();

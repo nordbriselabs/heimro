@@ -12,6 +12,8 @@ import type { KeptManualBackups } from '../../services/backup/kept-manual-backup
 export interface KeptBackupsService {
   /** Every manual backup and further copy on the device, also without an open database. */
   keptBackups(): Promise<KeptManualBackups>;
+  /** Whether the app has its data open right now; false in safe mode, also with a connection. */
+  isDataOpen(): boolean;
 }
 
 /** What the list shows. */
@@ -20,6 +22,8 @@ export interface KeptBackupsState {
   readonly kept: KeptManualBackups | null;
   /** Whether "Erneut versuchen" failed too, and nothing could be read completely since then. */
   readonly retryFailed: boolean;
+  /** Whether the data was open when the last read ended; false before the first one. */
+  readonly isDataOpen: boolean;
   /** False while a read or a backup runs. */
   readonly canRetry: boolean;
   /** "Erneut versuchen"; does nothing while a backup runs. */
@@ -27,7 +31,7 @@ export interface KeptBackupsState {
 }
 
 /** The part of the state that a read changes. */
-interface ReadState extends Pick<KeptBackupsState, 'kept' | 'retryFailed'> {
+interface ReadState extends Pick<KeptBackupsState, 'kept' | 'retryFailed' | 'isDataOpen'> {
   readonly reading: boolean;
 }
 
@@ -41,10 +45,11 @@ export function useKeptBackups(
   service: KeptBackupsService,
   isBackupRunning: boolean,
 ): KeptBackupsState {
-  const [{ kept, reading, retryFailed }, setState] = useState<ReadState>({
+  const [{ kept, reading, retryFailed, isDataOpen }, setState] = useState<ReadState>({
     kept: null,
     reading: true,
     retryFailed: false,
+    isDataOpen: false,
   });
   /** The number of the last read; the result of any other one no longer counts. */
   const lastRead = useRef(0);
@@ -59,10 +64,12 @@ export function useKeptBackups(
         .catch(() => UNREADABLE)
         .then((result) => {
           if (lastRead.current !== thisRead) return;
+          const isOpenNow = service.isDataOpen();
           setState((shown) => ({
             kept: result,
             reading: false,
             retryFailed: isIncomplete(result) && (isRetry || shown.retryFailed),
+            isDataOpen: isOpenNow,
           }));
         });
     },
@@ -81,5 +88,5 @@ export function useKeptBackups(
   const retry = useCallback(() => {
     if (!isBackupRunning) read(true);
   }, [isBackupRunning, read]);
-  return { kept, retryFailed, canRetry: !reading && !isBackupRunning, retry };
+  return { kept, retryFailed, isDataOpen, canRetry: !reading && !isBackupRunning, retry };
 }

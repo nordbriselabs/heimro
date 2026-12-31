@@ -252,6 +252,7 @@ jest.mock('../../services/backup/expo-manual-backup', () => ({
 }));
 jest.mock('../../services/backup/expo-kept-manual-backups', () => ({
   keptLiveManualBackups: jest.fn(() => Promise.resolve({ status: 'unreadable' })),
+  isLiveDataOpen: () => true,
 }));
 // Likewise the copy of a safety backup, deleted on every leave (safety-backup-copy.test.ts).
 jest.mock('../../services/backup/expo-safety-backup-copy', () => ({

@@ -46,6 +46,14 @@ export async function keptLiveManualBackups(): Promise<KeptManualBackups> {
   return missingFiles === null ? kept : readKeptManualBackups({ ...options, missingFiles });
 }
 
+/**
+ * Whether the app has its data open now: only after a start that ended ready. A failed one can hold a
+ * connection too (safe mode), but its messages say to keep the app, so nothing may advise otherwise.
+ */
+export function isLiveDataOpen(): boolean {
+  return heldDatabase()?.status.kind === 'ready';
+}
+
 function currentOriginOf(live: SyncDatabase): KeptManualBackupsOptions['currentOrigin'] {
   const deviceId = readDeviceId(live);
   const restore = readStoredRestoreNumber(live);

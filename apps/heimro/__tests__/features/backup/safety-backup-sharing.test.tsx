@@ -98,6 +98,7 @@ async function renderFailed(
     noBackupReason: () => null,
     create: () => Promise.resolve(DAMAGED),
     share: () => Promise.resolve(),
+    isDataOpen: () => true,
     keptBackups: () =>
       Promise.resolve(keptBackupsOf([{ takenAt: 1000, shareablePath: PREVIOUS_ZIP }])),
     finishedSafetyBackups: () => ['safety'],

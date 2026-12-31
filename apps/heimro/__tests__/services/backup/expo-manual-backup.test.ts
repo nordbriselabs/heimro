@@ -75,7 +75,7 @@ const PROPERTY_ID = '01900000-0000-7000-8000-0000000000a1';
 const PHOTO_BYTES = Uint8Array.from('synthetic photo bytes', (char) => char.charCodeAt(0));
 
 const service = jest.requireActual<Service>('../../../services/backup/expo-manual-backup');
-const { keptLiveManualBackups } = jest.requireActual<
+const { isLiveDataOpen, keptLiveManualBackups } = jest.requireActual<
   typeof import('../../../services/backup/expo-kept-manual-backups')
 >('../../../services/backup/expo-kept-manual-backups');
 const supportData = jest.requireActual<typeof import('../../../services/backup/expo-support-data')>(
@@ -915,6 +915,19 @@ describe('the list of backups', () => {
 
     expect(await reasonsOf(1000)).toEqual(BOTH);
     expect(await reasonsOf(2000)).toEqual(BOTH);
+  });
+
+  // The screen names the deinstallation only while the data is open (ADR-0051 §5).
+  it('calls the data open only after a start that ended ready, not in safe mode', async () => {
+    expect(isLiveDataOpen()).toBe(false);
+    expect(service.liveNoBackupReason()).toBeNull();
+    expect(isLiveDataOpen()).toBe(true);
+
+    failStart({ reason: 'database-newer-than-app' });
+
+    // A backup is possible all the same, so nothing else tells the screen.
+    expect(service.liveNoBackupReason()).toBeNull();
+    expect(isLiveDataOpen()).toBe(false);
   });
 
   it('no longer asks the database for missing files once the slot does not hold it', async () => {
