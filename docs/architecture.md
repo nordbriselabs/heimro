@@ -473,7 +473,7 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   and at every start (step 1b), and so also takes a copy that was cut off when the system ended the
   app. `services/backup/backup-file-choice.ts` keeps the copy of a chosen backup until its restore has
   ended, or longer if the failure offers "Erneut versuchen". Once the copy was given up, no restore starts
-  from it any more. No screen uses it yet (#516).
+  from it any more. The backup screen uses it (#516).
 - **Photos (ADR-0027):** camera (`expo-camera`) and gallery (`expo-image-picker`) images go
   through `expo-image-manipulator` (upright, long edge ≤ 3000 px, JPEG 0.85), then a pure
   TypeScript step in `apps/heimro/domain/photos/` keeps only the JFIF, ICC and Adobe segments,
