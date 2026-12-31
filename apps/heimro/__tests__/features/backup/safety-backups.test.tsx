@@ -219,7 +219,8 @@ describe('the list', () => {
 
   it('shows nothing if there is none', async () => {
     await open([safetyBackupsOf([])]);
-    expect(screen.queryByText(/Sicherheits-Backup/)).toBeNull();
+    // The start of every title, name and intro; the privacy text names them always (#292).
+    expect(screen.queryByText(/^(Sicherheits-Backup|Vor dem Wiederherstellen)/)).toBeNull();
   });
 
   // #689: the question during a restore sends the user here to share them.

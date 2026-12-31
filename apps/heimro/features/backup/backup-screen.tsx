@@ -4,6 +4,7 @@
  * sharing. Below stand the lists of all backups on the device, each with a delete, in every state of the
  * screen: the manual ones (`kept-backups-section.tsx`, #509, #513), the safety backups
  * (`safety-backups-section.tsx`, #514) and the data folders set aside (`data-folders-section.tsx`, #515).
+ * The privacy text at the end counts what they show (`privacy-section.tsx`, #292).
  * After a failure it offers the ways out of ADR-0012 §9: the backups of these lists, a copy of a safety
  * backup the lists do not offer, support data and the support. It needs no data access, so it also works
  * when the database did not start. If the data folder looked unexpected then, or an interrupted restore
@@ -50,6 +51,7 @@ import { DataFoldersSection } from './data-folders-section';
 import { KeptBackupsSection } from './kept-backups-section';
 import { announcementOf, MessageBox, type Message, type MessageButton } from './message-box';
 import { momentOf } from './moment';
+import { PrivacySection } from './privacy-section';
 import { hasShareStatus, SafetyBackupSection, SafetyShareStatus } from './safety-backup-section';
 import { SafetyBackupsSection } from './safety-backups-section';
 import {
@@ -258,6 +260,11 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
         disabled={isBusy || copyBusy || isSharing || isDeleting}
       />
       <Text style={styles.secondary}>{t('backup.restoreLater')}</Text>
+      <PrivacySection
+        kept={keptBackups.kept}
+        safety={safetyList.result}
+        folders={folderList.result}
+      />
     </ScrollView>
   );
 }
