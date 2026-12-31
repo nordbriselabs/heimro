@@ -1,7 +1,7 @@
 // Sharing a safety backup from the backup screen (#284, ADR-0044), with a fake service: which ones are
 // offered, the order of copying and sharing, the errors, and that the copy is deleted and never shared
 // once the user left. `safety-backups.test.tsx` covers the list itself. Synthetic data only.
-import { afterEach, describe, expect, it, jest } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 
 import { BackupScreen } from '../../../features/backup/backup-screen';
@@ -11,7 +11,11 @@ import type { CreateBackupOutcome } from '../../../services/backup/manual-backup
 import { SafetyBackupCopyError } from '../../../services/backup/safety-backup-copy';
 import { blur, refocus } from '../../../test-support/fake-focus';
 import { keptBackupsOf } from '../../../test-support/kept-backups';
-import { safetyListOf } from '../../../test-support/safety-backups';
+import {
+  safetyBackupsOf,
+  safetyListOf,
+  type SafetyBackupInput,
+} from '../../../test-support/safety-backups';
 
 jest.mock('expo-router', () => ({
   router: { push: jest.fn() },
@@ -204,6 +208,12 @@ describe('which safety backups are offered', () => {
 describe('while the list of the safety backups cannot be read', () => {
   const KEPT_AT = new Date(2026, 11, 1, 9, 5).getTime();
   const ASIDE = 'beiseitegelegt am Dienstag, 1. Dezember 2026, 09:05 Uhr';
+  const UNKNOWN = 'beiseitegelegt, Zeitpunkt unbekannt';
+  const SAYS_WHEN = /Bei ihnen steht, wann das war/;
+  const NOW = new Date(2026, 11, 3).getTime();
+  beforeEach(() => {
+    jest.spyOn(Date, 'now').mockReturnValue(NOW);
+  });
   const unreadable: Partial<BackupService> = {
     safetyBackups: () => Promise.resolve({ status: 'unreadable' }),
     finishedSafetyBackups: () => ['pending', 'safety', { keptAt: KEPT_AT }],
@@ -234,6 +244,149 @@ describe('while the list of the safety backups cannot be read', () => {
 
     expect(button(`Sicherheits-Backup Nr. 1 teilen, ${ASIDE}`)).toBeOnTheScreen();
     expect(button(`Sicherheits-Backup Nr. 2 teilen, ${ASIDE}`)).toBeOnTheScreen();
+  });
+
+  it('names no date the clock got wrong, as the list does not (#702)', async () => {
+    const copied: unknown[] = [];
+    // Before the first version of the app, and in the future.
+    const wrong = [{ keptAt: NOW + 1 }, { keptAt: 1 }];
+    const { unmount } = await renderFailed({
+      ...unreadable,
+      finishedSafetyBackups: () => [...wrong, { keptAt: KEPT_AT }],
+      copySafetyBackup: (backup) => {
+        copied.push(backup);
+        return Promise.resolve(COPY);
+      },
+    });
+
+    expect(screen.queryByRole('button', { name: /beiseitegelegt am .* 1970/ })).toBeNull();
+    expect(button(`Sicherheits-Backup teilen, ${ASIDE}`)).toBeOnTheScreen();
+    expect(screen.getByText(SAYS_WHEN)).toBeOnTheScreen();
+    await press(`Sicherheits-Backup Nr. 1 teilen, ${UNKNOWN}`);
+    await press(`Sicherheits-Backup Nr. 2 teilen, ${UNKNOWN}`);
+    expect(copied).toEqual(wrong);
+    await unmount();
+
+    await renderFailed({ ...unreadable, finishedSafetyBackups: () => [{ keptAt: 1 }] });
+    expect(button(`Sicherheits-Backup teilen, ${UNKNOWN}`)).toBeOnTheScreen();
+    // No button says when that was.
+    expect(screen.queryByText(SAYS_WHEN)).toBeNull();
+  });
+});
+
+describe('one the list cannot read for a moment (#702)', () => {
+  const NOT_READABLE = { canShareAndRestore: false, fingerprint: null } as const;
+  const SHARE_FOUND = 'Sicherheits-Backup teilen';
+  const listOf =
+    (...entries: readonly SafetyBackupInput[]): BackupService['safetyBackups'] =>
+    () =>
+      Promise.resolve(safetyBackupsOf(entries));
+
+  it('stays with the ways out if it was intact when the backup failed', async () => {
+    const { calls } = await renderFailed({
+      finishedSafetyBackups: () => ['safety', { keptAt: 2 }],
+      safetyBackups: listOf(
+        { backup: 'safety', ...NOT_READABLE },
+        { backup: { keptAt: 2 }, date: null },
+      ),
+    });
+
+    // Each once: the list shares the other one.
+    expect(screen.getAllByRole('button', { name: /^Sicherheits-Backup.*teilen/ })).toHaveLength(2);
+    await press(SHARE_FOUND);
+
+    expect(calls).toEqual(['copy safety', `share ${COPY}`]);
+    expect(screen.getByText(LEAVE_LATER)).toBeOnTheScreen();
+  });
+
+  it('moves back to the list once that can read it', async () => {
+    const safetyBackups = jest
+      .fn<BackupService['safetyBackups']>()
+      .mockImplementationOnce(listOf({ backup: 'safety', ...NOT_READABLE }))
+      .mockImplementationOnce(listOf({ backup: 'safety', ...NOT_READABLE }))
+      .mockImplementation(listOf({ backup: 'safety' }));
+    await renderFailed({ safetyBackups });
+    expect(button(SHARE_FOUND)).toBeOnTheScreen();
+
+    await press('Sicherheits-Backup, Datum unbekannt erneut lesen');
+
+    expect(screen.queryByRole('button', { name: SHARE_FOUND })).toBeNull();
+    expect(button(SHARE)).toBeOnTheScreen();
+  });
+
+  it.each<[string, BackupService['safetyBackups']]>([
+    ['is gone', listOf()],
+    ['is cut short', listOf({ backup: 'safety', canShareAndRestore: false })],
+  ])('is not offered if it %s by then', async (_case, safetyBackups) => {
+    await renderFailed({ safetyBackups });
+    expect(screen.queryByRole('button', { name: /^Sicherheits-Backup.*teilen/ })).toBeNull();
+  });
+
+  it('is not offered if it was not intact at the failure', async () => {
+    await renderFailed({
+      finishedSafetyBackups: () => [],
+      safetyBackups: listOf({ backup: 'safety', ...NOT_READABLE }),
+    });
+    expect(screen.queryByRole('button', { name: /^Sicherheits-Backup.*teilen/ })).toBeNull();
+  });
+});
+
+describe('that of an unfinished restore while no backup is possible (#702)', () => {
+  it.each<[string, Partial<BackupService>, string | null]>([
+    ['not-opened', { noBackupReason: () => 'not-opened' }, null],
+    ['restart-required', { noBackupReason: () => 'restart-required' }, null],
+    ['storage-full', { noBackupReason: () => 'storage-full' }, null],
+    [
+      'restart-required after the tap',
+      { create: () => Promise.resolve({ status: 'restart-required' }) },
+      'Backup erstellen',
+    ],
+    [
+      // Also if `data/` lost its database meanwhile: then this is the only copy (ADR-0012, #393).
+      'cleanup-failed after the tap',
+      {
+        create: () =>
+          Promise.resolve({
+            status: 'cleanup-failed',
+            code: 'leftoverCleanupFailed',
+            failedSteps: ['restore-staging'],
+          }),
+      },
+      'Backup erstellen',
+    ],
+  ])('is offered to share, never to delete: %s', async (_case, overrides, create) => {
+    const { calls } = await renderFailed(
+      { finishedSafetyBackups: () => ['pending', 'safety'], ...overrides },
+      create,
+    );
+
+    expect(screen.getAllByRole('button', { name: /^Sicherheits-Backup.*teilen$/ })).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: /unterbrochenen.*löschen/ })).toBeNull();
+    // Only that of the list.
+    expect(screen.getAllByRole('button', { name: /^Sicherheits-Backup.*löschen$/ })).toHaveLength(
+      1,
+    );
+    await press(SHARE_PENDING);
+
+    expect(calls).toEqual(['copy pending', `share ${COPY}`]);
+    expect(screen.getByText(LEAVE_LATER)).toBeOnTheScreen();
+  });
+
+  // The copy would wait for ever for the data lock, and the hanging restore may still write the ZIP.
+  it('is not offered while an operation hangs', async () => {
+    await renderFailed(
+      { noBackupReason: () => 'check-stuck', finishedSafetyBackups: () => ['pending', 'safety'] },
+      null,
+    );
+    expect(screen.queryByRole('button', { name: SHARE_PENDING })).toBeNull();
+  });
+
+  it('shows nothing about one if there is none', async () => {
+    await renderFailed(
+      { noBackupReason: () => 'not-opened', finishedSafetyBackups: () => [] },
+      null,
+    );
+    expect(screen.queryByText(/Sicherheits-Backup/)).toBeNull();
   });
 });
 

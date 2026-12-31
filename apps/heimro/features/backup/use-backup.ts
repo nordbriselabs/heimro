@@ -23,6 +23,7 @@ import type {
   NoBackupReason,
 } from '../../services/backup/manual-backup';
 import type { SafetyBackup } from '../../services/backup/safety-backup-copy';
+import { isPlausibleTime } from '../../services/backup/safety-backup-list';
 import type { SupportDataState } from '../../services/backup/support-data';
 import type { AskDialog } from '../../services/dialog';
 import type { SupportDiagnosis } from '../../services/support/contact-support';
@@ -77,6 +78,16 @@ export interface ShareProgress {
   readonly shared: readonly string[];
 }
 
+/** An intact safety backup, as found when the backup failed or could not begin. */
+export interface FoundSafetyBackup {
+  readonly backup: SafetyBackup;
+  /**
+   * When it was set aside, ms UTC. Null if it was not, or if its name gives a time that cannot be true, by
+   * the rule of the list (`isPlausibleTime`).
+   */
+  readonly setAsideAt: number | null;
+}
+
 /** What the screen shows. */
 export type BackupView =
   | { readonly kind: 'idle' }
@@ -91,22 +102,31 @@ export type BackupView =
       readonly failure: BackupStepsFailure;
       /**
        * The intact safety backups for the ways out, each shared as a one-time copy (ADR-0044). Those the
-       * list of the screen has are offered only there (#514).
+       * list of the screen shares are offered only there (#514).
        */
-      readonly safetyBackups: readonly SafetyBackup[];
+      readonly safetyBackups: readonly FoundSafetyBackup[];
     }
-  | { readonly kind: 'blocked'; readonly blocked: BlockedBackup }
+  | {
+      readonly kind: 'blocked';
+      readonly blocked: BlockedBackup;
+      readonly safetyBackups: readonly FoundSafetyBackup[];
+    }
   /** The app could not open the data at its start, but what is left on the device can be shared. */
   | {
       readonly kind: 'start-failed';
       readonly state: StartFailedState;
       /** With the state `restore-recovery-failed`: the problem of the repair. */
       readonly repair: RepairProblem | null;
-      readonly safetyBackups: readonly SafetyBackup[];
+      readonly safetyBackups: readonly FoundSafetyBackup[];
     }
   | {
       readonly kind: 'unavailable';
       readonly reason: Exclude<NoBackupReason, StartFailedState>;
+      /**
+       * That of an unfinished restore can be the only copy here too, and no list has it (#702). None while an
+       * operation hangs: the copy would wait for its data lock, and a hanging restore may still write the ZIP.
+       */
+      readonly safetyBackups: readonly FoundSafetyBackup[];
     };
 
 /** The failed starts whose ways out the screen offers at once (ADR-0051). */
@@ -145,14 +165,27 @@ function initialView(service: BackupService): BackupView {
 
 function unavailableView(reason: NoBackupReason, service: BackupService): BackupView {
   if (reason !== 'data-folder-unexpected' && reason !== 'restore-recovery-failed') {
-    return { kind: 'unavailable', reason };
+    return {
+      kind: 'unavailable',
+      reason,
+      safetyBackups: reason === 'check-stuck' ? [] : foundSafetyBackups(service),
+    };
   }
   return {
     kind: 'start-failed',
     state: reason,
     repair: reason === 'restore-recovery-failed' ? service.repairProblem() : null,
-    safetyBackups: service.finishedSafetyBackups(),
+    safetyBackups: foundSafetyBackups(service),
   };
+}
+
+function foundSafetyBackups(service: BackupService): readonly FoundSafetyBackup[] {
+  const now = Date.now();
+  return service.finishedSafetyBackups().map((backup) => ({
+    backup,
+    setAsideAt:
+      typeof backup === 'object' && isPlausibleTime(backup.keptAt, now) ? backup.keptAt : null,
+  }));
 }
 
 function viewOf(outcome: CreateBackupOutcome, service: BackupService): BackupView {
@@ -162,14 +195,14 @@ function viewOf(outcome: CreateBackupOutcome, service: BackupService): BackupVie
     case 'cancelled':
       return { kind: 'cancelled' };
     case 'failed': {
-      const safetyBackups = service.finishedSafetyBackups();
+      const safetyBackups = foundSafetyBackups(service);
       return { kind: 'failed', failure: outcome.failure, safetyBackups };
     }
     case 'unavailable':
       return unavailableView(outcome.reason, service);
     case 'restart-required':
     case 'cleanup-failed':
-      return { kind: 'blocked', blocked: outcome };
+      return { kind: 'blocked', blocked: outcome, safetyBackups: foundSafetyBackups(service) };
   }
 }
 
@@ -209,7 +242,7 @@ export function useBackup(service: BackupService, ask: AskDialog): BackupState {
       onPhase: (phase) => {
         if (isCurrent()) setView({ kind: 'busy', phase, cancelling: signal.aborted });
       },
-      onStuck: () => end({ kind: 'unavailable', reason: 'check-stuck' }),
+      onStuck: () => end(unavailableView('check-stuck', service)),
     };
     // The first steps block the JS thread, so the screen draws its busy state before them.
     void nextFrame()

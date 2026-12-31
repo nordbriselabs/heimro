@@ -16,6 +16,7 @@ import type {
 import { folderDeletionQuestion, folderWithoutDataQuestion } from './data-folder-texts';
 import { nextFrame } from './next-frame';
 import {
+  choiceOf,
   useConfirmedDeletion,
   type ConfirmedDeletion,
   type ConfirmedDeletionOptions,
@@ -81,7 +82,7 @@ export function useDataFolderDeletion({
           const first = await remove({ facts, signal });
           if (first.status !== 'confirm-without-data') return outcomeOf(first);
           if (signal.aborted) return { status: 'declined' };
-          const choice = await askUser(folderWithoutDataQuestion(target, t));
+          const choice = await choiceOf(askUser, folderWithoutDataQuestion(target, t));
           if (choice === 'cancel' || signal.aborted) return { status: 'declined' };
           return outcomeOf(await remove({ facts, confirmedWithoutData: true, signal }));
         },

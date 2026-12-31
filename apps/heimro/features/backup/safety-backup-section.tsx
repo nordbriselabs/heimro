@@ -1,8 +1,8 @@
 /**
- * The safety backups with the ways out below a failed backup or start (ADR-0012 §9, ADR-0044): a button to
- * share each, never one to delete. The list below them (`safety-backups-section.tsx`, #514) has every other
- * one, so here is only that of a restore that has not ended, or all of them while the list cannot be read.
- * Also how copying and sharing one went, for both places.
+ * The safety backups with the ways out below a failed backup or start (ADR-0012 §9, ADR-0044), and where no
+ * backup is possible (#702): a button to share each, never one to delete. The list below them
+ * (`safety-backups-section.tsx`, #514) shares every other one, so here is only that of a restore that has not
+ * ended, and what the list cannot read right now. Also how copying and sharing one went, for both places.
  */
 import type { TFunction } from 'i18next';
 import type { ReactNode } from 'react';
@@ -10,18 +10,19 @@ import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
 import { format } from '../../i18n/format';
-import type { KeptSafetyBackup, SafetyBackup } from '../../services/backup/safety-backup-copy';
+import type { SafetyBackup } from '../../services/backup/safety-backup-copy';
 import { megabytesRoundedUp } from '../../services/storage-megabytes';
 import { ActionButton } from '../ui/action-button';
 import { useAnnouncement } from '../ui/save-failure';
 import { announcementOf, MessageBox, type Message } from './message-box';
 import { momentOf } from './moment';
+import type { FoundSafetyBackup } from './use-backup';
 import type { SafetyBackupCopyOnDevice, SafetyBackupProgress } from './use-safety-backup';
 
 /** Props of `SafetyBackupSection`. */
 export interface SafetyBackupSectionProps {
   /** The safety backups to offer; nothing is shown without one. */
-  readonly backups: readonly SafetyBackup[];
+  readonly backups: readonly FoundSafetyBackup[];
   /** Whether the list below says what a safety backup is, so this does not say it again. */
   readonly listHasIntro: boolean;
   readonly disabled: boolean;
@@ -38,13 +39,15 @@ export function SafetyBackupSection(props: SafetyBackupSectionProps) {
   return (
     <View style={styles.section}>
       {listHasIntro ? null : <Text>{t('backup.safety.intro')}</Text>}
-      {backups.some(isKept) ? <Text>{t('backup.safety.keptDate')}</Text> : null}
+      {backups.some(({ setAsideAt }) => setAsideAt !== null) ? (
+        <Text>{t('backup.safety.keptDate')}</Text>
+      ) : null}
       {shareStatus}
-      {backups.map((backup) => (
+      {backups.map((found) => (
         <ActionButton
-          key={isKept(backup) ? backup.keptAt : backup}
-          label={shareLabelOf(backup, backups, t)}
-          onPress={() => onShare(backup)}
+          key={typeof found.backup === 'object' ? found.backup.keptAt : found.backup}
+          label={shareLabelOf(found, backups, t)}
+          onPress={() => onShare(found.backup)}
           disabled={disabled}
         />
       ))}
@@ -52,26 +55,33 @@ export function SafetyBackupSection(props: SafetyBackupSectionProps) {
   );
 }
 
-function isKept(backup: SafetyBackup): backup is KeptSafetyBackup {
-  return typeof backup === 'object';
-}
-
 /**
- * The label of the button for `backup`. Those set aside show when that was. One cleanup can set two
- * aside at once, so those of the same minute are numbered, in the order of `backups`.
+ * The label of the button for `found`. Those set aside show when that was, if it is known. One cleanup can
+ * set two aside at once, so those of the same minute are numbered, in the order of `backups`, and so are
+ * those without a date.
  */
 function shareLabelOf(
-  backup: SafetyBackup,
-  backups: readonly SafetyBackup[],
+  found: FoundSafetyBackup,
+  backups: readonly FoundSafetyBackup[],
   t: TFunction,
 ): string {
-  if (backup === 'safety') return t('backup.safety.share');
-  if (backup === 'pending') return t('backup.safety.sharePending');
-  const moment = momentOf(backup.keptAt, t);
-  const sameMoment = backups.filter(isKept).filter(({ keptAt }) => momentOf(keptAt, t) === moment);
-  if (sameMoment.length === 1) return t('backup.safety.shareKept', { moment });
-  const number = format.number(sameMoment.indexOf(backup) + 1);
-  return t('backup.safety.shareKeptNumbered', { moment, number });
+  if (found.backup === 'safety') return t('backup.safety.share');
+  if (found.backup === 'pending') return t('backup.safety.sharePending');
+  const momentOfKept = ({ setAsideAt }: FoundSafetyBackup): string | null =>
+    setAsideAt === null ? null : momentOf(setAsideAt, t);
+  const moment = momentOfKept(found);
+  const sameMoment = backups.filter(
+    (other) => typeof other.backup === 'object' && momentOfKept(other) === moment,
+  );
+  if (sameMoment.length === 1) {
+    return moment === null
+      ? t('backup.safety.shareKeptUnknown')
+      : t('backup.safety.shareKept', { moment });
+  }
+  const number = format.number(sameMoment.indexOf(found) + 1);
+  return moment === null
+    ? t('backup.safety.shareKeptUnknownNumbered', { number })
+    : t('backup.safety.shareKeptNumbered', { moment, number });
 }
 
 /** Props of `SafetyShareStatus`. */

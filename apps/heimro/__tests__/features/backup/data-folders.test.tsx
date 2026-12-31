@@ -3,6 +3,7 @@
 // tree. What goes here can be the only copy, so most tests check what stays. Synthetic data only.
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { Alert } from 'react-native';
 
 import { BackupScreen } from '../../../features/backup/backup-screen';
 import type { BackupService } from '../../../features/backup/use-backup';
@@ -388,6 +389,18 @@ describe('the question before a delete', () => {
     }
   });
 
+  it('says that the data is not open once only a restart helps, also with a connection (#702)', async () => {
+    await open([dataFoldersOf([FOLDER])], {
+      isDataOpen: () => true,
+      create: () => Promise.resolve({ status: 'restart-required' }),
+    });
+    await press(CREATE);
+
+    await press(DELETE_FOLDER);
+
+    expect(question()).toContain('Heimro hat die Daten gerade nicht geöffnet');
+  });
+
   it('says so if nothing stays, and gives no wrong number if something may be hidden', async () => {
     const none = 'Danach zeigt diese Seite kein Backup, keine Kopie';
     const { unmount } = await open([dataFoldersOf([FOLDER])]);
@@ -651,6 +664,19 @@ describe('without data of the app', () => {
 
     expect(deleteDataFolderAside).toHaveBeenCalledTimes(1);
     expect(screen.queryByText(NOTHING)).toBeNull();
+    expect(isDisabled(DELETE_FOLDER)).toBe(false);
+  });
+
+  it('stays if the second question could not be asked (#702)', async () => {
+    const { deleteDataFolderAside } = await open([dataFoldersOf([FOLDER])], {}, [CONFIRM]);
+    await press(DELETE_FOLDER);
+    jest.spyOn(Alert, 'alert').mockImplementationOnce(() => {
+      throw new Error('test: no dialog');
+    });
+    await answer(DELETE);
+
+    expect(deleteDataFolderAside).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(FAILED)).toBeNull();
     expect(isDisabled(DELETE_FOLDER)).toBe(false);
   });
 

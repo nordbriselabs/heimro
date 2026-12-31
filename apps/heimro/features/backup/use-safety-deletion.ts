@@ -15,6 +15,7 @@ import type {
 import type { SafetyDeletionFacts } from '../../services/backup/safety-deletion-facts';
 import { safetyDeletionQuestion, unreadableZipQuestion } from './safety-deletion-texts';
 import {
+  choiceOf,
   useConfirmedDeletion,
   type ConfirmedDeletion,
   type ConfirmedDeletionOptions,
@@ -54,7 +55,7 @@ export interface SafetyDeletion extends Pick<
   readonly repeat: (target: SafetyDeletionTarget) => void;
 }
 
-const TURN: DeletionTurn = { list: 'safety', blockedBy: ['folders'] };
+const TURN: DeletionTurn = { list: 'safety', blockedBy: ['manual', 'folders'] };
 
 export function useSafetyDeletion({ service, ...options }: SafetyDeletionOptions): SafetyDeletion {
   const { t } = useTranslation();
@@ -74,7 +75,7 @@ export function useSafetyDeletion({ service, ...options }: SafetyDeletionOptions
           if (first.status !== 'confirm-unreadable') return first;
           const { zip } = first;
           if (signal.aborted) return { status: 'declined' };
-          const choice = await askUser(unreadableZipQuestion(target, zip, t));
+          const choice = await choiceOf(askUser, unreadableZipQuestion(target, zip, t));
           if (choice === 'cancel' || signal.aborted) return { status: 'declined' };
           const second = await service.deleteSafetyBackup({
             facts,

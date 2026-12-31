@@ -3,6 +3,7 @@
 // here can be the only copy, so most tests check what stays. Synthetic data only.
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { Alert } from 'react-native';
 
 import { BackupScreen } from '../../../features/backup/backup-screen';
 import type { BackupService } from '../../../features/backup/use-backup';
@@ -430,6 +431,18 @@ describe('the question before a delete', () => {
     expect(question()).not.toContain('beiseitegelegt hat');
   });
 
+  it('says that the data is not open once only a restart helps, also with a connection (#702)', async () => {
+    await open([safetyBackupsOf([SAFETY])], {
+      isDataOpen: () => true,
+      create: () => Promise.resolve({ status: 'restart-required' }),
+    });
+    await press(CREATE);
+
+    await press(DELETE_SAFETY);
+
+    expect(question()).toContain('Heimro hat die Daten gerade nicht geöffnet');
+  });
+
   it('says so if nothing stays, and gives no wrong number if something may be hidden', async () => {
     const { unmount } = await open([safetyBackupsOf([SAFETY])]);
     await press(DELETE_SAFETY);
@@ -501,6 +514,50 @@ describe('the delete', () => {
     expect(screen.queryByText(WAITING)).toBeNull();
     expect(deleteSafetyBackup).toHaveBeenCalledTimes(1);
   });
+
+  it.each([
+    [DELETE_SAFETY, DELETE_MANUAL],
+    [DELETE_MANUAL, DELETE_SAFETY],
+  ])('is never asked about next to a manual backup: %s, then %s (#702)', async (one, other) => {
+    await open([safetyBackupsOf([SAFETY])], {
+      keptBackups: () => Promise.resolve(keptBackupsOf([MANUAL])),
+    });
+    const first = button(one);
+    const second = button(other);
+
+    // The second tap comes before the first question is answered.
+    await fireEvent.press(first);
+    await fireEvent.press(second);
+    expect(alert.shown()).toHaveLength(1);
+    await answer('Abbrechen');
+
+    // Free again after the answer.
+    await press(other);
+    expect(alert.shown()).toHaveLength(2);
+  });
+
+  it.each([DELETE_SAFETY, DELETE_MANUAL])(
+    'counts a question that could not be asked as "Abbrechen", and locks nothing: %s',
+    async (name) => {
+      const { deleteSafetyBackup } = await open([safetyBackupsOf([SAFETY])], {
+        keptBackups: () => Promise.resolve(keptBackupsOf([MANUAL])),
+      });
+      jest.spyOn(Alert, 'alert').mockImplementationOnce(() => {
+        throw new Error('test: no dialog');
+      });
+
+      await press(name);
+
+      expect(deleteSafetyBackup).not.toHaveBeenCalled();
+      expect(screen.queryByText(NOTHING)).toBeNull();
+      for (const again of [DELETE_SAFETY, DELETE_MANUAL]) {
+        const before = alert.shown().length;
+        await press(again);
+        expect(alert.shown()).toHaveLength(before + 1);
+        await answer('Abbrechen');
+      }
+    },
+  );
 
   it('is locked while a manual backup is deleted', async () => {
     await open([safetyBackupsOf([SAFETY])], {
@@ -641,6 +698,19 @@ describe('one that cannot be read', () => {
     expect(screen.queryByText(NOTHING)).toBeNull();
     expect(screen.queryByText(WAITING)).toBeNull();
     expect(safetyBackups).toHaveBeenCalledTimes(2);
+    expect(isDisabled(DELETE_SAFETY)).toBe(false);
+  });
+
+  it('stays if the second question could not be asked (#702)', async () => {
+    const { deleteSafetyBackup } = await open([LIST], {}, [CONFIRM]);
+    await press(DELETE_SAFETY);
+    jest.spyOn(Alert, 'alert').mockImplementationOnce(() => {
+      throw new Error('test: no dialog');
+    });
+    await answer(DELETE);
+
+    expect(deleteSafetyBackup).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(FAILED)).toBeNull();
     expect(isDisabled(DELETE_SAFETY)).toBe(false);
   });
 
