@@ -5,7 +5,7 @@
  * for the screens: it shows the restore over the whole app (`shown-restore.ts`).
  *
  * **Only the backup screen starts one**, and only through `startLiveRestore` (#516;
- * `__tests__/config/restore-callers.test.ts`).
+ * `__tests__/config/restore-not-called.test.ts`).
  *
  * **Loading.** Importing this file opens nothing and loads no native module of `modules/`. A run loads
  * `StoredFileStat` only under the data lock, after the database slot let the restore start, so a module

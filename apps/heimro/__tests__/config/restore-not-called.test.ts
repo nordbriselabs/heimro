@@ -1,6 +1,7 @@
 // Who may start a restore (#516): only the backup screen's route, and only through `startLiveRestore`, which
 // shows it over the whole app. Everything else in `app/` and `features/` may use the types of the restore
-// but nothing that runs one. A restore without existing data has no button yet (#518).
+// but nothing that runs one. A restore without existing data has no button yet (#518). The file keeps its
+// name from before there was a button, since the CI guardrails refuse every deleted test file.
 import { describe, expect, it, jest } from '@jest/globals';
 
 /** The parts of Node's `fs` the scan uses; the app's types leave Node out (`tsconfig.json`). */
