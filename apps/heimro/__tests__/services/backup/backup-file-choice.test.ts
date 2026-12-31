@@ -112,6 +112,83 @@ describe('the copy of a chosen backup file', () => {
     expect(file.restore<Outcome>(() => null, offersRetry)).toBeNull();
 
     expect(files.has(FIRST)).toBe(true);
+
+    // And it can still be restored, or go.
+    const later = restoreOf(file);
+    later.end('failed-with-retry');
+    await later.result;
+    expect(files.has(FIRST)).toBe(true);
+    choice.leave();
+    expect(files.has(FIRST)).toBe(false);
+  });
+
+  // `startLiveRestore` tells its listeners before it returns, and one of them may take the screen away.
+  it('is not deleted if the user leaves while the restore starts', async () => {
+    const file = await choose(FIRST);
+    let end: (outcome: Outcome) => void = () => undefined;
+
+    const result = file.restore(() => {
+      choice.leave();
+      expect(files.has(FIRST)).toBe(true);
+      return new Promise<Outcome>((resolve) => {
+        end = resolve;
+      });
+    }, offersRetry);
+
+    expect(files.has(FIRST)).toBe(true);
+    end('restored');
+    await result;
+    expect(files.has(FIRST)).toBe(false);
+  });
+
+  it('goes if the user leaves while a restore starts that then does not', async () => {
+    const file = await choose(FIRST);
+
+    const result = file.restore<Outcome>(() => {
+      choice.leave();
+      return null;
+    }, offersRetry);
+
+    expect(result).toBeNull();
+    for (let round = 0; round < 10; round += 1) await Promise.resolve();
+    expect(files.has(FIRST)).toBe(false);
+  });
+
+  it('stays if starting throws, whose error reaches the caller, and goes with the screen', async () => {
+    const file = await choose(FIRST);
+    const failure = new Error('wiring');
+
+    expect(() =>
+      file.restore<Outcome>(() => {
+        throw failure;
+      }, offersRetry),
+    ).toThrow(failure);
+
+    for (let round = 0; round < 10; round += 1) await Promise.resolve();
+    expect(files.has(FIRST)).toBe(true);
+    choice.leave();
+    expect(files.has(FIRST)).toBe(false);
+  });
+
+  it.each<[string, (file: ChosenBackupFile) => Promise<unknown>]>([
+    ['the user left', async () => choice.leave()],
+    ['another file was chosen', () => choose(SECOND)],
+    [
+      'a restore from it ended without a retry',
+      async (file) => {
+        const restore = restoreOf(file);
+        restore.end('restored');
+        await restore.result;
+      },
+    ],
+  ])('starts no restore once %s', async (_, giveUp) => {
+    const file = await choose(FIRST);
+    await giveUp(file);
+    const run = jest.fn(() => Promise.resolve<Outcome>('restored'));
+
+    expect(file.restore(run, offersRetry)).toBeNull();
+
+    expect(run).not.toHaveBeenCalled();
   });
 
   it('goes when the user leaves the screen', async () => {

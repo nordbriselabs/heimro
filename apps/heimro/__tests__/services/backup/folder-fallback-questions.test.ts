@@ -189,6 +189,8 @@ describe.each(OFFERS)('the question for %s', (_name, offer, cause, afterRestart)
 
     expect(shown[0]?.labels).toEqual(['Backup teilen', 'Abbrechen', 'Trotzdem ersetzen']);
     expect(shown[0]?.message).toContain('1. Dezember 2026');
+    // The backup screen, which says so too, lies below the running restore (ADR-0044).
+    expect(shown[0]?.message).toContain('Es ist nicht verschlüsselt');
     expect(shown[1]?.title).toBe('Backup sicher abgelegt?');
     expect(shown[1]?.message).toContain('löscht auch diesen Ordner');
     expect(jest.mocked(shareAsync).mock.calls.map(([uri]) => uri)).toEqual([

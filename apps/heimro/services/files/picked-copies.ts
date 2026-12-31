@@ -8,7 +8,8 @@
  *   process was killed in, has a name the app never learned. The native module gives a copy its final
  *   name from the first byte, so a cut-off copy looks like a whole one and goes the same way.
  * - While a pick runs, its copy may exist without being in the set. Nothing is swept then; only a
- *   released copy goes, by its name. The end of the last pick sweeps the rest.
+ *   released copy goes, by its name. The end of the last pick sweeps the rest. If a pick never ends,
+ *   for example because a cloud provider hangs, that rest stays until the next start of the app.
  * - Deleting never goes through a link and never into a folder: `fileStat.lstat` decides.
  *
  * Pure over injected file access; `expo-picked-copies.ts` wires the device.

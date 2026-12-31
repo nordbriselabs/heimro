@@ -23,7 +23,10 @@ export interface ChosenBackupFile {
    *
    * @param offersRetry whether the message about this result has the button "Erneut versuchen". Only
    *   then the copy stays; after a rejection of `run` it goes.
-   * @returns the outcome of `run`; null if it started nothing, and then the copy stays.
+   * @returns the outcome of `run`; null if `run` started nothing, and then the copy stays. Null, too,
+   *   without calling `run`, once the copy was given up: the user left the screen or chose another
+   *   file, or a restore from it ended without a retry.
+   * @throws what `run` throws before it returns; the copy stays then.
    */
   restore<T>(
     run: (picked: PickedBackupFile) => Promise<T> | null,
@@ -68,7 +71,7 @@ export class PickedBackupUnreadableError extends Error {
 /** A choice without a file. Opens nothing. */
 export function createBackupFileChoice(deps: BackupFileChoiceDeps): BackupFileChoice {
   let hasLeft = false;
-  let current: PickedCopy | null = null;
+  let current: HeldFile | null = null;
   let choices = 0;
   /** The number of the choice that `current` came from. */
   let currentChoice = 0;
@@ -87,9 +90,9 @@ export function createBackupFileChoice(deps: BackupFileChoiceDeps): BackupFileCh
         return { kind: 'cancelled' };
       }
       current?.release();
-      current = copy;
+      current = holdFile(copy, deps);
       currentChoice = choice;
-      return { kind: 'chosen', file: chosenFile(copy, deps) };
+      return { kind: 'chosen', file: current.file };
     },
     leave: () => {
       hasLeft = true;
@@ -99,10 +102,22 @@ export function createBackupFileChoice(deps: BackupFileChoiceDeps): BackupFileCh
   };
 }
 
-function chosenFile(
+/** A chosen file and the end of its use. */
+interface HeldFile {
+  readonly file: ChosenBackupFile;
+  /** Gives the copy up: no restore starts from it any more, and it goes once none reads it. */
+  release(): void;
+}
+
+function holdFile(
   copy: PickedCopy,
   { openForReading }: Pick<BackupFileChoiceDeps, 'openForReading'>,
-): ChosenBackupFile {
+): HeldFile {
+  let isReleased = false;
+  const release = (): void => {
+    isReleased = true;
+    copy.release();
+  };
   const picked: PickedBackupFile = {
     open: () => {
       try {
@@ -112,20 +127,40 @@ function chosenFile(
       }
     },
   };
-  return {
-    restore: (run, offersRetry) => {
-      const running = run(picked);
-      if (running === null) return null;
-      return copy.whileReading(async () => {
-        let isKept = false;
-        try {
-          const result = await running;
-          isKept = offersRetry(result);
-          return result;
-        } finally {
-          if (!isKept) copy.release();
-        }
-      });
-    },
+  const restore = <T>(
+    run: (picked: PickedBackupFile) => Promise<T> | null,
+    offersRetry: (result: T) => boolean,
+  ): Promise<T> | null => {
+    if (isReleased) return null;
+    let endReading: () => void = () => undefined;
+    // Before `run`: it tells listeners that a restore starts, and one of them may call `leave`.
+    const reading = copy.whileReading(
+      () =>
+        new Promise<void>((resolve) => {
+          endReading = resolve;
+        }),
+    );
+    let running: Promise<T> | null = null;
+    try {
+      running = run(picked);
+    } finally {
+      if (running === null) endReading();
+    }
+    if (running === null) return null;
+    const started = running;
+    return (async () => {
+      let isKept = false;
+      try {
+        const result = await started;
+        isKept = offersRetry(result);
+        return result;
+      } finally {
+        if (!isKept) release();
+        endReading();
+        // So the copy is gone before the caller goes on.
+        await reading;
+      }
+    })();
   };
+  return { file: { restore }, release };
 }
