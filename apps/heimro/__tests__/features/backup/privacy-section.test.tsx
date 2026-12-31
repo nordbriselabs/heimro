@@ -13,7 +13,8 @@ const UNREADABLE = { status: 'unreadable' } as const;
 
 const READING = /^Heimro sucht noch nach Backups/;
 const ON_DEVICE = 'Auf diesem Gerät liegen gerade:';
-const NONE = /^Diese Seite zeigt gerade kein Backup/;
+const NONE =
+  'In den Listen auf dieser Seite stehen gerade weder Backups noch beiseitegelegte Daten.';
 const HIDDEN = /^Vielleicht liegen auf diesem Gerät weitere/;
 
 const EMPTY: PrivacySectionProps = {
@@ -52,7 +53,15 @@ describe('what it says', () => {
     ],
     [
       'that nothing leaves the device by itself',
-      /lädt nichts selbst hoch.*verlässt dieses Gerät nur, wenn es geteilt wird/,
+      /lädt nichts selbst hoch\. Selbst erstellte Backups und Sicherheits-Backups verlassen dieses Gerät nur, wenn sie geteilt werden/,
+    ],
+    [
+      'that the iOS device backup holds the data, but none of the backup folders (ADR-0010, ADR-0039)',
+      /iPhone.*Gerätebackup.*die Daten in Heimro.*iCloud.*[Bb]eiseitegelegte Daten und unbenutzte Backups.*Nicht darin sind selbst erstellte Backups, Sicherheits-Backups und die Kopien.*Updates/,
+    ],
+    [
+      'that the Google backup holds no data (ADR-0010)',
+      /^Auf Android.*nicht im Google-Backup.*neuen Telefons/,
     ],
     [
       'how long copies stay and where to delete them',
@@ -64,11 +73,15 @@ describe('what it says', () => {
     ],
     [
       'which copies it does not count',
-      /^Nicht mitgezählt.*Sicherheits-Backup.*Updates.*nicht löschen.*höchstens drei/,
+      /^Nicht mitgezählt.*Sicherheits-Backup.*Erstellen und Teilen.*kurzzeitig.*danach oder bei einem späteren Start/,
+    ],
+    [
+      'what the copies made at updates hold, and that Heimro cannot delete them on request',
+      /Updates.*mit Papierkorb, Änderungsverlauf und Kontaktdaten anderer.*Löschen lassen sich diese Kopien in Heimro nicht.*höchstens drei/,
     ],
     [
       'what holds for support data',
-      /Support.*nur, wenn sie geteilt werden.*Kontaktdaten anderer.*spätestens nach 30 Tagen/,
+      /Support.*nur, wenn sie geteilt werden.*alles, was Heimro auf diesem Gerät von den Daten findet.*Kontaktdaten anderer.*Reste endgültig gelöschter Einträge.*spätestens nach 30 Tagen/,
     ],
   ])('%s', async (_what, text) => {
     await show();
@@ -76,9 +89,9 @@ describe('what it says', () => {
     expect(screen.getByText(text)).toBeOnTheScreen();
   });
 
-  it('has no word about the iOS device backup nor the "abgesicherter Modus"', async () => {
+  it('has no word about the "abgesicherter Modus"', async () => {
     await show(listsWith(2));
-    expect(screen.queryByText(/iOS|iCloud|iPhone|Gerätebackup|abgesichert/i)).toBeNull();
+    expect(screen.queryByText(/abgesichert/i)).toBeNull();
   });
 });
 

@@ -1372,7 +1372,9 @@ describe('the backup screen after a failed repair (#305)', () => {
     expect(screen.getByRole('header', { name: RESTART_REQUIRED })).toBeOnTheScreen();
     expect(screen.queryByRole('header', { name: REPAIR_FAILED })).toBeNull();
     // The privacy text says only what holds for every restore (#292), never that one was interrupted.
-    expect(screen.queryByText(/Wiederherstellung wurde|unterbrochen/)).toBeNull();
+    expect(
+      screen.queryByText(/Wiederherstellung wurde|unterbrochen|nicht abgeschlossen/),
+    ).toBeNull();
   });
 });
 

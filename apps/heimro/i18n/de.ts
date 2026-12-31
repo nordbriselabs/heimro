@@ -1706,14 +1706,20 @@ export const de = {
       'Ein neues Backup ersetzt das vorherige auf diesem Gerät, außer es enthält vielleicht Daten, die auf dem Gerät fehlen.',
     restoreLater:
       'Das Wiederherstellen aus einem Backup ist noch in Arbeit und kommt mit einem der nächsten Updates.',
-    // The privacy text at the end of the screen (#292). Nothing about the iOS device backup: the folders are
-    // excluded from it (ADR-0039).
+    // The privacy text at the end of the screen (#292). The iOS device backup holds `data/` and every
+    // `data.damaged-*` (ADR-0010, ADR-0029 §4), but not the backup folders and `snapshots/` (ADR-0039); the
+    // Google backup is off (ADR-0010).
     privacy: {
       title: 'Datenschutz',
       content:
         'Backups sind nicht verschlüsselt. Sie enthalten alles, was in Heimro gespeichert ist: Fotos und Dokumente, alle Einträge, auch Kontaktdaten anderer Personen, den Papierkorb und den Änderungsverlauf. Wer die Datei hat, kann alles lesen. Auch alle Kopien, die auf diesem Gerät bleiben, sind nicht verschlüsselt.',
       leaves:
-        'Heimro lädt nichts selbst hoch. Ein Backup verlässt dieses Gerät nur, wenn es geteilt wird.',
+        'Heimro lädt nichts selbst hoch. Selbst erstellte Backups und Sicherheits-Backups verlassen dieses Gerät nur, wenn sie geteilt werden.',
+      deviceBackupIos:
+        'Auf dem iPhone sichert das Gerätebackup auch die Daten in Heimro, je nach Einstellung in iCloud. Beiseitegelegte Daten und unbenutzte Backups von dieser Seite können ebenfalls darin sein. Was in Heimro gelöscht wird, kann in einem älteren Gerätebackup noch stehen. Nicht darin sind selbst erstellte Backups, Sicherheits-Backups und die Kopien, die Heimro bei Updates speichert.',
+      // The direct transfer to a new phone: ADR-0010, consequences (Android 12 and higher).
+      deviceBackupAndroid:
+        'Auf Android sind die Daten in Heimro nicht im Google-Backup. Manche Geräte können sie aber beim Einrichten eines neuen Telefons direkt dorthin übertragen.',
       reading: 'Heimro sucht noch nach Backups und anderen Kopien auf diesem Gerät …',
       onDevice: 'Auf diesem Gerät liegen gerade:',
       manual_one: '{{count}} selbst erstelltes Backup',
@@ -1726,7 +1732,8 @@ export const de = {
       data_other: '{{count}} Einträge mit beiseitegelegten Daten',
       unused_one: '{{count}} unbenutztes Backup aus einer unterbrochenen Wiederherstellung',
       unused_other: '{{count}} unbenutzte Backups aus unterbrochenen Wiederherstellungen',
-      none: 'Diese Seite zeigt gerade kein Backup und keine beiseitegelegten Daten.',
+      // Only about the lists: `pending.zip` can be there without being in one.
+      none: 'In den Listen auf dieser Seite stehen gerade weder Backups noch beiseitegelegte Daten.',
       hidden:
         'Vielleicht liegen auf diesem Gerät weitere Backups oder Kopien, die Heimro gerade nicht lesen und deshalb nicht zählen kann.',
       // A protected backup is never replaced (ADR-0048, ADR-0054). A restore replaces only `safety.zip`.
@@ -1734,13 +1741,16 @@ export const de = {
         'Ein neues Backup ersetzt manche früheren, eine neue Wiederherstellung das letzte Sicherheits-Backup. Nach jeder Wiederherstellung bleiben aber die früheren selbst erstellten Backups auf diesem Gerät. Was Heimro nicht ersetzt, bleibt, bis es weiter oben auf dieser Seite gelöscht wird. Geht das bei einem Eintrag gerade nicht, steht es dort.',
       holdsDeleted:
         'Alles, was bleibt, kann Einträge, Fotos und Dokumente enthalten, die inzwischen endgültig gelöscht sind. Das gilt auch für ältere Backups an einem anderen Ort. Wird ein solches Backup wiederhergestellt, sind sie wieder in Heimro.',
-      // `pending.zip`, and the copies in `snapshots/` (`SNAPSHOTS_KEPT`; more only after ADR-0057 §5). Never
-      // that a restore was interrupted: this always stands here.
+      // `pending.zip`, and the short-lived copies in `backup-work/` and the cache. Never that a restore was
+      // interrupted: this always stands here.
       notCounted:
-        'Nicht mitgezählt: Bricht eine Wiederherstellung ab, kann ihr Sicherheits-Backup zusätzlich auf diesem Gerät liegen. Es lässt sich erst löschen, wenn Heimro die Wiederherstellung abgeschlossen oder rückgängig gemacht hat. Außerdem speichert Heimro bei manchen Updates vorsichtshalber alle Einträge ein weiteres Mal, ohne Fotos und Dokumente. Diese Seite zeigt das nicht, und es lässt sich hier auch nicht löschen. Meist sind es höchstens drei solche Kopien. Ältere löscht Heimro selbst, wenn bei einem späteren Update eine neue dazukommt.',
+        'Nicht mitgezählt: Bricht eine Wiederherstellung ab, kann ihr Sicherheits-Backup zusätzlich auf diesem Gerät liegen. Es lässt sich erst löschen, wenn Heimro die Wiederherstellung abgeschlossen oder rückgängig gemacht hat. Beim Erstellen und Teilen entstehen außerdem kurzzeitig weitere Kopien. Heimro löscht sie danach oder bei einem späteren Start.',
+      // The copies of `home.db` in `snapshots/` (`SNAPSHOTS_KEPT`; more only after ADR-0057 §5).
+      updateCopies:
+        'Auch nicht mitgezählt: Bei manchen Updates speichert Heimro vorsichtshalber alle Einträge ein weiteres Mal, mit Papierkorb, Änderungsverlauf und Kontaktdaten anderer Personen, aber ohne Fotos und Dokumente. Löschen lassen sich diese Kopien in Heimro nicht. Meist sind es höchstens drei. Ältere löscht Heimro selbst, wenn bei einem späteren Update eine neue dazukommt.',
       // The 30 days are a promise of the founder's support mailbox (ADR-0012 §11).
       support:
-        'Lässt sich kein Backup erstellen, bietet Heimro manchmal an, Daten für den Support zu teilen. Auch sie sind nicht verschlüsselt und verlassen dieses Gerät nur, wenn sie geteilt werden. Sie enthalten auch Kontaktdaten anderer Personen. Der Support löscht sie, sobald der Fall abgeschlossen ist, spätestens nach 30 Tagen.',
+        'Lässt sich kein Backup erstellen, bietet Heimro manchmal an, Daten für den Support zu teilen. Auch sie sind nicht verschlüsselt und verlassen dieses Gerät nur, wenn sie geteilt werden. Sie enthalten alles, was Heimro auf diesem Gerät von den Daten findet, auch Kontaktdaten anderer Personen, den Papierkorb, den Änderungsverlauf, ältere Daten und Reste endgültig gelöschter Einträge. Der Support löscht sie, sobald der Fall abgeschlossen ist, spätestens nach 30 Tagen.',
     },
     create: 'Backup erstellen',
     waiting:

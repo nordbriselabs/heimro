@@ -1,8 +1,9 @@
 /**
  * The privacy text at the end of the backup screen (#292, ADR-0012 §11, ADR-0034 §4, ADR-0054): what is in a
- * backup and who can read it, how many copies are on the device now and how long they stay, and what holds
- * for support data. The numbers are those of the lists above it, so the user finds and deletes there what is
- * counted here. What no list shows is named without a number.
+ * backup and who can read it, what the device backup of the system holds (ADR-0010, ADR-0039), how many
+ * copies are on the device now and how long they stay, and what holds for support data. The numbers are those
+ * of the lists above it, so the user finds and deletes there what is counted here. What no list shows is
+ * named without a number.
  */
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
@@ -29,11 +30,14 @@ export function PrivacySection(props: PrivacySectionProps) {
       </Text>
       <Text>{t('backup.privacy.content')}</Text>
       <Text>{t('backup.privacy.leaves')}</Text>
+      <Text>{t('backup.privacy.deviceBackupIos')}</Text>
+      <Text>{t('backup.privacy.deviceBackupAndroid')}</Text>
       {onDeviceLines(props, t).map((line) => (
         <Text key={line}>{line}</Text>
       ))}
       <Text>{t('backup.privacy.stays')}</Text>
       <Text>{t('backup.privacy.notCounted')}</Text>
+      <Text>{t('backup.privacy.updateCopies')}</Text>
       <Text>{t('backup.privacy.holdsDeleted')}</Text>
       <Text>{t('backup.privacy.support')}</Text>
     </View>
