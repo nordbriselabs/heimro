@@ -4,7 +4,7 @@
  * repair after a restore that was cut off is `expo-restore-recovery.ts`. `startLiveRestore` is the entry
  * for the screens: it shows the restore over the whole app (`shown-restore.ts`).
  *
- * **Nothing in `app/` or `features/` may call it yet**: the restore screen comes with #289.
+ * **Nothing in `app/` or `features/` may call it yet**: the button comes with #516.
  *
  * **Loading.** Importing this file opens nothing and loads no native module of `modules/`. A run loads
  * `StoredFileStat` only under the data lock, after the database slot let the restore start, so a module
@@ -33,6 +33,7 @@ import { appFileSaveGuard } from '../files/file-save-guard';
 import type { FileStat } from '../files/file-stat';
 import { lazyFileStat } from '../files/lazy-file-stat';
 import { resetCountersOfReplacedData } from '../housekeeping/replaced-data-counters';
+import type { CancelSignal } from './backup-service';
 import { appDataLock } from './data-lock';
 import { createExpoManualBackupFiles } from './expo-backup-steps';
 import {
@@ -94,6 +95,16 @@ export interface LiveRestoreRequest {
   readonly onStuck: () => void;
 }
 
+/** What a screen passes to `startLiveRestore`; the view of the running restore adds the rest. */
+export interface StartLiveRestoreRequest extends Pick<LiveRestoreRequest, 'picked' | 'source'> {
+  /**
+   * Makes the questions once the restore starts, since only then its signal exists
+   * (`liveFolderFallbackQuestions`). After a cancel no further dialog may come: the data lock is held
+   * until the question settles.
+   */
+  readonly questions: (signal: CancelSignal) => LiveRestoreRequest['questions'];
+}
+
 /** How a restore on the device ended. */
 export interface LiveRestoreResult {
   readonly outcome:
@@ -142,13 +153,14 @@ export async function unlessStuck(
  *   repair runs behind its notice. The two never lie over each other.
  */
 export function startLiveRestore(
-  request: Omit<LiveRestoreRequest, keyof RestoreProgress>,
+  { picked, source, questions }: StartLiveRestoreRequest,
   actions: RestoreCallerActions,
 ): Promise<LiveRestoreResult | null> | null {
-  return showLiveRestore((progress) => runLiveRestore({ ...request, ...progress }), {
-    withoutData: false,
-    actions,
-  });
+  return showLiveRestore(
+    (progress) =>
+      runLiveRestore({ ...progress, picked, source, questions: questions(progress.signal) }),
+    { withoutData: false, actions },
+  );
 }
 
 /** Shows `run` as `startLiveRestore` says. */

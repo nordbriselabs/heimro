@@ -14,7 +14,7 @@ import {
 import { findShareableManualBackups } from './previous-manual-backup';
 import type { FolderFallbackQuestions } from './restore-folder-fallback';
 
-/** The questions of one restore; `signal` is its cancel. */
+/** The questions of one restore; `signal` is its cancel, which `startLiveRestore` gives. */
 export function liveFolderFallbackQuestions(
   signal: CancelSignal,
   texts: FolderFallbackTextDeps,

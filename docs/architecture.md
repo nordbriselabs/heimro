@@ -395,7 +395,7 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   restore or may have finished it.
 - **The restore on the device (#366):** `runLiveRestore` (`apps/heimro/services/backup/expo-restore.ts`)
   runs `runRestore` over the device adapters, the app's data lock, open-save guard and restart latch,
-  and `createHomeDatabaseStart`. No screen calls it yet (#289; a test checks that). R2 and R9 get the
+  and `createHomeDatabaseStart`. No screen calls it yet (#516; a test checks that). R2 and R9 get the
   same `BackupExclusion`. Every report, R8's included, is logged in development builds only and only
   through `loggableRecoveryReport`. A check that hangs, or an open or close of a connection that does
   not end within a minute (`stuck-call.ts`), never settles and keeps the data lock. `stuck-check.ts`
@@ -409,7 +409,9 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   and Fast Refresh. Below it nothing takes touches or is read out, the back button does nothing, and
   `app/+native-intent.ts` drops links. The user can cancel there until the marker, also while the restore
   waits. The result has a message of its own for every outcome (`restore-result-message.ts`, #512); most of
-  its buttons get their action from who started the restore. The slot also counts failures in a row until
+  its buttons get their action from who started the restore. That caller also passes how to make the second
+  question (`expo-folder-fallback-questions.ts`), which gets the signal of this cancel, so no further dialog
+  comes after it (#516). The slot also counts failures in a row until
   the user leaves the restore (ADR-0030 §2.3). The cover is never drawn together with the
   notice of the start repair: no restore starts while that is shown, and the result of a repair and the
   notice about an interrupted restore wait until the restore was confirmed. An untold "restored" of the
@@ -454,7 +456,8 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   in use as a set in memory; each sweep of the folder spares them, runs before and after every pick
   and at every start (step 1b), and so also takes a copy that was cut off when the system ended the
   app. `services/backup/backup-file-choice.ts` keeps the copy of a chosen backup until its restore has
-  ended, or longer if the failure offers "Erneut versuchen". No screen uses it yet (#289).
+  ended, or longer if the failure offers "Erneut versuchen". Once the copy was given up, no restore starts
+  from it any more. No screen uses it yet (#516).
 - **Photos (ADR-0027):** camera (`expo-camera`) and gallery (`expo-image-picker`) images go
   through `expo-image-manipulator` (upright, long edge ≤ 3000 px, JPEG 0.85), then a pure
   TypeScript step in `apps/heimro/domain/photos/` keeps only the JFIF, ICC and Adobe segments,

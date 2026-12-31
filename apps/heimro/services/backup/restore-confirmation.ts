@@ -23,6 +23,7 @@ import type { RestoreSource } from './restore-swap';
 import { SafetyBackupCopyError } from './safety-backup-copy';
 import type { SafetyBackupEntry, SafetyBackupList } from './safety-backup-list';
 import { askShareFirst, type QuestionText } from './share-first-question';
+import { CheckStuckError } from './stuck-check';
 
 /** What the texts are built with. */
 export interface RestoreConfirmationTextDeps {
@@ -160,12 +161,18 @@ function dateLine(
     : t('restoreConfirmation.previous.dated', { moment: formatMoment(date.at) });
 }
 
-/** The texts of the backup screen for the same errors (`safety-backup-section.tsx`). */
+/**
+ * The texts of the backup screen for the same errors (`safety-backup-section.tsx`,
+ * `safety-backups-section.tsx`).
+ */
 function shareFailure(
   error: unknown,
   { t, formatNumber }: RestoreConfirmationTextDeps,
 ): QuestionText {
   const title = t('backup.safety.failed.title');
+  if (error instanceof CheckStuckError) {
+    return { title, lines: [t('backup.safety.list.checkStuck')] };
+  }
   if (!(error instanceof SafetyBackupCopyError)) {
     return { title, lines: [t('backup.safety.failed.notShared')] };
   }

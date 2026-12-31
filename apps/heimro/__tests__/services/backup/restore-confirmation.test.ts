@@ -13,6 +13,7 @@ import type {
   SafetyBackupEntry,
   SafetyBackupList,
 } from '../../../services/backup/safety-backup-list';
+import { CheckStuckError } from '../../../services/backup/stuck-check';
 import type { AskDialog, Dialog } from '../../../services/dialog';
 
 // The confirmation before a restore (#511). Synthetic data only.
@@ -217,6 +218,8 @@ describe('sharing the earlier safety backup first', () => {
     [new SafetyBackupCopyError({ code: 'copy-failed' }), 'keine vollständige Kopie'],
     [new SafetyBackupCopyError({ code: 'not-as-shown' }), 'vielleicht ein anderes'],
     [new Error('/secret/path'), 'konnte das Teilen nicht öffnen'],
+    // Only closing the app helps then, so never a mere "Erneut teilen" (#709).
+    [new CheckStuckError(), `${RESTART}: die App-Übersicht öffnen`],
   ])('explains a failure and goes back to the question: %s', async (error, expected) => {
     const share = jest.fn(() => Promise.reject(error));
     const { confirmed, shown, reports } = await run(

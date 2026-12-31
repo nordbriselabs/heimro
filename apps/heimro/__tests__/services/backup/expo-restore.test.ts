@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, jest } from '@je
 import { sql } from 'drizzle-orm';
 
 import type { RepairResult } from '../../../services/app-start/app-start';
+import type { CancelSignal } from '../../../services/backup/backup-service';
 import { appDataLock } from '../../../services/backup/data-lock';
 import type { LiveRestoreRequest } from '../../../services/backup/expo-restore';
 import { raiseInterruptedRestoreNotice } from '../../../services/backup/restore-notice';
@@ -180,6 +181,12 @@ function request(overrides: Partial<LiveRestoreRequest> = {}) {
     onStuck: jest.fn<() => void>(),
     ...overrides,
   };
+}
+
+/** `request` for `startLiveRestore`, which makes the questions once it has the signal of the cancel. */
+function startRequest() {
+  const { picked, source, questions } = request();
+  return { picked, source, questions: () => questions };
 }
 
 const backupRequest = () => ({
@@ -456,7 +463,7 @@ describe('a restore started for the screens (#367)', () => {
     });
     onDataAccessRenewed(() => (atRenewal = shownRestore()));
 
-    const result = await startLiveRestore(request(), {});
+    const result = await startLiveRestore(startRequest(), {});
 
     expect(result?.outcome.status).toBe('restored');
     // The copy of a small file ends with its first chunk.
@@ -478,7 +485,7 @@ describe('a restore started for the screens (#367)', () => {
       const appStart = untoldRepair();
       if (failing.length > 0) before(failing, failWithPath);
 
-      const result = await startLiveRestore(request(), {});
+      const result = await startLiveRestore(startRequest(), {});
 
       const { outcome } = result ?? {};
       const isFinal = outcome !== undefined && 'restored' in outcome && outcome.restored;
@@ -495,7 +502,7 @@ describe('a restore started for the screens (#367)', () => {
     const appStart = untoldRepair('restored');
     before(failing, failWithPath);
 
-    const result = await startLiveRestore(request(), {});
+    const result = await startLiveRestore(startRequest(), {});
 
     expect(result?.outcome.status).toBe(end);
     expect(appStart.repairResult).toBeNull();
@@ -514,7 +521,7 @@ describe('a restore started for the screens (#367)', () => {
       raiseInterruptedRestoreNotice(notice);
       if (failing.length > 0) before(failing, failWithPath);
 
-      await startLiveRestore(request(), {});
+      await startLiveRestore(startRequest(), {});
 
       expect(globalThis.__nordbriseHeimroRestoreNotice?.pending).toBe(left);
     },
@@ -528,7 +535,7 @@ describe('a restore started for the screens (#367)', () => {
     );
     const entries = container().documentEntries();
     const isSettled = jest.fn();
-    const ended = startLiveRestore(request(), {});
+    const ended = startLiveRestore(startRequest(), {});
     void ended?.then(isSettled);
     await new Promise<void>((resolve) => setTimeout(() => resolve(), 5));
     expect(isSettled).not.toHaveBeenCalled();
@@ -547,11 +554,39 @@ describe('a restore started for the screens (#367)', () => {
     expect(shownNames()).toEqual([LIVE_NAME]);
   });
 
+  // Without it, a dialog with "Trotzdem ersetzen" could still come after "Abbrechen", and the data lock
+  // would stay held until it is closed.
+  it('gives the second question the signal of its own cancel', async () => {
+    failStart('unexpected', false);
+    // R8 finds no database in it, so it offers the folder fallback.
+    removeTree(inDocuments('data/home.db'));
+    writeBytes(inDocuments('data/home.db'), bytesOf('no database'.repeat(100)));
+    const entries = container().documentEntries();
+    const signals: CancelSignal[] = [];
+    const seen: boolean[] = [];
+    const ask = () => {
+      seen.push(...signals.map(({ aborted }) => aborted));
+      cancelShownRestore();
+      seen.push(...signals.map(({ aborted }) => aborted));
+      return Promise.resolve(true);
+    };
+    const questions = (signal: CancelSignal) => {
+      signals.push(signal);
+      return { 'no-handle': ask, unreadable: ask };
+    };
+
+    const result = await startLiveRestore({ ...startRequest(), questions }, {});
+
+    expect(seen).toEqual([false, true]);
+    expect(result?.outcome).toEqual({ status: 'cancelled' });
+    expect(container().documentEntries()).toEqual(entries);
+  });
+
   it('does not start while the start repair runs behind its notice', () => {
     const appStart = untoldRepair('restored');
     appStart.phase = { kind: 'repairing', noticeDrawn: () => undefined };
 
-    expect(startLiveRestore(request(), {})).toBeNull();
+    expect(startLiveRestore(startRequest(), {})).toBeNull();
 
     expect(shownRestore()).toBeNull();
     expect(appStart.repairResult).toBe('restored');
@@ -563,7 +598,7 @@ describe('a restore started for the screens (#367)', () => {
       uri: '/secret/no-file-uri',
     } as never);
 
-    expect(await startLiveRestore(request(), {})).toBeNull();
+    expect(await startLiveRestore(startRequest(), {})).toBeNull();
 
     documents.restore();
     expect(shownRestore()).toMatchObject({ kind: 'ended', result: null });

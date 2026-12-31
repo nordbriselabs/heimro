@@ -2523,8 +2523,9 @@ export const de = {
     kept: 'Beim Ersetzen bleiben die jetzigen Daten als Ordner auf diesem Gerät. Diese Version von Heimro kann sie aber nicht wieder öffnen, und wer die App löscht, löscht auch diesen Ordner.',
     cancelled: 'Beim Abbrechen bleiben die Daten, wie sie sind.',
     share: {
+      // The question lies over the running restore, where `backup.unencrypted` cannot be seen (ADR-0044).
       first:
-        'Auf diesem Gerät liegt ein selbst erstelltes Backup vom {{moment}}. Es zuerst teilen und sicher ablegen, zum Beispiel auf einem Computer.',
+        'Auf diesem Gerät liegt ein selbst erstelltes Backup vom {{moment}}. Es zuerst teilen und sicher ablegen, zum Beispiel auf einem Computer. Es ist nicht verschlüsselt: Wer die Datei hat, kann alles lesen.',
       // The restore holds the data lock, so nothing else can be shared from here.
       others:
         'Um etwas anderes zu teilen: abbrechen, auf dem Backup-Bildschirm teilen und die Wiederherstellung danach erneut starten.',
