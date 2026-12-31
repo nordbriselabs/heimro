@@ -1788,6 +1788,9 @@ export const de = {
       // After sharing one that a new backup may delete while the target app still reads it.
       waitForArrival:
         'Erst ein neues Backup erstellen, wenn die geteilte Datei am Ziel angekommen ist. Ein neues Backup kann ein früheres löschen, und die Übertragung könnte abbrechen.',
+      // Instead of it while the app knows of no share: one from before the page was opened may still run.
+      waitForArrivalIfShared:
+        'Falls ein Backup gerade erst geteilt wurde: Erst ein neues erstellen, wenn die Datei am Ziel angekommen ist. Ein neues Backup kann ein früheres löschen, und die Übertragung könnte abbrechen.',
       // Never an advice to delete: a short read error can show a real backup here.
       furtherCopies: {
         title: 'Weitere Kopien',
@@ -1880,7 +1883,7 @@ export const de = {
       nothing: {
         title: 'Nichts gelöscht',
         reload:
-          'Was in der Nachfrage stand, stimmt nicht mehr, oder Heimro konnte vor dem Löschen nicht sicher prüfen, was dort liegt. Heimro liest die Liste deshalb neu. Den Eintrag dort noch einmal ansehen und erst dann löschen.',
+          'Was in der Nachfrage stand, stimmt nicht mehr, oder Heimro konnte vor dem Löschen nicht sicher prüfen, was dort liegt. Heimro liest die Liste deshalb neu. Steht der Eintrag dort noch, ihn noch einmal ansehen und erst dann löschen.',
         cancelled:
           'Diese Seite wurde verlassen, bevor das Löschen begonnen hat. Zum Löschen noch einmal auf „Löschen“ tippen.',
         restartRequired:

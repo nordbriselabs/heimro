@@ -225,7 +225,9 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
     state of its own, never an empty list. A single unreadable folder only sets `mayHideCopies`, so the
     lists can be empty although a copy may be there. The backup screen's list
     (`kept-backups-section.tsx`, #509) shows this in every state of the screen and reads it again on focus
-    and after each backup (`use-kept-backups.ts`); `expo-kept-manual-backups.ts` wires it.
+    and after each backup (`use-kept-backups.ts`); `expo-kept-manual-backups.ts` wires it. The app remembers
+    a share only while the screen is open, so while a new backup may delete a copy, the list says to wait
+    for the transfer if one was just shared (#693).
   - **Missing files (#692):** the list also says of each unprotected copy whether it may hold a file missing
     now, only for the question before its delete; that protects nothing. For this every stored file is
     checked at each read, in short slices with pauses, so the screen stays responsive (`missing-files.ts`).

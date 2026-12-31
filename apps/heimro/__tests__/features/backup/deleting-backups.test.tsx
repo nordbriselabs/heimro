@@ -84,7 +84,9 @@ const SHARE_FIRST_ADVICE = 'das Backup teilen und an einem anderen Ort ablegen';
 const WAITING = /^Heimro löscht, sobald kein anderer Vorgang mehr läuft/;
 const FAILED = /^Heimro konnte das nicht vollständig löschen: /;
 const NOTHING = 'Nichts gelöscht';
-const CHANGED = /^Was in der Nachfrage stand, stimmt nicht mehr/;
+/** Also true if the entry is no longer in the list. */
+const CHANGED =
+  /^Was in der Nachfrage stand, stimmt nicht mehr.*Steht der Eintrag dort noch, ihn noch einmal ansehen und erst dann löschen[.]$/;
 const GONE = { status: 'done', remains: 'nothing' } as const;
 const ZIP_LEFT = { status: 'done', remains: 'zip' } as const;
 
