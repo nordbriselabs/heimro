@@ -13,7 +13,7 @@ export interface DeletionFacts {
   readonly takenAt: number;
   readonly kind: 'backup' | 'further-copy';
   readonly sizeInBytes: number | null;
-  /** It may be the last copy of a photo or document that is missing now. */
+  /** It may be the last copy of a photo or document that is missing now, protected or not. */
   readonly mayHoldMissingFiles: boolean;
   /** It is protected because nothing shows that it was made from the current, fully synced data. */
   readonly mayBeOtherData: boolean;
@@ -62,8 +62,7 @@ export function deletionFactsOf(
     takenAt,
     kind: backup === undefined ? 'further-copy' : 'backup',
     sizeInBytes,
-    mayHoldMissingFiles:
-      keepReasons.includes('may-hold-missing-files') || earlier?.mayHoldMissingFiles === true,
+    mayHoldMissingFiles: copy.mayHoldMissingFiles || earlier?.mayHoldMissingFiles === true,
     mayBeOtherData:
       keepReasons.some((reason) => reason !== 'may-hold-missing-files') ||
       earlier?.mayBeOtherData === true,

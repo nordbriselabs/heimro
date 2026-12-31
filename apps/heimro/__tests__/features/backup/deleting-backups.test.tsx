@@ -254,6 +254,21 @@ describe('the question before a delete', () => {
     expect(question()).toContain(SHARE_FIRST_ADVICE);
   });
 
+  // #692
+  it('warns the same for one without protection, which the list does not call protected', async () => {
+    await openWith([keptBackupsOf([{ ...FIRST, mayHoldMissingFiles: true }, SECOND])]);
+    expect(screen.queryByText(/^Bleibt auf diesem Gerät/)).toBeNull();
+
+    await press(DELETE_FIRST);
+    expect(question()).toContain(LAST_COPY);
+    expect(question()).toContain(SHARE_FIRST_ADVICE);
+    expect(question()).not.toContain(OTHER_DATA);
+    await alert.press('Abbrechen');
+
+    await press(DELETE_SECOND);
+    expect(question()).not.toContain(LAST_COPY);
+  });
+
   it('shows all warnings if a protected one from normal mode leaves one from safe mode', async () => {
     const all = ['may-hold-missing-files', 'from-other-data'] as const;
     const kept = keptBackupsOf([

@@ -14,6 +14,7 @@ import { shareAsync } from 'expo-sharing';
 
 import { appDataLock } from '../../../services/backup/data-lock';
 import type { CancelSignal } from '../../../services/backup/backup-service';
+import { deletionFactsOf, type DeletionFacts } from '../../../services/backup/deletion-facts';
 import type { BackupPhase, CreateBackupOutcome } from '../../../services/backup/manual-backup';
 import { holdRestoreRecoveryFailed } from '../../../services/database/hold-restore-recovery-failed';
 import {
@@ -78,6 +79,9 @@ const service = jest.requireActual<Service>('../../../services/backup/expo-manua
 const { isLiveDataOpen, keptLiveManualBackups } = jest.requireActual<
   typeof import('../../../services/backup/expo-kept-manual-backups')
 >('../../../services/backup/expo-kept-manual-backups');
+const { deleteLiveManualBackup } = jest.requireActual<
+  typeof import('../../../services/backup/expo-shown-backup-deletion')
+>('../../../services/backup/expo-shown-backup-deletion');
 const supportData = jest.requireActual<typeof import('../../../services/backup/expo-support-data')>(
   '../../../services/backup/expo-support-data',
 );
@@ -953,6 +957,121 @@ describe('the list of backups', () => {
 
     expect(await reasonsOf(1000)).toEqual(BOTH);
     expect(await reasonsOf(2000)).toEqual(BOTH);
+  });
+
+  /** What the question before the delete of the only backup in the list says now. */
+  async function factsOfOnlyBackup(): Promise<DeletionFacts> {
+    const kept = await readList();
+    const facts = deletionFactsOf(kept, kept.shown.backups[0] ?? 0, { isDataOpen: true });
+    if (kept.backups.length !== 1 || facts === null) throw new Error('test: expected one backup');
+    return facts;
+  }
+
+  async function deleteConfirmed(facts: DeletionFacts) {
+    const shown = { backups: [facts.takenAt], furtherCopies: [] };
+    return deleteLiveManualBackup({ facts, shown, signal: { aborted: false } });
+  }
+
+  const photoFile = (id: string): string => inDocuments(`data/files/photo/${id}.jpg`);
+
+  // #692: the backup was made before the photo went missing, so it has no `keep.mark`.
+  it('warns of a photo missing since the last backup, and reads again if it learns that late', async () => {
+    service.liveNoBackupReason();
+    seed();
+    const { zipPath } = createdBackup(await service.createLiveManualBackup(request()));
+    // One photo is missing all along, but this backup does not hold it.
+    const before = await factsOfOnlyBackup();
+    expect(before).toMatchObject({ mayHoldMissingFiles: false, mayBeOtherData: false });
+
+    removeTree(photoFile(PHOTO_ID));
+    const entries = container().documentEntries();
+    await expect(deleteConfirmed(before)).resolves.toEqual({ status: 'reload' });
+    expect(container().documentEntries()).toEqual(entries);
+    expect(isIntact(zipPath)).toBe(true);
+
+    // The next question has the warning, and then the delete goes through.
+    const now = await factsOfOnlyBackup();
+    expect(now).toMatchObject({ mayHoldMissingFiles: true, mayBeOtherData: false });
+    expect(await reasonsOf(now.takenAt)).toEqual([]);
+    expect(container().documentEntries()).toEqual(entries);
+    await expect(deleteConfirmed(now)).resolves.toEqual({ status: 'done', remains: 'nothing' });
+  });
+
+  it('does not warn while no file is missing', async () => {
+    service.liveNoBackupReason();
+    seed();
+    writeBytes(photoFile(MISSING_PHOTO_ID), PHOTO_BYTES);
+    await service.createLiveManualBackup(request());
+
+    const facts = await factsOfOnlyBackup();
+
+    expect(facts.mayHoldMissingFiles).toBe(false);
+    await expect(deleteConfirmed(facts)).resolves.toEqual({ status: 'done', remains: 'nothing' });
+  });
+
+  // ADR-0034 §4: nothing that stays unknown may keep the user from deleting.
+  it('warns and still deletes if the missing files can never be told', async () => {
+    service.liveNoBackupReason();
+    seed();
+    await service.createLiveManualBackup(request());
+    execute(sql`UPDATE photo SET file_path = 'Photo/A.jpg' WHERE id = ${PHOTO_ID}`);
+
+    const facts = await factsOfOnlyBackup();
+
+    expect(facts.mayHoldMissingFiles).toBe(true);
+    await expect(deleteConfirmed(facts)).resolves.toEqual({ status: 'done', remains: 'nothing' });
+  });
+
+  /** Lets the search pause after every file, and runs `change` in its first pause. */
+  async function readWithPauses(change: () => void) {
+    let now = 0;
+    const clock = jest.spyOn(Date, 'now').mockImplementation(() => (now += 1000));
+    const reading = readList();
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    change();
+    const kept = await reading;
+    clock.mockRestore();
+    return kept;
+  }
+
+  it('does not count a photo deleted for good while it looks for missing files', async () => {
+    service.liveNoBackupReason();
+    seed();
+    writeBytes(photoFile(MISSING_PHOTO_ID), PHOTO_BYTES);
+    await service.createLiveManualBackup(request());
+
+    // The search checks the files in order, so it has not come to this one yet.
+    const { backups } = await readWithPauses(() => {
+      execute(sql`DELETE FROM photo WHERE id = ${MISSING_PHOTO_ID}`);
+      removeTree(photoFile(MISSING_PHOTO_ID));
+    });
+
+    expect(backups).toMatchObject([{ mayHoldMissingFiles: false }]);
+  });
+
+  it('warns if another start took the slot while it looked for missing files', async () => {
+    service.liveNoBackupReason();
+    seed();
+    writeBytes(photoFile(MISSING_PHOTO_ID), PHOTO_BYTES);
+    await service.createLiveManualBackup(request());
+    const started = heldDatabase();
+    if (started === undefined) throw new Error('test: no start');
+
+    const { backups } = await readWithPauses(() => void releaseDatabase());
+    holdDatabase(started);
+
+    expect(backups).toMatchObject([{ mayHoldMissingFiles: true }]);
+  });
+
+  it('looks for no missing files without a backup', async () => {
+    service.liveNoBackupReason();
+    seed();
+    execute(sql`UPDATE photo SET file_path = 'Photo/A.jpg' WHERE id = ${PHOTO_ID}`);
+    const clock = jest.spyOn(Date, 'now');
+
+    expect(await readList()).toMatchObject({ backups: [], furtherCopies: [] });
+
+    expect(clock).not.toHaveBeenCalled();
   });
 
   // The screen names the deinstallation only while the data is open (ADR-0051 §5).
