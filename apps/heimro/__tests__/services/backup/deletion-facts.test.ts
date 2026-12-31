@@ -1,11 +1,13 @@
 import { describe, expect, it } from '@jest/globals';
 
 import {
+  confirmationStillHolds,
   deletionFactsOf,
   factsStillHold,
   type DeletionFacts,
 } from '../../../services/backup/deletion-facts';
-import { keptBackupsOf } from '../../../test-support/kept-backups';
+import type { KeptManualBackups } from '../../../services/backup/kept-manual-backups';
+import { keptBackupsOf, type KeptBackupInput } from '../../../test-support/kept-backups';
 
 // What the question before a delete says, and whether it still holds later. Synthetic data only.
 
@@ -20,6 +22,7 @@ const FACTS: DeletionFacts = {
   mayBeOtherData: false,
   fromNormalMode: true,
   leavesOneWithoutMark: false,
+  leavesNoReadableBackup: false,
   others: { backups: 1, furtherCopies: 1 },
   mayHideCopies: false,
   isDataOpen: true,
@@ -43,6 +46,7 @@ describe('deletionFactsOf', () => {
       kind: 'further-copy',
       sizeInBytes: 7,
       fromNormalMode: false,
+      leavesNoReadableBackup: true,
       others: { backups: 1, furtherCopies: 0 },
       mayHideCopies: true,
       isDataOpen: false,
@@ -76,6 +80,30 @@ describe('deletionFactsOf', () => {
     expect(deletionFactsOf(kept, 1000, OPEN)?.leavesOneWithoutMark).toBe(expected);
   });
 
+  it.each<[string, readonly KeptBackupInput[], boolean]>([
+    ['one that cannot be read', [backup(2000)], true],
+    ['none at all', [], false],
+    ['one of each', [backup(2000), { takenAt: 3000, shareablePath: '/3000.zip' }], false],
+  ])('knows whether one that can be read stays: %s', (_case, others, expected) => {
+    // Whether the chosen one can be read right now does not matter: that may be a short read error.
+    for (const shareablePath of ['/1000.zip', null]) {
+      const kept = keptBackupsOf([{ takenAt: 1000, shareablePath }, ...others]);
+
+      expect(deletionFactsOf(kept, 1000, OPEN)?.leavesNoReadableBackup).toBe(expected);
+    }
+  });
+
+  it.each<[string, readonly KeptBackupInput[], boolean]>([
+    ['is none that can be read', [backup(2000)], true],
+    // A short read error can make a good backup look like one (ADR-0034 §7).
+    ['does not count as one that cannot', [], false],
+  ])('knows that a further copy %s', (_case, others, expected) => {
+    const furtherCopies = [{ takenAt: 3000, sizeInBytes: 1 }];
+    const kept = keptBackupsOf([backup(1000), ...others], { furtherCopies });
+
+    expect(deletionFactsOf(kept, 1000, OPEN)?.leavesNoReadableBackup).toBe(expected);
+  });
+
   it('keeps the warnings of a delete that failed after it took the markers', () => {
     const earlier = { ...FACTS, mayHoldMissingFiles: true, mayBeOtherData: true };
     const kept = keptBackupsOf([
@@ -94,26 +122,50 @@ describe('deletionFactsOf', () => {
   });
 });
 
+describe('confirmationStillHolds', () => {
+  const other = { takenAt: 2000, shareablePath: '/2000.zip' };
+
+  it('compares with the list as it is now', () => {
+    const kept = keptBackupsOf([backup(1000), other], {
+      furtherCopies: [{ takenAt: 3000, sizeInBytes: 1 }],
+    });
+
+    expect(confirmationStillHolds(FACTS, kept, OPEN)).toBe(true);
+    expect(confirmationStillHolds(FACTS, kept, { isDataOpen: false })).toBe(false);
+  });
+
+  it.each<[string, KeptManualBackups, boolean]>([
+    ['nothing could be read (ADR-0034 §7)', { status: 'unreadable' }, true],
+    ['it is gone', keptBackupsOf([other]), true],
+    ['a folder could not be read', keptBackupsOf([other], { mayHideCopies: true }), false],
+  ])('knows why the entry is not in the list: %s', (_case, kept, expected) => {
+    for (const mayHideCopies of [false, true]) {
+      expect(confirmationStillHolds({ ...FACTS, mayHideCopies }, kept, OPEN)).toBe(expected);
+    }
+  });
+});
+
 describe('factsStillHold', () => {
   const said: DeletionFacts = {
     ...FACTS,
     mayHoldMissingFiles: true,
     mayBeOtherData: true,
     leavesOneWithoutMark: true,
+    leavesNoReadableBackup: true,
     mayHideCopies: true,
     isDataOpen: false,
   };
 
-  it('is true for the same, for fewer warnings and without the entry', () => {
+  it('is true for the same and for fewer warnings', () => {
     expect(factsStillHold(FACTS, FACTS)).toBe(true);
     expect(factsStillHold(said, FACTS)).toBe(true);
-    expect(factsStillHold(FACTS, null)).toBe(true);
   });
 
   it.each([
     'mayHoldMissingFiles',
     'mayBeOtherData',
     'leavesOneWithoutMark',
+    'leavesNoReadableBackup',
     'mayHideCopies',
     'isDataOpen',
   ] as const)('is false once %s was not said', (fact) => {

@@ -75,6 +75,8 @@ const LAST_COPY = 'die letzte Kopie eines Fotos oder Dokuments';
 const OTHER_DATA = 'stammt vielleicht aus anderen Daten';
 const NOWHERE_ELSE = 'Vielleicht liegen diese Einträge, Fotos und Dokumente sonst nirgends';
 const NOT_ALL_RESTORABLE = 'mit dieser Version von Heimro vielleicht nicht jedes wiederherstellen';
+const NONE_READABLE = 'ist kein Backup, das Heimro gerade fehlerfrei lesen kann';
+const WAIT_FOR_ARRIVAL = 'Erst löschen, wenn die Datei am Ziel angekommen ist';
 const DATA_NOT_OPEN = 'Heimro hat die Daten gerade nicht geöffnet';
 const FOR_GOOD = 'Das Löschen lässt sich nicht rückgängig machen';
 const HOLDS_DELETED = 'kann Einträge enthalten, die inzwischen endgültig gelöscht sind';
@@ -294,14 +296,19 @@ describe('the question before a delete', () => {
     expect(screen.getByText(`Kopie vom ${COPY_MOMENT} ist gelöscht.`)).toBeOnTheScreen();
   });
 
-  it('asks to wait for the transfer of one that was just shared', async () => {
-    await openWith([keptBackupsOf([{ ...FIRST, keepReasons: ['from-other-data'] }])]);
+  // An app may still read it after this screen was closed and opened again.
+  it('names a running transfer for each one that can be shared, also on a new screen', async () => {
+    const kept = keptBackupsOf([{ ...SECOND, shareablePath: null }, FIRST]);
+    const { unmount } = await openWith([kept]);
     await press(SHARE_FIRST);
+    await unmount();
+    await openWith([kept]);
 
     await press(DELETE_FIRST);
-
-    expect(question()).toContain('Erst löschen, wenn die Datei am Ziel angekommen ist');
-    expect(question()).not.toContain(SHARE_FIRST_ADVICE);
+    expect(question()).toContain(WAIT_FOR_ARRIVAL);
+    await alert.press('Abbrechen');
+    await press(DELETE_SECOND);
+    expect(question()).not.toContain(WAIT_FOR_ARRIVAL);
   });
 });
 
@@ -627,6 +634,18 @@ describe('over the files on the device (ADR-0034 §7)', () => {
     expect(files.bytesOf(zipOf(THIRD_MS))).toEqual(storedZip());
   });
 
+  it('warns before the only intact backup next to one that was cut short', async () => {
+    const files = twoBackups();
+    files.addFile(zipOf(SECOND_MS), cutShortZip());
+    await openOver(files);
+
+    await press(DELETE_FIRST);
+
+    expect(question()).toContain('1 weiteres Backup bleibt auf diesem Gerät.');
+    expect(question()).toContain(NONE_READABLE);
+    expect(question()).toContain(SHARE_FIRST_ADVICE);
+  });
+
   it("the user's choice holds: a marker that cannot be judged costs the kept one nothing", async () => {
     const files = twoBackups();
     await openOver(files);
@@ -717,6 +736,9 @@ describe('over the files on the device (ADR-0034 §7)', () => {
   it.each<[string, (files: FakeLeftoverFiles) => void]>([
     ['protected the chosen one', (files) => files.addFile(inFolder(FIRST_MS, 'keep.mark'))],
     ['took the copy that was to stay', (files) => files.removeDirectory(`${MANUAL}/${SECOND_MS}`)],
+    ['left the other one cut short', (files) => files.addFile(zipOf(SECOND_MS), cutShortZip())],
+    // So nobody can tell whether the backup protected it.
+    ['ended as it became unreadable', (files) => files.failOn('list', `${MANUAL}/${FIRST_MS}`)],
   ])('deletes nothing if the backup it waited for %s', async (_case, change) => {
     const files = twoBackups();
     await openOver(files);

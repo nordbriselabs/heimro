@@ -920,6 +920,21 @@ describe('the list of backups', () => {
     expect(container().documentEntries()).toEqual(before);
   });
 
+  it('names no missing files for a further copy of other data while none is missing', async () => {
+    service.liveNoBackupReason();
+    seed();
+    writeBytes(inDocuments(`data/files/photo/${MISSING_PHOTO_ID}.jpg`), PHOTO_BYTES);
+    makeBackupsFolder();
+    addProtected(1000, PHOTO_ID, `origin-${PROPERTY_ID}-synced.mark`);
+    // The app cannot judge a folder with a link in place of the marker.
+    makeLink(inDocuments('backups/manual/1000/normal-mode.mark'), inDocuments('data'));
+
+    const { backups, furtherCopies } = await readList();
+
+    expect(backups).toEqual([]);
+    expect(furtherCopies).toMatchObject([{ takenAt: 1000, keepReasons: ['from-other-data'] }]);
+  });
+
   it.each([
     [
       'a stored path breaks the rule',

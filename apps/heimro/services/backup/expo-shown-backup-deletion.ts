@@ -7,7 +7,7 @@ import { loadStoredFileStat } from '../../modules/stored-file-stat';
 import { heldDatabase } from '../database/live-database-slot';
 import { reportBackupInDevelopment, type CancelSignal } from './backup-service';
 import { appDataLock } from './data-lock';
-import { deletionFactsOf, factsStillHold, type DeletionFacts } from './deletion-facts';
+import { confirmationStillHolds, type DeletionFacts } from './deletion-facts';
 import { isLiveDataOpen, keptLiveManualBackups } from './expo-kept-manual-backups';
 import { createExpoLeftoverFiles } from './expo-leftover-files';
 import {
@@ -47,18 +47,16 @@ export async function deleteLiveManualBackup({
   signal,
 }: BackupDeleteRequest): Promise<LiveBackupDeletion> {
   if (checkIsStuck()) return { status: 'check-stuck' };
-  const { takenAt } = facts;
   const options = {
     lock: appDataLock(),
     heldStart: () => heldDatabase(),
     files: createExpoLeftoverFiles(loadStoredFileStat),
     report: reportBackupInDevelopment,
-    takenAt,
+    takenAt: facts.takenAt,
     confirmation: {
       stillHolds: async () => {
         const kept = await keptLiveManualBackups();
-        const isDataOpen = isLiveDataOpen();
-        return factsStillHold(facts, deletionFactsOf(kept, takenAt, { isDataOpen }));
+        return confirmationStillHolds(facts, kept, { isDataOpen: isLiveDataOpen() });
       },
       isCancelled: () => signal.aborted || checkIsStuck(),
     },

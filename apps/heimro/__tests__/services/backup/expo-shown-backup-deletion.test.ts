@@ -50,6 +50,7 @@ const FACTS: DeletionFacts = {
   mayBeOtherData: false,
   fromNormalMode: true,
   leavesOneWithoutMark: false,
+  leavesNoReadableBackup: false,
   others: { backups: 0, furtherCopies: 1 },
   mayHideCopies: false,
   isDataOpen: true,

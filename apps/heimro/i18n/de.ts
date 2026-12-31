@@ -1839,10 +1839,14 @@ export const de = {
         // A backup without `normal-mode.mark` stays. Never that the chosen one can surely be restored.
         leavesOneWithoutMark:
           'Achtung: Von den Backups, die bleiben, lässt sich mit dieser Version von Heimro vielleicht nicht jedes wiederherstellen.',
+        // Backups stay, but none that ends intact.
+        leavesNoReadableBackup:
+          'Achtung: Unter den Einträgen, die danach in der Liste bleiben, ist kein Backup, das Heimro gerade fehlerfrei lesen kann. Vielleicht lässt sich keiner davon wiederherstellen.',
         forGood:
           'Das Löschen lässt sich nicht rückgängig machen. Was nur darin gespeichert ist, geht endgültig verloren.',
+        // For every backup that can be shared: the app cannot know whether another one still reads it.
         waitForArrival:
-          'Dieses Backup wurde vor Kurzem geteilt. Erst löschen, wenn die Datei am Ziel angekommen ist, sonst könnte die Übertragung abbrechen.',
+          'Falls dieses Backup gerade erst geteilt wurde: Erst löschen, wenn die Datei am Ziel angekommen ist, sonst könnte die Übertragung abbrechen.',
         shareFirst:
           'Soll etwas davon erhalten bleiben: abbrechen, das Backup teilen und an einem anderen Ort ablegen.',
         backupsStay_one: '{{count}} weiteres Backup bleibt auf diesem Gerät.',

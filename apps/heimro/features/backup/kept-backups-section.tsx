@@ -81,10 +81,10 @@ export function KeptBackupsSection(props: KeptBackupsSectionProps) {
     const earlier = deletion.failedFacts(takenAt);
     const facts = deletionFactsOf(kept, takenAt, { isDataOpen: state.isDataOpen, earlier });
     if (facts === null) return;
-    const zipPath = backups.find((backup) => backup.takenAt === takenAt)?.shareablePath ?? null;
-    const canShare = zipPath === null ? 'not-possible' : 'possible';
-    const sharing = zipPath !== null && progress.shared.includes(zipPath) ? 'shared' : canShare;
-    deletion.start({ facts, shown: kept.shown, question: deletionQuestion(facts, sharing, t) });
+    const canShare = backups.some(
+      (backup) => backup.takenAt === takenAt && backup.shareablePath !== null,
+    );
+    deletion.start({ facts, shown: kept.shown, question: deletionQuestion(facts, canShare, t) });
   };
   const deleteAgain = (facts: DeletionFacts): void => {
     if (kept?.status === 'read') deletion.start({ facts, shown: kept.shown, question: null });

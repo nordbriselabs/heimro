@@ -21,6 +21,12 @@ export interface DeletionFacts {
   readonly fromNormalMode: boolean;
   /** It has that mark, and a backup without it stays (ADR-0034 §4). */
   readonly leavesOneWithoutMark: boolean;
+  /**
+   * Backups stay, but none that ends intact, so none the app can share or restore. Set whether or not the
+   * chosen one ends intact: it may be unreadable only for a moment. Not set if only further copies stay:
+   * the app cannot check those, and a short read error can make one of a good backup (ADR-0034 §7).
+   */
+  readonly leavesNoReadableBackup: boolean;
   /** How many of the shown backups and further copies stay. */
   readonly others: KeptCopy['others'];
   /** There may be copies that are not in the list, so more than `others` may stay. */
@@ -51,6 +57,7 @@ export function deletionFactsOf(
   if (copy === undefined) return null;
   const { sizeInBytes, keepReasons, others } = copy;
   const fromNormalMode = backup?.fromNormalMode === true || earlier?.fromNormalMode === true;
+  const otherBackups = kept.backups.filter((other) => other.takenAt !== takenAt);
   return {
     takenAt,
     kind: backup === undefined ? 'further-copy' : 'backup',
@@ -61,9 +68,9 @@ export function deletionFactsOf(
       keepReasons.some((reason) => reason !== 'may-hold-missing-files') ||
       earlier?.mayBeOtherData === true,
     fromNormalMode,
-    leavesOneWithoutMark:
-      fromNormalMode &&
-      kept.backups.some((other) => other.takenAt !== takenAt && !other.fromNormalMode),
+    leavesOneWithoutMark: fromNormalMode && otherBackups.some((other) => !other.fromNormalMode),
+    leavesNoReadableBackup:
+      otherBackups.length > 0 && otherBackups.every(({ shareablePath }) => shareablePath === null),
     others,
     mayHideCopies: kept.mayHideCopies,
     isDataOpen,
@@ -71,19 +78,34 @@ export function deletionFactsOf(
 }
 
 /**
- * Whether a confirmation that said `confirmed` is still true with what is on the device `now`: it lacks
- * no warning, and as many copies stay as it said. A copy may have moved from one list to the other: a
- * short read error does that (ADR-0034 §7 "The user's choice holds").
- *
- * True without `now`: the entry is gone or cannot be read, so nothing speaks against what was said, and
- * the delete goes by its own rules (ADR-0034 §4).
+ * Whether a confirmation that said `confirmed` is still true with the list as it is now, `kept`. If the
+ * entry is not in it, that depends on why:
+ * - Nothing could be read: true. The user can still delete the chosen folder (ADR-0034 §7).
+ * - It is gone, since every folder could be read: true, and the delete goes by its own rules (§4).
+ * - Some folder could not be read: false. It may be the chosen one, and nobody knows whether that was
+ *   protected in the meantime.
  */
-export function factsStillHold(confirmed: DeletionFacts, now: DeletionFacts | null): boolean {
-  if (now === null) return true;
+export function confirmationStillHolds(
+  confirmed: DeletionFacts,
+  kept: KeptManualBackups,
+  context: Pick<DeletionFactsContext, 'isDataOpen'>,
+): boolean {
+  if (kept.status === 'unreadable') return true;
+  const now = deletionFactsOf(kept, confirmed.takenAt, context);
+  return now === null ? !kept.mayHideCopies : factsStillHold(confirmed, now);
+}
+
+/**
+ * Whether `confirmed` is still true with the facts `now`: it lacks no warning, and as many copies stay as
+ * it said. A copy may have moved from one list to the other: a short read error does that (ADR-0034 §7
+ * "The user's choice holds").
+ */
+export function factsStillHold(confirmed: DeletionFacts, now: DeletionFacts): boolean {
   return (
     (confirmed.mayHoldMissingFiles || !now.mayHoldMissingFiles) &&
     (confirmed.mayBeOtherData || !now.mayBeOtherData) &&
     (confirmed.leavesOneWithoutMark || !now.leavesOneWithoutMark) &&
+    (confirmed.leavesNoReadableBackup || !now.leavesNoReadableBackup) &&
     (confirmed.mayHideCopies || !now.mayHideCopies) &&
     (now.isDataOpen || !confirmed.isDataOpen) &&
     stayingAfter(confirmed) === stayingAfter(now)

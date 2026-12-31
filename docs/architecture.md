@@ -216,8 +216,9 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   - **Deleting from the list (#513):** `use-deletion.ts` asks first, with every warning that applies
     (`deletion-texts.ts`), then `expo-shown-backup-deletion.ts` waits for the data lock. Under it the list is
     read once more: if what the question said is no longer true (`deletion-facts.ts`), such as a new
-    `keep.mark` or a copy that was to stay and is gone, nothing is deleted. Leaving the screen before the
-    delete began calls it off, and so does a backup or restore that hangs (`stuck-check.ts`).
+    `keep.mark`, a copy that was to stay and is gone, or a chosen folder that cannot be read right now,
+    nothing is deleted. Leaving the screen before the delete began calls it off, and so does a backup or
+    restore that hangs (`stuck-check.ts`).
   - **What the screen shows (#496):** `kept-manual-backups.ts` only reads and gives every kept backup and
     every further copy with date, size, the reasons why a protected one stays, and the lists the delete
     needs. It works without an open database. If `backups/manual/` as a whole cannot be read, that is a

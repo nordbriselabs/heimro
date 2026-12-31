@@ -24,17 +24,13 @@ export function nameOfEntry(
     : t('backup.kept.furtherCopies.takenAt', { moment });
 }
 
-/** How the ZIP of the entry can be shared. A further copy never can. */
-export type EntrySharing =
-  | 'not-possible'
-  | 'possible'
-  /** It was shared from this screen, so an app may still read it. */
-  | 'shared';
-
-/** The question before the delete of the entry of `facts`. */
+/**
+ * The question before the delete of the entry of `facts`. `canShare`: the list offers "Teilen" for it. An
+ * app may then still read it, also if it was shared before this screen was opened.
+ */
 export function deletionQuestion(
   facts: DeletionFacts,
-  sharing: EntrySharing,
+  canShare: boolean,
   t: TFunction,
 ): Dialog<DeletionChoice> {
   const isBackup = facts.kind === 'backup';
@@ -43,6 +39,7 @@ export function deletionQuestion(
     ...(facts.mayHoldMissingFiles ? [t('backup.delete.confirm.missingFiles')] : []),
     ...(facts.mayBeOtherData ? [t('backup.delete.confirm.otherData')] : []),
     ...(facts.leavesOneWithoutMark ? [t('backup.delete.confirm.leavesOneWithoutMark')] : []),
+    ...(facts.leavesNoReadableBackup ? [t('backup.delete.confirm.leavesNoReadableBackup')] : []),
   ];
   const paragraphs = [
     t('backup.delete.confirm.entry', {
@@ -52,10 +49,8 @@ export function deletionQuestion(
     ...(isBackup ? [] : [t('backup.delete.confirm.furtherCopy')]),
     ...warnings,
     t('backup.delete.confirm.forGood'),
-    ...(sharing === 'shared' ? [t('backup.delete.confirm.waitForArrival')] : []),
-    ...(sharing === 'possible' && warnings.length > 0
-      ? [t('backup.delete.confirm.shareFirst')]
-      : []),
+    ...(canShare && warnings.length > 0 ? [t('backup.delete.confirm.shareFirst')] : []),
+    ...(canShare ? [t('backup.delete.confirm.waitForArrival')] : []),
     stayingText(facts, t),
   ];
   return {

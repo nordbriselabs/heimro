@@ -2,9 +2,9 @@
  * Wiring: the backups on the device for the backup screen's list (#509), over expo-file-system and the
  * open database, if there is one. It only reads, takes no lock and starts no database.
  *
- * The model needs the files missing on the device only to say whether a protected backup of other or
- * unconfirmed origin may also hold one of them. Looking for them checks every stored file, so it is done
- * only if there is such a backup.
+ * The model needs the files missing on the device only to say whether a protected backup or further copy
+ * of other or unconfirmed origin may also hold one of them. Looking for them checks every stored file, so
+ * it is done only if there is such a one.
  */
 import {
   readDeviceId,
@@ -38,7 +38,8 @@ export async function keptLiveManualBackups(): Promise<KeptManualBackups> {
   const kept = await readKeptManualBackups(options);
   // With one reason only, the missing files change nothing.
   const dependsOnThem =
-    kept.status === 'read' && kept.backups.some(({ keepReasons }) => keepReasons.length > 1);
+    kept.status === 'read' &&
+    [...kept.backups, ...kept.furtherCopies].some(({ keepReasons }) => keepReasons.length > 1);
   if (live === null || !dependsOnThem) return kept;
   // Another start may have taken the slot during the read, and the connection of this one be closed.
   if (heldDatabase() !== started) return kept;
