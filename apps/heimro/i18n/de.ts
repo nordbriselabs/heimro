@@ -1966,6 +1966,9 @@ export const de = {
         // Never "beschädigt": it can be a read error that passes.
         notReadable:
           'Heimro kann dieses Sicherheits-Backup gerade nicht lesen. Es kann trotzdem vollständig sein. Vor dem Löschen erneut versuchen oder Heimro ganz schließen und wieder öffnen.',
+        // Instead of the share buttons while an operation hangs (`backup.unavailable.checkStuck`).
+        checkStuck:
+          'Ein Backup oder eine Wiederherstellung reagiert nicht mehr. Bis zum Neustart kann Heimro deshalb kein Sicherheits-Backup teilen. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und erneut teilen. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
         // Never that there are none.
         unreadable: {
           title: 'Sicherheits-Backups nicht gelesen',
@@ -2142,7 +2145,7 @@ export const de = {
         'Heimro konnte die Daten beim Start nicht öffnen und deshalb auch kein Backup erstellen. Heimro hat die Daten nicht gelöscht, sie liegen weiter auf diesem Gerät. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Klappt es wieder nicht, den Support kontaktieren. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
       // Never "unchanged": a restore can hang after the data was exchanged as well (#503).
       checkStuck:
-        'Ein Backup oder eine Wiederherstellung reagiert nicht mehr. Bis zum Neustart lässt sich deshalb kein Backup erstellen. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. War es eine Wiederherstellung, stellt Heimro dabei fest, welche Daten gelten. Danach das Backup erneut erstellen. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
+        'Ein Backup oder eine Wiederherstellung reagiert nicht mehr. Bis zum Neustart lässt sich deshalb kein Backup erstellen. Auch Sicherheits-Backups und Daten für den Support lassen sich bis dahin nicht teilen. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. War es eine Wiederherstellung, stellt Heimro dabei fest, welche Daten gelten. Danach das Backup erneut erstellen oder teilen. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
     },
     contactSupport: 'Support kontaktieren',
     manageStorage: 'Speicher verwalten',

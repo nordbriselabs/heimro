@@ -2,7 +2,8 @@
  * The list of the safety backups on the backup screen (#514, ADR-0012 §6, ADR-0055 §4): `safety.zip` and
  * every `kept-<ms>.zip` with date, size, "Teilen" and "Löschen", in every state of the screen. The one of a
  * restore that has not ended is never here (`safety-backup-section.tsx`). Without any, nothing is shown; if
- * they could not be read, it says so and never that there are none.
+ * they could not be read, it says so and never that there are none. While a backup or restore hangs, it says
+ * what helps instead of offering "Teilen" (#709).
  */
 import type { TFunction } from 'i18next';
 import type { ReactNode } from 'react';
@@ -27,6 +28,8 @@ export interface SafetyBackupsSectionProps {
   /** The other list of the screen: the question before a delete counts what stays of it. */
   readonly keptBackups: Pick<KeptBackupsState, 'kept' | 'isDataOpen'>;
   readonly deletion: SafetyDeletion;
+  /** Whether a backup or restore hangs: the copy for a share would wait for it for good. */
+  readonly isStuck: boolean;
   /** Whether nothing can be shared or deleted right now. */
   readonly disabled: boolean;
   readonly onShare: (entry: SafetyBackupEntry) => void;
@@ -35,7 +38,7 @@ export interface SafetyBackupsSectionProps {
 }
 
 export function SafetyBackupsSection(props: SafetyBackupsSectionProps) {
-  const { state, keptBackups, deletion, disabled, onShare, shareStatus } = props;
+  const { state, keptBackups, deletion, isStuck, disabled, onShare, shareStatus } = props;
   const { t } = useTranslation();
   const { result: list } = state;
   const entries = list?.status === 'read' ? list.entries : [];
@@ -78,6 +81,10 @@ export function SafetyBackupsSection(props: SafetyBackupsSectionProps) {
       {deletionResult === null ? null : <MessageBox message={deletionResult} />}
       {unreadable === null ? null : <MessageBox message={unreadable} />}
       {entries.length === 0 ? null : <Text>{t('backup.safety.intro')}</Text>}
+      {isStuck && entries.some(({ canShareAndRestore }) => canShareAndRestore) ? (
+        // Not announced: the message at the top of the screen is.
+        <Text>{t('backup.safety.list.checkStuck')}</Text>
+      ) : null}
       {shareStatus}
       {entries.map((entry, index) => (
         <SafetyBackupItem
@@ -88,7 +95,7 @@ export function SafetyBackupsSection(props: SafetyBackupsSectionProps) {
           // What stays is not known before the other list was read.
           canDelete={keptBackups.kept !== null}
           onReadAgain={state.canRetry ? state.retry : null}
-          onShare={onShare}
+          onShare={isStuck ? null : onShare}
           onDelete={askToDelete}
         />
       ))}
@@ -103,7 +110,8 @@ interface SafetyBackupItemProps {
   readonly canDelete: boolean;
   /** Reads the list again, or null while it cannot. */
   readonly onReadAgain: (() => void) | null;
-  readonly onShare: (entry: SafetyBackupEntry) => void;
+  /** Shares it, or null while none can be shared. */
+  readonly onShare: ((entry: SafetyBackupEntry) => void) | null;
   readonly onDelete: (entry: SafetyBackupEntry, name: string) => void;
 }
 
@@ -134,7 +142,7 @@ function SafetyBackupItem(props: SafetyBackupItemProps) {
           />
         </>
       )}
-      {canShareAndRestore ? (
+      {canShareAndRestore && onShare !== null ? (
         <ActionButton
           kind="secondary"
           label={t('backup.kept.share')}

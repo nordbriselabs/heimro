@@ -17,6 +17,7 @@ import {
   type SafetyBackupCopyFiles,
 } from '../../../services/backup/safety-backup-copy';
 import { createNobleSha256 } from '../../../services/backup/sha256';
+import { CheckStuckError, markCheckStuck } from '../../../services/backup/stuck-check';
 import type { WritableFile } from '../../../services/backup/support-data';
 import {
   makeFolder,
@@ -148,6 +149,7 @@ function writingWith(
 beforeEach(() => {
   jest.spyOn(console, 'warn').mockImplementation(() => undefined);
   jest.mocked(shareAsync).mockClear();
+  mockRandom.calls = 0;
   container().freeBytes = 10_000_000_000;
   makeFolder(inDocuments('backups'));
   makeFolder(inDocuments('backups/safety'));
@@ -357,6 +359,34 @@ describe('the data lock', () => {
     expect(appDataLock().writesBlocked()).toBe(false);
 
     expect(await copying).not.toBeNull();
+  });
+
+  it('ends the wait if a backup or restore hangs, and copies nothing even later (#709)', async () => {
+    let release = (): void => undefined;
+    const hanging = appDataLock().runExclusive(
+      () => new Promise<void>((resolve) => (release = resolve)),
+      { blocksWrites: true },
+    );
+    try {
+      const copying = live.copyLiveSafetyBackup('safety', STAYS);
+      markCheckStuck();
+
+      await expect(copying).rejects.toBeInstanceOf(CheckStuckError);
+      await expect(live.copyLiveSafetyBackup('safety', STAYS)).rejects.toBeInstanceOf(
+        CheckStuckError,
+      );
+      release();
+      await hanging;
+      await live.discardLiveSafetyBackupCopy();
+
+      // Every copy takes a random name first.
+      expect(mockRandom.calls).toBe(0);
+      expect(cacheEntries()).toEqual([]);
+      expect(readBytesOf(inDocuments('backups/safety/safety.zip'))).toEqual(SAFETY_BYTES);
+    } finally {
+      release();
+      delete globalThis.__nordbriseHeimroStuckCheck;
+    }
   });
 });
 

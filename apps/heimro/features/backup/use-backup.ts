@@ -140,6 +140,8 @@ export interface BackupState {
   readonly cancel: () => void;
   /** Drops the message about a created backup: it also names earlier ones, and one was deleted now. */
   readonly forgetCreated: () => void;
+  /** Shows that a backup or restore hangs, once a share could not get its copy because of that (#709). */
+  readonly showStuck: () => void;
   /** Shares the backup at `zipPath`, one that `view` or the list of backups offers. */
   readonly share: (zipPath: string) => void;
 }
@@ -294,5 +296,7 @@ export function useBackup(service: BackupService, ask: AskDialog): BackupState {
     setView((shown) => (shown.kind === 'created' ? { kind: 'idle' } : shown));
   }, []);
 
-  return { view, progress, create, cancel, forgetCreated, share };
+  const showStuck = useCallback(() => setView(unavailableView('check-stuck', service)), [service]);
+
+  return { view, progress, create, cancel, forgetCreated, showStuck, share };
 }

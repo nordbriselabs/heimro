@@ -3,6 +3,7 @@ import type { DeviceId, MigratedDatabase } from '@nordbrise/home-core';
 
 import { FileStatFailedError } from '../../../modules/stored-file-stat';
 import { BACKUP_APP } from '../../../services/backup/backup-app';
+import { appDataLock } from '../../../services/backup/data-lock';
 import {
   createExpoSupportDataFiles,
   DirectoryNotEmptyError,
@@ -10,6 +11,7 @@ import {
   discardSupportDataAtStart,
   writeLiveSupportData,
 } from '../../../services/backup/expo-support-data';
+import { CheckStuckError, markCheckStuck } from '../../../services/backup/stuck-check';
 import {
   SupportDataError,
   SupportFolderUnexpectedError,
@@ -201,6 +203,8 @@ beforeEach(() => {
 afterEach(() => {
   jest.restoreAllMocks();
   releaseDatabase();
+  delete globalThis.__nordbriseWalloryDataLock;
+  delete globalThis.__nordbriseHeimroStuckCheck;
 });
 
 describe('writeLiveSupportData', () => {
@@ -317,6 +321,16 @@ describe('writeLiveSupportData', () => {
 
     expect(error).toBeInstanceOf(SupportDataError);
     expect((error as SupportDataError).detail.code).toBe('insufficient-storage');
+    expect([...fake.tree.keys()].filter((key) => key.startsWith(SUPPORT))).toEqual([]);
+  });
+
+  it('ends the wait for the data lock if a backup or restore hangs (#709)', async () => {
+    void appDataLock().runExclusive(() => new Promise(() => undefined), { blocksWrites: true });
+    const writing = writeLiveSupportData('snapshot-damaged');
+    markCheckStuck();
+
+    await expect(writing).rejects.toBeInstanceOf(CheckStuckError);
+    await expect(writeLiveSupportData('snapshot-damaged')).rejects.toBeInstanceOf(CheckStuckError);
     expect([...fake.tree.keys()].filter((key) => key.startsWith(SUPPORT))).toEqual([]);
   });
 });
