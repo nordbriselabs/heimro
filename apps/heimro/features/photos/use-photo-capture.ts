@@ -92,6 +92,11 @@ export interface PhotoCapture<Target> {
    * being processed.
    */
   readonly start: (target: Target) => void;
+  /**
+   * Goes on with a photo that the picker handed over before this capture began (#537), as `start` does
+   * with its own. Call it before anything else.
+   */
+  readonly startWith: (target: Target, picked: PickedPhoto) => void;
   /** Opens the camera; does nothing while a picker is open or a photo is being processed. */
   readonly openCamera: (target: Target) => void;
   /** Runs one shot of the open camera; does nothing while another one runs. */
@@ -223,6 +228,16 @@ export function usePhotoCapture<Target>(service: PhotoCaptureDevice): PhotoCaptu
     void process(run, shot.image, true);
   }, [process]);
 
+  /** Goes on with what the picker answered. */
+  const goOn = useCallback(
+    async (run: Run<Target>, picked: PickedPhoto): Promise<void> => {
+      if (picked.kind === 'picked') return process(run, picked.image, true);
+      if (current.current !== run) return;
+      return picked.kind === 'canceled' ? close() : fail(run.target, 'gallery', picked);
+    },
+    [close, fail, process],
+  );
+
   const start = useCallback(
     (target: Target) => {
       // An open camera without a photo gives way: its page offers the gallery.
@@ -230,16 +245,19 @@ export function usePhotoCapture<Target>(service: PhotoCaptureDevice): PhotoCaptu
       dropKept();
       const run: Run<Target> = { target, camera: null };
       current.current = run;
-      const pick = async (): Promise<void> => {
-        const picked = await service.pick(() => current.current === run);
-        if (picked.kind === 'picked') return process(run, picked.image, true);
-        if (current.current !== run) return;
-        return picked.kind === 'canceled' ? close() : fail(target, 'gallery', picked);
-      };
       setState({ kind: 'picking' });
-      void pick();
+      void service.pick(() => current.current === run).then((picked) => goOn(run, picked));
     },
-    [close, dropKept, fail, process, service],
+    [dropKept, goOn, service],
+  );
+
+  const startWith = useCallback(
+    (target: Target, picked: PickedPhoto) => {
+      const run: Run<Target> = { target, camera: null };
+      current.current = run;
+      void goOn(run, picked);
+    },
+    [goOn],
   );
 
   const openCamera = useCallback(
@@ -290,5 +308,5 @@ export function usePhotoCapture<Target>(service: PhotoCaptureDevice): PhotoCaptu
     fail(run.target, 'camera', { kind: isShotLost ? 'shot-lost' : 'camera-unavailable' });
   }, [fail]);
 
-  return { state, start, openCamera, shoot, interruptShot, cameraFailed, retry, close };
+  return { state, start, startWith, openCamera, shoot, interruptShot, cameraFailed, retry, close };
 }

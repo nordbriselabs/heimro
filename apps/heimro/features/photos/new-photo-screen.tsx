@@ -5,6 +5,9 @@
  * this screen's memory, never in the route. Saved, the page of its Wall takes the place of this
  * screen, so the user sees the photo there and back leads to the overview. Given up, or opened by a
  * link instead of the button, the screen goes to the overview.
+ *
+ * A photo that was picked before Android ended the app (#537) starts here without the camera. It opens
+ * by itself, so given up it leads back to the page the user was on.
  */
 import type { EntityId } from '@nordbrise/home-core';
 import { router, useIsFocused } from 'expo-router';
@@ -27,8 +30,8 @@ const HOME_ROUTE = '/';
 /** The route of the Wall the photo was saved to. */
 const WALL_ROUTE = '/wall/[wallId]';
 
-/** What the save step needs to know: the request, and the data access from when the camera opened. */
-interface NewPhotoTarget extends NewPhotoRequest {
+/** What the save step needs to know; `access` is the one from when the screen opened. */
+interface NewPhotoTarget extends Pick<NewPhotoRequest, 'roomId'> {
   readonly access: ReadyDataAccess;
 }
 
@@ -42,25 +45,35 @@ export function NewPhotoScreen({ service }: NewPhotoScreenProps) {
   const { t } = useTranslation();
   const access = useDataAccess();
   const capture = usePhotoCapture<NewPhotoTarget>(service);
-  const { state, openCamera } = capture;
+  const { state, openCamera, startWith } = capture;
   const [hasStarted, setHasStarted] = useState(false);
+  const [openedByItself, setOpenedByItself] = useState(false);
   const [savedTo, setSavedTo] = useState<EntityId | null>(null);
 
   useEffect(() => {
     // The overview explains why there is no data, so nothing is said here.
     const request = takeNewPhotoRequest();
-    if (request !== null && access.kind === 'ready') openCamera({ ...request, access });
+    if (request !== null && access.kind === 'ready') {
+      const { roomId, pending } = request;
+      if (pending === undefined) openCamera({ roomId, access });
+      else {
+        startWith({ roomId, access }, pending);
+        setOpenedByItself(true);
+      }
+    }
     setHasStarted(true);
-  }, [access, openCamera]);
+  }, [access, openCamera, startWith]);
 
   // The save can end while another tab is open, which must stay in front.
   const isFocused = useIsFocused();
   const isOver = hasStarted && state.kind === 'idle';
   useEffect(() => {
     if (!isOver || !isFocused) return;
-    if (savedTo === null) router.dismissTo(HOME_ROUTE);
-    else router.replace({ pathname: WALL_ROUTE, params: { wallId: savedTo } });
-  }, [isOver, isFocused, savedTo]);
+    if (savedTo !== null) router.replace({ pathname: WALL_ROUTE, params: { wallId: savedTo } });
+    // The page below may hold input, which going to the overview would drop.
+    else if (openedByItself && router.canGoBack()) router.back();
+    else router.dismissTo(HOME_ROUTE);
+  }, [isOver, isFocused, openedByItself, savedTo]);
 
   if (isCaptureShown(state)) {
     return (
