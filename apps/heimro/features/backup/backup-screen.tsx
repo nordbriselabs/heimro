@@ -2,8 +2,8 @@
  * The backup screen (#284, ADR-0012, ADR-0044): creates a checked backup and hands it to the share
  * dialog. What the backup holds and that it is unencrypted stands above every button that leads to
  * sharing. Below stand the lists of all backups on the device, each with a delete, in every state of the
- * screen: the manual ones (`kept-backups-section.tsx`, #509, #513) and the safety backups
- * (`safety-backups-section.tsx`, #514).
+ * screen: the manual ones (`kept-backups-section.tsx`, #509, #513), the safety backups
+ * (`safety-backups-section.tsx`, #514) and the data folders set aside (`data-folders-section.tsx`, #515).
  * After a failure it offers the ways out of ADR-0012 §9: the backups of these lists, a copy of the safety
  * backup of an unfinished restore, support data and the support. It needs no data access, so it also works when the
  * database did not start. If the data folder looked unexpected then, or an
@@ -12,7 +12,7 @@
  */
 import { router } from 'expo-router';
 import type { TFunction } from 'i18next';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 
@@ -43,6 +43,7 @@ import { TRASH_ROUTE } from '../more/more-screen';
 import { ActionButton } from '../ui/action-button';
 import { useAnnouncement } from '../ui/save-failure';
 import { useManageStorage } from '../ui/use-manage-storage';
+import { DataFoldersSection } from './data-folders-section';
 import { KeptBackupsSection } from './kept-backups-section';
 import { announcementOf, MessageBox, type Message, type MessageButton } from './message-box';
 import { momentOf } from './moment';
@@ -60,6 +61,9 @@ import {
   type ShareProgress,
   type StartFailedState,
 } from './use-backup';
+import type { DeletionList } from './use-confirmed-deletion';
+import { useDataFolderDeletion } from './use-data-folder-deletion';
+import { useDataFolderList } from './use-data-folder-list';
 import { useDeletion } from './use-deletion';
 import { useKeptBackups } from './use-kept-backups';
 import { useSafetyBackup, type SafetyBackupProgress } from './use-safety-backup';
@@ -84,11 +88,14 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
   const supportData = useSupportData(service, ask);
   const safetyList = useSafetyBackupList(service, isBusy);
   const safetyBackup = useSafetyBackup(service, safetyList.refresh);
+  const folderList = useDataFolderList(service, isBusy);
   const copyBusy = isCopyBusy(supportData.progress.kind) || isCopyBusy(safetyBackup.progress.kind);
+  const runningDeletions = useRef(new Set<DeletionList>());
   const deletion = useDeletion({
     service,
     ask,
     isBlocked: isBusy || copyBusy || isSharing,
+    runningDeletions,
     onEnd: (ran) => {
       if (ran) forgetCreated();
       keptBackups.refresh();
@@ -98,20 +105,36 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
     service,
     ask,
     isBlocked: isBusy || copyBusy || isSharing || deletion.view.kind === 'deleting',
+    runningDeletions,
     // The question counted what is in both lists.
     onEnd: () => {
       safetyList.refresh();
       keptBackups.refresh();
     },
   });
+  const folderDeletion = useDataFolderDeletion({
+    service,
+    ask,
+    isBlocked: isBusy || copyBusy || isSharing,
+    runningDeletions,
+    // The question counted what is in all three lists.
+    onEnd: () => {
+      folderList.refresh();
+      safetyList.refresh();
+      keptBackups.refresh();
+    },
+  });
   // Nothing begins while a delete runs: it could take away the file a share still reads.
-  const isDeleting = deletion.view.kind === 'deleting' || safetyDeletion.view.kind === 'deleting';
+  const isDeleting = [deletion, safetyDeletion, folderDeletion].some(
+    ({ view: { kind } }) => kind === 'deleting',
+  );
   const startBackup = (): void => {
     // Otherwise an old failure would show again below a new backup that fails too.
     supportData.clearFailure();
     safetyBackup.clearFailure();
     deletion.clear();
     safetyDeletion.clear();
+    folderDeletion.clear();
     create();
   };
   const manageStorage = useManageStorage(service.openStorageSettings, ask);
@@ -214,6 +237,20 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
         disabled={isBusy || copyBusy || isSharing || isDeleting}
         onShare={(entry) => safetyBackup.share(entry.backup, entry)}
         shareStatus={lastIsWayOut ? null : shareStatus}
+      />
+      <DataFoldersSection
+        state={folderList}
+        otherCopies={
+          keptBackups.kept === null || safetyList.result === null
+            ? null
+            : {
+                kept: keptBackups.kept,
+                safety: safetyList.result,
+                isDataOpen: keptBackups.isDataOpen,
+              }
+        }
+        deletion={folderDeletion}
+        disabled={isBusy || copyBusy || isSharing || isDeleting}
       />
       <Text style={styles.secondary}>{t('backup.restoreLater')}</Text>
     </ScrollView>

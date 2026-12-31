@@ -85,6 +85,7 @@ function run(options: Partial<DeleteDataFolderAsideOptions> = {}) {
     removeFolder: (path) => removeFolderWithLinks({ tree, documentDirectory: DOCUMENTS }, path),
     heldStart: () => failedStart('unexpected'),
     shown: options.shown ?? shown(),
+    confirmation: { stillHolds: () => Promise.resolve(true), isCancelled: () => false },
     report: (report) => reports.push(report),
     ...options,
   });
@@ -175,6 +176,32 @@ describe('the chosen folder', () => {
     tree.stat.addDirectory(at('data.damaged-7'));
 
     await expect(run({ shown: shown('data.damaged-7') })).resolves.toEqual(DONE);
+  });
+});
+
+describe('what the user agreed to', () => {
+  const HOLDS = { stillHolds: () => Promise.resolve(true), isCancelled: () => false };
+
+  it('is asked under the lock, and nothing goes if it is no longer true', async () => {
+    const confirmation = { ...HOLDS, stillHolds: () => Promise.resolve(false) };
+    await expect(runWithoutEffect({ confirmation })).resolves.toEqual({ status: 'reload' });
+    const failing = { ...HOLDS, stillHolds: () => Promise.reject(new Error('test: no lists')) };
+    await expect(runWithoutEffect({ confirmation: failing })).rejects.toThrow('test: no lists');
+  });
+
+  it('counts for nothing once the user called it off, also while it is checked', async () => {
+    await expect(
+      runWithoutEffect({ confirmation: { ...HOLDS, isCancelled: () => true } }),
+    ).resolves.toEqual({ status: 'cancelled' });
+    let isCancelled = false;
+    const confirmation = {
+      stillHolds: () => {
+        isCancelled = true;
+        return Promise.resolve(true);
+      },
+      isCancelled: () => isCancelled,
+    };
+    await expect(runWithoutEffect({ confirmation })).resolves.toEqual({ status: 'cancelled' });
   });
 });
 
@@ -365,16 +392,20 @@ describe('another state than the one shown', () => {
 });
 
 describe('a folder nothing can tell from another', () => {
+  const UNKNOWN = { status: 'not-recognisable' };
+
   it('stays if none of it can be read', async () => {
     failOn('list', FOLDER);
 
-    await expect(runWithoutEffect()).resolves.toEqual(KEPT);
+    await expect(runWithoutEffect()).resolves.toEqual(UNKNOWN);
   });
 
-  it('stays if a file has no time', async () => {
+  it('stays if a file has no time, also once the user confirmed it without data', async () => {
     tree.stat.addFile(`${FOLDER}/other`, 1);
+    tree.stat.remove(at('data'));
 
-    await expect(runWithoutEffect()).resolves.toEqual(KEPT);
+    await expect(runWithoutEffect()).resolves.toEqual(UNKNOWN);
+    await expect(runWithoutEffect({ confirmedWithoutData: true })).resolves.toEqual(UNKNOWN);
   });
 
   it('stays if only an empty file of it can be read', async () => {
@@ -382,7 +413,7 @@ describe('a folder nothing can tell from another', () => {
     tree.stat.addFile(at('data.damaged-8/home.db'), 9, 5);
     failOn('lstat', at('data.damaged-8/home.db'));
 
-    await expect(runWithoutEffect({ shown: shown('data.damaged-8') })).resolves.toEqual(KEPT);
+    await expect(runWithoutEffect({ shown: shown('data.damaged-8') })).resolves.toEqual(UNKNOWN);
   });
 
   it('stays if it cannot be looked at', async () => {

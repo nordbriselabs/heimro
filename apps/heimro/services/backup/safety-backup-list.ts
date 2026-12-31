@@ -249,7 +249,7 @@ async function madeAtOf(
       const manifest = await readManifest(createFileHandleByteSource(file));
       if (manifest === null) return null;
       const { createdAt } = manifest;
-      return isPlausible(createdAt, now()) ? createdAt : null;
+      return isPlausibleTime(createdAt, now()) ? createdAt : null;
     } finally {
       file.close();
     }
@@ -266,11 +266,11 @@ function dateOf(
   now: number,
 ): SafetyBackupDate | null {
   if (madeAt !== null) return { kind: 'data-from', at: madeAt };
-  if (backup === 'safety' || !isPlausible(backup.keptAt, now)) return null;
+  if (backup === 'safety' || !isPlausibleTime(backup.keptAt, now)) return null;
   return { kind: 'set-aside', at: backup.keptAt };
 }
 
 /** Whether the app can have written something at `at`: not before its first version nor in the future. */
-function isPlausible(at: number, now: number): boolean {
+export function isPlausibleTime(at: number, now: number): boolean {
   return at >= FIRST_BACKUP_TIME && at <= now;
 }

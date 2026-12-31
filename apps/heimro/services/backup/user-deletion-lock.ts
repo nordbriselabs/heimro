@@ -1,8 +1,8 @@
 /**
  * The one check before the user deletes a copy of the data on the backup screen: a manual backup or a
- * further copy (`shown-backup-deletion.ts`), a safety backup (`safety-backup-deletion.ts`), later also a
- * folder set aside (#508). After a repair that could not be finished, any of them may be the last good
- * copy (#494), so in doubt nothing may be deleted.
+ * further copy (`shown-backup-deletion.ts`), a safety backup (`safety-backup-deletion.ts`) or a
+ * data folder set aside (`data-folder-aside-deletion.ts`). After a repair that could not be finished, any
+ * of them may be the last good copy (#494), so in doubt nothing may be deleted.
  *
  * It holds only while the caller holds the data lock: a restore or a repair changes the slot and the
  * document directory under that lock. Call it there, in one synchronous step with the first delete,

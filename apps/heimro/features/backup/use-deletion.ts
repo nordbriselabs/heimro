@@ -15,6 +15,7 @@ import {
   type ConfirmedDeletion,
   type ConfirmedDeletionOptions,
   type ConfirmedDeletionStart,
+  type DeletionTurn,
 } from './use-confirmed-deletion';
 
 /** What deleting needs from the device; must be stable. */
@@ -44,8 +45,11 @@ export interface Deletion extends Omit<ConfirmedDeletion<DeletionFacts>, 'start'
   readonly start: (deletion: DeletionStart) => void;
 }
 
+/** It does not wait for the safety backups' delete yet, nor that one for this (#702). */
+const TURN: DeletionTurn = { list: 'manual', blockedBy: ['folders'] };
+
 export function useDeletion({ service, ...options }: DeletionOptions): Deletion {
-  const deletion = useConfirmedDeletion<DeletionFacts>(options);
+  const deletion = useConfirmedDeletion<DeletionFacts>(TURN, options);
   const { start: startConfirmed } = deletion;
   const start = useCallback(
     ({ facts, shown, question }: DeletionStart) =>

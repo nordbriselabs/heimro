@@ -2,17 +2,18 @@
  * The backup screen's delete of one data folder set aside (ADR-0029 §5, ADR-0055 §4): a
  * `data.damaged-<ms>/`, also with `-unused` or `-unread`. It never deletes `data/` or a rest of a restore
  * under its first name (`data.previous/`, `data.failed/`, `data.discard/`, `restore-staging/`), starts no
- * leftover cleanup (ADR-0051 §4) and touches no other entry. The screen itself is #515.
+ * leftover cleanup (ADR-0051 §4) and touches no other entry. The screen itself is
+ * `features/backup/data-folders-section.tsx` (#515).
  *
  * What it deletes can be the only copy of the data, so in doubt it deletes nothing. The list the screen
- * shows is a snapshot taken without the data lock, so everything is asked again under the lock, in one
- * synchronous step with the delete:
- * 1. A restore may be unfinished (`isUserDeletionLocked`): nothing goes.
+ * shows is a snapshot taken without the data lock. So under the lock it first asks whether what the
+ * confirmation said is still true (`DeletionConfirmation`). Then, in one synchronous step with the delete:
+ * 1. The user may have called it off, or a restore may be unfinished (`isUserDeletionLocked`): nothing goes.
  * 2. `lstat` and `realpath` must show a folder at its own path (`confirmNamedEntry`).
  * 3. It must be the folder the screen showed: same name, same size, and its newest file written at the same
  *    time (`measureDataFolder`). The name proves nothing: it can be given again once the folder was deleted
- *    and the clock was set back, or when a start repair takes `-unread` away. Null never matches, so a
- *    folder with content of which neither can be told stays.
+ *    and the clock was set back, or when a start repair takes `-unread` away. A folder
+ *    with content stays if its size or that time cannot be told (`not-recognisable`).
  * 4. Without a `data/` with a database, the folder may be all that is left. Then nothing goes until the
  *    user confirmed exactly that (`confirm-without-data`), whatever the screen knew when it asked.
  *
@@ -35,7 +36,12 @@ import type { DataLock } from './data-lock';
 import { EntryMissingError, EntryTypeRefusedError, PathRedirectedError } from './entry-errors';
 import type { FolderWithLinksRemoval } from './folder-with-links-removal';
 import { confirmNamedEntry } from './named-entry';
-import { isUserDeletionLocked, type UserDeletionLockOptions } from './user-deletion-lock';
+import {
+  eraseIfConfirmed,
+  type DeletionConfirmation,
+  type NotErased,
+} from './shown-backup-deletion';
+import type { UserDeletionLockOptions } from './user-deletion-lock';
 
 /** The folder the user chose, as the screen showed it. */
 export type ShownDataFolder = Pick<DataFolderAside, 'deletableName' | keyof DataFolderMeasure>;
@@ -45,9 +51,9 @@ export type ShownDataFolder = Pick<DataFolderAside, 'deletableName' | keyof Data
  * - `nothing`: the folder is gone.
  * - `refused-entries`: only entries that are no file, folder or link, which the app never deletes, and the
  *   folders that hold them. Another try leaves them again.
- * - `folder`: the delete failed or was not possible, so the folder is there in full or in part, or may be.
- *   The screen reads the list again and offers "Erneut versuchen" with the new entry: what was shown
- *   before no longer matches if a part is gone.
+ * - `folder`: the delete failed, or the folder could not be looked at, so it is there in full or in part,
+ *   or may be. The screen reads the list again and offers "Erneut versuchen" with the new entry: what was
+ *   shown before no longer matches if a part is gone.
  */
 export type DataFolderRemains = 'nothing' | 'refused-entries' | 'folder';
 
@@ -61,12 +67,17 @@ export type DataFolderAsideDeletion =
    */
   | { readonly status: 'confirm-without-data' }
   /**
-   * Nothing was deleted: the folder is gone, or what is there now is not what was shown. The screen reads
-   * the list again.
+   * Nothing was deleted: the size or the time of the newest file cannot be told, so nothing shows that it
+   * is the folder the user chose. Another try helps only if they can be read then.
    */
-  | { readonly status: 'reload' }
-  /** A restore may be unfinished: nothing was deleted; the user has to restart the app. */
-  | { readonly status: 'restart-required' };
+  | { readonly status: 'not-recognisable' }
+  /**
+   * `reload`: nothing was deleted. The folder is gone, what is there now is not what was shown, or what the
+   * confirmation said is no longer true. The screen reads the list again.
+   * `cancelled`: the delete was called off before it began.
+   * `restart-required`: a restore may be unfinished; the user has to restart the app.
+   */
+  | NotErased;
 
 /** What `deleteDataFolderAside` needs. */
 export interface DeleteDataFolderAsideOptions {
@@ -81,6 +92,7 @@ export interface DeleteDataFolderAsideOptions {
   readonly shown: ShownDataFolder;
   /** True only after `confirm-without-data`, once the user confirmed that delete separately. */
   readonly confirmedWithoutData?: boolean | undefined;
+  readonly confirmation: DeletionConfirmation;
   /** Receives every error the delete goes on after, for dev logs. */
   readonly report: ReportBackup;
 }
@@ -100,9 +112,6 @@ export class InvalidDataFolderDeleteRequestError extends Error {
 
 type ReportError = (error: unknown) => void;
 
-/** A delete erases only a folder no database has open; a write to the data cannot harm it. */
-const LETS_WRITES_THROUGH = { blocksWrites: false } as const;
-
 /** The `step` of the reports. */
 const STEP = 'delete-data-folder-aside';
 
@@ -111,7 +120,7 @@ const STEP = 'delete-data-folder-aside';
  *
  * @throws {InvalidDataFolderDeleteRequestError} before the lock is taken, if `shown` has no name of a
  *   data folder set aside.
- * @throws whatever listing the document directory throws, before anything is deleted.
+ * @throws whatever listing the document directory or `confirmation` throws, before anything is deleted.
  */
 export function deleteDataFolderAside(
   options: DeleteDataFolderAsideOptions,
@@ -120,15 +129,14 @@ export function deleteDataFolderAside(
   if (name === null || !isDataDamagedFolder(name)) {
     return Promise.reject(new InvalidDataFolderDeleteRequestError());
   }
-  const { tree, documentDirectory, heldStart } = options;
+  const { lock, tree, documentDirectory, heldStart, confirmation } = options;
   const files = {
     documentDirectory,
     list: (path: string) => tree.list(path).map((entry) => entry.name),
   };
-  return options.lock.runExclusive(async (): Promise<DataFolderAsideDeletion> => {
-    if (isUserDeletionLocked({ heldStart, files })) return { status: 'restart-required' };
-    return deleteShownFolder(options, joinPath(documentDirectory, name));
-  }, LETS_WRITES_THROUGH);
+  return eraseIfConfirmed({ lock, heldStart, files, confirmation }, () =>
+    deleteShownFolder(options, joinPath(documentDirectory, name)),
+  );
 }
 
 /** Steps 2 to 4 of the module comment, then the delete. Synchronous on purpose. */
@@ -151,7 +159,7 @@ function deleteShownFolder(
 
   const now = measureDataFolder(tree, path, reportError);
   if (!isSameMeasure(now, shown)) return { status: 'reload' };
-  if (!canBeRecognised(now)) return { status: 'done', remains: 'folder' };
+  if (!canBeRecognised(now)) return { status: 'not-recognisable' };
   if (options.confirmedWithoutData !== true && !hasDatabase(options, reportError)) {
     return { status: 'confirm-without-data' };
   }

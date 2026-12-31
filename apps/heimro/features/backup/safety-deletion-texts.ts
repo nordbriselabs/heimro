@@ -25,7 +25,14 @@ export function namesOfSafetyBackups(
   entries: readonly SafetyBackupEntry[],
   t: TFunction,
 ): readonly string[] {
-  const names = entries.map((entry) => nameOf(entry, t));
+  return numbered(
+    entries.map((entry) => nameOf(entry, t)),
+    t,
+  );
+}
+
+/** `names` in their order; those that are the same get a number, so the user can tell them apart. */
+export function numbered(names: readonly string[], t: TFunction): readonly string[] {
   return names.map((name, index) => {
     if (names.filter((other) => other === name).length === 1) return name;
     const number = names.slice(0, index + 1).filter((other) => other === name).length;
@@ -97,14 +104,15 @@ export function unreadableZipQuestion(
   );
 }
 
-interface QuestionInput {
+/** What `questionOf` puts into the dialog. */
+export interface QuestionInput {
   readonly title: string;
   readonly paragraphs: readonly string[];
   readonly deleteLabel: string;
 }
 
-/** Closing the question without a button deletes nothing. */
-function questionOf(
+/** The question before a delete. Closing it without a button deletes nothing. */
+export function questionOf(
   { title, paragraphs, deleteLabel }: QuestionInput,
   t: TFunction,
 ): Dialog<DeletionChoice> {

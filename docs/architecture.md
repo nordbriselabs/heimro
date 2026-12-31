@@ -121,16 +121,22 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
 - **The user's delete of a folder with links in it (#495):** `removeDirectory` refuses a folder that holds
   a link. `folder-with-links-removal.ts` is a function of its own for a delete the user chose: it removes
   the link itself with the native `unlink`, never its target, and leaves special entries where they are.
-  The cleanup and manual backups do not use it. No screen calls it yet.
+  The cleanup and manual backups do not use it; the delete of a folder set aside does (below).
 - **List of the folders set aside (#498):** `data-folders-aside.ts` only reads and gives every
   `data.damaged-*` with date, size and whether newer entries may be in it, in every state of the app. A
   folder of a restore still under its first name is listed too, but never as deletable. An unreadable
-  document directory is a state of its own, never an empty list. No screen uses it yet (#515).
+  document directory is a state of its own, never an empty list.
 - **The user's delete of a folder set aside (#508):** `data-folder-aside-deletion.ts` deletes only the one
   shown, never a folder under its first name, and starts no cleanup. The folder may be the only copy, so
   under the data lock it asks `user-deletion-lock.ts` and compares name, size and the time of the newest
   file with what was shown. If it sees no `data/` with a database, it deletes only after a second
   confirmation. A rest stays under its name and can be deleted again.
+- **Folders set aside on the backup screen (#515):** `features/backup/data-folders-section.tsx` lists them
+  in every state of the app and never starts the leftover cleanup. Next to every folder without `-unused` it
+  says that newer entries may be in it: that replaces a message that is not stored (#488). The first
+  question before a delete always says that the folder can be the only copy, and counts what stays in all
+  three lists of the screen; under the data lock that is checked again (`data-folder-deletion-facts.ts`).
+  The second question comes only after `confirm-without-data` (`use-data-folder-deletion.ts`).
 - **Live data is only ever in `data/` (ADR-0056).** If the data that wins cannot be renamed to `data/`, the
   app stays closed with `restore-recovery-failed` and tries the rename again at every start. It never opens
   or copies another data folder; the backup screen shares what is on the device.
@@ -145,8 +151,8 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   and the user is told so with a text of its own, over `data-folder-unexpected`. From right
   before the rename to `data/`, if neither `data/` nor `data.previous/` was found, no database start of
   this runtime deletes a copy in `snapshots/`, up to and including the first one that ends as `ready`
-  (`snapshot-keeping.ts`, §5). The button for the restore comes only once the backup screen
-  can list and delete `data.damaged-*` in this state (#290).
+  (`snapshot-keeping.ts`, §5). The button for the restore needs a backup screen that
+  lists and deletes `data.damaged-*` in this state, as it does since #515.
 - **Start repair on the device (ADR-0046):** `expo-restore-recovery.ts` wires that run:
   `runLiveRestoreRecovery` for the app start, `retryLiveRestoreRecovery` for "Erneut versuchen"
   (both called by the app start below). The guard file `restore-recovery.started` in the document
@@ -198,7 +204,7 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   (`safety-backups-section.tsx`, #514), to share and to delete; `pending.zip` is only shared with the ways
   out. The question before a delete counts what stays in both lists; if that is no longer true once the
   delete has the data lock (`safety-deletion-facts.ts`), nothing is deleted. Asking, waiting and calling
-  off is the same for both lists (`use-confirmed-deletion.ts`).
+  off is the same for every list of the screen (`use-confirmed-deletion.ts`).
   If the start ended as `data-folder-unexpected`, Home leads
   to this screen (`start-failed-notice.tsx`), which offers the same ways out at once and no backup;
   support data then also packs the copies in `snapshots/` (ADR-0051).
@@ -214,7 +220,7 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   judge without knowing what the screen showed) and acts only on the `<ms>` the screen showed. A
   new path ("Delete all data") uses both too.
   - **Before the user deletes a copy:** under the data lock, `user-deletion-lock.ts` is the one check for
-    it (manual and safety backups now; folders set aside later). Nothing is deleted while the
+    it (manual backups, safety backups and data folders set aside). Nothing is deleted while the
     database slot is empty or holds `restore-recovery-failed`, next to a rest of a restore that the
     start does not tolerate, or if the start could not check the data folder and a repair may be due
     (ADR-0012, addendum on #494).

@@ -2,6 +2,7 @@ import { describe, expect, it } from '@jest/globals';
 
 import type { BackupReport } from '../../../services/backup/backup-service';
 import {
+  nameDataFoldersAside,
   readDataFoldersAside,
   type DataFolderAside,
   type DataFoldersAside,
@@ -158,6 +159,38 @@ describe('the list', () => {
     tree.stat.addDirectory(at('data.damaged-0'));
     tree.stat.addDirectory(at('data.damaged-8640000000000000'));
     expect(read(tree).map(({ setAsideAt }) => setAsideAt)).toEqual([8.64e15, 0, null]);
+  });
+
+  it('holds a folder once that a damaged directory names twice', () => {
+    const tree = documents();
+    tree.stat.addFile(at('data.damaged-5/home.db'), 1);
+    tree.stat.addFile(at('data.previous/home.db'), 1);
+    const twice = {
+      lstat: tree.lstat,
+      list: (path: string) =>
+        path === DOCUMENTS ? [...tree.list(path), ...tree.list(path)] : tree.list(path),
+    };
+    const options = { tree: twice, documentDirectory: DOCUMENTS, report: () => undefined };
+    for (const list of [readDataFoldersAside(options), nameDataFoldersAside(options)]) {
+      expect(list).toMatchObject({
+        folders: [{ deletableName: 'data.damaged-5' }, { deletableName: null }],
+      });
+    }
+  });
+
+  it('can be read by the names alone, without a look into a folder', () => {
+    const tree = documents();
+    tree.stat.addFile(at('data.damaged-5-unused/home.db'), 1);
+    const options = { tree, documentDirectory: DOCUMENTS, report: () => undefined };
+    expect(nameDataFoldersAside(options)).toEqual({
+      status: 'read',
+      folders: [
+        { setAsideAt: 5, content: 'unused-backup', deletableName: 'data.damaged-5-unused' },
+      ],
+    });
+    expect(tree.calls).toEqual([`list ${DOCUMENTS}`]);
+    failOn(tree, 'list', DOCUMENTS);
+    expect(nameDataFoldersAside(options)).toEqual({ status: 'unreadable' });
   });
 
   it('is a state of its own if the document directory cannot be listed', () => {

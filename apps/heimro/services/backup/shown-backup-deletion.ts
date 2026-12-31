@@ -199,7 +199,8 @@ export interface NotErased {
 
 /**
  * Runs `erase` under the data lock unless something speaks against it. The last checks and `erase` are one
- * synchronous step, so nothing changes in between. Also for a safety backup (`safety-backup-deletion.ts`).
+ * synchronous step, so nothing changes in between. Also for a safety backup (`safety-backup-deletion.ts`)
+ * and a data folder set aside (`data-folder-aside-deletion.ts`).
  *
  * @throws whatever listing the document directory or `confirmation` throws, before `erase` runs.
  */
