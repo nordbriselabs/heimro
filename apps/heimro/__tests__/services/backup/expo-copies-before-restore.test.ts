@@ -1,7 +1,7 @@
 // The copies from before a restore as they are found and packed into support data on the device (ADR-0061
-// §1, §3): real files in a temp folder and real SQLite. Every copy is made by the app's own start with its own migrations
-// (`test-support/node-expo-platform.ts`). Each row of the table in the ADR, also with a clock set back,
-// with two restores in a row and after a power loss. Synthetic data only.
+// §1, §3): real files in a temp folder and real SQLite. Every copy is made by the app's own start with its
+// own migrations (`test-support/node-expo-platform.ts`). Each row of the table in the ADR, also with a clock
+// set back, with two restores in a row and after a power loss. Synthetic data only.
 import {
   afterAll,
   afterEach,
