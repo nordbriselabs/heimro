@@ -159,6 +159,7 @@ describe('public API (src/index.ts)', () => {
       'selectPurgedFilesToDelete',
       'setUpConnection',
       'softDelete',
+      'storedRestoreNumberOf',
       'storedZipCentralHeader',
       'storedZipEndRecords',
       'storedZipLocalHeader',

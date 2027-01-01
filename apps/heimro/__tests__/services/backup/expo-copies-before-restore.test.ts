@@ -1,0 +1,489 @@
+// The copies from before a restore as they are found on the device (ADR-0061 §1): real files in a temp
+// folder and real SQLite. Every copy is made by the app's own start with its own migrations
+// (`test-support/node-expo-platform.ts`). Each row of the table in the ADR, also with a clock set back,
+// with two restores in a row and after a power loss. Synthetic data only.
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  jest,
+} from '@jest/globals';
+import {
+  runMigrations,
+  setUpConnection,
+  storedRestoreNumberOf,
+  systemClock,
+  writeRestoreNumber,
+  type SyncDatabase,
+} from '@nordbrise/home-core';
+
+import { runLeftoverCleanup } from '../../../services/backup/leftover-cleanup';
+import { heldDatabase } from '../../../services/database/live-database-slot';
+import { parseSnapshotName } from '../../../services/database/paths';
+import {
+  expoSqliteError,
+  makeFolder,
+  makeLink,
+  readBytesOf,
+  removeTree,
+  writeBytes,
+  type NodeContainer,
+} from '../../../test-support/node-expo-platform';
+
+type Platform = typeof import('../../../test-support/node-expo-platform');
+
+/** The container of the tests; the module mocks below read it on every call. */
+const mockCurrent: {
+  container: NodeContainer | null;
+  /** Called with every SQL text of Drizzle before it runs; a test that throws from it fails it. */
+  beforeSql: (source: string) => void;
+} = { container: null, beforeSql: () => undefined };
+
+jest.mock('expo', () => {
+  const actual = jest.requireActual<typeof import('expo')>('expo');
+  return {
+    ...actual,
+    requireNativeModule: (name: string) => {
+      if (name !== 'StoredFileStat') return actual.requireNativeModule(name);
+      const platform = jest.requireActual<Platform>('../../../test-support/node-expo-platform');
+      if (mockCurrent.container === null) throw new Error('test: no container');
+      return platform.createNodeNativeModules(mockCurrent.container)(name);
+    },
+  };
+});
+jest.mock('expo-file-system', () => {
+  const platform = jest.requireActual<Platform>('../../../test-support/node-expo-platform');
+  mockCurrent.container ??= platform.createNodeContainer();
+  return platform.createNodeFileSystem(mockCurrent.container);
+});
+jest.mock('expo-sqlite', () => {
+  const platform = jest.requireActual<Platform>('../../../test-support/node-expo-platform');
+  mockCurrent.container ??= platform.createNodeContainer();
+  const sqlite = platform.createNodeSqlite(mockCurrent.container);
+  return {
+    ...sqlite,
+    openDatabaseSync: (...args: Parameters<typeof sqlite.openDatabaseSync>) => {
+      const database = sqlite.openDatabaseSync(...args);
+      return {
+        ...database,
+        prepareSync: (source: string) => {
+          mockCurrent.beforeSql(source);
+          return database.prepareSync(source);
+        },
+      };
+    },
+  };
+});
+jest.mock('expo-crypto', () => ({ getRandomValues: (array: Uint8Array) => array.fill(7) }));
+jest.mock('expo-constants', () => ({
+  __esModule: true,
+  default: {
+    expoConfig: { version: '1.4.0' },
+    platform: { ios: { buildNumber: '12' } },
+  },
+}));
+
+// Loaded here, not imported: it loads expo-sqlite, whose mock needs `mockCurrent`.
+const { drizzle } =
+  jest.requireActual<typeof import('drizzle-orm/expo-sqlite')>('drizzle-orm/expo-sqlite');
+const { liveCopiesBeforeRestore } = jest.requireActual<
+  typeof import('../../../services/backup/expo-copies-before-restore')
+>('../../../services/backup/expo-copies-before-restore');
+const { runLiveRestoreRecovery } = jest.requireActual<
+  typeof import('../../../services/backup/expo-restore-recovery')
+>('../../../services/backup/expo-restore-recovery');
+const { createExpoLeftoverFiles } = jest.requireActual<
+  typeof import('../../../services/backup/expo-leftover-files')
+>('../../../services/backup/expo-leftover-files');
+const { liveRestoreRecoveryNeed, startLiveDatabase } = jest.requireActual<
+  typeof import('../../../services/database/live-database')
+>('../../../services/database/live-database');
+const { loadStoredFileStat } = jest.requireActual<
+  typeof import('../../../modules/stored-file-stat')
+>('../../../modules/stored-file-stat');
+const { Directory } =
+  jest.requireMock<ReturnType<Platform['createNodeFileSystem']>>('expo-file-system');
+const { openDatabaseSync } =
+  jest.requireMock<Pick<typeof import('expo-sqlite'), 'openDatabaseSync'>>('expo-sqlite');
+
+/** A `home.db` without a number, from the app version before the last migration. */
+let outdated: Uint8Array;
+
+function container(): NodeContainer {
+  if (mockCurrent.container === null) throw new Error('test: no container');
+  return mockCurrent.container;
+}
+
+const path = (name: string): string => `${container().documents}/${name}`;
+const topEntries = (): string[] =>
+  container()
+    .documentEntries()
+    .filter((name) => !name.includes('/'));
+const rename = (from: string, to: string): void => new Directory(path(from)).rename(to);
+
+/** The names of the finished copies in `snapshots/` by their time. */
+const copies = (): ReadonlyMap<number, string> =>
+  new Map(
+    container()
+      .documentEntries()
+      .filter((entry) => entry.startsWith('snapshots/'))
+      .map((entry) => entry.slice('snapshots/'.length))
+      .flatMap((name) => {
+        const parsed = parseSnapshotName(name);
+        return parsed === null ? [] : [[parsed.takenAt, name] as const];
+      }),
+  );
+
+/** The path of the copy taken at `takenAt`. */
+function copyAt(takenAt: number): string {
+  const name = copies().get(takenAt);
+  if (name === undefined) throw new Error('test: no such copy');
+  return path(`snapshots/${name}`);
+}
+
+/** The number in the copy taken at `takenAt`, or null for none. */
+function numberInCopy(takenAt: number): number | null {
+  const stored = storedRestoreNumberOf(readBytesOf(copyAt(takenAt)).slice(0, 100));
+  return stored?.status === 'number' ? stored.number : null;
+}
+
+/** Sets the clock of the device; timers stay real. */
+function setClock(now: number): void {
+  jest.useFakeTimers({
+    now,
+    doNotFake: [
+      'clearImmediate',
+      'clearInterval',
+      'clearTimeout',
+      'hrtime',
+      'nextTick',
+      'performance',
+      'queueMicrotask',
+      'setImmediate',
+      'setInterval',
+      'setTimeout',
+    ],
+  });
+}
+
+/** The process ends: connections close, the latch is free, `globalThis` is new. */
+function endProcess(): void {
+  mockCurrent.beforeSql = () => undefined;
+  for (const close of [...container().connections]) close();
+  container().latchHeld = false;
+  globalThis.__nordbriseWalloryLiveDatabase = undefined;
+  globalThis.__nordbriseWalloryDataLock = undefined;
+  globalThis.__nordbriseHeimroRestoreRecovery = undefined;
+  globalThis.__nordbriseHeimroSnapshotKeeping = undefined;
+}
+
+/** Runs `work` on the database in `folder`, with no app open. */
+function onDatabaseIn(folder: string, work: (database: SyncDatabase) => void): void {
+  const client = openDatabaseSync('home.db', undefined, path(folder));
+  const database: SyncDatabase = drizzle(client);
+  setUpConnection(database);
+  work(database);
+  client.closeSync();
+}
+
+/** Puts data into the new `folder` that the next start has to migrate, with a restore's `number`. */
+function putOutdatedData(folder: string, number: number | null): void {
+  makeFolder(path(folder));
+  writeBytes(path(`${folder}/home.db`), outdated);
+  if (number !== null) onDatabaseIn(folder, (database) => writeRestoreNumber(database, number));
+}
+
+const addEntry = (text: string): void =>
+  onDatabaseIn('data', (database) => database.all(`INSERT INTO test_entry VALUES ('${text}')`));
+
+/** A start of the app at `now`: the repair if the names ask for it, else the database. */
+async function startApp(now: number): Promise<void> {
+  setClock(now);
+  if (liveRestoreRecoveryNeed() === 'needed') await runLiveRestoreRecovery(Promise.resolve());
+  else startLiveDatabase();
+}
+
+/** The leftover cleanup of a start, which sets the other data folders aside. */
+function cleanUp(): void {
+  const errors: unknown[] = [];
+  const result = runLeftoverCleanup({
+    files: createExpoLeftoverFiles(loadStoredFileStat),
+    now: () => Date.now(),
+    reportError: (error) => errors.push(error),
+    snapshotWritesSettled: () => heldDatabase() !== undefined,
+  });
+  expect([result, errors]).toEqual(['done', []]);
+}
+
+/** A passed restore with `number` over `data/`, then an update: its start takes a copy at `updatedAt`. */
+async function restoreAndUpdate(number: number, updatedAt: number): Promise<void> {
+  endProcess();
+  if (topEntries().includes('data')) rename('data', 'data.discard');
+  putOutdatedData('data', number);
+  addEntry(`entry after restore ${number}`);
+  await startApp(updatedAt);
+  cleanUp();
+  expect(numberInCopy(updatedAt)).toBe(number);
+}
+
+/** The one data folder set aside. */
+function folderAside(): string {
+  const [folder = '', ...others] = topEntries().filter((name) => name.startsWith('data.'));
+  expect(others).toEqual([]);
+  expect(folder).toMatch(/^data[.]damaged-[0-9]+$/);
+  return folder;
+}
+
+/**
+ * ADR-0055 §6, case E: a power loss undoes the renames of the last restore, but not the delete of its
+ * marker. The next start opens the data from before it.
+ */
+async function undoLastRestore(now: number): Promise<void> {
+  endProcess();
+  const before = folderAside();
+  rename('data', 'restore-staging');
+  rename(before, 'data');
+  await startApp(now);
+}
+
+/** The times of the copies the app offers, after a check that the look changed nothing. */
+async function offered(): Promise<readonly number[]> {
+  const before = container().documentEntries();
+  const changes = container().changes.length;
+  const result = await liveCopiesBeforeRestore();
+  expect(container().documentEntries()).toEqual(before);
+  expect(container().changes).toHaveLength(changes);
+  if (result.status !== 'read') throw new Error('test: expected a list');
+  return result.copies.map(({ takenAt }) => takenAt);
+}
+
+beforeAll(() => {
+  makeFolder(path('data'));
+  let latest = 0;
+  const create = (targetVersion?: number): void =>
+    onDatabaseIn('data', (database) => {
+      const { toVersion } = runMigrations(database, {
+        clock: systemClock,
+        copyBeforeMigrating: { kind: 'none' },
+        ...(targetVersion === undefined ? {} : { targetVersion }),
+      });
+      latest = Math.max(latest, toVersion ?? 0);
+      database.all('CREATE TABLE test_entry (entry TEXT)');
+    });
+  create();
+  removeTree(path('data/home.db'));
+  create(latest - 1);
+  outdated = readBytesOf(path('data/home.db'));
+});
+
+beforeEach(() => {
+  jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+  jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  for (const name of topEntries()) removeTree(path(name));
+});
+
+afterEach(() => {
+  endProcess();
+  jest.useRealTimers();
+  jest.restoreAllMocks();
+});
+
+afterAll(() => container().remove());
+
+describe('data that was never restored', () => {
+  it('has no copy from before a restore', async () => {
+    putOutdatedData('data', null);
+    await startApp(100);
+
+    expect(heldDatabase()?.status.kind).toBe('ready');
+    expect(numberInCopy(100)).toBeNull();
+    expect(await offered()).toEqual([]);
+  });
+});
+
+describe('after a restore', () => {
+  beforeEach(async () => {
+    putOutdatedData('data', null);
+    await startApp(100);
+    await restoreAndUpdate(2000, 2100);
+  });
+
+  it('offers the copy of the data from before it, never the one of the open data', async () => {
+    expect([...copies().keys()].sort()).toEqual([100, 2100]);
+
+    expect(await liveCopiesBeforeRestore()).toEqual({
+      status: 'read',
+      copies: [
+        {
+          name: copies().get(100),
+          takenAt: 100,
+          sizeInBytes: readBytesOf(copyAt(100)).length,
+          modifiedAt: 0,
+        },
+      ],
+    });
+  });
+
+  it('offers the copy of the open data never, also if the clock was set back before the update', async () => {
+    endProcess();
+    removeTree(path('data'));
+    putOutdatedData('data', 2000);
+    await startApp(50);
+
+    expect(numberInCopy(50)).toBe(2000);
+    expect(await offered()).toEqual([100]);
+  });
+
+  it('offers nothing in safe mode, and afterwards never the copy the failed migration kept', async () => {
+    endProcess();
+    removeTree(path('data'));
+    putOutdatedData('data', 2000);
+    mockCurrent.beforeSql = (source) => {
+      if (source.toUpperCase() !== 'COMMIT') return;
+      throw expoSqliteError(10, 'disk I/O error');
+    };
+    await startApp(2200);
+    expect(heldDatabase()?.status).toMatchObject({ reason: 'migration-failed' });
+    expect(numberInCopy(2200)).toBe(2000);
+    expect(await offered()).toEqual([]);
+
+    endProcess();
+    await startApp(2300);
+
+    expect(heldDatabase()?.status.kind).toBe('ready');
+    expect(numberInCopy(2200)).toBe(2000);
+    expect(await offered()).not.toContain(2200);
+    expect(await offered()).not.toContain(2300);
+  });
+
+  it('offers nothing if the data folder looks unexpected', async () => {
+    endProcess();
+    removeTree(path('data'));
+    await startApp(2200);
+
+    expect(heldDatabase()?.status).toMatchObject({ reason: 'data-folder-unexpected' });
+    expect(await offered()).toEqual([]);
+  });
+
+  it('says that snapshots/ cannot be listed', async () => {
+    container().beforeCall = (call) => {
+      if (call === 'list snapshots') throw new Error('EACCES');
+    };
+
+    expect(await liveCopiesBeforeRestore()).toEqual({ status: 'unreadable' });
+    container().beforeCall = () => undefined;
+  });
+
+  it('leaves out a link, a folder, a `.partial` and a cut copy', async () => {
+    const bytes = readBytesOf(copyAt(100));
+    const name = (takenAt: number): string => path(`snapshots/pre-migration-1-2-${takenAt}.db`);
+    makeLink(name(1), copyAt(100));
+    makeFolder(name(2));
+    writeBytes(`${name(3)}.partial`, bytes);
+    writeBytes(name(4), bytes.slice(0, 99));
+    writeBytes(name(5), new Uint8Array(0));
+    writeBytes(name(6), bytes.slice(0, 100));
+
+    expect(await offered()).toEqual([100, 6]);
+  });
+});
+
+describe('a start that finishes a restore without existing data after an update (ADR-0057 §5)', () => {
+  it('takes a copy that is never offered, next to the ones of the lost data', async () => {
+    putOutdatedData('data', null);
+    await startApp(100);
+    endProcess();
+    removeTree(path('data'));
+    putOutdatedData('restore-staging', 2000);
+
+    await startApp(2100);
+
+    expect(heldDatabase()?.status.kind).toBe('ready');
+    expect(numberInCopy(2100)).toBe(2000);
+    expect(await offered()).toEqual([100]);
+  });
+});
+
+describe('two restores in a row', () => {
+  it('offers the copy with the earlier number once the folder set aside is deleted', async () => {
+    putOutdatedData('data', null);
+    await startApp(100);
+    await restoreAndUpdate(2000, 2100);
+    removeTree(path(folderAside()));
+    await restoreAndUpdate(3000, 3100);
+    expect([...copies().keys()].sort()).toEqual([100, 2100, 3100]);
+
+    expect(await offered()).toEqual([100]);
+
+    removeTree(path(folderAside()));
+    expect(await offered()).toEqual([2100, 100]);
+  });
+
+  it('never offers the copy with the earlier number if the clock was set back in between', async () => {
+    await restoreAndUpdate(2000, 2100);
+    await restoreAndUpdate(1000, 1100);
+
+    expect(await offered()).toEqual([]);
+
+    removeTree(path(folderAside()));
+    expect(await offered()).toEqual([]);
+  });
+});
+
+describe('a restore that a power loss took out of the app (ADR-0055 §6, case E)', () => {
+  it('leaves copies with a higher number, which are never offered', async () => {
+    await restoreAndUpdate(1000, 1100);
+    await restoreAndUpdate(2000, 2100);
+
+    await undoLastRestore(2200);
+
+    expect(numberInCopy(2100)).toBe(2000);
+    expect(await offered()).toEqual([]);
+    cleanUp();
+    removeTree(path(folderAside()));
+    expect(await offered()).toEqual([]);
+  });
+
+  it('with a clock set back in between holds the copy with the newer entries back while its folder is there', async () => {
+    await restoreAndUpdate(2000, 2100);
+    await restoreAndUpdate(1000, 1100);
+
+    await undoLastRestore(1200);
+
+    // The open data has the higher number, but the copy has the newer entries.
+    expect(heldDatabase()?.status.kind).toBe('ready');
+    expect(numberInCopy(1100)).toBe(1000);
+    expect(topEntries()).toEqual(['data', 'restore-staging', 'snapshots']);
+    expect(await offered()).toEqual([]);
+
+    cleanUp();
+    expect(folderAside()).toBe('data.damaged-1200');
+    expect(await offered()).toEqual([]);
+
+    // Limit 5: nothing on the device tells the copy from an old one any more.
+    removeTree(path(folderAside()));
+    expect(await offered()).toEqual([1100]);
+  });
+
+  it('holds the copy back too if only the log of the folder still has the number', async () => {
+    await restoreAndUpdate(2000, 2100);
+    await restoreAndUpdate(1000, 1100);
+    await undoLastRestore(1200);
+    cleanUp();
+    const database = path(`${folderAside()}/home.db`);
+    const withoutNumber = readBytesOf(database).fill(0, 60, 64).fill(0, 68, 72);
+    removeTree(database);
+    writeBytes(database, withoutNumber);
+    expect(await offered()).toEqual([1100]);
+
+    writeBytes(`${database}-wal`, new Uint8Array([1]));
+    expect(await offered()).toEqual([]);
+
+    removeTree(database);
+    expect(await offered()).toEqual([]);
+  });
+});

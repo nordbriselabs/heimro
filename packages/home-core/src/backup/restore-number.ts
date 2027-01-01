@@ -41,7 +41,24 @@ export function restoreNumberOf(header: Uint8Array): number | null {
   return isRestoreNumber(number) ? number : null;
 }
 
-/** What the two header fields of an open database hold. */
+/**
+ * What the number fields of `header` hold, the first 100 bytes of a database file, or null for bytes
+ * that are no SQLite header. Unlike `restoreNumberOf` it tells "no number" from values no restore
+ * writes, which the app needs to tell the copies from before a restore from its own (ADR-0061 §1).
+ * Pure; opens nothing.
+ *
+ * The bytes show only what a checkpoint brought into the file, never what is still in `-wal`.
+ */
+export function storedRestoreNumberOf(header: Uint8Array): StoredRestoreNumber | null {
+  if (!isSqliteHeader(header)) return null;
+  const fields = new DataView(header.buffer, header.byteOffset, header.byteLength);
+  return storedNumberIn({
+    applicationId: fields.getInt32(APPLICATION_ID_OFFSET),
+    userVersion: fields.getInt32(USER_VERSION_OFFSET),
+  });
+}
+
+/** What the two header fields of a database hold. */
 export type StoredRestoreNumber =
   /** The restore with this `created_at` passed its check. */
   | { readonly status: 'number'; readonly number: number }
@@ -64,8 +81,11 @@ export function readStoredRestoreNumber(db: SyncDatabase): StoredRestoreNumber {
   } catch (error) {
     throw new DatabaseError({ code: 'read-failed', entity: null }, { cause: error });
   }
-  if (fields === null) return { status: 'invalid' };
-  const { applicationId, userVersion } = fields;
+  return fields === null ? { status: 'invalid' } : storedNumberIn(fields);
+}
+
+/** What the two fields say, both read as signed 32-bit integers. */
+function storedNumberIn({ applicationId, userVersion }: HeaderFields): StoredRestoreNumber {
   if (applicationId === 0 && userVersion === 0) return { status: 'none' };
   // `>>> 0` reads the lower 32 bits unsigned. A negative high part ends below 1.
   const number = applicationId * LOWER_PART_RANGE + (userVersion >>> 0);

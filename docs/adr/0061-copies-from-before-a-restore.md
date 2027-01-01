@@ -238,3 +238,28 @@ They change in the same PR as the part of the screen that makes them wrong:
 
 **Revisit** if a restore ever migrates before it writes its number, or if the copy before a migration is made in another way than
 `VACUUM INTO`.
+
+## Addendum 2027-01-01: two limits of step 4, and what counts as a data folder (#732)
+
+**Limit 5, one more way to it.** The folder can also be there and no longer show its number: the storage broke its promise, and
+the number is gone from `home.db` and from the log (ADR-0055, remaining risk 3). The folder then looks like data that was never
+restored, and the copy with the newer entries is offered although its folder is there. Accepted for the reasons of limit 5: nothing
+on the device shows the number any more, and nothing is deleted without the question.
+
+**Limit 7: a copy that step 4 holds back stays out of reach while its folder is there.** Section 1 says that the folder holds the
+same data, "so nothing is out of reach". That is too strong:
+
+- While the app has its data open, the user can only delete a folder set aside, not share it. So neither the folder nor the copy can
+  be shared. The copy can be once the user has deleted the folder.
+- Until then the copy stays hidden. It is unencrypted, and it can hold entries the user has deleted for good since. The
+  screen does not name it.
+
+Accepted: the other way, to offer the copy while the folder is there, could delete the newest entries (section 1, "Why step 4").
+
+**What step 4 looks at,** as it is built:
+
+- **Every name that starts with `data.damaged-`** counts, also one the app does not write, and each of the four first names.
+- **Uncertain, besides the cases of section 1:** a log with content without a `home.db`; a link, a file or another entry at one of
+  these names or instead of `home.db` or its log; a folder that is renamed during the read.
+- **`readRestoreNumber` is not used for it.** It reports a foreign header and values no restore writes as "no number".
+- **No `snapshots/` at all** means that there is no copy, not that the folder cannot be listed.

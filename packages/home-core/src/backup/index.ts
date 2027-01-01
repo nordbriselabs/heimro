@@ -35,6 +35,7 @@ export {
 export {
   readStoredRestoreNumber,
   restoreNumberOf,
+  storedRestoreNumberOf,
   writeRestoreNumber,
   type StoredRestoreNumber,
 } from './restore-number';

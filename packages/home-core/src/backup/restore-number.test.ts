@@ -27,7 +27,12 @@ import {
   SQLITE_HEADER_BYTES,
   USER_VERSION_OFFSET,
 } from './checks/header';
-import { readStoredRestoreNumber, restoreNumberOf, writeRestoreNumber } from './restore-number';
+import {
+  readStoredRestoreNumber,
+  restoreNumberOf,
+  storedRestoreNumberOf,
+  writeRestoreNumber,
+} from './restore-number';
 
 const NUMBER = Date.parse('2026-12-23T21:00:00.000Z');
 const LIMIT = 8.64e15;
@@ -327,6 +332,54 @@ describe('restoreNumberOf', () => {
     expect(restoreNumberOf(new Uint8Array(0))).toBeNull();
     expect(restoreNumberOf(header.subarray(0, SQLITE_HEADER_BYTES - 1))).toBeNull();
     expect(restoreNumberOf(header.fill(0, 0, 1))).toBeNull();
+  });
+});
+
+describe('storedRestoreNumberOf', () => {
+  it('reads the header where it lies in a larger buffer', () => {
+    const buffer = new Uint8Array(3 * SQLITE_HEADER_BYTES);
+    buffer.set(headerWith(407, 9), SQLITE_HEADER_BYTES);
+    const header = buffer.subarray(SQLITE_HEADER_BYTES, 2 * SQLITE_HEADER_BYTES);
+
+    expect(storedRestoreNumberOf(header)).toEqual({ status: 'number', number: 407 * 2 ** 32 + 9 });
+  });
+
+  it.each([1, 2 ** 31, 2 ** 32 - 1, 2 ** 32, 2 ** 32 + 2 ** 31, NUMBER, LIMIT])(
+    'finds %d, which a restore wrote, like the open connection does',
+    (number) => {
+      const { db } = openBetterSqlite();
+      writeRestoreNumber(db, number);
+
+      const found = storedRestoreNumberOf(headerOfFile());
+
+      expect(found).toEqual({ status: 'number', number });
+      expect(found).toEqual(readStoredRestoreNumber(db));
+    },
+  );
+
+  it('says "no number" for both fields 0', () => {
+    expect(storedRestoreNumberOf(headerWith(0, 0))).toEqual({ status: 'none' });
+  });
+
+  it.each([
+    ['one above the limit', Math.floor(LIMIT / 2 ** 32), (LIMIT % 2 ** 32) + 1],
+    ['a negative high part', 0xffff_ffff, 0xffff_ffff],
+    ['a negative high part alone', 2 ** 31, 0],
+    ['the highest values', 2 ** 31 - 1, 0xffff_ffff],
+  ])('says "invalid" for values no restore writes: %s', (_case, applicationId, userVersion) => {
+    const header = headerWith(applicationId, userVersion);
+
+    expect(storedRestoreNumberOf(header)).toEqual({ status: 'invalid' });
+    expect(restoreNumberOf(header)).toBeNull();
+  });
+
+  it('is null for bytes that are no SQLite header', () => {
+    const header = headerWith(0, 0);
+
+    expect(storedRestoreNumberOf(new Uint8Array(0))).toBeNull();
+    expect(storedRestoreNumberOf(new Uint8Array(SQLITE_HEADER_BYTES))).toBeNull();
+    expect(storedRestoreNumberOf(header.subarray(0, SQLITE_HEADER_BYTES - 1))).toBeNull();
+    expect(storedRestoreNumberOf(header.fill(0, 0, 1))).toBeNull();
   });
 });
 
