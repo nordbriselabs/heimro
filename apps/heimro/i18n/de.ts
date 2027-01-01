@@ -1396,9 +1396,10 @@ export const de = {
     },
     // Above the save button, as the marked fields may be out of view; `fields` lists their labels.
     refused: 'Nicht gespeichert. Diese Angaben prüfen: {{fields}}.',
-    // After "Neu laden" found that an uncertain save did not land; saving is open again.
+    // After "Neu laden" found other values stored than the input; saving is open again. The save may
+    // have landed and the input changed since, so never that nothing is saved (#750).
     notSaved:
-      'Nicht gespeichert. Heimro hat nachgesehen: Die Eingaben sind noch nicht übernommen. Erneut „Speichern“ tippen.',
+      'Heimro hat nachgesehen: Hier stehen Eingaben, die noch nicht gespeichert sind. Erneut „Speichern“ tippen.',
   },
   // The page of a contact (F9, #473); its fields are labelled as in `contactForm.label`.
   contactDetail: {
@@ -1495,9 +1496,10 @@ export const de = {
       property:
         'Nicht gespeichert. Das Zuhause wurde inzwischen gelöscht. Die Eingaben bleiben hier stehen. Liegt das Zuhause noch im Papierkorb, es unter „Mehr“ wiederherstellen, dann hier erneut „Speichern“ tippen.',
     },
-    // After "Neu laden" found that an uncertain save did not land; saving is open again.
+    // After "Neu laden" found other values stored than the input; saving is open again. The save may
+    // have landed and the input changed since, so never that nothing is saved (#750).
     notSaved:
-      'Nicht gespeichert. Heimro hat nachgesehen: Die Eingaben sind noch nicht übernommen. Erneut „Speichern“ tippen.',
+      'Heimro hat nachgesehen: Hier stehen Eingaben, die noch nicht gespeichert sind. Erneut „Speichern“ tippen.',
   },
   // The page of a document (F5, #475). The labels of its other details are those of
   // `documentForm.label`.
@@ -1657,9 +1659,10 @@ export const de = {
     refused: 'Nicht gespeichert. Diese Angaben prüfen: {{fields}}.',
     // Above the save button: the document was deleted while the form was open.
     gone: 'Nicht gespeichert. Dieses Dokument wurde inzwischen gelöscht. Die Eingaben bleiben hier stehen. Liegt das Dokument noch im Papierkorb, es unter „Mehr“ wiederherstellen, dann hier erneut „Speichern“ tippen.',
-    // After "Neu laden" found that an uncertain save did not land; saving is open again.
+    // After "Neu laden" found other values stored than the input; saving is open again. The save may
+    // have landed and the input changed since, so never that nothing is saved (#750).
     notSaved:
-      'Nicht gespeichert. Heimro hat nachgesehen: Die Eingaben sind noch nicht übernommen. Erneut „Speichern“ tippen.',
+      'Heimro hat nachgesehen: Hier stehen Eingaben, die noch nicht gespeichert sind. Erneut „Speichern“ tippen.',
   },
   // A field that opens a list to choose from (#474).
   choiceField: {
@@ -1682,7 +1685,9 @@ export const de = {
   // Asked before a form with unsaved input is left (#472).
   discardChanges: {
     title: 'Eingaben verwerfen?',
-    unsaved: 'Die Eingaben sind noch nicht gespeichert. Nach dem Verwerfen sind sie weg.',
+    // Some input may be stored by an earlier save, so never that none of it is (#750).
+    unsaved:
+      'Hier stehen Eingaben, die noch nicht gespeichert sind. Nach dem Verwerfen sind sie weg.',
     // After a save whose outcome is open.
     maybeSaved:
       'Vielleicht sind die Eingaben schon gespeichert. Nach dem Verwerfen zuerst nachsehen, ob sie da sind. Nur wenn sie fehlen, sie erneut eingeben.',
@@ -2519,7 +2524,7 @@ export const de = {
       // "Neu laden" of a form found it in the trash or gone (#750). An unconfirmed save may have
       // landed before, so never that something was or was not saved.
       entryDeleted:
-        'Der Eintrag ist gelöscht. Die Eingaben bleiben hier stehen. Liegt der Eintrag noch im Papierkorb, ihn zuerst unter „Mehr“ wiederherstellen. Danach hier neu laden, um den aktuellen Stand zu sehen.',
+        'Der Eintrag ist gelöscht. Die Eingaben bleiben hier stehen. Liegt der Eintrag noch im Papierkorb, ihn zuerst unter „Mehr“ wiederherstellen. Danach hier neu laden, um den aktuellen Stand zu sehen. Ist er nicht mehr im Papierkorb, ihn neu anlegen.',
       writesBlocked:
         'Gerade stellt Heimro Daten aus einem Backup wieder her oder schreibt die Daten für den Support. Solange das läuft, ändert Heimro keine Daten. Es wurde nichts geändert. Warten, bis der Vorgang abgeschlossen ist, dann erneut speichern.',
       storageFull:
@@ -2538,8 +2543,9 @@ export const de = {
         'Die Liste hat sich inzwischen geändert, deshalb wurde die neue Reihenfolge nicht gespeichert. Neu laden und erneut sortieren.',
       assignmentMismatch:
         'Die gewählte Zuordnung passt nicht zu den gespeicherten Daten, zum Beispiel gehört die Wand zu einem anderen Raum. Es wurde nichts geändert. Neu laden und die Zuordnung neu wählen.',
+      // Only about the reading: an unconfirmed save may have landed before "Neu laden" failed (#750).
       readFailed:
-        'Beim Lesen der Daten hat das Gerät einen Fehler gemeldet. Die Daten sind unverändert. Erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen und wieder öffnen.',
+        'Beim Lesen der Daten hat das Gerät einen Fehler gemeldet. Das Lesen selbst verändert die Daten nicht. Erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen und wieder öffnen.',
       rollbackFailed:
         'Beim Speichern ist ein Fehler aufgetreten, und Heimro konnte den Vorgang nicht sauber abbrechen. Damit nichts Halbfertiges weitergeschrieben wird, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen.',
       restartRequired:
