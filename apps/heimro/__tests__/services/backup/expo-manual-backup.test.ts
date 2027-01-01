@@ -32,7 +32,7 @@ import {
   writeBytes,
   type NodeContainer,
 } from '../../../test-support/node-expo-platform';
-import { storedZip } from '../../../test-support/stored-zip';
+import { cutShortZip, storedZip } from '../../../test-support/stored-zip';
 
 type Platform = typeof import('../../../test-support/node-expo-platform');
 type Service = typeof import('../../../services/backup/expo-manual-backup');
@@ -914,6 +914,35 @@ describe('the list of backups', () => {
     const { backups } = await readList();
     return backups.find((backup) => backup.takenAt === takenAt)?.keepReasons;
   };
+
+  // #716: what the list says of each damaged backup is what the next backup then does.
+  it.each([
+    ['normal mode', () => undefined, { 1000: true, 2000: false, 3000: true }],
+    ['safe mode', () => failStart(), { 1000: true, 2000: false, 3000: false }],
+  ])('tells which damaged ones the next backup deletes: %s', async (_mode, start, expected) => {
+    service.liveNoBackupReason();
+    makeBackupsFolder();
+    const marks = { 1000: [], 2000: ['keep.mark'], 3000: ['normal-mode.mark'] };
+    for (const [takenAt, names] of Object.entries(marks)) {
+      const folder = inDocuments(`backups/manual/${takenAt}`);
+      makeFolder(folder);
+      writeBytes(`${folder}/Heimro-Backup.zip`, cutShortZip());
+      for (const name of names) writeBytes(`${folder}/${name}`, new Uint8Array());
+    }
+    start();
+    const { backups } = await readList();
+
+    createdBackup(await service.createLiveManualBackup(request()));
+
+    const entries = container().documentEntries();
+    const told = backups.map((backup) => [backup.takenAt, backup.damagedMayBeReplaced]);
+    const gone = backups.map(({ takenAt }) => [
+      takenAt,
+      !entries.includes(`backups/manual/${takenAt}`),
+    ]);
+    expect(Object.fromEntries(told)).toEqual(expected);
+    expect(Object.fromEntries(gone)).toEqual(expected);
+  });
 
   it('names missing files only for a backup of other data that holds one of them', async () => {
     await startWithOtherBackups();

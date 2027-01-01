@@ -644,6 +644,7 @@ describe('over the files on the device (ADR-0034 §7)', () => {
         files: { documentDirectory, kind, list, readEnd, size, openForReading },
         currentOrigin: null,
         missingFiles: 'unknown',
+        nextBackupMode: 'safe',
         report: () => undefined,
       }),
     );

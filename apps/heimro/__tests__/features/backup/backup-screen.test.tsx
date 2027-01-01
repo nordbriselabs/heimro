@@ -369,6 +369,7 @@ describe('from the tap to the shared file', () => {
           files: { ...files, ...fakeMarkerFiles(files) },
           currentOrigin: { deviceId: DEVICE_ID, restoreNumber: null },
           missingFiles: [],
+          nextBackupMode: 'normal',
           report: () => undefined,
         }),
     };

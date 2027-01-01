@@ -46,6 +46,7 @@ const UNREADABLE_TITLE = 'Backups nicht gelesen';
 const MAY_HIDE = /^Vielleicht liegen auf diesem Gerät weitere Kopien, die Heimro gerade nicht/;
 const LAST_RESORT =
   /letzte Ausweg: Dabei werden auch alle Daten in Heimro endgültig gelöscht[.] Vorher unbedingt ein Backup teilen/;
+const MAY_BE_REPLACED = 'Ein neues Backup kann diese Datei löschen.';
 const WAIT = /^Erst ein neues Backup erstellen, wenn die geteilte Datei am Ziel/;
 const WAIT_IF_SHARED =
   /^Falls ein Backup gerade erst geteilt wurde: Erst ein neues erstellen, wenn die Datei am Ziel/;
@@ -217,6 +218,38 @@ describe('the backups', () => {
     ).toBeOnTheScreen();
     expect(screen.queryByText(/gerade nicht fehlerfrei|später erneut öffnen/)).toBeNull();
     expect(noButton(SHARE_FIRST)).toBeNull();
+  });
+
+  // #716
+  describe('that are damaged', () => {
+    const DAMAGED = { ...FIRST, shareablePath: null, isNotIntact: true };
+    const REPLACEABLE: KeptBackupInput = { ...DAMAGED, damagedMayBeReplaced: true };
+    const PROTECTED: KeptBackupInput = { ...DAMAGED, keepReasons: ['origin-unconfirmed'] };
+    const DAMAGED_TEXT = /^Die Datei dieses Backups ist unvollständig oder beschädigt/;
+
+    it('say of an unprotected one that a new backup may delete it, and nothing against one', async () => {
+      await open([keptBackupsOf([REPLACEABLE])]);
+
+      expect(screen.getByText(DAMAGED_TEXT)).toBeOnTheScreen();
+      expect(screen.getByText(MAY_BE_REPLACED)).toBeOnTheScreen();
+      expect(screen.queryByText(/kein neues Backup/i)).toBeNull();
+      expect(button(CREATE)).toBeEnabled();
+    });
+
+    it('do not say so of a protected one', async () => {
+      await open([keptBackupsOf([PROTECTED])]);
+
+      expect(screen.getByText(DAMAGED_TEXT)).toBeOnTheScreen();
+      expect(screen.getByText(/Heimro löscht es nicht von selbst[.]$/)).toBeOnTheScreen();
+      expect(screen.queryByText(MAY_BE_REPLACED)).toBeNull();
+    });
+
+    it('do not say so where no new backup can be made', async () => {
+      await open([keptBackupsOf([REPLACEABLE])], { noBackupReason: () => 'not-opened' });
+
+      expect(screen.getByText(DAMAGED_TEXT)).toBeOnTheScreen();
+      expect(screen.queryByText(MAY_BE_REPLACED)).toBeNull();
+    });
   });
 
   it('are none only if everything could be read', async () => {
