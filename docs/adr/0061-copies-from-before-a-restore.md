@@ -6,6 +6,8 @@
 - **Decided by:** planner (agent), 2027-01-01, review by reviewer and security-reviewer in the PR
 - **Founder gate:** no
 - **Amends** (none of them is edited for it; marking them is a founder edit):
+  - [ADR-0012](0012-backup-format-and-restore.md) §6: support data is offered outside the dead ends too, and then holds only
+    these copies, no data folder (section 3 here)
   - [ADR-0051](0051-ways-out-when-the-data-folder-looks-unexpected.md) §2: support data holds copies from `snapshots/`
     in one more state, and in that state nothing else (section 3 here)
   - [ADR-0055](0055-mark-a-restored-database-before-it-is-used.md) §7: the app now reads the number in a copy
@@ -32,8 +34,8 @@ it was made from: the number of the restore that data came from, or none.
 ## Decision
 
 **No new marker, file name or database field. A copy is from before the restore if the restore number in its header is lower than
-the number of the open database, where no number counts as lower than any.** Sharing adds one value to the support data
-manifest.
+the number of the open database, where no number counts as lower than any. A copy with a number is held back as long as another
+data folder on the device has the same number.** Sharing adds one value to the support data manifest.
 
 ### 1. Which copies are offered
 
@@ -43,40 +45,59 @@ A copy is offered only if all of this holds:
 2. Its name is one `parseSnapshotName` accepts, and it is a regular file at its own path (`lstat`, `realpath`).
 3. Its first 100 bytes are a whole SQLite header. Both fields are 0 (no number), or they hold a valid number that is **lower** than
    the one of step 1.
+4. If it has a number, no other data folder has the same one in `home.db`. That means every `data.damaged-*` and every rest of a
+   restore under its first name (`data.previous/`, `data.failed/`, `data.discard/`, `restore-staging/`), never `data/` itself. If
+   that is not certain, no copy with a number is offered: the document directory cannot be listed; the header of a `home.db`
+   cannot be read, is cut short, is no SQLite header or holds field values no restore writes; or a `home.db` shows no number but has
+   a log with content (ADR-0055, remaining risk 2).
 
 Everything else counts as the app's own copy or as unclear, and is neither shown nor deleted: the same or a higher number, field
 values no restore writes, a header that cannot be read or is cut short, a link, another name, a `.partial`.
 
+**Why step 4.** A restore number is the time of the device (`Date.now()`), and nothing makes it grow. Restore A gets 2000 with a clock
+that is fast, the clock is corrected, restore B gets 1000. The user adds entries, and an update makes a copy with 1000. Then a power
+loss undoes the rename of B (ADR-0055 §6, case E), and the data with 2000 is open again. The copy with 1000 is lower, but holds newer
+entries than the open data. In case E the restored data itself, with 1000 in its `home.db`, stays on the device: first as
+`restore-staging/`, then as `data.damaged-<ms>/`, which only the user deletes. So the folder shows that the copy may be the newer one.
+
+The step cannot tell this from a normal second restore, which also sets a folder with the earlier number aside. It then holds
+that copy back too. That folder holds the same data, so nothing is out of reach: once the user has deleted it, the screen offers the
+copy.
+
 `restoreNumberOf` returns null both for "no number" and for values no restore writes, so it is not enough here. home-core gets a
 pure, read-only function that returns `StoredRestoreNumber` for 100 header bytes, and null for bytes that are no header.
 
-**Why the app's own copies are never offered:**
+**Which copies are offered, and why the app's own never are:**
 
-| Copy                                                                         | Its number | Offered |
-| ---------------------------------------------------------------------------- | ---------- | ------- |
-| of the open data, made by any update since the restore                       | the same   | never   |
-| of the open data, kept after a failed migration                              | the same   | never   |
-| made by the start that finishes a restore after an update (ADR-0057 §5)      | the same   | never   |
-| of the open data, if it was never restored                                   | none       | never   |
-| of the data from before the restore, never restored itself                   | none       | yes     |
-| of the data from before the restore, itself from an earlier restore          | lower      | yes     |
-| of restored data that a power loss took out of the app (ADR-0055 §6, case E) | higher     | never   |
+| Copy                                                                         | Its number | Offered                                 |
+| ---------------------------------------------------------------------------- | ---------- | --------------------------------------- |
+| of the open data, made by any update since the restore                       | the same   | never                                   |
+| of the open data, kept after a failed migration                              | the same   | never                                   |
+| made by the start that finishes a restore after an update (ADR-0057 §5)      | the same   | never                                   |
+| of the open data, if it was never restored                                   | none       | never                                   |
+| of the data from before the restore, never restored itself                   | none       | yes                                     |
+| of the data from before the restore, itself from an earlier restore          | lower      | once no folder has its number           |
+| the same, with a clock set back between the two restores                     | higher     | never (limit 1)                         |
+| of restored data that a power loss took out of the app (ADR-0055 §6, case E) | higher     | never                                   |
+| the same, with a clock set back between the two restores (step 4)            | lower      | not while its folder is there (limit 5) |
 
 - **The third row holds** because that start opens the data only once the number is in it.
 - **The check of a normal restore (R12)** could take a copy before the number is written. But it migrates only if the app was
   updated after R5, and R5 and R12 run in the same process with the same bundle. So there is no such copy. A change that lets R12
   migrate has to look at this table again.
-- **The clock does not matter for the app's own copies:** equal is equal, whatever time the name says.
+- **The clock does not matter for the copies of the open data:** equal is equal, whatever time the name says. It matters only for
+  which of two restores counts as the earlier one.
 
 **It holds after every restore,** not only after one without `data/`. The number does not say which kind it was, and the answer is the
 same: such a copy is of other data than the app has open, so it is no way back for it. After a normal restore that data is also in
-the folder set aside or the safety backup, as long as the user keeps them. What the screen says is true in both cases.
+the folder set aside or the safety backup, as long as the user keeps them.
 
 ### 2. Showing and deleting
 
 - The backup screen shows each such copy with its size and the date from its name. It says that the copies are from before a
   restore, unencrypted, without photos and documents, may hold entries deleted for good, and may be all that is left of that data.
 - If `snapshots/` cannot be listed, it says so. No copy means no section.
+- After the user deleted a data folder, the screen reads the copies again (section 1, step 4).
 - **One delete for all copies shown,** after a question. It goes through `eraseIfConfirmed`, like the delete of a data folder. Under
   the data lock it reads the list again by section 1, with the number of the connection that is open then. If names, sizes or
   modification times differ from what was shown, nothing is deleted and the screen reads again.
@@ -97,19 +118,34 @@ A database never goes to the share dialog (ADR-0012 §6, ADR-0044). So the copie
 - The manifest's `state` gets the value **`copies-before-restore`**. `format_version` stays 1, as with the value ADR-0051 added.
 - With it the ZIP holds the manifest and the copies of section 1 as `snapshots/<name>`, chosen again under the data lock. **No data
   folder and no copy of the app's own:** the user shares old data here, not today's.
-- A copy of section 1 that cannot be read counts in `missing.database_files`, and so does one whose header cannot be read: it may
-  belong there. A copy that surely is the app's own is not counted. Nothing to pack is `nothing-found`.
+- **`missing.database_files`** counts what may belong in the ZIP but could not be read or judged. Only names `parseSnapshotName`
+  accepts count:
+  - counted: a copy of section 1 that cannot be read; one whose header cannot be read, is cut short, is no SQLite header or holds
+    field values no restore writes; an entry that is no regular file;
+  - not counted: a copy with the same or a higher number, and one that step 4 holds back. They were left out on purpose, and the
+    screen does not offer them either.
+- If `snapshots/` itself cannot be read, it counts in `missing.folders`, as today.
+- **`nothing-found`** only if there is nothing to pack and nothing is counted as missing. With no copy to pack but something missing,
+  it ends as `error` and writes no ZIP: one with the manifest alone helps nobody. Both are so today.
 - Everything else stays: a new random folder in `<cache>/support/` for each ZIP, the space check, the deletion when the user leaves
   the screen and at every start. This is the one-time copy #452 asks for.
 - In `data-folder-unexpected` support data packs every copy, as today.
 
-The text before sharing says that the file is unencrypted and no backup, and that Heimro cannot restore it: it is for support.
+The text before sharing says all of this:
+
+- The file is no backup, and Heimro cannot restore it: it is for support.
+- It is not encrypted. Everyone who gets the file can read everything in it.
+- It can hold entries the user has deleted for good, and other people's contact data.
 
 ### 4. Texts that become wrong
 
-Two texts say that these copies cannot be shared after the restore (`restoreWithoutData.confirmation.copies`) or cannot be deleted
-in Heimro (`backup.privacy.updateCopies`). They change in the same PR as the part of the screen that makes them wrong. The
-confirmation still advises to share first: a later update can delete the copies.
+They change in the same PR as the part of the screen that makes them wrong:
+
+- `restoreWithoutData.confirmation.copies` says that these copies cannot be shared after the restore. It still advises to share
+  first: a later update can delete the copies.
+- `backup.privacy.updateCopies` says that the copies cannot be deleted in Heimro. That stays true only for those not offered.
+- `backup.privacy.support` says that support data is offered if no backup can be made, and that it holds everything Heimro finds of
+  the data. Sharing these copies is offered with a working app, and that ZIP holds only them.
 
 ## Data already on devices
 
@@ -128,8 +164,13 @@ confirmation still advises to share first: a later update can delete the copies.
   cleanup, support data and ADR-0053 to know, and wrong if the restore is undone by a power loss.
 - **Compare the time in the name with the restore number.** Needs no read of the file, but a clock that was set back after the restore
   would put the app's own newest copy among the old ones. That is the one mistake this must not make.
-- **Any other number, not only a lower one.** Also finds the copies of the limits below. But in case E of ADR-0055 it would call the
-  newest entries "from before the restore" and offer to delete them.
+- **Any other number, not only a lower one.** Also finds the copies with a higher number of limit 1. But in case E of ADR-0055 it would
+  call the newest entries "from before the restore" and offer to delete them as soon as their folder is gone. If the clock
+  was not set back, "lower" prevents that also without the folder. Step 4 alone only holds while the folder is there.
+- **Only "lower", without step 4.** Wrong in case E if the clock was set back between the two restores.
+- **Make the numbers grow:** a restore takes at least the number of the open data plus one. That would close the case of step 4 also
+  without the folder, but only for restores made from then on, not for the numbers already on devices. The number is also the
+  `created_at` of the marker and names `data.damaged-<ms>/`, so it changes ADR-0055. Possible later as a second line.
 - **The `device_id`.** A normal restore keeps it (R7), and reading it means opening the copy with SQLite.
 - **Offer them only after a restore without `data/`.** Needs a stored sign for the kind of restore, and would leave the same
   unencrypted copies out of reach after every other one.
@@ -140,7 +181,8 @@ confirmation still advises to share first: a later update can delete the copies.
 ## Consequences
 
 - The user can see, share and delete what is left of the data from before a restore. This closes the privacy gap of ADR-0057.
-- The rule needs a read of 100 bytes per copy, only on the backup screen and under the data lock. The start reads nothing new.
+- The rule needs a read of 100 bytes per copy and per data folder set aside, only for the backup screen and for the delete and the
+  ZIP. The start reads nothing new.
 - Once these copies are deleted, `snapshots/` can be empty. Then it is no sign of earlier data any more if only an empty `data/`
   comes back (ADR-0057 §7, last case but one). No data is deleted in that case either.
 - A later "Delete all data" still has to include all of `snapshots/`.
@@ -155,6 +197,18 @@ confirmation still advises to share first: a later update can delete the copies.
 3. **While the app is in safe mode** nothing is offered, also if the connection is open: a failed migration is when the app needs its
    copies.
 4. **The retention can delete these copies before the user shared them** (ADR-0057 §5). That does not change.
+5. **Step 4 needs the folder.** In the case it is for, the copy with the newer entries is offered as "from before a restore" once the folder
+   is gone. That takes a clock set back between two restores, a power loss that undoes the second, and one of these:
+   - The user deleted the folder. It held all that the copy holds, except what the user deleted since, and the
+     question before that delete says that it can be the only copy.
+   - The storage lost the whole folder (ADR-0055, remaining risk 4). Then the copy may be all that is left of the entries.
+
+   Accepted: nothing left on the device tells this copy from an old one, and to hold back every copy with a number would keep the
+   unencrypted copies of each earlier restore out of reach. Nothing is deleted without the question, which says that the copies may
+   be all that is left of that data, and they can be shared first.
+
+6. **A folder that leaves step 4 uncertain holds back every copy with a number,** until the user deletes that folder or it can be read
+   again. Copies without a number are still offered.
 
 ### Checked and not checked
 
@@ -162,19 +216,25 @@ confirmation still advises to share first: a later update can delete the copies.
   for expo-sqlite, not in the repo): a copy made before the number has none, one made after it has the number in its first 100
   bytes, also if the number of the live database is only in the log.
 - **Read in the code on `main`:** every writer of `snapshots/` (only the migration runner), every delete there (the runner, the
-  retention, the undo of R12, the cleanup of `.partial` files), the order of number and start in both restores and in the repair.
-- **Not checked:** anything on a device. The cases after a power loss are derived.
+  retention, the undo of R12, the cleanup of `.partial` files), the order of number and start in both restores and in the repair; that the
+  number is `Date.now()` in both restores and is compared with no earlier one; when support data ends as `nothing-found`.
+- **Not checked:** anything on a device. The cases after a power loss, also that of step 4, are derived.
 
 ### Tests
 
 - Each row of the table in section 1, with copies made by the real runner; also with a clock set back and with two restores in a row.
+- The sequence of step 4: restore A (2000), clock set back, restore B (1000), new entries, an update with its copy, case E. The copy with
+  1000 is not offered, not deleted and not in the ZIP, both while the folder is `restore-staging/` and once it is `data.damaged-<ms>/`.
+  After the user deleted the folder it is offered (limit 5).
+- Step 4 otherwise: a normal second restore, before and after its folder is deleted; the document directory cannot be listed; a folder
+  with an unreadable header, and one without a number but with a log with content. Copies without a number are offered in all of them.
 - Nothing is offered without a number, with invalid fields in the open database, in safe mode and in `data-folder-unexpected`.
 - A cut, unreadable or foreign header, a link, a folder, a `.partial`: not offered, and still there after the delete.
 - The delete: a copy changed, added or gone since it was shown; another start took the slot; one `unlink` fails; the app ends after
   each one. The app's own copies and every other entry are byte for byte as before, and `snapshots/` is still there.
 - After the delete an update migrates, takes its copy and prunes as always.
-- The ZIP: exactly the copies of section 1, no data folder; its manifest; an unreadable copy is counted; the other states are
-  unchanged.
+- The ZIP: exactly the copies of section 1, no data folder; its manifest; each kind of copy that is counted and that is not
+  (section 3); `nothing-found` only with nothing missing; the other states are unchanged.
 
 **Revisit** if a restore ever migrates before it writes its number, or if the copy before a migration is made in another way than
 `VACUUM INTO`.
