@@ -241,7 +241,8 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
     message on the backup screen proposes one backup at a time to delete (`use-deletion-offer.ts`). The order
     is in `deletion-offers.ts`: manual ones without protection, safety backups, protected ones last; among
     manual ones first those without `normal-mode.mark`, but that mark never counts before what was found in
-    the backup. What cannot be read right now is never proposed, and neither is `pending.zip`. It is no delete
+    the backup. What cannot be read right now is never proposed, and neither is `pending.zip` nor a damaged
+    ZIP next to a `*.partial` that may be a finished backup, which the list names (#719). It is no delete
     of its own: the button asks and deletes as the lists do (`ask-to-delete.ts`). From the result of a restore
     a button leads there, and the next try uses the same file if its copy is still held. After a restore from
     the lists (#517) the backup it was reading is never proposed (ADR-0014 §7.8), also on screens built anew.
@@ -532,7 +533,8 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   route, so the photo stays in that screen's memory. The overview's camera button (#297) opens the
   same steps without a wall in a route of its own (`features/photos/new-photo-screen.tsx`). On Android
   a photo picked before the system ended the app opens there once, after the start cleanup
-  (`use-pending-photo.ts`, #537). In the save step
+  (`use-pending-photo.ts`, #537); from the question to the library until that screen has taken the photo
+  over or the request is dropped, no restore can start (#719). In the save step
   (`features/photos/save-photo-step.tsx`, #296) the user chooses the wall, the stage and a note; it
   starts with the wall of the page, or without one with the last used wall
   (`WallRepository.findLastUsed`); after the first room of the onboarding (#298) it offers the walls

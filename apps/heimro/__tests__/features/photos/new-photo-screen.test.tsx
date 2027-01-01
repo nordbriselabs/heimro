@@ -23,7 +23,7 @@ import { jpegDataUri } from '../../../features/documents/jpeg-data-uri';
 import { requestNewPhoto } from '../../../features/photos/new-photo-request';
 import type { PhotoCaptureService } from '../../../features/photos/use-photo-capture';
 import type { DataAccess, ReadyDataAccess } from '../../../services/data-access/data-access';
-import { createFileSaveGuard } from '../../../services/files/file-save-guard';
+import { appFileSaveGuard, createFileSaveGuard } from '../../../services/files/file-save-guard';
 import { createCaptureLock } from '../../../services/photos/capture-lock';
 import type { CameraPermission } from '../../../services/photos/device-camera';
 import type { CapturedImage, PhotoProcessingResult } from '../../../services/photos/photo-pipeline';
@@ -631,8 +631,44 @@ describe('a photo picked before Android ended the app (#537)', () => {
     kind: 'picked',
     image: { source: 'gallery', uri: 'file:///pending.jpg' },
   } as const;
-  const offer = (pending: PendingPhoto) =>
-    act(async () => requestNewPhoto({ roomId: null, pending }));
+  const offer = (pending: PendingPhoto, endHold?: () => void) =>
+    act(async () => requestNewPhoto({ roomId: null, pending, endHold }));
+
+  /** Whether a restore could start now; starts none. */
+  function mayRestore(): boolean {
+    const { started } = appFileSaveGuard().startRestore();
+    if (started) appFileSaveGuard().finishRestore();
+    return started;
+  }
+
+  /** Keeps a restore away as `usePendingPhoto` does, and notes whether one could start once that ends. */
+  function holdForRequest() {
+    const release = appFileSaveGuard().holdUnsavedPhoto();
+    const couldRestore: boolean[] = [];
+    const endHold = (): void => {
+      release();
+      couldRestore.push(mayRestore());
+    };
+    return { endHold, couldRestore };
+  }
+
+  // #719: a restore builds the screens anew and would drop the photo without a word.
+  it('keeps a restore away without a gap until the photo is dropped', async () => {
+    homeWithLastUsedWall();
+    await openApp();
+    const { endHold, couldRestore } = holdForRequest();
+
+    await offer(PICKED, endHold);
+
+    expect(await screen.findByText('Wand: Nordwand')).toBeOnTheScreen();
+    expect(couldRestore.length).toBeGreaterThan(0);
+    expect(couldRestore).not.toContain(true);
+    expect(mayRestore()).toBe(false);
+
+    await press('Abbrechen');
+    await alert.press('Verwerfen');
+    await waitFor(() => expect(mayRestore()).toBe(true));
+  });
 
   it('goes through the pipeline to the save step without a camera, and is saved only then', async () => {
     const { north } = homeWithLastUsedWall();
@@ -707,9 +743,10 @@ describe('a photo picked before Android ended the app (#537)', () => {
     const device = createDevice();
     const view = await openApp(device, '/', { kind: 'unavailable', reason: 'unexpected' });
 
-    await offer(PICKED);
+    await offer(PICKED, holdForRequest().endHold);
 
     expect(mockProcessOnDevice.mock.calls).toEqual([[PICKED.image]]);
+    expect(mayRestore()).toBe(true);
     await waitFor(() => expect(view.getPathname()).toBe('/'));
   });
 
@@ -720,8 +757,10 @@ describe('a photo picked before Android ended the app (#537)', () => {
     const view = await openApp(device);
     const camera = button(BUTTON).props.onClick as (event: object) => void;
 
+    const { endHold } = holdForRequest();
+
     await act(async () => {
-      requestNewPhoto({ roomId: null, pending: PICKED });
+      requestNewPhoto({ roomId: null, pending: PICKED, endHold });
       camera({});
     });
 
@@ -730,6 +769,7 @@ describe('a photo picked before Android ended the app (#537)', () => {
     // The user gets what the last tap asked for.
     await cameraIsOn();
     expect(view.getPathname()).toBe('/photo/new');
+    expect(mayRestore()).toBe(true);
   });
 
   it('says when it could not be loaded, with the gallery as the way out', async () => {
@@ -737,9 +777,11 @@ describe('a photo picked before Android ended the app (#537)', () => {
     const device = createDevice();
     await openApp(device);
 
-    await offer({ kind: 'not-loaded' });
+    await offer({ kind: 'not-loaded' }, holdForRequest().endHold);
 
     expect(await screen.findByText('Foto nicht geladen')).toBeOnTheScreen();
+    // No photo can be lost here.
+    expect(mayRestore()).toBe(true);
     await press('Erneut versuchen');
     expect(device.pick).toHaveBeenCalledTimes(1);
     expect(await screen.findByText('Wand: Nordwand')).toBeOnTheScreen();

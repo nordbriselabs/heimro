@@ -13,7 +13,7 @@
  */
 import type { EntityId } from '@nordbrise/home-core';
 import { router, useIsFocused } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { StyleSheet, View } from 'react-native';
 
@@ -55,6 +55,8 @@ export function NewPhotoScreen({ service }: NewPhotoScreenProps) {
   const [hasStarted, setHasStarted] = useState(false);
   const [openedByItself, setOpenedByItself] = useState(false);
   const [savedTo, setSavedTo] = useState<EntityId | null>(null);
+  /** What the request kept a restore away with, until the capture does (#719). */
+  const endHold = useRef<NewPhotoRequest['endHold']>(undefined);
 
   useEffect(() => {
     const request = takeNewPhotoRequest();
@@ -64,12 +66,19 @@ export function NewPhotoScreen({ service }: NewPhotoScreenProps) {
       if (access.kind !== 'ready') void dropNewPhotoRequest(request);
       else if (pending === undefined) openCamera({ roomId, access });
       else {
+        endHold.current = request.endHold;
         startWith({ roomId, access }, pending);
         setOpenedByItself(true);
       }
     }
     setHasStarted(true);
   }, [access, openCamera, startWith]);
+  // `usePhotoCapture` keeps a restore away from an effect of its own, which runs before this one.
+  const hasTakenOver = state.kind !== 'idle';
+  useEffect(() => {
+    if (hasTakenOver) endHold.current?.();
+  }, [hasTakenOver]);
+  useEffect(() => () => endHold.current?.(), []);
 
   // The save can end while another tab is open, which must stay in front.
   const isFocused = useIsFocused();

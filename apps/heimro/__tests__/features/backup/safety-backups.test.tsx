@@ -585,6 +585,29 @@ describe('the question before a delete', () => {
     expect(isDisabled(DELETE_SAFETY)).toBe(true);
     expect(isDisabled(SHARE_SAFETY)).toBe(false);
   });
+
+  // #719: it would count from the old list.
+  it.each(['safetyBackups', 'keptBackups'] as const)(
+    'cannot be asked while one of the lists is read again: %s',
+    async (name) => {
+      const device = await open([safetyBackupsOf([SAFETY])]);
+      const list = name === 'safetyBackups' ? safetyBackupsOf([SAFETY]) : keptBackupsOf([]);
+      const again = deferred<typeof list>();
+      (device[name] as jest.Mock<() => Promise<unknown>>).mockReturnValueOnce(again.promise);
+      expect(isDisabled(DELETE_SAFETY)).toBe(false);
+
+      await blur();
+      await refocus();
+      await settle();
+      expect(isDisabled(DELETE_SAFETY)).toBe(true);
+      await press(DELETE_SAFETY);
+      expect(alert.shown()).toEqual([]);
+
+      again.resolve(list);
+      await settle();
+      expect(isDisabled(DELETE_SAFETY)).toBe(false);
+    },
+  );
 });
 
 describe('the delete', () => {

@@ -38,9 +38,9 @@ export interface ChosenBackupFile {
 /** How a choice ended. */
 export type BackupFileChoiceResult =
   | { readonly kind: 'chosen'; readonly file: ChosenBackupFile }
-  /** Nothing to tell the user: the file chosen before, if any, is still there. */
+  /** Nothing to tell the user. A file chosen before is still there unless it was given up (`giveUp`). */
   | { readonly kind: 'cancelled' }
-  /** The file chosen before, if any, is still there. `backupFilePickMessage` has the text. */
+  /** As above for a file chosen before. `backupFilePickMessage` has the text. */
   | { readonly kind: 'failed'; readonly failure: FilePickFailure };
 
 /** The choice of one screen, created when the screen appears. */

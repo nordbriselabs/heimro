@@ -440,6 +440,29 @@ describe('the question before a delete', () => {
   });
 });
 
+// #719: the question would count from the old list.
+it.each([
+  ['dataFoldersAside', dataFoldersOf([FOLDER])],
+  ['safetyBackups', safetyBackupsOf([])],
+  ['keptBackups', keptBackupsOf([])],
+] as const)('locks the delete while one of the lists is read again: %s', async (name, list) => {
+  const device = await open([dataFoldersOf([FOLDER])]);
+  const again = deferred<typeof list>();
+  (device[name] as jest.Mock<() => Promise<unknown>>).mockReturnValueOnce(again.promise);
+  expect(isDisabled(DELETE_FOLDER)).toBe(false);
+
+  await blur();
+  await refocus();
+  await settle();
+  expect(isDisabled(DELETE_FOLDER)).toBe(true);
+  await press(DELETE_FOLDER);
+  expect(alert.shown()).toEqual([]);
+
+  again.resolve(list);
+  await settle();
+  expect(isDisabled(DELETE_FOLDER)).toBe(false);
+});
+
 describe('the delete', () => {
   it('passes what was shown, reads all lists again and says that it is gone', async () => {
     const { deleteDataFolderAside, dataFoldersAside, keptBackups, safetyBackups } = await open(

@@ -15,14 +15,17 @@ export function usePendingPhoto(mayOffer: boolean): void {
     if (!mayOffer) return undefined;
     let isCurrent = true;
     const offer = async (): Promise<void> => {
-      // While the library hands it over, no screen holds it yet, and a restore would drop it (#516).
+      // Until a screen has taken the photo over, a restore would drop it without a word (#516, #719).
       const endHold = appFileSaveGuard().holdUnsavedPhoto();
-      const pending = await takePendingPhoto(() => isCurrent).finally(endHold);
-      if (pending === null) return;
+      const pending = await takePendingPhoto(() => isCurrent);
+      if (pending === null) {
+        endHold();
+        return;
+      }
       try {
         // Also if the screens changed meanwhile: whoever gets the request, or drops it, removes the
-        // photo's copy from the cache.
-        requestNewPhoto({ roomId: null, pending });
+        // photo's copy from the cache and ends the hold.
+        requestNewPhoto({ roomId: null, pending, endHold });
       } catch {
         // No screen could be opened. The copy is dropped with the request, the photo is still in the
         // gallery, and the app goes on as if none was picked.

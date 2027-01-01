@@ -1867,6 +1867,9 @@ export const de = {
       // Instead of it if the file was read and surely does not end intact. Never an advice to delete.
       notIntact:
         'Die Datei dieses Backups ist unvollständig oder beschädigt. Heimro kann sie nicht wiederherstellen und bietet das Teilen deshalb nicht an. Daran ändert sich auch später nichts. Vielleicht enthält sie trotzdem noch Daten. Werden sie gebraucht, den Support kontaktieren.',
+      // Below `notIntact`, only if another file lies next to it that may be a finished backup (#719).
+      notIntactNextToPartial:
+        'Daneben liegt noch eine Datei, die vielleicht ein vollständiges Backup ist. Heimro kann auch sie nicht wiederherstellen. Das Löschen entfernt beide Dateien.',
       // Below `notIntact`, only if the next backup may delete it (#716). Never an advice against a new
       // backup: after a damaged one, `damagedEnd.next` asks for exactly that.
       notIntactMayBeReplaced: 'Ein neues Backup kann diese Datei löschen.',

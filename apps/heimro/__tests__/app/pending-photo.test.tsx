@@ -9,7 +9,7 @@ import { router } from 'expo-router';
 import { Platform } from 'react-native';
 
 import RootLayout from '../../app/_layout';
-import { takeNewPhotoRequest } from '../../features/photos/new-photo-request';
+import { dropNewPhotoRequest, takeNewPhotoRequest } from '../../features/photos/new-photo-request';
 import { startCleanupOnce, type StartCleanupOutcome } from '../../services/backup/start-cleanup';
 import type { DataAccess } from '../../services/data-access/data-access';
 import { liveDataAccess } from '../../services/data-access/live-data-access';
@@ -81,6 +81,7 @@ beforeEach(() => {
 afterEach(() => {
   jest.restoreAllMocks();
   takeNewPhotoRequest();
+  delete globalThis.__nordbriseHeimroFileSaveGuard;
 });
 
 describe('the photo that was picked before Android ended the app', () => {
@@ -103,12 +104,18 @@ describe('the photo that was picked before Android ended the app', () => {
           kind: 'picked',
           image: { source: 'gallery', uri: URI, mimeType: 'image/jpeg', exif: { GPSLatitude: 1 } },
         },
+        endHold: expect.any(Function),
       });
     },
   );
 
-  // #516: a restore builds the screens anew, and no screen holds the photo yet.
-  it.each([FOUND, null])('keeps a restore away until the library answered: %#', async (answer) => {
+  // #516, #719: a restore builds the screens anew, and until a screen has the photo only the request does.
+  // How the screen takes it over is tested in new-photo-screen.test.tsx.
+  it.each([
+    ['until the library answered that there is none', null],
+    ['until the request with the photo is dropped', FOUND],
+  ])('keeps a restore away %s', async (_case, answer) => {
+    const refused = { started: false, reason: 'save-open' };
     let answerNow: () => void = () => undefined;
     pending.mockReturnValue(
       new Promise((resolve) => {
@@ -117,13 +124,19 @@ describe('the photo that was picked before Android ended the app', () => {
     );
     await render(<RootLayout />);
     await endCleanup('done');
-    expect(appFileSaveGuard().startRestore()).toEqual({ started: false, reason: 'save-open' });
+    expect(appFileSaveGuard().startRestore()).toEqual(refused);
 
     await act(async () => answerNow());
 
-    // From here on the screen that takes the photo keeps it away (`use-photo-capture.ts`).
+    if (answer !== null) {
+      expect(appFileSaveGuard().startRestore()).toEqual(refused);
+      const request = takeNewPhotoRequest();
+      // Taken is not yet taken over.
+      expect(appFileSaveGuard().startRestore()).toEqual(refused);
+      if (request === null) throw new Error('test: no request');
+      await dropNewPhotoRequest(request);
+    }
     expect(appFileSaveGuard().startRestore()).toEqual({ started: true });
-    appFileSaveGuard().finishRestore();
   });
 
   it('is offered once, also when Android builds the screens anew', async () => {
@@ -156,7 +169,11 @@ describe('the photo that was picked before Android ended the app', () => {
     await endCleanup('done');
 
     expect(push.mock.calls).toEqual([['/photo/new']]);
-    expect(takeNewPhotoRequest()).toEqual({ roomId: null, pending: { kind: 'not-loaded' } });
+    expect(takeNewPhotoRequest()).toEqual({
+      roomId: null,
+      pending: { kind: 'not-loaded' },
+      endHold: expect.any(Function),
+    });
   });
 
   it('leaves no copy and no request when the screen cannot be opened', async () => {
@@ -170,8 +187,9 @@ describe('the photo that was picked before Android ended the app', () => {
     expect(process.mock.calls).toEqual([
       [{ source: 'gallery', uri: URI, mimeType: 'image/jpeg', exif: { GPSLatitude: 1 } }],
     ]);
-    // A link to the route must not find it later.
+    // A link to the route must not find it later, and nothing keeps a restore away any more.
     expect(takeNewPhotoRequest()).toBeNull();
+    expect(appFileSaveGuard().startRestore()).toEqual({ started: true });
   });
 
   it('changes nothing at the start without one', async () => {

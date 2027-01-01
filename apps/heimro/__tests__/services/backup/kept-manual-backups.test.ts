@@ -124,6 +124,7 @@ describe('the kept backups', () => {
       fromNormalMode: true,
       shareablePath: inFolder(6000, ZIP),
       isNotIntact: false,
+      mayHoldFinishedPartial: false,
       damagedMayBeReplaced: false,
     });
     expect(result.backups[2]?.keepReasons).toEqual([]);
@@ -178,6 +179,23 @@ describe('the kept backups', () => {
       { takenAt: 3000, isNotIntact: true, damagedMayBeReplaced: false },
       { takenAt: 2000, isNotIntact: false, damagedMayBeReplaced: false },
       { takenAt: 1000, isNotIntact: false, damagedMayBeReplaced: false },
+    ]);
+  });
+
+  // #719
+  it('tell of a *.partial next to the ZIP that may be a finished backup, not of one cut short', async () => {
+    const files = createFakeLeftoverFiles();
+    for (const takenAt of [1000, 2000, 3000]) {
+      files.addFile(inFolder(takenAt, ZIP), cutShortZip());
+      files.addFile(inFolder(takenAt, 'keep.mark'));
+    }
+    files.addFile(inFolder(2000, 'other.zip.partial'), cutShortZip());
+    files.addFile(inFolder(3000, 'other.zip.partial'), storedZip());
+
+    expect((await read(files)).backups).toMatchObject([
+      { takenAt: 3000, isNotIntact: true, mayHoldFinishedPartial: true },
+      { takenAt: 2000, isNotIntact: true, mayHoldFinishedPartial: false },
+      { takenAt: 1000, isNotIntact: true, mayHoldFinishedPartial: false },
     ]);
   });
 
