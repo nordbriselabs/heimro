@@ -251,6 +251,9 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
     now, only for the question before its delete; that protects nothing. For this every stored file is
     checked at each read, in short slices with pauses, so the screen stays responsive (`missing-files.ts`).
     If the missing files cannot be told, every copy that may hold a backup counts, and it stays deletable.
+    That is also so for a search that was called off (#698): leaving the screen, a newer read and a backup
+    call off that of the list, and calling off a delete calls off its own, which frees the data lock. Under
+    the lock nothing is searched if the question already warned of missing files or does not depend on them.
   - **Origin (ADR-0054, addendum point 1):** each backup has an empty file that names the data it was made
     from: `origin-<device_id>-synced.mark` for data that was never restored, else
     `origin-<device_id>-<number>-synced.mark` with the number of the last passed restore (ADR-0055) in

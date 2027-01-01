@@ -41,6 +41,17 @@ export async function deleteLiveManualBackup({
   signal,
 }: BackupDeleteRequest): Promise<LiveBackupDeletion> {
   return unlessStuck(async () => {
+    const isCancelled = (): boolean => signal.aborted || checkIsStuck();
+    // The search for missing files can only add the warning of them, so it is left out if the question had
+    // that one, or that of the last copy of everything in its place. Otherwise it ends once the delete is
+    // called off, which frees the lock (#698).
+    const search: CancelSignal | 'no-search' = facts.mayHoldMissingFiles
+      ? 'no-search'
+      : {
+          get aborted() {
+            return isCancelled();
+          },
+        };
     const options = {
       lock: appDataLock(),
       heldStart: () => heldDatabase(),
@@ -49,10 +60,10 @@ export async function deleteLiveManualBackup({
       takenAt: facts.takenAt,
       confirmation: {
         stillHolds: async () => {
-          const kept = await keptLiveManualBackups();
+          const kept = await keptLiveManualBackups(search);
           return confirmationStillHolds(facts, kept, { isDataOpen: isLiveDataOpen() });
         },
-        isCancelled: () => signal.aborted || checkIsStuck(),
+        isCancelled,
       },
     };
     return facts.kind === 'backup'

@@ -230,6 +230,8 @@ describe('deleteLiveDataFolderAside', () => {
 
     await expect(remove(await factsOf())).resolves.toEqual(GONE);
     expect(readBytesOf(inDocuments('data/home.db'))).toEqual(new Uint8Array([1]));
+    // The question says nothing of missing files, so nobody looks for them under the lock (#698).
+    expect(jest.mocked(keptLiveManualBackups).mock.calls).toEqual([['no-search']]);
   });
 
   it('deletes nothing if the slot is locked while it waits for the app’s data lock', async () => {

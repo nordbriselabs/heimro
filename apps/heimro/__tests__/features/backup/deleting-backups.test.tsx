@@ -277,7 +277,7 @@ describe('the question before a delete', () => {
     expect(question()).not.toContain(LAST_COPY);
   });
 
-  it('shows all warnings if a protected one from normal mode leaves one from safe mode', async () => {
+  it('shows every warning that says more if a protected one from normal mode leaves one from safe mode', async () => {
     const all = ['may-hold-missing-files', 'from-other-data'] as const;
     const kept = keptBackupsOf([
       { ...SECOND, fromNormalMode: false },
@@ -286,9 +286,11 @@ describe('the question before a delete', () => {
     await openWith([kept], { isDataOpen: () => false });
 
     await press(DELETE_FIRST);
-    for (const text of [DATA_NOT_OPEN, LAST_COPY, OTHER_DATA, NOT_ALL_RESTORABLE]) {
+    for (const text of [DATA_NOT_OPEN, OTHER_DATA, NOT_ALL_RESTORABLE]) {
       expect(question()).toContain(text);
     }
+    // The last copy of everything is that of each photo too, so it is said once (#698).
+    expect(question()).not.toContain(LAST_COPY);
     expect(question()).not.toContain(SHARE_FIRST_ADVICE);
     expect(question()).not.toMatch(/abgesichert|sicher wiederherstellen/i);
     await alert.press('Abbrechen');
