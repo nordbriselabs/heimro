@@ -11,6 +11,7 @@
  * - links are dropped (`app/+native-intent.ts`). On iOS a full-screen modal that opens now would lie
  *   above the cover. One that is open already lies below it: `FullWindowOverlay` is in the window.
  */
+import type { TFunction } from 'i18next';
 import { useEffect, useSyncExternalStore, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -102,9 +103,10 @@ function RestoreCover({ restore, service }: RestoreCoverProps) {
           formatMoment: (ms) => momentOf(ms, t),
         })
       : null;
+  const shown = restore.kind === 'stuck' ? 'stuck' : 'running';
   const { title, lines } = result ?? {
-    title: t(`shownRestore.${restore.kind}.title`),
-    lines: [t(`shownRestore.${restore.kind}.message`)],
+    title: t(`shownRestore.${shown}.title`),
+    lines: [t(`shownRestore.${shown}.message`)],
   };
   useAnnouncement(restore.kind, `${title}. ${lines.join(' ')}`);
   // A long message fills the window, so it keeps clear of the status bar and the home indicator.
@@ -138,14 +140,23 @@ function RestoreCover({ restore, service }: RestoreCoverProps) {
   return Platform.OS === 'ios' ? <FullWindowOverlay>{cover}</FullWindowOverlay> : cover;
 }
 
+type RunningRestore = Extract<ShownRestore, { readonly kind: 'running' }>;
+
+/** What the restore does now. Without existing data none is saved or exchanged. */
+function stepText({ step, percent, withoutData }: RunningRestore, t: TFunction): string {
+  if (step === 'copying') {
+    return t('shownRestore.step.copying', { percent: format.number(percent ?? 0) });
+  }
+  return withoutData && (step === 'checking' || step === 'swapping')
+    ? t(`restoreWithoutData.step.${step}`)
+    : t(`shownRestore.step.${step}`);
+}
+
 /** What the restore does now, and "Abbrechen" until a cancel does nothing any more. */
-function Step({ restore }: { readonly restore: ShownRestore & { readonly kind: 'running' } }) {
+function Step({ restore }: { readonly restore: RunningRestore }) {
   const { t } = useTranslation();
-  const { step, percent, canCancel, isCancelling } = restore;
-  const text =
-    step === 'copying'
-      ? t('shownRestore.step.copying', { percent: format.number(percent ?? 0) })
-      : t(`shownRestore.step.${step}`);
+  const { canCancel, isCancelling } = restore;
+  const text = stepText(restore, t);
   const ofCancel = canCancel ? null : t('shownRestore.noCancel');
   const notice = isCancelling ? t('shownRestore.cancelling') : ofCancel;
   useAnnouncement(notice, notice);

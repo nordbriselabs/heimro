@@ -3,7 +3,7 @@
  * happened to the data, what is still on the device and what now, from the texts of `de.ts` under
  * `restoreEnd` (`apps/heimro/CLAUDE.md` → "Error messages"). For `runRestore` (`run-restore.ts`), which
  * always replaces data. **Not for `runRestoreWithoutData`**: its outcomes look the same, but there was no
- * data before, so what is said here of that data would be wrong.
+ * data before, so what is said here of that data would be wrong (`restore-without-data-end-message.ts`).
  *
  * No message holds a path, a folder name, a cause or an error text.
  */
@@ -90,24 +90,25 @@ export function restoreEndMessage(
 
 type EndWith<Status> = Extract<RestoreEnd, { readonly status: Status }>;
 
-function restoredMessage(
-  { started, missingFiles, protection }: EndWith<'restored'>,
-  deps: RestoreEndTextDeps,
-): RestoreEndMessage {
-  const { t, formatNumber } = deps;
+/** What holds of the restored data, whether there was data before or not. */
+export function restoredLines(
+  { started, missingFiles }: Pick<EndWith<'restored'>, 'started' | 'missingFiles'>,
+  { t, formatNumber }: RestoreEndTextDeps,
+): readonly string[] {
+  const shown = isReady(started) ? t('restoreEnd.restored.open') : t('restoreEnd.restored.notOpen');
+  if (missingFiles === 0) return [shown];
+  const number = formatNumber(missingFiles);
+  return [shown, t('restoreEnd.restored.missingFiles', { count: missingFiles, number })];
+}
+
+function restoredMessage(end: EndWith<'restored'>, deps: RestoreEndTextDeps): RestoreEndMessage {
+  const { started, protection } = end;
+  const { t } = deps;
   const isOpen = isReady(started);
   return {
     title: isOpen ? t('restoreEnd.restored.title') : t('restoreEnd.restored.notOpenTitle'),
     lines: [
-      isOpen ? t('restoreEnd.restored.open') : t('restoreEnd.restored.notOpen'),
-      ...(missingFiles > 0
-        ? [
-            t('restoreEnd.restored.missingFiles', {
-              count: missingFiles,
-              number: formatNumber(missingFiles),
-            }),
-          ]
-        : []),
+      ...restoredLines(end, deps),
       ...earlierDataLines(protection, isOpen, deps),
       ...warningLines(protection, deps),
     ],
@@ -149,7 +150,8 @@ function undoneMessage(
   };
 }
 
-function nextTry(check: RestoreCheckFailure | null, t: TFunction): string {
+/** What to do after a check that undid the restore; also for `restore-without-data-end-message.ts`. */
+export function nextTry(check: RestoreCheckFailure | null, t: TFunction): string {
   return check !== null && MAY_BE_THE_BACKUP[check]
     ? t('restoreEnd.undone.nextBackup')
     : t('restoreEnd.undone.nextDevice');
@@ -298,7 +300,7 @@ function isReady({ status }: StartedDatabase): boolean {
   return status.kind === 'ready';
 }
 
-/** The buttons with their labels; also for `restore-start-message.ts`. */
+/** The buttons with their labels; also for `restore-start-message.ts` and a restore without data. */
 export function labelled(
   actions: readonly RestoreEndAction[],
   t: TFunction,

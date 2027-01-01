@@ -131,11 +131,18 @@ export interface LiveRestoreResult {
  * Whether the backup screen may offer a restore now. False while every one would be refused until the app
  * was closed or the start repair is done: after `restore-recovery-failed`, with `data-folder-unexpected`,
  * once only a restart helps, and while a backup or restore hangs. A restore can still be refused later.
+ * With `data-folder-unexpected`, `liveRestoreWithoutDataIsOffered` may offer the other one.
  */
 export function liveRestoreIsOffered(): boolean {
+  const held = heldStartForRestore();
+  return held !== null && whyStartRefuses(held) === null;
+}
+
+/** What the database slot holds, or null while no restore of either kind may be offered over it. */
+export function heldStartForRestore(): StartedDatabase | null {
   const held = heldDatabase();
-  if (held === undefined || checkIsStuck() || repairProblem(held.status) !== null) return false;
-  return whyStartRefuses(held) === null;
+  if (held === undefined || checkIsStuck() || repairProblem(held.status) !== null) return null;
+  return held;
 }
 
 /**

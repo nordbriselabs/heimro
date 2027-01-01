@@ -8,6 +8,8 @@
  * "Backup wiederherstellen" stands above the lists (`restore-section.tsx`, #516), also when the database did
  * not start, but not where every restore would be refused. Nothing else of the screen starts while it runs,
  * nor the other way round. The same holds for "Wiederherstellen" of a backup in the lists (#517).
+ * Where the app found copies in `snapshots/` but no `data/`, both start the restore without existing data
+ * (ADR-0057, #518), and the button stands below everything that can be shared.
  * If a backup or a restore fails for too little storage, it proposes an old backup to delete
  * (`use-deletion-offer.ts`, #291), with the question and the checks of the lists.
  * After a failure it offers the ways out of ADR-0012 §9: the backups of these lists, a copy of a safety
@@ -79,7 +81,7 @@ import { useDataFolderList } from './use-data-folder-list';
 import { useDeletion } from './use-deletion';
 import { useDeletionOffer, type DeletionOfferView } from './use-deletion-offer';
 import { useKeptBackups } from './use-kept-backups';
-import { useRestore } from './use-restore';
+import { offeredRestore, useRestore, type OfferedRestore } from './use-restore';
 import { useSafetyBackup, type SafetyBackupProgress } from './use-safety-backup';
 import { useSafetyBackupList } from './use-safety-backup-list';
 import { useSafetyDeletion } from './use-safety-deletion';
@@ -103,6 +105,8 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
   const isStuck = view.kind === 'unavailable' && view.reason === 'check-stuck';
   const isSharing = progress.state === 'sharing';
   const scrollView = useRef<ComponentRef<typeof ScrollView>>(null);
+  /** Where the section of the restore starts if it stands below the lists. */
+  const restoreSectionTop = useRef(0);
   const restore = useRestore({
     service,
     ask,
@@ -120,6 +124,10 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
       safetyList.refresh();
     },
     onShowTop: () => scrollView.current?.scrollTo({ y: 0 }),
+    onShowMessage: () => {
+      const y = offered === 'without-data' ? restoreSectionTop.current : 0;
+      scrollView.current?.scrollTo({ y });
+    },
   });
   // A restore replaces and renames what the lists read, too; they are read again once it ended.
   const isChanging = isBusy || restore.view.kind === 'running';
@@ -226,10 +234,19 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
       manageStorage={manageStorage}
     />
   ) : null;
-  const offersRestore = allowsRestore(view) && service.isRestoreOffered();
-  const restoreListed = offersRestore ? restore.restoreListed : null;
   // Next to the button the user tapped, as long as that is there.
   const lastIsWayOut = waysOut.some(({ backup }) => backup === safetyBackup.last);
+  const offered = allowedRestore(view, service);
+  const restoreListed = offered === null ? null : restore.restoreListed;
+  const restoreSection = (
+    <RestoreSection
+      restore={restore}
+      withoutData={offered === 'without-data'}
+      disabled={blocksRestore}
+      manageStorage={manageStorage}
+      deletionOffer={deletionOffer}
+    />
+  );
 
   return (
     <ScrollView ref={scrollView} contentContainerStyle={styles.screen}>
@@ -275,14 +292,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
           />
         </View>
       ) : null}
-      {offersRestore ? (
-        <RestoreSection
-          restore={restore}
-          disabled={blocksRestore}
-          manageStorage={manageStorage}
-          deletionOffer={deletionOffer}
-        />
-      ) : null}
+      {offered === 'replace' ? restoreSection : null}
       <KeptBackupsSection
         state={keptBackups}
         progress={progress}
@@ -304,6 +314,16 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
         onRestore={restoreListed}
         shareStatus={lastIsWayOut ? null : shareStatus}
       />
+      {/* Below everything that can be shared, which comes first here (ADR-0051 §6). */}
+      {offered === 'without-data' ? (
+        <View
+          onLayout={({ nativeEvent }) => {
+            restoreSectionTop.current = nativeEvent.layout.y;
+          }}
+        >
+          {restoreSection}
+        </View>
+      ) : null}
       <DataFoldersSection
         state={folderList}
         otherCopies={
@@ -343,20 +363,18 @@ function offersCreate(view: BackupView): boolean {
 }
 
 /**
- * False where the screen already says that a restore cannot start: in the failed starts of ADR-0051, and
- * once only closing the app helps. `isRestoreOffered` asks the device the same; both have to agree.
+ * The restore to offer, or null where the screen already says that none can start: in the failed starts of
+ * ADR-0051, and once only closing the app helps. The service asks the device the same; both have to agree.
+ * Only with `data-folder-unexpected` it can be the one without existing data (ADR-0057 §1), and no other.
  */
-function allowsRestore(view: BackupView): boolean {
-  switch (view.kind) {
-    case 'start-failed':
-      return false;
-    case 'blocked':
-      return view.blocked.status !== 'restart-required';
-    case 'unavailable':
-      return view.reason !== 'check-stuck' && view.reason !== 'restart-required';
-    default:
-      return true;
+function allowedRestore(view: BackupView, service: BackupService): OfferedRestore | null {
+  if (view.kind === 'blocked' && view.blocked.status === 'restart-required') return null;
+  if (view.kind === 'unavailable') {
+    if (view.reason === 'check-stuck' || view.reason === 'restart-required') return null;
   }
+  const offered = offeredRestore(service);
+  if (view.kind !== 'start-failed') return offered === 'replace' ? offered : null;
+  return view.state === 'data-folder-unexpected' && offered === 'without-data' ? offered : null;
 }
 
 /**

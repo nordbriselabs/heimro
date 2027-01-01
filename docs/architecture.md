@@ -149,8 +149,8 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   and gets its number while it is still in `restore-staging/`. Then one rename makes it `data/`. There is
   no marker, no safety backup, no leftover cleanup and no copy in `snapshots/`. `run-restore-without-data.ts`
   runs it, over a start of its own (`beginRestoreWithoutData`) that accepts only this state
-  (`missing-data-look.ts`); `expo-restore-without-data.ts` wires the device. No screen calls it yet
-  (#518). The start repair knows that state (`restore-recovery.ts`): a staging
+  (`missing-data-look.ts`); `expo-restore-without-data.ts` wires the device. Only the
+  backup screen starts it (#518, below). The start repair knows that state (`restore-recovery.ts`): a staging
   with a number becomes `data/`, and the user is told "restored" without a marker. One without a number
   goes aside as `data.damaged-<ms>-unused/` or `data.damaged-<ms>/`, so the state is the one from before,
   and the user is told so with a text of its own, over `data-folder-unexpected`. From right
@@ -425,7 +425,7 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
 - **Restoring a file from the backup screen (#516):** `features/backup/use-restore.ts` opens the file
   dialog, asks (`restore-confirmation.ts`) and starts `startLiveRestore`. The button is there whenever a
   restore can start, also without an open database, but not after `restore-recovery-failed`, with
-  `data-folder-unexpected`, once only a restart helps or while an operation hangs (`liveRestoreIsOffered`).
+  `data-folder-unexpected` (except as below, #518), once only a restart helps or while an operation hangs (`liveRestoreIsOffered`).
   It and every backup, share, copy and delete of the screen lock each other out. The copy of the file in
   the cache is unencrypted: leaving the screen, "Abbrechen" and a no give it up, and it is deleted once no
   restore reads it (`backup-file-choice.ts`). It stays only while the result offers "Erneut versuchen"
@@ -439,6 +439,15 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   before the start and again when the restore opens it under the data lock, the path is confirmed without
   links and the ZIP recognised by size, start and end. If it is gone or changed, nothing starts and the lists
   are read again. Only `safety.zip` has the source `safety-zip`, so it stays as `kept-<ms>.zip` (ADR-0055 §4).
+- **Restoring where the app found no data (#518, ADR-0057):** with `data-folder-unexpected` the same button and
+  the same lists start `startLiveRestoreWithoutData`, but only in exactly the state of ADR-0057 §1:
+  `liveRestoreWithoutDataIsOffered` asks the device at every drawing and at the tap, and false if it cannot be
+  read. The kind is fixed from the tap on, and each of the two restores refuses the state of the other. The
+  button stands below everything that can be shared. The question (`restore-without-data-confirmation.ts`) says
+  that older data stays, that no safety backup is made and that the copies in `snapshots/` can be shared only
+  now; "Zuerst teilen" ends it without a restore. The ends have texts of their own
+  (`restore-without-data-end-message.ts`), which never speak of data from before. After too little storage the
+  app proposes no backup to delete, since each may be the last copy.
 - **What the user sees of it (#367):** `startLiveRestore` runs it through `shown-restore.ts`, a
   `globalThis` slot with the progress and then the result, until the user confirmed it. The root layout
   draws it over all screens (`features/backup/restore-cover.tsx`), so it survives the renewed screens

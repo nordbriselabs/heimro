@@ -21,6 +21,8 @@ import type { RestoreControl, RestoreView } from './use-restore';
 /** Props of `RestoreSection`. */
 export interface RestoreSectionProps {
   readonly restore: RestoreControl;
+  /** Whether it is the restore without existing data (#518), which replaces nothing. */
+  readonly withoutData: boolean;
   /** Whether something else of the screen runs, so no restore can begin. */
   readonly disabled: boolean;
   /** Opens the storage settings, or null where nothing can. */
@@ -30,7 +32,7 @@ export interface RestoreSectionProps {
 }
 
 export function RestoreSection(props: RestoreSectionProps) {
-  const { restore, disabled } = props;
+  const { restore, withoutData, disabled } = props;
   const { view, isBusy, choose, cancel } = restore;
   const { t } = useTranslation();
   const message = messageOf(props, t);
@@ -38,7 +40,7 @@ export function RestoreSection(props: RestoreSectionProps) {
   const progress = progressText(view, t);
   return (
     <View style={styles.section}>
-      <Text>{t('backup.restore.intro')}</Text>
+      <Text>{withoutData ? t('restoreWithoutData.intro') : t('backup.restore.intro')}</Text>
       {progress === null ? null : (
         <>
           <ActivityIndicator accessible={false} />

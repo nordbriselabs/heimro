@@ -31,6 +31,7 @@ import { dataFoldersOf } from '../../../test-support/data-folders';
 import { failedStart } from '../../../test-support/failed-start';
 import { blur, refocus } from '../../../test-support/fake-focus';
 import { keptBackupsOf } from '../../../test-support/kept-backups';
+import { NO_RESTORE_WITHOUT_DATA } from '../../../test-support/no-restore-service';
 import { safetyBackupsOf } from '../../../test-support/safety-backups';
 
 jest.mock('expo-router', () => ({
@@ -208,6 +209,7 @@ const startRestore: RestoreService['startRestore'] = ({ source }, actions) =>
 
 function fakeService(overrides: Partial<BackupService> = {}): BackupService {
   return {
+    ...NO_RESTORE_WITHOUT_DATA,
     noBackupReason: () => null,
     create: () => new Promise<CreateBackupOutcome>(() => undefined),
     share: () => Promise.resolve(),

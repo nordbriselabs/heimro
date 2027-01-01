@@ -183,12 +183,10 @@ export async function beginRestoreWithoutData<T>(
 /** The checks of `beginRestoreWithoutData` under the data lock; they change nothing. */
 function whyNotWithoutData(
   options: BeginRestoreWithoutDataOptions,
-  { status, connection }: StartedDatabase,
+  held: StartedDatabase,
 ): RestoreStartRefusalReason | null {
-  if (status.kind !== 'failed') return 'data-not-missing';
-  if (status.restartRequired) return 'restart-required';
-  if (status.reason === 'restore-recovery-failed') return status.reason;
-  if (status.reason !== 'data-folder-unexpected' || connection !== null) return 'data-not-missing';
+  const startReason = whyStartRefusesWithoutData(held);
+  if (startReason !== null) return startReason;
   const { files, reportError } = options;
   try {
     if (!isDataMissing(files, 'none')) {
@@ -283,6 +281,21 @@ export function whyStartRefuses({ status }: StartedDatabase): RestoreStartRefusa
   if (status.restartRequired) return 'restart-required';
   if (status.reason === 'restore-recovery-failed') return status.reason;
   if (status.reason === 'data-folder-unexpected') return status.reason;
+  return null;
+}
+
+/**
+ * `whyStartRefuses` for `beginRestoreWithoutData`. Null says nothing of the device yet: that asks
+ * `isDataMissing`. No start passes both, so a restore is always of one kind only.
+ */
+export function whyStartRefusesWithoutData({
+  status,
+  connection,
+}: StartedDatabase): RestoreStartRefusalReason | null {
+  if (status.kind !== 'failed') return 'data-not-missing';
+  if (status.restartRequired) return 'restart-required';
+  if (status.reason === 'restore-recovery-failed') return status.reason;
+  if (status.reason !== 'data-folder-unexpected' || connection !== null) return 'data-not-missing';
   return null;
 }
 

@@ -1,7 +1,7 @@
 /**
  * The confirmation before a restore that replaces data (#511, ADR-0012 §6, ADR-0048 §5): what is
  * replaced, and what becomes of the safety backup of an earlier restore. **Not for
- * `runRestoreWithoutData`**, which has no data to replace.
+ * `runRestoreWithoutData`**, which has no data to replace (`restore-without-data-confirmation.ts`).
  *
  * What it says of `safety.zip` follows P2 of `restore-swap.ts`:
  * - It is deleted only once the restored data passed its check and the new safety backup takes its
@@ -38,16 +38,19 @@ export interface RestoreConfirmationTextDeps {
   readonly formatMoment: (ms: number) => string;
 }
 
+/** A backup of the lists, for the question before its restore. */
+export interface ListedToConfirm {
+  readonly backup: ListedBackup;
+  /** The manual backups on the device now (`readKeptManualBackups`). */
+  readonly readKeptBackups: () => Promise<KeptManualBackups>;
+}
+
 /** What `confirmRestore` needs. */
 export interface ConfirmRestoreOptions {
   /** What the user restores from; the same value goes to the restore. */
   readonly source: RestoreSource;
   /** The backup of the lists the user restores from, or null for a file from the file dialog. */
-  readonly listed: {
-    readonly backup: ListedBackup;
-    /** The manual backups on the device now (`readKeptManualBackups`). */
-    readonly readKeptBackups: () => Promise<KeptManualBackups>;
-  } | null;
+  readonly listed: ListedToConfirm | null;
   /** `readSafetyBackups` on the device. */
   readonly readSafetyBackups: () => Promise<SafetyBackupList>;
   readonly ask: AskDialog;
@@ -88,10 +91,7 @@ export async function confirmRestore({
   const { t } = texts;
   const safety = await readSafetyBackups();
   const previous = previousOf(safety);
-  const later =
-    listed === null
-      ? null
-      : laterBackupThan(listed.backup, { kept: await listed.readKeptBackups(), safety });
+  const later = listed === null ? [] : await laterLines(listed, safety, texts);
   const isReplaced = source === 'other';
   const canShare = isReplaced && previous.kind === 'found' && previous.entry.canShareAndRestore;
   return askShareFirst({
@@ -100,7 +100,7 @@ export async function confirmRestore({
       title: t('restoreConfirmation.title'),
       lines: [
         t('restoreConfirmation.replaces'),
-        ...laterLines(later, texts),
+        ...later,
         t('restoreConfirmation.safetyBackup'),
         ...(isReplaced ? replacedLines(previous, texts) : keptLines(previous, texts)),
         t('restoreConfirmation.unsavedInput'),
@@ -132,11 +132,18 @@ export async function confirmRestore({
   });
 }
 
-/** That the chosen backup lacks the changes made after it, if the lists have a later one. */
-function laterLines(
-  later: ReturnType<typeof laterBackupThan>,
-  { t, formatMoment }: RestoreConfirmationTextDeps,
-): readonly string[] {
+/**
+ * That the chosen backup lacks the changes made after it, if the lists have a later one. Also for
+ * `restore-without-data-confirmation.ts`.
+ *
+ * @throws what `readKeptBackups` throws.
+ */
+export async function laterLines(
+  { backup, readKeptBackups }: ListedToConfirm,
+  safety: SafetyBackupList,
+  { t, formatMoment }: Pick<RestoreConfirmationTextDeps, 't' | 'formatMoment'>,
+): Promise<readonly string[]> {
+  const later = laterBackupThan(backup, { kept: await readKeptBackups(), safety });
   if (later === null) return [];
   return later.kind === 'later'
     ? [t('restoreConfirmation.listed.later', { moment: formatMoment(later.at) })]

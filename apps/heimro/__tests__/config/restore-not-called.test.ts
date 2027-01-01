@@ -1,7 +1,7 @@
-// Who may start a restore (#516): only the backup screen's route, and only through `startLiveRestore`, which
-// shows it over the whole app. Everything else in `app/` and `features/` may use the types of the restore
-// but nothing that runs one. A restore without existing data has no button yet (#518). The file keeps its
-// name from before there was a button, since the CI guardrails refuse every deleted test file.
+// Who may start a restore (#516): only the backup screen's route, and only through `startLiveRestore`, or
+// `startLiveRestoreWithoutData` where there is no data (#518), which show it over the whole app. Everything
+// else in `app/` and `features/` may use the types of the restore but nothing that runs one. The file keeps
+// its name from before there was a button, since the CI guardrails refuse every deleted test file.
 import { describe, expect, it, jest } from '@jest/globals';
 
 /** The parts of Node's `fs` the scan uses; the app's types leave Node out (`tsconfig.json`). */
@@ -45,11 +45,15 @@ describe('the restore in the running app', () => {
     expect(files.filter(reach)).toEqual([ROUTE]);
   });
 
-  it('is started there only through `startLiveRestore`', () => {
+  it('is started there only through the two that show it over the whole app', () => {
     const imports = codeOf(ROUTE).match(/import [^;]*;/g) ?? [];
 
-    expect(imports.filter((line) => RESTORE_PATH.test(line))).toEqual([
-      "import { liveRestoreIsOffered, startLiveRestore } from '../../../services/backup/expo-restore';",
+    const names = imports
+      .filter((line) => RESTORE_PATH.test(line))
+      .map((line) => line.match(/\w+(?=,|\s*\})/g));
+    expect(names).toEqual([
+      ['liveRestoreIsOffered', 'startLiveRestore'],
+      ['liveRestoreWithoutDataIsOffered', 'startLiveRestoreWithoutData'],
     ]);
   });
 

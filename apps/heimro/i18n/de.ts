@@ -1716,7 +1716,7 @@ export const de = {
       listedLabel: '{{name}} wiederherstellen',
       // It is gone, another file has its name, or it cannot be read right now. Below `restoreStart.title`.
       listedChanged:
-        'Dieses Backup liegt nicht mehr so auf dem Gerät, wie es in der Liste stand, oder Heimro kann es gerade nicht lesen. An den Daten in Heimro hat sich nichts geändert. Heimro liest die Listen weiter unten neu. Steht das Backup dort noch, sein Datum ansehen und es erneut versuchen.',
+        'Dieses Backup liegt nicht mehr so auf dem Gerät, wie es in der Liste stand, oder Heimro kann es gerade nicht lesen. An den Daten in Heimro hat sich nichts geändert. Heimro liest die Listen auf dieser Seite neu. Steht das Backup dort noch, sein Datum ansehen und es erneut versuchen.',
       // Behind the file dialog, and while the chosen file is copied into the app.
       choosing:
         'Heimro lädt die gewählte Datei. Das kann bei vielen Fotos einige Minuten dauern. Diese Seite geöffnet lassen: Wer sie verlässt, bricht das Laden ab.',
@@ -2680,13 +2680,51 @@ export const de = {
       message:
         'Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Heimro stellt dabei fest, welche Daten gelten. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
     },
-    // Only after a restore where there was no data, for every end without a text of its own yet (#518), so
-    // it names none.
-    ended: {
-      title: 'Wiederherstellung beendet',
-      message:
-        'Die Wiederherstellung läuft nicht mehr. Nach „Weiter“ zeigt Heimro die Daten, die jetzt geöffnet sind, oder was noch zu tun ist.',
-      confirm: 'Weiter',
+  },
+  // A restore where the app found no data (#518, ADR-0057), as far as the texts for one that replaces data
+  // would be wrong. Never that data from before is back or that a safety backup was made, and older data
+  // only as possible: nobody looked.
+  restoreWithoutData: {
+    // On the backup screen, above the button; the ways to share stand further up.
+    intro:
+      'Heimro findet auf diesem Gerät gerade keine Daten, die es öffnen kann. Deshalb zuerst weiter oben vorhandene Backups und die Daten für den Support teilen. Danach hier eine Backup-Datei wählen, zum Beispiel aus „Dateien“, oder weiter oben ein Backup von diesem Gerät. Bevor Heimro das Backup wiederherstellt, fragt es noch einmal nach.',
+    confirmation: {
+      title: 'Backup wiederherstellen?',
+      olderData:
+        'Auf diesem Gerät können noch ältere Daten liegen. Sie bleiben dort, aber Heimro legt kein Sicherheits-Backup davon an. Danach zeigt Heimro die Daten aus dem Backup.',
+      // The copies before a migration (`snapshots/`), which no screen shows (ADR-0057 §5).
+      copies:
+        'Vielleicht hat Heimro vor früheren Updates Kopien der Einträge angelegt. Sie lassen sich nur jetzt als Daten für den Support teilen, nach der Wiederherstellung nicht mehr.',
+      shareFirst:
+        'Deshalb zuerst vorhandene Backups und die Daten für den Support teilen und sicher ablegen, zum Beispiel auf einem Computer. Danach die Wiederherstellung erneut starten.',
+      share: 'Zuerst teilen',
+      restore: 'Wiederherstellen',
+    },
+    // Instead of those of `shownRestore.step`.
+    step: {
+      checking: 'Das Backup wird geprüft …',
+      swapping: 'Die Daten aus dem Backup werden übernommen …',
+    },
+    // Instead of those of `restoreEnd`.
+    end: {
+      undone: {
+        title: 'Wiederherstellung nicht abgeschlossen',
+        message:
+          'Heimro konnte die Daten aus dem Backup nicht übernehmen und zeigt deshalb weiterhin keine Daten an. An den anderen Daten auf dem Gerät hat sich nichts geändert.',
+        olderData:
+          'Stehen auf dem Backup-Bildschirm ältere Daten, können darin neuere Einträge sein als im Backup. Sie dann nicht löschen und den Support kontaktieren.',
+      },
+      cancelled:
+        'Aus dem Backup wurde nichts übernommen, und an den anderen Daten auf dem Gerät hat sich nichts geändert. Um das Backup doch zu übernehmen, die Wiederherstellung erneut starten.',
+      noResult:
+        'Beim Start der Wiederherstellung ist ein unerwarteter Fehler aufgetreten. An den Daten auf dem Gerät hat sich nichts geändert. Erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und die Wiederherstellung noch einmal starten. Hilft auch das nicht, den Support kontaktieren.',
+      restart: {
+        unchanged:
+          'Heimro hat die Wiederherstellung beendet, bevor Daten aus dem Backup übernommen wurden. An den anderen Daten auf dem Gerät hat sich nichts geändert. Bis zum Neustart kann Heimro nicht mehr sicher auf die Daten zugreifen.',
+        unclear:
+          'Heimro konnte die Wiederherstellung nicht abschließen und kann noch nicht sagen, ob die Daten aus dem Backup übernommen sind. An den anderen Daten auf dem Gerät hat sich nichts geändert. Nach dem Neustart stellt Heimro das fest.',
+        next: 'Zeigt Heimro danach keine Daten an, die Wiederherstellung auf dem Backup-Bildschirm erneut starten.',
+      },
     },
   },
   // The end of a restore that was neither refused nor failed with a code (`restore-end-message.ts`,
@@ -2796,8 +2834,10 @@ export const de = {
         'Diese Wiederherstellung ist nur für den Fall gedacht, dass auf diesem Gerät keine Daten mehr da sind. Es können aber noch welche da sein. Damit sie nicht verloren gehen, hat Heimro nicht begonnen. Die Seite „Backup und Wiederherstellung“ neu öffnen und die Wiederherstellung dort erneut starten. Klappt es wieder nicht, den Support kontaktieren.',
       'restart-required':
         'Ein früherer Zugriff auf die Daten wurde nicht sauber beendet. Bis zum Neustart kann Heimro nicht sicher auf die Daten zugreifen.',
+      // If `data/` is really missing, the next start finds that, and the backup screen offers the restore
+      // without existing data (#518). Only as possible: other states end here as well.
       'data-folder-unexpected':
-        'Die Daten liegen auf diesem Gerät nicht so, wie Heimro sie erwartet. Damit nichts verloren geht, stellt Heimro so nichts wieder her.',
+        'Die Daten liegen auf diesem Gerät nicht so, wie Heimro sie erwartet. Damit nichts verloren geht, stellt Heimro so nichts wieder her. Fehlen die Daten ganz, kann Heimro nach einem Neustart vielleicht trotzdem ein Backup wiederherstellen. Dann steht auf dem Backup-Bildschirm der Knopf „Backup wiederherstellen“.',
       'restore-recovery-needed':
         'Auf diesem Gerät liegen noch Reste einer früheren Wiederherstellung. Heimro kümmert sich beim nächsten Start darum. Erst danach kann eine neue beginnen.',
       'restore-marker':

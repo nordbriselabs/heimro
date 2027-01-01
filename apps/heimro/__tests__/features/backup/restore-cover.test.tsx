@@ -40,7 +40,6 @@ const CLOSED = failedStart('unexpected');
 
 const NOT_RESTORED = 'Nicht wiederhergestellt';
 const NOT_STARTED = 'Wiederherstellung nicht gestartet';
-const NEUTRAL = 'Wiederherstellung beendet';
 
 const contactSupport = jest.fn<RestoreCoverService['contactSupport']>();
 const openStorageSettings = jest.fn<() => Promise<boolean>>();
@@ -374,7 +373,6 @@ describe('the result', () => {
       const all = [shownTitle, ...lines].join(' ');
       expect(shownTitle).toBe(title);
       expect(lines.join(' ')).toMatch(text);
-      expect(screen.queryByText(NEUTRAL)).toBeNull();
       expect(all).not.toMatch(/[/{}]|1700000000000|documents|data[.]|[.]json|EIO|room_id/);
       expect(AccessibilityInfo.announceForAccessibility).toHaveBeenLastCalledWith(
         `${title}. ${lines.join(' ')}`,
@@ -398,18 +396,33 @@ describe('the result', () => {
   });
 });
 
-describe('after a restore where there was no data', () => {
+describe('a restore where there was no data', () => {
   it.each(EVERY_END)('says nothing of the data before: %s', async (_, outcome) => {
     await renderCover();
     await showEnd(outcome, { withoutData: true });
 
-    expect(shownTexts().join(' ')).not.toMatch(
-      /bisherige|Sicherheits-Backup|Daten sind unverändert|vor der Wiederherstellung/,
-    );
-    const isShared = outcome?.status === 'refused' || outcome?.status === 'failed';
-    expect(screen.queryByText(NEUTRAL) === null).toBe(isShared);
+    // R8, which speaks of the data that is there, never runs then.
+    if (outcome?.status !== 'failed' || outcome.step !== 'R8') {
+      expect(shownTexts().join(' ')).not.toMatch(
+        /bisherige|Sicherheits-Backup|Daten sind unverändert|vor der Wiederherstellung/,
+      );
+    }
     await press('Weiter');
     expect(screen.getByText('Home')).toBeOnTheScreen();
+  });
+
+  it('saves and exchanges no data while it runs', async () => {
+    await renderCover();
+    await startRestore({ withoutData: true });
+    expect(screen.getByText('Die Wiederherstellung wird vorbereitet …')).toBeOnTheScreen();
+    await act(() => progress.onProgress(1, 2));
+    expect(screen.getByText('Das Backup wird kopiert: 50 %')).toBeOnTheScreen();
+    await act(() => progress.onProgress(2, 2));
+    expect(screen.getByText('Das Backup wird geprüft …')).toBeOnTheScreen();
+
+    await act(() => progress.onCommitting());
+
+    expect(screen.getByText('Die Daten aus dem Backup werden übernommen …')).toBeOnTheScreen();
   });
 });
 
@@ -483,18 +496,18 @@ describe('the buttons of a result', () => {
 
   // The copy of the picked file lives as long as this button can use it (#516).
   it.each(EVERY_END)('offer the retry that the file is kept for: %s', async (_, outcome) => {
-    const kept = offersRetry(outcome === null ? null : { outcome, database: undefined }, {
-      t: i18n.t,
-      formatNumber: String,
-      formatMoment: String,
-    });
     await renderCover();
 
-    for (let time = 1; time <= 2; time += 1) {
-      await showEnd(outcome);
-      expect(buttonNames().includes('Erneut versuchen')).toBe(kept);
-      if (kept) await press('Erneut versuchen');
-      else await press('Weiter');
+    for (const withoutData of [false, true]) {
+      const result = outcome === null ? null : { outcome, database: undefined };
+      const texts = { t: i18n.t, formatNumber: String, formatMoment: String };
+      const kept = offersRetry({ result, withoutData }, texts);
+      for (let time = 1; time <= 2; time += 1) {
+        await showEnd(outcome, { withoutData });
+        expect(buttonNames().includes('Erneut versuchen')).toBe(kept);
+        if (kept) await press('Erneut versuchen');
+        else await press('Weiter');
+      }
     }
   });
 

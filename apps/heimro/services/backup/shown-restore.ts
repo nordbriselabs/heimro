@@ -66,6 +66,8 @@ export type ShownRestore =
       readonly canCancel: boolean;
       /** True from the user's cancel until the restore ended. */
       readonly isCancelling: boolean;
+      /** See `ShownRestoreOptions.withoutData`. */
+      readonly withoutData: boolean;
     }
   /** It hangs for good, and only closing the app completely helps (`onStuck`). */
   | { readonly kind: 'stuck' }
@@ -82,7 +84,7 @@ export type RestoreProgress = Pick<
 export interface ShownRestoreOptions {
   /** Told that the run rejected, without the error, since its text may hold a path. */
   readonly onError: () => void;
-  /** True for a restore where there was no data (`runRestoreWithoutData`): its ends need other texts. */
+  /** True for a restore where there was no data (`runRestoreWithoutData`): it needs other texts. */
   readonly withoutData: boolean;
   readonly actions: RestoreCallerActions;
 }
@@ -165,7 +167,8 @@ export function runShownRestore(
     if (slot.shown.isCancelling && canCancel) return;
     // The copy tells every chunk; only a new whole percent is worth drawing.
     if (slot.shown.step === next && slot.shown.percent === percent) return;
-    show(slot, { kind: 'running', step: next, percent, canCancel, isCancelling: false });
+    const isCancelling = false;
+    show(slot, { kind: 'running', step: next, percent, canCancel, isCancelling, withoutData });
   };
   const controller = new AbortController();
   slot.abort = () => controller.abort();
@@ -187,6 +190,7 @@ export function runShownRestore(
     percent: null,
     canCancel: true,
     isCancelling: false,
+    withoutData,
   });
   return (async () => {
     let result: LiveRestoreResult | null = null;

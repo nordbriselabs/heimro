@@ -6,6 +6,17 @@
  */
 import type { RestoreService } from '../features/backup/use-restore';
 
+/** What a fake `BackupService` adds for a test that knows only restores that replace data (#518). */
+export const NO_RESTORE_WITHOUT_DATA: Pick<
+  RestoreService,
+  'isRestoreWithoutDataOffered' | 'startRestoreWithoutData'
+> = {
+  isRestoreWithoutDataOffered: () => false,
+  startRestoreWithoutData: () => {
+    throw new Error('test: no restore without existing data expected');
+  },
+};
+
 /** What a fake `BackupService` adds for a test without a restore. */
 export const NO_RESTORE: Pick<
   RestoreService,
@@ -14,7 +25,9 @@ export const NO_RESTORE: Pick<
   | 'takeListedBackup'
   | 'startRestore'
   | 'forgetRestoreFailures'
+  | keyof typeof NO_RESTORE_WITHOUT_DATA
 > = {
+  ...NO_RESTORE_WITHOUT_DATA,
   isRestoreOffered: () => true,
   createFileChoice: () => ({
     choose: () => Promise.reject(new Error('test: no file dialog expected')),

@@ -6,8 +6,9 @@
  * It is a call of its own, never chosen by the state alone: what the user confirms is different here
  * (ADR-0057, "Consequences"). Each of the two refuses the state of the other.
  *
- * **Nothing in `app/` or `features/` may call it yet**: the button, the confirmation and the texts come
- * with #518. Loading and logs are as in `expo-restore.ts`.
+ * **Only the backup screen starts one** (#518; `__tests__/config/restore-not-called.test.ts`). Loading and
+ * logs are as in `expo-restore.ts`, except that `liveRestoreWithoutDataIsOffered` loads `StoredFileStat` as
+ * well, once the start ended as `data-folder-unexpected`.
  */
 import { loadRestoreLatch } from '../../modules/stored-file-stat';
 import { loadRuntimeCount } from '../../modules/stored-file-stat/runtime-count';
@@ -20,16 +21,22 @@ import { appDataLock } from './data-lock';
 import {
   createLiveRestoreAdapters,
   forgetReplacedData,
+  heldStartForRestore,
   livePreparation,
   showLiveRestore,
   unlessStuck,
+  type LiveRestoreAdapters,
   type LiveRestoreRequest,
   type LiveRestoreResult,
 } from './expo-restore';
 import { endingDatabaseNote, endLiveBlockedNote } from './expo-restore-blocked-note';
 import { createExpoRestoreSwapFiles } from './expo-restore-swap-files';
 import { createExpoRestoredDatabase, type RestoredConnection } from './expo-restored-database';
+import { isDataMissing } from './missing-data-look';
+import type { RestoreRecoveryFiles } from './restore-recovery';
 import { databaseStartReport, reportRestoreInDevelopment } from './restore-recovery-log';
+import { whyStartRefusesWithoutData } from './restore-start';
+import { nameOf, STEP_FAILED_CODE } from './restore-steps';
 import {
   runRestoreWithoutData,
   setUpStagedDatabase,
@@ -37,6 +44,30 @@ import {
 } from './run-restore-without-data';
 import type { RestoreCallerActions, RestoreProgress } from './shown-restore';
 import { markCheckStuck } from './stuck-check';
+
+/**
+ * Whether the backup screen may offer a restore without existing data now: the start ended as
+ * `data-folder-unexpected`, and the device shows exactly the state of ADR-0057 §1 (`isDataMissing`). False
+ * in doubt, also if that cannot be read. Only reads; the restore looks again under the data lock.
+ */
+export function liveRestoreWithoutDataIsOffered(): boolean {
+  const held = heldStartForRestore();
+  if (held === null || whyStartRefusesWithoutData(held) !== null) return false;
+  try {
+    return isDataMissing(stateFiles(createLiveRestoreAdapters()), 'none');
+  } catch (error) {
+    reportRestoreInDevelopment({ name: nameOf(error), code: STEP_FAILED_CODE, step: 'offer-look' });
+    return false;
+  }
+}
+
+/** The file operations of the run, which its looks at the state read through as well. */
+function stateFiles({ fileStat, leftoverFiles }: LiveRestoreAdapters): RestoreRecoveryFiles {
+  return {
+    ...createExpoRestoreSwapFiles(fileStat, leftoverFiles),
+    list: (path) => leftoverFiles.list(path),
+  };
+}
 
 /** A `LiveRestoreRequest` without what only a restore with existing data asks for. */
 export type LiveRestoreWithoutDataRequest = Omit<LiveRestoreRequest, 'source' | 'questions'>;
@@ -84,10 +115,7 @@ function liveOptions(
       onWaitingForSave: request.onWaitingForSave,
     },
     prepare: livePreparation(request, adapters),
-    files: {
-      ...createExpoRestoreSwapFiles(fileStat, leftoverFiles),
-      list: (path) => leftoverFiles.list(path),
-    },
+    files: stateFiles(adapters),
     cleanupFiles: leftoverFiles,
     backupExclusion,
     isExclusionUnavailable: isBackupExclusionUnavailable,
