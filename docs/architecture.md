@@ -430,10 +430,13 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   `data-folder-unexpected` (except as below, #518), once only a restart helps or while an operation hangs (`liveRestoreIsOffered`).
   It and every backup, share, copy and delete of the screen lock each other out. The copy of the file in
   the cache is unencrypted: leaving the screen, "Abbrechen" and a no give it up, and it is deleted once no
-  restore reads it (`backup-file-choice.ts`). It stays only while the result offers "Erneut versuchen"
-  (`offersRetry`), which starts again from it. A restore that was undone has built the screens anew, so its
-  copy is gone, and the button asks for the file again. Buttons of a result that need the backup screen go
-  through `restore-follow-up.ts`, since the screen that started the restore may be gone.
+  restore reads it (`backup-file-choice.ts`). After a result it stays only while "Erneut versuchen"
+  (`offersRetry`) leads to it, there or on the screen after "nicht gestartet" or too little storage. Every
+  other way on from the result, a new backup and the next file dialog, also one that is closed, give it up
+  (#719). The support email and the storage settings leave the result shown and the copy there. A restore
+  that was undone has built the screens anew, so its copy is gone, and the button asks for the file again.
+  Buttons of a result that need the backup screen go through `restore-follow-up.ts`, since the screen that
+  started the restore may be gone.
 - **Restoring a backup of the lists (#517):** every manual and safety backup that ends intact has
   "Wiederherstellen" wherever the button above is there, with the same question, view and messages. The
   question also says if the lists have a later backup (ADR-0034 §4). `listed-backup.ts` gives the restore the
@@ -503,8 +506,8 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   in use as a set in memory; each sweep of the folder spares them, runs before and after every pick
   and at every start (step 1b), and so also takes a copy that was cut off when the system ended the
   app. `services/backup/backup-file-choice.ts` keeps the copy of a chosen backup until its restore has
-  ended, or longer if the failure offers "Erneut versuchen". Once the copy was given up, no restore starts
-  from it any more. The backup screen uses it (#516).
+  ended, or longer while "Erneut versuchen" leads to it (see "Restoring a file from the backup screen").
+  Once the copy was given up, no restore starts from it any more. The backup screen uses it (#516).
 - **Photos (ADR-0027):** camera (`expo-camera`) and gallery (`expo-image-picker`) images go
   through `expo-image-manipulator` (upright, long edge ≤ 3000 px, JPEG 0.85), then a pure
   TypeScript step in `apps/heimro/domain/photos/` keeps only the JFIF, ICC and Adobe segments,

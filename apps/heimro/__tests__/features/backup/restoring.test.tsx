@@ -573,6 +573,96 @@ describe('the copy of the file and "Erneut versuchen"', () => {
   });
 });
 
+describe('the copy of the file once no button leads to it any more (#719)', () => {
+  it.each([CONTINUE, 'Backups teilen', SUPPORT_DATA])(
+    'goes with a result that offered "Erneut versuchen" and was left by "%s"',
+    async (way) => {
+      await renderApp();
+      await start();
+      await endRestore(FAILED);
+      expect(button(RETRY)).toBeOnTheScreen();
+      expect(copies.size).toBe(1);
+
+      await press(way);
+
+      expect(copies.size).toBe(0);
+      // And another file can be chosen on the same stay.
+      await start();
+      await endRestore(RESTORED);
+      expect(restores).toHaveLength(2);
+      expect(copies.size).toBe(0);
+    },
+  );
+
+  it.each(['the result', 'the message that none started'])(
+    'goes before the next file dialog, also if that is closed: after %s',
+    async (before) => {
+      await renderApp(before === 'the result' ? {} : { startRestore: () => null });
+      await start();
+      if (before === 'the result') await endRestore(FILE_UNREADABLE);
+      expect(button(RETRY)).toBeOnTheScreen();
+      expect(copies.size).toBe(1);
+      const pick = deferred<FilePick>();
+      nextPicks.push(pick.promise);
+
+      await press(before === 'the result' ? PICK_AGAIN : RESTORE);
+
+      // So the next copy has its space, too.
+      expect(pickFile).toHaveBeenCalledTimes(2);
+      expect(copies.size).toBe(0);
+      pick.resolve({ kind: 'cancelled' });
+      await settle();
+      expect(noButton(RETRY)).toBeNull();
+      expect(copies.size).toBe(0);
+    },
+  );
+
+  it('goes even if no file dialog opens, because a restore is not offered any more', async () => {
+    let isOffered = true;
+    await renderApp({ isRestoreOffered: () => isOffered });
+    await start();
+    await endRestore(FILE_UNREADABLE);
+    isOffered = false;
+
+    await press(PICK_AGAIN);
+
+    expect(pickFile).toHaveBeenCalledTimes(1);
+    expect(copies.size).toBe(0);
+  });
+
+  it('goes with a new backup, before that needs the space', async () => {
+    const copiesAtStart: number[] = [];
+    await renderApp({
+      startRestore: () => null,
+      create: () => {
+        copiesAtStart.push(copies.size);
+        return new Promise<CreateBackupOutcome>(() => undefined);
+      },
+    });
+    await start();
+    expect(copies.size).toBe(1);
+
+    await press(CREATE);
+
+    expect(copiesAtStart).toEqual([0]);
+  });
+
+  it('stays while the next restore reads it, until that has ended', async () => {
+    await renderApp();
+    await start();
+    await endRestore(FAILED);
+    await press(RETRY);
+    expect(screen.getByText(RUNNING)).toBeOnTheScreen();
+    expect(copies.size).toBe(1);
+
+    await endRestore(FAILED);
+    expect(copies.size).toBe(1);
+    await press(CONTINUE);
+
+    expect(copies.size).toBe(0);
+  });
+});
+
 describe('what else the result leads to', () => {
   it('reads the state of the device again if the screen stayed', async () => {
     let reason: ReturnType<BackupService['noBackupReason']> = null;
@@ -630,6 +720,7 @@ describe('what else the result leads to', () => {
     await press('Papierkorb leeren');
 
     expect(router.push).toHaveBeenCalledWith('/more/trash');
+    expect(copies.size).toBe(0);
   });
 });
 
@@ -1034,6 +1125,16 @@ describe('a backup of the lists (#517)', () => {
 describe('next to the other actions of the screen', () => {
   const never = () => new Promise<never>(() => undefined);
   const RESTORE_MANUAL = 'Backup vom Dienstag, 1. Dezember 2026, 09:05 Uhr wiederherstellen';
+  const SAFETY_NAME = 'Sicherheits-Backup vom Dienstag, 1. Dezember 2026, 09:05 Uhr';
+  const DELETE_FOLDER =
+    'Ältere oder andere Daten, beiseitegelegt am Dienstag, 1. Dezember 2026, 09:05 Uhr löschen';
+
+  /** Also below the view of a running restore, which hides the screen from a screen reader. */
+  const expectLocked = (names: readonly string[]): void => {
+    for (const name of names) {
+      expect(screen.getByRole('button', { name, includeHiddenElements: true })).toBeDisabled();
+    }
+  };
 
   it.each<[string, Partial<BackupService>, () => Promise<void>]>([
     ['a backup', {}, () => press(CREATE)],
@@ -1071,24 +1172,67 @@ describe('next to the other actions of the screen', () => {
   it('lets nothing else begin from the choice of the file until the restore ended', async () => {
     const pick = deferred<FilePick>();
     nextPicks.push(pick.promise);
-    await renderApp();
-    const others = [CREATE, SHARE_MANUAL, RESTORE_MANUAL, DELETE_MANUAL];
-    const expectLocked = (): void => {
-      for (const name of [...others, RESTORE]) expect(button(name)).toBeDisabled();
-    };
+    await renderApp({
+      safetyBackups: () =>
+        Promise.resolve(
+          safetyBackupsOf([{ backup: 'safety', date: { kind: 'data-from', at: TAKEN_AT } }]),
+        ),
+      dataFoldersAside: () =>
+        Promise.resolve(dataFoldersOf([{ deletableName: `data.damaged-${TAKEN_AT}` }])),
+    });
+    const others = [
+      CREATE,
+      SHARE_MANUAL,
+      RESTORE_MANUAL,
+      DELETE_MANUAL,
+      `${SAFETY_NAME} teilen`,
+      `${SAFETY_NAME} wiederherstellen`,
+      `${SAFETY_NAME} löschen`,
+      DELETE_FOLDER,
+    ];
 
     await press(RESTORE);
-    expectLocked();
+    expectLocked([...others, RESTORE]);
     pick.resolve(pickedFile());
     await settle();
     expect(alert.last().title).toBe(QUESTION);
-    expectLocked();
+    expectLocked([...others, RESTORE]);
     await alert.press(REPLACE);
     await settle();
+    expect(screen.getByText(RUNNING)).toBeOnTheScreen();
+    expectLocked([...others, RESTORE]);
     await endRestore(FAILED);
     await press(CONTINUE);
 
     for (const name of [...others, RESTORE]) expect(button(name)).toBeEnabled();
+  });
+
+  it('lets no support data of a failed backup be shared meanwhile either', async () => {
+    const writeSupportData = jest.fn<BackupService['writeSupportData']>(never);
+    await renderApp({
+      writeSupportData,
+      create: () =>
+        Promise.resolve({
+          status: 'failed',
+          failure: { code: 'archive-failed', step: 'B7', reason: 'error' },
+        }),
+    });
+    await press(CREATE);
+    expect(button(SUPPORT_DATA)).toBeEnabled();
+    const pick = deferred<FilePick>();
+    nextPicks.push(pick.promise);
+
+    await press(RESTORE);
+    expectLocked([SUPPORT_DATA]);
+    pick.resolve(pickedFile());
+    await settle();
+    expectLocked([SUPPORT_DATA]);
+    await alert.press(REPLACE);
+    await settle();
+    expect(screen.getByText(RUNNING)).toBeOnTheScreen();
+    expectLocked([SUPPORT_DATA]);
+
+    expect(writeSupportData).not.toHaveBeenCalled();
   });
 
   it('opens one file dialog for a double tap', async () => {

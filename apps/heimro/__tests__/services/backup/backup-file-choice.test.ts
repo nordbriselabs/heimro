@@ -200,6 +200,32 @@ describe('the copy of a chosen backup file', () => {
     expect(files.has(FIRST)).toBe(false);
   });
 
+  it('goes when it is given up, and another file can still be chosen', async () => {
+    choice.giveUp();
+    const file = await choose(FIRST);
+
+    choice.giveUp();
+
+    expect(files.has(FIRST)).toBe(false);
+    expect(file.restore<Outcome>(() => Promise.resolve('restored'), offersRetry)).toBeNull();
+    const next = restoreOf(await choose(SECOND));
+    expect(files.has(SECOND)).toBe(true);
+    next.end('restored');
+    await expect(next.result).resolves.toBe('restored');
+  });
+
+  it('goes only once a restore that reads it has ended, if it is given up meanwhile', async () => {
+    const restore = restoreOf(await choose(FIRST));
+
+    choice.giveUp();
+    copies.empty();
+    expect(files.has(FIRST)).toBe(true);
+
+    restore.end('failed-with-retry');
+    await restore.result;
+    expect(files.has(FIRST)).toBe(false);
+  });
+
   it.each(['restored', 'failed-with-retry'] as const)(
     'outlives the rebuild of the screens in a running restore, and goes when it ended as %s',
     async (outcome) => {

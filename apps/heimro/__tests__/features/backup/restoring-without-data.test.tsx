@@ -70,6 +70,9 @@ const service = (): BackupService => ({
   isRestoreWithoutDataOffered: () => isOffered,
   createFileChoice: () => ({
     choose,
+    giveUp: () => {
+      hasFile = false;
+    },
     leave: () => {
       hasFile = false;
     },

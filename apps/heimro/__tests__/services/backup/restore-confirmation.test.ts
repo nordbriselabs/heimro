@@ -131,6 +131,7 @@ describe('the confirmation before a restore', () => {
     expect(text).toContain(DELETED);
     expect(text).toContain(MAY_HOLD_MISSING);
     expect(text).toContain('zuerst teilen und sicher ablegen');
+    expect(text).toContain('Es ist nicht verschlüsselt: Wer die Datei hat, kann alles lesen.');
     expect(buttonsOf(shown[0])?.[0]).toEqual(['Sicherheits-Backup teilen', 'default']);
   });
 

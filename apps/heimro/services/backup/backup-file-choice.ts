@@ -4,7 +4,8 @@
  *
  * - It goes when a restore from it succeeds, is cancelled or fails without offering "Erneut
  *   versuchen", when another file was chosen, and when the user leaves the screen.
- * - It stays after a failure that offers "Erneut versuchen", for the next run on the same file.
+ * - It stays after a failure that offers "Erneut versuchen", for the next run on the same file, until the
+ *   screen gives it up because no button leads to it any more (`giveUp`, #719).
  * - It is never deleted while a restore runs. The restore builds the screens anew after the exchange,
  *   so the screen calls `leave` in the middle of it; the copy then goes when the restore has ended.
  *
@@ -25,7 +26,7 @@ export interface ChosenBackupFile {
    *   then the copy stays; after a rejection of `run` it goes.
    * @returns the outcome of `run`; null if `run` started nothing, and then the copy stays. Null, too,
    *   without calling `run`, once the copy was given up: the user left the screen or chose another
-   *   file, or a restore from it ended without a retry.
+   *   file, no button led to it any more, or a restore from it ended without a retry.
    * @throws what `run` throws before it returns; the copy stays then.
    */
   restore<T>(
@@ -46,6 +47,11 @@ export type BackupFileChoiceResult =
 export interface BackupFileChoice {
   /** Lets the user choose a file, which replaces the one chosen before. Never rejects. */
   choose(): Promise<BackupFileChoiceResult>;
+  /**
+   * Nothing on the screen leads to the chosen file any more: the copy goes, at once or when the restore
+   * that reads it has ended. Another file can still be chosen. Does nothing without a chosen file.
+   */
+  giveUp(): void;
   /** The screen is gone for good: nothing is chosen any more, and the copy goes. */
   leave(): void;
 }
@@ -75,6 +81,10 @@ export function createBackupFileChoice(deps: BackupFileChoiceDeps): BackupFileCh
   let choices = 0;
   /** The number of the choice that `current` came from. */
   let currentChoice = 0;
+  const giveUp = (): void => {
+    current?.release();
+    current = null;
+  };
 
   return {
     choose: async () => {
@@ -94,10 +104,10 @@ export function createBackupFileChoice(deps: BackupFileChoiceDeps): BackupFileCh
       currentChoice = choice;
       return { kind: 'chosen', file: current.file };
     },
+    giveUp,
     leave: () => {
       hasLeft = true;
-      current?.release();
-      current = null;
+      giveUp();
     },
   };
 }

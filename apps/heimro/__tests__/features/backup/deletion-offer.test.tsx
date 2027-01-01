@@ -120,6 +120,9 @@ function serviceWith(overrides: Partial<BackupService>): BackupService {
     isRestoreOffered: () => true,
     createFileChoice: () => ({
       choose,
+      giveUp: () => {
+        files = 0;
+      },
       leave: () => {
         files = 0;
       },
@@ -616,6 +619,23 @@ describe('after a restore with too little storage', () => {
     expect(button(DELETE_OFFER)).toBeEnabled();
     await press(PICK_AGAIN);
     expect(choose).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the file as long as its "Erneut versuchen" is there, and not for a new backup', async () => {
+    const filesAtStart: number[] = [];
+    create.mockImplementation(() => {
+      filesAtStart.push(files);
+      return Promise.resolve(NO_SPACE);
+    });
+    await open();
+    await failRestore();
+    await press(LEAD_TO_OFFER);
+    expect(files).toBe(1);
+
+    await press(CREATE);
+
+    expect(filesAtStart).toEqual([0]);
+    expect(screen.queryByText(/noch gewählt[.]$/)).toBeNull();
   });
 
   it('has no such button without a backup to delete', async () => {

@@ -9,7 +9,8 @@
  * no to the confirmation.
  *
  * "Erneut versuchen" starts again from the same copy. If that was given up, the user is asked to choose the
- * file again.
+ * file again. The copy stays only while such a button is there (#719): every other way on from a result, a
+ * new backup and the next file dialog give it up, which also frees the space they may need.
  *
  * A backup of the lists has no copy. It is read where it lies, and nothing here gives it up. If it is gone or
  * changed, nothing starts and the lists are read again. "Erneut versuchen" on screens built anew asks again.
@@ -140,7 +141,7 @@ export interface RestoreControl {
   readonly retry: () => void;
   /** Calls off what has not started yet and gives the file up. */
   readonly cancel: () => void;
-  /** Drops the last message, for a new backup. */
+  /** Drops the last message and the file it offered to try again, for a new backup. */
   readonly clear: () => void;
 }
 
@@ -274,7 +275,13 @@ export function useRestore(options: UseRestoreOptions): RestoreControl {
       };
       let last: LiveRestoreResult | null = null;
       latest.current.onBegin();
+      /** A way on that does not come back to the file. */
+      const withoutFile = (goOn?: () => void) => (): void => {
+        giveUpFile(visit);
+        goOn?.();
+      };
       const actions: RestoreCallerActions = {
+        continue: withoutFile(),
         retry: () => {
           // The screens were built anew: the one in front now asks again and shows how it goes.
           if (listed !== null && visit.aborted) {
@@ -284,17 +291,17 @@ export function useRestore(options: UseRestoreOptions): RestoreControl {
           // Asked once already, and nothing was changed since.
           start(visit, target);
         },
-        'pick-again': chooseAgain,
-        'pick-other-copy': chooseAgain,
-        'pick-other-file': chooseAgain,
-        'empty-trash': () => router.push(TRASH_ROUTE),
-        'share-backups': () => requestRestoreFollowUp({ kind: 'show-backups' }),
-        'share-support-data': () => {
+        'pick-again': withoutFile(chooseAgain),
+        'pick-other-copy': withoutFile(chooseAgain),
+        'pick-other-file': withoutFile(chooseAgain),
+        'empty-trash': withoutFile(() => router.push(TRASH_ROUTE)),
+        'share-backups': withoutFile(() => requestRestoreFollowUp({ kind: 'show-backups' })),
+        'share-support-data': withoutFile(() => {
           const state = supportStateOf(last);
           requestRestoreFollowUp(
             state === null ? { kind: 'show-backups' } : { kind: 'offer-support-data', state },
           );
-        },
+        }),
         // A restore that ends before the exchange leaves every backup there, so this still holds then.
         // Without existing data each backup on the device may be the last copy, so the app proposes none.
         ...(!withoutData && latest.current.hasDeletionOffer(listed)
@@ -405,7 +412,7 @@ export function useRestore(options: UseRestoreOptions): RestoreControl {
     if (offered === null) return;
     const withoutData = offered === 'without-data';
     visit.isRunning = true;
-    visit.target = null;
+    giveUpFile(visit);
     latest.current.onBegin();
     setSupportState(null);
     setView({ kind: 'choosing' });
@@ -481,12 +488,24 @@ export function useRestore(options: UseRestoreOptions): RestoreControl {
   );
 
   const clear = useCallback((): void => {
+    const visit = current.current;
+    // While something runs, its view stays, and so does its file.
+    if (visit !== null && !visit.isRunning) giveUpFile(visit);
     setSupportState(null);
     setView((shown) => (BUSY_KINDS.has(shown.kind) ? shown : IDLE));
   }, []);
 
   const isBusy = BUSY_KINDS.has(view.kind);
   return { view, isBusy, supportState, choose, restoreListed, retry, cancel, clear };
+}
+
+/**
+ * No button leads to the file of `visit` any more, so its unencrypted copy goes, at once or when the restore
+ * that reads it has ended. A backup of the lists has no copy and stays.
+ */
+function giveUpFile(visit: Visit): void {
+  visit.target = null;
+  visit.choice.giveUp();
 }
 
 /** A backup of the lists to restore, or null if it is gone, changed or cannot be read. */

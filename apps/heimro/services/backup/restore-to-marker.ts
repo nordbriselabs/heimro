@@ -57,7 +57,7 @@
  *
  * Pure over injected dependencies. Only `run-restore.ts` calls it, with R10 to R12 as `afterMarker`: a
  * marker without the swap must never be written. The copy of the picked file is the screen's to delete
- * (#289, ADR-0044).
+ * (#516, ADR-0044).
  *
  * Logs: only `name`, `code` and `step` through `report`; never a path or an error's own text.
  */
@@ -144,7 +144,7 @@ export interface RestoreToMarkerOptions<T> {
   readonly scope?: SlotScope & RestoreRecoveryScope;
 }
 
-/** What R8 or the folder fallback did for the user's earlier data; for the screen (#289). */
+/** What R8 or the folder fallback did for the user's earlier data; for the screen (#516). */
 export interface RestoreProtection {
   /** How many referenced files the safety backup could not hold; null if there is none. */
   readonly missingFiles: number | null;

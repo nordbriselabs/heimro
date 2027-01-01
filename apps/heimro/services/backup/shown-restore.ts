@@ -40,8 +40,13 @@ export type RestoreCallerAction = Exclude<
 /**
  * What those buttons do. One that is left out gets no button. Each runs once the screens are free again,
  * so it can start the next restore or lead to a screen. The screen that passed them may be gone by then.
+ *
+ * `continue` is there in any case and only confirms the result; here the caller is told of it, so that it
+ * can give up what it kept for the other buttons.
  */
-export type RestoreCallerActions = Readonly<Partial<Record<RestoreCallerAction, () => void>>>;
+export type RestoreCallerActions = Readonly<
+  Partial<Record<RestoreCallerAction | 'continue', () => void>>
+>;
 
 /** A restore that has ended, with all its message needs (`restore-result-message.ts`). */
 export interface EndedRestore {
@@ -219,8 +224,8 @@ export function cancelShownRestore(scope: ShownRestoreScope = globalThis): void 
 
 /**
  * The user has read the result and leaves the restore: the screens are free again, and the next failure
- * counts as the first. Does nothing if `shown` is not what is shown now, so a second tap never confirms
- * the result of a later restore.
+ * counts as the first. Then the caller is told (`RestoreCallerActions`). Does nothing if `shown` is not what
+ * is shown now, so a second tap never confirms the result of a later restore.
  */
 export function confirmShownRestore(
   shown: ShownRestore,
@@ -230,6 +235,7 @@ export function confirmShownRestore(
   if (slot.shown !== shown || shown.kind !== 'ended') return;
   slot.failures = null;
   show(slot, null);
+  shown.actions.continue?.();
 }
 
 /**
