@@ -57,6 +57,7 @@ export const KNOWN_ERROR_NAMES: ReadonlySet<string> = new Set([
   'DocumentViewerError',
   'DuplicateNewIdError',
   'EntityWriteRejectedError',
+  'EntryDeletedError',
   'EntryMissingError',
   'EntryNotAFileError',
   'EntryTypeRefusedError',
