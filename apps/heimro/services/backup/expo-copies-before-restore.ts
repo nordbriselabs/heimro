@@ -49,3 +49,17 @@ function liveOptions(): ReadCopiesBeforeRestoreOptions {
     report: reportBackupInDevelopment,
   };
 }
+
+/**
+ * The copies for the list of the backup screen. If another start takes the database slot during a read, the
+ * result looks as if there were none, so it reads again with the number of the data open then.
+ *
+ * @throws as `liveCopiesBeforeRestore` does.
+ */
+export async function listLiveCopiesBeforeRestore(): Promise<CopiesBeforeRestore> {
+  for (;;) {
+    const started = heldDatabase();
+    const result = await liveCopiesBeforeRestore();
+    if (heldDatabase() === started) return result;
+  }
+}

@@ -45,7 +45,7 @@ export interface Deletion extends Omit<ConfirmedDeletion<DeletionFacts>, 'start'
   readonly start: (deletion: DeletionStart) => void;
 }
 
-const TURN: DeletionTurn = { list: 'manual', blockedBy: ['safety', 'folders'] };
+const TURN: DeletionTurn = { list: 'manual', blockedBy: ['safety', 'folders', 'copies'] };
 
 export function useDeletion({ service, ...options }: DeletionOptions): Deletion {
   const deletion = useConfirmedDeletion<DeletionFacts>(TURN, options);

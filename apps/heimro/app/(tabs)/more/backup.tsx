@@ -4,6 +4,8 @@ import type { BackupService } from '../../../features/backup/use-backup';
 import { i18n } from '../../../i18n';
 import { liveRepairProblem } from '../../../services/app-start/live-app-start';
 import { createLiveBackupFileChoice } from '../../../services/backup/expo-backup-file-choice';
+import { listLiveCopiesBeforeRestore } from '../../../services/backup/expo-copies-before-restore';
+import { deleteLiveCopiesBeforeRestore } from '../../../services/backup/expo-copies-before-restore-deletion';
 import { deleteLiveDataFolderAside } from '../../../services/backup/expo-data-folder-aside-deletion';
 import { liveDataFoldersAside } from '../../../services/backup/expo-data-folders-aside';
 import { liveFolderFallbackQuestions } from '../../../services/backup/expo-folder-fallback-questions';
@@ -52,6 +54,8 @@ const liveBackupService: BackupService = {
   deleteSafetyBackup: deleteLiveSafetyBackup,
   dataFoldersAside: liveDataFoldersAside,
   deleteDataFolderAside: deleteLiveDataFolderAside,
+  copiesBeforeRestore: listLiveCopiesBeforeRestore,
+  deleteCopiesBeforeRestore: deleteLiveCopiesBeforeRestore,
   finishedSafetyBackups: finishedLiveSafetyBackups,
   copySafetyBackup: copyLiveSafetyBackup,
   shareSafetyBackupCopy: shareLiveSafetyBackupCopy,
