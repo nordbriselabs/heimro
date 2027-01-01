@@ -15,9 +15,11 @@ import {
 } from '@jest/globals';
 import { sql } from 'drizzle-orm';
 
+import { i18n } from '../../../i18n';
 import type { LiveRestoreResult } from '../../../services/backup/expo-restore';
 import type { LiveRestoreWithoutDataRequest } from '../../../services/backup/expo-restore-without-data';
 import { runLeftoverCleanup } from '../../../services/backup/leftover-cleanup';
+import { restoreResultMessage } from '../../../services/backup/restore-result-message';
 import { shownRestore } from '../../../services/backup/shown-restore';
 import { CONNECTION_CALL_TIMEOUT_MS } from '../../../services/backup/stuck-call';
 import { heldDatabase } from '../../../services/database/live-database-slot';
@@ -120,9 +122,10 @@ jest.mock('expo-constants', () => ({
   default: { expoConfig: { version: '1.4.0' }, platform: { ios: { buildNumber: '12' } } },
 }));
 
-const { runLiveRestoreWithoutData, startLiveRestoreWithoutData } = jest.requireActual<
-  typeof import('../../../services/backup/expo-restore-without-data')
->('../../../services/backup/expo-restore-without-data');
+const { liveRestoreWithoutDataIsOffered, runLiveRestoreWithoutData, startLiveRestoreWithoutData } =
+  jest.requireActual<typeof import('../../../services/backup/expo-restore-without-data')>(
+    '../../../services/backup/expo-restore-without-data',
+  );
 const { runLiveRestore } = jest.requireActual<
   typeof import('../../../services/backup/expo-restore')
 >('../../../services/backup/expo-restore');
@@ -823,6 +826,48 @@ describe('an end that is not a success', () => {
     expect(documents()).toEqual(earlier);
     expect([container().connections.size, container().latchHeld]).toEqual([0, false]);
 
+    expect((await restore()).outcome.status).toBe('restored');
+  });
+
+  // #726: "Erneut versuchen" and the backup screen must not be a dead end then.
+  it('asks for a restart if the staging of an undone one could not be deleted, which clears it', async () => {
+    let isChecked = false;
+    mockCurrent.beforeCall = (call) => {
+      const isCheck = call === `sql ${STAGING} PRAGMA quick_check`;
+      if ((isCheck && !isChecked) || call === `delete ${STAGING}`) failWithPath();
+      isChecked ||= isCheck;
+    };
+    const actions: string[] = [];
+    const end = async (): Promise<string> => {
+      const { outcome } = await restore();
+      const { lines, actions: shown } = restoreResultMessage(
+        {
+          kind: 'ended',
+          result: { outcome, database: heldDatabase() },
+          withoutData: true,
+          actions: {},
+          failures: null,
+        },
+        { t: i18n.t, formatNumber: String, formatMoment: String },
+      );
+      actions.splice(0, actions.length, ...shown.map(({ action }) => action));
+      return `${outcome.status}: ${lines.join(' ')}`;
+    };
+
+    expect(await end()).toMatch(/^undone: /);
+    expect(actions).toContain('retry');
+    expect(topEntries()).toContain(STAGING);
+    expect(liveRestoreWithoutDataIsOffered()).toBe(false);
+
+    expect(await end()).toMatch(
+      /^refused: .*beim nächsten Start.*Heimro ganz schließen.*Wiederherstellung erneut starten/,
+    );
+    expect(actions).not.toContain('retry');
+
+    killProcess();
+    expect(await startApp()).toBe('undone');
+    expect(topEntries()).not.toContain(STAGING);
+    expect(liveRestoreWithoutDataIsOffered()).toBe(true);
     expect((await restore()).outcome.status).toBe('restored');
   });
 

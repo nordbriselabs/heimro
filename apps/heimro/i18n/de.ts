@@ -2840,7 +2840,7 @@ export const de = {
         'Eine frühere Wiederherstellung wurde unterbrochen, und Heimro konnte sie noch nicht zu Ende bringen. Erst danach kann eine neue beginnen. Unter „Home“ steht, was jetzt helfen kann. Hilft das nicht, den Support kontaktieren. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
       // Only a restore without existing data: the next one is a normal one, which keeps them.
       'data-not-missing':
-        'Diese Wiederherstellung ist nur für den Fall gedacht, dass auf diesem Gerät keine Daten mehr da sind. Es können aber noch welche da sein. Damit sie nicht verloren gehen, hat Heimro nicht begonnen. Die Seite „Backup und Wiederherstellung“ neu öffnen und die Wiederherstellung dort erneut starten. Klappt es wieder nicht, den Support kontaktieren.',
+        'Diese Wiederherstellung ist nur für den Fall gedacht, dass auf diesem Gerät keine Daten mehr da sind. Es können aber noch welche da sein. Damit sie nicht verloren gehen, hat Heimro nicht begonnen. Die Seite „Backup und Wiederherstellung“ neu öffnen und die Wiederherstellung dort erneut starten. Fehlt dort der Knopf „Backup wiederherstellen“ oder klappt es wieder nicht, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Nicht gespeicherte Eingaben gehen dabei verloren. Dann Heimro wieder öffnen und es noch einmal versuchen. Hilft auch das nicht, den Support kontaktieren. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
       'restart-required':
         'Ein früherer Zugriff auf die Daten wurde nicht sauber beendet. Bis zum Neustart kann Heimro nicht sicher auf die Daten zugreifen.',
       // If `data/` is really missing, the next start finds that, and the backup screen offers the restore
@@ -3046,6 +3046,9 @@ export const de = {
       // A backup or folder there can be the last copy of the data, so only with a condition.
       storage:
         'Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut versuchen. Oder auf „Weiter“ tippen und auf dem Backup-Bildschirm beiseitegelegte Daten und Backups löschen, aber nur, was sicher nicht mehr gebraucht wird. Danach die Wiederherstellung erneut starten. Das gewählte Backup behalten.',
+      // Instead of it where the app found no data (ADR-0057): each of them may be the last copy (#726).
+      storageWithoutData:
+        'Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut versuchen. Die beiseitegelegten Daten und die Backups auf dem Backup-Bildschirm nicht löschen: Jedes davon kann die letzte Kopie der Daten sein. Auch das gewählte Backup behalten.',
     },
     keepApp:
       'Die App nicht löschen und nicht neu installieren, auch nicht ihre Daten in den Einstellungen des Geräts löschen, sonst gehen die Daten verloren.',

@@ -7,7 +7,8 @@
  *
  * Which buttons come, and in which order, follows ADR-0012 §9, ADR-0013 §6, ADR-0014 §7 and ADR-0030 §2,
  * with the addenda on #505 in ADR-0014 (no other copy for R8, R9 and too little storage) and ADR-0019
- * (`backup-too-large` without open data).
+ * (`backup-too-large` without open data). Where there was no data, too little storage never leads to deleting
+ * backups or data set aside: each may be the last copy (#726).
  * "Erneut versuchen" is always about the same picked file. `continue` is last in every message: it frees
  * the screens again (`confirmShownRestore`).
  *
@@ -65,6 +66,8 @@ export interface RestoreFailureContext {
   readonly isDataOpen: boolean;
   /** Whether the restore read a backup of the lists (#517) and not a file from the file dialog. */
   readonly isListed: boolean;
+  /** Whether there was no data to replace (ADR-0057): each backup on the device may be the last copy. */
+  readonly withoutData: boolean;
 }
 
 /** What the texts are built with. */
@@ -144,7 +147,7 @@ function partsOf(
   const isAgain = context.count.times > 1;
   switch (failed.step) {
     case 'R1-R7':
-      return preparationParts(failed.failure, isAgain, context.isListed, deps);
+      return preparationParts(failed.failure, isAgain, context, deps);
     case 'R8':
       return safetyParts(failed, context, deps);
     case 'R9':
@@ -275,7 +278,7 @@ const CORRUPTED_KIND: Readonly<Record<BackupCorruptedReason, 'corrupted' | 'not-
 function preparationParts(
   failure: RestorePreparationFailure,
   isAgain: boolean,
-  isListed: boolean,
+  { isListed, withoutData }: RestoreFailureContext,
   deps: RestoreFailureTextDeps,
 ): Parts {
   const { t } = deps;
@@ -292,9 +295,16 @@ function preparationParts(
       return stepParts(CORRUPTED_KIND[failure.reason], isAgain, t);
     case 'backup-migration-failed':
       return stepParts('migration', isAgain, t);
-    case 'insufficient-storage':
+    case 'insufficient-storage': {
       // Without a measured value, storage ran out after R1 had found enough (ADR-0014 §6).
-      return storageParts(failure.bytesNeeded, failure.bytesAvailable === null, deps);
+      const parts = storageParts(failure.bytesNeeded, failure.bytesAvailable === null, deps);
+      if (!withoutData) return parts;
+      return {
+        what: parts.what,
+        next: [t('restoreFailure.next.storageWithoutData'), t('restoreFailure.keepApp')],
+        actions: ['manage-storage', 'retry'],
+      };
+    }
     case 'restore-check-failed':
       return withStorageHint(
         stepParts('check', isAgain, t),

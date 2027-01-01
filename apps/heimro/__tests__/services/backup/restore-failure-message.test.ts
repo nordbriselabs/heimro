@@ -162,10 +162,16 @@ const EVERY_MESSAGE = ALL.flatMap((failure) =>
   ),
 );
 
-function show(failed: RestoreFailure, times = 1, isDataOpen = true, isListed = false) {
+function show(
+  failed: RestoreFailure,
+  times = 1,
+  isDataOpen = true,
+  isListed = false,
+  withoutData = false,
+) {
   const { title, lines, actions } = restoreFailureMessage(
     failed,
-    { count: { code: failed.failure.code, times }, isDataOpen, isListed },
+    { count: { code: failed.failure.code, times }, isDataOpen, isListed, withoutData },
     { t: i18n.t, formatNumber: format.number },
   );
   return { title, text: lines.join('\n'), actions: actions.map(({ action }) => action) };
@@ -228,7 +234,12 @@ describe('restoreFailureMessage', () => {
   it('labels every button', () => {
     const { actions } = restoreFailureMessage(
       staging('picked-file'),
-      { count: { code: 'restore-staging-failed', times: 2 }, isDataOpen: true, isListed: false },
+      {
+        count: { code: 'restore-staging-failed', times: 2 },
+        isDataOpen: true,
+        isListed: false,
+        withoutData: false,
+      },
       { t: i18n.t, formatNumber: format.number },
     );
 
@@ -319,6 +330,30 @@ describe('too little storage', () => {
       expect(text).toContain('Das gewählte Backup behalten');
       expect(text).toContain('Die App nicht löschen und nicht neu installieren');
       expect(actions).toEqual(['manage-storage', 'delete-previous-backup', 'retry', 'continue']);
+    }
+  });
+
+  // #726: each backup and each folder set aside may hold the last copy of the data.
+  it.each([storage(1), storage(null)])(
+    'never advises to delete one without data: %j',
+    (failure) => {
+      for (const times of [1, 2]) {
+        const { text, actions } = show(failure, times, false, false, true);
+
+        expect(text).toMatch(/mindestens 1[.]235 MB/i);
+        expect(text).toContain('Fotos in der Galerie oder nicht mehr benötigte Apps löschen');
+        expect(text).toMatch(/Die beiseitegelegten Daten und die Backups .* nicht löschen/);
+        expect(text).not.toMatch(/Daten und Backups löschen|nicht mehr gebraucht/);
+        expect(text).toContain('Die App nicht löschen und nicht neu installieren');
+        expect(actions).toEqual(['manage-storage', 'retry', 'continue']);
+      }
+    },
+  );
+
+  it('is the only failure with another message without data', () => {
+    for (const failure of ALL.filter(({ failure: { code } }) => code !== 'insufficient-storage')) {
+      if (failure.step === 'R8') continue;
+      expect(show(failure, 1, false, false, true)).toEqual(show(failure, 1, false));
     }
   });
 
