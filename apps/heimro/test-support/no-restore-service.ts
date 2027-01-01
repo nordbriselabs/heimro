@@ -31,6 +31,7 @@ export const NO_RESTORE: Pick<
   isRestoreOffered: () => true,
   createFileChoice: () => ({
     choose: () => Promise.reject(new Error('test: no file dialog expected')),
+    giveUp: () => undefined,
     leave: () => undefined,
   }),
   takeListedBackup: () => {

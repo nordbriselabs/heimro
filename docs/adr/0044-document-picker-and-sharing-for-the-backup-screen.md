@@ -93,8 +93,10 @@ system's share dialog; to get it back in, the system's file dialog. ADR-0012 nam
 - **The copy in the cache** is `<cache>/DocumentPicker/<uuid>.<extension>`:
   - It is only read. R1–R7 treat it as a crafted file.
   - **Kept for "Erneut versuchen":** a failure that offers this button keeps the copy, because the retry
-    uses the same file (ADR-0014 §7.10, ADR-0030 §2). It then stays until a retry succeeds, another
-    file was picked successfully, the restore is cancelled or the user leaves the screen.
+    uses the same file (ADR-0014 §7.10, ADR-0030 §2). It then stays until a retry succeeds, the restore
+    is cancelled, the user leaves the screen or no button leads to it any more: after another way on from
+    the result, with a new backup and when the next file dialog opens, even if nothing is picked there
+    (changed 2027-01-01, #719; before, it stayed until another file was picked).
   - **Deleted otherwise:** when the restore succeeds, is cancelled, or fails without offering "Erneut
     versuchen", when the user leaves the screen, and at every start (step 1b below). After a restart
     there is no retry with the old copy: ADR-0014 keeps the picked file only for the current screen.

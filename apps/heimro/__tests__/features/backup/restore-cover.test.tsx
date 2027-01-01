@@ -45,6 +45,7 @@ const contactSupport = jest.fn<RestoreCoverService['contactSupport']>();
 const openStorageSettings = jest.fn<() => Promise<boolean>>();
 const calls: string[] = [];
 const ACTIONS: Required<RestoreCallerActions> = {
+  continue: () => void calls.push('continue'),
   retry: () => void calls.push('retry'),
   'pick-again': () => void calls.push('pick-again'),
   'pick-other-copy': () => void calls.push('pick-other-copy'),
@@ -383,7 +384,8 @@ describe('the result', () => {
 
       await press('Weiter');
       expect(screen.queryByText(title)).toBeNull();
-      expect(calls).toEqual([]);
+      // Only that: the caller is told, and nothing else begins.
+      expect(calls.splice(0)).toEqual(['continue']);
     },
   );
 

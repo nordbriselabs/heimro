@@ -2598,8 +2598,9 @@ export const de = {
       // Without a number: only the restore itself finds out (ADR-0048 §5).
       replaced:
         'Gelingen das neue Sicherheits-Backup und die Wiederherstellung, wird das alte ersetzt und ist dann gelöscht. Es kann Fotos oder Dokumente enthalten, die auf dem Gerät jetzt fehlen.',
+      // The question lies over `backup.unencrypted`, as `folderFallback.share.first` does.
       shareFirst:
-        'Das alte deshalb zuerst teilen und sicher ablegen, zum Beispiel auf einem Computer.',
+        'Das alte deshalb zuerst teilen und sicher ablegen, zum Beispiel auf einem Computer. Es ist nicht verschlüsselt: Wer die Datei hat, kann alles lesen.',
       notShareable:
         'Heimro kann das alte gerade nicht vollständig lesen und deshalb nicht zum Teilen anbieten. Um es zu behalten, abbrechen. Vielleicht kann Heimro es nach einem Neustart lesen.',
       unknown:

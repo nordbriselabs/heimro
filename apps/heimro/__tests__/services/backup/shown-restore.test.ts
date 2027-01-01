@@ -296,6 +296,26 @@ describe('going on from a result', () => {
     expect(retry).toHaveBeenCalledTimes(1);
   });
 
+  it('tells the caller once that the user confirmed it, after the screens are free', async () => {
+    const shownThen: unknown[] = [];
+    await runShownRestore(
+      () => Promise.resolve(FAILED),
+      {
+        onError,
+        withoutData: false,
+        actions: { ...actions, continue: () => void shownThen.push(shownRestore(scope)) },
+      },
+      scope,
+    );
+    const shown = shownEnd();
+
+    confirmShownRestore(shown, scope);
+    confirmShownRestore(shown, scope);
+
+    expect(shownThen).toEqual([null]);
+    expect(retry).not.toHaveBeenCalled();
+  });
+
   it('only frees the screens for an action nobody passed', async () => {
     continueFromShownRestore(await runTo(FAILED), 'update-app', scope);
 
