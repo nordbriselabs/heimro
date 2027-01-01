@@ -79,3 +79,4 @@ All architecture decisions of Nordbrise Labs live here – for all products and 
 | 0058 | [Keep the photo's ID while its file cannot be checked](0058-keep-the-photo-id-while-its-file-cannot-be-checked.md)              | heimro    | Proposed   |
 | 0059 | [Storage of the kind of a document](0059-storage-of-the-document-kind.md)                                                       | home-core | Proposed   |
 | 0060 | [Take in, open and share documents as a photo or a PDF](0060-documents-as-photo-or-pdf.md)                                      | heimro    | Proposed   |
+| 0061 | [Recognise, share and delete the copies from before a restore](0061-copies-from-before-a-restore.md)                            | heimro    | Proposed   |
