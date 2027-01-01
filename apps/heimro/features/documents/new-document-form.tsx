@@ -204,7 +204,7 @@ export function NewDocumentForm({
         )}
         <DocumentFields
           input={input}
-          initial={EMPTY_DOCUMENT_INPUT}
+          stored={EMPTY_DOCUMENT_INPUT}
           issues={{ ...missing, ...refused }}
           propertyId={propertyId}
           links={links}

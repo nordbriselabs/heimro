@@ -8,6 +8,7 @@
 import { DatabaseError, type DatabaseErrorDetail } from '@nordbrise/home-core';
 import type { ParseKeys } from 'i18next';
 
+import { EntryDeletedError } from './entry-deleted';
 import {
   DataReplacedError,
   RestartRequiredError,
@@ -92,8 +93,19 @@ const DATA_REPLACED = keys(
   null,
 );
 
-/** Maps an error thrown by a call of `Repositories` (`guarded-repositories.ts`) to its keys. */
+/** "Neu laden" of a form found its entry deleted; an earlier save may have landed before (#750). */
+const ENTRY_DELETED = keys(
+  'dataAccess.error.entryDeletedTitle',
+  'dataAccess.error.entryDeleted',
+  'reload',
+);
+
+/**
+ * Maps an error thrown by a call of `Repositories` (`guarded-repositories.ts`), or the
+ * `EntryDeletedError` of a form's recheck, to its keys.
+ */
 export function repositoryErrorKeys(error: unknown): RepositoryErrorKeys {
+  if (error instanceof EntryDeletedError) return ENTRY_DELETED;
   if (error instanceof WritesBlockedError) {
     return keys('dataAccess.error.notSavedTitle', 'dataAccess.error.writesBlocked', 'retry');
   }

@@ -555,7 +555,9 @@ describe('Dokument bearbeiten', () => {
     await press('Erneut versuchen');
 
     expect(store.patches()).toHaveLength(1);
-    expect(screen.getByText(/^Nicht gespeichert\. Heimro hat nachgesehen/)).toBeOnTheScreen();
+    expect(
+      screen.getByText(/^Heimro hat nachgesehen: Hier stehen Eingaben, die noch nicht/),
+    ).toBeOnTheScreen();
     await press('Speichern');
     expect(store.documents()).toEqual([{ ...LINKED, title: 'Neu' }]);
   });
@@ -574,6 +576,27 @@ describe('Dokument bearbeiten', () => {
     store.restore(LINKED);
     await press('Speichern');
     expect(store.documents()).toEqual([{ ...LINKED, title: 'Neu' }]);
+  });
+
+  it('never calls a save that landed not saved, if the document is in the trash by then', async () => {
+    const store = newStore();
+    store.queueFailure({ kind: 'landThenFail', error: COMMIT_FAILED });
+    const rendered = await open(store, EDIT_ROUTE);
+    await type('Titel', 'Neu');
+    await press('Speichern');
+    store.remove(DOCUMENT_ID);
+
+    await press('Neu laden');
+
+    expect(screen.getByText(/^Der Eintrag ist gelöscht.*Papierkorb/)).toBeOnTheScreen();
+    expect(screen.queryByText(/nichts? (gespeichert|geändert|übernommen)/i)).toBeNull();
+    expect(button('Speichern')).toBeNull();
+    expect(valueOf('Titel')).toBe('Neu');
+
+    store.restore({ ...LINKED, title: 'Neu' });
+    await press('Neu laden');
+    expect(rendered.getPathname()).toBe('/documents');
+    expect(store.patches()).toHaveLength(1);
   });
 
   it('asks before unsaved input is dropped, and not for an untouched form', async () => {
@@ -598,7 +621,7 @@ describe('Dokument bearbeiten', () => {
 
 // What counts is what is stored, not what the form started with.
 describe('leaving after an uncertain save, with every value back at the start (#597)', () => {
-  const NOT_SAVED = /^Nicht gespeichert\. Heimro hat nachgesehen/;
+  const NOT_SAVED = /^Heimro hat nachgesehen: Hier stehen Eingaben, die noch nicht/;
   /** Saves another title, whose outcome stays open, and types the first one again. */
   const saveAndTakeBack = async (store: FakeDocumentStore, kind: 'landThenFail' | 'throw') => {
     store.queueFailure({ kind, error: COMMIT_FAILED });
@@ -648,7 +671,7 @@ describe('leaving after an uncertain save, with every value back at the start (#
     expect(screen.getByText(NOT_SAVED)).toBeOnTheScreen();
 
     await goBack();
-    expect(alert.last().message).toMatch(/^Die Eingaben sind noch nicht gespeichert/);
+    expect(alert.last().message).toMatch(/^Hier stehen Eingaben, die noch nicht gespeichert sind/);
     await alert.press('Weiter bearbeiten');
     expect(rendered.getPathname()).toBe(EDIT);
 
@@ -657,6 +680,31 @@ describe('leaving after an uncertain save, with every value back at the start (#
     expect(alert.shown()).toHaveLength(1);
     expect(rendered.getPathname()).toBe('/documents');
     expect(store.documents()).toEqual([{ ...LINKED, title: 'Neu' }]);
+  });
+
+  it('never says that nothing is stored after a save that landed, if more was typed (#750)', async () => {
+    const claims =
+      /^Nicht gespeichert|Daten sind unverändert|Die Eingaben sind noch nicht|nichts? geändert/;
+    const alert = spyOnAlert();
+    const store = newStore();
+    store.queueFailure({ kind: 'landThenFail', error: COMMIT_FAILED });
+    await open(store, EDIT_ROUTE);
+    await type('Titel', 'Neu');
+    await press('Speichern');
+    await type('Betrag in Euro', '5');
+
+    store.failReads(READ_FAILED);
+    await press('Neu laden');
+    expect(screen.getByText(/^Beim Lesen der Daten/)).toBeOnTheScreen();
+    expect(screen.queryByText(claims)).toBeNull();
+
+    store.failReads(null);
+    await press('Erneut versuchen');
+    expect(store.documents()).toEqual([{ ...LINKED, title: 'Neu' }]);
+    expect(screen.getByText(NOT_SAVED)).toBeOnTheScreen();
+    expect(screen.queryByText(claims)).toBeNull();
+    await goBack();
+    expect(alert.last().message).not.toMatch(claims);
   });
 
   it('asks if what is stored could not be read after "Neu laden"', async () => {

@@ -38,8 +38,8 @@ import { chosenWarrantyYears, WARRANTY_YEARS, warrantyEnd } from './warranty-end
 /** Props of `DocumentFields`. */
 export interface DocumentFieldsProps {
   readonly input: DocumentFormInput;
-  /** What the form started with: a link into the trash that is among it stays, with a hint. */
-  readonly initial: DocumentFormInput;
+  /** What is stored, as last known: a link into the trash that is among it stays, with a hint. */
+  readonly stored: DocumentFormInput;
   /** Why the last save refused a field. */
   readonly issues: DocumentIssues;
   /** The home whose contacts, rooms and devices are offered. */
@@ -55,7 +55,7 @@ export interface DocumentFieldsProps {
 /** Every field, one below the other. */
 export function DocumentFields({
   input,
-  initial,
+  stored,
   issues,
   propertyId,
   links,
@@ -129,7 +129,7 @@ export function DocumentFields({
   const linkField = (field: DocumentLinkField, offered: readonly EntityId[] | null) => {
     const chosen = input[field];
     const inTrash =
-      chosen !== null && chosen === initial[field] && offered !== null && !offered.includes(chosen);
+      chosen !== null && chosen === stored[field] && offered !== null && !offered.includes(chosen);
     return {
       label: t(`documentForm.label.${field}`),
       chosen,
@@ -157,7 +157,7 @@ export function DocumentFields({
   const otherRoom = chosenDevice !== undefined && chosenDevice.device.roomId !== input.roomId;
   const otherRoomText = otherRoom ? textOf('roomId', { code: 'otherRoom' }) : null;
   // Stored like this (the device moved meanwhile), it stops no other change, so it is only a hint.
-  const assignmentChanged = input.roomId !== initial.roomId || input.deviceId !== initial.deviceId;
+  const assignmentChanged = input.roomId !== stored.roomId || input.deviceId !== stored.deviceId;
   const roomIssue = roomField.issue ?? (assignmentChanged ? otherRoomText : null);
   const roomHint =
     otherRoomText ??

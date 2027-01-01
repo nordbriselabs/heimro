@@ -8,6 +8,7 @@ import {
   typedValueIssue,
   type DocumentFormInput,
 } from '../../../features/documents/save-document';
+import { EntryDeletedError } from '../../../services/data-access/entry-deleted';
 import { fakeDocumentStore } from '../../../test-support/fake-document-store';
 import { syntheticDocument, syntheticProperty } from '../../../test-support/fake-read-access';
 
@@ -260,12 +261,13 @@ describe('recheckDocument', () => {
     expect(recheck({ contactId: 'contact' })).toBe('not-saved');
   });
 
-  it('counts a document that is gone as not saved, and hands over a failed read', () => {
+  it('says that the document is deleted, not that it is not saved, and hands over a failed read', () => {
     const store = newStore();
     const input = documentFormInput(INVOICE);
     store.remove(DOCUMENT_ID);
     expect(recheckDocument(store.access.repositories, DOCUMENT_ID, input)).toEqual({
-      kind: 'not-saved',
+      kind: 'failed',
+      error: expect.any(EntryDeletedError),
     });
 
     store.failReads(COMMIT_FAILED);

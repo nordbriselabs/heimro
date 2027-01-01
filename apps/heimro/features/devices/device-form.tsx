@@ -163,9 +163,10 @@ export function DeviceForm({
             number: format.number(movedDocuments),
           })
         : null;
+  // Only the stored link stays; any other one into the trash is refused on saving.
   const keepsGoneContact =
     input.contactId !== null &&
-    input.contactId === device?.contactId &&
+    input.contactId === stored.last.contactId &&
     !offersContact(choices, input.contactId);
 
   // Next to the button too: the marked fields may have scrolled out of view.

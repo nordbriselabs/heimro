@@ -15,6 +15,7 @@ import {
   type ValidationIssue,
 } from '@nordbrise/home-core';
 
+import { EntryDeletedError, isInTrash } from '../../services/data-access/entry-deleted';
 import type { Repositories } from '../../services/data-access/guarded-repositories';
 
 /** The fields of the form, in its order. */
@@ -62,8 +63,8 @@ export type ContactSaveOutcome =
 /**
  * What "Neu laden" found after an uncertain or refused save: the Contact is deleted for good, or the
  * Property of a new one is gone (`leave`), the input is stored (`saved`, the earlier try landed), it
- * is not, or the read failed. A Contact that lies in the trash is `failed` with `entity-deleted`,
- * whose message says to restore it first.
+ * is not, or the read failed. A Contact that lies in the trash is `failed` with `EntryDeletedError`,
+ * whose message says to restore it first, and not whether the earlier try landed.
  */
 export type ContactRecheck =
   | { readonly kind: 'leave' }
@@ -114,23 +115,12 @@ export function recheckContact(
     if (target.kind === 'new' && repositories.property.findById(target.propertyId) === null) {
       return { kind: 'leave' };
     }
-    refuseTrashedContact(repositories, target.id);
+    if (isInTrash(repositories.contact, target.id)) {
+      return { kind: 'failed', error: new EntryDeletedError() };
+    }
     return target.kind === 'new' ? { kind: 'not-saved' } : { kind: 'leave' };
   } catch (error: unknown) {
     return { kind: 'failed', error };
-  }
-}
-
-/**
- * Throws `entity-deleted` if the Contact `id` is in the trash; nothing if it was never stored or is
- * deleted for good. `findById` cannot tell the two apart, the preview of a delete can.
- */
-function refuseTrashedContact({ contact }: Pick<Repositories, 'contact'>, id: EntityId): void {
-  try {
-    contact.countCascade(id);
-  } catch (error: unknown) {
-    const missing = error instanceof DatabaseError && error.detail.code === 'entity-not-found';
-    if (!missing) throw error;
   }
 }
 

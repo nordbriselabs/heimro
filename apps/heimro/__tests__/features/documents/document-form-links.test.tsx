@@ -9,6 +9,7 @@ import { AccessibilityInfo } from 'react-native';
 import CreateContactRoute from '../../../app/(tabs)/(home,documents)/documents/contact/new';
 import CreateDeviceRoute from '../../../app/(tabs)/(home,documents)/documents/device/new';
 import EditDocumentRoute from '../../../app/(tabs)/(home,documents)/documents/document/edit';
+import { colors } from '../../../features/ui/theme';
 import { DataAccessProvider } from '../../../services/data-access/data-access-context';
 import { spyOnAlert } from '../../../test-support/alert-spy';
 import {
@@ -237,7 +238,7 @@ describe('the contact of a document', () => {
 // `home-core` keeps the name of a link that stays and takes today's for a new one.
 describe('the company name after an uncertain save (#594)', () => {
   const TILER_NAME = 'Ali Fliesen, Fliesen';
-  const NOT_SAVED = /^Nicht gespeichert\. Heimro hat nachgesehen/;
+  const NOT_SAVED = /^Heimro hat nachgesehen: Hier stehen Eingaben, die noch nicht/;
   const chooseContact = async (from: string, to: string) => {
     await press(`Kontakt: ${from}`);
     await choose(to);
@@ -511,6 +512,79 @@ describe('the room and the device of a document', () => {
     expect(rendered.getPathname()).toBe(EDIT);
     expect(valueOf('Titel')).toBe('Neu');
     expect(button('Gerät: Therme, Heizraum')).toBeOnTheScreen();
+  });
+});
+
+// What counts is what is stored, not what the form started with.
+describe('the hints at the links once an uncertain save landed (#750)', () => {
+  const TILER_NAME = 'Ali Fliesen, Fliesen';
+  /** Saves, which lands but fails, and stays on the form, as the title differs by then. */
+  const saveUnconfirmed = async (store: FakeDocumentStore) => {
+    store.queueFailure({ kind: 'landThenFail', error: COMMIT_FAILED });
+    await press('Speichern');
+    await type('Titel', 'Neu');
+    await press('Neu laden');
+  };
+  /** To another screen and back, which reads the lists again. */
+  const leaveAndReturn = async (contact: string) => {
+    await press(`Kontakt: ${contact}`);
+    await press('Neuer Kontakt');
+    await goBack();
+  };
+
+  it('say of the stored contact alone that its link stays', async () => {
+    const store = newStore(LINKED);
+    await open(store);
+    await press(`Kontakt: ${HEATING_NAME}`);
+    await choose(TILER_NAME);
+    await saveUnconfirmed(store);
+    store.linked.remove('contact', TILER_ID);
+    await leaveAndReturn(TILER_NAME);
+    expect(screen.getByText(IN_TRASH)).toBeOnTheScreen();
+
+    await press('Kontakt: Nicht verfügbar');
+    await choose(HEATING_NAME);
+    store.linked.remove('contact', HEATING_ID);
+    await leaveAndReturn(HEATING_NAME);
+    expect(button('Kontakt: Nicht verfügbar')).toBeOnTheScreen();
+    expect(screen.queryByText(IN_TRASH)).toBeNull();
+    await press('Speichern');
+    expect(screen.getByText(/^Diesen Kontakt gibt es nicht mehr/)).toBeOnTheScreen();
+  });
+
+  it('do not refuse the stored device and room after the device moved', async () => {
+    const store = newStore();
+    await open(store);
+    await press('Gerät: Kein Gerät');
+    await choose('Therme, Heizraum');
+    await saveUnconfirmed(store);
+    store.linked.remove('device', BOILER_ID);
+    store.linked.restoreDevice({ ...BOILER, roomId: KITCHEN_ID });
+    await leaveAndReturn('Kein Kontakt');
+
+    expect(screen.getByText(OTHER_ROOM)).not.toHaveStyle({ color: colors.textDanger });
+    await press('Speichern');
+    expect(store.documents()).toEqual([
+      { ...PLAIN, title: 'Neu', roomId: BOILER_ROOM_ID, deviceId: BOILER_ID },
+    ]);
+  });
+
+  it('refuse the first device and room, which do not match, once others are stored', async () => {
+    const store = newStore({ ...LINKED, roomId: KITCHEN_ID });
+    await open(store);
+    expect(screen.getByText(OTHER_ROOM)).not.toHaveStyle({ color: colors.textDanger });
+    await press('Gerät: Therme, Heizraum');
+    await choose('Kein Gerät');
+    await saveUnconfirmed(store);
+
+    await press('Gerät: Kein Gerät');
+    await choose('Therme, Heizraum');
+    await press('Raum: Heizraum, Keller');
+    await choose('Küche, Keller');
+
+    expect(screen.getByText(OTHER_ROOM)).toHaveStyle({ color: colors.textDanger });
+    await press('Speichern');
+    expect(screen.getByText('Nicht gespeichert. Diese Angaben prüfen: Raum.')).toBeOnTheScreen();
   });
 });
 

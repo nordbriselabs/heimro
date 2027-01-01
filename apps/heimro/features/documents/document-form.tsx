@@ -131,7 +131,7 @@ export function DocumentForm({
     <KeyboardAwareScroll>
       <DocumentFields
         input={input}
-        initial={initial}
+        stored={stored.last}
         issues={issues}
         propertyId={propertyId}
         links={links}

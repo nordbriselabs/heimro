@@ -352,7 +352,9 @@ describe('Gerät anlegen', () => {
     await press('Erneut versuchen');
 
     expect(store.writeCalls()).toBe(1);
-    expect(screen.getByText(/^Nicht gespeichert\. Heimro hat nachgesehen/)).toBeOnTheScreen();
+    expect(
+      screen.getByText(/^Heimro hat nachgesehen: Hier stehen Eingaben, die noch nicht/),
+    ).toBeOnTheScreen();
     await press('Speichern');
     expect(store.devices()).toHaveLength(1);
   });
@@ -529,6 +531,59 @@ describe('Gerät bearbeiten', () => {
     expect(store.devices()).toEqual([{ ...HEATING, name: 'Therme' }]);
   });
 
+  it('never calls a save that landed not saved, if the device is in the trash by then', async () => {
+    const store = newStore({ devices: [HEATING] });
+    store.queueFailure({ kind: 'landThenFail', error: COMMIT_FAILED });
+    const rendered = await open(store, EDIT_ROUTE);
+    await type('Name', 'Therme');
+    await press('Speichern');
+    store.remove('device', DEVICE_ID);
+
+    await press('Neu laden');
+
+    expect(screen.getByText(/^Der Eintrag ist gelöscht.*Papierkorb/)).toBeOnTheScreen();
+    expect(screen.queryByText(/nichts? (gespeichert|geändert|übernommen)/i)).toBeNull();
+    expect(button('Speichern')).toBeNull();
+    expect(valueOf('Name')).toBe('Therme');
+
+    store.restoreDevice({ ...HEATING, name: 'Therme' });
+    await press('Neu laden');
+    expect(rendered.getPathname()).toBe('/documents');
+    expect(store.writeCalls()).toBe(1);
+  });
+
+  it('compares the deleted contact with the stored one, once an uncertain save landed', async () => {
+    const gone = /^Der bisherige Kontakt ist gelöscht/;
+    const plumber = 'Muster GmbH, Muster Holding, Heizung';
+    /** Deletes the contact; the way to another screen and back reads the list again. */
+    const deleteContact = async (id: string, name: string) => {
+      store.remove('contact', id);
+      await press(`Eingebaut von: ${name}`);
+      await press('Neuer Kontakt');
+      await goBack();
+    };
+    const store = newStore({ devices: [HEATING] });
+    store.queueFailure({ kind: 'landThenFail', error: COMMIT_FAILED });
+    await open(store, EDIT_ROUTE);
+    await press(`Eingebaut von: ${plumber}`);
+    await choose('Zimmer Fliesen, Fliesen');
+    await press('Speichern');
+    await type('Name', 'Therme');
+    await press('Neu laden');
+    await deleteContact(TILER_ID, 'Zimmer Fliesen, Fliesen');
+    // The link that is stored by now stays.
+    expect(screen.getByText(gone)).toBeOnTheScreen();
+
+    await press('Eingebaut von: Nicht verfügbar');
+    await choose(plumber);
+    await deleteContact(CONTACT_ID, plumber);
+    // The first contact is no longer linked, so saving refuses it.
+    expect(button('Eingebaut von: Nicht verfügbar')).toBeOnTheScreen();
+    expect(screen.queryByText(gone)).toBeNull();
+    await press('Speichern');
+    expect(screen.getByText(/^Diesen Kontakt gibt es nicht mehr/)).toBeOnTheScreen();
+  });
+
   it('keeps rooms and contacts apart when one cannot be read, and reads it again', async () => {
     const store = newStore({ devices: [HEATING] });
     store.failReads('contact', READ_FAILED);
@@ -576,7 +631,7 @@ describe('Gerät bearbeiten', () => {
 // What counts is what is stored, not what the form started with.
 describe('leaving after an uncertain save, with every value back at the start (#600)', () => {
   const EDIT = '/documents/device/edit';
-  const NOT_SAVED = /^Nicht gespeichert\. Heimro hat nachgesehen/;
+  const NOT_SAVED = /^Heimro hat nachgesehen: Hier stehen Eingaben, die noch nicht/;
   const MAYBE_SAVED = /^Vielleicht sind die Eingaben schon gespeichert/;
   /** Saves another name, which fails with `error`, and types the first one again. */
   const saveAndTakeBack = async (
@@ -618,7 +673,7 @@ describe('leaving after an uncertain save, with every value back at the start (#
     expect(screen.getByText(NOT_SAVED)).toBeOnTheScreen();
 
     await goBack();
-    expect(alert.last().message).toMatch(/^Die Eingaben sind noch nicht gespeichert/);
+    expect(alert.last().message).toMatch(/^Hier stehen Eingaben, die noch nicht gespeichert sind/);
     await alert.press('Weiter bearbeiten');
     expect(rendered.getPathname()).toBe(EDIT);
 
@@ -627,6 +682,31 @@ describe('leaving after an uncertain save, with every value back at the start (#
     expect(alert.shown()).toHaveLength(1);
     expect(rendered.getPathname()).toBe('/documents');
     expect(store.devices()).toEqual([{ ...HEATING, name: 'Neu' }]);
+  });
+
+  it('never says that nothing is stored after a save that landed, if more was typed (#750)', async () => {
+    const claims =
+      /^Nicht gespeichert|Daten sind unverändert|Die Eingaben sind noch nicht|nichts? geändert/;
+    const alert = spyOnAlert();
+    const store = newStore();
+    store.queueFailure({ kind: 'landThenFail', error: COMMIT_FAILED });
+    await open(store, NEW_ROUTE);
+    await type('Name', 'Heizung');
+    await press('Speichern');
+    await type('Notiz', 'Neu');
+
+    store.failReads('device', READ_FAILED);
+    await press('Neu laden');
+    expect(screen.getByText(/^Beim Lesen der Daten/)).toBeOnTheScreen();
+    expect(screen.queryByText(claims)).toBeNull();
+
+    store.failReads('device', null);
+    await press('Erneut versuchen');
+    expect(store.devices()).toMatchObject([{ name: 'Heizung', note: null }]);
+    expect(screen.getByText(NOT_SAVED)).toBeOnTheScreen();
+    expect(screen.queryByText(claims)).toBeNull();
+    await goBack();
+    expect(alert.last().message).not.toMatch(claims);
   });
 
   it('asks for an emptied form whose new device landed, and not if it did not', async () => {
