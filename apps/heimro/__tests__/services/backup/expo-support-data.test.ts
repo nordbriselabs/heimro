@@ -333,6 +333,29 @@ describe('writeLiveSupportData', () => {
     await expect(writeLiveSupportData('snapshot-damaged')).rejects.toBeInstanceOf(CheckStuckError);
     expect([...fake.tree.keys()].filter((key) => key.startsWith(SUPPORT))).toEqual([]);
   });
+
+  it('writes nothing and deletes nothing if the lock gets free after the hang (#712)', async () => {
+    await writeLiveSupportData('snapshot-damaged');
+    const before = new Map(fake.tree);
+    let release = (): void => undefined;
+    const hanging = appDataLock().runExclusive(
+      () => new Promise<void>((resolve) => (release = resolve)),
+      { blocksWrites: true },
+    );
+    const writing = writeLiveSupportData('snapshot-damaged');
+    fake.calls.length = 0;
+    markCheckStuck();
+    await expect(writing).rejects.toBeInstanceOf(CheckStuckError);
+
+    release();
+    await hanging;
+    // Waits for the turn of the refused write.
+    await appDataLock().runExclusive(() => Promise.resolve(), { blocksWrites: false });
+
+    // Not one step ran, so the ZIP from before is still there.
+    expect(fake.calls).toEqual([]);
+    expect(fake.tree).toEqual(before);
+  });
 });
 
 describe('discardLiveSupportData', () => {

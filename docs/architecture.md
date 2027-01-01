@@ -419,7 +419,8 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   holds that for the backup and the restore together: every open request is told, and later ones are
   refused as `check-stuck` until the app was closed. The copy of a safety backup and the support data,
   which wait for the same lock before they are shared, then end with `CheckStuckError`, and the backup
-  screen offers neither; manual backups need no lock to be shared (#709).
+  screen offers neither; manual backups need no lock to be shared (#709). Both ask `stuck-check.ts` again
+  once they have the lock, so a refused one writes nothing even if the lock gets free later (#712).
 - **Restoring a file from the backup screen (#516):** `features/backup/use-restore.ts` opens the file
   dialog, asks (`restore-confirmation.ts`) and starts `startLiveRestore`. The button is there whenever a
   restore can start, also without an open database, but not after `restore-recovery-failed`, with

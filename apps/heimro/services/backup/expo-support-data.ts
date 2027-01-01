@@ -22,8 +22,8 @@ import type { FileTree } from '../files/file-stat';
 import { sessionKeptPurgedFiles } from '../housekeeping/kept-purged-files';
 import { sessionWalCheckpointMisses } from '../housekeeping/wal-checkpoint-misses';
 import { BACKUP_APP } from './backup-app';
-import { appDataLock } from './data-lock';
-import { rejectIfStuck } from './stuck-check';
+import { appDataLock, type DataLock } from './data-lock';
+import { CheckStuckError, checkIsStuck, rejectIfStuck } from './stuck-check';
 import {
   discardSupportData,
   removeSupportData,
@@ -111,13 +111,14 @@ export class DirectoryNotEmptyError extends Error {
  *
  * @throws {SupportDataError} as `writeSupportData` does.
  * @throws {CheckStuckError} if a backup or restore hangs, also while this waits for its data lock (#709).
+ *   Nothing is written or deleted then, not even if the lock gets free later (#712).
  */
 export async function writeLiveSupportData(state: SupportDataState): Promise<WrittenSupportData> {
   return rejectIfStuck(async () =>
     writeSupportData({
       documentDirectory: fileUriToPath(Paths.document.uri),
       files: createExpoSupportDataFiles(),
-      lock: appDataLock(),
+      lock: unlessStuckUnderLock(appDataLock()),
       now: () => Date.now(),
       randomValues: (array) => {
         Crypto.getRandomValues(array);
@@ -130,6 +131,21 @@ export async function writeLiveSupportData(state: SupportDataState): Promise<Wri
       purgeFilesKept: () => sessionKeptPurgedFiles.read(),
     }),
   );
+}
+
+/**
+ * `lock`, but an operation that gets it after something hung for good does not start. It is around the whole
+ * operation, so the clean-up after a failed write does not run either.
+ */
+function unlessStuckUnderLock(lock: DataLock): DataLock {
+  return {
+    ...lock,
+    runExclusive: (operation, options) =>
+      lock.runExclusive(async () => {
+        if (checkIsStuck()) throw new CheckStuckError();
+        return operation();
+      }, options),
+  };
 }
 
 /**
