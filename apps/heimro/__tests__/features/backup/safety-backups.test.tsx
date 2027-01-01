@@ -569,7 +569,9 @@ describe('the question before a delete', () => {
   it('says so if nothing stays, and gives no wrong number if something may be hidden', async () => {
     const { unmount } = await open([safetyBackupsOf([SAFETY])]);
     await press(DELETE_SAFETY);
-    expect(question()).toContain('Danach zeigt diese Seite kein Backup und keine Kopie mehr.');
+    // The screen can still show copies from before a restore (#735).
+    const none = 'Danach stehen in den Listen der Backups auf dieser Seite keine Einträge mehr.';
+    expect(question()).toContain(none);
     await unmount();
 
     await open([safetyBackupsOf([SAFETY])], {
@@ -577,7 +579,7 @@ describe('the question before a delete', () => {
     });
     await press(DELETE_SAFETY);
     expect(question()).toContain('noch mehr, die Heimro gerade nicht zeigen kann');
-    expect(question()).not.toContain('Danach zeigt diese Seite kein');
+    expect(question()).not.toContain(none);
   });
 
   it('cannot be asked before the other list was read', async () => {

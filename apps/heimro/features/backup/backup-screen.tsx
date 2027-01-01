@@ -4,7 +4,9 @@
  * sharing. Below stand the lists of all backups on the device, each with a delete, in every state of the
  * screen: the manual ones (`kept-backups-section.tsx`, #509, #513), the safety backups
  * (`safety-backups-section.tsx`, #514) and the data folders set aside (`data-folders-section.tsx`, #515).
- * The privacy text at the end counts what they show (`privacy-section.tsx`, #292).
+ * Below them stand the copies from before a restore, with one delete for all
+ * (`copies-before-restore-section.tsx`, #735). The privacy text at the end counts what the lists of backups and
+ * folders show (`privacy-section.tsx`, #292).
  * "Backup wiederherstellen" stands above the lists (`restore-section.tsx`, #516), also when the database did
  * not start, but not where every restore would be refused. Nothing else of the screen starts while it runs,
  * nor the other way round. The same holds for "Wiederherstellen" of a backup in the lists (#517).
@@ -54,6 +56,7 @@ import { TRASH_ROUTE } from '../more/more-screen';
 import { ActionButton } from '../ui/action-button';
 import { useAnnouncement } from '../ui/save-failure';
 import { useManageStorage } from '../ui/use-manage-storage';
+import { CopiesBeforeRestoreSection } from './copies-before-restore-section';
 import { DataFoldersSection } from './data-folders-section';
 import { KeptBackupsSection } from './kept-backups-section';
 import { announcementOf, MessageBox, type Message, type MessageButton } from './message-box';
@@ -76,6 +79,8 @@ import {
   type StartFailedState,
 } from './use-backup';
 import type { DeletionList } from './use-confirmed-deletion';
+import { useCopiesBeforeRestoreDeletion } from './use-copies-before-restore-deletion';
+import { useCopiesBeforeRestoreList } from './use-copies-before-restore-list';
 import { useDataFolderDeletion } from './use-data-folder-deletion';
 import { useDataFolderList } from './use-data-folder-list';
 import { useDeletion } from './use-deletion';
@@ -118,6 +123,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
     onBegin: () => {
       deletion.clear();
       safetyDeletion.clear();
+      copiesDeletion.clear();
       deletionOffer.restart();
     },
     onSafetyCopy: (copy) => safetyBackup.noteCopy(copy),
@@ -140,6 +146,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
   const safetyList = useSafetyBackupList(service, isChanging);
   const safetyBackup = useSafetyBackup(service, safetyList.refresh, showStuck);
   const folderList = useDataFolderList(service, isChanging);
+  const copiesList = useCopiesBeforeRestoreList(service, isChanging);
   const isCopying = isCopyBusy(supportData.progress.kind) || isCopyBusy(safetyBackup.progress.kind);
   const copyBusy = isCopying || restore.isBusy;
   const runningDeletions = useRef(new Set<DeletionList>());
@@ -169,15 +176,24 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
     ask,
     isBlocked: isBusy || copyBusy || isSharing,
     runningDeletions,
-    // The question counted what is in all three lists.
+    // The question counted what is in the other two lists. The folder may have held back a copy from before
+    // a restore, which can be shown now (ADR-0061 §1, step 4).
     onEnd: () => {
       folderList.refresh();
       safetyList.refresh();
       keptBackups.refresh();
+      copiesList.refresh();
     },
   });
+  const copiesDeletion = useCopiesBeforeRestoreDeletion({
+    service,
+    ask,
+    isBlocked: isBusy || copyBusy || isSharing,
+    runningDeletions,
+    onEnd: copiesList.refresh,
+  });
   // Nothing begins while a delete runs: it could take away the file a share still reads.
-  const isDeleting = [deletion, safetyDeletion, folderDeletion].some(
+  const isDeleting = [deletion, safetyDeletion, folderDeletion, copiesDeletion].some(
     ({ view: { kind } }) => kind === 'deleting',
   );
   const blocksRestore = isBusy || isCopying || isSharing || isDeleting;
@@ -189,6 +205,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
     deletion.clear();
     safetyDeletion.clear();
     folderDeletion.clear();
+    copiesDeletion.clear();
     deletionOffer.restart();
     create();
   };
@@ -346,6 +363,11 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
             : { kept: keptBackups.kept, safety: safetyList.result, isDataOpen }
         }
         deletion={folderDeletion}
+        disabled={isBusy || copyBusy || isSharing || isDeleting}
+      />
+      <CopiesBeforeRestoreSection
+        state={copiesList}
+        deletion={copiesDeletion}
         disabled={isBusy || copyBusy || isSharing || isDeleting}
       />
       <PrivacySection

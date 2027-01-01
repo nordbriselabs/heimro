@@ -141,15 +141,24 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
 - **Copies from before a restore (ADR-0061 §1, #732):** `copies-before-restore.ts` only reads and lists the
   copies in `snapshots/` whose header has a lower restore number than the open data, or none. Everything
   unclear counts as the app's own copy and is left out. A copy with a number is held back while another data
-  folder has the same one, or while that is not certain. Nothing shows the list yet.
-- **The user's delete of these copies (ADR-0061 §2, #733):** `copies-before-restore-deletion.ts` deletes all the
-  copies shown or none. Under the data lock it reads the list again and compares name, size and time of
-  change. Right before each `unlink` it checks the database slot and the file once more. In doubt nothing
-  goes, and `snapshots/` itself always stays. Nothing calls it yet.
+  folder has the same one, or while that is not certain.
+- **The user's delete of these copies (ADR-0061 §2, #733):** `copies-before-restore-deletion.ts` is one delete for
+  all the copies shown. Under the data lock it reads the list again and compares name, size and time of
+  change. Up to the first `unlink` nothing goes if anything is in doubt. Right before each further one it
+  checks the database slot and the file once more. So after an error, a change in between or the end of the
+  app some copies can be gone and the others are left whole (`remains: 'copies'`); the next list shows them.
+  `snapshots/` itself always stays.
+- **These copies on the backup screen (ADR-0061 §2, #735):** `features/backup/copies-before-restore-section.tsx`
+  shows them with date and size and one delete for all, only if there are any, and says so if `snapshots/` cannot
+  be read. The question names each copy and says that it can be the last one. The screen reads the list again
+  after the delete of a data folder, which can have held a copy back, and if another start took the database
+  slot during a read (`listLiveCopiesBeforeRestore`). Only one list of the screen asks or deletes at a time
+  (`use-confirmed-deletion.ts`).
 - **Privacy text on the backup screen (#292):** `features/backup/privacy-section.tsx` says what is in a
   backup, what the device backup of iOS and Android holds (ADR-0010, ADR-0039), how many copies the three
-  lists of the screen show now and how long they stay, and what holds for support data (ADR-0012 §11).
-  `pending.zip` and the copies in `snapshots/` are in no list, so it names them without a number.
+  lists of backups and data folders show now and how long they stay, and what holds for support data
+  (ADR-0012 §11). It names `pending.zip` and the copies in `snapshots/` without a number: no list shows all
+  of them. Of the latter the user can delete only those from before a restore.
 - **Live data is only ever in `data/` (ADR-0056).** If the data that wins cannot be renamed to `data/`, the
   app stays closed with `restore-recovery-failed` and tries the rename again at every start. It never opens
   or copies another data folder; the backup screen shares what is on the device.

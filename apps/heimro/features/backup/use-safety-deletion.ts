@@ -55,7 +55,7 @@ export interface SafetyDeletion extends Pick<
   readonly repeat: (target: SafetyDeletionTarget) => void;
 }
 
-const TURN: DeletionTurn = { list: 'safety', blockedBy: ['manual', 'folders'] };
+const TURN: DeletionTurn = { list: 'safety', blockedBy: ['manual', 'folders', 'copies'] };
 
 export function useSafetyDeletion({ service, ...options }: SafetyDeletionOptions): SafetyDeletion {
   const { t } = useTranslation();

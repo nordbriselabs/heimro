@@ -1,7 +1,8 @@
 /**
  * One delete at a time in each list of the backup screen (`use-deletion.ts` #513, `use-safety-deletion.ts`
- * #514, `use-data-folder-deletion.ts` #515): asks the user first, then deletes. A tap while one runs starts
- * nothing, and none starts while a list of its `blockedBy` asks or deletes.
+ * #514, `use-data-folder-deletion.ts` #515, `use-copies-before-restore-deletion.ts` #735): asks the user first,
+ * then deletes. A tap while one runs starts nothing, and none starts while a list of its `blockedBy` asks or
+ * deletes.
  *
  * The delete can wait for the data lock. Leaving the screen calls it off, so nothing goes while the user
  * is not there to see it. If the wait never ends, that is also the way out where the app cannot tell
@@ -32,9 +33,9 @@ export type DeletionView<Facts> =
 /** Why nothing was deleted. */
 export type NotDeletedReason =
   | Exclude<LiveBackupDeletion['status'], 'done'>
-  /** Only for a data folder: nothing shows that it is the chosen one. */
+  /** Only for a data folder and the copies from before a restore: nothing shows that it is the chosen one. */
   | 'not-recognisable'
-  /** Only for a data folder: the app could not look at what is on the device. */
+  /** Only for the same two: the app could not look at what is on the device. */
   | 'not-checked';
 
 /** How a delete ended. `declined`: the user said no to a further question, so there is nothing to say. */
@@ -42,7 +43,7 @@ export type DeletionOutcome =
   LiveBackupDeletion | { readonly status: 'declined' | 'not-recognisable' | 'not-checked' };
 
 /** The lists of the screen that can delete. */
-export type DeletionList = 'manual' | 'safety' | 'folders';
+export type DeletionList = 'manual' | 'safety' | 'folders' | 'copies';
 
 /** The lists that ask or delete right now: one ref for the whole screen. */
 export interface RunningDeletions {

@@ -94,7 +94,7 @@ jest.mock('expo-constants', () => ({
 // Loaded here, not imported: it loads expo-sqlite, whose mock needs `mockCurrent`.
 const { drizzle } =
   jest.requireActual<typeof import('drizzle-orm/expo-sqlite')>('drizzle-orm/expo-sqlite');
-const { liveCopiesBeforeRestore } = jest.requireActual<
+const { listLiveCopiesBeforeRestore, liveCopiesBeforeRestore } = jest.requireActual<
   typeof import('../../../services/backup/expo-copies-before-restore')
 >('../../../services/backup/expo-copies-before-restore');
 const { deleteLiveCopiesBeforeRestore } = jest.requireActual<
@@ -294,6 +294,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  container().beforeCall = () => undefined;
+  delete globalThis.__nordbriseHeimroStuckCheck;
   endProcess();
   jest.useRealTimers();
   jest.restoreAllMocks();
@@ -387,6 +389,23 @@ describe('after a restore', () => {
     container().beforeCall = () => undefined;
   });
 
+  it('reads again for the screen if another start takes the slot during the read', async () => {
+    const shown = await liveCopiesBeforeRestore();
+    let reads = 0;
+    container().beforeCall = (call) => {
+      if (call !== 'list snapshots') return;
+      reads += 1;
+      const held = heldDatabase();
+      if (held !== undefined && reads === 1)
+        globalThis.__nordbriseWalloryLiveDatabase = { ...held };
+    };
+    expect(await liveCopiesBeforeRestore()).toEqual({ status: 'read', copies: [] });
+
+    reads = 0;
+    expect(await listLiveCopiesBeforeRestore()).toEqual(shown);
+    expect(reads).toBe(2);
+  });
+
   it('leaves out a link, a folder, a `.partial` and a cut copy', async () => {
     const bytes = readBytesOf(copyAt(100));
     const name = (takenAt: number): string => path(`snapshots/pre-migration-1-2-${takenAt}.db`);
@@ -476,7 +495,8 @@ describe('the delete (ADR-0061 §2)', () => {
   it.each([1, 2, 3])(
     'goes on where the app ended after %i files, and a later update takes its copy and prunes',
     async (deletedBefore) => {
-      const rest = everythingBut([100, 101, 102]);
+      // Also the bytes of the copies that are still to go.
+      const rest = everythingBut([102, 101, 100].slice(0, deletedBefore));
       const shown = await shownNow();
       let unlinked = 0;
       let isRunning = true;
@@ -491,7 +511,7 @@ describe('the delete (ADR-0061 §2)', () => {
       expect(isRunning).toBe(false);
       container().beforeCall = () => undefined;
       const left = [102, 101, 100].slice(deletedBefore);
-      expect(everythingBut(left)).toEqual(rest);
+      expect(everythingBut([])).toEqual(rest);
 
       endProcess();
       await startApp(2200);
@@ -563,7 +583,6 @@ describe('the delete (ADR-0061 §2)', () => {
     await expect(waiting).resolves.toEqual({ status: 'check-stuck' });
     await release();
     await turn();
-    delete globalThis.__nordbriseHeimroStuckCheck;
     expect(everythingBut([])).toEqual(before);
   });
 });

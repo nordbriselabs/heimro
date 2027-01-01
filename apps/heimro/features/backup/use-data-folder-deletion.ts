@@ -54,7 +54,7 @@ export interface DataFolderDeletion extends Pick<
   readonly ask: (target: DataFolderDeletionTarget) => void;
 }
 
-const TURN: DeletionTurn = { list: 'folders', blockedBy: ['manual', 'safety'] };
+const TURN: DeletionTurn = { list: 'folders', blockedBy: ['manual', 'safety', 'copies'] };
 
 export function useDataFolderDeletion({
   service,
