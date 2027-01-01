@@ -436,7 +436,9 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   through `restore-follow-up.ts`, since the screen that started the restore may be gone.
 - **Restoring a backup of the lists (#517):** every manual and safety backup that ends intact has
   "Wiederherstellen" wherever the button above is there, with the same question, view and messages. The
-  question also says if the lists have a later backup (ADR-0034 §4). `listed-backup.ts` gives the restore the
+  question also names the backup as its list does (#723) and says if the lists have a later one (ADR-0034 §4).
+  If it could not be read, the result leads back to the lists, not to the file dialog (ADR-0030, addendum of
+  #723). `listed-backup.ts` gives the restore the
   ZIP where it lies, read-only and not as a copy, so no clean-up of picked files knows it. Before the question,
   before the start and again when the restore opens it under the data lock, the path is confirmed without
   links and the ZIP recognised by size, start and end. If it is gone or changed, nothing starts and the lists

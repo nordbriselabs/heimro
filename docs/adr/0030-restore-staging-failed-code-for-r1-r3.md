@@ -335,3 +335,16 @@ that may still be possible, for example if only a file without a row is unreadab
 `data/files/` unreadable; `data/` itself unreadable, a link, a file or missing; a failure only at the
 first try; too little storage for the lower bound; enough for the lower
 bound but not for B2 or B5. In each case the content of `data/` is unchanged until R9.
+
+## Addendum 2027-01-01: a backup of the lists that cannot be read (#723)
+
+Since #517 a restore can also read a backup of the backup screen's lists. If it cannot be read, or is gone
+once the restore has the data lock, the failure has the source `picked-file` as well. Section 2 would then
+open the document picker, which does not show the app's own backups.
+
+**Decision:** for a backup of the lists, "Zur Liste der Backups" takes the place of "Datei erneut wählen" and
+of "Andere Kopie wählen" in the message of `picked-file`, at the first and at every later failure. It leads to
+the lists on the backup screen, which were read again when the restore ended. From the second failure on, the
+text also names "Backup wiederherstellen" for a copy that lies elsewhere. The order, "Erneut versuchen", the
+ways out and the count stay as in section 2. Nothing changes for a picked file, for the other sources and for
+the other codes.

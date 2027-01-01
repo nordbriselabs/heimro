@@ -29,6 +29,8 @@ export interface RestoreSectionProps {
   readonly manageStorage: (() => void) | null;
   /** The backup to propose for deletion after a restore that failed for too little storage. */
   readonly deletionOffer: DeletionOfferView;
+  /** Brings the lists of the backups into view. */
+  readonly showLists: () => void;
 }
 
 export function RestoreSection(props: RestoreSectionProps) {
@@ -81,19 +83,28 @@ function progressText({ kind }: RestoreView, t: TFunction): string | null {
 
 /** Why no restore started, or why the last one has to wait for storage, with what to do now; or null. */
 function messageOf(
-  { restore, disabled, manageStorage, deletionOffer }: RestoreSectionProps,
+  { restore, disabled, manageStorage, deletionOffer, showLists }: RestoreSectionProps,
   t: TFunction,
 ): Message | null {
   const { view, choose, retry } = restore;
   if (view.kind === 'storage-full') {
+    const choice =
+      view.listed === null
+        ? {
+            key: 'pick-again',
+            label: t('backupFilePick.action.pickAgain'),
+            onPress: choose,
+            disabled,
+          }
+        : // It is gone or cannot be read, and the file dialog does not show the lists (#723).
+          {
+            key: 'pick-from-list',
+            label: t('restoreFailure.action.pick-from-list'),
+            onPress: showLists,
+          };
     const tryAgain = view.hasFile
       ? { key: 'retry', label: t('backup.restore.retry'), onPress: retry, disabled }
-      : {
-          key: 'pick-again',
-          label: t('backupFilePick.action.pickAgain'),
-          onPress: choose,
-          disabled,
-        };
+      : choice;
     const storage = { key: 'manage-storage', label: t('backup.manageStorage') };
     return {
       tone: 'error',

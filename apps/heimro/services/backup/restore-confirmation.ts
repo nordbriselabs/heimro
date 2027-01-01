@@ -11,8 +11,8 @@
  * - It may hold files that are missing now. No number: only R8 finds that out.
  *
  * A `kept-<ms>.zip` and the manual backups are not named: no restore deletes them. Only before restoring a
- * backup of the screen's lists (#517) it says that they have a later one, whose changes the chosen one lacks
- * (ADR-0034 §4).
+ * backup of the screen's lists (#517) it names the chosen one as its list does (#723), and says if they have
+ * a later one, whose changes the chosen one lacks (ADR-0034 §4).
  *
  * It only reads and asks.
  */
@@ -41,6 +41,8 @@ export interface RestoreConfirmationTextDeps {
 /** A backup of the lists, for the question before its restore. */
 export interface ListedToConfirm {
   readonly backup: ListedBackup;
+  /** What the lists of the screen call it, next to the safety backups on the device now. */
+  readonly nameIn: (safety: SafetyBackupList) => string;
   /** The manual backups on the device now (`readKeptManualBackups`). */
   readonly readKeptBackups: () => Promise<KeptManualBackups>;
 }
@@ -91,6 +93,7 @@ export async function confirmRestore({
   const { t } = texts;
   const safety = await readSafetyBackups();
   const previous = previousOf(safety);
+  const chosen = listed === null ? [] : chosenLines(listed, safety, texts);
   const later = listed === null ? [] : await laterLines(listed, safety, texts);
   const isReplaced = source === 'other';
   const canShare = isReplaced && previous.kind === 'found' && previous.entry.canShareAndRestore;
@@ -99,6 +102,7 @@ export async function confirmRestore({
     question: {
       title: t('restoreConfirmation.title'),
       lines: [
+        ...chosen,
         t('restoreConfirmation.replaces'),
         ...later,
         t('restoreConfirmation.safetyBackup'),
@@ -120,6 +124,7 @@ export async function confirmRestore({
             title: t('restoreConfirmation.afterShare.title'),
             lines: [
               t('restoreConfirmation.afterShare.message'),
+              ...chosen,
               t('restoreConfirmation.replaces'),
               t('restoreConfirmation.unsavedInput'),
             ],
@@ -130,6 +135,22 @@ export async function confirmRestore({
     signal,
     report,
   });
+}
+
+/**
+ * Which backup of the lists the user chose, so that one tapped by mistake is noticed (#723). The date of one
+ * that was set aside is not that of its data, and it says so. Also for `restore-without-data-confirmation.ts`.
+ */
+export function chosenLines(
+  { backup, nameIn }: ListedToConfirm,
+  safety: SafetyBackupList,
+  { t }: Pick<RestoreConfirmationTextDeps, 't'>,
+): readonly string[] {
+  const isSetAside = backup.kind === 'safety' && backup.entry.date?.kind === 'set-aside';
+  return [
+    t('restoreConfirmation.listed.chosen', { name: nameIn(safety) }),
+    ...(isSetAside ? [t('backup.safety.list.setAsideNote')] : []),
+  ];
 }
 
 /**

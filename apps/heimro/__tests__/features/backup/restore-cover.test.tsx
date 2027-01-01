@@ -44,7 +44,8 @@ const NOT_STARTED = 'Wiederherstellung nicht gestartet';
 const contactSupport = jest.fn<RestoreCoverService['contactSupport']>();
 const openStorageSettings = jest.fn<() => Promise<boolean>>();
 const calls: string[] = [];
-const ACTIONS: Required<RestoreCallerActions> = {
+/** Those of a picked file; only a backup of the lists has `pick-from-list`. */
+const ACTIONS: Required<Omit<RestoreCallerActions, 'pick-from-list'>> = {
   retry: () => void calls.push('retry'),
   'pick-again': () => void calls.push('pick-again'),
   'pick-other-copy': () => void calls.push('pick-other-copy'),

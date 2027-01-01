@@ -314,6 +314,8 @@ describe('a backup of the lists', () => {
 
       expect(alert.last().title).toBe(QUESTION);
       expect(alert.last().message).not.toMatch(/ersetzt|späteren Datum/);
+      const chosen = name.replace(' wiederherstellen', '');
+      expect(alert.last().message).toContain(`Ausgewählt ist: ${chosen}.`);
       expect(startRestoreWithoutData).not.toHaveBeenCalled();
       await alert.press(YES);
       await settle();
