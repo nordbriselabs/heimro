@@ -7,6 +7,8 @@ import { findMissingFiles } from '../../../services/backup/missing-files';
 const pathsOf = (count: number): readonly string[] =>
   Array.from({ length: count }, (_, index) => `photo/${index}.jpg`);
 
+const GO_ON = { aborted: false };
+
 /** A clock on which each checked file takes `msPerFile`, and how many files each pause came after. */
 function search(storedPaths: readonly string[], missing: readonly string[], msPerFile: number) {
   let now = 0;
@@ -14,6 +16,7 @@ function search(storedPaths: readonly string[], missing: readonly string[], msPe
   const pausedAfter: number[] = [];
   const result = findMissingFiles({
     storedPaths,
+    signal: GO_ON,
     isMissing: (path) => {
       now += msPerFile;
       checked += 1;
@@ -63,6 +66,7 @@ describe('findMissingFiles', () => {
 
     await findMissingFiles({
       storedPaths: pathsOf(8),
+      signal: GO_ON,
       isMissing: () => {
         now += 4;
         return false;
@@ -77,6 +81,7 @@ describe('findMissingFiles', () => {
   it('rejects if a file cannot be checked, so none is wrongly called there', async () => {
     const failing = findMissingFiles({
       storedPaths: pathsOf(2),
+      signal: GO_ON,
       isMissing: () => {
         throw new Error('fake: EIO');
       },
@@ -85,5 +90,44 @@ describe('findMissingFiles', () => {
     });
 
     await expect(failing).rejects.toThrow('fake: EIO');
+  });
+
+  // #698
+  it('checks no further file once it was called off in a pause, and gives no result', async () => {
+    const signal = { aborted: false };
+    let now = 0;
+    const isMissing = jest.fn(() => {
+      now += 16;
+      return true;
+    });
+
+    const result = findMissingFiles({
+      storedPaths: pathsOf(3),
+      signal,
+      isMissing,
+      now: () => now,
+      pause: () => {
+        signal.aborted = true;
+        return Promise.resolve();
+      },
+    });
+
+    await expect(result).resolves.toBeNull();
+    expect(isMissing).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([0, 2])('gives no result if it was called off before, with %i files', async (count) => {
+    const isMissing = jest.fn(() => false);
+
+    const result = findMissingFiles({
+      storedPaths: pathsOf(count),
+      signal: { aborted: true },
+      isMissing,
+      now: () => 0,
+      pause: () => Promise.resolve(),
+    });
+
+    await expect(result).resolves.toBeNull();
+    expect(isMissing).not.toHaveBeenCalled();
   });
 });

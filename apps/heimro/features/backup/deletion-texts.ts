@@ -34,9 +34,10 @@ export function deletionQuestion(
   t: TFunction,
 ): Dialog<DeletionChoice> {
   const isBackup = facts.kind === 'backup';
+  // The last copy of everything is that of each photo too, so only one of the two is said (#698).
+  const lastCopyOfFile = facts.mayHoldMissingFiles ? [t('backup.delete.confirm.missingFiles')] : [];
   const warnings = [
-    ...(facts.isDataOpen ? [] : [t('backup.delete.confirm.dataNotOpen')]),
-    ...(facts.mayHoldMissingFiles ? [t('backup.delete.confirm.missingFiles')] : []),
+    ...(facts.isDataOpen ? lastCopyOfFile : [t('backup.delete.confirm.dataNotOpen')]),
     ...(facts.mayBeOtherData ? [t('backup.delete.confirm.otherData')] : []),
     ...(facts.leavesOneWithoutMark ? [t('backup.delete.confirm.leavesOneWithoutMark')] : []),
     ...(facts.leavesNoReadableBackup ? [t('backup.delete.confirm.leavesNoReadableBackup')] : []),

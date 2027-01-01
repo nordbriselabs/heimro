@@ -168,8 +168,8 @@ function failStart(
 }
 
 /** The list of the backup screen, which must be readable. */
-async function readList() {
-  const kept = await keptLiveManualBackups();
+async function readList(search: Parameters<typeof keptLiveManualBackups>[0] = { aborted: false }) {
+  const kept = await keptLiveManualBackups(search);
   if (kept.status !== 'read') throw new Error('test: expected a list');
   return kept;
 }
@@ -1023,10 +1023,10 @@ describe('the list of backups', () => {
   });
 
   /** Lets the search pause after every file, and runs `change` in its first pause. */
-  async function readWithPauses(change: () => void) {
+  async function readWithPauses(change: () => void, signal = { aborted: false }) {
     let now = 0;
     const clock = jest.spyOn(Date, 'now').mockImplementation(() => (now += 1000));
-    const reading = readList();
+    const reading = readList(signal);
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
     change();
     const kept = await reading;
@@ -1060,6 +1060,36 @@ describe('the list of backups', () => {
     const { backups } = await readWithPauses(() => void releaseDatabase());
     holdDatabase(started);
 
+    expect(backups).toMatchObject([{ mayHoldMissingFiles: true }]);
+  });
+
+  // #698: a search that did not end must never read as "nothing is missing".
+  it('takes the missing files as unknown if it was called off while it looked for them', async () => {
+    service.liveNoBackupReason();
+    seed();
+    writeBytes(photoFile(MISSING_PHOTO_ID), PHOTO_BYTES);
+    await service.createLiveManualBackup(request());
+    const signal = { aborted: false };
+
+    const calledOff = await readWithPauses(() => void (signal.aborted = true), signal);
+
+    expect(calledOff.backups).toMatchObject([{ mayHoldMissingFiles: true }]);
+    expect((await readList()).backups).toMatchObject([{ mayHoldMissingFiles: false }]);
+  });
+
+  it.each([
+    ['it was called off before', { aborted: true }],
+    ['the caller needs no search', 'no-search'],
+  ] as const)('looks for no missing files if %s, and calls them unknown', async (_case, search) => {
+    service.liveNoBackupReason();
+    seed();
+    writeBytes(photoFile(MISSING_PHOTO_ID), PHOTO_BYTES);
+    await service.createLiveManualBackup(request());
+    const clock = jest.spyOn(Date, 'now');
+
+    const { backups } = await readList(search);
+
+    expect(clock).not.toHaveBeenCalled();
     expect(backups).toMatchObject([{ mayHoldMissingFiles: true }]);
   });
 

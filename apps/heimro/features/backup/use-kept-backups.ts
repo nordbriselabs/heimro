@@ -4,13 +4,17 @@
  */
 import { useCallback } from 'react';
 
+import type { CancelSignal } from '../../services/backup/backup-service';
 import type { KeptManualBackups } from '../../services/backup/kept-manual-backups';
 import { useDeviceList, type DeviceList } from './use-device-list';
 
 /** What the list needs from the device; must be stable. */
 export interface KeptBackupsService {
-  /** Every manual backup and further copy on the device, also without an open database. */
-  keptBackups(): Promise<KeptManualBackups>;
+  /**
+   * Every manual backup and further copy on the device, also without an open database. `signal` calls it
+   * off once nobody waits for it.
+   */
+  keptBackups(signal: CancelSignal): Promise<KeptManualBackups>;
   /** Whether the app has its data open right now; false in safe mode, also with a connection. */
   isDataOpen(): boolean;
 }
@@ -38,10 +42,13 @@ export function useKeptBackups(
   service: KeptBackupsService,
   isBackupRunning: boolean,
 ): KeptBackupsState {
-  const read = useCallback(async (): Promise<ReadBackups> => {
-    const kept = await service.keptBackups().catch(() => UNREADABLE);
-    return { kept, isDataOpen: service.isDataOpen() };
-  }, [service]);
+  const read = useCallback(
+    async (signal: CancelSignal): Promise<ReadBackups> => {
+      const kept = await service.keptBackups(signal).catch(() => UNREADABLE);
+      return { kept, isDataOpen: service.isDataOpen() };
+    },
+    [service],
+  );
   const { result, ...list } = useDeviceList({ read, isIncomplete, isBackupRunning });
   return { ...list, kept: result?.kept ?? null, isDataOpen: result?.isDataOpen ?? false };
 }
