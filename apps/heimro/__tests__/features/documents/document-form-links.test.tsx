@@ -238,7 +238,7 @@ describe('the contact of a document', () => {
 // `home-core` keeps the name of a link that stays and takes today's for a new one.
 describe('the company name after an uncertain save (#594)', () => {
   const TILER_NAME = 'Ali Fliesen, Fliesen';
-  const NOT_SAVED = /^Nicht gespeichert\. Heimro hat nachgesehen/;
+  const NOT_SAVED = /^Heimro hat nachgesehen: Hier stehen Eingaben, die noch nicht/;
   const chooseContact = async (from: string, to: string) => {
     await press(`Kontakt: ${from}`);
     await choose(to);

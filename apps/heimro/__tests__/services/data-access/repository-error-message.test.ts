@@ -97,7 +97,7 @@ describe('repositoryErrorKeys', () => {
       action: { kind: 'reload', label: 'dataAccess.error.action.reload' },
     });
     expect(Object.values(textsOf(keys)).join(' ')).not.toMatch(/gespeichert|geändert|übernommen/);
-    expect(textsOf(keys).message).toMatch(/Papierkorb.*wiederherstellen/);
+    expect(textsOf(keys).message).toMatch(/Papierkorb.*wiederherstellen.*neu anlegen/);
   });
 
   it.each<[string, DatabaseErrorDetail, RepositoryErrorKeys]>([
@@ -301,7 +301,7 @@ describe('repositoryErrorKeys', () => {
     for (const [, message] of messages) {
       // What now: every message ends with what the user can do, never with the error alone.
       expect(message).toMatch(
-        /(erneut versuchen|erneut speichern|sortieren|neu wählen|zu sehen|wieder öffnen|kontaktieren)\.$/,
+        /(erneut versuchen|erneut speichern|sortieren|neu wählen|neu anlegen|zu sehen|wieder öffnen|kontaktieren)\.$/,
       );
     }
   });

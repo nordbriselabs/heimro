@@ -352,7 +352,9 @@ describe('Gerät anlegen', () => {
     await press('Erneut versuchen');
 
     expect(store.writeCalls()).toBe(1);
-    expect(screen.getByText(/^Nicht gespeichert\. Heimro hat nachgesehen/)).toBeOnTheScreen();
+    expect(
+      screen.getByText(/^Heimro hat nachgesehen: Hier stehen Eingaben, die noch nicht/),
+    ).toBeOnTheScreen();
     await press('Speichern');
     expect(store.devices()).toHaveLength(1);
   });
@@ -629,7 +631,7 @@ describe('Gerät bearbeiten', () => {
 // What counts is what is stored, not what the form started with.
 describe('leaving after an uncertain save, with every value back at the start (#600)', () => {
   const EDIT = '/documents/device/edit';
-  const NOT_SAVED = /^Nicht gespeichert\. Heimro hat nachgesehen/;
+  const NOT_SAVED = /^Heimro hat nachgesehen: Hier stehen Eingaben, die noch nicht/;
   const MAYBE_SAVED = /^Vielleicht sind die Eingaben schon gespeichert/;
   /** Saves another name, which fails with `error`, and types the first one again. */
   const saveAndTakeBack = async (
@@ -671,7 +673,7 @@ describe('leaving after an uncertain save, with every value back at the start (#
     expect(screen.getByText(NOT_SAVED)).toBeOnTheScreen();
 
     await goBack();
-    expect(alert.last().message).toMatch(/^Die Eingaben sind noch nicht gespeichert/);
+    expect(alert.last().message).toMatch(/^Hier stehen Eingaben, die noch nicht gespeichert sind/);
     await alert.press('Weiter bearbeiten');
     expect(rendered.getPathname()).toBe(EDIT);
 
@@ -680,6 +682,31 @@ describe('leaving after an uncertain save, with every value back at the start (#
     expect(alert.shown()).toHaveLength(1);
     expect(rendered.getPathname()).toBe('/documents');
     expect(store.devices()).toEqual([{ ...HEATING, name: 'Neu' }]);
+  });
+
+  it('never says that nothing is stored after a save that landed, if more was typed (#750)', async () => {
+    const claims =
+      /^Nicht gespeichert|Daten sind unverändert|Die Eingaben sind noch nicht|nichts? geändert/;
+    const alert = spyOnAlert();
+    const store = newStore();
+    store.queueFailure({ kind: 'landThenFail', error: COMMIT_FAILED });
+    await open(store, NEW_ROUTE);
+    await type('Name', 'Heizung');
+    await press('Speichern');
+    await type('Notiz', 'Neu');
+
+    store.failReads('device', READ_FAILED);
+    await press('Neu laden');
+    expect(screen.getByText(/^Beim Lesen der Daten/)).toBeOnTheScreen();
+    expect(screen.queryByText(claims)).toBeNull();
+
+    store.failReads('device', null);
+    await press('Erneut versuchen');
+    expect(store.devices()).toMatchObject([{ name: 'Heizung', note: null }]);
+    expect(screen.getByText(NOT_SAVED)).toBeOnTheScreen();
+    expect(screen.queryByText(claims)).toBeNull();
+    await goBack();
+    expect(alert.last().message).not.toMatch(claims);
   });
 
   it('asks for an emptied form whose new device landed, and not if it did not', async () => {
