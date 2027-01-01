@@ -391,7 +391,7 @@ describe('after a backup with too little storage', () => {
     ]);
     await failBackup();
 
-    // Once in the message, and in the list.
+    // In the message for the proposed one, and in the list for each.
     expect(
       screen.getAllByText(/^Das ist der Zeitpunkt, zu dem Heimro es beiseitegelegt/),
     ).toHaveLength(3);
@@ -400,6 +400,19 @@ describe('after a backup with too little storage', () => {
     expect(
       screen.getByText(new RegExp(`^${PROPOSAL}Sicherheits-Backup, beiseitegelegt am ${FIRST}`)),
     ).toBeOnTheScreen();
+  });
+
+  it('warns of the last copy of everything while the data is not open, instead of a photo', async () => {
+    kept = keptBackupsOf([{ ...MARKED, mayHoldMissingFiles: true }]);
+    safety = SAFETY;
+    const notOpen = /^Achtung: Heimro hat die Daten gerade nicht geöffnet[.]/;
+    await failBackup({ isDataOpen: () => false });
+
+    expect(screen.getByText(notOpen)).toBeOnTheScreen();
+    expect(screen.queryByText(/die letzte Kopie eines Fotos oder Dokuments/)).toBeNull();
+    await press(NEXT);
+    expect(screen.getByText(new RegExp(`^${PROPOSAL}Sicherheits-Backup`))).toBeOnTheScreen();
+    expect(screen.getByText(notOpen)).toBeOnTheScreen();
   });
 
   it('has no button and no word of it without a backup to delete', async () => {

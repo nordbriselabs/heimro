@@ -53,6 +53,8 @@ export function useDeletionOffer(options: DeletionOfferOptions): DeletionOfferVi
   if (offer === undefined) return { hasBackup: false, lines: ended, buttons: [] };
 
   const name = nameOf(offer, shown, t);
+  // As in the question: the last copy of everything is that of each photo too (#698).
+  const notOpen = shown.isDataOpen ? [] : [t('backup.delete.confirm.dataNotOpen')];
   const ask = (): void => {
     if (offer.kind === 'manual') {
       askToDeleteManual(shown, offer.backup.takenAt, { deletion, t });
@@ -64,7 +66,7 @@ export function useDeletionOffer(options: DeletionOfferOptions): DeletionOfferVi
   const showNext = (): void => setChosen(next === undefined ? null : keyOf(next));
   return {
     hasBackup: true,
-    lines: [...ended, ...offerLines(offer, name, t)],
+    lines: [...ended, ...offerLines(offer, { name, notOpen }, t)],
     buttons: [
       {
         key: 'delete-offer',
@@ -95,7 +97,11 @@ function nameOf(offer: DeletionOffer, { safety }: ShownBackups, t: TFunction): s
 }
 
 /** What the user has to know before the question: which one it is, and what would be lost or stay. */
-function offerLines(offer: DeletionOffer, name: string, t: TFunction): readonly string[] {
+function offerLines(
+  offer: DeletionOffer,
+  { name, notOpen }: { readonly name: string; readonly notOpen: readonly string[] },
+  t: TFunction,
+): readonly string[] {
   const proposal = (sizeInBytes: number | null): string =>
     t('backup.offer.proposal', { name, size: sizeText(sizeInBytes, t) });
   if (offer.kind === 'safety') {
@@ -105,6 +111,7 @@ function offerLines(offer: DeletionOffer, name: string, t: TFunction): readonly 
       ...(date?.kind === 'set-aside' ? [t('backup.safety.list.setAsideNote')] : []),
       ...(canShareAndRestore ? [] : [t('backup.safety.list.unusable')]),
       t('backup.safety.delete.content'),
+      ...notOpen,
       t('backup.delete.confirm.forGood'),
     ];
   }
@@ -113,7 +120,10 @@ function offerLines(offer: DeletionOffer, name: string, t: TFunction): readonly 
   return [
     proposal(backup.sizeInBytes),
     ...(backup.isNotIntact ? [t('backup.offer.notIntact')] : []),
-    ...(backup.mayHoldMissingFiles ? [t('backup.delete.confirm.missingFiles')] : []),
+    ...notOpen,
+    ...(backup.mayHoldMissingFiles && notOpen.length === 0
+      ? [t('backup.delete.confirm.missingFiles')]
+      : []),
     ...(mayBeOtherData ? [t('backup.delete.confirm.otherData')] : []),
     ...(counterpart === null
       ? []
