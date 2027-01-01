@@ -427,16 +427,18 @@ describe('after a restore', () => {
   it('reads again for the screen if another start takes the slot during the read', async () => {
     const shown = await liveCopiesBeforeRestore();
     let reads = 0;
+    let isSwitched = false;
     container().beforeCall = (call) => {
-      if (call !== 'list snapshots') return;
-      reads += 1;
+      if (call === 'list snapshots') reads += 1;
       const held = heldDatabase();
-      if (held !== undefined && reads === 1)
-        globalThis.__nordbriseWalloryLiveDatabase = { ...held };
+      if (isSwitched || held === undefined || !call.startsWith('lstat pre-migration-')) return;
+      isSwitched = true;
+      globalThis.__nordbriseWalloryLiveDatabase = { ...held };
     };
     expect(await liveCopiesBeforeRestore()).toEqual({ status: 'read', copies: [] });
 
     reads = 0;
+    isSwitched = false;
     expect(await listLiveCopiesBeforeRestore()).toEqual(shown);
     expect(reads).toBe(2);
   });
