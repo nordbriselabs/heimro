@@ -3,13 +3,15 @@
  * and the save of file and row together (`use-new-document-save.ts`). An error keeps the file and the
  * input and says what now; a PDF whose copy cannot be stored any more is picked again in place. While
  * an attempt runs, and while one may have stored the document with these details (`areDetailsFixed`,
- * ADR-0058), they cannot be changed. Leaving always asks first: the photo is nowhere else.
+ * ADR-0058), they cannot be changed. Leaving always asks first: a photo from the camera is nowhere
+ * else, and the details never are.
  */
 import { vendorOfContact, type EntityId } from '@nordbrise/home-core';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, StyleSheet, Text, View } from 'react-native';
 
+import type { PhotoSource } from '../../domain/photos/orientation';
 import type { VerifiedJpeg } from '../../domain/photos/verified-jpeg';
 import { format } from '../../i18n/format';
 import type { ReadyDataAccess } from '../../services/data-access/data-access';
@@ -51,9 +53,15 @@ export interface PickedPdfFile extends Pick<PickedPdfControl<unknown>, 'step' | 
   readonly picked: PickedPdf;
 }
 
+/** A processed photo, and whether the gallery still has the original. */
+export interface DocumentPhotoFile {
+  readonly photo: VerifiedJpeg;
+  readonly source: PhotoSource;
+}
+
 /** Props of `NewDocumentForm`. */
 export interface NewDocumentFormProps {
-  readonly file: { readonly photo: VerifiedJpeg } | PickedPdfFile;
+  readonly file: DocumentPhotoFile | PickedPdfFile;
   readonly propertyId: EntityId;
   /** The room the form starts with, or null. */
   readonly startRoomId: EntityId | null;
@@ -89,7 +97,7 @@ export function NewDocumentForm({
   const links = useDocumentLinkChoices(access.repositories, propertyId);
   const pdf = 'picked' in file ? file : null;
   const { view, save, mayEdit, replacePdf, end } = useNewDocumentSave({
-    file: 'picked' in file ? { picked: file.picked } : file,
+    file: 'picked' in file ? { picked: file.picked } : { photo: file.photo },
     propertyId,
     access,
     openSave,
@@ -116,6 +124,15 @@ export function NewDocumentForm({
   useEffect(() => {
     if (isOver) picked?.release();
   }, [isOver, picked]);
+  const pdfText =
+    picked === null
+      ? null
+      : t('newDocument.pdf', { megabytes: format.number(megabytesRoundedUp(picked.pdf.size)) });
+  // Said for every file, on both systems: another one of the same size leaves the text as it is, so a
+  // live region would stay silent on Android, and iOS has none.
+  useEffect(() => {
+    if (pdfText !== null) AccessibilityInfo.announceForAccessibility(pdfText);
+  }, [picked, pdfText]);
   const areDetailsFixed = view.kind === 'failed' && view.areDetailsFixed;
   const isLocked = view.kind === 'saving' || areDetailsFixed || isOver;
 
@@ -146,7 +163,7 @@ export function NewDocumentForm({
       end();
       onClose();
     },
-    texts: 'documentDiscard',
+    texts: 'photo' in file && file.source === 'camera' ? 'documentShotDiscard' : 'documentDiscard',
   });
 
   const isPicking = pdf?.step.kind === 'picking';
@@ -177,11 +194,7 @@ export function NewDocumentForm({
     <View style={styles.frame}>
       <KeyboardAwareScroll>
         {'picked' in file ? (
-          <Text accessibilityLiveRegion="polite" style={styles.pdf}>
-            {t('newDocument.pdf', {
-              megabytes: format.number(megabytesRoundedUp(file.picked.pdf.size)),
-            })}
-          </Text>
+          <Text style={styles.pdf}>{pdfText}</Text>
         ) : (
           <PhotoPreview
             photo={file.photo}

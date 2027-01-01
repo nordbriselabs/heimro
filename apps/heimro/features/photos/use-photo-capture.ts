@@ -81,6 +81,7 @@ export type PhotoCaptureState<Target> =
     }
   | {
       readonly kind: 'ready';
+      readonly source: PhotoSource;
       readonly photo: ProcessedPhoto;
       readonly target: Target;
     };
@@ -216,7 +217,9 @@ export function usePhotoCapture<Target>(service: PhotoCaptureDevice): PhotoCaptu
       const failure = await service.process(image).then(
         (result) => {
           if (!result.ok) return result.failure;
-          if (isCurrent()) setState({ kind: 'ready', photo: result.photo, target });
+          if (isCurrent()) {
+            setState({ kind: 'ready', source: image.source, photo: result.photo, target });
+          }
           return null;
         },
         // The pipeline reports its failures and does not reject; whatever did can name the file.

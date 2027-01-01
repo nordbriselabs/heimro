@@ -232,8 +232,8 @@ Expo Router, the routes in `app/` (spec → "Screens and navigation", #305):
   opens in the Home tab if that is the open one. "Zurück zur Liste" on an error closes the page and
   then opens the Documents tab, from either stack (`features/navigation/leave-to-documents.ts`). Both
   layouts take the screens and their titles from `features/navigation/record-screens.tsx`.
-  `documents/index` has the sections Dokumente (filtered by kind and room), Geräte and Kontakte (`features/documents/`). Only the open section
-  is read, so an unreadable contact never hides the documents. "+ Kontakt" opens
+  `documents/index` has the sections Dokumente (filtered by kind and room), Geräte and Kontakte
+  (`features/documents/`). Only the open section is read, so an unreadable contact never hides the documents. "+ Kontakt" opens
   `contact/new?propertyId=…`, a tap on a contact its page `contact/[contactId]` with everything
   linked to it, and "Bearbeiten" there `contact/edit?contactId=…` (`features/contacts/`, one form
   for both, `reloadOnReturn={false}` as above). A phone number, e-mail address or website
@@ -249,8 +249,8 @@ Expo Router, the routes in `app/` (spec → "Screens and navigation", #305):
   document, also on a contact's or device's page, opens `document/[documentId]` with buttons to its
   contact, room and device, and "Bearbeiten" there `document/edit?documentId=…` (`reloadOnReturn={false}` as
   above). A document's photo shows there as a preview, and a tap opens it with zoom in
-  `document/photo?documentId=…`, full screen as `photo/[photoId]`. `save-document.ts` hands only what differs from what is stored to one call,
-  `document.change`, so fields, contact, room and device are stored together or not at all, and a
+  `document/photo?documentId=…`, full screen as `photo/[photoId]`. `save-document.ts` hands only what
+  differs from what is stored to one call, `document.change`, so fields, contact, room and device are stored together or not at all, and a
   link into the trash stays while other values change. A chosen contact brings its name, which stays
   as a text once the link is removed; a chosen device brings its room, and another room next to it is
   refused. Leaving a contact's, device's or document's form asks when the input differs from what was
