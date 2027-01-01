@@ -38,7 +38,7 @@ export interface KeptBackupsSectionProps {
   readonly deletion: Deletion;
   /** Whether nothing can be shared or deleted right now. */
   readonly disabled: boolean;
-  /** Whether the user can start a new backup, which may delete one of these. */
+  /** Whether the user can start a new backup, now or once what runs has ended. It may delete one of these. */
   readonly canCreate: boolean;
   /**
    * Whether the data of the app is open. If not, nothing here names the deinstallation: the last copy may
@@ -251,7 +251,8 @@ function FurtherCopies({ copies, disabled, onDelete }: FurtherCopiesProps) {
 /**
  * Whether a new backup may delete one that was shared before this screen was opened, which the app does not
  * remember (#693). `except`: ZIPs that do not count. One that cannot be read now counts, since it may be
- * readable again when the new backup is made. False until the list was read.
+ * readable again when the new backup is made. False until the list was first read, though a new backup can
+ * already start: without any backup the advice would flash up for nothing (#700).
  */
 function newBackupMayDeleteOneOf(
   kept: KeptManualBackups | null,
