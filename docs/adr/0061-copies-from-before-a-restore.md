@@ -263,3 +263,12 @@ Accepted: the other way, to offer the copy while the folder is there, could dele
   these names or instead of `home.db` or its log; a folder that is renamed during the read.
 - **`readRestoreNumber` is not used for it.** It reports a foreign header and values no restore writes as "no number".
 - **No `snapshots/` at all** means that there is no copy, not that the folder cannot be listed.
+
+## Addendum 2027-01-01: entries the app does not show, and a copy without a time (#733)
+
+**Limits 6 and 7 also hold for entries the app does not show:** a name that starts with `data.damaged-` but is none the app writes,
+and a link or a file under the name of a data folder. The user cannot delete them in the app. While such an entry holds them
+back, the copies with a number stay hidden until the retention deletes them.
+
+**The delete of section 2 needs a known modification time for every copy.** If one is unknown, nothing is deleted: a file swapped for
+one of the same size would look the same.

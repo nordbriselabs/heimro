@@ -21,7 +21,11 @@ import {
   type SyncDatabase,
 } from '@nordbrise/home-core';
 
+import type { CopyBeforeRestore } from '../../../services/backup/copies-before-restore';
+import { appDataLock } from '../../../services/backup/data-lock';
 import { runLeftoverCleanup } from '../../../services/backup/leftover-cleanup';
+import { createNobleSha256 } from '../../../services/backup/sha256';
+import { markCheckStuck } from '../../../services/backup/stuck-check';
 import { heldDatabase } from '../../../services/database/live-database-slot';
 import { parseSnapshotName } from '../../../services/database/paths';
 import {
@@ -93,6 +97,9 @@ const { drizzle } =
 const { liveCopiesBeforeRestore } = jest.requireActual<
   typeof import('../../../services/backup/expo-copies-before-restore')
 >('../../../services/backup/expo-copies-before-restore');
+const { deleteLiveCopiesBeforeRestore } = jest.requireActual<
+  typeof import('../../../services/backup/expo-copies-before-restore-deletion')
+>('../../../services/backup/expo-copies-before-restore-deletion');
 const { runLiveRestoreRecovery } = jest.requireActual<
   typeof import('../../../services/backup/expo-restore-recovery')
 >('../../../services/backup/expo-restore-recovery');
@@ -352,12 +359,14 @@ describe('after a restore', () => {
     expect(await offered()).toEqual([]);
 
     endProcess();
+    // The next update keeps three copies, and the one from 100 is too old for that.
+    writeBytes(path('snapshots/pre-migration-1-2-2250.db'), readBytesOf(copyAt(100)));
     await startApp(2300);
 
     expect(heldDatabase()?.status.kind).toBe('ready');
     expect(numberInCopy(2200)).toBe(2000);
-    expect(await offered()).not.toContain(2200);
-    expect(await offered()).not.toContain(2300);
+    expect([...copies().keys()].sort()).toEqual([2200, 2250, 2300]);
+    expect(await offered()).toEqual([2250]);
   });
 
   it('offers nothing if the data folder looks unexpected', async () => {
@@ -389,6 +398,173 @@ describe('after a restore', () => {
     writeBytes(name(6), bytes.slice(0, 100));
 
     expect(await offered()).toEqual([100, 6]);
+  });
+});
+
+describe('the delete (ADR-0061 §2)', () => {
+  const DONE = { status: 'done', remains: 'nothing' };
+  const KEPT = { status: 'done', remains: 'copies' };
+  const RELOAD = { status: 'reload' };
+
+  async function shownNow(): Promise<readonly CopyBeforeRestore[]> {
+    const list = await liveCopiesBeforeRestore();
+    if (list.status !== 'read') throw new Error('test: expected a list');
+    return list.copies;
+  }
+
+  const remove = (shown: readonly CopyBeforeRestore[], signal = { aborted: false }) =>
+    deleteLiveCopiesBeforeRestore({ shown, signal });
+
+  /** Every entry with a hash of its bytes, but the copies taken at `without`. */
+  function everythingBut(without: readonly number[]): ReadonlyMap<string, string> {
+    const hashOf = (bytes: Uint8Array): string => {
+      const hash = createNobleSha256();
+      hash.update(bytes);
+      return hash.digestHex();
+    };
+    const left = without.map((takenAt) => `snapshots/${copies().get(takenAt) ?? ''}`);
+    return new Map(
+      container()
+        .documentEntries()
+        .filter((entry) => !left.includes(entry))
+        .map((entry) => {
+          const isFile = loadStoredFileStat().lstat(path(entry))?.type === 'file';
+          return [entry, isFile ? hashOf(readBytesOf(path(entry))) : ''] as const;
+        }),
+    );
+  }
+
+  /** Holds the app's data lock until the returned function is called. */
+  function holdLock(): () => Promise<void> {
+    let release: () => void = () => undefined;
+    const held = appDataLock().runExclusive(
+      () => new Promise<void>((resolve) => (release = resolve)),
+      { blocksWrites: false },
+    );
+    return () => {
+      release();
+      return held;
+    };
+  }
+
+  const turn = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+  /** Three copies from before the restore, next to the app's own and everything unclear. */
+  beforeEach(async () => {
+    putOutdatedData('data', null);
+    await startApp(100);
+    await restoreAndUpdate(2000, 2100);
+    const old = readBytesOf(copyAt(100));
+    const name = (takenAt: number): string => path(`snapshots/pre-migration-1-2-${takenAt}.db`);
+    writeBytes(name(101), old);
+    writeBytes(name(102), old);
+    makeLink(name(1), copyAt(100));
+    makeFolder(name(2));
+    writeBytes(`${name(3)}.partial`, old);
+    writeBytes(name(4), old.slice(0, 99));
+  });
+
+  it('removes exactly the copies shown', async () => {
+    const rest = everythingBut([100, 101, 102]);
+
+    await expect(remove(await shownNow())).resolves.toEqual(DONE);
+
+    expect(everythingBut([])).toEqual(rest);
+    expect(await offered()).toEqual([]);
+  });
+
+  it.each([1, 2, 3])(
+    'goes on where the app ended after %i files, and a later update takes its copy and prunes',
+    async (deletedBefore) => {
+      const rest = everythingBut([100, 101, 102]);
+      const shown = await shownNow();
+      let unlinked = 0;
+      let isRunning = true;
+      container().beforeCall = (call) => {
+        if (call.startsWith('unlink ')) unlinked += 1;
+        if (unlinked > deletedBefore) isRunning = false;
+        // After the last file the app ends before it looks whether all are gone.
+        if (unlinked === 3 && call.startsWith('lstat ')) isRunning = false;
+        if (!isRunning) throw new Error('test: the app ended');
+      };
+      await expect(remove(shown)).resolves.toEqual(KEPT);
+      expect(isRunning).toBe(false);
+      container().beforeCall = () => undefined;
+      const left = [102, 101, 100].slice(deletedBefore);
+      expect(everythingBut(left)).toEqual(rest);
+
+      endProcess();
+      await startApp(2200);
+      expect(await offered()).toEqual(left);
+      // The end of the process closed the log of the open database.
+      const restAfterStart = everythingBut(left);
+      if (left.length > 0) await expect(remove(await shownNow())).resolves.toEqual(DONE);
+      expect(everythingBut([])).toEqual(restAfterStart);
+
+      for (const now of [2300, 2400, 2500]) {
+        endProcess();
+        removeTree(path('data'));
+        putOutdatedData('data', 2000);
+        await startApp(now);
+        expect(heldDatabase()?.status.kind).toBe('ready');
+        expect(numberInCopy(now)).toBe(2000);
+      }
+      // The newest three stay, as after every update.
+      expect([2100, 2300, 2400, 2500].filter((takenAt) => copies().has(takenAt))).toEqual([
+        2300, 2400, 2500,
+      ]);
+    },
+  );
+
+  it('reads the list again under the lock, with the number of the data open then', async () => {
+    const shown = await shownNow();
+    const release = holdLock();
+    const deletion = remove(shown);
+    await turn();
+    // Now data without a number is open, so the same copies may be the app's own.
+    for (const close of [...container().connections]) close();
+    globalThis.__nordbriseWalloryLiveDatabase = undefined;
+    removeTree(path('data'));
+    putOutdatedData('data', null);
+    await startApp(2200);
+    const before = everythingBut([]);
+    await release();
+
+    await expect(deletion).resolves.toEqual(RELOAD);
+    expect(everythingBut([])).toEqual(before);
+  });
+
+  it('deletes nothing if a data folder with the number of a copy turns up after the list was shown', async () => {
+    removeTree(path(folderAside()));
+    await restoreAndUpdate(3000, 3100);
+    const aside = folderAside();
+    const withNumber = readBytesOf(path(`${aside}/home.db`));
+    removeTree(path(aside));
+    const shown = await shownNow();
+    expect(shown.map(({ takenAt }) => takenAt)).toContain(2100);
+    makeFolder(path(aside));
+    writeBytes(path(`${aside}/home.db`), withNumber);
+    const before = everythingBut([]);
+
+    await expect(remove(shown)).resolves.toEqual(RELOAD);
+
+    expect(everythingBut([])).toEqual(before);
+    expect(await offered()).not.toContain(2100);
+  });
+
+  it('deletes nothing once it was called off, or if a backup or restore hangs', async () => {
+    const shown = await shownNow();
+    const before = everythingBut([]);
+    await expect(remove(shown, { aborted: true })).resolves.toEqual({ status: 'cancelled' });
+
+    const release = holdLock();
+    const waiting = remove(shown);
+    markCheckStuck();
+    await expect(waiting).resolves.toEqual({ status: 'check-stuck' });
+    await release();
+    await turn();
+    delete globalThis.__nordbriseHeimroStuckCheck;
+    expect(everythingBut([])).toEqual(before);
   });
 });
 

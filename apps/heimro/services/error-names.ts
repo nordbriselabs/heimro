@@ -111,6 +111,7 @@ export const KNOWN_ERROR_NAMES: ReadonlySet<string> = new Set([
   'MoveInputRejectedError',
   'NameForReloadKeptError',
   'NewEntryRefusedError',
+  'NoCopiesToDeleteError',
   'NoMigratedDatabaseError',
   'NotARegularFileError',
   'NotAScratchDatabaseError',
