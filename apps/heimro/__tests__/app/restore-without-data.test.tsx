@@ -314,6 +314,39 @@ describe('the app without data/, next to snapshots/', () => {
     expect(screen.getByRole('header', { name: NAME })).toBeOnTheScreen();
   });
 
+  // The source may be the last copy of the data, so it stays as it is, under its own name (ADR-0057 §6).
+  it.each([
+    ['backups/safety/safety.zip', /^Sicherheits-Backup.* wiederherstellen$/],
+    ['backups/manual/1700000000000/Heimro-Backup.zip', /^Backup vom .* wiederherstellen$/],
+  ])('restores %s from its list and only reads it', async (zip, name) => {
+    removeTree(path(zip));
+    writeBytes(path(zip), mockRun.picked);
+    const entries = container().documentEntries();
+    const picks = mockRun.picks;
+    await openApp('/more/backup');
+
+    await fireEvent.press(screen.getByRole('button', { name }));
+    await settle();
+    expect(alert.last().title).toBe(de.restoreWithoutData.confirmation.title);
+    await alert.press(YES);
+    await settle();
+
+    expect(screen.getByRole('header', { name: 'Backup wiederhergestellt' })).toBeOnTheScreen();
+    expect(readBytesOf(path(zip))).toEqual(mockRun.picked);
+    expect(readBytesOf(path(PENDING))).toEqual(storedZip());
+    const isData = (entry: string): boolean => entry.split('/')[0] === 'data';
+    expect(
+      container()
+        .documentEntries()
+        .filter((entry) => !isData(entry)),
+    ).toEqual(entries);
+    expect(mockRun.picks).toBe(picks);
+    await press('Weiter');
+    await act(() => router.navigate('/'));
+    await settle();
+    expect(screen.getByRole('header', { name: NAME })).toBeOnTheScreen();
+  });
+
   it.each([
     ['surely unused', false, de.repairResult.undoneNoEarlierData],
     ['maybe with entries', true, de.repairResult.undoneNoEarlierDataEntriesAside],

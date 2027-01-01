@@ -22,6 +22,7 @@ export const NO_RESTORE: Pick<
   RestoreService,
   | 'isRestoreOffered'
   | 'createFileChoice'
+  | 'takeListedBackup'
   | 'startRestore'
   | 'forgetRestoreFailures'
   | keyof typeof NO_RESTORE_WITHOUT_DATA
@@ -32,6 +33,9 @@ export const NO_RESTORE: Pick<
     choose: () => Promise.reject(new Error('test: no file dialog expected')),
     leave: () => undefined,
   }),
+  takeListedBackup: () => {
+    throw new Error('test: no backup of the lists expected');
+  },
   startRestore: () => {
     throw new Error('test: no restore expected');
   },

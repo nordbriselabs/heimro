@@ -7,8 +7,9 @@
  * The privacy text at the end counts what they show (`privacy-section.tsx`, #292).
  * "Backup wiederherstellen" stands above the lists (`restore-section.tsx`, #516), also when the database did
  * not start, but not where every restore would be refused. Nothing else of the screen starts while it runs,
- * nor the other way round. Where the app found copies in `snapshots/` but no `data/`, it is the restore without
- * existing data (ADR-0057, #518) and stands below everything that can be shared.
+ * nor the other way round. The same holds for "Wiederherstellen" of a backup in the lists (#517).
+ * Where the app found copies in `snapshots/` but no `data/`, both start the restore without existing data
+ * (ADR-0057, #518), and the button stands below everything that can be shared.
  * If a backup or a restore fails for too little storage, it proposes an old backup to delete
  * (`use-deletion-offer.ts`, #291), with the question and the checks of the lists.
  * After a failure it offers the ways out of ADR-0012 §9: the backups of these lists, a copy of a safety
@@ -104,11 +105,13 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
   const isStuck = view.kind === 'unavailable' && view.reason === 'check-stuck';
   const isSharing = progress.state === 'sharing';
   const scrollView = useRef<ComponentRef<typeof ScrollView>>(null);
+  /** Where the section of the restore starts if it stands below the lists. */
+  const restoreSectionTop = useRef(0);
   const restore = useRestore({
     service,
     ask,
     isBlocked: () => blocksRestore,
-    hasDeletionOffer: () => deletionOffer.hasBackup,
+    hasDeletionOffer: (listed) => deletionOffer.hasBackupBesides(listed),
     onBegin: () => {
       deletion.clear();
       safetyDeletion.clear();
@@ -116,7 +119,15 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
     },
     onSafetyCopy: (copy) => safetyBackup.noteCopy(copy),
     onEnded: reload,
+    onListedChanged: () => {
+      keptBackups.refresh();
+      safetyList.refresh();
+    },
     onShowTop: () => scrollView.current?.scrollTo({ y: 0 }),
+    onShowMessage: () => {
+      const y = offered === 'without-data' ? restoreSectionTop.current : 0;
+      scrollView.current?.scrollTo({ y });
+    },
   });
   // A restore replaces and renames what the lists read, too; they are read again once it ended.
   const isChanging = isBusy || restore.view.kind === 'running';
@@ -190,6 +201,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
     shown: { kept: keptBackups.kept, safety: safetyList.result, isDataOpen },
     deletion,
     safetyDeletion,
+    restored: restore.view.kind === 'storage-full' ? restore.view.listed : null,
     // While a list is read again, the old one can name a backup that is gone.
     disabled: blocksRestore || restore.isBusy || !keptBackups.canRetry || !safetyList.canRetry,
   });
@@ -225,6 +237,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
   // Next to the button the user tapped, as long as that is there.
   const lastIsWayOut = waysOut.some(({ backup }) => backup === safetyBackup.last);
   const offered = allowedRestore(view, service);
+  const restoreListed = offered === null ? null : restore.restoreListed;
   const restoreSection = (
     <RestoreSection
       restore={restore}
@@ -289,6 +302,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
         canCreate={view.kind !== 'start-failed' && view.kind !== 'unavailable'}
         isDataOpen={isDataOpen}
         onShare={share}
+        onRestore={restoreListed}
       />
       <SafetyBackupsSection
         state={safetyList}
@@ -297,10 +311,19 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
         isStuck={isStuck}
         disabled={isBusy || copyBusy || isSharing || isDeleting}
         onShare={(entry) => safetyBackup.share(entry.backup, entry)}
+        onRestore={restoreListed}
         shareStatus={lastIsWayOut ? null : shareStatus}
       />
       {/* Below everything that can be shared, which comes first here (ADR-0051 §6). */}
-      {offered === 'without-data' ? restoreSection : null}
+      {offered === 'without-data' ? (
+        <View
+          onLayout={({ nativeEvent }) => {
+            restoreSectionTop.current = nativeEvent.layout.y;
+          }}
+        >
+          {restoreSection}
+        </View>
+      ) : null}
       <DataFoldersSection
         state={folderList}
         otherCopies={

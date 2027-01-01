@@ -5,13 +5,18 @@
  *
  * - **Only what was read:** a further copy, and a backup that cannot be read right now, may be a good one
  *   behind a passing read error. Their lists still have a delete.
- * - **Never the backup that is being restored:** a picked file and its copies are in neither list, and
- *   `pending.zip` is in none either. A restore from the list (#517) has to leave its source out here.
+ * - **Never the backup that is being restored** (ADR-0014 §7.8): a picked file and its copies are in neither
+ *   list, and `pending.zip` is in none either. One restored from the lists (#517) is left out as `restored`.
  */
 import { deletionFactsOf, type DeletionFacts } from './deletion-facts';
 import type { KeptBackup, KeptManualBackups } from './kept-manual-backups';
+import type { ListedBackup } from './listed-backup';
 import type { SafetyBackupList } from './safety-backup-list';
-import { safetyDeletionFactsOf, type SafetyDeletionFacts } from './safety-deletion-facts';
+import {
+  isSameBackup,
+  safetyDeletionFactsOf,
+  type SafetyDeletionFacts,
+} from './safety-deletion-facts';
 
 /** A manual backup to propose. */
 export interface ManualDeletionOffer {
@@ -47,10 +52,13 @@ export type FailedFacts = (takenAt: number) => DeletionFacts | undefined;
 /**
  * The backups to propose, the first choice first: manual ones that are not protected, safety backups, and
  * protected manual ones last. Empty until the manual backups were read: what stays is not known before.
+ *
+ * @param restored the backup of the lists that the failed restore was reading, or null. Never proposed.
  */
 export function deletionOffersOf(
   lists: OfferedLists,
   failedFacts: FailedFacts,
+  restored: ListedBackup | null,
 ): readonly DeletionOffer[] {
   const { kept, safety, isDataOpen } = lists;
   if (kept === null) return [];
@@ -64,11 +72,20 @@ export function deletionOffersOf(
       earlier?.mayHoldMissingFiles === true
     );
   };
-  return [
+  const offers: readonly DeletionOffer[] = [
     ...manual.filter((offer) => !isProtected(offer)),
     ...(safety === null ? [] : safetyOffersOf(safety, kept, isDataOpen)),
     ...manual.filter(isProtected),
   ];
+  return offers.filter((offer) => !isOfferOf(offer, restored));
+}
+
+/** Whether `offer` proposes the backup `listed`. Only the name counts: in doubt it is the same one. */
+function isOfferOf(offer: DeletionOffer, listed: ListedBackup | null): boolean {
+  if (offer.kind === 'manual') {
+    return listed?.kind === 'manual' && offer.backup.takenAt === listed.takenAt;
+  }
+  return listed?.kind === 'safety' && isSameBackup(offer.facts.entry.backup, listed.entry.backup);
 }
 
 function manualOffersOf(

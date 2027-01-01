@@ -103,6 +103,7 @@ export const KNOWN_ERROR_NAMES: ReadonlySet<string> = new Set([
   'InvalidZipSourceReadError',
   'KeepMarkNotConfirmedError',
   'LeftoverCleanupFailedError',
+  'ListedBackupChangedError',
   'ManifestPathOverlapError',
   'ManifestRoundTripError',
   'ManualPurgeStepFailedError',

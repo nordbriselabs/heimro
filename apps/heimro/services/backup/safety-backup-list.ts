@@ -168,21 +168,34 @@ export function readSafetyZipState(
 ): SafetyZipState {
   const path = safetyZipPath(files.documentDirectory, backup);
   try {
-    const { start } = files.readStart(path, FINGERPRINT_START_BYTES);
-    const { size, tail } = files.readEnd(path, END_RECORDS_MAX_LENGTH);
-    const hash = createSha256();
-    hash.update(Uint8Array.from(`${size}:`, (char) => char.charCodeAt(0)));
-    hash.update(start);
-    hash.update(tail);
-    return {
-      sizeInBytes: size,
-      endsIntact: hasIntactEndRecord(tail, size),
-      fingerprint: hash.digestHex(),
-    };
+    return readZipState(path, { files, createSha256 });
   } catch (error) {
     reportError(error);
     return { sizeInBytes: sizeOf(path, files, reportError), endsIntact: false, fingerprint: null };
   }
+}
+
+/**
+ * The state of the ZIP at `path`, which can also be a manual backup (`listed-backup.ts`). It opens whatever
+ * the path leads to, also through a link, so the caller checks the path itself first.
+ *
+ * @throws whatever reading the start or the end throws.
+ */
+export function readZipState(
+  path: string,
+  { files, createSha256 }: Pick<SafetyZipStateOptions, 'files' | 'createSha256'>,
+): SafetyZipState {
+  const { start } = files.readStart(path, FINGERPRINT_START_BYTES);
+  const { size, tail } = files.readEnd(path, END_RECORDS_MAX_LENGTH);
+  const hash = createSha256();
+  hash.update(Uint8Array.from(`${size}:`, (char) => char.charCodeAt(0)));
+  hash.update(start);
+  hash.update(tail);
+  return {
+    sizeInBytes: size,
+    endsIntact: hasIntactEndRecord(tail, size),
+    fingerprint: hash.digestHex(),
+  };
 }
 
 /**

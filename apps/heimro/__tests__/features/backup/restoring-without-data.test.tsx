@@ -292,6 +292,78 @@ describe('the question', () => {
   });
 });
 
+// ADR-0057 §6: that restore only reads the backup, so the lists offer it here as well (#517).
+describe('a backup of the lists', () => {
+  const RESTORE_MANUAL = `Backup vom ${DATE} wiederherstellen`;
+  const RESTORE_SAFETY = `Sicherheits-Backup vom ${DATE} wiederherstellen`;
+  const taken: BackupService['takeListedBackup'] = () => ({
+    restore: (run) =>
+      run({
+        open: () => {
+          throw new Error('test: nothing reads the file');
+        },
+      }),
+  });
+
+  it.each([RESTORE_MANUAL, RESTORE_SAFETY])(
+    'gets the same question and the same start, without a file dialog: %s',
+    async (name) => {
+      await open({ takeListedBackup: taken });
+
+      await press(name);
+
+      expect(alert.last().title).toBe(QUESTION);
+      expect(alert.last().message).not.toMatch(/ersetzt|späteren Datum/);
+      expect(startRestoreWithoutData).not.toHaveBeenCalled();
+      await alert.press(YES);
+      await settle();
+      expect(startRestoreWithoutData).toHaveBeenCalledTimes(1);
+      expect(startRestore).not.toHaveBeenCalled();
+      expect(choose).not.toHaveBeenCalled();
+    },
+  );
+
+  it('says before that a later one is there', async () => {
+    await open({
+      takeListedBackup: taken,
+      keptBackups: () =>
+        Promise.resolve(
+          keptBackupsOf([
+            { takenAt: TAKEN_AT + 86_400_000, shareablePath: '/manual/2.zip' },
+            { takenAt: TAKEN_AT, shareablePath: '/manual/1.zip' },
+          ]),
+        ),
+    });
+
+    await press(RESTORE_MANUAL);
+
+    expect(alert.last().message).toMatch(/Backup mit einem späteren Datum.*1[.] Dezember 2026/);
+  });
+
+  it('brings the message into view, which stands below the lists here', async () => {
+    await open({ takeListedBackup: () => null });
+    let section = screen.getByText(/^Heimro findet auf diesem Gerät gerade keine Daten/).parent;
+    while (section !== null && section.props.onLayout === undefined) section = section.parent;
+    if (section === null) throw new Error('test: no section');
+    await fireEvent(section, 'layout', { nativeEvent: { layout: { y: 777 } } });
+
+    await press(RESTORE_MANUAL);
+
+    expect(screen.getByText(/^Dieses Backup liegt nicht mehr so auf dem Gerät/)).toBeVisible();
+    expect(scrollTo).toHaveBeenCalledWith({ y: 777 });
+    expect(alert.shown()).toEqual([]);
+  });
+
+  it('is not offered once the state is another one', async () => {
+    isOffered = false;
+    await open({ takeListedBackup: taken });
+
+    expect(noButton(RESTORE_MANUAL)).toBeNull();
+    expect(noButton(RESTORE_SAFETY)).toBeNull();
+    expect(button(`Backup vom ${DATE} teilen`)).toBeOnTheScreen();
+  });
+});
+
 describe('the result', () => {
   async function restore(): Promise<void> {
     await open();

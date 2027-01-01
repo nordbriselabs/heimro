@@ -4,39 +4,52 @@
  * copies in `snapshots/` can be shared only before it. **Only for `runRestoreWithoutData`**;
  * `restore-confirmation.ts` asks before a restore that replaces data.
  *
- * It only asks. Sharing is done on the backup screen, whose ways out stand above the button, so "share"
- * ends the question without a restore (ADR-0051 §6).
+ * It only reads and asks. Sharing is done on the backup screen, whose ways out stand above the button, so
+ * "share" ends the question without a restore (ADR-0051 §6).
  */
-import type { TFunction } from 'i18next';
-
 import type { AskDialog } from '../dialog';
 import type { CancelSignal } from './backup-service';
+import {
+  laterLines,
+  type ListedToConfirm,
+  type RestoreConfirmationTextDeps,
+} from './restore-confirmation';
+import type { SafetyBackupList } from './safety-backup-list';
 
 /** What the user decided. Only `restore` is a yes. */
 export type RestoreWithoutDataChoice = 'share' | 'cancel' | 'restore';
 
 /** What `confirmRestoreWithoutData` needs. */
 export interface ConfirmRestoreWithoutDataOptions {
+  /** The backup of the lists the user restores from, or null for a file from the file dialog. */
+  readonly listed: ListedToConfirm | null;
+  /** `readSafetyBackups` on the device; read only for a backup of the lists. */
+  readonly readSafetyBackups: () => Promise<SafetyBackupList>;
   readonly ask: AskDialog;
   /** Aborted when the user leaves the screen: that is a no. */
   readonly signal: CancelSignal;
-  readonly t: TFunction;
+  readonly texts: Pick<RestoreConfirmationTextDeps, 't' | 'formatMoment'>;
 }
 
 /**
  * Asks before the restore starts. Closing the dialog is a no.
  *
- * @throws what `ask` throws. Nothing was started then.
+ * @throws what `ask`, `readSafetyBackups` or `readKeptBackups` throws. Nothing was started then.
  */
 export async function confirmRestoreWithoutData({
+  listed,
+  readSafetyBackups,
   ask,
   signal,
-  t,
+  texts,
 }: ConfirmRestoreWithoutDataOptions): Promise<RestoreWithoutDataChoice> {
+  const { t } = texts;
+  const later = listed === null ? [] : await laterLines(listed, await readSafetyBackups(), texts);
   if (signal.aborted) return 'cancel';
   const choice = await ask<RestoreWithoutDataChoice>({
     title: t('restoreWithoutData.confirmation.title'),
     message: [
+      ...later,
       t('restoreWithoutData.confirmation.olderData'),
       t('restoreWithoutData.confirmation.copies'),
       t('restoreWithoutData.confirmation.shareFirst'),

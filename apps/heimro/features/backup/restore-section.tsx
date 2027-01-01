@@ -1,7 +1,8 @@
 /**
  * "Backup wiederherstellen" on the backup screen (#516): the button, what happens before the restore lies
  * over all screens, and why none started. After one that failed for too little storage it proposes a backup to
- * delete and tries again with the same file (#291). The texts are fixed: no file name and no path.
+ * delete and tries again with the same file (#291). Also for a restore of a backup of the lists (#517). The
+ * texts are fixed: no file name and no path.
  */
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
@@ -72,6 +73,7 @@ function progressText({ kind }: RestoreView, t: TFunction): string | null {
     case 'idle':
     case 'not-picked':
     case 'not-started':
+    case 'listed-changed':
     case 'storage-full':
       return null;
   }
@@ -97,8 +99,10 @@ function messageOf(
       tone: 'error',
       title: t('restoreEnd.notRestoredTitle'),
       lines: [
-        t('backup.restore.storageFull'),
-        ...(view.hasFile ? [t('backup.restore.fileStillChosen')] : []),
+        view.listed === null
+          ? t('backup.restore.storageFull')
+          : t('backup.restore.storageFullListed'),
+        ...(view.hasFile && view.listed === null ? [t('backup.restore.fileStillChosen')] : []),
         ...deletionOffer.lines,
       ],
       buttons: [
@@ -114,6 +118,14 @@ function messageOf(
       title: t('restoreStart.title'),
       lines: [t('backup.restore.notStarted')],
       buttons: [{ key: 'retry', label: t('backup.restore.retry'), onPress: retry, disabled }],
+    };
+  }
+  if (view.kind === 'listed-changed') {
+    return {
+      tone: 'error',
+      title: t('restoreStart.title'),
+      lines: [t('backup.restore.listedChanged')],
+      buttons: [],
     };
   }
   if (view.kind !== 'not-picked') return null;

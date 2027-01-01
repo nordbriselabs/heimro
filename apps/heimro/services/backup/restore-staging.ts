@@ -62,13 +62,14 @@ import {
 } from './staging-entry-sink';
 
 /**
- * Port: the backup file the user picked, as a copy in the app's cache. The restore opens it once
- * per run, read-only, and closes it on every path; it never deletes it.
+ * Port: the backup file the user picked, as a copy in the app's cache, or a backup of the backup screen's
+ * lists where it lies (`listed-backup.ts`). The restore opens it once per run, read-only, and closes it on
+ * every path; it never deletes it.
  */
 export interface PickedBackupFile {
   /**
-   * Opens the copy read-only. The handle's `size` is the file size R1 and R2 rely on. Throws if
-   * the copy can no longer be read; the screen then asks to pick the file again.
+   * Opens the file read-only. The handle's `size` is the file size R1 and R2 rely on. Throws if
+   * it can no longer be read; the screen then asks to pick the file again.
    */
   open(): ReadableFile;
 }

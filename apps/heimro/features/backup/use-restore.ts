@@ -1,6 +1,7 @@
 /**
- * Restoring a backup file from the backup screen (#516): the file dialog, the confirmation, and the start of
- * the restore, which then lies over all screens until its result was confirmed (`restore-cover.tsx`).
+ * Restoring from the backup screen: a file from the file dialog (#516) or a backup of its lists (#517). Both
+ * take the same way: the confirmation, and the start of the restore, which then lies over all screens until
+ * its result was confirmed (`restore-cover.tsx`).
  *
  * The copy of the chosen file is an unencrypted backup. Leaving the screen, also for another tab or because
  * the restore builds the screens anew, calls off what has not started and gives the copy up; it is deleted
@@ -10,7 +11,11 @@
  * "Erneut versuchen" starts again from the same copy. If that was given up, the user is asked to choose the
  * file again.
  *
- * Where the app found no data (ADR-0057) it is the same way with another question and another start (#518).
+ * A backup of the lists has no copy. It is read where it lies, and nothing here gives it up. If it is gone or
+ * changed, nothing starts and the lists are read again. "Erneut versuchen" on screens built anew asks again.
+ *
+ * Where the app found no data (ADR-0057) it is the same way with another question and another start (#518),
+ * for a file and for a backup of the lists, which that restore only reads as well (§6).
  */
 import { router, useFocusEffect } from 'expo-router';
 import type { TFunction } from 'i18next';
@@ -24,9 +29,14 @@ import type {
   LiveRestoreResult,
   StartLiveRestoreRequest,
 } from '../../services/backup/expo-restore';
+import type { KeptManualBackups } from '../../services/backup/kept-manual-backups';
+import {
+  ListedBackupChangedError,
+  restoreSourceOf,
+  type ListedBackup,
+} from '../../services/backup/listed-backup';
 import { confirmRestore } from '../../services/backup/restore-confirmation';
 import { offersRetry } from '../../services/backup/restore-result-message';
-import type { RestoreSource } from '../../services/backup/restore-swap';
 import {
   confirmRestoreWithoutData,
   type RestoreWithoutDataChoice,
@@ -45,18 +55,24 @@ import {
   requestRestoreFollowUp,
   takeRestoreFollowUp,
 } from './restore-follow-up';
+import type { KeptBackupsService } from './use-kept-backups';
 import type { SafetyBackupCopyOnDevice, SafetyBackupService } from './use-safety-backup';
 import type { SafetyBackupListService } from './use-safety-backup-list';
 
 /** What restoring needs from the device; must be stable. */
 export interface RestoreService
-  extends Omit<SafetyBackupService, 'finishedSafetyBackups'>, SafetyBackupListService {
+  extends
+    Omit<SafetyBackupService, 'finishedSafetyBackups'>,
+    SafetyBackupListService,
+    Pick<KeptBackupsService, 'keptBackups'> {
   /** Whether a restore may be offered now (`liveRestoreIsOffered`). */
   isRestoreOffered(): boolean;
   /** The same for the restore without existing data (`liveRestoreWithoutDataIsOffered`); never both. */
   isRestoreWithoutDataOffered(): boolean;
   /** A new choice of a file, for one stay on the screen (`createLiveBackupFileChoice`). */
   createFileChoice(): BackupFileChoice;
+  /** A backup of the lists to restore, or null if it is gone or changed (`takeLiveListedBackup`). */
+  takeListedBackup(listed: ListedBackup): ChosenBackupFile | null;
   /** Starts the restore, or returns null if it starts nothing (`startLiveRestore`). */
   startRestore(
     request: Pick<StartLiveRestoreRequest, 'picked' | 'source'>,
@@ -96,11 +112,18 @@ export type RestoreView =
   | { readonly kind: 'not-picked'; readonly failure: FilePickFailure }
   /** Nothing started and nothing was changed; the file is still there. */
   | { readonly kind: 'not-started' }
+  /** The backup of the lists is gone, changed or unreadable: nothing started, the lists are read again. */
+  | { readonly kind: 'listed-changed' }
   /**
    * It failed for too little storage, and the user wants to delete a backup (#291). `hasFile`: the chosen
    * file is still there for `retry`; else the restore built the screens anew, and only `choose` helps.
+   * `listed`: the backup of the lists that the restore was reading, or null for a picked file.
    */
-  | { readonly kind: 'storage-full'; readonly hasFile: boolean };
+  | {
+      readonly kind: 'storage-full';
+      readonly hasFile: boolean;
+      readonly listed: ListedBackup | null;
+    };
 
 /** The state and what the screen's buttons do. */
 export interface RestoreControl {
@@ -111,6 +134,8 @@ export interface RestoreControl {
   readonly supportState: SupportDataState | null;
   /** Opens the file dialog; does nothing while something else of the screen runs. */
   readonly choose: () => void;
+  /** Asks and restores a backup of the lists; does nothing while something else of the screen runs. */
+  readonly restoreListed: (listed: ListedBackup) => void;
   /** After `not-started` and `storage-full` with a file: asks and starts again with the same file. */
   readonly retry: () => void;
   /** Calls off what has not started yet and gives the file up. */
@@ -125,16 +150,32 @@ export interface UseRestoreOptions {
   readonly ask: AskDialog;
   /** Whether a backup, a copy, a share or a delete runs right now. */
   readonly isBlocked: () => boolean;
-  /** Whether there is a backup to propose for deletion if storage runs out (`useDeletionOffer`). */
-  readonly hasDeletionOffer: () => boolean;
+  /** Whether there is a backup besides `listed` to propose for deletion if storage runs out. */
+  readonly hasDeletionOffer: (listed: ListedBackup | null) => boolean;
   /** A restore is prepared or started: what the screen says about earlier deletes is out of date. */
   readonly onBegin: () => void;
   /** The copy of a safety backup made here, or null once an earlier one is deleted for it. */
   readonly onSafetyCopy: (copy: SafetyBackupCopyOnDevice | null) => void;
   /** A restore ended and left the screen as it was: what it knew of the device may be out of date. */
   readonly onEnded: () => void;
+  /** A backup was no longer as its list shows it: the lists are out of date. */
+  readonly onListedChanged: () => void;
   /** Brings the upper part of the screen into view. */
   readonly onShowTop: () => void;
+  /** Brings the message about the restore into view (`RestoreSection`). */
+  readonly onShowMessage: () => void;
+}
+
+/** What the user restores. */
+interface Target {
+  readonly file: ChosenBackupFile;
+  /** The backup of the lists that `file` reads, or null if the file dialog gave it. */
+  readonly listed: ListedBackup | null;
+  /**
+   * The kind of the restore, from the tap on. The question and the start go by it and never look again: if
+   * the state changed meanwhile, the restore is refused instead of doing what the user did not confirm.
+   */
+  readonly withoutData: boolean;
 }
 
 /** One stay of the user on the screen, or until "Abbrechen". Whatever outlives it changes nothing. */
@@ -142,17 +183,13 @@ interface Visit {
   aborted: boolean;
   isRunning: boolean;
   readonly choice: BackupFileChoice;
-  /**
-   * The kind of the restore, from the tap on. The question and the start go by it and never look again: if
-   * the state changed meanwhile, the restore is refused instead of doing what the user did not confirm.
-   */
-  withoutData: boolean;
-  /** The file after `not-started` and `storage-full`. */
-  file: ChosenBackupFile | null;
+  /** What `retry` starts after `not-started` and `storage-full`. */
+  target: Target | null;
 }
 
-/** The user picks a file: never the app's own safety backup (`restore-swap.ts`). One value for all steps. */
-const SOURCE: RestoreSource = 'other';
+/** Called off from the start, so the list comes without its slow search for missing files. */
+const WITHOUT_SEARCH = Object.freeze({ aborted: true });
+const UNREADABLE: KeptManualBackups = Object.freeze({ status: 'unreadable' });
 
 const IDLE: RestoreView = Object.freeze({ kind: 'idle' });
 
@@ -182,14 +219,15 @@ export function useRestore(options: UseRestoreOptions): RestoreControl {
     visit.aborted = true;
     visit.choice.leave();
   }, []);
-  const begin = useCallback((): void => {
-    current.current = {
+  const begin = useCallback((): Visit => {
+    const visit: Visit = {
       aborted: false,
       isRunning: false,
       choice: service.createFileChoice(),
-      withoutData: false,
-      file: null,
+      target: null,
     };
+    current.current = visit;
+    return visit;
   }, [service]);
   const cancel = useCallback((): void => {
     end();
@@ -210,17 +248,42 @@ export function useRestore(options: UseRestoreOptions): RestoreControl {
     }, [service, begin, end]),
   );
 
+  /** Nothing started; `target` stays for `retry`. */
+  const tellNotStarted = useCallback((visit: Visit, target: Target): void => {
+    visit.isRunning = false;
+    visit.target = target;
+    if (visit.aborted) return;
+    setView({ kind: 'not-started' });
+    // The lists, where the user tapped, are somewhere else.
+    if (target.listed !== null) latest.current.onShowMessage();
+  }, []);
+  const tellListedChanged = useCallback((visit: Visit): void => {
+    visit.isRunning = false;
+    visit.target = null;
+    if (visit.aborted) return;
+    setView({ kind: 'listed-changed' });
+    latest.current.onListedChanged();
+    latest.current.onShowMessage();
+  }, []);
+
   const start = useCallback(
-    (visit: Visit, file: ChosenBackupFile): void => {
+    (visit: Visit, target: Target): void => {
+      const { file, listed, withoutData } = target;
       const show = (next: RestoreView): void => {
         if (!visit.aborted) setView(next);
       };
-      const { withoutData } = visit;
       let last: LiveRestoreResult | null = null;
       latest.current.onBegin();
       const actions: RestoreCallerActions = {
-        // Asked once already, and nothing was changed since.
-        retry: () => start(visit, file),
+        retry: () => {
+          // The screens were built anew: the one in front now asks again and shows how it goes.
+          if (listed !== null && visit.aborted) {
+            requestRestoreFollowUp({ kind: 'restore-listed', listed });
+            return;
+          }
+          // Asked once already, and nothing was changed since.
+          start(visit, target);
+        },
         'pick-again': chooseAgain,
         'pick-other-copy': chooseAgain,
         'pick-other-file': chooseAgain,
@@ -234,11 +297,11 @@ export function useRestore(options: UseRestoreOptions): RestoreControl {
         },
         // A restore that ends before the exchange leaves every backup there, so this still holds then.
         // Without existing data each backup on the device may be the last copy, so the app proposes none.
-        ...(!withoutData && latest.current.hasDeletionOffer()
+        ...(!withoutData && latest.current.hasDeletionOffer(listed)
           ? {
               'delete-previous-backup': () => {
-                visit.file = file;
-                requestRestoreFollowUp({ kind: 'offer-deletion' });
+                visit.target = target;
+                requestRestoreFollowUp({ kind: 'offer-deletion', listed });
               },
             }
           : {}),
@@ -251,81 +314,88 @@ export function useRestore(options: UseRestoreOptions): RestoreControl {
             hasRun = true;
             return withoutData
               ? service.startRestoreWithoutData({ picked }, actions)
-              : service.startRestore({ picked, source: SOURCE }, actions);
+              : service.startRestore({ picked, source: restoreSourceOf(listed) }, actions);
           },
-          (result) => {
-            last = result;
-            return offersRetry({ result, withoutData }, textsOf(t));
-          },
+          (result) => offersRetry({ result, withoutData }, textsOf(t)),
         );
-      } catch {
+      } catch (error) {
+        if (error instanceof ListedBackupChangedError) {
+          tellListedChanged(visit);
+          return;
+        }
         // Nothing started; the copy stays.
       }
       if (restore === null) {
-        visit.isRunning = false;
-        // Without a call the copy was given up: the restore before built the screens anew.
-        if (!hasRun) {
-          void askToChooseAgain(ask, t);
+        if (hasRun) {
+          tellNotStarted(visit, target);
           return;
         }
-        visit.file = file;
-        show({ kind: 'not-started' });
+        // Without a call the copy was given up: the restore before built the screens anew.
+        visit.isRunning = false;
+        void askToChooseAgain(ask, t);
         return;
       }
       visit.isRunning = true;
       show({ kind: 'running' });
-      const ended = (): void => {
+      const ended = (result: LiveRestoreResult | null): void => {
+        last = result;
         visit.isRunning = false;
         if (visit.aborted) return;
         setView(IDLE);
         latest.current.onEnded();
       };
-      void restore.then(ended, ended);
+      void restore.then(ended, () => ended(null));
     },
-    [service, ask, t],
+    [service, ask, t, tellNotStarted, tellListedChanged],
   );
 
   const confirmAndStart = useCallback(
-    async (visit: Visit, file: ChosenBackupFile): Promise<void> => {
+    async (visit: Visit, target: Target): Promise<void> => {
       const show = (next: RestoreView): void => {
         if (!visit.aborted) setView(next);
       };
       show({ kind: 'confirming' });
+      const listed =
+        target.listed === null
+          ? null
+          : {
+              backup: target.listed,
+              readKeptBackups: () => service.keptBackups(WITHOUT_SEARCH).catch(() => UNREADABLE),
+            };
+      const shared = { listed, ask, signal: visit, texts: textsOf(t) };
       const askToReplace = async (): Promise<RestoreWithoutDataChoice> => {
         const safety = safetyBackupOf(visit, latest.current, show);
         const isConfirmed = await confirmRestore({
-          source: SOURCE,
+          ...shared,
+          source: restoreSourceOf(target.listed),
           readSafetyBackups: safety.read,
-          ask,
           shareSafetyBackup: safety.share,
-          signal: visit,
-          texts: textsOf(t),
           report: reportBackupInDevelopment,
         });
         return isConfirmed ? 'restore' : 'cancel';
       };
       let choice: RestoreWithoutDataChoice;
       try {
-        choice = visit.withoutData
-          ? await confirmRestoreWithoutData({ ask, signal: visit, t })
+        choice = target.withoutData
+          ? await confirmRestoreWithoutData({
+              ...shared,
+              readSafetyBackups: () => service.safetyBackups(),
+            })
           : await askToReplace();
       } catch {
-        if (visit.aborted) return;
-        visit.isRunning = false;
-        visit.file = file;
-        show({ kind: 'not-started' });
+        tellNotStarted(visit, target);
         return;
       }
       if (visit.aborted) return;
       if (choice === 'restore') {
-        start(visit, file);
+        start(visit, target);
         return;
       }
       cancel();
       // The ways to share stand there.
       if (choice === 'share') latest.current.onShowTop();
     },
-    [ask, cancel, start, t],
+    [service, ask, cancel, start, t, tellNotStarted],
   );
 
   const choose = useCallback((): void => {
@@ -333,28 +403,49 @@ export function useRestore(options: UseRestoreOptions): RestoreControl {
     if (visit === null || visit.isRunning || latest.current.isBlocked()) return;
     const offered = offeredRestore(service);
     if (offered === null) return;
-    visit.withoutData = offered === 'without-data';
+    const withoutData = offered === 'without-data';
     visit.isRunning = true;
-    visit.file = null;
+    visit.target = null;
     latest.current.onBegin();
     setSupportState(null);
     setView({ kind: 'choosing' });
     void (async () => {
       const chosen = await visit.choice.choose();
       if (visit.aborted) return;
-      if (chosen.kind === 'chosen') return confirmAndStart(visit, chosen.file);
+      if (chosen.kind === 'chosen') {
+        return confirmAndStart(visit, { file: chosen.file, listed: null, withoutData });
+      }
       visit.isRunning = false;
       setView(chosen.kind === 'failed' ? { kind: 'not-picked', failure: chosen.failure } : IDLE);
     })();
   }, [service, confirmAndStart]);
 
+  const restoreListed = useCallback(
+    (listed: ListedBackup): void => {
+      const before = current.current;
+      if (before === null || before.isRunning || latest.current.isBlocked()) return;
+      const offered = offeredRestore(service);
+      if (offered === null) return;
+      // The unencrypted copy of a file chosen before is not needed any more.
+      end();
+      const visit = begin();
+      visit.isRunning = true;
+      latest.current.onBegin();
+      setSupportState(null);
+      const target = takeListed(service, listed, offered === 'without-data');
+      if (target === null) tellListedChanged(visit);
+      else void confirmAndStart(visit, target);
+    },
+    [service, begin, end, confirmAndStart, tellListedChanged],
+  );
+
   const retry = useCallback((): void => {
     const visit = current.current;
-    const file = visit?.file ?? null;
-    if (visit === null || file === null) return;
+    const target = visit?.target ?? null;
+    if (visit === null || target === null) return;
     if (visit.isRunning || latest.current.isBlocked()) return;
     visit.isRunning = true;
-    void confirmAndStart(visit, file);
+    void confirmAndStart(visit, target);
   }, [confirmAndStart]);
 
   // After the effect above, so there is a visit.
@@ -367,17 +458,26 @@ export function useRestore(options: UseRestoreOptions): RestoreControl {
           choose();
           return;
         }
+        if (followUp.kind === 'restore-listed') {
+          restoreListed(followUp.listed);
+          return;
+        }
         if (followUp.kind === 'offer-support-data') setSupportState(followUp.state);
         if (followUp.kind === 'offer-deletion') {
-          // Only the visit that started the restore has the file.
-          const hasFile = (current.current?.file ?? null) !== null;
-          setView({ kind: 'storage-full', hasFile });
+          const { listed } = followUp;
+          const visit = current.current;
+          // Only the visit that started the restore has a picked file; one of the lists is still there. Only
+          // a restore that replaces data leads here.
+          if (visit !== null && listed !== null)
+            visit.target ??= takeListed(service, listed, false);
+          const hasFile = (visit?.target ?? null) !== null;
+          setView({ kind: 'storage-full', hasFile, listed });
         }
         latest.current.onShowTop();
       };
       take();
       return onRestoreFollowUp(take);
-    }, [choose]),
+    }, [service, choose, restoreListed]),
   );
 
   const clear = useCallback((): void => {
@@ -386,7 +486,22 @@ export function useRestore(options: UseRestoreOptions): RestoreControl {
   }, []);
 
   const isBusy = BUSY_KINDS.has(view.kind);
-  return { view, isBusy, supportState, choose, retry, cancel, clear };
+  return { view, isBusy, supportState, choose, restoreListed, retry, cancel, clear };
+}
+
+/** A backup of the lists to restore, or null if it is gone, changed or cannot be read. */
+function takeListed(
+  service: RestoreService,
+  listed: ListedBackup,
+  withoutData: boolean,
+): Target | null {
+  try {
+    const file = service.takeListedBackup(listed);
+    return file === null ? null : { file, listed, withoutData };
+  } catch {
+    // A wiring error, whose text may hold a path.
+    return null;
+  }
 }
 
 const chooseAgain = (): void => requestRestoreFollowUp({ kind: 'choose-file' });

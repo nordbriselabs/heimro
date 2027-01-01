@@ -1,7 +1,7 @@
 /**
  * The list of the safety backups on the backup screen (#514, ADR-0012 §6, ADR-0055 §4): `safety.zip` and
- * every `kept-<ms>.zip` with date, size, "Teilen" and "Löschen", in every state of the screen. The one of a
- * restore that has not ended is never here (`safety-backup-section.tsx`). Without any, nothing is shown; if
+ * every `kept-<ms>.zip` with date, size, "Teilen", "Wiederherstellen" (#517) and "Löschen", in every state of
+ * the screen in which each is possible. The one of a restore that has not ended is never here (`safety-backup-section.tsx`). Without any, nothing is shown; if
  * they could not be read, it says so and never that there are none. While a backup or restore hangs, it says
  * what helps instead of offering "Teilen" (#709).
  */
@@ -10,6 +10,7 @@ import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { StyleSheet, Text, View } from 'react-native';
 
+import type { ListedBackup } from '../../services/backup/listed-backup';
 import type { SafetyBackupEntry, SafetyBackupList } from '../../services/backup/safety-backup-list';
 import { ActionButton } from '../ui/action-button';
 import { useAnnouncement } from '../ui/save-failure';
@@ -33,12 +34,15 @@ export interface SafetyBackupsSectionProps {
   /** Whether nothing can be shared or deleted right now. */
   readonly disabled: boolean;
   readonly onShare: (entry: SafetyBackupEntry) => void;
+  /** Asks and restores one of them, or null where "Backup wiederherstellen" is not there either. */
+  readonly onRestore: ((listed: ListedBackup) => void) | null;
   /** How sharing one of this list went, or null. */
   readonly shareStatus: ReactNode;
 }
 
 export function SafetyBackupsSection(props: SafetyBackupsSectionProps) {
-  const { state, keptBackups, deletion, isStuck, disabled, onShare, shareStatus } = props;
+  const { state, keptBackups, deletion, isStuck, disabled, onShare, onRestore } = props;
+  const { shareStatus } = props;
   const { t } = useTranslation();
   const { result: list } = state;
   const entries = list?.status === 'read' ? list.entries : [];
@@ -92,6 +96,9 @@ export function SafetyBackupsSection(props: SafetyBackupsSectionProps) {
           canDelete={keptBackups.kept !== null}
           onReadAgain={state.canRetry ? state.retry : null}
           onShare={isStuck ? null : onShare}
+          // While the list is read again, the old one can name a backup that is gone.
+          canRestore={state.canRetry}
+          onRestore={onRestore}
           onDelete={askToDelete}
         />
       ))}
@@ -108,11 +115,14 @@ interface SafetyBackupItemProps {
   readonly onReadAgain: (() => void) | null;
   /** Shares it, or null while none can be shared. */
   readonly onShare: ((entry: SafetyBackupEntry) => void) | null;
+  readonly canRestore: boolean;
+  readonly onRestore: SafetyBackupsSectionProps['onRestore'];
   readonly onDelete: (entry: SafetyBackupEntry, name: string) => void;
 }
 
 function SafetyBackupItem(props: SafetyBackupItemProps) {
-  const { entry, name, disabled, canDelete, onReadAgain, onShare, onDelete } = props;
+  const { entry, name, disabled, canDelete, canRestore } = props;
+  const { onReadAgain, onShare, onRestore, onDelete } = props;
   const { t } = useTranslation();
   const { date, sizeInBytes, canShareAndRestore, fingerprint } = entry;
   const isReadable = fingerprint !== null;
@@ -145,6 +155,15 @@ function SafetyBackupItem(props: SafetyBackupItemProps) {
           accessibilityLabel={t('backup.safety.list.shareLabel', { name })}
           onPress={() => onShare(entry)}
           disabled={disabled}
+        />
+      ) : null}
+      {canShareAndRestore && onRestore !== null ? (
+        <ActionButton
+          kind="secondary"
+          label={t('backup.restore.listed')}
+          accessibilityLabel={t('backup.restore.listedLabel', { name })}
+          onPress={() => onRestore({ kind: 'safety', entry })}
+          disabled={disabled || !canRestore}
         />
       ) : null}
       <ActionButton
