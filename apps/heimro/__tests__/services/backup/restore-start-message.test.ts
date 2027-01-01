@@ -201,6 +201,17 @@ describe('a refusal with a step before the restore', () => {
     expect(text).not.toContain(CLOSE_APP);
   });
 
+  // #726: the page offers no restore while remains are there that only the next start clears.
+  it('names the restart after the page if data may be there', () => {
+    const { text } = show(refused('data-not-missing'));
+
+    expect(text).toMatch(/Seite „Backup und Wiederherstellung“ neu öffnen/);
+    expect(text).toMatch(/Fehlt dort der Knopf „Backup wiederherstellen“/);
+    expect(text.indexOf('neu öffnen')).toBeLessThan(text.indexOf(CLOSE_APP));
+    expect(text.indexOf('gehen dabei verloren')).toBeGreaterThan(text.indexOf(CLOSE_APP));
+    expect(text.indexOf(CLOSE_APP)).toBeLessThan(text.indexOf('den Support kontaktieren'));
+  });
+
   it('leads to safe mode on Home after a repair that did not finish', () => {
     expect(show(refused('restore-recovery-failed')).text).toContain('Unter „Home“ steht');
   });

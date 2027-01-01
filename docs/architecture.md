@@ -454,7 +454,8 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   that older data stays, that no safety backup is made and that the copies in `snapshots/` can be shared only
   now; "Zuerst teilen" ends it without a restore. The ends have texts of their own
   (`restore-without-data-end-message.ts`), which never speak of data from before. After too little storage the
-  app proposes no backup to delete, since each may be the last copy.
+  app proposes no backup to delete and says to keep them and the data set aside, since each may be the last
+  copy (#726).
 - **What the user sees of it (#367):** `startLiveRestore` runs it through `shown-restore.ts`, a
   `globalThis` slot with the progress and then the result, until the user confirmed it. The root layout
   draws it over all screens (`features/backup/restore-cover.tsx`), so it survives the renewed screens

@@ -255,7 +255,7 @@ const REFUSALS: Readonly<Record<RestoreNotBegun['reason'], RegExp>> = {
   'photo-save-open': /noch nicht fertig gespeichert/,
   'restore-running': /so lange offen lassen/,
   'restore-recovery-failed': /Unter „Home“ steht/,
-  'data-not-missing': /./,
+  'data-not-missing': /ganz schließen/,
   'restart-required': /ganz schließen/,
   'data-folder-unexpected': /ganz schließen/,
   'restore-recovery-needed': /ganz schließen/,
@@ -406,14 +406,22 @@ describe('a restore where there was no data', () => {
     await renderCover();
     await showEnd(outcome, { withoutData: true });
 
-    // R8, which speaks of the data that is there, never runs then.
-    if (outcome?.status !== 'failed' || outcome.step !== 'R8') {
-      expect(shownTexts().join(' ')).not.toMatch(
-        /bisherige|Sicherheits-Backup|Daten sind unverändert|vor der Wiederherstellung/,
-      );
-    }
+    expect(shownTexts().join(' ')).not.toMatch(
+      /bisherige|Sicherheits-Backup|Daten sind unverändert|vor der Wiederherstellung/,
+    );
     await press('Weiter');
     expect(screen.getByText('Home')).toBeOnTheScreen();
+  });
+
+  // #726: each of them may be the last copy, whatever the caller passed.
+  it('advises against deleting backups and older data if storage is too low', async () => {
+    await renderCover();
+    await showEnd(failed('insufficient-storage'), { withoutData: true });
+
+    const text = shownTexts().join(' ');
+    expect(text).toMatch(/Die beiseitegelegten Daten und die Backups .* nicht löschen/);
+    expect(text).not.toContain('Daten und Backups löschen');
+    expect(buttonNames()).toEqual(['Erneut versuchen', 'Weiter']);
   });
 
   it('saves and exchanges no data while it runs', async () => {

@@ -60,7 +60,7 @@ export function restoreResultMessage(
       // Only the caller knows where the backup came from, and passes this for one of the lists alone.
       const isListed = actions['pick-from-list'] !== undefined;
       return {
-        ...restoreFailureMessage(outcome, { count, isDataOpen, isListed }, deps),
+        ...restoreFailureMessage(outcome, { count, isDataOpen, isListed, withoutData }, deps),
         diagnosis: failedRestoreDiagnosis(outcome),
       };
     }
