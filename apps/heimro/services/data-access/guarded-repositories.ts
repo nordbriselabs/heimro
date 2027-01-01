@@ -21,7 +21,6 @@ import {
   createRoomRepository,
   createTrashRepository,
   createWallRepository,
-  DatabaseError,
   type AnnotationRepository,
   type CalibrationRepository,
   type ContactRepository,
@@ -40,6 +39,7 @@ import {
 } from '@nordbrise/home-core';
 
 import type { DataLock } from '../backup/data-lock';
+import { isRollbackFailed } from '../database/rollback-failed';
 
 /**
  * Every repository a screen may use: one per entity of F1, F2, F4 and F7, the Contacts, Devices
@@ -253,10 +253,6 @@ function runHandlerKeepingError(onRollbackFailed: () => void): void {
   } catch {
     // Dropped on purpose (see above): the original error is the one the caller needs.
   }
-}
-
-function isRollbackFailed(error: unknown): boolean {
-  return error instanceof DatabaseError && error.detail.code === 'rollback-failed';
 }
 
 function guardProperty(repository: PropertyRepository, guard: CallGuard): PropertyRepository {

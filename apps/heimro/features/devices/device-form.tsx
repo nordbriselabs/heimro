@@ -26,6 +26,7 @@ import {
 } from '../ui/save-failure';
 import { useSaveLock } from '../ui/save-lock';
 import { useDiscardChanges } from '../ui/use-discard-changes';
+import { useStoredInput } from '../ui/use-stored-input';
 import { deviceIssueText } from './device-field-text';
 import {
   DEVICE_FIELDS,
@@ -70,8 +71,11 @@ export function DeviceForm({
   const [input, setInput] = useState(() =>
     device === null ? { ...deviceFormInput(null), roomId: startRoomId } : deviceFormInput(device),
   );
-  // What was last read as stored, as an uncertain save may have landed; null if nobody can say.
-  const [stored, setStored] = useState<DeviceFormInput | null>(input);
+  const stored = useStoredInput({
+    start: input,
+    fields: DEVICE_FIELDS,
+    read: () => readStoredInput(repositories, target),
+  });
   // The day is checked once the user is done with it: every day is unreadable at first.
   const [dayDue, setDayDue] = useState(false);
   const { choices, reload: reloadChoices } = useLinkChoices(repositories, propertyId);
@@ -84,12 +88,7 @@ export function DeviceForm({
   });
   const { outcome, failure } = lock;
   const allowLeaving = useDiscardChanges({
-    // Against what is stored, as in `document-form.tsx`: after an uncertain save that landed, the
-    // input can be back at the start and still differ. While nobody knows, always ask.
-    changed:
-      lock.maybeSaved ||
-      stored === null ||
-      DEVICE_FIELDS.some((field) => input[field] !== stored[field]),
+    changed: lock.maybeSaved || stored.differsFrom(input),
     maybeSaved: lock.maybeSaved,
   });
 
@@ -102,7 +101,7 @@ export function DeviceForm({
       lock.leaveOnce();
       return;
     }
-    setStored(readStoredInput(repositories, target));
+    stored.readAgain();
     // A room or contact may be gone: offer only what is there.
     reloadChoices();
   };
@@ -111,7 +110,7 @@ export function DeviceForm({
     lock.recheck(() => {
       const checked = recheckDevice(repositories, target, input);
       if (checked.kind === 'saved') savedDevice.current = checked.device;
-      if (checked.kind === 'not-saved') setStored(readStoredInput(repositories, target));
+      if (checked.kind === 'not-saved') stored.readAgain();
       return checked;
     });
 
@@ -148,7 +147,8 @@ export function DeviceForm({
     issue: issueText(field),
   });
 
-  const moves = device !== null && input.roomId !== device.roomId;
+  // Not the room the form opened with: after an uncertain save that landed, the documents moved.
+  const moves = device !== null && input.roomId !== stored.last.roomId;
   const movedDocuments = useMemo(
     () => (moves ? countDocuments(repositories, device.id) : 0),
     // Counted again together with the choices, when the user comes back to the form.

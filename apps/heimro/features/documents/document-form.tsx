@@ -20,6 +20,7 @@ import {
 } from '../ui/save-failure';
 import { useSaveLock } from '../ui/save-lock';
 import { useDiscardChanges } from '../ui/use-discard-changes';
+import { useStoredInput } from '../ui/use-stored-input';
 import { DocumentFields, refusedFieldNames } from './document-fields';
 import { useDocumentLinkChoices } from './link-choices';
 import { entriesOf } from './link-fields';
@@ -61,10 +62,7 @@ export function DocumentForm({
 }: DocumentFormProps) {
   const { t } = useTranslation();
   const [initial] = useState(start);
-  // The last known stored state: an uncertain save may have landed.
-  const [stored, setStored] = useState(initial);
-  // Whether the last read of what is stored gave a document; if not, `stored` may be outdated.
-  const [storedKnown, setStoredKnown] = useState(true);
+  const stored = useStoredInput({ start: initial, fields: DOCUMENT_FIELDS, read: readStored });
   const [input, setInput] = useState(initial);
   const links = useDocumentLinkChoices(repositories, propertyId);
   const { choices, reload: reloadChoices } = links;
@@ -76,12 +74,7 @@ export function DocumentForm({
   });
   const { outcome, failure } = lock;
   const allowLeaving = useDiscardChanges({
-    // Against what is stored, not `initial`: an uncertain save may have landed, so the input can be
-    // back at the start and still differ. While nobody knows what is stored, always ask.
-    changed:
-      lock.maybeSaved ||
-      !storedKnown ||
-      DOCUMENT_FIELDS.some((field) => input[field] !== stored[field]),
+    changed: lock.maybeSaved || stored.differsFrom(input),
     maybeSaved: lock.maybeSaved,
   });
 
@@ -107,10 +100,7 @@ export function DocumentForm({
    * chosen by what was known then.
    */
   const showStoredVendor = () => {
-    const found = readStored();
-    const now = found ?? stored;
-    setStored(now);
-    setStoredKnown(found !== null);
+    const now = stored.readAgain();
     const contact = entriesOf(choices.contacts).find(({ id }) => id === input.contactId);
     if (contact !== undefined) {
       setInput((previous) => ({ ...previous, vendor: vendorToStore(contact, now) }));
@@ -145,7 +135,7 @@ export function DocumentForm({
         issues={issues}
         propertyId={propertyId}
         links={links}
-        vendorOf={(contact) => vendorToStore(contact, stored)}
+        vendorOf={(contact) => vendorToStore(contact, stored.last)}
         onChange={change}
       />
 
