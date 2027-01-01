@@ -229,45 +229,46 @@ Expo Router, the routes in `app/` (spec → "Screens and navigation", #305):
   a shared route of Expo Router, so the same `/documents/…` path exists in the stacks of both tabs. A
   push of it stays in the tab the user is in, and back from a document opened from its room leads to
   the room. A link from outside that starts the app opens the Documents tab; while the app runs, it
-  opens in the Home tab if that is the open one. "Zurück zur Liste" on an error closes the page and
-  then opens the Documents tab, from either stack (`features/navigation/leave-to-documents.ts`). Both
-  layouts take the screens and their titles from `features/navigation/record-screens.tsx`.
-  `documents/index` has the sections Dokumente (filtered by kind and room), Geräte and Kontakte
-  (`features/documents/`). Only the open section is read, so an unreadable contact never hides the documents. "+ Kontakt" opens
-  `contact/new?propertyId=…`, a tap on a contact its page `contact/[contactId]` with everything
-  linked to it, and "Bearbeiten" there `contact/edit?contactId=…` (`features/contacts/`, one form
-  for both, `reloadOnReturn={false}` as above). A phone number, e-mail address or website
-  the app cannot open later only gets a hint. With a `requestId` in the route, `contact/new` hands
-  the stored contact to the form below that opened it with "Neuer Kontakt"
-  (`new-contact-request.ts`). Leaving the form with unsaved input asks first
+  opens in the Home tab unless the Documents tab is the open one. "Zurück zur Liste" on an error
+  closes the page and then opens the Documents tab, from either stack
+  (`features/navigation/leave-to-documents.ts`). Both layouts take the screens and their titles from
+  `features/navigation/record-screens.tsx`. `documents/index` has the sections Dokumente (filtered by
+  kind and room), Geräte and Kontakte (`features/documents/`). Only the open section is read, so an
+  unreadable contact never hides the documents. "+ Kontakt" opens `contact/new?propertyId=…`, a tap
+  on a contact its page `contact/[contactId]` with everything linked to it, and "Bearbeiten" there
+  `contact/edit?contactId=…` (`features/contacts/`, one form for both, `reloadOnReturn={false}` as
+  above). A phone number, e-mail address or website the app cannot open later only gets a hint. With
+  a `requestId` in the route, `contact/new` hands the stored contact to the form below that opened it
+  with "Neuer Kontakt" (`new-contact-request.ts`). Leaving the form with unsaved input asks first
   (`features/ui/use-discard-changes.ts`). The page calls, writes and opens the website after a tap
   only, and never opens a stored text: `contact-address.ts` builds the `tel:`, `mailto:` or `https:`
-  address from checked parts, or none, and then the text stays without a button. The form's
-  hint uses the same check. "+ Gerät" opens `device/new?propertyId=…`, a tap on a device, also
-  on a contact's page, its page `device/[deviceId]` with its room, contact and documents, and
-  "Bearbeiten" there `device/edit?deviceId=…` (`features/devices/`, one form for both). A tap on a
-  document, also on a contact's or device's page, opens `document/[documentId]` with buttons to its
-  contact, room and device, and "Bearbeiten" there `document/edit?documentId=…` (`reloadOnReturn={false}` as
-  above). A document's photo shows there as a preview, and a tap opens it with zoom in
+  address from checked parts, or none, and then the text stays without a button. The form's hint uses
+  the same check. "+ Gerät" opens `device/new?propertyId=…`, a tap on a device, also on a contact's
+  page, its page `device/[deviceId]` with its room, contact and documents, and "Bearbeiten" there
+  `device/edit?deviceId=…` (`features/devices/`, one form for both). A tap on a document, also on a
+  contact's or device's page, opens `document/[documentId]` with buttons to its contact, room and
+  device, and "Bearbeiten" there `document/edit?documentId=…` (`reloadOnReturn={false}` as above). A
+  document's photo shows there as a preview, and a tap opens it with zoom in
   `document/photo?documentId=…`, full screen as `photo/[photoId]`. `save-document.ts` hands only what
-  differs from what is stored to one call, `document.change`, so fields, contact, room and device are stored together or not at all, and a
-  link into the trash stays while other values change. A chosen contact brings its name, which stays
-  as a text once the link is removed; a chosen device brings its room, and another room next to it is
-  refused. Leaving a contact's, device's or document's form asks when the input differs from what was
-  last read as stored, and always while the outcome of a save is open. `device/new` hands a new device back like `contact/new` ("Neues Gerät",
+  differs from what is stored to one call, `document.change`, so fields, contact, room and device are
+  stored together or not at all, and a link into the trash stays while other values change. A chosen
+  contact brings its name, which stays as a text once the link is removed; a chosen device brings its
+  room, and another room next to it is refused. Leaving a contact's, device's or document's form asks
+  when the input differs from what was last read as stored, and always while the outcome of a save is
+  open. `device/new` hands a new device back like `contact/new` ("Neues Gerät",
   `new-device-request.ts`; both over `features/navigation/new-entity-request.ts`). `amount-text.ts`
   reads "1.234,56" as cents and refuses "1.234" or "12.50" instead of guessing; `warranty-end.ts`
-  counts 2, 3 or 5 years from the date. The three pages
-  share `features/documents/detail-page.tsx`; a part that cannot be read never hides the rest.
-  Changing a device is one call, `device.change`, so fields, room, contact and the documents that
-  move along are stored together or not at all. "+ Dokument" opens `document/new?propertyId=…`
-  (#476): a photo from camera or gallery with the steps of the wall page (`features/photos/`), or a
-  PDF from the system's file dialog (#477, `use-picked-pdf.ts`), then the form with the photo or a
-  line about the PDF above it, all in one route, so the file is never in a parameter. It shares
-  its fields with `document/edit` (`document-fields.tsx`); file and row are stored together or not at
-  all, and leaving asks "Dokument verwerfen?". The room, the contact and the day come from parts the
-  document's form uses too: `features/documents/link-fields.tsx`, `features/ui/choice-field.tsx`
-  and `features/ui/day-text.ts` (reads "3.2.2027" as a day; never the output of `format`).
+  counts 2, 3 or 5 years from the date. The three pages share `features/documents/detail-page.tsx`; a
+  part that cannot be read never hides the rest. Changing a device is one call, `device.change`, so
+  fields, room, contact and the documents that move along are stored together or not at all.
+  "+ Dokument" opens `document/new?propertyId=…` (#476): a photo from camera or gallery with the steps
+  of the wall page (`features/photos/`), or a PDF from the system's file dialog (#477,
+  `use-picked-pdf.ts`), then the form with the photo or a line about the PDF above it, all in one
+  route, so the file is never in a parameter. It shares its fields with `document/edit`
+  (`document-fields.tsx`); file and row are stored together or not at all, and leaving asks "Dokument
+  verwerfen?". The room, the contact and the day come from parts the document's form uses too:
+  `features/documents/link-fields.tsx`, `features/ui/choice-field.tsx` and `features/ui/day-text.ts`
+  (reads "3.2.2027" as a day; never the output of `format`).
 - `documents/warranties` in the same stack (#480): every document with an end of its warranty, in the
   groups "ends in the next 30 days", "still runs" and "expired". The button above the documents leads
   there and says how many end soon. `features/documents/warranty-groups.ts` compares calendar days as

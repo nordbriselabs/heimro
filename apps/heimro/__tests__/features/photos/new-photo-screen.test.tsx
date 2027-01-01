@@ -589,6 +589,44 @@ describe('the onboarding (#298)', () => {
     expect(screen.getByRole('header', { name: 'Dachboden' })).toBeOnTheScreen();
   });
 
+  // The failed read between the two homes is what the step must not survive (#648).
+  it.each([
+    ['the retry', () => press('Erneut versuchen')],
+    [
+      'coming back to the tab',
+      async () => {
+        await press('Mehr');
+        await press('Home');
+      },
+    ],
+  ])('stays over when %s reads another home after a failed read', async (_name, readAgain) => {
+    const { property, trash } = access.repositories;
+    const older = valueOf(property.create(access.newId(), { name: 'Altes Haus' }));
+    const root = { entity: 'property', id: older.id } as const;
+    trash.moveToTrash(root);
+    await openApp();
+    // Without a floor the step has no input, so a failed read shows its message (#644).
+    await createHome(/^Leer/);
+
+    await press('Mehr');
+    trash.restore(root);
+    const list = jest.spyOn(property, 'list').mockImplementation(() => {
+      throw new Error('synthetic');
+    });
+    await press('Home');
+    list.mockRestore();
+    await readAgain();
+    expect(screen.getByRole('header', { name: 'Altes Haus' })).toBeOnTheScreen();
+
+    // The new home is the one shown again, but its step is over.
+    await press('Mehr');
+    trash.moveToTrash(root);
+    await press('Home');
+
+    expect(screen.getByRole('header', { name: 'Testhaus' })).toBeOnTheScreen();
+    expect(screen.queryByRole('header', { name: 'Erster Raum' })).toBeNull();
+  });
+
   it('starts again with the form for the home when the new one is gone', async () => {
     await openApp();
     await createHome(/^Wohnung/);

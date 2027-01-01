@@ -457,7 +457,7 @@ export const de = {
     cancel: 'Abbrechen',
     notLoadedTitle: 'Foto nicht geladen',
     notLoaded:
-      'Heimro konnte das gewählte Foto nicht laden. Vielleicht liegt es nur in einem Online-Speicher, zum Beispiel iCloud oder Google Drive, und das Gerät ist gerade offline. Das Gerät mit dem Internet verbinden oder das Foto zuerst auf dem Gerät speichern, dann erneut versuchen. Oder ein anderes Foto wählen.',
+      'Heimro konnte das gewählte Foto nicht laden. Vielleicht liegt es nur in einem Online-Speicher, zum Beispiel iCloud oder Google Drive, und das Gerät ist gerade offline. Das Gerät mit dem Internet verbinden oder das Foto zuerst auf dem Gerät speichern, dann erneut versuchen. Eine so gespeicherte Kopie bleibt außerhalb von Heimro liegen. Sobald das Foto in Heimro gespeichert ist, lässt sie sich löschen. Oder ein anderes Foto wählen.',
     notTakenTitle: 'Foto nicht aufgenommen',
     notTaken:
       'Die Kamera hat kein Foto geliefert, deshalb ist nichts gespeichert. Das Foto erneut aufnehmen. Klappt es wieder nicht, andere Apps mit Kamera schließen und prüfen, ob auf dem Gerät noch Speicher frei ist.',
