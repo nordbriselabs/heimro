@@ -24,6 +24,18 @@ export function nameOfEntry(
     : t('backup.kept.furtherCopies.takenAt', { moment });
 }
 
+/** Every warning that applies to the delete, for the question and for the proposal before it (#291). */
+export function deletionWarnings(facts: DeletionFacts, t: TFunction): readonly string[] {
+  // The last copy of everything is that of each photo too, so only one of the two is said (#698).
+  const lastCopyOfFile = facts.mayHoldMissingFiles ? [t('backup.delete.confirm.missingFiles')] : [];
+  return [
+    ...(facts.isDataOpen ? lastCopyOfFile : [t('backup.delete.confirm.dataNotOpen')]),
+    ...(facts.mayBeOtherData ? [t('backup.delete.confirm.otherData')] : []),
+    ...(facts.leavesOneWithoutMark ? [t('backup.delete.confirm.leavesOneWithoutMark')] : []),
+    ...(facts.leavesNoReadableBackup ? [t('backup.delete.confirm.leavesNoReadableBackup')] : []),
+  ];
+}
+
 /**
  * The question before the delete of the entry of `facts`. `canShare`: the list offers "Teilen" for it. An
  * app may then still read it, also if it was shared before this screen was opened.
@@ -34,14 +46,7 @@ export function deletionQuestion(
   t: TFunction,
 ): Dialog<DeletionChoice> {
   const isBackup = facts.kind === 'backup';
-  // The last copy of everything is that of each photo too, so only one of the two is said (#698).
-  const lastCopyOfFile = facts.mayHoldMissingFiles ? [t('backup.delete.confirm.missingFiles')] : [];
-  const warnings = [
-    ...(facts.isDataOpen ? lastCopyOfFile : [t('backup.delete.confirm.dataNotOpen')]),
-    ...(facts.mayBeOtherData ? [t('backup.delete.confirm.otherData')] : []),
-    ...(facts.leavesOneWithoutMark ? [t('backup.delete.confirm.leavesOneWithoutMark')] : []),
-    ...(facts.leavesNoReadableBackup ? [t('backup.delete.confirm.leavesNoReadableBackup')] : []),
-  ];
+  const warnings = deletionWarnings(facts, t);
   const paragraphs = [
     t('backup.delete.confirm.entry', {
       name: nameOfEntry(facts, t),

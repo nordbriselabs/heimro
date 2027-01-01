@@ -296,7 +296,7 @@ describe('too little storage', () => {
       expect(text).toContain('nur, was sicher nicht mehr gebraucht wird');
       expect(text).toContain('Das gewählte Backup behalten');
       expect(text).toContain('Die App nicht löschen und nicht neu installieren');
-      expect(actions).toEqual(['manage-storage', 'retry', 'continue']);
+      expect(actions).toEqual(['manage-storage', 'delete-previous-backup', 'retry', 'continue']);
     }
   });
 

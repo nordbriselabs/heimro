@@ -51,6 +51,7 @@ const ACTIONS: Required<RestoreCallerActions> = {
   'pick-other-copy': () => void calls.push('pick-other-copy'),
   'pick-other-file': () => void calls.push('pick-other-file'),
   'update-app': () => void calls.push('update-app'),
+  'delete-previous-backup': () => void calls.push('delete-previous-backup'),
   'empty-trash': () => void calls.push('empty-trash'),
   'share-backups': () => void calls.push('share-backups'),
   'share-support-data': () => void calls.push('share-support-data'),
@@ -502,7 +503,8 @@ describe('the buttons of a result', () => {
     openStorageSettings.mockResolvedValue(false);
     const { unmount } = await renderCover(openStorageSettings);
     await showEnd(failed('insufficient-storage'));
-    expect(buttonNames()).toEqual(['Speicher verwalten', 'Erneut versuchen', 'Weiter']);
+    const others = ['Altes Backup zum Löschen auswählen', 'Erneut versuchen', 'Weiter'];
+    expect(buttonNames()).toEqual(['Speicher verwalten', ...others]);
     await press('Speicher verwalten');
 
     expect(openStorageSettings).toHaveBeenCalledTimes(1);
@@ -511,7 +513,7 @@ describe('the buttons of a result', () => {
 
     await unmount();
     await renderCover(null);
-    expect(buttonNames()).toEqual(['Erneut versuchen', 'Weiter']);
+    expect(buttonNames()).toEqual(others);
   });
 });
 

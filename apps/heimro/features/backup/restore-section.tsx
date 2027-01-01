@@ -1,6 +1,7 @@
 /**
  * "Backup wiederherstellen" on the backup screen (#516): the button, what happens before the restore lies
- * over all screens, and why none started. The texts are fixed: no file name and no path.
+ * over all screens, and why none started. After one that failed for too little storage it proposes a backup to
+ * delete and tries again with the same file (#291). The texts are fixed: no file name and no path.
  */
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
@@ -13,6 +14,7 @@ import {
 import { ActionButton } from '../ui/action-button';
 import { useAnnouncement } from '../ui/save-failure';
 import { announcementOf, MessageBox, type Message } from './message-box';
+import type { DeletionOfferView } from './use-deletion-offer';
 import type { RestoreControl, RestoreView } from './use-restore';
 
 /** Props of `RestoreSection`. */
@@ -22,12 +24,15 @@ export interface RestoreSectionProps {
   readonly disabled: boolean;
   /** Opens the storage settings, or null where nothing can. */
   readonly manageStorage: (() => void) | null;
+  /** The backup to propose for deletion after a restore that failed for too little storage. */
+  readonly deletionOffer: DeletionOfferView;
 }
 
-export function RestoreSection({ restore, disabled, manageStorage }: RestoreSectionProps) {
+export function RestoreSection(props: RestoreSectionProps) {
+  const { restore, disabled } = props;
   const { view, isBusy, choose, cancel } = restore;
   const { t } = useTranslation();
-  const message = messageOf(restore, { disabled, manageStorage }, t);
+  const message = messageOf(props, t);
   useAnnouncement(view, announcementOf(message));
   const progress = progressText(view, t);
   return (
@@ -65,16 +70,42 @@ function progressText({ kind }: RestoreView, t: TFunction): string | null {
     case 'idle':
     case 'not-picked':
     case 'not-started':
+    case 'storage-full':
       return null;
   }
 }
 
-/** Why no restore started, with what to do now, or null. */
+/** Why no restore started, or why the last one has to wait for storage, with what to do now; or null. */
 function messageOf(
-  { view, choose, retry }: RestoreControl,
-  { disabled, manageStorage }: Pick<RestoreSectionProps, 'disabled' | 'manageStorage'>,
+  { restore, disabled, manageStorage, deletionOffer }: RestoreSectionProps,
   t: TFunction,
 ): Message | null {
+  const { view, choose, retry } = restore;
+  if (view.kind === 'storage-full') {
+    const tryAgain = view.hasFile
+      ? { key: 'retry', label: t('backup.restore.retry'), onPress: retry, disabled }
+      : {
+          key: 'pick-again',
+          label: t('backupFilePick.action.pickAgain'),
+          onPress: choose,
+          disabled,
+        };
+    const storage = { key: 'manage-storage', label: t('backup.manageStorage') };
+    return {
+      tone: 'error',
+      title: t('restoreEnd.notRestoredTitle'),
+      lines: [
+        t('backup.restore.storageFull'),
+        ...(view.hasFile ? [t('backup.restore.fileStillChosen')] : []),
+        ...deletionOffer.lines,
+      ],
+      buttons: [
+        ...(manageStorage === null ? [] : [{ ...storage, onPress: manageStorage }]),
+        ...deletionOffer.buttons,
+        tryAgain,
+      ],
+    };
+  }
   if (view.kind === 'not-started') {
     return {
       tone: 'error',

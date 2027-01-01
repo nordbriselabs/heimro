@@ -52,26 +52,36 @@ function nameOf({ backup, date }: SafetyBackupEntry, t: TFunction): string {
     : t('backup.safety.list.setAsideAt', { moment });
 }
 
+/** What is in it and every warning that applies, for the question and for the proposal before it (#291). */
+export function safetyDeletionWarnings(
+  { entry, isDataOpen, leavesNoReadableBackup }: SafetyDeletionFacts,
+  t: TFunction,
+): readonly string[] {
+  const { date, canShareAndRestore, fingerprint } = entry;
+  return [
+    ...(date?.kind === 'set-aside' ? [t('backup.safety.list.setAsideNote')] : []),
+    t('backup.safety.delete.content'),
+    ...(fingerprint === null ? [t('backup.safety.delete.notReadable')] : []),
+    ...(fingerprint !== null && !canShareAndRestore ? [t('backup.safety.list.unusable')] : []),
+    ...(isDataOpen ? [] : [t('backup.delete.confirm.dataNotOpen')]),
+    ...(leavesNoReadableBackup ? [t('backup.safety.delete.leavesNoReadableBackup')] : []),
+  ];
+}
+
 /** The question before the delete of `target`, with every warning that applies. */
 export function safetyDeletionQuestion(
   { facts, name }: SafetyDeletionTarget,
   t: TFunction,
 ): Dialog<DeletionChoice> {
   const { entry } = facts;
-  const { canShareAndRestore, fingerprint } = entry;
   return questionOf(
     {
       title: t('backup.safety.delete.title'),
       paragraphs: [
         t('backup.delete.confirm.entry', { name, size: sizeText(entry.sizeInBytes, t) }),
-        ...(entry.date?.kind === 'set-aside' ? [t('backup.safety.list.setAsideNote')] : []),
-        t('backup.safety.delete.content'),
-        ...(fingerprint === null ? [t('backup.safety.delete.notReadable')] : []),
-        ...(fingerprint !== null && !canShareAndRestore ? [t('backup.safety.list.unusable')] : []),
-        ...(facts.isDataOpen ? [] : [t('backup.delete.confirm.dataNotOpen')]),
-        ...(facts.leavesNoReadableBackup ? [t('backup.safety.delete.leavesNoReadableBackup')] : []),
+        ...safetyDeletionWarnings(facts, t),
         t('backup.delete.confirm.forGood'),
-        ...(canShareAndRestore ? [t('backup.delete.confirm.shareFirst')] : []),
+        ...(entry.canShareAndRestore ? [t('backup.delete.confirm.shareFirst')] : []),
         stayingText(facts, t),
       ],
       deleteLabel: t('backup.delete.action'),

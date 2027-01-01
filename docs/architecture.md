@@ -237,6 +237,14 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
     `keep.mark`, a copy that was to stay and is gone, or a chosen folder that cannot be read right now,
     nothing is deleted. Leaving the screen before the delete began calls it off, and so does a backup or
     restore that hangs (`stuck-check.ts`).
+  - **Proposal after too little storage (#291):** if a backup or a restore of a picked file fails for it, the
+    message on the backup screen proposes one backup at a time to delete (`use-deletion-offer.ts`). The order
+    is in `deletion-offers.ts`: manual ones without protection, safety backups, protected ones last; among
+    manual ones first those without `normal-mode.mark`, but that mark never counts before what was found in
+    the backup. What cannot be read right now is never proposed, and neither is `pending.zip`. It is no delete
+    of its own: the button asks and deletes as the lists do (`ask-to-delete.ts`). From the result of a restore
+    a button leads there, and the next try uses the same file if its copy is still held. A restore from the
+    list (#517) has to leave its source out. Support data and shared copies never propose a delete.
   - **What the screen shows (#496):** `kept-manual-backups.ts` only reads and gives every kept backup and
     every further copy with date, size, the reasons why a protected one stays, and the lists the delete
     needs. It works without an open database. If `backups/manual/` as a whole cannot be read, that is a
