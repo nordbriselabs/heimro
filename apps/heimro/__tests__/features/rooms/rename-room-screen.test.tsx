@@ -30,6 +30,8 @@ const GROUND_ID = '01900000-0000-7000-8000-0000000000b1';
 const KITCHEN_ID = '01900000-0000-7000-8000-0000000000c1';
 const MISSING_ID = '01900000-0000-7000-8000-0000000000ff';
 const SAVE = 'Speichern';
+const NOT_SAVED =
+  'Heimro hat nachgesehen: Hier stehen Eingaben, die noch nicht gespeichert sind. Erneut „Speichern“ tippen.';
 
 function store() {
   return fakeRoomStore({
@@ -140,16 +142,33 @@ describe('RenameRoomScreen', () => {
 
     expect(router.back).not.toHaveBeenCalled();
     expect(screen.queryByRole('header', { name: 'Speichern nicht bestätigt' })).toBeNull();
-    expect(
-      screen.getByText(
-        'Nicht gespeichert. Heimro hat nachgesehen: Der Name ist noch nicht übernommen. Erneut „Speichern“ tippen.',
-      ),
-    ).toBeOnTheScreen();
+    expect(screen.getByText(NOT_SAVED)).toBeOnTheScreen();
     expect(screen.getByLabelText('Name').props.value).toBe('Wohnküche');
 
     await save();
 
     expect(names(rooms)).toEqual(['Wohnküche']);
+    expect(router.back).toHaveBeenCalledTimes(1);
+  });
+
+  it('never says that nothing is stored after a save that landed, if more was typed (#753)', async () => {
+    const rooms = store();
+    rooms.queueFailure({ kind: 'landThenFail', error: uncertainCommit });
+    await renderScreen(rooms);
+
+    await typeName('Wohnküche');
+    await save();
+    await typeName('Wohnküche Süd');
+    await fireEvent.press(screen.getByRole('button', { name: 'Neu laden' }));
+
+    expect(names(rooms)).toEqual(['Wohnküche']);
+    expect(screen.getByText(NOT_SAVED)).toBeOnTheScreen();
+    expect(screen.queryByText(/^Nicht gespeichert|nicht übernommen/)).toBeNull();
+    expect(screen.getByLabelText('Name').props.value).toBe('Wohnküche Süd');
+
+    await save();
+
+    expect(names(rooms)).toEqual(['Wohnküche Süd']);
     expect(router.back).toHaveBeenCalledTimes(1);
   });
 

@@ -63,11 +63,12 @@ export const de = {
         'Der Name enthält unsichtbare Steuerzeichen, die Heimro nicht speichern kann, zum Beispiel aus einem kopierten Text. Den Namen neu eintippen.',
       invalid: 'Heimro kann diesen Namen nicht speichern. Den Namen ändern und erneut versuchen.',
     },
-    // After "Neu laden" found that an uncertain save did not land; saving is open again. `save`
-    // is the label of the form's save button. `notSaved` for a rename, `notCreated` for a new
-    // Room.
+    // After "Neu laden"; saving is open again. `save` is the label of the form's save button.
+    // `notSaved` for a rename: another name is stored than the input. The save may have landed and
+    // the input changed since, so never that nothing is saved (#753). `notCreated` for a new Room:
+    // it is not stored at all.
     notSaved:
-      'Nicht gespeichert. Heimro hat nachgesehen: Der Name ist noch nicht übernommen. Erneut „{{save}}“ tippen.',
+      'Heimro hat nachgesehen: Hier stehen Eingaben, die noch nicht gespeichert sind. Erneut „{{save}}“ tippen.',
     notCreated:
       'Nicht gespeichert. Heimro hat nachgesehen: Der Raum ist noch nicht angelegt. Erneut „{{save}}“ tippen.',
   },
@@ -397,9 +398,10 @@ export const de = {
     stageLabel: 'Stufe',
     save: 'Speichern',
     cancel: 'Abbrechen',
-    // After "Neu laden" found that an uncertain save did not land; saving is open again.
+    // After "Neu laden" found other values stored than the input; saving is open again. The save may
+    // have landed and the input changed since, so never that nothing is saved (#753).
     notSaved:
-      'Nicht gespeichert. Heimro hat nachgesehen: Die Änderungen sind noch nicht übernommen. Erneut „Speichern“ tippen.',
+      'Heimro hat nachgesehen: Hier stehen Eingaben, die noch nicht gespeichert sind. Erneut „Speichern“ tippen.',
     noteIssue: {
       tooLong:
         'Die Notiz ist {{actual}} Zeichen lang, erlaubt sind höchstens {{max}}. Die Notiz kürzen.',
@@ -1076,9 +1078,10 @@ export const de = {
     nameLabel: 'Name',
     addressLabel: 'Adresse (freiwillig)',
     save: 'Speichern',
-    // After "Neu laden" found that an uncertain save did not land; saving is open again.
+    // After "Neu laden" found other values stored than the input; saving is open again. The save may
+    // have landed and the input changed since, so never that nothing is saved (#753).
     notSaved:
-      'Nicht gespeichert. Heimro hat nachgesehen: Die Änderungen sind noch nicht übernommen. Erneut „Speichern“ tippen.',
+      'Heimro hat nachgesehen: Hier stehen Eingaben, die noch nicht gespeichert sind. Erneut „Speichern“ tippen.',
     addressIssue: {
       tooLong:
         'Die Adresse ist {{actual}} Zeichen lang, erlaubt sind höchstens {{max}}. Die Adresse kürzen.',

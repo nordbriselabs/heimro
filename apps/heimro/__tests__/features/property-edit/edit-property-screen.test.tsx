@@ -37,6 +37,7 @@ const MISSING_ID = '01900000-0000-7000-8000-0000000000ff';
 const SAVE = 'Speichern';
 const NAME = 'Name';
 const ADDRESS = 'Adresse (freiwillig)';
+const NOT_SAVED = /^Heimro hat nachgesehen: Hier stehen Eingaben, die noch nicht gespeichert sind/;
 /** A header's height, status bar included, as the stack would report it. */
 const HEADER_HEIGHT = 100;
 
@@ -256,10 +257,8 @@ describe('EditPropertyScreen', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Neu laden' }));
 
     expect(screen.queryByRole('header', { name: 'Speichern nicht bestätigt' })).toBeNull();
-    expect(screen.getByText(/^Nicht gespeichert\. Heimro hat nachgesehen/)).toBeOnTheScreen();
-    expect(announce).toHaveBeenLastCalledWith(
-      expect.stringMatching(/^Nicht gespeichert\. Heimro hat nachgesehen/),
-    );
+    expect(screen.getByText(NOT_SAVED)).toBeOnTheScreen();
+    expect(announce).toHaveBeenLastCalledWith(expect.stringMatching(NOT_SAVED));
     expect(valueOf(NAME)).toBe('Wohnung');
     expect(valueOf(ADDRESS)).toBe('Seeweg 2');
     expect(router.back).not.toHaveBeenCalled();
@@ -268,6 +267,27 @@ describe('EditPropertyScreen', () => {
 
     expect(store.properties()[0]).toMatchObject({ name: 'Wohnung', address: 'Seeweg 2' });
     expect(store.calls).toHaveLength(2);
+    expect(router.back).toHaveBeenCalledTimes(1);
+  });
+
+  it('never says that nothing is stored after a save that landed, if more was typed (#753)', async () => {
+    const store = storeWithHouse();
+    store.queueFailure({ kind: 'landThenFail', error: COMMIT_FAILED });
+    await renderScreen(store.access);
+
+    await type(NAME, 'Wohnung');
+    await save();
+    await type(ADDRESS, 'Seeweg 2');
+    await fireEvent.press(screen.getByRole('button', { name: 'Neu laden' }));
+
+    expect(store.properties()[0]).toMatchObject({ name: 'Wohnung', address: 'Musterweg 1' });
+    expect(screen.getByText(NOT_SAVED)).toBeOnTheScreen();
+    expect(screen.queryByText(/^Nicht gespeichert|nicht übernommen/)).toBeNull();
+    expect(valueOf(ADDRESS)).toBe('Seeweg 2');
+
+    await save();
+
+    expect(store.properties()[0]).toMatchObject({ name: 'Wohnung', address: 'Seeweg 2' });
     expect(router.back).toHaveBeenCalledTimes(1);
   });
 
@@ -292,7 +312,7 @@ describe('EditPropertyScreen', () => {
     expect(store.calls).toHaveLength(1);
     expect(screen.queryByRole('header', { name: 'Daten nicht geladen' })).toBeNull();
     // The first try had not landed: saving is the step again.
-    expect(screen.getByText(/^Nicht gespeichert\. Heimro hat nachgesehen/)).toBeOnTheScreen();
+    expect(screen.getByText(NOT_SAVED)).toBeOnTheScreen();
     expect(screen.getByRole('button', { name: SAVE })).toBeOnTheScreen();
   });
 

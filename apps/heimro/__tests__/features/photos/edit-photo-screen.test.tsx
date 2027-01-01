@@ -29,6 +29,7 @@ const MISSING_ID = '01900000-0000-7000-8000-0000000000ff';
 const SAVE = 'Speichern';
 const CANCEL = 'Abbrechen';
 const NOTE = 'Notiz (freiwillig)';
+const NOT_SAVED = /^Heimro hat nachgesehen: Hier stehen Eingaben, die noch nicht gespeichert sind/;
 
 const COMMIT_FAILED = new DatabaseError({
   code: 'write-failed',
@@ -240,12 +241,33 @@ describe('EditPhotoScreen', () => {
     await save();
     await fireEvent.press(screen.getByRole('button', { name: 'Neu laden' }));
 
-    expect(screen.getByText(/^Nicht gespeichert\. Heimro hat nachgesehen/)).toBeOnTheScreen();
+    expect(screen.getByText(NOT_SAVED)).toBeOnTheScreen();
     expect(checkedStage()).toEqual(['Fertig']);
 
     await save();
 
     expect(store.photos()[0]?.stage).toBe('finished');
+    expect(router.back).toHaveBeenCalledTimes(1);
+  });
+
+  it('never says that nothing is stored after a save that landed, if more was typed (#753)', async () => {
+    const store = storeWithPhoto();
+    store.queueFailure({ kind: 'landThenFail', error: COMMIT_FAILED });
+    await renderScreen(store.access);
+
+    await choose('Fertig');
+    await save();
+    await typeNote('Neu');
+    await fireEvent.press(screen.getByRole('button', { name: 'Neu laden' }));
+
+    expect(store.photos()[0]).toMatchObject({ note: 'Steckdose links', stage: 'finished' });
+    expect(screen.getByText(NOT_SAVED)).toBeOnTheScreen();
+    expect(screen.queryByText(/^Nicht gespeichert|nicht übernommen/)).toBeNull();
+    expect(noteValue()).toBe('Neu');
+
+    await save();
+
+    expect(store.photos()[0]).toMatchObject({ note: 'Neu', stage: 'finished' });
     expect(router.back).toHaveBeenCalledTimes(1);
   });
 
@@ -265,7 +287,7 @@ describe('EditPhotoScreen', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Erneut versuchen' }));
 
     expect(store.calls).toHaveLength(1);
-    expect(screen.getByText(/^Nicht gespeichert\. Heimro hat nachgesehen/)).toBeOnTheScreen();
+    expect(screen.getByText(NOT_SAVED)).toBeOnTheScreen();
     expect(screen.getByRole('button', { name: SAVE })).toBeOnTheScreen();
   });
 

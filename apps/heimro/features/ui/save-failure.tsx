@@ -58,7 +58,7 @@ export function SaveFailure({ keys, texts, onRetry, onReload }: SaveFailureProps
   );
 }
 
-/** That "Neu laden" found the save not landed, already translated; null shows nothing. */
+/** That "Neu laden" found the input not stored, already translated; null shows nothing. */
 export function NotSavedNotice({ text }: { readonly text: string | null }) {
   if (text === null) return null;
   return (
