@@ -684,6 +684,7 @@ describe('after a restore with too little storage', () => {
     );
 
     it('leads to the lists if that one is gone, not to the file dialog (#723)', async () => {
+      safety = SAFETY;
       let isThere = true;
       const file = serviceWith({}).takeListedBackup;
       const app = await open({ takeListedBackup: (listed) => (isThere ? file(listed) : null) });
@@ -700,6 +701,11 @@ describe('after a restore with too little storage', () => {
       expect(
         screen.getByText(/liegt nicht mehr so auf dem Gerät.*gerade nicht lesen.*Steht es dort/),
       ).toBeOnTheScreen();
+      // #741: the text sends the user to the other ones, so none of them is proposed for deletion.
+      expect(screen.queryByText(new RegExp(`^${PROPOSAL}`))).toBeNull();
+      expect(noButton(DELETE_OFFER)).toBeNull();
+      expect(noButton(NEXT)).toBeNull();
+      expect(button('Speicher verwalten')).toBeEnabled();
       await press('Zur Liste der Backups');
 
       expect(scrollTo).toHaveBeenCalledTimes(1);

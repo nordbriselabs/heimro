@@ -13,7 +13,7 @@ export function keptBackupsOf(
   backups: readonly KeptBackupInput[],
   rest: {
     readonly furtherCopies?: readonly (Pick<KeptCopy, 'takenAt' | 'sizeInBytes'> &
-      Partial<Pick<KeptCopy, 'mayHoldMissingFiles'>>)[];
+      Partial<Pick<KeptCopy, 'mayHoldMissingFiles' | 'mayHoldFinishedPartial'>>)[];
     readonly mayHideCopies?: boolean;
   } = {},
 ): KeptManualBackups {
@@ -35,6 +35,7 @@ export function keptBackupsOf(
     furtherCopies: furtherCopies.map((copy) => ({
       keepReasons: [],
       mayHoldMissingFiles: false,
+      mayHoldFinishedPartial: false,
       ...copy,
       others: { backups: backups.length, furtherCopies: furtherCopies.length - 1 },
     })),

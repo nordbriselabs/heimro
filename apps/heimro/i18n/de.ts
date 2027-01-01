@@ -1734,7 +1734,8 @@ export const de = {
       storageFullListed:
         'Für die Wiederherstellung war auf dem Gerät zu wenig Speicher frei. Das Backup, das wiederhergestellt werden soll, nicht löschen: Heimro braucht es für den nächsten Versuch und schlägt es deshalb auch nicht vor.',
       // Instead of it if that one is gone, has changed or cannot be read right now (#719). In the last case it
-      // is still needed, so the advice to keep it stands under that condition.
+      // is still needed, so the advice to keep it stands under that condition. Without `offer`: that could
+      // propose the very one to choose now (#741).
       storageFullListedChanged:
         'Für die Wiederherstellung war auf dem Gerät zu wenig Speicher frei. Das Backup, das wiederhergestellt werden soll, liegt nicht mehr so auf dem Gerät, wie es in der Liste stand, oder Heimro kann es gerade nicht lesen. In der Liste nachsehen: Steht es dort noch, es behalten und die Wiederherstellung dort erneut starten. Sonst dort ein anderes Backup wählen.',
       fileStillChosen: 'Die Datei ist für den nächsten Versuch noch gewählt.',
@@ -1948,6 +1949,9 @@ export const de = {
         // Backups stay, but none that ends intact.
         leavesNoReadableBackup:
           'Achtung: Unter den Einträgen, die danach in der Liste bleiben, ist kein Backup, das Heimro gerade fehlerfrei lesen kann. Vielleicht lässt sich keiner davon wiederherstellen.',
+        // A `*.partial` next to the ZIP of a backup or a further copy that may be a finished backup (#741).
+        secondFile:
+          'Achtung: Zu diesem Eintrag gehört eine zweite Datei, die vielleicht ein vollständiges Backup ist. Das Löschen entfernt beide Dateien. Die zweite kann Heimro weder teilen noch wiederherstellen. Wird sie noch gebraucht, abbrechen und den Support kontaktieren.',
         forGood:
           'Das Löschen lässt sich nicht rückgängig machen. Was nur darin gespeichert ist, geht endgültig verloren.',
         // For every backup that can be shared: the app cannot know whether another one still reads it.
@@ -1955,6 +1959,9 @@ export const de = {
           'Falls dieses Backup gerade erst geteilt wurde: Erst löschen, wenn die Datei am Ziel angekommen ist, sonst könnte die Übertragung abbrechen.',
         shareFirst:
           'Soll etwas davon erhalten bleiben: abbrechen, das Backup teilen und an einem anderen Ort ablegen.',
+        // Instead of it below `secondFile`.
+        shareFirstWithoutSecondFile:
+          'Soll etwas davon erhalten bleiben: abbrechen, das Backup teilen und an einem anderen Ort ablegen. Die zweite Datei ist dabei nicht enthalten.',
         backupsStay_one: '{{count}} weiteres Backup bleibt auf diesem Gerät.',
         backupsStay_other: '{{count}} weitere Backups bleiben auf diesem Gerät.',
         copiesStay_one:
@@ -2884,7 +2891,7 @@ export const de = {
       // The guard does not say whether it is a photo or a document, so the text names both places. If the
       // photo screen never opened, neither has anything, and only a restart can help (#719).
       'photo-save-open':
-        'Ein neues Foto oder Dokument ist noch nicht fertig gespeichert. Es zuerst speichern oder verwerfen: Ein Foto wartet unter „Home“, ein Dokument unter „Dokumente“ oder „Home“ auf der Seite „Dokument hinzufügen“. Danach die Wiederherstellung erneut starten. Ist dort nichts davon zu sehen, kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren. Wichtiges deshalb vorher an einem anderen Ort notieren. Dann Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Heimro wieder öffnen und die Wiederherstellung erneut starten.',
+        'Ein neues Foto oder Dokument ist noch nicht fertig gespeichert. Es zuerst speichern oder verwerfen: Ein Foto wartet unter „Home“, ein Dokument unter „Dokumente“ oder „Home“ auf der Seite „Dokument hinzufügen“. Danach die Wiederherstellung erneut starten. Ist dort nichts davon zu sehen, kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Heimro wieder öffnen und die Wiederherstellung erneut starten.',
       'restore-running':
         'Eine andere Wiederherstellung läuft schon oder beginnt gerade. Warten, bis sie beendet ist, und Heimro so lange offen lassen. Danach die Wiederherstellung erneut starten, falls sie noch nötig ist.',
       'restore-recovery-failed':

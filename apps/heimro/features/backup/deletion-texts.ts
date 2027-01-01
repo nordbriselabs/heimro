@@ -33,6 +33,7 @@ export function deletionWarnings(facts: DeletionFacts, t: TFunction): readonly s
     ...(facts.mayBeOtherData ? [t('backup.delete.confirm.otherData')] : []),
     ...(facts.leavesOneWithoutMark ? [t('backup.delete.confirm.leavesOneWithoutMark')] : []),
     ...(facts.leavesNoReadableBackup ? [t('backup.delete.confirm.leavesNoReadableBackup')] : []),
+    ...(facts.mayHoldFinishedPartial ? [t('backup.delete.confirm.secondFile')] : []),
   ];
 }
 
@@ -47,6 +48,10 @@ export function deletionQuestion(
 ): Dialog<DeletionChoice> {
   const isBackup = facts.kind === 'backup';
   const warnings = deletionWarnings(facts, t);
+  // "Teilen" gives only the ZIP (#741).
+  const shareFirst = facts.mayHoldFinishedPartial
+    ? t('backup.delete.confirm.shareFirstWithoutSecondFile')
+    : t('backup.delete.confirm.shareFirst');
   const paragraphs = [
     t('backup.delete.confirm.entry', {
       name: nameOfEntry(facts, t),
@@ -55,7 +60,7 @@ export function deletionQuestion(
     ...(isBackup ? [] : [t('backup.delete.confirm.furtherCopy')]),
     ...warnings,
     t('backup.delete.confirm.forGood'),
-    ...(canShare && warnings.length > 0 ? [t('backup.delete.confirm.shareFirst')] : []),
+    ...(canShare && warnings.length > 0 ? [shareFirst] : []),
     ...(canShare ? [t('backup.delete.confirm.waitForArrival')] : []),
     stayingText(facts, t),
   ];

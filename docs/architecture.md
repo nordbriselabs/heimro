@@ -260,13 +260,14 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
     message on the backup screen proposes one backup at a time to delete (`use-deletion-offer.ts`). The order
     is in `deletion-offers.ts`: manual ones without protection, safety backups, protected ones last; among
     manual ones first those without `normal-mode.mark`, but that mark never counts before what was found in
-    the backup. What cannot be read right now is never proposed, and neither is `pending.zip` nor a damaged
-    ZIP next to a `*.partial` that may be a finished backup. The list names such a file next to any ZIP,
-    since a delete takes both (#719). The proposal is no delete of its own: the button asks and deletes as
-    the lists do (`ask-to-delete.ts`). From the result of a restore a button leads there, and the
-    next try uses the same file if its copy is still held. After a restore from the lists (#517) the backup it
-    was reading is never proposed (ADR-0014 §7.8), also on screens built anew. Support data
-    and shared copies never propose a delete.
+    the backup. What cannot be read right now is never proposed, and neither is `pending.zip` nor any
+    ZIP next to a `*.partial` that may be a finished backup. The list and the question before the delete name
+    such a file next to any ZIP, since a delete takes both (#719, #741). The proposal is no delete of its own:
+    the button asks and deletes as the lists do (`ask-to-delete.ts`). From the result of a
+    restore a button leads there, and the next try uses the same file if its copy is still held. After a
+    restore from the lists (#517) the backup it was reading is never proposed (ADR-0014 §7.8), also on screens
+    built anew. If that one is gone or unreadable, the message leads to the lists and proposes nothing (#741).
+    Support data and shared copies never propose a delete.
   - **What the screen shows (#496):** `kept-manual-backups.ts` only reads and gives every kept backup and
     every further copy with date, size, the reasons why a protected one stays, and the lists the delete
     needs. It works without an open database. If `backups/manual/` as a whole cannot be read, that is a

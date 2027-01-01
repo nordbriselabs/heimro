@@ -51,6 +51,7 @@ const FACTS: DeletionFacts = {
   fromNormalMode: true,
   leavesOneWithoutMark: false,
   leavesNoReadableBackup: false,
+  mayHoldFinishedPartial: false,
   others: { backups: 0, furtherCopies: 1 },
   mayHideCopies: false,
   isDataOpen: true,
