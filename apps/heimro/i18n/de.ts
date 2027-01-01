@@ -1984,8 +1984,9 @@ export const de = {
       // `moment` is the proposed one, `other` the one that stays.
       leavesOneFromNormalMode:
         'Das Backup vom {{other}} bleibt. Es wurde im normalen Betrieb von Heimro erstellt, das Backup vom {{moment}} nicht. Ob sich eines davon wirklich wiederherstellen lässt, zeigt sich erst beim Wiederherstellen.',
+      // Below `delete.confirm.leavesOneWithoutMark`, which has the warning.
       leavesOneWithoutMark:
-        'Achtung: Das Backup vom {{other}} bleibt. Es lässt sich mit dieser Version von Heimro vielleicht nicht wiederherstellen. Das Backup vom {{moment}} wurde dagegen im normalen Betrieb von Heimro erstellt.',
+        'Das Backup vom {{other}} bleibt. Es wurde nicht im normalen Betrieb von Heimro erstellt, das Backup vom {{moment}} dagegen schon.',
       next: 'Anderes Backup vorschlagen',
       tryAgain: 'Jetzt erneut versuchen.',
     },

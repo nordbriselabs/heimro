@@ -2,7 +2,8 @@
 // Synthetic data only.
 import { describe, expect, it } from '@jest/globals';
 
-import { deletionOffersOf } from '../../../services/backup/deletion-offers';
+import { deletionFactsOf } from '../../../services/backup/deletion-facts';
+import { deletionOffersOf, type FailedFacts } from '../../../services/backup/deletion-offers';
 import type { KeptManualBackups } from '../../../services/backup/kept-manual-backups';
 import type { SafetyBackupList } from '../../../services/backup/safety-backup-list';
 import { keptBackupsOf, type KeptBackupInput } from '../../../test-support/kept-backups';
@@ -20,13 +21,26 @@ const PROTECTED = { keepReasons: ['from-other-data'] } as const;
 const MISSING = { mayHoldMissingFiles: true } as const;
 const NO_SAFETY = safetyBackupsOf([]);
 
+const NONE_FAILED: FailedFacts = () => undefined;
+
 /** Each offer as a short name, in order. */
-function order(kept: KeptManualBackups | null, safety: SafetyBackupList | null = NO_SAFETY) {
-  return deletionOffersOf(kept, safety).map((offer) => {
+function order(
+  kept: KeptManualBackups | null,
+  safety: SafetyBackupList | null = NO_SAFETY,
+  failedFacts = NONE_FAILED,
+) {
+  return deletionOffersOf({ kept, safety, isDataOpen: true }, failedFacts).map((offer) => {
     if (offer.kind === 'manual') return offer.backup.takenAt;
-    return offer.entry.backup === 'safety' ? 'safety' : `kept ${offer.entry.backup.keptAt}`;
+    const { backup: name } = offer.facts.entry;
+    return name === 'safety' ? name : `kept ${name.keptAt}`;
   });
 }
+
+/** Each manual offer with the one it says stays. */
+const counterparts = (kept: KeptManualBackups) =>
+  deletionOffersOf({ kept, safety: NO_SAFETY, isDataOpen: true }, NONE_FAILED).map((offer) =>
+    offer.kind === 'manual' ? [offer.backup.takenAt, offer.counterpart?.takenAt ?? null] : null,
+  );
 
 describe('deletionOffersOf', () => {
   it('proposes the only backup', () => {
@@ -99,14 +113,66 @@ describe('deletionOffersOf', () => {
   it('names the newest one that stays and differs in the mark', () => {
     const kept = keptBackupsOf([backup(4, UNMARKED), backup(3), backup(2, UNMARKED)]);
 
-    const counterparts = deletionOffersOf(kept, NO_SAFETY).map((offer) =>
-      offer.kind === 'manual' ? [offer.backup.takenAt, offer.counterpart?.takenAt] : null,
-    );
-
-    expect(counterparts).toEqual([
+    expect(counterparts(kept)).toEqual([
       [2, 3],
       [4, 3],
       [3, 4],
     ]);
+  });
+
+  it.each([
+    [
+      'unreadable',
+      UNREADABLE,
+      [
+        [3, 1],
+        [1, 3],
+      ],
+    ],
+    [
+      'not intact',
+      CUT_SHORT,
+      [
+        [2, null],
+        [3, 1],
+        [1, 3],
+      ],
+    ],
+  ] as const)('never names one that is %s, but an older intact one', (_, broken, expected) => {
+    const kept = keptBackupsOf([backup(3, UNMARKED), backup(2, broken), backup(1)]);
+
+    expect(counterparts(kept)).toEqual(expected);
+  });
+
+  it.each([UNREADABLE, CUT_SHORT])('names none if only a broken one differs: %o', (broken) => {
+    const kept = keptBackupsOf([backup(2, UNMARKED), backup(1, broken)]);
+
+    expect(counterparts(kept).at(-1)).toEqual([2, null]);
+  });
+
+  it.each(['mayBeOtherData', 'mayHoldMissingFiles'] as const)(
+    'keeps one last whose failed delete said %s, also if its markers are gone',
+    (warning) => {
+      const kept = keptBackupsOf([backup(2), backup(1, UNMARKED)]);
+      const facts = deletionFactsOf(kept, 1, { isDataOpen: true });
+      const failed: FailedFacts = (takenAt) =>
+        takenAt === 1 && facts !== null ? { ...facts, [warning]: true } : undefined;
+
+      expect(order(kept, safetyBackupsOf([{ backup: 'safety' }]), failed)).toEqual([
+        2,
+        'safety',
+        1,
+      ]);
+    },
+  );
+
+  it('still counts a mark that a failed delete took', () => {
+    const kept = keptBackupsOf([backup(2), backup(1)]);
+    const facts = deletionFactsOf(kept, 1, { isDataOpen: true });
+    const now = keptBackupsOf([backup(2, UNMARKED), backup(1, UNMARKED)]);
+
+    expect(
+      order(now, NO_SAFETY, (takenAt) => (takenAt === 1 ? (facts ?? undefined) : undefined)),
+    ).toEqual([2, 1]);
   });
 });

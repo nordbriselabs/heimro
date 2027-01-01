@@ -234,11 +234,101 @@ describe('after a backup with too little storage', () => {
 
     expect(screen.getByText(new RegExp(`^${PROPOSAL}Backup vom ${FIRST}`))).toBeOnTheScreen();
     expect(
-      screen.getByText(
-        new RegExp(`^Achtung: Das Backup vom ${SECOND} bleibt.*vielleicht nicht.*${FIRST} wurde`),
-      ),
+      screen.getByText(/^Achtung: .*mit dieser Version von Heimro vielleicht nicht jedes/),
+    ).toBeOnTheScreen();
+    expect(
+      screen.getByText(new RegExp(`^Das Backup vom ${SECOND} bleibt.*${FIRST} dagegen schon`)),
     ).toBeOnTheScreen();
     await press(NEXT);
+    expect(screen.getByText(new RegExp(`^${PROPOSAL}Backup vom ${SECOND}`))).toBeOnTheScreen();
+  });
+
+  const IN_NORMAL_MODE = /im normalen Betrieb/;
+  const NONE_READABLE = /^Achtung: .*ist kein Backup, das Heimro gerade fehlerfrei lesen kann/;
+
+  it.each([
+    ['cannot be read right now', { shareablePath: null }, 0],
+    ['is not intact', { shareablePath: null, isNotIntact: true }, 1],
+  ])('warns before the last readable one if the marked one %s', async (_, broken, pages) => {
+    kept = keptBackupsOf([UNMARKED, { ...MARKED, ...broken }]);
+    await failBackup();
+    for (let page = 0; page < pages; page += 1) {
+      // The broken one, whose mark speaks for nothing.
+      expect(screen.getByText(new RegExp(`^${PROPOSAL}Backup vom ${FIRST}`))).toBeOnTheScreen();
+      expect(screen.queryByText(/wurde.*im normalen Betrieb/)).toBeNull();
+      await press(NEXT);
+    }
+
+    expect(screen.getByText(new RegExp(`^${PROPOSAL}Backup vom ${SECOND}`))).toBeOnTheScreen();
+    expect(screen.getByText(NONE_READABLE)).toBeOnTheScreen();
+    expect(screen.queryByText(/^Das Backup vom .* bleibt/)).toBeNull();
+  });
+
+  it('names an older intact marked one that stays, not the newest one that is broken', async () => {
+    kept = keptBackupsOf([{ takenAt: SECOND_MS + 1, shareablePath: null }, UNMARKED, MARKED]);
+
+    await failBackup();
+
+    expect(screen.getByText(new RegExp(`^Das Backup vom ${FIRST} bleibt`))).toBeOnTheScreen();
+    expect(screen.queryByText(NONE_READABLE)).toBeNull();
+  });
+
+  it('shows every warning of the question already in the proposal', async () => {
+    kept = keptBackupsOf([
+      { ...UNMARKED, shareablePath: null },
+      { ...MARKED, keepReasons: ['may-hold-missing-files', 'from-other-data'] },
+    ]);
+    await failBackup();
+    await press(DELETE_OFFER);
+
+    const warnings = (alert.last().message ?? '')
+      .split('\n\n')
+      .filter((paragraph) => paragraph.startsWith('Achtung'));
+
+    expect(warnings).toHaveLength(4);
+    for (const warning of warnings) expect(screen.getByText(warning)).toBeOnTheScreen();
+  });
+
+  it('warns if no readable backup stays after a safety backup', async () => {
+    kept = keptBackupsOf([{ ...MARKED, shareablePath: null }]);
+    safety = SAFETY;
+
+    await failBackup();
+
+    expect(screen.getByText(NONE_READABLE)).toBeOnTheScreen();
+    expect(screen.queryByText(IN_NORMAL_MODE)).toBeNull();
+  });
+
+  it('keeps the warning and the place of a protected one whose delete failed', async () => {
+    const other = /^Achtung: Diese Kopie stammt vielleicht aus/;
+    kept = keptBackupsOf([{ ...UNMARKED, keepReasons: ['from-other-data'] }, MARKED]);
+    deleteBackup.mockImplementation(() => {
+      // The markers are gone, the ZIP is not.
+      kept = BOTH;
+      return Promise.resolve({ status: 'done', remains: 'zip' });
+    });
+    await failBackup();
+    await press(NEXT);
+    await press(DELETE_OFFER);
+    await alert.press('Löschen');
+    await settle();
+
+    expect(screen.getByText(new RegExp(`^${PROPOSAL}Backup vom ${SECOND}`))).toBeOnTheScreen();
+    expect(screen.getByText(other)).toBeOnTheScreen();
+    // The first one is that of the message; the list repeats the delete.
+    await fireEvent.press(screen.getAllByRole('button', { name: RETRY })[0]!);
+    await settle();
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(new RegExp(`^${PROPOSAL}Backup vom ${FIRST}`))).toBeOnTheScreen();
+  });
+
+  it('starts with the first choice again at the next try', async () => {
+    await failBackup();
+    await press(NEXT);
+
+    await press(RETRY);
+
+    expect(create).toHaveBeenCalledTimes(2);
     expect(screen.getByText(new RegExp(`^${PROPOSAL}Backup vom ${SECOND}`))).toBeOnTheScreen();
   });
 
@@ -494,6 +584,20 @@ describe('after a restore with too little storage', () => {
     await press(LEAD_TO_OFFER);
     expect(screen.queryByText(TRY_AGAIN)).toBeNull();
     expect(screen.getByText(new RegExp(`^${PROPOSAL}Backup vom ${FIRST}`))).toBeOnTheScreen();
+  });
+
+  it('starts with the first choice again after the next restore', async () => {
+    await open();
+    await failRestore();
+    await press(LEAD_TO_OFFER);
+    await press(NEXT);
+
+    await press(RETRY);
+    await alert.press('Ersetzen');
+    await settle();
+    await press(LEAD_TO_OFFER);
+
+    expect(screen.getByText(new RegExp(`^${PROPOSAL}Backup vom ${SECOND}`))).toBeOnTheScreen();
   });
 
   it('asks for the file again if the restore built the screens anew', async () => {

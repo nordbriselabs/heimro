@@ -219,3 +219,19 @@ ADR-0034 §5 stay unchanged; new ones are added.
 - Re-examine if users report many protected backups, or when files can be fetched back from an old
   backup. Once `syncToStorage` is on `main` and accepts files in `backups/`, sync each `keep.mark`
   before the rename.
+
+## Addendum 2027-01-01: the order of the offer when storage is full (#291)
+
+Section 4 and [ADR-0034](0034-safe-mode-backup-keeps-the-last-normal-mode-backup.md) §4 say which backup the app offers
+to delete first. Within the manual backups that are not protected, two rules now come before "the unmarked one first,
+whatever the dates":
+
+1. **One that may hold the last copy of a missing file comes after those that do not,** marked or not. A file can go
+   missing after the last backup, and then no backup has a `keep.mark` for it yet (#692).
+2. **One that was read and provably does not end intact comes before the intact ones,** marked or not. The app cannot
+   restore it, and the mark never says that the ZIP was checked (ADR-0054, addendum of #402, remaining risk 5).
+
+The protected ones stay last, after the safety backups, and the two rules order them among themselves too. A backup whose
+delete failed counts as protected if its question warned of missing files or other data: its `keep.mark` may be gone while
+the ZIP is still there. A backup that cannot be read right now is not offered, and the offer never names one that the app
+cannot read as the one that stays. This changes only the order of an offer; what the app keeps on its own stays as decided.

@@ -10,10 +10,14 @@ import { useTranslation } from 'react-i18next';
 
 import { deletionOffersOf, type DeletionOffer } from '../../services/backup/deletion-offers';
 import { askToDeleteManual, askToDeleteSafety, type ShownBackups } from './ask-to-delete';
-import { deletionMessage, nameOfEntry } from './deletion-texts';
+import { deletionMessage, deletionWarnings, nameOfEntry } from './deletion-texts';
 import type { MessageButton } from './message-box';
 import { momentOf } from './moment';
-import { namesOfSafetyBackups, safetyDeletionMessage } from './safety-deletion-texts';
+import {
+  namesOfSafetyBackups,
+  safetyDeletionMessage,
+  safetyDeletionWarnings,
+} from './safety-deletion-texts';
 import { sizeText } from './size-text';
 import type { Deletion } from './use-deletion';
 import type { SafetyDeletion } from './use-safety-deletion';
@@ -36,6 +40,8 @@ export interface DeletionOfferView {
   readonly lines: readonly string[];
   /** Empty without a proposal. */
   readonly buttons: readonly MessageButton[];
+  /** Goes back to the first choice, for a new backup or restore. */
+  readonly restart: () => void;
 }
 
 export function useDeletionOffer(options: DeletionOfferOptions): DeletionOfferView {
@@ -43,30 +49,30 @@ export function useDeletionOffer(options: DeletionOfferOptions): DeletionOfferVi
   const { t } = useTranslation();
   /** The one the user went on to; the first one as long as that is null or gone. */
   const [chosen, setChosen] = useState<string | null>(null);
-  const offers = deletionOffersOf(shown.kept, shown.safety);
+  const restart = (): void => setChosen(null);
+  const offers = deletionOffersOf(shown, deletion.failedFacts);
   const index = Math.max(
     offers.findIndex((offer) => keyOf(offer) === chosen),
     0,
   );
   const offer = offers[index];
   const ended = endLines(options, t);
-  if (offer === undefined) return { hasBackup: false, lines: ended, buttons: [] };
+  if (offer === undefined) return { hasBackup: false, lines: ended, buttons: [], restart };
 
   const name = nameOf(offer, shown, t);
-  // As in the question: the last copy of everything is that of each photo too (#698).
-  const notOpen = shown.isDataOpen ? [] : [t('backup.delete.confirm.dataNotOpen')];
   const ask = (): void => {
     if (offer.kind === 'manual') {
       askToDeleteManual(shown, offer.backup.takenAt, { deletion, t });
     } else {
-      askToDeleteSafety(shown, offer.entry, { name, deletion: safetyDeletion });
+      askToDeleteSafety(shown, offer.facts.entry, { name, deletion: safetyDeletion });
     }
   };
   const next = offers[(index + 1) % offers.length];
   const showNext = (): void => setChosen(next === undefined ? null : keyOf(next));
   return {
+    restart,
     hasBackup: true,
-    lines: [...ended, ...offerLines(offer, { name, notOpen }, t)],
+    lines: [...ended, ...offerLines(offer, name, t)],
     buttons: [
       {
         key: 'delete-offer',
@@ -83,7 +89,7 @@ export function useDeletionOffer(options: DeletionOfferOptions): DeletionOfferVi
 
 function keyOf(offer: DeletionOffer): string {
   if (offer.kind === 'manual') return `manual-${offer.backup.takenAt}`;
-  const { backup } = offer.entry;
+  const { backup } = offer.facts.entry;
   return backup === 'safety' ? backup : `kept-${backup.keptAt}`;
 }
 
@@ -93,43 +99,30 @@ function nameOf(offer: DeletionOffer, { safety }: ShownBackups, t: TFunction): s
     return nameOfEntry({ kind: 'backup', takenAt: offer.backup.takenAt }, t);
   }
   const entries = safety?.status === 'read' ? safety.entries : [];
-  return namesOfSafetyBackups(entries, t)[entries.indexOf(offer.entry)] ?? '';
+  return namesOfSafetyBackups(entries, t)[entries.indexOf(offer.facts.entry)] ?? '';
 }
 
-/** What the user has to know before the question: which one it is, and what would be lost or stay. */
-function offerLines(
-  offer: DeletionOffer,
-  { name, notOpen }: { readonly name: string; readonly notOpen: readonly string[] },
-  t: TFunction,
-): readonly string[] {
+/** What the user has to know before the question: which one it is, its warnings, and the one that stays. */
+function offerLines(offer: DeletionOffer, name: string, t: TFunction): readonly string[] {
   const proposal = (sizeInBytes: number | null): string =>
     t('backup.offer.proposal', { name, size: sizeText(sizeInBytes, t) });
   if (offer.kind === 'safety') {
-    const { sizeInBytes, date, canShareAndRestore } = offer.entry;
     return [
-      proposal(sizeInBytes),
-      ...(date?.kind === 'set-aside' ? [t('backup.safety.list.setAsideNote')] : []),
-      ...(canShareAndRestore ? [] : [t('backup.safety.list.unusable')]),
-      t('backup.safety.delete.content'),
-      ...notOpen,
+      proposal(offer.facts.entry.sizeInBytes),
+      ...safetyDeletionWarnings(offer.facts, t),
       t('backup.delete.confirm.forGood'),
     ];
   }
-  const { backup, counterpart } = offer;
-  const mayBeOtherData = backup.keepReasons.some((reason) => reason !== 'may-hold-missing-files');
+  const { backup, facts, counterpart } = offer;
   return [
     proposal(backup.sizeInBytes),
     ...(backup.isNotIntact ? [t('backup.offer.notIntact')] : []),
-    ...notOpen,
-    ...(backup.mayHoldMissingFiles && notOpen.length === 0
-      ? [t('backup.delete.confirm.missingFiles')]
-      : []),
-    ...(mayBeOtherData ? [t('backup.delete.confirm.otherData')] : []),
+    ...deletionWarnings(facts, t),
     ...(counterpart === null
       ? []
       : [
           t(
-            backup.fromNormalMode
+            facts.fromNormalMode
               ? 'backup.offer.leavesOneWithoutMark'
               : 'backup.offer.leavesOneFromNormalMode',
             { moment: momentOf(backup.takenAt, t), other: momentOf(counterpart.takenAt, t) },

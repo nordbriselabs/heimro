@@ -111,6 +111,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
     onBegin: () => {
       deletion.clear();
       safetyDeletion.clear();
+      deletionOffer.restart();
     },
     onSafetyCopy: (copy) => safetyBackup.noteCopy(copy),
     onEnded: reload,
@@ -172,6 +173,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
     deletion.clear();
     safetyDeletion.clear();
     folderDeletion.clear();
+    deletionOffer.restart();
     create();
   };
   const manageStorage = useManageStorage(service.openStorageSettings, ask);
