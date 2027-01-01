@@ -692,6 +692,55 @@ describe('a transfer from before the screen was opened', () => {
     expect(screen.queryByText(WAIT_IF_SHARED)).toBeNull();
   });
 
+  // #700: only closing the app helps then, and there is no button for a new backup.
+  it('is no longer named once a new backup needs a restart', async () => {
+    await open([keptBackupsOf([FIRST])], {
+      create: () => Promise.resolve({ status: 'restart-required' }),
+    });
+    expect(screen.getByText(WAIT_IF_SHARED)).toBeOnTheScreen();
+
+    await press(CREATE);
+
+    expect(noButton(CREATE)).toBeNull();
+    expect(noButton(RETRY)).toBeNull();
+    expect(button(SHARE_FIRST)).toBeOnTheScreen();
+    expect(screen.queryByText(WAIT_IF_SHARED)).toBeNull();
+    // Nor for one shared from the list now.
+    await press(SHARE_FIRST);
+    expect(screen.queryByText(WAIT)).toBeNull();
+  });
+
+  it('is still named where a blocked backup can be tried again', async () => {
+    const blocked: CreateBackupOutcome = {
+      status: 'cleanup-failed',
+      code: 'leftoverCleanupFailed',
+      failedSteps: ['pending-zip'],
+    };
+    await open([keptBackupsOf([FIRST])], { create: () => Promise.resolve(blocked) });
+
+    await press(CREATE);
+
+    expect(button(RETRY)).toBeOnTheScreen();
+    expect(screen.getByText(WAIT_IF_SHARED)).toBeOnTheScreen();
+  });
+
+  // #700: until then nobody knows whether there is a backup, and without one the advice would be wrong.
+  it.each<[string, KeptManualBackups, number]>([
+    ['named then if there is a backup', keptBackupsOf([FIRST]), 1],
+    ['never named if there is none', keptBackupsOf([]), 0],
+  ])('is not named before the list was read, and %s', async (_case, kept, advice) => {
+    const first = deferred<KeptManualBackups>();
+    await open([], { keptBackups: () => first.promise });
+
+    expect(screen.getByText(/^Heimro sucht nach Backups/)).toBeOnTheScreen();
+    expect(button(CREATE)).toBeEnabled();
+    expect(screen.queryByText(WAIT_IF_SHARED)).toBeNull();
+
+    first.resolve(kept);
+    await settle();
+    expect(screen.queryAllByText(WAIT_IF_SHARED)).toHaveLength(advice);
+  });
+
   it('is still named after a new backup that left the old one, also if its message offers it', async () => {
     const unprotectedBackups = { count: 1, takenAt: FIRST_MS, shareablePath: zipOf(FIRST_MS) };
     const outcome: CreateBackupOutcome = {
