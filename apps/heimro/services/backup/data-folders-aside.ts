@@ -92,7 +92,7 @@ export interface ReadDataFoldersAsideOptions {
 const STEP = 'data-folders-aside';
 
 /** The names a restore gives its folders; each stays only if it could not be renamed. */
-const FIRST_NAMES: readonly string[] = [
+export const FIRST_NAMES: readonly string[] = [
   DATA_PREVIOUS_FOLDER,
   DATA_FAILED_FOLDER,
   DATA_DISCARD_FOLDER,

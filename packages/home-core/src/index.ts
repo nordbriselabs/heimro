@@ -23,6 +23,7 @@ export {
   selectPurgedFilesToDelete,
   SQLITE_HEADER_BYTES,
   STORAGE_RESERVE_BYTES,
+  storedRestoreNumberOf,
   storedZipCentralHeader,
   storedZipEndRecords,
   storedZipLocalHeader,
