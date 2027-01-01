@@ -107,6 +107,9 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
   const scrollView = useRef<ComponentRef<typeof ScrollView>>(null);
   /** Where the section of the restore starts if it stands below the lists. */
   const restoreSectionTop = useRef(0);
+  /** Where the lists start: the manual backups, with the safety backups below. */
+  const listsTop = useRef(0);
+  const showLists = (): void => scrollView.current?.scrollTo({ y: listsTop.current });
   const restore = useRestore({
     service,
     ask,
@@ -124,6 +127,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
       safetyList.refresh();
     },
     onShowTop: () => scrollView.current?.scrollTo({ y: 0 }),
+    onShowLists: showLists,
     onShowMessage: () => {
       const y = offered === 'without-data' ? restoreSectionTop.current : 0;
       scrollView.current?.scrollTo({ y });
@@ -245,6 +249,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
       disabled={blocksRestore}
       manageStorage={manageStorage}
       deletionOffer={deletionOffer}
+      showLists={showLists}
     />
   );
 
@@ -293,17 +298,23 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
         </View>
       ) : null}
       {offered === 'replace' ? restoreSection : null}
-      <KeptBackupsSection
-        state={keptBackups}
-        progress={progress}
-        zipsInMessage={zipsInMessage}
-        deletion={deletion}
-        disabled={isBusy || copyBusy || isSharing || isDeleting}
-        canCreate={allowsOpenData(view)}
-        isDataOpen={isDataOpen}
-        onShare={share}
-        onRestore={restoreListed}
-      />
+      <View
+        onLayout={({ nativeEvent }) => {
+          listsTop.current = nativeEvent.layout.y;
+        }}
+      >
+        <KeptBackupsSection
+          state={keptBackups}
+          progress={progress}
+          zipsInMessage={zipsInMessage}
+          deletion={deletion}
+          disabled={isBusy || copyBusy || isSharing || isDeleting}
+          canCreate={allowsOpenData(view)}
+          isDataOpen={isDataOpen}
+          onShare={share}
+          onRestore={restoreListed}
+        />
+      </View>
       <SafetyBackupsSection
         state={safetyList}
         keptBackups={{ kept: keptBackups.kept, isDataOpen }}

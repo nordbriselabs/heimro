@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { router } from 'expo-router';
+import { ScrollView } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { BackupScreen } from '../../../features/backup/backup-screen';
@@ -917,6 +918,82 @@ describe('a backup of the lists (#517)', () => {
     expect(screen.getByText(RUNNING)).toBeOnTheScreen();
     expect(pickFile).not.toHaveBeenCalled();
     expect(JSON.stringify([screen.toJSON(), alert.shown()])).not.toContain('/documents');
+  });
+
+  // Also if it is the only one, so that nobody restores another one than the one meant (#723).
+  it.each([RESTORE_MANUAL, RESTORE_SAFETY, RESTORE_KEPT])(
+    'names the chosen one as its list does: %s',
+    async (label) => {
+      await withSafety();
+
+      await press(label);
+
+      const name = label.replace(' wiederherstellen', '');
+      expect(alert.last().message).toContain(`Ausgewählt ist: ${name}.`);
+      expect(screen.getByText(name)).toBeOnTheScreen();
+    },
+  );
+
+  it('names it with its number, or if the list cannot be read any more without', async () => {
+    const twice = safetyBackupsOf([SAFETY, KEPT, { backup: { keptAt: TAKEN_AT + 1 } }]);
+    const safetyBackups = jest
+      .fn<BackupService['safetyBackups']>()
+      .mockResolvedValue({ status: 'unreadable' })
+      .mockResolvedValueOnce(twice)
+      .mockResolvedValueOnce(twice);
+    await renderApp({ safetyBackups });
+    const name = RESTORE_KEPT.replace(' wiederherstellen', '');
+
+    await press(`${name} (Nr. 2) wiederherstellen`);
+    expect(alert.last().message).toContain(`Ausgewählt ist: ${name} (Nr. 2).`);
+    await alert.press(CANCEL);
+    await settle();
+    await press(`${name} (Nr. 2) wiederherstellen`);
+    expect(alert.last().message).toContain(`Ausgewählt ist: ${name}.`);
+  });
+
+  it('names one without a known date as its list does', async () => {
+    const takenAt = Number.MAX_SAFE_INTEGER;
+    await renderApp({
+      keptBackups: () => Promise.resolve(keptBackupsOf([{ takenAt, shareablePath: MANUAL_ZIP }])),
+    });
+
+    await press('Backup vom unbekannten Datum wiederherstellen');
+
+    expect(alert.last().message).toContain('Ausgewählt ist: Backup, Datum unbekannt.');
+    expect(screen.getByText('Backup, Datum unbekannt')).toBeOnTheScreen();
+  });
+
+  it.each([1, 2])('leads to the lists if it could not be read, failure %s', async (times) => {
+    const scrollTo = jest.spyOn(ScrollView.prototype, 'scrollTo').mockImplementation(() => {});
+    const keptBackups = jest.fn(() =>
+      Promise.resolve(keptBackupsOf([{ takenAt: TAKEN_AT, shareablePath: MANUAL_ZIP }])),
+    );
+    await renderApp({ keptBackups });
+    let list = screen.getByText('Backups auf diesem Gerät').parent;
+    while (list !== null && list.props.onLayout === undefined) list = list.parent;
+    if (list === null) throw new Error('test: no list');
+    await fireEvent(list, 'layout', { nativeEvent: { layout: { y: 555 } } });
+    await press(RESTORE_MANUAL);
+    await alert.press(REPLACE);
+    await settle();
+    if (times === 2) {
+      await endRestore(FILE_UNREADABLE);
+      await press(RETRY);
+    }
+    const reads = keptBackups.mock.calls.length;
+    scrollTo.mockClear();
+
+    await endRestore(FILE_UNREADABLE);
+    expect(noButton(PICK_AGAIN)).toBeNull();
+    expect(noButton('Andere Kopie wählen')).toBeNull();
+    await press('Zur Liste der Backups');
+
+    expect(scrollTo.mock.calls).toEqual([[{ y: 555 }]]);
+    expect(pickFile).not.toHaveBeenCalled();
+    expect(shownRestore()).toBeNull();
+    expect(keptBackups.mock.calls.length).toBeGreaterThan(reads);
+    expect(button(RESTORE_MANUAL)).toBeEnabled();
   });
 
   it('says before that a later backup is there', async () => {

@@ -40,7 +40,7 @@ export interface RestoreResultMessage extends Texts {
 
 /** Maps a restore that has ended to its message. */
 export function restoreResultMessage(
-  { result, withoutData, failures }: EndedRestore,
+  { result, withoutData, actions, failures }: EndedRestore,
   deps: RestoreEndTextDeps,
 ): RestoreResultMessage {
   if (result === null) return { ...endTexts(null, withoutData, deps), diagnosis: undefined };
@@ -57,8 +57,10 @@ export function restoreResultMessage(
     case 'failed': {
       const count = failures ?? { code: outcome.failure.code, times: 1 };
       const isDataOpen = database?.status.kind === 'ready';
+      // Only the caller knows where the backup came from, and passes this for one of the lists alone.
+      const isListed = actions['pick-from-list'] !== undefined;
       return {
-        ...restoreFailureMessage(outcome, { count, isDataOpen }, deps),
+        ...restoreFailureMessage(outcome, { count, isDataOpen, isListed }, deps),
         diagnosis: failedRestoreDiagnosis(outcome),
       };
     }
@@ -78,7 +80,7 @@ export function restoreResultMessage(
 /**
  * Whether the message about `result` has "Erneut versuchen", so that the copy of the picked file is still
  * needed (`ChosenBackupFile.restore`). Asks the message itself: the two can never disagree. How often it
- * failed changes the order of the buttons, never this.
+ * failed and whether it is a backup of the lists change other buttons, never this.
  */
 export function offersRetry(
   { result, withoutData }: Pick<EndedRestore, 'result' | 'withoutData'>,

@@ -34,6 +34,8 @@ export type RestoreFailureAction =
   | 'pick-again'
   | 'pick-other-copy'
   | 'pick-other-file'
+  /** Leads to the lists of the backup screen, in place of `pick-again` for a backup of them (#723). */
+  | 'pick-from-list'
   | 'update-app'
   | 'manage-storage'
   /** Leads to the proposal of a backup to delete; the caller leaves it out if there is none (#291). */
@@ -61,6 +63,8 @@ export interface RestoreFailureContext {
   readonly count: RestoreFailureCount;
   /** Whether the app has its data open now (`LiveRestoreResult.database` is ready). */
   readonly isDataOpen: boolean;
+  /** Whether the restore read a backup of the lists (#517) and not a file from the file dialog. */
+  readonly isListed: boolean;
 }
 
 /** What the texts are built with. */
@@ -140,7 +144,7 @@ function partsOf(
   const isAgain = context.count.times > 1;
   switch (failed.step) {
     case 'R1-R7':
-      return preparationParts(failed.failure, isAgain, deps);
+      return preparationParts(failed.failure, isAgain, context.isListed, deps);
     case 'R8':
       return safetyParts(failed, context, deps);
     case 'R9':
@@ -158,6 +162,8 @@ type Kind =
   | 'migration'
   | 'check'
   | 'picked-file'
+  /** The same for a backup of the lists. */
+  | 'listed-backup'
   | 'device'
   | 'marker';
 
@@ -169,6 +175,8 @@ type NextText =
   | 'copyOrUpdate'
   | 'copyFirst'
   | 'pickAgain'
+  | 'listFirst'
+  | 'listAgain'
   | 'copyLast'
   | 'retry'
   | 'retryOrSupport';
@@ -212,6 +220,11 @@ const STEPS: Readonly<Record<Kind, Readonly<Record<'first' | 'again', Steps>>>> 
   'picked-file': {
     first: { next: 'pickAgain', actions: ['pick-again', 'retry'] },
     again: COPY_FIRST,
+  },
+  // The file dialog does not show the lists (ADR-0030, addendum of #723).
+  'listed-backup': {
+    first: { next: 'listFirst', actions: ['pick-from-list', 'retry'] },
+    again: { next: 'listAgain', actions: ['pick-from-list', 'retry', ...WAYS_OUT] },
   },
   // Another copy would fail the same way, so it never comes first (ADR-0030 §2.4).
   device: {
@@ -262,6 +275,7 @@ const CORRUPTED_KIND: Readonly<Record<BackupCorruptedReason, 'corrupted' | 'not-
 function preparationParts(
   failure: RestorePreparationFailure,
   isAgain: boolean,
+  isListed: boolean,
   deps: RestoreFailureTextDeps,
 ): Parts {
   const { t } = deps;
@@ -291,7 +305,8 @@ function preparationParts(
     case 'backup-too-large':
       return stepParts('check', isAgain, t);
     case 'restore-staging-failed':
-      return stepParts(failure.source === 'picked-file' ? 'picked-file' : 'device', isAgain, t);
+      if (failure.source !== 'picked-file') return stepParts('device', isAgain, t);
+      return stepParts(isListed ? 'listed-backup' : 'picked-file', isAgain, t);
   }
 }
 

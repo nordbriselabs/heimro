@@ -16,6 +16,8 @@ export type RestoreFollowUp =
   | { readonly kind: 'choose-file' }
   /** Shows the backups, which can be shared there. */
   | { readonly kind: 'show-backups' }
+  /** Brings the lists into view, to choose a backup there again (#723). */
+  | { readonly kind: 'show-lists' }
   /** Asks again and restores a backup of the lists (#517). */
   | { readonly kind: 'restore-listed'; readonly listed: ListedBackup }
   /**

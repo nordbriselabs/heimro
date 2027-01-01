@@ -9,6 +9,7 @@ import type { ListedBackup } from '../../../services/backup/listed-backup';
 import {
   confirmRestore,
   type ConfirmRestoreOptions,
+  type ListedToConfirm,
 } from '../../../services/backup/restore-confirmation';
 import { SafetyBackupCopyError } from '../../../services/backup/safety-backup-copy';
 import type {
@@ -229,7 +230,7 @@ describe('before restoring a backup of the lists (#517)', () => {
     ],
   ])('says whether the lists have a later one: %s', async (_, backup, kept, list, expected) => {
     const { shown } = await run(list, ['cancel'], {
-      listed: { backup, readKeptBackups: () => Promise.resolve(kept) },
+      listed: { backup, nameIn: () => 'Name', readKeptBackups: () => Promise.resolve(kept) },
     });
 
     const text = textOf(shown[0]);
@@ -238,6 +239,33 @@ describe('before restoring a backup of the lists (#517)', () => {
     );
     expect(text).toContain('Das Backup ersetzt die Daten, die jetzt in Heimro sind');
     expect(text).not.toContain('secret');
+  });
+
+  // Who tapped the wrong one sees it, also without a later one (#723).
+  it.each<[string, ListedBackup, boolean]>([
+    ['a manual one', MANUAL, false],
+    ['safety.zip', SAFETY, false],
+    ['safety.zip without a date', UNDATED, false],
+    ['one set aside, whose date is not that of its data', SET_ASIDE, true],
+  ])('names the chosen one in every question with "Ersetzen": %s', async (_, backup, hasNote) => {
+    const list = read(ENTRY, KEPT);
+    const nameIn = jest.fn<ListedToConfirm['nameIn']>(() => 'Name in der Liste');
+    const { shown } = await run(list, ['share', 'cancel'], {
+      listed: { backup, nameIn, readKeptBackups: () => Promise.resolve(manual()) },
+    });
+
+    expect(nameIn).toHaveBeenCalledWith(list);
+    expect(shown).toHaveLength(2);
+    for (const dialog of shown) {
+      expect(textOf(dialog)).toContain('Ausgewählt ist: Name in der Liste.');
+      expect(textOf(dialog).includes('Die Daten darin können älter sein.')).toBe(hasNote);
+    }
+  });
+
+  it('names none for a picked file', async () => {
+    const { shown } = await run(read(), ['cancel']);
+
+    expect(textOf(shown[0])).not.toContain('Ausgewählt ist');
   });
 });
 

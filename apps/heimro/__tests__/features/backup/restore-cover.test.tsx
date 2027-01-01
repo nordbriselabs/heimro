@@ -55,7 +55,10 @@ const ACTIONS: Required<RestoreCallerActions> = {
   'empty-trash': () => void calls.push('empty-trash'),
   'share-backups': () => void calls.push('share-backups'),
   'share-support-data': () => void calls.push('share-support-data'),
+  'pick-from-list': () => void calls.push('pick-from-list'),
 };
+/** Those of a picked file; only a backup of the lists has the other one. */
+const { 'pick-from-list': pickFromList, ...FILE_ACTIONS } = ACTIONS;
 
 let progress: RestoreProgress;
 let end: (result: LiveRestoreResult) => void;
@@ -66,7 +69,7 @@ interface StartOptions {
   readonly withoutData?: boolean;
 }
 
-const startRestore = ({ actions = ACTIONS, withoutData = false }: StartOptions = {}) =>
+const startRestore = ({ actions = FILE_ACTIONS, withoutData = false }: StartOptions = {}) =>
   act(() => {
     void runShownRestore(
       (told) => {
@@ -449,6 +452,18 @@ describe('the buttons of a result', () => {
       expect(calls.splice(0)).toEqual([action]);
       expect(screen.getByText('Home')).toBeOnTheScreen();
     }
+  });
+
+  it('lead to the lists only for a backup of them that could not be read (#723)', async () => {
+    await renderCover();
+    await showEnd(failed('restore-staging-failed'), {
+      actions: { ...FILE_ACTIONS, 'pick-from-list': pickFromList },
+    });
+    expect(buttonNames()).toEqual(['Zur Liste der Backups', 'Erneut versuchen', 'Weiter']);
+
+    await press('Zur Liste der Backups');
+
+    expect(calls.splice(0)).toEqual(['pick-from-list']);
   });
 
   it('are missing if the caller passed nothing for them', async () => {

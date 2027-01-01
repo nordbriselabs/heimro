@@ -49,6 +49,7 @@ import { SUPPORT_DATA_STATES, type SupportDataState } from '../../services/backu
 import type { AskDialog } from '../../services/dialog';
 import type { FilePickFailure } from '../../services/files/expo-document-picker';
 import { TRASH_ROUTE } from '../more/more-screen';
+import { nameOfListedBackup } from './listed-backup-name';
 import { momentOf } from './moment';
 import { nextFrame } from './next-frame';
 import {
@@ -163,6 +164,8 @@ export interface UseRestoreOptions {
   readonly onListedChanged: () => void;
   /** Brings the upper part of the screen into view. */
   readonly onShowTop: () => void;
+  /** Brings the lists of the backups into view. */
+  readonly onShowLists: () => void;
   /** Brings the message about the restore into view (`RestoreSection`). */
   readonly onShowMessage: () => void;
 }
@@ -312,6 +315,10 @@ export function useRestore(options: UseRestoreOptions): RestoreControl {
               },
             }
           : {}),
+        // Its presence also tells the message that it is a backup of the lists (#723).
+        ...(listed === null
+          ? {}
+          : { 'pick-from-list': () => requestRestoreFollowUp({ kind: 'show-lists' }) }),
       };
       let hasRun = false;
       let restore: Promise<LiveRestoreResult | null> | null = null;
@@ -362,11 +369,13 @@ export function useRestore(options: UseRestoreOptions): RestoreControl {
         if (!visit.aborted) setView(next);
       };
       show({ kind: 'confirming' });
+      const { listed: backup } = target;
       const listed =
-        target.listed === null
+        backup === null
           ? null
           : {
-              backup: target.listed,
+              backup,
+              nameIn: (safety: SafetyBackupList) => nameOfListedBackup(backup, safety, t),
               readKeptBackups: () => service.keptBackups(WITHOUT_SEARCH).catch(() => UNREADABLE),
             };
       const shared = { listed, ask, signal: visit, texts: textsOf(t) };
@@ -467,6 +476,10 @@ export function useRestore(options: UseRestoreOptions): RestoreControl {
         }
         if (followUp.kind === 'restore-listed') {
           restoreListed(followUp.listed);
+          return;
+        }
+        if (followUp.kind === 'show-lists') {
+          latest.current.onShowLists();
           return;
         }
         if (followUp.kind === 'offer-support-data') setSupportState(followUp.state);

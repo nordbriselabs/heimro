@@ -3,6 +3,7 @@
 // next try. What must never happen: a delete without a yes. Synthetic data only.
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { ScrollView } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { BackupScreen } from '../../../features/backup/backup-screen';
@@ -681,6 +682,24 @@ describe('after a restore with too little storage', () => {
         expect(choose).not.toHaveBeenCalled();
       },
     );
+
+    it('leads to the lists if that one is gone, not to the file dialog (#723)', async () => {
+      let isThere = true;
+      const file = serviceWith({}).takeListedBackup;
+      const app = await open({ takeListedBackup: (listed) => (isThere ? file(listed) : null) });
+      await failListed();
+      await app.buildAnew();
+      isThere = false;
+      await press(LEAD_TO_OFFER);
+      const scrollTo = jest.spyOn(ScrollView.prototype, 'scrollTo').mockImplementation(() => {});
+      scrollTo.mockClear();
+
+      expect(noButton(PICK_AGAIN)).toBeNull();
+      await press('Zur Liste der Backups');
+
+      expect(scrollTo).toHaveBeenCalledTimes(1);
+      expect(choose).not.toHaveBeenCalled();
+    });
 
     it('has no button for it if there is no other one', async () => {
       kept = keptBackupsOf([UNMARKED]);

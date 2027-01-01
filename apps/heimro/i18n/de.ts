@@ -2582,9 +2582,11 @@ export const de = {
       'Vorher legt Heimro ein Sicherheits-Backup der jetzigen Daten an. Klappt das nicht, ersetzt Heimro nichts, ohne noch einmal zu fragen.',
     unsavedInput:
       'Nicht gespeicherte Eingaben auf anderen Seiten gehen dabei verloren. Sie deshalb vorher speichern.',
-    // Before restoring a backup of the lists while they have another one (#517, ADR-0034 §4). `moment` is
-    // that of the chosen one. The second text if nobody knows from when its data is.
+    // Before restoring a backup of the lists. `chosen` always (#723); `name` is what its list calls it. The
+    // others while the lists have another one (#517, ADR-0034 §4). `moment` is that of the chosen one.
+    // `unknown` if nobody knows from when its data is.
     listed: {
+      chosen: 'Ausgewählt ist: {{name}}.',
       later:
         'Auf diesem Gerät liegt auch ein Backup mit einem späteren Datum. Änderungen nach dem {{moment}} fehlen in dem Backup, das wiederhergestellt wird.',
       unknown:
@@ -2998,6 +3000,8 @@ export const de = {
       check:
         'Heimro konnte die Prüfung des gewählten Backups auf diesem Gerät nicht zu Ende bringen. Dass mit dem Backup etwas nicht stimmt, heißt das nicht.',
       'picked-file': 'Heimro konnte die gewählte Datei nicht lesen.',
+      // One of the lists on the backup screen (#723).
+      'listed-backup': 'Heimro konnte das gewählte Backup nicht lesen.',
       device: 'Heimro konnte die Wiederherstellung auf diesem Gerät nicht vorbereiten.',
       marker:
         'Heimro konnte auf diesem Gerät nicht damit beginnen, die Daten aus dem Backup zu übernehmen.',
@@ -3021,6 +3025,11 @@ export const de = {
         'Es hat wieder nicht geklappt. Eine andere Kopie des Backups wählen. Oder Heimro aktualisieren, falls es ein Update gibt, sonst erneut versuchen. Hilft das nicht, den Support kontaktieren. Heimro nicht löschen, sonst gehen die Daten verloren.',
       pickAgain:
         'Die Datei erneut wählen. Oder erneut versuchen, ohne sie neu zu wählen. Klappt es wieder nicht, nennt Heimro weitere Schritte.',
+      listFirst:
+        'In der Liste nachsehen, ob das Backup dort noch steht, und es wiederherstellen. Oder gleich erneut versuchen. Klappt es wieder nicht, nennt Heimro weitere Schritte.',
+      // The file dialog is for a copy the user shared before; the lists never show one.
+      listAgain:
+        'Es hat wieder nicht geklappt. In der Liste nachsehen, ob das Backup dort noch steht. Liegt eine Kopie davon an einem anderen Ort, auf dem Backup-Bildschirm auf „Backup wiederherstellen“ tippen und sie wählen. Sonst erneut versuchen. Hilft das nicht, den Support kontaktieren.',
       copyFirst:
         'Es hat wieder nicht geklappt. Eine andere Kopie des Backups wählen. Gibt es keine, erneut versuchen. Hilft das nicht, den Support kontaktieren.',
       copyLast:
@@ -3061,6 +3070,7 @@ export const de = {
       'pick-again': 'Datei erneut wählen',
       'pick-other-copy': 'Andere Kopie wählen',
       'pick-other-file': 'Andere Datei wählen',
+      'pick-from-list': 'Zur Liste der Backups',
       'update-app': 'Heimro aktualisieren',
       'manage-storage': 'Speicher verwalten',
       // Leads to `backup.offer` on the backup screen; deletes nothing yet.

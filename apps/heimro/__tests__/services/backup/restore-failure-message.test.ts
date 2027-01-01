@@ -162,10 +162,10 @@ const EVERY_MESSAGE = ALL.flatMap((failure) =>
   ),
 );
 
-function show(failed: RestoreFailure, times = 1, isDataOpen = true) {
+function show(failed: RestoreFailure, times = 1, isDataOpen = true, isListed = false) {
   const { title, lines, actions } = restoreFailureMessage(
     failed,
-    { count: { code: failed.failure.code, times }, isDataOpen },
+    { count: { code: failed.failure.code, times }, isDataOpen, isListed },
     { t: i18n.t, formatNumber: format.number },
   );
   return { title, text: lines.join('\n'), actions: actions.map(({ action }) => action) };
@@ -228,7 +228,7 @@ describe('restoreFailureMessage', () => {
   it('labels every button', () => {
     const { actions } = restoreFailureMessage(
       staging('picked-file'),
-      { count: { code: 'restore-staging-failed', times: 2 }, isDataOpen: true },
+      { count: { code: 'restore-staging-failed', times: 2 }, isDataOpen: true, isListed: false },
       { t: i18n.t, formatNumber: format.number },
     );
 
@@ -273,6 +273,28 @@ describe('the order of the buttons at the first and at a later failure', () => {
     expect(show(failure, 1).actions).toEqual([...first, 'continue']);
     expect(show(failure, 2).actions).toEqual([...again, 'continue']);
     expect(show(failure, 3)).toEqual(show(failure, 2));
+  });
+
+  // The file dialog does not show the lists (#723).
+  it('leads back to the list if a backup of the lists could not be read', () => {
+    const first = show(staging('picked-file'), 1, true, true);
+    const again = show(staging('picked-file'), 2, true, true);
+
+    expect(first.actions).toEqual(['pick-from-list', 'retry', 'continue']);
+    expect(again.actions).toEqual(['pick-from-list', 'retry', ...WAYS_OUT, 'continue']);
+    for (const { text } of [first, again]) {
+      expect(text).toContain('Heimro konnte das gewählte Backup nicht lesen.');
+      expect(text).toMatch(/In der Liste nachsehen.*erneut versuchen/is);
+      expect(text).not.toMatch(/Datei erneut wählen|konnte die gewählte Datei/);
+    }
+  });
+
+  it('is the same for a backup of the lists after every other failure', () => {
+    for (const failure of ALL.filter((other) => other !== BY_CODE['restore-staging-failed'][0])) {
+      for (const times of [1, 2]) {
+        expect(show(failure, times, true, true)).toEqual(show(failure, times));
+      }
+    }
   });
 
   it('names the version of a newer app only if it is known', () => {

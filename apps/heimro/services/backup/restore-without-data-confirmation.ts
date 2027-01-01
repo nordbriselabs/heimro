@@ -10,6 +10,7 @@
 import type { AskDialog } from '../dialog';
 import type { CancelSignal } from './backup-service';
 import {
+  chosenLines,
   laterLines,
   type ListedToConfirm,
   type RestoreConfirmationTextDeps,
@@ -44,12 +45,13 @@ export async function confirmRestoreWithoutData({
   texts,
 }: ConfirmRestoreWithoutDataOptions): Promise<RestoreWithoutDataChoice> {
   const { t } = texts;
-  const later = listed === null ? [] : await laterLines(listed, await readSafetyBackups(), texts);
+  const ofListed =
+    listed === null ? [] : await listedLines(listed, await readSafetyBackups(), texts);
   if (signal.aborted) return 'cancel';
   const choice = await ask<RestoreWithoutDataChoice>({
     title: t('restoreWithoutData.confirmation.title'),
     message: [
-      ...later,
+      ...ofListed,
       t('restoreWithoutData.confirmation.olderData'),
       t('restoreWithoutData.confirmation.copies'),
       t('restoreWithoutData.confirmation.shareFirst'),
@@ -68,4 +70,13 @@ export async function confirmRestoreWithoutData({
     dismissChoice: 'cancel',
   });
   return signal.aborted ? 'cancel' : choice;
+}
+
+/** Which backup of the lists was chosen, and whether they have a later one. */
+async function listedLines(
+  listed: ListedToConfirm,
+  safety: SafetyBackupList,
+  texts: ConfirmRestoreWithoutDataOptions['texts'],
+): Promise<readonly string[]> {
+  return [...chosenLines(listed, safety, texts), ...(await laterLines(listed, safety, texts))];
 }
