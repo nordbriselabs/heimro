@@ -89,10 +89,11 @@ export function KeptBackupsSection(props: KeptBackupsSectionProps) {
   const deleteAgain = (facts: DeletionFacts): void => {
     if (kept?.status === 'read') deletion.start({ facts, shown: kept.shown, question: null });
   };
-  const { canRetry } = state;
+  // While the list is read again, the old one can name an entry that is gone (#698).
+  const isLocked = disabled || !state.canRetry;
   const deletionResult = deletionMessage(
     deletion.view,
-    { kept, canRetry: canRetry && !disabled, isDataOpen, retry: deleteAgain },
+    { kept, canRetry: !isLocked, isDataOpen, retry: deleteAgain },
     t,
   );
   useAnnouncement(deletion.view, announcementOf(deletionResult));
@@ -121,13 +122,13 @@ export function KeptBackupsSection(props: KeptBackupsSectionProps) {
           key={backup.takenAt}
           backup={backup}
           labelsNormalMode={labelsNormalMode}
-          disabled={disabled}
+          disabled={isLocked}
           onShare={onShare}
           onDelete={askToDelete}
         />
       ))}
       {furtherCopies.length === 0 ? null : (
-        <FurtherCopies copies={furtherCopies} disabled={disabled} onDelete={askToDelete} />
+        <FurtherCopies copies={furtherCopies} disabled={isLocked} onDelete={askToDelete} />
       )}
     </View>
   );

@@ -1,15 +1,18 @@
 /**
  * A list of the backup screen that is read from the device: when the screen opens, when the user comes back
  * to it and after each backup and delete. While a backup runs it reads nothing: the backup and its cleanup
- * change the files. A later read replaces an earlier one that still runs.
+ * change the files. A later read calls off an earlier one that still runs, and so do leaving the screen and
+ * a backup (#698).
  */
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 
+import type { CancelSignal } from '../../services/backup/backup-service';
+
 /** What `useDeviceList` needs; both functions must be stable. */
 export interface DeviceListOptions<Result> {
-  /** Reads the list; must not reject. */
-  readonly read: () => Promise<Result>;
+  /** Reads the list; must not reject. Once `signal` is aborted, its result no longer counts. */
+  readonly read: (signal: CancelSignal) => Promise<Result>;
   /** Whether something in `result` could not be read. */
   readonly isIncomplete: (result: Result) => boolean;
   readonly isBackupRunning: boolean;
@@ -21,7 +24,7 @@ export interface DeviceList<Result> {
   readonly result: Result | null;
   /** Whether "Erneut versuchen" failed too, and nothing could be read completely since then. */
   readonly retryFailed: boolean;
-  /** False while a read or a backup runs. */
+  /** False while a read or a backup runs: then `result` may no longer be true. */
   readonly canRetry: boolean;
   /** "Erneut versuchen"; does nothing while a backup runs. */
   readonly retry: () => void;
@@ -39,16 +42,17 @@ export function useDeviceList<Result>({
     readonly reading: boolean;
     readonly retryFailed: boolean;
   }>({ result: null, reading: true, retryFailed: false });
-  /** The number of the last read; the result of any other one no longer counts. */
-  const lastRead = useRef(0);
+  /** The signal of the last read; that of every earlier one is aborted. */
+  const lastRead = useRef({ aborted: false });
 
   const start = useCallback(
     (isRetry: boolean): void => {
-      lastRead.current += 1;
-      const thisRead = lastRead.current;
+      lastRead.current.aborted = true;
+      const signal = { aborted: false };
+      lastRead.current = signal;
       setState((shown) => ({ ...shown, reading: true }));
-      void read().then((next) => {
-        if (lastRead.current !== thisRead) return;
+      void read(signal).then((next) => {
+        if (signal.aborted) return;
         setState((shown) => ({
           result: next,
           reading: false,
@@ -63,7 +67,9 @@ export function useDeviceList<Result>({
       if (isBackupRunning) return undefined;
       start(false);
       return () => {
-        lastRead.current += 1;
+        lastRead.current.aborted = true;
+        // Already now, so the old list does not count as read for a moment once the next read is due.
+        setState((shown) => ({ ...shown, reading: true }));
       };
     }, [isBackupRunning, start]),
   );

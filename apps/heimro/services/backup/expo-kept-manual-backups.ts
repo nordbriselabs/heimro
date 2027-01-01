@@ -17,7 +17,12 @@ import { Paths } from 'expo-file-system';
 
 import { heldDatabase } from '../database/live-database-slot';
 import { fileUriToPath } from '../database/paths';
-import { codeOfError, nameOfError, reportBackupInDevelopment } from './backup-service';
+import {
+  codeOfError,
+  nameOfError,
+  reportBackupInDevelopment,
+  type CancelSignal,
+} from './backup-service';
 import { createExpoBackupSnapshotFiles } from './expo-backup-snapshot-files';
 import { createExpoManualBackupFiles } from './expo-backup-steps';
 import {
@@ -27,8 +32,14 @@ import {
 } from './kept-manual-backups';
 import { findMissingFiles } from './missing-files';
 
-/** Every manual backup and further copy on the device; see `readKeptManualBackups`. */
-export async function keptLiveManualBackups(): Promise<KeptManualBackups> {
+/**
+ * Every manual backup and further copy on the device; see `readKeptManualBackups`. `search` calls off the
+ * search for missing files. Called off, or with `no-search`, they count as unknown, never as none: then
+ * every copy that may hold a backup may also hold one.
+ */
+export async function keptLiveManualBackups(
+  search: CancelSignal | 'no-search',
+): Promise<KeptManualBackups> {
   const started = heldDatabase();
   const live = started?.connection?.database ?? null;
   const options: KeptManualBackupsOptions = {
@@ -38,6 +49,7 @@ export async function keptLiveManualBackups(): Promise<KeptManualBackups> {
     report: reportBackupInDevelopment,
   };
   const kept = await readKeptManualBackups(options);
+  if (search === 'no-search' || search.aborted) return kept;
   // With one reason only, the missing files change nothing.
   const dependsOnThem =
     kept.status === 'read' &&
@@ -47,7 +59,7 @@ export async function keptLiveManualBackups(): Promise<KeptManualBackups> {
   if (live === null || !dependsOnThem) return kept;
   // Another start may have taken the slot in the meantime, and the connection of this one be closed.
   const isStillHeld = (): boolean => heldDatabase() === started;
-  const missingFiles = await missingFilesOf(live, isStillHeld);
+  const missingFiles = await missingFilesOf(live, isStillHeld, search);
   return missingFiles === null ? kept : readKeptManualBackups({ ...options, missingFiles });
 }
 
@@ -67,22 +79,25 @@ function currentOriginOf(live: SyncDatabase): KeptManualBackupsOptions['currentO
 }
 
 /**
- * The stored files `live` references that are missing on the device; null if they are not all known, or if
- * `isStillHeld` says that `live` may be closed. Never rejects; an error is reported.
+ * The stored files `live` references that are missing on the device; null if they are not all known, if
+ * `signal` called the search off, or if `isStillHeld` says that `live` may be closed. Never rejects; an
+ * error is reported.
  */
 async function missingFilesOf(
   live: SyncDatabase,
   isStillHeld: () => boolean,
+  signal: CancelSignal,
 ): Promise<readonly string[] | null> {
   const referenced = (): readonly string[] | null =>
     isStillHeld() ? orNull(() => readReferencedStoredFiles(live)) : null;
   const storedPaths = referenced();
   if (storedPaths === null) return null;
-  let missing: readonly string[];
+  let missing: readonly string[] | null;
   try {
     const files = createExpoBackupSnapshotFiles(fileUriToPath(Paths.document.uri));
     missing = await findMissingFiles({
       storedPaths,
+      signal,
       isMissing: (path) => files.storedFileSize(path) === null,
       now: () => Date.now(),
       pause: () => new Promise((resolve) => setTimeout(resolve, 0)),
@@ -91,6 +106,7 @@ async function missingFilesOf(
     reportError(error);
     return null;
   }
+  if (missing === null) return null;
   // During a pause, the user or the trash can have deleted an entry with its file for good.
   const stillReferenced = referenced();
   if (stillReferenced === null) return null;

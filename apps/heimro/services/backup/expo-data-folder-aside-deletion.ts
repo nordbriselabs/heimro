@@ -60,7 +60,8 @@ export async function deleteLiveDataFolderAside({
       confirmation: {
         stillHolds: async () => {
           const safety = await liveSafetyBackups();
-          const kept = await keptLiveManualBackups();
+          // The facts do not depend on missing files.
+          const kept = await keptLiveManualBackups('no-search');
           return dataFolderConfirmationStillHolds(facts, {
             folders: liveNamedDataFolders(),
             safety,

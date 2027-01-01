@@ -201,6 +201,44 @@ describe.each(deletes)('deleting %s', (_name, facts, chosen, other) => {
     expect(files.bytesOf(chosen)).toEqual(storedZip());
   });
 
+  // #698: the search for missing files holds the lock, so it runs only if it can change something.
+  it('looks for missing files only if the question did not warn of them', async () => {
+    holdDatabase(failedStart('unexpected'));
+
+    await expect(deletion({ ...facts, mayHoldMissingFiles: true })).resolves.toEqual({
+      status: 'done',
+      remains: 'nothing',
+    });
+    expect(jest.mocked(keptLiveManualBackups).mock.calls).toEqual([['no-search']]);
+
+    jest.mocked(keptLiveManualBackups).mockClear();
+    await run();
+    expect(jest.mocked(keptLiveManualBackups).mock.calls).toEqual([[{ aborted: false }]]);
+  });
+
+  it('calls the search off with the delete, deletes nothing and frees the lock', async () => {
+    holdDatabase(failedStart('unexpected'));
+    const signal = { aborted: false };
+    // As the real search: it ends at its next pause, and then nobody knows what is missing.
+    jest.mocked(keptLiveManualBackups).mockImplementation(async (search) => {
+      while (search !== 'no-search' && !search.aborted) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      }
+      return keptBackupsOf([{ takenAt: 2000, shareablePath: BACKUP, mayHoldMissingFiles: true }], {
+        furtherCopies: [{ takenAt: 3000, sizeInBytes: 1, mayHoldMissingFiles: true }],
+      });
+    });
+    const running = deletion(facts, signal);
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    signal.aborted = true;
+
+    await expect(running).resolves.toEqual({ status: 'reload' });
+    expect(files.bytesOf(chosen)).toEqual(storedZip());
+    const next = jest.fn(() => Promise.resolve());
+    await appDataLock().runExclusive(next, { blocksWrites: true });
+    expect(next).toHaveBeenCalledTimes(1);
+  });
+
   // The hint of #520: the lock is then held until the app is closed.
   it('ends at once if a backup or restore hangs, and deletes nothing even later', async () => {
     holdDatabase(failedStart('unexpected'));

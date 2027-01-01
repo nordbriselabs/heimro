@@ -131,6 +131,8 @@ describe('deleteLiveSafetyBackup', () => {
     await expect(remove()).resolves.toEqual({ status: 'done', remains: 'nothing' });
     expect(files.bytesOf(SAFETY_ZIP)).toBeUndefined();
     expect(createExpoLeftoverFiles).toHaveBeenCalledWith(loadStoredFileStat);
+    // The question says nothing of missing files, so nobody looks for them under the lock (#698).
+    expect(jest.mocked(keptLiveManualBackups).mock.calls).toEqual([['no-search']]);
   });
 
   it('deletes nothing if the slot is locked while it waits for the app’s data lock', async () => {

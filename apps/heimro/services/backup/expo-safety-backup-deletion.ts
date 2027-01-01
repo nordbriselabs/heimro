@@ -57,7 +57,8 @@ export async function deleteLiveSafetyBackup({
       confirmation: {
         stillHolds: async () => {
           const safety = await liveSafetyBackups();
-          const kept = await keptLiveManualBackups();
+          // The facts do not depend on missing files.
+          const kept = await keptLiveManualBackups('no-search');
           return safetyConfirmationStillHolds(facts, {
             safety,
             kept,

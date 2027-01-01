@@ -3,11 +3,12 @@
 // Synthetic data only.
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react-native';
-import { AccessibilityInfo } from 'react-native';
+import { AccessibilityInfo, Alert } from 'react-native';
 
 import { BackupScreen } from '../../../features/backup/backup-screen';
 import type { BackupService } from '../../../features/backup/use-backup';
 import { useKeptBackups } from '../../../features/backup/use-kept-backups';
+import type { CancelSignal } from '../../../services/backup/backup-service';
 import type { KeepReason, KeptManualBackups } from '../../../services/backup/kept-manual-backups';
 import type { CreateBackupOutcome } from '../../../services/backup/manual-backup';
 import { blur, refocus } from '../../../test-support/fake-focus';
@@ -31,6 +32,9 @@ const FIRST_MOMENT = 'Dienstag, 1. Dezember 2026, 09:05 Uhr';
 const SECOND_MOMENT = 'Mittwoch, 2. Dezember 2026, 09:05 Uhr';
 const SHARE_FIRST = `Backup vom ${FIRST_MOMENT} teilen`;
 const SHARE_SECOND = `Backup vom ${SECOND_MOMENT} teilen`;
+const DELETE_FIRST = `Backup vom ${FIRST_MOMENT} löschen`;
+const COPY = { takenAt: new Date(2026, 11, 3, 9, 5).getTime(), sizeInBytes: 1 };
+const DELETE_COPY = 'Kopie vom Donnerstag, 3. Dezember 2026, 09:05 Uhr löschen';
 /** The largest folder name; no `Date` can hold it. */
 const NO_DATE_MS = Number.MAX_SAFE_INTEGER;
 
@@ -363,6 +367,83 @@ describe('reading again', () => {
     expect(keptBackups).toHaveBeenCalledTimes(2);
     expect(noButton(SHARE_FIRST)).toBeNull();
     expect(button(SHARE_SECOND)).toBeOnTheScreen();
+  });
+
+  // #698: the old list can name a backup that is gone.
+  it('keeps the buttons of the old list from doing anything until it ended', async () => {
+    const after = deferred<KeptManualBackups>();
+    const keptBackups = jest
+      .fn<BackupService['keptBackups']>()
+      .mockResolvedValueOnce(keptBackupsOf([FIRST], { furtherCopies: [COPY] }))
+      .mockReturnValueOnce(after.promise);
+    const share = jest.fn<BackupService['share']>().mockResolvedValue();
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    await open([], { keptBackups, share });
+    await press(CREATE);
+
+    for (const name of [SHARE_FIRST, DELETE_FIRST, DELETE_COPY]) {
+      expect(button(name).props.accessibilityState).toEqual({ disabled: true });
+      await press(name);
+    }
+    expect(share).not.toHaveBeenCalled();
+    expect(alert).not.toHaveBeenCalled();
+
+    after.resolve(keptBackupsOf([FIRST]));
+    await settle();
+    await press(SHARE_FIRST);
+    expect(share).toHaveBeenCalledTimes(1);
+  });
+
+  it('calls off the read before it, also if the user only leaves or a backup begins', async () => {
+    const signals: CancelSignal[] = [];
+    const service = {
+      keptBackups: (signal: CancelSignal) => {
+        signals.push(signal);
+        return new Promise<KeptManualBackups>(() => undefined);
+      },
+      isDataOpen: () => true,
+    };
+    const aborted = (): boolean[] => signals.map((signal) => signal.aborted);
+    const { result, rerender } = await renderHook(
+      ({ isBusy }: { isBusy: boolean }) => useKeptBackups(service, isBusy),
+      { initialProps: { isBusy: false } },
+    );
+    expect(aborted()).toEqual([false]);
+
+    await blur();
+    expect(aborted()).toEqual([true]);
+    await refocus();
+    expect(aborted()).toEqual([true, false]);
+    await act(() => result.current.refresh());
+    expect(aborted()).toEqual([true, true, false]);
+    await rerender({ isBusy: true });
+    expect(aborted()).toEqual([true, true, true]);
+  });
+
+  it('never calls the list from before a backup up to date once that ended', async () => {
+    const seen: boolean[] = [];
+    const service = {
+      keptBackups: jest
+        .fn<() => Promise<KeptManualBackups>>()
+        .mockResolvedValueOnce(keptBackupsOf([FIRST]))
+        .mockReturnValue(new Promise(() => undefined)),
+      isDataOpen: () => true,
+    };
+    const { rerender } = await renderHook(
+      ({ isBusy }: { isBusy: boolean }) => {
+        const { canRetry } = useKeptBackups(service, isBusy);
+        seen.push(canRetry);
+      },
+      { initialProps: { isBusy: false } },
+    );
+    await settle();
+    expect(seen.at(-1)).toBe(true);
+    await rerender({ isBusy: true });
+    seen.length = 0;
+
+    await rerender({ isBusy: false });
+
+    expect(seen).not.toContain(true);
   });
 
   it('does not happen by "Erneut versuchen" while a backup runs', async () => {
