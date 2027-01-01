@@ -13,13 +13,13 @@
  *   stored is open: nothing saves until "Neu laden" has read it, and a failed read keeps it so.
  * - Once the screen is being left, nothing saves again.
  */
-import { DatabaseError } from '@nordbrise/home-core';
 import { useRef, useState } from 'react';
 
 import {
   repositoryErrorKeys,
   type RepositoryErrorKeys,
 } from '../../services/data-access/repository-error-message';
+import { isRollbackFailed } from '../../services/database/rollback-failed';
 
 /** A save, or a read of "Neu laden", that threw; `repositoryErrorKeys` maps its error. */
 export interface FailedSave {
@@ -58,10 +58,8 @@ function isFailedSave(outcome: AnyOutcome): outcome is FailedSave {
 }
 
 /** Not `RestartRequiredError`: a call refused after a failed rollback wrote nothing itself. */
-function isRollbackFailed(outcome: AnyOutcome | null): boolean {
-  if (outcome === null || !isFailedSave(outcome)) return false;
-  const { error } = outcome;
-  return error instanceof DatabaseError && error.detail.code === 'rollback-failed';
+function endedWithRollbackFailed(outcome: AnyOutcome | null): boolean {
+  return outcome !== null && isFailedSave(outcome) && isRollbackFailed(outcome.error);
 }
 
 /** The message keys of a failed save or read, or null for any other outcome. */
@@ -177,7 +175,7 @@ export function useSaveLock<O extends AnyOutcome>({
     outcome,
     failure: saveFailureKeys(outcome),
     recheckPending,
-    maybeSaved: recheckPending || isRollbackFailed(outcome),
+    maybeSaved: recheckPending || endedWithRollbackFailed(outcome),
     writesHidden: writesLocked(outcome, recheckPending),
     mayWrite: () => !left.current && !writesLockedNow.current,
     show: (next) => showWith(next, opensRecheck(next)),

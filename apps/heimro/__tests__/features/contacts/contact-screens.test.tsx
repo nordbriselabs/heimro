@@ -399,6 +399,7 @@ describe('Kontakt bearbeiten', () => {
     await press('Neu laden');
     expect(rendered.getPathname()).toBe('/documents/contact/edit');
     expect(screen.getByText(/liegt im Papierkorb.*zuerst .* wiederherstellen/)).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Speichern' })).toBeNull();
     expect(valueOf('Name')).toBe('Anders');
     // The input is not stored, so leaving still asks.
     await goBack();
@@ -484,6 +485,31 @@ describe('leaving after an uncertain save, with every value back at the start (#
     expect(alert.shown()).toHaveLength(1);
     expect(rendered.getPathname()).toBe('/documents');
     expect(store.contacts()).toEqual([{ ...PLUMBER, name: 'Neu' }]);
+  });
+
+  it('asks for an emptied form whose new contact landed, and not for what is stored', async () => {
+    const alert = spyOnAlert();
+    const store = newStore();
+    store.queueFailure({ kind: 'landThenFail', error: COMMIT_FAILED });
+    const rendered = await open(store, NEW_ROUTE);
+    await type('Name', 'Muster GmbH');
+    await choose('Heizung');
+    await press('Speichern');
+    await type('Name', '');
+    await press('Neu laden');
+    expect(screen.getByText(NOT_SAVED)).toBeOnTheScreen();
+
+    await goBack();
+    expect(alert.last().message).toMatch(/^Die Eingaben sind noch nicht gespeichert/);
+    await alert.press('Weiter bearbeiten');
+    expect(rendered.getPathname()).toBe('/documents/contact/new');
+
+    // The trade cannot be taken back, so only this tells the stored state from the empty start.
+    await type('Name', 'Muster GmbH');
+    await goBack();
+    expect(alert.shown()).toHaveLength(1);
+    expect(rendered.getPathname()).toBe('/documents');
+    expect(store.contacts()).toMatchObject([{ name: 'Muster GmbH', trade: 'heating' }]);
   });
 
   it('asks if what is stored could not be read after "Neu laden"', async () => {

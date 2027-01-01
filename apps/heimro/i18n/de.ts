@@ -2501,7 +2501,7 @@ export const de = {
       entityNotFound:
         'Der Eintrag ist nicht mehr vorhanden. Es wurde nichts geändert. Neu laden, um den aktuellen Stand zu sehen.',
       entityDeleted:
-        'Der Eintrag, zu dem die Änderung gehört, liegt im Papierkorb. Es wurde nichts geändert. Den Eintrag zuerst aus dem Papierkorb wiederherstellen, dann erneut speichern.',
+        'Der Eintrag, zu dem die Änderung gehört, liegt im Papierkorb. Es wurde nichts geändert. Den Eintrag zuerst aus dem Papierkorb wiederherstellen, dann neu laden und erneut speichern.',
       entityExists:
         'Die Änderung war schon beim vorigen Versuch gespeichert worden. Neu laden, um sie zu sehen.',
       orderMismatch:

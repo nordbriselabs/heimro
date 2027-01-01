@@ -41,6 +41,7 @@ import {
 
 import type { DataLock } from '../backup/data-lock';
 import { isStoppedByRestoreMarker } from '../database/data-folder';
+import { isRollbackFailed } from '../database/rollback-failed';
 import type { DatabaseStatus } from '../database/start-database';
 import { isDocumentCopiesError } from '../documents/document-copies';
 import { reportingThatNeverThrows, type ReportError } from '../report-safely';
@@ -366,10 +367,6 @@ function reportPurgeErrors(outcome: AutomaticPurgeOutcome, reportError: ReportEr
 function purgeEndedWithRollbackFailed(outcome: AutomaticPurgeOutcome): boolean {
   if (outcome.kind === 'skipped') return false;
   return outcome.purge.stopped || isRollbackFailed(outcome.truncationError);
-}
-
-function isRollbackFailed(error: unknown): boolean {
-  return error instanceof DatabaseError && error.detail.code === 'rollback-failed';
 }
 
 /**

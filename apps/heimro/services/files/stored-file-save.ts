@@ -34,6 +34,7 @@ import {
   RestartRequiredError,
   WritesBlockedError,
 } from '../data-access/guarded-repositories';
+import { isRollbackFailed } from '../database/rollback-failed';
 import type { CaptureLock } from '../photos/capture-lock';
 import type { FileSaveGuard, OpenFileSave } from './file-save-guard';
 import {
@@ -392,8 +393,7 @@ function rowFailure(error: unknown): StoredFileSaveFailure {
  * ID in `mayHaveRow` never leaves it because of a later answer.
  */
 function mayHaveStoredRow(error: unknown): boolean {
-  if (error instanceof DatabaseError && error.detail.code === 'rollback-failed') return true;
-  return rowFailure(error) === 'maybe-saved';
+  return isRollbackFailed(error) || rowFailure(error) === 'maybe-saved';
 }
 
 function isEntityExists(error: unknown): boolean {

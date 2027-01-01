@@ -456,6 +456,32 @@ describe('Gerät bearbeiten', () => {
     expect(screen.getByText(/^Hat dieses Gerät Dokumente, wechseln sie/)).toBeOnTheScreen();
   });
 
+  it('compares with the stored room, not the first one, once an uncertain save landed', async () => {
+    const moves = /wechselt 1 Dokument dieses Geräts mit/;
+    const store = newStore({
+      devices: [HEATING],
+      documents: [syntheticDocument('t1', HOUSE_ID, { deviceId: DEVICE_ID })],
+    });
+    store.queueFailure({ kind: 'landThenFail', error: COMMIT_FAILED });
+    await open(store, EDIT_ROUTE);
+    await press('Raum: Küche, Erdgeschoss');
+    await choose('Bad, Obergeschoss');
+    expect(screen.getByText(moves)).toBeOnTheScreen();
+    await press('Speichern');
+    // Another change, so "Neu laden" stays on the form.
+    await type('Name', 'Therme');
+    await press('Neu laden');
+
+    // The document moved already.
+    expect(store.devices()).toMatchObject([{ roomId: UPPER_BATH_ID }]);
+    expect(screen.queryByText(moves)).toBeNull();
+
+    // Saving now would move it back.
+    await press('Raum: Bad, Obergeschoss');
+    await choose('Küche, Erdgeschoss');
+    expect(screen.getByText(moves)).toBeOnTheScreen();
+  });
+
   it('explains a room and a contact deleted meanwhile, keeps the input and saves another', async () => {
     const store = newStore({ devices: [{ ...HEATING, contactId: null }] });
     await open(store, EDIT_ROUTE);

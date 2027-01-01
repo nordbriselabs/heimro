@@ -22,6 +22,7 @@ import {
 } from '../ui/save-failure';
 import { useSaveLock } from '../ui/save-lock';
 import { useDiscardChanges } from '../ui/use-discard-changes';
+import { useStoredInput } from '../ui/use-stored-input';
 import { contactIssueText, openHintText } from './contact-field-text';
 import {
   CONTACT_FIELDS,
@@ -61,8 +62,7 @@ export function ContactForm({
 }: ContactFormProps) {
   const { t } = useTranslation();
   const [input, setInput] = useState(() => contactFormInput(contact));
-  // What was last read as stored, as an uncertain save may have landed; null if nobody can say.
-  const [stored, setStored] = useState<ContactFormInput | null>(input);
+  const stored = useStoredInput({ start: input, fields: CONTACT_FIELDS, read: readStored });
   // The hints wait until the user is done with a field: every address looks wrong at first.
   const [hintsDue, setHintsDue] = useState<ReadonlySet<ContactField>>(
     new Set(contact === null ? [] : CONTACT_FIELDS),
@@ -77,12 +77,7 @@ export function ContactForm({
   });
   const { outcome, failure } = lock;
   const allowLeaving = useDiscardChanges({
-    // Against what is stored, as in `document-form.tsx`: after an uncertain save that landed, the
-    // input can be back at the start and still differ. While nobody knows, always ask.
-    changed:
-      lock.maybeSaved ||
-      stored === null ||
-      CONTACT_FIELDS.some((field) => input[field] !== stored[field]),
+    changed: lock.maybeSaved || stored.differsFrom(input),
     maybeSaved: lock.maybeSaved,
   });
 
@@ -92,7 +87,7 @@ export function ContactForm({
     const result = save(input);
     lock.show(result);
     if (result.kind !== 'saved') {
-      setStored(readStored());
+      stored.readAgain();
       return;
     }
     savedContact.current = result.contact;
@@ -103,7 +98,7 @@ export function ContactForm({
     lock.recheck(() => {
       const checked = recheck(input);
       if (checked.kind === 'saved') savedContact.current = checked.contact;
-      if (checked.kind === 'not-saved') setStored(readStored());
+      if (checked.kind === 'not-saved') stored.readAgain();
       return checked;
     });
 
