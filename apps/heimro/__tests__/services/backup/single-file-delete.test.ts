@@ -34,6 +34,7 @@ jest.mock('expo', () => ({
     return platform.createNodeNativeModules(mockCurrent.container)(name);
   },
 }));
+jest.mock('expo-sqlite', () => ({}));
 jest.mock('expo-file-system', () => {
   const platform = jest.requireActual<Platform>('../../../test-support/node-expo-platform');
   // Reads the container of the running test at each use.

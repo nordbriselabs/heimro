@@ -29,6 +29,7 @@ import {
 } from '../../../test-support/node-expo-platform';
 import { storedZipWithManifest } from '../../../test-support/stored-zip';
 import { syntheticJpeg } from '../../../test-support/synthetic-jpeg';
+import { entriesOf } from '../../../test-support/zip-entries';
 
 type Platform = typeof import('../../../test-support/node-expo-platform');
 
@@ -176,27 +177,6 @@ function isFolder(path: string): boolean {
   } catch {
     return false;
   }
-}
-
-/**
- * The entries of a stored ZIP by name, read here from its local headers alone and not with the reader
- * under test.
- */
-function entriesOf(zip: Uint8Array): Map<string, Uint8Array> {
-  const view = new DataView(zip.buffer, zip.byteOffset, zip.length);
-  const entries = new Map<string, Uint8Array>();
-  let at = 0;
-  while (view.getUint32(at, true) === 0x04034b50) {
-    const nameAt = at + 30;
-    const dataAt = nameAt + view.getUint16(at + 26, true) + view.getUint16(at + 28, true);
-    const name = String.fromCharCode(
-      ...zip.subarray(nameAt, nameAt + view.getUint16(at + 26, true)),
-    );
-    const end = dataAt + view.getUint32(at + 18, true);
-    entries.set(name, zip.slice(dataAt, end));
-    at = end;
-  }
-  return entries;
 }
 
 /** The entry `name` of a backup. */

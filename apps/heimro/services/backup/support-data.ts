@@ -2,7 +2,8 @@
  * Support data (ADR-0012 §6, §7, §9; #162): the way out of a dead end, so the user can always get
  * photos and invoices out. A ZIP of stored entries written by home-core's STORE-only writer: a
  * small `manifest.json` first, then the known layout of every data folder found
- * (`support-data-sources.ts`). It is no backup – its `format` is `nordbrise-home-support-data`, so
+ * (`support-data-sources.ts`). With a working app it can also hold only the copies from before a restore
+ * (`copies-before-restore`, ADR-0061 §3). It is no backup – its `format` is `nordbrise-home-support-data`, so
  * the restore rejects it as `backup-not-recognized` (R1) – and not part of format v1.
  *
  * `writeSupportData` runs its steps in a fixed order, all under the data lock with every write
@@ -62,11 +63,13 @@ import {
   removeCacheCopies,
   type CacheCopyFiles,
 } from './cache-copies';
+import type { JudgedCopies } from './copies-before-restore';
 import type { DataLock } from './data-lock';
 import { FileTruncatedError, readFileChunks, type ReadableFileHandle } from './file-digest';
 import { checkedFreeStorage } from './snapshot-files';
 import { isIncomplete, type GapTolerantFiles, type MissingSupportData } from './support-data-gaps';
 import {
+  findCopiesBeforeRestoreSources,
   findSupportDataSources,
   SupportDataSourceOutsideError,
   type FoundSupportData,
@@ -119,6 +122,9 @@ export function isSupportDataZipPath(cacheDirectory: string, path: string): bool
  * `state` support data may carry, not when the screen offers it: that follows each code's next step.
  * `backup-too-large` is one for every cap, because while a cap of format v1 is in the way no backup
  * can be made and support data is the only way to get photos and invoices out.
+ *
+ * `copies-before-restore` is no dead end (ADR-0061 §3): the app works, and the user shares only the copies
+ * from before a restore. The values are permanent: support reads files of every app version.
  */
 export const SUPPORT_DATA_STATES = [
   'restore-recovery-failed',
@@ -129,13 +135,17 @@ export const SUPPORT_DATA_STATES = [
   'backup-too-large',
   'restore-staging-failed',
   'data-folder-unexpected',
+  'copies-before-restore',
 ] as const;
 
-/** The dead end support data is written for (ADR-0012 §9). */
+/** What support data is written for: a dead end (ADR-0012 §9), or `copies-before-restore`. */
 export type SupportDataState = (typeof SUPPORT_DATA_STATES)[number];
 
 /** The state whose support data also holds `snapshots/`: `data/` may be lost (ADR-0051 §2). */
 const STATE_WITH_SNAPSHOTS: SupportDataState = 'data-folder-unexpected';
+
+/** The state whose support data holds only the copies from before a restore (ADR-0061 §3). */
+const STATE_WITH_COPIES_ONLY: SupportDataState = 'copies-before-restore';
 
 /**
  * The manifest's `wal_checkpoint` (ADR-0028 §2): what the checkpoint before packing did. The three
@@ -204,8 +214,13 @@ export interface WriteSupportDataOptions {
   /** Fills the array with cryptographically random bytes in place (`Crypto.getRandomValues`). */
   readonly randomValues: (array: Uint8Array) => void;
   readonly app: SupportDataApp;
-  /** The dead end the user is in (ADR-0012 §9). */
+  /** The dead end the user is in (ADR-0012 §9), or `copies-before-restore`. */
   readonly state: SupportDataState;
+  /**
+   * Which of the entries with these names in `snapshots/` are from before a restore
+   * (`judgeCopiesBeforeRestore`). Called only for `copies-before-restore`, once, under the lock.
+   */
+  readonly judgeCopies: (names: readonly string[]) => Promise<JudgedCopies>;
   /**
    * The file name without `.zip`, from i18n; it says that this is no backup (ADR-0012 §6). Must
    * be one of `SUPPORT_FILE_BASE_NAMES`, so the start can delete it again.
@@ -369,7 +384,7 @@ export function encodeSupportDataManifest(input: {
   }
   // Checked at runtime too: the types are erased, and the manifest must never hold anything else.
   if (!SUPPORT_DATA_STATES.includes(state)) {
-    throw new RangeError('state must be a dead end of ADR-0012 §9');
+    throw new RangeError('state must be one of SUPPORT_DATA_STATES');
   }
   if (!SUPPORT_WAL_CHECKPOINTS.includes(walCheckpoint)) {
     throw new RangeError('wal_checkpoint must be a code of ADR-0028 §2');
@@ -550,9 +565,7 @@ async function writeSteps(options: WriteSupportDataOptions): Promise<WrittenSupp
     walCheckpointMisses: options.walCheckpointMisses(),
     purgeFilesKept: options.purgeFilesKept(),
   };
-  const found = findSupportDataSources(options.documentDirectory, files, {
-    withSnapshots: options.state === STATE_WITH_SNAPSHOTS,
-  });
+  const found = await findSources(options);
   if (found.sources.length === 0 && !isIncomplete(found.missing)) {
     throw new SupportDataError({ code: 'support-data-failed', reason: 'nothing-found' });
   }
@@ -576,6 +589,17 @@ async function writeSteps(options: WriteSupportDataOptions): Promise<WrittenSupp
   await writeArchive({ plan, manifest, sources: checked, files, partialPath });
   files.rename(partialPath, finalPath);
   return { path: finalPath, size: plan.archiveSize, missing };
+}
+
+/** What support data packs in `state`. */
+async function findSources(options: WriteSupportDataOptions): Promise<FoundSupportData> {
+  const { documentDirectory, files, state, judgeCopies } = options;
+  if (state === STATE_WITH_COPIES_ONLY) {
+    return findCopiesBeforeRestoreSources(documentDirectory, files, judgeCopies);
+  }
+  return findSupportDataSources(documentDirectory, files, {
+    withSnapshots: state === STATE_WITH_SNAPSHOTS,
+  });
 }
 
 /** The archive size, checked against the free storage with the reserve (ADR-0012 §7). */

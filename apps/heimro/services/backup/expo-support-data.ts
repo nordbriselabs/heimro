@@ -23,6 +23,7 @@ import { sessionKeptPurgedFiles } from '../housekeeping/kept-purged-files';
 import { sessionWalCheckpointMisses } from '../housekeeping/wal-checkpoint-misses';
 import { BACKUP_APP } from './backup-app';
 import { appDataLock, type DataLock } from './data-lock';
+import { judgeLiveCopiesBeforeRestore } from './expo-copies-before-restore';
 import { CheckStuckError, checkIsStuck, rejectIfStuck } from './stuck-check';
 import {
   discardSupportData,
@@ -105,8 +106,8 @@ export class DirectoryNotEmptyError extends Error {
 }
 
 /**
- * Writes new support data for the dead end `state` (ADR-0012 §9) and
- * returns the finished ZIP. The previous one is deleted first. The connection held in the slot is
+ * Writes new support data for the dead end `state` (ADR-0012 §9), or for `copies-before-restore` with only
+ * those copies (ADR-0061 §3), and returns the finished ZIP. The previous one is deleted first. The connection held in the slot is
  * checkpointed before packing, if it is open and its setup ran (ADR-0028 §2).
  *
  * @throws {SupportDataError} as `writeSupportData` does.
@@ -125,6 +126,7 @@ export async function writeLiveSupportData(state: SupportDataState): Promise<Wri
       },
       app: BACKUP_APP,
       state,
+      judgeCopies: judgeLiveCopiesBeforeRestore,
       fileBaseName: i18n.t('supportData.fileName'),
       liveDatabase: () => checkpointConnection(heldDatabase()),
       walCheckpointMisses: () => sessionWalCheckpointMisses.read(),
