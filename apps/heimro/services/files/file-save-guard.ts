@@ -15,7 +15,7 @@
  *   with `save-step-running`, and the restore waits with `whenEndedStepsSettled`.
  *
  * The restore side (`startRestore`, `finishRestore` and the refusal `photo-save-open`) is
- * `services/backup/restore-start.ts`; its texts come with the restore screen (#289).
+ * `services/backup/restore-start.ts`; its texts are in `restore-start-message.ts`.
  *
  * Built like the capture lock: the state lives in a `globalThis` slot, because Fast Refresh
  * re-imports modules and would reset a module variable while a save is open.
@@ -68,7 +68,15 @@ export interface FileSaveGuard {
    */
   openSave(): OpenFileSave | null;
   /**
-   * Marks a restore as running, or refuses: `save-open` while a save is open, `save-step-running`
+   * Keeps a restore away as an open save does, for a photo that is on its way or waits for "Speichern":
+   * it lives only in the memory of its screen, which a restore builds anew (#516). Writes nothing and
+   * keeps no save away.
+   *
+   * @returns lets the restore start again; calling it twice does nothing more.
+   */
+  holdUnsavedPhoto(): () => void;
+  /**
+   * Marks a restore as running, or refuses: `save-open` while a save or unsaved photo is open, `save-step-running`
    * while a step of an ended save still runs (wait with `whenEndedStepsSettled`, then ask again),
    * `restore-running` while another restore runs. Check and set in one synchronous step.
    */
@@ -91,6 +99,7 @@ interface SaveState {
 export function createFileSaveGuard(): FileSaveGuard {
   let restoreRunning = false;
   const saves = new Set<SaveState>();
+  const unsavedPhotos = new Set<symbol>();
   let waiters: (() => void)[] = [];
 
   const hasEndedStepRunning = (): boolean => [...saves].some((save) => !save.open);
@@ -142,9 +151,16 @@ export function createFileSaveGuard(): FileSaveGuard {
         },
       };
     },
+    holdUnsavedPhoto(): () => void {
+      const photo = Symbol('unsaved photo');
+      unsavedPhotos.add(photo);
+      return () => void unsavedPhotos.delete(photo);
+    },
     startRestore(): RestoreStart {
       if (restoreRunning) return { started: false, reason: 'restore-running' };
-      if ([...saves].some((save) => save.open)) return { started: false, reason: 'save-open' };
+      if (unsavedPhotos.size > 0 || [...saves].some((save) => save.open)) {
+        return { started: false, reason: 'save-open' };
+      }
       if (hasEndedStepRunning()) return { started: false, reason: 'save-step-running' };
       restoreRunning = true;
       return { started: true };

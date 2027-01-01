@@ -15,6 +15,7 @@ import type { PhotoCaptureService } from '../../../features/photos/use-photo-cap
 import { WallDetailScreen } from '../../../features/walls/wall-detail-screen';
 import { DataAccessProvider } from '../../../services/data-access/data-access-context';
 import { startCleanupOnce, type StartCleanupOutcome } from '../../../services/backup/start-cleanup';
+import { appFileSaveGuard } from '../../../services/files/file-save-guard';
 import { cameraMayShoot, type CameraPermission } from '../../../services/photos/device-camera';
 import type {
   PhotoProcessingFailure,
@@ -830,6 +831,30 @@ describe('a shot that could not be moved into the pipeline (#542)', () => {
     await screen.findByRole('header', { name: 'Foto noch nicht gespeichert' });
     return view;
   }
+
+  // #516: a restore would build the screen anew and delete the kept shot without a word.
+  it('keeps a restore away from the shot on until it is given up, but the open camera does not', async () => {
+    const mayStart = (): boolean => {
+      const { started } = appFileSaveGuard().startRestore();
+      if (started) appFileSaveGuard().finishRestore();
+      return started;
+    };
+    const setup = setUp();
+    await openCamera(setup);
+    expect(mayStart()).toBe(true);
+    const shot = held<CameraCapturedPicture>();
+    takePicture.mockReturnValueOnce(shot.promise);
+    setup.process.mockResolvedValueOnce(KEPT);
+
+    await press('Auslösen');
+    expect(mayStart()).toBe(false);
+    await act(async () => shot.resolve(picture('one')));
+    expect(keptMessage()).toBeOnTheScreen();
+    expect(mayStart()).toBe(false);
+
+    await press('Erneut aufnehmen');
+    expect(mayStart()).toBe(true);
+  });
 
   it('is kept, and the text says what that means', async () => {
     const setup = setUp();

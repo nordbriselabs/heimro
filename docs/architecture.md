@@ -44,7 +44,8 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   value with `isStoredFilePath` on each call, resolves only against `files/`, accepts no link
   below it and only regular files, and returns failure kinds without paths. A write needs an open
   save of the open-save guard (`file-save-guard.ts`), which keeps a restore away while a save is
-  open or a step of an ended save still runs. Deleting one stored file is `deleteStoredFile`
+  open or a step of an ended save still runs, and while a photo is on its way or waits for its first
+  "Speichern" (`use-photo-capture.ts`, #516). Deleting one stored file is `deleteStoredFile`
   (`stored-file-delete.ts`, #185, ADR-0026 §4): the same path rules, a `realpath` containment and
   an `lstat` re-check of every folder and the file right before the `unlink` of the stored path;
   never a folder, a link or recursively, and a result code without a path.
@@ -400,7 +401,7 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   restore or may have finished it.
 - **The restore on the device (#366):** `runLiveRestore` (`apps/heimro/services/backup/expo-restore.ts`)
   runs `runRestore` over the device adapters, the app's data lock, open-save guard and restart latch,
-  and `createHomeDatabaseStart`. No screen calls it yet (#516; a test checks that). R2 and R9 get the
+  and `createHomeDatabaseStart`. Only the backup screen starts it (below; a test checks that). R2 and R9 get the
   same `BackupExclusion`. Every report, R8's included, is logged in development builds only and only
   through `loggableRecoveryReport`. A check that hangs, or an open or close of a connection that does
   not end within a minute (`stuck-call.ts`), never settles and keeps the data lock. `stuck-check.ts`
@@ -408,6 +409,16 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   refused as `check-stuck` until the app was closed. The copy of a safety backup and the support data,
   which wait for the same lock before they are shared, then end with `CheckStuckError`, and the backup
   screen offers neither; manual backups need no lock to be shared (#709).
+- **Restoring a file from the backup screen (#516):** `features/backup/use-restore.ts` opens the file
+  dialog, asks (`restore-confirmation.ts`) and starts `startLiveRestore`. The button is there whenever a
+  restore can start, also without an open database, but not after `restore-recovery-failed`, with
+  `data-folder-unexpected`, once only a restart helps or while an operation hangs (`liveRestoreIsOffered`).
+  It and every backup, share, copy and delete of the screen lock each other out. The copy of the file in
+  the cache is unencrypted: leaving the screen, "Abbrechen" and a no give it up, and it is deleted once no
+  restore reads it (`backup-file-choice.ts`). It stays only while the result offers "Erneut versuchen"
+  (`offersRetry`), which starts again from it. A restore that was undone has built the screens anew, so its
+  copy is gone, and the button asks for the file again. Buttons of a result that need the backup screen go
+  through `restore-follow-up.ts`, since the screen that started the restore may be gone.
 - **What the user sees of it (#367):** `startLiveRestore` runs it through `shown-restore.ts`, a
   `globalThis` slot with the progress and then the result, until the user confirmed it. The root layout
   draws it over all screens (`features/backup/restore-cover.tsx`), so it survives the renewed screens
@@ -462,7 +473,7 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   and at every start (step 1b), and so also takes a copy that was cut off when the system ended the
   app. `services/backup/backup-file-choice.ts` keeps the copy of a chosen backup until its restore has
   ended, or longer if the failure offers "Erneut versuchen". Once the copy was given up, no restore starts
-  from it any more. No screen uses it yet (#516).
+  from it any more. The backup screen uses it (#516).
 - **Photos (ADR-0027):** camera (`expo-camera`) and gallery (`expo-image-picker`) images go
   through `expo-image-manipulator` (upright, long edge ≤ 3000 px, JPEG 0.85), then a pure
   TypeScript step in `apps/heimro/domain/photos/` keeps only the JFIF, ICC and Adobe segments,

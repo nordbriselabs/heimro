@@ -30,6 +30,7 @@ import { failedStart } from '../../../test-support/failed-start';
 import { createFakeFileTree, type FakeFileTree } from '../../../test-support/fake-file-tree';
 import { blur, refocus } from '../../../test-support/fake-focus';
 import { keptBackupsOf } from '../../../test-support/kept-backups';
+import { NO_RESTORE } from '../../../test-support/no-restore-service';
 import { safetyBackupsOf } from '../../../test-support/safety-backups';
 
 jest.mock('expo-router', () => ({
@@ -176,6 +177,7 @@ async function open(
     writeSupportData: () => Promise.reject(new Error('test: no support data expected')),
     shareSupportData: () => Promise.reject(new Error('test: no support data expected')),
     discardSupportData: () => Promise.resolve(),
+    ...NO_RESTORE,
     repairProblem: () => null,
     contactSupport: () => Promise.resolve(),
     openStorageSettings: null,

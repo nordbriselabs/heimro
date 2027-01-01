@@ -1704,8 +1704,28 @@ export const de = {
     // `safeModeBackupConfirmation`.
     replaces:
       'Ein neues Backup ersetzt das vorherige auf diesem Gerät, außer es enthält vielleicht Daten, die auf dem Gerät fehlen.',
-    restoreLater:
-      'Das Wiederherstellen aus einem Backup ist noch in Arbeit und kommt mit einem der nächsten Updates.',
+    // Choosing a backup file and starting its restore (#516). The question is `restoreConfirmation`, a
+    // file that could not be fetched `backupFilePick`, and what follows `shownRestore`.
+    restore: {
+      intro:
+        'Ein Backup wiederherstellen: eine Backup-Datei wählen, zum Beispiel aus „Dateien“. Bevor Heimro Daten ersetzt, fragt es noch einmal nach.',
+      start: 'Backup wiederherstellen',
+      // Behind the file dialog, and while the chosen file is copied into the app.
+      choosing:
+        'Heimro lädt die gewählte Datei. Das kann bei vielen Fotos einige Minuten dauern. Diese Seite geöffnet lassen: Wer sie verlässt, bricht das Laden ab.',
+      cancel: 'Abbrechen',
+      // The result of an earlier restore is not confirmed, the start repair runs, or an error came before
+      // the start. Below `restoreStart.title`.
+      notStarted:
+        'Vielleicht ist eine andere Wiederherstellung noch nicht abgeschlossen. Dieser Versuch hat an den Daten und an der gewählten Datei nichts geändert. Zeigt Heimro das Ergebnis einer Wiederherstellung an, es zuerst mit „Weiter“ bestätigen. Dann erneut versuchen, die Datei ist noch gewählt. Klappt es wieder nicht, Heimro ganz schließen und wieder öffnen.',
+      retry: 'Erneut versuchen',
+      // After "Erneut versuchen" of a result, if the copy of the file is deleted already.
+      fileGone: {
+        title: 'Datei bitte erneut wählen',
+        message:
+          'Heimro hat seine Kopie der Backup-Datei schon gelöscht, damit sie nicht unverschlüsselt auf dem Gerät liegen bleibt. Die Backup-Datei selbst ist unverändert. Sie für den nächsten Versuch erneut wählen.',
+      },
+    },
     // The privacy text at the end of the screen (#292). The iOS device backup holds `data/` and every
     // `data.damaged-*` (ADR-0010, ADR-0029 §4), but not the backup folders and `snapshots/` (ADR-0039); the
     // Google backup is off (ADR-0010).

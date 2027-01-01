@@ -15,6 +15,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PhotoSource } from '../../domain/photos/orientation';
 import type { JpegCheckFailureKind } from '../../domain/photos/verified-jpeg';
 import type { ReadyDataAccess } from '../../services/data-access/data-access';
+import { appFileSaveGuard } from '../../services/files/file-save-guard';
 import type { TakenPhoto } from '../../services/photos/device-camera';
 import type {
   CapturedImage,
@@ -139,9 +140,30 @@ interface Run<Target> {
 
 const IDLE = { kind: 'idle' } as const;
 
+/**
+ * Whether a photo is there that is not saved yet, or can still come: a restore would build this screen
+ * anew and drop it without a word, so none may start (#516).
+ */
+function holdsPhoto(state: PhotoCaptureState<unknown>): boolean {
+  switch (state.kind) {
+    case 'idle':
+      return false;
+    case 'camera':
+      return state.shot !== 'none';
+    case 'failed':
+      return state.failure.kind === 'camera-photo-kept';
+    case 'picking':
+    case 'processing':
+    case 'ready':
+      return true;
+  }
+}
+
 /** Call it above everything that reads its page again: a failed read must not drop the photo. */
 export function usePhotoCapture<Target>(service: PhotoCaptureDevice): PhotoCapture<Target> {
   const [state, setState] = useState<PhotoCaptureState<Target>>(IDLE);
+  const isPhotoHeld = holdsPhoto(state);
+  useEffect(() => (isPhotoHeld ? appFileSaveGuard().holdUnsavedPhoto() : undefined), [isPhotoHeld]);
   /** The run whose result counts; null while none runs, so a second tap starts no second picker. */
   const current = useRef<Run<Target> | null>(null);
 

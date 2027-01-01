@@ -26,7 +26,7 @@ import {
   WritesBlockedError,
   type Repositories,
 } from '../../../services/data-access/guarded-repositories';
-import { createFileSaveGuard } from '../../../services/files/file-save-guard';
+import { appFileSaveGuard, createFileSaveGuard } from '../../../services/files/file-save-guard';
 import { createCaptureLock } from '../../../services/photos/capture-lock';
 import type { PhotoProcessingResult } from '../../../services/photos/photo-pipeline';
 import type { PickedPhoto } from '../../../services/photos/pick-photo';
@@ -1105,6 +1105,49 @@ describe('leaving a photo that is not saved (ADR-0035)', () => {
     await press('Home');
     await press('Erneut versuchen');
     await screen.findByRole('header', { name: 'Vor dem Verputzen, 1 Foto' });
+  });
+
+  // #516: no save is open before the first "Speichern", and a restore would drop the photo without a word.
+  it('no restore starts from the picker on until the photo is saved or dropped', async () => {
+    // The app's own guard, as the hook uses it: the one of the restore.
+    const mayStart = () => restoreMayStart({ guard: appFileSaveGuard() } as Setup);
+    const processed = held<PhotoProcessingResult>();
+    const picked = held<PickedPhoto>();
+    const setup = setUp();
+    setup.pick.mockReturnValueOnce(picked.promise);
+    setup.process.mockReturnValueOnce(processed.promise);
+    await openWall(setup);
+    expect(mayStart()).toBe(true);
+
+    await pickPhoto();
+    expect(mayStart()).toBe(false);
+    await act(async () => picked.resolve(PICKED));
+    expect(mayStart()).toBe(false);
+    await act(async () => processed.resolve(PROCESSED));
+    await screen.findByRole('header', { name: 'Foto speichern' });
+    await press('Mehr');
+    expect(appFileSaveGuard().startRestore()).toEqual({ started: false, reason: 'save-open' });
+
+    await press('Home');
+    await press('Abbrechen');
+    await alert.press('Verwerfen');
+    expect(mayStart()).toBe(true);
+
+    await pickPhoto();
+    await screen.findByRole('header', { name: 'Foto speichern' });
+    await press('Speichern');
+    await screen.findByRole('header', { name: 'Vor dem Verputzen, 1 Foto' });
+    expect(mayStart()).toBe(true);
+  });
+
+  it('a photo that could not be processed keeps no restore away', async () => {
+    const setup = setUp({ process: () => Promise.reject(new Error('test')) });
+    await openWall(setup);
+    await pickPhoto();
+    await screen.findByRole('header', { name: 'Foto nicht geladen' });
+
+    expect(appFileSaveGuard().startRestore()).toEqual({ started: true });
+    appFileSaveGuard().finishRestore();
   });
 
   it('a save goes on while another tab is open', async () => {
