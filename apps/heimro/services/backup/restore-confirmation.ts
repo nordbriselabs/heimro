@@ -1,7 +1,7 @@
 /**
  * The confirmation before a restore that replaces data (#511, ADR-0012 §6, ADR-0048 §5): what is
  * replaced, and what becomes of the safety backup of an earlier restore. **Not for
- * `runRestoreWithoutData`**, which has no data to replace.
+ * `runRestoreWithoutData`**, which has no data to replace (`restore-without-data-confirmation.ts`).
  *
  * What it says of `safety.zip` follows P2 of `restore-swap.ts`:
  * - It is deleted only once the restored data passed its check and the new safety backup takes its

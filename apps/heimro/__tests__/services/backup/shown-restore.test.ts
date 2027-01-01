@@ -47,6 +47,7 @@ const running = (step: string, percent: number | null = null, isCancelling = fal
   percent,
   canCancel: step !== 'swapping',
   isCancelling,
+  withoutData: false,
 });
 
 /** The result that is shown now. */
@@ -110,6 +111,23 @@ describe('a shown restore', () => {
     confirmShownRestore(shown, scope);
     expect(shownRestore(scope)).toBeNull();
     expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('says in every step that there was no data, if so', () => {
+    void runShownRestore(
+      (told) => {
+        progress = told;
+        return new Promise(() => undefined);
+      },
+      { onError, withoutData: true, actions },
+      scope,
+    );
+    expect(shownRestore(scope)).toEqual({ ...running('starting'), withoutData: true });
+
+    progress.onProgress(1, 1);
+    expect(shownRestore(scope)).toEqual({ ...running('checking'), withoutData: true });
+    cancelShownRestore(scope);
+    expect(shownRestore(scope)).toEqual({ ...running('checking', null, true), withoutData: true });
   });
 
   it('tells its listeners only what changes the view, and none that unsubscribed', () => {

@@ -4,7 +4,7 @@
  * `restore-end-message.ts` (every other end), and what the support draft says about it.
  *
  * After a restore where there was no data (`runRestoreWithoutData`) the texts of the last one would be
- * wrong: they speak of the data before. Those ends keep a neutral text until #518.
+ * wrong: they speak of the data before. Those ends have `restore-without-data-end-message.ts`.
  */
 import { failedRestoreDiagnosis } from '../support/backup-diagnosis';
 import type { SupportDiagnosis } from '../support/contact-support';
@@ -17,6 +17,7 @@ import {
 } from './restore-end-message';
 import { restoreFailureMessage, type RestoreFailureAction } from './restore-failure-message';
 import { restoreStartMessage } from './restore-start-message';
+import { restoreWithoutDataEndMessage } from './restore-without-data-end-message';
 import type { EndedRestore } from './shown-restore';
 
 /** The title, paragraphs and buttons of a result, ready to show. */
@@ -76,23 +77,20 @@ export function restoreResultMessage(
 
 /**
  * Whether the message about `result` has "Erneut versuchen", so that the copy of the picked file is still
- * needed (`ChosenBackupFile.restore`). Asks the message itself: the two can never disagree. For a restore
- * that replaces data; how often it failed changes the order of the buttons, never this.
+ * needed (`ChosenBackupFile.restore`). Asks the message itself: the two can never disagree. How often it
+ * failed changes the order of the buttons, never this.
  */
-export function offersRetry(result: LiveRestoreResult | null, deps: RestoreEndTextDeps): boolean {
+export function offersRetry(
+  { result, withoutData }: Pick<EndedRestore, 'result' | 'withoutData'>,
+  deps: RestoreEndTextDeps,
+): boolean {
   const { actions } = restoreResultMessage(
-    { kind: 'ended', result, withoutData: false, actions: {}, failures: null },
+    { kind: 'ended', result, withoutData, actions: {}, failures: null },
     deps,
   );
   return actions.some(({ action }) => action === 'retry');
 }
 
 function endTexts(end: RestoreEnd | null, withoutData: boolean, deps: RestoreEndTextDeps): Texts {
-  if (!withoutData) return restoreEndMessage(end, deps);
-  const { t } = deps;
-  return {
-    title: t('shownRestore.ended.title'),
-    lines: [t('shownRestore.ended.message')],
-    actions: [{ action: 'continue', label: t('shownRestore.ended.confirm') }],
-  };
+  return withoutData ? restoreWithoutDataEndMessage(end, deps) : restoreEndMessage(end, deps);
 }

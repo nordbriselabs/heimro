@@ -58,7 +58,7 @@
  *   something sits at `data/`, or neither can be looked up.
  *
  * **Logs:** only fixed names through `report`, as `run-restore.ts`. Pure over injected dependencies;
- * `expo-restore-without-data.ts` wires the device. No screen calls it yet (#518).
+ * `expo-restore-without-data.ts` wires the device.
  */
 import { isAtLatestSchema, setUpConnection } from '@nordbrise/home-core';
 

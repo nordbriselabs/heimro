@@ -20,6 +20,7 @@ import { spyOnAlert, type AlertSpy } from '../../../test-support/alert-spy';
 import { failedStart } from '../../../test-support/failed-start';
 import { blur, refocus } from '../../../test-support/fake-focus';
 import { keptBackupsOf, type KeptBackupInput } from '../../../test-support/kept-backups';
+import { NO_RESTORE_WITHOUT_DATA } from '../../../test-support/no-restore-service';
 import { safetyBackupsOf } from '../../../test-support/safety-backups';
 
 jest.mock('expo-router', () => ({
@@ -98,6 +99,7 @@ let startRestore: jest.Mock<BackupService['startRestore']>;
 
 function serviceWith(overrides: Partial<BackupService>): BackupService {
   return {
+    ...NO_RESTORE_WITHOUT_DATA,
     noBackupReason: () => null,
     create,
     share: () => Promise.resolve(),

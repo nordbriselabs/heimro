@@ -18,6 +18,10 @@ import {
 } from '../../../services/backup/expo-manual-backup';
 import { liveRestoreIsOffered, startLiveRestore } from '../../../services/backup/expo-restore';
 import {
+  liveRestoreWithoutDataIsOffered,
+  startLiveRestoreWithoutData,
+} from '../../../services/backup/expo-restore-without-data';
+import {
   copyLiveSafetyBackup,
   discardLiveSafetyBackupCopy,
   finishedLiveSafetyBackups,
@@ -69,6 +73,8 @@ const liveBackupService: BackupService = {
       },
       actions,
     ),
+  isRestoreWithoutDataOffered: liveRestoreWithoutDataIsOffered,
+  startRestoreWithoutData: startLiveRestoreWithoutData,
   forgetRestoreFailures: () => forgetRestoreFailures(),
   repairProblem: liveRepairProblem,
   contactSupport: (diagnosis) => contactSupport({ diagnosis }).then(() => undefined),

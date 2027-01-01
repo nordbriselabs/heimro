@@ -18,6 +18,10 @@ jest.mock('../../services/backup/expo-restore', () => ({
   startLiveRestore: jest.fn(() => null),
   liveRestoreIsOffered: jest.fn(() => true),
 }));
+jest.mock('../../services/backup/expo-restore-without-data', () => ({
+  startLiveRestoreWithoutData: jest.fn(() => null),
+  liveRestoreWithoutDataIsOffered: jest.fn(() => false),
+}));
 jest.mock('../../services/backup/expo-folder-fallback-questions', () => ({
   liveFolderFallbackQuestions: jest.fn(),
 }));
