@@ -103,9 +103,9 @@ export function NewDocumentScreen({ propertyId, roomId, service }: NewDocumentSc
         capture={capture}
         service={service}
       >
-        {({ photo, target }) =>
+        {({ source, photo, target }) =>
           // The date of the shot is not used: a document's date is what the user enters.
-          formOf({ photo: photo.jpeg }, target, capture.close)
+          formOf({ photo: photo.jpeg, source }, target, capture.close)
         }
       </PhotoCaptureView>
     );

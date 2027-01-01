@@ -11,7 +11,7 @@ import {
 } from '@nordbrise/home-core';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
-import { AccessibilityInfo, Text } from 'react-native';
+import { AccessibilityInfo, Platform, Text } from 'react-native';
 
 import TabLayout from '../../../app/(tabs)/_layout';
 import DocumentsTab from '../../../app/(tabs)/(documents)/documents/index';
@@ -892,6 +892,61 @@ describe('leaving a document that is not saved', () => {
     expect(restoreMayStart(setup)).toBe(true);
   });
 
+  describe('with a photo from the camera, which is nowhere else', () => {
+    /** Takes a photo and waits for the form. */
+    async function openCameraForm(setup: Setup) {
+      takePicture.mockResolvedValue({ uri: SECRET, width: 12, height: 9, format: 'jpg' });
+      await openPage(setup);
+      await press('Foto aufnehmen');
+      await screen.findByRole('image', { name: 'Kamerabild' });
+      await cameraGetsReady();
+      await press('Auslösen');
+      await screen.findByRole('image', { name: PREVIEW });
+      await type('Titel', 'Rechnung Therme');
+    }
+
+    it('says that the photo is gone afterwards', async () => {
+      await openCameraForm(setUp());
+
+      await press('Abbrechen');
+
+      expect(alert.last().title).toBe('Dokument verwerfen?');
+      expect(alert.last().message).toMatch(/Das Foto gibt es nur hier.*ist es weg/);
+    });
+
+    it('says so for a save that runs, and for one that may have worked', async () => {
+      const setup = setUp();
+      setup.store.queueFailure({ kind: 'landThenFail', error: COMMIT_FAILED });
+      const sync = setup.sync.holdNext();
+      await openCameraForm(setup);
+      await press('Speichern');
+      await act(() => sync.called);
+
+      await press('Abbrechen');
+      expect(alert.last().message).toMatch(/^Das Speichern hat schon begonnen.*auch das Foto weg/);
+      await alert.press('Behalten');
+      await act(async () => sync.resolve());
+      await saveFailed('Speichern nicht bestätigt');
+
+      await press('Abbrechen');
+      expect(alert.last().message).toMatch(/vielleicht schon gespeichert.*auch das Foto weg/);
+    });
+  });
+
+  it.each([
+    ['a photo from the gallery', 'Foto aus der Galerie'],
+    ['a PDF', 'PDF auswählen'],
+  ])('does not say of %s that it is gone', async (_what, way) => {
+    await openPage(setUp());
+    await press(way);
+    await screen.findByLabelText('Titel');
+
+    await press('Abbrechen');
+
+    expect(alert.last().message).toContain('mit allen Angaben erneut hinzugefügt werden');
+    expect(alert.last().message).not.toMatch(/Foto| weg/);
+  });
+
   it('a discard while the file is synced stores no document', async () => {
     const setup = setUp();
     const sync = setup.sync.holdNext();
@@ -1036,6 +1091,20 @@ describe('a PDF', () => {
     expect(setup.pdf.copies()).toEqual([]);
     expect(alert.shown()).toEqual([]);
     expect(restoreMayStart(setup)).toBe(true);
+  });
+
+  it('says what becomes of a copy the user saves on the device first', async () => {
+    const setup = setUp();
+    setup.pdf.dialog.next = { kind: 'failed', failure: 'unreadable' };
+    await openPage(setup);
+    const copy =
+      /auf dem Gerät speichern.*Kopie bleibt außerhalb von Heimro.*lässt sie sich löschen/;
+    expect(screen.getByText(copy)).toHaveTextContent(/^Eine PDF-Datei darf bis 50 MB/);
+
+    await press('PDF auswählen');
+    await screen.findByRole('header', { name: 'Datei nicht geladen' });
+
+    expect(screen.getAllByText(copy)).toHaveLength(2);
   });
 
   it('is asked for once by a double tap, and cancelling changes nothing', async () => {
@@ -1286,6 +1355,30 @@ describe('a PDF', () => {
       expect(setup.store.documents()).toMatchObject([{ date: '2026-03-02', fileType: 'pdf' }]);
       expect(setup.pdf.copies()).toEqual([]);
     });
+
+    it.each(['ios', 'android'] as const)(
+      'is announced on %s once it is there, also with the same size',
+      async (os) => {
+        jest.replaceProperty(Platform, 'OS', os);
+        const setup = setUp();
+        await loseTheCopy(setup);
+        const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
+        const shown = screen.getByText(PDF_SHOWN);
+        // Android would read a live region on its own as well, but only if the size differs.
+        expect(shown.props.accessibilityLiveRegion).toBeUndefined();
+        const text = shown.props.children as string;
+        announce.mockClear();
+
+        await press('Datei erneut wählen');
+        await waitFor(() => expect(button('Speichern')).toBeOnTheScreen());
+
+        expect(screen.getByText(text)).toBeOnTheScreen();
+        expect(announce.mock.calls).toEqual([[text]]);
+        // Typing on announces nothing again.
+        await type('Titel', 'Neuer Titel');
+        expect(announce).toHaveBeenCalledTimes(1);
+      },
+    );
 
     it.each<[string, string | FilePick, string | null]>([
       ['is cancelled', { kind: 'cancelled' }, null],

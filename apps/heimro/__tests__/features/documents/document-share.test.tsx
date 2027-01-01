@@ -240,6 +240,9 @@ describe('sharing a document', () => {
       undefined,
       undefined,
     ]);
+    // The last two have no label of their own and are read by their text.
+    expect(screen.getByRole('button', { name: 'Bearbeiten' })).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Dokument löschen' })).toBeOnTheScreen();
   });
 });
 

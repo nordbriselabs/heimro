@@ -587,7 +587,7 @@ export const de = {
     fromGallery: 'Foto aus der Galerie',
     pickPdf: 'PDF auswählen',
     pdfHint:
-      'Eine PDF-Datei darf bis {{megabytes}} MB groß sein. Liegt sie in einer Mail, sie dort zuerst auf dem Gerät speichern.',
+      'Eine PDF-Datei darf bis {{megabytes}} MB groß sein. Liegt sie in einer Mail, sie dort zuerst auf dem Gerät speichern. Diese Kopie bleibt außerhalb von Heimro liegen. Sobald das Dokument in Heimro gespeichert ist, lässt sie sich löschen.',
     // From the tap until the file is loaded and checked; the file dialog covers it while it is open.
     pickingPdf: 'PDF wird geladen und geprüft …',
     // In place of the photo above the form. It never names the file.
@@ -618,6 +618,18 @@ export const de = {
       'Das Speichern hat schon begonnen. Vielleicht bleibt das Dokument trotz „Verwerfen“ gespeichert. Danach zuerst unter „Dokumente“ nachsehen. Nur wenn es dort fehlt, es erneut hinzufügen.',
     maybeSaved:
       'Das Dokument ist vielleicht schon gespeichert. Nach dem Verwerfen zuerst unter „Dokumente“ nachsehen. Nur wenn es dort fehlt, es erneut hinzufügen.',
+    keep: 'Behalten',
+    discard: 'Verwerfen',
+  },
+  // The same for a photo taken in Heimro (#648): it is in no gallery, so it is gone afterwards.
+  documentShotDiscard: {
+    title: 'Dokument verwerfen?',
+    unsaved:
+      'Das Dokument ist noch nicht in Heimro gespeichert. Das Foto gibt es nur hier: Nach dem Verwerfen ist es weg. Das Dokument muss dann neu fotografiert und mit allen Angaben erneut hinzugefügt werden.',
+    saving:
+      'Das Speichern hat schon begonnen. Vielleicht bleibt das Dokument trotz „Verwerfen“ gespeichert. Danach zuerst unter „Dokumente“ nachsehen. Fehlt es dort, ist auch das Foto weg. Nur dann das Dokument neu fotografieren und erneut hinzufügen.',
+    maybeSaved:
+      'Das Dokument ist vielleicht schon gespeichert. Nach dem Verwerfen zuerst unter „Dokumente“ nachsehen. Fehlt es dort, ist auch das Foto weg. Nur dann das Dokument neu fotografieren und erneut hinzufügen.',
     keep: 'Behalten',
     discard: 'Verwerfen',
   },
@@ -759,7 +771,7 @@ export const de = {
       'Heimro konnte die Dateiauswahl nicht öffnen, weil auf diesem Gerät keine App dafür aktiv ist. In den Einstellungen des Geräts nachsehen, ob die App „Dateien“ deaktiviert ist, und sie aktivieren. Dann die Datei erneut wählen.',
     busy: 'Die Dateiauswahl ist noch offen oder schließt sich gerade. Einen Moment warten, dann die Datei erneut wählen.',
     unreadable:
-      'Heimro konnte die gewählte Datei nicht laden. Vielleicht liegt sie nur in einem Online-Speicher, zum Beispiel iCloud oder Google Drive, und das Gerät ist gerade offline. Das Gerät mit dem Internet verbinden oder die Datei zuerst auf dem Gerät speichern, dann erneut wählen.',
+      'Heimro konnte die gewählte Datei nicht laden. Vielleicht liegt sie nur in einem Online-Speicher, zum Beispiel iCloud oder Google Drive, und das Gerät ist gerade offline. Das Gerät mit dem Internet verbinden oder die Datei zuerst auf dem Gerät speichern, dann erneut wählen. Eine so gespeicherte Kopie bleibt außerhalb von Heimro liegen. Sobald das Dokument in Heimro gespeichert ist, lässt sie sich löschen.',
     storageFull:
       'Auf dem Gerät ist zu wenig Speicher frei, um die gewählte Datei zu laden. Fotos in der Galerie oder nicht mehr benötigte Apps löschen, dann die Datei erneut wählen. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
     failed:

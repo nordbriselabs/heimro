@@ -25,8 +25,8 @@ export interface DiscardQuestion {
    * question; what the user sees then is the caller's.
    */
   readonly settle?: () => boolean;
-  /** Whose texts: the part of `de.ts` that asks; both have the same keys. */
-  readonly texts?: 'photoDiscard' | 'documentDiscard';
+  /** Whose texts: the part of `de.ts` that asks; all have the same keys. */
+  readonly texts?: 'photoDiscard' | 'documentDiscard' | 'documentShotDiscard';
 }
 
 const MESSAGES = {

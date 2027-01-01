@@ -570,10 +570,13 @@ describe('navigation', () => {
       try {
         const renderedRouter = await renderRouter(ROUTES, { initialUrl: from });
         await fireEvent.press(screen.getByRole('button', { name: /^Rechnung Herd/ }));
+        const discard = jest.mocked(discardLiveDocumentCopies).mockClear();
         await fireEvent.press(
           screen.getByRole('button', { name: 'Foto des Dokuments Rechnung Herd' }),
         );
 
+        // Leaving the page for the full view deletes a shared copy too.
+        expect(discard).toHaveBeenCalledTimes(1);
         // The static route, not a document with the ID "photo".
         expect(renderedRouter.getPathname()).toBe('/documents/document/photo');
         expect(renderedRouter.getSearchParams()).toMatchObject({ documentId });

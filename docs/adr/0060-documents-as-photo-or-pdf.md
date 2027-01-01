@@ -229,6 +229,15 @@ by the bytes of the copy alone:
   document, except in the one case ADR-0058 leaves open: the row was stored, and its file then has
   another size or is no regular file. The retry then takes a new ID (see "Residual risks").
 
+  **Addition of 2027-01-01 (#648): the save after `source-gone` and after a difference in step 5**, as
+  built with #477:
+  - `source-gone` ends the attempt, not the save. The save stays open, so no restore starts, and it
+    goes on with the file the user picks again ("Datei erneut wählen"). IDs whose row may exist stay
+    remembered (§1).
+  - A difference in step 5 is a failure kind of its own, `content-mismatch`, and not the one of a size
+    mismatch. It offers "Datei erneut wählen" instead of "Erneut versuchen": the copy in the cache is
+    probably no longer the checked file, so a retry could only fail again and leave another orphan.
+
 - **The cache copy** is only read. It stays while the form or a save of it is open, and is deleted
   when the row exists, when the user discards or leaves, when a check fails, and at every start
   (§7, §8).
@@ -257,6 +266,14 @@ it: no metadata, no scripts, no attachments.
 view. No copy is made, and the content is **not** checked before it is shown: the system's image
 decoder gets the file as it does for every wall photo. A file it cannot decode gives the message
 of "A missing or wrong file" below. The content check of §6 guards only what leaves Heimro.
+
+**Addition of 2027-01-01 (#648): for showing a photo, the decoder's error is enough.** The app checks
+that the path lies under `document/`, but does not call `locateStoredFile`, so it would show a link
+there although it never shares one. Heimro itself cannot bring such a link in: the document save
+creates its file exclusively and as a regular file (§1, §3). A restore ignores the attributes in the
+ZIP, creates each entry new, confirms by `lstat` and `realpath` that it is a regular file in its place
+(`staging-entry-sink.ts`), and checks by `lstat` after the swap that each stored file is a regular
+file of its size (ADR-0012 §4 R12).
 
 **A PDF is shown by the system, never by Heimro's own code:**
 
