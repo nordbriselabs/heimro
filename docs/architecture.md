@@ -210,7 +210,9 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   (ADR-0060 §6). After a failure with ways out (ADR-0012 §9) the screen also shares support data
   (`use-support-data.ts`, `expo-share-support-data.ts`); its list has every manual backup (below).
   Support data leaves out what it cannot read and counts it for the manifest (`missing`) and the
-  screen (`support-data-gaps.ts`, ADR-0050). It is deleted when the
+  screen (`support-data-gaps.ts`, ADR-0050). With the state `copies-before-restore` it holds only the
+  copies from before a restore, chosen again under the data lock (ADR-0061 §3, #734); no button writes
+  that one yet. It is deleted when the
   screen loses the focus, also for another tab, and at every start. The files in
   `backups/safety/` (`safety.zip`, `pending.zip` and every `kept-<ms>.zip`, ADR-0055 §4) are never
   shared themselves: `safety-backup-copy.ts` makes a verified copy at a new random

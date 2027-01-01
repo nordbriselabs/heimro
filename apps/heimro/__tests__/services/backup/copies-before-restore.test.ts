@@ -3,8 +3,11 @@ import type { MigratedDatabase } from '@nordbrise/home-core';
 
 import type { BackupReport } from '../../../services/backup/backup-service';
 import {
+  judgeCopiesBeforeRestore,
   readCopiesBeforeRestore,
   type CopiesBeforeRestore,
+  type JudgedCopies,
+  type ReadCopiesBeforeRestoreOptions,
 } from '../../../services/backup/copies-before-restore';
 import type { StartedDatabase } from '../../../services/database/start-database';
 import { failedStart } from '../../../test-support/failed-start';
@@ -49,10 +52,8 @@ function failOn(operation: 'list' | 'lstat' | 'realpath', path: string): void {
   });
 }
 
-/** Reads the list and checks that it only read, never in `data/`, and that no report names an entry. */
-async function read(): Promise<CopiesBeforeRestore> {
-  const before = tree.stat.snapshot();
-  const result = await readCopiesBeforeRestore({
+function readOptions(): ReadCopiesBeforeRestoreOptions {
+  return {
     files: {
       documentDirectory: DOCUMENTS,
       fileStat: tree,
@@ -66,7 +67,13 @@ async function read(): Promise<CopiesBeforeRestore> {
     },
     heldStart: () => held,
     report: (report) => void reports.push(report),
-  });
+  };
+}
+
+/** Reads the list and checks that it only read, never in `data/`, and that no report names an entry. */
+async function read(): Promise<CopiesBeforeRestore> {
+  const before = tree.stat.snapshot();
+  const result = await readCopiesBeforeRestore(readOptions());
   expect(tree.stat.snapshot()).toEqual(before);
   expect(tree.calls.filter((call) => !/^(list|lstat|realpath) /.test(call))).toEqual([]);
   expect(tree.calls.filter((call) => call.includes(`${DOCUMENTS}/data/`))).toEqual([]);
@@ -381,5 +388,89 @@ describe('another data folder', () => {
 
     expect(await offered()).toEqual([WITHOUT_NUMBER]);
     expect(reports).toEqual([]);
+  });
+});
+
+describe('judgeCopiesBeforeRestore (ADR-0061 §3)', () => {
+  const judge = (...times: readonly number[]): Promise<JudgedCopies> =>
+    judgeCopiesBeforeRestore(times.map(copyName), readOptions());
+
+  /** The times of the copies found, and how many are not clear. */
+  async function judged(...times: readonly number[]) {
+    const result = await judge(...times);
+    if (result.status !== 'judged') throw new Error('test: expected a judgement');
+    return { found: result.copies.map(({ takenAt }) => takenAt), unclear: result.unclear };
+  }
+
+  it.each<[string, () => void]>([
+    ['a header that cannot be read', () => addCopy(1, new Error('EIO'))],
+    ['a header that is cut short', () => addCopy(1, headerWith(0).slice(0, 60))],
+    [
+      'a file shorter than a header',
+      () => {
+        addCopy(1, headerWith(0).slice(0, 40));
+        tree.stat.addFile(`${SNAPSHOTS}/${copyName(1)}`, 40);
+      },
+    ],
+    ['a foreign header', () => addCopy(1, FOREIGN)],
+    ['values no restore writes', () => addCopy(1, INVALID)],
+    ['a link', () => tree.stat.addSymlink(`${SNAPSHOTS}/${copyName(1)}`, copyName(2))],
+    ['nothing at its path', () => undefined],
+  ])('counts a copy with %s as unclear', async (_label, add) => {
+    add();
+    addCopy(2, headerWith(0));
+
+    expect(await judged(1, 2)).toEqual({ found: [2], unclear: 1 });
+  });
+
+  it('does not count what is left out on purpose', async () => {
+    addCopy(1, headerWith(OPEN));
+    addCopy(2, headerWith(OPEN + 1));
+    addCopy(3, headerWith(LOWER));
+    addDatabase('data.damaged-5/home.db', headerWith(LOWER));
+
+    expect(await judged(1, 2, 3)).toEqual({ found: [], unclear: 0 });
+
+    // Now it is not certain which number the folder has.
+    headers.set(`${DOCUMENTS}/data.damaged-5/home.db`, FOREIGN);
+    expect(await judged(1, 2, 3)).toEqual({ found: [], unclear: 0 });
+  });
+
+  it('skips a name that is not one of a finished copy, and looks at no other copy', async () => {
+    addCopy(1, headerWith(0));
+    addCopy(2, headerWith(0));
+
+    await expect(
+      judgeCopiesBeforeRestore([`${copyName(1)}.partial`, 'copy.db', copyName(2)], readOptions()),
+    ).resolves.toMatchObject({ copies: [{ takenAt: 2 }], unclear: 0 });
+  });
+
+  it('says that there is none without open data that has a number', async () => {
+    addCopy(1, new Error('EIO'));
+    for (const start of [undefined, startWith(0), startWith(OPEN, 'safe-mode')]) {
+      held = start;
+      expect(await judge(1)).toEqual({ status: 'none' });
+    }
+  });
+
+  it('does not say that there is none if the number cannot be read', async () => {
+    const all = (): never => {
+      throw new Error('EIO at /secret');
+    };
+    const database = { all } as unknown as MigratedDatabase;
+    held = { ...startWith(OPEN), connection: { database, close: () => undefined } };
+
+    expect(await judge(1)).toEqual({ status: 'unknown' });
+    expect(reports).toHaveLength(1);
+    expect(JSON.stringify(reports)).not.toContain('secret');
+  });
+
+  it('does not say that there is none if another start took the slot during the read', async () => {
+    addCopy(1, headerWith(0));
+    beforeRead = () => {
+      held = startWith(OPEN);
+    };
+
+    expect(await judge(1)).toEqual({ status: 'unknown' });
   });
 });

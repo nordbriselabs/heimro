@@ -1,5 +1,5 @@
-// The copies from before a restore as they are found on the device (ADR-0061 §1): real files in a temp
-// folder and real SQLite. Every copy is made by the app's own start with its own migrations
+// The copies from before a restore as they are found and packed into support data on the device (ADR-0061
+// §1, §3): real files in a temp folder and real SQLite. Every copy is made by the app's own start with its own migrations
 // (`test-support/node-expo-platform.ts`). Each row of the table in the ADR, also with a clock set back,
 // with two restores in a row and after a power loss. Synthetic data only.
 import {
@@ -26,6 +26,7 @@ import { appDataLock } from '../../../services/backup/data-lock';
 import { runLeftoverCleanup } from '../../../services/backup/leftover-cleanup';
 import { createNobleSha256 } from '../../../services/backup/sha256';
 import { markCheckStuck } from '../../../services/backup/stuck-check';
+import { SupportDataError, type WrittenSupportData } from '../../../services/backup/support-data';
 import { heldDatabase } from '../../../services/database/live-database-slot';
 import { parseSnapshotName } from '../../../services/database/paths';
 import {
@@ -37,6 +38,7 @@ import {
   writeBytes,
   type NodeContainer,
 } from '../../../test-support/node-expo-platform';
+import { entriesOf } from '../../../test-support/zip-entries';
 
 type Platform = typeof import('../../../test-support/node-expo-platform');
 
@@ -103,6 +105,9 @@ const { deleteLiveCopiesBeforeRestore } = jest.requireActual<
 const { runLiveRestoreRecovery } = jest.requireActual<
   typeof import('../../../services/backup/expo-restore-recovery')
 >('../../../services/backup/expo-restore-recovery');
+const { discardLiveSupportData, writeLiveSupportData } = jest.requireActual<
+  typeof import('../../../services/backup/expo-support-data')
+>('../../../services/backup/expo-support-data');
 const { createExpoLeftoverFiles } = jest.requireActual<
   typeof import('../../../services/backup/expo-leftover-files')
 >('../../../services/backup/expo-leftover-files');
@@ -265,7 +270,36 @@ async function offered(): Promise<readonly number[]> {
   expect(container().documentEntries()).toEqual(before);
   expect(container().changes).toHaveLength(changes);
   if (result.status !== 'read') throw new Error('test: expected a list');
+  // What the user can share is the same (ADR-0061 §3).
+  await expectShared(result.copies.map(({ name }) => name));
+  expect(container().documentEntries()).toEqual(before);
   return result.copies.map(({ takenAt }) => takenAt);
+}
+
+/** Writes the support data with the copies from before a restore; null if there is nothing to pack. */
+async function writeCopies(): Promise<WrittenSupportData | null> {
+  try {
+    return await writeLiveSupportData('copies-before-restore');
+  } catch (error) {
+    if (!(error instanceof SupportDataError)) throw error;
+    expect(error.detail.code).toBe('support-data-failed');
+    expect(container().cacheEntries()).toEqual([]);
+    return null;
+  }
+}
+
+/** Checks that the support data holds exactly the copies `names`, byte for byte, and no data folder. */
+async function expectShared(names: readonly string[]): Promise<void> {
+  const written = await writeCopies();
+  const entries = written === null ? new Map() : entriesOf(readBytesOf(written.path));
+  const expected = [...names].sort().map((name) => `snapshots/${name}`);
+  expect([...entries.keys()]).toEqual(names.length === 0 ? [] : ['manifest.json', ...expected]);
+  for (const name of expected) {
+    const original = readBytesOf(path(name));
+    const packed: Uint8Array = entries.get(name) ?? new Uint8Array(0);
+    expect(packed).toHaveLength(original.length);
+    expect(original.every((byte, index) => byte === packed[index])).toBe(true);
+  }
 }
 
 beforeAll(() => {
@@ -291,6 +325,7 @@ beforeEach(() => {
   jest.spyOn(console, 'warn').mockImplementation(() => undefined);
   jest.spyOn(console, 'error').mockImplementation(() => undefined);
   for (const name of topEntries()) removeTree(path(name));
+  if (container().cacheEntries().includes('support')) removeTree(`${container().caches}/support`);
 });
 
 afterEach(() => {
@@ -417,6 +452,43 @@ describe('after a restore', () => {
     writeBytes(name(6), bytes.slice(0, 100));
 
     expect(await offered()).toEqual([100, 6]);
+    // The link, the folder and the two cut copies; not the `.partial` and the copy of the open data.
+    expect((await writeCopies())?.missing).toEqual({
+      databaseFiles: 4,
+      walFiles: 0,
+      storedFiles: 0,
+      folders: 0,
+    });
+  });
+
+  it('writes support data for these copies that says so, and deletes it again (ADR-0061 §3)', async () => {
+    const written = await writeCopies();
+    if (written === null) throw new Error('test: expected a file');
+    const manifest = entriesOf(readBytesOf(written.path)).get('manifest.json') ?? [];
+
+    expect(JSON.parse(String.fromCharCode(...manifest))).toMatchObject({
+      format: 'nordbrise-home-support-data',
+      format_version: 1,
+      state: 'copies-before-restore',
+      wal_checkpoint: 'truncated',
+      missing: { database_files: 0, wal_files: 0, stored_files: 0, folders: 0 },
+    });
+    expect(container().cacheEntries()).toHaveLength(3);
+
+    await discardLiveSupportData();
+    expect(container().cacheEntries()).toEqual([]);
+  });
+
+  it('says that nothing was found only if no copy is missing', async () => {
+    removeTree(copyAt(100));
+    await expect(writeLiveSupportData('copies-before-restore')).rejects.toMatchObject({
+      detail: { reason: 'nothing-found' },
+    });
+
+    writeBytes(path('snapshots/pre-migration-1-2-4.db'), new Uint8Array(99));
+    await expect(writeLiveSupportData('copies-before-restore')).rejects.toMatchObject({
+      detail: { reason: 'error' },
+    });
   });
 });
 

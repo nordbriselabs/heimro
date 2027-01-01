@@ -15,7 +15,10 @@ import { BACKUP_APP } from '../../../services/backup/backup-app';
 import { createDataLock, type DataLock } from '../../../services/backup/data-lock';
 import { FreeStorageUnknownError } from '../../../services/backup/snapshot-files';
 import type { MissingSupportData } from '../../../services/backup/support-data-gaps';
-import { SupportDataSourceOutsideError } from '../../../services/backup/support-data-sources';
+import {
+  CopiesNotJudgedError,
+  SupportDataSourceOutsideError,
+} from '../../../services/backup/support-data-sources';
 import {
   discardSupportData,
   encodeSupportDataManifest,
@@ -325,6 +328,7 @@ function options(overrides: Partial<WriteSupportDataOptions> = {}): WriteSupport
     },
     app: BACKUP_APP,
     state: 'snapshot-damaged',
+    judgeCopies: () => Promise.reject(new Error('test: only for copies-before-restore')),
     fileBaseName: FILE_BASE_NAME,
     liveDatabase: () => null,
     walCheckpointMisses: () => createWalCheckpointMissCounter().read(),
@@ -603,6 +607,155 @@ describe('writeSupportData: an unexpected data folder (ADR-0051, #342)', () => {
     const error = await failureOf(writeSupportData(options(UNEXPECTED)));
 
     expect(error.detail).toEqual({ code: 'support-data-failed', reason: 'nothing-found' });
+    expect(supportEntries()).toEqual([]);
+  });
+});
+
+describe('writeSupportData: only the copies from before a restore (ADR-0061 §3, #734)', () => {
+  const nameAt = (takenAt: number): string => `pre-migration-5-6-${takenAt}.db`;
+  const pathAt = (takenAt: number): string => `${DOCUMENTS}/snapshots/${nameAt(takenAt)}`;
+  const NOTHING_MISSING = { databaseFiles: 0, walFiles: 0, storedFiles: 0, folders: 0 };
+  const FAILED = { code: 'support-data-failed', reason: 'error' };
+
+  /** A `judgeCopies` that finds the copies taken at `times` and `unclear` others. */
+  const judging =
+    (times: readonly number[], unclear = 0): WriteSupportDataOptions['judgeCopies'] =>
+    () =>
+      Promise.resolve({
+        status: 'judged',
+        copies: times.map((takenAt) => ({
+          name: nameAt(takenAt),
+          takenAt,
+          sizeInBytes: 1,
+          modifiedAt: null,
+        })),
+        unclear,
+      });
+
+  const write = (judgeCopies: WriteSupportDataOptions['judgeCopies']) =>
+    writeSupportData(options({ state: 'copies-before-restore', judgeCopies }));
+
+  beforeEach(() => {
+    files.addFile(`${DOCUMENTS}/data.damaged-7/home.db`, bytes('set aside'));
+    files.addFile(pathAt(1), bytes('old one'));
+    files.addFile(pathAt(2), bytes('old two'));
+    files.addFile(pathAt(3), bytes('of the app'));
+    files.addFile(`${pathAt(4)}.partial`, bytes('half'));
+  });
+
+  it('packs the manifest and these copies, and nothing else', async () => {
+    const written = await write(judging([2, 1]));
+
+    expect(entriesOf(zipAt(written.path)).slice(1)).toEqual([
+      { name: `snapshots/${nameAt(1)}`, data: 'old one' },
+      { name: `snapshots/${nameAt(2)}`, data: 'old two' },
+    ]);
+    expect(manifestAt(written.path)).toMatchObject({
+      format: SUPPORT_DATA_FORMAT,
+      format_version: 1,
+      state: 'copies-before-restore',
+      missing: { database_files: 0, wal_files: 0, stored_files: 0, folders: 0 },
+    });
+    expect(written.missing).toEqual(NOTHING_MISSING);
+  });
+
+  it('asks once, under the lock with writes blocked, and only for finished copies', async () => {
+    const judgeCopies = jest.fn((names: readonly string[]) => {
+      expect(lock.writesBlocked()).toBe(true);
+      return judging([1])(names);
+    });
+
+    await write(judgeCopies);
+
+    expect(judgeCopies.mock.calls).toEqual([[[nameAt(1), nameAt(2), nameAt(3)]]]);
+  });
+
+  it('counts a copy that is not clear, one that cannot be read and one that is no regular file', async () => {
+    files.addSymlink(pathAt(5), pathAt(1));
+    files.addDirectory(pathAt(6));
+    files.onOpen = (path) => {
+      if (path === pathAt(2)) throw new Error(`EIO ${path}`);
+    };
+
+    const written = await write(judging([2, 1], 1));
+
+    expect(entriesOf(zipAt(written.path)).slice(1)).toEqual([
+      { name: `snapshots/${nameAt(1)}`, data: 'old one' },
+    ]);
+    expect(written.missing).toEqual({ ...NOTHING_MISSING, databaseFiles: 4 });
+  });
+
+  it('packs what the second listing gives if snapshots/ cannot be listed, and counts the folder', async () => {
+    files.breakEntry(pathAt(2));
+
+    const written = await write(judging([1]));
+
+    expect(entriesOf(zipAt(written.path)).map(({ name }) => name)).toEqual([
+      'manifest.json',
+      `snapshots/${nameAt(1)}`,
+    ]);
+    expect(written.missing).toEqual({ ...NOTHING_MISSING, databaseFiles: 1, folders: 1 });
+  });
+
+  it('finds nothing if every copy is left out on purpose', async () => {
+    const error = await failureOf(write(judging([])));
+
+    expect(error.detail).toEqual({ code: 'support-data-failed', reason: 'nothing-found' });
+    expect(supportEntries()).toEqual([]);
+  });
+
+  it('finds nothing if there can be no such copy, whatever else is in snapshots/', async () => {
+    files.addSymlink(pathAt(5), pathAt(1));
+
+    const error = await failureOf(write(() => Promise.resolve({ status: 'none' })));
+
+    expect(error.detail).toEqual({ code: 'support-data-failed', reason: 'nothing-found' });
+  });
+
+  it.each<[string, WriteSupportDataOptions['judgeCopies'], () => void]>([
+    ['a copy is not clear', judging([], 1), () => undefined],
+    [
+      'snapshots/ cannot be read',
+      judging([]),
+      () => files.unreadableFolders.add(`${DOCUMENTS}/snapshots`),
+    ],
+    [
+      'the only copy cannot be read',
+      judging([1]),
+      () => {
+        files.onOpen = () => {
+          throw new Error('EIO');
+        };
+      },
+    ],
+  ])('fails without a ZIP if nothing can be packed and %s', async (_label, judgeCopies, change) => {
+    change();
+
+    const error = await failureOf(write(judgeCopies));
+
+    expect(error.detail).toEqual(FAILED);
+    expect(error.cause).toBeInstanceOf(SupportDataUnreadableError);
+    expect(supportEntries()).toEqual([]);
+  });
+
+  it('fails, and never says "nothing found", if the copies could not be judged', async () => {
+    const error = await failureOf(write(() => Promise.resolve({ status: 'unknown' })));
+
+    expect(error.detail).toEqual(FAILED);
+    expect(error.cause).toBeInstanceOf(CopiesNotJudgedError);
+    expect(supportEntries()).toEqual([]);
+  });
+
+  it('checks the space for the copies alone, before it writes', async () => {
+    const { size } = await write(judging([1]));
+    files.freeBytes = size + STORAGE_RESERVE_BYTES - 1;
+
+    const error = await failureOf(write(judging([1])));
+
+    expect(error.detail).toMatchObject({
+      code: 'insufficient-storage',
+      bytesNeeded: size + STORAGE_RESERVE_BYTES,
+    });
     expect(supportEntries()).toEqual([]);
   });
 });
@@ -1134,10 +1287,11 @@ describe('encodeSupportDataManifest', () => {
     expect(JSON.parse(text)).toMatchObject({ state });
   });
 
-  it('knows exactly the dead ends of ADR-0019 §2, ADR-0030 §5 and ADR-0051', () => {
+  it('knows exactly the dead ends of ADR-0019 §2, ADR-0030 §5 and ADR-0051, and the state of ADR-0061 §3', () => {
     expect([...SUPPORT_DATA_STATES].sort()).toEqual([
       'archive-failed',
       'backup-too-large',
+      'copies-before-restore',
       'data-folder-unexpected',
       'restore-check-failed',
       'restore-recovery-failed',

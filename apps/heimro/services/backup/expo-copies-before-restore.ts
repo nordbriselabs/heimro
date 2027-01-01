@@ -9,7 +9,13 @@ import { loadStoredFileStat } from '../../modules/stored-file-stat';
 import { heldDatabase } from '../database/live-database-slot';
 import { fileUriToPath } from '../database/paths';
 import { reportBackupInDevelopment } from './backup-service';
-import { readCopiesBeforeRestore, type CopiesBeforeRestore } from './copies-before-restore';
+import {
+  judgeCopiesBeforeRestore,
+  readCopiesBeforeRestore,
+  type CopiesBeforeRestore,
+  type JudgedCopies,
+  type ReadCopiesBeforeRestoreOptions,
+} from './copies-before-restore';
 import { readDatabaseHeader } from './expo-check-copy';
 
 /**
@@ -18,7 +24,22 @@ import { readDatabaseHeader } from './expo-check-copy';
  * @throws if the native module cannot be loaded.
  */
 export async function liveCopiesBeforeRestore(): Promise<CopiesBeforeRestore> {
-  return readCopiesBeforeRestore({
+  return readCopiesBeforeRestore(liveOptions());
+}
+
+/**
+ * Which of the entries `names` in `snapshots/` are from before a restore; see `judgeCopiesBeforeRestore`.
+ *
+ * @throws if the native module cannot be loaded.
+ */
+export async function judgeLiveCopiesBeforeRestore(
+  names: readonly string[],
+): Promise<JudgedCopies> {
+  return judgeCopiesBeforeRestore(names, liveOptions());
+}
+
+function liveOptions(): ReadCopiesBeforeRestoreOptions {
+  return {
     files: {
       documentDirectory: fileUriToPath(Paths.document.uri),
       fileStat: loadStoredFileStat(),
@@ -26,7 +47,7 @@ export async function liveCopiesBeforeRestore(): Promise<CopiesBeforeRestore> {
     },
     heldStart: () => heldDatabase(),
     report: reportBackupInDevelopment,
-  });
+  };
 }
 
 /**
