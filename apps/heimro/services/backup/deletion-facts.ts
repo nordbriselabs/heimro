@@ -27,6 +27,11 @@ export interface DeletionFacts {
    * the app cannot check those, and a short read error can make one of a good backup (ADR-0034 §7).
    */
   readonly leavesNoReadableBackup: boolean;
+  /**
+   * A second file that may be a finished backup lies next to its ZIP, and the delete takes both (#741). Only
+   * as the list says now: if an earlier delete took it already, it is no longer there to be lost.
+   */
+  readonly mayHoldFinishedPartial: boolean;
   /** How many of the shown backups and further copies stay. */
   readonly others: KeptCopy['others'];
   /** There may be copies that are not in the list, so more than `others` may stay. */
@@ -70,6 +75,7 @@ export function deletionFactsOf(
     leavesOneWithoutMark: fromNormalMode && otherBackups.some((other) => !other.fromNormalMode),
     leavesNoReadableBackup:
       otherBackups.length > 0 && otherBackups.every(({ shareablePath }) => shareablePath === null),
+    mayHoldFinishedPartial: copy.mayHoldFinishedPartial,
     others,
     mayHideCopies: kept.mayHideCopies,
     isDataOpen,
@@ -105,6 +111,7 @@ export function factsStillHold(confirmed: DeletionFacts, now: DeletionFacts): bo
     (confirmed.mayBeOtherData || !now.mayBeOtherData) &&
     (confirmed.leavesOneWithoutMark || !now.leavesOneWithoutMark) &&
     (confirmed.leavesNoReadableBackup || !now.leavesNoReadableBackup) &&
+    (confirmed.mayHoldFinishedPartial || !now.mayHoldFinishedPartial) &&
     (confirmed.mayHideCopies || !now.mayHideCopies) &&
     (now.isDataOpen || !confirmed.isDataOpen) &&
     stayingAfter(confirmed) === stayingAfter(now)

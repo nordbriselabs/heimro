@@ -72,6 +72,11 @@ export interface KeptCopy {
    * before a delete; it protects nothing. If protected, true exactly with that reason in `keepReasons`.
    */
   readonly mayHoldMissingFiles: boolean;
+  /**
+   * Whether a `*.partial` that may be a finished backup lies next to its ZIP, in whatever state that is; a
+   * delete takes both (#719). False if the folder has no ZIP.
+   */
+  readonly mayHoldFinishedPartial: boolean;
   /** How many of the shown backups and further copies stay if this one is deleted. */
   readonly others: { readonly backups: number; readonly furtherCopies: number };
 }
@@ -92,11 +97,6 @@ export interface KeptBackup extends KeptCopy {
    * (`mayHoldFinishedPartial`).
    */
   readonly isNotIntact: boolean;
-  /**
-   * Whether a `*.partial` that may be a finished backup lies next to its ZIP, in whatever state that is; a
-   * delete takes both (#719). False if the folder has no ZIP.
-   */
-  readonly mayHoldFinishedPartial: boolean;
   /**
    * Whether it is such a damaged one and the next backup may delete it (`replacedFolders`, #716). False for
    * every other one, which says nothing about it: only the plan of that backup decides (`planProtection`).
@@ -201,6 +201,7 @@ export async function readKeptManualBackups(
       takenAt: folder.takenAt,
       sizeInBytes,
       ...(await whatMayBeLostWith(folder, options, reportError)),
+      mayHoldFinishedPartial: folder.partial === 'next-to-zip',
       others: { backups: backupCount, furtherCopies: furtherCount - 1 },
     });
   }

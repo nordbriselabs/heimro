@@ -440,6 +440,8 @@ describe('the further copies', () => {
       sizeInBytes: SIZE,
       keepReasons: [],
       mayHoldMissingFiles: false,
+      // Each has only one file.
+      mayHoldFinishedPartial: false,
       others: { backups: 1, furtherCopies: 2 },
     };
     expect(result.furtherCopies).toEqual([
@@ -450,6 +452,18 @@ describe('the further copies', () => {
     expect(result.shown).toEqual({ backups: [4000], furtherCopies: [3000, 2000, 1000] });
     expect(result.backups[0]?.others).toEqual({ backups: 0, furtherCopies: 3 });
     expect(result.mayHideCopies).toBe(false);
+  });
+
+  // #741
+  it('tell of a *.partial next to the ZIP that may be a finished backup', async () => {
+    const files = createFakeLeftoverFiles();
+    backup(files, 1000);
+    files.addLink(inFolder(1000, 'normal-mode.mark'));
+    files.addFile(inFolder(1000, 'other.zip.partial'), storedZip());
+
+    expect((await read(files)).furtherCopies).toMatchObject([
+      { takenAt: 1000, mayHoldFinishedPartial: true },
+    ]);
   });
 
   // ADR-0048 §5: an unjudged protected folder is a further copy; its reasons are not lost.

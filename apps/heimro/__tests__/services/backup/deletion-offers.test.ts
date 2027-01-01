@@ -131,15 +131,31 @@ describe('deletionOffersOf', () => {
     expect(order(kept, safety)).toEqual([]);
   });
 
-  // #719: the app judged the ZIP, but not the file next to it.
-  it('never proposes a damaged one next to a *.partial that may be a finished backup', () => {
+  // #719, #741: the app judged the ZIP, but not the file next to it, and a delete takes both.
+  it.each<[string, Partial<KeptBackupInput>, readonly number[]]>([
+    ['damaged', CUT_SHORT, [1, 3]],
+    ['intact', {}, [1, 3]],
+    ['intact and protected', PROTECTED, [3, 1]],
+  ])(
+    'never proposes one next to a *.partial that may be a finished backup: %s',
+    (_, state, expected) => {
+      const kept = keptBackupsOf([
+        backup(3),
+        backup(2, { ...state, mayHoldFinishedPartial: true }),
+        backup(1, state),
+      ]);
+
+      expect(order(kept)).toEqual(expected);
+    },
+  );
+
+  it('still names an intact one next to such a file as the one that stays', () => {
     const kept = keptBackupsOf([
-      backup(3),
-      backup(2, { ...CUT_SHORT, mayHoldFinishedPartial: true }),
-      backup(1, CUT_SHORT),
+      backup(2, { ...UNMARKED, mayHoldFinishedPartial: true }),
+      backup(1),
     ]);
 
-    expect(order(kept)).toEqual([1, 3]);
+    expect(counterparts(kept)).toEqual([[1, 2]]);
   });
 
   it('proposes nothing before the manual backups were read, and what it knows after that', () => {

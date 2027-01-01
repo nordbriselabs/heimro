@@ -233,6 +233,7 @@ whatever the dates":
 
 The protected ones stay last, after the safety backups, and the two rules order them among themselves too. A backup whose
 delete failed counts as protected if its question warned of missing files or other data: its `keep.mark` may be gone while
-the ZIP is still there. A backup that cannot be read right now is not offered, nor is a damaged one next to a
-`*.partial` that may be a finished backup (ADR-0054, addendum point 5; added with #719), and the offer never names one that the app
+the ZIP is still there. A backup that cannot be read right now is not offered, nor is one next to a
+`*.partial` that may be a finished backup (ADR-0054, addendum point 5; added for a damaged one with #719, for an intact one
+with #741, since a delete takes both files), and the offer never names one that the app
 cannot read as the one that stays. This changes only the order of an offer; what the app keeps on its own stays as decided.

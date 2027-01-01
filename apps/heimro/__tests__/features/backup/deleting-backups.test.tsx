@@ -82,6 +82,8 @@ const DATA_NOT_OPEN = 'Heimro hat die Daten gerade nicht geöffnet';
 const FOR_GOOD = 'Das Löschen lässt sich nicht rückgängig machen';
 const HOLDS_DELETED = 'kann Einträge enthalten, die inzwischen endgültig gelöscht sind';
 const SHARE_FIRST_ADVICE = 'das Backup teilen und an einem anderen Ort ablegen';
+const SECOND_FILE =
+  'Achtung: Zu diesem Eintrag gehört eine zweite Datei, die vielleicht ein vollständiges Backup ist. Das Löschen entfernt beide Dateien. Die zweite kann Heimro weder teilen noch wiederherstellen. Wird sie noch gebraucht, abbrechen und den Support kontaktieren.';
 const WAITING = /^Heimro löscht, sobald kein anderer Vorgang mehr läuft/;
 const FAILED = /^Heimro konnte das nicht vollständig löschen: /;
 const NOTHING = 'Nichts gelöscht';
@@ -275,6 +277,39 @@ describe('the question before a delete', () => {
 
     await press(DELETE_SECOND);
     expect(question()).not.toContain(LAST_COPY);
+  });
+
+  // #741: the delete takes both files, and "Teilen" gives only the ZIP.
+  it('names a second file that may be a whole backup, and that sharing leaves it out', async () => {
+    const second = { mayHoldFinishedPartial: true };
+    const backups = [
+      { ...SECOND, ...second, shareablePath: null },
+      { ...FIRST, ...second },
+    ];
+    await openWith([keptBackupsOf(backups, { furtherCopies: [{ ...COPY, ...second }] })]);
+
+    await press(DELETE_FIRST);
+    expect(question()).toContain(SECOND_FILE);
+    expect(question()).toContain(
+      `${SHARE_FIRST_ADVICE}. Die zweite Datei ist dabei nicht enthalten.`,
+    );
+    await alert.press('Abbrechen');
+
+    for (const name of [DELETE_SECOND, DELETE_COPY]) {
+      await press(name);
+      expect(question()).toContain(SECOND_FILE);
+      expect(question()).not.toContain(SHARE_FIRST_ADVICE);
+      await alert.press('Abbrechen');
+    }
+  });
+
+  it('says nothing of a second file where there is none', async () => {
+    await openWith([keptBackupsOf([{ ...FIRST, mayHoldMissingFiles: true }])]);
+
+    await press(DELETE_FIRST);
+
+    expect(question()).toContain(SHARE_FIRST_ADVICE);
+    expect(question()).not.toMatch(/zweite/i);
   });
 
   it('shows every warning that says more if a protected one from normal mode leaves one from safe mode', async () => {

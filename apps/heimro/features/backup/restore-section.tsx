@@ -109,17 +109,20 @@ function messageOf(
       ? t('backup.restore.storageFullListed')
       : t('backup.restore.storageFullListedChanged');
     const storage = { key: 'manage-storage', label: t('backup.manageStorage') };
+    // The text then says to choose another backup of the lists, so none of them is proposed here (#741).
+    const offer =
+      view.listed !== null && !view.hasFile ? { lines: [], buttons: [] } : deletionOffer;
     return {
       tone: 'error',
       title: t('restoreEnd.notRestoredTitle'),
       lines: [
         view.listed === null ? t('backup.restore.storageFull') : listedText,
         ...(view.hasFile && view.listed === null ? [t('backup.restore.fileStillChosen')] : []),
-        ...deletionOffer.lines,
+        ...offer.lines,
       ],
       buttons: [
         ...(manageStorage === null ? [] : [{ ...storage, onPress: manageStorage }]),
-        ...deletionOffer.buttons,
+        ...offer.buttons,
         tryAgain,
       ],
     };

@@ -4,8 +4,8 @@
  * itself is that of the lists, with its question and its checks under the data lock.
  *
  * - **Only what was read:** a further copy, and a backup that cannot be read right now, may be a good one
- *   behind a passing read error. So may a `*.partial` next to a damaged ZIP (#719). Their lists still have a
- *   delete.
+ *   behind a passing read error. So may a `*.partial` next to any ZIP, which the delete takes too (#719,
+ *   #741). Their lists still have a delete.
  * - **Never the backup that is being restored** (ADR-0014 §7.8): a picked file and its copies are in neither
  *   list, and `pending.zip` is in none either. One restored from the lists (#517) is left out as `restored`.
  */
@@ -106,7 +106,7 @@ function manualOffersOf(
   return known
     .filter(
       ({ backup }) =>
-        backup.shareablePath !== null || (backup.isNotIntact && !backup.mayHoldFinishedPartial),
+        !backup.mayHoldFinishedPartial && (backup.shareablePath !== null || backup.isNotIntact),
     )
     .sort(compareManual)
     .map(({ backup, facts }) => {

@@ -23,6 +23,7 @@ const FACTS: DeletionFacts = {
   fromNormalMode: true,
   leavesOneWithoutMark: false,
   leavesNoReadableBackup: false,
+  mayHoldFinishedPartial: false,
   others: { backups: 1, furtherCopies: 1 },
   mayHideCopies: false,
   isDataOpen: true,
@@ -77,6 +78,29 @@ describe('deletionFactsOf', () => {
       const facts = deletionFactsOf(kept, takenAt, OPEN);
       expect(facts).toMatchObject({ mayHoldMissingFiles: true, mayBeOtherData: false });
     }
+  });
+
+  // #741: the delete takes both files.
+  it('knows of a second file that may be a finished backup, also of a further copy', () => {
+    const second = { mayHoldFinishedPartial: true };
+    const kept = keptBackupsOf([{ ...backup(1000), ...second }, backup(2000)], {
+      furtherCopies: [
+        { takenAt: 3000, sizeInBytes: 7, ...second },
+        { takenAt: 4000, sizeInBytes: 7 },
+      ],
+    });
+
+    const found = [1000, 2000, 3000, 4000].map(
+      (takenAt) => deletionFactsOf(kept, takenAt, OPEN)?.mayHoldFinishedPartial,
+    );
+    expect(found).toEqual([true, false, true, false]);
+  });
+
+  it('does not speak of a second file that a failed delete took already', () => {
+    const earlier = { ...FACTS, mayHoldFinishedPartial: true };
+    const facts = deletionFactsOf(keptBackupsOf([backup(1000)]), 1000, { ...OPEN, earlier });
+
+    expect(facts?.mayHoldFinishedPartial).toBe(false);
   });
 
   it.each([
@@ -146,6 +170,17 @@ describe('confirmationStillHolds', () => {
     expect(confirmationStillHolds(FACTS, kept, { isDataOpen: false })).toBe(false);
   });
 
+  // #741
+  it('no longer holds once there is a second file that the question did not name', () => {
+    const kept = keptBackupsOf([{ ...backup(1000), mayHoldFinishedPartial: true }, other], {
+      furtherCopies: [{ takenAt: 3000, sizeInBytes: 1 }],
+    });
+
+    expect(confirmationStillHolds(FACTS, kept, OPEN)).toBe(false);
+    const named = { ...FACTS, mayHoldFinishedPartial: true };
+    expect(confirmationStillHolds(named, kept, OPEN)).toBe(true);
+  });
+
   it.each<[string, KeptManualBackups, boolean]>([
     ['nothing could be read (ADR-0034 §7)', { status: 'unreadable' }, true],
     ['it is gone', keptBackupsOf([other]), true],
@@ -164,6 +199,7 @@ describe('factsStillHold', () => {
     mayBeOtherData: true,
     leavesOneWithoutMark: true,
     leavesNoReadableBackup: true,
+    mayHoldFinishedPartial: true,
     mayHideCopies: true,
     isDataOpen: false,
   };
@@ -178,6 +214,7 @@ describe('factsStillHold', () => {
     'mayBeOtherData',
     'leavesOneWithoutMark',
     'leavesNoReadableBackup',
+    'mayHoldFinishedPartial',
     'mayHideCopies',
     'isDataOpen',
   ] as const)('is false once %s was not said', (fact) => {
