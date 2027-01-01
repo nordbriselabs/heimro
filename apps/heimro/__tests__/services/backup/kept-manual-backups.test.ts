@@ -38,7 +38,9 @@ function backup(files: FakeLeftoverFiles, takenAt: number, ...marks: string[]): 
   for (const mark of marks) files.addFile(inFolder(takenAt, mark));
 }
 
-type Settings = Partial<Pick<KeptManualBackupsOptions, 'currentOrigin' | 'missingFiles'>>;
+type Settings = Partial<
+  Pick<KeptManualBackupsOptions, 'currentOrigin' | 'missingFiles' | 'nextBackupMode'>
+>;
 
 function snapshotOf(files: FakeLeftoverFiles): (readonly [string, Uint8Array | undefined])[] {
   return files
@@ -49,7 +51,7 @@ function snapshotOf(files: FakeLeftoverFiles): (readonly [string, Uint8Array | u
 /** Reads the model and checks that nothing changed, no file stays open and no report has a path. */
 async function readWithReports(
   files: FakeLeftoverFiles,
-  { currentOrigin = CURRENT, missingFiles = [] }: Settings = {},
+  { currentOrigin = CURRENT, missingFiles = [], nextBackupMode = 'normal' }: Settings = {},
 ): Promise<{ readonly result: KeptManualBackups; readonly reports: BackupReport[] }> {
   const before = snapshotOf(files);
   const reports: BackupReport[] = [];
@@ -59,6 +61,7 @@ async function readWithReports(
     files: { documentDirectory, kind, list, readEnd, size, openForReading },
     currentOrigin,
     missingFiles,
+    nextBackupMode,
     report: (report) => reports.push(report),
   });
   expect(snapshotOf(files)).toEqual(before);
@@ -121,6 +124,7 @@ describe('the kept backups', () => {
       fromNormalMode: true,
       shareablePath: inFolder(6000, ZIP),
       isNotIntact: false,
+      damagedMayBeReplaced: false,
     });
     expect(result.backups[2]?.keepReasons).toEqual([]);
   });
@@ -136,6 +140,44 @@ describe('the kept backups', () => {
     expect(backups).toMatchObject([
       { takenAt: 2000, shareablePath: null, isNotIntact: false },
       { takenAt: 1000, shareablePath: null, isNotIntact: true },
+    ]);
+  });
+
+  // #716
+  it.each<[string, readonly string[], KeptManualBackupsOptions['nextBackupMode'], boolean]>([
+    ['unprotected', [], 'normal', true],
+    ['unprotected, from normal mode', ['normal-mode.mark'], 'normal', true],
+    ['protected', ['keep.mark'], 'normal', false],
+    ['unprotected, in safe mode', [], 'safe', true],
+    ['unprotected, from normal mode, in safe mode', ['normal-mode.mark'], 'safe', false],
+    ['protected, in safe mode', ['keep.mark'], 'safe', false],
+  ])(
+    'tell whether a new backup may delete a damaged one: %s',
+    async (_case, marks, nextBackupMode, expected) => {
+      const files = createFakeLeftoverFiles();
+      files.addFile(inFolder(1000, ZIP), cutShortZip());
+      for (const mark of marks) files.addFile(inFolder(1000, mark));
+
+      const { backups } = await read(files, { nextBackupMode });
+
+      expect(backups).toMatchObject([{ isNotIntact: true, damagedMayBeReplaced: expected }]);
+    },
+  );
+
+  it('tell it neither of a damaged one next to a *.partial nor of one that is not damaged', async () => {
+    const files = createFakeLeftoverFiles();
+    backup(files, 1000);
+    backup(files, 2000);
+    files.failOn('readEnd', inFolder(2000, ZIP));
+    files.addFile(inFolder(3000, ZIP), cutShortZip());
+    files.addFile(inFolder(3000, 'other.zip.partial'), storedZip());
+
+    const { backups } = await read(files);
+
+    expect(backups).toMatchObject([
+      { takenAt: 3000, isNotIntact: true, damagedMayBeReplaced: false },
+      { takenAt: 2000, isNotIntact: false, damagedMayBeReplaced: false },
+      { takenAt: 1000, isNotIntact: false, damagedMayBeReplaced: false },
     ]);
   });
 

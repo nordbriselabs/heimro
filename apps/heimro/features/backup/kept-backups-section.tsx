@@ -125,6 +125,7 @@ export function KeptBackupsSection(props: KeptBackupsSectionProps) {
           key={backup.takenAt}
           backup={backup}
           labelsNormalMode={labelsNormalMode}
+          canCreate={canCreate}
           disabled={isLocked}
           onShare={onShare}
           onRestore={onRestore}
@@ -142,6 +143,7 @@ interface BackupEntryProps {
   readonly backup: KeptBackup;
   /** Whether a backup without the normal-mode mark is shown too, so the label tells them apart. */
   readonly labelsNormalMode: boolean;
+  readonly canCreate: KeptBackupsSectionProps['canCreate'];
   readonly disabled: boolean;
   readonly onShare: (zipPath: string) => void;
   readonly onRestore: KeptBackupsSectionProps['onRestore'];
@@ -149,7 +151,7 @@ interface BackupEntryProps {
 }
 
 function BackupEntry(props: BackupEntryProps) {
-  const { backup, labelsNormalMode, disabled, onShare, onRestore, onDelete } = props;
+  const { backup, labelsNormalMode, canCreate, disabled, onShare, onRestore, onDelete } = props;
   const { t } = useTranslation();
   const { takenAt, shareablePath, fromNormalMode, keepReasons } = backup;
   const moment = momentOf(takenAt, t);
@@ -179,6 +181,9 @@ function BackupEntry(props: BackupEntryProps) {
           disabled={disabled}
         />
       )}
+      {canCreate && backup.damagedMayBeReplaced ? (
+        <Text style={styles.detail}>{t('backup.kept.notIntactMayBeReplaced')}</Text>
+      ) : null}
       {shareablePath === null || onRestore === null ? null : (
         <ActionButton
           kind="secondary"

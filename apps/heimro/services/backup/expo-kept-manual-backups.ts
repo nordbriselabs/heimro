@@ -46,6 +46,8 @@ export async function keptLiveManualBackups(
     files: createExpoManualBackupFiles(),
     currentOrigin: live === null ? null : orNull(() => currentOriginOf(live)),
     missingFiles: 'unknown',
+    // As `sourceOf` in `expo-manual-backup.ts`. Where no backup is possible, the screen says nothing of one.
+    nextBackupMode: started?.status.kind === 'ready' ? 'normal' : 'safe',
     report: reportBackupInDevelopment,
   };
   const kept = await readKeptManualBackups(options);

@@ -28,6 +28,7 @@ export function keptBackupsOf(
       others: { backups: backups.length - 1, furtherCopies: furtherCopies.length },
       fromNormalMode: true,
       isNotIntact: false,
+      damagedMayBeReplaced: false,
       ...backup,
     })),
     furtherCopies: furtherCopies.map((copy) => ({

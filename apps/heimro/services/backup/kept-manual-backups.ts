@@ -40,6 +40,7 @@ import {
   type ManualBackupFolder,
 } from './manual-backup-folders';
 import { mayHoldMissingFile } from './manual-backup-protection';
+import { replacedFolders, type PreviousBackupDeletionMode } from './previous-backup-deletion';
 import type { ShownManualBackups } from './shown-backup-deletion';
 
 /**
@@ -90,6 +91,11 @@ export interface KeptBackup extends KeptCopy {
    * one could not be read. A `*.partial` next to it may still be a finished backup.
    */
   readonly isNotIntact: boolean;
+  /**
+   * Whether it is such a damaged one and the next backup may delete it (`replacedFolders`, #716). False for
+   * every other one, which says nothing about it: only the plan of that backup decides (`planProtection`).
+   */
+  readonly damagedMayBeReplaced: boolean;
 }
 
 /** What is in `backups/manual/`; both lists newest first. */
@@ -122,6 +128,8 @@ export interface KeptManualBackupsOptions {
    * copy that may hold a backup may also hold missing files.
    */
   readonly missingFiles: readonly string[] | 'unknown';
+  /** The mode a new backup would be taken in now; it decides which ones that backup replaces. */
+  readonly nextBackupMode: PreviousBackupDeletionMode;
   /** Receives every read that failed, for dev logs. */
   readonly report: ReportBackup;
 }
@@ -141,6 +149,8 @@ interface MeasuredFolder<Folder extends ManualBackupFolder = ManualBackupFolder>
 interface FoldersToShow {
   readonly backups: readonly MeasuredFolder<JudgedManualBackupFolder>[];
   readonly furtherCopies: readonly MeasuredFolder[];
+  /** The paths of those a new backup can replace, by the rule of the deletion itself. */
+  readonly replacedPaths: ReadonlySet<string>;
   readonly mayHideCopies: boolean;
 }
 
@@ -151,12 +161,12 @@ interface FoldersToShow {
 export async function readKeptManualBackups(
   options: KeptManualBackupsOptions,
 ): Promise<KeptManualBackups> {
-  const { files, report } = options;
+  const { report } = options;
   const reportError: ReportError = (error) =>
     report({ name: nameOfError(error), code: codeOfError(error), step: STEP });
   let found: FoldersToShow;
   try {
-    found = foldersToShow(files, reportError);
+    found = foldersToShow(options, reportError);
   } catch (error) {
     reportError(error);
     return { status: 'unreadable' };
@@ -166,6 +176,7 @@ export async function readKeptManualBackups(
   const furtherCount = found.furtherCopies.length;
   const backups: KeptBackup[] = [];
   for (const { folder, sizeInBytes } of found.backups) {
+    const isNotIntact = folder.state.kind === 'not-intact';
     backups.push({
       takenAt: folder.takenAt,
       sizeInBytes,
@@ -173,7 +184,8 @@ export async function readKeptManualBackups(
       others: { backups: backupCount - 1, furtherCopies: furtherCount },
       fromNormalMode: folder.marking === 'marked',
       shareablePath: intactZipPathOf(folder),
-      isNotIntact: folder.state.kind === 'not-intact',
+      isNotIntact,
+      damagedMayBeReplaced: isNotIntact && found.replacedPaths.has(folder.path),
     });
   }
   const furtherCopies: KeptCopy[] = [];
@@ -203,7 +215,7 @@ export async function readKeptManualBackups(
  * @throws whatever checking or listing `backups/manual/` itself throws.
  */
 function foldersToShow(
-  files: KeptManualBackupsOptions['files'],
+  { files, nextBackupMode }: KeptManualBackupsOptions,
   reportError: ReportError,
 ): FoldersToShow {
   let mayHideCopies = false;
@@ -237,7 +249,8 @@ function foldersToShow(
       backups.push({ folder, sizeInBytes });
     }
   }
-  return { backups, furtherCopies, mayHideCopies };
+  const replacedPaths = new Set(replacedFolders(folders, nextBackupMode).map(({ path }) => path));
+  return { backups, furtherCopies, replacedPaths, mayHideCopies };
 }
 
 /** False for a protected folder whose only `*.zip` is a folder: the app wrote nothing in it. */
