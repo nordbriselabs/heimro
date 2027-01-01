@@ -142,6 +142,10 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   copies in `snapshots/` whose header has a lower restore number than the open data, or none. Everything
   unclear counts as the app's own copy and is left out. A copy with a number is held back while another data
   folder has the same one, or while that is not certain. Nothing shows the list yet.
+- **The user's delete of these copies (ADR-0061 §2, #733):** `copies-before-restore-deletion.ts` deletes all the
+  copies shown or none. Under the data lock it reads the list again and compares name, size and time of
+  change. Right before each `unlink` it checks the database slot and the file once more. In doubt nothing
+  goes, and `snapshots/` itself always stays. Nothing calls it yet.
 - **Privacy text on the backup screen (#292):** `features/backup/privacy-section.tsx` says what is in a
   backup, what the device backup of iOS and Android holds (ADR-0010, ADR-0039), how many copies the three
   lists of the screen show now and how long they stay, and what holds for support data (ADR-0012 §11).

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from '@jest/globals';
-import type { DeviceId, MigratedDatabase } from '@nordbrise/home-core';
+import type { MigratedDatabase } from '@nordbrise/home-core';
 
 import type { BackupReport } from '../../../services/backup/backup-service';
 import {
@@ -10,9 +10,9 @@ import {
   type ReadCopiesBeforeRestoreOptions,
 } from '../../../services/backup/copies-before-restore';
 import type { StartedDatabase } from '../../../services/database/start-database';
-import { craftDatabase, HEADER_OFFSETS } from '../../../test-support/crafted-backup';
 import { failedStart } from '../../../test-support/failed-start';
 import { createFakeFileTree, type FakeFileTree } from '../../../test-support/fake-file-tree';
+import { headerWith, startWith } from '../../../test-support/numbered-start';
 
 // What a file holds and what fails, over a fake file system. The copies of the real migration run are in
 // `expo-copies-before-restore.test.ts`. Synthetic data only.
@@ -25,12 +25,6 @@ const SIZE = 4096;
 
 const copyName = (takenAt: number): string => `pre-migration-1-2-${takenAt}.db`;
 
-/** A database header with `number` in its two fields (ADR-0055 §1); 0 is "no number". */
-const headerWith = (number: number): Uint8Array =>
-  craftDatabase(100, {
-    [HEADER_OFFSETS.applicationId]: Math.floor(number / 2 ** 32),
-    [HEADER_OFFSETS.userVersion]: number % 2 ** 32,
-  });
 const INVALID = headerWith(8.64e15 + 1);
 const FOREIGN = new Uint8Array(100);
 
@@ -41,20 +35,6 @@ let held: StartedDatabase | undefined;
 /** Runs before every read of a header. */
 let beforeRead: (path: string) => void;
 let reports: BackupReport[];
-
-/** A start whose open database answers the two header pragmas with `number`. */
-function startWith(number: number, kind: 'ready' | 'safe-mode' = 'ready'): StartedDatabase {
-  const database = {
-    all: () => [{ application_id: Math.floor(number / 2 ** 32), user_version: number | 0 }],
-  } as unknown as MigratedDatabase;
-  const connection = { database, close: () => undefined };
-  if (kind === 'safe-mode') return { ...failedStart('migration-failed'), connection };
-  return {
-    status: { kind, database, deviceId: 'synthetic' as DeviceId, snapshotPath: null },
-    connection,
-    dataFolder: 'ready',
-  };
-}
 
 /** Adds a database file with `header` at `path` below the document directory. */
 function addDatabase(path: string, header: Uint8Array | Error, mtimeMs?: number): void {

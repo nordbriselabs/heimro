@@ -92,7 +92,7 @@ export interface ReadDataFoldersAsideOptions {
 const STEP = 'data-folders-aside';
 
 /** The names a restore gives its folders; each stays only if it could not be renamed. */
-export const FIRST_NAMES: readonly string[] = [
+export const RESTORE_FOLDER_FIRST_NAMES: readonly string[] = [
   DATA_PREVIOUS_FOLDER,
   DATA_FAILED_FOLDER,
   DATA_DISCARD_FOLDER,
@@ -146,7 +146,7 @@ function listFolders<Folder>(
     .filter(isDataDamagedFolder)
     .sort()
     .sort((a, b) => (dataDamagedTime(b) ?? -1) - (dataDamagedTime(a) ?? -1));
-  const underFirstName = FIRST_NAMES.filter((name) => names.includes(name));
+  const underFirstName = RESTORE_FOLDER_FIRST_NAMES.filter((name) => names.includes(name));
   const folderOf = (name: string, deletableName: string | null): Folder =>
     complete(name, {
       setAsideAt: dataDamagedTime(name),

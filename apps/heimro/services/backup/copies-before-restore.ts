@@ -28,13 +28,16 @@ import type { StartedDatabase } from '../database/start-database';
 import type { FileTree } from '../files/file-stat';
 import { DATA_DAMAGED_PREFIX } from './backup-layout';
 import { codeOfError, nameOfError, type ReportBackup } from './backup-service';
-import { FIRST_NAMES } from './data-folders-aside';
+import { RESTORE_FOLDER_FIRST_NAMES } from './data-folders-aside';
 import { EntryTypeRefusedError } from './entry-errors';
 import { confirmNamedEntry } from './named-entry';
 import { readConfirmedHeader, type RestoreNumberFiles } from './restore-number';
 import { databaseLogIn } from './restore-steps';
 
-/** A copy from before a restore. A delete recognises the copy it was shown by all four. */
+/**
+ * A copy from before a restore. The delete (`copies-before-restore-deletion.ts`) recognises the copy that was
+ * shown by its name, size and time of change.
+ */
 export interface CopyBeforeRestore {
   /** Its name in `snapshots/`, never to show or log it. */
   readonly name: string;
@@ -241,7 +244,7 @@ async function numbersOfOtherDataFolders(
  * like one set aside counts, also one the app does not write.
  */
 function isOtherDataFolder(name: string): boolean {
-  return name.startsWith(DATA_DAMAGED_PREFIX) || FIRST_NAMES.includes(name);
+  return name.startsWith(DATA_DAMAGED_PREFIX) || RESTORE_FOLDER_FIRST_NAMES.includes(name);
 }
 
 /**
