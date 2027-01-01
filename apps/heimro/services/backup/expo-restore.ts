@@ -80,7 +80,10 @@ import { checkIsStuck, markCheckStuck, toldIfStuck } from './stuck-check';
 
 /** What a restore needs besides the device (#516). */
 export interface LiveRestoreRequest {
-  /** The copy of the picked file; it stays the screen's to delete (ADR-0044). */
+  /**
+   * The copy of the picked file, which stays the screen's to delete (ADR-0044), or a backup of the lists
+   * (`listed-backup.ts`), which is only read.
+   */
   readonly picked: PickedBackupFile;
   /** What the user restores from: `safety-zip` for the app's own safety backup. */
   readonly source: RestoreSource;

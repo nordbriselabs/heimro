@@ -1,7 +1,7 @@
 /**
  * The list of the backup screen (#509, ADR-0034 §4, ADR-0048 §5): every manual backup on the device with
- * date, size, why it stays, "Teilen" and "Löschen", and every further copy the app cannot check with
- * "Löschen" (#513). If something could not be read it says so, and never that there are no backups.
+ * date, size, why it stays, "Teilen", "Wiederherstellen" (#517) and "Löschen", and every further copy the
+ * app cannot check with "Löschen" (#513). If something could not be read it says so, and never that there are no backups.
  */
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
@@ -15,6 +15,7 @@ import type {
   KeptCopy,
   KeptManualBackups,
 } from '../../services/backup/kept-manual-backups';
+import type { ListedBackup } from '../../services/backup/listed-backup';
 import { ActionButton } from '../ui/action-button';
 import { useAnnouncement } from '../ui/save-failure';
 import { colors, fontSize, spacing } from '../ui/theme';
@@ -45,11 +46,13 @@ export interface KeptBackupsSectionProps {
    */
   readonly isDataOpen: boolean;
   readonly onShare: (zipPath: string) => void;
+  /** Asks and restores one of them, or null where "Backup wiederherstellen" is not there either. */
+  readonly onRestore: ((listed: ListedBackup) => void) | null;
 }
 
 export function KeptBackupsSection(props: KeptBackupsSectionProps) {
-  const { state, progress, zipsInMessage, deletion, disabled, canCreate, isDataOpen, onShare } =
-    props;
+  const { state, progress, zipsInMessage, deletion, disabled, canCreate, isDataOpen } = props;
+  const { onShare, onRestore } = props;
   const { t } = useTranslation();
   const { kept } = state;
   const backups = kept?.status === 'read' ? kept.backups : [];
@@ -124,6 +127,7 @@ export function KeptBackupsSection(props: KeptBackupsSectionProps) {
           labelsNormalMode={labelsNormalMode}
           disabled={isLocked}
           onShare={onShare}
+          onRestore={onRestore}
           onDelete={askToDelete}
         />
       ))}
@@ -140,11 +144,12 @@ interface BackupEntryProps {
   readonly labelsNormalMode: boolean;
   readonly disabled: boolean;
   readonly onShare: (zipPath: string) => void;
+  readonly onRestore: KeptBackupsSectionProps['onRestore'];
   readonly onDelete: (takenAt: number) => void;
 }
 
 function BackupEntry(props: BackupEntryProps) {
-  const { backup, labelsNormalMode, disabled, onShare, onDelete } = props;
+  const { backup, labelsNormalMode, disabled, onShare, onRestore, onDelete } = props;
   const { t } = useTranslation();
   const { takenAt, shareablePath, fromNormalMode, keepReasons } = backup;
   const moment = momentOf(takenAt, t);
@@ -171,6 +176,17 @@ function BackupEntry(props: BackupEntryProps) {
           label={t('backup.kept.share')}
           accessibilityLabel={t('backup.sharePrevious', { moment })}
           onPress={() => onShare(shareablePath)}
+          disabled={disabled}
+        />
+      )}
+      {shareablePath === null || onRestore === null ? null : (
+        <ActionButton
+          kind="secondary"
+          label={t('backup.restore.listed')}
+          accessibilityLabel={t('backup.restore.listedLabel', {
+            name: nameOfEntry({ kind: 'backup', takenAt }, t),
+          })}
+          onPress={() => onRestore({ kind: 'manual', takenAt, zipPath: shareablePath })}
           disabled={disabled}
         />
       )}

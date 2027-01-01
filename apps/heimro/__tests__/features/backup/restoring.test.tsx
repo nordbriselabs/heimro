@@ -14,6 +14,7 @@ import type { BackupService } from '../../../features/backup/use-backup';
 import type { RestoreService } from '../../../features/backup/use-restore';
 import { createBackupFileChoice } from '../../../services/backup/backup-file-choice';
 import type { LiveRestoreResult } from '../../../services/backup/expo-restore';
+import { ListedBackupChangedError } from '../../../services/backup/listed-backup';
 import type { CreateBackupOutcome } from '../../../services/backup/manual-backup';
 import { SafetyBackupCopyError } from '../../../services/backup/safety-backup-copy';
 import { ZipNotShareableError } from '../../../services/backup/shareable-zip';
@@ -26,6 +27,7 @@ import { CheckStuckError } from '../../../services/backup/stuck-check';
 import type { StartedDatabase } from '../../../services/database/start-database';
 import type { FilePick } from '../../../services/files/expo-document-picker';
 import { spyOnAlert, type AlertSpy } from '../../../test-support/alert-spy';
+import { dataFoldersOf } from '../../../test-support/data-folders';
 import { failedStart } from '../../../test-support/failed-start';
 import { blur, refocus } from '../../../test-support/fake-focus';
 import { keptBackupsOf } from '../../../test-support/kept-backups';
@@ -136,6 +138,8 @@ let picks: number;
 let restores: { readonly source: string; readonly end: (result: LiveRestoreResult) => void }[];
 /** What the next picks give; a file if empty. */
 let nextPicks: Promise<FilePick>[];
+/** Whether the backups of the lists are still on the device as shown. */
+let isListedThere: boolean;
 
 /** A copy as `picked-copies.ts` holds it: gone once it was given up and nobody reads it. */
 function pickedFile(): FilePick {
@@ -177,6 +181,22 @@ const pickFile = jest.fn(async (isWanted: () => boolean): Promise<FilePick> => {
   return pick;
 });
 
+/** A backup of the lists as `listed-backup.ts` gives it, as long as it is there. */
+const takeListedBackup = jest.fn<RestoreService['takeListedBackup']>(() =>
+  isListedThere
+    ? {
+        restore: (run) => {
+          if (!isListedThere) throw new ListedBackupChangedError();
+          return run({
+            open: () => {
+              throw new Error('test: nothing reads the file');
+            },
+          });
+        },
+      }
+    : null,
+);
+
 const startRestore: RestoreService['startRestore'] = ({ source }, actions) =>
   runShownRestore(
     () =>
@@ -214,6 +234,7 @@ function fakeService(overrides: Partial<BackupService> = {}): BackupService {
           throw new Error('test: nothing reads the file');
         },
       }),
+    takeListedBackup,
     startRestore,
     forgetRestoreFailures: () => forgetRestoreFailures(),
     repairProblem: () => null,
@@ -275,6 +296,8 @@ beforeEach(() => {
   picks = 0;
   restores = [];
   nextPicks = [];
+  isListedThere = true;
+  takeListedBackup.mockClear();
   pickFile.mockClear();
   jest.mocked(router.push).mockClear();
   jest.mocked(router.navigate).mockClear();
@@ -761,8 +784,254 @@ describe('sharing the earlier safety backup first', () => {
   );
 });
 
+describe('a backup of the lists (#517)', () => {
+  const RESTORE_MANUAL = 'Backup vom Dienstag, 1. Dezember 2026, 09:05 Uhr wiederherstellen';
+  const RESTORE_SAFETY =
+    'Sicherheits-Backup vom Dienstag, 1. Dezember 2026, 09:05 Uhr wiederherstellen';
+  const RESTORE_KEPT =
+    'Sicherheits-Backup, beiseitegelegt am Dienstag, 1. Dezember 2026, 09:05 Uhr wiederherstellen';
+  const SAFETY = { backup: 'safety', date: { kind: 'data-from', at: TAKEN_AT } } as const;
+  const KEPT = { backup: { keptAt: TAKEN_AT } } as const;
+  const CHANGED = /^Dieses Backup liegt nicht mehr so auf dem Gerät/;
+  const withSafety = (overrides: Partial<BackupService> = {}) =>
+    renderApp({
+      safetyBackups: () => Promise.resolve(safetyBackupsOf([SAFETY, KEPT])),
+      ...overrides,
+    });
+  const restoreButtons = () =>
+    screen
+      .queryAllByRole('button', { name: /wiederherstellen$/ })
+      // The one for a file has no label besides its text.
+      .map(({ props }) => (props.accessibilityLabel as string | undefined) ?? RESTORE);
+
+  it.each([
+    [RESTORE_MANUAL, 'other', 'wird das alte ersetzt'],
+    [RESTORE_KEPT, 'other', 'wird das alte ersetzt'],
+    // ADR-0055 §4: the one restored from stays.
+    [RESTORE_SAFETY, 'safety-zip', 'Es bleibt danach auf diesem Gerät'],
+  ])('asks the same and starts with its source: %s', async (name, source, ofSafety) => {
+    await withSafety();
+
+    await press(name);
+
+    expect(alert.last().title).toBe(QUESTION);
+    expect(alert.last().message).toContain(ofSafety);
+    expect(alert.last().message?.includes('wird das alte ersetzt')).toBe(source === 'other');
+    expect(restores).toEqual([]);
+    await alert.press(REPLACE);
+    await settle();
+    expect(restores.map((restore) => restore.source)).toEqual([source]);
+    expect(screen.getByText(RUNNING)).toBeOnTheScreen();
+    expect(pickFile).not.toHaveBeenCalled();
+    expect(JSON.stringify([screen.toJSON(), alert.shown()])).not.toContain('/documents');
+  });
+
+  it('says before that a later backup is there', async () => {
+    await renderApp({
+      keptBackups: () =>
+        Promise.resolve(
+          keptBackupsOf([
+            { takenAt: TAKEN_AT + 86_400_000, shareablePath: '/2.zip' },
+            { takenAt: TAKEN_AT, shareablePath: MANUAL_ZIP },
+          ]),
+        ),
+    });
+
+    await press(RESTORE_MANUAL);
+
+    expect(alert.last().message).toMatch(/späteren Datum[.] Änderungen nach dem Dienstag, 1[.]/);
+  });
+
+  it('still asks if the manual backups cannot be read again', async () => {
+    const keptBackups = jest
+      .fn<BackupService['keptBackups']>()
+      .mockResolvedValue(keptBackupsOf([{ takenAt: TAKEN_AT, shareablePath: MANUAL_ZIP }]));
+    await renderApp({ keptBackups });
+    keptBackups.mockRejectedValueOnce(new Error(MANUAL_ZIP));
+
+    await press(RESTORE_MANUAL);
+
+    expect(alert.last().title).toBe(QUESTION);
+  });
+
+  it('is offered for every one that ends intact, protected ones too, and nothing else', async () => {
+    await renderApp({
+      keptBackups: () =>
+        Promise.resolve(
+          keptBackupsOf(
+            [
+              {
+                takenAt: TAKEN_AT,
+                shareablePath: MANUAL_ZIP,
+                keepReasons: ['may-hold-missing-files'],
+              },
+              { takenAt: 1, shareablePath: null, isNotIntact: true },
+              { takenAt: 2, shareablePath: null },
+            ],
+            { furtherCopies: [{ takenAt: 3, sizeInBytes: 1 }] },
+          ),
+        ),
+      safetyBackups: () =>
+        Promise.resolve(
+          safetyBackupsOf([
+            { ...SAFETY, canShareAndRestore: false },
+            KEPT,
+            { backup: { keptAt: 5 }, canShareAndRestore: false, fingerprint: null },
+          ]),
+        ),
+      dataFoldersAside: () =>
+        Promise.resolve(dataFoldersOf([{ deletableName: `data.damaged-${TAKEN_AT}` }])),
+    });
+
+    expect(restoreButtons()).toEqual([RESTORE, RESTORE_MANUAL, RESTORE_KEPT]);
+  });
+
+  it('is not offered where "Backup wiederherstellen" is not', async () => {
+    await withSafety({ isRestoreOffered: () => false });
+
+    expect(restoreButtons()).toEqual([]);
+    expect(button(SHARE_MANUAL)).toBeOnTheScreen();
+  });
+
+  it.each([
+    ['before the question', false],
+    ['after it', true],
+  ])('starts nothing and reads the lists again if it changed %s', async (_, isAsked) => {
+    const safetyBackups = jest.fn(() => Promise.resolve(safetyBackupsOf([SAFETY])));
+    const keptBackups = jest.fn(() =>
+      Promise.resolve(keptBackupsOf([{ takenAt: TAKEN_AT, shareablePath: MANUAL_ZIP }])),
+    );
+    await renderApp({ safetyBackups, keptBackups });
+    if (isAsked) await press(RESTORE_SAFETY);
+    isListedThere = false;
+    const reads = [safetyBackups.mock.calls.length, keptBackups.mock.calls.length];
+
+    if (isAsked) await alert.press(REPLACE);
+    else await press(RESTORE_SAFETY);
+    await settle();
+
+    expect(alert.shown()).toHaveLength(isAsked ? 1 : 0);
+    expect(restores).toEqual([]);
+    expect(shownRestore()).toBeNull();
+    expect(screen.getByText(CHANGED)).toBeOnTheScreen();
+    expect(safetyBackups.mock.calls.length).toBe(Number(reads[0]) + 1);
+    expect(keptBackups.mock.calls.length).toBe(Number(reads[1]) + 1);
+    expect(button(RESTORE_SAFETY)).toBeEnabled();
+    isListedThere = true;
+    await press(RESTORE_SAFETY);
+    expect(screen.queryByText(CHANGED)).toBeNull();
+    expect(alert.last().title).toBe(QUESTION);
+  });
+
+  it('says the same after an error, without its text', async () => {
+    takeListedBackup.mockImplementationOnce(() => {
+      throw new Error(MANUAL_ZIP);
+    });
+    await renderApp();
+
+    await press(RESTORE_MANUAL);
+
+    expect(screen.getByText(CHANGED)).toBeOnTheScreen();
+    expect(screen.queryByText(/documents/)).toBeNull();
+  });
+
+  it('starts again from it after a failure, without a question', async () => {
+    await withSafety();
+    await press(RESTORE_SAFETY);
+    await alert.press(REPLACE);
+    await settle();
+    await endRestore(FAILED);
+
+    await press(RETRY);
+
+    expect(restores.map(({ source }) => source)).toEqual(['safety-zip', 'safety-zip']);
+    expect(alert.shown()).toHaveLength(1);
+  });
+
+  it('asks again on screens built anew, and never for a file', async () => {
+    const app = await withSafety();
+    await press(RESTORE_SAFETY);
+    await alert.press(REPLACE);
+    await settle();
+    await app.buildAnew();
+    await endRestore(UNDONE);
+
+    await press(RETRY);
+
+    expect(alert.last().title).toBe(QUESTION);
+    await alert.press(REPLACE);
+    await settle();
+    expect(restores.map(({ source }) => source)).toEqual(['safety-zip', 'safety-zip']);
+    expect(pickFile).not.toHaveBeenCalled();
+  });
+
+  it('keeps it for another try if no restore could start', async () => {
+    let isBlocked = true;
+    await renderApp({
+      startRestore: (request, actions) => (isBlocked ? null : startRestore(request, actions)),
+    });
+    await press(RESTORE_MANUAL);
+    await alert.press(REPLACE);
+    await settle();
+    expect(screen.getByText(NOT_STARTED)).toBeOnTheScreen();
+
+    isBlocked = false;
+    await press(RETRY);
+    await alert.press(REPLACE);
+    await settle();
+
+    expect(restores).toHaveLength(1);
+  });
+
+  it('gives up the copy of a file chosen before', async () => {
+    await renderApp({ startRestore: () => null });
+    await start();
+    expect(copies.size).toBe(1);
+
+    await press(RESTORE_MANUAL);
+
+    expect(copies.size).toBe(0);
+  });
+
+  it('starts nothing after a no, and once the user left', async () => {
+    await renderApp();
+    await press(RESTORE_MANUAL);
+    await alert.press(CANCEL);
+    await settle();
+    expect(button(RESTORE_MANUAL)).toBeEnabled();
+
+    await press(RESTORE_MANUAL);
+    await blur();
+    await alert.press(REPLACE);
+    await settle();
+
+    expect(restores).toEqual([]);
+  });
+
+  it('starts one restore for a double tap, and none once every one would be refused', async () => {
+    let isOffered = true;
+    await renderApp({ isRestoreOffered: () => isOffered });
+    const tap = button(RESTORE_MANUAL).props.onClick as (event: object) => void;
+
+    await act(() => {
+      tap({});
+      tap({});
+    });
+    await settle();
+    expect(takeListedBackup).toHaveBeenCalledTimes(1);
+    await alert.press(CANCEL);
+    await settle();
+
+    isOffered = false;
+    await act(() => tap({}));
+    await settle();
+    expect(takeListedBackup).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('next to the other actions of the screen', () => {
   const never = () => new Promise<never>(() => undefined);
+  const RESTORE_MANUAL = 'Backup vom Dienstag, 1. Dezember 2026, 09:05 Uhr wiederherstellen';
 
   it.each<[string, Partial<BackupService>, () => Promise<void>]>([
     ['a backup', {}, () => press(CREATE)],
@@ -789,16 +1058,19 @@ describe('next to the other actions of the screen', () => {
 
     await begin();
 
-    expect(button(RESTORE)).toBeDisabled();
-    await press(RESTORE);
+    for (const name of [RESTORE, RESTORE_MANUAL]) {
+      expect(button(name)).toBeDisabled();
+      await press(name);
+    }
     expect(pickFile).not.toHaveBeenCalled();
+    expect(takeListedBackup).not.toHaveBeenCalled();
   });
 
   it('lets nothing else begin from the choice of the file until the restore ended', async () => {
     const pick = deferred<FilePick>();
     nextPicks.push(pick.promise);
     await renderApp();
-    const others = [CREATE, SHARE_MANUAL, DELETE_MANUAL];
+    const others = [CREATE, SHARE_MANUAL, RESTORE_MANUAL, DELETE_MANUAL];
     const expectLocked = (): void => {
       for (const name of [...others, RESTORE]) expect(button(name)).toBeDisabled();
     };

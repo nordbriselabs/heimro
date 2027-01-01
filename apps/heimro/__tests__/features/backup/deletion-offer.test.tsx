@@ -122,6 +122,9 @@ function serviceWith(overrides: Partial<BackupService>): BackupService {
         files = 0;
       },
     }),
+    takeListedBackup: () => ({
+      restore: (run) => run({ open: () => Promise.reject(new Error('test')) as never }),
+    }),
     startRestore,
     forgetRestoreFailures: () => undefined,
     repairProblem: () => null,
@@ -621,6 +624,51 @@ describe('after a restore with too little storage', () => {
 
     expect(button(RETRY)).toBeOnTheScreen();
     expect(noButton(LEAD_TO_OFFER)).toBeNull();
+  });
+
+  // ADR-0014 §7.8 (#517): who deletes it on the proposal of the app loses what the restore needs.
+  describe('of a backup of the lists', () => {
+    /** Restores the one that would be proposed first. */
+    async function failListed(): Promise<void> {
+      await press(`Backup vom ${SECOND} wiederherstellen`);
+      await alert.press('Ersetzen');
+      await settle();
+    }
+
+    it.each([false, true])(
+      'never proposes that one, and tries again with it, screens built anew: %s',
+      async (isBuiltAnew) => {
+        safety = SAFETY;
+        const app = await open();
+        await failListed();
+        if (isBuiltAnew) await app.buildAnew();
+
+        await press(LEAD_TO_OFFER);
+
+        expect(screen.getByText(/Backup, das wiederhergestellt werden soll, nicht/)).toBeVisible();
+        for (const proposed of [`Backup vom ${FIRST}`, `Sicherheits-Backup vom ${FIRST}`]) {
+          expect(screen.getByText(new RegExp(`^${PROPOSAL}${proposed}`))).toBeOnTheScreen();
+          await press(NEXT);
+        }
+        expect(screen.getByText(new RegExp(`^${PROPOSAL}Backup vom ${FIRST}`))).toBeOnTheScreen();
+
+        await press(RETRY);
+        await alert.press('Ersetzen');
+        await settle();
+        expect(startRestore).toHaveBeenCalledTimes(2);
+        expect(choose).not.toHaveBeenCalled();
+      },
+    );
+
+    it('has no button for it if there is no other one', async () => {
+      kept = keptBackupsOf([UNMARKED]);
+      await open();
+
+      await failListed();
+
+      expect(button(RETRY)).toBeOnTheScreen();
+      expect(noButton(LEAD_TO_OFFER)).toBeNull();
+    });
   });
 
   it('leaves out the storage settings where there are none, and ends when the user leaves', async () => {

@@ -4,6 +4,8 @@ import { momentOf } from '../../../features/backup/moment';
 import { i18n } from '../../../i18n';
 import { format } from '../../../i18n/format';
 import type { BackupReport } from '../../../services/backup/backup-service';
+import type { KeptManualBackups } from '../../../services/backup/kept-manual-backups';
+import type { ListedBackup } from '../../../services/backup/listed-backup';
 import {
   confirmRestore,
   type ConfirmRestoreOptions,
@@ -15,6 +17,7 @@ import type {
 } from '../../../services/backup/safety-backup-list';
 import { CheckStuckError } from '../../../services/backup/stuck-check';
 import type { AskDialog, Dialog } from '../../../services/dialog';
+import { keptBackupsOf } from '../../../test-support/kept-backups';
 
 // The confirmation before a restore (#511). Synthetic data only.
 
@@ -69,6 +72,7 @@ async function run(
   const reports: BackupReport[] = [];
   const confirmed = await confirmRestore({
     source: 'other',
+    listed: null,
     readSafetyBackups: () => Promise.resolve(list),
     ask,
     shareSafetyBackup: share,
@@ -182,6 +186,57 @@ describe('the confirmation before a restore', () => {
     expect(text).toContain('Es bleibt danach auf diesem Gerät');
     expect(text).not.toContain(DELETED);
     expect(shown[0]?.buttons).toHaveLength(2);
+  });
+});
+
+describe('before restoring a backup of the lists (#517)', () => {
+  const DAY = 86_400_000;
+  const LATER =
+    /ein Backup mit einem späteren Datum[.] Änderungen nach dem .*1[.] Dezember 2026.* fehlen/;
+  const UNKNOWN = /nicht sicher sagen, von wann die Daten in diesem Backup sind/;
+  const manual = (...times: number[]) =>
+    keptBackupsOf(times.map((takenAt) => ({ takenAt, shareablePath: `/${takenAt}.zip` })));
+  const MANUAL: ListedBackup = { kind: 'manual', takenAt: MADE_AT, zipPath: '/secret/1.zip' };
+  const SAFETY: ListedBackup = { kind: 'safety', entry: ENTRY };
+  const SET_ASIDE: ListedBackup = { kind: 'safety', entry: KEPT };
+  const UNDATED: ListedBackup = { kind: 'safety', entry: { ...ENTRY, date: null } };
+  const later = (entry: SafetyBackupEntry): SafetyBackupEntry => ({
+    ...entry,
+    date: { kind: entry.date?.kind ?? 'data-from', at: MADE_AT + DAY },
+  });
+
+  it.each<[string, ListedBackup, KeptManualBackups, SafetyBackupList, RegExp | null]>([
+    ['a later manual one', MANUAL, manual(MADE_AT + DAY, MADE_AT), read(), LATER],
+    ['a later safety backup', MANUAL, manual(MADE_AT), read(later(ENTRY)), LATER],
+    ['one set aside later', MANUAL, manual(MADE_AT), read(later(KEPT)), LATER],
+    ['only earlier ones', MANUAL, manual(MADE_AT, MADE_AT - DAY), read(ENTRY), null],
+    ['one without a date', MANUAL, manual(MADE_AT), read(NOT_READABLE), null],
+    ['only itself', MANUAL, manual(MADE_AT), read(), null],
+    ['lists that cannot be read', MANUAL, { status: 'unreadable' }, { status: 'unreadable' }, null],
+    ['safety.zip and a later manual one', SAFETY, manual(MADE_AT + DAY), read(ENTRY), LATER],
+    ['only safety.zip itself', SAFETY, manual(), read(ENTRY), null],
+    // The date in its name is not that of its data.
+    ['one set aside and an earlier one', SET_ASIDE, manual(MADE_AT - DAY), read(KEPT), UNKNOWN],
+    ['only the one set aside', SET_ASIDE, manual(), read(KEPT), null],
+    ['safety.zip without a date', UNDATED, manual(MADE_AT - DAY), read(ENTRY), UNKNOWN],
+    [
+      'a manual one with an impossible date',
+      { kind: 'manual', takenAt: Number.MAX_SAFE_INTEGER, zipPath: '/x.zip' },
+      manual(Number.MAX_SAFE_INTEGER, MADE_AT),
+      read(),
+      UNKNOWN,
+    ],
+  ])('says whether the lists have a later one: %s', async (_, backup, kept, list, expected) => {
+    const { shown } = await run(list, ['cancel'], {
+      listed: { backup, readKeptBackups: () => Promise.resolve(kept) },
+    });
+
+    const text = textOf(shown[0]);
+    expect([LATER, UNKNOWN].filter((hint) => hint.test(text))).toEqual(
+      expected === null ? [] : [expected],
+    );
+    expect(text).toContain('Das Backup ersetzt die Daten, die jetzt in Heimro sind');
+    expect(text).not.toContain('secret');
   });
 });
 

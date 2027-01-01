@@ -10,7 +10,9 @@
  *   Nothing is lost then, so nothing is offered to share.
  * - It may hold files that are missing now. No number: only R8 finds that out.
  *
- * A `kept-<ms>.zip` and the manual backups are not named: no restore deletes them.
+ * A `kept-<ms>.zip` and the manual backups are not named: no restore deletes them. Only before restoring a
+ * backup of the screen's lists (#517) it says that they have a later one, whose changes the chosen one lacks
+ * (ADR-0034 §4).
  *
  * It only reads and asks.
  */
@@ -19,6 +21,8 @@ import type { TFunction } from 'i18next';
 import type { AskDialog } from '../dialog';
 import { megabytesRoundedUp } from '../storage-megabytes';
 import type { CancelSignal, ReportBackup } from './backup-service';
+import type { KeptManualBackups } from './kept-manual-backups';
+import { laterBackupThan, type ListedBackup } from './listed-backup';
 import type { RestoreSource } from './restore-swap';
 import { SafetyBackupCopyError } from './safety-backup-copy';
 import type { SafetyBackupEntry, SafetyBackupList } from './safety-backup-list';
@@ -38,6 +42,12 @@ export interface RestoreConfirmationTextDeps {
 export interface ConfirmRestoreOptions {
   /** What the user restores from; the same value goes to the restore. */
   readonly source: RestoreSource;
+  /** The backup of the lists the user restores from, or null for a file from the file dialog. */
+  readonly listed: {
+    readonly backup: ListedBackup;
+    /** The manual backups on the device now (`readKeptManualBackups`). */
+    readonly readKeptBackups: () => Promise<KeptManualBackups>;
+  } | null;
   /** `readSafetyBackups` on the device. */
   readonly readSafetyBackups: () => Promise<SafetyBackupList>;
   readonly ask: AskDialog;
@@ -63,10 +73,11 @@ type PreviousSafetyBackup =
 /**
  * Asks before a restore starts. True only for an explicit "Ersetzen"; closing the dialog is a no.
  *
- * @throws what `ask` or `readSafetyBackups` throws. Nothing was started then.
+ * @throws what `ask`, `readSafetyBackups` or `readKeptBackups` throws. Nothing was started then.
  */
 export async function confirmRestore({
   source,
+  listed,
   readSafetyBackups,
   ask,
   shareSafetyBackup,
@@ -75,7 +86,12 @@ export async function confirmRestore({
   report,
 }: ConfirmRestoreOptions): Promise<boolean> {
   const { t } = texts;
-  const previous = previousOf(await readSafetyBackups());
+  const safety = await readSafetyBackups();
+  const previous = previousOf(safety);
+  const later =
+    listed === null
+      ? null
+      : laterBackupThan(listed.backup, { kept: await listed.readKeptBackups(), safety });
   const isReplaced = source === 'other';
   const canShare = isReplaced && previous.kind === 'found' && previous.entry.canShareAndRestore;
   return askShareFirst({
@@ -84,6 +100,7 @@ export async function confirmRestore({
       title: t('restoreConfirmation.title'),
       lines: [
         t('restoreConfirmation.replaces'),
+        ...laterLines(later, texts),
         t('restoreConfirmation.safetyBackup'),
         ...(isReplaced ? replacedLines(previous, texts) : keptLines(previous, texts)),
         t('restoreConfirmation.unsavedInput'),
@@ -113,6 +130,17 @@ export async function confirmRestore({
     signal,
     report,
   });
+}
+
+/** That the chosen backup lacks the changes made after it, if the lists have a later one. */
+function laterLines(
+  later: ReturnType<typeof laterBackupThan>,
+  { t, formatMoment }: RestoreConfirmationTextDeps,
+): readonly string[] {
+  if (later === null) return [];
+  return later.kind === 'later'
+    ? [t('restoreConfirmation.listed.later', { moment: formatMoment(later.at) })]
+    : [t('restoreConfirmation.listed.unknown')];
 }
 
 function previousOf(list: SafetyBackupList): PreviousSafetyBackup {

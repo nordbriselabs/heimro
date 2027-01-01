@@ -6,6 +6,7 @@
  */
 import { router } from 'expo-router';
 
+import type { ListedBackup } from '../../services/backup/listed-backup';
 import type { SupportDataState } from '../../services/backup/support-data';
 import { BACKUP_ROUTE } from '../more/more-screen';
 
@@ -15,8 +16,13 @@ export type RestoreFollowUp =
   | { readonly kind: 'choose-file' }
   /** Shows the backups, which can be shared there. */
   | { readonly kind: 'show-backups' }
-  /** Proposes a backup to delete, after a restore that failed for too little storage (#291). */
-  | { readonly kind: 'offer-deletion' }
+  /** Asks again and restores a backup of the lists (#517). */
+  | { readonly kind: 'restore-listed'; readonly listed: ListedBackup }
+  /**
+   * Proposes a backup to delete, after a restore that failed for too little storage (#291). `listed`: the
+   * backup of the lists it was reading, which is never proposed, or null for a picked file.
+   */
+  | { readonly kind: 'offer-deletion'; readonly listed: ListedBackup | null }
   /** Offers support data for the failure `state`. */
   | { readonly kind: 'offer-support-data'; readonly state: SupportDataState };
 

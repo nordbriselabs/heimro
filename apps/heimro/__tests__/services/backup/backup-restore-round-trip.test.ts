@@ -10,6 +10,8 @@ import { sql } from 'drizzle-orm';
 
 import { stripAndVerifyJpeg, type VerifiedJpeg } from '../../../domain/photos/verified-jpeg';
 import type { LiveRestoreRequest } from '../../../services/backup/expo-restore';
+import { restoreSourceOf, type ListedBackup } from '../../../services/backup/listed-backup';
+import type { PickedBackupFile } from '../../../services/backup/restore-staging';
 import type { RestoreSource } from '../../../services/backup/restore-swap';
 import type { ReadyDataAccess } from '../../../services/data-access/data-access';
 import { heldDatabase } from '../../../services/database/live-database-slot';
@@ -99,6 +101,21 @@ const { createLiveManualBackup } = jest.requireActual<
 const { copyLiveSafetyBackup } = jest.requireActual<
   typeof import('../../../services/backup/expo-safety-backup-copy')
 >('../../../services/backup/expo-safety-backup-copy');
+const { takeLiveListedBackup } = jest.requireActual<
+  typeof import('../../../services/backup/expo-listed-backup')
+>('../../../services/backup/expo-listed-backup');
+const { liveSafetyBackups } = jest.requireActual<
+  typeof import('../../../services/backup/expo-safety-backup-list')
+>('../../../services/backup/expo-safety-backup-list');
+const { keptLiveManualBackups } = jest.requireActual<
+  typeof import('../../../services/backup/expo-kept-manual-backups')
+>('../../../services/backup/expo-kept-manual-backups');
+const { createLiveBackupFileChoice } = jest.requireActual<
+  typeof import('../../../services/backup/expo-backup-file-choice')
+>('../../../services/backup/expo-backup-file-choice');
+const { livePickedCopies } = jest.requireActual<
+  typeof import('../../../services/files/expo-picked-copies')
+>('../../../services/files/expo-picked-copies');
 const { startLiveDatabase } = jest.requireActual<
   typeof import('../../../services/database/live-database')
 >('../../../services/database/live-database');
@@ -350,10 +367,21 @@ function changeData(): void {
 
 /** Restores `zip` as the restore screen does: from a copy in the cache. */
 async function restore(zip: Uint8Array, source: RestoreSource = 'other') {
-  const picked = `${container().caches}/picked.zip`;
-  writeBytes(picked, zip);
+  const path = `${container().caches}/picked.zip`;
+  writeBytes(path, zip);
+  const picked: PickedBackupFile = {
+    open: () => new File(`file://${path}`).open(FileMode.ReadOnly) as never,
+  };
+  try {
+    return await restoreFrom(picked, source);
+  } finally {
+    removeTree(path);
+  }
+}
+
+async function restoreFrom(picked: PickedBackupFile, source: RestoreSource) {
   const request: LiveRestoreRequest = {
-    picked: { open: () => new File(`file://${picked}`).open(FileMode.ReadOnly) as never },
+    picked,
     source,
     signal: new AbortController().signal,
     questions: {
@@ -365,11 +393,26 @@ async function restore(zip: Uint8Array, source: RestoreSource = 'other') {
     onCommitting: () => undefined,
     onStuck: () => undefined,
   };
-  try {
-    return (await runLiveRestore(request)).outcome;
-  } finally {
-    removeTree(picked);
-  }
+  return (await runLiveRestore(request)).outcome;
+}
+
+/** Restores a backup of the screen's lists where it lies (#517). */
+async function restoreListed(listed: ListedBackup) {
+  const file = takeLiveListedBackup(listed);
+  const outcome = await file?.restore(
+    (picked) => restoreFrom(picked, restoreSourceOf(listed)),
+    () => false,
+  );
+  if (outcome == null) throw new Error('test: the backup was not taken');
+  return outcome;
+}
+
+/** The first safety backup of the list. */
+async function listedSafety(): Promise<ListedBackup> {
+  const list = await liveSafetyBackups();
+  const entry = list.status === 'read' ? list.entries[0] : undefined;
+  if (entry === undefined) throw new Error('test: no safety backup');
+  return { kind: 'safety', entry };
 }
 
 const safetyZip = (): Uint8Array => readBytesOf(inDocuments('backups/safety/safety.zip'));
@@ -465,6 +508,68 @@ describe('a backup and its restore', () => {
     expect(filesIn(safetyZip())).toEqual(atBackup.files);
     const kept = [...filesBelow('backups/safety')].filter(([name]) => name.startsWith('kept-'));
     expect(kept.map(([, bytes]) => bytes)).toEqual([safety]);
+    expect(logged).toEqual([]);
+  });
+
+  it('restores safety.zip straight from the list, and keeps it as a further one (#517)', async () => {
+    startWithData();
+    const atBackup = await readDevice();
+    const zip = await backUp();
+    changeData();
+    const replaced = await readDevice();
+    expect((await restore(zip)).status).toBe('restored');
+    const safety = safetyZip();
+    const listed = await listedSafety();
+
+    const outcome = await restoreListed(listed);
+
+    expect(outcome).toMatchObject({ status: 'restored', missingFiles: 2 });
+    expect(await readDevice()).toEqual(replaced);
+    expect(filesIn(safetyZip())).toEqual(atBackup.files);
+    const list = await liveSafetyBackups();
+    if (list.status !== 'read') throw new Error('test: not read');
+    const [now, kept] = list.entries;
+    expect(list.entries).toHaveLength(2);
+    expect(now).toMatchObject({ backup: 'safety', canShareAndRestore: true });
+    expect(kept).toMatchObject({
+      backup: { keptAt: expect.any(Number) },
+      canShareAndRestore: true,
+      fingerprint: listed.kind === 'safety' ? listed.entry.fingerprint : null,
+    });
+    const files = [...filesBelow('backups/safety')].filter(([name]) => name.startsWith('kept-'));
+    expect(files.map(([, bytes]) => bytes)).toEqual([safety]);
+    // The name belongs to another backup now.
+    expect(takeLiveListedBackup(listed)).toBeNull();
+    expect(logged).toEqual([]);
+  });
+
+  it('restores a manual backup where it lies, and no clean-up of the cache touches it (#517)', async () => {
+    startWithData();
+    const atBackup = await readDevice();
+    const zip = await backUp();
+    changeData();
+    const list = await keptLiveManualBackups('no-search');
+    const [backup] = list.status === 'read' ? list.backups : [];
+    if (backup?.shareablePath == null) throw new Error('test: no manual backup');
+    const { takenAt, shareablePath: zipPath } = backup;
+    // A file chosen before, whose unencrypted copy is given up.
+    const choice = createLiveBackupFileChoice();
+    mockPicker.next = zip;
+    expect((await choice.choose()).kind).toBe('chosen');
+    const copies = () =>
+      container()
+        .cacheEntries()
+        .filter((name) => name.endsWith('.bin'));
+    expect(copies()).toHaveLength(1);
+
+    const outcome = await restoreListed({ kind: 'manual', takenAt, zipPath });
+    choice.leave();
+    livePickedCopies().empty();
+
+    expect(outcome.status).toBe('restored');
+    expect((await readDevice()).files).toEqual(atBackup.files);
+    expect(copies()).toEqual([]);
+    expect(readBytesOf(zipPath)).toEqual(zip);
     expect(logged).toEqual([]);
   });
 

@@ -9,6 +9,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { deletionOffersOf, type DeletionOffer } from '../../services/backup/deletion-offers';
+import type { ListedBackup } from '../../services/backup/listed-backup';
 import { askToDeleteManual, askToDeleteSafety, type ShownBackups } from './ask-to-delete';
 import { deletionMessage, deletionWarnings, nameOfEntry } from './deletion-texts';
 import type { MessageButton } from './message-box';
@@ -28,6 +29,8 @@ export interface DeletionOfferOptions {
   readonly shown: ShownBackups;
   readonly deletion: Deletion;
   readonly safetyDeletion: SafetyDeletion;
+  /** The backup of the lists whose restore failed for too little storage, never proposed (#517); or null. */
+  readonly restored: ListedBackup | null;
   /** Whether nothing can be deleted right now, also while a list is read again. */
   readonly disabled: boolean;
 }
@@ -36,6 +39,8 @@ export interface DeletionOfferOptions {
 export interface DeletionOfferView {
   /** Whether there is a backup to propose. */
   readonly hasBackup: boolean;
+  /** The same if a restore of `listed`, or for null of a picked file, fails next. */
+  readonly hasBackupBesides: (listed: ListedBackup | null) => boolean;
   /** How the last delete went, then the proposal; empty if there is neither. */
   readonly lines: readonly string[];
   /** Empty without a proposal. */
@@ -45,19 +50,23 @@ export interface DeletionOfferView {
 }
 
 export function useDeletionOffer(options: DeletionOfferOptions): DeletionOfferView {
-  const { shown, deletion, safetyDeletion, disabled } = options;
+  const { shown, deletion, safetyDeletion, restored, disabled } = options;
   const { t } = useTranslation();
   /** The one the user went on to; the first one as long as that is null or gone. */
   const [chosen, setChosen] = useState<string | null>(null);
   const restart = (): void => setChosen(null);
-  const offers = deletionOffersOf(shown, deletion.failedFacts);
+  const offers = deletionOffersOf(shown, deletion.failedFacts, restored);
+  const hasBackupBesides = (listed: ListedBackup | null): boolean =>
+    deletionOffersOf(shown, deletion.failedFacts, listed).length > 0;
   const index = Math.max(
     offers.findIndex((offer) => keyOf(offer) === chosen),
     0,
   );
   const offer = offers[index];
   const ended = endLines(options, t);
-  if (offer === undefined) return { hasBackup: false, lines: ended, buttons: [], restart };
+  if (offer === undefined) {
+    return { hasBackup: false, hasBackupBesides, lines: ended, buttons: [], restart };
+  }
 
   const name = nameOf(offer, shown, t);
   const ask = (): void => {
@@ -72,6 +81,7 @@ export function useDeletionOffer(options: DeletionOfferOptions): DeletionOfferVi
   return {
     restart,
     hasBackup: true,
+    hasBackupBesides,
     lines: [...ended, ...offerLines(offer, name, t)],
     buttons: [
       {

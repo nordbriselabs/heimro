@@ -9,13 +9,20 @@ import type { RestoreService } from '../features/backup/use-restore';
 /** What a fake `BackupService` adds for a test without a restore. */
 export const NO_RESTORE: Pick<
   RestoreService,
-  'isRestoreOffered' | 'createFileChoice' | 'startRestore' | 'forgetRestoreFailures'
+  | 'isRestoreOffered'
+  | 'createFileChoice'
+  | 'takeListedBackup'
+  | 'startRestore'
+  | 'forgetRestoreFailures'
 > = {
   isRestoreOffered: () => true,
   createFileChoice: () => ({
     choose: () => Promise.reject(new Error('test: no file dialog expected')),
     leave: () => undefined,
   }),
+  takeListedBackup: () => {
+    throw new Error('test: no backup of the lists expected');
+  },
   startRestore: () => {
     throw new Error('test: no restore expected');
   },
