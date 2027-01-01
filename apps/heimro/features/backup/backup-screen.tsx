@@ -4,8 +4,8 @@
  * sharing. Below stand the lists of all backups on the device, each with a delete, in every state of the
  * screen: the manual ones (`kept-backups-section.tsx`, #509, #513), the safety backups
  * (`safety-backups-section.tsx`, #514) and the data folders set aside (`data-folders-section.tsx`, #515).
- * Below them stand the copies from before a restore, with one delete for all
- * (`copies-before-restore-section.tsx`, #735). The privacy text at the end counts what the lists of backups and
+ * Below them stand the copies from before a restore, with one share as support data and one delete for all
+ * (`copies-before-restore-section.tsx`, #735, #736). The privacy text at the end counts what the lists of backups and
  * folders show (`privacy-section.tsx`, #292).
  * "Backup wiederherstellen" stands above the lists (`restore-section.tsx`, #516), also when the database did
  * not start, but not where every restore would be refused. Nothing else of the screen starts while it runs,
@@ -90,7 +90,7 @@ import { offeredRestore, useRestore, type OfferedRestore } from './use-restore';
 import { useSafetyBackup, type SafetyBackupProgress } from './use-safety-backup';
 import { useSafetyBackupList } from './use-safety-backup-list';
 import { useSafetyDeletion } from './use-safety-deletion';
-import { useSupportData, type SupportDataProgress } from './use-support-data';
+import { sharesBySection, useSupportData, type SupportDataProgress } from './use-support-data';
 
 /** Props of `BackupScreen`. */
 export interface BackupScreenProps {
@@ -143,6 +143,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
   const isChanging = isBusy || restore.view.kind === 'running';
   const keptBackups = useKeptBackups(service, isChanging);
   const supportData = useSupportData(service, ask, showStuck);
+  const supportShares = sharesBySection(supportData);
   const safetyList = useSafetyBackupList(service, isChanging);
   const safetyBackup = useSafetyBackup(service, safetyList.refresh, showStuck);
   const folderList = useDataFolderList(service, isChanging);
@@ -296,14 +297,14 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
               ? t('supportData.introStartFailed')
               : t('supportData.intro')
           }
-          progress={supportData.progress}
+          progress={supportShares.data.progress}
           disabled={copyBusy || isSharing || isDeleting}
           onShare={() => supportData.share(supportState)}
           manageStorage={manageStorage}
         />
       )}
-      <SupportDataMissingNote file={supportData.file} />
-      <SupportDataWaitNote file={supportData.file} />
+      <SupportDataMissingNote content="data" file={supportShares.data.file} />
+      <SupportDataWaitNote file={supportShares.data.file} />
       {offersCreate(view) && !isSharing ? (
         <View style={styles.section}>
           <Text style={styles.secondary}>{t('backup.replaces')}</Text>
@@ -369,6 +370,9 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
         state={copiesList}
         deletion={copiesDeletion}
         disabled={isBusy || copyBusy || isSharing || isDeleting}
+        share={supportShares.copies}
+        onShare={isStuck ? null : (content) => supportData.share('copies-before-restore', content)}
+        manageStorage={manageStorage}
       />
       <PrivacySection
         kept={keptBackups.kept}

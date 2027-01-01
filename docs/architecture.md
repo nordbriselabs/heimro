@@ -148,9 +148,11 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   checks the database slot and the file once more. So after an error, a change in between or the end of the
   app some copies can be gone and the others are left whole (`remains: 'copies'`); the next list shows them.
   `snapshots/` itself always stays.
-- **These copies on the backup screen (ADR-0061 §2, #735):** `features/backup/copies-before-restore-section.tsx`
-  shows them with date and size and one delete for all, only if there are any, and says so if `snapshots/` cannot
-  be read. The question names each copy and says that it can be the last one. The screen reads the list again
+- **These copies on the backup screen (ADR-0061 §2 and §3, #735, #736):**
+  `features/backup/copies-before-restore-section.tsx` shows them with date and size, one button that shares them
+  as support data and one that deletes them, only if there are any, and says so if `snapshots/` cannot be read.
+  The question before sharing has a text of its own, and a file is shared again only while the list is the same.
+  The question before the delete names each copy and says that it can be the last one. The screen reads the list again
   after the delete of a data folder, which can have held a copy back, and if another start took the database
   slot during a read (`listLiveCopiesBeforeRestore`). Only one list of the screen asks or deletes at a time
   (`use-confirmed-deletion.ts`).
@@ -211,8 +213,8 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   (`use-support-data.ts`, `expo-share-support-data.ts`); its list has every manual backup (below).
   Support data leaves out what it cannot read and counts it for the manifest (`missing`) and the
   screen (`support-data-gaps.ts`, ADR-0050). With the state `copies-before-restore` it holds only the
-  copies from before a restore, chosen again under the data lock (ADR-0061 §3, #734); no button writes
-  that one yet. It is deleted when the
+  copies from before a restore, chosen again under the data lock (ADR-0061 §3, #734), and is
+  shared from their section, also with a working app (#736). Only one file is there at a time. It is deleted when the
   screen loses the focus, also for another tab, and at every start. The files in
   `backups/safety/` (`safety.zip`, `pending.zip` and every `kept-<ms>.zip`, ADR-0055 §4) are never
   shared themselves: `safety-backup-copy.ts` makes a verified copy at a new random
@@ -473,8 +475,8 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   `liveRestoreWithoutDataIsOffered` asks the device at every drawing and at the tap, and false if it cannot be
   read. The kind is fixed from the tap on, and each of the two restores refuses the state of the other. The
   button stands below everything that can be shared. The question (`restore-without-data-confirmation.ts`) says
-  that older data stays, that no safety backup is made and that the copies in `snapshots/` can be shared only
-  now; "Zuerst teilen" ends it without a restore. The ends have texts of their own
+  that older data stays, that no safety backup is made and that a later update can delete the copies in
+  `snapshots/`, so it advises to share first; "Zuerst teilen" ends it without a restore. The ends have texts of their own
   (`restore-without-data-end-message.ts`), which never speak of data from before. After too little storage the
   app proposes no backup to delete and says to keep them and the data set aside, since each may be the last
   copy (#726).

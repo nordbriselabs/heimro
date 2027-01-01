@@ -4,6 +4,9 @@
  * copy, so it is deleted as soon as the user leaves the screen, also for another tab or a screen on
  * top. A write still running then is not interrupted, but its file is deleted right after it and
  * never shared.
+ *
+ * The section of the copies from before a restore shares them the same way (#736, ADR-0061 §3). There is one
+ * file at a time for both, since writing one deletes the previous one.
  */
 import { useFocusEffect } from 'expo-router';
 import type { TFunction } from 'i18next';
@@ -25,7 +28,7 @@ import { nextFrame } from './next-frame';
 /** What sharing support data needs from the device; must be stable. */
 export interface SupportDataService {
   /**
-   * Writes the support data for the dead end `state` and resolves with its ZIP and what that lacks.
+   * Writes the support data for `state` and resolves with its ZIP and what that lacks.
    * The previous one is deleted first.
    *
    * @throws {SupportDataError} if it could not be written; nothing of it stays then.
@@ -57,13 +60,22 @@ export interface SupportDataOnDevice {
   readonly missing: MissingSupportData;
 }
 
-/** The progress, the file and what the button does. */
-export interface SupportDataSharing {
+/** How sharing went, and the file it left. */
+export interface SupportDataShare {
   readonly progress: SupportDataProgress;
   /** The file on the device, or null; it outlives a retry of the backup. */
   readonly file: SupportDataOnDevice | null;
-  /** Asks, writes and shares; a tap while one runs starts nothing. */
-  readonly share: (state: SupportDataState) => void;
+}
+
+/** The progress, the file and what the button does. */
+export interface SupportDataSharing extends SupportDataShare {
+  /** What `progress` and `file` are about, or null before the first yes of this visit. */
+  readonly state: SupportDataState | null;
+  /**
+   * Asks, writes and shares; a tap while one runs starts nothing. `content`: changes when a new file would
+   * hold something else. The file is shared again only as long as it is the same.
+   */
+  readonly share: (state: SupportDataState, content?: string) => void;
   /** Forgets that the last try failed, for a new backup; a running one goes on. */
   readonly clearFailure: () => void;
 }
@@ -72,11 +84,27 @@ export interface SupportDataSharing {
 interface Visit {
   aborted: boolean;
   running: boolean;
-  /** The file to share again and the dead end its manifest names, or null to write a new one. */
-  file: { readonly state: SupportDataState; readonly written: WrittenSupportData } | null;
+  /** The file to share again and what it was written for, or null to write a new one. */
+  file: {
+    readonly state: SupportDataState;
+    readonly content: string;
+    readonly written: WrittenSupportData;
+  } | null;
 }
 
 const NONE: SupportDataProgress = Object.freeze({ kind: 'none' });
+const NO_SHARE: SupportDataShare = Object.freeze({ progress: NONE, file: null });
+
+/** What the section of the copies from before a restore tells, and what the rest of the screen tells. */
+export function sharesBySection({ state, progress, file }: SupportDataSharing): {
+  readonly copies: SupportDataShare;
+  readonly data: SupportDataShare;
+} {
+  const shown = { progress, file };
+  return state === 'copies-before-restore'
+    ? { copies: shown, data: NO_SHARE }
+    : { copies: NO_SHARE, data: shown };
+}
 
 /** How an error that is no `SupportDataError` is shown: only a bug in the wiring throws one. */
 const UNEXPECTED_FAILURE: SupportDataFailure = Object.freeze({
@@ -85,15 +113,24 @@ const UNEXPECTED_FAILURE: SupportDataFailure = Object.freeze({
 });
 
 /** What the file is and holds, as far as the app can know it in `state`. */
-function confirmMessage(state: SupportDataState, t: TFunction): string {
+function confirmTexts(
+  state: SupportDataState,
+  t: TFunction,
+): { readonly title: string; readonly message: string } {
+  const title = t('supportData.confirm.title');
   switch (state) {
+    case 'copies-before-restore':
+      return {
+        title: t('supportData.confirm.titleCopies'),
+        message: t('supportData.confirm.messageCopies'),
+      };
     case 'data-folder-unexpected':
       // `data/` may be lost, so the file may hold no photo at all.
-      return t('supportData.confirm.messageStartFailed');
+      return { title, message: t('supportData.confirm.messageStartFailed') };
     case 'restore-recovery-failed':
-      return t('supportData.confirm.messageRepairFailed');
+      return { title, message: t('supportData.confirm.messageRepairFailed') };
     default:
-      return t('supportData.confirm.message');
+      return { title, message: t('supportData.confirm.message') };
   }
 }
 
@@ -109,6 +146,7 @@ export function useSupportData(
   const { t } = useTranslation();
   const [progress, setProgress] = useState<SupportDataProgress>(NONE);
   const [file, setFile] = useState<SupportDataOnDevice | null>(null);
+  const [shownState, setShownState] = useState<SupportDataState | null>(null);
   const current = useRef<Visit | null>(null);
 
   useFocusEffect(
@@ -120,6 +158,7 @@ export function useSupportData(
         current.current = null;
         setProgress(NONE);
         setFile(null);
+        setShownState(null);
         // Also without a file of this visit: deleting one of an earlier visit may have failed.
         void service.discardSupportData();
       };
@@ -127,7 +166,7 @@ export function useSupportData(
   );
 
   const share = useCallback(
-    (state: SupportDataState) => {
+    (state: SupportDataState, content = '') => {
       const visit = current.current;
       if (visit === null || visit.running) return;
       const show = (next: SupportDataProgress): void => {
@@ -139,16 +178,18 @@ export function useSupportData(
 
       const writtenFile = async (): Promise<WrittenSupportData | null> => {
         // Shared again as it is: the target of the first share may still be reading it.
-        if (visit.file?.state === state) return visit.file.written;
+        if (visit.file?.state === state && visit.file.content === content) {
+          return visit.file.written;
+        }
         show({ kind: 'writing' });
+        // Writing deletes the previous file first. Its notes may belong to the other section.
+        showFile(null);
         // The first steps block the JS thread, so the screen draws its busy state before them.
         await nextFrame();
         if (visit.aborted) return null;
-        // Writing deletes the previous file first.
-        showFile(null);
         try {
           const written = await service.writeSupportData(state);
-          visit.file = { state, written };
+          visit.file = { state, content, written };
           showFile({ shared: false, missing: written.missing });
           return written;
         } catch (error) {
@@ -166,8 +207,7 @@ export function useSupportData(
 
       const run = async (): Promise<void> => {
         const choice = await ask({
-          title: t('supportData.confirm.title'),
-          message: confirmMessage(state, t),
+          ...confirmTexts(state, t),
           buttons: [
             { choice: 'cancel', label: t('supportData.confirm.cancel'), style: 'cancel' },
             { choice: 'share', label: t('supportData.confirm.share'), style: 'default' },
@@ -175,6 +215,7 @@ export function useSupportData(
           dismissChoice: 'cancel',
         });
         if (choice !== 'share' || visit.aborted) return;
+        setShownState(state);
         const written = await writtenFile();
         if (written === null || visit.aborted) return;
         show({ kind: 'sharing' });
@@ -203,5 +244,5 @@ export function useSupportData(
     );
   }, []);
 
-  return { progress, file, share, clearFailure };
+  return { state: shownState, progress, file, share, clearFailure };
 }

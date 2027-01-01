@@ -85,6 +85,9 @@ function notDeletedMessage(reason: NotDeletedReason, t: TFunction): Message {
       return { ...message, lines: [t('backup.copiesBeforeRestore.delete.reload')] };
     case 'not-recognisable':
       return { ...message, lines: [t('backup.copiesBeforeRestore.delete.notRecognisable')] };
+    // The button to tap again has another name than in the other lists.
+    case 'cancelled':
+      return { ...message, lines: [t('backup.copiesBeforeRestore.delete.cancelled')] };
     default:
       return message;
   }

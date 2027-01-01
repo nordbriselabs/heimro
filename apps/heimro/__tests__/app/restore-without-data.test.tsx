@@ -29,15 +29,31 @@ import {
   type NodeContainer,
 } from '../../test-support/node-expo-platform';
 import { storedZip } from '../../test-support/stored-zip';
+import { entriesOf } from '../../test-support/zip-entries';
 
 type Platform = typeof import('../../test-support/node-expo-platform');
 
-/** The container, and the file the next file dialog gives. */
-const mockRun: { container: NodeContainer | null; picked: Uint8Array; picks: number } = {
+/** The container, the file the next file dialog gives, and each shared file as the target app reads it. */
+const mockRun: {
+  container: NodeContainer | null;
+  picked: Uint8Array;
+  picks: number;
+  shared: Uint8Array[];
+} = {
   container: null,
   picked: new Uint8Array(),
   picks: 0,
+  shared: [],
 };
+
+jest.mock('expo-sharing', () => ({
+  isAvailableAsync: () => Promise.resolve(true),
+  shareAsync: (uri: string) => {
+    const platform = jest.requireActual<Platform>('../../test-support/node-expo-platform');
+    mockRun.shared.push(platform.readBytesOf(decodeURIComponent(new URL(uri).pathname)));
+    return Promise.resolve();
+  },
+}));
 
 jest.mock('expo', () => {
   const actual = jest.requireActual<typeof import('expo')>('expo');
@@ -311,6 +327,68 @@ describe('the app without data/, next to snapshots/', () => {
     await screen.unmount();
     endProcess();
     await openApp('/');
+    expect(screen.getByRole('header', { name: NAME })).toBeOnTheScreen();
+  });
+
+  // #452: what is left of the lost data can be seen, shared and deleted afterwards, and nothing else with it.
+  it('shows, shares and deletes the copies of the lost data after the restore, never the own ones', async () => {
+    const OLD = 'snapshots/pre-migration-1-2-6.db';
+    const OWN = 'snapshots/pre-migration-2-3-7.db';
+    writeBytes(path(OLD), databases.unchecked);
+    mockRun.shared = [];
+    await openApp('/more/backup');
+    expect(screen.queryByText(de.backup.copiesBeforeRestore.title)).toBeNull();
+    await press(RESTORE);
+    await alert.press(YES);
+    await settle();
+    await press('Weiter');
+    // As an update copies it, so it has the number of the restore.
+    const status = heldDatabase()?.status;
+    if (status?.kind !== 'ready') throw new Error('test: the database is not open');
+    status.database.all(sql`VACUUM INTO ${path(OWN)}`);
+    const own = readBytesOf(path(OWN));
+
+    expect(screen.getByRole('header', { name: de.backup.copiesBeforeRestore.title })).toBeVisible();
+    expect(screen.getAllByText(/^Kopie vom /)).toHaveLength(1);
+    await press(de.backup.copiesBeforeRestore.share.label_one);
+    expect(alert.last().message).toBe(de.supportData.confirm.messageCopies);
+    expect(container().cacheEntries()).not.toContain('support');
+    await alert.press(de.supportData.confirm.share);
+    await settle();
+
+    expect(mockRun.shared).toHaveLength(1);
+    const entries = entriesOf(mockRun.shared[0] ?? new Uint8Array());
+    expect([...entries.keys()]).toEqual(['manifest.json', OLD]);
+    expect(entries.get(OLD)).toEqual(databases.unchecked);
+    const manifest = String.fromCharCode(...(entries.get('manifest.json') ?? []));
+    expect(JSON.parse(manifest)).toMatchObject({ state: 'copies-before-restore' });
+    // The copy with the cut header is unclear, so it is missing in the file and the user is told.
+    expect(screen.getByText(de.supportData.missing.copies)).toBeOnTheScreen();
+    expect(screen.getByText(de.supportData.shared)).toBeOnTheScreen();
+    expect(readBytesOf(path(OLD))).toEqual(databases.unchecked);
+
+    await press(de.backup.copiesBeforeRestore.delete.label_one);
+    await alert.press(de.backup.delete.action);
+    await settle();
+
+    expect(screen.getByText(de.backup.copiesBeforeRestore.delete.deleted_one)).toBeOnTheScreen();
+    expect(container().documentEntries()).not.toContain(OLD);
+    expect(readBytesOf(path(OWN))).toEqual(own);
+    expectAllLeft();
+    expect(topEntries().sort()).toEqual(['backups', 'data', 'data.damaged-5', 'snapshots']);
+    // Leaving the screen deletes the shared file.
+    expect(
+      container()
+        .cacheEntries()
+        .some((name) => name.endsWith('.zip')),
+    ).toBe(true);
+    await act(() => router.navigate('/'));
+    await settle();
+    expect(
+      container()
+        .cacheEntries()
+        .some((name) => name.endsWith('.zip')),
+    ).toBe(false);
     expect(screen.getByRole('header', { name: NAME })).toBeOnTheScreen();
   });
 

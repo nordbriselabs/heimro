@@ -1,7 +1,8 @@
 /**
  * The confirmation before a restore without existing data (#518, ADR-0057 "Consequences" and remaining
  * risks 1 and 6): older data may still be on the device and stays there, no safety backup is made, and the
- * copies in `snapshots/` can be shared only before it. **Only for `runRestoreWithoutData`**;
+ * copies in `snapshots/` are better shared before it, since a later update can delete them (ADR-0061 §4).
+ * **Only for `runRestoreWithoutData`**;
  * `restore-confirmation.ts` asks before a restore that replaces data.
  *
  * It only reads and asks. Sharing is done on the backup screen, whose ways out stand above the button, so
@@ -60,7 +61,7 @@ export async function confirmRestoreWithoutData({
     buttons: [
       { choice: 'share', label: t('restoreWithoutData.confirmation.share'), style: 'default' },
       { choice: 'cancel', label: t('restoreConfirmation.action.cancel'), style: 'cancel' },
-      // It deletes nothing, but the copies cannot be shared any more.
+      // It deletes nothing itself, but a later update can then delete the copies.
       {
         choice: 'restore',
         label: t('restoreWithoutData.confirmation.restore'),
