@@ -410,6 +410,21 @@ describe('while a backup or restore hangs (#709)', () => {
     expect(share).toHaveBeenCalledWith(MANUAL.shareablePath);
   });
 
+  it('still offers to delete each, and asks first (#712)', async () => {
+    const { deleteSafetyBackup } = await open([safetyBackupsOf([SAFETY, KEPT])], {
+      noBackupReason: () => 'check-stuck',
+    });
+
+    for (const name of [DELETE_SAFETY, DELETE_KEPT]) {
+      expect(isDisabled(name)).toBe(false);
+      await press(name);
+      expect(alert.last().title).toBe('Sicherheits-Backup löschen?');
+      await answer('Abbrechen');
+    }
+    expect(alert.shown()).toHaveLength(2);
+    expect(deleteSafetyBackup).not.toHaveBeenCalled();
+  });
+
   it('never advises to delete the app if a list cannot be read again and again', async () => {
     await open([safetyBackupsOf([SAFETY])], {
       noBackupReason: () => 'check-stuck',
