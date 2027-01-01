@@ -35,6 +35,7 @@ const COMMIT_FAILED = new DatabaseError({
   entity: null,
 });
 const ROLLBACK_FAILED = new DatabaseError({ code: 'rollback-failed' });
+const DELETED = /^Der Eintrag ist gelöscht.*Papierkorb, ihn zuerst .* wiederherstellen/;
 const PLUMBER = syntheticContact(CONTACT_ID, 'Muster GmbH', {
   company: 'Muster Holding',
   trade: 'plumbing',
@@ -260,7 +261,9 @@ describe('Kontakt anlegen', () => {
     await type('Notiz', 'Notdienst');
 
     await press('Neu laden');
-    expect(screen.getByText(/liegt im Papierkorb.*zuerst .* wiederherstellen/)).toBeOnTheScreen();
+    expect(screen.getByText(DELETED)).toBeOnTheScreen();
+    // The save landed.
+    expect(screen.queryByText(/nichts? (gespeichert|geändert|übernommen)/i)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Speichern' })).toBeNull();
     expect(valueOf('Notiz')).toBe('Notdienst');
 
@@ -398,7 +401,7 @@ describe('Kontakt bearbeiten', () => {
 
     await press('Neu laden');
     expect(rendered.getPathname()).toBe('/documents/contact/edit');
-    expect(screen.getByText(/liegt im Papierkorb.*zuerst .* wiederherstellen/)).toBeOnTheScreen();
+    expect(screen.getByText(DELETED)).toBeOnTheScreen();
     expect(screen.queryByRole('button', { name: 'Speichern' })).toBeNull();
     expect(valueOf('Name')).toBe('Anders');
     // The input is not stored, so leaving still asks.

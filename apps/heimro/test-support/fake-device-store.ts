@@ -68,6 +68,7 @@ export function fakeDeviceStore(data: FakeDeviceStoreData): FakeDeviceStore {
   const base = fakeContactStore(data);
   let devices = [...(data.devices ?? [])];
   let rooms = [...(data.rooms ?? [])];
+  const trashedDevices = new Set<EntityId>();
   const failures: QueuedFailure[] = [];
   const readErrors = new Map<FailingRead, unknown>();
   let writeCalls = 0;
@@ -165,6 +166,11 @@ export function fakeDeviceStore(data: FakeDeviceStoreData): FakeDeviceStore {
         read('device', () => devices.filter((device) => device.propertyId === propertyId)),
       listByContact: (contactId: EntityId) =>
         devices.filter((device) => device.contactId === contactId),
+      countCascade: (id: EntityId) => {
+        if (devices.some((device) => device.id === id)) return {};
+        const code = trashedDevices.has(id) ? 'entity-deleted' : 'entity-not-found';
+        throw new DatabaseError({ code, entity: 'device', id });
+      },
     },
     document: {
       ...document,
@@ -189,9 +195,13 @@ export function fakeDeviceStore(data: FakeDeviceStoreData): FakeDeviceStore {
       if (entity === 'property') base.removeProperty(id);
       if (entity === 'contact') base.removeContact(id);
       if (entity === 'room') rooms = rooms.filter((room) => room.id !== id);
-      if (entity === 'device') devices = devices.filter((device) => device.id !== id);
+      if (entity === 'device') {
+        devices = devices.filter((device) => device.id !== id);
+        trashedDevices.add(id);
+      }
     },
     restoreDevice: (device) => {
+      trashedDevices.delete(device.id);
       devices = [...devices, device];
     },
   };

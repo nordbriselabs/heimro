@@ -16,6 +16,7 @@ import {
   type ValidationIssue,
 } from '@nordbrise/home-core';
 
+import { EntryDeletedError, isInTrash } from '../../services/data-access/entry-deleted';
 import type { Repositories } from '../../services/data-access/guarded-repositories';
 import { parseDayText, textOfDay } from '../ui/day-text';
 
@@ -79,8 +80,8 @@ export type DeviceSaveOutcome =
 
 /**
  * What "Neu laden" found after an uncertain save: the input is stored (`saved`, the try landed), it
- * is not, or the read failed. A Device that is gone is not stored either; the next save says so
- * and keeps the input.
+ * is not, or the read failed. A Device that is deleted is `failed` with `EntryDeletedError`: nobody
+ * can say whether the try landed before, and the form keeps the input until it is restored.
  */
 export type DeviceRecheck =
   | { readonly kind: 'saved'; readonly device: Device }
@@ -124,8 +125,11 @@ export function recheckDevice(
 ): DeviceRecheck {
   try {
     const stored = repositories.device.findById(target.id);
-    return stored !== null && holdsInput(stored, input)
-      ? { kind: 'saved', device: stored }
+    if (stored !== null) {
+      return holdsInput(stored, input) ? { kind: 'saved', device: stored } : { kind: 'not-saved' };
+    }
+    return target.kind === 'stored' || isInTrash(repositories.device, target.id)
+      ? { kind: 'failed', error: new EntryDeletedError() }
       : { kind: 'not-saved' };
   } catch (error: unknown) {
     return { kind: 'failed', error };

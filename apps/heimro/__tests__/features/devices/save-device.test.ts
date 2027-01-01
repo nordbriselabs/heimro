@@ -1,4 +1,4 @@
-import { describe, expect, it } from '@jest/globals';
+import { describe, expect, it, jest } from '@jest/globals';
 import { DatabaseError, type DatabaseErrorDetail } from '@nordbrise/home-core';
 
 import {
@@ -8,6 +8,7 @@ import {
   type DeviceFormInput,
   type DeviceTarget,
 } from '../../../features/devices/save-device';
+import { EntryDeletedError } from '../../../services/data-access/entry-deleted';
 import { fakeDeviceStore } from '../../../test-support/fake-device-store';
 import {
   syntheticContact,
@@ -201,17 +202,39 @@ describe('recheckDevice', () => {
     expect(recheck({ installedAt: 'gestern' })).toBe('not-saved');
   });
 
-  it('counts a device that is gone as not saved', () => {
-    expect(recheck({}, [])).toBe('not-saved');
+  it('says that a stored device is deleted, in the trash or for good, not that it is not saved', () => {
+    const result = recheckDevice(newStore([]).access.repositories, STORED, INPUT);
+
+    expect(result).toEqual({ kind: 'failed', error: expect.any(EntryDeletedError) });
+  });
+
+  it('tells a new device that landed and went to the trash from one that did not land', () => {
+    const store = newStore([]);
+    const { repositories } = store.access;
+    expect(recheckDevice(repositories, NEW, INPUT)).toEqual({ kind: 'not-saved' });
+
+    store.queueFailure({ kind: 'landThenFail', error: COMMIT_FAILED });
+    saveDevice(repositories, NEW, INPUT);
+    store.remove('device', DEVICE_ID);
+    expect(recheckDevice(repositories, NEW, INPUT)).toEqual({
+      kind: 'failed',
+      error: expect.any(EntryDeletedError),
+    });
+
+    store.restoreDevice(HEATING);
+    expect(recheckDevice(repositories, NEW, INPUT).kind).toBe('saved');
   });
 
   it('hands over a failed read', () => {
-    const store = newStore();
-    store.failReads('device', COMMIT_FAILED);
-
-    expect(recheckDevice(store.access.repositories, NEW, INPUT)).toEqual({
-      kind: 'failed',
-      error: COMMIT_FAILED,
+    const store = newStore([]);
+    const { device } = store.access.repositories;
+    jest.spyOn(device, 'countCascade').mockImplementation(() => {
+      throw COMMIT_FAILED;
     });
+    const failed = { kind: 'failed', error: COMMIT_FAILED };
+    expect(recheckDevice(store.access.repositories, NEW, INPUT)).toEqual(failed);
+
+    store.failReads('device', COMMIT_FAILED);
+    expect(recheckDevice(store.access.repositories, NEW, INPUT)).toEqual(failed);
   });
 });

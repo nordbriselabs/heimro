@@ -576,6 +576,27 @@ describe('Dokument bearbeiten', () => {
     expect(store.documents()).toEqual([{ ...LINKED, title: 'Neu' }]);
   });
 
+  it('never calls a save that landed not saved, if the document is in the trash by then', async () => {
+    const store = newStore();
+    store.queueFailure({ kind: 'landThenFail', error: COMMIT_FAILED });
+    const rendered = await open(store, EDIT_ROUTE);
+    await type('Titel', 'Neu');
+    await press('Speichern');
+    store.remove(DOCUMENT_ID);
+
+    await press('Neu laden');
+
+    expect(screen.getByText(/^Der Eintrag ist gelöscht.*Papierkorb/)).toBeOnTheScreen();
+    expect(screen.queryByText(/nichts? (gespeichert|geändert|übernommen)/i)).toBeNull();
+    expect(button('Speichern')).toBeNull();
+    expect(valueOf('Titel')).toBe('Neu');
+
+    store.restore({ ...LINKED, title: 'Neu' });
+    await press('Neu laden');
+    expect(rendered.getPathname()).toBe('/documents');
+    expect(store.patches()).toHaveLength(1);
+  });
+
   it('asks before unsaved input is dropped, and not for an untouched form', async () => {
     const alert = spyOnAlert();
     const store = newStore();

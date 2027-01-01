@@ -16,6 +16,7 @@ import {
   type ValidationIssue,
 } from '@nordbrise/home-core';
 
+import { EntryDeletedError } from '../../services/data-access/entry-deleted';
 import type { Repositories } from '../../services/data-access/guarded-repositories';
 import { parseDayText, textOfDay } from '../ui/day-text';
 import { parseAmountText, textOfAmount } from './amount-text';
@@ -84,8 +85,8 @@ export type DocumentSaveOutcome =
 
 /**
  * What "Neu laden" found after an uncertain save: the input is stored (`saved`, the try landed), it
- * is not, or the read failed. A Document that is gone is not stored either; the next save says so
- * and keeps the input.
+ * is not, or the read failed. A Document that is deleted is `failed` with `EntryDeletedError`: nobody
+ * can say whether the try landed before, and the form keeps the input until it is restored.
  */
 export type DocumentRecheck =
   | { readonly kind: 'saved' }
@@ -176,7 +177,8 @@ export function recheckDocument(
 ): DocumentRecheck {
   try {
     const stored = repositories.document.findById(id);
-    return stored !== null && holdsInput(stored, input) ? { kind: 'saved' } : { kind: 'not-saved' };
+    if (stored === null) return { kind: 'failed', error: new EntryDeletedError() };
+    return holdsInput(stored, input) ? { kind: 'saved' } : { kind: 'not-saved' };
   } catch (error: unknown) {
     return { kind: 'failed', error };
   }

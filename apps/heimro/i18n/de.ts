@@ -2515,6 +2515,11 @@ export const de = {
       dataReplacedTitle: 'Daten neu geladen',
       unreadableTitle: 'Eintrag nicht lesbar',
       unexpectedTitle: 'Etwas ist schiefgelaufen',
+      entryDeletedTitle: 'Eintrag gelöscht',
+      // "Neu laden" of a form found it in the trash or gone (#750). An unconfirmed save may have
+      // landed before, so never that something was or was not saved.
+      entryDeleted:
+        'Der Eintrag ist gelöscht. Die Eingaben bleiben hier stehen. Liegt der Eintrag noch im Papierkorb, ihn zuerst unter „Mehr“ wiederherstellen. Danach hier neu laden, um den aktuellen Stand zu sehen.',
       writesBlocked:
         'Gerade stellt Heimro Daten aus einem Backup wieder her oder schreibt die Daten für den Support. Solange das läuft, ändert Heimro keine Daten. Es wurde nichts geändert. Warten, bis der Vorgang abgeschlossen ist, dann erneut speichern.',
       storageFull:

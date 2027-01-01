@@ -2,6 +2,7 @@ import { describe, expect, it } from '@jest/globals';
 import { DatabaseError, type DatabaseErrorDetail } from '@nordbrise/home-core';
 
 import { de } from '../../../i18n/de';
+import { EntryDeletedError } from '../../../services/data-access/entry-deleted';
 import {
   DataReplacedError,
   RestartRequiredError,
@@ -85,6 +86,18 @@ describe('repositoryErrorKeys', () => {
     });
     expect(textsOf(keys).title).toBe('Daten neu geladen');
     expect(textsOf(keys).message).toContain('wurde nicht ausgeführt');
+  });
+
+  it('never says what a save did when "Neu laden" finds the entry deleted (#750)', () => {
+    const keys = repositoryErrorKeys(new EntryDeletedError());
+
+    expect(keys).toEqual({
+      title: 'dataAccess.error.entryDeletedTitle',
+      message: 'dataAccess.error.entryDeleted',
+      action: { kind: 'reload', label: 'dataAccess.error.action.reload' },
+    });
+    expect(Object.values(textsOf(keys)).join(' ')).not.toMatch(/gespeichert|geändert|übernommen/);
+    expect(textsOf(keys).message).toMatch(/Papierkorb.*wiederherstellen/);
   });
 
   it.each<[string, DatabaseErrorDetail, RepositoryErrorKeys]>([

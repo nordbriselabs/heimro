@@ -8,6 +8,7 @@ import {
   type ContactFormInput,
   type ContactTarget,
 } from '../../../features/contacts/save-contact';
+import { EntryDeletedError } from '../../../services/data-access/entry-deleted';
 import { fakeContactStore } from '../../../test-support/fake-contact-store';
 import { syntheticContact, syntheticProperty } from '../../../test-support/fake-read-access';
 
@@ -144,14 +145,16 @@ describe('recheckContact', () => {
     store.queueFailure({ kind: 'landThenFail', error: COMMIT_FAILED });
     saveContact(repositories, NEW, INPUT);
     store.removeContact(CONTACT_ID);
-    const inTrash = {
-      kind: 'failed',
-      error: new DatabaseError({ code: 'entity-deleted', entity: 'contact', id: CONTACT_ID }),
-    };
     const changed = { ...INPUT, note: 'Neu' };
 
-    expect(recheckContact(repositories, NEW, changed)).toEqual(inTrash);
-    expect(saveContact(repositories, NEW, changed)).toEqual(inTrash);
+    expect(recheckContact(repositories, NEW, changed)).toEqual({
+      kind: 'failed',
+      error: expect.any(EntryDeletedError),
+    });
+    expect(saveContact(repositories, NEW, changed)).toEqual({
+      kind: 'failed',
+      error: new DatabaseError({ code: 'entity-deleted', entity: 'contact', id: CONTACT_ID }),
+    });
 
     store.restoreContact(CONTACT_ID);
     expect(recheckContact(repositories, NEW, changed)).toEqual({ kind: 'not-saved' });
@@ -167,7 +170,7 @@ describe('recheckContact', () => {
 
     expect(recheckContact(repositories, STORED, INPUT)).toEqual({
       kind: 'failed',
-      error: new DatabaseError({ code: 'entity-deleted', entity: 'contact', id: CONTACT_ID }),
+      error: expect.any(EntryDeletedError),
     });
 
     store.purgeContact(CONTACT_ID);
