@@ -838,8 +838,10 @@ describe('an end that is not a success', () => {
       isChecked ||= isCheck;
     };
     const actions: string[] = [];
+    let last: Awaited<ReturnType<typeof restore>>['outcome'] | null = null;
     const end = async (): Promise<string> => {
       const { outcome } = await restore();
+      last = outcome;
       const { lines, actions: shown } = restoreResultMessage(
         {
           kind: 'ended',
@@ -862,6 +864,8 @@ describe('an end that is not a success', () => {
     expect(await end()).toMatch(
       /^refused: .*beim nächsten Start.*Heimro ganz schließen.*Wiederherstellung erneut starten/,
     );
+    // `restore-marker` has the same text.
+    expect(last).toMatchObject({ reason: 'restore-recovery-needed' });
     expect(actions).not.toContain('retry');
 
     killProcess();

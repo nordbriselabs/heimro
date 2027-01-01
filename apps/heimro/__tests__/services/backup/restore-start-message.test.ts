@@ -191,7 +191,17 @@ describe('a refusal with a step before the restore', () => {
     expect(text).toContain('speichern oder verwerfen');
     expect(text).toContain('Ein Foto wartet unter „Home“');
     expect(text).toContain('ein Dokument unter „Dokumente“ oder „Home“');
-    expect(text).not.toContain(CLOSE_APP);
+  });
+
+  // #719: if the photo screen never opened, neither place has anything.
+  it('leads to a restart if nothing is to be seen there, with the warning before it', () => {
+    const { text } = show(refused('photo-save-open'));
+
+    const nothing = text.indexOf('Ist dort nichts davon zu sehen');
+    const warning = text.indexOf('gehen beim Schließen von Heimro verloren');
+    expect(nothing).toBeGreaterThan(text.indexOf('Ein Foto wartet unter „Home“'));
+    expect(warning).toBeGreaterThan(nothing);
+    expect(text.indexOf(CLOSE_APP)).toBeGreaterThan(warning);
   });
 
   it('never asks to close the app while another restore runs', () => {
@@ -208,7 +218,10 @@ describe('a refusal with a step before the restore', () => {
     expect(text).toMatch(/Seite „Backup und Wiederherstellung“ neu öffnen/);
     expect(text).toMatch(/Fehlt dort der Knopf „Backup wiederherstellen“/);
     expect(text.indexOf('neu öffnen')).toBeLessThan(text.indexOf(CLOSE_APP));
-    expect(text.indexOf('gehen dabei verloren')).toBeGreaterThan(text.indexOf(CLOSE_APP));
+    // Before the step that loses them (#719).
+    const warning = text.indexOf('gehen beim Schließen von Heimro verloren');
+    expect(warning).toBeGreaterThan(text.indexOf('Fehlt dort der Knopf'));
+    expect(warning).toBeLessThan(text.indexOf(CLOSE_APP));
     expect(text.indexOf(CLOSE_APP)).toBeLessThan(text.indexOf('den Support kontaktieren'));
   });
 

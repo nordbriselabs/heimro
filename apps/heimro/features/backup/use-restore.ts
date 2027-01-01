@@ -117,9 +117,10 @@ export type RestoreView =
   /** The backup of the lists is gone, changed or unreadable: nothing started, the lists are read again. */
   | { readonly kind: 'listed-changed' }
   /**
-   * It failed for too little storage, and the user wants to delete a backup (#291). `hasFile`: the chosen
-   * file is still there for `retry`; else the restore built the screens anew, and only `choose` helps.
-   * `listed`: the backup of the lists that the restore was reading, or null for a picked file.
+   * It failed for too little storage, and the user wants to delete a backup (#291). `listed`: the backup of
+   * the lists that the restore was reading, or null for a picked file. `hasFile`: `retry` can start with it
+   * again. If not, the copy of a picked file was given up when the restore built the screens anew, and
+   * `choose` helps; a backup of the lists is gone, changed or unreadable, and the lists help (#723).
    */
   | {
       readonly kind: 'storage-full';

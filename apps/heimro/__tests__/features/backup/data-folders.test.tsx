@@ -606,6 +606,26 @@ describe('the delete', () => {
 });
 
 describe('a delete that failed', () => {
+  // #719: the question counts from those lists too.
+  it.each([
+    ['safetyBackups', safetyBackupsOf([])],
+    ['keptBackups', keptBackupsOf([])],
+  ] as const)('cannot be repeated while another list is read again: %s', async (name, list) => {
+    const device = await open([dataFoldersOf([FOLDER])], {}, [FOLDER_LEFT]);
+    const again = deferred<typeof list>();
+    (device[name] as jest.Mock<() => Promise<unknown>>).mockReturnValueOnce(again.promise);
+
+    await confirmDelete(DELETE_FOLDER);
+    expect(screen.getByText(FAILED)).toBeOnTheScreen();
+    expect(isDisabled(RETRY)).toBe(true);
+    await press(RETRY);
+    expect(alert.shown()).toHaveLength(1);
+
+    again.resolve(list);
+    await settle();
+    expect(isDisabled(RETRY)).toBe(false);
+  });
+
   it('asks again with what the new list has, and never advises to delete the app', async () => {
     const part = { ...FOLDER, sizeInBytes: 1 };
     const { deleteDataFolderAside } = await open(

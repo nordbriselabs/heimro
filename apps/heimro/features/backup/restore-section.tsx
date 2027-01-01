@@ -105,14 +105,15 @@ function messageOf(
     const tryAgain = view.hasFile
       ? { key: 'retry', label: t('backup.restore.retry'), onPress: retry, disabled }
       : choice;
+    const listedText = view.hasFile
+      ? t('backup.restore.storageFullListed')
+      : t('backup.restore.storageFullListedChanged');
     const storage = { key: 'manage-storage', label: t('backup.manageStorage') };
     return {
       tone: 'error',
       title: t('restoreEnd.notRestoredTitle'),
       lines: [
-        view.listed === null
-          ? t('backup.restore.storageFull')
-          : t('backup.restore.storageFullListed'),
+        view.listed === null ? t('backup.restore.storageFull') : listedText,
         ...(view.hasFile && view.listed === null ? [t('backup.restore.fileStillChosen')] : []),
         ...deletionOffer.lines,
       ],

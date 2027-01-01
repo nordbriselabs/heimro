@@ -352,7 +352,6 @@ describe('too little storage', () => {
 
   it('is the only failure with another message without data', () => {
     for (const failure of ALL.filter(({ failure: { code } }) => code !== 'insufficient-storage')) {
-      if (failure.step === 'R8') continue;
       expect(show(failure, 1, false, false, true)).toEqual(show(failure, 1, false));
     }
   });

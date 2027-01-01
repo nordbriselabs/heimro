@@ -695,6 +695,11 @@ describe('after a restore with too little storage', () => {
       scrollTo.mockClear();
 
       expect(noButton(PICK_AGAIN)).toBeNull();
+      // #719: it may be gone, or only unreadable right now.
+      expect(screen.queryByText(/braucht es für den nächsten Versuch/)).toBeNull();
+      expect(
+        screen.getByText(/liegt nicht mehr so auf dem Gerät.*gerade nicht lesen.*Steht es dort/),
+      ).toBeOnTheScreen();
       await press('Zur Liste der Backups');
 
       expect(scrollTo).toHaveBeenCalledTimes(1);
