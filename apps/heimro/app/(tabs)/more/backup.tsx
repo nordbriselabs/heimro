@@ -11,6 +11,7 @@ import {
   isLiveDataOpen,
   keptLiveManualBackups,
 } from '../../../services/backup/expo-kept-manual-backups';
+import { takeLiveListedBackup } from '../../../services/backup/expo-listed-backup';
 import {
   createLiveManualBackup,
   liveNoBackupReason,
@@ -56,6 +57,7 @@ const liveBackupService: BackupService = {
   discardSupportData: discardLiveSupportData,
   isRestoreOffered: liveRestoreIsOffered,
   createFileChoice: createLiveBackupFileChoice,
+  takeListedBackup: takeLiveListedBackup,
   startRestore: ({ picked, source }, actions) =>
     startLiveRestore(
       {
@@ -77,7 +79,8 @@ const liveBackupService: BackupService = {
 
 /**
  * The backup (`/more/backup`), reached from the More tab: create a checked backup and share it
- * (#284), and restore one from a file (#516). It works without a started database, so it never asks for the data access.
+ * (#284), and restore one from a file (#516) or from its lists (#517). It works without a started database,
+ * so it never asks for the data access.
  */
 export default function BackupRoute() {
   return <BackupScreen service={liveBackupService} />;

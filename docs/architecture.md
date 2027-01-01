@@ -237,14 +237,15 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
     `keep.mark`, a copy that was to stay and is gone, or a chosen folder that cannot be read right now,
     nothing is deleted. Leaving the screen before the delete began calls it off, and so does a backup or
     restore that hangs (`stuck-check.ts`).
-  - **Proposal after too little storage (#291):** if a backup or a restore of a picked file fails for it, the
+  - **Proposal after too little storage (#291):** if a backup or a restore fails for it, the
     message on the backup screen proposes one backup at a time to delete (`use-deletion-offer.ts`). The order
     is in `deletion-offers.ts`: manual ones without protection, safety backups, protected ones last; among
     manual ones first those without `normal-mode.mark`, but that mark never counts before what was found in
     the backup. What cannot be read right now is never proposed, and neither is `pending.zip`. It is no delete
     of its own: the button asks and deletes as the lists do (`ask-to-delete.ts`). From the result of a restore
-    a button leads there, and the next try uses the same file if its copy is still held. A restore from the
-    list (#517) has to leave its source out. Support data and shared copies never propose a delete.
+    a button leads there, and the next try uses the same file if its copy is still held. After a restore from
+    the lists (#517) the backup it was reading is never proposed (ADR-0014 §7.8), also on screens built anew.
+    Support data and shared copies never propose a delete.
   - **What the screen shows (#496):** `kept-manual-backups.ts` only reads and gives every kept backup and
     every further copy with date, size, the reasons why a protected one stays, and the lists the delete
     needs. It works without an open database. If `backups/manual/` as a whole cannot be read, that is a
@@ -430,6 +431,13 @@ Decided in ADR-0011, amended by ADR-0012; the file facts entry is decided in ADR
   (`offersRetry`), which starts again from it. A restore that was undone has built the screens anew, so its
   copy is gone, and the button asks for the file again. Buttons of a result that need the backup screen go
   through `restore-follow-up.ts`, since the screen that started the restore may be gone.
+- **Restoring a backup of the lists (#517):** every manual and safety backup that ends intact has
+  "Wiederherstellen" wherever the button above is there, with the same question, view and messages. The
+  question also says if the lists have a later backup (ADR-0034 §4). `listed-backup.ts` gives the restore the
+  ZIP where it lies, read-only and not as a copy, so no clean-up of picked files knows it. Before the question,
+  before the start and again when the restore opens it under the data lock, the path is confirmed without
+  links and the ZIP recognised by size, start and end. If it is gone or changed, nothing starts and the lists
+  are read again. Only `safety.zip` has the source `safety-zip`, so it stays as `kept-<ms>.zip` (ADR-0055 §4).
 - **What the user sees of it (#367):** `startLiveRestore` runs it through `shown-restore.ts`, a
   `globalThis` slot with the progress and then the result, until the user confirmed it. The root layout
   draws it over all screens (`features/backup/restore-cover.tsx`), so it survives the renewed screens

@@ -1704,12 +1704,19 @@ export const de = {
     // `safeModeBackupConfirmation`.
     replaces:
       'Ein neues Backup ersetzt das vorherige auf diesem Gerät, außer es enthält vielleicht Daten, die auf dem Gerät fehlen.',
-    // Choosing a backup file and starting its restore (#516). The question is `restoreConfirmation`, a
-    // file that could not be fetched `backupFilePick`, and what follows `shownRestore`.
+    // Choosing a backup file (#516) or a backup of the lists (#517) and starting its restore. The question
+    // is `restoreConfirmation`, a file that could not be fetched `backupFilePick`, and what follows
+    // `shownRestore`.
     restore: {
       intro:
-        'Ein Backup wiederherstellen: eine Backup-Datei wählen, zum Beispiel aus „Dateien“. Bevor Heimro Daten ersetzt, fragt es noch einmal nach.',
+        'Ein Backup wiederherstellen: eine Backup-Datei wählen, zum Beispiel aus „Dateien“, oder weiter unten ein Backup von diesem Gerät. Bevor Heimro Daten ersetzt, fragt es noch einmal nach.',
       start: 'Backup wiederherstellen',
+      // For each intact backup of the lists; `name` is that of the list.
+      listed: 'Wiederherstellen',
+      listedLabel: '{{name}} wiederherstellen',
+      // It is gone, another file has its name, or it cannot be read right now. Below `restoreStart.title`.
+      listedChanged:
+        'Dieses Backup liegt nicht mehr so auf dem Gerät, wie es in der Liste stand, oder Heimro kann es gerade nicht lesen. An den Daten in Heimro hat sich nichts geändert. Heimro liest die Listen weiter unten neu. Steht das Backup dort noch, sein Datum ansehen und es erneut versuchen.',
       // Behind the file dialog, and while the chosen file is copied into the app.
       choosing:
         'Heimro lädt die gewählte Datei. Das kann bei vielen Fotos einige Minuten dauern. Diese Seite geöffnet lassen: Wer sie verlässt, bricht das Laden ab.',
@@ -1723,6 +1730,9 @@ export const de = {
       // `restoreEnd.notRestoredTitle`.
       storageFull:
         'Für die Wiederherstellung war auf dem Gerät zu wenig Speicher frei. Die gewählte Backup-Datei behalten.',
+      // Instead of it for one of the lists (#517), which `offer` never proposes then.
+      storageFullListed:
+        'Für die Wiederherstellung war auf dem Gerät zu wenig Speicher frei. Das Backup, das wiederhergestellt werden soll, nicht löschen: Heimro braucht es für den nächsten Versuch und schlägt es deshalb auch nicht vor.',
       fileStillChosen: 'Die Datei ist für den nächsten Versuch noch gewählt.',
       // After "Erneut versuchen" of a result, if the copy of the file is deleted already.
       fileGone: {
@@ -2569,6 +2579,14 @@ export const de = {
       'Vorher legt Heimro ein Sicherheits-Backup der jetzigen Daten an. Klappt das nicht, ersetzt Heimro nichts, ohne noch einmal zu fragen.',
     unsavedInput:
       'Nicht gespeicherte Eingaben auf anderen Seiten gehen dabei verloren. Sie deshalb vorher speichern.',
+    // Before restoring a backup of the lists while they have another one (#517, ADR-0034 §4). `moment` is
+    // that of the chosen one. The second text if nobody knows from when its data is.
+    listed: {
+      later:
+        'Auf diesem Gerät liegt auch ein Backup mit einem späteren Datum. Änderungen nach dem {{moment}} fehlen in dem Backup, das wiederhergestellt wird.',
+      unknown:
+        'Heimro kann nicht sicher sagen, von wann die Daten in diesem Backup sind. Vielleicht liegt auf diesem Gerät ein neueres. Änderungen, die nach diesem Backup dazugekommen sind, fehlen darin.',
+    },
     // The safety backup of an earlier restore. It goes only once the new one takes its place.
     previous: {
       dated: 'Auf diesem Gerät liegt schon ein Sicherheits-Backup vom {{moment}}.',

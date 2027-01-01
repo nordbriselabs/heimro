@@ -5,9 +5,10 @@ import { describe, expect, it } from '@jest/globals';
 import { deletionFactsOf } from '../../../services/backup/deletion-facts';
 import { deletionOffersOf, type FailedFacts } from '../../../services/backup/deletion-offers';
 import type { KeptManualBackups } from '../../../services/backup/kept-manual-backups';
+import type { ListedBackup } from '../../../services/backup/listed-backup';
 import type { SafetyBackupList } from '../../../services/backup/safety-backup-list';
 import { keptBackupsOf, type KeptBackupInput } from '../../../test-support/kept-backups';
-import { safetyBackupsOf } from '../../../test-support/safety-backups';
+import { safetyBackupsOf, safetyEntryOf } from '../../../test-support/safety-backups';
 
 const backup = (takenAt: number, rest: Partial<KeptBackupInput> = {}): KeptBackupInput => ({
   takenAt,
@@ -28,21 +29,50 @@ function order(
   kept: KeptManualBackups | null,
   safety: SafetyBackupList | null = NO_SAFETY,
   failedFacts = NONE_FAILED,
+  restored: ListedBackup | null = null,
 ) {
-  return deletionOffersOf({ kept, safety, isDataOpen: true }, failedFacts).map((offer) => {
-    if (offer.kind === 'manual') return offer.backup.takenAt;
-    const { backup: name } = offer.facts.entry;
-    return name === 'safety' ? name : `kept ${name.keptAt}`;
-  });
+  return deletionOffersOf({ kept, safety, isDataOpen: true }, failedFacts, restored).map(
+    (offer) => {
+      if (offer.kind === 'manual') return offer.backup.takenAt;
+      const { backup: name } = offer.facts.entry;
+      return name === 'safety' ? name : `kept ${name.keptAt}`;
+    },
+  );
 }
 
 /** Each manual offer with the one it says stays. */
 const counterparts = (kept: KeptManualBackups) =>
-  deletionOffersOf({ kept, safety: NO_SAFETY, isDataOpen: true }, NONE_FAILED).map((offer) =>
+  deletionOffersOf({ kept, safety: NO_SAFETY, isDataOpen: true }, NONE_FAILED, null).map((offer) =>
     offer.kind === 'manual' ? [offer.backup.takenAt, offer.counterpart?.takenAt ?? null] : null,
   );
 
 describe('deletionOffersOf', () => {
+  // ADR-0014 §7.8: whoever deletes it loses the backup the restore needs (#517).
+  it.each<[string, ListedBackup, readonly (number | string)[]]>([
+    ['a manual one', { kind: 'manual', takenAt: 1, zipPath: '/1.zip' }, [2, 'safety', 'kept 1', 3]],
+    [
+      'a protected one',
+      { kind: 'manual', takenAt: 3, zipPath: '/3.zip' },
+      [1, 2, 'safety', 'kept 1'],
+    ],
+    [
+      'safety.zip, also if another ZIP has its name by now',
+      { kind: 'safety', entry: safetyEntryOf({ backup: 'safety', fingerprint: 'earlier' }) },
+      [1, 2, 'kept 1', 3],
+    ],
+    [
+      'one that was set aside',
+      { kind: 'safety', entry: safetyEntryOf({ backup: { keptAt: 1 } }) },
+      [1, 2, 'safety', 3],
+    ],
+  ])('never proposes the backup that is being restored: %s', (_, restored, expected) => {
+    const kept = keptBackupsOf([backup(3, PROTECTED), backup(2), backup(1)]);
+    const safety = safetyBackupsOf([{ backup: 'safety' }, { backup: { keptAt: 1 } }]);
+
+    expect(order(kept, safety, NONE_FAILED, restored)).toEqual(expected);
+    expect(order(kept, safety)).toEqual([1, 2, 'safety', 'kept 1', 3]);
+  });
+
   it('proposes the only backup', () => {
     expect(order(keptBackupsOf([backup(1)]))).toEqual([1]);
   });

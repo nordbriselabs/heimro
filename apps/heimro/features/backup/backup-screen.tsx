@@ -7,7 +7,7 @@
  * The privacy text at the end counts what they show (`privacy-section.tsx`, #292).
  * "Backup wiederherstellen" stands above the lists (`restore-section.tsx`, #516), also when the database did
  * not start, but not where every restore would be refused. Nothing else of the screen starts while it runs,
- * nor the other way round.
+ * nor the other way round. The same holds for "Wiederherstellen" of a backup in the lists (#517).
  * If a backup or a restore fails for too little storage, it proposes an old backup to delete
  * (`use-deletion-offer.ts`, #291), with the question and the checks of the lists.
  * After a failure it offers the ways out of ADR-0012 §9: the backups of these lists, a copy of a safety
@@ -107,7 +107,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
     service,
     ask,
     isBlocked: () => blocksRestore,
-    hasDeletionOffer: () => deletionOffer.hasBackup,
+    hasDeletionOffer: (listed) => deletionOffer.hasBackupBesides(listed),
     onBegin: () => {
       deletion.clear();
       safetyDeletion.clear();
@@ -115,6 +115,10 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
     },
     onSafetyCopy: (copy) => safetyBackup.noteCopy(copy),
     onEnded: reload,
+    onListedChanged: () => {
+      keptBackups.refresh();
+      safetyList.refresh();
+    },
     onShowTop: () => scrollView.current?.scrollTo({ y: 0 }),
   });
   // A restore replaces and renames what the lists read, too; they are read again once it ended.
@@ -189,6 +193,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
     shown: { kept: keptBackups.kept, safety: safetyList.result, isDataOpen },
     deletion,
     safetyDeletion,
+    restored: restore.view.kind === 'storage-full' ? restore.view.listed : null,
     // While a list is read again, the old one can name a backup that is gone.
     disabled: blocksRestore || restore.isBusy || !keptBackups.canRetry || !safetyList.canRetry,
   });
@@ -221,6 +226,8 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
       manageStorage={manageStorage}
     />
   ) : null;
+  const offersRestore = allowsRestore(view) && service.isRestoreOffered();
+  const restoreListed = offersRestore ? restore.restoreListed : null;
   // Next to the button the user tapped, as long as that is there.
   const lastIsWayOut = waysOut.some(({ backup }) => backup === safetyBackup.last);
 
@@ -268,7 +275,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
           />
         </View>
       ) : null}
-      {allowsRestore(view) && service.isRestoreOffered() ? (
+      {offersRestore ? (
         <RestoreSection
           restore={restore}
           disabled={blocksRestore}
@@ -285,6 +292,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
         canCreate={view.kind !== 'start-failed' && view.kind !== 'unavailable'}
         isDataOpen={isDataOpen}
         onShare={share}
+        onRestore={restoreListed}
       />
       <SafetyBackupsSection
         state={safetyList}
@@ -293,6 +301,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
         isStuck={isStuck}
         disabled={isBusy || copyBusy || isSharing || isDeleting}
         onShare={(entry) => safetyBackup.share(entry.backup, entry)}
+        onRestore={restoreListed}
         shareStatus={lastIsWayOut ? null : shareStatus}
       />
       <DataFoldersSection
