@@ -27,16 +27,20 @@ export interface FailedSave {
   readonly error: unknown;
 }
 
-/** "Neu laden" found that the save did not land: the form says so, and saving is open again. */
+/**
+ * "Neu laden" found that what is stored differs from the input: the form says so, and saving is
+ * open again. Not that nothing is stored: the save may have landed and the input changed since
+ * (#753).
+ */
 export interface NotSaved {
   readonly kind: 'not-saved';
 }
 
 /**
  * What "Neu laden" found after an uncertain or refused save: leave the screen because the entity
- * it belongs to is gone (`leave`) or because the save landed after all (`saved`), say that it
- * did not land (`not-saved`), stay with the input without a notice where the stored state cannot
- * tell (`stay`), or show a failed read.
+ * it belongs to is gone (`leave`) or because the save landed after all (`saved`), say that what is
+ * stored differs from the input (`not-saved`, see `NotSaved`), stay with the input without a notice
+ * where the stored state cannot tell (`stay`), or show a failed read.
  */
 export type SaveRecheck =
   | { readonly kind: 'leave' }
@@ -158,7 +162,7 @@ export function useSaveLock<O extends AnyOutcome>({
         leaveOnce();
         return;
       case 'not-saved':
-        // Nothing of the input is stored: saving again is the step, so the lock opens.
+        // What is stored differs from the input: saving again is the step, so the lock opens.
         showWith(checked, false);
         return;
       case 'stay':

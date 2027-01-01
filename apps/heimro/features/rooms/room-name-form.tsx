@@ -47,7 +47,7 @@ type SaveLabelKey = Extract<
   | 'wallCreate.save'
 >;
 
-/** What the form says when "Neu laden" found that the save did not land. */
+/** What the form says when "Neu laden" found that what is stored differs from the input. */
 type NotSavedKey = Extract<ParseKeys, 'roomName.notSaved' | 'roomName.notCreated'>;
 
 /** Names that save with one tap, for a screen that creates a Room, Floor or Wall. */
@@ -72,9 +72,9 @@ export interface RoomNameFormProps {
   readonly nameLabel: NameLabelKey;
   readonly saveLabel: SaveLabelKey;
   /**
-   * The notice when "Neu laden" found that the save did not land: `roomName.notCreated` for a new
-   * Room, `roomName.notSaved` (the default) for a rename. Only the Rooms' rechecks find that;
-   * those of Floors and Walls stay without a notice.
+   * The notice when "Neu laden" found `not-saved`: `roomName.notCreated` for a new Room, which is
+   * not stored, `roomName.notSaved` (the default) for a rename, where another name is stored. Only
+   * the Rooms' rechecks find that; those of Floors and Walls stay without a notice.
    */
   readonly notSavedKey?: NotSavedKey;
   /** The suggested names and what a tap on one does; null or no names: no list. */

@@ -26,8 +26,9 @@ export type RoomSaveOutcome =
 
 /**
  * What "Neu laden" found (`SaveRecheck`): the save landed (`saved`) or the row it belongs to is
- * gone (`leave`), so the screen below shows the current state; it did not land (`not-saved`); or,
- * where the stored state cannot tell (`stay`), the input is saved again; or the read failed.
+ * gone (`leave`), so the screen below shows the current state; the input is not what is stored
+ * (`not-saved`); or, where the stored state cannot tell (`stay`), the input is saved again; or the
+ * read failed.
  */
 export type RoomRecheck = SaveRecheck;
 
