@@ -81,7 +81,11 @@ describe('what it says', () => {
     ],
     [
       'what holds for support data',
-      /Support.*verschickt sie nie selbst: Sie müssen von Hand geteilt werden.*alles, was Heimro auf diesem Gerät von den Daten findet.*Kontaktdaten anderer.*Reste endgültig gelöschter Einträge.*spätestens nach 30 Tagen/,
+      /Support.*alles, was Heimro auf diesem Gerät von den Daten findet.*Kontaktdaten anderer.*Reste endgültig gelöschter Einträge.*nicht verschlüsselt.*verschickt sie nie selbst: Sie müssen von Hand geteilt werden.*spätestens nach 30 Tagen/,
+    ],
+    [
+      'that the copies from before a restore have a file of their own, also with a working app (ADR-0061 §4)',
+      /Kopien aus der Zeit vor einer Wiederherstellung, lassen sich auch diese .* teilen, selbst wenn Heimro normal funktioniert[.] Die Datei dafür enthält nur solche Kopien.*Kontaktdaten anderer.*endgültig gelöschte Einträge/,
     ],
   ])('%s', async (_what, text) => {
     await show();

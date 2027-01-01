@@ -48,6 +48,7 @@ const FAILED =
 const STILL_LISTED = 'Was in der Liste steht, ist noch nicht gelöscht.';
 const NOT_LISTED = 'In der Liste steht jetzt keine Kopie mehr.';
 const LATER = /Bleibt es dabei, den Support kontaktieren[.]$/;
+const CALLED_OFF = /^Diese Seite wurde verlassen, bevor.*den Knopf dafür unter der Liste/;
 const DELETED = /(ist|sind) gelöscht[.]$/;
 
 const NONE = copiesBeforeRestoreOf([]);
@@ -380,12 +381,12 @@ describe('the delete', () => {
 
     expect(deleteCopiesBeforeRestore.mock.calls[0]?.[0].signal).toEqual({ aborted: true });
     expect(screen.getByText(NOTHING)).toBeOnTheScreen();
-    expect(screen.getByText(/^Diese Seite wurde verlassen, bevor/)).toBeOnTheScreen();
+    expect(screen.getByText(CALLED_OFF)).toBeOnTheScreen();
   });
 
   it.each<[Exclude<LiveCopiesBeforeRestoreDeletion['status'], 'done'>, RegExp]>([
     ['reload', /^Was in der Nachfrage stand, stimmt nicht mehr.*Stehen dort noch Kopien/],
-    ['cancelled', /^Diese Seite wurde verlassen, bevor/],
+    ['cancelled', CALLED_OFF],
     [
       'restart-required',
       /^Vielleicht ist eine Wiederherstellung noch nicht.*Heimro ganz schließen/,

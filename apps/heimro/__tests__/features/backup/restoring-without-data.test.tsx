@@ -223,7 +223,7 @@ describe('the button', () => {
 });
 
 describe('the question', () => {
-  it('says what stays, what can be shared only now, and that no safety backup is made', async () => {
+  it('says what stays, what to share first and why, and that no safety backup is made', async () => {
     await open();
 
     await press(RESTORE);
@@ -232,7 +232,8 @@ describe('the question', () => {
     expect(title).toBe(QUESTION);
     expect(message).toMatch(/können noch ältere Daten liegen[.] Sie bleiben dort/);
     expect(message).toContain('kein Sicherheits-Backup');
-    expect(message).toMatch(/nur jetzt als Daten für den Support teilen, nach .* nicht mehr/);
+    expect(message).toMatch(/als Daten für den Support teilen.*späteres Update kann sie löschen/);
+    expect(message).not.toMatch(/nur jetzt|nicht mehr/);
     expect(message).toMatch(/zuerst vorhandene Backups und die Daten für den Support teilen/);
     expect(buttons.map(({ text }) => text)).toEqual([SHARE_FIRST, CANCEL, YES]);
     expect(startRestoreWithoutData).not.toHaveBeenCalled();

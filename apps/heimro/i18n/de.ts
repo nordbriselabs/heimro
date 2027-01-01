@@ -1791,8 +1791,9 @@ export const de = {
       updateCopies:
         'Auch nicht mitgezählt: Bei manchen Updates speichert Heimro vorsichtshalber alle Einträge ein weiteres Mal, mit Papierkorb, Änderungsverlauf und Kontaktdaten anderer Personen, aber ohne Fotos und Dokumente. Löschen lassen sich nur die, die Heimro als Kopien aus der Zeit vor einer Wiederherstellung erkennt: Sie stehen dann weiter oben auf dieser Seite. Manche erscheinen dort erst, wenn beiseitegelegte Daten gelöscht sind. Bei allen anderen geht das in Heimro nicht, auch nicht bei denen der heutigen Daten. Meist sind es höchstens drei. Ältere löscht Heimro selbst, wenn bei einem späteren Update eine neue dazukommt.',
       // The 30 days are a promise of the founder's support mailbox (ADR-0012 §11).
+      // The second file holds nothing else and is offered with a working app (ADR-0061 §3).
       support:
-        'Lässt sich kein Backup erstellen, bietet Heimro manchmal an, Daten für den Support zu teilen. Auch sie sind nicht verschlüsselt. Heimro verschickt sie nie selbst: Sie müssen von Hand geteilt werden. Sie enthalten alles, was Heimro auf diesem Gerät von den Daten findet, auch Kontaktdaten anderer Personen, den Papierkorb, den Änderungsverlauf, ältere Daten und Reste endgültig gelöschter Einträge. Der Support löscht sie, sobald der Fall abgeschlossen ist, spätestens nach 30 Tagen.',
+        'Lässt sich kein Backup erstellen, bietet Heimro manchmal an, Daten für den Support zu teilen. Diese Datei enthält alles, was Heimro auf diesem Gerät von den Daten findet, auch Kontaktdaten anderer Personen, den Papierkorb, den Änderungsverlauf, ältere Daten und Reste endgültig gelöschter Einträge. Zeigt diese Seite Kopien aus der Zeit vor einer Wiederherstellung, lassen sich auch diese für den Support teilen, selbst wenn Heimro normal funktioniert. Die Datei dafür enthält nur solche Kopien, aber auch darin können Kontaktdaten anderer Personen, Papierkorb, Änderungsverlauf und endgültig gelöschte Einträge stehen. Beide Dateien sind nicht verschlüsselt: Wer sie hat, kann alles lesen. Heimro verschickt sie nie selbst: Sie müssen von Hand geteilt werden. Der Support löscht sie, sobald der Fall abgeschlossen ist, spätestens nach 30 Tagen.',
     },
     create: 'Backup erstellen',
     waiting:
@@ -2216,7 +2217,7 @@ export const de = {
           'Heimro konnte vor dem Löschen nicht nachsehen, was auf diesem Gerät liegt. Später erneut löschen. Bleibt es dabei, den Support kontaktieren.',
       },
     },
-    // The copies from before a restore (#735, ADR-0061 §2), made before an update. They can be all that is left
+    // The copies from before a restore (#735, #736, ADR-0061), made before an update. They can be all that is left
     // of that data: never say that it is safe to delete. The date is what the clock said then.
     copiesBeforeRestore: {
       title: 'Kopien aus der Zeit vor einer Wiederherstellung',
@@ -2224,8 +2225,16 @@ export const de = {
         'Vor manchen Updates speichert Heimro vorsichtshalber eine Kopie aller Einträge. Diese hier stammen aus der Zeit vor einer Wiederherstellung. Sie enthalten auch Papierkorb, Änderungsverlauf und Kontaktdaten anderer Personen, aber keine Fotos und keine Dokumente. Sie sind nicht verschlüsselt und können Einträge enthalten, die inzwischen endgültig gelöscht sind.',
       // The app can delete them by itself as well (ADR-0061, limit 4).
       lastCopy:
-        'Vielleicht sind sie der letzte Rest dieser Daten. Heimro kann sie nicht wiederherstellen. Fehlt in Heimro etwas, sie nicht löschen und bald den Support kontaktieren: Bei einem späteren Update kann Heimro sie von selbst löschen.',
+        'Vielleicht sind sie der letzte Rest dieser Daten. Heimro kann sie nicht wiederherstellen. Fehlt in Heimro etwas, sie nicht löschen, sondern bald für den Support teilen und ihn kontaktieren: Bei einem späteren Update kann Heimro sie von selbst löschen.',
       takenAt: 'Kopie vom {{moment}}',
+      // The question after it is `supportData.confirm.messageCopies`, never another one of `supportData`.
+      share: {
+        action_one: 'Kopie für den Support teilen',
+        action_other: 'Alle {{count}} Kopien für den Support teilen',
+        label_one: 'Kopie für den Support teilen, aus der Zeit vor einer Wiederherstellung',
+        label_other:
+          'Alle {{count}} Kopien für den Support teilen, aus der Zeit vor einer Wiederherstellung',
+      },
       // Never that there are none.
       unreadable: {
         title: 'Kopien nicht gelesen',
@@ -2242,7 +2251,7 @@ export const de = {
         question_one: 'Kopie aus der Zeit vor einer Wiederherstellung löschen?',
         question_other: 'Alle {{count}} Kopien aus der Zeit vor einer Wiederherstellung löschen?',
         lastCopy:
-          'Achtung: Vielleicht ist das die letzte Kopie dieser Daten, und sie liegen sonst nirgends. Fehlt in Heimro etwas, abbrechen und den Support kontaktieren.',
+          'Achtung: Vielleicht ist das die letzte Kopie dieser Daten, und sie liegen sonst nirgends. Fehlt in Heimro etwas, abbrechen, sie zuerst für den Support teilen und ihn kontaktieren.',
         others:
           'Backups, beiseitegelegte Daten und Kopien, die nicht in dieser Liste stehen, löscht Heimro dabei nicht. Auch sie können Einträge enthalten, die inzwischen endgültig gelöscht sind.',
         deleted_one: 'Die Kopie aus der Nachfrage ist gelöscht.',
@@ -2254,6 +2263,9 @@ export const de = {
         notListed: 'In der Liste steht jetzt keine Kopie mehr.',
         reload:
           'Was in der Nachfrage stand, stimmt nicht mehr, oder Heimro konnte vor dem Löschen nicht sicher prüfen, was dort liegt. Heimro liest die Liste deshalb neu. Stehen dort noch Kopien, sie noch einmal ansehen und erst dann löschen.',
+        // Without the name of the button, which depends on how many there are.
+        cancelled:
+          'Diese Seite wurde verlassen, bevor das Löschen begonnen hat. Zum Löschen den Knopf dafür unter der Liste noch einmal antippen.',
         // The time of change of a file is not known.
         notRecognisable:
           'Heimro konnte nicht bei jeder Kopie feststellen, wann sie zuletzt geändert wurde, und deshalb nicht sicher erkennen, ob es noch die angezeigten sind. Erneutes Löschen hilft nur, wenn sich das wieder feststellen lässt. Dafür Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Bleibt es dabei, den Support kontaktieren.',
@@ -2405,19 +2417,30 @@ export const de = {
       // The same after a failed repair (#305). It names the photos: they are usually still there.
       messageRepairFailed:
         'Die Datei ist kein Backup und lässt sich nicht wiederherstellen. Sie ist nicht verschlüsselt und enthält, was Heimro auf diesem Gerät noch findet: Fotos und Dokumente, Einträge mit Papierkorb und Verlauf, ältere Datenbestände und Reste endgültig gelöschter Einträge. Etwas davon kann fehlen. Wer die Datei hat, kann alles lesen. Heimro löscht sie vom Gerät, sobald diese Seite verlassen wird. Klappt das nicht, versucht Heimro es bei einem späteren Start noch einmal.',
+      // Only the copies from before a restore (#736): every point of ADR-0061 §3.
+      titleCopies: 'Kopien für den Support teilen?',
+      messageCopies:
+        'Die Datei ist kein Backup, und Heimro kann sie nicht wiederherstellen. Sie ist nur für den Support gedacht. Sie enthält die Kopien aus der Zeit vor einer Wiederherstellung: Einträge mit Papierkorb und Änderungsverlauf, aber ohne Fotos und Dokumente. Sie kann Einträge enthalten, die inzwischen endgültig gelöscht sind, und Kontaktdaten anderer Personen. Sie ist nicht verschlüsselt: Jeder, der die Datei bekommt, kann alles darin lesen. Heimro löscht sie vom Gerät, sobald diese Seite verlassen wird. Klappt das nicht, versucht Heimro es bei einem späteren Start noch einmal. Die Kopien selbst bleiben auf diesem Gerät.',
       share: 'Teilen',
       cancel: 'Abbrechen',
     },
+    writingCopies:
+      'Die Datei mit den Kopien wird erstellt. So lange kann Heimro nichts speichern. Diese Seite geöffnet lassen: Wer sie verlässt, bricht das Teilen ab.',
     writing:
       'Die Datei für den Support wird erstellt. Das kann bei vielen Fotos einige Minuten dauern. So lange kann Heimro nichts speichern. Diese Seite geöffnet lassen: Wer sie verlässt, bricht das Teilen ab.',
-    // After sharing: the target app may still be reading the file, which leaving the screen deletes.
+    // After sharing: the target app may still be reading the file. Leaving the screen deletes it, and so
+    // does writing another one, such as that of the copies from before a restore.
     shared:
-      'Heimro löscht die Datei für den Support, sobald diese Seite verlassen wird. Deshalb die Seite erst verlassen, wenn die Datei am Ziel angekommen ist.',
+      'Heimro löscht die Datei für den Support, sobald diese Seite verlassen oder eine andere Datei für den Support erstellt wird. Deshalb die Seite erst verlassen, wenn die Datei am Ziel angekommen ist, und auch erst dann etwas anderes für den Support teilen.',
     // The file lacks something that is on the device (ADR-0050).
     missing: {
       title: 'Datei für den Support ist unvollständig',
       database:
         'Mindestens eine Datenbankdatei ließ sich nicht lesen. In der Datei für den Support können deshalb Einträge oder die letzten Änderungen fehlen.',
+      // Instead of `database` for the copies from before a restore. It can be one the list does not show
+      // (ADR-0061 §3).
+      copies:
+        'Mindestens eine Kopie ließ sich nicht lesen oder nicht sicher zuordnen und fehlt in der Datei.',
       storedFiles_one:
         '{{number}} Foto oder Dokument ließ sich nicht lesen und fehlt in der Datei.',
       storedFiles_other:
@@ -2440,6 +2463,8 @@ export const de = {
         'Eine Datei hat sich geändert, während Heimro sie gelesen hat. Die Daten in Heimro sind nicht betroffen. Erneut teilen.',
       nothingFound:
         'Heimro hat auf diesem Gerät keine Daten gefunden, die sich für den Support teilen lassen. Es wurde nichts gelöscht. Den Support kontaktieren.',
+      noCopiesFound:
+        'Heimro hat gerade keine Kopie gefunden, die sich teilen lässt. Heimro hat dabei nichts gelöscht. Diese Seite verlassen und neu öffnen, dann liest Heimro die Liste neu. Stehen dort noch Kopien und klappt es wieder nicht, den Support kontaktieren.',
       error:
         'Beim Erstellen der Datei ist ein unerwarteter Fehler aufgetreten. Heimro hat an den Daten nichts verändert. Erneut teilen. Klappt es wieder nicht, den Support kontaktieren.',
       notShared:
@@ -2757,10 +2782,10 @@ export const de = {
       title: 'Backup wiederherstellen?',
       olderData:
         'Auf diesem Gerät können noch ältere Daten liegen. Sie bleiben dort, aber Heimro legt kein Sicherheits-Backup davon an. Danach zeigt Heimro die Daten aus dem Backup.',
-      // The copies before a migration (`snapshots/`, ADR-0057 §5). The backup screen shows them only after the
-      // restore, and does not share them (ADR-0061).
+      // The copies before a migration (`snapshots/`, ADR-0057 §5). After the restore the backup screen shares
+      // only those it recognises, and only until an update deletes them (ADR-0061 §3 and §4).
       copies:
-        'Vielleicht hat Heimro vor früheren Updates Kopien der Einträge angelegt. Sie lassen sich nur jetzt als Daten für den Support teilen, nach der Wiederherstellung nicht mehr.',
+        'Vielleicht hat Heimro vor früheren Updates Kopien der Einträge angelegt. Sie lassen sich jetzt als Daten für den Support teilen. Nach der Wiederherstellung geht das vielleicht auch noch, aber ein späteres Update kann sie löschen.',
       shareFirst:
         'Deshalb zuerst vorhandene Backups und die Daten für den Support teilen und sicher ablegen, zum Beispiel auf einem Computer. Danach die Wiederherstellung erneut starten.',
       share: 'Zuerst teilen',
