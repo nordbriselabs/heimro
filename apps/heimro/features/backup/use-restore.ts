@@ -71,7 +71,12 @@ export type RestoreView =
   | { readonly kind: 'running' }
   | { readonly kind: 'not-picked'; readonly failure: FilePickFailure }
   /** Nothing started and nothing was changed; the file is still there. */
-  | { readonly kind: 'not-started' };
+  | { readonly kind: 'not-started' }
+  /**
+   * It failed for too little storage, and the user wants to delete a backup (#291). `hasFile`: the chosen
+   * file is still there for `retry`; else the restore built the screens anew, and only `choose` helps.
+   */
+  | { readonly kind: 'storage-full'; readonly hasFile: boolean };
 
 /** The state and what the screen's buttons do. */
 export interface RestoreControl {
@@ -82,7 +87,7 @@ export interface RestoreControl {
   readonly supportState: SupportDataState | null;
   /** Opens the file dialog; does nothing while something else of the screen runs. */
   readonly choose: () => void;
-  /** After `not-started`: asks and starts again with the same file. */
+  /** After `not-started` and `storage-full` with a file: asks and starts again with the same file. */
   readonly retry: () => void;
   /** Calls off what has not started yet and gives the file up. */
   readonly cancel: () => void;
@@ -96,6 +101,10 @@ export interface UseRestoreOptions {
   readonly ask: AskDialog;
   /** Whether a backup, a copy, a share or a delete runs right now. */
   readonly isBlocked: () => boolean;
+  /** Whether there is a backup to propose for deletion if storage runs out (`useDeletionOffer`). */
+  readonly hasDeletionOffer: () => boolean;
+  /** A restore is prepared or started: what the screen says about earlier deletes is out of date. */
+  readonly onBegin: () => void;
   /** The copy of a safety backup made here, or null once an earlier one is deleted for it. */
   readonly onSafetyCopy: (copy: SafetyBackupCopyOnDevice | null) => void;
   /** A restore ended and left the screen as it was: what it knew of the device may be out of date. */
@@ -109,7 +118,7 @@ interface Visit {
   aborted: boolean;
   isRunning: boolean;
   readonly choice: BackupFileChoice;
-  /** The file after `not-started`. */
+  /** The file after `not-started` and `storage-full`. */
   file: ChosenBackupFile | null;
 }
 
@@ -177,6 +186,7 @@ export function useRestore(options: UseRestoreOptions): RestoreControl {
         if (!visit.aborted) setView(next);
       };
       let last: LiveRestoreResult | null = null;
+      latest.current.onBegin();
       const actions: RestoreCallerActions = {
         // Asked once already, and nothing was changed since.
         retry: () => start(visit, file),
@@ -191,6 +201,15 @@ export function useRestore(options: UseRestoreOptions): RestoreControl {
             state === null ? { kind: 'show-backups' } : { kind: 'offer-support-data', state },
           );
         },
+        // A restore that ends before the exchange leaves every backup there, so this still holds then.
+        ...(latest.current.hasDeletionOffer()
+          ? {
+              'delete-previous-backup': () => {
+                visit.file = file;
+                requestRestoreFollowUp({ kind: 'offer-deletion' });
+              },
+            }
+          : {}),
       };
       let hasRun = false;
       let restore: Promise<LiveRestoreResult | null> | null = null;
@@ -270,6 +289,7 @@ export function useRestore(options: UseRestoreOptions): RestoreControl {
     if (!service.isRestoreOffered()) return;
     visit.isRunning = true;
     visit.file = null;
+    latest.current.onBegin();
     setSupportState(null);
     setView({ kind: 'choosing' });
     void (async () => {
@@ -301,6 +321,11 @@ export function useRestore(options: UseRestoreOptions): RestoreControl {
           return;
         }
         if (followUp.kind === 'offer-support-data') setSupportState(followUp.state);
+        if (followUp.kind === 'offer-deletion') {
+          // Only the visit that started the restore has the file.
+          const hasFile = (current.current?.file ?? null) !== null;
+          setView({ kind: 'storage-full', hasFile });
+        }
         latest.current.onShowTop();
       };
       take();

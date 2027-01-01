@@ -56,10 +56,10 @@ describe('backupFailureMessage', () => {
         expect(message.message).toContain('mindestens 1.235 MB frei');
         expect(message.message).toContain('Fotos in der Galerie oder nicht mehr benötigte Apps');
         expect(message.message).toContain('die Daten von Heimro dabei nicht löschen');
-        expect(message.message).toContain('das vorherige Backup löschen');
+        expect(message.message).toContain('ein altes Backup löschen, das sicher nicht mehr');
         expect(labelsOf(failure, WITH_PREVIOUS_BACKUP)).toEqual([
           ['manage-storage', 'Speicher verwalten'],
-          ['delete-previous-backup', 'Vorheriges Backup löschen'],
+          ['delete-previous-backup', 'Vorgeschlagenes Backup löschen'],
           ['retry', 'Erneut versuchen'],
         ]);
         expect(message.waysOut).toBe(false);

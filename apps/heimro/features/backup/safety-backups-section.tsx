@@ -11,10 +11,10 @@ import { useTranslation } from 'react-i18next';
 import { StyleSheet, Text, View } from 'react-native';
 
 import type { SafetyBackupEntry, SafetyBackupList } from '../../services/backup/safety-backup-list';
-import { safetyDeletionFactsOf } from '../../services/backup/safety-deletion-facts';
 import { ActionButton } from '../ui/action-button';
 import { useAnnouncement } from '../ui/save-failure';
 import { colors, fontSize, spacing } from '../ui/theme';
+import { askToDeleteSafety } from './ask-to-delete';
 import { announcementOf, MessageBox, type Message } from './message-box';
 import { namesOfSafetyBackups, safetyDeletionMessage } from './safety-deletion-texts';
 import { sizeText } from './size-text';
@@ -54,12 +54,8 @@ export function SafetyBackupsSection(props: SafetyBackupsSectionProps) {
   useAnnouncement(list, announcementOf(unreadable));
   useAnnouncement(deletion.view, announcementOf(deletionResult));
 
-  const askToDelete = ({ backup }: SafetyBackupEntry, name: string): void => {
-    const { kept, isDataOpen } = keptBackups;
-    if (list === null || kept === null) return;
-    const facts = safetyDeletionFactsOf({ safety: list, kept, isDataOpen }, backup);
-    if (facts !== null) deletion.ask({ facts, name });
-  };
+  const askToDelete = (entry: SafetyBackupEntry, name: string): void =>
+    askToDeleteSafety({ safety: list, ...keptBackups }, entry, { name, deletion });
 
   if (
     entries.length === 0 &&

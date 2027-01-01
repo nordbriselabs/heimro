@@ -8,7 +8,7 @@ import { useTranslation } from 'react-i18next';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { isKnownMoment } from '../../i18n/format';
-import { deletionFactsOf, type DeletionFacts } from '../../services/backup/deletion-facts';
+import type { DeletionFacts } from '../../services/backup/deletion-facts';
 import type {
   KeepReason,
   KeptBackup,
@@ -18,7 +18,8 @@ import type {
 import { ActionButton } from '../ui/action-button';
 import { useAnnouncement } from '../ui/save-failure';
 import { colors, fontSize, spacing } from '../ui/theme';
-import { deletionMessage, deletionQuestion, nameOfEntry } from './deletion-texts';
+import { askToDeleteManual } from './ask-to-delete';
+import { deletionMessage, nameOfEntry } from './deletion-texts';
 import { announcementOf, MessageBox, type Message } from './message-box';
 import { momentOf } from './moment';
 import { sizeText } from './size-text';
@@ -83,16 +84,8 @@ export function KeptBackupsSection(props: KeptBackupsSectionProps) {
   const waitText = sharedMayBeDeleted ? t('backup.kept.waitForArrival') : waitIfShared;
   const labelsNormalMode = backups.some(({ fromNormalMode }) => !fromNormalMode);
 
-  const askToDelete = (takenAt: number): void => {
-    if (kept?.status !== 'read') return;
-    const earlier = deletion.failedFacts(takenAt);
-    const facts = deletionFactsOf(kept, takenAt, { isDataOpen, earlier });
-    if (facts === null) return;
-    const canShare = backups.some(
-      (backup) => backup.takenAt === takenAt && backup.shareablePath !== null,
-    );
-    deletion.start({ facts, shown: kept.shown, question: deletionQuestion(facts, canShare, t) });
-  };
+  const askToDelete = (takenAt: number): void =>
+    askToDeleteManual({ kept, isDataOpen }, takenAt, { deletion, t });
   const deleteAgain = (facts: DeletionFacts): void => {
     if (kept?.status === 'read') deletion.start({ facts, shown: kept.shown, question: null });
   };

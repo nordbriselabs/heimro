@@ -15,6 +15,8 @@ export type RestoreFollowUp =
   | { readonly kind: 'choose-file' }
   /** Shows the backups, which can be shared there. */
   | { readonly kind: 'show-backups' }
+  /** Proposes a backup to delete, after a restore that failed for too little storage (#291). */
+  | { readonly kind: 'offer-deletion' }
   /** Offers support data for the failure `state`. */
   | { readonly kind: 'offer-support-data'; readonly state: SupportDataState };
 

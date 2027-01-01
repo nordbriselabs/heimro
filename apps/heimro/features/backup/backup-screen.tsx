@@ -8,6 +8,8 @@
  * "Backup wiederherstellen" stands above the lists (`restore-section.tsx`, #516), also when the database did
  * not start, but not where every restore would be refused. Nothing else of the screen starts while it runs,
  * nor the other way round.
+ * If a backup or a restore fails for too little storage, it proposes an old backup to delete
+ * (`use-deletion-offer.ts`, #291), with the question and the checks of the lists.
  * After a failure it offers the ways out of ADR-0012 §9: the backups of these lists, a copy of a safety
  * backup the lists do not offer, support data and the support. It needs no data access, so it also works
  * when the database did not start. If the data folder looked unexpected then, or an interrupted restore
@@ -75,6 +77,7 @@ import type { DeletionList } from './use-confirmed-deletion';
 import { useDataFolderDeletion } from './use-data-folder-deletion';
 import { useDataFolderList } from './use-data-folder-list';
 import { useDeletion } from './use-deletion';
+import { useDeletionOffer, type DeletionOfferView } from './use-deletion-offer';
 import { useKeptBackups } from './use-kept-backups';
 import { useRestore } from './use-restore';
 import { useSafetyBackup, type SafetyBackupProgress } from './use-safety-backup';
@@ -104,6 +107,11 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
     service,
     ask,
     isBlocked: () => blocksRestore,
+    hasDeletionOffer: () => deletionOffer.hasBackup,
+    onBegin: () => {
+      deletion.clear();
+      safetyDeletion.clear();
+    },
     onSafetyCopy: (copy) => safetyBackup.noteCopy(copy),
     onEnded: reload,
     onShowTop: () => scrollView.current?.scrollTo({ y: 0 }),
@@ -175,6 +183,13 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
       ? []
       : safetyBackupsOfWaysOut(view, safetyList.result);
   const isDataOpen = keptBackups.isDataOpen && allowsOpenData(view);
+  const deletionOffer = useDeletionOffer({
+    shown: { kept: keptBackups.kept, safety: safetyList.result, isDataOpen },
+    deletion,
+    safetyDeletion,
+    // While a list is read again, the old one can name a backup that is gone.
+    disabled: blocksRestore || restore.isBusy || !keptBackups.canRetry || !safetyList.canRetry,
+  });
   const message = useMessage({
     view,
     progress,
@@ -187,6 +202,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
     share,
     copyBusy,
     isDeleting,
+    deletionOffer,
     supportFileOnDevice: supportData.file !== null,
     safetyCopyOnDevice: safetyBackup.copy !== null,
   });
@@ -251,7 +267,12 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
         </View>
       ) : null}
       {allowsRestore(view) && service.isRestoreOffered() ? (
-        <RestoreSection restore={restore} disabled={blocksRestore} manageStorage={manageStorage} />
+        <RestoreSection
+          restore={restore}
+          disabled={blocksRestore}
+          manageStorage={manageStorage}
+          deletionOffer={deletionOffer}
+        />
       ) : null}
       <KeptBackupsSection
         state={keptBackups}
@@ -362,19 +383,19 @@ function isCopyBusy(progress: SupportDataProgress['kind'] | SafetyBackupProgress
 /** The dead end support data is offered for, or null where ADR-0012 §9 has no ways out. */
 function supportStateOf(view: BackupView, t: TFunction): SupportDataState | null {
   if (view.kind === 'start-failed') return view.state;
-  if (view.kind !== 'failed' || !failureMessageOf(view.failure, t).waysOut) return null;
+  // The ways out do not depend on the proposal: it comes only where there are none.
+  if (view.kind !== 'failed' || !failureMessageOf(view.failure, false, t).waysOut) return null;
   const { code } = view.failure;
   // Never with ways out; this only tells the compiler.
   return code === 'insufficient-storage' ? null : code;
 }
 
-function failureMessageOf(failure: BackupStepsFailure, t: TFunction): BackupFailureMessage {
-  // The button "Vorheriges Backup löschen" is not built yet, so the message never names it.
-  return backupFailureMessage(
-    failure,
-    { hasPreviousBackup: false },
-    { t, formatNumber: format.number },
-  );
+function failureMessageOf(
+  failure: BackupStepsFailure,
+  hasPreviousBackup: boolean,
+  t: TFunction,
+): BackupFailureMessage {
+  return backupFailureMessage(failure, { hasPreviousBackup }, { t, formatNumber: format.number });
 }
 
 function busyText(view: Extract<BackupView, { readonly kind: 'busy' }>, t: TFunction): string {
@@ -403,6 +424,8 @@ interface MessageInput {
   readonly copyBusy: boolean;
   /** Whether a backup is being deleted: no backup and no share starts then. */
   readonly isDeleting: boolean;
+  /** The backup to propose for deletion if there is too little storage (#291). */
+  readonly deletionOffer: DeletionOfferView;
   /** Whether a support data file still takes up storage. */
   readonly supportFileOnDevice: boolean;
   /** Whether the copy of a safety backup still takes up storage. */
@@ -436,15 +459,22 @@ function useMessage(input: MessageInput): Message | null {
       );
     case 'failed': {
       const { failure } = view;
-      const { title, message, actions, waysOut } = failureMessageOf(failure, t);
-      const handlers: Readonly<Record<BackupFailureAction, (() => void) | null>> = {
+      const { deletionOffer } = input;
+      const { title, message, actions, waysOut } = failureMessageOf(
+        failure,
+        deletionOffer.hasBackup,
+        t,
+      );
+      const handlers: Readonly<
+        Record<Exclude<BackupFailureAction, 'delete-previous-backup'>, (() => void) | null>
+      > = {
         // A new backup may delete the file the open share dialog still reads.
         retry: progress.state === 'sharing' ? null : create,
         'manage-storage': manageStorage,
-        'delete-previous-backup': null,
         'empty-trash': () => router.push(TRASH_ROUTE),
       };
-      const buttons = actions.flatMap(({ action, label }): MessageButton[] => {
+      const buttons = actions.flatMap(({ action, label }): readonly MessageButton[] => {
+        if (action === 'delete-previous-backup') return deletionOffer.buttons;
         const onPress = handlers[action];
         const disabled = action === 'retry' && (copyBusy || isDeleting);
         return onPress === null ? [] : [{ key: action, label, onPress, disabled }];
@@ -455,6 +485,7 @@ function useMessage(input: MessageInput): Message | null {
         const isFull = actions.some(({ action }) => action === 'manage-storage');
         const lines = [
           ...error.lines,
+          ...(isFull ? deletionOffer.lines : []),
           ...(isFull && input.safetyCopyOnDevice ? [t('backup.safety.takesStorage')] : []),
           ...(isFull && input.supportFileOnDevice ? [t('supportData.takesStorage')] : []),
         ];

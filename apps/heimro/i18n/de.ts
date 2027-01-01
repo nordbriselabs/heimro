@@ -1719,6 +1719,11 @@ export const de = {
       notStarted:
         'Vielleicht ist eine andere Wiederherstellung noch nicht abgeschlossen. Dieser Versuch hat an den Daten und an der gewählten Datei nichts geändert. Zeigt Heimro das Ergebnis einer Wiederherstellung an, es zuerst mit „Weiter“ bestätigen. Dann erneut versuchen, die Datei ist noch gewählt. Klappt es wieder nicht, Heimro ganz schließen und wieder öffnen.',
       retry: 'Erneut versuchen',
+      // After a restore that failed for too little storage, above `offer` (#291). Below
+      // `restoreEnd.notRestoredTitle`.
+      storageFull:
+        'Für die Wiederherstellung war auf dem Gerät zu wenig Speicher frei. Die gewählte Backup-Datei behalten.',
+      fileStillChosen: 'Die Datei ist für den nächsten Versuch noch gewählt.',
       // After "Erneut versuchen" of a result, if the copy of the file is deleted already.
       fileGone: {
         title: 'Datei bitte erneut wählen',
@@ -1967,6 +1972,22 @@ export const de = {
         checkStuck:
           'Ein Backup oder eine Wiederherstellung reagiert nicht mehr. Bis zum Neustart kann Heimro deshalb nichts löschen. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und erneut löschen. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
       },
+    },
+    // In the message about a backup or a restore that failed for too little storage (#291, ADR-0034 §4):
+    // one backup to delete, above its warnings from `delete.confirm` and `safety.delete`. `name` is that of
+    // the list. Never that one can surely be restored: nothing on the device shows that (ADR-0054, addendum
+    // of #402, remaining risk 5).
+    offer: {
+      proposal: 'Vorschlag zum Löschen, falls es nicht mehr gebraucht wird: {{name}}. {{size}}.',
+      notIntact:
+        'Die Datei dieses Backups ist unvollständig oder beschädigt. Heimro kann sie nicht wiederherstellen.',
+      // `moment` is the proposed one, `other` the one that stays.
+      leavesOneFromNormalMode:
+        'Das Backup vom {{other}} bleibt. Es wurde im normalen Betrieb von Heimro erstellt, das Backup vom {{moment}} nicht. Ob sich eines davon wirklich wiederherstellen lässt, zeigt sich erst beim Wiederherstellen.',
+      leavesOneWithoutMark:
+        'Achtung: Das Backup vom {{other}} bleibt. Es lässt sich mit dieser Version von Heimro vielleicht nicht wiederherstellen. Das Backup vom {{moment}} wurde dagegen im normalen Betrieb von Heimro erstellt.',
+      next: 'Anderes Backup vorschlagen',
+      tryAgain: 'Jetzt erneut versuchen.',
     },
     // Instead of the buttons above and below, after a start that failed (ADR-0051).
     noneFound: 'Heimro hat auf diesem Gerät kein Backup gefunden, das sich teilen lässt.',
@@ -2860,7 +2881,7 @@ export const de = {
     notCreatedTitle: 'Backup nicht erstellt',
     failedTitle: 'Backup fehlgeschlagen',
     storageWithPreviousBackup:
-      'Auf dem Gerät ist zu wenig Speicher frei. Für das Backup müssen mindestens {{megabytes}} MB frei sein. Fotos in der Galerie oder nicht mehr benötigte Apps löschen oder das vorherige Backup löschen und erneut versuchen. Heimro selbst und die Daten von Heimro dabei nicht löschen, sonst gehen die Daten verloren.',
+      'Auf dem Gerät ist zu wenig Speicher frei. Für das Backup müssen mindestens {{megabytes}} MB frei sein. Fotos in der Galerie oder nicht mehr benötigte Apps löschen oder ein altes Backup löschen, das sicher nicht mehr gebraucht wird, und erneut versuchen. Heimro selbst und die Daten von Heimro dabei nicht löschen, sonst gehen die Daten verloren.',
     storageWithoutPreviousBackup:
       'Auf dem Gerät ist zu wenig Speicher frei. Für das Backup müssen mindestens {{megabytes}} MB frei sein. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut versuchen. Heimro selbst und die Daten von Heimro dabei nicht löschen, sonst gehen die Daten verloren.',
     tooManyFiles:
@@ -2886,7 +2907,8 @@ export const de = {
     action: {
       retry: 'Erneut versuchen',
       manageStorage: 'Speicher verwalten',
-      deletePreviousBackup: 'Vorheriges Backup löschen',
+      // The one that `backup.offer` names right above, also after a restore. It asks first.
+      deletePreviousBackup: 'Vorgeschlagenes Backup löschen',
       emptyTrash: 'Papierkorb leeren',
     },
   },
@@ -2978,6 +3000,8 @@ export const de = {
       'pick-other-file': 'Andere Datei wählen',
       'update-app': 'Heimro aktualisieren',
       'manage-storage': 'Speicher verwalten',
+      // Leads to `backup.offer` on the backup screen; deletes nothing yet.
+      'delete-previous-backup': 'Altes Backup zum Löschen auswählen',
       'empty-trash': 'Papierkorb leeren',
       'share-backups': 'Backups teilen',
       'share-support-data': 'Daten für den Support teilen',

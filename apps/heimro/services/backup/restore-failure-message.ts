@@ -36,6 +36,8 @@ export type RestoreFailureAction =
   | 'pick-other-file'
   | 'update-app'
   | 'manage-storage'
+  /** Leads to the proposal of a backup to delete; the caller leaves it out if there is none (#291). */
+  | 'delete-previous-backup'
   | 'empty-trash'
   /** Every finished backup on the device that can be shared; none if there is none. */
   | 'share-backups'
@@ -434,6 +436,6 @@ function storageParts(
         : t('restoreFailure.what.storage', { megabytes }),
     ],
     next: [t('restoreFailure.next.storage'), t('restoreFailure.keepApp')],
-    actions: ['manage-storage', 'retry'],
+    actions: ['manage-storage', 'delete-previous-backup', 'retry'],
   };
 }
