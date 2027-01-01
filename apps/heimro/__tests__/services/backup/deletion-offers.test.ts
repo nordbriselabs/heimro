@@ -131,6 +131,17 @@ describe('deletionOffersOf', () => {
     expect(order(kept, safety)).toEqual([]);
   });
 
+  // #719: the app judged the ZIP, but not the file next to it.
+  it('never proposes a damaged one next to a *.partial that may be a finished backup', () => {
+    const kept = keptBackupsOf([
+      backup(3),
+      backup(2, { ...CUT_SHORT, mayHoldFinishedPartial: true }),
+      backup(1, CUT_SHORT),
+    ]);
+
+    expect(order(kept)).toEqual([1, 3]);
+  });
+
   it('proposes nothing before the manual backups were read, and what it knows after that', () => {
     const safety = safetyBackupsOf([{ backup: 'safety' }]);
 

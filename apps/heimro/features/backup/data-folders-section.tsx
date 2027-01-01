@@ -27,7 +27,10 @@ import type { DeviceList } from './use-device-list';
 /** Props of `DataFoldersSection`. */
 export interface DataFoldersSectionProps {
   readonly state: DeviceList<DataFoldersAside>;
-  /** The other two lists of the screen, or null before they were read: the question counts what stays. */
+  /**
+   * The other two lists of the screen: the question counts what stays. Null before they were read and while
+   * one of them is read again (#719).
+   */
   readonly otherCopies: Omit<ListedCopies, 'folders'> | null;
   readonly deletion: DataFolderDeletion;
   /** Whether nothing can be deleted right now. */
@@ -42,6 +45,9 @@ export function DataFoldersSection(props: DataFoldersSectionProps) {
   const names = namesOfDataFolders(folders, t);
   const unreadable = list?.status === 'unreadable' ? unreadableMessage(state, t) : null;
 
+  // What stays is not known while one of the three lists was not read or is read again.
+  const canDelete = state.canRetry && !disabled && otherCopies !== null;
+
   const askToDelete = (deletableName: string): void => {
     const index = folders.findIndex((folder) => folder.deletableName === deletableName);
     const folder = folders[index];
@@ -53,11 +59,7 @@ export function DataFoldersSection(props: DataFoldersSectionProps) {
   };
   const deletionResult = folderDeletionMessage(
     deletion.view,
-    {
-      list,
-      canRetry: state.canRetry && !disabled && otherCopies !== null,
-      askAgain: askToDelete,
-    },
+    { list, canRetry: canDelete, askAgain: askToDelete },
     t,
   );
   const isDeleting = deletion.view.kind === 'deleting';
@@ -86,8 +88,7 @@ export function DataFoldersSection(props: DataFoldersSectionProps) {
           key={folder.deletableName ?? `rest-${index}`}
           folder={folder}
           name={names[index] ?? ''}
-          // What stays is not known before the other lists were read.
-          disabled={disabled || otherCopies === null}
+          disabled={!canDelete}
           onDelete={askToDelete}
         />
       ))}

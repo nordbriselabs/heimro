@@ -181,6 +181,9 @@ function BackupEntry(props: BackupEntryProps) {
           disabled={disabled}
         />
       )}
+      {backup.isNotIntact && backup.mayHoldFinishedPartial ? (
+        <Text style={styles.detail}>{t('backup.kept.notIntactNextToPartial')}</Text>
+      ) : null}
       {canCreate && backup.damagedMayBeReplaced ? (
         <Text style={styles.detail}>{t('backup.kept.notIntactMayBeReplaced')}</Text>
       ) : null}

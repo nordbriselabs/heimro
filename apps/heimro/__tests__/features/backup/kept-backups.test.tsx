@@ -236,6 +236,19 @@ describe('the backups', () => {
       expect(button(CREATE)).toBeEnabled();
     });
 
+    // #719
+    it('name a file next to it that may be a whole backup, and only then', async () => {
+      const partialText =
+        'Daneben liegt noch eine Datei, die vielleicht ein vollständiges Backup ist. Heimro kann auch sie nicht wiederherstellen. Das Löschen entfernt beide Dateien.';
+      const { unmount } = await open([keptBackupsOf([DAMAGED])]);
+      expect(screen.queryByText(partialText)).toBeNull();
+      await unmount();
+
+      await open([keptBackupsOf([{ ...DAMAGED, mayHoldFinishedPartial: true }])]);
+      expect(screen.getByText(DAMAGED_TEXT)).toBeOnTheScreen();
+      expect(screen.getByText(partialText)).toBeOnTheScreen();
+    });
+
     it('do not say so of a protected one', async () => {
       await open([keptBackupsOf([PROTECTED])]);
 

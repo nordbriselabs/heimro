@@ -19,6 +19,12 @@ export interface NewPhotoRequest {
   readonly roomId: EntityId | null;
   /** The photo that is there already, or that it cannot be loaded; the camera then stays closed. */
   readonly pending?: PendingPhoto;
+  /**
+   * Lets a restore start again: until then only the request has the photo, and a restore builds the screens
+   * anew (#719). Whoever takes the photo over calls it once it keeps a restore away itself, and
+   * `dropNewPhotoRequest` does. Calling it again does nothing more.
+   */
+  readonly endHold?: (() => void) | undefined;
 }
 
 let requested: NewPhotoRequest | null = null;
@@ -62,9 +68,10 @@ export function takeNewPhotoRequest(): NewPhotoRequest | null {
  * For a request nobody goes on with: removes the copy of its photo from the cache at once, which
  * holds the original's EXIF and GPS data (#706). Only processing moves and deletes that file
  * (ADR-0027 §8), so it runs and its result is dropped, as `usePhotoCapture` does with a photo that is
- * not wanted any more. Never rejects, and nobody needs to wait for it.
+ * not wanted any more. A restore may start at once. Never rejects, and nobody needs to wait for it.
  */
-export async function dropNewPhotoRequest({ pending }: NewPhotoRequest): Promise<void> {
+export async function dropNewPhotoRequest({ pending, endHold }: NewPhotoRequest): Promise<void> {
+  endHold?.();
   if (pending?.kind !== 'picked') return;
   try {
     await processCapturedPhotoOnDevice(pending.image);

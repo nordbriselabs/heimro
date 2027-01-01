@@ -306,7 +306,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
       />
       <SafetyBackupsSection
         state={safetyList}
-        keptBackups={{ kept: keptBackups.kept, isDataOpen }}
+        keptBackups={{ kept: keptBackups.kept, isDataOpen, canRetry: keptBackups.canRetry }}
         deletion={safetyDeletion}
         isStuck={isStuck}
         disabled={isBusy || copyBusy || isSharing || isDeleting}
@@ -327,7 +327,10 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
       <DataFoldersSection
         state={folderList}
         otherCopies={
-          keptBackups.kept === null || safetyList.result === null
+          keptBackups.kept === null ||
+          safetyList.result === null ||
+          !keptBackups.canRetry ||
+          !safetyList.canRetry
             ? null
             : { kept: keptBackups.kept, safety: safetyList.result, isDataOpen }
         }

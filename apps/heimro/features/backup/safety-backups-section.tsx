@@ -27,7 +27,7 @@ import type { SafetyDeletion } from './use-safety-deletion';
 export interface SafetyBackupsSectionProps {
   readonly state: DeviceList<SafetyBackupList>;
   /** The other list of the screen: the question before a delete counts what stays of it. */
-  readonly keptBackups: Pick<KeptBackupsState, 'kept' | 'isDataOpen'>;
+  readonly keptBackups: Pick<KeptBackupsState, 'kept' | 'isDataOpen' | 'canRetry'>;
   readonly deletion: SafetyDeletion;
   /** Whether a backup or restore hangs: the copy for a share would wait for it for good. */
   readonly isStuck: boolean;
@@ -48,7 +48,9 @@ export function SafetyBackupsSection(props: SafetyBackupsSectionProps) {
   const entries = list?.status === 'read' ? list.entries : [];
   const names = namesOfSafetyBackups(entries, t);
   const unreadable = list?.status === 'unreadable' ? unreadableMessage(state, t) : null;
-  const canRetry = state.canRetry && !disabled;
+  // What stays is not known before the other list was read, nor while one of the two is read again (#719).
+  const canDelete = keptBackups.kept !== null && keptBackups.canRetry && state.canRetry;
+  const canRetry = canDelete && !disabled;
   const deletionResult = safetyDeletionMessage(
     deletion.view,
     { list, canRetry, repeat: deletion.repeat },
@@ -92,8 +94,7 @@ export function SafetyBackupsSection(props: SafetyBackupsSectionProps) {
           entry={entry}
           name={names[index] ?? ''}
           disabled={disabled}
-          // What stays is not known before the other list was read.
-          canDelete={keptBackups.kept !== null}
+          canDelete={canDelete}
           onReadAgain={state.canRetry ? state.retry : null}
           onShare={isStuck ? null : onShare}
           // While the list is read again, the old one can name a backup that is gone.
