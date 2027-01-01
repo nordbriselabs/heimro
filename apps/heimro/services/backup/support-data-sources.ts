@@ -5,7 +5,8 @@
  * layout – `home.db`, `home.db-wal` and `files/` down to the path rule's eight levels, with names
  * that pass the path rule. No `-shm` (SQLite rebuilds it from the WAL), nothing else in the folder,
  * nothing outside it. If the data folder looked unexpected at the start, also the copies before
- * migrations in `snapshots/` (ADR-0051).
+ * migrations in `snapshots/` (ADR-0051). To share the copies from before a restore, those and nothing
+ * else (ADR-0061 §3, `findCopiesBeforeRestoreSources`).
  *
  * Every decision is made with the injected `FileStat` (ADR-0015): `lstat` never follows a link,
  * so a link, a socket or a device is skipped, and every file's `realpath` must lie inside the
@@ -19,12 +20,14 @@ import {
   DATA_FOLDER,
   DATABASE_FILE,
   joinPath,
+  nameOf,
   parentOf,
   parseSnapshotName,
   SNAPSHOTS_FOLDER,
 } from '../database/paths';
 import type { EntryStat, FileStat } from '../files/file-stat';
 import { DATA_DISCARD_FOLDER, isDataDamagedFolder, RESTORE_STAGING_FOLDER } from './backup-layout';
+import type { JudgedCopies } from './copies-before-restore';
 import { namedRealPath } from './named-entry';
 import { STORED_FILES_FOLDER } from './snapshot-files';
 import {
@@ -151,6 +154,50 @@ export function findSupportDataSources(
     );
   const snapshots = withSnapshots ? findSnapshotSources(documentDirectory, files, gaps) : [];
   return { sources: [...dataSources, ...snapshots], missing: gaps.read() };
+}
+
+/**
+ * It is not known which copies are from before a restore: the number of the open data cannot be read, or
+ * another start took its place meanwhile. Support data throws it: "nothing found" would be wrong.
+ */
+export class CopiesNotJudgedError extends Error {
+  override readonly name = 'CopiesNotJudgedError';
+  readonly code = 'copiesNotJudged';
+
+  constructor() {
+    super('it is not known which copies are from before a restore');
+  }
+}
+
+/**
+ * Only the copies in `snapshots/` from before a restore (ADR-0061 §3), by name: no data folder and no copy
+ * of the app's own. An entry that is no regular file and a copy `judge` finds unclear count in `missing`; a
+ * copy left out on purpose does not.
+ *
+ * If `snapshots/` cannot be listed, the names come from the second listing, as in
+ * `findSupportDataSources`. That packs no wrong copy, since each one is judged by its own header.
+ *
+ * @param judge which of the entries with these names in `snapshots/` are from before a restore.
+ * @throws {CopiesNotJudgedError} if `judge` does not know it.
+ * @throws {SupportDataSourceOutsideError} if the folder or a copy resolves elsewhere.
+ */
+export async function findCopiesBeforeRestoreSources(
+  documentDirectory: string,
+  files: GapTolerantFiles,
+  judge: (names: readonly string[]) => Promise<JudgedCopies>,
+): Promise<FoundSupportData> {
+  const gaps = new CountedGaps(files);
+  const copies = findSnapshotSources(documentDirectory, files, gaps);
+  const judged = await judge(copies.map(({ path }) => nameOf(path)));
+  // Then a gap in the folder cannot be such a copy either.
+  if (judged.status === 'none') return { sources: [], missing: new CountedGaps(files).read() };
+  if (judged.status === 'unknown') throw new CopiesNotJudgedError();
+  const names = new Set(judged.copies.map(({ name }) => name));
+  const missing = gaps.read();
+  return {
+    sources: copies.filter(({ path }) => names.has(nameOf(path))),
+    missing: { ...missing, databaseFiles: missing.databaseFiles + judged.unclear },
+  };
 }
 
 /**

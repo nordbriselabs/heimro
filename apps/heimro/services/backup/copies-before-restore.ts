@@ -55,6 +55,23 @@ export type CopiesBeforeRestore =
   /** `snapshots/` could not be listed: nothing is known, and it may hold such copies. */
   | { readonly status: 'unreadable' };
 
+/** What `judgeCopiesBeforeRestore` found out about the copies it was asked for. */
+export type JudgedCopies =
+  | {
+      readonly status: 'judged';
+      /** As in `CopiesBeforeRestore`. */
+      readonly copies: readonly CopyBeforeRestore[];
+      /**
+       * How many have no clear type or header, so they may be such copies too. One that is left out on
+       * purpose does not count: a copy with the same or a higher number, or one held back.
+       */
+      readonly unclear: number;
+    }
+  /** There can be no such copy: no data is open after a `ready` start, or it has no restore number. */
+  | { readonly status: 'none' }
+  /** Nothing is known: the number cannot be read, or another start took the slot meanwhile. */
+  | { readonly status: 'unknown' };
+
 /** The file access of `readCopiesBeforeRestore`. */
 export interface CopiesBeforeRestoreFiles extends RestoreNumberFiles {
   readonly fileStat: Pick<FileTree, 'list' | 'lstat' | 'realpath'>;
@@ -74,6 +91,11 @@ const STEP = 'copies-before-restore';
 
 const NO_COPIES: CopiesBeforeRestore = Object.freeze({ status: 'read', copies: Object.freeze([]) });
 
+/** The number of the open data, or why there is none. */
+type OpenNumber =
+  | Extract<StoredRestoreNumber, { readonly status: 'number' }>
+  | Exclude<JudgedCopies, { readonly status: 'judged' }>;
+
 /** A copy whose header is clear, with the number of the restore its data came from, or null for none. */
 interface NumberedCopy {
   readonly copy: CopyBeforeRestore;
@@ -87,37 +109,58 @@ interface NumberedCopy {
 export async function readCopiesBeforeRestore(
   options: ReadCopiesBeforeRestoreOptions,
 ): Promise<CopiesBeforeRestore> {
-  const { heldStart } = options;
-  const started = heldStart();
-  const openNumber = restoreNumberOfOpenData(started, options);
-  if (openNumber === null) return NO_COPIES;
+  // Without a number there is nothing to look for, so no file is looked at.
+  if (restoreNumberOfOpenData(options.heldStart(), options).status !== 'number') return NO_COPIES;
   const names = snapshotNames(options);
   if (names === null) return { status: 'unreadable' };
+  const judged = await judgeCopiesBeforeRestore(names, options);
+  return judged.status === 'judged' ? { status: 'read', copies: judged.copies } : NO_COPIES;
+}
+
+/**
+ * Which of the entries `names` in `snapshots/` are copies from before a restore, and how many are not
+ * clear: support data has to say what it lacks (ADR-0061 §3). Skips every name that is not one of a finished
+ * copy. Never rejects.
+ *
+ * @param names each once.
+ */
+export async function judgeCopiesBeforeRestore(
+  names: readonly string[],
+  options: ReadCopiesBeforeRestoreOptions,
+): Promise<JudgedCopies> {
+  const { heldStart } = options;
+  const started = heldStart();
+  const open = restoreNumberOfOpenData(started, options);
+  if (open.status !== 'number') return open;
 
   const earlier: NumberedCopy[] = [];
+  let unclear = 0;
   for (const name of names) {
-    const found = await readCopy(name, options);
-    if (found !== null && (found.number === null || found.number < openNumber)) earlier.push(found);
+    const parsed = parseSnapshotName(name);
+    if (parsed === null) continue;
+    const found = await readCopy(name, parsed.takenAt, options);
+    if (found === null) unclear += 1;
+    else if (found.number === null || found.number < open.number) earlier.push(found);
   }
   const offered = await withoutHeldBack(earlier, options);
   // What was compared is the number of data that is not open any more.
-  if (heldStart() !== started) return NO_COPIES;
-  return { status: 'read', copies: offered.map(({ copy }) => copy).sort(latestFirst) };
+  if (heldStart() !== started) return { status: 'unknown' };
+  return { status: 'judged', copies: offered.map(({ copy }) => copy).sort(latestFirst), unclear };
 }
 
-/** The number in the open database, or null if it has none or nothing is open after a `ready` start. */
+/** The number in the open database; `none` also if nothing is open after a `ready` start. */
 function restoreNumberOfOpenData(
   started: StartedDatabase | undefined,
   options: ReadCopiesBeforeRestoreOptions,
-): number | null {
+): OpenNumber {
   // In safe mode the app needs its copies, also if the connection is open (ADR-0061, limit 3).
-  if (started?.status.kind !== 'ready' || started.connection === null) return null;
+  if (started?.status.kind !== 'ready' || started.connection === null) return { status: 'none' };
   try {
     const stored = readStoredRestoreNumber(started.connection.database);
-    return stored.status === 'number' ? stored.number : null;
+    return stored.status === 'number' ? stored : { status: 'none' };
   } catch (error) {
     reportError(error, options);
-    return null;
+    return { status: 'unknown' };
   }
 }
 
@@ -136,13 +179,12 @@ function snapshotNames(options: ReadCopiesBeforeRestoreOptions): readonly string
   }
 }
 
-/** The copy `name`; null for any other name, and if its type or its header is not clear. */
+/** The copy `name`, taken at `takenAt`; null if its type or its header is not clear. */
 async function readCopy(
   name: string,
+  takenAt: number,
   options: ReadCopiesBeforeRestoreOptions,
 ): Promise<NumberedCopy | null> {
-  const parsed = parseSnapshotName(name);
-  if (parsed === null) return null;
   const { files } = options;
   const path = joinPath(joinPath(files.documentDirectory, SNAPSHOTS_FOLDER), name);
   try {
@@ -152,7 +194,7 @@ async function readCopy(
     return {
       copy: {
         name,
-        takenAt: parsed.takenAt,
+        takenAt,
         sizeInBytes: entry.size,
         modifiedAt: entry.mtimeMs ?? null,
       },
