@@ -11,6 +11,7 @@ import type { CreateBackupOutcome } from '../../../services/backup/manual-backup
 import { SafetyBackupCopyError } from '../../../services/backup/safety-backup-copy';
 import { blur, refocus } from '../../../test-support/fake-focus';
 import { keptBackupsOf } from '../../../test-support/kept-backups';
+import { NO_RESTORE } from '../../../test-support/no-restore-service';
 import {
   safetyBackupsOf,
   safetyListOf,
@@ -126,6 +127,7 @@ async function renderFailed(
       }),
     shareSupportData: () => Promise.resolve(),
     discardSupportData: () => Promise.resolve(),
+    ...NO_RESTORE,
     discardSafetyBackupCopy: () => {
       calls.push('discard');
       return Promise.resolve();

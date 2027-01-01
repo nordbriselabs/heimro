@@ -13,6 +13,7 @@ import type { KeepReason, KeptManualBackups } from '../../../services/backup/kep
 import type { CreateBackupOutcome } from '../../../services/backup/manual-backup';
 import { blur, refocus } from '../../../test-support/fake-focus';
 import { keptBackupsOf, type KeptBackupInput } from '../../../test-support/kept-backups';
+import { NO_RESTORE } from '../../../test-support/no-restore-service';
 
 jest.mock('expo-router', () => ({
   router: { push: jest.fn() },
@@ -113,6 +114,7 @@ async function open(results: readonly KeptManualBackups[], overrides: Partial<Ba
     writeSupportData: () => Promise.reject(new Error('test: no support data expected')),
     shareSupportData: () => Promise.reject(new Error('test: no support data expected')),
     discardSupportData: () => Promise.resolve(),
+    ...NO_RESTORE,
     repairProblem: () => null,
     contactSupport: () => Promise.resolve(),
     openStorageSettings: () => Promise.resolve(true),
@@ -239,8 +241,9 @@ describe('further copies', () => {
     expect(screen.getByText('Kopie, Datum unbekannt')).toBeOnTheScreen();
     expect(screen.getByText(/Vielleicht ist ein echtes Backup darunter/)).toBeOnTheScreen();
     expect(screen.queryByText(NONE)).toBeNull();
-    // "Backup erstellen" and one "Löschen" each (`deleting-backups.test.tsx`).
-    expect(screen.getAllByRole('button')).toHaveLength(3);
+    // "Backup erstellen", "Backup wiederherstellen" for a file, and one "Löschen" each
+    // (`deleting-backups.test.tsx`).
+    expect(screen.getAllByRole('button')).toHaveLength(4);
     expect(screen.getAllByText('Löschen')).toHaveLength(2);
     expect(screen.queryByText(/[Kk]opien?.*löschen/)).toBeNull();
   });

@@ -1,8 +1,12 @@
 import { BackupScreen } from '../../../features/backup/backup-screen';
+import { momentOf } from '../../../features/backup/moment';
 import type { BackupService } from '../../../features/backup/use-backup';
+import { i18n } from '../../../i18n';
 import { liveRepairProblem } from '../../../services/app-start/live-app-start';
+import { createLiveBackupFileChoice } from '../../../services/backup/expo-backup-file-choice';
 import { deleteLiveDataFolderAside } from '../../../services/backup/expo-data-folder-aside-deletion';
 import { liveDataFoldersAside } from '../../../services/backup/expo-data-folders-aside';
+import { liveFolderFallbackQuestions } from '../../../services/backup/expo-folder-fallback-questions';
 import {
   isLiveDataOpen,
   keptLiveManualBackups,
@@ -12,6 +16,7 @@ import {
   liveNoBackupReason,
   shareLiveManualBackup,
 } from '../../../services/backup/expo-manual-backup';
+import { liveRestoreIsOffered, startLiveRestore } from '../../../services/backup/expo-restore';
 import {
   copyLiveSafetyBackup,
   discardLiveSafetyBackupCopy,
@@ -26,6 +31,7 @@ import {
   discardLiveSupportData,
   writeLiveSupportData,
 } from '../../../services/backup/expo-support-data';
+import { forgetRestoreFailures } from '../../../services/backup/shown-restore';
 import { storageSettingsOpener } from '../../../services/storage-settings';
 import { contactSupport } from '../../../services/support/contact-support';
 
@@ -48,6 +54,22 @@ const liveBackupService: BackupService = {
   writeSupportData: writeLiveSupportData,
   shareSupportData: shareLiveSupportData,
   discardSupportData: discardLiveSupportData,
+  isRestoreOffered: liveRestoreIsOffered,
+  createFileChoice: createLiveBackupFileChoice,
+  startRestore: ({ picked, source }, actions) =>
+    startLiveRestore(
+      {
+        picked,
+        source,
+        questions: (signal) =>
+          liveFolderFallbackQuestions(signal, {
+            t: i18n.t,
+            formatMoment: (ms) => momentOf(ms, i18n.t),
+          }),
+      },
+      actions,
+    ),
+  forgetRestoreFailures: () => forgetRestoreFailures(),
   repairProblem: liveRepairProblem,
   contactSupport: (diagnosis) => contactSupport({ diagnosis }).then(() => undefined),
   openStorageSettings: storageSettingsOpener(),
@@ -55,7 +77,7 @@ const liveBackupService: BackupService = {
 
 /**
  * The backup (`/more/backup`), reached from the More tab: create a checked backup and share it
- * (#284). It works without a started database, so it never asks for the data access.
+ * (#284), and restore one from a file (#516). It works without a started database, so it never asks for the data access.
  */
 export default function BackupRoute() {
   return <BackupScreen service={liveBackupService} />;

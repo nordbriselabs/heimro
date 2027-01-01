@@ -10,8 +10,10 @@ import {
   RestoreCovered,
   type RestoreCoverService,
 } from '../../../features/backup/restore-cover';
+import { i18n } from '../../../i18n';
 import type { LiveRestoreResult } from '../../../services/backup/expo-restore';
 import { MARKER_NOT_WRITTEN } from '../../../services/backup/restore-commit';
+import { offersRetry } from '../../../services/backup/restore-result-message';
 import type { RestoreNotBegun } from '../../../services/backup/restore-start-message';
 import type { RestoreFailure, RestoreProtection } from '../../../services/backup/restore-to-marker';
 import type { RestoreStopCause } from '../../../services/backup/run-restore';
@@ -464,6 +466,35 @@ describe('the buttons of a result', () => {
     await showEnd(refusal('check-stuck'));
     await press('Support kontaktieren');
     expect(contactSupport).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it.each([
+    ['open', ['open']],
+    [null, []],
+  ] as const)('tell the support which check undid a restore: %s', async (check, details) => {
+    await renderCover();
+    await showEnd({ status: 'undone', check, started: READY, protection: PROTECTION });
+
+    await press('Support kontaktieren');
+
+    expect(contactSupport.mock.calls).toEqual([[{ code: 'restore-undone', details }]]);
+  });
+
+  // The copy of the picked file lives as long as this button can use it (#516).
+  it.each(EVERY_END)('offer the retry that the file is kept for: %s', async (_, outcome) => {
+    const kept = offersRetry(outcome === null ? null : { outcome, database: undefined }, {
+      t: i18n.t,
+      formatNumber: String,
+      formatMoment: String,
+    });
+    await renderCover();
+
+    for (let time = 1; time <= 2; time += 1) {
+      await showEnd(outcome);
+      expect(buttonNames().includes('Erneut versuchen')).toBe(kept);
+      if (kept) await press('Erneut versuchen');
+      else await press('Weiter');
+    }
   });
 
   it('open the storage settings where there are any, and leave the result shown', async () => {

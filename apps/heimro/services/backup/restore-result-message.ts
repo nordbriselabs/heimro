@@ -8,6 +8,7 @@
  */
 import { failedRestoreDiagnosis } from '../support/backup-diagnosis';
 import type { SupportDiagnosis } from '../support/contact-support';
+import type { LiveRestoreResult } from './expo-restore';
 import {
   restoreEndMessage,
   type RestoreEnd,
@@ -60,9 +61,30 @@ export function restoreResultMessage(
         diagnosis: failedRestoreDiagnosis(outcome),
       };
     }
+    case 'undone':
+      return {
+        ...endTexts(outcome, withoutData, deps),
+        diagnosis: {
+          code: 'restore-undone',
+          details: outcome.check === null ? [] : [outcome.check],
+        },
+      };
     default:
       return { ...endTexts(outcome, withoutData, deps), diagnosis: undefined };
   }
+}
+
+/**
+ * Whether the message about `result` has "Erneut versuchen", so that the copy of the picked file is still
+ * needed (`ChosenBackupFile.restore`). Asks the message itself: the two can never disagree. For a restore
+ * that replaces data; how often it failed changes the order of the buttons, never this.
+ */
+export function offersRetry(result: LiveRestoreResult | null, deps: RestoreEndTextDeps): boolean {
+  const { actions } = restoreResultMessage(
+    { kind: 'ended', result, withoutData: false, actions: {}, failures: null },
+    deps,
+  );
+  return actions.some(({ action }) => action === 'retry');
 }
 
 function endTexts(end: RestoreEnd | null, withoutData: boolean, deps: RestoreEndTextDeps): Texts {

@@ -1,5 +1,7 @@
-// The restore in the running app is wired (#366) but has no screen yet: nothing in `app/` or
-// `features/` may reach it before #289 adds the confirmations and the messages. #289 deletes this file.
+// Who may start a restore (#516): only the backup screen's route, and only through `startLiveRestore`, which
+// shows it over the whole app. Everything else in `app/` and `features/` may use the types of the restore
+// but nothing that runs one. A restore without existing data has no button yet (#518). The file keeps its
+// name from before there was a button, since the CI guardrails refuse every deleted test file.
 import { describe, expect, it, jest } from '@jest/globals';
 
 /** The parts of Node's `fs` the scan uses; the app's types leave Node out (`tsconfig.json`). */
@@ -15,10 +17,13 @@ const { readdirSync, readFileSync } = jest.requireActual<NodeFs>('node:fs');
 
 declare const __dirname: string;
 const APP_ROOT = `${__dirname}/../..`;
+const ROUTE = 'app/(tabs)/more/backup.tsx';
 
 /** The end of an import path that leads to the restore, with its closing quote. */
-const RESTORE_IMPORT =
+const RESTORE_PATH =
   /\/(?:(?:expo|run)-restore(?:-without-data)?|restore-to-marker|restore-start)['"`]/;
+/** An import of types only: it is gone in the app. */
+const TYPE_IMPORT = /import type [^;]*;/g;
 
 /** Every file below `folder`, a path from the app's root. */
 function filesBelow(folder: string): string[] {
@@ -28,22 +33,40 @@ function filesBelow(folder: string): string[] {
   });
 }
 
-const callers = (files: readonly string[]): string[] =>
-  files.filter((file) => RESTORE_IMPORT.test(readFileSync(`${APP_ROOT}/${file}`, 'utf8')));
+const codeOf = (file: string): string =>
+  readFileSync(`${APP_ROOT}/${file}`, 'utf8').replace(TYPE_IMPORT, '');
+const reach = (file: string): boolean => RESTORE_PATH.test(codeOf(file));
 
 describe('the restore in the running app', () => {
-  it.each([
-    ['app', 'app/_layout.tsx'],
-    ['features', 'features/backup/backup-screen.tsx'],
-  ])('is called by nothing in %s/', (folder, known) => {
-    const files = filesBelow(folder);
+  it('is reached by the route of the backup screen alone', () => {
+    const files = [...filesBelow('app'), ...filesBelow('features')];
 
-    expect(files).toContain(known);
-    expect(callers(files)).toEqual([]);
+    expect(files).toEqual(expect.arrayContaining([ROUTE, 'features/backup/use-restore.ts']));
+    expect(files.filter(reach)).toEqual([ROUTE]);
+  });
+
+  it('is started there only through `startLiveRestore`', () => {
+    const imports = codeOf(ROUTE).match(/import [^;]*;/g) ?? [];
+
+    expect(imports.filter((line) => RESTORE_PATH.test(line))).toEqual([
+      "import { liveRestoreIsOffered, startLiveRestore } from '../../../services/backup/expo-restore';",
+    ]);
+  });
+
+  it('is started by nothing in services/ either', () => {
+    const callers = filesBelow('services').filter((file) =>
+      /\b(?:startLiveRestore|runLiveRestore|startLiveRestoreWithoutData)\(/.test(codeOf(file)),
+    );
+
+    // Where they are defined and call each other.
+    expect(callers).toEqual([
+      'services/backup/expo-restore-without-data.ts',
+      'services/backup/expo-restore.ts',
+    ]);
   });
 
   it('would be found', () => {
-    expect(callers(filesBelow('services/backup'))).toEqual(
+    expect(filesBelow('services/backup').filter(reach)).toEqual(
       expect.arrayContaining([
         'services/backup/expo-restore.ts',
         'services/backup/expo-restore-without-data.ts',

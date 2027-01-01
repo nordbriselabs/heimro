@@ -47,6 +47,7 @@ import {
 import { endProcess, filesOf, startApp } from '../../../test-support/fake-restore-device';
 import { leftoverFilesOf } from '../../../test-support/fake-restore-swap';
 import { keptBackupsOf } from '../../../test-support/kept-backups';
+import { NO_RESTORE } from '../../../test-support/no-restore-service';
 import { endsAfter, swapFrom } from '../../../test-support/restore-ends';
 import { safetyListOf } from '../../../test-support/safety-backups';
 import { cutShortZip, storedZip } from '../../../test-support/stored-zip';
@@ -517,6 +518,7 @@ function fakeService(overrides: Partial<BackupService> = {}): BackupService {
     writeSupportData: () => Promise.reject(new Error('test: no support data expected')),
     shareSupportData: () => Promise.reject(new Error('test: no support data expected')),
     discardSupportData: () => Promise.resolve(),
+    ...NO_RESTORE,
     repairProblem: () => null,
     contactSupport: () => Promise.resolve(),
     openStorageSettings: () => Promise.resolve(true),

@@ -5,6 +5,7 @@
  */
 import { useEffect } from 'react';
 
+import { appFileSaveGuard } from '../../services/files/file-save-guard';
 import { takePendingPhoto } from '../../services/photos/pick-photo';
 import { requestNewPhoto } from './new-photo-request';
 
@@ -14,7 +15,9 @@ export function usePendingPhoto(mayOffer: boolean): void {
     if (!mayOffer) return undefined;
     let isCurrent = true;
     const offer = async (): Promise<void> => {
-      const pending = await takePendingPhoto(() => isCurrent);
+      // While the library hands it over, no screen holds it yet, and a restore would drop it (#516).
+      const endHold = appFileSaveGuard().holdUnsavedPhoto();
+      const pending = await takePendingPhoto(() => isCurrent).finally(endHold);
       if (pending === null) return;
       try {
         // Also if the screens changed meanwhile: whoever gets the request, or drops it, removes the

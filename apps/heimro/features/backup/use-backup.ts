@@ -32,6 +32,7 @@ import type { DataFolderDeletionService } from './use-data-folder-deletion';
 import type { DataFolderListService } from './use-data-folder-list';
 import type { DeletionService } from './use-deletion';
 import type { KeptBackupsService } from './use-kept-backups';
+import type { RestoreService } from './use-restore';
 import type { SafetyBackupService } from './use-safety-backup';
 import type { SafetyBackupListService } from './use-safety-backup-list';
 import type { SafetyDeletionService } from './use-safety-deletion';
@@ -47,7 +48,8 @@ export interface BackupService
     KeptBackupsService,
     DeletionService,
     DataFolderListService,
-    DataFolderDeletionService {
+    DataFolderDeletionService,
+    RestoreService {
   /** Why no backup can be made right now, or null if one can. */
   noBackupReason(): NoBackupReason | null;
   /** Creates a manual backup (`createManualBackup`). */
@@ -142,6 +144,8 @@ export interface BackupState {
   readonly forgetCreated: () => void;
   /** Shows that a backup or restore hangs, once a share could not get its copy because of that (#709). */
   readonly showStuck: () => void;
+  /** Asks again whether a backup is possible, after a restore that can have closed the database (#516). */
+  readonly reload: () => void;
   /** Shares the backup at `zipPath`, one that `view` or the list of backups offers. */
   readonly share: (zipPath: string) => void;
 }
@@ -298,5 +302,7 @@ export function useBackup(service: BackupService, ask: AskDialog): BackupState {
 
   const showStuck = useCallback(() => setView(unavailableView('check-stuck', service)), [service]);
 
-  return { view, progress, create, cancel, forgetCreated, showStuck, share };
+  const reload = useCallback(() => setView(initialView(service)), [service]);
+
+  return { view, progress, create, cancel, forgetCreated, showStuck, reload, share };
 }

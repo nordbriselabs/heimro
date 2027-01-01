@@ -12,7 +12,7 @@
  *
  * A `kept-<ms>.zip` and the manual backups are not named: no restore deletes them.
  *
- * It only reads and asks. Nothing calls it yet: the button comes with #516.
+ * It only reads and asks.
  */
 import type { TFunction } from 'i18next';
 
@@ -22,7 +22,7 @@ import type { CancelSignal, ReportBackup } from './backup-service';
 import type { RestoreSource } from './restore-swap';
 import { SafetyBackupCopyError } from './safety-backup-copy';
 import type { SafetyBackupEntry, SafetyBackupList } from './safety-backup-list';
-import { askShareFirst, type QuestionText } from './share-first-question';
+import { askShareFirst, type ShareFailureText } from './share-first-question';
 import { CheckStuckError } from './stuck-check';
 
 /** What the texts are built with. */
@@ -168,10 +168,10 @@ function dateLine(
 function shareFailure(
   error: unknown,
   { t, formatNumber }: RestoreConfirmationTextDeps,
-): QuestionText {
+): ShareFailureText {
   const title = t('backup.safety.failed.title');
   if (error instanceof CheckStuckError) {
-    return { title, lines: [t('backup.safety.list.checkStuck')] };
+    return { title, lines: [t('backup.safety.list.checkStuck')], isFinal: true };
   }
   if (!(error instanceof SafetyBackupCopyError)) {
     return { title, lines: [t('backup.safety.failed.notShared')] };
