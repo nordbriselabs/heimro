@@ -589,6 +589,28 @@ describe('navigation', () => {
     },
   );
 
+  // A link into the running app, opened while "Mehr" is active and Home was never open (#648).
+  it('closes an error page that lies alone in the Home tab on the way to the lists', async () => {
+    const store = fakeDocumentStore({ properties: [syntheticProperty(HOUSE_ID, 'Haus Muster')] });
+    const access = jest.spyOn(dataAccessContext, 'useDataAccess').mockReturnValue(store.access);
+    try {
+      const renderedRouter = await renderRouter(ROUTES, { initialUrl: '/more' });
+      await act(() => router.navigate(`/documents/document/${MISSING_ID}`));
+      expect(renderedRouter.getSegments()).toContain('(home)');
+      expect(router.canDismiss()).toBe(false);
+
+      await fireEvent.press(screen.getByRole('button', { name: 'Zurück zur Liste' }));
+
+      expect(renderedRouter.getPathname()).toBe('/documents');
+      await act(() => router.back());
+      // The overview, not the error page again.
+      expect(renderedRouter.getPathname()).toBe('/');
+      expect(router.canDismiss()).toBe(false);
+    } finally {
+      access.mockRestore();
+    }
+  });
+
   it('leads from the Documents tab to creating a home, also while Home shows another screen', async () => {
     const access = jest
       .spyOn(dataAccessContext, 'useDataAccess')

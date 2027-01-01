@@ -100,15 +100,23 @@ function isFirstRoomFormOpen(shown: Shown): boolean {
  * What to show on return to the screen, after reading `read`. A failed read leaves the open form for
  * the first room as it is: the message would take its input away. Without a floor the step has no
  * input, and it would go on saying so although one may be stored by now (#644): there the message
- * shows, and the step goes on after the retry. The step ends when its property is no longer the one
- * shown, such as after restoring an older one from the trash: the new room would go to a property
- * the overview does not show.
+ * shows, and the step goes on after the retry.
  */
 function shownAfterReturn(previous: Shown, read: PropertyOverviewLoad): Shown {
-  const next = { ...previous, overview: read };
-  if (read.kind === 'failed') return isFirstRoomFormOpen(previous) ? previous : next;
-  if (!isFirstRoomNext(previous) || isFirstRoomNext(next)) return next;
-  return { ...next, onboardedId: null };
+  if (read.kind === 'failed' && isFirstRoomFormOpen(previous)) return previous;
+  return shownAfterRead(read, previous.onboardedId);
+}
+
+/**
+ * What to show after reading `overview`, with the first room of `onboardedId` as the next step. The
+ * step ends for good once its property is not the one read, such as after restoring an older one from
+ * the trash: the new room would go to a property the overview does not show. A failed read says
+ * nothing about that, so the step stays open until the next one (#648).
+ */
+function shownAfterRead(overview: PropertyOverviewLoad, onboardedId: EntityId | null): Shown {
+  const shown = { overview, onboardedId };
+  if (overview.kind === 'failed' || isFirstRoomNext(shown)) return shown;
+  return { overview, onboardedId: null };
 }
 
 /** Shows the overview of the property, or why it cannot, with a next step. */
@@ -123,7 +131,7 @@ export function PropertyOverviewScreen() {
   const { overview } = shown;
   /** Reads again, with the first room of `onboardedId` as the next step; null for no such step. */
   const readWith = (onboardedId: EntityId | null) =>
-    setShown({ overview: loadPropertyOverview(access), onboardedId });
+    setShown(shownAfterRead(loadPropertyOverview(access), onboardedId));
   const retry = () => readWith(shown.onboardedId);
   // Back from editing the property or creating a room, or from another tab: show what was saved
   // there.

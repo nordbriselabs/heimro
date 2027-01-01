@@ -272,8 +272,9 @@ that the path lies under `document/`, but does not call `locateStoredFile`, so i
 there although it never shares one. Heimro itself cannot bring such a link in: the document save
 creates its file exclusively and as a regular file (§1, §3). A restore ignores the attributes in the
 ZIP, creates each entry new, confirms by `lstat` and `realpath` that it is a regular file in its place
-(`staging-entry-sink.ts`), and checks by `lstat` after the swap that each stored file is a regular
-file of its size (ADR-0012 §4 R12).
+(`staging-entry-sink.ts`), and checks by `lstat` that each stored file is a regular file of its size:
+normally after the swap (ADR-0012 §4 R12), and without existing data before it, still in
+`restore-staging/` (ADR-0057 §2).
 
 **A PDF is shown by the system, never by Heimro's own code:**
 

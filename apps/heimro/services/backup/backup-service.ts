@@ -231,9 +231,11 @@ export type ReportBackup = (report: BackupReport) => void;
 export interface AfterRenameAction {
   readonly step: AfterRenameStep;
   /**
-   * Does the step's work; returns a warning code if it chose not to, and throws if it failed.
-   * `replaceable` are the only manual backups B8 may delete, as the plan before the rename found
-   * them (ADR-0054, addendum point 3).
+   * Does the step's work; returns a warning code if it chose not to, and throws if it failed. Null
+   * is no warning: the work is done, or the step left it out because an earlier step has already
+   * warned of the reason (`last-backup-at`, `manualStepsAfterRename`). `replaceable` are the
+   * only manual backups B8 may delete, as the plan before the rename found them (ADR-0054, addendum
+   * point 3).
    */
   run(replaceable: readonly ReplaceableFolder[]): UnconfirmedEnd | null;
 }

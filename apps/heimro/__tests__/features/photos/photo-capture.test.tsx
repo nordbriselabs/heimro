@@ -601,6 +601,10 @@ describe('a photo that cannot be loaded or processed', () => {
 
     expect(await screen.findByRole('header', { name: 'Foto nicht geladen' })).toBeOnTheScreen();
     expect(shownText()).not.toContain('IMG_0815');
+    // Whoever saves the photo on the device first learns what becomes of that copy (#648).
+    expect(shownText()).toMatch(
+      /auf dem Gerät speichern.*Kopie bleibt außerhalb von Heimro.*lässt sie sich löschen/,
+    );
   });
 
   it('offers the storage settings where the app can open them, and the way there if not', async () => {
