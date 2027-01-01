@@ -199,6 +199,26 @@ describe('the kept backups', () => {
     ]);
   });
 
+  // #719
+  it('tell of a *.partial next to a ZIP that is intact or cannot be read, not of one alone', async () => {
+    const files = createFakeLeftoverFiles();
+    backup(files, 3000);
+    backup(files, 2000);
+    files.failOn('readEnd', inFolder(2000, ZIP));
+    files.addDirectory(inFolder(1000, ZIP));
+    files.addFile(inFolder(1000, 'keep.mark'));
+    for (const takenAt of [1000, 2000, 3000]) {
+      files.addFile(inFolder(takenAt, 'other.zip.partial'), storedZip());
+    }
+
+    expect((await read(files)).backups).toMatchObject([
+      { takenAt: 3000, shareablePath: inFolder(3000, ZIP), mayHoldFinishedPartial: true },
+      { takenAt: 2000, shareablePath: null, isNotIntact: false, mayHoldFinishedPartial: true },
+      // There is no second file to speak of.
+      { takenAt: 1000, shareablePath: null, isNotIntact: false, mayHoldFinishedPartial: false },
+    ]);
+  });
+
   it('leave out what the cleanup deletes', async () => {
     const files = createFakeLeftoverFiles();
     files.addFile(inFolder(1000, ZIP), cutShortZip());

@@ -1733,6 +1733,10 @@ export const de = {
       // Instead of it for one of the lists (#517), which `offer` never proposes then.
       storageFullListed:
         'Für die Wiederherstellung war auf dem Gerät zu wenig Speicher frei. Das Backup, das wiederhergestellt werden soll, nicht löschen: Heimro braucht es für den nächsten Versuch und schlägt es deshalb auch nicht vor.',
+      // Instead of it if that one is gone, has changed or cannot be read right now (#719). In the last case it
+      // is still needed, so the advice to keep it stands under that condition.
+      storageFullListedChanged:
+        'Für die Wiederherstellung war auf dem Gerät zu wenig Speicher frei. Das Backup, das wiederhergestellt werden soll, liegt nicht mehr so auf dem Gerät, wie es in der Liste stand, oder Heimro kann es gerade nicht lesen. In der Liste nachsehen: Steht es dort noch, es behalten und die Wiederherstellung dort erneut starten. Sonst dort ein anderes Backup wählen.',
       fileStillChosen: 'Die Datei ist für den nächsten Versuch noch gewählt.',
       // After "Erneut versuchen" of a result, if the copy of the file is deleted already.
       fileGone: {
@@ -1867,9 +1871,10 @@ export const de = {
       // Instead of it if the file was read and surely does not end intact. Never an advice to delete.
       notIntact:
         'Die Datei dieses Backups ist unvollständig oder beschädigt. Heimro kann sie nicht wiederherstellen und bietet das Teilen deshalb nicht an. Daran ändert sich auch später nichts. Vielleicht enthält sie trotzdem noch Daten. Werden sie gebraucht, den Support kontaktieren.',
-      // Below `notIntact`, only if another file lies next to it that may be a finished backup (#719).
-      notIntactNextToPartial:
-        'Daneben liegt noch eine Datei, die vielleicht ein vollständiges Backup ist. Heimro kann auch sie nicht wiederherstellen. Das Löschen entfernt beide Dateien.',
+      // Above "Löschen" of any backup, only if another file lies next to its ZIP that may be a finished
+      // backup (#719).
+      nextToPartial:
+        'Daneben liegt noch eine Datei, die vielleicht ein vollständiges Backup ist. Heimro kann diese zweite Datei weder teilen noch wiederherstellen. Das Löschen entfernt beide Dateien.',
       // Below `notIntact`, only if the next backup may delete it (#716). Never an advice against a new
       // backup: after a damaged one, `damagedEnd.next` asks for exactly that.
       notIntactMayBeReplaced: 'Ein neues Backup kann diese Datei löschen.',
@@ -2831,16 +2836,17 @@ export const de = {
     title: 'Wiederherstellung nicht gestartet',
     // One text per reason, all in the user's words.
     reason: {
-      // The guard does not say whether it is a photo or a document, so the text names both places.
+      // The guard does not say whether it is a photo or a document, so the text names both places. If the
+      // photo screen never opened, neither has anything, and only a restart can help (#719).
       'photo-save-open':
-        'Ein neues Foto oder Dokument ist noch nicht fertig gespeichert. Es zuerst speichern oder verwerfen: Ein Foto wartet unter „Home“, ein Dokument unter „Dokumente“ oder „Home“ auf der Seite „Dokument hinzufügen“. Danach die Wiederherstellung erneut starten.',
+        'Ein neues Foto oder Dokument ist noch nicht fertig gespeichert. Es zuerst speichern oder verwerfen: Ein Foto wartet unter „Home“, ein Dokument unter „Dokumente“ oder „Home“ auf der Seite „Dokument hinzufügen“. Danach die Wiederherstellung erneut starten. Ist dort nichts davon zu sehen, kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren. Wichtiges deshalb vorher an einem anderen Ort notieren. Dann Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Heimro wieder öffnen und die Wiederherstellung erneut starten.',
       'restore-running':
         'Eine andere Wiederherstellung läuft schon oder beginnt gerade. Warten, bis sie beendet ist, und Heimro so lange offen lassen. Danach die Wiederherstellung erneut starten, falls sie noch nötig ist.',
       'restore-recovery-failed':
         'Eine frühere Wiederherstellung wurde unterbrochen, und Heimro konnte sie noch nicht zu Ende bringen. Erst danach kann eine neue beginnen. Unter „Home“ steht, was jetzt helfen kann. Hilft das nicht, den Support kontaktieren. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
       // Only a restore without existing data: the next one is a normal one, which keeps them.
       'data-not-missing':
-        'Diese Wiederherstellung ist nur für den Fall gedacht, dass auf diesem Gerät keine Daten mehr da sind. Es können aber noch welche da sein. Damit sie nicht verloren gehen, hat Heimro nicht begonnen. Die Seite „Backup und Wiederherstellung“ neu öffnen und die Wiederherstellung dort erneut starten. Fehlt dort der Knopf „Backup wiederherstellen“ oder klappt es wieder nicht, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Nicht gespeicherte Eingaben gehen dabei verloren. Dann Heimro wieder öffnen und es noch einmal versuchen. Hilft auch das nicht, den Support kontaktieren. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
+        'Diese Wiederherstellung ist nur für den Fall gedacht, dass auf diesem Gerät keine Daten mehr da sind. Es können aber noch welche da sein. Damit sie nicht verloren gehen, hat Heimro nicht begonnen. Die Seite „Backup und Wiederherstellung“ neu öffnen und die Wiederherstellung dort erneut starten. Fehlt dort der Knopf „Backup wiederherstellen“ oder klappt es wieder nicht, kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren. Wichtiges deshalb vorher an einem anderen Ort notieren. Dann Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Heimro wieder öffnen und es noch einmal versuchen. Hilft auch das nicht, den Support kontaktieren. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
       'restart-required':
         'Ein früherer Zugriff auf die Daten wurde nicht sauber beendet. Bis zum Neustart kann Heimro nicht sicher auf die Daten zugreifen.',
       // If `data/` is really missing, the next start finds that, and the backup screen offers the restore

@@ -220,6 +220,22 @@ describe('the backups', () => {
     expect(noButton(SHARE_FIRST)).toBeNull();
   });
 
+  // #719
+  it.each<[string, KeptBackupInput]>([
+    ['intact', FIRST],
+    ['not readable right now', { ...FIRST, shareablePath: null }],
+    ['damaged', { ...FIRST, shareablePath: null, isNotIntact: true }],
+  ])('name a second file that may be a whole backup, and only then: %s', async (_, backup) => {
+    const partialText =
+      'Daneben liegt noch eine Datei, die vielleicht ein vollständiges Backup ist. Heimro kann diese zweite Datei weder teilen noch wiederherstellen. Das Löschen entfernt beide Dateien.';
+    const { unmount } = await open([keptBackupsOf([backup])]);
+    expect(screen.queryByText(partialText)).toBeNull();
+    await unmount();
+
+    await open([keptBackupsOf([{ ...backup, mayHoldFinishedPartial: true }])]);
+    expect(screen.getByText(partialText)).toBeOnTheScreen();
+  });
+
   // #716
   describe('that are damaged', () => {
     const DAMAGED = { ...FIRST, shareablePath: null, isNotIntact: true };
@@ -234,19 +250,6 @@ describe('the backups', () => {
       expect(screen.getByText(MAY_BE_REPLACED)).toBeOnTheScreen();
       expect(screen.queryByText(/kein neues Backup/i)).toBeNull();
       expect(button(CREATE)).toBeEnabled();
-    });
-
-    // #719
-    it('name a file next to it that may be a whole backup, and only then', async () => {
-      const partialText =
-        'Daneben liegt noch eine Datei, die vielleicht ein vollständiges Backup ist. Heimro kann auch sie nicht wiederherstellen. Das Löschen entfernt beide Dateien.';
-      const { unmount } = await open([keptBackupsOf([DAMAGED])]);
-      expect(screen.queryByText(partialText)).toBeNull();
-      await unmount();
-
-      await open([keptBackupsOf([{ ...DAMAGED, mayHoldFinishedPartial: true }])]);
-      expect(screen.getByText(DAMAGED_TEXT)).toBeOnTheScreen();
-      expect(screen.getByText(partialText)).toBeOnTheScreen();
     });
 
     it('do not say so of a protected one', async () => {

@@ -750,6 +750,23 @@ describe('the delete', () => {
 });
 
 describe('a delete that failed', () => {
+  // #719: what stays is counted from that list too.
+  it('cannot be repeated while the other list is read again', async () => {
+    const device = await open([safetyBackupsOf([SAFETY])], {}, [ZIP_LEFT]);
+    const again = deferred<ReturnType<typeof keptBackupsOf>>();
+    device.keptBackups.mockReturnValueOnce(again.promise);
+
+    await confirmDelete(DELETE_SAFETY);
+    expect(screen.getByText(FAILED)).toBeOnTheScreen();
+    expect(isDisabled(RETRY)).toBe(true);
+    await press(RETRY);
+    expect(device.deleteSafetyBackup).toHaveBeenCalledTimes(1);
+
+    again.resolve(keptBackupsOf([]));
+    await settle();
+    expect(isDisabled(RETRY)).toBe(false);
+  });
+
   it('can be repeated while the very entry is there, and never advises to delete the app', async () => {
     const { deleteSafetyBackup } = await open([safetyBackupsOf([SAFETY])], {}, [
       ZIP_LEFT,

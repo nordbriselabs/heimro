@@ -92,7 +92,10 @@ export interface KeptBackup extends KeptCopy {
    * (`mayHoldFinishedPartial`).
    */
   readonly isNotIntact: boolean;
-  /** Whether a `*.partial` that may be a finished backup lies next to its ZIP; a delete takes both (#719). */
+  /**
+   * Whether a `*.partial` that may be a finished backup lies next to its ZIP, in whatever state that is; a
+   * delete takes both (#719). False if the folder has no ZIP.
+   */
   readonly mayHoldFinishedPartial: boolean;
   /**
    * Whether it is such a damaged one and the next backup may delete it (`replacedFolders`, #716). False for
@@ -188,7 +191,7 @@ export async function readKeptManualBackups(
       fromNormalMode: folder.marking === 'marked',
       shareablePath: intactZipPathOf(folder),
       isNotIntact,
-      mayHoldFinishedPartial: mayHoldFinishedPartial(folder),
+      mayHoldFinishedPartial: folder.partial === 'next-to-zip',
       damagedMayBeReplaced: isNotIntact && found.replacedPaths.has(folder.path),
     });
   }
