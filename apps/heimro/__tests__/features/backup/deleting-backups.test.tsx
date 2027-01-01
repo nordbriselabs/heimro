@@ -236,7 +236,9 @@ describe('the question before a delete', () => {
 
     expect(question()).toContain('Größe unbekannt.');
     expect(question()).toContain('Danach zeigt diese Liste kein Backup und keine Kopie mehr.');
-    expect(question()).toContain('Sicherheits-Backups und beiseitegelegte Daten');
+    expect(question()).toContain(
+      'Sicherheits-Backups, beiseitegelegte Daten und Kopien aus der Zeit vor einer Wiederherstellung sind nicht mitgezählt.',
+    );
     expect(question()).not.toMatch(/weiteres? /);
   });
 

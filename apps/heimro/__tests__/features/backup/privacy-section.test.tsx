@@ -76,8 +76,8 @@ describe('what it says', () => {
       /^Nicht mitgezählt.*Sicherheits-Backup.*Erstellen und Teilen.*kurzzeitig.*danach oder bei einem späteren Start/,
     ],
     [
-      'what the copies made at updates hold, and that Heimro cannot delete them on request',
-      /Updates.*mit Papierkorb, Änderungsverlauf und Kontaktdaten anderer.*Löschen lassen sich diese Kopien in Heimro nicht.*höchstens drei/,
+      'what the copies made at updates hold, and which of them the user can delete (ADR-0061 §4)',
+      /Updates.*mit Papierkorb, Änderungsverlauf und Kontaktdaten anderer.*Löschen lassen sich nur die, die Heimro als Kopien aus der Zeit vor einer Wiederherstellung erkennt.*Manche erscheinen dort erst, wenn beiseitegelegte Daten gelöscht sind[.] Bei allen anderen geht das in Heimro nicht, auch nicht bei denen der heutigen Daten[.].*höchstens drei/,
     ],
     [
       'what holds for support data',

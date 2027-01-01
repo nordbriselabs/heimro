@@ -28,6 +28,8 @@ import type { SupportDataState } from '../../services/backup/support-data';
 import type { AskDialog } from '../../services/dialog';
 import type { SupportDiagnosis } from '../../services/support/contact-support';
 import { nextFrame } from './next-frame';
+import type { CopiesBeforeRestoreDeletionService } from './use-copies-before-restore-deletion';
+import type { CopiesBeforeRestoreListService } from './use-copies-before-restore-list';
 import type { DataFolderDeletionService } from './use-data-folder-deletion';
 import type { DataFolderListService } from './use-data-folder-list';
 import type { DeletionService } from './use-deletion';
@@ -49,6 +51,8 @@ export interface BackupService
     DeletionService,
     DataFolderListService,
     DataFolderDeletionService,
+    CopiesBeforeRestoreListService,
+    CopiesBeforeRestoreDeletionService,
     RestoreService {
   /** Why no backup can be made right now, or null if one can. */
   noBackupReason(): NoBackupReason | null;

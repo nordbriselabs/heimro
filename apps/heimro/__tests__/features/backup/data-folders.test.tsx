@@ -367,7 +367,7 @@ describe('the question before a delete', () => {
       '1 selbst erstelltes Backup bleibt auf diesem Gerät.',
       '1 weitere Kopie, die Heimro nicht prüfen kann, bleibt auf diesem Gerät.',
       'Ob darin dieselben Daten stehen, kann Heimro nicht sagen.',
-      'ist nicht mitgezählt',
+      'Kopien aus der Zeit vor einer Wiederherstellung und das Sicherheits-Backup einer unterbrochenen Wiederherstellung sind nicht mitgezählt.',
     ]) {
       expect(question()).toContain(text);
     }
@@ -417,7 +417,8 @@ describe('the question before a delete', () => {
   });
 
   it('says so if nothing stays, and gives no wrong number if something may be hidden', async () => {
-    const none = 'Danach zeigt diese Seite kein Backup, keine Kopie';
+    // The screen can still show copies from before a restore, some only now (#735).
+    const none = 'Danach stehen in den Listen der Backups und der beiseitegelegten Daten';
     const { unmount } = await open([dataFoldersOf([FOLDER])]);
     await press(DELETE_FOLDER);
     expect(question()).toContain(none);

@@ -1786,9 +1786,10 @@ export const de = {
       // interrupted: this always stands here.
       notCounted:
         'Nicht mitgezählt: Bricht eine Wiederherstellung ab, kann ihr Sicherheits-Backup zusätzlich auf diesem Gerät liegen. Es lässt sich erst löschen, wenn Heimro die Wiederherstellung abgeschlossen oder rückgängig gemacht hat. Beim Erstellen und Teilen entstehen außerdem kurzzeitig weitere Kopien. Heimro löscht sie danach oder bei einem späteren Start.',
-      // The copies of `home.db` in `snapshots/` (`SNAPSHOTS_KEPT`; more only after ADR-0057 §5).
+      // The copies of `home.db` in `snapshots/` (`SNAPSHOTS_KEPT`; more only after ADR-0057 §5). Only those
+      // of `copiesBeforeRestore` can be deleted. One that is held back or unclear stays hidden (ADR-0061).
       updateCopies:
-        'Auch nicht mitgezählt: Bei manchen Updates speichert Heimro vorsichtshalber alle Einträge ein weiteres Mal, mit Papierkorb, Änderungsverlauf und Kontaktdaten anderer Personen, aber ohne Fotos und Dokumente. Löschen lassen sich diese Kopien in Heimro nicht. Meist sind es höchstens drei. Ältere löscht Heimro selbst, wenn bei einem späteren Update eine neue dazukommt.',
+        'Auch nicht mitgezählt: Bei manchen Updates speichert Heimro vorsichtshalber alle Einträge ein weiteres Mal, mit Papierkorb, Änderungsverlauf und Kontaktdaten anderer Personen, aber ohne Fotos und Dokumente. Löschen lassen sich nur die, die Heimro als Kopien aus der Zeit vor einer Wiederherstellung erkennt: Sie stehen dann weiter oben auf dieser Seite. Manche erscheinen dort erst, wenn beiseitegelegte Daten gelöscht sind. Bei allen anderen geht das in Heimro nicht, auch nicht bei denen der heutigen Daten. Meist sind es höchstens drei. Ältere löscht Heimro selbst, wenn bei einem späteren Update eine neue dazukommt.',
       // The 30 days are a promise of the founder's support mailbox (ADR-0012 §11).
       support:
         'Lässt sich kein Backup erstellen, bietet Heimro manchmal an, Daten für den Support zu teilen. Auch sie sind nicht verschlüsselt. Heimro verschickt sie nie selbst: Sie müssen von Hand geteilt werden. Sie enthalten alles, was Heimro auf diesem Gerät von den Daten findet, auch Kontaktdaten anderer Personen, den Papierkorb, den Änderungsverlauf, ältere Daten und Reste endgültig gelöschter Einträge. Der Support löscht sie, sobald der Fall abgeschlossen ist, spätestens nach 30 Tagen.',
@@ -1969,9 +1970,9 @@ export const de = {
           '{{count}} weitere Kopien, die Heimro nicht prüfen kann, bleiben auf diesem Gerät.',
         hiddenMayStay: 'Vielleicht liegen dort noch mehr, die Heimro gerade nicht zeigen kann.',
         noneStays: 'Danach zeigt diese Liste kein Backup und keine Kopie mehr.',
-        // The other full copies: `safety.zip`, `kept-<ms>.zip` and `data.damaged-<ms>/`.
+        // `safety.zip`, `kept-<ms>.zip`, `data.damaged-<ms>/` and `copiesBeforeRestore`.
         notCounted:
-          'Sicherheits-Backups und beiseitegelegte Daten aus einer Wiederherstellung sind nicht mitgezählt.',
+          'Sicherheits-Backups, beiseitegelegte Daten und Kopien aus der Zeit vor einer Wiederherstellung sind nicht mitgezählt.',
         holdsDeleted:
           'Alles, was bleibt, kann Einträge enthalten, die inzwischen endgültig gelöscht sind.',
       },
@@ -2118,10 +2119,10 @@ export const de = {
         manualStay_other: '{{count}} selbst erstellte Backups bleiben auf diesem Gerät.',
         hiddenMayStay:
           'Vielleicht liegen auf diesem Gerät noch mehr, die Heimro gerade nicht zeigen kann.',
-        noneStays: 'Danach zeigt diese Seite kein Backup und keine Kopie mehr.',
-        // `pending.zip` and `data.damaged-<ms>/`.
+        noneStays: 'Danach stehen in den Listen der Backups auf dieser Seite keine Einträge mehr.',
+        // `pending.zip`, `data.damaged-<ms>/` and `copiesBeforeRestore`.
         notCounted:
-          'Beiseitegelegte Daten und das Sicherheits-Backup einer unterbrochenen Wiederherstellung sind nicht mitgezählt.',
+          'Beiseitegelegte Daten, Kopien aus der Zeit vor einer Wiederherstellung und das Sicherheits-Backup einer unterbrochenen Wiederherstellung sind nicht mitgezählt.',
         // The question of its own for one that cannot be read, after `title`.
         unreadable: {
           title: 'Nicht lesbares Sicherheits-Backup löschen?',
@@ -2195,10 +2196,10 @@ export const de = {
           '{{count}} unbenutzte Backups aus unterbrochenen Wiederherstellungen bleiben auf diesem Gerät.',
         mayDiffer: 'Ob darin dieselben Daten stehen, kann Heimro nicht sagen.',
         noneStays:
-          'Danach zeigt diese Seite kein Backup, keine Kopie und keine beiseitegelegten Daten mehr.',
-        // `pending.zip`.
+          'Danach stehen in den Listen der Backups und der beiseitegelegten Daten auf dieser Seite keine Einträge mehr.',
+        // `pending.zip` and `copiesBeforeRestore`: some of those can appear only after this delete.
         notCounted:
-          'Das Sicherheits-Backup einer unterbrochenen Wiederherstellung ist nicht mitgezählt.',
+          'Kopien aus der Zeit vor einer Wiederherstellung und das Sicherheits-Backup einer unterbrochenen Wiederherstellung sind nicht mitgezählt.',
         // The question of its own if no data of the app can be seen. It can also be a passing read error.
         withoutData: {
           title: 'Vielleicht die letzte Kopie löschen?',
@@ -2213,6 +2214,49 @@ export const de = {
         // The document directory could not be listed, or the delete could not start.
         notChecked:
           'Heimro konnte vor dem Löschen nicht nachsehen, was auf diesem Gerät liegt. Später erneut löschen. Bleibt es dabei, den Support kontaktieren.',
+      },
+    },
+    // The copies from before a restore (#735, ADR-0061 §2), made before an update. They can be all that is left
+    // of that data: never say that it is safe to delete. The date is what the clock said then.
+    copiesBeforeRestore: {
+      title: 'Kopien aus der Zeit vor einer Wiederherstellung',
+      intro:
+        'Vor manchen Updates speichert Heimro vorsichtshalber eine Kopie aller Einträge. Diese hier stammen aus der Zeit vor einer Wiederherstellung. Sie enthalten auch Papierkorb, Änderungsverlauf und Kontaktdaten anderer Personen, aber keine Fotos und keine Dokumente. Sie sind nicht verschlüsselt und können Einträge enthalten, die inzwischen endgültig gelöscht sind.',
+      // The app can delete them by itself as well (ADR-0061, limit 4).
+      lastCopy:
+        'Vielleicht sind sie der letzte Rest dieser Daten. Heimro kann sie nicht wiederherstellen. Fehlt in Heimro etwas, sie nicht löschen und bald den Support kontaktieren: Bei einem späteren Update kann Heimro sie von selbst löschen.',
+      takenAt: 'Kopie vom {{moment}}',
+      // Never that there are none.
+      unreadable: {
+        title: 'Kopien nicht gelesen',
+        message:
+          'Heimro konnte nicht lesen, ob auf diesem Gerät Kopien aus der Zeit vor einer Wiederherstellung liegen. Vielleicht liegen dort welche. Heimro hat dabei nichts verändert.',
+      },
+      // Next to the texts of `backup.delete`. One delete for all copies of the list.
+      delete: {
+        action_one: 'Kopie löschen',
+        action_other: 'Alle {{count}} Kopien löschen',
+        label_one: 'Kopie löschen, aus der Zeit vor einer Wiederherstellung',
+        label_other: 'Alle {{count}} Kopien löschen, aus der Zeit vor einer Wiederherstellung',
+        // Not `title`: the key of a screen's title takes no `count`.
+        question_one: 'Kopie aus der Zeit vor einer Wiederherstellung löschen?',
+        question_other: 'Alle {{count}} Kopien aus der Zeit vor einer Wiederherstellung löschen?',
+        lastCopy:
+          'Achtung: Vielleicht ist das die letzte Kopie dieser Daten, und sie liegen sonst nirgends. Fehlt in Heimro etwas, abbrechen und den Support kontaktieren.',
+        others:
+          'Backups, beiseitegelegte Daten und Kopien, die nicht in dieser Liste stehen, löscht Heimro dabei nicht. Auch sie können Einträge enthalten, die inzwischen endgültig gelöscht sind.',
+        deleted_one: 'Die Kopie aus der Nachfrage ist gelöscht.',
+        deleted_other: 'Alle {{count}} Kopien aus der Nachfrage sind gelöscht.',
+        // Some can be gone, or all without the app being able to tell.
+        failed:
+          'Heimro konnte nicht alles löschen oder nicht feststellen, ob alles gelöscht ist. Ein Teil der Kopien kann schon endgültig gelöscht sein, andere liegen vielleicht noch auf diesem Gerät.',
+        stillListed: 'Was in der Liste steht, ist noch nicht gelöscht.',
+        notListed: 'In der Liste steht jetzt keine Kopie mehr.',
+        reload:
+          'Was in der Nachfrage stand, stimmt nicht mehr, oder Heimro konnte vor dem Löschen nicht sicher prüfen, was dort liegt. Heimro liest die Liste deshalb neu. Stehen dort noch Kopien, sie noch einmal ansehen und erst dann löschen.',
+        // The time of change of a file is not known.
+        notRecognisable:
+          'Heimro konnte nicht bei jeder Kopie feststellen, wann sie zuletzt geändert wurde, und deshalb nicht sicher erkennen, ob es noch die angezeigten sind. Erneutes Löschen hilft nur, wenn sich das wieder feststellen lässt. Dafür Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Bleibt es dabei, den Support kontaktieren.',
       },
     },
     // Next to a finished backup: previous ones it could not check or protect (ADR-0054, addendum
@@ -2713,7 +2757,8 @@ export const de = {
       title: 'Backup wiederherstellen?',
       olderData:
         'Auf diesem Gerät können noch ältere Daten liegen. Sie bleiben dort, aber Heimro legt kein Sicherheits-Backup davon an. Danach zeigt Heimro die Daten aus dem Backup.',
-      // The copies before a migration (`snapshots/`), which no screen shows (ADR-0057 §5).
+      // The copies before a migration (`snapshots/`, ADR-0057 §5). The backup screen shows them only after the
+      // restore, and does not share them (ADR-0061).
       copies:
         'Vielleicht hat Heimro vor früheren Updates Kopien der Einträge angelegt. Sie lassen sich nur jetzt als Daten für den Support teilen, nach der Wiederherstellung nicht mehr.',
       shareFirst:
