@@ -71,6 +71,12 @@ export const de = {
       'Heimro hat nachgesehen: Hier stehen Eingaben, die noch nicht gespeichert sind. Erneut „{{save}}“ tippen.',
     notCreated:
       'Nicht gespeichert. Heimro hat nachgesehen: Der Raum ist noch nicht angelegt. Erneut „{{save}}“ tippen.',
+    // After "Neu laden" of a new room, floor or wall: the unconfirmed try landed as `stored`, and
+    // another name is typed by now (#760). `saveCreated` is the button then: it renames the entry
+    // instead of creating a second one.
+    createdAs:
+      'Heimro hat nachgesehen: Der vorige Versuch hat geklappt, angelegt ist „{{stored}}“. „{{save}}“ tippen, um stattdessen den eingegebenen Namen zu speichern.',
+    saveCreated: 'Umbenennen',
   },
   // The room detail (screen "Room detail", F1 point 4): its walls, each opens its detail, and below
   // its documents and devices.
@@ -2540,6 +2546,17 @@ export const de = {
       // landed before, so never that something was or was not saved.
       entryDeleted:
         'Der Eintrag ist gelöscht. Die Eingaben bleiben hier stehen. Liegt der Eintrag noch im Papierkorb, ihn zuerst unter „Mehr“ wiederherstellen. Danach hier neu laden, um den aktuellen Stand zu sehen. Ist er nicht mehr im Papierkorb, ihn neu anlegen.',
+      // "Neu laden" of the form of a new entry found what it belongs to deleted (#760). The entry may
+      // have landed and gone to the trash with it, so never that something was or was not saved.
+      propertyDeletedTitle: 'Zuhause gelöscht',
+      propertyDeleted:
+        'Das Zuhause, zu dem dieser Eintrag gehört, ist gelöscht. Die Eingaben bleiben hier stehen. Liegt es noch im Papierkorb, es zuerst unter „Mehr“ wiederherstellen. Danach hier neu laden, um den aktuellen Stand zu sehen. Ist es nicht mehr im Papierkorb, den Eintrag in einem anderen Zuhause neu anlegen.',
+      floorDeletedTitle: 'Geschoss gelöscht',
+      floorDeleted:
+        'Das Geschoss, zu dem dieser Eintrag gehört, ist gelöscht. Die Eingaben bleiben hier stehen. Liegt es noch im Papierkorb, es zuerst unter „Mehr“ wiederherstellen. Danach hier neu laden, um den aktuellen Stand zu sehen. Ist es nicht mehr im Papierkorb, den Eintrag in einem anderen Geschoss neu anlegen.',
+      roomDeletedTitle: 'Raum gelöscht',
+      roomDeleted:
+        'Der Raum, zu dem dieser Eintrag gehört, ist gelöscht. Die Eingaben bleiben hier stehen. Liegt er noch im Papierkorb, ihn zuerst unter „Mehr“ wiederherstellen. Danach hier neu laden, um den aktuellen Stand zu sehen. Ist er nicht mehr im Papierkorb, den Eintrag in einem anderen Raum neu anlegen.',
       writesBlocked:
         'Gerade stellt Heimro Daten aus einem Backup wieder her oder schreibt die Daten für den Support. Solange das läuft, ändert Heimro keine Daten. Es wurde nichts geändert. Warten, bis der Vorgang abgeschlossen ist, dann erneut speichern.',
       storageFull:

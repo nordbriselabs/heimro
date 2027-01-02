@@ -2,7 +2,7 @@ import { describe, expect, it } from '@jest/globals';
 import { DatabaseError, type DatabaseErrorDetail } from '@nordbrise/home-core';
 
 import { de } from '../../../i18n/de';
-import { EntryDeletedError } from '../../../services/data-access/entry-deleted';
+import { EntryDeletedError, ParentDeletedError } from '../../../services/data-access/entry-deleted';
 import {
   DataReplacedError,
   RestartRequiredError,
@@ -99,6 +99,26 @@ describe('repositoryErrorKeys', () => {
     expect(Object.values(textsOf(keys)).join(' ')).not.toMatch(/gespeichert|geändert|übernommen/);
     expect(textsOf(keys).message).toMatch(/Papierkorb.*wiederherstellen.*neu anlegen/);
   });
+
+  // The new entry may have landed and gone to the trash with its parent.
+  it.each([
+    ['property', 'Zuhause gelöscht', /^Das Zuhause,/],
+    ['floor', 'Geschoss gelöscht', /^Das Geschoss,/],
+    ['room', 'Raum gelöscht', /^Der Raum,/],
+  ] as const)(
+    'names the deleted %s of a new entry, and never what the save did (#760)',
+    (parent, title, start) => {
+      const keys = repositoryErrorKeys(new ParentDeletedError(parent));
+
+      expect(keys.action).toEqual({ kind: 'reload', label: 'dataAccess.error.action.reload' });
+      expect(textsOf(keys).title).toBe(title);
+      expect(textsOf(keys).message).toMatch(start);
+      expect(textsOf(keys).message).not.toMatch(/gespeichert|geändert|übernommen/);
+      expect(textsOf(keys).message).toMatch(
+        /Eingaben bleiben hier stehen.*Papierkorb.*wiederherstellen.*neu laden/,
+      );
+    },
+  );
 
   it.each<[string, DatabaseErrorDetail, RepositoryErrorKeys]>([
     [

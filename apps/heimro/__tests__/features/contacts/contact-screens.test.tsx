@@ -277,7 +277,7 @@ describe('Kontakt anlegen', () => {
     expect(store.contacts()).toMatchObject([{ id, note: 'Notdienst' }]);
   });
 
-  it('goes back when the home is gone meanwhile', async () => {
+  it('says on "Neu laden" that the home is deleted, and keeps the input (#760)', async () => {
     const store = newStore();
     const rendered = await open(store, NEW_ROUTE);
     store.removeProperty(HOUSE_ID);
@@ -286,7 +286,9 @@ describe('Kontakt anlegen', () => {
     await press('Speichern');
     await press('Neu laden');
 
-    expect(rendered.getPathname()).toBe('/documents');
+    expect(rendered.getPathname()).toBe('/documents/contact/new');
+    expect(screen.getByRole('header', { name: 'Zuhause gelöscht' })).toBeOnTheScreen();
+    expect(valueOf('Name')).toBe('Muster GmbH');
     expect(store.contacts()).toEqual([]);
   });
 
@@ -338,14 +340,7 @@ describe('Kontakt anlegen', () => {
     const store = newStore();
     const onSaved = jest.fn();
     await renderRouter({
-      index: () => (
-        <NewContactForm
-          propertyId={HOUSE_ID}
-          access={store.access}
-          onSaved={onSaved}
-          onGone={jest.fn()}
-        />
-      ),
+      index: () => <NewContactForm propertyId={HOUSE_ID} access={store.access} onSaved={onSaved} />,
     });
     await type('Name', 'Muster GmbH');
     await choose('Fenster');

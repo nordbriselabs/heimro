@@ -65,7 +65,7 @@ interface FormCase {
   readonly queueFailure: (failure: QueuedFailure) => void;
   /** What is stored now in the field; undefined for a new entry that is not stored. */
   readonly stored: () => string | null | undefined;
-  /** Makes the next read of the entry find nothing, as if it were in the trash. */
+  /** Makes the next read of the entry, or of what a new one belongs to, find nothing (trash). */
   readonly hideOnce: () => void;
 }
 
@@ -125,12 +125,9 @@ const renameFloorForm = (): FormCase => {
   };
 };
 
-const noHide = (): never => {
-  throw new Error('test: a new entry is not there to be deleted');
-};
-
 const createRoomForm = (): FormCase => {
   const store = fakeRoomStore({ properties: [house], floors: [ground] });
+  const { floor } = store.access.repositories;
   return {
     ...store,
     route: `/room/new?floorId=${GROUND_ID}`,
@@ -138,12 +135,13 @@ const createRoomForm = (): FormCase => {
     start: '',
     save: 'Raum anlegen',
     stored: () => store.rooms[0]?.name,
-    hideOnce: noHide,
+    hideOnce: () => jest.spyOn(floor, 'findById').mockReturnValueOnce(null),
   };
 };
 
 const createFloorForm = (): FormCase => {
   const store = fakeFloorStore({ properties: [house] });
+  const { property } = store.access.repositories;
   return {
     ...store,
     route: `/floor/new?propertyId=${HOUSE_ID}`,
@@ -151,12 +149,13 @@ const createFloorForm = (): FormCase => {
     start: '',
     save: 'Geschoss anlegen',
     stored: () => store.floors[0]?.name,
-    hideOnce: noHide,
+    hideOnce: () => jest.spyOn(property, 'findById').mockReturnValueOnce(null),
   };
 };
 
 const createWallForm = (): FormCase => {
   const store = fakeWallStore({ rooms: [kitchen] });
+  const { room } = store.access.repositories;
   return {
     ...store,
     route: `/wall/new?roomId=${KITCHEN_ID}`,
@@ -164,7 +163,7 @@ const createWallForm = (): FormCase => {
     start: '',
     save: 'Wand anlegen',
     stored: () => store.walls[0]?.name,
-    hideOnce: noHide,
+    hideOnce: () => jest.spyOn(room, 'findById').mockReturnValueOnce(null),
   };
 };
 
@@ -177,11 +176,16 @@ const STORED_FORMS = [
   ['"Geschoss umbenennen"', renameFloorForm],
 ] as const;
 
+/** The forms of a new entry, with the title once what it belongs to is deleted. */
+const NEW_FORMS = [
+  ['"Raum anlegen"', createRoomForm, 'Geschoss gelöscht'],
+  ['"Geschoss anlegen"', createFloorForm, 'Zuhause gelöscht'],
+  ['"Wand anlegen"', createWallForm, 'Raum gelöscht'],
+] as const;
+
 const ALL_FORMS = [
   ...STORED_FORMS,
-  ['"Raum anlegen"', createRoomForm],
-  ['"Geschoss anlegen"', createFloorForm],
-  ['"Wand anlegen"', createWallForm],
+  ...NEW_FORMS.map(([name, formCase]) => [name, formCase] as const),
 ] as const;
 
 /** Opens an empty page and the form of `route` on top of it. */
@@ -286,8 +290,6 @@ describe.each(ALL_FORMS)('leaving %s', (_name, formCase) => {
     await alert.press('Weiter bearbeiten');
     await press('Neu laden');
 
-    // Floors cannot tell whether the name landed: the form stays, but there is nothing to lose.
-    if (rendered.getPathname() !== '/') await goBack();
     expect(alert.shown()).toHaveLength(1);
     expect(rendered.getPathname()).toBe('/');
   });
@@ -347,6 +349,60 @@ describe.each(STORED_FORMS)('%s with its entry deleted meanwhile', (_name, formC
     expect(form.stored()).toBe('Anders');
     expect(rendered.getPathname()).toBe('/');
     expect(alert.shown()).toHaveLength(1);
+  });
+});
+
+describe.each(NEW_FORMS)('%s on "Neu laden" (#760)', (_name, formCase, parentDeleted) => {
+  it('says that what the entry belongs to is deleted, and saves once it is back', async () => {
+    const alert = spyOnAlert();
+    const form = formCase();
+    form.queueFailure({ kind: 'throw', error: COMMIT_FAILED });
+    const rendered = await open(form);
+    const path = rendered.getPathname();
+    await type(form.label, 'Anders');
+    await press(form.save);
+
+    form.hideOnce();
+    await press('Neu laden');
+
+    expect(rendered.getPathname()).toBe(path);
+    expect(screen.getByRole('header', { name: parentDeleted })).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: form.save })).toBeNull();
+    expect(valueOf(form.label)).toBe('Anders');
+    await goBack();
+    expect(alert.last().title).toBe(QUESTION);
+    await alert.press('Weiter bearbeiten');
+
+    await press('Neu laden');
+    await press(form.save);
+
+    expect(form.stored()).toBe('Anders');
+    expect(rendered.getPathname()).toBe('/');
+    expect(alert.shown()).toHaveLength(1);
+  });
+
+  it('asks before a name typed after the try that landed is dropped', async () => {
+    const alert = spyOnAlert();
+    const form = formCase();
+    form.queueFailure({ kind: 'landThenFail', error: COMMIT_FAILED });
+    const rendered = await open(form);
+    const path = rendered.getPathname();
+    await type(form.label, 'Andres');
+    await press(form.save);
+    await type(form.label, 'Anders');
+    await press('Neu laden');
+    expect(rendered.getPathname()).toBe(path);
+
+    await goBack();
+    expect(alert.last().message).toMatch(UNSAVED);
+    await alert.press('Weiter bearbeiten');
+
+    // What is stored already can be left without a question.
+    await type(form.label, 'Andres');
+    await goBack();
+    expect(alert.shown()).toHaveLength(1);
+    expect(rendered.getPathname()).toBe('/');
+    expect(form.stored()).toBe('Andres');
   });
 });
 

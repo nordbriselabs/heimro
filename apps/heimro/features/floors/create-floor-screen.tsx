@@ -18,7 +18,7 @@ import { readStoredName } from '../rooms/save-room';
 import { floorNameIssueText } from './floor-name-issue';
 import { FLOOR_NAME_SUGGESTIONS, unusedNameSuggestions } from './floor-name-suggestions';
 import { readFloors } from './floor-order';
-import { createFloorOfProperty, recheckCreatedFloor } from './save-floor';
+import { createFloorOfProperty, recheckCreatedFloor, renameFloor } from './save-floor';
 
 /** Module level, so the screen's lookup runs once per ID, not on every render. */
 const findProperty: FindEntity<Property> = (repositories, id) => repositories.property.findById(id);
@@ -75,8 +75,12 @@ function CreateFloorForm({
       saveLabel="floorCreate.save"
       suggestions={{ names, hint: t('floorCreate.suggestionHint') }}
       nameIssueText={(issue) => floorNameIssueText(issue, { t, formatNumber: format.number })}
-      save={(name) => createFloorOfProperty(access.repositories, { ...target, name })}
-      recheck={() => recheckCreatedFloor(access.repositories, target)}
+      save={(name, isCreated) =>
+        isCreated
+          ? renameFloor(access.repositories, { floorId, name })
+          : createFloorOfProperty(access.repositories, { ...target, name })
+      }
+      recheck={(name) => recheckCreatedFloor(access.repositories, { ...target, name })}
       readStored={() => readStoredName(() => access.repositories.floor.findById(floorId), '')}
       leave={() => router.back()}
     />

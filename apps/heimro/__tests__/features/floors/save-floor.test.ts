@@ -157,20 +157,33 @@ describe('renameFloor', () => {
 });
 
 describe('recheckCreatedFloor', () => {
-  const target = { floorId: NEW_FLOOR_ID, propertyId: HOUSE_ID };
+  const target = { floorId: NEW_FLOOR_ID, propertyId: HOUSE_ID, name: ' Keller ' };
 
-  it('leaves when the floor was stored after all', () => {
+  it('finds the floor saved when it was stored after all, under the cleaned name', () => {
     const floors = store();
     floors.addFloor(syntheticFloor(NEW_FLOOR_ID, HOUSE_ID, 'Keller', 1));
 
-    expect(recheckCreatedFloor(floors.access.repositories, target)).toEqual({ kind: 'leave' });
+    expect(recheckCreatedFloor(floors.access.repositories, target)).toEqual({ kind: 'saved' });
   });
 
-  it('leaves when the property is gone, as saving again could not help', () => {
+  it('names what is stored when it landed under another name than typed now (#760)', () => {
+    const floors = store();
+    floors.addFloor(syntheticFloor(NEW_FLOOR_ID, HOUSE_ID, 'Kelelr', 1));
+
+    expect(recheckCreatedFloor(floors.access.repositories, target)).toEqual({
+      kind: 'not-saved',
+      createdAs: 'Kelelr',
+    });
+  });
+
+  it('says that the property is deleted, not that it can be left (#760)', () => {
     const floors = store();
     floors.removeProperty(HOUSE_ID);
 
-    expect(recheckCreatedFloor(floors.access.repositories, target)).toEqual({ kind: 'leave' });
+    expect(recheckCreatedFloor(floors.access.repositories, target)).toMatchObject({
+      kind: 'failed',
+      error: { code: 'parentDeleted', parent: 'property' },
+    });
   });
 
   it('stays when nothing was stored and the property is there', () => {
@@ -189,15 +202,23 @@ describe('recheckCreatedFloor', () => {
 });
 
 describe('recheckRenamedFloor', () => {
-  it('stays while the floor is there, as saving the name again is safe', () => {
-    expect(recheckRenamedFloor(store().access.repositories, GROUND_ID)).toEqual({ kind: 'stay' });
+  const request = { floorId: GROUND_ID, name: ' Erdgeschoss ' };
+
+  it('finds it saved when the floor holds the typed name, cleaned as home-core stores it (#760)', () => {
+    expect(recheckRenamedFloor(store().access.repositories, request)).toEqual({ kind: 'saved' });
+  });
+
+  it.each(['EG', '   '])('finds it not saved when the floor holds another name than %j', (name) => {
+    expect(recheckRenamedFloor(store().access.repositories, { ...request, name })).toEqual({
+      kind: 'not-saved',
+    });
   });
 
   it('says that the floor is deleted, not that it can be left (#756)', () => {
     const floors = store();
     floors.removeFloor(GROUND_ID);
 
-    expect(recheckRenamedFloor(floors.access.repositories, GROUND_ID)).toEqual({
+    expect(recheckRenamedFloor(floors.access.repositories, request)).toEqual({
       kind: 'failed',
       error: new EntryDeletedError(),
     });
@@ -207,7 +228,7 @@ describe('recheckRenamedFloor', () => {
     const floors = store();
     floors.queueReadFailure(readFailed);
 
-    expect(recheckRenamedFloor(floors.access.repositories, GROUND_ID)).toEqual({
+    expect(recheckRenamedFloor(floors.access.repositories, request)).toEqual({
       kind: 'failed',
       error: readFailed,
     });

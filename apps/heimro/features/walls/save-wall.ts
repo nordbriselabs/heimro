@@ -6,10 +6,21 @@
  * written; two Walls of a Room may share a name, as the repository allows it. Walls share the
  * form of Rooms (`../rooms/room-name-form.tsx`), so a save answers with its outcome types.
  */
-import type { EntityId, ValidationError, ValidationIssue } from '@nordbrise/home-core';
+import {
+  checkWallPatch,
+  type EntityId,
+  type ValidationError,
+  type ValidationIssue,
+} from '@nordbrise/home-core';
 
+import { ParentDeletedError } from '../../services/data-access/entry-deleted';
 import type { Repositories } from '../../services/data-access/guarded-repositories';
-import type { RoomRecheck, RoomSaveOutcome } from '../rooms/save-room';
+import {
+  compareCreated,
+  readSafely,
+  type RoomRecheck,
+  type RoomSaveOutcome,
+} from '../rooms/save-room';
 
 /**
  * `home-core` refused a field of the Wall that the user did not type (the Room's ID). A
@@ -56,22 +67,46 @@ export function createWallInRoom(
   }
 }
 
+/** One try of renaming a Wall. */
+export interface RenameWallRequest {
+  readonly wallId: EntityId;
+  /** The name as typed; `home-core` cleans and checks it. */
+  readonly name: string;
+}
+
 /**
- * After an uncertain or refused create: leaves if the Wall was stored after all, or if its Room
- * is gone (saving again could not help); stays otherwise, so the same ID is saved again.
+ * Gives the Wall of `request` its new name: for "Wand anlegen", once an earlier try landed under
+ * another name (#760). Saving the same name again writes nothing, so a retry is always safe. Never
+ * throws: a thrown error comes back as `failed`.
  */
-export function recheckCreatedWall(
-  repositories: Pick<Repositories, 'wall' | 'room'>,
-  request: Pick<NewWallRequest, 'wallId' | 'roomId'>,
-): RoomRecheck {
+export function renameWall(
+  repositories: Pick<Repositories, 'wall'>,
+  request: RenameWallRequest,
+): RoomSaveOutcome {
   try {
-    if (repositories.wall.findById(request.wallId) !== null) return { kind: 'leave' };
-    return repositories.room.findById(request.roomId) === null
-      ? { kind: 'leave' }
-      : { kind: 'stay' };
+    const result = repositories.wall.update(request.wallId, { name: request.name });
+    return result.ok ? { kind: 'saved' } : validationOutcome(result.error);
   } catch (error: unknown) {
     return { kind: 'failed', error };
   }
+}
+
+/**
+ * After an uncertain or refused create: if the Wall is stored, `compareCreated` says whether under
+ * the typed name; `failed` with `ParentDeletedError` if it is not and its Room is gone, as saving
+ * again could not help; stays otherwise, so the same ID is saved again.
+ */
+export function recheckCreatedWall(
+  repositories: Pick<Repositories, 'wall' | 'room'>,
+  request: NewWallRequest,
+): RoomRecheck {
+  return readSafely(() => {
+    const stored = repositories.wall.findById(request.wallId);
+    if (stored !== null) return compareCreated(stored, checkWallPatch({ name: request.name }));
+    return repositories.room.findById(request.roomId) === null
+      ? { kind: 'failed', error: new ParentDeletedError('room') }
+      : { kind: 'stay' };
+  });
 }
 
 /** Only the name is typed by the user; any other refused field is a programming error. */

@@ -16,7 +16,7 @@ import type { FindEntity, RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
 import { RoomNameForm } from '../rooms/room-name-form';
 import { readStoredName } from '../rooms/save-room';
-import { createWallInRoom, recheckCreatedWall } from './save-wall';
+import { createWallInRoom, recheckCreatedWall, renameWall } from './save-wall';
 import { readWalls } from './wall-list';
 import { wallNameIssueText } from './wall-name-issue';
 import { WALL_NAME_SUGGESTIONS } from './wall-name-suggestions';
@@ -74,8 +74,12 @@ function CreateWallForm({
       saveLabel="wallCreate.save"
       suggestions={{ names, hint: t('wallCreate.suggestionHint') }}
       nameIssueText={(issue) => wallNameIssueText(issue, { t, formatNumber: format.number })}
-      save={(name) => createWallInRoom(access.repositories, { ...target, name })}
-      recheck={() => recheckCreatedWall(access.repositories, target)}
+      save={(name, isCreated) =>
+        isCreated
+          ? renameWall(access.repositories, { wallId, name })
+          : createWallInRoom(access.repositories, { ...target, name })
+      }
+      recheck={(name) => recheckCreatedWall(access.repositories, { ...target, name })}
       readStored={() => readStoredName(() => access.repositories.wall.findById(wallId), '')}
       leave={() => router.back()}
     />

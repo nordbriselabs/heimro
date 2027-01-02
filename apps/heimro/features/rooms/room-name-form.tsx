@@ -71,7 +71,8 @@ export interface RoomNameFormProps {
   readonly intro: string;
   /**
    * What else to choose for the new entity, such as its Floor; stands below the intro. `isLocked`
-   * while nothing may be saved: what is stored is open then, so the choice must not change.
+   * while nothing may be saved: what is stored is open then, so the choice must not change. Also
+   * once the entity is created: the next save only renames it.
    */
   readonly choice?: (isLocked: boolean) => ReactNode;
   /** The name the field starts with: empty when creating, the stored name when renaming. */
@@ -80,8 +81,9 @@ export interface RoomNameFormProps {
   readonly saveLabel: SaveLabelKey;
   /**
    * The notice when "Neu laden" found `not-saved`: `roomName.notCreated` for a new Room, which is
-   * not stored, `roomName.notSaved` (the default) for a rename, where another name is stored. Only
-   * the Rooms' rechecks find that; those of Floors and Walls stay without a notice.
+   * not stored, `roomName.notSaved` (the default) for a rename, where another name is stored. A new
+   * Floor or Wall that is not stored gets no notice (`stay`), and a new entity stored under another
+   * name always `roomName.createdAs`.
    */
   readonly notSavedKey?: NotSavedKey;
   /** The suggested names and what a tap on one does; null or no names: no list. */
@@ -91,8 +93,11 @@ export interface RoomNameFormProps {
    * give different examples of a good name.
    */
   readonly nameIssueText: (issue: ValidationIssue<'name'>) => string;
-  /** Saves `name`; the same entity on every try (`save-room.ts`). */
-  readonly save: (name: string) => RoomSaveOutcome;
+  /**
+   * Saves `name`; the same entity on every try (`save-room.ts`). `isCreated` once "Neu laden" found
+   * the new entity stored under another name (`createdAs`): it is renamed then, never created again.
+   */
+  readonly save: (name: string, isCreated: boolean) => RoomSaveOutcome;
   /**
    * "Neu laden": checks the stored state after an uncertain or refused save, against `name` as
    * typed now.
@@ -105,7 +110,7 @@ export interface RoomNameFormProps {
    * says what it does.
    */
   readonly readStored: (() => string | null) | 'never-asks';
-  /** Leaves the screen, once: after a save, or when `recheck` says so. */
+  /** Leaves the screen, once: after a save, or when `recheck` finds that it landed. */
   readonly leave: () => void;
 }
 
@@ -126,6 +131,9 @@ export function RoomNameForm({
 }: RoomNameFormProps) {
   const { t } = useTranslation();
   const [name, setName] = useState(initialName);
+  // The name "Neu laden" found the new entity stored under, if another than typed (#760).
+  const [createdAs, setCreatedAs] = useState<string | null>(null);
+  const isCreated = createdAs !== null;
   const stored = useStoredInput({
     start: { name: initialName },
     fields: NAME_FIELDS,
@@ -148,7 +156,7 @@ export function RoomNameForm({
 
   const submit = (typed: string) => {
     if (!lock.mayWrite()) return;
-    const result = save(typed);
+    const result = save(typed, isCreated);
     lock.show(result);
     if (result.kind === 'saved') lock.leaveOnce();
     else stored.readAgain();
@@ -169,7 +177,10 @@ export function RoomNameForm({
   const reload = () =>
     lock.recheck(() => {
       const checked = recheck(name);
-      if (checked.kind === 'not-saved' || checked.kind === 'stay') stored.readAgain();
+      if (checked.kind === 'not-saved' || checked.kind === 'stay') {
+        setCreatedAs(checked.kind === 'not-saved' ? (checked.createdAs ?? null) : null);
+        stored.readAgain();
+      }
       return checked;
     });
 
@@ -177,24 +188,25 @@ export function RoomNameForm({
   // "Neu laden" or a restart is the step.
   const writesHidden = lock.writesHidden;
   const nameIssue = outcome?.kind === 'invalid-name' ? nameIssueText(outcome.issue) : null;
-  const notSavedText =
-    outcome?.kind === 'not-saved' ? t(notSavedKey, { save: t(saveLabel) }) : null;
+  const saveText = t(isCreated ? 'roomName.saveCreated' : saveLabel);
+  const foundText = isCreated
+    ? t('roomName.createdAs', { stored: createdAs, save: saveText })
+    : t(notSavedKey, { save: saveText });
+  const notSavedText = outcome?.kind === 'not-saved' ? foundText : null;
+  // A suggestion creates an entity with one tap; on one that is created it would change its name.
+  const suggested = isCreated || writesHidden ? null : suggestions;
   useAnnouncement(outcome, nameIssue ?? failureAnnouncement(failure, t) ?? notSavedText);
 
   return (
     <KeyboardAwareScroll>
       <Text>{intro}</Text>
 
-      {choice?.(writesHidden)}
+      {choice?.(writesHidden || isCreated)}
 
-      {suggestions === null || suggestions.names.length === 0 || writesHidden ? null : (
+      {suggested === null || suggested.names.length === 0 ? null : (
         <View style={styles.field}>
           <Text style={styles.label}>{t('roomCreate.suggestionsLabel')}</Text>
-          <SuggestionChips
-            names={suggestions.names}
-            hint={suggestions.hint}
-            onPick={pickSuggestion}
-          />
+          <SuggestionChips names={suggested.names} hint={suggested.hint} onPick={pickSuggestion} />
         </View>
       )}
 
@@ -227,7 +239,7 @@ export function RoomNameForm({
 
       <NotSavedNotice text={notSavedText} />
 
-      {writesHidden ? null : <ActionButton label={t(saveLabel)} onPress={() => submit(name)} />}
+      {writesHidden ? null : <ActionButton label={saveText} onPress={() => submit(name)} />}
     </KeyboardAwareScroll>
   );
 }

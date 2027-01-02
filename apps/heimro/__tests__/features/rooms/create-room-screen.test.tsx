@@ -229,8 +229,62 @@ describe('CreateRoomScreen', () => {
 
     await fireEvent.press(screen.getByRole('button', { name: 'Neu laden' }));
 
-    // The room landed: the screen goes back, and the overview shows the stored name.
-    expect(names(rooms)).toEqual(['Flur', 'Bda']);
+    // The room landed under the old name: the form says so, and the button now renames it (#760).
+    expect(router.back).not.toHaveBeenCalled();
+    expect(
+      screen.getByText(
+        'Heimro hat nachgesehen: Der vorige Versuch hat geklappt, angelegt ist „Bda“. „Umbenennen“ tippen, um stattdessen den eingegebenen Namen zu speichern.',
+      ),
+    ).toBeOnTheScreen();
+    expect(screen.getByLabelText('Eigener Name').props.value).toBe('Bad');
+    // A suggestion creates a room; here it would rename the one just created.
+    expect(screen.queryByText('Vorschläge')).toBeNull();
+    expect(screen.queryByRole('button', { name: SAVE })).toBeNull();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Umbenennen' }));
+
+    expect(names(rooms)).toEqual(['Flur', 'Bad']);
+    expect(rooms.createCalls).toHaveLength(1);
+    expect(router.back).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps renaming the room that landed after a refused name and failed tries (#760)', async () => {
+    const rooms = store();
+    rooms.queueFailure({ kind: 'landThenFail', error: writeFailure('commit') });
+    await renderScreen(rooms);
+    await typeName('Bda');
+    await save();
+    await typeName(' ');
+    await fireEvent.press(screen.getByRole('button', { name: 'Neu laden' }));
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Umbenennen' }));
+    expect(screen.getByText(/^Der Name fehlt/)).toBeOnTheScreen();
+
+    rooms.queueFailure({ kind: 'throw', error: writeFailure('statement') });
+    await typeName('Bad');
+    await submitFromKeyboard();
+    await fireEvent.press(screen.getByRole('button', { name: 'Erneut versuchen' }));
+
+    expect(names(rooms)).toEqual(['Flur', 'Bad']);
+    expect(rooms.createCalls).toHaveLength(1);
+    expect(router.back).toHaveBeenCalledTimes(1);
+  });
+
+  it('goes back on "Neu laden" when the unconfirmed renaming landed (#760)', async () => {
+    const rooms = store();
+    rooms.queueFailure({ kind: 'landThenFail', error: writeFailure('commit') });
+    rooms.queueFailure({ kind: 'landThenFail', error: writeFailure('commit') });
+    await renderScreen(rooms);
+    await typeName('Bda');
+    await save();
+    await typeName('Bad');
+    await fireEvent.press(screen.getByRole('button', { name: 'Neu laden' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Umbenennen' }));
+    expect(router.back).not.toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Neu laden' }));
+
+    expect(names(rooms)).toEqual(['Flur', 'Bad']);
     expect(router.back).toHaveBeenCalledTimes(1);
   });
 
@@ -259,7 +313,7 @@ describe('CreateRoomScreen', () => {
     expect(names(rooms)).toEqual(['Flur', 'Bad']);
   });
 
-  it('goes back on "Neu laden" when the floor is gone meanwhile', async () => {
+  it('says on "Neu laden" that the floor is deleted, and keeps the name (#760)', async () => {
     const rooms = store();
     await renderScreen(rooms);
     rooms.removeFloor(GROUND_ID);
@@ -270,7 +324,9 @@ describe('CreateRoomScreen', () => {
 
     await fireEvent.press(screen.getByRole('button', { name: 'Neu laden' }));
 
-    expect(router.back).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('header', { name: 'Geschoss gelöscht' })).toBeOnTheScreen();
+    expect(screen.getByLabelText('Eigener Name').props.value).toBe('Bad');
+    expect(router.back).not.toHaveBeenCalled();
   });
 
   it('shows a failed read of "Neu laden" without a way to save, and reads again on "Erneut versuchen"', async () => {

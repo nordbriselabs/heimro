@@ -101,7 +101,8 @@ export interface FloorPatch {
 
 /**
  * Checks the given fields of `patch` with the rules of `createFloor` and returns them cleaned,
- * the left-out ones as `undefined`.
+ * the left-out ones as `undefined`. Public, so the app can tell whether a stored Floor already
+ * holds an input, by the rules it was stored with.
  */
 export function checkFloorPatch(
   patch: FloorPatch,

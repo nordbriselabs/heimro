@@ -272,7 +272,7 @@ describe('CreateFloorScreen', () => {
     expect(router.back).toHaveBeenCalledTimes(1);
   });
 
-  it('after an uncertain commit saves nothing until "Neu laden" finds the floor, then goes back', async () => {
+  it('after an uncertain commit saves nothing until "Neu laden" finds the floor, then renames it', async () => {
     const floors = store();
     floors.queueFailure({ kind: 'landThenFail', error: commitFailure() });
     await renderScreen(floors);
@@ -288,7 +288,13 @@ describe('CreateFloorScreen', () => {
 
     await fireEvent.press(screen.getByRole('button', { name: 'Neu laden' }));
 
-    expect(names(floors)).toEqual(['Erdgeschoss', 'Obergeschoss', 'Kelelr']);
+    // It landed under the old name: the form says so, and the button renames it (#760).
+    expect(screen.getByText(/angelegt ist „Kelelr“/)).toBeOnTheScreen();
+    expect(router.back).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole('button', { name: 'Umbenennen' }));
+
+    expect(names(floors)).toEqual(['Erdgeschoss', 'Obergeschoss', 'Keller']);
+    expect(floors.createCalls).toHaveLength(1);
     expect(router.back).toHaveBeenCalledTimes(1);
   });
 
@@ -315,7 +321,7 @@ describe('CreateFloorScreen', () => {
     expect(names(floors)).toEqual(['Erdgeschoss', 'Obergeschoss', 'Keller']);
   });
 
-  it('goes back on "Neu laden" when the property is gone meanwhile', async () => {
+  it('says on "Neu laden" that the home is deleted, and keeps the name (#760)', async () => {
     const floors = store();
     await renderScreen(floors);
     floors.removeProperty(HOUSE_ID);
@@ -324,7 +330,9 @@ describe('CreateFloorScreen', () => {
     await save();
     await fireEvent.press(screen.getByRole('button', { name: 'Neu laden' }));
 
-    expect(router.back).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('header', { name: 'Zuhause gelöscht' })).toBeOnTheScreen();
+    expect(screen.getByLabelText('Name').props.value).toBe('Keller');
+    expect(router.back).not.toHaveBeenCalled();
   });
 
   it('after a failed rollback offers no way to save again, also not from the keyboard', async () => {

@@ -119,6 +119,7 @@ export const KNOWN_ERROR_NAMES: ReadonlySet<string> = new Set([
   'NotAScratchDatabaseError',
   'NumberNotInFileError',
   'OutsideBackupWorkError',
+  'ParentDeletedError',
   'PartialKeptError',
   'PathRedirectedError',
   'PhotoPipelineCleanupFailedError',

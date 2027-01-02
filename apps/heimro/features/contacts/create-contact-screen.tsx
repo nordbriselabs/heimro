@@ -46,7 +46,6 @@ export function CreateContactScreen({ propertyId, requestId }: CreateContactScre
             deliverNewContact(requestId, contact);
             router.back();
           }}
-          onGone={() => router.back()}
         />
       )}
     </RouteEntityScreen>
@@ -60,12 +59,10 @@ export interface NewContactFormProps {
   readonly access: ReadyDataAccess;
   /** Gets the new Contact, for a form that links it. */
   readonly onSaved: (contact: Contact) => void;
-  /** The home is gone, so no Contact can be created for it. */
-  readonly onGone: () => void;
 }
 
 /** The form for a new Contact, also for "Neuer Kontakt" of a device or document. */
-export function NewContactForm({ propertyId, access, onSaved, onGone }: NewContactFormProps) {
+export function NewContactForm({ propertyId, access, onSaved }: NewContactFormProps) {
   // The ID is created once per form and kept for every retry (`ContactTarget`).
   const [target] = useState<ContactTarget>(() => ({ kind: 'new', id: access.newId(), propertyId }));
   return (
@@ -75,7 +72,6 @@ export function NewContactForm({ propertyId, access, onSaved, onGone }: NewConta
       recheck={(input) => recheckContact(access.repositories, target, input)}
       readStored={() => readStoredInput(access.repositories, target)}
       onSaved={onSaved}
-      onGone={onGone}
     />
   );
 }

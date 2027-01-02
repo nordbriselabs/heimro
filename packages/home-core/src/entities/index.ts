@@ -14,6 +14,7 @@ export type {
   PropertyWithFloorsValidationError,
 } from './property-with-floors';
 export {
+  checkFloorPatch,
   createFloor,
   type Floor,
   type FloorInput,
@@ -28,7 +29,7 @@ export {
   type RoomInput,
   type RoomPatch,
 } from './room';
-export { createWall, type Wall, type WallInput, type WallPatch } from './wall';
+export { checkWallPatch, createWall, type Wall, type WallInput, type WallPatch } from './wall';
 export {
   checkContactPatch,
   CONTACT_TRADES,

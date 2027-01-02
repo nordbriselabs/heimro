@@ -8,12 +8,12 @@
 import {
   checkRoomPatch,
   type EntityId,
-  type Room,
+  type Result,
   type ValidationError,
   type ValidationIssue,
 } from '@nordbrise/home-core';
 
-import { EntryDeletedError } from '../../services/data-access/entry-deleted';
+import { EntryDeletedError, ParentDeletedError } from '../../services/data-access/entry-deleted';
 import type { Repositories } from '../../services/data-access/guarded-repositories';
 import type { SaveRecheck } from '../ui/save-lock';
 
@@ -26,13 +26,22 @@ export type RoomSaveOutcome =
   | { readonly kind: 'failed'; readonly error: unknown };
 
 /**
- * What "Neu laden" found (`SaveRecheck`): the save landed (`saved`) or what a new row belongs to is
- * gone (`leave`), so the screen below shows the current state; the input is not what is stored
- * (`not-saved`); or, where the stored state cannot tell (`stay`), the input is saved again; or the
- * read failed. A rename whose row is deleted is `failed` with `EntryDeletedError`: the form says so
- * and keeps the input (#756).
+ * What "Neu laden" found (a part of `SaveRecheck`): the input is stored (`saved`, the save landed)
+ * or is not what is stored (`not-saved`); nothing is stored and the form says nothing about it
+ * (`stay`); or the read failed. If the row of a rename is deleted it is `failed` with
+ * `EntryDeletedError` (#756), and if what a new row belongs to is, with `ParentDeletedError`
+ * (#760): the form says so and keeps the input.
  */
-export type RoomRecheck = SaveRecheck;
+export type RoomRecheck =
+  | Extract<SaveRecheck, { readonly kind: 'saved' | 'stay' | 'failed' }>
+  | {
+      readonly kind: 'not-saved';
+      /**
+       * Only for a new row: the name it is stored under, as an earlier try landed before the name
+       * was changed (#760). The next save then renames it. Left out while it is not stored.
+       */
+      readonly createdAs?: string;
+    };
 
 /**
  * `home-core` refused a field of the Room that the user did not type (the Floor's ID). A
@@ -103,18 +112,20 @@ export function renameRoom(
 }
 
 /**
- * After an uncertain or refused create: `saved` if the Room is stored – whatever its name, as
- * saving again under its ID could only answer "Bereits gespeichert", and the overview shows the
- * stored name; `leave` if its Floor is gone (saving again could not help); `not-saved` otherwise,
- * so the same ID is saved again.
+ * After an uncertain or refused create: if the Room is stored, `compareCreated` says whether under
+ * the typed name; `failed` with `ParentDeletedError` if it is not and its Floor is gone, as saving
+ * again could not help; `not-saved` otherwise, so the same ID is saved again.
  */
 export function recheckCreatedRoom(
   repositories: Pick<Repositories, 'room' | 'floor'>,
-  request: Pick<NewRoomRequest, 'roomId' | 'floorId'>,
+  request: NewRoomRequest,
 ): RoomRecheck {
   return readSafely(() => {
-    if (repositories.room.findById(request.roomId) !== null) return { kind: 'saved' };
-    if (repositories.floor.findById(request.floorId) === null) return { kind: 'leave' };
+    const stored = repositories.room.findById(request.roomId);
+    if (stored !== null) return compareCreated(stored, checkRoomPatch({ name: request.name }));
+    if (repositories.floor.findById(request.floorId) === null) {
+      return { kind: 'failed', error: new ParentDeletedError('floor') };
+    }
     return { kind: 'not-saved' };
   });
 }
@@ -131,18 +142,37 @@ export function recheckRenamedRoom(
   return readSafely(() => {
     const stored = repositories.room.findById(request.roomId);
     if (stored === null) return { kind: 'failed', error: new EntryDeletedError() };
-    return holdsName(stored, request.name) ? { kind: 'saved' } : { kind: 'not-saved' };
+    return holdsName(stored, checkRoomPatch({ name: request.name }))
+      ? { kind: 'saved' }
+      : { kind: 'not-saved' };
   });
 }
 
+/** A Room, Floor or Wall as stored, as far as its name goes. */
+interface Named {
+  readonly name: string;
+}
+
+/** The typed name after `home-core`'s own check, such as `checkRoomPatch`. */
+type CheckedName = Result<Partial<Named>, unknown>;
+
 /**
- * Whether `stored` has the name `typed`, compared after `home-core`'s own cleaning
- * (`checkRoomPatch`, the rule `update` stores with): "Bad " typed is "Bad" stored. A name that does
- * not pass the rule was never stored.
+ * Whether `stored` has the typed name, compared after `home-core`'s own cleaning, the rule the
+ * repository stores with: "Bad " typed is "Bad" stored. A name that does not pass the rule was never
+ * stored.
  */
-function holdsName(stored: Room, typed: string): boolean {
-  const cleaned = checkRoomPatch({ name: typed });
-  return cleaned.ok && cleaned.value.name === stored.name;
+export function holdsName(stored: Named, typed: CheckedName): boolean {
+  return typed.ok && typed.value.name === stored.name;
+}
+
+/**
+ * What "Neu laden" found if the new Room, Floor or Wall is stored: `saved` if under the typed name,
+ * else `not-saved` with the stored one, so the name typed since is not dropped silently (#760).
+ */
+export function compareCreated(stored: Named, typed: CheckedName): RoomRecheck {
+  return holdsName(stored, typed)
+    ? { kind: 'saved' }
+    : { kind: 'not-saved', createdAs: stored.name };
 }
 
 /**
@@ -164,7 +194,7 @@ export function readStoredName(
 }
 
 /** Runs the reads of a recheck; a thrown error comes back as `failed`. */
-function readSafely(read: () => RoomRecheck): RoomRecheck {
+export function readSafely(read: () => RoomRecheck): RoomRecheck {
   try {
     return read();
   } catch (error: unknown) {

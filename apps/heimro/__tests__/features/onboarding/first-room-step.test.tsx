@@ -172,14 +172,34 @@ describe('FirstRoomStep', () => {
     expect(onCreated).toHaveBeenCalledTimes(1);
   });
 
-  it('leads to the overview, not into the camera, when the floor is gone', async () => {
+  it('says that the floor is deleted and keeps the name (#760)', async () => {
     const { store, onCreated, onSkip } = await renderStep();
     store.removeFloor(GROUND_ID);
 
     await press('Küche');
     await press('Neu laden');
 
-    expect(onSkip).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('header', { name: 'Geschoss gelöscht' })).toBeOnTheScreen();
+    expect(screen.getByLabelText('Eigener Name').props.value).toBe('Küche');
+    expect(onSkip).not.toHaveBeenCalled();
     expect(onCreated).not.toHaveBeenCalled();
+  });
+
+  it('renames the room that landed to the name typed since, before the camera opens (#760)', async () => {
+    const { store, onCreated, onSkip } = await renderStep();
+    store.queueFailure({ kind: 'landThenFail', error: UNCERTAIN });
+    await press('Küche');
+    await fireEvent.changeText(screen.getByLabelText('Eigener Name'), 'Werkstatt');
+    await press('Neu laden');
+
+    expect(onCreated).not.toHaveBeenCalled();
+    expect(screen.getByText(/angelegt ist „Küche“/)).toBeOnTheScreen();
+    // The room is on its floor already, and renaming it does not move it.
+    expect(screen.getByRole('radio', { name: 'Keller' })).toBeDisabled();
+    await press('Umbenennen');
+
+    expect(store.rooms).toMatchObject([{ name: 'Werkstatt', floorId: GROUND_ID }]);
+    expect(onCreated.mock.calls).toEqual([[store.rooms[0]?.id]]);
+    expect(onSkip).not.toHaveBeenCalled();
   });
 });

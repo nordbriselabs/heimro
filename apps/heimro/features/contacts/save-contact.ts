@@ -15,7 +15,11 @@ import {
   type ValidationIssue,
 } from '@nordbrise/home-core';
 
-import { EntryDeletedError, isInTrash } from '../../services/data-access/entry-deleted';
+import {
+  EntryDeletedError,
+  isInTrash,
+  ParentDeletedError,
+} from '../../services/data-access/entry-deleted';
 import type { Repositories } from '../../services/data-access/guarded-repositories';
 
 /** The fields of the form, in its order. */
@@ -61,10 +65,11 @@ export type ContactSaveOutcome =
   | { readonly kind: 'failed'; readonly error: unknown };
 
 /**
- * What "Neu laden" found after an uncertain or refused save: the Contact is deleted for good, or the
- * Property of a new one is gone (`leave`), the input is stored (`saved`, the earlier try landed), it
- * is not, or the read failed. A Contact that lies in the trash is `failed` with `EntryDeletedError`,
- * whose message says to restore it first, and not whether the earlier try landed.
+ * What "Neu laden" found after an uncertain or refused save: a stored Contact is deleted for good
+ * (`leave`), the input is stored (`saved`, the earlier try landed), it is not, or the read failed. A
+ * Contact that lies in the trash is `failed` with `EntryDeletedError`, and a new one whose Property
+ * is gone with `ParentDeletedError` (#760): their messages say to restore it first, and not whether
+ * the earlier try landed.
  */
 export type ContactRecheck =
   | { readonly kind: 'leave' }
@@ -113,7 +118,7 @@ export function recheckContact(
     }
     // A new Contact can only be saved while its Property is there.
     if (target.kind === 'new' && repositories.property.findById(target.propertyId) === null) {
-      return { kind: 'leave' };
+      return { kind: 'failed', error: new ParentDeletedError('property') };
     }
     if (isInTrash(repositories.contact, target.id)) {
       return { kind: 'failed', error: new EntryDeletedError() };
