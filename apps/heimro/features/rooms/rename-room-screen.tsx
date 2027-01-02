@@ -13,7 +13,7 @@ import type { FindEntity, RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
 import { RoomNameForm } from './room-name-form';
 import { roomNameIssueText } from './room-name-issue';
-import { recheckRenamedRoom, renameRoom } from './save-room';
+import { readStoredName, recheckRenamedRoom, renameRoom } from './save-room';
 
 /** Module level, so the screen's lookup runs once per ID, not on every render. */
 const findRoom: FindEntity<Room> = (repositories, id) => repositories.room.findById(id);
@@ -58,6 +58,7 @@ function RenameRoomForm({
       nameIssueText={(issue) => roomNameIssueText(issue, { t, formatNumber: format.number })}
       save={(name) => renameRoom(access.repositories, { roomId: room.id, name })}
       recheck={(name) => recheckRenamedRoom(access.repositories, { roomId: room.id, name })}
+      readStored={() => readStoredName(() => access.repositories.room.findById(room.id), null)}
       leave={() => router.back()}
     />
   );

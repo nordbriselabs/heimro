@@ -7,13 +7,14 @@
  */
 import type { Property } from '@nordbrise/home-core';
 import { router } from 'expo-router';
+import { useRef } from 'react';
 
 import type { Repositories } from '../../services/data-access/guarded-repositories';
 import type { FindEntity, RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
 import { useCascadeDelete } from '../trash/use-cascade-delete';
 import { EditPropertyForm } from './edit-property-form';
-import { recheckProperty, saveProperty } from './save-property';
+import { readStoredPropertyEdit, recheckProperty, saveProperty } from './save-property';
 
 /** The route Home sits on. */
 const HOME_ROUTE = '/';
@@ -62,22 +63,32 @@ function PropertyEditor({
   readonly property: Property;
   readonly repositories: Repositories;
 }) {
-  const startDelete = useCascadeDelete({ onDeleted: leaveToHome, onReload: leaveToHome });
+  const allowLeaving = useRef<() => void>(() => undefined);
+  const startDelete = useCascadeDelete({
+    onDeleted: () => {
+      allowLeaving.current();
+      leaveToHome();
+    },
+    // The Property may still be there, so the form asks before it drops changed input.
+    onReload: leaveToHome,
+  });
   const root = { entity: 'property', id: property.id } as const;
   return (
     <EditPropertyForm
       property={property}
       save={(input) => saveProperty(repositories, { propertyId: property.id, ...input })}
       recheck={(input) => recheckProperty(repositories, { propertyId: property.id, ...input })}
+      readStored={() => readStoredPropertyEdit(repositories, property.id)}
       leave={() => router.back()}
-      onDelete={() =>
+      onDelete={(allow) => {
+        allowLeaving.current = allow;
         startDelete({
           kind: 'property',
           name: property.name,
           countCascade: () => repositories.trash.countCascade(root),
           moveToTrash: () => repositories.trash.moveToTrash(root),
-        })
-      }
+        });
+      }}
     />
   );
 }

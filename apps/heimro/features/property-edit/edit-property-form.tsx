@@ -2,7 +2,8 @@
  * The form of "Zuhause bearbeiten" (spec F1 point 1; #317): the Property's name and its optional,
  * multi-line address. An error keeps the input and says what now (`apps/heimro/CLAUDE.md` →
  * "Error messages"); after a save the screen is left, and the overview below reads again
- * (`useReloadOnReturn`).
+ * (`useReloadOnReturn`). Every way out but a save or a delete asks before it drops changed input
+ * (`useDiscardChanges`, #756).
  */
 import type { Property } from '@nordbrise/home-core';
 import { useContext, useState, type ReactNode } from 'react';
@@ -28,8 +29,15 @@ import {
   useAnnouncement,
 } from '../ui/save-failure';
 import { useSaveLock } from '../ui/save-lock';
+import { useDiscardChanges } from '../ui/use-discard-changes';
+import { useStoredInput } from '../ui/use-stored-input';
 import { addressIssueText } from './address-issue-message';
-import type { PropertyRecheck, PropertySaveOutcome } from './save-property';
+import {
+  propertyEditInput,
+  type PropertyEditInput,
+  type PropertyRecheck,
+  type PropertySaveOutcome,
+} from './save-property';
 
 /** Android's minimum touch target, as in `ActionButton`. */
 const MIN_TOUCH_TARGET = 48;
@@ -41,11 +49,8 @@ const ADDRESS_MIN_HEIGHT = 4 * 24;
 export const KEYBOARD_AVOIDING_TEST_ID = 'property-edit-keyboard-avoiding';
 export const FORM_SCROLL_TEST_ID = 'property-edit-form-scroll';
 
-/** What one save gets: the two fields as typed. */
-export interface PropertyEditInput {
-  readonly name: string;
-  readonly address: string;
-}
+/** The fields compared with what is stored. */
+const PROPERTY_EDIT_FIELDS = ['name', 'address'] as const;
 
 /** Props of `EditPropertyForm`. */
 export interface EditPropertyFormProps {
@@ -55,13 +60,16 @@ export interface EditPropertyFormProps {
   readonly save: (input: PropertyEditInput) => PropertySaveOutcome;
   /** "Neu laden": checks whether the stored Property holds the input after an uncertain save. */
   readonly recheck: (input: PropertyEditInput) => PropertyRecheck;
-  /** Leaves the screen, once: after a save, or when `recheck` finds it saved or gone. */
+  /** What is stored now, or null if nobody can say; read after a save that did not succeed. */
+  readonly readStored: () => PropertyEditInput | null;
+  /** Leaves the screen, once: after a save, or when `recheck` finds it saved. */
   readonly leave: () => void;
   /**
    * "Zuhause löschen" (#37): starts the delete flow with its dialog. Left out, the form shows no
-   * such button. Hidden like "Speichern" while no write may follow.
+   * such button. Hidden like "Speichern" while no write may follow. It gets `allowLeaving`, to call
+   * before leaving once the Property is deleted: there is nothing left to save the input in.
    */
-  readonly onDelete?: () => void;
+  readonly onDelete?: (allowLeaving: () => void) => void;
 }
 
 /** The form; it keeps the typed name and address across tries, so a retry never loses input. */
@@ -69,20 +77,33 @@ export function EditPropertyForm({
   property,
   save,
   recheck,
+  readStored,
   leave,
   onDelete,
 }: EditPropertyFormProps) {
   const { t } = useTranslation();
-  const [name, setName] = useState(property.name);
-  const [address, setAddress] = useState(property.address ?? '');
-  const lock = useSaveLock<PropertySaveOutcome>({ leave });
+  const [start] = useState(() => propertyEditInput(property));
+  const [name, setName] = useState(start.name);
+  const [address, setAddress] = useState(start.address);
+  const stored = useStoredInput({ start, fields: PROPERTY_EDIT_FIELDS, read: readStored });
+  const lock = useSaveLock<PropertySaveOutcome>({
+    leave: () => {
+      allowLeaving();
+      leave();
+    },
+  });
   const { outcome, failure } = lock;
+  const allowLeaving = useDiscardChanges({
+    changed: lock.maybeSaved || stored.differsFrom({ name, address }),
+    maybeSaved: lock.maybeSaved,
+  });
 
   const submit = () => {
     if (!lock.mayWrite()) return;
     const result = save({ name, address });
     lock.show(result);
     if (result.kind === 'saved') lock.leaveOnce();
+    else stored.readAgain();
   };
 
   const changeName = (typed: string) => {
@@ -100,7 +121,12 @@ export function EditPropertyForm({
     }
   };
 
-  const reload = () => lock.recheck(() => recheck({ name, address }));
+  const reload = () =>
+    lock.recheck(() => {
+      const checked = recheck({ name, address });
+      if (checked.kind === 'not-saved') stored.readAgain();
+      return checked;
+    });
 
   const issueDeps = { t, formatNumber: format.number };
   const nameIssue =
@@ -173,7 +199,10 @@ export function EditPropertyForm({
       {lock.writesHidden ? null : <ActionButton label={t('propertyEdit.save')} onPress={submit} />}
 
       {lock.writesHidden || onDelete === undefined ? null : (
-        <ActionButton label={t('cascadeDelete.deleteProperty')} onPress={onDelete} />
+        <ActionButton
+          label={t('cascadeDelete.deleteProperty')}
+          onPress={() => onDelete(allowLeaving)}
+        />
       )}
     </KeyboardAwareScroll>
   );

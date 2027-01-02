@@ -3,11 +3,13 @@ import { DatabaseError } from '@nordbrise/home-core';
 
 import {
   createRoomOnFloor,
+  readStoredName,
   recheckCreatedRoom,
   recheckRenamedRoom,
   renameRoom,
   RoomInputRejectedError,
 } from '../../../features/rooms/save-room';
+import { EntryDeletedError } from '../../../services/data-access/entry-deleted';
 import {
   syntheticFloor,
   syntheticProperty,
@@ -177,6 +179,24 @@ describe('recheckCreatedRoom', () => {
   });
 });
 
+describe('readStoredName', () => {
+  it('reads the stored name', () => {
+    expect(readStoredName(() => ({ name: 'Küche' }), '')).toBe('Küche');
+  });
+
+  it.each(['', null] as const)('answers %j while nothing is there, as asked', (ifMissing) => {
+    expect(readStoredName(() => null, ifMissing)).toBe(ifMissing);
+  });
+
+  it('answers null after a failed read, also for a new entry', () => {
+    const find = () => {
+      throw new DatabaseError({ code: 'read-failed', entity: 'room' });
+    };
+
+    expect(readStoredName(find, '')).toBeNull();
+  });
+});
+
 describe('recheckRenamedRoom', () => {
   it('finds it saved when the room holds the typed name, cleaned as home-core stores it', () => {
     expect(
@@ -196,10 +216,10 @@ describe('recheckRenamedRoom', () => {
     ).toEqual({ kind: 'not-saved' });
   });
 
-  it('leaves when the room is gone', () => {
+  it('says that the room is deleted, not that it can be left (#756)', () => {
     expect(
       recheckRenamedRoom(store().access.repositories, { roomId: MISSING_ID, name: 'Küche' }),
-    ).toEqual({ kind: 'leave' });
+    ).toEqual({ kind: 'failed', error: new EntryDeletedError() });
   });
 
   it('returns a failed read as failed', () => {

@@ -1,7 +1,12 @@
 import { describe, expect, it } from '@jest/globals';
 import { DatabaseError } from '@nordbrise/home-core';
 
-import { recheckProperty, saveProperty } from '../../../features/property-edit/save-property';
+import {
+  readStoredPropertyEdit,
+  recheckProperty,
+  saveProperty,
+} from '../../../features/property-edit/save-property';
+import { EntryDeletedError } from '../../../services/data-access/entry-deleted';
 import { syntheticProperty } from '../../../test-support/fake-read-access';
 import { fakePropertyEditStore } from '../../../test-support/fake-property-edit-store';
 
@@ -125,6 +130,24 @@ describe('saveProperty', () => {
   });
 });
 
+describe('readStoredPropertyEdit', () => {
+  it('reads name and address as the form shows them, an empty address for none', () => {
+    const read = (address: string | null) =>
+      readStoredPropertyEdit(storeWithHouse(address).access.repositories, HOUSE_ID);
+
+    expect(read('Musterweg 1')).toEqual({ name: 'Haus Muster', address: 'Musterweg 1' });
+    expect(read(null)).toEqual({ name: 'Haus Muster', address: '' });
+  });
+
+  it('answers null if the property is gone or cannot be read', () => {
+    const store = storeWithHouse();
+    expect(readStoredPropertyEdit(store.access.repositories, MISSING_ID)).toBeNull();
+
+    store.queueReadFailure(new DatabaseError({ code: 'read-failed', entity: 'property' }));
+    expect(readStoredPropertyEdit(store.access.repositories, HOUSE_ID)).toBeNull();
+  });
+});
+
 describe('recheckProperty', () => {
   const typed = { propertyId: HOUSE_ID, name: 'Haus Muster', address: 'Musterweg 1' };
 
@@ -162,11 +185,14 @@ describe('recheckProperty', () => {
     expect(outcome).toEqual({ kind: 'not-saved' });
   });
 
-  it('leaves when the property is gone', () => {
+  it('says that the property is deleted, not that it can be left (#756)', () => {
     const store = storeWithHouse();
     store.trash(HOUSE_ID);
 
-    expect(recheckProperty(store.access.repositories, typed)).toEqual({ kind: 'leave' });
+    expect(recheckProperty(store.access.repositories, typed)).toEqual({
+      kind: 'failed',
+      error: new EntryDeletedError(),
+    });
   });
 
   it('returns a failed read as failed and writes nothing', () => {

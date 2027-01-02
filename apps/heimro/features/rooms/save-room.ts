@@ -13,6 +13,7 @@ import {
   type ValidationIssue,
 } from '@nordbrise/home-core';
 
+import { EntryDeletedError } from '../../services/data-access/entry-deleted';
 import type { Repositories } from '../../services/data-access/guarded-repositories';
 import type { SaveRecheck } from '../ui/save-lock';
 
@@ -25,10 +26,11 @@ export type RoomSaveOutcome =
   | { readonly kind: 'failed'; readonly error: unknown };
 
 /**
- * What "Neu laden" found (`SaveRecheck`): the save landed (`saved`) or the row it belongs to is
+ * What "Neu laden" found (`SaveRecheck`): the save landed (`saved`) or what a new row belongs to is
  * gone (`leave`), so the screen below shows the current state; the input is not what is stored
  * (`not-saved`); or, where the stored state cannot tell (`stay`), the input is saved again; or the
- * read failed.
+ * read failed. A rename whose row is deleted is `failed` with `EntryDeletedError`: the form says so
+ * and keeps the input (#756).
  */
 export type RoomRecheck = SaveRecheck;
 
@@ -118,9 +120,9 @@ export function recheckCreatedRoom(
 }
 
 /**
- * After an uncertain or refused rename: `leave` if the Room is gone; `saved` if it already holds
- * the typed name, so the earlier try landed; `not-saved` otherwise, and saving the name again is
- * safe.
+ * After an uncertain or refused rename: `failed` with `EntryDeletedError` if the Room is gone;
+ * `saved` if it already holds the typed name, so the earlier try landed; `not-saved` otherwise, and
+ * saving the name again is safe.
  */
 export function recheckRenamedRoom(
   repositories: Pick<Repositories, 'room'>,
@@ -128,7 +130,7 @@ export function recheckRenamedRoom(
 ): RoomRecheck {
   return readSafely(() => {
     const stored = repositories.room.findById(request.roomId);
-    if (stored === null) return { kind: 'leave' };
+    if (stored === null) return { kind: 'failed', error: new EntryDeletedError() };
     return holdsName(stored, request.name) ? { kind: 'saved' } : { kind: 'not-saved' };
   });
 }
@@ -141,6 +143,24 @@ export function recheckRenamedRoom(
 function holdsName(stored: Room, typed: string): boolean {
   const cleaned = checkRoomPatch({ name: typed });
   return cleaned.ok && cleaned.value.name === stored.name;
+}
+
+/**
+ * The stored name of the Room, Floor or Wall that `find` reads, as the form would show it now.
+ * While nothing is there it is `ifMissing`: empty for a new one, null (nobody can say) for a rename.
+ * Null after a failed read too. Never throws: the save and "Neu laden" are what explains such an
+ * error.
+ */
+export function readStoredName(
+  find: () => { readonly name: string } | null,
+  ifMissing: '' | null,
+): string | null {
+  try {
+    const stored = find();
+    return stored === null ? ifMissing : stored.name;
+  } catch {
+    return null;
+  }
 }
 
 /** Runs the reads of a recheck; a thrown error comes back as `failed`. */

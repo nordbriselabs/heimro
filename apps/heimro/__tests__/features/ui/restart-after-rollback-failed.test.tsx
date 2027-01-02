@@ -18,6 +18,8 @@ jest.mock('expo-router', () => ({
   useFocusEffect: jest.requireActual<typeof import('../../../test-support/fake-focus')>(
     '../../../test-support/fake-focus',
   ).fakeUseFocusEffect,
+  // Nothing to hold back without a navigator; leaving-forms.test.tsx tests the question with one.
+  usePreventRemove: () => () => undefined,
 }));
 
 const HOUSE_ID = '01900000-0000-7000-8000-0000000000a1';

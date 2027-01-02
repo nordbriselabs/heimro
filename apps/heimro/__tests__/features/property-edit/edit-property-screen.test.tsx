@@ -30,6 +30,8 @@ jest.mock('expo-router', () => ({
   useFocusEffect: jest.requireActual<typeof import('../../../test-support/fake-focus')>(
     '../../../test-support/fake-focus',
   ).fakeUseFocusEffect,
+  // Nothing to hold back without a navigator; leaving-forms.test.tsx tests the question with one.
+  usePreventRemove: () => () => undefined,
 }));
 
 const HOUSE_ID = '01900000-0000-7000-8000-0000000000a1';
@@ -316,7 +318,7 @@ describe('EditPropertyScreen', () => {
     expect(screen.getByRole('button', { name: SAVE })).toBeOnTheScreen();
   });
 
-  it('goes back when "Neu laden" finds the property gone', async () => {
+  it('says on "Neu laden" that the property is deleted, and keeps the input (#756)', async () => {
     const store = storeWithHouse();
     await renderScreen(store.access);
     // Moved to the trash on another screen while this one was open.
@@ -329,7 +331,10 @@ describe('EditPropertyScreen', () => {
 
     await fireEvent.press(screen.getByRole('button', { name: 'Neu laden' }));
 
-    expect(router.back).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('header', { name: 'Eintrag gelöscht' })).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: SAVE })).toBeNull();
+    expect(valueOf(NAME)).toBe('Wohnung');
+    expect(router.back).not.toHaveBeenCalled();
   });
 
   it('after a failed rollback asks for a restart and offers no way to save again', async () => {
