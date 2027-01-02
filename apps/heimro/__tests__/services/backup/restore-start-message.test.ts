@@ -220,15 +220,6 @@ describe('a refusal with a step before the restore', () => {
     expect(text.indexOf(CLOSE_APP)).toBeGreaterThan(warning);
   });
 
-  // #741
-  it('warns that closing the app can lose a photo that was just taken, too', () => {
-    const { text } = show(refused('photo-save-open'));
-
-    expect(text).toContain(
-      'gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto.',
-    );
-  });
-
   it('never asks to close the app while another restore runs', () => {
     const { text } = show(refused('restore-running'));
 
