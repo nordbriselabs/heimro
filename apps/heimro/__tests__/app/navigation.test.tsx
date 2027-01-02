@@ -147,6 +147,7 @@ jest.mock('../../services/data-access/live-data-access', () => {
           root: { entity: 'room', id: '01900000-0000-7000-8000-0000000000e1' },
           deletedAt: 1_700_000_000_000,
           counts: { room: 1, wall: 2 },
+          labelPhotos: 0,
           label: { kind: 'name', name: 'Abstellraum' },
         },
       ]);

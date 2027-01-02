@@ -26,7 +26,7 @@ function group(
   label: TrashGroupListItem['label'],
   counts: TrashGroupListItem['counts'] = { [entity]: 1 },
 ): TrashGroupListItem {
-  return { root: { entity, id: ROOM_ID }, deletedAt: TAKEN_AT, counts, label };
+  return { root: { entity, id: ROOM_ID }, deletedAt: TAKEN_AT, counts, labelPhotos: 0, label };
 }
 
 function accessWith(groups: readonly TrashGroupListItem[]) {
@@ -93,6 +93,12 @@ describe('trashGroupTitle', () => {
     const photo = group('photo', { kind: 'photo', stage: 'shell', takenAt: TAKEN_AT });
 
     expect(trashGroupTitle(photo, t)).toBe(`Foto vom ${format.date(TAKEN_AT)}, Rohbau`);
+  });
+
+  it('names a label photo as "Etikett" with its date (ADR-0062)', () => {
+    const photo = group('photo', { kind: 'photo', stage: 'label', takenAt: TAKEN_AT });
+
+    expect(trashGroupTitle(photo, t)).toBe(`Foto vom ${format.date(TAKEN_AT)}, Etikett`);
   });
 
   it('names a photo without a readable date by its stage only', () => {

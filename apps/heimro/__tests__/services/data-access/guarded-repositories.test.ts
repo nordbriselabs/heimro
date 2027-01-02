@@ -215,6 +215,12 @@ const METHODS: readonly {
   },
   {
     repository: 'trash',
+    method: 'previewCascade',
+    access: 'read',
+    args: [{ entity: 'room', id: ID }],
+  },
+  {
+    repository: 'trash',
     method: 'moveToTrash',
     access: 'write',
     args: [{ entity: 'room', id: ID }],

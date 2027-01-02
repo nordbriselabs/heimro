@@ -1,7 +1,9 @@
-import { asc, eq, isNotNull, sql } from 'drizzle-orm';
+import { asc, eq, isNotNull, ne, sql } from 'drizzle-orm';
 import {
   checkPhotoInput,
   checkPhotoPatch,
+  checkStageChange,
+  LABEL_STAGE,
   PHOTO_STAGES,
   type Photo,
   type PhotoInput,
@@ -29,6 +31,12 @@ import { trashEntryPoints } from './trash-entry';
 
 /** The order of every list: oldest moment first, equal ones by creation and then by ID. */
 const LIST_ORDER = [asc(photo.takenAt), asc(photo.createdAt), asc(photo.id)];
+
+/**
+ * Leaves label photos out of a list (ADR-0062 §4). Only the exact value: a photo with a stage this
+ * version does not know stays in the result, so the read fails on it instead of hiding it.
+ */
+const IS_NO_LABEL = ne(photo.stage, LABEL_STAGE);
 
 /** A parent column a list filters by. */
 type ParentColumn = typeof photo.propertyId | typeof photo.roomId | typeof photo.wallId;
@@ -90,8 +98,9 @@ export interface PhotoRepository {
 
   /**
    * Every active Photo of the Property `propertyId`, at every level: its own, its Rooms' and
-   * their Walls'. Ordered by `takenAt`, then `createdAt`, then `id`, each ascending. Empty if there
-   * is none or the Property is missing; the Property itself is not checked.
+   * their Walls'. Label photos are left out of every list (stage `label`, ADR-0062 §4). Ordered by
+   * `takenAt`, then `createdAt`, then `id`, each ascending. Empty if there is none or the Property
+   * is missing; the Property itself is not checked.
    *
    * @throws {DatabaseError} as `findById`.
    */
@@ -111,9 +120,9 @@ export interface PhotoRepository {
    * one query for the whole Room (#141), so the room detail needs no read per Wall. The newest is
    * the last in the order of `listByWall`: the latest `takenAt`, then the latest `createdAt`, then
    * the highest `id`. Photos in the trash count as not there; the Room's own Photos (`wallId`
-   * null) are left out. A Wall without active Photos has no entry. Ordered by `wallId`. Empty if
-   * there is none or the Room is missing; neither the Room nor the Walls are checked, so the
-   * caller matches the entries to the Walls it shows.
+   * null) and label photos (ADR-0062 §4) are left out. A Wall without other active Photos has no
+   * entry. Ordered by `wallId`. Empty if there is none or the Room is missing; neither the Room nor
+   * the Walls are checked, so the caller matches the entries to the Walls it shows.
    *
    * Only the newest Photo of each Wall is returned and so has its `stage` checked; an unknown
    * stage of an older one does not fail the read.
@@ -129,7 +138,9 @@ export interface PhotoRepository {
    * that changes no value writes nothing. Like every `update`, it checks only the row itself, not
    * its parents.
    *
-   * @returns The stored Photo, or every invalid field; then nothing is written.
+   * @returns The stored Photo, or every invalid field; then nothing is written. A `stage` that
+   *   would make a label photo another one or the other way round is `unknownValue` with the stages
+   *   the Photo can have (ADR-0062 §3), reported once every field is valid on its own.
    * @throws {DatabaseError} `entity-not-found` or `entity-deleted` if `id` is missing or in the
    *   trash; `unknown-enum-value` if the stored `stage` is one this version does not know, even if
    *   `patch` sets a known one. Nothing is written after either. `write-failed` or
@@ -149,8 +160,8 @@ export interface PhotoRepository {
    * consistent (`requireActiveAssignment`). The Photo may belong to the Property, a Room or a
    * Wall. Only `null` clears the cover: `undefined` from an untyped caller is refused as
    * `invalidId` like any ID that is no string. The stored Photo is neither written nor returned,
-   * so its `stage` is not checked: a Photo whose stored stage this version does not know can be
-   * the cover.
+   * so its `stage` is only compared with `label`: a Photo whose stored stage this version does not
+   * know can be the cover.
    *
    * @returns The stored Property. No `Result`, since there is no input to validate.
    * @throws {EntityWriteRejectedError} `invalidId` (`property` or `photo`, `id`) for an ID that is
@@ -158,9 +169,9 @@ export interface PhotoRepository {
    * @throws {DatabaseError} `entity-not-found` or `entity-deleted` naming the `property`, the
    *   `photo` or the first row of the Photo's chain that is missing or in the trash (`wall`,
    *   `room`, `floor`, `property`). `assignment-mismatch` (`property`, `cover_photo_id`) for a
-   *   Photo of another Property; (`photo`, `room_id` or `property_id`) for a Photo whose stored
-   *   chain is inconsistent. Nothing is written after either. `write-failed` or `rollback-failed`
-   *   from the write transaction.
+   *   Photo of another Property or a label photo (ADR-0062 §4); (`photo`, `room_id` or
+   *   `property_id`) for a Photo whose stored chain is inconsistent. Nothing is written after
+   *   either. `write-failed` or `rollback-failed` from the write transaction.
    */
   setCoverPhoto(propertyId: EntityId, photoId: EntityId | null): Property;
 
@@ -216,7 +227,7 @@ export function createPhotoRepository(context: RepositoryContext): PhotoReposito
       context.db
         .select(entityColumns(photo))
         .from(photo)
-        .where(whereActive(photo, eq(parentColumn, parentId)))
+        .where(whereActive(photo, eq(parentColumn, parentId), IS_NO_LABEL))
         .orderBy(...LIST_ORDER)
         .all(),
     );
@@ -270,7 +281,9 @@ export function createPhotoRepository(context: RepositoryContext): PhotoReposito
               ),
             })
             .from(photo)
-            .where(whereActive(photo, eq(photo.roomId, roomId), isNotNull(photo.wallId))),
+            .where(
+              whereActive(photo, eq(photo.roomId, roomId), isNotNull(photo.wallId), IS_NO_LABEL),
+            ),
         );
         return context.db
           .with(ranked)
@@ -292,10 +305,13 @@ export function createPhotoRepository(context: RepositoryContext): PhotoReposito
       if (!checked.ok) return checked;
       const stored = writeTransaction(context, (writer) => {
         // First, so a Photo whose stored stage this version does not know is never changed.
-        toPhoto(readActiveRow(writer, 'photo', id));
-        return toPhoto(updateEntity(writer, 'photo', id, checked.value).row);
+        const current = toPhoto(readActiveRow(writer, 'photo', id));
+        const stageChange = checkStageChange(current.stage, checked.value.stage);
+        if (!stageChange.ok) return stageChange;
+        const row = toPhoto(updateEntity(writer, 'photo', id, checked.value).row);
+        return { ok: true as const, value: row };
       });
-      return { ok: true, value: stored };
+      return stored;
     },
 
     setCoverPhoto(propertyId, photoId) {
@@ -305,7 +321,7 @@ export function createPhotoRepository(context: RepositoryContext): PhotoReposito
         // Strictly `null`: `undefined` reaches `readActiveRow` and is refused as `invalidId`.
         if (photoId !== null) {
           const stored = readActiveRow(writer, 'photo', photoId);
-          if (stored.propertyId !== propertyId) {
+          if (stored.propertyId !== propertyId || stored.stage === LABEL_STAGE) {
             throw assignmentMismatch('property', property.coverPhotoId.name);
           }
           requireActiveAssignment(writer, 'photo', stored);

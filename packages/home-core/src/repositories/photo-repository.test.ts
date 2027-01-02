@@ -1,6 +1,13 @@
 import { eq, sql } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { Photo, PhotoInput, PhotoPatch, PhotoStage } from '../entities/photo';
+import {
+  BUILDING_STAGES,
+  type BuildingStage,
+  type Photo,
+  type PhotoInput,
+  type PhotoPatch,
+  type PhotoStage,
+} from '../entities/photo';
 import type { PropertyPatch } from '../entities/property';
 import { changeLog } from '../schema/change-log';
 import { photo, property } from '../schema/tables';
@@ -89,7 +96,11 @@ describe('PhotoRepository', () => {
     valueOf(photos.create(id, wallPhoto(id, input)));
 
   /** Stores a photo with `stage` past the write helpers, as a newer app version could have. */
-  const seedStoredStage = (id: EntityId, stage: string): void => {
+  const seedStoredStage = (
+    id: EntityId,
+    stage: string,
+    wallId: EntityId | null = WALL_ID,
+  ): void => {
     opened.client
       .prepare(
         `INSERT INTO photo (id, property_id, room_id, wall_id, file_path, width_px, height_px,
@@ -100,7 +111,7 @@ describe('PhotoRepository', () => {
         id,
         PROPERTY_ID,
         ROOM_ID,
-        WALL_ID,
+        wallId,
         filePathOf(id),
         stage,
         TAKEN_AT,
@@ -324,10 +335,24 @@ describe('PhotoRepository', () => {
       expect(opened.client.inTransaction).toBe(false);
     });
 
+    // ADR-0062 §3: only setting the label of a material creates a label photo.
+    it('refuses the stage label from an untyped caller and writes nothing', () => {
+      const before = contents();
+
+      const input = wallPhoto(PHOTO_A, { stage: 'label' as BuildingStage });
+      const result = photos.create(PHOTO_A, input);
+
+      expect(result).toMatchObject({
+        ok: false,
+        error: { issues: [{ field: 'stage', code: 'unknownValue' }] },
+      });
+      expect(contents()).toEqual(before);
+    });
+
     it('refuses an unknown stage from an untyped caller as unknownEnumValue, and writes nothing', () => {
       const before = contents();
 
-      const error = rejectionOf(() => addPhoto(PHOTO_A, { stage: 'rohbau' as PhotoStage }));
+      const error = rejectionOf(() => addPhoto(PHOTO_A, { stage: 'rohbau' as BuildingStage }));
 
       expect(error).toMatchObject({ code: 'unknownEnumValue', entity: 'photo', column: 'stage' });
       expect(contents()).toEqual(before);
@@ -606,6 +631,15 @@ describe('PhotoRepository', () => {
       },
     );
 
+    // ADR-0062 §4. A label photo has no wall; the one on WALL could only come from foreign data.
+    it.each(LISTS)('%s leaves out label photos', (_name, _column, parentId, list) => {
+      addPhoto(PHOTO_A);
+      seedStoredStage(PHOTO_B, 'label');
+      seedStoredStage(PHOTO_C, 'label', null);
+
+      expect(idsOf(list(parentId))).toEqual([PHOTO_A]);
+    });
+
     const NON_STRING_CASES = LISTS.flatMap(([name, column, , list]) =>
       NON_STRING_IDS.map(([idCase, id]) => [name, idCase, column, list, id] as const),
     );
@@ -742,6 +776,56 @@ describe('PhotoRepository', () => {
       });
       expect(contents()).toEqual(before);
       expect(opened.client.inTransaction).toBe(false);
+    });
+
+    // ADR-0062 §3: a label never becomes a wall photo, nor the other way round.
+    it('refuses to make a wall photo a label photo and writes nothing', () => {
+      const before = contents();
+
+      expect(photos.update(PHOTO_A, { stage: 'label', note: 'Neu' })).toEqual({
+        ok: false,
+        error: {
+          kind: 'validation',
+          issues: [
+            {
+              field: 'stage',
+              code: 'unknownValue',
+              allowed: ['shell', 'before_plaster', 'finished'],
+            },
+          ],
+        },
+      });
+      expect(contents()).toEqual(before);
+      expect(opened.client.inTransaction).toBe(false);
+    });
+
+    it.each(BUILDING_STAGES)(
+      'refuses to make a label photo one of stage %s and writes nothing',
+      (stage) => {
+        seedStoredStage(PHOTO_B, 'label', null);
+        const before = contents();
+
+        expect(photos.update(PHOTO_B, { stage, takenAt: TAKEN_AT + 1 })).toEqual({
+          ok: false,
+          error: {
+            kind: 'validation',
+            issues: [{ field: 'stage', code: 'unknownValue', allowed: ['label'] }],
+          },
+        });
+        expect(contents()).toEqual(before);
+      },
+    );
+
+    it('changes the moment of a label photo, which keeps its stage', () => {
+      seedStoredStage(PHOTO_B, 'label', null);
+
+      expect(
+        valueOf(photos.update(PHOTO_B, { stage: 'label', takenAt: TAKEN_AT + 1 })),
+      ).toMatchObject({ stage: 'label', takenAt: TAKEN_AT + 1 });
+      expect(valueOf(photos.update(PHOTO_B, { takenAt: TAKEN_AT }))).toMatchObject({
+        stage: 'label',
+        takenAt: TAKEN_AT,
+      });
     });
 
     it('refuses an unknown stage from an untyped caller as unknownEnumValue, and writes nothing', () => {
@@ -898,6 +982,14 @@ describe('PhotoRepository', () => {
             roomId: FOREIGN_ROOM_ID,
             wallId: FOREIGN_WALL_ID,
           });
+          return PHOTO_B;
+        },
+        { code: 'assignment-mismatch', entity: 'property', column: 'cover_photo_id' },
+      ],
+      [
+        'a label photo (ADR-0062 §4)',
+        (): EntityId => {
+          seedStoredStage(PHOTO_B, 'label', null);
           return PHOTO_B;
         },
         { code: 'assignment-mismatch', entity: 'property', column: 'cover_photo_id' },

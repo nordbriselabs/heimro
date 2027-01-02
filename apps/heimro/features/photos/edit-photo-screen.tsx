@@ -21,8 +21,14 @@ export function editPhotoHref(photoId: string) {
   return { pathname: EDIT_PHOTO_ROUTE, params: { photoId } } as const;
 }
 
-/** Module level, so the screen's lookup runs once per ID, not on every render. */
-const findPhoto: FindEntity<Photo> = (repositories, id) => repositories.photo.findById(id);
+/**
+ * Module level, so the screen's lookup runs once per ID, not on every render. Null for a label
+ * photo too: it belongs to its material and has neither a building stage nor a note (ADR-0062).
+ */
+const findPhoto: FindEntity<Photo> = (repositories, id) => {
+  const photo = repositories.photo.findById(id);
+  return photo?.stage === 'label' ? null : photo;
+};
 
 /** Props of `EditPhotoScreen`. */
 export interface EditPhotoScreenProps {

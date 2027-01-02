@@ -13,6 +13,7 @@ import type { MigratedDatabase } from '../database/types';
 import { readRows } from '../repositories/reads';
 import { SYNCED_ENTITIES, type Timestamp } from '../sync';
 import { refuseNonStringId } from './entity-writes';
+import { countLabelPhotos } from './label-photos';
 import { readGroup, readTrashState, type GroupReader, type PurgeGroupRoot } from './purge-group';
 import { asTimestamp } from './trash-groups';
 import type { CascadeCounts } from './trash-cascade';
@@ -27,6 +28,11 @@ export interface TrashGroupSummary {
   readonly deletedAt: Timestamp | null;
   /** How many members each table holds, the root included; tables without members left out. */
   readonly counts: CascadeCounts;
+  /**
+   * How many of the photos in `counts.photo` are label photos (ADR-0062 §4): a dialog names them on
+   * their own, never as photos. The purge does not compare this number.
+   */
+  readonly labelPhotos: number;
 }
 
 /**
@@ -52,6 +58,7 @@ export function describeTrashGroup(db: MigratedDatabase, root: PurgeGroupRoot): 
     root: { entity: root.entity, id: root.id },
     deletedAt: asTimestamp(state?.deletedAt),
     counts,
+    labelPhotos: countLabelPhotos(reader, group.members.get('photo') ?? []),
   };
 }
 

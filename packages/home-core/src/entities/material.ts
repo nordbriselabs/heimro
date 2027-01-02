@@ -10,6 +10,10 @@ export const MATERIAL_CATEGORIES = Object.freeze([
   'flooring',
   'wallpaper',
   'other',
+  // Added with migration 0008 (ADR-0062 §1), after the values of 0002.
+  'grout_sealant',
+  'plaster',
+  'wood_finish',
 ] as const);
 
 /** One of `MATERIAL_CATEGORIES`. */

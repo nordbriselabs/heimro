@@ -30,7 +30,7 @@ import { CONTACT_TRADES } from '../entities/contact';
 import { DOCUMENT_FILE_TYPES } from '../entities/document';
 import { EVENT_KINDS } from '../entities/event';
 import { MATERIAL_CATEGORIES } from '../entities/material';
-import { PHOTO_STAGES } from '../entities/photo';
+import { BUILDING_STAGES } from '../entities/photo';
 import { createUuidV7Generator, type RandomValues } from '../uuid';
 import { quoted, type RawRow } from './upgrade-fixtures';
 
@@ -489,7 +489,7 @@ function fillHierarchy(generation: Generation, counts: MeasurementCounts): void 
         file_path: `photo/${id}.jpg`,
         width_px: 4032,
         height_px: 3024,
-        stage: random.pick(PHOTO_STAGES),
+        stage: random.pick(BUILDING_STAGES),
         taken_at: createdAt - random.int(30 * DAY_MS),
         note: random.chance(0.3) ? random.words(5, 30) : null,
       };

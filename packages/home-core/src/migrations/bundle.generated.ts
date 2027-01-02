@@ -51,5 +51,11 @@ export const bundledMigrations: readonly Migration[] = [
     "name": "document_kind",
     "sql": "ALTER TABLE `document` ADD `kind` text DEFAULT 'other' NOT NULL;",
     "checksum": "d487b6d62058b851bccd84f74d6c6bd497f2c59ad86f60352fbb4f948e648fe1"
+  },
+  {
+    "version": 8,
+    "name": "label_stage_material_categories",
+    "sql": "-- Comment-only migration (ADR-0062 section 2).\n-- It changes no table and no row. It raises the schema version to 8 because from this version on\n-- photo.stage may hold 'label', and material.category may hold 'grout_sealant', 'plaster' and\n-- 'wood_finish'. An older app then rejects a database or backup that may hold them as newer.\n",
+    "checksum": "8c9373ec705892b8519030d024dcee6b855ab8b5efb83cb8dcef53d73a055068"
   }
 ];

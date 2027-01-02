@@ -1,5 +1,5 @@
 /** Choosing a photo's stage (spec F2, `photo.stage`), in "Foto bearbeiten" and the save step. */
-import { PHOTO_STAGES, type PhotoStage } from '@nordbrise/home-core';
+import { BUILDING_STAGES, type BuildingStage, type PhotoStage } from '@nordbrise/home-core';
 import { useTranslation } from 'react-i18next';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -11,17 +11,17 @@ export interface StageChoiceProps {
   /** The name of the whole group for a screen reader. */
   readonly label: string;
   readonly stage: PhotoStage;
-  readonly onChoose: (stage: PhotoStage) => void;
+  readonly onChoose: (stage: BuildingStage) => void;
   /** Shows the choice without letting it change. */
   readonly disabled?: boolean;
 }
 
-/** One radio button per stage. */
+/** One radio button per building stage; `label` is never a choice (ADR-0062 §4). */
 export function StageChoice({ label, stage, onChoose, disabled = false }: StageChoiceProps) {
   const { t } = useTranslation();
   return (
     <View accessibilityRole="radiogroup" accessibilityLabel={label} style={styles.stages}>
-      {PHOTO_STAGES.map((option) => {
+      {BUILDING_STAGES.map((option) => {
         const selected = option === stage;
         const name = t(`photoStage.${option}`);
         return (

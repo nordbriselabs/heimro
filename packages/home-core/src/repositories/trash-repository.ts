@@ -3,8 +3,10 @@ import type { PurgeGroupRoot } from '../store/purge-group';
 import {
   countCascade,
   moveToTrash,
+  previewCascade,
   refuseNonCascadeRoot,
   type CascadeCounts,
+  type CascadePreview,
   type CascadeRoot,
 } from '../store/trash-cascade';
 import { listTrashGroupsForScreen, type TrashGroupListItem } from '../store/trash-group-list';
@@ -37,6 +39,14 @@ export interface TrashRepository {
    * @throws {Error} before any SQL if `root.entity` is no cascade root (a programmer error).
    */
   countCascade(root: CascadeRoot): CascadeCounts;
+
+  /**
+   * `countCascade` with the number of label photos among the photos (ADR-0062 §4), for a dialog
+   * that names them on their own: "Fotos" are `counts.photo` without `labelPhotos`. Reads only.
+   *
+   * @throws {DatabaseError} / {EntityWriteRejectedError} / {Error} as `countCascade`.
+   */
+  previewCascade(root: CascadeRoot): CascadePreview;
 
   /**
    * Moves `root` and its cascade to the trash in one write transaction: every row with
@@ -102,6 +112,10 @@ export function createTrashRepository(context: RepositoryContext): TrashReposito
       return countCascade(context.db, root);
     },
 
+    previewCascade(root) {
+      return previewCascade(context.db, root);
+    },
+
     moveToTrash(root) {
       refuseNonCascadeRoot(root);
       return writeTransaction(context, (writer) => moveToTrash(writer, root));
@@ -126,7 +140,12 @@ export function createTrashRepository(context: RepositoryContext): TrashReposito
 }
 
 // Re-exported for the public API (`./index.ts`).
-export type { CascadeCounts, CascadeRoot, CascadeRootEntity } from '../store/trash-cascade';
+export type {
+  CascadeCounts,
+  CascadePreview,
+  CascadeRoot,
+  CascadeRootEntity,
+} from '../store/trash-cascade';
 export type { ClearedAssignment, RestoreOutcome } from '../store/trash-restore';
 export type { TrashGroupSummary } from '../store/trash-group-summary';
 export type { TrashGroupLabel, TrashGroupListItem } from '../store/trash-group-list';

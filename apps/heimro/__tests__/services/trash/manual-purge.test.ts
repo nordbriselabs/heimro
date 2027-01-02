@@ -41,6 +41,7 @@ const CONFIRMED: TrashGroupSummary = {
   root: ROOT,
   deletedAt: 1_795_000_000_000,
   counts: { photo: 1 },
+  labelPhotos: 0,
 };
 const NOW_MS = 1_795_107_600_000;
 const clock = { now: () => new Date(NOW_MS) };

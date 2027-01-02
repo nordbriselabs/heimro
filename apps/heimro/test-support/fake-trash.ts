@@ -45,6 +45,9 @@ export function fakeTrash(
       if (countFailures.length > 0) throw countFailures.shift();
       return counts;
     },
+    previewCascade: () => {
+      throw new Error('not faked: fakeTrash has no previewCascade');
+    },
     moveToTrash: (root) => {
       calls.push(`move ${root.entity} ${root.id}`);
       if (moveFailures.length > 0) throw moveFailures.shift();
@@ -107,6 +110,7 @@ export function fakeTrashList(groups: readonly TrashGroupListItem[]): FakeTrashL
   };
   const repository: TrashRepository = {
     countCascade: notFaked,
+    previewCascade: notFaked,
     moveToTrash: notFaked,
     restore: (root) => {
       restoreCalls.push(root);
@@ -130,7 +134,8 @@ export function fakeTrashList(groups: readonly TrashGroupListItem[]): FakeTrashL
       if (group === undefined) {
         throw new DatabaseError({ code: 'entity-not-found', entity: root.entity, id: root.id });
       }
-      return { root: group.root, deletedAt: group.deletedAt, counts: group.counts };
+      const { deletedAt, counts, labelPhotos } = group;
+      return { root: group.root, deletedAt, counts, labelPhotos };
     },
     listGroups: () => {
       calls += 1;

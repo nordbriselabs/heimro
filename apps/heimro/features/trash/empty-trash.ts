@@ -290,6 +290,9 @@ function groupTitle(
     (group) => group.root.entity === root.entity && group.root.id === root.id,
   );
   return listed === undefined
-    ? trashGroupTitle({ root, deletedAt: null, counts: {}, label: { kind: 'none' } }, t)
+    ? trashGroupTitle(
+        { root, deletedAt: null, counts: {}, labelPhotos: 0, label: { kind: 'none' } },
+        t,
+      )
     : trashGroupTitle(listed, t);
 }

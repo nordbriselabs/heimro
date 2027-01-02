@@ -13,8 +13,8 @@
  * `fillVersionTwo` and then inserts into the tables of version 3. Only `fillVersionTwo` fills
  * versions 0 and 1 itself: it was merged before the two older seeds and stays as it is.
  * `fillVersionSix` calls `fillVersionThree` and adds rows that use `trash_group_id` (0004); the
- * migrations 0004 to 0006 added no table. A later migration adds its seed the same way. Synthetic
- * data only.
+ * migrations 0004 to 0006 added no table. `fillVersionSeven` calls `fillVersionSix`. A later
+ * migration adds its seed the same way. Synthetic data only.
  *
  * Not golden-backup fixtures for #58: the seeds of versions 1 and 2 fill the JSON columns of the
  * drawing tables, which have no registered Zod schema yet, so the R6 check of a backup would
@@ -759,6 +759,71 @@ export function fillVersionSix(client: Database.Database): void {
     { entity: 'document', entityId: 'document-3', op: 'insert', changedAt: CREATED_AT },
     { entity: 'device', entityId: 'device-trashed', op: 'delete', changedAt: DELETED_AT },
     { entity: 'document', entityId: 'document-trashed', op: 'delete', changedAt: DELETED_AT },
+  ];
+  for (const change of changes) insertRawRow(client, 'change_log', changeLogRow(change));
+}
+
+/** Every table of schema version 7 (migrations 0000–0007), except `schema_migration`. */
+export const VERSION_7_TABLES = VERSION_6_TABLES;
+
+/**
+ * Fills a database at schema version 7: everything of `fillVersionSix`, whose documents get the
+ * kind `other` by the DDL default, then what the upgrade test of migration 0008 (ADR-0062) needs
+ * on top – a wall photo in the stage `shell`, so every stage of version 7 is stored; a material of
+ * every category version 7 knew, with texts that name one of the later categories, so a migration
+ * that guessed from them would show; a material linked to a photo of a building stage, which stays
+ * one; and a material in the trash with its linked photo, each its own trash group; and an
+ * invoice.
+ */
+export function fillVersionSeven(client: Database.Database): void {
+  fillVersionSix(client);
+  insertRawRow(client, 'photo', {
+    ...photoRow('photo-shell', { room: 'room-1', wall: 'wall-1' }),
+    stage: 'shell',
+    note: 'Etikett der Farbe',
+  });
+  insertRawRow(client, 'photo', {
+    ...photoRow('photo-of-trashed-material', { room: 'room-1', wall: null }, true),
+    stage: 'finished',
+    trash_group_id: 'photo-of-trashed-material',
+  });
+  const material = (id: string, category: string, trashed = false): RawRow => ({
+    ...syncFields(id, trashed),
+    room_id: 'room-1',
+    wall_id: null,
+    category,
+    product: null,
+    label_photo_id: null,
+  });
+  insertRawRow(client, 'material', {
+    ...material('material-tile', 'tile'),
+    wall_id: 'wall-1',
+    product: 'Fliese mit Fugenmasse',
+    label_photo_id: 'photo-shell',
+  });
+  insertRawRow(client, 'material', material('material-flooring', 'flooring'));
+  insertRawRow(client, 'material', material('material-wallpaper', 'wallpaper'));
+  insertRawRow(client, 'material', {
+    ...material('material-other', 'other'),
+    product: 'Silikon, Putz und Lasur',
+  });
+  insertRawRow(client, 'material', {
+    ...material('material-trashed', 'other', true),
+    product: 'Holzschutz',
+    label_photo_id: 'photo-of-trashed-material',
+    trash_group_id: 'material-trashed',
+  });
+  insertRawRow(client, 'document', {
+    ...syncFields('document-invoice'),
+    property_id: 'property-1',
+    title: 'Rechnung Fugen',
+    file_path: 'document/document-invoice.pdf',
+    file_type: 'pdf',
+    kind: 'invoice',
+  });
+  const changes: readonly SeedChange[] = [
+    { entity: 'material', entityId: 'material-other', op: 'insert', changedAt: CREATED_AT },
+    { entity: 'material', entityId: 'material-trashed', op: 'delete', changedAt: DELETED_AT },
   ];
   for (const change of changes) insertRawRow(client, 'change_log', changeLogRow(change));
 }

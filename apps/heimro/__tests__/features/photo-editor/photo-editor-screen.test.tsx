@@ -258,6 +258,13 @@ describe('findPhotoMarkings', () => {
     expect(findPhotoMarkings(repositories, MISSING_ID)).toBeNull();
     expect(listByPhoto).not.toHaveBeenCalled();
   });
+
+  it('finds nothing for a label photo, which gets no markings (ADR-0062)', () => {
+    const access = fakeReadAccess({ photos: [{ ...PHOTO, stage: 'label' }] });
+    if (access.kind !== 'ready') throw new Error('expected a ready access');
+
+    expect(findPhotoMarkings(access.repositories, PHOTO.id)).toBeNull();
+  });
 });
 
 describe('PhotoEditorScreen', () => {

@@ -284,8 +284,12 @@ describe('backup → empty data folder → restore (#139)', () => {
     expect(after.properties).toEqual(['property-1', 'property-2', 'property-trashed']);
     expect(after.rooms).toBe(3);
     expect(after.walls).toBe(3);
-    expect(after.photos).toBe(7);
-    expect(after.trashedPhotos).toEqual(['photo-attic-trashed', 'photo-trashed']);
+    expect(after.photos).toBe(8);
+    expect(after.trashedPhotos).toEqual([
+      'photo-attic-trashed',
+      'photo-label-trashed',
+      'photo-trashed',
+    ]);
     // R7: the reinstalled device keeps the ID it created for itself.
     expect(after.deviceLocal).toEqual([{ key: 'device_id', value: REINSTALLED_DEVICE_ID }]);
     // Every backed-up file at its path with its SHA-256, trashed photos' files included; the

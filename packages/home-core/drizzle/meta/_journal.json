@@ -57,6 +57,13 @@
       "when": 1798344809025,
       "tag": "0007_document_kind",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1798904026700,
+      "tag": "0008_label_stage_material_categories",
+      "breakpoints": true
     }
   ]
 }

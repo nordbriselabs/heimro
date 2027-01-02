@@ -50,7 +50,12 @@ const safeMode: DatabaseStatus = {
 
 /** What the confirmation showed: one photo. */
 const CONFIRMED: readonly TrashGroupSummary[] = [
-  { root: { entity: 'photo', id: PHOTO_ID }, deletedAt: NOW_MS - 60_000, counts: { photo: 1 } },
+  {
+    root: { entity: 'photo', id: PHOTO_ID },
+    deletedAt: NOW_MS - 60_000,
+    counts: { photo: 1 },
+    labelPhotos: 0,
+  },
 ];
 
 const writeFailed = new DatabaseError({

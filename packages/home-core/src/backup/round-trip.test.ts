@@ -190,7 +190,7 @@ describe.each<CheckCopyDriver>(['better-sqlite3', 'expo-like'])(
       );
       for (const table of SEEDED_TABLES) expect(staged.counts[table]).toBeGreaterThan(0);
       expect(staged.counts['setting']).toBe(0);
-      expect(staged.trashed).toBe(1);
+      expect(staged.trashed).toBe(2);
       // R7: the device keeps its own ID, not the one the backup brought.
       expect(staged.deviceLocal).toEqual([{ key: 'device_id', value: TARGET_DEVICE_ID }]);
       // Every referenced file that existed, trashed rows' files included; no orphan.

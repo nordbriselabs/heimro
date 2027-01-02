@@ -95,6 +95,7 @@ const CONFIRMED: TrashGroupSummary = {
   root: { entity: 'room', id: '019a0000-0000-7000-8000-000000000001' },
   deletedAt: Date.UTC(2026, 11, 15),
   counts: { room: 1 },
+  labelPhotos: 0,
 };
 
 /** The data access the confirmation read through, held for `DATABASE`. */

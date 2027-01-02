@@ -108,6 +108,25 @@ describe('TrashRepository on the expo-sqlite stand-in', () => {
     });
   });
 
+  it('counts label photos, refuses them as cover and leaves no statement active (ADR-0062)', () => {
+    const root = { entity: 'room', id: ROOM } as const;
+    setColumn(opened.db, 'photo', LONE_PHOTO, 'stage', 'label');
+
+    expect(trash.previewCascade(root)).toEqual({ counts: { wall: 1, photo: 2 }, labelPhotos: 1 });
+    expect(opened.activeStatements()).toBe(0);
+    expect(photos.listByRoom(ROOM).map((photo) => photo.id)).toEqual([PHOTO]);
+    expect(photos.listWallSummariesByRoom(ROOM)).toMatchObject([{ photoCount: 1 }]);
+    expect(opened.activeStatements()).toBe(0);
+    expect(photos.update(LONE_PHOTO, { stage: 'shell' })).toMatchObject({ ok: false });
+    expect(opened.activeStatements()).toBe(0);
+    expect(() => photos.setCoverPhoto(PROPERTY, LONE_PHOTO)).toThrow();
+    expect(opened.activeStatements()).toBe(0);
+
+    trash.moveToTrash(root);
+    expect(trash.describeGroup(root)).toMatchObject({ counts: { photo: 2 }, labelPhotos: 1 });
+    expect(opened.activeStatements()).toBe(0);
+  });
+
   it('counts, trashes and restores a Wall and a Photo and leaves no statement active (#162)', () => {
     expect(walls.countCascade(WALL)).toEqual({ photo: 1 });
     expect(walls.moveToTrash(WALL)).toEqual({ photo: 1 });

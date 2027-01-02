@@ -99,6 +99,7 @@ export {
   type AnnotationRepository,
   type CalibrationRepository,
   type CascadeCounts,
+  type CascadePreview,
   type CascadeRoot,
   type CascadeRootEntity,
   type ClearedAssignment,

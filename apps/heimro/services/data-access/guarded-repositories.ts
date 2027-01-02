@@ -415,6 +415,7 @@ function guardPhotoAlignment(
 function guardTrash(repository: TrashRepository, guard: CallGuard): TrashRepository {
   return {
     countCascade: (root) => guard.read(() => repository.countCascade(root)),
+    previewCascade: (root) => guard.read(() => repository.previewCascade(root)),
     moveToTrash: (root) => guard.write(() => repository.moveToTrash(root)),
     restore: (root) => guard.write(() => repository.restore(root)),
     describeGroup: (root) => guard.read(() => repository.describeGroup(root)),

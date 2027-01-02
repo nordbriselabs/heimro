@@ -269,12 +269,14 @@ describe('listTrashGroupsForScreen on the expo-sqlite stand-in', () => {
           root: { entity: 'photo', id: LONE_PHOTO },
           deletedAt: TRASHED_AT + 1,
           counts: { photo: 1 },
+          labelPhotos: 0,
           label: { kind: 'photo', stage: 'shell', takenAt: SEEDED_AT },
         },
         {
           root: { entity: 'room', id: ROOM },
           deletedAt: TRASHED_AT,
           counts: { room: 1, wall: 1 },
+          labelPhotos: 0,
           label: { kind: 'name', name: 'Bad' },
         },
       ]);
