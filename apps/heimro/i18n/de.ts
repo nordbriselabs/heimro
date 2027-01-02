@@ -2947,9 +2947,10 @@ export const de = {
         'Eine andere Wiederherstellung läuft schon oder beginnt gerade. Warten, bis sie beendet ist, und Heimro so lange offen lassen. Danach die Wiederherstellung erneut starten, falls sie noch nötig ist.',
       'restore-recovery-failed':
         'Eine frühere Wiederherstellung wurde unterbrochen, und Heimro konnte sie noch nicht zu Ende bringen. Erst danach kann eine neue beginnen. Unter „Home“ steht, was jetzt helfen kann. Hilft das nicht, den Support kontaktieren. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
-      // Only a restore without existing data: the next one is a normal one, which keeps them.
+      // Only a restore without existing data: the next one is a normal one, which keeps them. No unsaved photo
+      // is open when this shows, but one can be by the time the user gets to the restart (#747).
       'data-not-missing':
-        'Diese Wiederherstellung ist nur für den Fall gedacht, dass auf diesem Gerät keine Daten mehr da sind. Es können aber noch welche da sein. Damit sie nicht verloren gehen, hat Heimro nicht begonnen. Die Seite „Backup und Wiederherstellung“ neu öffnen und die Wiederherstellung dort erneut starten. Fehlt dort der Knopf „Backup wiederherstellen“ oder klappt es wieder nicht, kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren. Wichtiges deshalb vorher an einem anderen Ort notieren. Dann Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Heimro wieder öffnen und es noch einmal versuchen. Hilft auch das nicht, den Support kontaktieren. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
+        'Diese Wiederherstellung ist nur für den Fall gedacht, dass auf diesem Gerät keine Daten mehr da sind. Es können aber noch welche da sein. Damit sie nicht verloren gehen, hat Heimro nicht begonnen. Die Seite „Backup und Wiederherstellung“ neu öffnen und die Wiederherstellung dort erneut starten. Fehlt dort der Knopf „Backup wiederherstellen“ oder klappt es wieder nicht, kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Heimro wieder öffnen und es noch einmal versuchen. Hilft auch das nicht, den Support kontaktieren. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
       'restart-required':
         'Ein früherer Zugriff auf die Daten wurde nicht sauber beendet. Bis zum Neustart kann Heimro nicht sicher auf die Daten zugreifen.',
       // If `data/` is really missing, the next start finds that, and the backup screen offers the restore
@@ -2983,9 +2984,10 @@ export const de = {
     // Before `closeApp`. It promises nothing: some of these causes come back after a restart.
     retryFirst:
       'Erneut versuchen. Klappt es wieder nicht, kann ein Neustart von Heimro helfen, sicher ist das aber nicht.',
-    // Not "save them first": some of these states refuse every save.
+    // Not "save them first": some of these states refuse every save. The photo because of `check-stuck`, which
+    // is found before anyone asks for an unsaved photo (#747).
     unsavedInput:
-      'Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren. Wichtiges deshalb vorher an einem anderen Ort notieren.',
+      'Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen.',
     // The repair at the start can have finished the earlier restore, with the same backup.
     next: 'Danach die Wiederherstellung erneut starten, falls sie noch nötig ist.',
     // Android can keep the process of a closed app; restarting the phone ends it (ADR-0046 §5).
