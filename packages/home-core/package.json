@@ -14,7 +14,8 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
     "test": "vitest run --coverage",
     "db:generate": "drizzle-kit generate",
-    "db:bundle": "node scripts/bundle-migrations.mjs"
+    "db:bundle": "node scripts/bundle-migrations.mjs",
+    "measure:search": "tsx src/testing/search-measurement.ts"
   },
   "dependencies": {
     "drizzle-orm": "catalog:",

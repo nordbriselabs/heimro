@@ -483,7 +483,7 @@ Each replaces the quoted text of ADR-0011 (line numbers of the accepted file); t
   carry `device_id` anyway.
 - Restored content stays untrusted: error data holds codes and counts only, the file service checks
   file types by their first bytes (M2), the PDF export escapes every value, and M5 rebuilds FTS
-  indexes after a restore.
+  indexes after a restore (there are none: [ADR-0063](0063-search-without-a-stored-index.md)).
 - Support data leaves the device only when the user shares it; the app never sends or attaches it,
   and the email draft holds codes and counts only (no values, file names or `device_id`). Sent to
   Nordbrise, it includes other people's contact data; the privacy text (#61) says so and how long

@@ -158,7 +158,8 @@ option (b)).
   keeps the newest copy and deletes older ones.
 - The copy holds the database only; migrations never touch `files/`.
 - Nothing may rely on implicit rowids: VACUUM may change the rowid of tables without an explicit
-  `INTEGER PRIMARY KEY` [sqlite-vacuum]. This matters for FTS5 in M5.
+  `INTEGER PRIMARY KEY` [sqlite-vacuum]. This matters for FTS5 in M5 (not built: the search has no
+  stored index, [ADR-0063](0063-search-without-a-stored-index.md)).
 
 ### 7. Safe mode instead of a wrong schema
 
@@ -394,7 +395,8 @@ option (b)).
 - **Revisit when:** Drizzle 1.0 is stable (its own ADR, including how the migration files move);
   sync calls measurably slow the UI; the v1.1 sync starts (payloads carry the schema version for
   the enum rule; an iOS device backup can give two devices the same `device_id`, spec); FTS5
-  arrives in M5 (check FTS5 in the device build [sqlite-fts5], no rowid dependency).
+  arrives in M5 (check FTS5 in the device build [sqlite-fts5], no rowid dependency) – replaced by
+  [ADR-0063](0063-search-without-a-stored-index.md): no FTS5 table, the search reads the entries.
 
 ## Sources
 
