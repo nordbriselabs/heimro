@@ -5,7 +5,6 @@
 import type { Contact } from '@nordbrise/home-core';
 import { router } from 'expo-router';
 
-import { leaveToDocuments } from '../navigation/leave-to-documents';
 import type { FindEntity, RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen, TO_DOCUMENTS } from '../objects/route-entity-screen';
 import { ContactForm } from './contact-form';
@@ -43,7 +42,6 @@ export function EditContactScreen({ contactId }: EditContactScreenProps) {
             recheck={(input) => recheckContact(repositories, target, input)}
             readStored={() => readStoredInput(repositories, target)}
             onSaved={() => router.back()}
-            onGone={leaveToDocuments}
           />
         );
       }}

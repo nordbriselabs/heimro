@@ -186,6 +186,24 @@ describe('recheckCreatedFloor', () => {
     });
   });
 
+  it('says that the floor is in the trash, until it is restored or deleted for good (#763)', () => {
+    const floors = store();
+    const { repositories } = floors.access;
+    createFloorOfProperty(repositories, target);
+    floors.removeFloor(NEW_FLOOR_ID);
+    expect(recheckCreatedFloor(repositories, target)).toEqual({
+      kind: 'failed',
+      error: new EntryDeletedError(),
+    });
+
+    floors.restoreFloor(NEW_FLOOR_ID);
+    expect(recheckCreatedFloor(repositories, target)).toEqual({ kind: 'saved' });
+
+    floors.removeFloor(NEW_FLOOR_ID);
+    floors.purgeFloor(NEW_FLOOR_ID);
+    expect(recheckCreatedFloor(repositories, target)).toEqual({ kind: 'stay' });
+  });
+
   it('stays when nothing was stored and the property is there', () => {
     expect(recheckCreatedFloor(store().access.repositories, target)).toEqual({ kind: 'stay' });
   });

@@ -171,6 +171,39 @@ describe('recheckCreatedRoom', () => {
     });
   });
 
+  it('says that the room is in the trash, until it is restored or deleted for good (#763)', () => {
+    const rooms = store();
+    const { repositories } = rooms.access;
+    createRoomOnFloor(repositories, target);
+    rooms.removeRoom(NEW_ROOM_ID);
+    expect(recheckCreatedRoom(repositories, target)).toEqual({
+      kind: 'failed',
+      error: new EntryDeletedError(),
+    });
+    // Saving again could only answer "Bereits gespeichert".
+    expect(createRoomOnFloor(repositories, target)).toMatchObject({
+      error: { detail: { code: 'entity-exists' } },
+    });
+
+    rooms.restoreRoom(NEW_ROOM_ID);
+    expect(recheckCreatedRoom(repositories, target)).toEqual({ kind: 'saved' });
+
+    rooms.removeRoom(NEW_ROOM_ID);
+    rooms.purgeRoom(NEW_ROOM_ID);
+    expect(recheckCreatedRoom(repositories, target)).toEqual({ kind: 'not-saved' });
+  });
+
+  it('names the floor first if both are in the trash, as the room needs it (#763)', () => {
+    const rooms = store();
+    createRoomOnFloor(rooms.access.repositories, target);
+    rooms.removeRoom(NEW_ROOM_ID);
+    rooms.removeFloor(GROUND_ID);
+
+    expect(recheckCreatedRoom(rooms.access.repositories, target)).toMatchObject({
+      error: { code: 'parentDeleted', parent: 'floor' },
+    });
+  });
+
   it('finds it not saved when the room is not stored and its floor is there', () => {
     expect(recheckCreatedRoom(store().access.repositories, target)).toEqual({ kind: 'not-saved' });
   });

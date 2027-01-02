@@ -3,9 +3,7 @@
  * may have landed first, and nobody can compare the input with an entry in the trash, so the form
  * says neither that the input is saved nor that it is not.
  */
-import { DatabaseError, type EntityId } from '@nordbrise/home-core';
-
-import type { Repositories } from './guarded-repositories';
+import { DatabaseError } from '@nordbrise/home-core';
 
 /**
  * The entry a form saves is deleted: in the trash, or for good. Not thrown by a repository; the
@@ -38,16 +36,15 @@ export class ParentDeletedError extends Error {
 }
 
 /**
- * Whether `id`, which `findById` does not find, is in the trash; false if it was never stored or is
+ * Whether an entry that `findById` does not find is in the trash; false if it was never stored or is
  * deleted for good. `findById` cannot tell them apart, the preview of a delete can. Throws what a
  * failed read throws.
+ *
+ * @param countCascade Reads the preview of deleting the entry, such as `contact.countCascade(id)`.
  */
-export function isInTrash(
-  repository: Pick<Repositories['contact' | 'device'], 'countCascade'>,
-  id: EntityId,
-): boolean {
+export function isInTrash(countCascade: () => unknown): boolean {
   try {
-    repository.countCascade(id);
+    countCascade();
     return false;
   } catch (error: unknown) {
     const code = error instanceof DatabaseError ? error.detail.code : null;

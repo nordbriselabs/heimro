@@ -135,7 +135,7 @@ describe('RenameFloorScreen', () => {
 
     await typeName('EG');
     await save();
-    expect(screen.getByText(/Der Eintrag ist nicht mehr vorhanden/)).toBeOnTheScreen();
+    expect(screen.getByText(/gehört, liegt im Papierkorb/)).toBeOnTheScreen();
     await fireEvent.press(screen.getByRole('button', { name: 'Neu laden' }));
 
     expect(screen.getByRole('header', { name: 'Eintrag gelöscht' })).toBeOnTheScreen();

@@ -6,11 +6,13 @@
  * so a test sees the same issues the app does. A queued
  * failure is thrown before anything is stored, as a failed write transaction leaves nothing
  * behind; `landThenFail` stores first and then throws, like a `COMMIT` that reported an error but
- * landed. A queued read failure makes the next `room.findById` throw. Every other method is
- * missing, so a test that needs more fails loudly. Outside `__tests__/`, because Jest runs every
- * file there as a test file. Import it from tests only. Synthetic data only.
+ * landed. A queued read failure makes the next `room.findById` throw. `trash.countCascade` takes
+ * every root for a Room. Every other method is missing, so a test that needs more fails loudly.
+ * Outside `__tests__/`, because Jest runs every file there as a test file. Import it from tests
+ * only. Synthetic data only.
  */
 import {
+  type CascadeRoot,
   createRoom,
   DatabaseError,
   type EntityId,
@@ -26,6 +28,7 @@ import type { ReadyDataAccess } from '../services/data-access/data-access';
 import type { Repositories } from '../services/data-access/guarded-repositories';
 import type { QueuedFailure } from './fake-property-store';
 import { syntheticRoom } from './fake-read-access';
+import { fakeTrashedRows } from './fake-trashed-rows';
 
 /** One call of `room.create`, as the fake received it. */
 export interface RoomCreateCall {
@@ -69,8 +72,12 @@ export interface FakeRoomStore {
   queueFailure(failure: QueuedFailure): void;
   /** Makes the next calls of `room.findById` throw `error`, one entry per call. */
   queueReadFailure(error: unknown): void;
-  /** Takes the Room `id` out, as if it had gone to the trash on another screen. */
+  /** Moves the Room `id` to the trash, as deleting it on another screen would. */
   removeRoom(id: EntityId): void;
+  /** Takes the Room `id` out of the trash again. */
+  restoreRoom(id: EntityId): void;
+  /** Deletes the Room `id` in the trash for good. */
+  purgeRoom(id: EntityId): void;
   /** Takes the Floor `id` out, as if it had gone to the trash on another screen. */
   removeFloor(id: EntityId): void;
 }
@@ -79,6 +86,7 @@ export interface FakeRoomStore {
 export function fakeRoomStore(data: FakeRoomStoreData): FakeRoomStore {
   const floors = [...data.floors];
   const rooms = [...(data.rooms ?? [])];
+  const trash = fakeTrashedRows('room', rooms);
   const createCalls: RoomCreateCall[] = [];
   const updateCalls: RoomUpdateCall[] = [];
   const failures: QueuedFailure[] = [];
@@ -97,7 +105,7 @@ export function fakeRoomStore(data: FakeRoomStoreData): FakeRoomStore {
     if (!checked.ok) return checked;
     const failure = failures.shift();
     if (failure?.kind === 'throw') throw failure.error;
-    if (findRoom(id) !== null)
+    if (findRoom(id) !== null || trash.has(id))
       throw new DatabaseError({ code: 'entity-exists', entity: 'room', id });
     if (!floors.some((floor) => floor.id === input.floorId)) {
       throw new DatabaseError({ code: 'entity-not-found', entity: 'floor', id: input.floorId });
@@ -113,7 +121,7 @@ export function fakeRoomStore(data: FakeRoomStoreData): FakeRoomStore {
     const index = rooms.findIndex((room) => room.id === id);
     const stored = rooms[index];
     if (stored === undefined) {
-      throw new DatabaseError({ code: 'entity-not-found', entity: 'room', id });
+      throw trash.goneError(id);
     }
     const checked = checkRoom(id, stored.floorId, patch.name ?? stored.name);
     if (!checked.ok) {
@@ -147,6 +155,7 @@ export function fakeRoomStore(data: FakeRoomStoreData): FakeRoomStore {
       },
       listByFloor: (floorId: EntityId) => rooms.filter((room) => room.floorId === floorId),
     },
+    trash: { countCascade: ({ id }: CascadeRoot) => trash.countCascade(id) },
   };
   return {
     // Only the listed methods exist; the cast is the point of a partial fake.
@@ -156,10 +165,9 @@ export function fakeRoomStore(data: FakeRoomStoreData): FakeRoomStore {
     updateCalls,
     queueFailure: (failure) => failures.push(failure),
     queueReadFailure: (error) => readFailures.push(error),
-    removeRoom: (id) => {
-      const index = rooms.findIndex((room) => room.id === id);
-      if (index >= 0) rooms.splice(index, 1);
-    },
+    removeRoom: trash.remove,
+    restoreRoom: trash.restore,
+    purgeRoom: trash.purge,
     removeFloor: (id) => {
       const index = floors.findIndex((floor) => floor.id === id);
       if (index >= 0) floors.splice(index, 1);

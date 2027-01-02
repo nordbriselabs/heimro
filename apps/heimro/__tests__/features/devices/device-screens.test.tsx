@@ -337,6 +337,23 @@ describe('Gerät anlegen', () => {
     expect(store.writeCalls()).toBe(1);
   });
 
+  it('says on "Neu laden" that the home is deleted, and keeps the input (#763)', async () => {
+    const store = newStore();
+    store.queueFailure({ kind: 'throw', error: COMMIT_FAILED });
+    const rendered = await open(store, NEW_ROUTE);
+    const path = rendered.getPathname();
+    await type('Name', 'Heizung');
+    await press('Speichern');
+    store.remove('property', HOUSE_ID);
+
+    await press('Neu laden');
+
+    expect(rendered.getPathname()).toBe(path);
+    expect(screen.getByRole('header', { name: 'Zuhause gelöscht' })).toBeOnTheScreen();
+    expect(button('Speichern')).toBeNull();
+    expect(valueOf('Name')).toBe('Heizung');
+  });
+
   it('says so when an uncertain save did not land, also after a failed read', async () => {
     const store = newStore();
     store.queueFailure({ kind: 'throw', error: COMMIT_FAILED });

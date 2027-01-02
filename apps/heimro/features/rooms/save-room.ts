@@ -13,7 +13,11 @@ import {
   type ValidationIssue,
 } from '@nordbrise/home-core';
 
-import { EntryDeletedError, ParentDeletedError } from '../../services/data-access/entry-deleted';
+import {
+  EntryDeletedError,
+  isInTrash,
+  ParentDeletedError,
+} from '../../services/data-access/entry-deleted';
 import type { Repositories } from '../../services/data-access/guarded-repositories';
 import type { SaveRecheck } from '../ui/save-lock';
 
@@ -28,9 +32,9 @@ export type RoomSaveOutcome =
 /**
  * What "Neu laden" found (a part of `SaveRecheck`): the input is stored (`saved`, the save landed)
  * or is not what is stored (`not-saved`); nothing is stored and the form says nothing about it
- * (`stay`); or the read failed. If the row of a rename is deleted it is `failed` with
- * `EntryDeletedError` (#756), and if what a new row belongs to is, with `ParentDeletedError`
- * (#760): the form says so and keeps the input.
+ * (`stay`); or the read failed. If the row of a rename is deleted (#756), or a new one landed and is
+ * in the trash (#763), it is `failed` with `EntryDeletedError`, and if what a new row belongs to is
+ * deleted, with `ParentDeletedError` (#760): the form says so and keeps the input.
  */
 export type RoomRecheck =
   | Extract<SaveRecheck, { readonly kind: 'saved' | 'stay' | 'failed' }>
@@ -113,11 +117,12 @@ export function renameRoom(
 
 /**
  * After an uncertain or refused create: if the Room is stored, `compareCreated` says whether under
- * the typed name; `failed` with `ParentDeletedError` if it is not and its Floor is gone, as saving
- * again could not help; `not-saved` otherwise, so the same ID is saved again.
+ * the typed name; `failed` with `ParentDeletedError` if its Floor is gone, or `EntryDeletedError` if
+ * the Room is in the trash, as saving again could not help; `not-saved` otherwise, so the same ID is
+ * saved again.
  */
 export function recheckCreatedRoom(
-  repositories: Pick<Repositories, 'room' | 'floor'>,
+  repositories: Pick<Repositories, 'room' | 'floor' | 'trash'>,
   request: NewRoomRequest,
 ): RoomRecheck {
   return readSafely(() => {
@@ -126,7 +131,9 @@ export function recheckCreatedRoom(
     if (repositories.floor.findById(request.floorId) === null) {
       return { kind: 'failed', error: new ParentDeletedError('floor') };
     }
-    return { kind: 'not-saved' };
+    return isInTrash(() => repositories.trash.countCascade({ entity: 'room', id: request.roomId }))
+      ? { kind: 'failed', error: new EntryDeletedError() }
+      : { kind: 'not-saved' };
   });
 }
 

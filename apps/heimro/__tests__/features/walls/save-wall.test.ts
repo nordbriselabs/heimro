@@ -7,6 +7,7 @@ import {
   renameWall,
   WallInputRejectedError,
 } from '../../../features/walls/save-wall';
+import { EntryDeletedError } from '../../../services/data-access/entry-deleted';
 import { syntheticRoom, syntheticWall } from '../../../test-support/fake-read-access';
 import { fakeWallStore } from '../../../test-support/fake-wall-store';
 
@@ -189,6 +190,24 @@ describe('recheckCreatedWall', () => {
       kind: 'failed',
       error: { code: 'parentDeleted', parent: 'room' },
     });
+  });
+
+  it('says that the wall is in the trash, until it is restored or deleted for good (#763)', () => {
+    const walls = store();
+    const { repositories } = walls.access;
+    createWallInRoom(repositories, target);
+    walls.removeWall(NEW_WALL_ID);
+    expect(recheckCreatedWall(repositories, target)).toEqual({
+      kind: 'failed',
+      error: new EntryDeletedError(),
+    });
+
+    walls.restoreWall(NEW_WALL_ID);
+    expect(recheckCreatedWall(repositories, target)).toEqual({ kind: 'saved' });
+
+    walls.removeWall(NEW_WALL_ID);
+    walls.purgeWall(NEW_WALL_ID);
+    expect(recheckCreatedWall(repositories, target)).toEqual({ kind: 'stay' });
   });
 
   it('stays when neither the wall is stored nor the room gone, so the same ID saves again', () => {

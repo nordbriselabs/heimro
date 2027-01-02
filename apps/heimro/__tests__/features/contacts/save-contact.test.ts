@@ -130,9 +130,9 @@ describe('recheckContact', () => {
     expect(recheck(STORED, { input: { ...INPUT, trade: null } })).toBe('not-saved');
   });
 
-  it('leaves only where saving again cannot help', () => {
+  it('offers to save a contact that is not there only if it is new', () => {
     expect(recheck(NEW, { stored: false })).toBe('not-saved');
-    expect(recheck(STORED, { stored: false })).toBe('leave');
+    expect(recheck(STORED, { stored: false })).toBe('failed');
   });
 
   it('says that the home of a new contact is deleted, not that it can be left (#760)', () => {
@@ -168,19 +168,16 @@ describe('recheckContact', () => {
     expect(store.contacts()).toMatchObject([{ id: CONTACT_ID, note: 'Neu' }]);
   });
 
-  it('says that a stored contact is in the trash, and leaves once it is deleted for good', () => {
+  it('says that a stored contact is deleted, in the trash or for good (#763)', () => {
     const store = emptyStore();
     const { repositories } = store.access;
+    const deleted = { kind: 'failed', error: expect.any(EntryDeletedError) };
     saveContact(repositories, NEW, INPUT);
     store.removeContact(CONTACT_ID);
-
-    expect(recheckContact(repositories, STORED, INPUT)).toEqual({
-      kind: 'failed',
-      error: expect.any(EntryDeletedError),
-    });
+    expect(recheckContact(repositories, STORED, INPUT)).toEqual(deleted);
 
     store.purgeContact(CONTACT_ID);
-    expect(recheckContact(repositories, STORED, INPUT)).toEqual({ kind: 'leave' });
+    expect(recheckContact(repositories, STORED, INPUT)).toEqual(deleted);
   });
 
   it('hands over a failed read', () => {

@@ -69,6 +69,18 @@ interface FormCase {
   readonly hideOnce: () => void;
 }
 
+/** The form of a new entry; a test moves the one that landed to the trash and out of it. */
+interface NewFormCase extends FormCase {
+  readonly toTrash: () => void;
+  readonly restore: () => void;
+  readonly purge: () => void;
+  /** The names of all stored entries. */
+  readonly names: () => readonly string[];
+}
+
+/** The first ID a fake store hands out; the form keeps it for its entry. */
+const firstId = (letter: 'c' | 'd' | 'e') => `01900000-0000-7000-8000-00000000${letter}001`;
+
 const photoForm = (): FormCase => {
   const store = fakePhotoEditStore([syntheticPhoto(PHOTO_ID, WALL_ID, { note: 'Steckdose' })]);
   const { photo } = store.access.repositories;
@@ -125,7 +137,7 @@ const renameFloorForm = (): FormCase => {
   };
 };
 
-const createRoomForm = (): FormCase => {
+const createRoomForm = (): NewFormCase => {
   const store = fakeRoomStore({ properties: [house], floors: [ground] });
   const { floor } = store.access.repositories;
   return {
@@ -134,12 +146,16 @@ const createRoomForm = (): FormCase => {
     label: 'Eigener Name',
     start: '',
     save: 'Raum anlegen',
+    toTrash: () => store.removeRoom(firstId('e')),
+    restore: () => store.restoreRoom(firstId('e')),
+    purge: () => store.purgeRoom(firstId('e')),
+    names: () => store.rooms.map(({ name }) => name),
     stored: () => store.rooms[0]?.name,
     hideOnce: () => jest.spyOn(floor, 'findById').mockReturnValueOnce(null),
   };
 };
 
-const createFloorForm = (): FormCase => {
+const createFloorForm = (): NewFormCase => {
   const store = fakeFloorStore({ properties: [house] });
   const { property } = store.access.repositories;
   return {
@@ -148,12 +164,16 @@ const createFloorForm = (): FormCase => {
     label: 'Name',
     start: '',
     save: 'Geschoss anlegen',
+    toTrash: () => store.removeFloor(firstId('d')),
+    restore: () => store.restoreFloor(firstId('d')),
+    purge: () => store.purgeFloor(firstId('d')),
+    names: () => store.floors.map(({ name }) => name),
     stored: () => store.floors[0]?.name,
     hideOnce: () => jest.spyOn(property, 'findById').mockReturnValueOnce(null),
   };
 };
 
-const createWallForm = (): FormCase => {
+const createWallForm = (): NewFormCase => {
   const store = fakeWallStore({ rooms: [kitchen] });
   const { room } = store.access.repositories;
   return {
@@ -162,6 +182,10 @@ const createWallForm = (): FormCase => {
     label: 'Name',
     start: '',
     save: 'Wand anlegen',
+    toTrash: () => store.removeWall(firstId('c')),
+    restore: () => store.restoreWall(firstId('c')),
+    purge: () => store.purgeWall(firstId('c')),
+    names: () => store.walls.map(({ name }) => name),
     stored: () => store.walls[0]?.name,
     hideOnce: () => jest.spyOn(room, 'findById').mockReturnValueOnce(null),
   };
@@ -403,6 +427,58 @@ describe.each(NEW_FORMS)('%s on "Neu laden" (#760)', (_name, formCase, parentDel
     expect(alert.shown()).toHaveLength(1);
     expect(rendered.getPathname()).toBe('/');
     expect(form.stored()).toBe('Andres');
+  });
+});
+
+describe.each(NEW_FORMS)('%s with the new entry in the trash (#763)', (_name, formCase, _title) => {
+  /** A first name landed unconfirmed, and another one is typed. */
+  const openAfterLanding = async () => {
+    const form = formCase();
+    form.queueFailure({ kind: 'landThenFail', error: COMMIT_FAILED });
+    const rendered = await open(form);
+    await type(form.label, 'Andres');
+    await press(form.save);
+    await type(form.label, 'Anders');
+    return { form, rendered, path: rendered.getPathname() };
+  };
+  const expectDeleted = (form: NewFormCase) => {
+    expect(screen.getByRole('header', { name: 'Eintrag gelöscht' })).toBeOnTheScreen();
+    expect(screen.getByText(DELETED)).toBeOnTheScreen();
+    expect(screen.queryByText(/noch nicht angelegt/)).toBeNull();
+    expect(screen.queryByRole('button', { name: form.save })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Umbenennen' })).toBeNull();
+    expect(valueOf(form.label)).toBe('Anders');
+  };
+
+  it('says so, keeps the name, and renames the entry once it is restored', async () => {
+    const { form, rendered, path } = await openAfterLanding();
+    form.toTrash();
+
+    await press('Neu laden');
+    expect(rendered.getPathname()).toBe(path);
+    expectDeleted(form);
+
+    form.restore();
+    await press('Neu laden');
+    await press('Umbenennen');
+    expect(form.names()).toEqual(['Anders']);
+    expect(rendered.getPathname()).toBe('/');
+  });
+
+  it('says so if it is deleted while "Umbenennen" is the step, and creates it once it is gone for good', async () => {
+    const { form, rendered } = await openAfterLanding();
+    await press('Neu laden');
+    form.toTrash();
+
+    await press('Umbenennen');
+    await press('Neu laden');
+    expectDeleted(form);
+
+    form.purge();
+    await press('Neu laden');
+    await press(form.save);
+    expect(form.names()).toEqual(['Anders']);
+    expect(rendered.getPathname()).toBe('/');
   });
 });
 
