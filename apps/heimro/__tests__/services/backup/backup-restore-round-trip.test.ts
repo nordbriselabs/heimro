@@ -430,7 +430,8 @@ describe('a backup and its restore', () => {
     // `setting` has no writer yet, so home-core's data hold none.
     const empty = Object.keys(rows).filter((table) => rows[table]?.length === 0);
     expect(empty.filter((table) => table !== 'setting')).toEqual([]);
-    expect(rows.photo?.filter((row) => row.deleted_at !== 'NULL')).toHaveLength(1);
+    // A wall photo and the label photo of a trashed material (ADR-0062).
+    expect(rows.photo?.filter((row) => row.deleted_at !== 'NULL')).toHaveLength(2);
     expect(rows.schema_migration?.at(-1)?.version).toBe(String(LATEST));
     expect([...files.keys()]).toContain('photo/trashed.jpg');
   });

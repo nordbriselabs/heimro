@@ -14,12 +14,29 @@ import {
 } from './validation';
 
 /**
- * The stored values of `photo.stage` (spec → "Data model"): the building stage a photo shows.
- * Permanent: values are only ever added, never renamed or removed, and a new one comes with a
- * migration (ADR-0011, point 10). Labels come via i18n. Frozen, so no caller can change the list
- * the enum checks rely on.
+ * The stages of `photo.stage` that are building stages, in the order of building (ADR-0062 §1):
+ * what a photo of a wall, a room or the home can have. Everything that offers or groups stages
+ * uses this list, never `PHOTO_STAGES`. Frozen.
  */
-export const PHOTO_STAGES = Object.freeze(['shell', 'before_plaster', 'finished'] as const);
+export const BUILDING_STAGES = Object.freeze(['shell', 'before_plaster', 'finished'] as const);
+
+/** One of `BUILDING_STAGES`. */
+export type BuildingStage = (typeof BUILDING_STAGES)[number];
+
+/**
+ * The stage of a photo of a material's label (ADR-0062 §1, migration 0008): it documents the
+ * material that names it as `label_photo_id`, not a wall. No list, count or cover of wall photos
+ * contains one (§4).
+ */
+export const LABEL_STAGE = 'label';
+
+/**
+ * The stored values of `photo.stage` (spec → "Data model"): the building stage a photo shows, or
+ * `label` (`LABEL_STAGE`). Permanent: values are only ever added, never renamed or removed, and a
+ * new one comes with a migration (ADR-0011, point 10). Labels come via i18n. Frozen, so no caller
+ * can change the list the enum checks rely on.
+ */
+export const PHOTO_STAGES = Object.freeze([...BUILDING_STAGES, LABEL_STAGE] as const);
 
 /** One of `PHOTO_STAGES`. */
 export type PhotoStage = (typeof PHOTO_STAGES)[number];
@@ -60,7 +77,8 @@ export interface PhotoInput {
   filePath: string;
   widthPx: number;
   heightPx: number;
-  stage: PhotoStage;
+  /** A building stage: only setting the label of a material creates a label photo (ADR-0062 §3). */
+  stage: BuildingStage;
   takenAt: Timestamp;
   note?: string | null;
 }
@@ -81,7 +99,7 @@ export function checkPhotoInput(
   const wallId = checkOptionalParentId('wallId', input.wallId);
   const widthPx = checkPixelDimension('widthPx', input.widthPx);
   const heightPx = checkPixelDimension('heightPx', input.heightPx);
-  const stage = checkStage('stage', input.stage);
+  const stage = checkBuildingStage('stage', input.stage);
   const takenAt = checkMoment('takenAt', input.takenAt);
   const note = checkNotes('note', input.note);
   if (
@@ -115,7 +133,8 @@ export function checkPhotoInput(
 /**
  * What an update of a Photo may change: the stage, the moment and the note (spec F2). A field left
  * out or `undefined` keeps its stored value; `null` clears the note. A photo never changes its
- * parents (no move) or its file.
+ * parents (no move) or its file, and never turns into a label photo or from one into another stage
+ * (`checkStageChange`).
  */
 export interface PhotoPatch {
   stage?: PhotoStage;
@@ -138,6 +157,40 @@ export function checkPhotoPatch(
 
   // Field by field, so extra properties on `patch` never reach a stored row.
   return { ok: true, value: { stage: stage.value, takenAt: takenAt.value, note: note.value } };
+}
+
+/**
+ * Whether a Photo stored with the stage `stored` may get the stage `patched` (undefined: left out).
+ * A label photo belongs to its material and a wall photo to its place, so neither becomes the other
+ * (ADR-0062 §3): `unknownValue` with the stages this Photo can have. Which stage is stored is only
+ * known inside the update's transaction, so `checkPhotoPatch` cannot tell.
+ */
+export function checkStageChange(
+  stored: PhotoStage,
+  patched: PhotoStage | undefined,
+): Result<undefined, ValidationError<'stage'>> {
+  const isLabel = stored === LABEL_STAGE;
+  if (patched === undefined || isLabel === (patched === LABEL_STAGE)) {
+    return { ok: true, value: undefined };
+  }
+  const allowed = isLabel ? [LABEL_STAGE] : [...BUILDING_STAGES];
+  return validationFailure([
+    { ok: false, error: { field: 'stage', code: 'unknownValue', allowed } },
+  ]);
+}
+
+/** Rule for the `stage` of a new Photo: `checkStage`, and never `label` (ADR-0062 §3). */
+function checkBuildingStage<F extends string>(
+  field: F,
+  value: PhotoStage | null | undefined,
+): FieldCheck<BuildingStage, F> {
+  if (value === LABEL_STAGE) {
+    return { ok: false, error: { field, code: 'unknownValue', allowed: [...BUILDING_STAGES] } };
+  }
+  if (value === undefined || value === null) {
+    return { ok: false, error: { field, code: 'required' } };
+  }
+  return { ok: true, value };
 }
 
 /**

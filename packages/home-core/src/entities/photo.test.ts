@@ -207,6 +207,23 @@ describe('checkPhotoInput', () => {
     });
   });
 
+  // ADR-0062 §3: only setting the label of a material creates a label photo.
+  it('refuses the stage label with the building stages as the allowed ones', () => {
+    expect(checkPhotoInput(inputWith({ stage: 'label' }))).toEqual({
+      ok: false,
+      error: {
+        kind: 'validation',
+        issues: [
+          {
+            field: 'stage',
+            code: 'unknownValue',
+            allowed: ['shell', 'before_plaster', 'finished'],
+          },
+        ],
+      },
+    });
+  });
+
   it('passes an unknown stage on: the write helpers refuse it as unknownEnumValue', () => {
     expect(checkPhotoInput(inputWith({ stage: 'rohbau' }))).toMatchObject({
       ok: true,

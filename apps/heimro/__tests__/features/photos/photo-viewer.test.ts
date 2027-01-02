@@ -18,7 +18,7 @@ function photo(n: number, stage: PhotoStage): Photo {
 }
 
 describe('wallDetailOrder', () => {
-  it('groups by stage in the order of PHOTO_STAGES and keeps the stored order inside a group', () => {
+  it('groups by stage in the order of BUILDING_STAGES and keeps the stored order inside a group', () => {
     const finishedEarly = photo(1, 'finished');
     const shellEarly = photo(2, 'shell');
     const plaster = photo(3, 'before_plaster');

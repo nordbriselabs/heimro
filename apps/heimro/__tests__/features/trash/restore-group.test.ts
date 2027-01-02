@@ -32,12 +32,14 @@ const ROOM: TrashGroupListItem = {
   root: { entity: 'room', id: ROOM_ID },
   deletedAt: 1_000,
   counts: { room: 1 },
+  labelPhotos: 0,
   label: { kind: 'name', name: 'Küche' },
 };
 const WALL: TrashGroupListItem = {
   root: { entity: 'wall', id: WALL_ID },
   deletedAt: 2_000,
   counts: { wall: 1, photo: 2 },
+  labelPhotos: 0,
   label: { kind: 'name', name: 'Nordwand' },
 };
 

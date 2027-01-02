@@ -400,6 +400,7 @@ describe('the file step under the data lock', () => {
       root: { entity: 'photo', id: '019a0000-0000-7000-8000-000000000001' },
       deletedAt: 1_795_000_000_000,
       counts: { photo: 1 },
+      labelPhotos: 0,
     };
     const purged: TrashGroupPurgeResult = {
       purgedRows: 1,

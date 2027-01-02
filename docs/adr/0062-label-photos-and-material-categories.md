@@ -6,8 +6,9 @@
   of #606, the cascade and restore of materials) and the screens of milestone 17 that show them
 - **Decided by:** planner (agent), 2027-01-02, review by reviewer and security-reviewer in the PR
 - **Founder gate:** no
-- **Amends:** [ADR-0026](0026-purge-and-orphaned-files.md) points 2 and 6, for one reference only:
-  `material.label_photo_id` to a label photo (§5 and §6 below). The purge rules stay unchanged.
+- **Amends:** [ADR-0026](0026-purge-and-orphaned-files.md) points 1 (which rows form a group), 2 and
+  6, for one reference only: `material.label_photo_id` to a label photo (§5 and §6 below). The purge
+  rules stay unchanged.
 - **Related:** [ADR-0011](0011-data-access-migrations-and-storage.md) (points 4, 7, 8, 10, 11),
   [ADR-0012](0012-backup-format-and-restore.md) (§2, R5, R6),
   [ADR-0027](0027-camera-import-and-photo-processing.md),
@@ -25,7 +26,9 @@ What exists today (read in the code at `49ffc16`):
   an index that is not unique. There is no material repository and no material screen, so no app
   version has written a `material` row. Such rows exist only in test data and could exist in a
   crafted backup.
-- A `photo` always names its property, and optionally a room and a wall. It never changes them.
+- A `photo` always names its property, and optionally a room and a wall. No normal change moves it
+  to another one; only a restore and a final delete can clear `room_id` and `wall_id` (ADR-0026
+  points 2 and 6).
 - `material.label_photo_id` is a `link` in `PURGE_REFERENCE_RULES`, and the soft-delete cascade
   never follows a link. With today's engine:
   - deleting a material, or the wall it is on, would leave its label photo active, without an
@@ -98,6 +101,8 @@ react, whom a label photo belongs to, and what happens to it on every delete, re
 - A link to a photo of another stage (only test data or a crafted backup) reads as "no label photo".
   The photo belongs to its wall or room and is never taken along. Setting a label then only
   repoints the link.
+- A link to a label photo in the trash also reads as "no label photo", although `label_photo_id` is
+  still set.
 
 ### 4. Where label photos do not appear
 
@@ -111,11 +116,11 @@ react, whom a label photo belongs to, and what happens to it on every delete, re
 - **Choices:** saving and editing a wall photo offer the building stages only. No markings,
   measurements or calibration are offered on a label photo.
 - **Counts in delete dialogs:** a label photo is never counted under "Fotos". Dialogs for a room,
-  floor, wall or property and the final delete name them on their own, e.g. "5 Fotos, 3 Materialien,
-  2 Etikettfotos", so the user still learns about every photo that goes. The dialog of a single
-  material says that its label photo goes along. The engine keeps counting rows per table, since
-  the final delete compares those counts with what the user confirmed; the number of label photos
-  comes in addition.
+  floor, wall or property, the final delete of one group and "Papierkorb leeren" name them on their
+  own, e.g. "5 Fotos, 3 Materialien, 2 Etikettfotos", so the user still learns about every photo that
+  goes. The dialog of a single material says that its label photo goes along. The engine keeps
+  counting rows per table, since the final delete compares those counts with what the user
+  confirmed; the number of label photos comes in addition.
 - It appears on its material's page, and in the trash as "Etikett" with its date.
 
 ### 5. Delete and final delete
@@ -128,9 +133,9 @@ react, whom a label photo belongs to, and what happens to it on every delete, re
 - `material` becomes a cascade root.
 - A label photo that is already in the trash on its own keeps its own group (ADR-0026 point 1).
 - **Final delete of a material:** material and label photo are members of one group and go together.
-  The purge rules need no change. The photo's file is deleted afterwards only if no other row names
-  it (ADR-0026 point 4). If a label photo is purged on its own, `label_photo_id` becomes NULL as
-  today.
+  The purge rules need no change. The photo's file is deleted afterwards by the rules of ADR-0026
+  points 4 and 5, so only if no other row names it. If a label photo is purged on its own,
+  `label_photo_id` becomes NULL as today.
 
 What each action does:
 
@@ -210,7 +215,7 @@ What each action does:
 - **Residual risk – damaged or crafted data:** R6 checks values and foreign keys, not the invariant
   of §3. A crafted backup can hold an active label photo without a material. No screen lists it, but
   it is not lost: it stays in backups with its file and goes with its room, where the dialog counts
-  it. No path of the app creates this state.
+  it. One without a room goes only with its property. No path of the app creates this state.
 - **Residual risk – categories:** materials in `other` are not moved to the new categories; the app
   does not guess. The user can change the category.
 - **Tests:** #606 covers §1, §2 and §4. #607 and #608 test every row of the table in §5 and every

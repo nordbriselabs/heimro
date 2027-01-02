@@ -22,6 +22,9 @@
  *
  * The documents (schema version 7 on, ADR-0059) hold every value of `DOCUMENT_KINDS`, one of them
  * through the column default and one in the trash.
+ *
+ * The photos and materials hold every value added in schema version 8 (ADR-0062): the stage
+ * `label`, active and in the trash, and the three new categories.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -50,6 +53,7 @@ export const SOURCE_FILES: Readonly<Record<string, Uint8Array>> = {
   'document/quote.jpg': syntheticBytes(1_200, 7),
   'document/contract.pdf': syntheticBytes(1_800, 8),
   'document/manual.pdf': syntheticBytes(2_200, 9),
+  'photo/label-trashed.jpg': syntheticBytes(1_600, 10),
 };
 /** The stored file of `SOURCE_FILES` that no row references, so no backup holds it. */
 export const ORPHAN_FILE = 'photo/orphan.jpg';
@@ -259,7 +263,19 @@ function fillPhotos(client: Database.Database): void {
     ...photo('photo-trashed', 'photo/trashed.jpg', true),
     trash_group_id: 'photo-trashed',
   });
-  insertRawRow(client, 'photo', { ...photo('photo-label', 'photo/label.jpg'), wall_id: null });
+  // The label of `material-1`, and the one of a material in the trash, in that material's group
+  // (ADR-0062 §3, §5): a label photo never has a wall.
+  insertRawRow(client, 'photo', {
+    ...photo('photo-label', 'photo/label.jpg'),
+    wall_id: null,
+    stage: 'label',
+  });
+  insertRawRow(client, 'photo', {
+    ...photo('photo-label-trashed', 'photo/label-trashed.jpg', true),
+    wall_id: null,
+    stage: 'label',
+    trash_group_id: 'material-trashed',
+  });
   // The shell photo of the same wall, smaller and upright: the overlay of an alignment (F7).
   insertRawRow(client, 'photo', {
     ...photo('photo-shell', 'photo/shell.jpg'),
@@ -284,6 +300,7 @@ function fillRecords(client: Database.Database): void {
     purchased_at: '2026-03-01',
     label_photo_id: 'photo-label',
   });
+  fillMaterialCategories(client);
   insertRawRow(client, 'contact', {
     ...syncFields('contact-1'),
     property_id: 'property-1',
@@ -342,6 +359,34 @@ function fillRecords(client: Database.Database): void {
     document_id: 'document-1',
     remind_at: '2028-10-02',
     done: 0,
+  });
+}
+
+/**
+ * A material of each category added in schema version 8 (ADR-0062), one of them in the trash with
+ * its label photo.
+ */
+function fillMaterialCategories(client: Database.Database): void {
+  insertRawRow(client, 'material', {
+    ...syncFields('material-grout'),
+    room_id: 'room-1',
+    category: 'grout_sealant',
+    product: 'Sanitärsilikon',
+  });
+  insertRawRow(client, 'material', {
+    ...syncFields('material-plaster'),
+    room_id: 'room-1',
+    wall_id: 'wall-1',
+    category: 'plaster',
+    product: 'Kalkputz',
+  });
+  insertRawRow(client, 'material', {
+    ...syncFields('material-trashed', true),
+    room_id: 'room-1',
+    category: 'wood_finish',
+    product: 'Lasur',
+    label_photo_id: 'photo-label-trashed',
+    trash_group_id: 'material-trashed',
   });
 }
 

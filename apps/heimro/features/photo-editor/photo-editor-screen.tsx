@@ -110,11 +110,12 @@ export interface PhotoMarkings {
 
 /**
  * Reads the Photo `id`, its markings with their distances and its reference measure. Null for a
- * Photo that is missing or in the trash. Module level, so the lookup runs once per ID.
+ * Photo that is missing or in the trash, and for a label photo, which gets no markings (ADR-0062
+ * §4). Module level, so the lookup runs once per ID.
  */
 export const findPhotoMarkings: FindEntity<PhotoMarkings> = (repositories, id) => {
   const photo = repositories.photo.findById(id);
-  if (photo === null) return null;
+  if (photo === null || photo.stage === 'label') return null;
   const markings: Annotation[] = [];
   let invalidCount = 0;
   for (const entry of repositories.annotation.listByPhoto(photo.id)) {

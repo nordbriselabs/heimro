@@ -108,6 +108,80 @@ describe('TrashRepository cascade', () => {
     );
   }
 
+  // ADR-0062 §4: a dialog names label photos on their own, never under the photos.
+  it.each([
+    ['property', PROPERTY_A],
+    ['floor', FLOOR_A],
+    ['room', ROOM_A],
+  ] as const)(
+    'previewCascade of a %s counts its label photos next to the rows per table',
+    (entity, rootId) => {
+      seedRoomWithWallsAndPhotos();
+      const [, , , labelA, labelB] = PHOTOS as [string, string, string, string, string];
+      setColumn(opened.database, 'photo', labelA, 'stage', 'label');
+      setColumn(opened.database, 'photo', labelB, 'stage', 'label');
+      setColumn(opened.database, 'photo', PHOTO_B, 'stage', 'label');
+      insertRow(opened.database, 'material', materialRow(id('a6'), ROOM_A, labelA));
+      const before = storedState(opened.database);
+      const root: CascadeRoot = { entity, id: rootId };
+
+      const preview = trash.previewCascade(root);
+
+      expect(preview.counts).toEqual(trash.countCascade(root));
+      expect(preview).toMatchObject({ counts: { photo: 5, material: 1 }, labelPhotos: 2 });
+      expect(storedState(opened.database)).toEqual(before);
+    },
+  );
+
+  it('previewCascade reports no label photo for a cascade without one', () => {
+    seedRoomWithWallsAndPhotos();
+
+    expect(trash.previewCascade({ entity: 'room', id: ROOM_A })).toEqual({
+      counts: { wall: 2, photo: 5 },
+      labelPhotos: 0,
+    });
+    expect(trash.previewCascade({ entity: 'room', id: ROOM_A2 })).toEqual({
+      counts: {},
+      labelPhotos: 0,
+    });
+  });
+
+  it('previewCascade does not count the root, like countCascade', () => {
+    seedRoomWithWallsAndPhotos();
+    const [photoId] = PHOTOS as [string];
+    setColumn(opened.database, 'photo', photoId, 'stage', 'label');
+
+    expect(trash.previewCascade({ entity: 'photo', id: photoId })).toEqual({
+      counts: {},
+      labelPhotos: 0,
+    });
+  });
+
+  it('previewCascade counts more label photos than one statement binds', () => {
+    const labels = Array.from({ length: 501 }, (_, index) => id(`c${index}`));
+    for (const labelId of labels) {
+      insertRow(opened.database, 'photo', {
+        ...photoRow(labelId, { propertyId: PROPERTY_A, roomId: ROOM_A }),
+        stage: 'label',
+      });
+    }
+
+    expect(trash.previewCascade({ entity: 'room', id: ROOM_A })).toEqual({
+      counts: { photo: 501 },
+      labelPhotos: 501,
+    });
+  });
+
+  it('previewCascade refuses a missing and a trashed root as countCascade does', () => {
+    trashRow({ db: opened.database, clock, deviceId: opened.deviceId }, 'room', ROOM_A);
+    for (const rootId of [ROOM_A, id('ff')]) {
+      const root: CascadeRoot = { entity: 'room', id: rootId };
+      expect(databaseErrorOf(() => trash.previewCascade(root)).detail).toEqual(
+        databaseErrorOf(() => trash.countCascade(root)).detail,
+      );
+    }
+  });
+
   it('A-F1-2: a Room with 2 Walls and 5 Photos reports 2 and 5 and trashes them as one group', () => {
     seedRoomWithWallsAndPhotos();
     const root: CascadeRoot = { entity: 'room', id: ROOM_A };

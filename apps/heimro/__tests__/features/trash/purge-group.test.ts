@@ -55,6 +55,7 @@ function fakeCalls(counts: CascadeCounts, rootEntity: TrashGroupRoot['entity'] =
     root: { entity: 'photo', id: BLOCKER_ID },
     deletedAt: BLOCKER_DELETED_AT,
     counts: { photo: 1 },
+    labelPhotos: 0,
   };
   const request: PurgeGroupRequest = {
     root,
@@ -65,7 +66,7 @@ function fakeCalls(counts: CascadeCounts, rootEntity: TrashGroupRoot['entity'] =
         return blockerSummary;
       }
       if (describeFailures.length > 0) throw describeFailures.shift();
-      return { root, deletedAt: DELETED_AT, counts };
+      return { root, deletedAt: DELETED_AT, counts, labelPhotos: 0 };
     },
     purge: (summary) => {
       calls.push('purge');
@@ -260,7 +261,7 @@ describe('confirmAndPurge', () => {
     ['its group cannot be read', new Error('synthetic read failure')],
     [
       'its deleted_at is unreadable',
-      { root: { entity: 'photo', id: BLOCKER_ID }, deletedAt: null, counts: {} },
+      { root: { entity: 'photo', id: BLOCKER_ID }, deletedAt: null, counts: {}, labelPhotos: 0 },
     ],
   ] as const)('names a trashed blocking item without a date when %s', async (_case, summary) => {
     const fake = fakeCalls({ room: 1 });
@@ -410,7 +411,7 @@ describe('confirmAndPurge', () => {
     await confirmAndPurge(fake.request, { ask, t });
 
     expect(fake.confirmed).toEqual([
-      { root: ROOT, deletedAt: DELETED_AT, counts: { room: 1, photo: 2 } },
+      { root: ROOT, deletedAt: DELETED_AT, counts: { room: 1, photo: 2 }, labelPhotos: 0 },
     ]);
   });
 

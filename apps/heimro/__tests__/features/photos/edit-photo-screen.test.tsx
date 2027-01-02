@@ -102,6 +102,14 @@ describe('EditPhotoScreen', () => {
     expect(checkedStage()).toEqual(['Rohbau']);
   });
 
+  it('offers no form for a label photo, which has no building stage (ADR-0062)', async () => {
+    const photo = syntheticPhoto(PHOTO_ID, WALL_ID, { stage: 'label' });
+    await renderScreen(fakePhotoEditStore([photo]).access);
+
+    expect(screen.getByText('Foto nicht gefunden')).toBeTruthy();
+    expect(screen.queryByRole('radio')).toBeNull();
+  });
+
   it('starts with an empty note field for a photo without note', async () => {
     await renderScreen(storeWithPhoto(null).access);
 

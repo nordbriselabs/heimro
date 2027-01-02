@@ -88,8 +88,9 @@ export {
   type MeasurementReference,
 } from './measurement';
 export {
+  BUILDING_STAGES,
   checkPhotoPatch,
-  PHOTO_STAGES,
+  type BuildingStage,
   type Photo,
   type PhotoInput,
   type PhotoPatch,

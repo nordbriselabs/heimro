@@ -5,7 +5,7 @@
  * stored nothing, a new save takes its place; after an unclear one nothing can be changed (ADR-0058).
  * So no retry and no double tap stores the photo twice.
  */
-import type { EntityId, PhotoStage, ValidationIssue } from '@nordbrise/home-core';
+import type { BuildingStage, EntityId, ValidationIssue } from '@nordbrise/home-core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { ReadyDataAccess } from '../../services/data-access/data-access';
@@ -22,7 +22,7 @@ import type { PhotoCaptureService } from './use-photo-capture';
 /** What the user chose and typed. */
 export interface PhotoSaveInput {
   readonly wallId: EntityId;
-  readonly stage: PhotoStage;
+  readonly stage: BuildingStage;
   /** The note as typed; a blank one is stored as none. */
   readonly note: string;
 }

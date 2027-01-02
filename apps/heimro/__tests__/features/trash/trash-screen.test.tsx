@@ -44,6 +44,7 @@ const KITCHEN: TrashGroupListItem = {
   root: { entity: 'room', id: KITCHEN_ID },
   deletedAt: DELETED_AT,
   counts: { room: 1, wall: 2, photo: 5 },
+  labelPhotos: 0,
   label: { kind: 'name', name: 'Küche' },
 };
 
@@ -51,6 +52,7 @@ const PHOTO: TrashGroupListItem = {
   root: { entity: 'photo', id: PHOTO_ID },
   deletedAt: DELETED_AT - 1_000,
   counts: { photo: 1 },
+  labelPhotos: 0,
   label: { kind: 'photo', stage: 'shell', takenAt: TAKEN_AT },
 };
 
@@ -107,6 +109,7 @@ describe('TrashScreen', () => {
       root: { entity: 'wall', id: WALL_ID },
       deletedAt: null,
       counts: { wall: 1 },
+      labelPhotos: 0,
       label: { kind: 'name', name: 'Nordwand' },
     };
     await renderScreen(readyAccess(fakeTrashList([KITCHEN, undated])));
@@ -320,7 +323,12 @@ describe('TrashScreen "Endgültig löschen"', () => {
 
     expect(dialogs.titles).toEqual(['Endgültig löschen?']);
     expect(fake.confirmed).toEqual([
-      { root: KITCHEN.root, deletedAt: KITCHEN.deletedAt, counts: KITCHEN.counts },
+      {
+        root: KITCHEN.root,
+        deletedAt: KITCHEN.deletedAt,
+        counts: KITCHEN.counts,
+        labelPhotos: KITCHEN.labelPhotos,
+      },
     ]);
     expect(screen.queryByText('Raum Küche')).toBeNull();
     expect(screen.getByText(`Foto vom ${format.date(TAKEN_AT)}, Rohbau`)).toBeOnTheScreen();
@@ -873,6 +881,7 @@ describe('TrashScreen "Wiederherstellen" (#191)', () => {
     root: { entity: 'wall', id: WALL_ID },
     deletedAt: DELETED_AT - 2_000,
     counts: { wall: 1 },
+    labelPhotos: 0,
     label: { kind: 'name', name: 'Nordwand' },
   };
 

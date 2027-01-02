@@ -16,12 +16,14 @@ export function photoViewerHref(photoId: EntityId) {
 
 /**
  * The position of each stage in the wall detail, in the order of building (spec F2) and of
- * home-core's `PHOTO_STAGES`. A `Record`, so a stage added later fails the type check here.
+ * home-core's `BUILDING_STAGES`. A `Record`, so a stage added later fails the type check here. No
+ * list of a wall holds a label photo (ADR-0062 §4); its rank only completes the `Record`.
  */
 const STAGE_RANK: Readonly<Record<PhotoStage, number>> = {
   shell: 0,
   before_plaster: 1,
   finished: 2,
+  label: 3,
 };
 
 /**

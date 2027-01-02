@@ -7,7 +7,7 @@
  * While an attempt runs, and while one may have stored the photo with this input (ADR-0058), it
  * cannot be changed.
  */
-import type { EntityId, PhotoStage, ValidationIssue, Wall } from '@nordbrise/home-core';
+import type { BuildingStage, EntityId, ValidationIssue, Wall } from '@nordbrise/home-core';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { StyleSheet, Text, View } from 'react-native';
@@ -35,7 +35,7 @@ import { useWallChoice } from './use-wall-choice';
 import { WallChoiceField } from './wall-choice-field';
 
 /** The stage a new photo starts with. */
-const DEFAULT_STAGE: PhotoStage = 'before_plaster';
+const DEFAULT_STAGE: BuildingStage = 'before_plaster';
 
 /** Props of `SavePhotoStep`. */
 export interface SavePhotoStepProps {

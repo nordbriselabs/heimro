@@ -34,12 +34,14 @@ const ROOM: TrashGroupListItem = {
   root: { entity: 'room', id: id('1') },
   deletedAt: DELETED_AT,
   counts: { room: 1, wall: 2, photo: 3, document: 1 },
+  labelPhotos: 0,
   label: { kind: 'name', name: 'Küche' },
 };
 const PHOTO: TrashGroupListItem = {
   root: { entity: 'photo', id: id('2') },
   deletedAt: DELETED_AT,
   counts: { photo: 1 },
+  labelPhotos: 0,
   label: { kind: 'photo', stage: 'shell', takenAt: null },
 };
 
@@ -96,6 +98,7 @@ function fakeCalls(groups: readonly TrashGroupListItem[] = [ROOM, PHOTO]) {
     root: { entity: 'wall', id: id('9') },
     deletedAt: Date.UTC(2026, 11, 1),
     counts: { wall: 1 },
+    labelPhotos: 0,
   };
   const request: EmptyTrashRequest = {
     listGroups: () => {
@@ -179,6 +182,7 @@ describe('confirmAndEmptyTrash', () => {
       root: { entity: 'wall', id: id('3') },
       deletedAt: DELETED_AT,
       counts: { wall: 1 },
+      labelPhotos: 0,
       label: { kind: 'name', name: null },
     };
     const { ask, shown } = fakeAsk('cancel');

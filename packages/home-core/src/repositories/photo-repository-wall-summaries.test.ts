@@ -188,6 +188,19 @@ describe('PhotoRepository.listWallSummariesByRoom', () => {
     ]);
   });
 
+  // ADR-0062 §4. A label photo never has a wall; one that has could only come from foreign data.
+  it('never counts a label photo nor takes it as the newest', () => {
+    addPhoto(PHOTO_A, { takenAt: TAKEN_AT });
+    addPhoto(PHOTO_B, { takenAt: TAKEN_AT + 1 });
+    addPhoto(PHOTO_C, { wallId: SECOND_WALL_ID });
+    addPhoto(PHOTO_D, { wallId: null });
+    opened.client
+      .prepare("UPDATE photo SET stage = 'label' WHERE id IN (?, ?, ?)")
+      .run(PHOTO_B, PHOTO_C, PHOTO_D);
+
+    expect(shortSummaries(ROOM_ID)).toEqual([[WALL_ID, 1, PHOTO_A]]);
+  });
+
   it('throws unknown-enum-value, not read-failed, for a newest photo with a stage it does not know', () => {
     addPhoto(PHOTO_A);
     opened.client

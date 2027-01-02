@@ -37,7 +37,8 @@ import { readRows } from '../repositories/reads';
 import { property } from '../schema/tables';
 import type { EntityId, SyncedEntity } from '../sync';
 import { readActiveRow, refuseNonStringId, softDeleteEntity, updateEntity } from './entity-writes';
-import { PURGE_REFERENCES, PURGE_TABLE_ORDER, tableOf } from './purge-group';
+import { countLabelPhotos } from './label-photos';
+import { PURGE_REFERENCES, PURGE_TABLE_ORDER, tableOf, type GroupReader } from './purge-group';
 import type { Writer } from './transaction';
 
 /** The tables whose rows may be the root of a cascade today (#1, #162, #216, #470). */
@@ -68,6 +69,17 @@ export interface CascadeRoot {
  * documents; spec → "Edge cases").
  */
 export type CascadeCounts = Readonly<Partial<Record<SyncedEntity, number>>>;
+
+/** What a delete dialog names: the counts of `countCascade` and the label photos among them. */
+export interface CascadePreview {
+  /** As `countCascade` returns them; `photo` includes the label photos. */
+  readonly counts: CascadeCounts;
+  /**
+   * How many of `counts.photo` are label photos (ADR-0062 §4): the dialog names them on their own,
+   * never as photos.
+   */
+  readonly labelPhotos: number;
+}
 
 /** The rows of a cascade by table, each table's IDs sorted. The root is included. */
 type CascadeRows = ReadonlyMap<SyncedEntity, readonly EntityId[]>;
@@ -110,10 +122,26 @@ export function refuseNonCascadeRoot(root: CascadeRoot): void {
  * @throws {Error} / {EntityWriteRejectedError} as `refuseNonCascadeRoot`.
  */
 export function countCascade(db: MigratedDatabase, root: CascadeRoot): CascadeCounts {
+  return countsOf(readCascade(db, root), root);
+}
+
+/**
+ * `countCascade` and how many of its photos are label photos, collected once. Reads and errors as
+ * `countCascade`.
+ */
+export function previewCascade(db: MigratedDatabase, root: CascadeRoot): CascadePreview {
+  const rows = readCascade(db, root);
+  const photoIds = (rows.get('photo') ?? []).filter((id) => id !== root.id);
+  const reader: GroupReader = { run: (entity, query) => readRows(entity, () => query(db)) };
+  return { counts: countsOf(rows, root), labelPhotos: countLabelPhotos(reader, photoIds) };
+}
+
+/** The rows of the cascade of the active `root`, read outside a write transaction. */
+function readCascade(db: MigratedDatabase, root: CascadeRoot): CascadeRows {
   refuseNonCascadeRoot(root);
   const select: SelectIds = (entity, query) => readRows(entity, () => query(db));
   requireActiveRoot(db, root);
-  return countsOf(collectCascade(select, root), root);
+  return collectCascade(select, root);
 }
 
 /**

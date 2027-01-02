@@ -37,6 +37,7 @@ export { createRoomRepository, type RoomRepository } from './room-repository';
 export {
   createTrashRepository,
   type CascadeCounts,
+  type CascadePreview,
   type CascadeRoot,
   type CascadeRootEntity,
   type ClearedAssignment,

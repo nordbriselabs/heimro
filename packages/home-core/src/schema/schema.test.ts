@@ -10,7 +10,7 @@ import { EVENT_KINDS } from '../entities/event';
 import { MATERIAL_CATEGORIES } from '../entities/material';
 import { MEASUREMENT_REFERENCES } from '../entities/measurement';
 import { CURRENCIES } from '../entities/money';
-import { PHOTO_STAGES, type Photo, type PhotoStage } from '../entities/photo';
+import { BUILDING_STAGES, PHOTO_STAGES, type Photo, type PhotoStage } from '../entities/photo';
 import { runMigrations } from '../migrations/runner';
 import {
   CHANGE_OPERATIONS,
@@ -384,7 +384,9 @@ describe('stored enum values', () => {
   });
 
   it('keeps the photo stages', () => {
-    expect(PHOTO_STAGES).toEqual(['shell', 'before_plaster', 'finished']);
+    // `label` was added with migration 0008 (ADR-0062 §1); it is no building stage.
+    expect(PHOTO_STAGES).toEqual(['shell', 'before_plaster', 'finished', 'label']);
+    expect(BUILDING_STAGES).toEqual(['shell', 'before_plaster', 'finished']);
   });
 
   it('keeps the annotation kinds', () => {
@@ -409,7 +411,17 @@ describe('stored enum values', () => {
   });
 
   it('keeps the material categories', () => {
-    expect(MATERIAL_CATEGORIES).toEqual(['paint', 'tile', 'flooring', 'wallpaper', 'other']);
+    expect(MATERIAL_CATEGORIES).toEqual([
+      'paint',
+      'tile',
+      'flooring',
+      'wallpaper',
+      'other',
+      // Added with migration 0008 (ADR-0062 §1), after the values of 0002.
+      'grout_sealant',
+      'plaster',
+      'wood_finish',
+    ]);
   });
 
   it('keeps the contact trades', () => {
@@ -480,6 +492,7 @@ describe('stored enum values', () => {
   it.each([
     ['CHANGE_OPERATIONS', CHANGE_OPERATIONS],
     ['PHOTO_STAGES', PHOTO_STAGES],
+    ['BUILDING_STAGES', BUILDING_STAGES],
     ['ANNOTATION_KINDS', ANNOTATION_KINDS],
     ['UTILITY_TYPES', UTILITY_TYPES],
     ['MEASUREMENT_REFERENCES', MEASUREMENT_REFERENCES],

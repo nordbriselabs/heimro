@@ -77,6 +77,7 @@ describe('public API (src/index.ts)', () => {
       'ALIGNMENT_SCALE_MAX',
       'ALIGNMENT_SCALE_MIN',
       'ALIGNMENT_TRANSLATION_LIMIT',
+      'BUILDING_STAGES',
       'BackupError',
       'CHANGE_OPERATIONS',
       'CONTACT_TRADES',
@@ -86,7 +87,6 @@ describe('public API (src/index.ts)', () => {
       'HINT_KEYS',
       'MEASUREMENT_DISTANCE_MAX_CM',
       'MEASUREMENT_REFERENCES',
-      'PHOTO_STAGES',
       'SQLITE_HEADER_BYTES',
       'STORAGE_RESERVE_BYTES',
       'SYNCED_ENTITIES',
@@ -211,8 +211,8 @@ describe('public API (src/index.ts)', () => {
       value: { stage: 'finished', takenAt: undefined, note: null },
     });
     expect(publicApi.checkPhotoPatch({ note: 'a'.repeat(5_001) }).ok).toBe(false);
-    expect(publicApi.PHOTO_STAGES).toEqual(['shell', 'before_plaster', 'finished']);
-    expect(Object.isFrozen(publicApi.PHOTO_STAGES)).toBe(true);
+    expect(publicApi.BUILDING_STAGES).toEqual(['shell', 'before_plaster', 'finished']);
+    expect(Object.isFrozen(publicApi.BUILDING_STAGES)).toBe(true);
   });
 
   // The same for a Contact (heimro, "Kontakt anlegen" and "Kontakt bearbeiten", #472), which also

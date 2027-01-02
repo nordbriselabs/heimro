@@ -30,7 +30,9 @@ import { openNodeScratchDatabase } from '../testing/scratch-database';
 import { insertRawRow } from '../testing/upgrade-fixtures';
 import { checkRestoreHeader } from './checks/header';
 import { FILES_PREFIX } from './format';
+import { readManifest } from './manifest';
 import { checkStagedBackup } from './staged-backup';
+import { readBackupManifestBytes } from './zip/backup-reader';
 
 // Golden backups (ADR-0012 §12, #163): one synthetic backup of format v1 per schema version,
 // written by the real writer (`createGoldenBackup`), checked in under `src/backup/golden/` and
@@ -72,6 +74,10 @@ const GOLDEN_BACKUPS: readonly GoldenBackup[] = Object.freeze([
     schemaVersion: 7,
     sha256: '57c2fd60d498d4bef5adf28a9e9d29f6963abdfd581d27b718f6cd9253086b8b',
   },
+  {
+    schemaVersion: 8,
+    sha256: '541a21a0d8607ab9014e3db232d33a76907566633d82f57bed8686c0d2521f09',
+  },
 ]);
 
 const PACKAGE_ROOT = join(import.meta.dirname, '..', '..');
@@ -93,6 +99,9 @@ const ALIGNMENT_FORMAT_SCHEMA_VERSION = 6;
 
 /** The schema version whose migration (0007) added `document.kind` (ADR-0059). */
 const DOCUMENT_KIND_SCHEMA_VERSION = 7;
+
+/** The schema version whose migration (0008) allowed label photos and new categories (ADR-0062). */
+const LABEL_STAGE_SCHEMA_VERSION = 8;
 
 /** R1's estimate for the whole restore; only `insufficient-storage` would report it. */
 const BYTES_NEEDED = 50_000_000;
@@ -530,6 +539,93 @@ describe.each(
     });
   },
 );
+
+/** The stage of every restored photo and the category and label link of every restored material. */
+function restoredStagesAndCategories(): {
+  readonly photos: readonly { readonly stage: string }[];
+  readonly materials: readonly { readonly category: string }[];
+} {
+  return readDatabase(join(directory, 'target', 'restore-staging', 'home.db'), (client) => ({
+    photos: client
+      .prepare(
+        `SELECT id, stage, wall_id, deleted_at IS NOT NULL AS trashed FROM photo
+         WHERE id LIKE 'photo-label%' OR stage = 'label' ORDER BY id`,
+      )
+      .all() as { stage: string }[],
+    materials: client
+      .prepare(
+        `SELECT id, category, label_photo_id, deleted_at IS NOT NULL AS trashed
+         FROM material ORDER BY id`,
+      )
+      .all() as { category: string }[],
+  }));
+}
+
+// ADR-0062 §2: the golden backup at version 8 holds label photos and a material of every new
+// category, one of each in the trash. R6 accepts them, and the restore keeps each value.
+describe('the label photos and materials of the golden backup at version 8', () => {
+  const read = () =>
+    readFileSync(
+      join(PACKAGE_ROOT, GOLDEN_BACKUP_FOLDER, goldenBackupFileName(LABEL_STAGE_SCHEMA_VERSION)),
+    );
+
+  it.each(DRIVERS)('restores every new value (%s)', async (driver) => {
+    await expectRestoredAsBackedUp(read(), driver);
+
+    expect(restoredStagesAndCategories()).toEqual({
+      photos: [
+        { id: 'photo-label', stage: 'label', wall_id: null, trashed: 0 },
+        { id: 'photo-label-trashed', stage: 'label', wall_id: null, trashed: 1 },
+      ],
+      materials: [
+        { id: 'material-1', category: 'paint', label_photo_id: 'photo-label', trashed: 0 },
+        { id: 'material-grout', category: 'grout_sealant', label_photo_id: null, trashed: 0 },
+        { id: 'material-plaster', category: 'plaster', label_photo_id: null, trashed: 0 },
+        {
+          id: 'material-trashed',
+          category: 'wood_finish',
+          label_photo_id: 'photo-label-trashed',
+          trashed: 1,
+        },
+      ],
+    });
+  });
+
+  // The manifest alone decides, before any entry is read, so nothing on the device changes.
+  it('is refused as newer by an app that knows the schema up to version 7', async () => {
+    const source = memorySource(read());
+    const bytes = await readBackupManifestBytes(source);
+    if (!bytes.ok) throw new Error(`no manifest: ${JSON.stringify(bytes.error)}`);
+
+    const verdict = readManifest(bytes.value, { fileSize: source.size, appSchemaVersion: 7 });
+
+    expect(verdict).toMatchObject({
+      ok: false,
+      error: { code: 'backup-newer', schemaVersion: LABEL_STAGE_SCHEMA_VERSION },
+    });
+  });
+});
+
+// ADR-0062 §2: a backup from before holds no label photo. Its photo that a material names keeps its
+// building stage, and its material its category.
+describe.each(
+  GOLDEN_BACKUPS.filter(({ schemaVersion }) => schemaVersion < LABEL_STAGE_SCHEMA_VERSION),
+)('the golden backup at schema version $schemaVersion, before label photos', (golden) => {
+  it.each(DRIVERS)('restores with every stage and category as it was (%s)', async (driver) => {
+    const archive = readFileSync(
+      join(PACKAGE_ROOT, GOLDEN_BACKUP_FOLDER, goldenBackupFileName(golden.schemaVersion)),
+    );
+
+    await expectRestoredAsBackedUp(archive, driver);
+
+    expect(restoredStagesAndCategories()).toEqual({
+      photos: [{ id: 'photo-label', stage: 'before_plaster', wall_id: null, trashed: 0 }],
+      materials: [
+        { id: 'material-1', category: 'paint', label_photo_id: 'photo-label', trashed: 0 },
+      ],
+    });
+  });
+});
 
 describe('createGoldenBackup', () => {
   it.each(DRIVERS)(

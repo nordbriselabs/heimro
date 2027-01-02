@@ -800,11 +800,13 @@ export const de = {
       manageStorage: 'Speicher verwalten',
     },
   },
-  // The labels of a photo's stage (spec F2, `photo.stage`); one per value of `PHOTO_STAGES`.
+  // The labels of a photo's stage (spec F2, `photo.stage`); one per value of `PhotoStage`. `label`
+  // is the photo of a material's label (ADR-0062), never offered as a stage.
   photoStage: {
     shell: 'Rohbau',
     before_plaster: 'Vor dem Verputzen',
     finished: 'Fertig',
+    label: 'Etikett',
   },
   // A wall photo in full view (#140): zoom, pan, page through the photos of the wall. The
   // numbers and the date come formatted (`format`); the note is shown as it is, never through t().

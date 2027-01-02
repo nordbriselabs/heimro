@@ -220,10 +220,9 @@ function pickBackup(sha256?: string): void {
     .getAllSync() as { readonly version: number }[];
   const latest = rows[0]?.version ?? 0;
   older.prepareSync(`DELETE FROM schema_migration WHERE version = ${latest}`).executeSync();
-  // Undo what the latest migration (0007, `document.kind`) did to the schema, or R4 (c) refuses the
-  // copy: its schema must be the one of the version it states. A later migration that changes the
-  // schema needs its own undo here.
-  older.prepareSync('ALTER TABLE document DROP COLUMN kind').executeSync();
+  // R4 (c) refuses a copy whose schema is not the one of the version it states. The latest migration
+  // (0008, comments only) changed no schema, so there is nothing to undo. A later migration that
+  // changes the schema needs its own undo here.
   older.closeSync();
   const photo = { name: `files/${PHOTO}`, data: bytesOf('photo in the backup') };
   const backup = craftBackup(

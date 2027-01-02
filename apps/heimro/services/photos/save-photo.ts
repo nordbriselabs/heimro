@@ -6,10 +6,10 @@
  */
 import {
   checkPhotoPatch,
+  type BuildingStage,
   type EntityId,
   type PhotoPatch,
   type PhotoRepository,
-  type PhotoStage,
   type ValidationIssue,
 } from '@nordbrise/home-core';
 
@@ -34,7 +34,7 @@ export interface PhotoSaveRequest {
   /** Set for a room or wall photo; for a wall photo the room of that wall. */
   readonly roomId: EntityId | null;
   readonly wallId: EntityId | null;
-  readonly stage: PhotoStage;
+  readonly stage: BuildingStage;
   /** The note as typed; `home-core` cleans it, a blank one is stored as null. */
   readonly note: string | null;
 }

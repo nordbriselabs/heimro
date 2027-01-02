@@ -1,0 +1,4 @@
+-- Comment-only migration (ADR-0062 section 2).
+-- It changes no table and no row. It raises the schema version to 8 because from this version on
+-- photo.stage may hold 'label', and material.category may hold 'grout_sealant', 'plaster' and
+-- 'wood_finish'. An older app then rejects a database or backup that may hold them as newer.

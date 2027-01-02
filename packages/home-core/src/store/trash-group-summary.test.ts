@@ -23,6 +23,7 @@ import {
   photoRow,
   propertyRow,
   roomRow,
+  setColumn,
   TRASHED_AT,
   wallRow,
 } from '../testing/trash-seed';
@@ -82,7 +83,27 @@ describe('describeTrashGroup', () => {
       root: { entity: 'room', id: ROOM },
       deletedAt: TRASHED_AT,
       counts: { room: 1, wall: 1, photo: 2, document: 1 },
+      labelPhotos: 0,
     });
+  });
+
+  // ADR-0062 §4: the rows per table stay as the purge compares them; the label photos come on top.
+  it('counts the label photos of the group on their own, also among the photos', () => {
+    setColumn(opened.database, 'photo', PHOTO_B, 'stage', 'label');
+    setColumn(opened.database, 'photo', LONE_PHOTO, 'stage', 'label');
+    trashRoom();
+
+    const summary = describeTrashGroup(opened.database, { entity: 'room', id: ROOM });
+
+    expect(summary).toMatchObject({ counts: { photo: 2 }, labelPhotos: 1 });
+    // The summary is what the user confirmed: the purge still accepts it.
+    expect(
+      purgeGroup(
+        { db: opened.database, clock: steppingClock(), deviceId: opened.deviceId },
+        { entity: 'room', id: ROOM },
+        summary,
+      ).purgedRows,
+    ).toBe(5);
   });
 
   it('counts the rows the purge of the group would delete', () => {
@@ -105,6 +126,7 @@ describe('describeTrashGroup', () => {
       root: { entity: 'photo', id: LONE_PHOTO },
       deletedAt: TRASHED_AT,
       counts: { photo: 1 },
+      labelPhotos: 0,
     });
   });
 
