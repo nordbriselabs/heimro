@@ -114,7 +114,7 @@ async function open(results: readonly KeptManualBackups[], overrides: Partial<Ba
     discardSafetyBackupCopy: () => Promise.resolve(),
     writeSupportData: () => Promise.reject(new Error('test: no support data expected')),
     shareSupportData: () => Promise.reject(new Error('test: no support data expected')),
-    discardSupportData: () => Promise.resolve(),
+    discardSupportData: () => Promise.resolve(true),
     ...NO_RESTORE,
     repairProblem: () => null,
     contactSupport: () => Promise.resolve(),

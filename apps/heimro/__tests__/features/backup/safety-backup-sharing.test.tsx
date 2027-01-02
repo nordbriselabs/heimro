@@ -126,7 +126,7 @@ async function renderFailed(
         missing: { databaseFiles: 0, walFiles: 0, storedFiles: 0, folders: 0 },
       }),
     shareSupportData: () => Promise.resolve(),
-    discardSupportData: () => Promise.resolve(),
+    discardSupportData: () => Promise.resolve(true),
     ...NO_RESTORE,
     discardSafetyBackupCopy: () => {
       calls.push('discard');

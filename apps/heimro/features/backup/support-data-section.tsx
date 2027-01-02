@@ -96,15 +96,27 @@ export function CopiesShareStatus({ share, manageStorage }: CopiesShareStatusPro
 }
 
 /**
- * After sharing: stay until the file arrived, since leaving deletes it. The screen shows it as long
- * as the file is there, also while a new backup runs and after it.
+ * After sharing: stay until the file arrived, since leaving deletes it. Or that a file which could not be
+ * shared may still be there (#748). The screen shows it as long as the file is there, also while a new
+ * backup runs and after it.
  */
 export function SupportDataWaitNote({ file }: { readonly file: SupportDataOnDevice | null }) {
   const { t } = useTranslation();
-  const text = file?.shared === true ? t('supportData.shared') : null;
+  const text = waitText(file, t);
   useAnnouncement(file, text);
   if (text === null) return null;
   return <MessageBox message={{ tone: 'plain', title: null, lines: [text], buttons: [] }} />;
+}
+
+function waitText(file: SupportDataOnDevice | null, t: TFunction): string | null {
+  switch (file?.status) {
+    case 'shared':
+      return t('supportData.shared');
+    case 'not-deleted':
+      return t('supportData.notDeleted');
+    default:
+      return null;
+  }
 }
 
 /**

@@ -3,7 +3,7 @@
  * note on what the file is, writes it, and opens the share dialog. The file is an unencrypted full
  * copy, so it is deleted as soon as the user leaves the screen, also for another tab or a screen on
  * top. A write still running then is not interrupted, but its file is deleted right after it and
- * never shared.
+ * never shared. If sharing fails, it is deleted right away, unless it was shared before (#748).
  *
  * The section of the copies from before a restore shares them the same way (#736, ADR-0061 §3). There is one
  * file at a time for both, since writing one deletes the previous one.
@@ -40,8 +40,11 @@ export interface SupportDataService {
    * rejects if it cannot.
    */
   shareSupportData(zipPath: string, signal: CancelSignal): Promise<void>;
-  /** Deletes the support data, after a write still running; never rejects. */
-  discardSupportData(): Promise<void>;
+  /**
+   * Deletes the support data, after a write still running and before one asked for later. Resolves with
+   * whether it is gone; never rejects.
+   */
+  discardSupportData(): Promise<boolean>;
 }
 
 /** How far sharing the support data is. */
@@ -52,10 +55,16 @@ export type SupportDataProgress =
   | { readonly kind: 'not-written'; readonly failure: SupportDataFailure }
   | { readonly kind: 'not-shared' };
 
-/** A finished support data file that lies in the cache until the user leaves the screen. */
+/**
+ * A finished support data file that lies in the cache until the user leaves the screen or it cannot be
+ * shared.
+ */
 export interface SupportDataOnDevice {
-  /** Whether a share dialog opened and closed for it, so an app may still be reading it. */
-  readonly shared: boolean;
+  /**
+   * `shared`: a share dialog opened and closed for it, so an app may still be reading it.
+   * `not-deleted`: it could not be shared, and not be deleted either.
+   */
+  readonly status: 'written' | 'shared' | 'not-deleted';
   /** What the file lacks (ADR-0050). */
   readonly missing: MissingSupportData;
 }
@@ -85,11 +94,14 @@ interface Visit {
   aborted: boolean;
   running: boolean;
   /** The file to share again and what it was written for, or null to write a new one. */
-  file: {
-    readonly state: SupportDataState;
-    readonly content: string;
-    readonly written: WrittenSupportData;
-  } | null;
+  file: VisitFile | null;
+}
+
+interface VisitFile {
+  readonly state: SupportDataState;
+  readonly content: string;
+  readonly path: string;
+  readonly onDevice: SupportDataOnDevice;
 }
 
 const NONE: SupportDataProgress = Object.freeze({ kind: 'none' });
@@ -176,11 +188,9 @@ export function useSupportData(
         if (!visit.aborted) setFile(next);
       };
 
-      const writtenFile = async (): Promise<WrittenSupportData | null> => {
+      const writtenFile = async (): Promise<VisitFile | null> => {
         // Shared again as it is: the target of the first share may still be reading it.
-        if (visit.file?.state === state && visit.file.content === content) {
-          return visit.file.written;
-        }
+        if (visit.file?.state === state && visit.file.content === content) return visit.file;
         show({ kind: 'writing' });
         // Writing deletes the previous file first. Its notes may belong to the other section.
         showFile(null);
@@ -188,9 +198,15 @@ export function useSupportData(
         await nextFrame();
         if (visit.aborted) return null;
         try {
-          const written = await service.writeSupportData(state);
-          visit.file = { state, content, written };
-          showFile({ shared: false, missing: written.missing });
+          const { path, missing } = await service.writeSupportData(state);
+          const written: VisitFile = {
+            state,
+            content,
+            path,
+            onDevice: { status: 'written', missing },
+          };
+          visit.file = written;
+          showFile(written.onDevice);
           return written;
         } catch (error) {
           visit.file = null;
@@ -203,6 +219,17 @@ export function useSupportData(
           show({ kind: 'not-written', failure });
           return null;
         }
+      };
+
+      /** Deletes the file that could not be shared. Nothing waits for it: a new write queues behind it. */
+      const discardUnshared = async (unshared: SupportDataOnDevice): Promise<void> => {
+        const isGone = await service.discardSupportData();
+        if (visit.aborted) return;
+        // By now the next try may have written a newer file.
+        setFile((shown) => {
+          if (shown !== unshared) return shown;
+          return isGone ? null : { ...unshared, status: 'not-deleted' };
+        });
       };
 
       const run = async (): Promise<void> => {
@@ -221,12 +248,18 @@ export function useSupportData(
         show({ kind: 'sharing' });
         try {
           await service.shareSupportData(written.path, visit);
+          const onDevice: SupportDataOnDevice = { ...written.onDevice, status: 'shared' };
+          visit.file = { ...written, onDevice };
           show(NONE);
-          showFile({ shared: true, missing: written.missing });
+          showFile(onDevice);
         } catch {
           // The next try writes a new file, in case this one cannot be read.
           visit.file = null;
           show({ kind: 'not-shared' });
+          // Leaving has deleted it already. One more delete could hit the file of the next visit.
+          if (visit.aborted) return;
+          // Once shared, the target may still be reading it, and the screen says that it is there.
+          if (written.onDevice.status === 'written') void discardUnshared(written.onDevice);
         }
       };
 

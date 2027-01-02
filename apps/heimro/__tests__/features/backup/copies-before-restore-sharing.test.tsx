@@ -157,7 +157,7 @@ async function open(
     openStorageSettings: () => Promise.resolve(true),
     discardSupportData: () => {
       calls.push('discard');
-      return Promise.resolve();
+      return Promise.resolve(true);
     },
     ...overrides,
     writeSupportData: (state) => {
@@ -389,6 +389,84 @@ describe('what is told', () => {
     expect(calls.at(-1)).toBe('discard');
     expect(screen.queryByText(LEAVE_LATER)).toBeNull();
     expect(screen.queryByText(SECTION)).toBeNull();
+  });
+});
+
+describe('the file once the copies are deleted (#748)', () => {
+  const STILL_HOLDS =
+    /^Die Datei für den Support liegt noch auf diesem Gerät und enthält weiterhin/;
+  const DELETED = 'Die Kopie aus der Nachfrage ist gelöscht.';
+  const notShared = () => Promise.reject(new Error('test: no dialog'));
+  const deletingAll: Partial<BackupService> = {
+    deleteCopiesBeforeRestore: () => Promise.resolve({ status: 'done', remains: 'nothing' }),
+  };
+  const deletingSome: Partial<BackupService> = {
+    deleteCopiesBeforeRestore: () => Promise.resolve({ status: 'done', remains: 'copies' }),
+  };
+
+  async function deleteNow(name: string): Promise<void> {
+    await press(name);
+    await answer('Löschen');
+  }
+
+  it('is named with the result, until the user leaves', async () => {
+    await open([ONE, NONE], deletingAll);
+    await shareNow(SHARE_ONE);
+    expect(screen.queryByText(STILL_HOLDS)).toBeNull();
+
+    await deleteNow(DELETE_ONE);
+
+    expect(screen.getByText(DELETED)).toBeOnTheScreen();
+    expect(screen.getByText(STILL_HOLDS)).toBeOnTheScreen();
+    await blur();
+    expect(screen.queryByText(STILL_HOLDS)).toBeNull();
+  });
+
+  it('is named if the delete left some of them', async () => {
+    await open([BOTH, ONE], deletingSome);
+    await shareNow(SHARE_BOTH);
+    await deleteNow(DELETE_BOTH);
+    expect(screen.getByText(STILL_HOLDS)).toBeOnTheScreen();
+  });
+
+  it('is named if it could neither be shared nor deleted', async () => {
+    await open([ONE, NONE], {
+      ...deletingAll,
+      shareSupportData: notShared,
+      discardSupportData: () => Promise.resolve(false),
+    });
+    await shareNow(SHARE_ONE);
+    await deleteNow(DELETE_ONE);
+    expect(screen.getByText(STILL_HOLDS)).toBeOnTheScreen();
+  });
+
+  it('is not named if it is gone after a failed share', async () => {
+    await open([ONE, NONE], { ...deletingAll, shareSupportData: notShared });
+    await shareNow(SHARE_ONE);
+    await deleteNow(DELETE_ONE);
+    expect(screen.getByText(DELETED)).toBeOnTheScreen();
+    expect(screen.queryByText(STILL_HOLDS)).toBeNull();
+  });
+
+  it('is not named if it holds the general support data', async () => {
+    // The backup reads the list again, too.
+    await open([ONE, ONE, NONE], deletingAll);
+    await press(CREATE);
+    await shareNow(SHARE_DATA);
+    await deleteNow(DELETE_ONE);
+    expect(screen.getByText(DELETED)).toBeOnTheScreen();
+    expect(screen.queryByText(STILL_HOLDS)).toBeNull();
+  });
+
+  it('is not named if it was written after the delete', async () => {
+    await open([BOTH, ONE], deletingSome);
+    await deleteNow(DELETE_BOTH);
+    expect(screen.getByText(/^Heimro konnte nicht alles löschen/)).toBeOnTheScreen();
+
+    await shareNow(SHARE_ONE);
+
+    expect(screen.getByText(LEAVE_LATER)).toBeOnTheScreen();
+    expect(screen.queryByText(STILL_HOLDS)).toBeNull();
   });
 });
 
